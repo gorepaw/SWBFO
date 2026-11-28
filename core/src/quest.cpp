@@ -793,9 +793,13 @@ QuestEffects QuestBook::on_use(std::vector<QuestProgress>& journal, std::string_
             break;
         }
         const Vec3 spot = step.spots[size_t(index)];
-        // Reach: across, and up or down when the object has a height (a
-        // floor above or below doesn't count).
-        if (flat_distance(spot, at) > step.radius || (step.spot_heights && std::abs(spot.y - at.y) > 3)) break;
+        // Reach: across, and up or down when the object has a height: it
+        // stands on the floor at or below that height (a cave's floor
+        // slopes), so up to 10 m under it, but not a floor above.
+        if (flat_distance(spot, at) > step.radius ||
+            (step.spot_heights && (at.y > spot.y + 3 || at.y < spot.y - 10))) {
+            break;
+        }
         p.count |= int(1u << index);
         effects.changed = true;
         if (!step.gives.empty()) effects.grant.push_back(step.gives);

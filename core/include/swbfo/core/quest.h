@@ -60,7 +60,8 @@ struct QuestStep {
     std::string comm_from;
     std::string comm;
     // A use step's objects: where each stands (game space; y is a height
-    // only if `spot_heights`, else the object stands on the floor there),
+    // only if `spot_heights`: the object stands on the floor at or below
+    // it; else on the floor there),
     // what they look like (a Galaxies object template; empty: a marker), and
     // the item each use gives (Gives; empty: none). `radius` is the reach.
     std::vector<Vec3> spots;

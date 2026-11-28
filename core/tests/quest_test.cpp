@@ -650,6 +650,7 @@ void test_use_steps() {
     CHECK(second.changed && journal[0].step == 1 && journal[0].count == 0);  // 2 of 3 is enough
     // An object with a height: a floor above or below it is out of reach.
     CHECK(!book.on_use(journal, "crates", 0, {0, 0, 50}).changed);
+    CHECK(!book.on_use(journal, "crates", 0, {0, -25, 50}).changed);  // a floor further down
     CHECK(book.on_use(journal, "crates", 0, {0, -11, 50}).completed == std::vector<std::string>{"crates"});
 
     // On another planet nothing is used.
@@ -1090,6 +1091,23 @@ void test_naboo_quests() {
     // The RSF computer stands up in Theed Palace.
     const QuestDef* police = hub.quests.find("legacy_3_typho_police_work");
     CHECK(police != nullptr && police->steps[4].kind == QuestStepKind::use && police->steps[4].spot_heights);
+    // Pooja's two tasks, the attack and Hugo's son, each a chain of hand-offs.
+    std::vector<QuestProgress> theed = {{"legacy_3_report_to_pooja", 1, 0, true}};
+    const auto pooja = hub.quests.offered_by("Pooja Naberrie", theed);
+    CHECK(pooja.size() == 2);
+    for (const char* id : {"legacy_3_aftermath", "legacy_3_tap_the_communication", "legacy_3_neural_boosters",
+                           "legacy_3_skaak_dirty_work", "legacy_3_return_to_hugo", "legacy_3_darkwalker_deeds"}) {
+        const QuestDef* def = hub.quests.find(id);
+        CHECK(def != nullptr && def->next.size() == 1);
+    }
+    // Bragg's tap counts any of each gang; the Mummers' bombs are in the bunker's rooms.
+    const QuestDef* tap = hub.quests.find("legacy_3_tap_the_communication");
+    CHECK(tap != nullptr && tap->steps.size() == 9 && tap->steps[4].target == "Mummers");
+    const QuestDef* terror = hub.quests.find("legacy_3_bring_terror");
+    CHECK(terror != nullptr && terror->steps[3].spots.size() == 9 && terror->steps[3].spot_heights);
+    const QuestDef* karl = hub.quests.find("legacy_3_rescue_karl");
+    CHECK(karl != nullptr && karl->steps[1].target == "solon_gaw" && karl->steps[3].target == "marcus_gaw" &&
+          karl->steps.back().npc == "Pooja Naberrie");
 }
 
 int main() {

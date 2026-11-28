@@ -1100,7 +1100,8 @@ func _update_objective_markers(client: Object) -> void:
 # Our quests' objects (a use step's, not used yet): each stands in the world
 # (its template's model if the planet's city export has one, else a marker)
 # with a quest chevron over it. One without a height is put on the floor
-# there, from the player's height down, once they're near.
+# there, from the player's height down, once they're near; one with a height
+# on the floor at or below it.
 func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, seen: Dictionary) -> void:
 	var wanted := {}
 	for o: Dictionary in _usable_objects(client):
@@ -1110,7 +1111,11 @@ func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, see
 			continue
 		if not _quest_object_floors.has(key):
 			if bool(o.get("has_height", false)):
-				_quest_object_floors[key] = at
+				# The floor at or below its height (a cave's floor slopes;
+				# a bunker room's height is its doors').
+				var top := at + Vector3.UP * 1.5
+				var t := float(client.raycast(top, at + Vector3.DOWN * 30.0))
+				_quest_object_floors[key] = top.lerp(at + Vector3.DOWN * 30.0, t) if t >= 0.0 else at
 			else:
 				var from := Vector3(at.x, own.y + 3.0, at.z)
 				var to := Vector3(at.x, own.y - 40.0, at.z)
