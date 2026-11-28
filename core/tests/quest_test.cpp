@@ -338,6 +338,21 @@ void test_tatooine_quests() {
     }
     const QuestDef* squill = hub.quests.find("legacy_2_squill_diving");
     CHECK(squill != nullptr && squill->steps[1].spot_heights && squill->reward.choices.size() == 7);
+    // EV-9D9: the head needs Jabba's trust; Runaways' space battle can be
+    // skipped for its ground version, and both hand the droid to Watto.
+    const QuestDef* head = hub.quests.find("legacy_2_tracking_the_head");
+    CHECK(head != nullptr && std::find(head->prerequisites.begin(), head->prerequisites.end(), "jabba_7_jabba") !=
+                                 head->prerequisites.end());
+    const QuestDef* space = hub.quests.find("legacy_2_runaways_space");
+    CHECK(space != nullptr && space->steps[0].kind == QuestStepKind::battle &&
+          space->steps[0].skip_to == "legacy_2_runaways_ground");
+    for (const char* run : {"legacy_2_runaways_space", "legacy_2_runaways_ground"}) {
+        const QuestDef* runaways = hub.quests.find(run);
+        CHECK(runaways != nullptr && runaways->next == std::vector<std::string>{"legacy_2_putting_it_together"});
+    }
+    std::vector<QuestProgress> runner = {{"legacy_2_remodeling", 5, 0, true}};
+    hub.quests.accept(runner, *space);
+    CHECK(hub.quests.skip(runner, "legacy_2_runaways_space").changed && runner.back().id == "legacy_2_runaways_ground");
     const QuestDef* barada = hub.quests.find("jabba_5_barada");
     CHECK(barada != nullptr && barada->steps[0].kind == QuestStepKind::use && barada->steps[0].spot_heights);
     const ItemDef* ledger = catalog.find("quest_valarian_ledger");
