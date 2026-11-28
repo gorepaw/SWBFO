@@ -300,6 +300,12 @@ struct ItemInstance {
 
 // Whether grades move an item's stats: a weapon, armor or a Deflector Shield.
 bool item_takes_grade(const ItemDef& def);
+// Clothing's grade (a Tailor's craft; dropped and sold clothing is
+// Standard): worn, stamina comes back this much faster a grade above
+// Standard, slower for Flawed; an Exceptional piece by a Couturier (its
+// "couture" json field) twice that.
+inline constexpr double clothing_grade_stamina = 0.02;
+double clothing_stamina_mult(ItemGrade grade, bool couture);
 // The grade an owned item shows: its def's Grade, else a graded item's own;
 // none (white) for anything else.
 std::optional<ItemGrade> shown_grade(const ItemDef& def, ItemGrade instance_grade);

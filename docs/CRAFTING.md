@@ -172,7 +172,7 @@ A crafted weapon, armor piece or Deflector Shield can be made at any Mk up to it
 
 ## Grades ✅
 
-A crafted weapon, armor piece or Deflector Shield rolls its grade ([DESIGN.md](DESIGN.md), Grades): Flawed, Standard, Fine or Exceptional. A craft never makes a Legendary item.
+A crafted weapon, armor piece, Deflector Shield or piece of clothing rolls its grade ([DESIGN.md](DESIGN.md), Grades): Flawed, Standard, Fine or Exceptional. A craft never makes a Legendary item. Clothing's grade is only ever a Tailor's: worn, a piece brings stamina back 2% faster a grade above Standard, 2% slower when Flawed (`clothing_stamina_mult`); clothing that drops is Standard.
 
 - **Odds:** `CraftingBook::grade_odds` places the roll's center from Flawed (0) to Exceptional (3), and spreads it as a bell (0.75 wide). The center starts at 0.3 and goes up with:
   - **materials:** +1.2 × their score, 0 to 1 (their stats, as the schematic weighs them)
@@ -210,7 +210,7 @@ A module that doesn't fit the schematic's output is refused, not wasted.
 
 ## Dyes ✅
 
-**Who:** a Tailor dyes clothing (and a bodysuit) and an Armorsmith dyes armor, at an Armor & Clothing station.
+**Who:** a Tailor dyes clothing (and a bodysuit) and an Armorsmith dyes armor, at an Armor & Clothing station; each takes its profession's licence. A Tailor's Master Dyer dyes for nothing.
 
 **What a dye is:**
 

@@ -2443,8 +2443,8 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
     } else if (t.kind == "artisan" && config_.crafting != nullptr && config_.catalog != nullptr) {
         // Crafting orders: a few of what the professions it takes orders for
         // make, brought back here. Fewer of the harder ones, paid more each;
-        // a weapon or armor sometimes at a Mk (up to the crafter's) or a grade
-        // or better, paid more for it. A stack's counted in units (300 cells).
+        // a weapon or armor sometimes at a Mk (up to the crafter's), and it or
+        // clothing at a grade or better, paid more for it. A stack's counted in units (300 cells).
         std::vector<const SchematicDef*> made;
         for (const SchematicDef& s : config_.crafting->schematics()) {
             const bool taken = std::find(artisan_order_professions.begin(), artisan_order_professions.end(),
@@ -2474,11 +2474,11 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             o.c.needed = count * per;
             o.what = std::format("{} {}", count * per, item_name(s.output_item));
             const ItemDef* def = config_.catalog->find(s.output_item);
-            if (terms && def != nullptr && item_takes_marks(*def)) {
+            if (terms && def != nullptr && (item_takes_marks(*def) || item_takes_grade(*def))) {
                 const int lv = config_.professions
                                    ? profession_standing(*config_.professions, client.professions, s.profession).level
                                    : 1;
-                const int top = craft_max_mark(lv);
+                const int top = item_takes_marks(*def) ? craft_max_mark(lv) : 0;
                 if (top > 0 && random_unit() < 0.5) {
                     o.c.min_mark = 1 + int(random_unit() * double(top)) % top;
                     o.pay *= 1.0 + 0.25 * o.c.min_mark;

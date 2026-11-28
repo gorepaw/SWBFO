@@ -85,6 +85,10 @@ struct SchematicDef {
 // Shield is made at any mark up to its crafter's level's (Mk I at 10 ... Mk X
 // at 100), costing more materials and giving more XP the higher it is.
 bool item_takes_marks(const ItemDef& def);
+// A Tailor's Lining Specialist: the Armor-Weave Lining from this level (not
+// its schematic's), two a craft.
+inline constexpr int lining_specialist_level = 25;
+inline constexpr std::string_view armor_weave_item = "mod_armor_weave";
 // A module's pull on the grade (grade_odds: 0.2 each, two at most); a
 // crafting perk's `module_grade` adds this x that a module.
 inline constexpr double module_grade_step = 0.2;

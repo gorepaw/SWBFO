@@ -573,8 +573,13 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         if (!dye_values_ok(req.dye_values)) return;
         const std::string profession = def->kind == ItemKind::armor ? "armorsmith" : "tailor";
         if (!at_station(profession, "Dyeing " + def->display_name)) return;
+        // Dyeing is a Tailor's (armor an Armorsmith's): it takes the licence.
+        // A Master Dyer's costs nothing and teaches twice as much.
+        if (!require_licence(client, profession)) return;
+        const bool master_dyer = config_.professions != nullptr &&
+                                 perk_bonus(*config_.professions, client.professions, profession, "dye_master") > 0;
         const ResourceDef* dye_stuff = nullptr;
-        if (!req.dye_values.empty()) {
+        if (!req.dye_values.empty() && !master_dyer) {
             for (const MaterialStack& st : client.materials) {
                 const ResourceDef* r = book.find_resource(st.resource_id);
                 if (r && r->category == ResourceCategory::chemical && st.amount >= dye_cost &&
@@ -595,8 +600,8 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             save_materials(client);
             ++client.crafting_rev;
             client.crafting_sync_tick = 0;
-            earn_profession_xp(client, profession, 20);
         }
+        if (!req.dye_values.empty()) earn_profession_xp(client, profession, master_dyer ? 40 : 20);
         ++client.inventory_rev;
         client.last_sync_tick = 0;
         notify(client.entity, req.dye_values.empty() ? std::format("Took the dye out of {}.", def->display_name)
@@ -610,9 +615,16 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         if (sch == nullptr) return;
         if (!at_station(sch->profession, sch->name)) return;
         if (!require_licence(client, sch->profession)) return;
+        // Its crafting perks' (docs/PERKS.md): summed by key in its profession.
+        const auto bonus = [&](std::string_view key) {
+            return config_.professions ? perk_bonus(*config_.professions, client.professions, sch->profession, key) : 0.0;
+        };
+        // (A Lining Specialist's Armor-Weave Lining: from level 25, two a craft.)
+        const bool lining = sch->output_item == armor_weave_item && bonus("lining") > 0;
+        const int required = lining ? std::min(sch->required_level, lining_specialist_level) : sch->required_level;
         const int lv = profession_level(config_.professions, client.professions, sch->profession);
-        if (lv < sch->required_level) {
-            notify(client.entity, std::format("Requires {} level {}.", sch->profession, sch->required_level));
+        if (lv < required) {
+            notify(client.entity, std::format("Requires {} level {}.", sch->profession, required));
             return;
         }
         if (sch->blueprint &&
@@ -629,10 +641,6 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         const bool speeder_mechanic = sch->profession == "droid_engineer" && sch->group == "Speeders" &&
                                       config_.professions != nullptr &&
                                       has_grant(*config_.professions, client.professions, "droid_engineer", "speeder_mechanic");
-        // Its crafting perks' (docs/PERKS.md): summed by key in its profession.
-        const auto bonus = [&](std::string_view key) {
-            return config_.professions ? perk_bonus(*config_.professions, client.professions, sch->profession, key) : 0.0;
-        };
         // Its mark: up to its crafter's level's (an Ahead of the Curve's one
         // more), costing more the higher (less with Efficient Tooling).
         int mark = 0;
@@ -743,7 +751,9 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                                 : sch->output_count > 1 ? sch->output_count
                                                         : (out_def && out_def->kind == ItemKind::ammo ? out_def->ammo_batch : 1)) *
                                (out_def && out_def->kind == ItemKind::ammo ? press : 1);
-        const int pressed = out_def && out_def->kind == ItemKind::ammo ? 1 : press;  // grenades: whole ones
+        const int pressed = (out_def && out_def->kind == ItemKind::ammo ? 1 : press) * (lining ? 2 : 1);  // grenades: whole ones
+        // A Couturier's Exceptional clothing says so (twice its bonus, worn).
+        const bool couture = out_def != nullptr && out_def->kind == ItemKind::clothing && bonus("couture") > 0;
         int extras = 0;
         for (int i = 0; i < batch; ++i) {
             const ItemGrade grade =
@@ -756,8 +766,10 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                 if (out_def != nullptr && (unit_count > 1 || out_def->kind == ItemKind::ammo)) {
                     grant_stacked_item(client, *out_def, unit_count, grade);
                 } else {
-                    client.items.push_back(store_->grant_item({0, client.character, output_id, grade, "",
-                                                               with_item_json_field("{}", "mods", mods), 1, mark}));
+                    std::string json = with_item_json_field("{}", "mods", mods);
+                    if (couture && grade >= ItemGrade::exceptional) json = with_item_json_field(json, "couture", "1");
+                    client.items.push_back(
+                        store_->grant_item({0, client.character, output_id, grade, "", json, 1, mark}));
                 }
             }
         }

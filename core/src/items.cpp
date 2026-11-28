@@ -1016,7 +1016,14 @@ ItemGrade saved_grade(std::string_view text) {
 }
 
 bool item_takes_grade(const ItemDef& def) {
-    return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield;
+    return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield ||
+           def.kind == ItemKind::clothing;
+}
+
+double clothing_stamina_mult(ItemGrade grade, bool couture) {
+    const int steps = std::clamp(int(grade), 0, int(ItemGrade::exceptional)) - int(ItemGrade::standard);
+    const double each = couture && grade >= ItemGrade::exceptional ? 2.0 * clothing_grade_stamina : clothing_grade_stamina;
+    return 1.0 + each * double(steps);
 }
 
 std::optional<ItemGrade> shown_grade(const ItemDef& def, ItemGrade instance_grade) {
@@ -1384,6 +1391,10 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
                     armor_classes.push_back(def->armor_class);
                 } else if (def->kind == ItemKind::clothing) {
                     armor_classes.emplace_back("none");
+                    // A Tailor's graded clothing: stamina back faster (or slower).
+                    const double m =
+                        clothing_stamina_mult(inst->grade, item_json_field(inst->color_json, "couture") == "1");
+                    if (m != 1.0) out.gear.push_back(Gear{def->id, slot, {{Stat::energy_restore, 0, m}}});
                 }
             }
         }

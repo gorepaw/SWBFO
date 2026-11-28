@@ -621,6 +621,11 @@ void GameServer::set_corpse_loot(uint32_t npc_entity, uint32_t owner_entity, con
                                  std::vector<net::LootItemEntry> items) {
     clear_corpse_loot(npc_entity);
     if (items.empty()) return;
+    // Clothing drops Standard: its grade is a Tailor's craft.
+    for (net::LootItemEntry& e : items) {
+        const ItemDef* def = config_.catalog ? config_.catalog->find(e.def_id) : nullptr;
+        if (def != nullptr && def->kind == ItemKind::clothing) e.grade = ItemGrade::standard;
+    }
     corpse_loots_.push_back({npc_entity, owner_entity, name, position, std::move(items)});
     corpse_loots_.back().expires = now_ + corpse_loot_seconds;
     // Already harvested where it fell (a Forager's Field Dresser).

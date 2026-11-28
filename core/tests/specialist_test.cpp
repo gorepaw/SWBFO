@@ -1266,6 +1266,122 @@ void test_armorsmith(const std::filesystem::path& root, const SpecialistBook& bo
                               what->kind == ItemKind::weapon));
 }
 
+// A Tailor (docs/PERKS.md): graded clothing's stamina; Lining Specialist's
+// two Armor-Weave Linings a craft; full-focus clothing until an Exceptional
+// piece, a Couturier's mark on it; a Master Dyer's dye costing nothing;
+// orders only a Tailor's, and no supply run to the Imperial terminal (clothing
+// and linings aren't military).
+void test_tailor(const std::filesystem::path& root, const SpecialistBook& book, const ProfessionBook& professions,
+                 const ItemCatalog& catalog) {
+    CHECK(near(clothing_stamina_mult(ItemGrade::flawed, false), 0.98, 1e-12));
+    CHECK(clothing_stamina_mult(ItemGrade::standard, true) == 1.0);
+    CHECK(near(clothing_stamina_mult(ItemGrade::fine, true), 1.02, 1e-12));
+    CHECK(near(clothing_stamina_mult(ItemGrade::exceptional, false), 1.04, 1e-12));
+    CHECK(near(clothing_stamina_mult(ItemGrade::exceptional, true), 1.08, 1e-12));
+    const ItemDef* tunic = catalog.find("cloth_shirt_tunic");
+    CHECK(tunic != nullptr && item_takes_grade(*tunic) && !item_takes_marks(*tunic));
+
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+    Heightfield ground{801, 2.0, -800, -800, std::vector<float>(801 * 801, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Tailor", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"tailor", professions.xp_for_level(85), 0}});
+    store.set_extra(rec.id, "perks:tailor",
+                    "tailor_fine_stitching,tailor_lining_specialist,tailor_master_dyer,tailor_focused_experimentation,"
+                    "tailor_couturier");
+    std::vector<MaterialStack> stocked;
+    for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 20000});
+    store.save_materials(rec.id, stocked);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.crafting = &crafting;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_crafting(&crafting, {{"Crafting Station", {0, 0, 0}, 6.0, "general"}});
+    server.set_quests(nullptr, {},
+                      {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}, {"Imperial Terminal", {600, 0, 0}, 3, "imperial"}});
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Tailor"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto held = [&](std::string_view def_id) {
+        int n = 0;
+        for (const ItemInstance& i : client.items()) n += i.def_id == def_id ? std::max(1, i.quantity) : 0;
+        return n;
+    };
+    const auto vault = [&] {
+        int64_t n = 0;
+        for (const MaterialStack& st : client.crafting().materials) n += st.amount;
+        return n;
+    };
+    const auto craft = [&](const char* id, int focus, int batch) {
+        const SchematicDef* sch = crafting.find_schematic(id);
+        CHECK(sch != nullptr);
+        if (sch == nullptr) return;
+        client.craft_item(sch->id, crafting.auto_fill(*sch, stocked, AutoFillMode::best_stat), {}, focus, batch, -1);
+        run(0.5);
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+
+    craft("sch_mod_armor_weave", 0, 1);
+    CHECK(held("mod_armor_weave") == 2);
+
+    // Full focus, ten at a time, until an Exceptional tunic.
+    const auto exceptional = [&]() -> const ItemInstance* {
+        for (const ItemInstance& i : client.items()) {
+            if (i.def_id == "cloth_shirt_tunic" && i.grade == ItemGrade::exceptional) return &i;
+        }
+        return nullptr;
+    };
+    for (int i = 0; i < 6 && exceptional() == nullptr; ++i) craft("sch_cloth_shirt_tunic", 100, 10);
+    const ItemInstance* best = exceptional();
+    CHECK(best != nullptr);
+    if (best == nullptr) return;
+    CHECK(item_json_field(best->color_json, "couture") == "1");
+
+    // Master Dyer: dyed, nothing spent.
+    const int64_t before = vault();
+    const uint64_t dyed = best->id;
+    client.dye_item(dyed, "index_color_1=5");
+    run(0.5);
+    CHECK(vault() == before);
+    const auto it = std::find_if(client.items().begin(), client.items().end(),
+                                 [&](const ItemInstance& i) { return i.id == dyed; });
+    CHECK(it != client.items().end() && item_json_field(it->color_json, "dye") == "index_color_1=5" &&
+          item_json_field(it->color_json, "couture") == "1");
+
+    bool ordered = false, supplied = false;
+    for (int i = 0; i < 40; ++i) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::contracts;
+        client.specialist_request(r);
+        run(0.3);
+        for (const Contract& c : client.specialist().offers) {
+            if (c.kind == ContractKind::craft_order) {
+                CHECK(c.profession == "tailor");
+                ordered = true;
+            }
+            supplied = supplied || c.kind == ContractKind::supply_run;
+        }
+    }
+    CHECK(ordered && !supplied);
+}
+
 // An Imperial terminal's missions (docs/PROFESSIONS.md, Faction terminals):
 // a dispatch to the other Imperial terminal, a recon held for 10 s, a Rebel
 // squad destroyed; standing with the Empire up, the Rebellion's down. A
@@ -2562,6 +2678,7 @@ int main() {
     test_salvaging(root, book, professions, catalog);
     test_weaponsmith(root, book, professions, catalog);
     test_armorsmith(root, book, professions, catalog);
+    test_tailor(root, book, professions, catalog);
     test_bounties(book, professions, catalog);
     test_doctor_heals(book, professions, catalog);
     test_smuggler(book, professions, catalog);

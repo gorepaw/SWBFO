@@ -192,7 +192,19 @@ A licence at 1; no buttons. The same crafting keys as the Weaponsmith's from 45 
 | 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Production Line**: 25% chance of one more (`extra_item`) |
 | 85 | **Masterwork Armor**: Exceptional twice as likely (`exceptional`) | **Ahead of the Curve**: one Mk above your level, Mk X from 90 (`mark_above`) |
 
-Crafting not yet given its own (Tailor, Chef, Architect):
+#### Tailor
+
+A licence at 1 (crafting clothing and dyeing it take it); no buttons. Clothing a Tailor crafts rolls a grade, and worn, each piece brings stamina back 2% faster a grade above Standard (Fine 2%, Exceptional 4%), 2% slower when Flawed (`clothing_stamina_mult`); clothing that drops or is sold is Standard. Artisan terminals take its crafting orders (clothing sometimes Fine or better) and offer its supply runs, to artisan terminals only.
+
+| Level | A | B |
+|---|---|---|
+| 1 | **Fine Stitching**: better grades (`grade` 0.15) | **Thrifty Patterns**: 20% fewer materials (`materials`) |
+| 25 | **Lining Specialist**: Armor-Weave Linings from level 25, not 50, two a craft (`lining`) | **Contract Tailor**: orders and supply runs pay 50% more (`order_pay`) |
+| 45 | **Master Dyer**: dyeing costs no Chemical, twice the experience (`dye_master`) | **Production Line**: 25% chance of one more (`extra_item`) |
+| 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Seasoned Tailor**: 25% more Tailor experience |
+| 85 | **Masterwork Clothing**: Exceptional twice as likely (`exceptional`) | **Couturier**: Exceptional clothing you craft gives twice its bonus, 8% a piece (`couture`, the piece's `"couture"` json field) |
+
+Crafting not yet given its own (Chef, Architect):
 
 | Level | A | B |
 |---|---|---|

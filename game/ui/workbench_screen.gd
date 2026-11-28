@@ -142,6 +142,14 @@ func _slot_need(sch: Dictionary, amount: int, mark: int) -> int:
 			clampf(1.0 - _bonus(prof, "focus_cost"), 0.0, 1.0)) * _material_mult(prof) - 0.000001))
 
 
+# The level a schematic takes (a Lining Specialist's Armor-Weave Lining: 25).
+func _req_level(sch: Dictionary) -> int:
+	var req := int(sch.get("required_level", 1))
+	if str(sch.get("output_item", "")) == "mod_armor_weave" and _bonus(str(sch.get("profession", "")), "lining") > 0.0:
+		req = mini(req, 25)
+	return req
+
+
 # The highest Mk a profession can craft (an Ahead of the Curve's one more).
 func _prof_top_mark(prof: String) -> int:
 	return _top_mark(_prof_level(prof), roundi(_bonus(prof, "mark_above")))
@@ -437,7 +445,7 @@ func _paint_workbench(rect: Rect2) -> void:
 		button(pin_r, "*" if pinned else "-", "pin:" + sid, pinned)
 		var main_r := Rect2(pin_r.end.x + 4 * u, row.position.y, row.size.x - 32 * u, row.size.y)
 		region(main_r, "sch:" + sid)
-		var req := int(s.get("required_level", 1))
+		var req := _req_level(s)
 		var lv := _prof_level(str(s.get("profession", "")))
 		text("gamefont_tiny", str(s.get("name", sid)), main_r.position + Vector2(4, 3) * u, "Left",
 				ACCENT if sel else (TEXT if lv >= req else DIM))
@@ -455,7 +463,7 @@ func _paint_workbench(rect: Rect2) -> void:
 	text("gamefont_medium", str(sch.get("name", "")), Vector2(cx, cy), "Left", ACCENT)
 	cy += 24 * u
 	var prof := str(sch.get("profession", ""))
-	var req := int(sch.get("required_level", 1))
+	var req := _req_level(sch)
 	var lv := _prof_level(prof)
 	text("gamefont_tiny", "%s (Lv %d / Req %d)   +%d XP" % [prof.capitalize(), lv, req, int(sch.get("base_xp", 60))],
 			Vector2(cx, cy), "Left", GOOD if lv >= req else BAD)
