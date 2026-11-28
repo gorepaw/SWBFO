@@ -826,6 +826,8 @@ private:
     void finish_channel(Client& client);
     // A wreck mission's salvaging done: its haul, and the mission complete.
     void finish_wreck(Client& client, uint64_t contract);
+    // Whether an item counts toward a crafting order or supply run (its Mk and grade).
+    bool order_counts(const Client& client, const Contract& c, const ItemInstance& inst) const;
     // A Salvager's Treasure in the Trash: one salvage in 10 turns up a module.
     void salvage_treasure(Client& client);
     void give_effect(Client& client, TimedEffect effect);

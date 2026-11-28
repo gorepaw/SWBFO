@@ -151,16 +151,21 @@ bool item_takes_marks(const ItemDef& def) {
     return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield;
 }
 
-int craft_max_mark(int crafter_level) { return std::clamp(crafter_level / 10, 0, max_mark); }
-
-int mark_material_amount(int amount, int mark) {
-    return int(std::ceil(double(amount) * (1.0 + 0.25 * double(clamp_mark(mark))) - 1e-9));
+int craft_max_mark(int crafter_level, int above) {
+    return std::clamp(crafter_level / 10 + std::max(0, above), 0, max_mark);
 }
 
-double focus_material_mult(int focus_pct) { return 1.0 + 9.0 * double(std::clamp(focus_pct, 0, 100)) / 100.0; }
+int mark_material_amount(int amount, int mark, double per_mark) {
+    return int(std::ceil(double(amount) * (1.0 + std::max(0.0, per_mark) * double(clamp_mark(mark))) - 1e-9));
+}
 
-int craft_material_amount(int amount, int mark, int focus_pct) {
-    return int(std::ceil(double(mark_material_amount(amount, mark)) * focus_material_mult(focus_pct) - 1e-9));
+double focus_material_mult(int focus_pct, double scale) {
+    return 1.0 + 9.0 * std::clamp(scale, 0.0, 1.0) * double(std::clamp(focus_pct, 0, 100)) / 100.0;
+}
+
+int craft_material_amount(int amount, int mark, int focus_pct, double per_mark, double focus_scale) {
+    return int(std::ceil(double(mark_material_amount(amount, mark, per_mark)) * focus_material_mult(focus_pct, focus_scale) -
+                         1e-9));
 }
 
 int64_t mark_craft_xp(int64_t base_xp, int mark) {
@@ -472,7 +477,7 @@ ExperimentOdds CraftingBook::grade_odds(double material_score, int crafter_level
 
 CraftPreview CraftingBook::preview_craft(const SchematicDef& schematic, std::span<const std::string> resource_ids,
                                          int enhancement_count, int crafter_level, uint8_t focus_pct,
-                                         double grade_bonus, double exceptional_mult) const {
+                                         double grade_bonus, double exceptional_mult, double focus_scale) const {
     double weighted_sum = 0.0;
     double weight_total = 0.0;
     for (size_t i = 0; i < schematic.slots.size(); ++i) {
@@ -493,7 +498,7 @@ CraftPreview CraftingBook::preview_craft(const SchematicDef& schematic, std::spa
     }
     CraftPreview out;
     out.material_score = weight_total > 0.0 ? weighted_sum / weight_total : 0.5;
-    out.material_mult = focus_material_mult(focus_pct);
+    out.material_mult = focus_material_mult(focus_pct, focus_scale);
     out.odds = grade_odds(out.material_score, crafter_level, enhancement_count, focus_pct, grade_bonus, exceptional_mult);
     return out;
 }

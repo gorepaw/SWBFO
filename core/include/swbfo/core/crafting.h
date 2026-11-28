@@ -85,13 +85,22 @@ struct SchematicDef {
 // Shield is made at any mark up to its crafter's level's (Mk I at 10 ... Mk X
 // at 100), costing more materials and giving more XP the higher it is.
 bool item_takes_marks(const ItemDef& def);
-int craft_max_mark(int crafter_level);
-int mark_material_amount(int amount, int mark);    // amount x (1 + 0.25 a mark), rounded up
+// A module's pull on the grade (grade_odds: 0.2 each, two at most); a
+// crafting perk's `module_grade` adds this x that a module.
+inline constexpr double module_grade_step = 0.2;
+// (`above`: marks past the level's, a Weaponsmith's Ahead of the Curve.)
+int craft_max_mark(int crafter_level, int above = 0);
+// amount x (1 + per_mark a mark), rounded up (per_mark: 0.25, less with a
+// crafting perk's `mark_cost`).
+inline constexpr double mark_material_step = 0.25;
+int mark_material_amount(int amount, int mark, double per_mark = mark_material_step);
 // Experimentation Focus (docs/CRAFTING.md, Grades): 0..100%, better odds of a
-// better grade for more materials, up to 10x at 100%.
-double focus_material_mult(int focus_pct);  // 1 + 9 x focus
+// better grade for more materials, up to 10x at 100% (scale: what's left of
+// the extra after a crafting perk's `focus_cost`).
+double focus_material_mult(int focus_pct, double scale = 1.0);  // 1 + 9 x focus x scale
 // A slot's materials for a craft: its amount, for its mark and focus, rounded up.
-int craft_material_amount(int amount, int mark, int focus_pct);
+int craft_material_amount(int amount, int mark, int focus_pct, double per_mark = mark_material_step,
+                          double focus_scale = 1.0);
 int64_t mark_craft_xp(int64_t base_xp, int mark);  // x (1 + 0.15 a mark)
 
 // Dyes (docs/CRAFTING.md): an owned piece's colors, its model's customization
@@ -175,9 +184,11 @@ public:
     // times that, the rest scaled to fit (Masterwork: 2).
     static ExperimentOdds grade_odds(double material_score, int crafter_level, int enhancement_count, int focus_pct,
                                      double grade_bonus = 0.0, double exceptional_mult = 1.0);
+    // (focus_scale: focus_material_mult's, for material_mult.)
     CraftPreview preview_craft(const SchematicDef& schematic, std::span<const std::string> resource_ids,
                                int enhancement_count, int crafter_level, uint8_t focus_pct,
-                               double grade_bonus = 0.0, double exceptional_mult = 1.0) const;
+                               double grade_bonus = 0.0, double exceptional_mult = 1.0,
+                               double focus_scale = 1.0) const;
     // A craft's grade for a 0..1 roll (Flawed to Exceptional).
     static ItemGrade roll_craft_grade(const CraftPreview& preview, double unit_roll);
 

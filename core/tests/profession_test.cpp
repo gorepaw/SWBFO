@@ -214,7 +214,7 @@ void test_training() {
         CHECK(survey && survey->chooses() && survey->first_perk_level == 1 && survey->pool == PerkPool::noncombat);
         CHECK(smith && smith->chooses() && smith->first_perk_level == 1 && smith->pool == PerkPool::noncombat);
         // (Those not yet given their own perks: a Bonus each.)
-        for (const char* id : {"weaponsmith", "armorsmith", "tailor", "chef", "architect"}) {
+        for (const char* id : {"armorsmith", "tailor", "chef", "architect"}) {
             const ProfessionDef* def = book.find(id);
             CHECK(def && def->perks.size() == 10);
             for (const ProfessionPerkDef& perk : def->perks) CHECK(perk.bonuses.size() == 1);
@@ -231,7 +231,7 @@ void test_training() {
         CHECK(has_grant(book, gatherer, "surveying", "rich_veins"));
         CHECK(perk_bonus(book, gatherer, "foraging", "yield") == 0.0);
         CHECK(perks_learned(book, gatherer, PerkPool::noncombat) == 3 && perks_learned(book, gatherer, PerkPool::combat) == 0);
-        const std::vector<std::string> ids{"wsmith_weapon_experimentation", "wsmith_master_experimenter"};
+        const std::vector<std::string> ids{"wsmith_weapon_experimentation", "asmith_armor_experimentation"};
         CHECK(std::abs(perk_bonus(book, std::span<const std::string>(ids), "grade") - 0.3) < 1e-9);
         // Doctor's first tier is its licence too.
         const ProfessionDef* doc = book.find("doctor");

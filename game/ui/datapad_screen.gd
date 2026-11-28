@@ -392,8 +392,8 @@ func _paint_contracts(body: Rect2) -> void:
 		text("gamefont_tiny", str(c.get("title", "")), Vector2(rect.position.x + 8 * u, y + 3 * u), "Left", ACCENT)
 		var detail := "%d cr  ·  %s XP  ·  %d min left" % [int(c.get("reward", 0)), str(c.get("profession", "")).capitalize(),
 				ceili(float(c.get("expires_in", 0.0)) / 60.0)]
-		if str(c.get("kind", "")) == "craft_order":
-			detail += "  ·  %d / %d made" % [int(c.get("progress", 0.0)), int(c.get("needed", 0.0))]
+		if str(c.get("kind", "")) in ["craft_order", "supply_run"]:
+			detail += "  ·  %d / %d held" % [int(c.get("progress", 0.0)), int(c.get("needed", 0.0))]
 		elif str(c.get("kind", "")) == "faction_recon":
 			detail = "%d cr  ·  faction standing  ·  %d min left  ·  %d / %d s held" % [int(c.get("reward", 0)),
 					ceili(float(c.get("expires_in", 0.0)) / 60.0), int(c.get("progress", 0.0)), int(c.get("needed", 0.0))]

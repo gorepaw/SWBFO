@@ -128,9 +128,23 @@ func _material_mult(prof: String) -> float:
 	return mult
 
 
+# A crafting profession's perks' bonus by key (core perk_bonus): Efficient
+# Tooling's mark_cost, Focused Experimentation's focus_cost, Ahead of the
+# Curve's mark_above.
+func _bonus(prof: String, key: String) -> float:
+	return float(store.perk_bonus(perks.get(prof, PackedStringArray()), key)) if store != null else 0.0
+
+
 # What a slot takes with its mark, focus and the crafter's perks.
 func _slot_need(sch: Dictionary, amount: int, mark: int) -> int:
-	return maxi(1, ceili(_craft_amount(amount, mark, _focus(sch)) * _material_mult(str(sch.get("profession", ""))) - 0.000001))
+	var prof := str(sch.get("profession", ""))
+	return maxi(1, ceili(_craft_amount(amount, mark, _focus(sch), maxf(0.0, 0.25 - _bonus(prof, "mark_cost")),
+			clampf(1.0 - _bonus(prof, "focus_cost"), 0.0, 1.0)) * _material_mult(prof) - 0.000001))
+
+
+# The highest Mk a profession can craft (an Ahead of the Curve's one more).
+func _prof_top_mark(prof: String) -> int:
+	return _top_mark(_prof_level(prof), roundi(_bonus(prof, "mark_above")))
 
 
 func _prof_level(id: String) -> int:
@@ -237,20 +251,20 @@ func _current_schematic() -> Dictionary:
 	return {}
 
 
-# Mk tiers (core crafting.h): up to the crafter's level's, a quarter more
-# materials a mark.
-static func _top_mark(level: int) -> int:
-	return clampi(level / 10, 0, NUMERALS.size() - 1)
+# Mk tiers (core crafting.h): up to the crafter's level's (and `above`), a
+# quarter more materials a mark (per_mark, less with Efficient Tooling).
+static func _top_mark(level: int, above: int = 0) -> int:
+	return clampi(level / 10 + maxi(0, above), 0, NUMERALS.size() - 1)
 
 
-static func _mark_amount(amount: int, mark: int) -> int:
-	return ceili(amount * (1.0 + 0.25 * mark) - 0.000001)
+static func _mark_amount(amount: int, mark: int, per_mark: float = 0.25) -> int:
+	return ceili(amount * (1.0 + per_mark * mark) - 0.000001)
 
 
 # A slot's materials at a mark and Experimentation Focus (core
-# craft_material_amount): focus takes up to 10x.
-static func _craft_amount(amount: int, mark: int, focus: int) -> int:
-	return ceili(_mark_amount(amount, mark) * (1.0 + 9.0 * clampi(focus, 0, 100) / 100.0) - 0.000001)
+# craft_material_amount): focus takes up to 10x (focus_scale of the extra).
+static func _craft_amount(amount: int, mark: int, focus: int, per_mark: float = 0.25, focus_scale: float = 1.0) -> int:
+	return ceili(_mark_amount(amount, mark, per_mark) * (1.0 + 9.0 * focus_scale * clampi(focus, 0, 100) / 100.0) - 0.000001)
 
 
 # The focus a craft uses: none for an output without a grade to better (the
@@ -267,7 +281,7 @@ static func _mark_name(mark: int) -> String:
 func _current_mark(sch: Dictionary) -> int:
 	if not bool(sch.get("marks", false)):
 		return 0
-	var top := _top_mark(_prof_level(str(sch.get("profession", ""))))
+	var top := _prof_top_mark(str(sch.get("profession", "")))
 	return top if _mark < 0 else mini(_mark, top)
 
 
@@ -451,7 +465,7 @@ func _paint_workbench(rect: Rect2) -> void:
 		cy += 18 * u
 	var mark := _current_mark(sch)
 	if bool(sch.get("marks", false)):
-		var top := _top_mark(lv)
+		var top := _prof_top_mark(prof)
 		text("gamefont_tiny", "Tier:", Vector2(cx, cy + 3 * u), "Left", DIM)
 		button(Rect2(cx + 40 * u, cy, 24 * u, 20 * u), "-", "mark:-1", false, false, mark > 0)
 		text("gamefont_small", _mark_name(mark), Vector2(cx + 100 * u, cy + 1 * u), "Center", ACCENT)
@@ -832,7 +846,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_sch_scroll = 0
 	elif id.begins_with("mark:"):
 		var sch := _current_schematic()
-		var top := _top_mark(_prof_level(str(sch.get("profession", ""))))
+		var top := _prof_top_mark(str(sch.get("profession", "")))
 		_mark = clampi(_current_mark(sch) + int(id.substr(5)), 0, top)
 		_auto_fill("best_stat")
 	elif id.begins_with("dyeitem:"):

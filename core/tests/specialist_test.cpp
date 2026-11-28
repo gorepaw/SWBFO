@@ -704,7 +704,8 @@ void test_surveying(const std::filesystem::path& root, const SpecialistBook& boo
     };
     run(1.0);
     CHECK(client.status() == GameClient::Status::connected);
-    // A survey mission from the terminal: a master's asks for 85%.
+    // A survey mission from the terminal: a master's asks for 85% (less if
+    // the kind's richest peak is poorer).
     net::SpecialistRequest ask;
     ask.action = net::SpecialistRequest::contracts;
     client.specialist_request(ask);
@@ -716,7 +717,7 @@ void test_surveying(const std::filesystem::path& root, const SpecialistBook& boo
     CHECK(surveys.size() == 2);
     if (surveys.empty()) return;
     const Contract mission = surveys[0];
-    CHECK(mission.profession == "surveying" && near(mission.needed, 0.85, 1e-3) && mission.reward > 0);
+    CHECK(mission.profession == "surveying" && mission.needed <= 0.85 + 1e-9 && mission.needed >= 0.2 && mission.reward > 0);
     const auto cat = resource_category_from_name(mission.item);
     CHECK(cat.has_value() && *cat != ResourceCategory::flora);
     if (!cat) return;
@@ -751,7 +752,7 @@ void test_surveying(const std::filesystem::path& root, const SpecialistBook& boo
             peak = &r;
         }
     }
-    CHECK(peak != nullptr && best >= 0.85);
+    CHECK(peak != nullptr && best >= mission.needed);
     if (peak == nullptr) return;
     move_to(peak->peak_x, peak->peak_z);
     const int64_t credits = client.player_status().credits;
@@ -1001,6 +1002,179 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     run(5.0);
     CHECK(client.specialist().contracts.empty());
     CHECK(client.player_status().credits > credits && vault() > before);
+}
+
+// A Weaponsmith (docs/PERKS.md): the crafting keys' arithmetic; Ammo Press
+// (a C-22 and ammunition doubled), Focused Experimentation and Ahead of the
+// Curve (Mk IX at 85) at a crafting station; a crafting order at a Mk or grade
+// only taking what meets it; a supply run handed in at the far terminal.
+void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& book, const ProfessionBook& professions,
+                      const ItemCatalog& catalog) {
+    CHECK(craft_material_amount(10, 4, 0) == 20 && craft_material_amount(10, 4, 0, 0.15) == 16);
+    CHECK(std::abs(focus_material_mult(100, 0.5) - 5.5) < 1e-9 && std::abs(focus_material_mult(100) - 10.0) < 1e-9);
+    CHECK(craft_max_mark(85) == 8 && craft_max_mark(85, 1) == 9 && craft_max_mark(100, 1) == max_mark);
+    const std::vector<std::string> ids{"wsmith_ammo_press", "wsmith_gunsmiths_modules", "wsmith_efficient_tooling",
+                                       "wsmith_focused_experimentation", "wsmith_ahead_of_the_curve"};
+    const std::span<const std::string> known(ids);
+    CHECK(perk_bonus(professions, known, "ammo_batch") == 1.0 && perk_bonus(professions, known, "module_grade") == 1.0);
+    CHECK(std::abs(perk_bonus(professions, known, "mark_cost") - 0.1) < 1e-9);
+    CHECK(perk_bonus(professions, known, "focus_cost") == 0.5 && perk_bonus(professions, known, "mark_above") == 1.0);
+    // Two modules pulling twice: better odds of Exceptional.
+    CHECK(CraftingBook::grade_odds(0.5, 50, 2, 0, 2 * module_grade_step).exceptional >
+          CraftingBook::grade_odds(0.5, 50, 2, 0).exceptional);
+
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+    Heightfield ground{801, 2.0, -800, -800, std::vector<float>(801 * 801, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Gunsmith", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"weaponsmith", professions.xp_for_level(85), 0}});
+    store.set_extra(rec.id, "perks:weaponsmith",
+                    "wsmith_thrifty_gunsmith,wsmith_ammo_press,wsmith_gunsmiths_modules,wsmith_focused_experimentation,"
+                    "wsmith_ahead_of_the_curve");
+    std::vector<MaterialStack> stocked;
+    for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 5000});
+    store.save_materials(rec.id, stocked);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.crafting = &crafting;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_crafting(&crafting, {{"Crafting Station", {0, 0, 0}, 6.0, "general"}});
+    server.set_quests(nullptr, {},
+                      {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}, {"Far Artisan Terminal", {600, 0, 0}, 3, "artisan"}});
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Gunsmith"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto held = [&](std::string_view def_id) {
+        int n = 0;
+        for (const ItemInstance& i : client.items()) {
+            if (i.def_id == def_id) n += std::max(1, i.quantity);
+        }
+        return n;
+    };
+    const auto vault = [&] {
+        int64_t n = 0;
+        for (const MaterialStack& st : client.crafting().materials) n += st.amount;
+        return n;
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+
+    // Ammo Press: a C-22 comes out two, 100 cells come out 200.
+    const auto craft = [&](const char* id, int focus, int mark) {
+        const SchematicDef* sch = crafting.find_schematic(id);
+        CHECK(sch != nullptr);
+        if (sch == nullptr) return;
+        client.craft_item(sch->id, crafting.auto_fill(*sch, stocked, AutoFillMode::best_stat), {}, focus, 1, mark);
+        run(0.5);
+    };
+    const int grenades = held("wp_grenade_c22");  // (a new character's own)
+    craft("sch_wp_grenade_c22", 0, 0);
+    CHECK(held("wp_grenade_c22") == grenades + 2);
+    craft("sch_ammo_tibanna_burning", 0, 0);
+    CHECK(held("ammo_tibanna_burning") == 200);
+    // Ahead of the Curve: Mk IX at 85, not Mk X. Full focus at half the
+    // extra (5.5x), Thrifty's 20% off: a D-18's 4 mineral and 2 gas at Mk IX
+    // are 58 and 32.
+    craft("sch_wp_pistol_d18", 0, 10);
+    CHECK(held("wp_pistol_d18") == 0);
+    const int64_t before = vault();
+    craft("sch_wp_pistol_d18", 100, 9);
+    CHECK(held("wp_pistol_d18") == 1);
+    CHECK(std::any_of(client.items().begin(), client.items().end(),
+                      [](const ItemInstance& i) { return i.def_id == "wp_pistol_d18" && i.mark == 9; }));
+    CHECK(before - vault() == 58 + 32);
+
+    // Orders: one asking a Mk (and no grade) or better, asked for again until one does.
+    const auto ask = [&] {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::contracts;
+        client.specialist_request(r);
+        run(0.3);
+    };
+    const auto accept = [&](const Contract& c) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::contract_accept;
+        r.amount = int64_t(c.id);
+        client.specialist_request(r);
+        run(0.5);
+    };
+    // (Offers are drawn afresh each time they're asked for: one is taken from
+    // the batch it came in.)
+    const auto find_offer = [&](const auto& wanted) -> std::optional<Contract> {
+        for (int i = 0; i < 80; ++i) {
+            ask();
+            for (const Contract& c : client.specialist().offers) {
+                if (c.kind == ContractKind::craft_order || c.kind == ContractKind::supply_run) {
+                    CHECK(c.profession == "weaponsmith");  // (the one it's trained in)
+                }
+                if (wanted(c)) return c;
+            }
+        }
+        return std::nullopt;
+    };
+    // (Not the D-18: the Mk IX one above would count.)
+    const std::optional<Contract> order = find_offer([](const Contract& c) {
+        return c.kind == ContractKind::craft_order && c.title.find("Mk") != std::string::npos &&
+               c.title.find("Fine") == std::string::npos && c.item != "wp_pistol_d18";
+    });
+    CHECK(order.has_value());
+    if (!order) return;
+    // Making enough of an order's item, at a Mk.
+    const auto make = [&](const Contract& c, int mark) {
+        const auto sch = std::find_if(crafting.schematics().begin(), crafting.schematics().end(),
+                                      [&](const SchematicDef& s) { return s.output_item == c.item && !s.blueprint; });
+        CHECK(sch != crafting.schematics().end());
+        if (sch == crafting.schematics().end()) return;
+        const ItemDef* def = catalog.find(c.item);
+        const bool ordnance = def && (def->kind == ItemKind::ammo || def->archetype == WeaponArchetype::grenade);
+        const int per = std::max(1, sch->output_count) * (ordnance ? 2 : 1);
+        const int batch = (int(c.needed) + per - 1) / per;
+        client.craft_item(sch->id, crafting.auto_fill(*sch, stocked, AutoFillMode::best_stat), {}, 0, batch, mark);
+        run(0.5);
+    };
+    // Mk 0 ones don't count toward a Mk order...
+    accept(*order);
+    make(*order, 0);
+    CHECK(client.specialist().contracts.size() == 1 && client.specialist().contracts[0].progress == 0);
+    // ... Mk IX ones do (an order asks at most the crafter's own top, Mk VIII).
+    int64_t credits = client.player_status().credits;
+    make(*order, 9);
+    run(1.0);
+    CHECK(client.specialist().contracts.empty() && client.player_status().credits > credits);
+
+    // The supply run: held at the near terminal isn't enough; at the far one, handed over.
+    const std::optional<Contract> supply =
+        find_offer([](const Contract& c) { return c.kind == ContractKind::supply_run; });
+    CHECK(supply.has_value());
+    if (!supply) return;
+    CHECK(supply->target_name == "Far Artisan Terminal" && supply->reward > 0);
+    accept(*supply);
+    make(*supply, -1);
+    run(0.5);
+    CHECK(client.specialist().contracts.size() == 1);
+    CHECK(client.specialist().contracts[0].progress >= client.specialist().contracts[0].needed);
+    credits = client.player_status().credits;
+    MoveState s = *server.state_of(client.entity_id());
+    s.position = {600, 0, 0};
+    server.set_state(client.entity_id(), s);
+    run(1.0);
+    CHECK(client.specialist().contracts.empty() && client.player_status().credits > credits);
 }
 
 // An Imperial terminal's missions (docs/PROFESSIONS.md, Faction terminals):
@@ -2297,6 +2471,7 @@ int main() {
     test_faction_missions(book, professions, catalog);
     test_foraging(root, book, professions, catalog);
     test_salvaging(root, book, professions, catalog);
+    test_weaponsmith(root, book, professions, catalog);
     test_bounties(book, professions, catalog);
     test_doctor_heals(book, professions, catalog);
     test_smuggler(book, professions, catalog);

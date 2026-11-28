@@ -2442,31 +2442,115 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
         }
     } else if (t.kind == "artisan" && config_.crafting != nullptr && config_.catalog != nullptr) {
         // Crafting orders: a few of what the professions it takes orders for
-        // make, brought back here. Fewer of the harder ones, paid more each.
+        // make, brought back here. Fewer of the harder ones, paid more each;
+        // a weapon or armor sometimes at a Mk (up to the crafter's) or a grade
+        // or better, paid more for it. A stack's counted in units (300 cells).
         std::vector<const SchematicDef*> made;
         for (const SchematicDef& s : config_.crafting->schematics()) {
             const bool taken = std::find(artisan_order_professions.begin(), artisan_order_professions.end(),
                                          s.profession) != artisan_order_professions.end();
             if (taken && !s.blueprint && config_.catalog->find(s.output_item) != nullptr) made.push_back(&s);
         }
+        // (The ones of a profession it can pay you in, if you're trained in any.)
+        if (config_.professions != nullptr) {
+            const auto trained = [&](const SchematicDef* s) {
+                return profession_standing(*config_.professions, client.professions, s->profession).trained >= 1;
+            };
+            if (std::any_of(made.begin(), made.end(), trained)) {
+                std::erase_if(made, [&](const SchematicDef* s) { return !trained(s); });
+            }
+        }
+        const std::vector<const SchematicDef*> makeable = made;
+        struct Order {
+            Contract c;
+            double pay = 1.0;
+            std::string what;  // "2 E-11 Blaster Rifle (Mk III or better)"
+        };
+        const auto order_of = [&](const SchematicDef& s, int count, bool terms) {
+            Order o;
+            o.c.profession = s.profession;
+            o.c.item = s.output_item;
+            const int per = std::max(1, s.output_count);
+            o.c.needed = count * per;
+            o.what = std::format("{} {}", count * per, item_name(s.output_item));
+            const ItemDef* def = config_.catalog->find(s.output_item);
+            if (terms && def != nullptr && item_takes_marks(*def)) {
+                const int lv = config_.professions
+                                   ? profession_standing(*config_.professions, client.professions, s.profession).level
+                                   : 1;
+                const int top = craft_max_mark(lv);
+                if (top > 0 && random_unit() < 0.5) {
+                    o.c.min_mark = 1 + int(random_unit() * double(top)) % top;
+                    o.pay *= 1.0 + 0.25 * o.c.min_mark;
+                }
+                if (item_takes_grade(*def) && !def->grade && random_unit() < 0.35) {
+                    o.c.min_grade = int(ItemGrade::fine);
+                    o.pay *= 1.5;
+                }
+                if (o.c.min_mark > 0 || o.c.min_grade > 0) {
+                    o.what += std::format(" ({}{}{})", o.c.min_mark > 0 ? mark_name(o.c.min_mark) + " or better" : "",
+                                          o.c.min_mark > 0 && o.c.min_grade > 0 ? ", " : "",
+                                          o.c.min_grade > 0 ? "Fine or better" : "");
+                }
+            }
+            return o;
+        };
         for (size_t i = 0; i < 3 && !made.empty(); ++i) {
             const size_t k = size_t(random_unit() * double(made.size())) % made.size();
             const SchematicDef& s = *made[k];
             const int tier = std::clamp(s.required_level / 25 + 1, 1, 5);
             const int count = std::max(1, 4 - tier);
-            Contract c;
+            Order o = order_of(s, count, true);
+            Contract& c = o.c;
             c.kind = ContractKind::craft_order;
-            c.profession = s.profession;
-            c.item = s.output_item;
             c.target_name = t.name;
             c.waypoint = t.position;
             c.radius = t.radius + 2;
-            c.needed = count;
-            c.title = std::format("Crafting order: {} {} for {}", count, item_name(s.output_item), t.name);
-            c.reward = contract_reward(c.kind, tier, 0) * count;
+            c.title = std::format("Crafting order: {} for {}", o.what, t.name);
+            c.reward = int64_t(double(contract_reward(c.kind, tier, 0) * count) * o.pay);
             c.xp = s.base_xp * count;
             spec.offers.push_back(dressed(c));
             made.erase(made.begin() + std::ptrdiff_t(k));
+        }
+        // A supply run: a few of what one of them makes, carried to another
+        // town's artisan terminal on this planet (weapons perhaps to a faction's
+        // terminal, one whose side doesn't hate you), paid by the distance.
+        if (!makeable.empty()) {
+            const SchematicDef& s = *makeable[size_t(random_unit() * double(makeable.size())) % makeable.size()];
+            const ItemDef* def = config_.catalog->find(s.output_item);
+            const bool weapon = def != nullptr && def->kind == ItemKind::weapon;
+            const TownArea* here = town_at(t.position);
+            std::vector<const net::MissionTerminal*> dests;
+            for (const net::MissionTerminal& o : mission_terminals_) {
+                const bool garrison = o.kind == "imperial" || o.kind == "rebel";
+                if (&o == &t || (o.kind != "artisan" && !(garrison && weapon))) continue;
+                if (flat_distance(o.position, t.position) < supply_run_distance || (here && town_at(o.position) == here)) {
+                    continue;
+                }
+                if (garrison) {
+                    const auto standing = client.reputation.find(normalize_faction(o.kind));
+                    if (reputation_tier(standing == client.reputation.end() ? 0 : standing->second) == RepTier::hated) continue;
+                }
+                dests.push_back(&o);
+            }
+            if (!dests.empty()) {
+                const net::MissionTerminal& to = *dests[size_t(random_unit() * double(dests.size())) % dests.size()];
+                const int tier = std::clamp(s.required_level / 25 + 1, 1, 5);
+                const int count = std::max(1, 3 - tier);
+                const double d = flat_distance(to.position, t.position);
+                Order o = order_of(s, count, false);
+                Contract& c = o.c;
+                c.kind = ContractKind::supply_run;
+                c.target_name = to.name;
+                c.waypoint = to.position;
+                c.radius = to.radius + 2;
+                c.tier = tier;
+                const TownArea* there = town_at(to.position);
+                c.title = std::format("Supply run: {} to {}{}", o.what, to.name, there ? " in " + there->name : std::string());
+                c.reward = contract_reward(c.kind, tier, d) * count;
+                c.xp = s.base_xp * count + int64_t(d / 20);
+                spec.offers.push_back(dressed(c));
+            }
         }
         // Survey missions (Surveying, and Foraging's flora): a resource kind,
         // at a concentration that climbs with the gatherer's level, out past the town.
@@ -2487,6 +2571,12 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.profession = flora ? "foraging" : "surveying";
             c.item = std::string(resource_category_name(cat));
             c.needed = std::min(0.9, 0.35 + 0.1 * tier);
+            // (No richer than the kind's richest peak: a whole percent under it.)
+            double richest = 0.0;
+            for (const ResourceDef& r : config_.crafting->resources()) {
+                if (r.category == cat) richest = std::max(richest, config_.crafting->concentration_at(r, r.peak_x, r.peak_z));
+            }
+            if (richest > 0.0) c.needed = std::max(0.2, std::min(c.needed, std::floor(richest * 100.0 - 1.0) / 100.0));
             c.waypoint = t.position;
             c.radius = survey_mission_distance;
             c.target_name = t.name;
@@ -2667,6 +2757,13 @@ void GameServer::earn_faction_standing(Client& client, const std::string& factio
     client.last_sync_tick = 0;
 }
 
+// Whether an item counts toward a crafting order or a supply run: its item,
+// held (not in a loadout), at the order's Mk and grade or better.
+bool GameServer::order_counts(const Client& client, const Contract& c, const ItemInstance& inst) const {
+    return inst.def_id == c.item && clamp_mark(inst.mark) >= c.min_mark && int(inst.grade) >= c.min_grade &&
+           !item_equipped_in_loadouts(client.char_loadouts, inst.id);
+}
+
 void GameServer::update_contracts(Client& client) {
     SpecialistState& spec = client.spec;
     const ProfessionBook* professions = config_.professions;
@@ -2739,13 +2836,12 @@ void GameServer::update_contracts(Client& client) {
             done = c.progress >= c.needed - 1e-9;
         } else if (c.kind == ContractKind::faction_dispatch) {
             done = client.life == Life::alive && flat_distance(client.state.position, c.waypoint) <= c.radius;
-        } else if (c.kind == ContractKind::craft_order) {
-            // How many of its item are held (not in a loadout); handed in at the terminal.
+        } else if (c.kind == ContractKind::craft_order || c.kind == ContractKind::supply_run) {
+            // How many of its item are held (not in a loadout; its Mk and grade
+            // or better); handed in at the terminal (a supply run's: the far one).
             int have = 0;
             for (const ItemInstance& inst : client.items) {
-                if (inst.def_id == c.item && !item_equipped_in_loadouts(client.char_loadouts, inst.id)) {
-                    have += std::max(1, inst.quantity);
-                }
+                if (order_counts(client, c, inst)) have += std::max(1, inst.quantity);
             }
             const double held = std::min(double(have), c.needed);
             if (held != c.progress) {
@@ -2780,12 +2876,12 @@ void GameServer::update_contracts(Client& client) {
                 why = std::format("you aren't a trained {}", def ? def->name : c.profession);
             }
         }
-        if (done && c.kind == ContractKind::craft_order && store_ != nullptr) {
+        if (done && (c.kind == ContractKind::craft_order || c.kind == ContractKind::supply_run) && store_ != nullptr) {
             // The order's items handed over (a stack only in part, if that's enough).
             int left = int(c.needed);
             for (const ItemInstance& inst : std::vector<ItemInstance>(client.items)) {
                 if (left <= 0) break;
-                if (inst.def_id != c.item || item_equipped_in_loadouts(client.char_loadouts, inst.id)) continue;
+                if (!order_counts(client, c, inst)) continue;
                 const int q = std::max(1, inst.quantity);
                 if (q > left) {
                     store_->update_item_quantity(inst.id, q - left);
@@ -2809,7 +2905,7 @@ void GameServer::update_contracts(Client& client) {
             client.crafting_sync_tick = 0;
         }
         if (done && (c.kind == ContractKind::craft_order || c.kind == ContractKind::survey || c.kind == ContractKind::harvest ||
-                     c.kind == ContractKind::salvage_site)) {
+                     c.kind == ContractKind::salvage_site || c.kind == ContractKind::supply_run)) {
             c.reward = order_pay(client, c.profession, c.reward);  // an artisan's order_pay perks
         }
         if (done) {

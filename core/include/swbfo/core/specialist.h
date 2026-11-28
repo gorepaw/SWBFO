@@ -381,6 +381,7 @@ enum class ContractKind : uint8_t {
     faction_dispatch,  // carry orders to the same side's terminal in another town
     harvest,     // harvest `needed` units of a resource (`item`) from here on, and bring them to the terminal (Foraging)
     salvage_site, // a wreck at the waypoint, its guards down, salvaged there (Salvaging)
+    supply_run,  // carry `needed` of a crafted item (`item`) to another town's terminal on the planet (the crafters)
 };
 std::string_view contract_kind_name(ContractKind kind);
 std::optional<ContractKind> contract_kind_from_name(std::string_view name);
@@ -406,15 +407,21 @@ struct Contract {
     int tier = 0;
     int guards = 0;
     bool ambushed = false;  // a contraband run's: its ambush has sprung
+    // A crafting order's (not sent): what counts, at least this Mk and grade
+    // (an ItemGrade); its title says so.
+    int min_mark = 0;
+    int min_grade = 0;
 
     friend bool operator==(const Contract&, const Contract&) = default;
 };
 
 // A mark's or a run's pay for its tier and how far it is (a crafting
 // order's: each item's, its tier its schematic's level / 25 + 1).
-// The crafting professions artisan terminals take orders for (every one,
-// one day).
-inline constexpr std::array<std::string_view, 1> artisan_order_professions{"doctor"};
+// The crafting professions artisan terminals take orders and supply runs
+// for (every one, one day).
+inline constexpr std::array<std::string_view, 2> artisan_order_professions{"doctor", "weaponsmith"};
+// A supply run's destination is this far at least (another town's terminal).
+inline constexpr double supply_run_distance = 300;
 // How far from its terminal a survey mission's extraction must be.
 inline constexpr double survey_mission_distance = 300;
 // Faction missions: the other terminal a dispatch goes to is this far at

@@ -166,7 +166,21 @@ A licence at 1; no buttons. A humanoid's body (a bandit, a trooper: an NPC of ac
 | 65 | **Wreck Diver**: a wreck in 5 s, 30% more from it | **Seasoned Salvager**: 25% more Salvaging experience |
 | 85 | **Battlefield Scavenger**: humanoids you kill salvaged where they fall | **Treasure in the Trash**: one salvage in 10 turns up a crafting module |
 
-Crafting (Weaponsmith, Armorsmith, Tailor, Chef, Architect):
+#### Weaponsmith
+
+A licence at 1; no buttons. Artisan terminals take Weaponsmith crafting orders (a weapon's sometimes at a Mk, up to the crafter's own top, or Fine or better, for more pay) and offer supply runs (`ContractKind::supply_run`): a few of an item carried to another town's artisan terminal on the planet, or a weapon to a faction terminal whose side doesn't hate you, paid by the distance and handed over on arrival. The crafting keys below are generic (in `perk_bonus`), for the other crafters to share.
+
+| Level | A | B |
+|---|---|---|
+| 1 | **Weapon Experimentation**: better grades (`grade` 0.15) | **Thrifty Gunsmith**: 20% fewer materials (`materials`) |
+| 25 | **Ammo Press**: ammunition and grenades come out doubled (`ammo_batch`) | **Contract Gunsmith**: orders and supply runs pay 50% more (`order_pay`) |
+| 45 | **Gunsmith's Modules**: each module's pull on the grade counts twice (`module_grade`) | **Efficient Tooling**: each Mk takes 15% more materials, not 25% (`mark_cost` 0.1) |
+| 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Production Line**: 25% chance of one more (`extra_item`) |
+| 85 | **Masterwork Weapons**: Exceptional twice as likely (`exceptional`) | **Ahead of the Curve**: one Mk above your level, Mk X from 90 (`mark_above`) |
+
+A grenade is gear, not a consumable: Ammo Press's second one is worth its sale price or an order.
+
+Crafting not yet given its own (Armorsmith, Tailor, Chef, Architect):
 
 | Level | A | B |
 |---|---|---|

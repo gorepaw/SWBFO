@@ -585,10 +585,15 @@ godot::Dictionary SwbfoCharacterStore::preview_craft(const godot::String& schema
     // The crafter's perks in its profession (docs/PERKS.md): Experimentation, Masterwork.
     std::vector<std::string> known;
     for (int i = 0; i < perks.size(); ++i) known.push_back(to_std(perks[i]));
+    // (A Gunsmith's Modules: each module's pull counts again; Focused
+    // Experimentation: focus costs less.)
+    const auto bonus = [&](const char* key) {
+        return core::perk_bonus(professions_, std::span<const std::string>(known), key);
+    };
     const core::CraftPreview p = crafting_.preview_craft(
         *s, rids, int(enhancement_count), int(crafter_level), uint8_t(std::clamp<int64_t>(focus_pct, 0, 100)),
-        core::perk_bonus(professions_, std::span<const std::string>(known), "grade"),
-        1.0 + core::perk_bonus(professions_, std::span<const std::string>(known), "exceptional"));
+        bonus("grade") + core::module_grade_step * double(std::clamp<int64_t>(enhancement_count, 0, 2)) * bonus("module_grade"),
+        1.0 + bonus("exceptional"), std::clamp(1.0 - bonus("focus_cost"), 0.0, 1.0));
     out["material_score"] = p.material_score;
     out["material_mult"] = p.material_mult;
     out["flawed"] = p.odds.flawed;

@@ -165,7 +165,7 @@ ASSUMPTION: the standings, prices and which town sells what are a starting point
 A crafted weapon, armor piece or Deflector Shield can be made at any Mk up to its crafter's level's:
 
 - **Ladder:** Mk I at 10 up to Mk X at 100 (`craft_max_mark`), the same tiers loot and vendors have ([DESIGN.md](DESIGN.md), Power curve).
-- **Materials:** each mark costs a quarter more (`mark_material_amount`; Mk X is 3.5 times Mk 0).
+- **Materials:** each mark costs a quarter more (`mark_material_amount`; Mk X is 3.5 times Mk 0), 15% with Efficient Tooling (`mark_cost`). Ahead of the Curve crafts one Mk past the level's (`mark_above`).
 - **XP:** each mark gives 15% more (`mark_craft_xp`).
 - **Workbench:** offers the highest tier first, and lowers it for a lower-level buyer.
 - **No tiers:** clothing, speeders, mounts and consumables have none (`item_takes_marks`).
@@ -177,11 +177,11 @@ A crafted weapon, armor piece or Deflector Shield rolls its grade ([DESIGN.md](D
 - **Odds:** `CraftingBook::grade_odds` places the roll's center from Flawed (0) to Exceptional (3), and spreads it as a bell (0.75 wide). The center starts at 0.3 and goes up with:
   - **materials:** +1.2 × their score, 0 to 1 (their stats, as the schematic weighs them)
   - **crafter level:** +0.6 from level 1 to 100, and +0.15 for each Experimentation perk ([Perks](PERKS.md#gathering-and-crafting)); a Masterwork perk doubles the Exceptional odds
-  - **modules:** +0.2 each, up to 2
+  - **modules:** +0.2 each, up to 2 (`module_grade_step`; twice that with Gunsmith's Modules)
   - **Experimentation Focus:** +0.8 at 100%
 
   A level-1 crafter on average materials makes mostly Standard (about 26% Flawed, 54% Standard, 19% Fine, 1% Exceptional). A master on great materials with two modules and full focus makes mostly Exceptional. The workbench shows the four odds.
-- **Experimentation Focus costs materials:** 0 to 100% in steps of 10, multiplying every slot's amount by up to 10 (`focus_material_mult`: 1 + 9 × focus), on top of the mark's (`craft_material_amount`). It starts at 0. It does nothing, and costs nothing, on an output without a grade.
+- **Experimentation Focus costs materials:** 0 to 100% in steps of 10, multiplying every slot's amount by up to 10 (`focus_material_mult`: 1 + 9 × focus; half the extra with Focused Experimentation, `focus_cost`), on top of the mark's (`craft_material_amount`). It starts at 0. It does nothing, and costs nothing, on an output without a grade.
 - **Batches:** each item rolls its own grade. The notice lists them ("Crafted 3x ... (1 Exceptional, 2 Fine)").
 
 ## Modules ✅

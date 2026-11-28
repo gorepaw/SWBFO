@@ -629,10 +629,15 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         const bool speeder_mechanic = sch->profession == "droid_engineer" && sch->group == "Speeders" &&
                                       config_.professions != nullptr &&
                                       has_grant(*config_.professions, client.professions, "droid_engineer", "speeder_mechanic");
-        // Its mark: up to its crafter's level's, costing more the higher.
+        // Its crafting perks' (docs/PERKS.md): summed by key in its profession.
+        const auto bonus = [&](std::string_view key) {
+            return config_.professions ? perk_bonus(*config_.professions, client.professions, sch->profession, key) : 0.0;
+        };
+        // Its mark: up to its crafter's level's (an Ahead of the Curve's one
+        // more), costing more the higher (less with Efficient Tooling).
         int mark = 0;
         if (out_def != nullptr && item_takes_marks(*out_def)) {
-            const int top = craft_max_mark(lv);
+            const int top = craft_max_mark(lv, int(std::lround(bonus("mark_above"))));
             mark = req.mark == net::CraftRequest::top_mark ? top : int(req.mark);
             if (mark > top) {
                 notify(client.entity, std::format("{} takes {} level {}.", mark_name(mark), sch->profession,
@@ -644,6 +649,8 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         // Focus buys a better grade, so it costs nothing on what has none.
         const bool graded = out_def != nullptr && item_takes_grade(*out_def) && !out_def->grade;
         const int focus = graded ? std::clamp<int>(req.exp_quality_pct, 0, 100) : 0;
+        const double per_mark = std::max(0.0, mark_material_step - bonus("mark_cost"));
+        const double focus_scale = std::clamp(1.0 - bonus("focus_cost"), 0.0, 1.0);  // a Focused Experimentation's
         if (req.resource_ids.size() < sch->slots.size()) {
             notify(client.entity, "Fill every material slot first.");
             return;
@@ -668,7 +675,8 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                 notify(client.entity, "Invalid material for schematic slot.");
                 return;
             }
-            needed[r->id] += int64_t(std::max(1.0, std::ceil(double(craft_material_amount(sch->slots[i].amount, mark, focus)) *
+            needed[r->id] += int64_t(std::max(1.0, std::ceil(double(craft_material_amount(sch->slots[i].amount, mark, focus,
+                                                                                          per_mark, focus_scale)) *
                                                              material_mult - 1e-6))) *
                              batch;
         }
@@ -711,27 +719,33 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         const bool pharmacologist = sch->profession == "doctor" && config_.professions != nullptr &&
                                     has_grant(*config_.professions, client.professions, "doctor", "pharmacologist");
         const int modules = std::min(2, int(enh_ids.size()) + (pharmacologist ? 1 : 0));
-        const auto bonus = [&](std::string_view key) {
-            return config_.professions ? perk_bonus(*config_.professions, client.professions, sch->profession, key) : 0.0;
-        };
+        // (A Gunsmith's Modules: each module's pull on the grade counts again.)
         const CraftPreview preview = book.preview_craft(*sch, req.resource_ids, modules, lv, uint8_t(focus),
-                                                        bonus("grade") + (speeder_mechanic ? 0.15 : 0.0),
-                                                        1.0 + bonus("exceptional"));
+                                                        bonus("grade") + (speeder_mechanic ? 0.15 : 0.0) +
+                                                            module_grade_step * double(modules) * bonus("module_grade"),
+                                                        1.0 + bonus("exceptional"), focus_scale);
         // (A Bio-Engineer's Tissue Culture: tissues and additives two at a time.)
         const bool culture = (sch->output_item == "bio_tissue_organic" || sch->output_item == "bio_stim_additive") &&
                              config_.professions != nullptr &&
                              has_grant(*config_.professions, client.professions, "bio_engineer", "tissue_culture");
         const double extra_chance = culture ? 1.0 : bonus("extra_item");
         std::array<int, item_grade_count> made{};
-        const int unit_count = repair_bay ? 4
-                               : sch->output_count > 1 ? sch->output_count
-                                                       : (out_def && out_def->kind == ItemKind::ammo ? out_def->ammo_batch : 1);
+        // An Ammo Press's: ammunition and grenades come out so many times over.
+        const bool ordnance = out_def != nullptr && (out_def->kind == ItemKind::ammo ||
+                                                     (out_def->kind == ItemKind::weapon &&
+                                                      out_def->archetype == WeaponArchetype::grenade));
+        const int press = ordnance ? 1 + std::max(0, int(std::lround(bonus("ammo_batch")))) : 1;
+        const int unit_count = (repair_bay ? 4
+                                : sch->output_count > 1 ? sch->output_count
+                                                        : (out_def && out_def->kind == ItemKind::ammo ? out_def->ammo_batch : 1)) *
+                               (out_def && out_def->kind == ItemKind::ammo ? press : 1);
+        const int pressed = out_def && out_def->kind == ItemKind::ammo ? 1 : press;  // grenades: whole ones
         int extras = 0;
         for (int i = 0; i < batch; ++i) {
             const ItemGrade grade =
                 graded ? CraftingBook::roll_craft_grade(preview, random_unit()) : ItemGrade::standard;
             // A crafting perk's chance of one more, of the same grade.
-            const int copies = extra_chance > 0.0 && random_unit() < extra_chance ? 2 : 1;
+            const int copies = (extra_chance > 0.0 && random_unit() < extra_chance ? 2 : 1) * pressed;
             extras += copies - 1;
             for (int c = 0; c < copies; ++c) {
                 ++made[size_t(grade)];
