@@ -32,6 +32,17 @@ test("classifies operations and sums each bucket's newest storage", async () => 
   assert.equal(usage.storage_bytes, 520);
 });
 
+test("a deleted bucket's lingering samples don't count", async () => {
+  globalThis.fetch = analytics([], [
+    { max: { payloadSize: 4000, metadataSize: 0 }, dimensions: { bucketName: "new", datetime: "2026-11-28T20:00:00Z" } },
+    { max: { payloadSize: 100, metadataSize: 0 }, dimensions: { bucketName: "other", datetime: "2026-11-28T19:00:00Z" } },
+    { max: { payloadSize: 4000, metadataSize: 0 }, dimensions: { bucketName: "old", datetime: "2026-11-28T12:00:00Z" } },
+  ]);
+  const usage = await measure({ CF_ACCOUNT_ID: "x", CF_ANALYTICS_TOKEN: "t" });
+  assert.equal(usage.storage_bytes, 4100);
+  assert.deepEqual(Object.keys(usage.buckets).sort(), ["new", "other"]);
+});
+
 test("analytics errors throw, so no verdict is stored", async () => {
   globalThis.fetch = async () => new Response(JSON.stringify({ errors: [{ message: "denied" }] }), { status: 200 });
   await assert.rejects(measure({ CF_ACCOUNT_ID: "x", CF_ANALYTICS_TOKEN: "t" }), /denied/);

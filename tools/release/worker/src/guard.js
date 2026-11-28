@@ -24,6 +24,7 @@ const STALE_MS = 2 * 3600 * 1000;
 const WINDOW_MS = 31 * 24 * 3600 * 1000;
 const STATE_KEY = "guard/state.json"; // in the PRIVATE bucket; not servable (not a channel or blob key)
 const MEMO_MS = 5 * 60 * 1000;        // a verdict is re-read at most this often per isolate
+const CURRENT_SAMPLE_MS = 6 * 3600 * 1000;  // a bucket's newest storage sample this close to the newest: still there (generous: undercounting is the unsafe side)
 
 // R2's operation classes (https://developers.cloudflare.com/r2/pricing/).
 // Anything not named here is counted as Class A, the dearer one.
@@ -74,14 +75,25 @@ export async function measure(env, now = Date.now()) {
     if (CLASS_B.has(action)) class_b += group.sum.requests;
     else class_a += group.sum.requests;
   }
-  // Each bucket's newest storage sample (rows come newest first).
+  // Each bucket's newest storage sample (rows come newest first). A bucket
+  // whose newest sample is well behind the account's newest is gone (deleted
+  // or emptied out of the samples) and isn't counted: its old samples linger
+  // in the window, and counting them beside their replacements would close
+  // writes for days after a migration.
   const latest = new Map();
+  let newest = 0;
   for (const group of account.storage) {
     const bucket = group.dimensions.bucketName;
-    if (!latest.has(bucket)) latest.set(bucket, group.max.payloadSize + group.max.metadataSize);
+    const at = Date.parse(group.dimensions.datetime);
+    newest = Math.max(newest, at);
+    if (!latest.has(bucket)) latest.set(bucket, { at, bytes: group.max.payloadSize + group.max.metadataSize });
+  }
+  for (const [bucket, sample] of latest) {
+    if (newest - sample.at > CURRENT_SAMPLE_MS) latest.delete(bucket);
   }
   let storage_bytes = 0;
-  for (const bytes of latest.values()) storage_bytes += bytes;
+  for (const sample of latest.values()) storage_bytes += sample.bytes;
+  for (const [bucket, sample] of latest) latest.set(bucket, sample.bytes);
   return { class_a, class_b, storage_bytes, buckets: Object.fromEntries(latest) };
 }
 
