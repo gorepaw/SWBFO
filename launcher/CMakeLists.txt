@@ -2,11 +2,11 @@
 # and starting the game (docs/DISTRIBUTION.md).
 
 # Update manifests, signatures, downloads.
-add_library(swbfo_update STATIC update.cpp)
+add_library(swbfo_update STATIC update.cpp account.cpp)
 target_include_directories(swbfo_update PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(swbfo_update
   PUBLIC swbfo_extract_lib
-  PRIVATE swbfo::monocypher nlohmann_json::nlohmann_json winhttp bcrypt)
+  PRIVATE swbfo::monocypher nlohmann_json::nlohmann_json winhttp bcrypt crypt32)
 swbfo_target_warnings(swbfo_update)
 
 add_executable(launcher WIN32 main.cpp app.cpp launcher.rc)

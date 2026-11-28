@@ -67,6 +67,8 @@ struct HttpResponse {
     std::string error;
 };
 HttpResponse http_get(const std::string& url, const std::string& bearer = {});
+// POSTs a JSON body; the response's body comes back whatever the status.
+HttpResponse http_post_json(const std::string& url, const std::string& json);
 // Streams a URL to `dest`, calling on_bytes with each chunk's size. Returns an
 // error message, or empty.
 std::string http_download(const std::string& url, const std::string& bearer, const std::filesystem::path& dest,

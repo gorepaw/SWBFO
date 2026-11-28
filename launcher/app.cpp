@@ -98,6 +98,13 @@ Config load_config(const fs::path& file) {
         const std::string value = trim(line.substr(line.find('=') + 1));
         if (key == "channel") {
             c.channel = value;
+        } else if (key == "api") {
+            c.api = value;
+            while (!c.api.empty() && c.api.back() == '/') {
+                c.api.pop_back();
+            }
+        } else if (key == "server") {
+            c.server = value;
         } else if (key == "url") {
             c.url = value;
             while (!c.url.empty() && c.url.back() == '/') {
@@ -173,6 +180,7 @@ void App::start() {
     config_ = load_config(dir_ / "launcher.cfg");
     portable_ = fs::exists(dir_ / "portable.flag", ec);
     token_ = trim(read_text(dir_ / "portable.token"));
+    signed_in_ = load_sign_in(dir_);
     run_async([this] {
         if (!config_.url.empty()) {
             do_update();
@@ -466,12 +474,67 @@ void App::do_extract(const Setup& setup) {
     }
 }
 
-void App::play() {
+void App::do_sign_in(std::string email, std::string password) {
+    try {
+        const SignedIn s = sign_in(config_.api, email, password);
+        save_sign_in(dir_, s);
+        std::lock_guard lock(mutex_);
+        signed_in_ = s;
+        account_error_.clear();
+        account_status_.clear();
+    } catch (const std::exception& e) {
+        std::lock_guard lock(mutex_);
+        account_error_ = e.what();
+        account_status_.clear();
+    }
+}
+
+void App::do_play_online() {
+    std::optional<SignedIn> current;
+    {
+        std::lock_guard lock(mutex_);
+        current = signed_in_;
+        account_status_ = "Joining...";
+    }
+    try {
+        if (!current) {
+            throw std::runtime_error("sign in first");
+        }
+        // A fresh refresh token each time (the old one stops working), then a
+        // join token for the server, handed to the game in a file.
+        const SignedIn fresh = refresh(config_.api, current->refresh_token);
+        save_sign_in(dir_, fresh);
+        {
+            std::lock_guard lock(mutex_);
+            signed_in_ = fresh;
+        }
+        const Join j = join(config_.api, fresh.refresh_token, config_.server);
+        const fs::path token_file = dir_ / "state" / "join_token.txt";
+        {
+            std::ofstream out(token_file, std::ios::binary | std::ios::trunc);
+            out << j.token;
+        }
+        play(L"--connect " + extract::widen(j.address) + L" --token-file \"" + token_file.wstring() + L"\"");
+    } catch (const std::exception& e) {
+        std::lock_guard lock(mutex_);
+        account_error_ = e.what();
+        account_status_.clear();
+        if (std::string(e.what()).find("sign in again") != std::string::npos) {
+            signed_in_.reset();
+            forget_sign_in(dir_);
+        }
+    }
+}
+
+void App::play(const std::wstring& args) {
     const fs::path game = dir_ / "game";
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     const std::wstring exe = (game / "SWBFO.exe").wstring();
     std::wstring cmd = L"\"" + exe + L"\"";
+    if (!args.empty()) {
+        cmd += L" -- " + args;
+    }
     if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, game.wstring().c_str(), &si,
                        &pi)) {
         CloseHandle(pi.hThread);
@@ -700,7 +763,49 @@ void App::draw_ready() {
         ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", error_.c_str());
     }
     ImGui::Spacing();
-    if (big_button("Play")) {
+    // Accounts (docs/BACKEND.md): online play needs a sign-in.
+    if (signed_in_) {
+        ImGui::Text("Signed in as %s", signed_in_->name.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Sign out")) {
+            signed_in_.reset();
+            forget_sign_in(dir_);
+        }
+    } else {
+        ImGui::TextUnformatted("Sign in to play online:");
+        ImGui::SetNextItemWidth(320);
+        ImGui::InputText("Email", email_, sizeof(email_));
+        ImGui::SetNextItemWidth(320);
+        const bool enter = ImGui::InputText("Password", password_, sizeof(password_),
+                                            ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+        if ((ImGui::Button("Sign in") || enter) && !busy_) {
+            account_status_ = "Signing in...";
+            account_error_.clear();
+            std::string email = email_, password = password_;
+            SecureZeroMemory(password_, sizeof(password_));
+            run_async([this, email, password] { do_sign_in(email, password); });
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Create an account")) {
+            ShellExecuteW(nullptr, L"open", L"https://swbfo.com/account.html#signup", nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Forgot password")) {
+            ShellExecuteW(nullptr, L"open", L"https://swbfo.com/account.html", nullptr, nullptr, SW_SHOWNORMAL);
+        }
+    }
+    if (!account_status_.empty()) {
+        ImGui::TextDisabled("%s", account_status_.c_str());
+    }
+    if (!account_error_.empty()) {
+        ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", account_error_.c_str());
+    }
+    ImGui::Spacing();
+    if (big_button("Play online", signed_in_.has_value() && !busy_)) {
+        run_async([this] { do_play_online(); });
+    }
+    ImGui::SameLine();
+    if (big_button("Play offline")) {
         mutex_.unlock();
         play();
         mutex_.lock();

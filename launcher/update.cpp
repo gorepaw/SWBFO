@@ -218,9 +218,11 @@ std::string last_error(const char* what) {
 }
 
 // GET `url`; for each chunk of the body, on_chunk. Returns status or 0 + error.
+// A GET (or, with a body, a JSON POST). A GET's body is passed on only when
+// the status is 200; a POST's always (an API's error is in its body).
 int http_request(const std::string& url, const std::string& bearer,
                  const std::function<bool(const char*, size_t)>& on_chunk, std::string& error,
-                 const std::atomic<bool>* cancel) {
+                 const std::atomic<bool>* cancel, const std::string* post_json = nullptr) {
     const std::wstring wurl = widen(url);
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof(parts);
@@ -246,7 +248,7 @@ int http_request(const std::string& url, const std::string& bearer,
         return 0;
     }
     const bool https = parts.nScheme == INTERNET_SCHEME_HTTPS;
-    Handle request(WinHttpOpenRequest(connect.h, L"GET", path, nullptr, WINHTTP_NO_REFERER,
+    Handle request(WinHttpOpenRequest(connect.h, post_json ? L"POST" : L"GET", path, nullptr, WINHTTP_NO_REFERER,
                                       WINHTTP_DEFAULT_ACCEPT_TYPES, https ? WINHTTP_FLAG_SECURE : 0));
     if (!request) {
         error = last_error("WinHttpOpenRequest");
@@ -256,8 +258,13 @@ int http_request(const std::string& url, const std::string& bearer,
     if (!bearer.empty()) {
         headers = L"Authorization: Bearer " + widen(bearer) + L"\r\n";
     }
+    if (post_json) {
+        headers += L"Content-Type: application/json\r\n";
+    }
+    void* data = post_json ? const_cast<char*>(post_json->data()) : WINHTTP_NO_REQUEST_DATA;
+    const DWORD length = post_json ? DWORD(post_json->size()) : 0;
     if (!WinHttpSendRequest(request.h, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(),
-                            headers.empty() ? 0 : DWORD(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+                            headers.empty() ? 0 : DWORD(-1L), data, length, length, 0) ||
         !WinHttpReceiveResponse(request.h, nullptr)) {
         error = "could not reach " + narrow(host) + " (error " + std::to_string(GetLastError()) + ")";
         return 0;
@@ -280,7 +287,7 @@ int http_request(const std::string& url, const std::string& bearer,
         if (read == 0) {
             break;
         }
-        if (status == 200 && !on_chunk(buf.data(), read)) {
+        if ((status == 200 || post_json) && !on_chunk(buf.data(), read)) {
             error = "could not write";
             return 0;
         }
@@ -299,6 +306,18 @@ HttpResponse http_get(const std::string& url, const std::string& bearer) {
             return true;
         },
         r.error, nullptr);
+    return r;
+}
+
+HttpResponse http_post_json(const std::string& url, const std::string& json) {
+    HttpResponse r;
+    r.status = http_request(
+        url, {},
+        [&](const char* data, size_t n) {
+            r.body.append(data, n);
+            return true;
+        },
+        r.error, nullptr, &json);
     return r;
 }
 

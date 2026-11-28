@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "extract/discovery.h"
+#include "account.h"
 #include "update.h"
 
 namespace swbfo::launcher {
@@ -18,6 +19,8 @@ namespace swbfo::launcher {
 struct Config {
     std::string channel = "stable";
     std::string url;  // update server base URL; empty: no updates
+    std::string api = "https://swbfo.com/api";  // the accounts API (docs/BACKEND.md)
+    std::string server = "galaxy-1";            // the game server to join (an id the API lists)
 };
 Config load_config(const std::filesystem::path& file);
 
@@ -58,7 +61,10 @@ private:
     void add_folder();
     bool extraction_pending() const;
     bool game_installed() const;
-    void play();
+    // Starts the game, with `args` after its own "--" (none: local play), and quits.
+    void play(const std::wstring& args = {});
+    void do_sign_in(std::string email, std::string password);
+    void do_play_online();
 
     void draw_updating();
     void draw_welcome();
@@ -92,6 +98,12 @@ private:
     std::string notice_;  // shown on the ready screen (e.g. offline)
     Setup pending_;       // chosen on the sources screen, saved once extraction starts
     std::atomic<bool> busy_{false};
+    // Accounts (docs/BACKEND.md), guarded by mutex_.
+    std::optional<SignedIn> signed_in_;
+    std::string account_error_;
+    std::string account_status_;
+    char email_[256] = {};
+    char password_[256] = {};
 
     // Progress.
     std::atomic<uint64_t> done_{0};
