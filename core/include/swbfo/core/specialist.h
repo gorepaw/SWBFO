@@ -268,6 +268,13 @@ struct TimedEffect {
     friend bool operator==(const TimedEffect&, const TimedEffect&) = default;
 };
 
+// A meal eaten (items.h is_meal): its "Well Fed" effect, one meal's at a
+// time. Its time: BuffMinutes x its grade's (food_grade_duration) x a Slow
+// Simmer cook's ("simmer" json field); an Exceptional one by a Signature Dish
+// cook ("signature") its modifiers that much stronger.
+inline constexpr std::string_view meal_effect_id = "meal";
+TimedEffect meal_effect(const ItemDef& def, const ItemInstance& inst);
+
 // Adds an effect, or refreshes the one with its id (the longer time left,
 // the new modifiers). Returns whether its modifiers are new (stats change).
 bool add_effect(std::vector<TimedEffect>& effects, TimedEffect effect);
@@ -419,8 +426,8 @@ struct Contract {
 // order's: each item's, its tier its schematic's level / 25 + 1).
 // The crafting professions artisan terminals take orders and supply runs
 // for (every one, one day).
-inline constexpr std::array<std::string_view, 4> artisan_order_professions{"doctor", "weaponsmith", "armorsmith",
-                                                                           "tailor"};
+inline constexpr std::array<std::string_view, 5> artisan_order_professions{"doctor", "weaponsmith", "armorsmith",
+                                                                           "tailor", "chef"};
 // A supply run's destination is this far at least (another town's terminal).
 inline constexpr double supply_run_distance = 300;
 // How far from its terminal a survey mission's extraction must be.

@@ -172,7 +172,7 @@ A crafted weapon, armor piece or Deflector Shield can be made at any Mk up to it
 
 ## Grades ✅
 
-A crafted weapon, armor piece, Deflector Shield or piece of clothing rolls its grade ([DESIGN.md](DESIGN.md), Grades): Flawed, Standard, Fine or Exceptional. A craft never makes a Legendary item. Clothing's grade is only ever a Tailor's: worn, a piece brings stamina back 2% faster a grade above Standard, 2% slower when Flawed (`clothing_stamina_mult`); clothing that drops is Standard.
+A crafted weapon, armor piece, Deflector Shield or piece of clothing rolls its grade ([DESIGN.md](DESIGN.md), Grades): Flawed, Standard, Fine or Exceptional. A craft never makes a Legendary item. Clothing's grade is only ever a Tailor's: worn, a piece brings stamina back 2% faster a grade above Standard, 2% slower when Flawed (`clothing_stamina_mult`); clothing that drops is Standard. A meal's is only ever a Chef's: it sets how long its Well Fed lasts (`food_grade_duration`, [Perks](PERKS.md#chef)); food that drops is Standard (`crafted_grade_only`).
 
 - **Odds:** `CraftingBook::grade_odds` places the roll's center from Flawed (0) to Exceptional (3), and spreads it as a bell (0.75 wide). The center starts at 0.3 and goes up with:
   - **materials:** +1.2 × their score, 0 to 1 (their stats, as the schematic weighs them)

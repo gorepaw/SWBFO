@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdlib>
 #include <cmath>
 #include <format>
 #include <sstream>
@@ -436,6 +437,25 @@ std::vector<std::string> unlocked_abilities(const SpecialistBook& book, const Pr
 
 // ---------------------------------------------------------------------------
 // Timed effects
+
+TimedEffect meal_effect(const ItemDef& def, const ItemInstance& inst) {
+    const auto factor = [&](std::string_view key) {
+        const std::string v = item_json_field(inst.color_json, key);
+        const double f = v.empty() ? 1.0 : std::strtod(v.c_str(), nullptr);
+        return f > 0.0 ? f : 1.0;
+    };
+    TimedEffect e;
+    e.id = std::string(meal_effect_id);
+    e.name = "Well Fed: " + def.display_name;
+    e.remaining = e.duration = def.buff_minutes * 60.0 * food_grade_duration(inst.grade) * factor("simmer");
+    const double stronger = inst.grade >= ItemGrade::exceptional ? factor("signature") : 1.0;
+    for (StatModifier m : def.buff) {
+        m.add *= stronger;
+        m.multiply = 1.0 + (m.multiply - 1.0) * stronger;
+        e.modifiers.push_back(m);
+    }
+    return e;
+}
 
 bool add_effect(std::vector<TimedEffect>& effects, TimedEffect effect) {
     effect.duration = std::max(effect.duration, effect.remaining);

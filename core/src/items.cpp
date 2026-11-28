@@ -796,6 +796,11 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             if (k == "Modifier") {
                 def.modifiers.push_back(parse_catalog_modifier(v, where + " (" + def.id + ")"));
             }
+            if (k == "Buff") def.buff.push_back(parse_catalog_modifier(v, where + " (" + def.id + ")"));
+        }
+        def.buff_minutes = s.number("BuffMinutes", 0.0);
+        if (!def.buff.empty() && def.buff_minutes <= 0) {
+            throw std::runtime_error(where + " (" + def.id + "): a Buff needs BuffMinutes");
         }
         for (const auto& [k, v] : s.values) {
             if (k != "Paint") continue;
@@ -1017,8 +1022,21 @@ ItemGrade saved_grade(std::string_view text) {
 
 bool item_takes_grade(const ItemDef& def) {
     return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield ||
-           def.kind == ItemKind::clothing;
+           def.kind == ItemKind::clothing || is_meal(def);
 }
+
+bool is_meal(const ItemDef& def) { return def.kind == ItemKind::supply && !def.buff.empty(); }
+
+double food_grade_duration(ItemGrade grade) {
+    switch (grade) {
+    case ItemGrade::flawed: return 0.75;
+    case ItemGrade::standard: return 1.0;
+    case ItemGrade::fine: return 1.25;
+    default: return 1.5;
+    }
+}
+
+bool crafted_grade_only(const ItemDef& def) { return def.kind == ItemKind::clothing || is_meal(def); }
 
 double clothing_stamina_mult(ItemGrade grade, bool couture) {
     const int steps = std::clamp(int(grade), 0, int(ItemGrade::exceptional)) - int(ItemGrade::standard);

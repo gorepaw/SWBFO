@@ -231,6 +231,12 @@ struct ItemDef {
 
     // Stat modifiers for armor, deflector shields, or weapon carry penalties.
     std::vector<StatModifier> modifiers;
+
+    // A meal's (a Chef's; Kind = supply): its Buff lines, a timed "Well Fed"
+    // effect for BuffMinutes when eaten (longer or shorter by its grade,
+    // food_grade_duration). One meal's at a time (meal_effect_id).
+    std::vector<StatModifier> buff;
+    double buff_minutes = 0;
 };
 
 // The worn slots (docs/ARMOR.md): armor and clothing each go in one, in a
@@ -306,6 +312,13 @@ bool item_takes_grade(const ItemDef& def);
 // "couture" json field) twice that.
 inline constexpr double clothing_grade_stamina = 0.02;
 double clothing_stamina_mult(ItemGrade grade, bool couture);
+// A meal (supply with a Buff): graded by the Chef who cooks it.
+bool is_meal(const ItemDef& def);
+// A meal's buff lasts this many times its BuffMinutes for its grade
+// (Flawed 0.75 ... Exceptional 1.5).
+double food_grade_duration(ItemGrade grade);
+// Whether only a craft gives it a grade (clothing, meals): dropped, it's Standard.
+bool crafted_grade_only(const ItemDef& def);
 // The grade an owned item shows: its def's Grade, else a graded item's own;
 // none (white) for anything else.
 std::optional<ItemGrade> shown_grade(const ItemDef& def, ItemGrade instance_grade);

@@ -621,10 +621,10 @@ void GameServer::set_corpse_loot(uint32_t npc_entity, uint32_t owner_entity, con
                                  std::vector<net::LootItemEntry> items) {
     clear_corpse_loot(npc_entity);
     if (items.empty()) return;
-    // Clothing drops Standard: its grade is a Tailor's craft.
+    // Clothing and meals drop Standard: their grade is a craft's (a Tailor's, a Chef's).
     for (net::LootItemEntry& e : items) {
         const ItemDef* def = config_.catalog ? config_.catalog->find(e.def_id) : nullptr;
-        if (def != nullptr && def->kind == ItemKind::clothing) e.grade = ItemGrade::standard;
+        if (def != nullptr && crafted_grade_only(*def)) e.grade = ItemGrade::standard;
     }
     corpse_loots_.push_back({npc_entity, owner_entity, name, position, std::move(items)});
     corpse_loots_.back().expires = now_ + corpse_loot_seconds;
@@ -1260,19 +1260,29 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                     // A blueprint: learned (or said why not).
                 } else if (def != nullptr && use_specialist_item(*client, *def, use->item_id)) {
                     // Stage 12: used.
-                } else if (def != nullptr && def->kind == ItemKind::supply && def->heal_amount > 0 &&
-                           client->health < client->stats.max_health && in_combat(*client)) {
-                    // Food heals out of combat; in a fight, a medpack does.
-                    notify(client->entity, "Not in a fight: food heals out of combat (use a medpack)");
-                } else if (def != nullptr && def->kind == ItemKind::supply && def->heal_amount > 0 &&
-                    client->health < client->stats.max_health && store_->remove_item(use->item_id)) {
-                    const double before = client->health;
-                    heal(*client, def->heal_amount);
-                    client->items = store_->list_items(client->character);
-                    ++client->inventory_rev;
-                    client->last_sync_tick = 0;
-                    notify(client->entity, std::format("Used {} (+{} HP)", def->display_name,
-                                                       int(std::round(client->health - before))));
+                } else if (def != nullptr && def->kind == ItemKind::supply && (def->heal_amount > 0 || is_meal(*def)) &&
+                           (client->health < client->stats.max_health || is_meal(*def)) && in_combat(*client)) {
+                    // Food heals (and a meal feeds) out of combat; in a fight, a medpack does.
+                    notify(client->entity, "Not in a fight: food is eaten out of combat (use a medpack)");
+                } else if (def != nullptr && def->kind == ItemKind::supply && (def->heal_amount > 0 || is_meal(*def)) &&
+                           (client->health < client->stats.max_health || is_meal(*def))) {
+                    const ItemInstance eaten = *it;
+                    if (store_->remove_item(use->item_id)) {
+                        const double before = client->health;
+                        if (def->heal_amount > 0) heal(*client, def->heal_amount);
+                        // A meal's Well Fed (a Chef's, docs/PERKS.md): the one before it gone.
+                        if (is_meal(*def)) {
+                            give_effect(*client, meal_effect(*def, eaten));
+                            ++client->spec.revision;
+                            client->spec.sync_tick = 0;
+                        }
+                        client->items = store_->list_items(client->character);
+                        ++client->inventory_rev;
+                        client->last_sync_tick = 0;
+                        notify(client->entity, std::format("Used {} (+{} HP{})", def->display_name,
+                                                           int(std::round(client->health - before)),
+                                                           is_meal(*def) ? ", Well Fed" : ""));
+                    }
                 }
             }
         }

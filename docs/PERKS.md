@@ -204,7 +204,28 @@ A licence at 1 (crafting clothing and dyeing it take it); no buttons. Clothing a
 | 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Seasoned Tailor**: 25% more Tailor experience |
 | 85 | **Masterwork Clothing**: Exceptional twice as likely (`exceptional`) | **Couturier**: Exceptional clothing you craft gives twice its bonus, 8% a piece (`couture`, the piece's `"couture"` json field) |
 
-Crafting not yet given its own (Chef, Architect):
+#### Chef
+
+A licence at 1; no buttons. A meal heals and feeds, out of combat: Well Fed, a timed effect from its `Buff` lines for `BuffMinutes` (one meal's at a time, `meal_effect_id`). A Chef's cooking rolls a grade, and the grade sets how long it lasts (`food_grade_duration`: Flawed 0.75, Standard 1, Fine 1.25, Exceptional 1.5); food that drops or is sold is Standard.
+
+| Meal | Level | Heals | Well Fed |
+|---|---|---|---|
+| Tatooine Field Rations | 1 | 60 | 5% more stamina, 10 min |
+| Spiced Desert Tea | 25 | 80 | stamina back 10% faster, 10 min |
+| Seared Bantha Steak | 50 | 200 | 5% more health, 15 min |
+| Artisan's Stew | 75 | 100 | 10% more profession experience, 20 min |
+
+| Level | A | B |
+|---|---|---|
+| 1 | **Fine Cooking**: better grades (`grade` 0.15) | **Thrifty Pantry**: 20% fewer materials (`materials`) |
+| 25 | **Hearty Portions**: each recipe makes two (`meal_batch`) | **Contract Chef**: orders and supply runs pay 50% more (`order_pay`) |
+| 45 | **Slow Simmer**: Well Fed from what you cook lasts 50% longer (`simmer`, the meal's `"simmer"` json field) | **Production Line**: 25% chance of one more (`extra_item`) |
+| 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Seasoned Chef**: 25% more Chef experience |
+| 85 | **Masterwork Cuisine**: Exceptional twice as likely (`exceptional`) | **Signature Dish**: Exceptional meals you cook feed 50% stronger (`signature`, `"signature"`) |
+
+Artisan terminals take its crafting orders (meals sometimes Fine or better) and offer its supply runs, to artisan terminals only.
+
+Crafting not yet given its own (Architect):
 
 | Level | A | B |
 |---|---|---|

@@ -1382,6 +1382,115 @@ void test_tailor(const std::filesystem::path& root, const SpecialistBook& book, 
     CHECK(ordered && !supplied);
 }
 
+// A Chef (docs/PERKS.md): meals' Well Fed by grade, a Slow Simmer and a
+// Signature Dish cook's marks; Hearty Portions' two Artisan's Stews a recipe,
+// one eaten (Well Fed: its experience, 1.5x as long), then a field ration
+// eaten in its place (one meal's at a time); orders only a Chef's.
+void test_chef(const std::filesystem::path& root, const SpecialistBook& book, const ProfessionBook& professions,
+               const ItemCatalog& catalog) {
+    CHECK(food_grade_duration(ItemGrade::flawed) == 0.75 && food_grade_duration(ItemGrade::exceptional) == 1.5);
+    const ItemDef* rations = catalog.find("supply_field_rations");
+    const ItemDef* stew = catalog.find("supply_artisan_stew");
+    CHECK(rations && stew && is_meal(*rations) && is_meal(*stew) && item_takes_grade(*stew) && crafted_grade_only(*stew));
+    CHECK(!is_meal(*catalog.find("doc_performance_stim")));
+    if (!rations || !stew) return;
+    ItemInstance best{0, 0, "supply_field_rations", ItemGrade::exceptional, "", "{\"simmer\":\"1.5\",\"signature\":\"1.5\"}"};
+    const TimedEffect fed = meal_effect(*rations, best);
+    CHECK(fed.id == meal_effect_id && near(fed.duration, 10 * 60 * 1.5 * 1.5, 1e-9));
+    CHECK(fed.modifiers.size() == 1 && fed.modifiers[0].stat == Stat::max_energy &&
+          near(fed.modifiers[0].multiply, 1.075, 1e-12));
+    best.grade = ItemGrade::fine;  // (a Signature Dish only on an Exceptional one)
+    CHECK(near(meal_effect(*rations, best).modifiers[0].multiply, 1.05, 1e-12));
+
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Chef", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"chef", professions.xp_for_level(85), 0}});
+    store.set_extra(rec.id, "perks:chef",
+                    "chef_fine_cooking,chef_hearty_portions,chef_slow_simmer,chef_focused_experimentation,chef_signature_dish");
+    std::vector<MaterialStack> stocked;
+    for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 5000});
+    store.save_materials(rec.id, stocked);
+    const ItemInstance ration = store.grant_item({0, rec.id, "supply_field_rations"});
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.crafting = &crafting;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_crafting(&crafting, {{"Crafting Station", {0, 0, 0}, 6.0, "general"}});
+    server.set_quests(nullptr, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Chef"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto meal = [&]() -> std::optional<net::EffectStatus> {
+        for (const net::EffectStatus& e : client.specialist().effects) {
+            if (e.id == meal_effect_id) return e;
+        }
+        return std::nullopt;
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+
+    const SchematicDef* sch = crafting.find_schematic("sch_supply_artisan_stew");
+    CHECK(sch != nullptr && sch->required_level == 75);
+    if (sch == nullptr) return;
+    client.craft_item(sch->id, crafting.auto_fill(*sch, stocked, AutoFillMode::best_stat), {}, 0, 1, -1);
+    run(0.5);
+    std::vector<ItemInstance> stews;
+    for (const ItemInstance& i : client.items()) {
+        if (i.def_id == "supply_artisan_stew") stews.push_back(i);
+    }
+    CHECK(stews.size() == 2);
+    if (stews.empty()) return;
+    CHECK(item_json_field(stews[0].color_json, "simmer") == "1.5");
+
+    client.use_item(stews[0].id);
+    run(0.5);
+    const auto after_stew = meal();
+    CHECK(after_stew.has_value());
+    if (!after_stew) return;
+    CHECK(after_stew->name == "Well Fed: Artisan's Stew");
+    CHECK(near(after_stew->duration, 20 * 60 * food_grade_duration(stews[0].grade) * 1.5, 1.0));
+    // A ration in its place: one meal's Well Fed at a time.
+    client.use_item(ration.id);
+    run(0.5);
+    const auto after_ration = meal();
+    CHECK(after_ration && after_ration->name == "Well Fed: Tatooine Field Rations");
+    CHECK(std::count_if(client.specialist().effects.begin(), client.specialist().effects.end(),
+                        [](const net::EffectStatus& e) { return e.id == meal_effect_id; }) == 1);
+
+    bool ordered = false;
+    for (int i = 0; i < 20; ++i) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::contracts;
+        client.specialist_request(r);
+        run(0.3);
+        for (const Contract& c : client.specialist().offers) {
+            if (c.kind == ContractKind::craft_order || c.kind == ContractKind::supply_run) {
+                CHECK(c.profession == "chef");
+                ordered = ordered || c.kind == ContractKind::craft_order;
+            }
+        }
+    }
+    CHECK(ordered);
+}
+
 // An Imperial terminal's missions (docs/PROFESSIONS.md, Faction terminals):
 // a dispatch to the other Imperial terminal, a recon held for 10 s, a Rebel
 // squad destroyed; standing with the Empire up, the Rebellion's down. A
@@ -2679,6 +2788,7 @@ int main() {
     test_weaponsmith(root, book, professions, catalog);
     test_armorsmith(root, book, professions, catalog);
     test_tailor(root, book, professions, catalog);
+    test_chef(root, book, professions, catalog);
     test_bounties(book, professions, catalog);
     test_doctor_heals(book, professions, catalog);
     test_smuggler(book, professions, catalog);

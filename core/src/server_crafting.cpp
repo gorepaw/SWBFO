@@ -754,12 +754,18 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         const int pressed = (out_def && out_def->kind == ItemKind::ammo ? 1 : press) * (lining ? 2 : 1);  // grenades: whole ones
         // A Couturier's Exceptional clothing says so (twice its bonus, worn).
         const bool couture = out_def != nullptr && out_def->kind == ItemKind::clothing && bonus("couture") > 0;
+        // A Chef's meals: Hearty Portions' two a recipe; Slow Simmer's and
+        // Signature Dish's marks on them (meal_effect reads them).
+        const bool meal = out_def != nullptr && is_meal(*out_def);
+        const int portions = meal ? 1 + std::max(0, int(std::lround(bonus("meal_batch")))) : 1;
+        const double simmer = meal ? bonus("simmer") : 0.0;
+        const double signature = meal ? bonus("signature") : 0.0;
         int extras = 0;
         for (int i = 0; i < batch; ++i) {
             const ItemGrade grade =
                 graded ? CraftingBook::roll_craft_grade(preview, random_unit()) : ItemGrade::standard;
             // A crafting perk's chance of one more, of the same grade.
-            const int copies = (extra_chance > 0.0 && random_unit() < extra_chance ? 2 : 1) * pressed;
+            const int copies = (extra_chance > 0.0 && random_unit() < extra_chance ? 2 : 1) * pressed * portions;
             extras += copies - 1;
             for (int c = 0; c < copies; ++c) {
                 ++made[size_t(grade)];
@@ -768,6 +774,10 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                 } else {
                     std::string json = with_item_json_field("{}", "mods", mods);
                     if (couture && grade >= ItemGrade::exceptional) json = with_item_json_field(json, "couture", "1");
+                    if (simmer > 0) json = with_item_json_field(json, "simmer", std::format("{}", 1.0 + simmer));
+                    if (signature > 0 && grade >= ItemGrade::exceptional) {
+                        json = with_item_json_field(json, "signature", std::format("{}", 1.0 + signature));
+                    }
                     client.items.push_back(
                         store_->grant_item({0, client.character, output_id, grade, "", json, 1, mark}));
                 }
