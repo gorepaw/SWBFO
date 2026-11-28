@@ -77,16 +77,26 @@
         </svg>
       </div>
 
-      <div class="stats">
-        <div><b>10</b><span>planets to walk</span></div>
-        <div><b>39</b><span>battlefields</span></div>
-        <div><b>8 v 8</b><span>battles, bots fill the ranks</span></div>
-        <div><b>Free</b><span>nothing is for sale</span></div>
-      </div>
     </div>
 
+    <section class="gallery" aria-label="Screenshots">
+      <div class="shots">
+        <figure class="shot wide"><a href="/shots/kamino.webp"><img src="/shots/kamino.webp" alt="A soldier fires on a landing platform as a heavy laser cuts across Kamino's storm" width="1920" height="1080" fetchpriority="high"></a><figcaption><b>In battle</b>Kamino</figcaption></figure>
+        <figure class="shot"><a href="/shots/endor.webp"><img src="/shots/endor-s.webp" alt="Rebels in Endor's forest under fire, a bolt streaking past" width="960" height="540" loading="lazy"></a><figcaption><b>In battle</b>Endor</figcaption></figure>
+        <figure class="shot"><a href="/shots/coruscant.webp"><img src="/shots/coruscant-s.webp" alt="Red bolts across the Jedi Temple's terrace, Coruscant's skyline behind" width="960" height="540" loading="lazy"></a><figcaption><b>In battle</b>Coruscant</figcaption></figure>
+        <figure class="shot"><a href="/shots/keren-above.webp"><img src="/shots/keren-above-s.webp" alt="Keren's green domes and streets from above" width="960" height="540" loading="lazy"></a><figcaption><b class="calm">On the planets</b>Keren, Naboo</figcaption></figure>
+        <figure class="shot"><a href="/shots/felucia.webp"><img src="/shots/felucia-s.webp" alt="A bolt flies over a river among Felucia's giant plants" width="960" height="540" loading="lazy"></a><figcaption><b>In battle</b>Felucia</figcaption></figure>
+        <figure class="shot"><a href="/shots/anchorhead.webp"><img src="/shots/anchorhead-s.webp" alt="Anchorhead's domes and tower in Tatooine's mountains" width="960" height="540" loading="lazy"></a><figcaption><b class="calm">On the planets</b>Anchorhead, Tatooine</figcaption></figure>
+        <figure class="shot wide right"><a href="/shots/keren-gardens.webp"><img src="/shots/keren-gardens.webp" alt="Keren's gardens, its domes and a waterfall" width="1920" height="1080" loading="lazy"></a><figcaption><b class="calm">On the planets</b>Keren, Naboo</figcaption></figure>
+        <figure class="shot"><a href="/shots/mustafar.webp"><img src="/shots/mustafar-s.webp" alt="Bolts fly beneath Mustafar's burning sky" width="960" height="540" loading="lazy"></a><figcaption><b>In battle</b>Mustafar</figcaption></figure>
+        <figure class="shot"><a href="/shots/theed.webp"><img src="/shots/theed-s.webp" alt="Theed's palace domes over the city" width="960" height="540" loading="lazy"></a><figcaption><b class="calm">On the planets</b>Theed, Naboo</figcaption></figure>
+        <figure class="shot"><a href="/shots/endor-outpost.webp"><img src="/shots/endor-outpost-s.webp" alt="The research outpost on its hill over Endor's lakes" width="960" height="540" loading="lazy"></a><figcaption><b class="calm">On the planets</b>Endor's research outpost</figcaption></figure>
+        <figure class="shot"><a href="/shots/mos-eisley.webp"><img src="/shots/mos-eisley-s.webp" alt="A soldier leaps across Mos Eisley's rooftops mid-battle" width="960" height="540" loading="lazy"></a><figcaption><b>In battle</b>Mos Eisley</figcaption></figure>
+        <figure class="shot"><a href="/shots/dathomir.webp"><img src="/shots/dathomir-s.webp" alt="The science outpost in a valley of Dathomir's red cliffs" width="960" height="540" loading="lazy"></a><figcaption><b class="calm">On the planets</b>Dathomir</figcaption></figure>
+      </div>
+    </section>
+
     <section>
-      <div class="section-head"><h2>Out there</h2></div>
       <div class="grid three">
         <div class="panel">
           <svg class="icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 27 27 5M20 5h7v7M5 20l7 7M8 14l10 10"/></svg>
@@ -194,6 +204,11 @@
     <span>SWBFO &middot; a fan project</span>
     <nav><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a><a href="/download/SWBFO-stable.zip">Download</a></nav>
   </footer>
+  <dialog class="lightbox" id="lightbox" aria-label="Screenshot">
+    <img alt="">
+    <p><b></b><span></span></p>
+  </dialog>
   <script src="/stars.js" defer></script>
+  <script src="/gallery.js" defer></script>
 </body>
 </html>

@@ -91,3 +91,5 @@ __pycache__/
 /web/api/node_modules/
 /web/api/.wrangler/
 /web/site/download/
+# Screenshots show the games' art: deployed to the site, never in the (public) repo.
+/web/site/shots/
