@@ -189,6 +189,8 @@ public:
     void talk_to(uint32_t npc_entity);
     // Uses one of a quest's objects (net::QuestObject::index).
     void use_quest_object(const std::string& quest_id, int index);
+    // Chooses a quest's reward (net::QuestInfo::choices index).
+    void choose_reward(const std::string& quest_id, int index);
     // The comm messages heard since the last call, oldest first (each once).
     std::vector<net::QuestComm> take_comms();
     void use_mission_terminal(int index);

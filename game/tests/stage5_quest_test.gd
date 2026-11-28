@@ -46,6 +46,21 @@ func _initialize() -> void:
 	screen._on_click("abandon:q", Vector2.ZERO)
 	assert(abandoned == ["q"], "abandon didn't emit")
 	screen.queue_redraw()  # drawn with the frames below, in the log
+	# Legacy 1c: a quest waiting on a reward choice: pick one, claim it.
+	var chosen := []
+	screen.reward_chosen.connect(func(id: String, index: int) -> void: chosen.append([id, index]))
+	var done_quest := quest.duplicate()
+	done_quest["id"] = "r"
+	done_quest["choosing"] = true
+	done_quest["choices"] = PackedStringArray(["supply_bacta_stim", "junk_data_disk"])
+	screen.active = [quest, done_quest]
+	screen.open_choice()
+	screen._on_click("claim:r", Vector2.ZERO)
+	assert(chosen.is_empty(), "claimed with nothing picked")
+	screen._on_click("pick:1", Vector2.ZERO)
+	screen._on_click("claim:r", Vector2.ZERO)
+	assert(chosen == [["r", 1]], "the reward choice didn't emit")
+	screen.queue_redraw()
 
 	var hud := HubHud.new(art)
 	root.add_child(hud)

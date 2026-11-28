@@ -75,6 +75,7 @@ signal all_junk_sold
 signal terminal_closed
 signal quest_accepted(id: String)
 signal quest_abandoned(id: String)
+signal reward_chosen(id: String, index: int)
 signal corpse_harvested(corpse_entity: int)
 signal craft_requested(schematic_id: String, resource_ids: PackedStringArray, enhancement_ids: PackedInt64Array, exp_quality_pct: int, batch_count: int, mark: int)
 signal dye_requested(item_id: int, dye: String)
@@ -197,6 +198,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		_tracked = id
 		quest_accepted.emit(id))
 	_quest_screen.quest_abandoned.connect(func(id: String) -> void: quest_abandoned.emit(id))
+	_quest_screen.reward_chosen.connect(func(id: String, index: int) -> void: reward_chosen.emit(id, index))
 	_quest_screen.quest_tracked.connect(func(id: String) -> void:
 		_tracked = id
 		_quest_screen.tracked = id
@@ -973,6 +975,8 @@ func _update_quest_hud(client: Object) -> void:
 	var distance := ""
 	var waypoint := {}
 	var step_text := str(steps.back()) if not steps.is_empty() else ""
+	if bool(quest.get("choosing", false)):
+		step_text = "Done: choose your reward in the quest log"
 	if quest.has("waypoint"):
 		var at: Vector3 = quest["waypoint"]
 		var meters := Vector2(at.x - own.x, at.z - own.z).length()

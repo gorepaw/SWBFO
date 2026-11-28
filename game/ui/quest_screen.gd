@@ -2,13 +2,15 @@
 # - offers: what a quest giver or a mission terminal offers (a list, the
 #   chosen one's story, steps and reward, and Accept);
 # - log: the quest journal (active quests with their progress, Track and
-#   Abandon, and the completed ones).
+#   Abandon, and the completed ones). A quest whose steps are done and that
+#   offers a choice of rewards waits here for it: pick one, Claim Reward.
 # Quests are the dictionaries SwbfoClient.get_quests() gives.
 extends "res://ui/bf2_screen.gd"
 
 signal quest_accepted(id: String)
 signal quest_abandoned(id: String)
 signal quest_tracked(id: String)
+signal reward_chosen(id: String, index: int)
 signal closed
 
 const DONE_COLOR := Color(0.45, 0.85, 0.5)
@@ -28,6 +30,7 @@ var combat_level := 1        # yours: quests' levels are shown against it
 var _tab := "active"         # log: "active" or "completed"
 var _selected := 0
 var _confirm_abandon := ""
+var _picked := -1            # log: the reward choice picked (of the selected quest)
 var _scroll := 0
 var _names: Dictionary = {}
 
@@ -50,7 +53,19 @@ func open_log() -> void:
 	_selected = 0
 	_scroll = 0
 	_confirm_abandon = ""
+	_picked = -1
 	visible = true
+	queue_redraw()
+
+
+# The log, on the first quest waiting on a reward choice (if any).
+func open_choice() -> void:
+	open_log()
+	for i in active.size():
+		if bool((active[i] as Dictionary).get("choosing", false)):
+			_selected = i
+			_scroll = maxi(0, i - 8)
+			break
 	queue_redraw()
 
 
@@ -154,7 +169,9 @@ func _paint() -> void:
 		if mode == "log":
 			var steps: Array = quest.get("steps", [])
 			sub = str(steps.back()) if not steps.is_empty() else ""
-			if int(quest.get("needed", 0)) > 1:
+			if bool(quest.get("choosing", false)):
+				sub = "Choose your reward"
+			elif int(quest.get("needed", 0)) > 1:
 				sub += "  %d/%d" % [int(quest.get("count", 0)), int(quest.get("needed", 0))]
 		else:
 			sub = "%d Cr  %d XP" % [int(quest.get("credits", 0)), int(quest.get("experience", 0))]
@@ -237,9 +254,27 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 		reward.append("%d Faction Points" % int(quest["faction_points"]))
 	for item in quest.get("items", []):
 		reward.append(_item_name(str(item)))
-	for line in _wrap("gamefont_tiny", ", ".join(reward) if not reward.is_empty() else "None", rect.size.x):
-		text("gamefont_tiny", line, Vector2(x, y), "Left", TEXT)
-		y += line_h
+	var choices: Array = Array(quest.get("choices", PackedStringArray()))
+	var choosing := mode == "log" and bool(quest.get("choosing", false))
+	if not reward.is_empty() or choices.is_empty():
+		for line in _wrap("gamefont_tiny", ", ".join(reward) if not reward.is_empty() else "None", rect.size.x):
+			text("gamefont_tiny", line, Vector2(x, y), "Left", TEXT)
+			y += line_h
+	if not choices.is_empty():
+		# One of these, chosen when the quest is done.
+		text("gamefont_tiny", "Choose your reward:" if choosing else ("And one of:" if not reward.is_empty()
+				else "One of:"), Vector2(x, y), "Left", ACCENT if choosing else DIM)
+		y += line_h + 2 * u
+		var col_w := (rect.size.x - 8 * u) * 0.5
+		for i in choices.size():
+			var cell := Rect2(x + (i % 2) * (col_w + 8 * u), y + (i >> 1) * 28 * u, col_w, 24 * u)
+			var label := _fit(_item_name(str(choices[i])), col_w - 16 * u)
+			if choosing:
+				button(cell, label, "pick:%d" % i, _picked == i)
+			else:
+				draw_rect(cell, Color(0.1, 0.13, 0.18, 0.5))
+				text("gamefont_tiny", label, cell.position + Vector2(8, 5) * u, "Left", TEXT)
+		y += ceili(choices.size() / 2.0) * 28 * u
 
 	var buttons_y := rect.end.y - 30 * u
 	var id := str(quest.get("id", ""))
@@ -248,9 +283,13 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 	else:
 		var is_tracked := id == tracked
 		button(Rect2(x, buttons_y, 130 * u, 30 * u), "Tracked" if is_tracked else "Track", "track:" + id, is_tracked)
-		var confirming := _confirm_abandon == id
-		button(Rect2(rect.end.x - 170 * u, buttons_y, 170 * u, 30 * u), "Confirm Abandon" if confirming else "Abandon",
-				"abandon:" + id, confirming)
+		if choosing:
+			button(Rect2(rect.end.x - 170 * u, buttons_y, 170 * u, 30 * u), "Claim Reward", "claim:" + id, false, true,
+					_picked >= 0 and _picked < choices.size())
+		else:
+			var confirming := _confirm_abandon == id
+			button(Rect2(rect.end.x - 170 * u, buttons_y, 170 * u, 30 * u),
+					"Confirm Abandon" if confirming else "Abandon", "abandon:" + id, confirming)
 
 
 func _distance(meters: float) -> String:
@@ -265,9 +304,17 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_selected = 0
 		_scroll = 0
 		_confirm_abandon = ""
+		_picked = -1
 	elif id.begins_with("row:"):
 		_selected = int(id.substr(4))
 		_confirm_abandon = ""
+		_picked = -1
+	elif id.begins_with("pick:"):
+		_picked = int(id.substr(5))
+	elif id.begins_with("claim:"):
+		if _picked >= 0:
+			reward_chosen.emit(id.substr(6), _picked)
+			_picked = -1
 	elif id.begins_with("accept:"):
 		quest_accepted.emit(id.substr(7))
 	elif id.begins_with("track:"):

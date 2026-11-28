@@ -584,6 +584,50 @@ void test_use_steps() {
     std::filesystem::remove_all(dir);
 }
 
+// Legacy 1c: a choice of rewards; the quest is done when one is chosen.
+void test_reward_choice() {
+    const auto dir = std::filesystem::temp_directory_path() / "swm_choice_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto load = [&](const std::string& text) {
+        std::ofstream(dir / "q.ini") << text;
+        QuestBook book;
+        book.load(dir / "q.ini");
+        return book;
+    };
+    QuestBook book = load(
+        "[quest]\nId = pick\nTitle = Pick One\nGiver = Vourk\nCredits = 50\nItem = stim\n"
+        "Choice = rifle\nChoice = pistol\nChoice = carbine\n"
+        "[step]\nKind = talk_to\nNpc = Vourk\n"
+        "[quest]\nId = after\nTitle = After\nGiver = Vourk\nRequires = pick\n[step]\nKind = talk_to\nNpc = Vourk\n");
+    const QuestDef* def = book.find("pick");
+    CHECK(def != nullptr && def->reward.choices == std::vector<std::string>({"rifle", "pistol", "carbine"}));
+    CHECK(def != nullptr && def->reward.items == std::vector<std::string>{"stim"});
+    if (def == nullptr) return;
+    std::vector<QuestProgress> journal;
+    book.accept(journal, *def);
+    QuestEffects talked = book.on_talk(journal, "Vourk", {});
+    CHECK(talked.changed && talked.completed.empty() && !journal[0].done && QuestBook::choosing(journal[0], *def));
+    CHECK(!talked.notes.empty() && talked.notes.back().text.find("choose your reward") != std::string::npos);
+    CHECK(book.offered_by("Vourk", journal).empty());  // After waits on it
+    CHECK(!book.choose(journal, "pick", 3).changed);   // no such choice
+    CHECK(!book.choose(journal, "after", 0).changed);
+    QuestEffects chose = book.choose(journal, "pick", 1);
+    CHECK(chose.changed && journal[0].done && chose.completed == std::vector<std::string>{"pick"});
+    CHECK(chose.chosen.size() == 1 && chose.chosen[0].first == "pick" && chose.chosen[0].second == "pistol");
+    CHECK(!book.choose(journal, "pick", 0).changed);  // once
+    CHECK(book.offered_by("Vourk", journal).size() == 1);
+
+    bool threw = false;
+    try {
+        load("[quest]\nId = one\nTitle = One\nChoice = rifle\n[step]\nKind = talk_to\nNpc = Vourk\n");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);  // a choice of one isn't a choice
+    std::filesystem::remove_all(dir);
+}
+
 // Next = through a server: completing a quest starts the next one by itself,
 // with its comm.
 void test_server_chain() {
@@ -728,6 +772,76 @@ void test_server_use() {
     run(0.1);
 }
 
+// A reward choice through a server: the log shows the choices and waits;
+// choosing completes the quest and gives the item.
+void test_server_choice() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    {
+        QuestDef pick;
+        pick.id = "pick";
+        pick.title = "Pick One";
+        pick.giver = "Vourk";
+        pick.reward.credits = 40;
+        pick.reward.choices = {"choice_rifle", "choice_pistol"};
+        QuestStep talk;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = "Vourk";
+        talk.text = "Talk to Vourk";
+        pick.steps = {talk};
+        book.add(pick);
+    }
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, nullptr);
+    server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+    const uint32_t vourk = server.add_npc("Vourk", {3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{vourk, "Vourk", {3, 0, 0}, true}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Chooser"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(0.5);
+    client.talk_to(vourk);
+    run(0.3);
+    CHECK(client.quests().offers.size() == 1 && client.quests().offers[0].choices.size() == 2 &&
+          !client.quests().offers[0].choosing);
+    client.accept_quest("pick");
+    run(0.3);
+    client.talk_to(vourk);
+    run(0.3);
+    CHECK(client.quests().active.size() == 1 && client.quests().completed.empty());
+    if (client.quests().active.size() == 1) {
+        const net::QuestInfo& q = client.quests().active[0];
+        CHECK(q.choosing && q.step == 1 && !q.has_waypoint && q.choices[1] == "choice_pistol");
+    }
+    client.choose_reward("pick", 7);  // no such choice
+    run(0.3);
+    CHECK(client.quests().active.size() == 1);
+    client.choose_reward("pick", 1);
+    run(0.3);
+    CHECK(client.quests().active.empty() && client.quests().completed.size() == 1);
+    CHECK(client.player_status().notice.find("choice_pistol") != std::string::npos);
+    const auto journal = server.quests_of(client.entity_id());
+    CHECK(journal != nullptr && journal->size() == 1 && journal->at(0).done);
+    client.disconnect();
+    run(0.1);
+}
+
 } // namespace
 
 int main() {
@@ -740,5 +854,7 @@ int main() {
     test_server_chain();
     test_use_steps();
     test_server_use();
+    test_reward_choice();
+    test_server_choice();
     return swbfo::test::finish("quest_test");
 }

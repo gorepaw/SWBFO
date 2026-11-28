@@ -99,6 +99,11 @@ void put_quest(ByteWriter& out, const QuestInfo& q) {
         out.put(uint8_t(o.has_height));
         out.put(o.reach);
     }
+    out.put(uint8_t(std::min<size_t>(q.choices.size(), 8)));
+    for (size_t i = 0; i < q.choices.size() && i < 8; ++i) {
+        out.put_string(q.choices[i]);
+    }
+    out.put(uint8_t(q.choosing));
 }
 
 QuestInfo get_quest(ByteReader& in) {
@@ -148,6 +153,12 @@ QuestInfo get_quest(ByteReader& in) {
         o.reach = in.get<float>();
         q.objects.push_back(std::move(o));
     }
+    const size_t choices = in.get<uint8_t>();
+    if (choices > 8) throw PacketError("too many reward choices");
+    for (size_t i = 0; i < choices; ++i) {
+        q.choices.push_back(in.get_string());
+    }
+    q.choosing = in.get<uint8_t>() != 0;
     return q;
 }
 
@@ -2084,7 +2095,7 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::quest_request: {
         QuestRequest m;
         const uint8_t action = in.get<uint8_t>();
-        if (action > QuestRequest::use) throw PacketError("bad quest action");
+        if (action > QuestRequest::choose) throw PacketError("bad quest action");
         m.action = QuestRequest::Action(action);
         m.target = in.get<uint32_t>();
         m.quest_id = in.get_string();

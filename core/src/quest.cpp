@@ -198,7 +198,12 @@ void QuestBook::load(const std::filesystem::path& path) {
                     for (std::string& id : split_list(value)) def.next.push_back(std::move(id));
                 } else if (same_ci(key, "Item")) {
                     def.reward.items.push_back(trim(value));
+                } else if (same_ci(key, "Choice")) {
+                    def.reward.choices.push_back(trim(value));
                 }
+            }
+            if (def.reward.choices.size() == 1 || int(def.reward.choices.size()) > max_reward_choices) {
+                throw std::runtime_error(where + ": " + def.id + ": a reward choice needs 2 to 8 Choices");
             }
             def.reward.credits = int64_t(s.number("Credits", 0));
             def.reward.experience = int64_t(s.number("Xp", 0));
@@ -618,7 +623,9 @@ void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffec
     ++progress.step;
     progress.count = 0;
     effects.changed = true;
-    if (progress.step >= int(def.steps.size())) {
+    if (progress.step >= int(def.steps.size()) && !def.reward.choices.empty()) {
+        effects.notes.push_back({def.id, def.title + ": choose your reward in the quest log"});
+    } else if (progress.step >= int(def.steps.size())) {
         progress.done = true;
         effects.completed.push_back(def.id);
         effects.notes.push_back({def.id, "Quest complete: " + def.title});
@@ -784,6 +791,27 @@ QuestEffects QuestBook::on_use(std::vector<QuestProgress>& journal, std::string_
             const std::string& text = step.text.empty() ? step.target : step.text;
             effects.notes.push_back({def->id, std::format("{}: {}/{}", text, used, step.count)});
         }
+        break;
+    }
+    tidy(journal, *this);
+    return effects;
+}
+
+bool QuestBook::choosing(const QuestProgress& progress, const QuestDef& def) {
+    return !progress.done && progress.step >= int(def.steps.size()) && !def.reward.choices.empty();
+}
+
+QuestEffects QuestBook::choose(std::vector<QuestProgress>& journal, std::string_view id, int index) const {
+    QuestEffects effects;
+    for (QuestProgress& p : journal) {
+        if (p.done || p.id != id) continue;
+        const QuestDef* def = find(p.id);
+        if (def == nullptr || !choosing(p, *def) || index < 0 || index >= int(def->reward.choices.size())) break;
+        p.done = true;
+        effects.changed = true;
+        effects.completed.push_back(def->id);
+        effects.chosen.emplace_back(def->id, def->reward.choices[size_t(index)]);
+        effects.notes.push_back({def->id, "Quest complete: " + def->title});
         break;
     }
     tidy(journal, *this);

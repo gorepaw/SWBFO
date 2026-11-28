@@ -72,7 +72,12 @@ struct QuestReward {
     int64_t experience = 0;
     int64_t faction_points = 0;
     std::vector<std::string> items;  // item def ids, granted at standard quality
+    // Items to choose one of (Choice =, repeated): the quest finishes when
+    // the player has chosen.
+    std::vector<std::string> choices;
 };
+
+inline constexpr int max_reward_choices = 8;
 
 struct QuestDef {
     std::string id;
@@ -95,7 +100,8 @@ struct QuestDef {
 };
 
 // One quest a character has taken: on step `step`, `count` of its steps'
-// count done (a use step's: a mask of the objects used); or done
+// count done (a use step's: a mask of the objects used); past its last
+// step but not done: waiting on the player's reward choice; or done
 // (completed; kept for prerequisites and the log).
 struct QuestProgress {
     std::string id;
@@ -123,6 +129,7 @@ struct QuestEffects {
     std::vector<std::string> completed;  // quest ids just completed: grant their rewards
     std::vector<std::string> grant;      // items to give (quest drops)
     std::vector<std::pair<std::string, int>> take;  // items to take (deliveries)
+    std::vector<std::pair<std::string, std::string>> chosen;  // (quest id, reward item): a completed quest's choice
     bool changed = false;  // the journal changed (sync and save it)
 };
 
@@ -212,6 +219,11 @@ public:
     // Starts a quest (after can_accept). Its first step may be done already:
     // call on_position and on_inventory after.
     QuestEffects accept(std::vector<QuestProgress>& journal, const QuestDef& def) const;
+    // Chooses reward `index` (QuestReward::choices) of quest `id`, waiting
+    // on it: that completes it.
+    QuestEffects choose(std::vector<QuestProgress>& journal, std::string_view id, int index) const;
+    // Whether a quest's steps are done and it waits on a reward choice.
+    static bool choosing(const QuestProgress& progress, const QuestDef& def);
     QuestEffects abandon(std::vector<QuestProgress>& journal, std::string_view id) const;
 
     // Whether a kill counts for a step's target.

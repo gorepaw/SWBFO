@@ -165,6 +165,14 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                 give_item(client, item);
                 inventory = true;
             }
+            std::vector<std::string> chosen;  // the reward the player chose, if it had a choice
+            for (const auto& [quest, item] : effects.chosen) {
+                if (quest == id) {
+                    give_item(client, item);
+                    chosen.push_back(item);
+                    inventory = true;
+                }
+            }
             // Quest items have done their job.
             for (const QuestStep& step : def->steps) {
                 const ItemDef* item = config_.catalog ? config_.catalog->find(step.target) : nullptr;
@@ -178,6 +186,7 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             if (def->reward.experience > 0) reward += std::format(" +{} XP", def->reward.experience);
             if (def->reward.faction_points > 0) reward += std::format(" +{} FP", def->reward.faction_points);
             for (const std::string& item : def->reward.items) reward += ", " + item_name(item);
+            for (const std::string& item : chosen) reward += ", " + item_name(item);
             std::string line = "Quest complete: " + def->title + (reward.empty() ? "" : " (" + reward.substr(1) + ")");
             if (!def->done_text.empty()) {
                 line = def->done_text + "\n" + line;
@@ -349,6 +358,10 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         apply_quests(client, std::move(effects));
         break;
     }
+    case net::QuestRequest::choose: {
+        apply_quests(client, quest_book_->choose(client.quests, request.quest_id, int(request.target)));
+        break;
+    }
     case net::QuestRequest::use: {
         if (client.life != Life::alive) return;
         apply_quests(client, quest_book_->on_use(client.quests, request.quest_id, int(request.target),
@@ -385,6 +398,7 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
     info.experience = def.reward.experience;
     info.faction_points = def.reward.faction_points;
     info.items = def.reward.items;
+    info.choices = def.reward.choices;
     const size_t current = progress ? size_t(std::clamp(progress->step, 0, int(def.steps.size()) - 1)) : 0;
     const size_t shown = progress ? current + 1 : def.steps.size();
     for (size_t i = 0; i < shown && i < def.steps.size(); ++i) {
@@ -398,6 +412,11 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
         info.steps.push_back(std::move(text));
     }
     if (def.steps.empty()) return info;
+    if (progress && QuestBook::choosing(*progress, def)) {
+        info.choosing = true;  // every step done (all shown), no waypoint
+        info.step = uint8_t(std::min<size_t>(def.steps.size(), 255));
+        return info;
+    }
     const QuestStep& step = def.steps[current];
     info.step = uint8_t(current);
     info.needed = uint16_t(step.kind == QuestStepKind::go_to || step.kind == QuestStepKind::talk_to ? 0 : step.count);

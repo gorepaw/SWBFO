@@ -119,6 +119,13 @@ void GameClient::use_quest_object(const std::string& quest_id, int index) {
     }
 }
 
+void GameClient::choose_reward(const std::string& quest_id, int index) {
+    if (status_ == Status::connected && index >= 0 && !quest_id.empty() && quest_id.size() <= 255) {
+        link_.send(config_.server,
+                   net::encode(net::QuestRequest{net::QuestRequest::choose, uint32_t(index), quest_id}));
+    }
+}
+
 std::vector<net::QuestComm> GameClient::take_comms() {
     return std::exchange(new_comms_, {});
 }

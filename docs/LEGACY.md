@@ -60,7 +60,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
 | `Next =`: completing a quest starts the next by itself | the chain's hand-offs; quests given by comm | 1a |
 | `Comm =` on a quest or step: a message from a named speaker when it starts | Han, Bib, Jabba, Panaka, Joth, Taarna, ... | 1a; the comm window, 1b |
 | `use` steps: interact with a quest object placed in the world (terminal, datapad, crate, bomb, panel) | in most quests | 1b |
-| Choosing one reward item from several | about 20 quests | 1c |
+| Choosing one reward item from several | about 20 quests | 1c (done) |
 | `battle` steps: queue a space battle, with Skip | the 4 space legs | 1d |
 | Timers, checkpoint races, follow-without-attacking, fights that end in surrender, don't-kill rules, click-to-spawn ambushes, photographing a target, using an item on an NPC, quests offered only to Rebels or Imperials | where they occur | 1e, when the content needs them |
 
@@ -86,7 +86,9 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
      - Objects are per player: only someone on that step sees them. The client puts the template's model there if the planet's city export has that template anywhere (most terminals, crates and datapads stand in some town), else a small hologram, with a quest chevron over it. An object without a height stands on the floor under it, measured down from the player's height.
      - Comms reach the client in the quest sync (the latest 4, each with an id, so each is shown once). They're shown one at a time in a panel at the left ("Incoming transmission", the speaker, the text), and go to the log.
      - Still to do: a model export for templates no town has; timed uses (a progress bar) are 1e.
-   - [ ] 1c. Reward choice.
+   - [x] 1c. Reward choice. Tests: `quest_test` (`test_reward_choice`, `test_server_choice`); `stage5_quest_test.gd` picks and claims one.
+     - A quest lists `Choice =` items (2 to 8) next to its fixed `Item =`s. When its steps are done it waits in the journal on the choice: the tracker says so, and the quest log shows a button per item and Claim Reward. Choosing completes it: the fixed reward, the chosen item, and its `Next` quests. Galaxies also had the window open by itself at turn-in; ours waits in the log.
+     - The waiting quest is a journal entry past its last step and not done, so saved characters keep their format and a choice not yet made survives logging out. Quests that require it stay locked until the choice is made.
    - [ ] 1d. `battle` steps and Skip.
    - [ ] 1e. The special mechanics, each when its content comes up.
 2. **Sites and data checks**

@@ -661,6 +661,10 @@ godot::Dictionary quest_dictionary(const core::net::QuestInfo& q) {
         objects.push_back(object);
     }
     out["objects"] = objects;
+    godot::PackedStringArray choices;
+    for (const std::string& item : q.choices) choices.push_back(godot::String::utf8(item.c_str()));
+    out["choices"] = choices;
+    out["choosing"] = q.choosing;
     return out;
 }
 
@@ -1186,6 +1190,12 @@ void SwbfoClient::talk_to(int64_t npc_entity) {
 void SwbfoClient::use_quest_object(const godot::String& quest_id, int64_t index) {
     if (client()) {
         client()->use_quest_object(to_std(quest_id), int(index));
+    }
+}
+
+void SwbfoClient::choose_reward(const godot::String& quest_id, int64_t index) {
+    if (client()) {
+        client()->choose_reward(to_std(quest_id), int(index));
     }
 }
 
@@ -2202,6 +2212,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("talk_to", "npc_entity"), &SwbfoClient::talk_to);
     ClassDB::bind_method(D_METHOD("use_quest_object", "quest_id", "index"), &SwbfoClient::use_quest_object);
     ClassDB::bind_method(D_METHOD("take_comms"), &SwbfoClient::take_comms);
+    ClassDB::bind_method(D_METHOD("choose_reward", "quest_id", "index"), &SwbfoClient::choose_reward);
     ClassDB::bind_method(D_METHOD("use_mission_terminal", "index"), &SwbfoClient::use_mission_terminal);
     ClassDB::bind_method(D_METHOD("accept_quest", "id"), &SwbfoClient::accept_quest);
     ClassDB::bind_method(D_METHOD("abandon_quest", "id"), &SwbfoClient::abandon_quest);
