@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <numbers>
 #include <format>
@@ -857,6 +858,7 @@ Hub::~Hub() {
     server_.on_retire_mark = nullptr;
     server_.on_spawn_quarry = nullptr;
     for (auto& battle : battles_) {
+        battle->stop_bots();
         battle->bots->disconnect();
     }
 }
@@ -1015,24 +1017,22 @@ void Hub::choose_next(const QueueKey& key) {
         next.battlefield = index;
         next.chosen = bf;
         next.chosen.id = battlefield_id(bf.id, mode);
-        if (mode != bf.field.mode) {
-            try {
-                next.chosen.field = load_battlefield(bf.path, mode);
-            } catch (const std::exception& error) {
-                say(std::format("can't set up {} for {}: {}", bf.field.name, game_mode_name(mode), error.what()));
-                choices.erase(choices.begin() + std::ptrdiff_t(pick));
-                continue;
-            }
+        next.chosen.field.mode = mode;  // (for the queue's status until it's set up)
+        std::shared_ptr<const World> cached;
+        if (const auto it = worlds_.find(bf.id); it != worlds_.end()) {
+            cached = it->second.lock();
         }
-        const HubBattlefield& chosen = next.chosen;
-        if (const auto it = worlds_.find(bf.id); it != worlds_.end() && !it->second.expired()) {
-            std::promise<std::shared_ptr<const World>> loaded;
-            loaded.set_value(it->second.lock());
-            next.world = loaded.get_future().share();
-        } else {
-            next.world = std::async(std::launch::async, load_battle_world, chosen.field).share();
-        }
-        say(std::format("next battle on {} ({})", chosen.field.name, game_mode_name(chosen.field.mode)));
+        // Setting up another mode and loading a map take seconds: in the
+        // background, not in the loop every player's ticks share.
+        next.loaded = std::async(std::launch::async,
+                                 [field = bf.field, path = bf.path, mode, cached, load = load_battle_world] {
+                                     Next::Loaded out;
+                                     out.field = mode != field.mode ? load_battlefield(path, mode) : field;
+                                     out.world = cached ? cached : load(out.field);
+                                     return out;
+                                 })
+                          .share();
+        say(std::format("next battle on {} ({})", bf.field.name, game_mode_name(mode)));
         next_[key] = std::move(next);
         return;
     }
@@ -1040,11 +1040,11 @@ void Hub::choose_next(const QueueKey& key) {
 
 bool Hub::next_ready(const QueueKey& key) {
     const auto nit = next_.find(key);
-    if (nit == next_.end() || nit->second.world.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+    if (nit == next_.end() || nit->second.loaded.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
         return false;
     }
     try {
-        nit->second.world.get();
+        nit->second.loaded.get();
         return true;
     } catch (const std::exception& error) {
         // Off the list; the queue waits for another.
@@ -1062,7 +1062,8 @@ void Hub::start_battle(const QueueKey& key) {
     auto battle = std::make_unique<Battle>();
     Battle* b = battle.get();
     b->field = nit->second.chosen;
-    b->world = nit->second.world.get();
+    b->field.field = nit->second.loaded.get().field;
+    b->world = nit->second.loaded.get().world;
     const std::string file_id = config_.battlefields[nit->second.battlefield].id;
     next_.erase(nit);
     last_battlefield_ = file_id;
@@ -1072,6 +1073,7 @@ void Hub::start_battle(const QueueKey& key) {
     b->key = key;
     b->team_size = b->field.field.team_size > 0 ? b->field.field.team_size : config_.team_size;
     b->started = now_;
+    b->perf_since = now_;
     const World& world = b->world ? *b->world : world_;
     b->id = next_battle_++;
     b->link = network_.open_server(b->port);
@@ -1233,6 +1235,31 @@ void Hub::start_battle(const QueueKey& key) {
     }
     b->bots = std::make_unique<BotPlayers>(bot_configs, world, bot_config, [this] { return network_.open_client(); },
                                            config_.bot_skill);
+    if (network_.independent_links()) {
+        // Their own clock from the hub's now, as the loop would have given them.
+        // 120 updates a second: more than a player's game at its frame rate
+        // (the loop gave them hundreds, mostly to think the same again).
+        b->bots_thread = std::thread([b, began = now_] {
+            using clock = std::chrono::steady_clock;
+            constexpr auto period = std::chrono::microseconds(8333);
+            const auto start = clock::now();
+            auto next = start;
+            while (!b->bots_stop) {
+                {
+                    std::lock_guard lock(b->bots_mutex);
+                    try {
+                        b->bots->update(began + std::chrono::duration<double>(clock::now() - start).count());
+                    } catch (const std::exception& error) {
+                        b->bots_error = error.what();  // the hub says so
+                        b->bots_stop = true;
+                        return;
+                    }
+                }
+                next = std::max(next + period, clock::now() - period);  // after a slow one, no rush to catch up
+                std::this_thread::sleep_until(next);
+            }
+        });
+    }
     say(std::format("battle {} on {} ({}): port {}, {} players, {} bots", b->id, b->field.field.name,
                     game_mode_name(b->field.field.mode), b->port, b->players[0] + b->players[1], bots));
     battles_.push_back(std::move(battle));
@@ -1313,10 +1340,14 @@ void Hub::update(double now) {
         }
         if (!queue.empty()) {
             active_keys.push_back(key);
-        } else {
-            next_.erase(key);
+        } else if (const auto nit = next_.find(key); nit != next_.end()) {
+            abandoned_.push_back(std::move(nit->second.loaded));
+            next_.erase(nit);
         }
     }
+    std::erase_if(abandoned_, [](const std::shared_future<Next::Loaded>& loading) {
+        return !loading.valid() || loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
     for (const QueueKey& key : active_keys) {
         auto& queue = queues_[key];
         if (!next_.contains(key)) {
@@ -1341,8 +1372,49 @@ void Hub::update(double now) {
     }
 
     for (auto& battle : battles_) {
+        const auto pass_start = std::chrono::steady_clock::now();
         battle->server->update(now);
-        battle->bots->update(now);
+        const auto server_done = std::chrono::steady_clock::now();
+        const bool threaded = battle->bots_thread.joinable();
+        if (!threaded) {
+            battle->bots->update(now);
+        }
+        const double server_seconds = std::chrono::duration<double>(server_done - pass_start).count();
+        battle->server_seconds += server_seconds;
+        battle->worst_pass = std::max(
+            battle->worst_pass, std::chrono::duration<double>(std::chrono::steady_clock::now() - pass_start).count());
+        ++battle->passes;
+        if (threaded && battle->bots_stop) {
+            std::lock_guard lock(battle->bots_mutex);
+            if (!battle->bots_error.empty()) {
+                say(std::format("battle {}: the bots stopped: {}", battle->id, battle->bots_error));
+                battle->bots_error.clear();
+            }
+        }
+        // A battle shares the hub's loop: when it's slow, everyone's is.
+        if (now - battle->perf_since >= 10) {
+            BotPlayers::Perf bots;
+            {
+                std::unique_lock lock(battle->bots_mutex, std::defer_lock);
+                if (threaded) {
+                    lock.lock();
+                }
+                bots = battle->bots->take_perf();
+            }
+            const uint32_t tick = battle->server->tick();
+            // (Bots on their own thread: their seconds over the window, not per pass of the loop.)
+            const double per = threaded ? 1.0 / std::max(1e-6, now - battle->perf_since) : 1.0 / std::max(1, battle->passes);
+            say(std::format("battle {} perf: {} ticks in {:.1f} s; {:.2f} ms server per pass; bots {} {:.2f} ms "
+                            "thinking, {:.2f} ms clients; worst pass {:.0f} ms, bots' worst update {:.0f} ms",
+                            battle->id, tick - battle->perf_tick, now - battle->perf_since,
+                            1000 * battle->server_seconds / std::max(1, battle->passes),
+                            threaded ? "(own thread) per second:" : "per pass:", 1000 * bots.thinking * per,
+                            1000 * bots.clients * per, 1000 * battle->worst_pass, 1000 * bots.worst));
+            battle->server_seconds = battle->worst_pass = 0;
+            battle->passes = 0;
+            battle->perf_tick = tick;
+            battle->perf_since = now;
+        }
         if (players_connected(*battle)) {
             battle->last_player = now;
         }
@@ -1363,6 +1435,7 @@ void Hub::update(double now) {
         const bool abandoned = now - battle->last_player > 30;
         if (done || abandoned) {
             say(std::format("battle {} closed{}", battle->id, abandoned && !done ? " (no players left)" : ""));
+            battle->stop_bots();
             battle->bots->disconnect();
         }
         return done || abandoned;
@@ -1373,6 +1446,7 @@ void Hub::set_bot_skill(BotSkill skill) {
     config_.bot_skill = skill;
     for (const auto& battle : battles_) {
         if (battle->bots) {
+            std::lock_guard lock(battle->bots_mutex);
             battle->bots->set_skill(skill);
         }
     }

@@ -281,6 +281,8 @@ struct Player {
     GameClient client;
     Player(net::LoopbackHub& hub, uint16_t port, const World& world, const std::string& name)
         : link(hub, {2, port}), client(link, world, ClientConfig{.server = {1, 1}, .name = name}) {}
+    Player(net::LoopbackHub& hub, uint16_t port, const World& world, ClientConfig config)
+        : link(hub, {2, port}), client(link, world, std::move(config)) {}
 };
 
 void run(double& now, double seconds, GameServer& server, std::initializer_list<Player*> players, bool forward) {
@@ -355,6 +357,64 @@ void test_restart() {
     }
 }
 
+// A character a server creates takes the look the player brought (protocol
+// 68); one it already has keeps its own; one it made before it took looks
+// (appearance "{}") takes the player's.
+void test_brought_look() {
+    TempDatabase database;
+    const Heightfield ground(101, 1.0, -50, -50, flat_heights());
+    const World world(ground);
+    net::LoopbackHub hub;
+    double now = 0;
+    PersistentId old_id = 0;
+    {
+        SqliteCharacterStore store(database.path);
+        old_id = store.create("old", {}, 0).id;  // as servers made them: human, "{}"
+    }
+    const auto look = [](const std::string& name, const std::string& species, const std::string& appearance) {
+        ClientConfig config{.server = {1, 1}, .name = name};
+        config.species = species;
+        config.gender = "female";
+        config.appearance = appearance;
+        return config;
+    };
+    const auto species_of = [](const Player& p) { return Species(p.client.self().species); };
+    PersistentId wook_id = 0;
+    {
+        ServerProcess process(database.path, hub, world);
+        Player wook(hub, 1, world, look("wook", "wookiee", R"({"height":0.8})"));
+        Player odd(hub, 2, world, look("odd", "dragon", R"({"height":0.8})"));
+        Player old(hub, 3, world, look("old", "trandoshan", R"({"height":0.2})"));
+        run(now, 0.5, *process.server, {&wook, &odd, &old}, false);
+        CHECK(wook.client.spawned() && species_of(wook) == Species::wookiee);
+        CHECK(wook.client.self().appearance == R"({"height":0.8})");
+        CHECK(odd.client.spawned() && species_of(odd) == Species::human);  // no such species: the defaults
+        CHECK(old.client.character_id() == old_id && species_of(old) == Species::trandoshan);
+        wook_id = wook.client.character_id();
+        {
+            // Created with it: in the store before anything saves.
+            SqliteCharacterStore store(database.path);
+            const auto saved = store.find(wook_id);
+            CHECK(saved && saved->species == "wookiee" && saved->gender == "female" &&
+                  saved->appearance == R"({"height":0.8})");
+        }
+        for (Player* p : {&wook, &odd, &old}) {
+            p->client.disconnect();
+        }
+        run(now, 0.2, *process.server, {}, false);
+    }
+    {
+        // Back with another look in hand: the characters keep theirs.
+        ServerProcess process(database.path, hub, world);
+        Player wook(hub, 4, world, look("wook", "human", "{}"));
+        Player old(hub, 5, world, look("old", "human", R"({"height":0.5})"));
+        run(now, 0.5, *process.server, {&wook, &old}, false);
+        CHECK(wook.client.character_id() == wook_id && species_of(wook) == Species::wookiee);
+        CHECK(old.client.character_id() == old_id && species_of(old) == Species::trandoshan);
+        CHECK(old.client.self().appearance == R"({"height":0.2})");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -362,5 +422,6 @@ int main() {
     test_store(memory);
     test_sqlite_file();
     test_restart();
+    test_brought_look();
     return swbfo::test::finish("persistence_test");
 }

@@ -390,13 +390,9 @@ void World::add_map_collision(const MapCollision& collision) {
 }
 
 void World::set_destroyed(size_t index, bool destroyed) const {
-    if (index >= destroyed_.size()) {
-        if (!destroyed) {
-            return;
-        }
-        destroyed_.resize(index + 1, 0);
+    if (index < destroyed_.size()) {
+        destroyed_[index].store(destroyed ? 1 : 0, std::memory_order_relaxed);
     }
-    destroyed_[index] = destroyed ? 1 : 0;
 }
 
 size_t World::add_map_collision_of(const std::filesystem::path& bake) {

@@ -226,8 +226,17 @@ public:
     void update(double now);
     void disconnect();
     size_t size() const { return players_.size(); }
+    // Seconds spent in update() since the last call: thinking (routes
+    // included) and the bots' clients (prediction, packets).
+    struct Perf {
+        double thinking = 0;
+        double clients = 0;
+        double worst = 0;  // the longest update()
+    };
+    Perf take_perf();
 
 private:
+    Perf perf_;
     struct Player {
         std::unique_ptr<net::Link> link;
         GameClient client;

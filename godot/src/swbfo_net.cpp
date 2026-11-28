@@ -249,6 +249,13 @@ void SwbfoClient::set_join_token(const godot::String& token) {
     join_token_ = to_std(token);
 }
 
+void SwbfoClient::set_character_look(const godot::String& species, const godot::String& gender,
+                                     const godot::String& appearance) {
+    species_ = to_std(species);
+    gender_ = to_std(gender);
+    appearance_ = to_std(appearance);
+}
+
 int64_t SwbfoClient::get_generation() const {
     return session_ ? session_->generation() : 0;
 }
@@ -1590,6 +1597,9 @@ godot::Error SwbfoClient::start(const godot::String& server, const godot::String
     }
     core::ClientConfig config{.server = *endpoint, .name = to_std(name), .loadout = loadout_};
     config.join_token = join_token_;
+    config.species = species_;
+    config.gender = gender_;
+    config.appearance = appearance_;
     config.battlefield = battlefield_;
     config.world_vehicles = world_vehicles_;
     // Battles a hub sends us to: their battlefield file, by name.
@@ -2174,6 +2184,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_bot", "enabled"), &SwbfoClient::set_bot);
     ClassDB::bind_method(D_METHOD("set_battlefield_dir", "path"), &SwbfoClient::set_battlefield_dir);
     ClassDB::bind_method(D_METHOD("set_join_token", "token"), &SwbfoClient::set_join_token);
+    ClassDB::bind_method(D_METHOD("set_character_look", "species", "gender", "appearance"),
+                         &SwbfoClient::set_character_look);
     ClassDB::bind_method(D_METHOD("get_generation"), &SwbfoClient::get_generation);
     ClassDB::bind_method(D_METHOD("get_bake"), &SwbfoClient::get_bake);
     ClassDB::bind_method(D_METHOD("get_session_error"), &SwbfoClient::get_session_error);

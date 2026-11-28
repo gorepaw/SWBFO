@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
@@ -166,7 +168,10 @@ public:
     // world. It's state on a const World, deliberately: everyone sharing a
     // world (a battle's server and its bots) shares the battle.
     void set_destroyed(size_t index, bool destroyed) const;
-    bool destroyed(size_t index) const { return index < destroyed_.size() && destroyed_[index]; }
+    bool destroyed(size_t index) const {
+        return index < destroyed_.size() && destroyed_[index].load(std::memory_order_relaxed);
+    }
+    static constexpr size_t max_destructibles = 256;  // a battlefield's (Space Assault's have about 50)
 
     Vec3 clamp(Vec3 position) const { return terrain_.clamp(position); }
     // The highest point of any building or map triangle (-inf with none).
@@ -219,7 +224,9 @@ private:
     const Heightfield& terrain_;
     std::vector<Building> buildings_;
     std::vector<Solid> solids_;
-    mutable std::vector<uint8_t> destroyed_;  // per destructible
+    // Per destructible: set by the battle's server, read by its bots on
+    // their own thread (Hub), so atomic.
+    mutable std::array<std::atomic<uint8_t>, max_destructibles> destroyed_{};
     double top_ = -std::numeric_limits<double>::infinity();
     static constexpr double grid_cell_ = 4;  // meters
     double grid_x0_ = 0, grid_z0_ = 0;

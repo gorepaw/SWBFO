@@ -350,7 +350,8 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
         insert_ = prepare(db_, "INSERT INTO characters (name, x, y, z, yaw, species, gender, location, appearance, "
                                "credits, faction_points, experience, active_loadout) "
                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-        update_ = prepare(db_, "UPDATE characters SET x = ?, y = ?, z = ?, yaw = ?, location = ?, appearance = ? WHERE id = ?");
+        update_ = prepare(db_, "UPDATE characters SET x = ?, y = ?, z = ?, yaw = ?, location = ?, appearance = ?, "
+                               "species = ?, gender = ? WHERE id = ?");
         delete_ = prepare(db_, "DELETE FROM characters WHERE id = ?");
         list_items_ = prepare(db_, "SELECT id, owner_id, def_id, grade, quantity, custom_name, color_json, mark FROM items WHERE owner_id = ? ORDER BY id ASC");
         grant_item_ = prepare(db_, "INSERT INTO items (owner_id, def_id, grade, quantity, custom_name, color_json, mark) VALUES (?, ?, ?, ?, ?, ?, ?)");
@@ -526,7 +527,10 @@ void SqliteCharacterStore::save(std::span<const CharacterRecord> characters) {
             sqlite3_bind_double(update_, 4, character.yaw);
             sqlite3_bind_text(update_, 5, character.location.c_str(), int(character.location.size()), SQLITE_TRANSIENT);
             sqlite3_bind_text(update_, 6, character.appearance.c_str(), int(character.appearance.size()), SQLITE_TRANSIENT);
-            sqlite3_bind_int64(update_, 7, sqlite3_int64(character.id));
+            // (A character the server made before it took looks takes the player's: protocol 68.)
+            sqlite3_bind_text(update_, 7, character.species.c_str(), int(character.species.size()), SQLITE_TRANSIENT);
+            sqlite3_bind_text(update_, 8, character.gender.c_str(), int(character.gender.size()), SQLITE_TRANSIENT);
+            sqlite3_bind_int64(update_, 9, sqlite3_int64(character.id));
             if (sqlite3_step(update_) != SQLITE_DONE) {
                 fail(db_, "save character");
             }

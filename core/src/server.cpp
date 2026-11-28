@@ -885,7 +885,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     Client* client = find(from);
     if (const auto* hello = std::get_if<net::Hello>(&message)) {
         if (client == nullptr) {
-            client = join(from, hello->name, hello->ticket, hello->team, hello->join_token);
+            client = join(from, *hello);
             if (client == nullptr) {
                 return;
             }
@@ -1284,8 +1284,17 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     }
 }
 
-GameServer::Client* GameServer::join(const net::Endpoint& from, const std::string& name, uint64_t ticket,
-                                     int team, const std::string& join_token) {
+GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello& hello) {
+    const std::string& name = hello.name;
+    const uint64_t ticket = hello.ticket;
+    const int team = hello.team;
+    const std::string& join_token = hello.join_token;
+    // The look the player brought, if it makes sense: for a character this
+    // server creates now (or one it never got a look for).
+    const auto brought_species = species_from_name(hello.species);
+    const auto brought_gender = gender_from_name(hello.gender);
+    const bool brought_look = brought_species && brought_gender && hello.appearance.size() <= 4096 &&
+                              hello.appearance.starts_with('{');
     const auto refuse = [&](const std::string& reason) {
         say(std::format("refused {} from {}: {}", name, from.to_string(), reason));
         send(from, net::Refused{reason});
@@ -1390,10 +1399,26 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const std::strin
                 if (!saved->appearance.empty()) {
                     joined.appearance = saved->appearance;
                 }
+                // Created here before servers took a look (protocol 68): the
+                // player's own, from now on (saved with the character).
+                if (brought_look && (saved->appearance.empty() || saved->appearance == "{}")) {
+                    joined.species = *brought_species;
+                    joined.gender = *brought_gender;
+                    joined.appearance = hello.appearance;
+                }
                 spawn = world_.clamp(saved->position);
                 where = "returning";
             } else {
-                joined.character = store_->create(name, spawn, 0).id;
+                CharacterRecord created{.name = name, .position = spawn, .yaw = 0};
+                if (brought_look) {
+                    joined.species = *brought_species;
+                    joined.gender = *brought_gender;
+                    joined.appearance = hello.appearance;
+                    created.species = species_def(joined.species).id;
+                    created.gender = joined.gender == Gender::female ? "female" : "male";
+                    created.appearance = joined.appearance;
+                }
+                joined.character = store_->create_character(created).id;
                 if (account != 0) {
                     store_->set_extra(joined.character, "account", std::to_string(account));
                 }

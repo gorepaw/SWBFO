@@ -4,11 +4,14 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "swbfo/core/bot.h"
@@ -138,6 +141,10 @@ public:
     virtual std::unique_ptr<net::Link> open_client() = 0;
     // How a client on this machine reaches a local port.
     virtual net::Endpoint local(uint16_t port) const = 0;
+    // Whether its links stand alone (each its own socket), so they can be
+    // used from another thread: a battle's bots then think on their own,
+    // not in the loop every planet's ticks share.
+    virtual bool independent_links() const { return false; }
 };
 
 class UdpHubNetwork : public HubNetwork {
@@ -151,6 +158,7 @@ public:
     std::unique_ptr<net::Link> open_server(uint16_t& port) override;
     std::unique_ptr<net::Link> open_client() override;
     net::Endpoint local(uint16_t port) const override;
+    bool independent_links() const override { return true; }
 
 private:
     uint16_t first_ = 0;
@@ -234,12 +242,37 @@ private:
         double started = 0;             // when it was launched (telemetry)
         double over_since = -1;
         double last_player = 0;  // when a player was last connected
+        // What its passes cost, for a line in the log every 10 s.
+        double server_seconds = 0;
+        double worst_pass = 0;
+        int passes = 0;
+        uint32_t perf_tick = 0;
+        double perf_since = 0;
+        // The bots on a thread of their own (HubNetwork::independent_links):
+        // their routes take up to seconds to work out, which in the hub's
+        // loop held up every planet's ticks (players pulled back).
+        std::thread bots_thread;
+        std::atomic<bool> bots_stop{false};
+        std::mutex bots_mutex;  // `bots` and bots_error, between that thread and the hub's
+        std::string bots_error;
+        void stop_bots() {
+            bots_stop = true;
+            if (bots_thread.joinable()) {
+                bots_thread.join();
+            }
+        }
+        ~Battle() { stop_bots(); }
     };
     // The next battle's battlefield, and its world loading.
     struct Next {
         size_t battlefield = 0;  // index into config_.battlefields
-        HubBattlefield chosen;   // it, set up for the queue's mode
-        std::shared_future<std::shared_ptr<const World>> world;
+        HubBattlefield chosen;   // it, named for the queue's mode (`loaded` sets it up)
+        // Set up for the mode, and its world: in the background (seconds).
+        struct Loaded {
+            Battlefield field;
+            std::shared_ptr<const World> world;
+        };
+        std::shared_future<Loaded> loaded;
     };
 
     void queue(uint32_t entity, int team, uint8_t mode, uint8_t terminal);
@@ -277,6 +310,9 @@ private:
     std::map<QueueKey, std::vector<Queued>> queues_;
     std::vector<std::unique_ptr<Battle>> battles_;
     std::map<QueueKey, Next> next_;  // after config_: its loading refers to a battlefield there
+    // Loadings no queue waits for any more, kept until they finish: the last
+    // copy of a std::async future waits for it when it goes.
+    std::vector<std::shared_future<Next::Loaded>> abandoned_;
     std::string last_battlefield_;
     std::map<std::string, std::weak_ptr<const World>> worlds_;  // battlefield id -> loaded world
     std::unique_ptr<NavGrid> streets_;  // where the hub's people walk

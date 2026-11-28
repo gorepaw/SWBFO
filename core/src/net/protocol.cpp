@@ -1032,6 +1032,9 @@ struct Encoder {
         out.put(m.ticket);
         out.put(m.team);
         out.put_long_string(m.join_token);
+        out.put_string(m.species);
+        out.put_string(m.gender);
+        out.put_long_string(m.appearance);
     }
     void operator()(const Welcome& m) {
         out.put(uint8_t(Type::welcome));
@@ -1625,6 +1628,9 @@ Message decode(std::span<const uint8_t> packet) {
         m.ticket = in.get<uint64_t>();
         m.team = in.get<int8_t>();
         m.join_token = in.get_long_string();
+        m.species = in.get_string();
+        m.gender = in.get_string();
+        m.appearance = in.get_long_string();
         message = m;
         break;
     }

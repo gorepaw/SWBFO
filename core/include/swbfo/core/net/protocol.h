@@ -20,7 +20,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 67;
+inline constexpr uint16_t protocol_version = 68;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -41,6 +41,12 @@ struct Hello {
     // A join token from the accounts API (auth.h), for a server that wants
     // one (--auth); empty otherwise.
     std::string join_token;
+    // The character's look as the player made it (species and gender ids,
+    // the creator's appearance JSON): a server that has never seen the
+    // character creates it so. Empty: the server's defaults.
+    std::string species;
+    std::string gender;
+    std::string appearance;
 };
 
 // A hub's war terminal: standing within `radius` of it, a player can queue

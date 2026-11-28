@@ -1,10 +1,12 @@
 #include "swbfo/core/bot.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <limits>
 #include <numbers>
+#include <utility>
 
 #include "swbfo/core/nav.h"
 #include "swbfo/core/vehicle.h"
@@ -1508,10 +1510,23 @@ void BotPlayers::update(double now) {
             navigation_->forget(-1e9, 1e9, -1e9, 1e9);
         }
     }
+    using clock = std::chrono::steady_clock;
+    const auto began = clock::now();
+    double thinking = 0;
     for (auto& player : players_) {
+        const auto start = clock::now();
         player->bot.update(player->client, world_, now);
+        thinking += std::chrono::duration<double>(clock::now() - start).count();
         player->client.update(now);
     }
+    const double total = std::chrono::duration<double>(clock::now() - began).count();
+    perf_.thinking += thinking;
+    perf_.clients += total - thinking;
+    perf_.worst = std::max(perf_.worst, total);
+}
+
+BotPlayers::Perf BotPlayers::take_perf() {
+    return std::exchange(perf_, {});
 }
 
 void BotPlayers::disconnect() {

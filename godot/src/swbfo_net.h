@@ -60,6 +60,9 @@ public:
     // A join token from the accounts API, for a server started with --auth
     // (docs/BACKEND.md). Call before start().
     void set_join_token(const godot::String& token);
+    // The character's look, for a server that hasn't seen it yet (net::Hello).
+    void set_character_look(const godot::String& species, const godot::String& gender,
+                            const godot::String& appearance);
     // Lets a bot (core::Bot) drive the character instead of set_input.
     void set_bot(bool enabled);
     // `server` is "a.b.c.d:port". `bake_prefix` is an OS path to the terrain
@@ -276,6 +279,7 @@ private:
     std::vector<core::VehicleClass> world_vehicles_;
     std::string battlefield_dir_;
     std::string join_token_;
+    std::string species_, gender_, appearance_;
     std::unique_ptr<core::Bot> bot_;
     int bot_generation_ = 0;
     std::shared_ptr<const core::NavGrid> navigation_;  // the bot's, for the current battlefield

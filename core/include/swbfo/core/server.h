@@ -680,8 +680,7 @@ private:
 
     void receive(double now);
     void handle(const net::Endpoint& from, const net::Datagram& datagram, double now);
-    Client* join(const net::Endpoint& from, const std::string& name, uint64_t ticket, int team = -1,
-                 const std::string& join_token = {});
+    Client* join(const net::Endpoint& from, const net::Hello& hello);
     // Whether teams a and b don't fight (Battlefield::allied; without a
     // battlefield, the same team).
     bool allied(int a, int b) const;

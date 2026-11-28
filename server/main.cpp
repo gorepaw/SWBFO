@@ -371,6 +371,7 @@ int main(int argc, char** argv) {
             return text;
         };
         double next_status = 10;
+        double next_slow_report = 0;
         for (;;) {
             const double now = seconds_since(start);
             if (stop_requested || (run_for > 0 && now >= run_for)) {
@@ -378,11 +379,23 @@ int main(int argc, char** argv) {
             }
             server.update(now);
             bots.update(now);
+            const double served = seconds_since(start);
             if (hub) {
-                hub->update(now);
+                hub->update(now);  // with its battles
             }
+            const double hubbed = seconds_since(start);
             if (galaxy) {
-                galaxy->update(now);
+                galaxy->update(now);  // the other planets, with theirs
+            }
+            // Everything shares this loop: a slow pass holds up every planet's
+            // ticks, which players feel as being pulled back (at most one line a second).
+            const double pass = seconds_since(start) - now;
+            if (pass > 0.1 && now >= next_slow_report) {
+                next_slow_report = now + 1;
+                server.log(std::format("slow pass: {:.0f} ms (this planet {:.0f}, its hub and battles {:.0f}, other "
+                                       "planets {:.0f})",
+                                       1000 * pass, 1000 * (served - now), 1000 * (hubbed - served),
+                                       1000 * (now + pass - hubbed)));
             }
             if (now >= next_status) {
                 next_status += 10;
