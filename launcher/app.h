@@ -56,6 +56,7 @@ private:
     void do_search(bool full);
     void do_verify();
     void do_extract(const Setup& setup);
+    void check_free_space(const std::vector<Candidate>& chosen);  // throws if the drive is too full
 
     void run_async(std::function<void()> work);  // main thread, when idle
     void add_folder();

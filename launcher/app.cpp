@@ -116,6 +116,19 @@ Config load_config(const fs::path& file) {
     return c;
 }
 
+// Paths inside the install (the discs' archives in state/swg_discs) are kept
+// relative to it, so the whole folder can be moved.
+std::string stored_path(const fs::path& install_dir, const fs::path& p) {
+    const fs::path rel = p.lexically_relative(install_dir);
+    const bool inside = !rel.empty() && rel.native()[0] != L'.' && !rel.is_absolute();
+    return path_utf8(inside ? rel : p);
+}
+
+fs::path loaded_path(const fs::path& install_dir, const std::string& text) {
+    const fs::path p = utf8_path(text);
+    return p.is_absolute() ? p : install_dir / p;
+}
+
 std::optional<Setup> load_setup(const fs::path& install_dir) {
     const fs::path file = install_dir / "state" / "setup.json";
     if (!fs::exists(file)) {
@@ -124,9 +137,9 @@ std::optional<Setup> load_setup(const fs::path& install_dir) {
     try {
         const auto j = nlohmann::json::parse(read_text(file));
         Setup s;
-        s.bf2 = utf8_path(j.at("bf2").get<std::string>());
+        s.bf2 = loaded_path(install_dir, j.at("bf2").get<std::string>());
         for (const auto& p : j.at("swg")) {
-            s.swg.push_back(utf8_path(p.get<std::string>()));
+            s.swg.push_back(loaded_path(install_dir, p.get<std::string>()));
         }
         return s;
     } catch (const std::exception&) {
@@ -136,10 +149,10 @@ std::optional<Setup> load_setup(const fs::path& install_dir) {
 
 void save_setup(const fs::path& install_dir, const Setup& setup) {
     nlohmann::json j;
-    j["bf2"] = path_utf8(setup.bf2);
+    j["bf2"] = stored_path(install_dir, setup.bf2);
     j["swg"] = nlohmann::json::array();
     for (const auto& p : setup.swg) {
-        j["swg"].push_back(path_utf8(p));
+        j["swg"].push_back(stored_path(install_dir, p));
     }
     fs::create_directories(install_dir / "state");
     std::ofstream(install_dir / "state" / "setup.json", std::ios::binary) << j.dump(1) << "\n";
@@ -361,6 +374,7 @@ void App::do_verify() {
         base_complete_ = false;
         log_.clear();
     }
+    check_free_space(chosen);
     Setup setup;
     int disc = 0;
     for (const auto& c : chosen) {
@@ -447,6 +461,62 @@ void App::do_verify() {
     }
     base_complete_ = code == 0;
     pending_ = setup;
+}
+
+namespace {
+
+uint64_t bytes_in(const fs::path& dir) {
+    uint64_t total = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        if (it->is_regular_file(ec)) {
+            total += it->file_size(ec);
+        }
+    }
+    return total;
+}
+
+} // namespace
+
+// Room for the whole setup, before anything is copied: the exported game
+// files (about 5 GB), the Galaxies archives the discs hold (estimated at 1.3x
+// their cabinets: on the generous side), and for disc images a temporary copy
+// of the cabinets. Whatever is already there counts as done, so a resumed
+// setup isn't refused for room it already used.
+void App::check_free_space(const std::vector<Candidate>& chosen) {
+    uint64_t need = uint64_t(5500) << 20;
+    int disc = 0;
+    std::error_code ec;
+    for (const auto& c : chosen) {
+        if (c.source.kind != SourceKind::swg_cabs && c.source.kind != SourceKind::swg_iso) {
+            continue;
+        }
+        uint64_t cabs = 0;
+        if (c.source.kind == SourceKind::swg_iso) {
+            for (const auto& f : find_iso_cabs(c.source.path)) {
+                cabs += f.file.size;
+            }
+        } else {
+            for (const auto& entry : fs::directory_iterator(c.source.path, ec)) {
+                if (entry.is_regular_file(ec)) {
+                    cabs += entry.file_size(ec);
+                }
+            }
+        }
+        need += cabs * 13 / 10 + (c.source.kind == SourceKind::swg_iso ? cabs : 0);
+        const fs::path out = dir_ / "state" / "swg_discs" / std::to_string(disc++);
+        need -= std::min(need, bytes_in(out) + bytes_in(out.string() + ".cabs"));
+    }
+    need -= std::min(need, bytes_in(dir_ / "game" / "imported_assets"));
+    const auto space = fs::space(dir_, ec);
+    if (!ec && space.available < need) {
+        throw std::runtime_error(std::format(
+            "Not enough free space on {}: {:.1f} GB free, about {:.1f} GB needed for the game's files. Move the whole "
+            "SWBFO folder (it's safe to move) to a drive with more room and start launcher.exe from there, or free "
+            "some space, then try again.",
+            path_utf8(dir_.root_name()), double(space.available) / 1e9, double(need) / 1e9));
+    }
 }
 
 void App::do_extract(const Setup& setup) {

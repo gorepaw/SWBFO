@@ -77,6 +77,14 @@ std::string extract_cab_group(const fs::path& dir, const fs::path& out_dir,
             const fs::path partial = target.string() + ".part";
             if (!unshield_file_save(u.get(), f.index, partial.string().c_str())) {
                 fs::remove(partial, ec);
+                // A full disk looks the same to unshield as an unreadable volume: tell them apart.
+                const auto space = fs::space(out_dir, ec);
+                if (!ec && space.available < f.size + (64u << 20)) {
+                    return "the disk " + path_utf8(out_dir.root_name()) + " is full (" +
+                           std::to_string(space.available >> 20) + " MB free, " + f.name + " needs " +
+                           std::to_string(f.size >> 20) + " MB): free some space or move the SWBFO folder to a "
+                           "drive with more room";
+                }
                 return "could not extract " + f.name + " (a disc volume missing or unreadable? all of data1.cab "
                        "through the last data*.cab must be in " + path_utf8(dir) + ")";
             }
