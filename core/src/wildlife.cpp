@@ -128,6 +128,9 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             c.name = s.get("Name").value_or("Bandit Camp");
             c.position = parse_xz(s.get("Position").value_or(""), where + ": [camp] Position");
             c.radius = std::max(5.0, s.number("Radius", 22));
+            if (s.get("Height")) {
+                c.height = s.number("Height", 0);
+            }
             if (const auto missions = s.get("Missions")) {
                 c.missions = !(same_ci(*missions, "no") || same_ci(*missions, "false") || *missions == "0");
             }
@@ -157,7 +160,7 @@ double WorldPopulation::random_unit() {
     return double(z >> 11) / double(1ull << 53);
 }
 
-Vec3 WorldPopulation::random_point_around(Vec3 center, double radius) {
+Vec3 WorldPopulation::random_point_around(Vec3 center, double radius, std::optional<double> floor) {
     Vec3 p;
     // Somewhere dry, if a few tries find it (a lair on a lake's shore).
     for (int attempt = 0; attempt < 6; ++attempt) {
@@ -169,8 +172,8 @@ Vec3 WorldPopulation::random_point_around(Vec3 center, double radius) {
         }
     }
     const double h = world_.terrain().height_at(p.x, p.z);
-    p.y = world_.ground_at(p.x, p.z, h + 1.0, 0.5).height;
-    if (p.y < -1e8) p.y = h;
+    p.y = world_.ground_at(p.x, p.z, (floor ? *floor : h) + 1.0, 0.5).height;
+    if (p.y < -1e8) p.y = floor ? *floor : h;
     return p;
 }
 
@@ -252,8 +255,9 @@ void WorldPopulation::spawn_all() {
     for (size_t ci = 0; ci < spawns_.camps.size(); ++ci) {
         const CampSpawn& camp = spawns_.camps[ci];
         Vec3 center = world_.clamp(camp.position);
-        center.y = world_.terrain().height_at(center.x, center.z);
+        center.y = camp.height ? *camp.height : world_.terrain().height_at(center.x, center.z);
         camp_states_.push_back({center, camp.radius});
+        camp_states_.back().floor = camp.height;
 
         for (size_t mi = 0; mi < camp.members.size(); ++mi) {
             size_t arch_idx = 0;
@@ -261,7 +265,7 @@ void WorldPopulation::spawn_all() {
             if (!arch) continue;
             const auto lit = look_indices_.find(arch->template_path);
             const uint8_t look = lit != look_indices_.end() ? lit->second : 0;
-            const Vec3 pos = random_point_around(center, camp.radius * 0.65);
+            const Vec3 pos = random_point_around(center, camp.radius * 0.65, camp.height);
             const double yaw = random_unit() * 2.0 * std::numbers::pi;
             GameServer::NpcCombatSpec spec;
             spec.actor_kind = 3;
@@ -673,7 +677,8 @@ void WorldPopulation::update_bandits(double now) {
             if (awake && !camp_states_[mob.camp].temporary &&
                 now - mob.dead_since >= arch.respawn_time * respawn_scale(camp_states_[mob.camp].center,
                                                                                   camp_states_[mob.camp].radius)) {
-                const Vec3 spawn_pos = random_point_around(camp_states_[mob.camp].center, camp_states_[mob.camp].radius * 0.65);
+                const Vec3 spawn_pos = random_point_around(camp_states_[mob.camp].center, camp_states_[mob.camp].radius * 0.65,
+                                                           camp_states_[mob.camp].floor);
                 mob.home = spawn_pos;
                 mob.patrol_goal = spawn_pos;
                 mob.dead_since = -1;
@@ -776,7 +781,8 @@ void WorldPopulation::update_bandits(double now) {
         // Guard / Patrol inside camp
         if (horiz_dist(pos, mob.patrol_goal) <= 1.2) {
             if (now >= mob.wait_until) {
-                mob.patrol_goal = random_point_around(camp_states_[mob.camp].center, camp_states_[mob.camp].radius * 0.7);
+                mob.patrol_goal = random_point_around(camp_states_[mob.camp].center, camp_states_[mob.camp].radius * 0.7,
+                                                         camp_states_[mob.camp].floor);
                 mob.wait_until = now + 4.0 + random_unit() * 6.0;
             }
         } else {

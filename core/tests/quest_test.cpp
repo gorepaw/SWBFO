@@ -317,6 +317,20 @@ void test_tatooine_quests() {
     const auto missions = book.missions(1234, {});
     CHECK(missions.size() == 6);
     for (const QuestDef* m : missions) CHECK(m->reward.credits > 0 && !m->summary.empty());
+    // A quest's own camps (Missions = no: Durr Roddack, Viagon Shinn) are
+    // never a mission's, in any ten minutes.
+    for (int window = 0; window < 40; ++window) {
+        for (const QuestDef* m : book.missions(600.0 * window, {}, 6)) {
+            if (!m->id.starts_with("mission:camp:")) continue;
+            const size_t index = std::stoul(m->id.substr(13));
+            CHECK(index < hub.spawns->camps.size() && hub.spawns->camps[index].missions);
+        }
+    }
+    // Part 1's side chains: the mayor's choice rules out the other two.
+    std::vector<QuestProgress> chose = {{"legacy_1_bibs_offer", 1, 0, true}, {"legacy_1_if_it_helps", 1, 0, true}};
+    CHECK(hub.quests.offered_by("Mayor Mikdanyell Guh'rantt", chose).size() == 3);
+    hub.quests.accept(chose, *hub.quests.find("legacy_1_wild_vermin"));
+    CHECK(hub.quests.offered_by("Mayor Mikdanyell Guh'rantt", chose).empty());
     // Another ten minutes, another set (most likely: 22 lairs and camps).
     const auto later = book.missions(1234 + 600, {});
     CHECK(later.size() == 6);

@@ -56,6 +56,37 @@ void test_load_tatooine_spawns() {
     // Mos Eisley's 21 lairs and 8 camps, and the other towns' (Stage 13).
     CHECK(spawns.lairs.size() == 64);
     CHECK(spawns.camps.size() == 21);
+    for (const CampSpawn& camp : spawns.camps) CHECK(camp.missions && !camp.height);
+
+    // The Legacy's (docs/LEGACY.md): quest camps kept off mission terminals,
+    // and Viagon Shinn's guards on a floor of his bunker, under the terrain.
+    const WorldSpawns legacy = load_world_spawns(spawns_path.parent_path() / "legacy" / "spawns" / "tatooine.ini");
+    const auto camp = [&](const char* name) -> const CampSpawn* {
+        for (const CampSpawn& c : legacy.camps) {
+            if (c.name == name) return &c;
+        }
+        return nullptr;
+    };
+    const CampSpawn* guards = camp("Shinn's Guards");
+    CHECK(guards != nullptr && !guards->missions && guards->height && std::abs(*guards->height + 6.8) < 1e-9);
+    CHECK(guards != nullptr && guards->members.size() == 8);
+    CHECK(camp("Swoop Gang Hangout") != nullptr && camp("Swoop Gang Hangout")->missions &&
+          !camp("Swoop Gang Hangout")->height);
+    CHECK(camp("Durr Roddack") != nullptr && !camp("Durr Roddack")->missions);
+    // Every member is a type the planet's file or this one defines.
+    for (const CampSpawn& c : legacy.camps) {
+        for (const std::string& member : c.members) {
+            bool known = false;
+            for (const BanditArchetype& b : legacy.bandits) known = known || b.id == member;
+            for (const BanditArchetype& b : spawns.bandits) known = known || b.id == member;
+            CHECK(known);
+        }
+    }
+    for (const LairSpawn& l : legacy.lairs) {
+        bool known = false;
+        for (const CreatureArchetype& c : legacy.creatures) known = known || c.id == l.type_id;
+        CHECK(known);
+    }
 }
 
 void test_creature_behaviors_leash_and_respawn() {

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,9 @@ struct CampSpawn {
     double radius = 22;
     std::vector<std::string> members;
     bool missions = true;  // mission terminals may send players here (Missions = no: a quest's, e.g. a boss)
+    // Height (game y): its members stand on the floor at or below it, not on
+    // the terrain (a bunker's rooms under the ground).
+    std::optional<double> height;
 };
 
 struct WorldSpawns {
@@ -200,6 +204,7 @@ private:
         bool awake = true;
         double quiet_since = -1;
         std::vector<size_t> mobs;  // indices into bandits_
+        std::optional<double> floor;  // CampSpawn::height: its members stand on the floor below it
     };
 
     struct PlayerPos {
@@ -210,7 +215,9 @@ private:
     };
 
     double random_unit();
-    Vec3 random_point_around(Vec3 center, double radius);
+    // A point within `radius` of `center` on the ground (on the floor at or
+    // below `floor` if given, else on the terrain or what stands on it).
+    Vec3 random_point_around(Vec3 center, double radius, std::optional<double> floor = std::nullopt);
     const CreatureArchetype* find_creature_type(const std::string& id, size_t& out_index) const;
     const BanditArchetype* find_bandit_type(const std::string& id, size_t& out_index) const;
     Loadout build_bandit_loadout(const BanditArchetype& arch) const;
