@@ -341,11 +341,12 @@ int main(int argc, char** argv) {
                     }
                     server.log(std::format(
                         "perf: tick {:.2f} ms avg, {:.2f} ms worst ({:.0f}% of budget), npcs {:.0f} simulated / {:.0f} "
-                        "frozen per tick, snapshots {:.1f} KB/s out ({} B largest), strings in {:.0f}% of entities{}",
+                        "frozen per tick, snapshots {:.1f} KB/s out ({:.1f} before packing; {} B largest), "
+                        "strings in {:.0f}% of entities{}",
                         1000.0 * perf.tick_seconds / double(perf.ticks), 1000.0 * perf.worst_tick,
                         100.0 * perf.tick_seconds / secs, double(perf.npc_ticks) / double(perf.ticks),
                         double(perf.npc_frozen) / double(perf.ticks), double(perf.snapshot_bytes) / 1024.0 / secs,
-                        perf.largest_snapshot,
+                        double(perf.snapshot_unpacked_bytes) / 1024.0 / secs, perf.largest_snapshot,
                         perf.entities_sent ? 100.0 * double(perf.static_sent) / double(perf.entities_sent) : 0.0,
                         wildlife));
                 }

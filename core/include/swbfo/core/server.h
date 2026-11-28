@@ -101,7 +101,8 @@ struct ServerPerf {
     uint64_t npc_ticks = 0;       // NPCs simulated, summed over ticks
     uint64_t npc_frozen = 0;      // NPCs left standing (no player near), summed over ticks
     uint64_t snapshots = 0;
-    uint64_t snapshot_bytes = 0;
+    uint64_t snapshot_bytes = 0;           // as sent (packed)
+    uint64_t snapshot_unpacked_bytes = 0;  // as encoded, before packing
     size_t largest_snapshot = 0;  // bytes
     uint64_t entities_sent = 0;   // entities in snapshots, summed
     uint64_t static_sent = 0;     // of which with their strings
@@ -464,6 +465,10 @@ private:
         std::deque<std::pair<uint32_t, Vec3>> history;  // recent positions, for rewinding
         uint32_t last_input = 0;  // newest simulated input
         std::deque<MoveInput> queue;
+        // Packed snapshots: the newest snapshot the client says it holds, and
+        // the encoded snapshots recently sent it (the baselines to pack against).
+        uint32_t snapshot_ack = 0;
+        std::deque<std::pair<uint32_t, std::vector<uint8_t>>> sent_snapshots;
         double last_heard = 0;
         net::PlayerStatus status;
         std::optional<net::Transfer> transfer;  // sent every tick until it leaves

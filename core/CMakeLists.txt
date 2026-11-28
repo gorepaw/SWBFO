@@ -17,6 +17,7 @@ add_library(swbfo_core STATIC
   src/movement.cpp
   src/nav.cpp
   src/net/link.cpp
+  src/net/pack.cpp
   src/net/protocol.cpp
   src/net/udp.cpp
   src/persistence.cpp
@@ -38,6 +39,8 @@ add_library(swbfo_core STATIC
   src/wildlife.cpp
   src/world.cpp)
 target_include_directories(swbfo_core PUBLIC include)
+# Packed snapshots (net/pack.h) deflate against the last acknowledged one.
+target_link_libraries(swbfo_core PRIVATE swbfo::zlib)
 target_compile_definitions(swbfo_core PRIVATE SWBFO_VERSION="${PROJECT_VERSION}")
 if(WIN32)
   target_link_libraries(swbfo_core PUBLIC ws2_32)

@@ -253,6 +253,10 @@ private:
     bool started_ = false;
     // Other characters
     uint32_t latest_tick_ = 0;
+    // Packed snapshots: the encoded snapshots received lately (baselines the
+    // server may pack against), and the newest of them, acknowledged in inputs.
+    std::deque<std::pair<uint32_t, std::vector<uint8_t>>> received_snapshots_;
+    uint32_t snapshot_ack_ = 0;
     double latest_tick_time_ = 0;
     double render_tick_ = 0;
     std::map<uint32_t, std::deque<Sample>> history_;

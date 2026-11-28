@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "swbfo/core/net/bytes.h"
+#include "swbfo/core/net/pack.h"
 #include "swbfo/core/net/protocol.h"
 
 namespace swbfo::core {
@@ -19,6 +20,8 @@ namespace {
 // battle's reward counts a kill).
 constexpr double armor_damage_per_xp = 10;
 constexpr int64_t match_kill_profession_xp = 25;
+// Encoded snapshots kept per client as packing baselines: about a second's worth.
+constexpr size_t max_sent_snapshots = 32;
 
 // Whether a blow or a bolt going `way` takes a target facing `yaw` from
 // behind (within 60 degrees of its back: a perk's, Flanker).
@@ -896,6 +899,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     }
     client->last_heard = now;
     if (const auto* batch = std::get_if<net::InputBatch>(&message)) {
+        client->snapshot_ack = std::max(client->snapshot_ack, batch->snapshot_ack);
         // Batches overlap: keep only inputs newer than any already seen.
         uint32_t newest = client->queue.empty() ? client->last_input : client->queue.back().sequence;
         for (const MoveInput& input : batch->inputs) {
@@ -1868,11 +1872,29 @@ void GameServer::step() {
         client_snapshot.field = field_state_for(client.entity);
         client_snapshot.you = client.status;
         {
-            const std::vector<uint8_t> bytes = net::encode(net::Message{std::move(client_snapshot)});
+            const uint32_t snapshot_tick = client_snapshot.server_tick;
+            std::vector<uint8_t> bytes = net::encode(net::Message{std::move(client_snapshot)});
+            // Packed against the newest snapshot the client holds, if it's one
+            // still kept here; otherwise against nothing (docs/BACKEND.md).
+            net::PackedSnapshot packed{snapshot_tick, 0, {}};
+            std::span<const uint8_t> baseline;
+            for (const auto& [tick, sent] : client.sent_snapshots) {
+                if (tick == client.snapshot_ack) {
+                    packed.baseline = tick;
+                    baseline = sent;
+                }
+            }
+            packed.data = net::deflate_with(bytes, baseline);
+            const std::vector<uint8_t> wire = net::encode(net::Message{std::move(packed)});
             ++perf_.snapshots;
-            perf_.snapshot_bytes += bytes.size();
-            perf_.largest_snapshot = std::max(perf_.largest_snapshot, bytes.size());
-            link_.send(client.endpoint, bytes);
+            perf_.snapshot_bytes += wire.size();
+            perf_.snapshot_unpacked_bytes += bytes.size();
+            perf_.largest_snapshot = std::max(perf_.largest_snapshot, wire.size());
+            link_.send(client.endpoint, wire);
+            client.sent_snapshots.emplace_back(snapshot_tick, std::move(bytes));
+            while (client.sent_snapshots.size() > max_sent_snapshots) {
+                client.sent_snapshots.pop_front();
+            }
         }
         if (client.inventory_rev != client.acked_inventory_rev &&
             (client.last_sync_tick == 0 || tick_ - client.last_sync_tick >= 8)) {

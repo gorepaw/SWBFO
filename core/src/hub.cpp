@@ -411,7 +411,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
 
 std::unique_ptr<net::Link> UdpHubNetwork::open_server(uint16_t& port) {
     if (first_ == 0) {
-        auto link = std::make_unique<net::UdpLink>(0, true);  // a server: challenges unknown addresses
+        auto link = std::make_unique<net::UdpLink>(uint16_t(0), true);  // a server: challenges unknown addresses
         port = link->port();
         return link;
     }

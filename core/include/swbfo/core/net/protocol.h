@@ -20,7 +20,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 63;
+inline constexpr uint16_t protocol_version = 64;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -268,6 +268,9 @@ struct Refused {
 // inputs the server hasn't acknowledged yet, so a lost packet costs nothing.
 struct InputBatch {
     std::vector<MoveInput> inputs;
+    // The newest snapshot (server tick) the client holds: the baseline the
+    // server packs the next snapshots against (PackedSnapshot); 0: none.
+    uint32_t snapshot_ack = 0;
 };
 
 // Client -> server, repeated while waiting to spawn: the loadout and command
@@ -751,12 +754,23 @@ struct SpecialistAck {
     uint32_t revision = 0;
 };
 
+// Server -> client: a Snapshot as the server sends it (docs/BACKEND.md). The
+// snapshot is encoded as usual, then deflated (net/pack.h) with the encoded
+// snapshot of tick `baseline` as the preset dictionary: one the client said it
+// holds (InputBatch::snapshot_ack), or 0 for none. Unchanged state costs a few
+// bytes instead of its full size.
+struct PackedSnapshot {
+    uint32_t tick = 0;      // the packed snapshot's server tick
+    uint32_t baseline = 0;  // the dictionary's server tick; 0: none
+    std::vector<uint8_t> data;
+};
+
 using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Goodbye, SpawnRequest, QueueRequest,
                              Transfer, InventorySync, InventoryAck, SaveLoadoutRequest, SwitchLoadoutRequest,
                              ShopBuyRequest, DestroyItemRequest, LootTakeRequest, VendorSellRequest, UseItemRequest,
                              QuestSync, QuestAck, QuestRequest, ProfessionSync, ProfessionAck, CraftingSync,
                              CraftingAck, GatherRequest, CraftRequest, ServiceRequest, SpecialistRequest,
-                             SpecialistSync, SpecialistAck>;
+                             SpecialistSync, SpecialistAck, PackedSnapshot>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

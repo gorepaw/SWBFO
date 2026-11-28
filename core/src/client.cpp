@@ -6,10 +6,17 @@
 #include <utility>
 
 #include "swbfo/core/net/bytes.h"
+#include "swbfo/core/net/pack.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/species.h"
 
 namespace swbfo::core {
+
+namespace {
+// Encoded snapshots kept as packing baselines: more than the server keeps,
+// so whatever it names is still here.
+constexpr size_t max_received_snapshots = 40;
+} // namespace
 
 namespace {
 
@@ -356,7 +363,34 @@ void GameClient::receive(double now) {
 }
 
 void GameClient::handle(const net::Datagram& datagram, double now) {
-    const net::Message message = net::decode(datagram.data);
+    net::Message message = net::decode(datagram.data);
+    if (const auto* packed = std::get_if<net::PackedSnapshot>(&message)) {
+        // Unpack against the baseline it names (docs/BACKEND.md); one no longer
+        // held is skipped: the next snapshot comes packed against a newer one.
+        std::span<const uint8_t> baseline;
+        if (packed->baseline != 0) {
+            const auto held = std::find_if(received_snapshots_.begin(), received_snapshots_.end(),
+                                           [&](const auto& r) { return r.first == packed->baseline; });
+            if (held == received_snapshots_.end()) {
+                return;
+            }
+            baseline = held->second;
+        }
+        std::vector<uint8_t> bytes = net::inflate_with(packed->data, baseline);
+        net::Message unpacked = net::decode(bytes);
+        const auto* inner = std::get_if<net::Snapshot>(&unpacked);
+        if (inner == nullptr || inner->server_tick != packed->tick) {
+            throw net::PacketError("a packed snapshot that isn't the one it says");
+        }
+        if (received_snapshots_.empty() || packed->tick > received_snapshots_.back().first) {
+            received_snapshots_.emplace_back(packed->tick, std::move(bytes));
+            while (received_snapshots_.size() > max_received_snapshots) {
+                received_snapshots_.pop_front();
+            }
+            snapshot_ack_ = packed->tick;
+        }
+        message = std::move(unpacked);
+    }
     last_heard_ = now;
     if (const auto* welcome = std::get_if<net::Welcome>(&message)) {
         if (status_ == Status::connecting) {
@@ -629,6 +663,7 @@ void GameClient::tick(double now) {
     for (size_t i = first; i < pending_.size(); ++i) {
         batch.inputs.push_back(pending_[i].input);
     }
+    batch.snapshot_ack = snapshot_ack_;
     link_.send(config_.server, net::encode(batch));
 }
 

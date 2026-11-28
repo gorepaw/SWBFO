@@ -42,6 +42,7 @@ enum class Type : uint8_t {
     specialist_request,
     specialist_sync,
     specialist_ack,
+    packed_snapshot,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -1104,6 +1105,7 @@ struct Encoder {
         for (size_t i = m.inputs.size() - count; i < m.inputs.size(); ++i) {
             put_input(out, m.inputs[i]);
         }
+        out.put(m.snapshot_ack);
     }
     void operator()(const Snapshot& m) {
         out.put(uint8_t(Type::snapshot));
@@ -1582,6 +1584,14 @@ struct Encoder {
         out.put(uint8_t(Type::specialist_ack));
         out.put(m.revision);
     }
+    void operator()(const PackedSnapshot& m) {
+        out.put(uint8_t(Type::packed_snapshot));
+        out.put(m.tick);
+        out.put(m.baseline);
+        for (const uint8_t b : m.data) {
+            out.put(b);
+        }
+    }
 };
 
 } // namespace
@@ -1703,6 +1713,7 @@ Message decode(std::span<const uint8_t> packet) {
         for (size_t i = 0; i < count; ++i) {
             m.inputs.push_back(get_input(in));
         }
+        m.snapshot_ack = in.get<uint32_t>();
         message = std::move(m);
         break;
     }
@@ -2306,6 +2317,16 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::specialist_ack:
         message = SpecialistAck{in.get<uint32_t>()};
         break;
+    case Type::packed_snapshot: {
+        PackedSnapshot m;
+        m.tick = in.get<uint32_t>();
+        m.baseline = in.get<uint32_t>();
+        while (!in.at_end()) {
+            m.data.push_back(in.get<uint8_t>());
+        }
+        message = std::move(m);
+        break;
+    }
     default:
         throw PacketError("unknown message type");
     }

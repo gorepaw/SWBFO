@@ -2,6 +2,7 @@
 // simulated lossy, laggy network.
 
 #include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <numbers>
 #include <optional>
@@ -9,6 +10,7 @@
 
 #include "swbfo/core/client.h"
 #include "swbfo/core/net/bytes.h"
+#include "swbfo/core/net/pack.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/net/udp.h"
 #include "swbfo/core/server.h"
@@ -423,10 +425,56 @@ void test_udp_frames() {
     }
 }
 
+// Packed snapshots: deflated against an older one, a snapshot where little
+// moved is a fraction of its size, and comes back exactly; against the wrong
+// baseline it's refused, never misread.
+void test_packed_snapshots() {
+    using namespace swbfo::core::net;
+    Snapshot older;
+    older.server_tick = 100;
+    for (uint32_t id = 1; id <= 80; ++id) {
+        EntityState e;
+        e.id = id;
+        e.name = "Citizen " + std::to_string(id);
+        e.state.position = {double(id) * 3.0, 5.0, -double(id) * 2.0};
+        e.health = 100;
+        older.entities.push_back(e);
+    }
+    Snapshot newer = older;
+    newer.server_tick = 101;
+    for (size_t i = 0; i < 10; ++i) {  // ten of them walked a little
+        newer.entities[i].state.position.x += 0.05;
+    }
+    const auto base = encode(Message{older});
+    const auto next = encode(Message{newer});
+    const auto packed = deflate_with(next, base);
+    const auto alone = deflate_with(next, {});
+    CHECK(inflate_with(packed, base) == next);
+    CHECK(inflate_with(alone, {}) == next);
+    std::printf("packed snapshot: %zu B encoded, %zu alone, %zu against its baseline\n", next.size(), alone.size(),
+                packed.size());
+    CHECK(packed.size() * 2 < alone.size());   // the baseline halves even this very regular one
+    CHECK(packed.size() * 10 < next.size());
+    bool refused = false;
+    try {
+        const auto wrong = inflate_with(packed, {});
+        refused = wrong != next;  // a mismatched dictionary can't silently give the same bytes
+    } catch (const PacketError&) {
+        refused = true;
+    }
+    CHECK(refused);
+    // The message itself survives the protocol.
+    const auto wire = encode(Message{PackedSnapshot{101, 100, packed}});
+    const auto decoded = decode(wire);
+    const auto* p = std::get_if<PackedSnapshot>(&decoded);
+    CHECK(p && p->tick == 101 && p->baseline == 100 && p->data == packed);
+}
+
 } // namespace
 
 int main() {
     test_udp_frames();
+    test_packed_snapshots();
     test_protocol();
     test_session();
     test_lost_welcome();
