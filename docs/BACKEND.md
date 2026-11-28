@@ -76,8 +76,8 @@ Protocol change: `Hello` gains `join_token` and `character_id` (a character chos
 - **Server data**: the server needs terrain bakes, collision, hub and battlefield data, and item exports, all derived from Battlefront II and Galaxies files. It's the developer's own extraction on the developer's own server, never served to players. It goes up through a third update channel, **`server`** (private bucket, its own token), with the same manifests and blobs, applied by a small headless `swbfo_update` command (the launcher's update code without the UI). The server channel holds only what the server reads (no textures, meshes or audio: a fraction of the 5 GB).
 - **Processes**: `systemd` runs `swm-galaxy.service` (restart on failure, `LimitNOFILE`, its own user). Battle servers move out of the hub's process ([audit](SERVER_AUDIT.md#whats-left-recommended-next-steps), step 5): the hub launches `swbfo_server --battlefield ... --ticket-key ...` children on a port range and reaps them.
 - **Before inviting anyone: delta snapshots.** At 220 KB/s per client, 30 players in a crowd is 6.6 MB/s, about 50 Mbit/s sustained and roughly 15 TB a month at that rate. Delta compression against the last acknowledged snapshot (inputs already carry `view_tick`) should cut that several times over and decides how big a plan is needed.
-- **Datagrams under the path MTU.** Snapshots are about 8 KB and the `Welcome` 31 KB, sent as single UDP datagrams that IP splits into 1,500-byte fragments (6 and 21 of them). Over the internet that works on most connections, but some routers, NATs and mobile networks drop fragments (WSL 2's NAT drops them all), and losing one fragment loses the whole datagram. With delta snapshots: keep each datagram under about 1,200 bytes, splitting large messages (the `Welcome`, a big snapshot) into numbered parts the receiver reassembles.
-- **A fixed port range.** Planets other than the first, and battle servers, bind whatever port the OS gives them; the firewall can't open those to the public. Add `--ports <first>-<last>` and open exactly that range.
+- **Datagrams under the path MTU** (done, 2026-11-28). Snapshots (about 8 KB) and the `Welcome` (31 KB) used to go out as single UDP datagrams that IP split into 1,500-byte fragments, which some routers, NATs and mobile networks drop (WSL 2's NAT drops them all; it couldn't join at all). `UdpLink` now sends every message as frames of at most 1,200 bytes, numbered parts of larger ones reassembled on arrival (`core/net/udp.h`). From WSL the hosted server is now joined in 0.3 s.
+- **A fixed port range** (done): `swbfo_server --ports 7778-7899`; the first planet stays on 7777. The firewall opens 7777-7899 when the game is public.
 - **Version gate**: client and server share `protocol_version`. Add a version-neutral first exchange (a fixed-layout `Hello` header the server always parses) so an outdated client is told "update your game" instead of timing out. Releases publish the `server` channel and restart the server first, then publish `stable`; the launcher's update runs before play, so players are rarely behind.
 
 ## Joining a server
@@ -101,12 +101,20 @@ Protocol change: `Hello` gains `join_token` and `character_id` (a character chos
 ## Security notes
 
 - **The server already owns all game state**, which closes most cheating: clients send inputs, never results.
-- **UDP amplification**: a `Welcome` is far larger than a `Hello`. Someone spoofing a victim's address could make the server flood it. Before a public address: a stateless challenge (the server answers a first `Hello` with a small cookie the client must echo, like DTLS's HelloVerifyRequest), and rate limits per address.
+- **UDP amplification** (done): server sockets answer a frame without its address's cookie (SipHash of the address under a random per-socket key) only with a 16-byte challenge, never larger than what came in; clients send the cookie back on everything after. A spoofed address gets nothing big. Rate limits per address are still to add.
 - **Session hijacking**: packets aren't authenticated after the handshake, so someone on the path could inject inputs. Later: a session key from the handshake and a short MAC on every packet. Acceptable for a closed alpha.
 - **DDoS**: Cloudflare can't sit in front of game UDP on the free plan, so choose a VPS host with network-level DDoS filtering for UDP.
 - **Secrets**: the Worker's signing key for join tokens is a Worker secret; its public key is in the server's config. Separate from the release signing key, which stays offline.
 
 ## Costs (approximate; check current prices when ordering)
+
+**Rule: an outage beats an excess charge.** Every metered service has a hardcoded budget below what the plan includes, enforced on our side, failing closed:
+
+- **Workers requests and CPU**: Cloudflare Spend Management, a $0.01 overage limit with *Block usage* on (Workers and Durable Objects). Over it, every Worker on the account is refused (error 1103) until the next billing period. The limit is account-wide, so the account's other projects count too.
+- **R2** (not covered by Spend Management): the update Worker's usage guard (`tools/release/worker/src/guard.js`). Every 10 minutes it asks the GraphQL Analytics API for the account's R2 usage over the last 31 days, every bucket included; uploads and backups stop at 8 GB stored or 800,000 Class A operations, downloads at 8,000,000 Class B (80% of the free allowance); no fresh verdict (two hours) closes everything. `publish.py` checks `/guard` and refuses an upload that would cross a budget. Its own reads and writes are a few thousand a month.
+- **Workers Logs**: 1% sampling, far below the included events even at the request cap.
+- **D1, email** (with accounts): budgets in the same change that adds them.
+- **The VPS** is a fixed price with unlimited traffic.
 
 | Item | Cost |
 |---|---|
