@@ -6,7 +6,9 @@
 #define NOMINMAX
 #include <windows.h>
 #include <d3d11.h>
+#include <dwmapi.h>
 #include <objbase.h>
+#include <shellapi.h>
 
 #include <filesystem>
 #include <string>
@@ -16,6 +18,7 @@
 #include <imgui_impl_win32.h>
 
 #include "app.h"
+#include "theme.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -99,21 +102,28 @@ LRESULT WINAPI wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
-void style(float scale) {
-    ImGui::StyleColorsDark();
-    ImGuiStyle& s = ImGui::GetStyle();
-    s.WindowPadding = ImVec2(24, 20);
-    s.FramePadding = ImVec2(10, 6);
-    s.ItemSpacing = ImVec2(10, 10);
-    s.FrameRounding = 4;
-    s.ChildRounding = 4;
-    s.Colors[ImGuiCol_WindowBg] = ImVec4(0.07f, 0.08f, 0.10f, 1);
-    s.Colors[ImGuiCol_ChildBg] = ImVec4(0.10f, 0.11f, 0.14f, 1);
-    s.Colors[ImGuiCol_Button] = ImVec4(0.20f, 0.33f, 0.55f, 1);
-    s.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.27f, 0.43f, 0.70f, 1);
-    s.Colors[ImGuiCol_ButtonActive] = ImVec4(0.16f, 0.27f, 0.46f, 1);
-    s.Colors[ImGuiCol_PlotHistogram] = ImVec4(0.95f, 0.75f, 0.25f, 1);
-    s.ScaleAllSizes(scale);
+// A dark title bar in space's color (Windows 11; older ones keep theirs).
+void dark_title_bar(HWND hwnd) {
+    const BOOL dark = TRUE;
+    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof(dark));
+    const COLORREF caption = RGB(3, 5, 11);
+    DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
+}
+
+// `--preview <screen>`: the launcher's design with sample state (App::preview).
+std::string preview_screen() {
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::string out;
+    for (int i = 1; argv && i + 1 < argc; ++i) {
+        if (std::wstring(argv[i]) == L"--preview") {
+            for (const wchar_t* c = argv[i + 1]; *c; ++c) {
+                out += char(*c < 128 ? *c : '?');
+            }
+        }
+    }
+    LocalFree(argv);
+    return out;
 }
 
 } // namespace
@@ -141,7 +151,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     RegisterClassExW(&wc);
     const float scale = ImGui_ImplWin32_GetDpiScaleForMonitor(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY));
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"SWBFO", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                              int(960 * scale), int(640 * scale), nullptr, nullptr, instance, nullptr);
+                              int(1040 * scale), int(700 * scale), nullptr, nullptr, instance, nullptr);
+    dark_title_bar(hwnd);
     if (!create_device(hwnd)) {
         release_device();
         MessageBoxW(nullptr, L"Couldn't start Direct3D 11.", L"SWBFO", MB_ICONERROR);
@@ -155,18 +166,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    style(scale);
-    const char* fonts[] = {"C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"};
-    for (const char* f : fonts) {
-        if (std::filesystem::exists(f) && io.Fonts->AddFontFromFileTTF(f, 18.0f * scale)) {
-            break;
-        }
-    }
+    swbfo::launcher::theme::setup(scale);
     ImGui_ImplWin32_Init(hwnd);
     ImGui_ImplDX11_Init(g_device, g_context);
 
     swbfo::launcher::App app{std::filesystem::path(exe_path)};
-    app.start();
+    if (const std::string screen = preview_screen(); !screen.empty()) {
+        app.preview(screen);
+    } else {
+        app.start();
+    }
 
     bool running = true;
     while (running) {
@@ -190,7 +199,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         ImGui::NewFrame();
         running = app.frame();
         ImGui::Render();
-        const float clear[4] = {0.07f, 0.08f, 0.10f, 1};
+        const float clear[4] = {0.012f, 0.020f, 0.043f, 1};
         g_context->OMSetRenderTargets(1, &g_target, nullptr);
         g_context->ClearRenderTargetView(g_target, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

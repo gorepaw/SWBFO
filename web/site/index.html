@@ -5,47 +5,195 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SWBFO</title>
   <meta name="description" content="Battlefront II battles on the planets of Galaxies. An unofficial, non-commercial fan project.">
+  <meta name="theme-color" content="#03050b">
+  <link rel="icon" href="/emblem.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/michroma-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <canvas id="stars" aria-hidden="true"></canvas>
   <header>
-    <a class="brand" href="/">SWBFO</a>
-    <nav><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a></nav>
+    <a class="brand" href="/" aria-label="SWBFO, home"><img src="/emblem.svg" alt="" width="30" height="30">SWBFO</a>
+    <nav><a href="#play">Play</a><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a></nav>
   </header>
+
   <main>
     <div class="hero">
-      <h1>Battlefront II battles on the planets of Galaxies.</h1>
-      <p>A persistent galaxy built from the 2005 Battlefront II and Star Wars Galaxies: towns, professions, crafting and
-        wildlife on the planets, and conquest battles fought from their war terminals.</p>
-      <div class="buttons">
-        <a class="button primary" href="/download/SWBFO-stable.zip">Download for Windows</a>
-        <a class="button" href="/account.html#signup">Create an account</a>
+      <div class="hero-text">
+        <p class="kicker live">Open alpha &middot; Windows</p>
+        <h1>Battlefront II battles on the planets of <span class="accent">Galaxies</span>.</h1>
+        <p class="lead">A persistent galaxy built from the 2005 Battlefront II and Star Wars Galaxies: towns, professions,
+          crafting and wildlife on the planets, and conquest battles fought from their war terminals.</p>
+        <div class="buttons">
+          <a class="button primary" href="/download/SWBFO-stable.zip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
+            Download for Windows</a>
+          <a class="button" href="/account.html#signup">Create an account</a>
+        </div>
+        <p class="fine">Free. You bring your own copies of both games.</p>
+      </div>
+
+      <div class="horizon" aria-hidden="true">
+        <svg viewBox="0 0 1440 300" preserveAspectRatio="xMidYMax slice">
+          <defs>
+            <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#1a1030" stop-opacity="0"/>
+              <stop offset="0.45" stop-color="#4a2348" stop-opacity="0.55"/>
+              <stop offset="0.8" stop-color="#c2573a" stop-opacity="0.75"/>
+              <stop offset="1" stop-color="#ffb35c" stop-opacity="0.9"/>
+            </linearGradient>
+            <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+              <stop offset="0" stop-color="#ffd27a" stop-opacity="0.75"/>
+              <stop offset="0.35" stop-color="#ff8a3d" stop-opacity="0.3"/>
+              <stop offset="1" stop-color="#ff5a2a" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="sun-a" cx="0.4" cy="0.38" r="0.65">
+              <stop offset="0" stop-color="#fffbe8"/>
+              <stop offset="0.55" stop-color="#ffe2a0"/>
+              <stop offset="1" stop-color="#ffab4a"/>
+            </radialGradient>
+            <radialGradient id="sun-b" cx="0.4" cy="0.38" r="0.65">
+              <stop offset="0" stop-color="#fff1d6"/>
+              <stop offset="0.6" stop-color="#ffbe7a"/>
+              <stop offset="1" stop-color="#ff7e3a"/>
+            </radialGradient>
+            <linearGradient id="dune-far" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#7a3b3a"/><stop offset="1" stop-color="#3a1f2c"/>
+            </linearGradient>
+            <linearGradient id="dune-mid" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#3f2130"/><stop offset="1" stop-color="#1c1020"/>
+            </linearGradient>
+            <linearGradient id="dune-near" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#140c18"/><stop offset="1" stop-color="#05040a"/>
+            </linearGradient>
+          </defs>
+          <rect width="1440" height="300" fill="url(#sky)"/>
+          <ellipse cx="960" cy="215" rx="420" ry="190" fill="url(#glow)"/>
+          <circle cx="905" cy="196" r="30" fill="url(#sun-a)"/>
+          <circle cx="1002" cy="214" r="19" fill="url(#sun-b)"/>
+          <path d="M0 236 C 160 214 300 222 430 232 S 700 214 860 226 S 1150 236 1290 220 S 1400 216 1440 222 V300 H0Z" fill="url(#dune-far)"/>
+          <path d="M0 258 C 140 236 280 246 420 256 S 640 232 820 248 S 1080 262 1240 242 S 1380 246 1440 250 V300 H0Z" fill="url(#dune-mid)"/>
+          <path d="M0 282 C 220 260 420 270 600 278 S 900 262 1100 274 S 1340 284 1440 272 V300 H0Z" fill="url(#dune-near)"/>
+        </svg>
+      </div>
+
+      <div class="stats">
+        <div><b>10</b><span>planets to walk</span></div>
+        <div><b>39</b><span>battlefields</span></div>
+        <div><b>8 v 8</b><span>battles, bots fill the ranks</span></div>
+        <div><b>Free</b><span>nothing is for sale</span></div>
       </div>
     </div>
 
     <section>
-      <h2>Bring your own games</h2>
-      <div class="cards">
-        <div class="card"><h3>Battlefront II (2005)</h3><p>Steam, GOG or disc. The launcher finds it for you, with your
-          permission.</p></div>
-        <div class="card"><h3>Star Wars Galaxies</h3><p>The Total Experience discs, an old install, or a SWGEmu or Legends
-          client folder. Only files identical to the originals are used.</p></div>
-        <div class="card"><h3>About 10 minutes</h3><p>The launcher reads what it needs from your copies once, then keeps
-          everything up to date.</p></div>
+      <div class="section-head"><h2>Out there</h2></div>
+      <div class="grid three">
+        <div class="panel">
+          <svg class="icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5 27 27 5M20 5h7v7M5 20l7 7M8 14l10 10"/></svg>
+          <h3>War terminals</h3>
+          <p>Queue at a town's battle terminal for Battlefront II's ground battles. Bots fill the places players don't, and
+            what you earn comes home with you: experience, credits and standing with your side.</p>
+        </div>
+        <div class="panel">
+          <svg class="icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M16 4 20 14h8l-6.5 5 2.5 9-8-5.5L8 28l2.5-9L4 14h8z"/></svg>
+          <h3>Space battles</h3>
+          <p>A starport's Space Terminal sends you into Battlefront II's space battles, and on to other planets.</p>
+        </div>
+        <div class="panel">
+          <svg class="icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="16" cy="16" r="10"/><path d="M3 19c6 4 20 4 26-4M6 10c5-2 14-1 20 3"/></svg>
+          <h3>Ten worlds</h3>
+          <p>Galaxies' planets with their towns, crowds, wildlife and bandits, shuttles between towns and starships between
+            planets.</p>
+        </div>
+        <div class="panel">
+          <svg class="icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M16 4v24M4 16h24M8 8l16 16M24 8 8 24"/><circle cx="16" cy="16" r="5"/></svg>
+          <h3>Professions</h3>
+          <p>Learn from trainers, level by doing, and choose perks as you go. What you wear decides how you fight, not a
+            class picked once.</p>
+        </div>
+        <div class="panel">
+          <svg class="icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 26 11-11M15 7l10 10-4 4-10-10zM19 5l8 8"/></svg>
+          <h3>Crafting</h3>
+          <p>Gather materials, work schematics at a workbench and fill crafting orders. The best gear is made, not
+            found.</p>
+        </div>
+        <div class="panel">
+          <svg class="icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 4h16v24l-8-5-8 5z"/><path d="M12 11h8M12 15h6"/></svg>
+          <h3>Quests</h3>
+          <p>The Legacy questline, town quests and mission terminals, with battles of their own along the way.</p>
+        </div>
       </div>
     </section>
 
     <section>
-      <h2>Open alpha</h2>
-      <p>Anyone can make an account and play. Things will break, characters may be reset, and the server has a player cap.</p>
+      <div class="section-head"><h2>The planets</h2></div>
+      <ul class="planets">
+        <li><i style="background:#d9a45c"></i>Tatooine</li>
+        <li><i style="background:#6fae5c"></i>Naboo</li>
+        <li><i style="background:#7c9fc4"></i>Corellia</li>
+        <li><i style="background:#8a9a5e"></i>Talus</li>
+        <li><i style="background:#4f8a6c"></i>Rori</li>
+        <li><i style="background:#a7a35e"></i>Dantooine</li>
+        <li><i style="background:#c9774a"></i>Lok</li>
+        <li><i style="background:#3f8f5a"></i>Yavin 4</li>
+        <li><i style="background:#2f7a4c"></i>Endor</li>
+        <li><i style="background:#a5524a"></i>Dathomir</li>
+      </ul>
+    </section>
+
+    <section id="play">
+      <div class="section-head"><h2>Get in the fight</h2></div>
+      <div class="grid steps">
+        <div class="panel gold">
+          <h3>Download</h3>
+          <p><a href="/download/SWBFO-stable.zip">The launcher</a> is one small download. Unzip it on a drive with room
+            to spare (the game takes about 5 GB) and run <strong>launcher.exe</strong>.</p>
+        </div>
+        <div class="panel gold">
+          <h3>Point it at your games</h3>
+          <p>It finds Battlefront II and Galaxies for you, with your permission, and reads what it needs from them once:
+            about ten minutes.</p>
+        </div>
+        <div class="panel gold">
+          <h3>Sign in and deploy</h3>
+          <p><a href="/account.html#signup">Make an account</a>, sign in from the launcher and choose
+            <strong>Play online</strong>. It keeps everything up to date from then on.</p>
+        </div>
+      </div>
     </section>
 
     <section>
-      <p class="notice">SWBFO is an unofficial fan project. It isn't made, endorsed or supported by Lucasfilm, Disney,
-        Electronic Arts, Daybreak or anyone else who owns Star Wars or these games. Nothing from either game is distributed:
-        the launcher reads your own copies. It's free and non-commercial; nothing is for sale.</p>
+      <div class="section-head"><h2>Bring your own games</h2></div>
+      <div class="grid two">
+        <div class="panel">
+          <span class="label">Required</span>
+          <h3>Battlefront II (2005)</h3>
+          <p>Steam, GOG or disc.</p>
+        </div>
+        <div class="panel">
+          <span class="label">Required</span>
+          <h3>Star Wars Galaxies</h3>
+          <p>The Total Experience discs (or their disc images), an old install, or a SWGEmu or Legends client folder. Only
+            files identical to the originals are used.</p>
+        </div>
+      </div>
     </section>
+
+    <section>
+      <div class="section-head"><h2>Open alpha</h2></div>
+      <p class="lead">Anyone can make an account and play. Things will break, characters may be reset, and the server has a
+        player cap.</p>
+    </section>
+
+    <p class="notice">SWBFO is an unofficial fan project. It isn't made, endorsed or supported by Lucasfilm, Disney,
+      Electronic Arts, Daybreak or anyone else who owns Star Wars or these games. Nothing from either game is distributed:
+      the launcher reads your own copies. It's free and non-commercial; nothing is for sale.</p>
   </main>
-  <footer>SWBFO, a fan project. <a href="/privacy.html">Privacy</a></footer>
+
+  <footer>
+    <span>SWBFO &middot; a fan project</span>
+    <nav><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a><a href="/download/SWBFO-stable.zip">Download</a></nav>
+  </footer>
+  <script src="/stars.js" defer></script>
 </body>
 </html>

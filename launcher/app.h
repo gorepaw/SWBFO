@@ -39,6 +39,8 @@ public:
     ~App();
 
     void start();
+    // Sample state for one screen, to look at the design: nothing runs.
+    void preview(const std::string& screen);
     // Draws the current screen (inside an ImGui frame). Returns false to quit.
     bool frame();
 
@@ -80,6 +82,7 @@ private:
     std::filesystem::path dir_;  // install dir
     Config config_;
     bool portable_ = false;
+    bool preview_ = false;
     std::string token_;
 
     std::atomic<Screen> screen_{Screen::updating};

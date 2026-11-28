@@ -20,6 +20,7 @@
 #include "extract/process.h"
 #include "extract/recipe.h"
 #include "release_key.h"
+#include "theme.h"
 
 namespace fs = std::filesystem;
 using namespace swbfo::extract;
@@ -75,13 +76,6 @@ std::optional<fs::path> pick_folder() {
 
 void wrapped(const std::string& text) {
     ImGui::TextWrapped("%s", text.c_str());
-}
-
-bool big_button(const char* label, bool enabled = true) {
-    ImGui::BeginDisabled(!enabled);
-    const bool pressed = ImGui::Button(label, ImVec2(ImGui::GetFontSize() * 14, ImGui::GetFontSize() * 2.2f));
-    ImGui::EndDisabled();
-    return pressed;
 }
 
 } // namespace
@@ -168,7 +162,7 @@ App::~App() {
 }
 
 void App::run_async(std::function<void()> work) {
-    if (busy_) {
+    if (busy_ || preview_) {
         return;
     }
     if (worker_.joinable()) {
@@ -623,6 +617,9 @@ void App::do_play_online() {
 }
 
 void App::play(const std::wstring& args) {
+    if (preview_) {
+        return;
+    }
     const fs::path game = dir_ / "game";
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
@@ -643,18 +640,53 @@ void App::play(const std::wstring& args) {
 }
 
 bool App::frame() {
+    namespace th = theme;
+    th::draw_backdrop(ImGui::GetTime());
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
     ImGui::Begin("##launcher", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoBringToFrontOnFocus);
-    ImGui::SetWindowFontScale(1.6f);
-    ImGui::TextUnformatted("SWBFO");
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::TextDisabled("Battlefront II battles on the planets of Galaxies. An unofficial, non-commercial fan project.");
-    ImGui::Separator();
-    ImGui::Spacing();
+                     ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoBackground);
+    const float s = th::scale();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+
+    // The top bar: the mark and the name; the build on the right.
+    const ImVec2 top = ImGui::GetCursorScreenPos();
+    th::emblem(draw, ImVec2(top.x + 18 * s, top.y + 18 * s), 17 * s);
+    ImGui::SetCursorScreenPos(ImVec2(top.x + 48 * s, top.y + 1 * s));
+    ImGui::PushFont(th::fonts().title);
+    ImGui::TextColored(th::gold, "SWBFO");
+    ImGui::PopFont();
+    {
+        std::string build;
+        {
+            std::lock_guard lock(mutex_);
+            build = version_.empty() ? "" : "v" + version_ + (portable_ ? "  portable" : "");
+        }
+        ImGui::PushFont(th::fonts().label);
+        const char* alpha = "OPEN ALPHA";
+        const float right = top.x + ImGui::GetContentRegionAvail().x;
+        const float aw = ImGui::CalcTextSize(alpha).x;
+        draw->AddCircleFilled(ImVec2(right - aw - 14 * s, top.y + 12 * s), 3.5f * s,
+                              ImGui::GetColorU32(th::good), 12);
+        draw->AddText(ImVec2(right - aw, top.y + 5 * s), ImGui::GetColorU32(th::holo), alpha);
+        ImGui::PopFont();
+        if (!build.empty()) {
+            const float bw = ImGui::CalcTextSize(build.c_str()).x;
+            draw->AddText(ImVec2(right - bw, top.y + 24 * s), ImGui::GetColorU32(th::faint), build.c_str());
+        }
+    }
+    ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + 46 * s));
+    ImGui::TextColored(th::dim, "Battlefront II battles on the planets of Galaxies.");
+    ImGui::Dummy(ImVec2(0, 6 * s));
+
+    // The screen, in a panel down the middle; the horizon shows below it.
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float width = std::min(avail, 940 * s);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - width) / 2);
+    const float height = std::clamp(ImGui::GetContentRegionAvail().y - 110 * s, 200 * s, 600 * s);
+    th::begin_panel("##screen", ImVec2(width, height));
     switch (screen_.load()) {
     case Screen::updating: draw_updating(); break;
     case Screen::welcome: draw_welcome(); break;
@@ -665,56 +697,77 @@ bool App::frame() {
     case Screen::ready: draw_ready(); break;
     case Screen::failed: draw_failed(); break;
     }
+    th::end_panel();
+    const char* fine = "An unofficial, non-commercial fan project.";
+    draw->AddText(ImVec2(vp->WorkPos.x + 28 * s, vp->WorkPos.y + vp->WorkSize.y - 30 * s),
+                  ImGui::GetColorU32(th::faint), fine);
     ImGui::End();
     return !quit_;
 }
 
 void App::draw_updating() {
     std::lock_guard lock(mutex_);
+    theme::kicker("Updates");
+    theme::heading("Keeping your game current", true);
+    ImGui::Spacing();
     wrapped(status_);
     if (update_bytes_ > 0) {
+        ImGui::Spacing();
         const float f = float(double(update_progress_.bytes.load()) / double(update_bytes_));
-        ImGui::ProgressBar(std::min(f, 1.0f), ImVec2(-1, 0),
-                           std::format("{} of {}", megabytes(update_progress_.bytes), megabytes(update_bytes_)).c_str());
-        if (ImGui::Button("Cancel")) {
+        theme::progress(std::min(f, 1.0f),
+                        std::format("{} of {}", megabytes(update_progress_.bytes), megabytes(update_bytes_)).c_str());
+        ImGui::Spacing();
+        if (theme::button("Cancel")) {
             cancel_ = true;
         }
     }
 }
 
 void App::draw_welcome() {
+    theme::kicker("First time here");
+    theme::heading("Bring your own games", true);
+    ImGui::Spacing();
     wrapped("This game is built from your own copies of Star Wars Battlefront II (2005) and Star Wars Galaxies. "
             "Nothing from either game comes with it: the launcher reads the files it needs from your installs and "
             "converts them, once (about 10 minutes and 5 GB).");
     ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::dim);
     wrapped("May the launcher look for them? It reads folder names, the Windows registry's list of installed "
             "programs, Steam's and GOG's records, and the headers of game archives. Nothing leaves this computer.");
     ImGui::Spacing();
-    wrapped("Galaxies files can come from the Total Experience discs, an old SOE install, or a SWGEmu or SWG "
-            "Legends client folder: only files identical to SOE's originals are used. SWG Restoration's archives "
-            "are encrypted and can't be used.");
-    ImGui::Spacing();
-    if (big_button("Look in the usual places")) {
+    wrapped("Galaxies files can come from the Total Experience discs (or their disc images), an old SOE install, or "
+            "a SWGEmu or SWG Legends client folder: only files identical to SOE's originals are used. SWG "
+            "Restoration's archives are encrypted and can't be used.");
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0, 10 * theme::scale()));
+    if (theme::button("Look in the usual places", true)) {
         run_async([this] { do_search(false); });
     }
     ImGui::SameLine();
-    if (big_button("Search every drive")) {
+    if (theme::button("Search every drive")) {
         run_async([this] { do_search(true); });
     }
     ImGui::SameLine();
-    if (big_button("I'll choose the folders")) {
+    if (theme::button("I'll choose the folders")) {
         screen_ = Screen::sources;
     }
 }
 
 void App::draw_searching() {
-    ImGui::TextUnformatted("Looking for Battlefront II and Galaxies...");
-    if (done_ > 0) {
+    theme::kicker("Searching");
+    theme::heading("Looking for Battlefront II and Galaxies", true);
+    ImGui::Spacing();
+    {
         std::lock_guard lock(mutex_);
-        ImGui::Text("%llu folders read", static_cast<unsigned long long>(done_.load()));
-        ImGui::TextDisabled("%s", status_.c_str());
+        if (done_ > 0) {
+            ImGui::Text("%llu folders read", static_cast<unsigned long long>(done_.load()));
+            ImGui::TextDisabled("%s", status_.c_str());
+        } else {
+            ImGui::TextDisabled("Starting...");
+        }
     }
-    if (ImGui::Button("Stop searching")) {
+    ImGui::Spacing();
+    if (theme::button("Stop searching")) {
         cancel_ = true;
     }
 }
@@ -727,19 +780,23 @@ void App::draw_sources() {
     };
     const bool bf2 = has(SourceKind::bf2);
     const bool swg = has(SourceKind::swg_archives) || has(SourceKind::swg_cabs) || has(SourceKind::swg_iso);
+    theme::kicker("Your games");
+    theme::heading("Choose what to use", true);
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::dim);
     wrapped(candidates_.empty() ? "Nothing found yet. Add the folders yourself, or search every drive."
                                 : "Found these. Tick the ones to use: one Battlefront II, and any Galaxies sources "
                                   "(they fill each other's gaps).");
+    ImGui::PopStyleColor();
     ImGui::Spacing();
-    if (ImGui::BeginChild("##found", ImVec2(0, -ImGui::GetFontSize() * 6), ImGuiChildFlags_Borders)) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.012f, 0.024f, 0.055f, 0.7f));
+    if (ImGui::BeginChild("##found", ImVec2(0, -ImGui::GetFontSize() * 5.2f), ImGuiChildFlags_Borders)) {
         for (size_t i = 0; i < candidates_.size(); ++i) {
             Candidate& c = candidates_[i];
             ImGui::PushID(int(i));
             const bool usable = c.source.kind == SourceKind::bf2 || c.source.kind == SourceKind::swg_archives ||
                                 c.source.kind == SourceKind::swg_cabs || c.source.kind == SourceKind::swg_iso;
-            const char* what = c.source.kind == SourceKind::bf2 || c.source.kind == SourceKind::bf2_unsupported
-                                   ? "Battlefront II"
-                                   : "Galaxies";
+            const bool is_bf2 = c.source.kind == SourceKind::bf2 || c.source.kind == SourceKind::bf2_unsupported;
             ImGui::BeginDisabled(!usable);
             if (ImGui::Checkbox("##use", &c.chosen) && c.chosen && c.source.kind == SourceKind::bf2) {
                 for (auto& other : candidates_) {
@@ -750,51 +807,71 @@ void App::draw_sources() {
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
-            ImGui::Text("%s: %s", what, path_utf8(c.source.path).c_str());
-            ImGui::Indent(ImGui::GetFontSize() * 2);
+            // The small Michroma tag on the body text's line, centered on it.
+            ImGui::AlignTextToFramePadding();
+            const float line = ImGui::GetCursorPosY();
+            ImGui::SetCursorPosY(line + (theme::fonts().body->FontSize - theme::fonts().label->FontSize) * 0.5f);
+            ImGui::PushFont(theme::fonts().label);
+            ImGui::TextColored(usable ? (is_bf2 ? theme::gold : theme::holo) : theme::faint, "%s",
+                               is_bf2 ? "BATTLEFRONT II" : "GALAXIES");
+            ImGui::PopFont();
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(line);
+            ImGui::TextUnformatted(path_utf8(c.source.path).c_str());
+            ImGui::Indent(ImGui::GetFontSize() * 1.9f);
             ImGui::TextDisabled("%s (found by: %s)", c.source.note.c_str(), c.source.found_by.c_str());
-            ImGui::Unindent(ImGui::GetFontSize() * 2);
+            ImGui::Unindent(ImGui::GetFontSize() * 1.9f);
             ImGui::PopID();
         }
     }
     ImGui::EndChild();
+    ImGui::PopStyleColor();
     if (!error_.empty()) {
-        ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", error_.c_str());
-    }
-    if (!bf2) {
+        ImGui::TextColored(theme::red, "%s", error_.c_str());
+    } else if (!bf2) {
         ImGui::TextDisabled("Choose a Battlefront II install (its game folder).");
     } else if (!swg) {
         ImGui::TextDisabled("Choose at least one Galaxies source.");
+    } else {
+        ImGui::TextColored(theme::good, "Ready to check the files.");
     }
-    if (big_button("Add a folder...")) {
+    if (theme::button("Check the files", true, bf2 && swg)) {
+        error_.clear();
+        run_async([this] { do_verify(); });
+    }
+    ImGui::SameLine();
+    if (theme::button("Add a folder...")) {
         mutex_.unlock();
         add_folder();
         mutex_.lock();
     }
-    ImGui::SameLine();
-    if (!searched_full_ && big_button("Search every drive")) {
-        run_async([this] { do_search(true); });
-    }
-    ImGui::SameLine();
-    if (big_button("Check the files", bf2 && swg)) {
-        error_.clear();
-        run_async([this] { do_verify(); });
+    if (!searched_full_) {
+        ImGui::SameLine();
+        if (theme::button("Search every drive")) {
+            run_async([this] { do_search(true); });
+        }
     }
 }
 
 void App::draw_verifying() {
     std::lock_guard lock(mutex_);
+    theme::kicker("Checking");
     if (busy_) {
+        theme::heading("Checking your files", true);
+        ImGui::Spacing();
         wrapped(status_);
         if (total_ > 0) {
-            ImGui::ProgressBar(float(double(done_) / double(total_)), ImVec2(-1, 0));
+            theme::progress(float(double(done_) / double(total_)));
         }
-        if (ImGui::Button("Cancel")) {
+        ImGui::Spacing();
+        if (theme::button("Cancel")) {
             cancel_ = true;
         }
         return;
     }
-    ImGui::TextUnformatted("Galaxies files identical to SOE's originals:");
+    theme::heading(base_complete_ ? "Everything is there" : "Something is missing", true);
+    ImGui::Spacing();
+    ImGui::TextDisabled("Galaxies files identical to SOE's originals:");
     const char* names[][2] = {{"base", "Galaxies (needed)"}, {"jtl", "Jump to Lightspeed (optional)"},
                               {"rotw", "Rage of the Wookiees (optional)"}, {"tow", "Trials of Obi-Wan (optional)"}};
     for (const auto& [group, counts] : coverage_) {
@@ -803,35 +880,40 @@ void App::draw_verifying() {
             label = group == n[0] ? n[1] : label;
         }
         const bool all = counts.first == counts.second;
-        ImGui::TextColored(all ? ImVec4(0.5f, 0.9f, 0.5f, 1) : ImVec4(1, 0.7f, 0.4f, 1), "  %-34s %llu of %llu",
-                           label, static_cast<unsigned long long>(counts.first),
+        ImGui::TextColored(all ? theme::good : theme::warn, "  %s  %-34s %llu of %llu", all ? "+" : "-", label,
+                           static_cast<unsigned long long>(counts.first),
                            static_cast<unsigned long long>(counts.second));
     }
     ImGui::Spacing();
     if (base_complete_) {
         wrapped("Everything the game needs is there. Extracting takes about 10 minutes and 5 GB.");
-        if (big_button("Extract")) {
+        ImGui::Spacing();
+        if (theme::button("Extract", true)) {
             const Setup setup = pending_;
             run_async([this, setup] { do_extract(setup); });
         }
     } else {
         wrapped("Some Galaxies files the game needs aren't among these folders as SOE shipped them (the list is in "
                 "state\\logs\\missing_swg_files.tsv). Add another source, such as the Total Experience discs.");
+        ImGui::Spacing();
     }
     ImGui::SameLine();
-    if (big_button("Back")) {
+    if (theme::button("Back")) {
         screen_ = Screen::sources;
     }
 }
 
 void App::draw_extracting() {
     std::lock_guard lock(mutex_);
-    ImGui::TextUnformatted("Extracting assets from your games...");
+    theme::kicker("Setting up");
+    theme::heading("Extracting assets from your games", true);
+    ImGui::Spacing();
     const uint64_t total = std::max<uint64_t>(total_, 1);
-    ImGui::ProgressBar(float(double(done_) / double(total)), ImVec2(-1, 0),
-                       std::format("{} of {} steps", done_.load(), total_.load()).c_str());
+    theme::progress(float(double(done_) / double(total)), std::format("{} of {} steps", done_.load(), total_.load()).c_str());
     ImGui::TextDisabled("Now: %s", status_.c_str());
-    if (ImGui::BeginChild("##log", ImVec2(0, -ImGui::GetFontSize() * 3), ImGuiChildFlags_Borders)) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.012f, 0.024f, 0.055f, 0.7f));
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::dim);
+    if (ImGui::BeginChild("##log", ImVec2(0, -ImGui::GetFontSize() * 3.4f), ImGuiChildFlags_Borders)) {
         for (const auto& l : log_) {
             ImGui::TextUnformatted(l.c_str());
         }
@@ -840,41 +922,45 @@ void App::draw_extracting() {
         }
     }
     ImGui::EndChild();
-    if (ImGui::Button("Pause")) {
+    ImGui::PopStyleColor(2);
+    if (theme::button("Pause")) {
         cancel_ = true;
     }
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("  It carries on where it stopped next time.");
 }
 
 void App::draw_ready() {
     std::lock_guard lock(mutex_);
-    ImGui::TextUnformatted("Ready.");
-    if (!version_.empty()) {
-        ImGui::TextDisabled("Version %s (%s)%s", version_.c_str(), config_.channel.c_str(),
-                            portable_ ? ", portable build" : "");
+    const float s = theme::scale();
+    if (!ImGui::BeginTable("##ready", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+        return;
     }
-    if (!notice_.empty()) {
-        ImGui::TextColored(ImVec4(1, 0.7f, 0.4f, 1), "%s", notice_.c_str());
-    }
-    if (!error_.empty()) {
-        ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", error_.c_str());
-    }
-    ImGui::Spacing();
-    // Accounts (docs/BACKEND.md): online play needs a sign-in.
+    ImGui::TableNextRow();
+
+    // Left: the account.
+    ImGui::TableSetColumnIndex(0);
+    ImGui::PushItemWidth(-FLT_MIN);
+    theme::kicker("Your account");
     if (signed_in_) {
-        ImGui::Text("Signed in as %s", signed_in_->name.c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Sign out")) {
+        theme::heading(signed_in_->name.c_str(), true);
+        ImGui::TextDisabled("Signed in. Online play uses this account.");
+        ImGui::Spacing();
+        if (theme::button("Sign out")) {
             signed_in_.reset();
             forget_sign_in(dir_);
         }
     } else {
-        ImGui::TextUnformatted("Sign in to play online:");
-        ImGui::SetNextItemWidth(320);
-        ImGui::InputText("Email", email_, sizeof(email_));
-        ImGui::SetNextItemWidth(320);
-        const bool enter = ImGui::InputText("Password", password_, sizeof(password_),
+        theme::heading("Sign in to play online");
+        ImGui::Spacing();
+        theme::field_label("Email");
+        ImGui::InputText("##email", email_, sizeof(email_));
+        theme::field_label("Password");
+        const bool enter = ImGui::InputText("##password", password_, sizeof(password_),
                                             ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
-        if ((ImGui::Button("Sign in") || enter) && !busy_) {
+        ImGui::Spacing();
+        if ((theme::button("Sign in", true, !busy_) || enter) && !busy_) {
             account_status_ = "Signing in...";
             account_error_.clear();
             std::string email = email_, password = password_;
@@ -882,11 +968,11 @@ void App::draw_ready() {
             run_async([this, email, password] { do_sign_in(email, password); });
         }
         ImGui::SameLine();
-        if (ImGui::Button("Create an account")) {
+        if (theme::button("Create an account")) {
             ShellExecuteW(nullptr, L"open", L"https://swbfo.com/account.html#signup", nullptr, nullptr, SW_SHOWNORMAL);
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Forgot password")) {
+        ImGui::Spacing();
+        if (theme::link("Forgot your password?")) {
             ShellExecuteW(nullptr, L"open", L"https://swbfo.com/account.html", nullptr, nullptr, SW_SHOWNORMAL);
         }
     }
@@ -894,40 +980,70 @@ void App::draw_ready() {
         ImGui::TextDisabled("%s", account_status_.c_str());
     }
     if (!account_error_.empty()) {
-        ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", account_error_.c_str());
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(theme::red, "%s", account_error_.c_str());
+        ImGui::PopTextWrapPos();
     }
-    ImGui::Spacing();
-    if (big_button("Play online", signed_in_.has_value() && !busy_)) {
+    ImGui::PopItemWidth();
+
+    // Right: into the game.
+    ImGui::TableSetColumnIndex(1);
+    theme::kicker("Deploy");
+    theme::heading("Ready", true);
+    if (!version_.empty()) {
+        ImGui::TextDisabled("Version %s (%s)%s", version_.c_str(), config_.channel.c_str(),
+                            portable_ ? ", portable build" : "");
+    }
+    if (!notice_.empty()) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(theme::warn, "%s", notice_.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    if (!error_.empty()) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(theme::red, "%s", error_.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    const float wide = ImGui::GetContentRegionAvail().x;
+    if (theme::button("Play online", true, signed_in_.has_value() && !busy_, wide, 58 * s)) {
         run_async([this] { do_play_online(); });
     }
-    ImGui::SameLine();
-    if (big_button("Play offline")) {
+    if (!signed_in_) {
+        ImGui::TextDisabled("Sign in first to play online.");
+    }
+    if (theme::button("Play offline", false, true, wide)) {
         mutex_.unlock();
         play();
         mutex_.lock();
     }
+    ImGui::Dummy(ImVec2(0, 8 * s));
     if (!portable_) {
-        ImGui::SameLine();
-        if (big_button("Change game folders")) {
+        if (theme::button("Change game folders", false, true, 0, 36 * s)) {
             screen_ = Screen::welcome;
         }
+        ImGui::SameLine();
     }
-    ImGui::SameLine();
-    if (big_button("Open the logs")) {
+    if (theme::button("Open the logs", false, true, 0, 36 * s)) {
         const fs::path logs = dir_ / "state" / "logs";
         fs::create_directories(logs);
         ShellExecuteW(nullptr, L"open", logs.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
+    ImGui::EndTable();
 }
 
 void App::draw_failed() {
     std::lock_guard lock(mutex_);
-    ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "Something went wrong.");
+    theme::kicker("Problem");
+    theme::heading("Something went wrong", true);
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::warn);
     wrapped(error_);
+    ImGui::PopStyleColor();
     ImGui::Spacing();
     const auto setup = portable_ ? std::nullopt : load_setup(dir_);
     if (setup && game_installed()) {
-        if (big_button("Continue")) {
+        if (theme::button("Continue", true)) {
             error_.clear();
             const Setup s = *setup;
             run_async([this, s] { do_extract(s); });
@@ -935,20 +1051,81 @@ void App::draw_failed() {
         ImGui::SameLine();
     }
     if (!portable_ && game_installed()) {
-        if (big_button("Choose game folders")) {
+        if (theme::button("Choose game folders")) {
             error_.clear();
             screen_ = Screen::welcome;
         }
         ImGui::SameLine();
     }
-    if (big_button("Open the logs")) {
+    if (theme::button("Open the logs")) {
         const fs::path logs = dir_ / "state" / "logs";
         fs::create_directories(logs);
         ShellExecuteW(nullptr, L"open", logs.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     ImGui::SameLine();
-    if (big_button("Quit")) {
+    if (theme::button("Quit")) {
         quit_ = true;
+    }
+}
+
+// Sample state for each screen, for looking at the launcher's design
+// (`launcher.exe --preview ready`): no updates, searches or game.
+void App::preview(const std::string& screen) {
+    preview_ = true;
+    std::lock_guard lock(mutex_);
+    version_ = "2026.11.28.5";
+    const auto source = [](SourceKind kind, const char* path, const char* note, const char* by, bool chosen) {
+        Candidate c;
+        c.source.kind = kind;
+        c.source.path = path;
+        c.source.note = note;
+        c.source.found_by = by;
+        c.chosen = chosen;
+        return c;
+    };
+    candidates_ = {
+        source(SourceKind::bf2, "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Star Wars Battlefront II\\GameData",
+               "Battlefront II (2005)", "Steam", true),
+        source(SourceKind::swg_iso, "E:\\Discs\\SWG Total Experience", "5 disc images, 3.1 GB of cabinets", "chosen",
+               true),
+        source(SourceKind::swg_archives, "C:\\SWGEmu", "58 archives", "known folder", true),
+        source(SourceKind::swg_encrypted, "C:\\Program Files\\SWG Restoration",
+               "SWG Restoration: its archives are encrypted", "installed programs", false),
+    };
+    coverage_ = {{"base", {58, 58}}, {"jtl", {6, 6}}, {"rotw", {3, 3}}, {"tow", {2, 2}}};
+    base_complete_ = true;
+    status_ = "terrain: tatooine (2 of 10 planets)";
+    log_ = {"read Battlefront II's ingame.lvl", "read Battlefront II's common.lvl", "converted 412 textures",
+            "terrain: naboo", "terrain: tatooine"};
+    done_ = 74;
+    total_ = 196;
+    update_bytes_ = 106u << 20;
+    update_progress_.bytes = 41u << 20;
+    if (screen == "updating") {
+        status_ = "Downloading version 2026.11.28.5...";
+        screen_ = Screen::updating;
+    } else if (screen == "welcome") {
+        screen_ = Screen::welcome;
+    } else if (screen == "searching") {
+        status_ = "C:\\Program Files (x86)\\Steam\\steamapps\\common";
+        done_ = 12408;
+        screen_ = Screen::searching;
+    } else if (screen == "sources") {
+        screen_ = Screen::sources;
+    } else if (screen == "verifying") {
+        screen_ = Screen::verifying;
+    } else if (screen == "extracting") {
+        screen_ = Screen::extracting;
+    } else if (screen == "failed") {
+        error_ = "Not enough free space on C: 2.1 GB free, about 6.8 GB needed for the game's files. Move the whole "
+                 "SWBFO folder (it's safe to move) to a drive with more room and start launcher.exe from there, or "
+                 "free some space, then try again.";
+        screen_ = Screen::failed;
+    } else {
+        if (screen == "ready-signed") {
+            signed_in_ = SignedIn{"", "Zaalbar"};
+        }
+        screen_ = Screen::ready;
     }
 }
 

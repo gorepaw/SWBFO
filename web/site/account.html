@@ -4,34 +4,43 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SWBFO account</title>
+  <meta name="theme-color" content="#03050b">
+  <link rel="icon" href="/emblem.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <script>window.onTurnstile = () => window.dispatchEvent(new Event("turnstile-ready"));</script>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onTurnstile" async defer></script>
 </head>
 <body>
+  <canvas id="stars" aria-hidden="true"></canvas>
   <header>
-    <a class="brand" href="/">SWBFO</a>
-    <nav><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a></nav>
+    <a class="brand" href="/" aria-label="SWBFO, home"><img src="/emblem.svg" alt="" width="30" height="30">SWBFO</a>
+    <nav><a href="/#play">Play</a><a href="/account.html" aria-current="page">Account</a><a href="/privacy.html">Privacy</a></nav>
   </header>
-  <main>
+  <main class="page">
     <div id="signed-in" class="hidden">
-      <h1>Signed in as <span id="me-name"></span></h1>
-      <p class="notice" id="me-email"></p>
-      <div class="buttons">
-        <button class="button" id="logout-all">Sign out everywhere</button>
+      <p class="kicker">Signed in</p>
+      <h1 id="me-name"></h1>
+      <div class="panel">
+        <span class="label">Email</span>
+        <p id="me-email"></p>
+        <div class="buttons">
+          <a class="button primary" href="/download/SWBFO-stable.zip">Download the launcher</a>
+          <button class="button" id="logout-all">Sign out everywhere</button>
+        </div>
       </div>
-      <section>
-        <h2>Delete your account</h2>
+      <div class="panel danger">
+        <h3>Delete your account</h3>
         <p>Your account and its characters are deleted. This can't be undone.</p>
-        <form id="delete-form">
+        <form id="delete-form" style="margin-top:18px">
           <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
           <button class="button" type="submit">Delete my account</button>
           <div class="message" id="delete-message"></div>
         </form>
-      </section>
+      </div>
     </div>
 
-    <div id="signed-out">
+    <div id="signed-out" class="panel">
+      <p class="kicker">Accounts</p>
       <h1>Your account</h1>
       <div class="tabs" role="tablist">
         <button role="tab" data-tab="signin" aria-selected="true">Sign in</button>
@@ -49,10 +58,10 @@
 
       <form id="signup" data-panel class="hidden">
         <label>Email <input name="email" type="email" autocomplete="email" required></label>
-        <label>Name (3-20 letters, digits, - or _) <input name="display_name" autocomplete="username" minlength="3"
-          maxlength="20" required></label>
-        <label>Password (at least 10 characters) <input name="password" type="password" autocomplete="new-password"
-          minlength="10" required></label>
+        <label>Name <small>3-20 letters, digits, - or _</small> <input name="display_name" autocomplete="username"
+          minlength="3" maxlength="20" required></label>
+        <label>Password <small>at least 10 characters</small> <input name="password" type="password"
+          autocomplete="new-password" minlength="10" required></label>
         <div class="bot"></div>
         <button class="button primary" type="submit">Create account</button>
         <div class="message"></div>
@@ -66,7 +75,11 @@
       </form>
     </div>
   </main>
-  <footer>SWBFO, a fan project. <a href="/privacy.html">Privacy</a></footer>
+  <footer>
+    <span>SWBFO &middot; a fan project</span>
+    <nav><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a><a href="/download/SWBFO-stable.zip">Download</a></nav>
+  </footer>
+  <script src="/stars.js" defer></script>
 
   <script type="module">
     import { api, botCheck, say, wire } from "/app.js";

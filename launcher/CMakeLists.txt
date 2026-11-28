@@ -9,8 +9,10 @@ target_link_libraries(swbfo_update
   PRIVATE swbfo::monocypher nlohmann_json::nlohmann_json winhttp bcrypt crypt32)
 swbfo_target_warnings(swbfo_update)
 
-add_executable(launcher WIN32 main.cpp app.cpp launcher.rc)
-target_link_libraries(launcher PRIVATE swbfo_update swbfo_extract_lib swbfo::imgui ole32 shell32)
+add_executable(launcher WIN32 main.cpp app.cpp theme.cpp launcher.rc)
+target_link_libraries(launcher PRIVATE swbfo_update swbfo_extract_lib swbfo::imgui ole32 shell32 dwmapi)
+# The rc embeds fonts/Michroma-Regular.ttf: rebuild it when that changes.
+set_property(SOURCE launcher.rc APPEND PROPERTY OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fonts/Michroma-Regular.ttf)
 if(MSVC)
   target_link_options(launcher PRIVATE /MANIFEST:NO)  # launcher.rc carries launcher.manifest
 endif()

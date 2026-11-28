@@ -4,14 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Email confirmed</title>
+  <meta name="theme-color" content="#03050b">
+  <link rel="icon" href="/emblem.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header><a class="brand" href="/">SWBFO</a><nav><a href="/account.html">Account</a></nav></header>
-  <main>
+  <canvas id="stars" aria-hidden="true"></canvas>
+  <header>
+    <a class="brand" href="/" aria-label="SWBFO, home"><img src="/emblem.svg" alt="" width="30" height="30">SWBFO</a>
+    <nav><a href="/#play">Play</a><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a></nav>
+  </header>
+  <main class="page">
+    <p class="kicker">Accounts</p>
     <h1 id="title">Your email is confirmed.</h1>
-    <p id="text">Sign in from the launcher to play, or <a href="/account.html">here</a> to manage your account.</p>
+    <p class="lead" id="text">Sign in from the launcher to play, or <a href="/account.html">here</a> to manage your account.</p>
   </main>
+  <footer>
+    <span>SWBFO &middot; a fan project</span>
+    <nav><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a><a href="/download/SWBFO-stable.zip">Download</a></nav>
+  </footer>
+  <script src="/stars.js" defer></script>
   <script>
     if (new URLSearchParams(location.search).has("expired")) {
       document.getElementById("title").textContent = "That link has expired or was already used.";

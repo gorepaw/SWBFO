@@ -4,19 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Reset your password</title>
+  <meta name="theme-color" content="#03050b">
+  <link rel="icon" href="/emblem.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header><a class="brand" href="/">SWBFO</a><nav><a href="/account.html">Account</a></nav></header>
-  <main>
+  <canvas id="stars" aria-hidden="true"></canvas>
+  <header>
+    <a class="brand" href="/" aria-label="SWBFO, home"><img src="/emblem.svg" alt="" width="30" height="30">SWBFO</a>
+    <nav><a href="/#play">Play</a><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a></nav>
+  </header>
+  <main class="page">
+    <div class="panel">
+    <p class="kicker">Accounts</p>
     <h1>Choose a new password</h1>
     <form id="reset">
-      <label>New password (at least 10 characters) <input name="password" type="password" autocomplete="new-password"
-        minlength="10" required></label>
+      <label>New password <small>at least 10 characters</small> <input name="password" type="password"
+        autocomplete="new-password" minlength="10" required></label>
       <button class="button primary" type="submit">Change password</button>
       <div class="message" id="reset-message"></div>
     </form>
+    </div>
   </main>
+  <footer>
+    <span>SWBFO &middot; a fan project</span>
+    <nav><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a><a href="/download/SWBFO-stable.zip">Download</a></nav>
+  </footer>
+  <script src="/stars.js" defer></script>
   <script type="module">
     import { api, wire } from "/app.js";
     // The token is in the fragment, so it never reaches a server log.
