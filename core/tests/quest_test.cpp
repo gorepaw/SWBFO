@@ -309,6 +309,16 @@ void test_tatooine_quests() {
           !speeder->steps[0].comm.empty() && speeder->next == std::vector<std::string>{"legacy_1_talk_to_pall"});
     const QuestDef* shipping = hub.quests.find("legacy_1_shipping_out");
     CHECK(shipping != nullptr && shipping->reward.choices.size() == 7);
+    // Jabba's Theme Park: seven of his court in order, Jabba himself last.
+    const char* park[] = {"jabba_1_reelo_baruk", "jabba_2_ree_yees", "jabba_3_ephant_mon", "jabba_4_porcellus",
+                          "jabba_5_barada", "jabba_6_bib_fortuna", "jabba_7_jabba"};
+    for (size_t i = 0; i < std::size(park); ++i) {
+        const QuestDef* part = hub.quests.find(park[i]);
+        CHECK(part != nullptr && part->level >= 18);
+        if (part != nullptr && i > 0) CHECK(part->prerequisites == std::vector<std::string>{park[i - 1]});
+    }
+    const QuestDef* barada = hub.quests.find("jabba_5_barada");
+    CHECK(barada != nullptr && barada->steps[0].kind == QuestStepKind::use && barada->steps[0].spot_heights);
     const ItemDef* ledger = catalog.find("quest_valarian_ledger");
     CHECK(ledger != nullptr && ledger->kind == ItemKind::quest && ledger->sell_value == 0);
 

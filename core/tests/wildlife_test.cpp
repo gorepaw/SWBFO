@@ -85,6 +85,7 @@ void test_load_tatooine_spawns() {
     for (const LairSpawn& l : legacy.lairs) {
         bool known = false;
         for (const CreatureArchetype& c : legacy.creatures) known = known || c.id == l.type_id;
+        for (const CreatureArchetype& c : spawns.creatures) known = known || c.id == l.type_id;
         CHECK(known);
     }
 }
