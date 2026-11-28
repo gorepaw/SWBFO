@@ -20,6 +20,7 @@
 
 #include "extract/cabs.h"
 #include "extract/discovery.h"
+#include "extract/iso.h"
 #include "extract/process.h"
 #include "extract/recipe.h"
 
@@ -32,6 +33,7 @@ constexpr const char* usage = R"(usage:
   swbfo_extract find [--full]                       look for installs (registry, known folders, discs; --full: every drive)
   swbfo_extract classify <dir>                      what a folder is
   swbfo_extract cabs <cab_dir> <out_dir>            Galaxies' archives from the Total Experience discs' cabinets
+  swbfo_extract isos <iso_dir> <cab_dir>            the cabinets out of a folder of disc images (then: cabs)
   swbfo_extract verify --tools <dir> --swg <dir>... [--manifest <tsv>]
                                                   how much of the reference the Galaxies folders supply
   swbfo_extract run --install <dir> --tools <dir> --bf2 <_lvl_pc> --swg <dir>... [--recipe <json>]
@@ -130,6 +132,33 @@ int cmd_cabs(const std::vector<std::string>& args) {
     if (!err.empty()) {
         std::cerr << err << "\n";
         return 1;
+    }
+    return 0;
+}
+
+int cmd_isos(const std::vector<std::string>& args) {
+    if (args.size() < 2) {
+        std::cerr << usage;
+        return 2;
+    }
+    const auto set = find_iso_cabs(utf8_path(args[0]));
+    if (set.empty()) {
+        std::cerr << "no disc images with an InstallShield set (data1.hdr) in " << args[0] << "\n";
+        return 1;
+    }
+    const std::string err = gather_iso_cabs(
+        set, utf8_path(args[1]),
+        [](uint64_t done, uint64_t total, const std::string& name) {
+            std::cerr << std::format("\r{}/{} MB {:<20}", done >> 20, total >> 20, name);
+        },
+        &g_cancel);
+    std::cerr << "\n";
+    if (!err.empty()) {
+        std::cerr << err << "\n";
+        return 1;
+    }
+    for (const auto& f : set) {
+        std::cout << std::format("{:<12} {:>12} from {}\n", f.file.path, f.file.size, path_utf8(f.image.filename()));
     }
     return 0;
 }
@@ -243,6 +272,9 @@ int main() {
         }
         if (command == "classify") {
             return cmd_classify(args);
+        }
+        if (command == "isos") {
+            return cmd_isos(args);
         }
         if (command == "cabs") {
             return cmd_cabs(args);

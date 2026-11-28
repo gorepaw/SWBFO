@@ -16,6 +16,7 @@
 #include <shobjidl.h>
 
 #include "extract/cabs.h"
+#include "extract/iso.h"
 #include "extract/process.h"
 #include "extract/recipe.h"
 #include "release_key.h"
@@ -313,7 +314,8 @@ void App::do_search(bool full) {
     for (auto& c : candidates_) {
         if (c.source.kind == SourceKind::bf2 && !have_bf2) {
             c.chosen = have_bf2 = true;
-        } else if (c.source.kind == SourceKind::swg_archives || c.source.kind == SourceKind::swg_cabs) {
+        } else if (c.source.kind == SourceKind::swg_archives || c.source.kind == SourceKind::swg_cabs ||
+                   c.source.kind == SourceKind::swg_iso) {
             c.chosen = true;
         }
     }
@@ -335,7 +337,8 @@ void App::add_folder() {
     }
     error_.clear();
     for (const auto& s : found) {
-        candidates_.push_back({s, s.kind == SourceKind::swg_archives || s.kind == SourceKind::swg_cabs});
+        candidates_.push_back({s, s.kind == SourceKind::swg_archives || s.kind == SourceKind::swg_cabs ||
+                                    s.kind == SourceKind::swg_iso});
         if (s.kind == SourceKind::bf2) {
             for (auto& c : candidates_) {
                 c.chosen = c.source.kind == SourceKind::bf2 ? c.source.path == s.path : c.chosen;
@@ -365,12 +368,31 @@ void App::do_verify() {
             setup.bf2 = c.source.path;
         } else if (c.source.kind == SourceKind::swg_archives) {
             setup.swg.push_back(c.source.path);
-        } else if (c.source.kind == SourceKind::swg_cabs) {
+        } else if (c.source.kind == SourceKind::swg_cabs || c.source.kind == SourceKind::swg_iso) {
             // The discs' archives are copied out once and kept: later updates
             // read them again for new assets.
             const fs::path out = dir_ / "state" / "swg_discs" / std::to_string(disc++);
+            fs::path cabs = c.source.path;
+            if (c.source.kind == SourceKind::swg_iso) {
+                // Disc images: their cabinets go into one folder first (2.6 GB
+                // for the Total Experience), deleted once read.
+                cabs = out.string() + ".cabs";
+                const std::string copied = gather_iso_cabs(
+                    find_iso_cabs(c.source.path), cabs,
+                    [this](uint64_t done, uint64_t total, const std::string& name) {
+                        done_ = done >> 20;
+                        total_ = total >> 20;
+                        std::lock_guard lock(mutex_);
+                        status_ = "Copying from the disc images: " + name;
+                    },
+                    &cancel_);
+                if (!copied.empty()) {
+                    throw std::runtime_error("Couldn't read the disc images in " + path_utf8(c.source.path) + ": " +
+                                             copied);
+                }
+            }
             const std::string err = extract_cab_group(
-                c.source.path, out,
+                cabs, out,
                 [this](size_t done, size_t total, const std::string& name) {
                     done_ = done;
                     total_ = total;
@@ -383,6 +405,10 @@ void App::do_verify() {
                                          err);
             }
             setup.swg.push_back(out);
+            if (c.source.kind == SourceKind::swg_iso) {
+                std::error_code ec;
+                fs::remove_all(cabs, ec);  // the copied cabinets: read now, not needed again
+            }
         }
     }
     {
@@ -630,7 +656,7 @@ void App::draw_sources() {
                            [&](const Candidate& c) { return c.chosen && c.source.kind == k; });
     };
     const bool bf2 = has(SourceKind::bf2);
-    const bool swg = has(SourceKind::swg_archives) || has(SourceKind::swg_cabs);
+    const bool swg = has(SourceKind::swg_archives) || has(SourceKind::swg_cabs) || has(SourceKind::swg_iso);
     wrapped(candidates_.empty() ? "Nothing found yet. Add the folders yourself, or search every drive."
                                 : "Found these. Tick the ones to use: one Battlefront II, and any Galaxies sources "
                                   "(they fill each other's gaps).");
@@ -640,7 +666,7 @@ void App::draw_sources() {
             Candidate& c = candidates_[i];
             ImGui::PushID(int(i));
             const bool usable = c.source.kind == SourceKind::bf2 || c.source.kind == SourceKind::swg_archives ||
-                                c.source.kind == SourceKind::swg_cabs;
+                                c.source.kind == SourceKind::swg_cabs || c.source.kind == SourceKind::swg_iso;
             const char* what = c.source.kind == SourceKind::bf2 || c.source.kind == SourceKind::bf2_unsupported
                                    ? "Battlefront II"
                                    : "Galaxies";

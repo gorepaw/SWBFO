@@ -11,6 +11,8 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include "extract/cabs.h"
+#include "extract/iso.h"
 #include "extract/process.h"
 
 namespace fs = std::filesystem;
@@ -23,6 +25,7 @@ const char* kind_name(SourceKind kind) {
     case SourceKind::bf2_unsupported: return "bf2-unsupported";
     case SourceKind::swg_archives: return "swg-archives";
     case SourceKind::swg_cabs: return "swg-cabs";
+    case SourceKind::swg_iso: return "swg-iso";
     case SourceKind::swg_encrypted: return "swg-encrypted";
     }
     return "?";
@@ -82,6 +85,8 @@ std::optional<FoundSource> classify_bf2(const fs::path& dir, const std::string& 
 }
 
 // Galaxies archives or cabinets directly in `dir`.
+std::optional<FoundSource> classify_iso(const fs::path& dir, const std::string& found_by);
+
 std::vector<FoundSource> classify_swg(const fs::path& dir, const std::string& found_by) {
     std::vector<FoundSource> out;
     size_t readable = 0;
@@ -129,7 +134,50 @@ std::vector<FoundSource> classify_swg(const fs::path& dir, const std::string& fo
         s.note = "InstallShield cabinets (the Total Experience discs?): their archives are read from these";
         out.push_back(s);
     }
+    if (auto iso = classify_iso(dir, found_by)) {
+        out.push_back(*iso);
+    }
     return out;
+}
+
+// Disc images in `dir` holding the Total Experience's installer: an
+// InstallShield set (data1.hdr, data*.cab) whose header has Galaxies' file
+// group. Only the 63 KB header is copied out to check, so other games' disc
+// images (also InstallShield, often) are told apart cheaply.
+std::optional<FoundSource> classify_iso(const fs::path& dir, const std::string& found_by) {
+    const auto set = find_iso_cabs(dir);
+    if (set.empty()) {
+        return std::nullopt;
+    }
+    const auto header = std::find_if(set.begin(), set.end(), [](const IsoCabFile& f) {
+        return lower_utf8(utf8_path(f.file.path)) == "data1.hdr";
+    });
+    std::error_code ec;
+    const fs::path check = fs::temp_directory_path(ec) / ("swbfo-iso-" + std::to_string(GetCurrentProcessId()));
+    fs::remove_all(check, ec);
+    bool galaxies = false;
+    if (copy_from_iso(header->image, header->file, check / "data1.hdr").empty()) {
+        try {
+            galaxies = !list_cab_group(check).empty();
+        } catch (const std::exception&) {
+            galaxies = false;  // another game's installer
+        }
+    }
+    fs::remove_all(check, ec);
+    if (!galaxies) {
+        return std::nullopt;
+    }
+    std::set<fs::path> images;
+    for (const auto& f : set) {
+        images.insert(f.image);
+    }
+    FoundSource s;
+    s.kind = SourceKind::swg_iso;
+    s.path = dir;
+    s.found_by = found_by;
+    s.note = "Total Experience disc images (" + std::to_string(images.size()) +
+             "): their archives are read straight from the images";
+    return s;
 }
 
 // Registry string, or empty.
@@ -379,7 +427,7 @@ std::vector<FoundSource> find_sources(const SearchOptions& options) {
             }
             const std::string name = lower_utf8(entry.path().filename());
             const bool interesting = name == "ingame.lvl" || name == "data1.hdr" ||
-                                     (name.size() > 4 && name.ends_with(".tre"));
+                                     (name.size() > 4 && (name.ends_with(".tre") || name.ends_with(".iso")));
             if (!interesting) {
                 continue;
             }

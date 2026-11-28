@@ -80,6 +80,7 @@ if(WIN32)
   add_library(swbfo_extract_lib STATIC
     extract/cabs.cpp
     extract/discovery.cpp
+    extract/iso.cpp
     extract/process.cpp
     extract/recipe.cpp)
   target_include_directories(swbfo_extract_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

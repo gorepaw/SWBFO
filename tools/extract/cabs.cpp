@@ -22,6 +22,7 @@ using UnshieldPtr = std::unique_ptr<Unshield, UnshieldCloser>;
 // unshield takes narrow (ANSI code page) paths.
 UnshieldPtr open_set(const fs::path& dir) {
     const fs::path hdr = dir / "data1.hdr";
+    unshield_set_log_level(UNSHIELD_LOG_LEVEL_ERROR);  // its trace output is noise to the player and the CLI
     UnshieldPtr u(unshield_open(hdr.string().c_str()));
     if (!u) {
         throw std::runtime_error("cannot read the InstallShield set at " + path_utf8(hdr));

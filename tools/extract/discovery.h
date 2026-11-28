@@ -13,6 +13,7 @@ enum class SourceKind {
     bf2_unsupported,  // a Battlefront the extractor can't use (Classic Collection)
     swg_archives,     // a folder of readable Galaxies .tre archives
     swg_cabs,         // InstallShield cabinets (data1.hdr + data*.cab): the Total Experience discs
+    swg_iso,          // the same cabinets inside a folder of disc images (.iso): read straight from them
     swg_encrypted,    // SWG Restoration's archives: encrypted, never read
 };
 
