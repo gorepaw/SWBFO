@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Email confirmed</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header><a class="brand" href="/">SWBFO</a><nav><a href="/account.html">Account</a></nav></header>
+  <main>
+    <h1 id="title">Your email is confirmed.</h1>
+    <p id="text">Sign in from the launcher to play, or <a href="/account.html">here</a> to manage your account.</p>
+  </main>
+  <script>
+    if (new URLSearchParams(location.search).has("expired")) {
+      document.getElementById("title").textContent = "That link has expired or was already used.";
+      document.getElementById("text").innerHTML =
+        'If you can\'t sign in, <a href="/account.html#signup">sign up again</a> or ask for a password reset.';
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SWBFO account</title>
+  <link rel="stylesheet" href="/style.css">
+  <script>window.onTurnstile = () => window.dispatchEvent(new Event("turnstile-ready"));</script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onTurnstile" async defer></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">SWBFO</a>
+    <nav><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a></nav>
+  </header>
+  <main>
+    <div id="signed-in" class="hidden">
+      <h1>Signed in as <span id="me-name"></span></h1>
+      <p class="notice" id="me-email"></p>
+      <div class="buttons">
+        <button class="button" id="logout-all">Sign out everywhere</button>
+      </div>
+      <section>
+        <h2>Delete your account</h2>
+        <p>Your account and its characters are deleted. This can't be undone.</p>
+        <form id="delete-form">
+          <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+          <button class="button" type="submit">Delete my account</button>
+          <div class="message" id="delete-message"></div>
+        </form>
+      </section>
+    </div>
+
+    <div id="signed-out">
+      <h1>Your account</h1>
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="signin" aria-selected="true">Sign in</button>
+        <button role="tab" data-tab="signup" aria-selected="false">Create an account</button>
+        <button role="tab" data-tab="forgot" aria-selected="false">Forgot password</button>
+      </div>
+
+      <form id="signin" data-panel>
+        <label>Email <input name="email" type="email" autocomplete="email" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <div class="bot"></div>
+        <button class="button primary" type="submit">Sign in</button>
+        <div class="message"></div>
+      </form>
+
+      <form id="signup" data-panel class="hidden">
+        <label>Email <input name="email" type="email" autocomplete="email" required></label>
+        <label>Name (3-20 letters, digits, - or _) <input name="display_name" autocomplete="username" minlength="3"
+          maxlength="20" required></label>
+        <label>Password (at least 10 characters) <input name="password" type="password" autocomplete="new-password"
+          minlength="10" required></label>
+        <div class="bot"></div>
+        <button class="button primary" type="submit">Create account</button>
+        <div class="message"></div>
+      </form>
+
+      <form id="forgot" data-panel class="hidden">
+        <label>Email <input name="email" type="email" autocomplete="email" required></label>
+        <div class="bot"></div>
+        <button class="button primary" type="submit">Send a reset link</button>
+        <div class="message"></div>
+      </form>
+    </div>
+  </main>
+  <footer>SWBFO, a fan project. <a href="/privacy.html">Privacy</a></footer>
+
+  <script type="module">
+    import { api, botCheck, say, wire } from "/app.js";
+
+    const show = (tab) => {
+      for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+      for (const f of document.querySelectorAll("[data-panel]")) f.classList.toggle("hidden", f.id !== tab);
+    };
+    for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => show(b.dataset.tab));
+    if (location.hash === "#signup") show("signup");
+
+    const checks = {};
+    for (const id of ["signin", "signup", "forgot"]) {
+      checks[id] = botCheck(document.querySelector(`#${id} .bot`));
+    }
+    const message = (id) => document.querySelector(`#${id} .message`);
+
+    async function refreshMe() {
+      try {
+        const me = await api("me", null, "GET");
+        document.getElementById("me-name").textContent = me.display_name;
+        document.getElementById("me-email").textContent = me.email;
+        document.getElementById("signed-in").classList.remove("hidden");
+        document.getElementById("signed-out").classList.add("hidden");
+      } catch {
+        document.getElementById("signed-in").classList.add("hidden");
+        document.getElementById("signed-out").classList.remove("hidden");
+      }
+    }
+
+    wire(document.getElementById("signin"), message("signin"), async (f) => {
+      try {
+        await api("login", { email: f.email, password: f.password, client: "website", turnstile: checks.signin.token() });
+      } finally {
+        checks.signin.reset();
+      }
+      await refreshMe();
+    });
+    wire(document.getElementById("signup"), message("signup"), async (f) => {
+      try {
+        const r = await api("signup", { email: f.email, display_name: f.display_name, password: f.password,
+          turnstile: checks.signup.token() });
+        return r.message;
+      } finally {
+        checks.signup.reset();
+      }
+    });
+    wire(document.getElementById("forgot"), message("forgot"), async (f) => {
+      try {
+        return (await api("reset/request", { email: f.email, turnstile: checks.forgot.token() })).message;
+      } finally {
+        checks.forgot.reset();
+      }
+    });
+    document.getElementById("logout-all").addEventListener("click", async () => {
+      await api("logout_all", {});
+      await refreshMe();
+    });
+    wire(document.getElementById("delete-form"), document.getElementById("delete-message"), async (f) => {
+      if (!confirm("Delete your account and its characters for good?")) return "";
+      await api("delete", { password: f.password });
+      await refreshMe();
+      say(message("signin"), "Your account is deleted.", true);
+    });
+    refreshMe();
+  </script>
+</body>
+</html>

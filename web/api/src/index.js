@@ -13,9 +13,10 @@
 //   POST /api/logout_all     (cookie or bearer)                               -> 200
 //   POST /api/delete         {password} (cookie or bearer)                    -> 200
 //   GET  /api/servers                                                         -> [{id, name, address}]
+//   GET  /api/deleted?since=  (SERVER_TOKEN)                                   -> [{account_id, deleted_at}]
 //
 // Secrets: PASSWORD_PEPPER, JOIN_SIGNING_KEY (Ed25519 PKCS#8, base64url),
-// TURNSTILE_SECRET, CF_ACCOUNT_ID, CF_ANALYTICS_TOKEN. Vars: SITE_URL, SERVERS.
+// TURNSTILE_SECRET, SERVER_TOKEN, CF_ACCOUNT_ID, CF_ANALYTICS_TOKEN. Vars: SITE_URL, SERVERS.
 
 import { constantTimeEqual, hashPassword, importSigningKey, JOIN_TOKEN_SECONDS, randomToken, sha256,
   signJoinToken, verifyPassword } from "./crypto.js";
@@ -281,6 +282,20 @@ const routes = {
       env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(a.id),
     ]);
     return json(200, { ok: true }, { "Set-Cookie": `${COOKIE}=; Path=/api; HttpOnly; Secure; SameSite=Lax; Max-Age=0` });
+  },
+
+  // For the game server (SERVER_TOKEN): accounts deleted since `since` (unix
+  // seconds), whose characters it removes.
+  async "GET /api/deleted"(request, env) {
+    const h = request.headers.get("Authorization") || "";
+    if (!env.SERVER_TOKEN || !constantTimeEqual(h.startsWith("Bearer ") ? h.slice(7) : "", env.SERVER_TOKEN)) {
+      throw new Refusal(401, "unauthorized");
+    }
+    const since = Number(new URL(request.url).searchParams.get("since") || 0);
+    const { results } = await env.DB.prepare(
+      "SELECT account_id, deleted_at FROM deleted_accounts WHERE deleted_at >= ? ORDER BY deleted_at LIMIT 1000")
+      .bind(Number.isFinite(since) ? since : 0).all();
+    return json(200, results);
   },
 
   async "GET /api/servers"(request, env) {

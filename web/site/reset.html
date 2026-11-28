@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reset your password</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header><a class="brand" href="/">SWBFO</a><nav><a href="/account.html">Account</a></nav></header>
+  <main>
+    <h1>Choose a new password</h1>
+    <form id="reset">
+      <label>New password (at least 10 characters) <input name="password" type="password" autocomplete="new-password"
+        minlength="10" required></label>
+      <button class="button primary" type="submit">Change password</button>
+      <div class="message" id="reset-message"></div>
+    </form>
+  </main>
+  <script type="module">
+    import { api, wire } from "/app.js";
+    // The token is in the fragment, so it never reaches a server log.
+    const token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+    wire(document.getElementById("reset"), document.getElementById("reset-message"), async (f) => {
+      const r = await api("reset", { token, password: f.password });
+      history.replaceState(null, "", "/reset.html");
+      return `${r.message} `;
+    });
+  </script>
+</body>
+</html>

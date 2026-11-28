@@ -1,19 +1,22 @@
 {
-  // The accounts API (docs/BACKEND.md), at swbfo.com/api/*. Deploy: npx wrangler deploy
+  // The website and accounts API (docs/BACKEND.md), at swbfo.com. Deploy: npx wrangler deploy
   // Database: npx wrangler d1 migrations apply swbfo-accounts --remote
-  // Secrets: PASSWORD_PEPPER, JOIN_SIGNING_KEY, TURNSTILE_SECRET, CF_ACCOUNT_ID, CF_ANALYTICS_TOKEN
+  // Secrets: PASSWORD_PEPPER, JOIN_SIGNING_KEY, TURNSTILE_SECRET, SERVER_TOKEN, CF_ACCOUNT_ID, CF_ANALYTICS_TOKEN
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "swbfo-api",
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": false,
-  "routes": [{ "pattern": "swbfo.com/api/*", "zone_name": "swbfo.com" }],
+  // swbfo.com itself: the website (../site, static files, served without running
+  // the Worker) and the API (/api/*, the Worker).
+  "routes": [{ "pattern": "swbfo.com", "custom_domain": true }],
+  "assets": { "directory": "../site", "run_worker_first": ["/api/*"], "not_found_handling": "404-page" },
   // Workers Logs is metered: log 1% of invocations.
   "observability": { "enabled": true, "head_sampling_rate": 0.01 },
   // The usage guard measures D1 every 10 minutes.
   "triggers": { "crons": ["*/10 * * * *"] },
   "d1_databases": [
-    { "binding": "DB", "database_name": "swbfo-accounts", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "swbfo-accounts", "database_id": "42df805a-c2c2-42ec-84db-64ca0eef8348", "migrations_dir": "migrations" }
   ],
   "send_email": [
     { "name": "EMAIL", "allowed_sender_addresses": ["noreply@swbfo.com"] }
