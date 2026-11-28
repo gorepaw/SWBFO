@@ -572,6 +572,11 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             server_.notify(entity, it->second);
             notices_.erase(it);
         }
+        if (auto it = quest_battles_.find(name); it != quest_battles_.end()) {
+            const auto fought = std::move(it->second);
+            quest_battles_.erase(it);
+            for (const auto& [space, won] : fought) server_.quest_battle(name, space, won);
+        }
     };
     server_.on_npc_killed = [this](uint32_t npc_entity, uint32_t killer_entity) {
         if (!population_ || killer_entity == 0) return;
@@ -1143,6 +1148,11 @@ void Hub::start_battle(const QueueKey& key) {
                 continue;  // a bot
             }
             const char* outcome = result.winner < 0 ? "Draw" : result.winner == player.team ? "Victory" : "Defeat";
+            // Quests' battle steps (Legacy 1d): now if they're back already.
+            const bool space = b->field.field.is_space();
+            if (!server_.quest_battle(player.name, space, result.winner == player.team)) {
+                quest_battles_[player.name].emplace_back(space, result.winner == player.team);
+            }
             reward_player(player,
                           compute_battle_reward(result.winner == player.team, result.winner < 0, player.kills,
                                                 player.captures),

@@ -192,6 +192,8 @@ public:
     void use_quest_object(const std::string& quest_id, int index);
     // Chooses a quest's reward (net::QuestInfo::choices index).
     void choose_reward(const std::string& quest_id, int index);
+    // Skips a quest's battle step (net::QuestInfo::can_skip).
+    void skip_quest_step(const std::string& quest_id);
     // The comm messages heard since the last call, oldest first (each once).
     std::vector<net::QuestComm> take_comms();
     void use_mission_terminal(int index);

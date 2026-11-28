@@ -4,6 +4,8 @@
 # - log: the quest journal (active quests with their progress, Track and
 #   Abandon, and the completed ones). A quest whose steps are done and that
 #   offers a choice of rewards waits here for it: pick one, Claim Reward.
+#   A quest on a battle step can skip it (Skip Battle, confirmed): it passes,
+#   or the quest gives way to its ground version.
 # Quests are the dictionaries SwbfoClient.get_quests() gives.
 extends "res://ui/bf2_screen.gd"
 
@@ -11,6 +13,7 @@ signal quest_accepted(id: String)
 signal quest_abandoned(id: String)
 signal quest_tracked(id: String)
 signal reward_chosen(id: String, index: int)
+signal quest_skipped(id: String)
 signal closed
 
 const DONE_COLOR := Color(0.45, 0.85, 0.5)
@@ -31,6 +34,7 @@ var _tab := "active"         # log: "active" or "completed"
 var _selected := 0
 var _confirm_abandon := ""
 var _picked := -1            # log: the reward choice picked (of the selected quest)
+var _confirm_skip := ""      # log: the quest whose Skip Battle was clicked once
 var _scroll := 0
 var _names: Dictionary = {}
 
@@ -278,11 +282,21 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 
 	var buttons_y := rect.end.y - 30 * u
 	var id := str(quest.get("id", ""))
+	var skippable := mode == "log" and bool(quest.get("can_skip", false)) and not choosing
+	if skippable:
+		var skip_to := str(quest.get("skip_to", ""))
+		var note := ("Skipping it takes on %s instead." % skip_to) if skip_to != "" else "Skipping it passes the step."
+		text("gamefont_tiny", _fit("Space battles can be skipped for now. " + note, rect.size.x),
+				Vector2(x, buttons_y - 20 * u), "Left", DIM)
 	if mode == "offers":
 		button(Rect2(rect.end.x - 140 * u, buttons_y, 140 * u, 30 * u), "Accept", "accept:" + id, false, true)
 	else:
 		var is_tracked := id == tracked
 		button(Rect2(x, buttons_y, 130 * u, 30 * u), "Tracked" if is_tracked else "Track", "track:" + id, is_tracked)
+		if skippable:
+			var sure := _confirm_skip == id
+			button(Rect2(x + 138 * u, buttons_y, 150 * u, 30 * u), "Confirm Skip" if sure else "Skip Battle",
+					"skip:" + id, sure)
 		if choosing:
 			button(Rect2(rect.end.x - 170 * u, buttons_y, 170 * u, 30 * u), "Claim Reward", "claim:" + id, false, true,
 					_picked >= 0 and _picked < choices.size())
@@ -308,7 +322,15 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id.begins_with("row:"):
 		_selected = int(id.substr(4))
 		_confirm_abandon = ""
+		_confirm_skip = ""
 		_picked = -1
+	elif id.begins_with("skip:"):
+		var skipped := id.substr(5)
+		if _confirm_skip == skipped:
+			_confirm_skip = ""
+			quest_skipped.emit(skipped)
+		else:
+			_confirm_skip = skipped
 	elif id.begins_with("pick:"):
 		_picked = int(id.substr(5))
 	elif id.begins_with("claim:"):

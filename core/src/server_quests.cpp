@@ -254,6 +254,18 @@ void GameServer::quest_event(Client& client, const std::string& name) {
     apply_quests(client, quest_book_->on_event(client.quests, name));
 }
 
+bool GameServer::quest_battle(const std::string& name, bool space, bool won) {
+    for (Client& client : clients_) {
+        if (client.name == name) {
+            if (quest_book_ != nullptr && !client.quests.empty()) {
+                apply_quests(client, quest_book_->on_battle(client.quests, space, won));
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 void GameServer::check_quest_positions() {
     if (quest_book_ == nullptr) return;
     for (Client& client : clients_) {
@@ -358,6 +370,10 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         apply_quests(client, std::move(effects));
         break;
     }
+    case net::QuestRequest::skip: {
+        apply_quests(client, quest_book_->skip(client.quests, request.quest_id));
+        break;
+    }
     case net::QuestRequest::choose: {
         apply_quests(client, quest_book_->choose(client.quests, request.quest_id, int(request.target)));
         break;
@@ -381,6 +397,9 @@ std::string GameServer::step_text(const QuestStep& step) const {
     case QuestStepKind::deliver: return "Bring " + item_name(step.target) + " to " + step.npc;
     case QuestStepKind::event: return "Do: " + step.target;
     case QuestStepKind::use: return "Use the " + step.target;
+    case QuestStepKind::battle:
+        return std::format("{} a {} battle{}", step.win ? "Win" : "Fight", step.target,
+                           step.count > 1 ? std::format(" ({} times)", step.count) : "");
     }
     return {};
 }
@@ -430,7 +449,24 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
     if (quest_book_ != nullptr && !quest_book_->here(step)) {
         return info;  // no waypoint or targets for a step on another planet
     }
-    if (step.kind == QuestStepKind::use && progress) {
+    if (step.kind == QuestStepKind::battle && progress) {
+        // Skippable (Legacy decision: until space play is more solid), and the
+        // nearest terminal that queues for its kind of battle is the waypoint.
+        info.can_skip = true;
+        if (const QuestDef* other = quest_book_ ? quest_book_->find(step.skip_to) : nullptr) {
+            info.skip_to = other->title;
+        }
+        const bool space = step.target == "space";
+        double nearest = 1e300;
+        for (const net::Recruiter& r : recruiters_) {
+            const bool fits = r.kind == net::Recruiter::both || (r.kind == net::Recruiter::space) == space;
+            if (const double d = flat_distance(r.position, client.state.position); fits && d < nearest) {
+                nearest = d;
+                info.has_waypoint = true;
+                info.waypoint = r.position;
+            }
+        }
+    } else if (step.kind == QuestStepKind::use && progress) {
         // The objects not used yet; the waypoint is the nearest of them.
         double nearest = 1e300;
         for (size_t i = 0; i < step.spots.size(); ++i) {

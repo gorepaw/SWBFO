@@ -230,6 +230,9 @@ public:
     void quest_kill(uint32_t killer, const KillTags& tags, Vec3 at);
     // A connected player's quest journal; nullptr if not connected.
     const std::vector<QuestProgress>* quests_of(uint32_t entity) const;
+    // A player (by name) fought a battle to its end: advances their battle
+    // steps. False if they aren't here (the hub tells them when they're back).
+    bool quest_battle(const std::string& name, bool space, bool won);
     // Adds a shooting-range target in a hub (stationary if speed <= 0).
     uint32_t add_range_target(std::string name, Vec3 home, Vec3 patrol_end, double speed, double max_health = 400,
                               double mitigation = 0, double respawn_time = 2.5);

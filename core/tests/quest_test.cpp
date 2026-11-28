@@ -628,6 +628,60 @@ void test_reward_choice() {
     std::filesystem::remove_all(dir);
 }
 
+// Legacy 1d: battle steps, fought or skipped (to the ground version).
+void test_battle_steps() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_battle_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto load = [&](const std::string& text) {
+        std::ofstream(dir / "q.ini") << text;
+        QuestBook book;
+        book.load(dir / "q.ini");
+        return book;
+    };
+    QuestBook book = load(
+        "[quest]\nId = runaways_space\nTitle = Runaways (space)\nExcludes = runaways_ground\n"
+        "[step]\nKind = battle\nWin = yes\nSkipTo = runaways_ground\nText = Catch the runaways\n"
+        "[step]\nKind = talk_to\nNpc = Vourk\n"
+        "[quest]\nId = runaways_ground\nTitle = Runaways (ground)\n[step]\nKind = talk_to\nNpc = Vourk\n"
+        "[quest]\nId = drill\nTitle = Drill\n[step]\nKind = battle\nBattle = ground\nCount = 2\n");
+    const QuestDef* space = book.find("runaways_space");
+    CHECK(space != nullptr && space->steps[0].kind == QuestStepKind::battle && space->steps[0].target == "space");
+    CHECK(space != nullptr && space->steps[0].win && space->steps[0].skip_to == "runaways_ground");
+    CHECK(book.find("drill") != nullptr && book.find("drill")->steps[0].target == "ground" &&
+          !book.find("drill")->steps[0].win);
+    if (space == nullptr) return;
+
+    std::vector<QuestProgress> journal;
+    book.accept(journal, *space);
+    CHECK(!book.on_battle(journal, false, true).changed);  // a ground battle
+    CHECK(!book.on_battle(journal, true, false).changed);  // lost: only a win counts
+    CHECK(book.on_battle(journal, true, true).changed && journal[0].step == 1);
+    CHECK(!book.skip(journal, "runaways_space").changed);  // not on the battle any more
+
+    // Skipping takes the ground version in its place, though they exclude each other.
+    journal.clear();
+    book.accept(journal, *space);
+    QuestEffects skipped = book.skip(journal, "runaways_space");
+    CHECK(skipped.changed && journal.size() == 1 && journal[0].id == "runaways_ground" && journal[0].step == 0);
+    CHECK(!skipped.notes.empty() && skipped.notes[0].text.find("skipped") != std::string::npos);
+
+    // Without a SkipTo the step just passes; two ground battles, one at a time.
+    journal.clear();
+    book.accept(journal, *book.find("drill"));
+    CHECK(book.on_battle(journal, false, false).changed && journal[0].count == 1 && !journal[0].done);
+    CHECK(book.skip(journal, "drill").completed == std::vector<std::string>{"drill"});
+
+    bool threw = false;
+    try {
+        load("[quest]\nId = air\nTitle = Air\n[step]\nKind = battle\nBattle = air\n");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    std::filesystem::remove_all(dir);
+}
+
 // Next = through a server: completing a quest starts the next one by itself,
 // with its comm.
 void test_server_chain() {
@@ -842,6 +896,72 @@ void test_server_choice() {
     run(0.1);
 }
 
+// Battle steps through a server: the log offers Skip and points at the
+// nearest Space Terminal; a battle fought (by name) or a skip advances it.
+void test_server_battle() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    {
+        QuestDef leg;
+        leg.id = "leg";
+        leg.title = "Space Leg";
+        leg.giver = "Vourk";
+        QuestStep fight;
+        fight.kind = QuestStepKind::battle;
+        fight.target = "space";
+        fight.count = 2;
+        leg.steps = {fight};
+        book.add(leg);
+    }
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, nullptr);
+    server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+    server.set_recruiters({{"Ground Battle Terminal", {5, 0, 0}, 4, net::Recruiter::ground},
+                           {"Space Terminal", {-40, 0, 10}, 4, net::Recruiter::space}},
+                          {"Rebellion", "Empire"});
+    const uint32_t vourk = server.add_npc("Vourk", {3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{vourk, "Vourk", {3, 0, 0}, true}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Pilot"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(0.5);
+    client.talk_to(vourk);
+    run(0.3);
+    client.accept_quest("leg");
+    run(0.3);
+    CHECK(client.quests().active.size() == 1);
+    if (client.quests().active.size() == 1) {
+        const net::QuestInfo& q = client.quests().active[0];
+        CHECK(q.can_skip && q.skip_to.empty() && q.has_waypoint && q.waypoint.x == -40);  // the Space Terminal
+        CHECK(q.steps.size() == 1 && q.steps[0] == "Fight a space battle (2 times)");
+    }
+    CHECK(!server.quest_battle("Nobody", true, true));
+    CHECK(server.quest_battle("Pilot", true, false));  // one fought
+    run(0.3);
+    CHECK(client.quests().active.size() == 1 && client.quests().active[0].count == 1);
+    client.skip_quest_step("leg");  // and the other skipped
+    run(0.3);
+    CHECK(client.quests().active.empty() && client.quests().completed.size() == 1);
+    client.disconnect();
+    run(0.1);
+}
+
 } // namespace
 
 int main() {
@@ -856,5 +976,7 @@ int main() {
     test_server_use();
     test_reward_choice();
     test_server_choice();
+    test_battle_steps();
+    test_server_battle();
     return swbfo::test::finish("quest_test");
 }

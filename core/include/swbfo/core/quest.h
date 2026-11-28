@@ -27,6 +27,8 @@ enum class QuestStepKind : uint8_t {
                   // heal, sell, buy, mission)
     use = 6,      // use `count` of the quest objects at `spots` (a terminal, a datapad, a crate), each once:
                   // `target` is what they're called
+    battle = 7,   // fight `count` battles (`target`: "space" or "ground") to the end, won if `win`; the
+                  // player may skip it (QuestBook::skip): it passes, or the quest gives way to `skip_to`
 };
 
 // A use step's most objects (its progress is a mask of those used).
@@ -65,6 +67,11 @@ struct QuestStep {
     bool spot_heights = false;
     std::string look;
     std::string gives;
+    // A battle step's: only a victory counts (Win), and the quest skipping it
+    // swaps this one for (SkipTo: the Legacy's ground version of a space
+    // leg; empty: skipping just passes the step).
+    bool win = false;
+    std::string skip_to;
 };
 
 struct QuestReward {
@@ -216,6 +223,11 @@ public:
     // Uses object `index` of quest `id`'s current step (a use step), from
     // `at`: within the step's reach, each object once.
     QuestEffects on_use(std::vector<QuestProgress>& journal, std::string_view id, int index, Vec3 at) const;
+    // A battle fought to its end (space or ground; won or not).
+    QuestEffects on_battle(std::vector<QuestProgress>& journal, bool space, bool won) const;
+    // Skips quest `id`'s current step, a battle step: it passes, or the quest
+    // is dropped for its SkipTo (taken in its place, if it can be).
+    QuestEffects skip(std::vector<QuestProgress>& journal, std::string_view id) const;
     // Starts a quest (after can_accept). Its first step may be done already:
     // call on_position and on_inventory after.
     QuestEffects accept(std::vector<QuestProgress>& journal, const QuestDef& def) const;

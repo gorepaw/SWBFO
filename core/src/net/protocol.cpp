@@ -105,6 +105,8 @@ void put_quest(ByteWriter& out, const QuestInfo& q) {
         out.put_string(q.choices[i]);
     }
     out.put(uint8_t(q.choosing));
+    out.put(uint8_t(q.can_skip));
+    out.put_string(q.skip_to);
 }
 
 QuestInfo get_quest(ByteReader& in) {
@@ -160,6 +162,8 @@ QuestInfo get_quest(ByteReader& in) {
         q.choices.push_back(in.get_string());
     }
     q.choosing = in.get<uint8_t>() != 0;
+    q.can_skip = in.get<uint8_t>() != 0;
+    q.skip_to = in.get_string();
     return q;
 }
 
@@ -2108,7 +2112,7 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::quest_request: {
         QuestRequest m;
         const uint8_t action = in.get<uint8_t>();
-        if (action > QuestRequest::choose) throw PacketError("bad quest action");
+        if (action > QuestRequest::skip) throw PacketError("bad quest action");
         m.action = QuestRequest::Action(action);
         m.target = in.get<uint32_t>();
         m.quest_id = in.get_string();

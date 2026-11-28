@@ -286,6 +286,9 @@ private:
     bool people_added_ = false;
     uint32_t steered_tick_ = UINT32_MAX;  // the server tick people were last steered on
     std::map<std::string, std::string> notices_;  // player -> how their battle went, for when they're back
+    // Player -> the battles they fought to the end while away (space, won),
+    // for their quests when they're back.
+    std::map<std::string, std::vector<std::pair<bool, bool>>> quest_battles_;
     std::optional<MatchResult> last_result_;
     std::vector<MatchTelemetry> telemetry_;  // the last battles' (Stage 11), oldest first
     std::vector<BotProfileEntry> bot_roster_;

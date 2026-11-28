@@ -188,7 +188,9 @@ public:
     // steps: [text], step, count, needed, waypoint (or absent), credits,
     // experience, faction_points, items: [def id], mission, objects: [{index,
     // name, look, position, has_height, reach}] (a use step's not used yet),
-    // choices: [def id] (reward items to choose one of), choosing (waits on it)}.
+    // choices: [def id] (reward items to choose one of), choosing (waits on it),
+    // can_skip (its step is a battle that may be skipped), skip_to (what
+    // skipping takes instead: a quest's title; empty: the step passes)}.
     godot::Array get_quest_npcs() const;
     godot::Array get_mission_terminals() const;
     godot::Dictionary get_quests() const;
@@ -228,6 +230,7 @@ public:
     void talk_to(int64_t npc_entity);
     void use_quest_object(const godot::String& quest_id, int64_t index);
     void choose_reward(const godot::String& quest_id, int64_t index);
+    void skip_quest_step(const godot::String& quest_id);
     // The comm messages heard since the last call: [{quest_id, from, text}].
     godot::Array take_comms();
     void use_mission_terminal(int64_t index);

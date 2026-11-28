@@ -133,6 +133,12 @@ void GameClient::choose_reward(const std::string& quest_id, int index) {
     }
 }
 
+void GameClient::skip_quest_step(const std::string& quest_id) {
+    if (status_ == Status::connected && !quest_id.empty() && quest_id.size() <= 255) {
+        link_.send(config_.server, net::encode(net::QuestRequest{net::QuestRequest::skip, 0, quest_id}));
+    }
+}
+
 std::vector<net::QuestComm> GameClient::take_comms() {
     return std::exchange(new_comms_, {});
 }

@@ -111,6 +111,7 @@ std::optional<QuestStepKind> quest_step_kind_from_name(std::string_view name) {
     if (same_ci(name, "deliver")) return QuestStepKind::deliver;
     if (same_ci(name, "event") || same_ci(name, "do")) return QuestStepKind::event;
     if (same_ci(name, "use")) return QuestStepKind::use;
+    if (same_ci(name, "battle")) return QuestStepKind::battle;
     return std::nullopt;
 }
 
@@ -123,6 +124,7 @@ std::string_view quest_step_kind_name(QuestStepKind kind) {
     case QuestStepKind::deliver: return "deliver";
     case QuestStepKind::event: return "event";
     case QuestStepKind::use: return "use";
+    case QuestStepKind::battle: return "battle";
     }
     return "go_to";
 }
@@ -247,6 +249,15 @@ void QuestBook::load(const std::filesystem::path& path) {
             const auto need = [&](bool ok, const char* what) {
                 if (!ok) throw std::runtime_error(where + ": " + current->id + ": a " + kind + " step needs " + what);
             };
+            if (step.kind == QuestStepKind::battle) {
+                // Battle = space (the default) or ground; Win = yes: only a victory counts.
+                const std::string battle = s.get("Battle").value_or("space");
+                need(same_ci(battle, "space") || same_ci(battle, "ground"), "Battle = space or ground");
+                step.target = same_ci(battle, "ground") ? "ground" : "space";
+                const std::string win = s.get("Win").value_or("no");
+                step.win = same_ci(win, "yes") || same_ci(win, "true") || win == "1";
+                step.skip_to = s.get("SkipTo").value_or("");
+            }
             if (step.kind == QuestStepKind::use) {
                 // Each Position is an object ("x z", or "x z height" for one
                 // off the ground: up a floor, down in a bunker).
@@ -815,6 +826,60 @@ QuestEffects QuestBook::choose(std::vector<QuestProgress>& journal, std::string_
         break;
     }
     tidy(journal, *this);
+    return effects;
+}
+
+QuestEffects QuestBook::on_battle(std::vector<QuestProgress>& journal, bool space, bool won) const {
+    QuestEffects effects;
+    for (QuestProgress& p : journal) {
+        const QuestDef* def = p.done ? nullptr : find(p.id);
+        if (def == nullptr || p.step >= int(def->steps.size())) continue;
+        const QuestStep& step = def->steps[size_t(p.step)];
+        if (step.kind != QuestStepKind::battle || (step.target == "space") != space || (step.win && !won) ||
+            !here(step)) {
+            continue;
+        }
+        ++p.count;
+        effects.changed = true;
+        if (p.count >= step.count) {
+            advance(p, *def, effects);
+        } else {
+            const std::string& text = step.text.empty() ? def->title : step.text;
+            effects.notes.push_back({def->id, std::format("{}: {}/{}", text, p.count, step.count)});
+        }
+    }
+    tidy(journal, *this);
+    return effects;
+}
+
+QuestEffects QuestBook::skip(std::vector<QuestProgress>& journal, std::string_view id) const {
+    QuestEffects effects;
+    const auto it = std::find_if(journal.begin(), journal.end(),
+                                 [&](const QuestProgress& p) { return !p.done && p.id == id; });
+    const QuestDef* def = it != journal.end() ? find(it->id) : nullptr;
+    if (def == nullptr || it->step >= int(def->steps.size()) ||
+        def->steps[size_t(it->step)].kind != QuestStepKind::battle) {
+        return effects;
+    }
+    const QuestStep& step = def->steps[size_t(it->step)];
+    if (step.skip_to.empty()) {
+        effects.notes.push_back({def->id, "Skipped: " + (step.text.empty() ? std::string("the battle") : step.text)});
+        advance(*it, *def, effects);
+        tidy(journal, *this);
+        return effects;
+    }
+    // The other version, in its place: taken as if this one never was (they
+    // usually exclude each other).
+    const QuestDef* other = find(step.skip_to);
+    std::vector<QuestProgress> without = journal;
+    std::erase_if(without, [&](const QuestProgress& p) { return p.id == def->id; });
+    if (other == nullptr || !can_accept(*other, without)) {
+        effects.notes.push_back({def->id, "There's no other way through " + def->title + " for you now"});
+        return effects;
+    }
+    journal = std::move(without);
+    effects = accept(journal, *other);
+    effects.notes.insert(effects.notes.begin(), {def->id, def->title + ": skipped, for " + other->title});
     return effects;
 }
 

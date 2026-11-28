@@ -60,6 +60,19 @@ func _initialize() -> void:
 	screen._on_click("pick:1", Vector2.ZERO)
 	screen._on_click("claim:r", Vector2.ZERO)
 	assert(chosen == [["r", 1]], "the reward choice didn't emit")
+	# Legacy 1d: a battle step's Skip Battle, confirmed.
+	var skipped := []
+	screen.quest_skipped.connect(func(id: String) -> void: skipped.append(id))
+	var battle_quest := quest.duplicate()
+	battle_quest["id"] = "b"
+	battle_quest["can_skip"] = true
+	battle_quest["skip_to"] = "Runaways (ground)"
+	screen.active = [battle_quest]
+	screen.open_log()
+	screen._on_click("skip:b", Vector2.ZERO)
+	assert(skipped.is_empty(), "skipped without confirming")
+	screen._on_click("skip:b", Vector2.ZERO)
+	assert(skipped == ["b"], "Skip Battle didn't emit")
 	screen.queue_redraw()
 
 	var hud := HubHud.new(art)

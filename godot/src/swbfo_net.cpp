@@ -669,6 +669,8 @@ godot::Dictionary quest_dictionary(const core::net::QuestInfo& q) {
     for (const std::string& item : q.choices) choices.push_back(godot::String::utf8(item.c_str()));
     out["choices"] = choices;
     out["choosing"] = q.choosing;
+    out["can_skip"] = q.can_skip;
+    out["skip_to"] = godot::String::utf8(q.skip_to.c_str());
     return out;
 }
 
@@ -1200,6 +1202,12 @@ void SwbfoClient::use_quest_object(const godot::String& quest_id, int64_t index)
 void SwbfoClient::choose_reward(const godot::String& quest_id, int64_t index) {
     if (client()) {
         client()->choose_reward(to_std(quest_id), int(index));
+    }
+}
+
+void SwbfoClient::skip_quest_step(const godot::String& quest_id) {
+    if (client()) {
+        client()->skip_quest_step(to_std(quest_id));
     }
 }
 
@@ -2219,6 +2227,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("use_quest_object", "quest_id", "index"), &SwbfoClient::use_quest_object);
     ClassDB::bind_method(D_METHOD("take_comms"), &SwbfoClient::take_comms);
     ClassDB::bind_method(D_METHOD("choose_reward", "quest_id", "index"), &SwbfoClient::choose_reward);
+    ClassDB::bind_method(D_METHOD("skip_quest_step", "quest_id"), &SwbfoClient::skip_quest_step);
     ClassDB::bind_method(D_METHOD("use_mission_terminal", "index"), &SwbfoClient::use_mission_terminal);
     ClassDB::bind_method(D_METHOD("accept_quest", "id"), &SwbfoClient::accept_quest);
     ClassDB::bind_method(D_METHOD("abandon_quest", "id"), &SwbfoClient::abandon_quest);

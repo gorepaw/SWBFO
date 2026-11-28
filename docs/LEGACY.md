@@ -61,7 +61,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
 | `Comm =` on a quest or step: a message from a named speaker when it starts | Han, Bib, Jabba, Panaka, Joth, Taarna, ... | 1a; the comm window, 1b |
 | `use` steps: interact with a quest object placed in the world (terminal, datapad, crate, bomb, panel) | in most quests | 1b |
 | Choosing one reward item from several | about 20 quests | 1c (done) |
-| `battle` steps: queue a space battle, with Skip | the 4 space legs | 1d |
+| `battle` steps: queue a space battle, with Skip | the 4 space legs | 1d (done) |
 | Timers, checkpoint races, follow-without-attacking, fights that end in surrender, don't-kill rules, click-to-spawn ambushes, photographing a target, using an item on an NPC, quests offered only to Rebels or Imperials | where they occur | 1e, when the content needs them |
 
 ### Content conventions
@@ -89,7 +89,10 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
    - [x] 1c. Reward choice. Tests: `quest_test` (`test_reward_choice`, `test_server_choice`); `stage5_quest_test.gd` picks and claims one.
      - A quest lists `Choice =` items (2 to 8) next to its fixed `Item =`s. When its steps are done it waits in the journal on the choice: the tracker says so, and the quest log shows a button per item and Claim Reward. Choosing completes it: the fixed reward, the chosen item, and its `Next` quests. Galaxies also had the window open by itself at turn-in; ours waits in the log.
      - The waiting quest is a journal entry past its last step and not done, so saved characters keep their format and a choice not yet made survives logging out. Quests that require it stay locked until the choice is made.
-   - [ ] 1d. `battle` steps and Skip.
+   - [x] 1d. `battle` steps and Skip (protocol 66). Tests: `quest_test` (`test_battle_steps`, `test_server_battle`); `stage5_quest_test.gd` confirms a skip.
+     - A battle step: `Kind = battle`, `Battle = space` (the default) or `ground`, `Count`, and optionally `Win = yes` (only a victory counts) and `SkipTo =` (the ground version's quest id). It counts battles fought to the end from this planet's hub; leaving early doesn't count. Its waypoint is the nearest terminal that queues for that kind of battle.
+     - A battle ends while its players are still in it, so the hub keeps each result by name and applies it when they're back, as it does their battle notice.
+     - Every battle step can be skipped from the quest log (Skip Battle, then Confirm Skip; the tracker says so). With a `SkipTo`, the quest gives way to that one, taken in its place even though the two exclude each other; without one, the step passes. When space play is solid enough, the plan is to keep Skip only where the original had a ground version.
    - [ ] 1e. The special mechanics, each when its content comes up.
 2. **Sites and data checks**
    - [x] Check every site against the *Total Experience* snapshots. The checker is `E:\swbfo_work\legacy\site_check.py` and writes `sites.md` next to it. Results, 2026-11-28, for 97 sites:

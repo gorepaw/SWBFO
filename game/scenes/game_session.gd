@@ -2073,6 +2073,7 @@ func _setup_scene() -> void:
 	_hub_ui.quest_accepted.connect(func(id: String) -> void: _client.accept_quest(id))
 	_hub_ui.quest_abandoned.connect(func(id: String) -> void: _client.abandon_quest(id))
 	_hub_ui.reward_chosen.connect(func(id: String, index: int) -> void: _client.choose_reward(id, index))
+	_hub_ui.quest_skipped.connect(func(id: String) -> void: _client.skip_quest_step(id))
 	_hub_ui.terminal_closed.connect(func() -> void:
 		if _bot == "" and (_pause_menu == null or not _pause_menu.visible):
 			_capture_mouse(true))
