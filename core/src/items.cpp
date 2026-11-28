@@ -799,6 +799,14 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             if (k == "Buff") def.buff.push_back(parse_catalog_modifier(v, where + " (" + def.id + ")"));
         }
         def.buff_minutes = s.number("BuffMinutes", 0.0);
+        def.structure = s.get("Structure").value_or("");
+        def.structure_radius = s.number("StructureRadius", 0.0);
+        def.structure_minutes = s.number("StructureMinutes", 0.0);
+        def.structure_heal = s.number("StructureHeal", 0.0);
+        def.structure_cover = std::clamp(s.number("StructureCover", 0.0), 0.0, 0.9);
+        if (!def.structure.empty() && (def.structure_radius <= 0 || def.structure_minutes <= 0)) {
+            throw std::runtime_error(where + " (" + def.id + "): a Structure needs StructureRadius and StructureMinutes");
+        }
         if (!def.buff.empty() && def.buff_minutes <= 0) {
             throw std::runtime_error(where + " (" + def.id + "): a Buff needs BuffMinutes");
         }
@@ -1022,8 +1030,10 @@ ItemGrade saved_grade(std::string_view text) {
 
 bool item_takes_grade(const ItemDef& def) {
     return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield ||
-           def.kind == ItemKind::clothing || is_meal(def);
+           def.kind == ItemKind::clothing || is_meal(def) || is_structure_kit(def);
 }
+
+bool is_structure_kit(const ItemDef& def) { return def.kind == ItemKind::supply && !def.structure.empty(); }
 
 bool is_meal(const ItemDef& def) { return def.kind == ItemKind::supply && !def.buff.empty(); }
 
@@ -1036,7 +1046,9 @@ double food_grade_duration(ItemGrade grade) {
     }
 }
 
-bool crafted_grade_only(const ItemDef& def) { return def.kind == ItemKind::clothing || is_meal(def); }
+bool crafted_grade_only(const ItemDef& def) {
+    return def.kind == ItemKind::clothing || is_meal(def) || is_structure_kit(def);
+}
 
 double clothing_stamina_mult(ItemGrade grade, bool couture) {
     const int steps = std::clamp(int(grade), 0, int(ItemGrade::exceptional)) - int(ItemGrade::standard);

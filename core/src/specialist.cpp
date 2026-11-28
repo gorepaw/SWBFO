@@ -129,8 +129,8 @@ constexpr std::array<std::string_view, 29> effect_names{
     "blind",         "vehicle_boost", "vehicle_flare", "companion_self_destruct",
 };
 constexpr std::array<std::string_view, 5> target_names{"self", "ally", "enemy", "ground", "creature"};
-constexpr std::array<std::string_view, 7> deploy_names{"none",         "heal_aura", "buff_aura", "sensor",
-                                                       "trap",         "spawn_beacon", "camp"};
+constexpr std::array<std::string_view, 9> deploy_names{"none",         "heal_aura", "buff_aura", "sensor",
+                                                       "trap",         "spawn_beacon", "camp", "rest", "barricade"};
 constexpr std::array<std::string_view, 13> contract_names{"npc_mark", "pvp_mark", "contraband", "track", "gig",
                                                           "craft_order", "survey", "faction_destroy", "faction_recon",
                                                           "faction_dispatch", "harvest", "salvage_site",
@@ -437,6 +437,26 @@ std::vector<std::string> unlocked_abilities(const SpecialistBook& book, const Pr
 
 // ---------------------------------------------------------------------------
 // Timed effects
+
+Deployable structure_of(const ItemDef& def, const ItemInstance& inst) {
+    const auto factor = [&](std::string_view key) {
+        const std::string v = item_json_field(inst.color_json, key);
+        const double f = v.empty() ? 1.0 : std::strtod(v.c_str(), nullptr);
+        return f > 0.0 ? f : 1.0;
+    };
+    Deployable d;
+    d.kind = deploy_kind_from_name(def.structure).value_or(DeployKind::rest);
+    d.ability = def.id;
+    const double grade = food_grade_duration(inst.grade);
+    d.radius = def.structure_radius * factor("perimeter");
+    d.remaining = def.structure_minutes * 60.0 * grade * factor("encampment");
+    d.amount = def.structure_heal * grade;
+    d.cover = def.structure_cover;
+    if (d.kind == DeployKind::camp && item_json_field(inst.color_json, "fortified") == "1") {
+        d.cover = std::max(d.cover, fortified_camp_cover);
+    }
+    return d;
+}
 
 TimedEffect meal_effect(const ItemDef& def, const ItemInstance& inst) {
     const auto factor = [&](std::string_view key) {

@@ -16,10 +16,13 @@ const DEPLOY_COLORS := {
 	"trap": Color(1.0, 0.45, 0.2),
 	"spawn_beacon": Color(0.3, 0.6, 1.0),
 	"camp": Color(1.0, 0.85, 0.4),
+	"rest": Color(0.6, 1.0, 0.7),
+	"barricade": Color(0.75, 0.75, 0.85),
 }
 const DEPLOY_NAMES := {
 	"heal_aura": "Bacta Dispenser", "buff_aura": "Holo-Emitter", "sensor": "Sensor",
-	"trap": "Trap", "spawn_beacon": "Squad Beacon", "camp": "Forward Camp",
+	"trap": "Trap", "spawn_beacon": "Squad Beacon", "camp": "Field Camp",
+	"rest": "Rest Spot", "barricade": "Field Barricade",
 }
 const HAZARD_COLORS := {
 	"bio": Color(0.35, 0.9, 0.2, 0.28),

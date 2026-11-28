@@ -79,7 +79,9 @@ enum class DeployKind : uint8_t {
     sensor,        // marks enemies within its radius (motion sensor, recon probe)
     trap,          // snares and hurts the first enemy to come within its radius
     spawn_beacon,  // in a match: the user's side can spawn at it
-    camp,          // heals, and makes loadout switches quick, within its radius (forward camp)
+    camp,          // heals, and makes loadout switches quick, within its radius (an Architect's field camp)
+    rest,          // heals within its radius (an Architect's rest spot)
+    barricade,     // your side within its radius takes less damage (an Architect's field barricade)
 };
 
 struct AbilityDef {
@@ -426,8 +428,17 @@ struct Contract {
 // order's: each item's, its tier its schematic's level / 25 + 1).
 // The crafting professions artisan terminals take orders and supply runs
 // for (every one, one day).
-inline constexpr std::array<std::string_view, 5> artisan_order_professions{"doctor", "weaponsmith", "armorsmith",
-                                                                           "tailor", "chef"};
+inline constexpr std::array<std::string_view, 6> artisan_order_professions{"doctor", "weaponsmith", "armorsmith",
+                                                                           "tailor", "chef", "architect"};
+// An Architect's structure kit used (items.h is_structure_kit): its kind, and
+// its reach, time, heal and cover from its catalog entry, times its grade's
+// (heal and time: food_grade_duration) and its builder's marks ("perimeter",
+// "encampment": a reach or time factor; "fortified" on a camp: a
+// barricade's cover too, fortified_camp_cover).
+inline constexpr double fortified_camp_cover = 0.15;
+// The effect a barricade (or Fortified camp) keeps on your side within it,
+// refreshed while there.
+inline constexpr std::string_view structure_cover_effect = "structure_cover";
 // A supply run's destination is this far at least (another town's terminal).
 inline constexpr double supply_run_distance = 300;
 // How far from its terminal a survey mission's extraction must be.
@@ -590,9 +601,12 @@ struct Deployable {
     double radius = 5;
     double remaining = 30;
     double amount = 0;   // a heal aura's health a second; a trap's damage
+    double cover = 0;    // a barricade's (and a Fortified camp's): the share of damage taken off within its radius
     double pulse = 0;    // seconds to its next pulse
     bool spent = false;  // a trap that's sprung
 };
+// An Architect's structure kit used: what it places (fortified_camp_cover above).
+Deployable structure_of(const ItemDef& def, const ItemInstance& inst);
 
 struct Hazard {
     uint32_t id = 0;

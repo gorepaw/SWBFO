@@ -621,7 +621,7 @@ void GameServer::set_corpse_loot(uint32_t npc_entity, uint32_t owner_entity, con
                                  std::vector<net::LootItemEntry> items) {
     clear_corpse_loot(npc_entity);
     if (items.empty()) return;
-    // Clothing and meals drop Standard: their grade is a craft's (a Tailor's, a Chef's).
+    // Clothing, meals and structure kits drop Standard: their grade is a craft's.
     for (net::LootItemEntry& e : items) {
         const ItemDef* def = config_.catalog ? config_.catalog->find(e.def_id) : nullptr;
         if (def != nullptr && crafted_grade_only(*def)) e.grade = ItemGrade::standard;

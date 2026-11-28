@@ -237,6 +237,18 @@ struct ItemDef {
     // food_grade_duration). One meal's at a time (meal_effect_id).
     std::vector<StatModifier> buff;
     double buff_minutes = 0;
+
+    // A structure kit's (an Architect's; Kind = supply): used, it places a
+    // structure where you stand (`Structure`: rest, barricade or camp, a
+    // DeployKind's name) reaching StructureRadius m for StructureMinutes,
+    // healing StructureHeal health a second and taking StructureCover of the
+    // damage your side there takes. Its grade scales the heal and the time
+    // (food_grade_duration's).
+    std::string structure;
+    double structure_radius = 0;
+    double structure_minutes = 0;
+    double structure_heal = 0;
+    double structure_cover = 0;
 };
 
 // The worn slots (docs/ARMOR.md): armor and clothing each go in one, in a
@@ -317,7 +329,10 @@ bool is_meal(const ItemDef& def);
 // A meal's buff lasts this many times its BuffMinutes for its grade
 // (Flawed 0.75 ... Exceptional 1.5).
 double food_grade_duration(ItemGrade grade);
-// Whether only a craft gives it a grade (clothing, meals): dropped, it's Standard.
+// A structure kit (supply with a Structure): graded by the Architect who builds it.
+bool is_structure_kit(const ItemDef& def);
+// Whether only a craft gives it a grade (clothing, meals, structure kits):
+// dropped or sold, it's Standard.
 bool crafted_grade_only(const ItemDef& def);
 // The grade an owned item shows: its def's Grade, else a graded item's own;
 // none (white) for anything else.

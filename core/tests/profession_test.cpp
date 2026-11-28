@@ -213,12 +213,6 @@ void test_training() {
         const ProfessionDef* smith = book.find("weaponsmith");
         CHECK(survey && survey->chooses() && survey->first_perk_level == 1 && survey->pool == PerkPool::noncombat);
         CHECK(smith && smith->chooses() && smith->first_perk_level == 1 && smith->pool == PerkPool::noncombat);
-        // (Those not yet given their own perks: a Bonus each.)
-        for (const char* id : {"architect"}) {
-            const ProfessionDef* def = book.find(id);
-            CHECK(def && def->perks.size() == 10);
-            for (const ProfessionPerkDef& perk : def->perks) CHECK(perk.bonuses.size() == 1);
-        }
         std::vector<ProfessionProgress> gatherer{{"surveying", book.xp_for_level(90)}};
         CHECK(!licensed(book, gatherer, "surveying"));
         CHECK(learn_perk(book, gatherer, "survey_rich_veins", 100'000).ok);  // learnable, but no licence

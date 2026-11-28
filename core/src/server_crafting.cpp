@@ -760,6 +760,12 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         const int portions = meal ? 1 + std::max(0, int(std::lround(bonus("meal_batch")))) : 1;
         const double simmer = meal ? bonus("simmer") : 0.0;
         const double signature = meal ? bonus("signature") : 0.0;
+        // An Architect's structure kits: Wide Perimeter's, Long Encampment's
+        // and (a camp's) Fortified Camp's marks on them (structure_of reads them).
+        const bool kit = out_def != nullptr && is_structure_kit(*out_def);
+        const double perimeter = kit ? bonus("perimeter") : 0.0;
+        const double encampment = kit ? bonus("encampment") : 0.0;
+        const bool fortified = kit && out_def->structure == "camp" && bonus("fortified") > 0;
         int extras = 0;
         for (int i = 0; i < batch; ++i) {
             const ItemGrade grade =
@@ -778,6 +784,9 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                     if (signature > 0 && grade >= ItemGrade::exceptional) {
                         json = with_item_json_field(json, "signature", std::format("{}", 1.0 + signature));
                     }
+                    if (perimeter > 0) json = with_item_json_field(json, "perimeter", std::format("{}", 1.0 + perimeter));
+                    if (encampment > 0) json = with_item_json_field(json, "encampment", std::format("{}", 1.0 + encampment));
+                    if (fortified) json = with_item_json_field(json, "fortified", "1");
                     client.items.push_back(
                         store_->grant_item({0, client.character, output_id, grade, "", json, 1, mark}));
                 }

@@ -225,15 +225,27 @@ A licence at 1; no buttons. A meal heals and feeds, out of combat: Well Fed, a t
 
 Artisan terminals take its crafting orders (meals sometimes Fine or better) and offer its supply runs, to artisan terminals only.
 
-Crafting not yet given its own (Architect):
+#### Architect
+
+A licence at 1; no buttons. Its kits are structures (the catalog's `Structure`, `StructureRadius`, `StructureMinutes`, `StructureHeal`, `StructureCover`): used, each places one where you stand, one of each kind per owner (`structure_of`). An Architect's build rolls a grade that scales its heal and how long it stands (`food_grade_duration`); kits that drop or are sold are Standard. Real cover, a barricade that stops shots, waits for placed collision.
+
+| Kit | Level | Placed |
+|---|---|---|
+| Camp Seating Kit | 1 | A rest spot (`DeployKind::rest`): 3 health a second within 4 m, 3 min |
+| Portable Barricade Kit | 25 | A field barricade (`DeployKind::barricade`): your side within 4 m takes 15% less damage (`structure_cover_effect`), 2 min |
+| Tactical Field Camp | 50 | A field camp: 6 health a second within 8 m and quick loadout swaps, 5 min |
 
 | Level | A | B |
 |---|---|---|
-| 1 | Licence, and Experimentation: better grades (`grade` 0.15) | Licence, and 20% fewer materials (`materials`) |
-| 25 | 15% chance of one more each craft (`extra_item`) | Artisan terminal orders pay 50% more (`order_pay`) |
-| 45 | 25% more experience | 20% fewer materials |
-| 65 | Better grades again | 25% chance of one more |
-| 85 | Masterwork: Exceptional twice as likely (`exceptional`) | 35% fewer materials |
+| 1 | **Structural Experimentation**: better grades (`grade` 0.15) | **Thrifty Builder**: 20% fewer materials (`materials`) |
+| 25 | **Wide Perimeter**: structures you build reach 50% farther (`perimeter`, the kit's `"perimeter"` json field) | **Contract Builder**: orders and supply runs pay 50% more (`order_pay`) |
+| 45 | **Long Encampment**: structures you build stand 50% longer (`encampment`, `"encampment"`) | **Production Line**: 25% chance of one more (`extra_item`) |
+| 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Seasoned Architect**: 25% more Architect experience |
+| 85 | **Masterwork Structures**: Exceptional twice as likely (`exceptional`) | **Fortified Camp**: field camps you build also give a barricade's 15% (`fortified`, `fortified_camp_cover`) |
+
+Artisan terminals take its crafting orders (kits sometimes Fine or better) and offer its supply runs, to artisan terminals only.
+
+Every gathering and crafting profession has its own perks now. Shared notes:
 
 - A haul is an extraction, a corpse harvested or salvaged, or an item broken down.
 - `grade` moves the grade roll's center up ([Crafting](CRAFTING.md)); `exceptional` multiplies the Exceptional odds and scales the rest to fit.

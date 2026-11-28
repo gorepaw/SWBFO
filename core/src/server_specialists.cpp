@@ -2165,13 +2165,27 @@ void GameServer::update_specialists(double dt) {
         const auto friendly = [&](const Client& c) { return conquest_ ? allied(c.team, d.team) : !bounty_pvp_allowed(d.owner, c.entity); };
         switch (d.kind) {
         case DeployKind::heal_aura:
-        case DeployKind::camp: {
+        case DeployKind::camp:
+        case DeployKind::rest:
+        case DeployKind::barricade: {
             double healed = 0;
+            // A barricade's (or a Fortified camp's) cover, kept on your side there.
+            const bool cover_pulse = d.cover > 0 && d.pulse <= 0;
+            if (cover_pulse) d.pulse = 1.0;
             for (Client& c : clients_) {
                 if (c.life == Life::alive && friendly(c) && flat_distance(c.state.position, d.position) <= d.radius) {
                     const double before = c.health;
-                    heal(c, d.amount * dt);
+                    if (d.amount > 0) heal(c, d.amount * dt);
                     healed += c.health - before;
+                    if (cover_pulse) {
+                        TimedEffect e;
+                        e.id = std::string(structure_cover_effect);
+                        e.name = "Behind Cover";
+                        e.source = d.owner;
+                        e.remaining = e.duration = 2.5;
+                        e.modifiers.push_back({Stat::mitigation, d.cover, 1.0});
+                        give_effect(c, std::move(e));
+                    }
                     // A camp: loadout swaps there are quick.
                     if (d.kind == DeployKind::camp && c.switching_to >= 0) c.switch_remaining = std::min(c.switch_remaining, 0.5);
                 }
@@ -2179,7 +2193,7 @@ void GameServer::update_specialists(double dt) {
             if (healed > 0 && tick_ % 30 == 0) {
                 if (Client* o = find(d.owner)) {
                     const AbilityDef* a = book->ability(d.ability);
-                    earn_specialist_xp(*o, a ? a->profession : d.ability == "arch_field_camp" ? "architect" : "doctor", 2);
+                    earn_specialist_xp(*o, a ? a->profession : d.ability.starts_with("arch_") ? "architect" : "doctor", 2);
                 }
             }
             break;
@@ -3618,24 +3632,25 @@ bool GameServer::use_specialist_item(Client& client, const ItemDef& def, uint64_
         // (A Repair Bay's advanced kit: 60%.)
         const double share = def.id == "droid_repair_kit_advanced" ? 0.6 : 0.4;
         npc->health = std::min(npc->max_health, npc->health + npc->max_health * share);
-    } else if (def.id == "arch_field_camp") {
-        // A camp (docs/PROFESSIONS.md, Ranger's Forward Camp moved to
-        // Architect): 6 health a second to your side within 8 m, and quick
-        // loadout swaps there, for 5 minutes. One per owner.
+    } else if (is_structure_kit(def)) {
+        // An Architect's structure (docs/PERKS.md, Architect): a rest spot,
+        // a field barricade or a field camp where you stand, its reach and
+        // time and heal from its kit (its grade, its builder's marks). One
+        // of each kind per owner.
+        const auto it = std::find_if(client.items.begin(), client.items.end(),
+                                     [&](const ItemInstance& inst) { return inst.id == item_id; });
+        if (it == client.items.end()) return true;
+        const ItemInstance kit = *it;
         if (store_ == nullptr || !store_->remove_item(item_id)) return true;
         std::erase_if(deployables_, [&](const Deployable& d) { return d.owner == client.entity && d.ability == def.id; });
-        Deployable d;
+        Deployable d = structure_of(def, kit);
         d.id = next_field_id_++;
-        d.kind = DeployKind::camp;
-        d.ability = def.id;
         d.owner = client.entity;
         d.team = field_team(client);
         d.position = client.state.position;
-        d.radius = 8;
-        d.remaining = 300;
-        d.amount = 6;
         deployables_.push_back(d);
-        notify(client.entity, "Camp pitched: 5 minutes of rest for your side within 8 m");
+        notify(client.entity, std::format("{} placed: {} minutes for your side within {} m", def.display_name,
+                                          int(std::lround(d.remaining / 60.0)), int(std::lround(d.radius))));
     } else if (def.id == "doc_antidote" || def.id == "doc_performance_stim") {
         if (store_ == nullptr || !store_->remove_item(item_id)) return true;
         if (def.id == "doc_antidote") {
