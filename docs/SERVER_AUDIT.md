@@ -65,7 +65,7 @@ SQLite runs in WAL mode with `synchronous = NORMAL`, so a commit costs no fsync 
 
 ## What's left (recommended next steps)
 
-1. **Delta snapshots.** Snapshots are still full states at 30 Hz: about 220 KB/s per client in a crowded Mos Eisley. The next step is delta-compressing against the client's last acknowledged snapshot (inputs already carry `view_tick`), then sending far entities less often (needs a client that interpolates across gaps instead of dropping missing entities).
+1. **Delta snapshots.** Packed snapshots (done, 2026-11-28): each snapshot is encoded as before, then deflated (zlib, level 1) with the newest snapshot the client holds (`InputBatch::snapshot_ack`) as the preset dictionary (`PackedSnapshot`, `core/net/pack.h`). The audit's load test (Tatooine hub, 16 bots): 4,360 KB/s out became 270-300 KB/s, about 18 KB/s per player; the largest snapshot 12.1 KB became 1.1-2.4 KB (one or two frames); a tick 1.6 ms became 2.3 ms (about 0.05 ms per player per tick). 200 players at once would be about 28 Mbit/s. Past about 200, pack on worker threads. Still possible later: sending far entities less often (needs a client that interpolates across gaps instead of dropping missing entities).
 2. **Write-behind persistence** (above), before Postgres.
 3. **Zone handoff.** One process owns the planet. The interest grid and sleeping groups are the groundwork for splitting a planet into cells owned by different processes.
 4. **Navigation tiles are never evicted.** `NavGrid` builds 32 × 32-cell tiles lazily and keeps them. Bandits pathing across the planet will grow it; evict tiles not used for minutes.
