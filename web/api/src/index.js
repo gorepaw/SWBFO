@@ -162,13 +162,31 @@ const routes = {
     if (!name) throw new Refusal(400, "names are 3-20 letters, digits, - or _, starting with a letter");
     const problem = passwordProblem(b.password);
     if (problem) throw new Refusal(400, `password: ${problem}`);
-    const taken = await env.DB.prepare("SELECT email = ? COLLATE NOCASE AS same_email FROM accounts WHERE email = ? OR display_name = ?")
-      .bind(email, email, name).first();
-    if (taken) throw new Refusal(409, taken.same_email ? "that email already has an account" : "that name is taken");
+    // An unconfirmed account with this email is taken over by signing up again
+    // (a new link, the new name and password): its link may have expired.
+    const { results: clashes } = await env.DB.prepare(
+      "SELECT id, email = ? COLLATE NOCASE AS same_email, email_verified FROM accounts WHERE email = ? OR display_name = ?")
+      .bind(email, email, name).all();
+    const unconfirmed = clashes.find((c) => c.same_email && !c.email_verified);
+    for (const c of clashes) {
+      if (c === unconfirmed) continue;
+      throw new Refusal(409, c.same_email ? "that email already has an account: sign in, or reset the password"
+        : "that name is taken");
+    }
     const hash = await hashPassword(b.password, env.PASSWORD_PEPPER);
-    const result = await env.DB.prepare("INSERT INTO accounts (email, display_name, password_hash, created) VALUES (?, ?, ?, ?)")
-      .bind(email, name, hash, now()).run();
-    const token = await emailToken(env, result.meta.last_row_id, "verify");
+    let account;
+    if (unconfirmed) {
+      account = unconfirmed.id;
+      await env.DB.batch([
+        env.DB.prepare("UPDATE accounts SET display_name = ?, password_hash = ? WHERE id = ?").bind(name, hash, account),
+        env.DB.prepare("DELETE FROM email_tokens WHERE account_id = ? AND kind = 'verify'").bind(account),
+      ]);
+    } else {
+      const result = await env.DB.prepare("INSERT INTO accounts (email, display_name, password_hash, created) VALUES (?, ?, ?, ?)")
+        .bind(email, name, hash, now()).run();
+      account = result.meta.last_row_id;
+    }
+    const token = await emailToken(env, account, "verify");
     await sendEmail(env, email, "Confirm your SWBFO account",
       `Welcome to SWBFO, ${name}.\n\nConfirm your email to finish making your account:\n${env.SITE_URL}/api/verify?token=${token}\n\n` +
       "The link works for an hour. If you didn't sign up, ignore this email.", "verify");

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Check your email</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header><a class="brand" href="/">SWBFO</a><nav><a href="/account.html">Account</a></nav></header>
+  <main>
+    <h1>Check your email</h1>
+    <p>Your account is made. We sent a confirmation link to <strong id="address">your email address</strong>: open it to
+      finish, then sign in from the launcher to play.</p>
+    <div class="cards">
+      <div class="card"><h3>The link works for an hour</h3><p>After that, <a href="/account.html#signup">sign up again</a> with the same email for a new
+          link.</p></div>
+      <div class="card"><h3>Nothing arrived?</h3><p>It comes from noreply@swbfo.com. Give it a few minutes and look in
+        your spam or junk folder.</p></div>
+    </div>
+    <div class="buttons">
+      <a class="button primary" href="/download/SWBFO-stable.zip">Download the launcher</a>
+      <a class="button" href="/">Back to the start</a>
+    </div>
+  </main>
+  <footer>SWBFO, a fan project. <a href="/privacy.html">Privacy</a></footer>
+  <script>
+    // The address signed up with (kept only for this tab, by the account page).
+    try {
+      const address = sessionStorage.getItem("signup_email");
+      if (address) document.getElementById("address").textContent = address;
+    } catch {
+      // storage blocked: the generic wording stays
+    }
+  </script>
+</body>
+</html>

@@ -107,12 +107,19 @@
     });
     wire(document.getElementById("signup"), message("signup"), async (f) => {
       try {
-        const r = await api("signup", { email: f.email, display_name: f.display_name, password: f.password,
+        await api("signup", { email: f.email, display_name: f.display_name, password: f.password,
           turnstile: checks.signup.token() });
-        return r.message;
       } finally {
         checks.signup.reset();
       }
+      // Made: a page of its own says what happens next.
+      try {
+        sessionStorage.setItem("signup_email", f.email);
+      } catch {
+        // storage blocked: the next page says "your email address"
+      }
+      location.href = "/check-email.html";
+      return "";
     });
     wire(document.getElementById("forgot"), message("forgot"), async (f) => {
       try {
