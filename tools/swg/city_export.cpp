@@ -281,8 +281,9 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
         }
     }
     if (const core::Ini::Section* main_sec = hub.section("hub")) {
-        if (const auto spawns = main_sec->get("Spawns")) {
-            const core::Ini sp_ini = core::Ini::load(city.hub.parent_path() / *spawns);
+        for (const auto& [spawn_key, spawns] : main_sec->values) {  // Spawns = repeated
+            if (spawn_key != "Spawns") continue;
+            const core::Ini sp_ini = core::Ini::load(city.hub.parent_path() / spawns);
             for (const core::Ini::Section& section : sp_ini.sections()) {
                 if (section.name == "creature_type" || section.name == "bandit_type") {
                     if (const auto tpl = section.get("Template")) {

@@ -128,6 +128,9 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             c.name = s.get("Name").value_or("Bandit Camp");
             c.position = parse_xz(s.get("Position").value_or(""), where + ": [camp] Position");
             c.radius = std::max(5.0, s.number("Radius", 22));
+            if (const auto missions = s.get("Missions")) {
+                c.missions = !(same_ci(*missions, "no") || same_ci(*missions, "false") || *missions == "0");
+            }
             for (const auto& [k, v] : s.values) {
                 if (same_ci(k, "Member")) {
                     c.members.push_back(v);

@@ -602,7 +602,7 @@ std::vector<const QuestDef*> QuestBook::missions(double now, const std::vector<Q
         consider(std::format("mission:lair:{}", i), spawns_->lairs[i].position);
     }
     for (size_t i = 0; i < spawns_->camps.size(); ++i) {
-        consider(std::format("mission:camp:{}", i), spawns_->camps[i].position);
+        if (spawns_->camps[i].missions) consider(std::format("mission:camp:{}", i), spawns_->camps[i].position);
     }
     std::sort(candidates.begin(), candidates.end());
     std::vector<const QuestDef*> out;

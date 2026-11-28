@@ -46,6 +46,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
 
 - `game/hubs/legacy/quests/<planet>.ini` holds the Legacy's quests, one file per planet, in the usual `[quest]`/`[step]` format. Every planet's hub loads the whole folder (`Quests = legacy/quests`), so a Legacy quest is known wherever the player is.
 - `game/hubs/legacy/sites/<planet>.ini` lists the planet's Legacy sites out in the country. Each `[site]` is exported with the planet's towns as an `export-city --site` area. Its `[place]`s are Total Experience templates (caves, bunkers) standing where Galaxies' servers spawned them. A site's rooms more than 6 m under the terrain keep the terrain over them.
+- `game/hubs/legacy/spawns/<planet>.ini` holds the Legacy's enemies (its gangs and named foes) and their camps. The planet's hub loads it after its own spawn file (`Spawns =` repeats), so the planet's lairs and camps keep their mission ids. A camp with `Missions = no` is a quest's own (a named foe), so mission terminals don't send players there.
 - Each quest says where it happens: `Planet = tatooine` on the `[quest]`, overridden by a step's own `Planet =` (for example, "report to Tchorshel on Naboo").
 - Legacy NPCs stand in their town's file (`anchorhead.ini`, `kaadara.ini`, ...) as `[npc]`s, positioned from the guide's coordinates and checked against the city export.
 
@@ -116,6 +117,13 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
    - [ ] Legacy rewards against the item catalog.
 3. **Content, part by part.** Each part ships playable: NPCs placed, quests written, sites and enemies in place.
    - [ ] Part 1 (Mos Eisley; follows the user's starting quests)
+     - [x] The main line, 12 quests (2026-11-28): A Speeder For Me (Han's four wrecks), Talk to Pall, Bib's Offer, Short Walk, Respect, Find Dunir, Special Delivery, Find Reimos, Digital Infection, Shipping Out (a pick of seven weapons), and Starting the Search (Rebel or Imperial, excluding each other).
+       - **Trehla Keelo offers the first quest for now.** In Galaxies, Han called on landing; here the user's starting quests will hand off to it with `Next`.
+       - **People:** 8 in Mos Eisley, Captain Bastra in Anchorhead and Commander Barrezz in Bestine, at the guide's coordinates, with Total Experience looks (Tatooine's people export has them). **Enemies:** the swoop gang (a camp south-east of town; the guide gives none) and Durr Roddack and Brok Ziamzun (camps at the guide's spots), in `legacy/spawns/tatooine.ini`. **Item:** Jabba's Coin.
+       - **Bib's Offer** takes the guide's first answer only ("do what he says"); its other two branches aren't in the guide.
+       - **Left out of rewards:** Jabba faction (no Jabba standing yet), the Vehicle Customization Kit (cosmetic), the Multi-Scope and the Bio-Sensitive Paste (nothing like them in the catalog). The XP-38 landspeeder is our XP-34. Experience and credits are a fifth of the guide's.
+       - **Still to check in game:** White Thranta Shipping's terminals and receptionist stand outside the placed warehouse (and the guide's terminal spots, where nothing stands), until its rooms are looked at; the medical computer's coordinates are a guide typo, so it's put with the others. The tests check every person, item, enemy and quest link the quests name (`quest_test`), and that the hub loads them (`stage5_quest_test.gd`).
+     - [ ] If It Helps and the Mayor's three chains (Animal Control, Tusken Raiders, Hoodlums: about 20 quests). They need more enemies (tempest rills and rockmites have no Total Experience look; Tusken zealots, soldiers and warriors; desert swoopers; water thieves; gunrunners; battle droids; escaped criminals; Shinn's gang), their camps at the guide's spots, a few drop items, and Viagon Shinn's bunker (placed) checked inside.
    - [ ] Jabba's Theme Park
    - [ ] Part 2
    - [ ] Parts 3-5 (Naboo)

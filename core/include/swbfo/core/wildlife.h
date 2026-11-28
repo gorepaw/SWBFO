@@ -69,6 +69,7 @@ struct CampSpawn {
     Vec3 position;  // game space
     double radius = 22;
     std::vector<std::string> members;
+    bool missions = true;  // mission terminals may send players here (Missions = no: a quest's, e.g. a boss)
 };
 
 struct WorldSpawns {

@@ -374,8 +374,21 @@ HubConfig load_hub(const std::filesystem::path& path) {
         }
         hub.towns.insert(hub.towns.begin(), std::move(own));
     }
-    if (const auto spawns = main->get("Spawns")) {
-        hub.spawns = load_world_spawns(path.parent_path() / *spawns);
+    // Spawns = repeated: the planet's, then more merged in (the Legacy's
+    // enemies and camps: docs/LEGACY.md).
+    for (const auto& [key, value] : main->values) {
+        if (!same_name(key, "Spawns")) continue;
+        WorldSpawns more = load_world_spawns(path.parent_path() / value);
+        if (!hub.spawns) {
+            hub.spawns = std::move(more);
+            continue;
+        }
+        for (CreatureArchetype& c : more.creatures) hub.spawns->creatures.push_back(std::move(c));
+        for (LairSpawn& l : more.lairs) hub.spawns->lairs.push_back(std::move(l));
+        for (BanditArchetype& b : more.bandits) hub.spawns->bandits.push_back(std::move(b));
+        for (CampSpawn& c : more.camps) hub.spawns->camps.push_back(std::move(c));
+    }
+    if (hub.spawns) {
         // Faction troopers (every planet's): only the faction terminals' squads.
         if (const auto troops = path.parent_path() / "faction_troops.ini"; std::filesystem::exists(troops)) {
             for (BanditArchetype& b : load_world_spawns(troops).bandits) hub.spawns->bandits.push_back(std::move(b));

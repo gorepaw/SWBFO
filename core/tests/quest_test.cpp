@@ -274,10 +274,18 @@ void test_tatooine_quests() {
     CHECK(opening != nullptr && std::any_of(opening->steps.begin(), opening->steps.end(), [](const QuestStep& st) {
         return st.kind == QuestStepKind::event && st.target == "bank";
     }));
+    // Every quest it loads (its own and the Legacy's on Tatooine) names
+    // people, items, enemies and quests that exist. A Legacy quest without a
+    // giver is started by another's Next.
     for (const QuestDef& def : hub.quests.quests()) {
-        CHECK(person(def.giver));
+        if (!def.planet.empty() && def.planet != "tatooine") continue;
+        CHECK(!def.giver.empty() || def.id.starts_with("legacy_"));
+        if (!def.giver.empty()) CHECK(person(def.giver));
         for (const std::string& required : def.prerequisites) CHECK(hub.quests.find(required) != nullptr);
+        for (const std::string& next : def.next) CHECK(hub.quests.find(next) != nullptr);
+        for (const std::string& other : def.excludes) CHECK(hub.quests.find(other) != nullptr);
         for (const std::string& item : def.reward.items) CHECK(catalog.find(item) != nullptr);
+        for (const std::string& item : def.reward.choices) CHECK(catalog.find(item) != nullptr);
         for (const QuestStep& step : def.steps) {
             if (!step.npc.empty()) CHECK(person(step.npc));
             if (step.kind == QuestStepKind::kill) CHECK(known_target(step.target));
@@ -285,9 +293,22 @@ void test_tatooine_quests() {
                 CHECK(catalog.find(step.target) != nullptr);
             }
             if (!step.drop_from.empty()) CHECK(known_target(step.drop_from));
+            if (!step.gives.empty()) CHECK(catalog.find(step.gives) != nullptr);
+            if (!step.skip_to.empty()) CHECK(hub.quests.find(step.skip_to) != nullptr);
             CHECK(!step.text.empty());
         }
     }
+    // The Legacy's part 1 runs from Han's speeder to the choice of side, each
+    // hand-off starting the next.
+    for (const char* id : {"legacy_1_a_speeder_for_me", "legacy_1_respect", "legacy_1_shipping_out",
+                           "legacy_1_starting_the_search_rebel", "legacy_1_starting_the_search_imperial"}) {
+        CHECK(hub.quests.find(id) != nullptr);
+    }
+    const QuestDef* speeder = hub.quests.find("legacy_1_a_speeder_for_me");
+    CHECK(speeder != nullptr && speeder->steps.size() == 4 && speeder->steps[0].kind == QuestStepKind::use &&
+          !speeder->steps[0].comm.empty() && speeder->next == std::vector<std::string>{"legacy_1_talk_to_pall"});
+    const QuestDef* shipping = hub.quests.find("legacy_1_shipping_out");
+    CHECK(shipping != nullptr && shipping->reward.choices.size() == 7);
     const ItemDef* ledger = catalog.find("quest_valarian_ledger");
     CHECK(ledger != nullptr && ledger->kind == ItemKind::quest && ledger->sell_value == 0);
 
