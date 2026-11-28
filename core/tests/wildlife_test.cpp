@@ -73,6 +73,13 @@ void test_load_tatooine_spawns() {
     CHECK(camp("Swoop Gang Hangout") != nullptr && camp("Swoop Gang Hangout")->missions &&
           !camp("Swoop Gang Hangout")->height);
     CHECK(camp("Durr Roddack") != nullptr && !camp("Durr Roddack")->missions);
+    // ...and squill on the Squill cave's deepest floor, not on the desert over it.
+    bool cave_squill = false;
+    for (const LairSpawn& l : legacy.lairs) {
+        if (l.type_id == "cave_squill") cave_squill = l.height && std::abs(*l.height - 90.5) < 1e-9;
+    }
+    CHECK(cave_squill);
+    for (const LairSpawn& l : spawns.lairs) CHECK(!l.height);
     // Every member is a type the planet's file or this one defines.
     for (const CampSpawn& c : legacy.camps) {
         for (const std::string& member : c.members) {

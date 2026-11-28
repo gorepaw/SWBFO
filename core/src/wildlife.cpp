@@ -101,6 +101,9 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             l.position = parse_xz(s.get("Position").value_or(""), where + ": [lair] Position");
             l.radius = std::max(4.0, s.number("Radius", 25));
             l.count = std::clamp(int(s.number("Count", 4)), 1, 16);
+            if (s.get("Height")) {
+                l.height = s.number("Height", 0);
+            }
             out.lairs.push_back(std::move(l));
         } else if (s.name == "bandit_type") {
             BanditArchetype b;
@@ -220,14 +223,15 @@ void WorldPopulation::spawn_all() {
         if (!arch) continue;
 
         Vec3 center = world_.clamp(lair.position);
-        center.y = world_.terrain().height_at(center.x, center.z);
+        center.y = lair.height ? *lair.height : world_.terrain().height_at(center.x, center.z);
         lair_states_.push_back({center, lair.radius, false, center, 3.0 + random_unit() * 5.0});
+        lair_states_.back().floor = lair.height;
 
         const auto lit = look_indices_.find(arch->template_path);
         const uint8_t look = lit != look_indices_.end() ? lit->second : 0;
 
         for (int i = 0; i < lair.count; ++i) {
-            const Vec3 pos = random_point_around(center, lair.radius * 0.7);
+            const Vec3 pos = random_point_around(center, lair.radius * 0.7, lair.height);
             const double yaw = random_unit() * 2.0 * std::numbers::pi;
             GameServer::NpcCombatSpec spec;
             spec.actor_kind = 2;
@@ -474,7 +478,7 @@ void WorldPopulation::update_creatures(double now) {
 
     for (LairState& lair : lair_states_) {
         if (now >= lair.next_herd_move) {
-            lair.herd_anchor = random_point_around(lair.center, lair.radius * 0.6);
+            lair.herd_anchor = random_point_around(lair.center, lair.radius * 0.6, lair.floor);
             lair.next_herd_move = now + 10.0 + random_unit() * 8.0;
         }
     }
@@ -503,7 +507,8 @@ void WorldPopulation::update_creatures(double now) {
             if (awake && !lair_states_[mob.lair].temporary &&
                 now - mob.dead_since >= arch.respawn_time * respawn_scale(lair_states_[mob.lair].center,
                                                                                   lair_states_[mob.lair].radius)) {
-                const Vec3 spawn_pos = random_point_around(lair_states_[mob.lair].center, lair_states_[mob.lair].radius * 0.5);
+                const Vec3 spawn_pos = random_point_around(lair_states_[mob.lair].center, lair_states_[mob.lair].radius * 0.5,
+                                                           lair_states_[mob.lair].floor);
                 mob.home = spawn_pos;
                 mob.goal = spawn_pos;
                 mob.dead_since = -1;
@@ -635,7 +640,9 @@ void WorldPopulation::update_creatures(double now) {
         if (horiz_dist(pos, mob.goal) <= 1.2) {
             if (now >= mob.wait_until) {
                 const Vec3 anchor = arch.behavior == CreatureBehavior::herd ? lair_states_[mob.lair].herd_anchor : mob.home;
-                mob.goal = random_point_around(anchor, arch.behavior == CreatureBehavior::herd ? 10.0 : 14.0);
+                mob.goal = random_point_around(anchor, arch.behavior == CreatureBehavior::herd ? 10.0 : 14.0,
+                                               mob.lair < lair_states_.size() ? lair_states_[mob.lair].floor
+                                                                              : std::nullopt);
                 mob.wait_until = now + 3.0 + random_unit() * 5.0;
                 if (mob.pose == 1) {
                     mob.pose = 0;

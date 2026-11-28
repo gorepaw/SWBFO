@@ -46,6 +46,7 @@ struct LairSpawn {
     Vec3 position;  // game space
     double radius = 25;
     int count = 4;
+    std::optional<double> height;  // Height (game y): on the floor at or below it (a cave's), not the terrain
 };
 
 struct BanditArchetype {
@@ -176,6 +177,7 @@ private:
         bool awake = true;
         double quiet_since = -1;    // when no player was last near (or -1)
         std::vector<size_t> mobs;   // indices into creatures_
+        std::optional<double> floor;  // LairSpawn::height
     };
 
     struct BanditMob {

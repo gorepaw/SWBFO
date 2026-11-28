@@ -327,6 +327,17 @@ void test_tatooine_quests() {
                                         {"legacy_2_darklighter_cache", 4, 0, true}};
     const auto jem = hub.quests.offered_by("Jem Lavar", rebel);
     CHECK(jem.size() == 1 && jem[0]->id == "legacy_2_rebel_spy");
+    // Watto's errands, one after another; the last part lies deep in the Squill cave.
+    const char* errands[] = {"legacy_2_go_see_watto", "legacy_2_wattos_bargain", "legacy_2_body_building",
+                             "legacy_2_leg_work", "legacy_2_pod_retrieval", "legacy_2_repo_man",
+                             "legacy_2_squill_diving"};
+    for (size_t i = 1; i < std::size(errands); ++i) {
+        const QuestDef* errand = hub.quests.find(errands[i]);
+        CHECK(errand != nullptr && errand->giver == "Watto" &&
+              errand->prerequisites == std::vector<std::string>{errands[i - 1]});
+    }
+    const QuestDef* squill = hub.quests.find("legacy_2_squill_diving");
+    CHECK(squill != nullptr && squill->steps[1].spot_heights && squill->reward.choices.size() == 7);
     const QuestDef* barada = hub.quests.find("jabba_5_barada");
     CHECK(barada != nullptr && barada->steps[0].kind == QuestStepKind::use && barada->steps[0].spot_heights);
     const ItemDef* ledger = catalog.find("quest_valarian_ledger");
