@@ -73,6 +73,7 @@ REL=/opt/swbfo/releases/$COMMIT
 sudo rm -rf "$REL.new" && sudo install -d -m 755 "$REL.new/bin"
 sudo install -m 755 ~/build/server/swbfo_server ~/build/server/swbfo_probe "$REL.new/bin/"
 sudo install -m 755 ~/src/server/deploy/swbfo-backup.sh "$REL.new/bin/swbfo-backup"
+sudo install -m 755 ~/src/server/deploy/swbfo-account-cleanup.sh "$REL.new/bin/swbfo-account-cleanup"
 sudo cp -r ~/src/game "$REL.new/game"
 sudo rm -rf "$REL.new/game/tests" "$REL.new/game/imported_assets"
 sudo ln -s /opt/swbfo/assets/imported_assets "$REL.new/game/imported_assets"
@@ -96,9 +97,16 @@ switch_to() {
 }
 switch_to "$REL"
 sudo install -m 644 ~/src/server/deploy/swbfo-galaxy.service ~/src/server/deploy/swbfo-backup.service \
-  ~/src/server/deploy/swbfo-backup.timer /etc/systemd/system/
+  ~/src/server/deploy/swbfo-backup.timer ~/src/server/deploy/swbfo-account-cleanup.service \
+  ~/src/server/deploy/swbfo-account-cleanup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --quiet swbfo-galaxy swbfo-backup.timer
+# The cleanup needs the accounts API's server token (/etc/swbfo/server.header).
+if sudo test -f /etc/swbfo/server.header; then
+  sudo systemctl enable --quiet --now swbfo-account-cleanup.timer
+else
+  say "no /etc/swbfo/server.header: deleted accounts' characters aren't being removed"
+fi
 
 # Restart (SIGTERM saves everyone) and wait until every planet is up.
 started_ok() {

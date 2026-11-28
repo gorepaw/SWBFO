@@ -173,6 +173,12 @@ void test_server_admits_token_holders() {
     CHECK(thief.status() == GameClient::Status::refused);
     CHECK(thief.refusal().find("another account") != std::string::npos);
 
+    // The server's own machine needs no token (the deploy probe, its bots).
+    LoopbackLink local_link{hub, {0x7F000001, 7}};
+    GameClient local{local_link, world, ClientConfig{.server = server_at, .name = "deploy-probe"}};
+    run({&local}, 0.5);
+    CHECK(local.status() == GameClient::Status::connected);
+
     // Kyle comes back later (from a battle, say) with the same, now spent
     // token: let back in, being the account that joined as Kyle.
     LoopbackLink back_link{hub, {6, 1}};

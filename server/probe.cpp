@@ -2,7 +2,7 @@
 // whether it was let in, the round trip, snapshots, and who else is about. A
 // quick check that a deployed server is reachable and running (docs/BACKEND.md).
 //
-//   swbfo_probe <address:port> --bake <prefix> [--name <name>] [--seconds <n>]
+//   swbfo_probe <address:port> --bake <prefix> [--name <name>] [--seconds <n>] [--token-file <file>]
 //
 // --bake is the terrain the server's first planet runs on (e.g.
 // game/imported_assets/terrain/tatooine): the client predicts its movement
@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <format>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -38,7 +39,7 @@ const char* status_name(swbfo::core::GameClient::Status status) {
 }
 
 int usage() {
-    std::cerr << "usage: swbfo_probe <address:port> --bake <prefix> [--name <name>] [--seconds <n>]\n";
+    std::cerr << "usage: swbfo_probe <address:port> --bake <prefix> [--name <name>] [--seconds <n>] [--token-file <file>]\n";
     return 2;
 }
 
@@ -54,6 +55,7 @@ int main(int argc, char** argv) {
     }
     std::string bake;
     std::string name = "probe";
+    std::string join_token;
     double seconds = 10;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -61,6 +63,10 @@ int main(int argc, char** argv) {
             bake = argv[++i];
         } else if (arg == "--name" && i + 1 < argc) {
             name = argv[++i];
+        } else if (arg == "--token-file" && i + 1 < argc) {
+            // A join token from the accounts API, for a server started with --auth.
+            std::ifstream in(argv[++i]);
+            std::getline(in, join_token);
         } else if (arg == "--seconds" && i + 1 < argc) {
             seconds = std::atof(argv[++i]);
         } else {
@@ -77,6 +83,7 @@ int main(int argc, char** argv) {
         swbfo::core::ClientConfig config;
         config.server = *server;
         config.name = name;
+        config.join_token = join_token;
         swbfo::core::GameClient client(link, *world, config);
 
         std::cout << std::format("swbfo_probe: protocol {}, joining {} as {}\n", swbfo::core::net::protocol_version,

@@ -8,7 +8,7 @@ User=swbfo
 Group=swbfo
 WorkingDirectory=/opt/swbfo/current/game
 # The first planet on 7777; the others and battles on 7778-7899 (the firewall's range).
-ExecStart=/opt/swbfo/current/bin/swbfo_server --galaxy hubs/galaxy.ini --catalog items/swg_catalog.ini --bf2-items imported_assets/items --db /var/lib/swbfo/swbfo.sqlite --port 7777 --ports 7778-7899
+ExecStart=/opt/swbfo/current/bin/swbfo_server --galaxy hubs/galaxy.ini --catalog items/swg_catalog.ini --bf2-items imported_assets/items --db /var/lib/swbfo/swbfo.sqlite --port 7777 --ports 7778-7899 --auth 9eb38821044f6f8e27123eec776af6c68c585ca8d948c358f4a8a2ebe938a241 --server-id galaxy-1
 # SIGTERM saves every connected character before exiting.
 KillSignal=SIGTERM
 TimeoutStopSec=90

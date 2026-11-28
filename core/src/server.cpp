@@ -1294,7 +1294,10 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const std::strin
     }
     // Accounts: a join token signed for this server (docs/BACKEND.md).
     uint64_t account = 0;
-    if (config_.auth_key && !admit) {
+    // Processes on the server's own machine (the deploy probe, in-process bots)
+    // join without one: only someone already on the machine can come from there.
+    constexpr uint32_t loopback = 0x7F000001;
+    if (config_.auth_key && !admit && from.address != loopback) {
         if (!token_check_) {
             token_check_.emplace(*config_.auth_key, config_.server_id);
         }

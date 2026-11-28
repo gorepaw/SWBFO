@@ -93,7 +93,8 @@ struct ServerConfig {
     // Accounts (docs/BACKEND.md): with a key, players must join with a join
     // token the accounts API signed for `server_id` (auth.h), and their
     // characters belong to their account. Matches a hub launched (admit) take
-    // the hub's tickets instead.
+    // the hub's tickets instead, and 127.0.0.1 (the server's own machine: the
+    // deploy probe, in-process bots) needs none.
     std::optional<PublicKey> auth_key;
     std::string server_id;
 };

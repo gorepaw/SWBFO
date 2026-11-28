@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly removal of deleted accounts' characters
+
+[Timer]
+# 09:00 UTC, before the 09:30 backup, so the backup doesn't keep them.
+OnCalendar=*-*-* 09:00:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,21 @@
+[Unit]
+Description=Remove the characters of accounts deleted on swbfo.com
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=swbfo
+Group=swbfo
+ExecStart=/opt/swbfo/current/bin/swbfo-account-cleanup
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/swbfo
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=

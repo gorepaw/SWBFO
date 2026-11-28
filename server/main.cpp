@@ -39,19 +39,28 @@
 // duration, players and bots, kills by weapon) is recorded in the --db file.
 //
 //   swbfo_server --telemetry <db file> [--last <n>]
+//   swbfo_server --remove-accounts <db file> <id file>
+//
+// --remove-accounts removes every character belonging to the accounts listed
+// (one account id per line): the accounts API's deleted accounts, fetched
+// nightly by swbfo-account-cleanup (server/deploy). Removing them again is
+// harmless, so the whole list is applied each time.
 //
 // prints what that telemetry says: win rates by faction, mode and map, K/D,
 // and the deadliest weapons, over the last n battles (default: all).
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <memory>
+#include <set>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <format>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -87,11 +96,41 @@ int usage() {
                  "[--loadout <file.ini>] [--battlefield <file.ini>] [--bots <n>] "
                  "[--hub <file.ini>] [--galaxy <galaxy.ini>] [--ports <first>-<last>] "
                  "[--auth <public key hex> --server-id <id>]\n"
-                 "       swbfo_server --telemetry <db file> [--last <n>]\n";
+                 "       swbfo_server --telemetry <db file> [--last <n>]\n"
+                 "       swbfo_server --remove-accounts <db file> <id file>\n";
     return 2;
 }
 
 // Stage 11: the battles' telemetry in a database, summed up.
+int remove_accounts(const char* db, const char* id_file) {
+    std::set<std::string> accounts;
+    std::ifstream in(id_file);
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+            line.pop_back();
+        }
+        if (!line.empty() && std::all_of(line.begin(), line.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+            accounts.insert(line);
+        }
+    }
+    try {
+        swbfo::core::SqliteCharacterStore store(db);
+        size_t removed = 0;
+        for (const auto& record : store.list_all()) {
+            if (accounts.contains(store.get_extra(record.id, "account"))) {
+                store.remove(record.id);
+                ++removed;
+                std::cout << std::format("removed {} (character {})\n", record.name, record.id);
+            }
+        }
+        std::cout << std::format("{} deleted account(s), {} character(s) removed\n", accounts.size(), removed);
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "swbfo_server: " << e.what() << "\n";
+        return 1;
+    }
+}
+
 int telemetry_report(int argc, char** argv) {
     size_t last = size_t(-1);
     if (argc == 5 && std::string(argv[3]) == "--last") {
@@ -117,6 +156,9 @@ double seconds_since(std::chrono::steady_clock::time_point start) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 4 && std::string(argv[1]) == "--remove-accounts") {
+        return remove_accounts(argv[2], argv[3]);
+    }
     if (argc >= 3 && std::string(argv[1]) == "--telemetry") {
         return telemetry_report(argc, argv);
     }
