@@ -196,6 +196,9 @@ public:
     std::vector<const QuestDef*> missions(double now, const std::vector<QuestProgress>& journal, size_t count = 6,
                                           const Vec3* from = nullptr) const;
     bool can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal) const;
+    // Whether this journal could take it but for room: not taken, its
+    // prerequisites done, no quest taken ruling it out.
+    bool open_to(const QuestDef& def, const std::vector<QuestProgress>& journal) const;
     // Whether `giver` has a quest this journal hasn't finished (not yet open to
     // them, or under way): the giver isn't done with them.
     bool has_work_left(std::string_view giver, const std::vector<QuestProgress>& journal) const;

@@ -222,6 +222,43 @@ void test_missions() {
     CHECK(book.can_accept(*camp, journal));
 }
 
+// Every quest a hub loads for its planet (its own, and the Legacy's there)
+// names people, items, enemies and quests that exist. A Legacy quest without
+// a giver is started by another's Next.
+void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const std::string& planet) {
+    const auto person = [&](const std::string& name) {
+        return std::any_of(hub.people.begin(), hub.people.end(), [&](const HubPerson& p) { return p.name == name; });
+    };
+    const auto known_target = [&](const std::string& target) {
+        if (target == "any" || target == "creature" || target == "bandit") return true;
+        for (const auto& c : hub.spawns->creatures) if (c.id == target) return true;
+        for (const auto& b : hub.spawns->bandits) if (b.id == target || b.gang == target) return true;
+        return false;
+    };
+    CHECK(hub.spawns.has_value());
+    for (const QuestDef& def : hub.quests.quests()) {
+        if (!def.planet.empty() && def.planet != planet) continue;
+        CHECK(!def.giver.empty() || def.id.starts_with("legacy_"));
+        if (!def.giver.empty()) CHECK(person(def.giver));
+        for (const std::string& required : def.prerequisites) CHECK(hub.quests.find(required) != nullptr);
+        for (const std::string& next : def.next) CHECK(hub.quests.find(next) != nullptr);
+        for (const std::string& other : def.excludes) CHECK(hub.quests.find(other) != nullptr);
+        for (const std::string& item : def.reward.items) CHECK(catalog.find(item) != nullptr);
+        for (const std::string& item : def.reward.choices) CHECK(catalog.find(item) != nullptr);
+        for (const QuestStep& step : def.steps) {
+            if (!step.npc.empty()) CHECK(person(step.npc));
+            if (step.kind == QuestStepKind::kill) CHECK(known_target(step.target));
+            if (step.kind == QuestStepKind::collect || step.kind == QuestStepKind::deliver) {
+                CHECK(catalog.find(step.target) != nullptr);
+            }
+            if (!step.drop_from.empty()) CHECK(known_target(step.drop_from));
+            if (!step.gives.empty()) CHECK(catalog.find(step.gives) != nullptr);
+            if (!step.skip_to.empty()) CHECK(hub.quests.find(step.skip_to) != nullptr);
+            CHECK(!step.text.empty());
+        }
+    }
+}
+
 void test_tatooine_quests() {
     const auto root = repo_root();
     ItemCatalog catalog;
@@ -242,12 +279,6 @@ void test_tatooine_quests() {
     CHECK(hub.spawns.has_value());
     const auto person = [&](const std::string& name) {
         return std::any_of(hub.people.begin(), hub.people.end(), [&](const HubPerson& p) { return p.name == name; });
-    };
-    const auto known_target = [&](const std::string& target) {
-        if (target == "any" || target == "creature" || target == "bandit") return true;
-        for (const auto& c : hub.spawns->creatures) if (c.id == target) return true;
-        for (const auto& b : hub.spawns->bandits) if (b.id == target || b.gang == target) return true;
-        return false;
     };
     // Its services: trainers are people (of the same name) who teach real professions.
     ProfessionBook professions;
@@ -275,29 +306,8 @@ void test_tatooine_quests() {
         return st.kind == QuestStepKind::event && st.target == "bank";
     }));
     // Every quest it loads (its own and the Legacy's on Tatooine) names
-    // people, items, enemies and quests that exist. A Legacy quest without a
-    // giver is started by another's Next.
-    for (const QuestDef& def : hub.quests.quests()) {
-        if (!def.planet.empty() && def.planet != "tatooine") continue;
-        CHECK(!def.giver.empty() || def.id.starts_with("legacy_"));
-        if (!def.giver.empty()) CHECK(person(def.giver));
-        for (const std::string& required : def.prerequisites) CHECK(hub.quests.find(required) != nullptr);
-        for (const std::string& next : def.next) CHECK(hub.quests.find(next) != nullptr);
-        for (const std::string& other : def.excludes) CHECK(hub.quests.find(other) != nullptr);
-        for (const std::string& item : def.reward.items) CHECK(catalog.find(item) != nullptr);
-        for (const std::string& item : def.reward.choices) CHECK(catalog.find(item) != nullptr);
-        for (const QuestStep& step : def.steps) {
-            if (!step.npc.empty()) CHECK(person(step.npc));
-            if (step.kind == QuestStepKind::kill) CHECK(known_target(step.target));
-            if (step.kind == QuestStepKind::collect || step.kind == QuestStepKind::deliver) {
-                CHECK(catalog.find(step.target) != nullptr);
-            }
-            if (!step.drop_from.empty()) CHECK(known_target(step.drop_from));
-            if (!step.gives.empty()) CHECK(catalog.find(step.gives) != nullptr);
-            if (!step.skip_to.empty()) CHECK(hub.quests.find(step.skip_to) != nullptr);
-            CHECK(!step.text.empty());
-        }
-    }
+    // people, items, enemies and quests that exist.
+    check_planet_quests(hub, catalog, "tatooine");
     // The Legacy's part 1 runs from Han's speeder to the choice of side, each
     // hand-off starting the next.
     for (const char* id : {"legacy_1_a_speeder_for_me", "legacy_1_respect", "legacy_1_shipping_out",
@@ -1045,11 +1055,49 @@ void test_server_battle() {
 
 } // namespace
 
+// The Legacy's part 3 on Naboo: Theed's hub (with its towns) holds its people
+// and enemies, and the chain runs on from Tatooine to the side's agent.
+void test_naboo_quests() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    const HubConfig hub = load_hub(root / "game" / "hubs" / "theed.ini");
+    check_planet_quests(hub, catalog, "naboo");
+    const QuestDef* droid = hub.quests.find("legacy_2_putting_it_together");
+    const std::vector<std::string> both_sides = {"legacy_3_to_naboo_rebel", "legacy_3_to_naboo_imperial"};
+    CHECK(droid != nullptr && droid->next == both_sides);
+    // Only the side met in Starting the Search opens.
+    std::vector<QuestProgress> imperial = {{"legacy_1_starting_the_search_imperial", 1, 0, true},
+                                           {"legacy_2_putting_it_together", 1, 0, true}};
+    const QuestDef* rebel_way = hub.quests.find("legacy_3_to_naboo_rebel");
+    const QuestDef* imperial_way = hub.quests.find("legacy_3_to_naboo_imperial");
+    CHECK(rebel_way != nullptr && imperial_way != nullptr);
+    CHECK(!hub.quests.open_to(*rebel_way, imperial) && hub.quests.open_to(*imperial_way, imperial));
+    // Typho's three routes rule each other out; the patrol skips to the Stronghold.
+    std::vector<QuestProgress> marine = {{"legacy_3_report_to_typho", 1, 0, true}};
+    const auto routes = hub.quests.offered_by("Lt. Col. Typho", marine);
+    CHECK(routes.size() == 3);
+    const QuestDef* patrol = hub.quests.find("legacy_3_patrolling_for_typho");
+    CHECK(patrol != nullptr && patrol->steps[0].kind == QuestStepKind::battle);
+    hub.quests.accept(marine, *patrol);
+    CHECK(hub.quests.offered_by("Lt. Col. Typho", marine).empty());
+    CHECK(hub.quests.skip(marine, "legacy_3_patrolling_for_typho").changed &&
+          marine.back().id == "legacy_3_typho_stronghold");
+    for (const char* route : {"legacy_3_typho_stronghold", "legacy_3_typho_police_work", "legacy_3_naboo_pirates_attack"}) {
+        const QuestDef* def = hub.quests.find(route);
+        CHECK(def != nullptr && def->next == std::vector<std::string>{"legacy_3_report_to_pooja"});
+    }
+    // The RSF computer stands up in Theed Palace.
+    const QuestDef* police = hub.quests.find("legacy_3_typho_police_work");
+    CHECK(police != nullptr && police->steps[4].kind == QuestStepKind::use && police->steps[4].spot_heights);
+}
+
 int main() {
     test_book_steps();
     test_missions();
     test_targets_and_waiting_givers();
     test_tatooine_quests();
+    test_naboo_quests();
     test_server_quest();
     test_legacy_book();
     test_server_chain();

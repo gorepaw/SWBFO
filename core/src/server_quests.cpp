@@ -200,6 +200,8 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                     say(std::format("{} names Next = {}, which isn't a quest", def->id, next_id));
                     continue;
                 }
+                // A Next for the other side (or already taken) passes quietly.
+                if (!quest_book_->open_to(*next, client.quests)) continue;
                 if (!quest_book_->can_accept(*next, client.quests)) {
                     notify(client.entity, std::format("Make room in your journal to take on {}", next->title));
                     continue;

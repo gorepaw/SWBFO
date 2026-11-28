@@ -454,7 +454,7 @@ bool QuestBook::ruled_out(const QuestDef& def, const std::vector<QuestProgress>&
     return false;
 }
 
-bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal) const {
+bool QuestBook::open_to(const QuestDef& def, const std::vector<QuestProgress>& journal) const {
     if (const QuestProgress* p = find_progress(journal, def.id); p != nullptr && (!p->done || !def.repeatable)) {
         return false;
     }
@@ -462,7 +462,11 @@ bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>
         const QuestProgress* p = find_progress(journal, required);
         if (p == nullptr || !p->done) return false;
     }
-    if (ruled_out(def, journal)) return false;
+    return !ruled_out(def, journal);
+}
+
+bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal) const {
+    if (!open_to(def, journal)) return false;
     int active = 0, missions = 0;
     for (const QuestProgress& p : journal) {
         if (p.done) continue;
