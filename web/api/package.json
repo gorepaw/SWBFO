@@ -1,0 +1,13 @@
+{
+  "name": "swbfo-api",
+  "private": true,
+  "type": "module",
+  "description": "The accounts API (docs/BACKEND.md)",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "test": "node --test test/api.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.0"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  // The accounts API (docs/BACKEND.md), at swbfo.com/api/*. Deploy: npx wrangler deploy
+  // Database: npx wrangler d1 migrations apply swbfo-accounts --remote
+  // Secrets: PASSWORD_PEPPER, JOIN_SIGNING_KEY, TURNSTILE_SECRET, CF_ACCOUNT_ID, CF_ANALYTICS_TOKEN
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "swbfo-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "swbfo.com/api/*", "zone_name": "swbfo.com" }],
+  // Workers Logs is metered: log 1% of invocations.
+  "observability": { "enabled": true, "head_sampling_rate": 0.01 },
+  // The usage guard measures D1 every 10 minutes.
+  "triggers": { "crons": ["*/10 * * * *"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "swbfo-accounts", "migrations_dir": "migrations" }
+  ],
+  "send_email": [
+    { "name": "EMAIL", "allowed_sender_addresses": ["noreply@swbfo.com"] }
+  ],
+  // Per address (and per email for sign-ins and resets), per Cloudflare location.
+  "ratelimits": [
+    { "name": "SIGNUP_LIMIT", "namespace_id": "1001", "simple": { "limit": 5, "period": 60 } },
+    { "name": "LOGIN_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+    { "name": "RESET_LIMIT", "namespace_id": "1003", "simple": { "limit": 3, "period": 60 } }
+  ],
+  "vars": {
+    "SITE_URL": "https://swbfo.com",
+    // The game servers join tokens can be made for: their id (in the token, and
+    // the server's --server-id) and the address the launcher connects to.
+    "SERVERS": "[{\"id\":\"galaxy-1\",\"name\":\"SWBFO\",\"address\":\"play.swbfo.com:7777\"}]"
+  }
+}
