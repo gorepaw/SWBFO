@@ -1,13 +1,16 @@
 // Protocol encoding, and a server with two predicting clients over a
 // simulated lossy, laggy network.
 
+#include <chrono>
 #include <cmath>
 #include <numbers>
 #include <optional>
+#include <thread>
 
 #include "swbfo/core/client.h"
 #include "swbfo/core/net/bytes.h"
 #include "swbfo/core/net/protocol.h"
+#include "swbfo/core/net/udp.h"
 #include "swbfo/core/server.h"
 #include "test.h"
 
@@ -352,9 +355,78 @@ void test_species_persistence_and_replication() {
           saved->appearance == created.appearance);
 }
 
+// Polls a link for up to a second (UDP on localhost is quick, not instant).
+std::optional<swbfo::core::net::Datagram> receive_within(swbfo::core::net::UdpLink& link) {
+    for (int i = 0; i < 200; ++i) {
+        if (auto d = link.receive()) {
+            return d;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return std::nullopt;
+}
+
+// The UDP link's frames: messages over one frame go in parts and come back
+// whole; a server socket challenges senders without their cookie.
+void test_udp_frames() {
+    using swbfo::core::net::Endpoint;
+    using swbfo::core::net::UdpLink;
+
+    // SipHash-2-4's published test vector: key 00..0f, message 00..0e.
+    std::array<uint8_t, 16> key{};
+    std::vector<uint8_t> message(15);
+    for (size_t i = 0; i < 16; ++i) key[i] = uint8_t(i);
+    for (size_t i = 0; i < 15; ++i) message[i] = uint8_t(i);
+    CHECK(swbfo::core::net::siphash24(key, message) == 0xa129ca6149be45e5ULL);
+
+    {
+        UdpLink server;
+        UdpLink client;
+        const Endpoint to{0x7F000001, server.port()};
+        std::vector<uint8_t> big(40000);
+        for (size_t i = 0; i < big.size(); ++i) big[i] = uint8_t(i * 31 + 7);
+        client.send(to, big);
+        client.send(to, std::vector<uint8_t>{1, 2, 3});
+        const auto first = receive_within(server);
+        const auto second = receive_within(server);
+        CHECK(first && second);
+        // Order between a split message and a small one isn't promised; find each.
+        const bool big_first = first && first->data.size() == big.size();
+        const auto& got_big = big_first ? first : second;
+        const auto& got_small = big_first ? second : first;
+        CHECK(got_big && got_big->data == big);
+        CHECK(got_small && got_small->data == (std::vector<uint8_t>{1, 2, 3}));
+        CHECK(client.stats().messages_split == 1);
+        CHECK(client.stats().frames_sent == 1 + (big.size() + UdpLink::max_payload - 1) / UdpLink::max_payload);
+    }
+    {
+        UdpLink server(0, true);
+        UdpLink client;
+        const Endpoint to{0x7F000001, server.port()};
+        client.send(to, std::vector<uint8_t>{9});
+        CHECK(!receive_within(server));  // no cookie yet: challenged, not delivered
+        CHECK(server.stats().challenges_sent == 1);
+        CHECK(!receive_within(client));  // the challenge: kept, not delivered
+        client.send(to, std::vector<uint8_t>{10});
+        const auto accepted = receive_within(server);
+        CHECK(accepted && accepted->data == std::vector<uint8_t>{10});
+        CHECK(server.stats().challenges_sent == 1);
+        // Another socket (another address) doesn't have that cookie.
+        UdpLink other;
+        other.send(to, std::vector<uint8_t>{11});
+        CHECK(!receive_within(server));
+        CHECK(server.stats().challenges_sent == 2);
+        // Replies to a verified client need no cookie of their own.
+        server.send(accepted->from, std::vector<uint8_t>{12});
+        const auto reply = receive_within(client);
+        CHECK(reply && reply->data == std::vector<uint8_t>{12});
+    }
+}
+
 } // namespace
 
 int main() {
+    test_udp_frames();
     test_protocol();
     test_session();
     test_lost_welcome();

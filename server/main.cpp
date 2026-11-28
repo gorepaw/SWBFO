@@ -253,7 +253,7 @@ int main(int argc, char** argv) {
             catalog.load(catalog_path, bf2_items_dir);
             config.catalog = &catalog;
         }
-        swbfo::core::net::UdpLink link{uint16_t(port)};
+        swbfo::core::net::UdpLink link{uint16_t(port), true};  // verify_peers: challenge unknown addresses
         swbfo::core::World world(ground);
         // A Battlefront map's props (bf2tool export-map), next to its bake.
         if (const size_t triangles = world.add_map_collision_of(bake); triangles > 0) {

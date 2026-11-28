@@ -411,13 +411,13 @@ HubConfig load_hub(const std::filesystem::path& path) {
 
 std::unique_ptr<net::Link> UdpHubNetwork::open_server(uint16_t& port) {
     if (first_ == 0) {
-        auto link = std::make_unique<net::UdpLink>();
+        auto link = std::make_unique<net::UdpLink>(0, true);  // a server: challenges unknown addresses
         port = link->port();
         return link;
     }
     for (uint32_t p = first_; p <= last_; ++p) {
         try {
-            auto link = std::make_unique<net::UdpLink>(uint16_t(p));
+            auto link = std::make_unique<net::UdpLink>(uint16_t(p), true);
             port = link->port();
             return link;
         } catch (const std::runtime_error&) {
