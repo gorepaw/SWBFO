@@ -137,7 +137,14 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
      - **Items:** Ree-Yees's bell, Sennex key chips, doctored fuel cells, Romo's data disk. **Rewards left out:** Jabba faction, the Stolen Ring and Planetary Positioning System (nothing like them), Barada's kit (cosmetic). Bib's Boots are marauder raider boots.
      - **Guide typos:** the bell is put at the sand splitters' cave (the guide's -6978 -5577 is 150 m off), and the Sennex cargo room is the placed bunker's lower room.
      - **Still to check in game:** the court's places and floors, the camps at the sand splitters' cave mouth, and Romo Vax at his hideout.
-   - [ ] Part 2
+   - [ ] Part 2 (20 entries), in three slices:
+     - [x] **Tosche Station to Watto**, 9 quests (2026-11-28): Tosche Station, Lar's Homestead, Flowers for Shmi (optional, from Sorna), Jawa Tracks, Valarian Haul, Darklighter Cache, Rebel Spy or Agent of the Empire (Jem Lavar offers the version for the side met in Starting the Search), and Go See Watto. Both sides' Starting the Search hand off to Tosche Station.
+       - **People:** Cuan Talon, Sorna, Janus, Zef Ando, FA-2PO, the Darklighter guard and Jem Lavar (in `anchorhead.ini`), and Watto in Mos Espa. The Total Experience has no Toydarian, so a merchant stands in for Watto.
+       - **Enemies:** raiders at Janus's warehouse (the planet's Desert Demons), modified battle droids at Zef's harvester, sand people by the sandcrawler, the Valarian smugglers' depot (two camps, one at its pallets), Valarian looters at the Darklighter cave, and the gunrunners around Jem. **Item:** the Jawa encryption keys.
+       - **Not yet (phase 1e):** the bomb's timer (and the womp rats when it runs out), Darklighter Cache's 15 minutes, and the Grace of Shmi buff. **Rewards:** the gadgets are our weapon and armor modules; Hugo's Bodyspray (cosmetic) and Valarian Haul's Rebel faction are left out.
+       - **Placed without the guide:** Shmi's grave and Zef's datapad (by the homestead), the Jawa leader's datapad (at the sandcrawler), and the cache's five terminals (around the cave mouth until its rooms are checked).
+     - [ ] **Watto's errands** (9-15): Watto's Bargain, Body Building, Leg Work, Pod Retrieval (three checkpoint races: phase 1e), Repo Man, Squill Diving, Wald's Woes.
+     - [ ] **EV-9D9 and the droid** (16-20): Tracking the Head (needs `jabba_7_jabba`), Shock Rods, Remodeling (an item used on an NPC: phase 1e), Runaways (a space battle with Skip to the ground version: phase 1d's battle step), Putting It Together.
    - [ ] Parts 3-5 (Naboo)
    - [ ] Parts 6-12 (Corellia)
    - [ ] Parts 13-16 (Talus)

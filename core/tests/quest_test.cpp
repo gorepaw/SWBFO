@@ -317,6 +317,16 @@ void test_tatooine_quests() {
         CHECK(part != nullptr && part->level >= 18);
         if (part != nullptr && i > 0) CHECK(part->prerequisites == std::vector<std::string>{park[i - 1]});
     }
+    // Part 2: both sides' Starting the Search lead to Tosche Station, and Jem
+    // Lavar offers the version for the side the player met.
+    for (const char* side : {"legacy_1_starting_the_search_rebel", "legacy_1_starting_the_search_imperial"}) {
+        const QuestDef* start = hub.quests.find(side);
+        CHECK(start != nullptr && start->next == std::vector<std::string>{"legacy_2_tosche_station"});
+    }
+    std::vector<QuestProgress> rebel = {{"legacy_1_starting_the_search_rebel", 1, 0, true},
+                                        {"legacy_2_darklighter_cache", 4, 0, true}};
+    const auto jem = hub.quests.offered_by("Jem Lavar", rebel);
+    CHECK(jem.size() == 1 && jem[0]->id == "legacy_2_rebel_spy");
     const QuestDef* barada = hub.quests.find("jabba_5_barada");
     CHECK(barada != nullptr && barada->steps[0].kind == QuestStepKind::use && barada->steps[0].spot_heights);
     const ItemDef* ledger = catalog.find("quest_valarian_ledger");
