@@ -880,7 +880,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     Client* client = find(from);
     if (const auto* hello = std::get_if<net::Hello>(&message)) {
         if (client == nullptr) {
-            client = join(from, hello->name, hello->ticket, hello->team);
+            client = join(from, hello->name, hello->ticket, hello->team, hello->join_token);
             if (client == nullptr) {
                 return;
             }
@@ -1280,7 +1280,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
 }
 
 GameServer::Client* GameServer::join(const net::Endpoint& from, const std::string& name, uint64_t ticket,
-                                     int team) {
+                                     int team, const std::string& join_token) {
     const auto refuse = [&](const std::string& reason) {
         say(std::format("refused {} from {}: {}", name, from.to_string(), reason));
         send(from, net::Refused{reason});
@@ -1292,6 +1292,28 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const std::strin
     if (std::any_of(clients_.begin(), clients_.end(), [&](const Client& c) { return c.name == name; })) {
         return refuse(name + " is already playing");
     }
+    // Accounts: a join token signed for this server (docs/BACKEND.md).
+    uint64_t account = 0;
+    if (config_.auth_key && !admit) {
+        if (!token_check_) {
+            token_check_.emplace(*config_.auth_key, config_.server_id);
+        }
+        const uint64_t unix_now = uint64_t(std::chrono::duration_cast<std::chrono::seconds>(
+                                               std::chrono::system_clock::now().time_since_epoch())
+                                               .count());
+        std::erase_if(known_accounts_, [&](const auto& k) { return k.second.until < unix_now; });
+        const auto known = known_accounts_.find(name);
+        const bool expected = arrivals_.contains(name) || known != known_accounts_.end();
+        auto checked = token_check_->check(join_token, unix_now, expected);
+        if (!checked.token) {
+            return refuse(checked.refusal);
+        }
+        if (known != known_accounts_.end() && known->second.account != checked.token->account) {
+            return refuse("that character belongs to another account");
+        }
+        account = checked.token->account;
+        known_accounts_[name] = {account, unix_now + 12 * 3600};
+    }
     std::optional<int> admitted_team = -1;
     if (admit) {
         admitted_team = admit(name, ticket, team);
@@ -1302,6 +1324,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const std::strin
     Client joined;
     joined.endpoint = from;
     joined.name = name;
+    joined.account = account;
     joined.entity = next_entity_++;
 
     if (conquest_) {
@@ -1346,6 +1369,9 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const std::strin
     if (store_ != nullptr) {
         try {
             if (auto saved = store_->find_by_name(name)) {
+                if (account != 0 && store_->get_extra(saved->id, "account") != std::to_string(account)) {
+                    return refuse("that character belongs to another account");
+                }
                 joined.character = saved->id;
                 joined.state.yaw = saved->yaw;
                 joined.species = species_from_name(saved->species).value_or(Species::human);
@@ -1360,6 +1386,9 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const std::strin
                 where = "returning";
             } else {
                 joined.character = store_->create(name, spawn, 0).id;
+                if (account != 0) {
+                    store_->set_extra(joined.character, "account", std::to_string(account));
+                }
             }
         } catch (const std::exception& error) {
             say(std::format("storage error: {}", error.what()));

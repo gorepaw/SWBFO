@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "swbfo/core/auth.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/crafting.h"
@@ -89,6 +90,12 @@ struct ServerConfig {
     // Stage 13: the planet this server's world is (e.g. "Tatooine"), kept as
     // each character's location; empty: no planets (a match, a test).
     std::string planet;
+    // Accounts (docs/BACKEND.md): with a key, players must join with a join
+    // token the accounts API signed for `server_id` (auth.h), and their
+    // characters belong to their account. Matches a hub launched (admit) take
+    // the hub's tickets instead.
+    std::optional<PublicKey> auth_key;
+    std::string server_id;
 };
 
 inline constexpr int hostile_npc_team = 100;
@@ -445,6 +452,7 @@ private:
         std::string name;
         uint32_t entity = 0;
         PersistentId character = 0;  // 0 without a store
+        uint64_t account = 0;        // with --auth: the account it joined as
         Species species = Species::human;
         Gender gender = Gender::male;
         std::string location = "Mos Eisley";
@@ -668,7 +676,8 @@ private:
 
     void receive(double now);
     void handle(const net::Endpoint& from, const net::Datagram& datagram, double now);
-    Client* join(const net::Endpoint& from, const std::string& name, uint64_t ticket, int team = -1);
+    Client* join(const net::Endpoint& from, const std::string& name, uint64_t ticket, int team = -1,
+                 const std::string& join_token = {});
     // Whether teams a and b don't fight (Battlefield::allied; without a
     // battlefield, the same team).
     bool allied(int a, int b) const;
@@ -994,6 +1003,15 @@ private:
     std::vector<std::pair<std::string, Vec3>> cloning_facilities_;
     std::vector<TownArea> towns_;
     std::map<std::string, Vec3> arrivals_;  // Stage 13: players expected from another planet
+    std::optional<JoinTokenCheck> token_check_;  // with config_.auth_key
+    // Characters that joined here with an account lately: back from a battle
+    // (or reconnecting), their token's expiry and nonce aren't judged again,
+    // but it must still be signed for the same account.
+    struct KnownAccount {
+        uint64_t account = 0;
+        uint64_t until = 0;  // unix seconds
+    };
+    std::map<std::string, KnownAccount> known_accounts_;
     // Stage 12: what specialists have put in the field, the companions
     // fielded, marks shown to a side, and the bazaar.
     struct Mark {

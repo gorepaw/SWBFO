@@ -32,6 +32,7 @@ struct ClientConfig {
     std::optional<Battlefield> battlefield;  // in a match: the server's, for its loadouts
     double spawn_request_interval = 0.25;
     uint64_t ticket = 0;               // from a hub, for the match it sent us to
+    std::string join_token;            // from the accounts API, for a server that wants one (auth.h)
     int team = -1;                     // asked for: -1 any; natives_team, a battlefield's natives (bots)
     // Outside a match: the world's vehicle classes (the server's, in its order).
     std::vector<VehicleClass> world_vehicles;

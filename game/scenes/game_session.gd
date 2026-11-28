@@ -303,6 +303,9 @@ func start_session(config: Dictionary) -> bool:
 		_client.set_world_vehicles(_os_path("vehicles"))
 	_weapons = _client.get_weapons()
 	var player_name := str(_config.get("name", "player"))
+	# Accounts (docs/BACKEND.md): a server started with --auth wants a join token.
+	if str(_config.get("join_token", "")) != "":
+		_client.set_join_token(str(_config.get("join_token", "")))
 	if _client.start(server_addr, bake_path, player_name) != OK:
 		_emit_or_menu(1)
 		return false

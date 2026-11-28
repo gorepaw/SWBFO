@@ -32,6 +32,9 @@
 // others on free ports, with starships between their starports (Stage 13).
 // --ports <first>-<last> takes those free ports (other planets', battles')
 // from that range, so a firewall can open exactly it; without it, any port.
+// --auth <public key hex> --server-id <id> admits only players with a join
+// token the accounts API signed for that server id (docs/BACKEND.md); their
+// characters belong to their accounts.
 // Each finished battle's telemetry (map, mode, era, sides, winner, tickets,
 // duration, players and bots, kills by weapon) is recorded in the --db file.
 //
@@ -82,7 +85,8 @@ int usage() {
     std::cerr << "usage: swbfo_server [--bake <prefix>] [--db <file>] [--port 7777] [--spawn <swg_x> <swg_z>] "
                  "[--seconds <n>] [--building <file.collision> <swg_x> <swg_y> <swg_z> <yaw_degrees>]... "
                  "[--loadout <file.ini>] [--battlefield <file.ini>] [--bots <n>] "
-                 "[--hub <file.ini>] [--galaxy <galaxy.ini>] [--ports <first>-<last>]\n"
+                 "[--hub <file.ini>] [--galaxy <galaxy.ini>] [--ports <first>-<last>] "
+                 "[--auth <public key hex> --server-id <id>]\n"
                  "       swbfo_server --telemetry <db file> [--last <n>]\n";
     return 2;
 }
@@ -128,6 +132,8 @@ int main(int argc, char** argv) {
     int bot_count = 0;
     int port = 7777;
     int ports_first = 0, ports_last = 0;  // --ports
+    std::optional<swbfo::core::PublicKey> auth_key;  // --auth
+    std::string server_id;                          // --server-id
     bool has_spawn = false;
     double spawn_x = 0, spawn_z = 0, run_for = 0;
     struct BuildingArg {
@@ -157,6 +163,14 @@ int main(int argc, char** argv) {
             db = argv[++i];
         } else if (arg == "--port" && i + 1 < argc) {
             port = std::atoi(argv[++i]);
+        } else if (arg == "--auth" && i + 1 < argc) {
+            auth_key = swbfo::core::parse_public_key(argv[++i]);
+            if (!auth_key) {
+                std::cerr << "--auth wants the accounts API's Ed25519 public key, 64 hex digits\n";
+                return usage();
+            }
+        } else if (arg == "--server-id" && i + 1 < argc) {
+            server_id = argv[++i];
         } else if (arg == "--ports" && i + 1 < argc) {
             const std::string range = argv[++i];
             const size_t dash = range.find('-');
@@ -198,6 +212,8 @@ int main(int argc, char** argv) {
 
     try {
         swbfo::core::ServerConfig config;
+        config.auth_key = auth_key;
+        config.server_id = server_id;
         if (!battlefield.empty()) {
             config.battlefield = swbfo::core::load_battlefield(battlefield);
         }

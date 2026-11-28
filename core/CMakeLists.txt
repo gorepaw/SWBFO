@@ -16,6 +16,7 @@ add_library(swbfo_core STATIC
   src/loot.cpp
   src/movement.cpp
   src/nav.cpp
+  src/auth.cpp
   src/net/link.cpp
   src/net/pack.cpp
   src/net/protocol.cpp
@@ -41,6 +42,8 @@ add_library(swbfo_core STATIC
 target_include_directories(swbfo_core PUBLIC include)
 # Packed snapshots (net/pack.h) deflate against the last acknowledged one.
 target_link_libraries(swbfo_core PRIVATE swbfo::zlib)
+# Join tokens (auth.h) are Ed25519-signed.
+target_link_libraries(swbfo_core PRIVATE swbfo::monocypher)
 target_compile_definitions(swbfo_core PRIVATE SWBFO_VERSION="${PROJECT_VERSION}")
 if(WIN32)
   target_link_libraries(swbfo_core PUBLIC ws2_32)
@@ -52,11 +55,13 @@ add_library(swbfo_sqlite_store STATIC src/sqlite_store.cpp)
 target_link_libraries(swbfo_sqlite_store PUBLIC swbfo_core PRIVATE swbfo::sqlite3)
 swbfo_target_warnings(swbfo_sqlite_store)
 
-foreach(test core_test movement_test nav_test net_test persistence_test combat_test match_test hub_test species_test items_test wildlife_test loot_test quest_test vehicle_test space_test profession_test crafting_test services_test modes_test specialist_test galaxy_test)
+foreach(test core_test movement_test nav_test net_test persistence_test combat_test match_test hub_test species_test items_test wildlife_test loot_test quest_test vehicle_test space_test profession_test crafting_test services_test modes_test specialist_test galaxy_test auth_test)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE swbfo_core swbfo_sqlite_store)
   swbfo_target_warnings(${test})
   add_test(NAME ${test} COMMAND ${test})
 endforeach()
+# Signs join tokens itself, as the accounts API does.
+target_link_libraries(auth_test PRIVATE swbfo::monocypher)
 # Also opens a database directly, to fake one from a newer build.
 target_link_libraries(persistence_test PRIVATE swbfo::sqlite3)

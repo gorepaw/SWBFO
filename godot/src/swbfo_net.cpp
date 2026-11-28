@@ -245,6 +245,10 @@ void SwbfoClient::set_battlefield_dir(const godot::String& path) {
     battlefield_dir_ = to_std(path);
 }
 
+void SwbfoClient::set_join_token(const godot::String& token) {
+    join_token_ = to_std(token);
+}
+
 int64_t SwbfoClient::get_generation() const {
     return session_ ? session_->generation() : 0;
 }
@@ -1577,6 +1581,7 @@ godot::Error SwbfoClient::start(const godot::String& server, const godot::String
         link = impaired_.get();
     }
     core::ClientConfig config{.server = *endpoint, .name = to_std(name), .loadout = loadout_};
+    config.join_token = join_token_;
     config.battlefield = battlefield_;
     config.world_vehicles = world_vehicles_;
     // Battles a hub sends us to: their battlefield file, by name.
@@ -2160,6 +2165,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_vehicle_classes"), &SwbfoClient::get_vehicle_classes);
     ClassDB::bind_method(D_METHOD("set_bot", "enabled"), &SwbfoClient::set_bot);
     ClassDB::bind_method(D_METHOD("set_battlefield_dir", "path"), &SwbfoClient::set_battlefield_dir);
+    ClassDB::bind_method(D_METHOD("set_join_token", "token"), &SwbfoClient::set_join_token);
     ClassDB::bind_method(D_METHOD("get_generation"), &SwbfoClient::get_generation);
     ClassDB::bind_method(D_METHOD("get_bake"), &SwbfoClient::get_bake);
     ClassDB::bind_method(D_METHOD("get_session_error"), &SwbfoClient::get_session_error);

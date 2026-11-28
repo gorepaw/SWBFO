@@ -1,0 +1,191 @@
+// Join tokens (docs/BACKEND.md): what the accounts API signs, the game server
+// reads and judges, and a server with --auth only lets its holders in, each
+// to their own account's characters.
+
+#include <monocypher-ed25519.h>
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+#include "swbfo/core/auth.h"
+#include "swbfo/core/client.h"
+#include "swbfo/core/net/link.h"
+#include "swbfo/core/persistence.h"
+#include "swbfo/core/server.h"
+#include "test.h"
+
+using namespace swbfo::core;
+using namespace swbfo::core::net;
+
+namespace {
+
+// Made by web/api/src/crypto.js (signJoinToken) with a key made for this test:
+// account 4242 "Kyle" (admin) and account 7 "Jan", both for "galaxy-1",
+// expiring at 1800000000.
+const char* vector_key = "618bebf2c0c5228bb0935329b71e6c75591e15a8c2e1c10cfd3c9604784966a2";
+const char* vector_admin =
+    "AZIQAAAAAAAAANJJawAAAAAbVWG5WCiF1DuapUyUik0IAQRLeWxlCGdhbGF4eS0xOqXWigT633E3NzvlVUun1pI5ozo1s48UVzoHcKAvPcVUMQVx12"
+    "im2kZIYBD5Jj_9r7OY6uDbQiSIYKb4gXt-BQ";
+const char* vector_player =
+    "AQcAAAAAAAAAANJJawAAAAD8DPk7KBYjLgVn5-kkhmiBAANKYW4IZ2FsYXh5LTE9Fs6wIMj2DXb2wzO6AX7r7OFBawk8XMQUPYcV8R6BouMZZbyG"
+    "QzlEVvmrrwJ2NtgjVWbEpNcgfjVY2LNsiPIP";
+
+uint64_t unix_now() {
+    return uint64_t(
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+}
+
+std::string base64url(const std::vector<uint8_t>& bytes) {
+    static const char* digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string out;
+    uint32_t bits = 0;
+    int count = 0;
+    for (const uint8_t b : bytes) {
+        bits = (bits << 8) | b;
+        count += 8;
+        while (count >= 6) {
+            count -= 6;
+            out += digits[(bits >> count) & 63];
+        }
+    }
+    if (count > 0) {
+        out += digits[(bits << (6 - count)) & 63];
+    }
+    return out;
+}
+
+// The accounts API's signing, in C++, for tokens that expire relative to now.
+struct Signer {
+    uint8_t secret[64];
+    PublicKey key{};
+    uint64_t nonce = 1;
+    Signer() {
+        uint8_t seed[32];
+        for (int i = 0; i < 32; ++i) seed[i] = uint8_t(i * 7 + 3);
+        crypto_ed25519_key_pair(secret, key.data(), seed);
+    }
+    std::string sign(uint64_t account, const std::string& name, const std::string& server, uint64_t expires) {
+        std::vector<uint8_t> body{1};
+        for (int i = 0; i < 8; ++i) body.push_back(uint8_t(account >> (8 * i)));
+        for (int i = 0; i < 8; ++i) body.push_back(uint8_t(expires >> (8 * i)));
+        ++nonce;
+        for (int i = 0; i < 16; ++i) body.push_back(uint8_t(i < 8 ? nonce >> (8 * i) : 0));
+        body.push_back(0);
+        body.push_back(uint8_t(name.size()));
+        body.insert(body.end(), name.begin(), name.end());
+        body.push_back(uint8_t(server.size()));
+        body.insert(body.end(), server.begin(), server.end());
+        uint8_t signature[64];
+        crypto_ed25519_sign(signature, secret, body.data(), body.size());
+        body.insert(body.end(), signature, signature + 64);
+        return base64url(body);
+    }
+};
+
+void test_reading_tokens() {
+    const auto key = parse_public_key(vector_key);
+    CHECK(key.has_value());
+    const auto admin = read_join_token(vector_admin, *key);
+    CHECK(admin && admin->account == 4242 && admin->name == "Kyle" && admin->admin && admin->server == "galaxy-1" &&
+          admin->expires == 1800000000);
+    const auto player = read_join_token(vector_player, *key);
+    CHECK(player && player->account == 7 && player->name == "Jan" && !player->admin);
+    // Another key, or a changed byte, and it's nobody's.
+    PublicKey other = *key;
+    other[0] ^= 1;
+    CHECK(!read_join_token(vector_admin, other));
+    std::string tampered = vector_player;
+    tampered[3] = tampered[3] == 'A' ? 'B' : 'A';
+    CHECK(!read_join_token(tampered, *key));
+    CHECK(!read_join_token("", *key));
+    CHECK(!read_join_token("not base64 at all!", *key));
+    CHECK(!parse_public_key("abc"));
+}
+
+void test_checking_tokens() {
+    const auto key = *parse_public_key(vector_key);
+    JoinTokenCheck check(key, "galaxy-1");
+    const uint64_t before = 1700000000;
+    CHECK(check.check(vector_player, before).token.has_value());
+    CHECK(!check.check(vector_player, before).token.has_value());  // used once already
+    CHECK(check.check(vector_player, before, true).token.has_value());  // an expected arrival
+    CHECK(!check.check(vector_admin, 1800000001).token.has_value());  // expired
+    CHECK(check.check(vector_admin, 1800000001, true).token.has_value());
+    JoinTokenCheck elsewhere(key, "galaxy-2");
+    const auto refused = elsewhere.check(vector_admin, before);
+    CHECK(!refused.token && refused.refusal.find("another server") != std::string::npos);
+}
+
+void test_server_admits_token_holders() {
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    Signer signer;
+    MemoryCharacterStore store;
+    LoopbackHub hub;
+    const Endpoint server_at{1, 1};
+    LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.auth_key = signer.key;
+    config.server_id = "galaxy-1";
+    GameServer server{server_link, world, config, &store};
+    double now = 0;
+    auto run = [&](std::vector<GameClient*> clients, double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60) {
+            server.update(now);
+            for (GameClient* c : clients) c->update(now);
+        }
+    };
+
+    // No token: refused, with a reason that says how to get one.
+    LoopbackLink none_link{hub, {2, 1}};
+    GameClient none{none_link, world, ClientConfig{.server = server_at, .name = "Kyle"}};
+    run({&none}, 0.5);
+    CHECK(none.status() == GameClient::Status::refused);
+    CHECK(none.refusal().find("launcher") != std::string::npos);
+
+    // A token for another server: refused.
+    LoopbackLink wrong_link{hub, {3, 1}};
+    ClientConfig wrong_config{.server = server_at, .name = "Kyle"};
+    wrong_config.join_token = signer.sign(4242, "Kyle", "galaxy-2", unix_now() + 600);
+    GameClient wrong{wrong_link, world, wrong_config};
+    run({&wrong}, 0.5);
+    CHECK(wrong.status() == GameClient::Status::refused);
+
+    // A good one: in, and the new character is the account's.
+    LoopbackLink kyle_link{hub, {4, 1}};
+    ClientConfig kyle_config{.server = server_at, .name = "Kyle"};
+    kyle_config.join_token = signer.sign(4242, "Kyle", "galaxy-1", unix_now() + 600);
+    GameClient kyle{kyle_link, world, kyle_config};
+    run({&kyle}, 0.5);
+    CHECK(kyle.status() == GameClient::Status::connected);
+    const auto saved = store.find_by_name("Kyle");
+    CHECK(saved && store.get_extra(saved->id, "account") == "4242");
+
+    // Another account can't take Kyle's character, even with a good token.
+    kyle.disconnect();
+    run({&kyle}, 0.5);
+    LoopbackLink thief_link{hub, {5, 1}};
+    ClientConfig thief_config{.server = server_at, .name = "Kyle"};
+    thief_config.join_token = signer.sign(7, "Jan", "galaxy-1", unix_now() + 600);
+    GameClient thief{thief_link, world, thief_config};
+    run({&thief}, 0.5);
+    CHECK(thief.status() == GameClient::Status::refused);
+    CHECK(thief.refusal().find("another account") != std::string::npos);
+
+    // Kyle comes back later (from a battle, say) with the same, now spent
+    // token: let back in, being the account that joined as Kyle.
+    LoopbackLink back_link{hub, {6, 1}};
+    GameClient back{back_link, world, kyle_config};
+    run({&back}, 0.5);
+    CHECK(back.status() == GameClient::Status::connected);
+}
+
+} // namespace
+
+int main() {
+    test_reading_tokens();
+    test_checking_tokens();
+    test_server_admits_token_holders();
+    return swbfo::test::finish("auth_test");
+}

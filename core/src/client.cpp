@@ -306,7 +306,7 @@ void GameClient::update(double now) {
         return;
     }
     if (status_ == Status::connecting && now - last_hello_ >= config_.hello_interval) {
-        link_.send(config_.server, net::encode(net::Hello{config_.name, config_.ticket, int8_t(config_.team)}));
+        link_.send(config_.server, net::encode(net::Hello{config_.name, config_.ticket, int8_t(config_.team), config_.join_token}));
         last_hello_ = now;
     }
     if (status_ == Status::connected && spawn_request_ && self_.life == Life::waiting &&

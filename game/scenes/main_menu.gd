@@ -55,6 +55,9 @@ var _join_screen: Control
 # `-- --connect <host[:port]>` on the command line sets it for every launch.
 var _join_address := ""
 var _connect_address := ""
+# `-- --token-file <path>`: the join token the launcher got for that server
+# (docs/BACKEND.md); sent when joining it.
+var _join_token := ""
 
 
 func _ready() -> void:
@@ -66,6 +69,9 @@ func _ready() -> void:
 	_audio.apply_volumes(_settings)
 	var args := OS.get_cmdline_user_args()
 	var connect_at := args.find("--connect")
+	var token_at := args.find("--token-file")
+	if token_at >= 0 and token_at + 1 < args.size():
+		_join_token = FileAccess.get_file_as_string(args[token_at + 1]).strip_edges()
 	if connect_at >= 0 and connect_at + 1 < args.size():
 		_connect_address = resolve_server(args[connect_at + 1])
 		if _connect_address == "":
@@ -325,6 +331,8 @@ func _launch_character(record: Dictionary) -> void:
 		GameSession.pending_config.erase("host")
 		GameSession.pending_config.erase("db")
 		GameSession.pending_config["server"] = _join_address
+		if _join_token != "":
+			GameSession.pending_config["join_token"] = _join_token
 		subtitle = "Joining %s as %s..." % [_join_address, char_name]
 	LoadingScreen.pending = {
 		"title": "MOS EISLEY, TATOOINE",
