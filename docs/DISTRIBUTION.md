@@ -124,8 +124,8 @@ channels/<channel>/latest.json.sig         Ed25519 signature of latest.json (hex
 channels/<channel>/<version>.json(.sig)    kept for rollback
 ```
 
-- **One Worker, two buckets** ([`tools/release/worker`](../tools/release/worker)). `swm-public` holds `stable` (no game assets): `GET /public/<key>`, open to anyone. `swm-private` holds `portable`: `GET /private/<key>` only with the `PORTABLE_TOKEN` secret as a bearer token. Uploads (`PUT`) and blob listings need the `PUBLISH_TOKEN` secret. Only `channels/...` and `blobs/...` keys exist; tokens are compared in constant time. The Worker runs on `workers.dev` for now, and `launcher.cfg`'s `url` names it, so moving to a real domain later is a config change.
-- **Signing.** The launcher embeds an Ed25519 public key ([`launcher/release_key.h`](../launcher/release_key.h), [Monocypher](https://monocypher.org), CC0/BSD) and refuses any manifest that doesn't verify, so a compromised bucket, Worker or token can't push code. `swbfo_sign keygen` made the key; the secret is in `%USERPROFILE%\.swm\release_ed25519.key`, outside the repo. **Back it up**: losing it means shipping a new launcher by hand to every player.
+- **One Worker, two buckets** ([`tools/release/worker`](../tools/release/worker)). `swbfo-public` holds `stable` (no game assets): `GET /public/<key>`, open to anyone. `swbfo-private` holds `portable`: `GET /private/<key>` only with the `PORTABLE_TOKEN` secret as a bearer token. Uploads (`PUT`) and blob listings need the `PUBLISH_TOKEN` secret. Only `channels/...` and `blobs/...` keys exist; tokens are compared in constant time. The Worker runs on `workers.dev` for now, and `launcher.cfg`'s `url` names it, so moving to a real domain later is a config change.
+- **Signing.** The launcher embeds an Ed25519 public key ([`launcher/release_key.h`](../launcher/release_key.h), [Monocypher](https://monocypher.org), CC0/BSD) and refuses any manifest that doesn't verify, so a compromised bucket, Worker or token can't push code. `swbfo_sign keygen` made the key; the secret is in `%USERPROFILE%\.swbfo\release_ed25519.key`, outside the repo. **Back it up**: losing it means shipping a new launcher by hand to every player.
 - **Downloads** use WinHTTP, eight at a time. Hashing uses BCrypt's SHA-256. A file is downloaded only if its hash differs from what's installed (`state/installed.json`, the last applied manifest). Downloads go to `state/staging/`, are verified, then copied into place; files the new manifest drops are deleted. Files no manifest ever listed (extracted assets, saves) are never touched.
 - **Launcher self-update.** The running exe renames itself to `launcher.old.exe` (Windows allows renaming a running exe), the new file moves into place, and the new launcher starts and carries on. `min_launcher` makes an older launcher stop instead of installing what it can't handle.
 - **Publishing**: `tools/release/publish.py --stage <dir> --channel stable|portable --version <v>`. It hashes the staged files, asks the Worker which blobs exist, uploads the missing ones, signs the manifest with `swbfo_sign`, and uploads it last (the launcher retries once if it catches the manifest and signature mid-change). `portable` adds `game/imported_assets/`. It also writes the channel's bootstrap zip: `launcher.exe` + `launcher.cfg` (+ `portable.flag`).
@@ -136,15 +136,15 @@ channels/<channel>/<version>.json(.sig)    kept for rollback
 #### Releasing
 
 ```powershell
-cmake --build E:\swm_build\release --config Release --target swbfo_godot bf2tool swgtool swbfo_extract launcher swbfo_sign
-python -I tools\release\stage.py --out E:\swm_stage\player              # + --assets for portable
-$env:SWBFO_PUBLISH_TOKEN = "<publish token>"; $env:SWBFO_UPDATE_URL = "https://swm-updates.<account>.workers.dev"
-python -I tools\release\publish.py --stage E:\swm_stage\player --channel stable --version 2026.11.28.1
+cmake --build E:\swbfo_build\release --config Release --target swbfo_godot bf2tool swgtool swbfo_extract launcher swbfo_sign
+python -I tools\release\stage.py --out E:\swbfo_stage\player              # + --assets for portable
+$env:SWBFO_PUBLISH_TOKEN = "<publish token>"; $env:SWBFO_UPDATE_URL = "https://swbfo-updates.<account>.workers.dev"
+python -I tools\release\publish.py --stage E:\swbfo_stage\player --channel stable --version 2026.11.28.1
 ```
 
-`E:\swm_build\release` is a CMake build dir configured with `-DGODOTCPP_TARGET=template_release`. One-time Cloudflare setup: `npx wrangler login`, `npx wrangler r2 bucket create swm-public` and `swm-private`, then in `tools/release/worker`: `npx wrangler secret put PUBLISH_TOKEN`, `npx wrangler secret put PORTABLE_TOKEN`, `npx wrangler deploy`.
+`E:\swbfo_build\release` is a CMake build dir configured with `-DGODOTCPP_TARGET=template_release`. One-time Cloudflare setup: `npx wrangler login`, `npx wrangler r2 bucket create swbfo-public` and `swbfo-private`, then in `tools/release/worker`: `npx wrangler secret put PUBLISH_TOKEN`, `npx wrangler secret put PORTABLE_TOKEN`, `npx wrangler deploy`.
 
-Deployed 2026-11-28 (tokens in `%USERPROFILE%\.swm\`, beside the signing key). First releases, both `2026.11.28.1`: `stable` (558 files, 117 MB) and `portable` (33,585 files, 5.3 GB in 15,008 unique blobs). Bootstrapping each from its zip into an empty folder over the internet installed every file with a matching hash; the portable install took 9.5 minutes.
+Deployed 2026-11-28 (tokens in `%USERPROFILE%\.swbfo\`, beside the signing key). First releases, both `2026.11.28.1`: `stable` (558 files, 117 MB) and `portable` (33,585 files, 5.3 GB in 15,008 unique blobs). Bootstrapping each from its zip into an empty folder over the internet installed every file with a matching hash; the portable install took 9.5 minutes.
 
 ### 8. The portable build
 

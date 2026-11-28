@@ -52,7 +52,7 @@ std::string sha256_hex(const std::string& data);
 std::string sha256_file(const std::filesystem::path& file);  // empty if unreadable
 
 struct Remote {
-    std::string base_url;  // e.g. https://pub-....r2.dev or https://swm-private.<account>.workers.dev
+    std::string base_url;  // e.g. https://pub-....r2.dev or https://swbfo-private.<account>.workers.dev
     std::string channel;   // stable, portable
     std::string token;     // bearer token for the private channel, or empty
     std::string manifest_url() const { return base_url + "/channels/" + channel + "/latest.json"; }

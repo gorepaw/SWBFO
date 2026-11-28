@@ -1,6 +1,6 @@
 """Assemble the installed layout of the game in a staging folder (docs/DISTRIBUTION.md).
 
-  python -I tools/release/stage.py --out E:\\swm_stage [--assets]
+  python -I tools/release/stage.py --out E:\\swbfo_stage [--assets]
 
 The game ships as a loose Godot project: a release template that finds no .pck
 loads project.godot from its own folder (release templates take no --path and
@@ -84,7 +84,7 @@ def main():
     ap.add_argument("--out", required=True, help="staging folder (emptied first)")
     ap.add_argument("--godot", default=r"E:\godot\godot-4.7.2", help="Godot source with bin/ built")
     ap.add_argument("--terrain3d", default=r"E:\godot\terrain3d-1.1.0", help="Terrain3D source, built")
-    ap.add_argument("--build", default=r"E:\swm_build\release",
+    ap.add_argument("--build", default=r"E:\swbfo_build\release",
                     help="CMake build dir configured with -DGODOTCPP_TARGET=template_release")
     ap.add_argument("--assets", action="store_true", help="also copy game/imported_assets (portable build)")
     ap.add_argument("--bf2", help="Battlefront II's _lvl_pc, for emitting the recipe (default: the Steam install's)")

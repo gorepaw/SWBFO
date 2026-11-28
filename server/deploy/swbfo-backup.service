@@ -5,12 +5,12 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=swm
-Group=swm
-ExecStart=/opt/swm/current/bin/swm-backup
+User=swbfo
+Group=swbfo
+ExecStart=/opt/swbfo/current/bin/swbfo-backup
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/swm
+ReadWritePaths=/var/lib/swbfo
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

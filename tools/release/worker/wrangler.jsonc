@@ -3,7 +3,7 @@
   // Secrets: npx wrangler secret put PUBLISH_TOKEN / PORTABLE_TOKEN / BACKUP_TOKEN,
   // and for the usage guard (src/guard.js) CF_ACCOUNT_ID / CF_ANALYTICS_TOKEN.
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "swm-updates",
+  "name": "swbfo-updates",
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
@@ -14,11 +14,11 @@
   "triggers": { "crons": ["*/10 * * * *"] },
   "r2_buckets": [
     // The player build's channel (no game assets).
-    { "binding": "PUBLIC", "bucket_name": "swm-public" },
+    { "binding": "PUBLIC", "bucket_name": "swbfo-public" },
     // The portable build's channel: holds game assets, never public. Also the
     // usage guard's verdict (guard/state.json, not servable).
-    { "binding": "PRIVATE", "bucket_name": "swm-private" },
+    { "binding": "PRIVATE", "bucket_name": "swbfo-private" },
     // The game server's database backups: write-only for the server.
-    { "binding": "BACKUPS", "bucket_name": "swm-backups" }
+    { "binding": "BACKUPS", "bucket_name": "swbfo-backups" }
   ]
 }

@@ -586,7 +586,7 @@ void test_use_steps() {
 
 // Legacy 1c: a choice of rewards; the quest is done when one is chosen.
 void test_reward_choice() {
-    const auto dir = std::filesystem::temp_directory_path() / "swm_choice_quests";
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_choice_quests";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     const auto load = [&](const std::string& text) {

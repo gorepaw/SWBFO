@@ -5,7 +5,7 @@
 
 Uploads `git archive <ref>`, then runs that commit's
 server/deploy/deploy_remote.sh on the server over SSH: an incremental build,
-a new release in /opt/swm/releases, `current` switched to it, the galaxy
+a new release in /opt/swbfo/releases, `current` switched to it, the galaxy
 restarted (it saves everyone first) and joined with swbfo_probe; if that fails,
 the previous release comes back. Builds from the commit, never from
 uncommitted changes.
@@ -14,7 +14,7 @@ uncommitted changes.
 (server_assets.py), for the first deploy or after re-exporting.
 
 The host comes from --host or SWBFO_SERVER_HOST; SSH uses --key (default
-~/.ssh/swm_vps_ed25519) as --user (default ops).
+~/.ssh/swbfo_vps_ed25519) as --user (default ops).
 """
 import argparse
 import os
@@ -35,7 +35,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--host", default=os.environ.get("SWBFO_SERVER_HOST"), help="the server's address")
     ap.add_argument("--user", default="ops")
-    ap.add_argument("--key", default=os.path.join(os.path.expanduser("~"), ".ssh", "swm_vps_ed25519"))
+    ap.add_argument("--key", default=os.path.join(os.path.expanduser("~"), ".ssh", "swbfo_vps_ed25519"))
     ap.add_argument("--ref", default="HEAD", help="the commit to deploy")
     ap.add_argument("--assets", help="imported_assets to upload the server's part of")
     args = ap.parse_args()

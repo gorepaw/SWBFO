@@ -1,8 +1,8 @@
 """Publish a staged build to a release channel on the update server (docs/DISTRIBUTION.md).
 
   set SWBFO_PUBLISH_TOKEN=...
-  python -I tools/release/publish.py --stage E:\\swm_stage\\player --channel stable --version 2026.11.28.1
-  python -I tools/release/publish.py --stage E:\\swm_stage\\portable --channel portable --version ...
+  python -I tools/release/publish.py --stage E:\\swbfo_stage\\player --channel stable --version 2026.11.28.1
+  python -I tools/release/publish.py --stage E:\\swbfo_stage\\portable --channel portable --version ...
 
 stable    the player build: game, tools, recipe, launcher; never imported_assets.
           Served from the Worker's /public area.
@@ -29,8 +29,8 @@ import zipfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_URL = os.environ.get("SWBFO_UPDATE_URL", "")
-DEFAULT_KEY = os.path.join(os.path.expanduser("~"), ".swm", "release_ed25519.key")
-DEFAULT_SIGN = r"E:\swm_build\release\launcher\Release\swbfo_sign.exe"
+DEFAULT_KEY = os.path.join(os.path.expanduser("~"), ".swbfo", "release_ed25519.key")
+DEFAULT_SIGN = r"E:\swbfo_build\release\launcher\Release\swbfo_sign.exe"
 AREAS = {"stable": "public", "portable": "private"}
 
 # Never published: per-install state, local databases, the bootstrap-only files.

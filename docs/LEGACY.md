@@ -15,7 +15,7 @@ These are the user's choices (2026-11-28):
 
 The Legacy came out after *The Total Experience*, so its quest tables aren't in our Galaxies files. The encrypted Restoration archives and the leaked server source are off-limits. So the port is rebuilt from walkthroughs: SWGAide's 18-part *NGE Legacy Quest Guide*, its Jabba's Theme Park page, and swgr.org.
 
-A full inventory, quest by quest, is kept **outside the repo** because it's compiled from a third-party guide. It has every quest's giver, steps, coordinates (in Galaxies coordinates, like our `Position =`) and rewards, with the guide's typos marked. It lives in `E:\swm_work\legacy\`:
+A full inventory, quest by quest, is kept **outside the repo** because it's compiled from a third-party guide. It has every quest's giver, steps, coordinates (in Galaxies coordinates, like our `Position =`) and rewards, with the guide's typos marked. It lives in `E:\swbfo_work\legacy\`:
 
 - `README.md`
 - `tatooine.md`
@@ -92,7 +92,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
    - [ ] 1d. `battle` steps and Skip.
    - [ ] 1e. The special mechanics, each when its content comes up.
 2. **Sites and data checks**
-   - [x] Check every site against the *Total Experience* snapshots. The checker is `E:\swm_work\legacy\site_check.py` and writes `sites.md` next to it. Results, 2026-11-28, for 97 sites:
+   - [x] Check every site against the *Total Experience* snapshots. The checker is `E:\swbfo_work\legacy\site_check.py` and writes `sites.md` next to it. Results, 2026-11-28, for 97 sites:
      - **About 14 exist as the Legacy's site.**
        - 9 interiors: Jabba's palace, Theed palace, the Squill cave, Lok's droid-engineer cave, Coronet's Capitol, the Wayfar and Moenia cantinas, Tosche Station, the hermit's house.
        - About 5 outdoor spots: the krayt skeleton, the Sarlacc, the Lars homestead's harvesters, the Gungan ruins by Boss Nass, a tent camp on Lok.
@@ -104,7 +104,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
      - `rebuild_imported_assets.py` reads `game/hubs/legacy/sites/<planet>.ini`.
      - Tested on Tatooine with the Squill cave, Jabba's palace and a placed small-outpost bunker for Viagon Shinn. All three export with their interiors and doors. The bunker opens only an 11 × 18 m entrance patch; the cave opens about 1,300 m² over its shallow parts (still to be checked in game).
    - [ ] **Every Legacy site in the export.** The site files are written: 74 sites on Tatooine, Naboo, Corellia, Talus, Rori and Lok, 67 of them with placed objects.
-     - They come from a generator kept with the inventory (`E:\swm_work\legacy\make_sites.py`), which picks templates by size (see the inventory README) and reports each placement's terrain.
+     - They come from a generator kept with the inventory (`E:\swbfo_work\legacy\make_sites.py`), which picks templates by size (see the inventory README) and reports each placement's terrain.
      - A building or bunker on more than 6 m of relief moves to the flattest spot within 80 m, at least 25 m from the site's other buildings. Galaxies flattened the ground under its points of interest; our bake keeps the terrain as it was. Quest steps inside a site get positions from our placed building, not the guide's.
      - Caves stay where the guide puts them, in their hillsides. So do small props.
      - Camps aren't placed: Galaxies' camp templates name no model (its server assembled them from props), so camps are our bandit-camp spawns, with props later if wanted.

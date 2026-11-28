@@ -1,5 +1,5 @@
 {
-  "name": "swm-updates",
+  "name": "swbfo-updates",
   "private": true,
   "description": "The update server (docs/DISTRIBUTION.md)",
   "scripts": {

@@ -2,7 +2,7 @@
 publish.py and the launcher without Cloudflare. Same routes and tokens; the
 buckets are folders.
 
-  python -I tools/release/local_server.py --root E:\\swm_build\\fake_r2 --port 8787 \\
+  python -I tools/release/local_server.py --root E:\\swbfo_build\\fake_r2 --port 8787 \\
       --publish-token test-publish --portable-token test-portable
 
 Then publish.py --url http://127.0.0.1:8787, and a launcher.cfg url of
