@@ -180,7 +180,19 @@ A licence at 1; no buttons. Artisan terminals take Weaponsmith crafting orders (
 
 A grenade is gear, not a consumable: Ammo Press's second one is worth its sale price or an order.
 
-Crafting not yet given its own (Armorsmith, Tailor, Chef, Architect):
+#### Armorsmith
+
+A licence at 1; no buttons. The same crafting keys as the Weaponsmith's from 45 on, under its own names; its own at 25 is Shield Specialist. Artisan terminals take its crafting orders (armor and shields sometimes at a Mk or Fine or better) and offer its supply runs, armor and shields perhaps to a faction terminal.
+
+| Level | A | B |
+|---|---|---|
+| 1 | **Armor Experimentation**: better grades (`grade` 0.15) | **Thrifty Plating**: 20% fewer materials (`materials`) |
+| 25 | **Shield Specialist**: Deflector Shields come out a grade better, never Legendary (`shield_grade`, `raise_grade_odds`) | **Contract Armorer**: orders and supply runs pay 50% more (`order_pay`) |
+| 45 | **Armorer's Modules**: each module's pull on the grade counts twice (`module_grade`) | **Efficient Forging**: each Mk takes 15% more materials, not 25% (`mark_cost` 0.1) |
+| 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Production Line**: 25% chance of one more (`extra_item`) |
+| 85 | **Masterwork Armor**: Exceptional twice as likely (`exceptional`) | **Ahead of the Curve**: one Mk above your level, Mk X from 90 (`mark_above`) |
+
+Crafting not yet given its own (Tailor, Chef, Architect):
 
 | Level | A | B |
 |---|---|---|

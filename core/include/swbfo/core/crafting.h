@@ -128,6 +128,10 @@ struct ExperimentOdds {
     double fine = 0.20;
     double exceptional = 0.05;
 };
+// The odds `steps` grades better (an Armorsmith's Shield Specialist: Flawed
+// becomes Standard, ..., Fine and Exceptional both Exceptional; a craft never
+// makes Legendary).
+ExperimentOdds raise_grade_odds(ExperimentOdds odds, int steps);
 
 struct CraftPreview {
     double material_score = 0.5;  // 0..1: its materials' stats, as its schematic weighs them

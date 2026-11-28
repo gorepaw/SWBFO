@@ -2513,17 +2513,19 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             made.erase(made.begin() + std::ptrdiff_t(k));
         }
         // A supply run: a few of what one of them makes, carried to another
-        // town's artisan terminal on this planet (weapons perhaps to a faction's
-        // terminal, one whose side doesn't hate you), paid by the distance.
+        // town's artisan terminal on this planet (weapons, armor and shields
+        // perhaps to a faction's terminal, one whose side doesn't hate you),
+        // paid by the distance.
         if (!makeable.empty()) {
             const SchematicDef& s = *makeable[size_t(random_unit() * double(makeable.size())) % makeable.size()];
             const ItemDef* def = config_.catalog->find(s.output_item);
-            const bool weapon = def != nullptr && def->kind == ItemKind::weapon;
+            const bool military = def != nullptr && (def->kind == ItemKind::weapon || def->kind == ItemKind::armor ||
+                                                     def->kind == ItemKind::deflector_shield);
             const TownArea* here = town_at(t.position);
             std::vector<const net::MissionTerminal*> dests;
             for (const net::MissionTerminal& o : mission_terminals_) {
                 const bool garrison = o.kind == "imperial" || o.kind == "rebel";
-                if (&o == &t || (o.kind != "artisan" && !(garrison && weapon))) continue;
+                if (&o == &t || (o.kind != "artisan" && !(garrison && military))) continue;
                 if (flat_distance(o.position, t.position) < supply_run_distance || (here && town_at(o.position) == here)) {
                     continue;
                 }

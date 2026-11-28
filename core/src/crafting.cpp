@@ -151,6 +151,13 @@ bool item_takes_marks(const ItemDef& def) {
     return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield;
 }
 
+ExperimentOdds raise_grade_odds(ExperimentOdds odds, int steps) {
+    for (int i = 0; i < steps; ++i) {
+        odds = {0.0, odds.flawed, odds.standard, odds.fine + odds.exceptional};
+    }
+    return odds;
+}
+
 int craft_max_mark(int crafter_level, int above) {
     return std::clamp(crafter_level / 10 + std::max(0, above), 0, max_mark);
 }

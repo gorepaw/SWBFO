@@ -590,10 +590,14 @@ godot::Dictionary SwbfoCharacterStore::preview_craft(const godot::String& schema
     const auto bonus = [&](const char* key) {
         return core::perk_bonus(professions_, std::span<const std::string>(known), key);
     };
-    const core::CraftPreview p = crafting_.preview_craft(
+    core::CraftPreview p = crafting_.preview_craft(
         *s, rids, int(enhancement_count), int(crafter_level), uint8_t(std::clamp<int64_t>(focus_pct, 0, 100)),
         bonus("grade") + core::module_grade_step * double(std::clamp<int64_t>(enhancement_count, 0, 2)) * bonus("module_grade"),
         1.0 + bonus("exceptional"), std::clamp(1.0 - bonus("focus_cost"), 0.0, 1.0));
+    // (Shield Specialist: a Deflector Shield a grade better.)
+    if (const core::ItemDef* out = catalog_.find(s->output_item); out && out->kind == core::ItemKind::deflector_shield) {
+        p.odds = core::raise_grade_odds(p.odds, int(std::lround(bonus("shield_grade"))));
+    }
     out["material_score"] = p.material_score;
     out["material_mult"] = p.material_mult;
     out["flawed"] = p.odds.flawed;

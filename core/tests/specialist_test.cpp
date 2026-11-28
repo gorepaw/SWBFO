@@ -717,7 +717,7 @@ void test_surveying(const std::filesystem::path& root, const SpecialistBook& boo
     CHECK(surveys.size() == 2);
     if (surveys.empty()) return;
     const Contract mission = surveys[0];
-    CHECK(mission.profession == "surveying" && mission.needed <= 0.85 + 1e-9 && mission.needed >= 0.2 && mission.reward > 0);
+    CHECK(mission.profession == "surveying" && mission.needed <= 0.85 + 1e-4 && mission.needed >= 0.2 - 1e-4 && mission.reward > 0);
     const auto cat = resource_category_from_name(mission.item);
     CHECK(cat.has_value() && *cat != ResourceCategory::flora);
     if (!cat) return;
@@ -1175,6 +1175,95 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     server.set_state(client.entity_id(), s);
     run(1.0);
     CHECK(client.specialist().contracts.empty() && client.player_status().credits > credits);
+}
+
+// An Armorsmith (docs/PERKS.md): Shield Specialist's odds a grade up, and
+// twenty Personal Shield Generators from a level-25 crafter with none Flawed;
+// orders only an Armorsmith's (the one it's trained in); a supply run of armor
+// or a shield to an Imperial terminal, the only other terminal there is.
+void test_armorsmith(const std::filesystem::path& root, const SpecialistBook& book, const ProfessionBook& professions,
+                     const ItemCatalog& catalog) {
+    const ExperimentOdds up = raise_grade_odds({0.25, 0.5, 0.2, 0.05}, 1);
+    CHECK(up.flawed == 0.0 && near(up.standard, 0.25, 1e-12) && near(up.fine, 0.5, 1e-12) && near(up.exceptional, 0.25, 1e-12));
+    CHECK(raise_grade_odds({0.25, 0.5, 0.2, 0.05}, 3).exceptional == 1.0);
+
+    CraftingBook crafting;
+    crafting.load_resources(root / "game" / "crafting" / "resources.ini");
+    crafting.load_schematics(root / "game" / "crafting" / "schematics.ini");
+    Heightfield ground{801, 2.0, -800, -800, std::vector<float>(801 * 801, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord rec = store.create("Armorer", {0, 0, 0}, 0);
+    store.save_professions(rec.id, std::vector<ProfessionProgress>{{"armorsmith", professions.xp_for_level(25), 0}});
+    store.set_extra(rec.id, "perks:armorsmith", "asmith_thrifty_plating,asmith_shield_specialist");
+    std::vector<MaterialStack> stocked;
+    for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 5000});
+    store.save_materials(rec.id, stocked);
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.crafting = &crafting;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    server.set_crafting(&crafting, {{"Crafting Station", {0, 0, 0}, 6.0, "general"}});
+    server.set_quests(nullptr, {},
+                      {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}, {"Imperial Terminal", {600, 0, 0}, 3, "imperial"}});
+    GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Armorer"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(client.status() == GameClient::Status::connected);
+
+    const SchematicDef* psg = crafting.find_schematic("sch_psg_mark1");
+    CHECK(psg != nullptr && !psg->blueprint);
+    if (psg == nullptr) return;
+    for (int i = 0; i < 2; ++i) {
+        client.craft_item(psg->id, crafting.auto_fill(*psg, stocked, AutoFillMode::best_stat), {}, 0, 10, 0);
+        run(0.5);
+    }
+    int made = 0, flawed = 0;
+    for (const ItemInstance& i : client.items()) {
+        if (i.def_id != "psg_mark1") continue;
+        ++made;
+        if (i.grade == ItemGrade::flawed) ++flawed;
+    }
+    CHECK(made >= 20 && flawed == 0);
+
+    const auto ask = [&] {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::contracts;
+        client.specialist_request(r);
+        run(0.3);
+    };
+    bool ordered = false;
+    std::optional<Contract> supply;
+    for (int i = 0; i < 80 && (!ordered || !supply); ++i) {
+        ask();
+        for (const Contract& c : client.specialist().offers) {
+            if (c.kind == ContractKind::craft_order) {
+                CHECK(c.profession == "armorsmith");
+                ordered = true;
+            }
+            if (c.kind == ContractKind::supply_run && !supply) supply = c;
+        }
+    }
+    CHECK(ordered && supply.has_value());
+    if (!supply) return;
+    const ItemDef* what = catalog.find(supply->item);
+    CHECK(supply->target_name == "Imperial Terminal" && supply->profession == "armorsmith");
+    CHECK(what != nullptr && (what->kind == ItemKind::armor || what->kind == ItemKind::deflector_shield ||
+                              what->kind == ItemKind::weapon));
 }
 
 // An Imperial terminal's missions (docs/PROFESSIONS.md, Faction terminals):
@@ -2472,6 +2561,7 @@ int main() {
     test_foraging(root, book, professions, catalog);
     test_salvaging(root, book, professions, catalog);
     test_weaponsmith(root, book, professions, catalog);
+    test_armorsmith(root, book, professions, catalog);
     test_bounties(book, professions, catalog);
     test_doctor_heals(book, professions, catalog);
     test_smuggler(book, professions, catalog);

@@ -419,7 +419,7 @@ struct Contract {
 // order's: each item's, its tier its schematic's level / 25 + 1).
 // The crafting professions artisan terminals take orders and supply runs
 // for (every one, one day).
-inline constexpr std::array<std::string_view, 2> artisan_order_professions{"doctor", "weaponsmith"};
+inline constexpr std::array<std::string_view, 3> artisan_order_professions{"doctor", "weaponsmith", "armorsmith"};
 // A supply run's destination is this far at least (another town's terminal).
 inline constexpr double supply_run_distance = 300;
 // How far from its terminal a survey mission's extraction must be.

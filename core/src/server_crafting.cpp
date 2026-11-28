@@ -720,10 +720,14 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                                     has_grant(*config_.professions, client.professions, "doctor", "pharmacologist");
         const int modules = std::min(2, int(enh_ids.size()) + (pharmacologist ? 1 : 0));
         // (A Gunsmith's Modules: each module's pull on the grade counts again.)
-        const CraftPreview preview = book.preview_craft(*sch, req.resource_ids, modules, lv, uint8_t(focus),
-                                                        bonus("grade") + (speeder_mechanic ? 0.15 : 0.0) +
-                                                            module_grade_step * double(modules) * bonus("module_grade"),
-                                                        1.0 + bonus("exceptional"), focus_scale);
+        CraftPreview preview = book.preview_craft(*sch, req.resource_ids, modules, lv, uint8_t(focus),
+                                                  bonus("grade") + (speeder_mechanic ? 0.15 : 0.0) +
+                                                      module_grade_step * double(modules) * bonus("module_grade"),
+                                                  1.0 + bonus("exceptional"), focus_scale);
+        // (An Armorsmith's Shield Specialist: a Deflector Shield a grade better.)
+        if (out_def != nullptr && out_def->kind == ItemKind::deflector_shield) {
+            preview.odds = raise_grade_odds(preview.odds, int(std::lround(bonus("shield_grade"))));
+        }
         // (A Bio-Engineer's Tissue Culture: tissues and additives two at a time.)
         const bool culture = (sch->output_item == "bio_tissue_organic" || sch->output_item == "bio_stim_additive") &&
                              config_.professions != nullptr &&
