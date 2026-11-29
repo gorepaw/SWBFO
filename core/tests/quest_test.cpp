@@ -1565,7 +1565,7 @@ void test_group_rewards() {
     CHECK(catalog.find("bp_wp_melee_rsf_sword") && catalog.find("bp_wp_melee_rsf_sword")->town == "group:rsf");
 
     // Every shipped Reputation and Rank names a group (and a rank of its).
-    for (const char* file : {"tatooine.ini", "naboo.ini", "corellia.ini"}) {
+    for (const char* file : {"tatooine.ini", "naboo.ini", "corellia.ini", "talus.ini"}) {
         QuestBook book;
         book.load(root / "game" / "hubs" / "legacy" / "quests" / file);
         for (const QuestDef& def : book.quests()) {
@@ -1589,7 +1589,7 @@ void test_group_rewards() {
             const QuestDef* catch_him = book.find("legacy_3_catch_escaped_murderer");
             CHECK(catch_him && catch_him->reward.ranks == (std::vector<std::pair<std::string, std::string>>{
                                                              {"rsf", "Lieutenant"}}));
-        } else {
+        } else if (std::string(file) == "corellia.ini") {
             int64_t corsec = 0;
             for (const QuestDef& def : book.quests()) {
                 for (const auto& [id, amount] : def.reward.reputation) corsec += id == "corsec" ? amount : 0;
@@ -1987,6 +1987,33 @@ void test_corellia_quests() {
     }
 }
 
+// Talus's quests (Dearic's hub loads the planet's towns and every Legacy
+// file): Part 13, the Selonians and the smuggler base. The Elite Council
+// names Travel to Talus as Next; Finding a Weakness starts the den mates'
+// three quests at once, and the Den Mother needs all three.
+void test_talus_quests() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    const HubConfig hub = load_hub(root / "game" / "hubs" / "dearic.ini");
+    check_planet_quests(hub, catalog, "talus");
+    CHECK(hub.quests.find("legacy_12_elite_council")->next == std::vector<std::string>{"legacy_13_travel_to_talus"});
+    const QuestDef* weakness = hub.quests.find("legacy_13_finding_weakness");
+    CHECK(weakness != nullptr && weakness->next.size() == 3);
+    const QuestDef* mother = hub.quests.find("legacy_13_den_mother");
+    CHECK(mother != nullptr && mother->prerequisites.size() == 3);
+    std::vector<QuestProgress> den = {{"legacy_13_finding_weakness", 7, 0, true}};
+    for (const std::string& mate : weakness->next) {
+        const QuestDef* def = hub.quests.find(mate);
+        CHECK(def != nullptr && def->next == std::vector<std::string>{"legacy_13_den_mother"});
+        CHECK(!hub.quests.open_to(*mother, den));
+        den.push_back({mate, 1, 0, true});
+    }
+    CHECK(hub.quests.open_to(*mother, den));
+    const QuestDef* missing = hub.quests.find("legacy_13_gather_missing");
+    CHECK(missing != nullptr && missing->steps[1].spots.size() == 3 && missing->steps[1].spot_heights);
+}
+
 int main() {
     test_book_steps();
     test_missions();
@@ -1994,6 +2021,7 @@ int main() {
     test_tatooine_quests();
     test_naboo_quests();
     test_corellia_quests();
+    test_talus_quests();
     test_server_quest();
     test_legacy_book();
     test_server_chain();
