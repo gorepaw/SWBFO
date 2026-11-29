@@ -1925,6 +1925,22 @@ void test_corellia_quests() {
     CHECK(rescue != nullptr && rescue->steps[0].count == 3 && rescue->steps[1].spots.size() == 3 &&
           rescue->steps[1].spot_heights && rescue->steps[2].npc == "Ilyamo");
     CHECK(hub.quests.find("legacy_9_final_reckoning")->reward.choices.size() == 3);
+    // Part 10: Final Reckoning hands on to Tyrena's captives; the slave
+    // bunker's main line, and four optional quests from the freed slaves'
+    // camp, open once Kyran is found.
+    CHECK(hub.quests.find("legacy_9_final_reckoning")->next ==
+          std::vector<std::string>{"legacy_10_situation_resolved"});
+    const QuestDef* evidence = hub.quests.find("legacy_10_incriminating_evidence");
+    CHECK(evidence != nullptr && evidence->steps.size() == 15 && evidence->steps.back().npc == "Kyran Silene");
+    for (const QuestStep& step : evidence->steps) {
+        if (step.kind == QuestStepKind::use) CHECK(step.spot_heights);  // all indoors
+    }
+    std::vector<QuestProgress> found_kyran = {{"legacy_10_talk_to_bandor", 5, 0, true}};
+    for (const char* side : {"legacy_10_lost_love", "legacy_10_petty_resolve", "legacy_10_forgotten_child",
+                             "legacy_10_slavemaster"}) {
+        const QuestDef* def = hub.quests.find(side);
+        CHECK(def != nullptr && !def->giver.empty() && def->next.empty() && hub.quests.open_to(*def, found_kyran));
+    }
 }
 
 int main() {
