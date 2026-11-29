@@ -1335,6 +1335,17 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
         const auto known = known_accounts_.find(name);
         const bool expected = arrivals_.contains(name) || known != known_accounts_.end();
         auto checked = token_check_->check(join_token, unix_now, expected);
+        if (!checked.token && !expected) {
+            // The game's one token, spent by another of this account's
+            // characters: a character made after playing one (the launcher
+            // gets a token per launch). That account's holder is back.
+            auto again = token_check_->check(join_token, unix_now, true);
+            if (again.token && std::any_of(known_accounts_.begin(), known_accounts_.end(), [&](const auto& k) {
+                    return k.second.account == again.token->account;
+                })) {
+                checked = std::move(again);
+            }
+        }
         if (!checked.token) {
             return refuse(checked.refusal);
         }

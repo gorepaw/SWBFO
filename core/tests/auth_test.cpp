@@ -185,6 +185,17 @@ void test_server_admits_token_holders() {
     GameClient back{back_link, world, kyle_config};
     run({&back}, 0.5);
     CHECK(back.status() == GameClient::Status::connected);
+
+    // A new character made in the same game (its one token spent): in too,
+    // and the account's.
+    LoopbackLink alt_link{hub, {8, 1}};
+    ClientConfig alt_config = kyle_config;
+    alt_config.name = "Katarn";
+    GameClient alt{alt_link, world, alt_config};
+    run({&back, &alt}, 0.5);
+    CHECK(alt.status() == GameClient::Status::connected);
+    const auto alt_saved = store.find_by_name("Katarn");
+    CHECK(alt_saved && store.get_extra(alt_saved->id, "account") == "4242");
 }
 
 } // namespace
