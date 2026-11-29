@@ -27,6 +27,7 @@
 #include "swg/world_snapshot.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/ini.h"
+#include "swbfo/core/quest.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::swg {
@@ -407,6 +408,68 @@ double plane_height(const std::array<Vec3, 3>& t, double x, double z) {
     return t[0].y - (nx * (x - t[0].x) + nz * (z - t[0].z)) / ny;
 }
 
+// A template as the client keys it: lower case, without "shared_".
+std::string look_key(std::string_view template_name) {
+    std::string path = normalize_path(std::string(template_name));
+    std::transform(path.begin(), path.end(), path.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    const size_t slash = path.rfind('/');
+    const size_t name = slash == std::string::npos ? 0 : slash + 1;
+    if (path.compare(name, 7, "shared_") == 0) path.erase(name, 7);
+    return path;
+}
+
+// The looks of the quest objects a hub's quest files name (their [step]s'
+// Template, each of a ;-separated list): files or folders of .ini files,
+// as its [hub]'s Quests = lines name them. Only steps on this planet (the
+// bake's: a step's Planet, else its quest's; none: any), as the server
+// counts them: the Legacy's quest folder is every planet's.
+std::vector<std::string> quest_looks(const CityExport& city) {
+    std::vector<std::string> out;
+    if (city.hub.empty()) return out;
+    const core::Ini hub = core::Ini::load(city.hub);
+    const core::Ini::Section* main_sec = hub.section("hub");
+    if (main_sec == nullptr) return out;
+    std::vector<std::filesystem::path> files;
+    for (const auto& [key, value] : main_sec->values) {
+        if (key != "Quests") continue;
+        const std::filesystem::path path = city.hub.parent_path() / value;
+        if (std::filesystem::is_directory(path)) {
+            for (const auto& entry : std::filesystem::directory_iterator(path)) {
+                if (entry.is_regular_file() && entry.path().extension() == ".ini") files.push_back(entry.path());
+            }
+        } else if (std::filesystem::exists(path)) {
+            files.push_back(path);
+        }
+    }
+    std::sort(files.begin(), files.end());
+    const std::string planet = core::normalize_planet(city.bake.filename().string());
+    for (const std::filesystem::path& file : files) {
+        const core::Ini quests = core::Ini::load(file);  // (kept: its sections are looped over)
+        std::string quest_planet;
+        for (const core::Ini::Section& section : quests.sections()) {
+            if (section.name == "quest") {
+                quest_planet = core::normalize_planet(section.get("Planet").value_or(""));
+                continue;
+            }
+            if (section.name != "step") continue;
+            const std::string step_planet =
+                section.get("Planet") ? core::normalize_planet(*section.get("Planet")) : quest_planet;
+            if (!step_planet.empty() && step_planet != planet) continue;
+            const std::string list = section.get("Template").value_or("");
+            std::string_view rest = list;
+            while (!rest.empty()) {
+                const size_t semicolon = rest.find(';');
+                std::string one(rest.substr(0, semicolon));
+                one.erase(0, one.find_first_not_of(" \t"));
+                one.erase(one.find_last_not_of(" \t") + 1);
+                if (!one.empty() && std::find(out.begin(), out.end(), one) == out.end()) out.push_back(one);
+                rest = semicolon == std::string_view::npos ? std::string_view() : rest.substr(semicolon + 1);
+            }
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 void export_city(TreLibrary& library, const CityExport& city, std::ostream& log) {
@@ -640,6 +703,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         return found->second.file.empty() ? nullptr : &found->second;
     };
 
+    std::set<std::string> placed_looks;  // look_key of every template placed
     const auto place = [&](const SnapshotNode& node, bool recruiter, int inside, int cell) -> bool {
         SharedObjectTemplate look;
         try {
@@ -692,6 +756,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                p.basis[0], p.basis[1], p.basis[2], p.basis[3], p.basis[4], p.basis[5], p.basis[6],
                                p.basis[7], p.basis[8]);
         ++placed_count;
+        placed_looks.insert(look_key(node.template_name));
         for (const auto* list : {&model.collision.solids, &model.collision.floors, &model.collision.walls}) {
             for (const auto& t : *list) {
                 collision.triangles.push_back({to_core(p.apply(t[0])), to_core(p.apply(t[1])), to_core(p.apply(t[2]))});
@@ -799,7 +864,45 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
             ++doors;
         }
     }
-    objects << "\n  ]\n}\n";
+    objects << "\n  ]";
+    // Quest objects' looks no town places (a datapad, a bomb, a wreck's
+    // engine): their models too, listed by template, for the client to put
+    // where a quest's use step stands one (docs/LEGACY.md, 1b).
+    size_t quest_models = 0;
+    std::vector<std::string> wanted_looks;
+    for (const CityExport& one : per_hub) {
+        for (const std::string& look : quest_looks(one)) {
+            if (std::find(wanted_looks.begin(), wanted_looks.end(), look) == wanted_looks.end()) {
+                wanted_looks.push_back(look);
+            }
+        }
+    }
+    objects << ",\n  \"looks\": [";
+    for (const std::string& look : wanted_looks) {
+        if (placed_looks.contains(look_key(look))) continue;  // a town has it already
+        SharedObjectTemplate shared;
+        try {
+            shared = templates.shared(look);
+        } catch (const std::exception& error) {
+            log << std::format("  quest look {}: {}\n", look, error.what());
+            continue;
+        }
+        const std::string extension = std::filesystem::path(shared.appearance).extension().string();
+        if (!shared.portal_layout.empty() || shared.appearance.empty() ||
+            (extension != ".apt" && extension != ".msh" && extension != ".lod" && extension != ".cmp")) {
+            log << std::format("  quest look {}: not a model ({})\n", look,
+                               shared.portal_layout.empty() ? shared.appearance : shared.portal_layout);
+            continue;
+        }
+        const Model* model = model_for(shared.appearance, false);
+        if (model == nullptr) continue;
+        objects << (quest_models == 0 ? "\n" : ",\n")
+                << std::format("    {{\"template\": \"{}\", \"model\": \"{}\"}}", look, model->file);
+        ++quest_models;
+    }
+    objects << (quest_models == 0 ? "]\n}\n" : "\n  ]\n}\n");
+    log << std::format("{} quest object look(s) named, {} exported for no town has them\n", wanted_looks.size(),
+                       quest_models);
 
     const std::filesystem::path objects_path = city.bake.string() + ".objects.json";
     std::ofstream(objects_path, std::ios::binary) << objects.str();

@@ -1346,6 +1346,11 @@ func _look_model_file(client: Object, look: String) -> String:
 				var key := _template_key(str(object.get("template", "")))
 				if not _look_models.has(key) and str(object.get("model", "")) != "":
 					_look_models[key] = dir.path_join(str(object["model"]))
+			# Quest objects' looks no town places: exported for the quests alone.
+			for listed: Dictionary in parsed.get("looks", []):
+				var key := _template_key(str(listed.get("template", "")))
+				if not _look_models.has(key) and str(listed.get("model", "")) != "":
+					_look_models[key] = dir.path_join(str(listed["model"]))
 	return str(_look_models.get(_template_key(look), ""))
 
 

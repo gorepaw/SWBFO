@@ -94,6 +94,20 @@ func _process(_delta: float) -> bool:
 			print("RSF quartermaster: ", rsf.get("name", "none"), " for ", rsf.get("town_name", ""))
 			if rsf.is_empty() or str(rsf["town_name"]) != "Royal Security Forces":
 				_fail("expected the RSF's quartermaster, for the Royal Security Forces")
+			# Quest objects' looks no town places: the city export's "looks",
+			# which the hub finds a model for as it does the towns' objects.
+			var exported: Variant = JSON.parse_string(FileAccess.get_file_as_string(
+					"res://imported_assets/terrain/naboo.objects.json"))
+			var looks: Array = exported.get("looks", []) if exported is Dictionary else []
+			# (Naboo's quests use looks its towns have today: the list may be empty.)
+			print("Quest looks exported: ", looks.size())
+			if not (exported is Dictionary and (exported as Dictionary).has("looks")):
+				_fail("expected the city export's looks list (re-export the city)")
+			var hub_ui: Object = (_session as Object).get("_hub_ui")
+			for look: Dictionary in looks:
+				var file: String = hub_ui.call("_look_model_file", client, str(look["template"]))
+				if file == "" or not ResourceLoader.exists(file) and not FileAccess.file_exists(file):
+					_fail("no model for quest look " + str(look["template"]))
 			_next_phase()
 		1:
 			# Sergeant Talwyn in his room, on its floor.

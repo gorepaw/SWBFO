@@ -64,7 +64,10 @@ struct CityExport {
 //   "cell" (its cell there, whose lights light it). A building's doors (a
 //   door style named on a doorway, from datatables/appearance/door_style)
 //   are listed after it too, with "door": {slide (game space), open and
-//   close (seconds), radius (meters: anyone that near opens it)}.
+//   close (seconds), radius (meters: anyone that near opens it)}. Then
+//   "looks": the models of the quest objects no town places ([{template,
+//   model}]: the [step] Templates of the hub's quest files), for the client
+//   to stand where a use step puts one.
 // - <bake>.collision: what they stop (core::MapCollision, which the world
 //   on that bake loads): each model's collision extent (its collision mesh,
 //   boxes and cylinders) and its floors, with walls where floors can't be

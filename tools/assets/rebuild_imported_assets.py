@@ -397,7 +397,8 @@ IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.i
 def step_key(argv, copy):
     """A recipe step's key: its command, its tool's export version, and the
     contents of the repo files it reads (those its argv names, a hub's Town
-    files, IMPLICIT_INPUTS), so a changed hub or catalog exports again."""
+    and Quests files, IMPLICIT_INPUTS), so a changed hub, quest file or
+    catalog exports again."""
     h = hashlib.sha256(json.dumps([argv, copy]).encode())
     exe = os.path.splitext(os.path.basename(argv[0]))[0]
     h.update(("%s=%d" % (exe, EXPORT_VERSIONS.get(exe, 0))).encode())
@@ -405,6 +406,14 @@ def step_key(argv, copy):
     for t in list(inputs):
         if os.path.normpath(t).startswith(os.path.join("game", "hubs") + os.sep):
             inputs += [os.path.join("game", "hubs", v) for v in ini_values(t, "Town")]
+            # Its quest files too (a file or a folder of them): the city
+            # export exports their quest objects' looks.
+            for v in ini_values(t, "Quests"):
+                q = os.path.join("game", "hubs", v)
+                if os.path.isdir(q):
+                    inputs += [os.path.join(q, f) for f in sorted(os.listdir(q)) if f.endswith(".ini")]
+                else:
+                    inputs.append(q)
     inputs += IMPLICIT_INPUTS.get(argv[1] if len(argv) > 1 else "", [])
     for f in sorted(set(inputs)):
         if os.path.isfile(f):
