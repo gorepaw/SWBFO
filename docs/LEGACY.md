@@ -152,7 +152,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
        - **Runaways** is the original's choice: EV-9D9 offers both versions, which exclude each other, and the space version's battle step (`Battle = space`, any space battle from a Space Terminal) skips to the ground version.
        - **People:** EV-9D9 and Malakili in the palace (`wayfar.ini`), the binary load lifter walking the Valarian high-security area (`bestine.ini`). **Enemies:** Tuskens at the hermit's house, Jundland eopies (for livers), Rando M'Cabe in his building, three runaway droids in the Darklighter cave (none of them fight unless pressed). **Items:** eopie livers, the override chip.
        - **Not yet (phase 1e):** the override chip "dragged onto" the load lifter is handed over like a delivery; the runaway droids are shut down without the datadisc first; Shock Rods' parts come in order (the original let them come in any). **Rewards:** the gadgets are armor modules; the Re-assembled R2 Unit is a companion droid. The pilot route to Tracking the Head (Jabba faction from space missions) isn't ported.
-   - [ ] Parts 3-5 (Naboo; Part 3 done), in `legacy/quests/naboo.ini` and `legacy/spawns/naboo.ini` (Theed's hub loads it; its towns hold the people)
+   - [ ] Parts 3-5 (Naboo; Parts 3 and 4 done), in `legacy/quests/naboo.ini` and `legacy/spawns/naboo.ini` (Theed's hub loads it; its towns hold the people)
      - [x] **Part 3's opening: Panaka and Typho**, 10 quests (2026-11-28): To Naboo (Rebel: Wilson Tchorshel; Imperial: Lt. Maximilian Vox, both in Kaadara), The Tip-Off, Tipping the Balance, Report to Lieutenant Colonel Typho, his three routes (Typho: Stronghold, Typho Police Work, or the royal marine way: Patrolling for Typho, then Naboo Pirates Attack), and Report to Pooja Naberrie.
        - **From Tatooine:** Putting It Together names both To Naboo versions as `Next`, and only the side met in Starting the Search starts. A `Next` quest that isn't open to the player (another side's, or already taken) now passes quietly instead of asking them to make room in the journal (`QuestBook::open_to`).
        - **Typho's routes** exclude each other. Patrolling's space battle skips to the Stronghold; Pirates Attack's skip just passes its battle (its route already excludes the Stronghold).
@@ -176,12 +176,19 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
        - **People (in `theed.ini`):** Lt. Sundria Khartoor by the mission terminals near the starport (an RSF security look), and Ados Jarkey. **Enemies:** the peddlers, Derm Worrit, the Muskeg Radicals, Fanatics and Zealots and Dubbin Sharr (the Total Experience's Gungan looks), the ranch's hired guns and Hunnos Jarkey. **Item:** Corellian ale.
        - **Rewards:** the Vita-Protein Injection is a Performance Stim; Pooja's Grenade is a thermal detonator. Left out: the RSF Lieutenant badge.
        - **Still to check in game:** the ranch house and Hunnos's room, the Gungan looks (exported without separate clothes), the West Side crates (one is beside a raised walkway at y 25), Khartoor's street (y 6), and Derm Worrit's room.
+     - [x] **Part 4: the RSF computer, droid modules 1-2**, 3 quests (2026-11-28): RSF Mainframe (Pooja opens it after the escaped murderer), Old Republic Droid Modules: The Mouse Droid, and Borvo's Battle Droid. Each module's quest starts when the last one ends at the RSF computer (the Typho Police Work terminal in Theed Palace).
+       - **The Mouse Droid:** one Old Republic mouse droid (passive) in the Kaadara hideout's computer room (floor y −241.4); destroying it gives the Positional Awareness Triangulator Chip. The guide's spot (6610 7104) lies outside our placed hideout.
+       - **Borvo's Battle Droid:** Borvo the Hutt in the back room of Moenia's cantina (the guide's spot is its front door), then his vault: eight security terminals and the droid control terminal in our placed warren's rooms, from their floor nodes in the export. The vault holds battle droids, an IG assassin droid, murra, a rancor and the Enraged Acklay (in the deepest room you can reach). The guide's R2 units are left out.
+       - **Lifts:** the warren's lower floors (below y −22.6) are reached only by lift, and the game has no lifts yet, so the quest keeps to the four floors you can walk to. Lifts are an open item below; they also cut off parts of later bunkers.
+       - **Rewards:** experience and credits only, as in the guide. **Item:** the triangulator chip.
+       - **Still to check in game:** the mouse droid's room, Borvo's back room, the vault's terminals and the acklay's room.
    - [ ] Parts 6-12 (Corellia)
    - [ ] Parts 13-16 (Talus)
    - [ ] Parts 17-18 (Corellia, Rori, Lok), plus the Meatlump Themepark's opening quest
 
 ## Open items
 
+- Lifts in buildings: an elevator cell joins two floors at the same spot. Without lifts, deep bunkers like the warren (Borvo's vault) only use their upper floors.
 - Level and XP mapping (Galaxies' level 1-65 against our combat levels).
 - Faction reputations for Jabba, the RSF, CorSec and Swoop (only the four war factions and cities have one now).
 - Missing from the guide: Bib's "Find Trehla" and pilot-trainer branches, the Jonni Skaak side quest, the Meatlump Themepark opening quest, and a few spots without coordinates.

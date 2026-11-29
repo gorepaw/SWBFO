@@ -1128,6 +1128,18 @@ void test_naboo_quests() {
     const QuestDef* caught = hub.quests.find("legacy_3_catch_escaped_murderer");
     CHECK(caught != nullptr && caught->steps[3].target == "hunnos_jarkey" &&
           caught->steps.back().npc == "Pooja Naberrie");
+    // Part 4: Pooja opens the RSF mainframe; the computer hands on module by
+    // module (the mouse droid's chip, then Borvo's vault, eight terminals on
+    // the floors you can walk to), and each ends back at the computer.
+    CHECK(caught->next == std::vector<std::string>{"legacy_4_rsf_mainframe"});
+    std::vector<QuestProgress> lieutenant = {{"legacy_3_catch_escaped_murderer", 1, 0, true}};
+    const auto mainframe = hub.quests.offered_by("Pooja Naberrie", lieutenant);
+    CHECK(mainframe.size() == 1 && mainframe[0]->id == "legacy_4_rsf_mainframe");
+    const QuestDef* mouse = hub.quests.find("legacy_4_mouse_droid");
+    CHECK(mouse != nullptr && mouse->steps[0].drop_from == "legacy_mouse_droid" && mouse->steps[0].drop_chance == 1.0);
+    const QuestDef* vault = hub.quests.find("legacy_4_borvos_battle_droid");
+    CHECK(vault != nullptr && vault->steps[0].npc == "Borvo the Hutt" && vault->steps[1].spots.size() == 8 &&
+          vault->steps[1].spot_heights && vault->steps.back().target == "RSF Computer");
 }
 
 int main() {
