@@ -361,6 +361,10 @@ void test_tatooine_quests() {
     const QuestDef* lars = hub.quests.find("legacy_2_lars_homestead");
     CHECK(lars != nullptr && lars->steps[1].time == 300 && lars->steps[2].timed &&
           QuestBook::timer_start(*lars, 2) == 1);
+    // ... and when it goes off, womp rats of a kind the planet has.
+    CHECK(lars != nullptr && lars->steps[1].timeout_ambush == (QuestAmbush{"greater_desert_womp_rat", 10, 1}) &&
+          std::any_of(hub.spawns->creatures.begin(), hub.spawns->creatures.end(),
+                      [](const CreatureArchetype& c) { return c.id == "greater_desert_womp_rat"; }));
     const QuestDef* cache = hub.quests.find("legacy_2_darklighter_cache");
     CHECK(cache != nullptr && cache->steps[1].time == 900 && QuestBook::timer_start(*cache, 2) == 1 &&
           QuestBook::timer_start(*cache, 3) == -1);
@@ -1400,6 +1404,135 @@ void test_server_apply() {
     run(0.1);
 }
 
+// Legacy phase 1e: ambushes, when a step starts and when a clock runs out.
+void test_ambush_steps() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_ambush_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto load = [&](const std::string& text) {
+        std::ofstream(dir / "q.ini") << text;
+        QuestBook book;
+        book.load(dir / "q.ini");
+        return book;
+    };
+    QuestBook book = load(
+        "[quest]\nId = statue\nTitle = Statue\n"
+        "[step]\nKind = talk_to\nNpc = Tarc\nAmbush = gundark 2\n"
+        "[step]\nKind = kill\nTarget = gundark\nCount = 9\nAmbush = gundark 3 3\n"
+        "[quest]\nId = bomb\nTitle = Bomb\n"
+        "[step]\nKind = kill\nTarget = droid\nTime = 60\nTimeoutAmbush = womp_rat 10\n");
+    const QuestDef* statue = book.find("statue");
+    const QuestDef* bomb = book.find("bomb");
+    CHECK(statue != nullptr && statue->steps[1].ambush == (QuestAmbush{"gundark", 3, 3}) &&
+          statue->steps[0].ambush == (QuestAmbush{"gundark", 2, 1}));
+    CHECK(bomb != nullptr && bomb->steps[0].timeout_ambush == (QuestAmbush{"womp_rat", 10, 1}) &&
+          bomb->steps[0].ambush.empty());
+    if (statue == nullptr || bomb == nullptr) return;
+    std::vector<QuestProgress> journal;
+    QuestEffects taken = book.accept(journal, *statue);  // the first step's, on taking it
+    CHECK(taken.ambushes.size() == 1 && taken.ambushes[0].quest_id == "statue" &&
+          taken.ambushes[0].ambush.count == 2);
+    QuestEffects next = book.on_talk(journal, "Tarc", {});
+    CHECK(next.ambushes.size() == 1 && next.ambushes[0].ambush.waves == 3);
+    book.accept(journal, *bomb);
+    book.tick(journal, 10);
+    QuestEffects late = book.tick(journal, 70);
+    CHECK(late.ambushes.size() == 1 && late.ambushes[0].ambush.type == "womp_rat" && late.ambushes[0].ambush.count == 10);
+    bool threw = false;
+    try {
+        load("[quest]\nId = a\n[step]\nKind = talk_to\nNpc = X\nAmbush = gundark\n");  // no count
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    std::filesystem::remove_all(dir);
+}
+
+// Through a server: an ambush's waves, one after the other as each falls;
+// its dead taken away a minute later, and the rest when the player leaves.
+void test_server_ambush() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    for (const auto& [id, waves] : {std::pair{"waves", 2}, std::pair{"single", 1}}) {
+        QuestDef def;
+        def.id = id;
+        def.title = id;
+        def.giver = "Vourk";
+        QuestStep fight;
+        fight.kind = QuestStepKind::kill;
+        fight.target = "rat";
+        fight.count = 10;
+        fight.ambush = {"rat", 2, waves};
+        def.steps = {fight};
+        book.add(def);
+    }
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, nullptr);
+    server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+    const uint32_t vourk = server.add_npc("Vourk", {3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{vourk, "Vourk", {3, 0, 0}, true}}, {});
+    std::vector<std::vector<uint32_t>> waves;
+    std::vector<uint32_t> retired;
+    uint32_t target = 0;
+    server.on_spawn_ambush = [&](const std::string& type, int count, Vec3 at, uint32_t player) {
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 2;
+        std::vector<uint32_t> out;
+        for (int i = 0; i < count; ++i) {
+            out.push_back(server.add_combat_npc(type == "rat" ? "Rat" : type, {at.x + 15 + i, 0, at.z}, 0, 0, spec));
+        }
+        target = player;
+        waves.push_back(out);
+        return out;
+    };
+    server.on_retire_mark = [&](const std::vector<uint32_t>& gone) {
+        retired.insert(retired.end(), gone.begin(), gone.end());
+    };
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Bait"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(0.5);
+    client.talk_to(vourk);
+    run(0.3);
+    client.accept_quest("waves");
+    run(0.5);
+    CHECK(waves.size() == 1 && waves[0].size() == 2 && target == client.entity_id());
+    CHECK(client.player_status().notice.find("Ambush! (2 waves)") != std::string::npos);
+    for (const uint32_t e : waves[0]) server.remove_npc(e);  // (as good as dead)
+    run(0.5);
+    CHECK(waves.size() == 2 && retired.empty());  // the second wave
+    for (const uint32_t e : waves[1]) server.remove_npc(e);
+    run(5);
+    CHECK(waves.size() == 2 && retired.empty());  // no third; its dead lie a while
+    run(60);
+    CHECK(retired.size() == 4);
+    // One under way when the player leaves: taken back.
+    client.talk_to(vourk);
+    run(0.3);
+    client.accept_quest("single");
+    run(0.5);
+    CHECK(waves.size() == 3);
+    client.disconnect();
+    run(0.2);
+    CHECK(retired.size() == 6);
+}
+
 } // namespace
 
 // The Legacy's part 3 on Naboo: Theed's hub (with its towns) holds its people
@@ -1507,5 +1640,7 @@ int main() {
     test_server_timers();
     test_apply_steps();
     test_server_apply();
+    test_ambush_steps();
+    test_server_ambush();
     return swbfo::test::finish("quest_test");
 }

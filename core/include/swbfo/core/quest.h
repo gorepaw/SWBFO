@@ -36,6 +36,18 @@ enum class QuestStepKind : uint8_t {
                   // `consume`: each use takes one; `defeats`: a creature or bandit used on is defeated
 };
 
+// An ambush a quest springs on the player (Legacy phase 1e): `count` of a
+// creature or bandit type (its id) round them, `waves` times (each wave
+// when the last is dead). "type count [waves]" in a quest file.
+struct QuestAmbush {
+    std::string type;
+    int count = 0;
+    int waves = 1;
+
+    bool empty() const { return type.empty() || count <= 0; }
+    friend bool operator==(const QuestAmbush&, const QuestAmbush&) = default;
+};
+
 // A use step's most objects (its progress is a mask of those used).
 inline constexpr int max_quest_objects = 16;
 
@@ -94,6 +106,10 @@ struct QuestStep {
     std::string on;
     bool consume = false;
     bool defeats = false;
+    // Ambushes: when the step starts (Ambush), and when its clock runs out
+    // (TimeoutAmbush, on the step with the Time: the Lars bomb's womp rats).
+    QuestAmbush ambush;
+    QuestAmbush timeout_ambush;
 };
 
 // Races' most checkpoints.
@@ -167,6 +183,12 @@ struct QuestEffects {
     std::vector<std::string> completed;  // quest ids just completed: grant their rewards
     std::vector<std::string> grant;      // items to give (quest drops)
     std::vector<std::string> given;      // items to give, handed over (a quest's Grant)
+    // Ambushes to spring on the player (QuestStep::ambush, timeout_ambush).
+    struct Ambush {
+        std::string quest_id;
+        QuestAmbush ambush;
+    };
+    std::vector<Ambush> ambushes;
     std::vector<std::pair<std::string, int>> take;  // items to take (deliveries)
     std::vector<std::pair<std::string, std::string>> chosen;  // (quest id, reward item): a completed quest's choice
     bool changed = false;  // the journal changed (sync and save it)

@@ -920,6 +920,87 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
     return entity;
 }
 
+std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, int count, Vec3 center,
+                                                    uint32_t target) {
+    std::vector<uint32_t> out;
+    count = std::clamp(count, 1, 30);
+    center = world_.clamp(center);
+    // Each from a different side, out of the open ground round the player.
+    const auto around = [&] {
+        const double angle = random_unit() * 2.0 * std::numbers::pi;
+        const double distance = 15.0 + random_unit() * 7.0;
+        Vec3 at = world_.clamp({center.x + std::cos(angle) * distance, center.y, center.z + std::sin(angle) * distance});
+        return random_point_around(at, 1.5);
+    };
+    size_t arch_idx = 0;
+    if (const CreatureArchetype* arch = find_creature_type(type_id, arch_idx)) {
+        lair_states_.push_back({center, 30.0, true, center, 3.0});
+        const auto lit = look_indices_.find(arch->template_path);
+        for (int i = 0; i < count; ++i) {
+            GameServer::NpcCombatSpec spec;
+            spec.actor_kind = 2;
+            spec.passive = arch->behavior == CreatureBehavior::passive;
+            spec.max_health = arch->health;
+            spec.hit_radius = arch->radius;
+            spec.hit_height = arch->height;
+            spec.walk_speed = arch->walk_speed;
+            spec.run_speed = arch->run_speed;
+            const Vec3 pos = around();
+            const uint32_t entity = server_.add_combat_npc(arch->name, pos, random_unit() * 2.0 * std::numbers::pi,
+                                                           lit != look_indices_.end() ? lit->second : 0, spec,
+                                                           uint16_t(random_unit() * 99.0) + 1);
+            CreatureMob mob;
+            mob.entity = entity;
+            mob.archetype = arch_idx;
+            mob.lair = lair_states_.size() - 1;
+            mob.home = pos;
+            mob.goal = pos;
+            mob.target = target;
+            lair_states_.back().mobs.push_back(creatures_.size());
+            by_entity_[entity] = {false, creatures_.size()};
+            creatures_.push_back(mob);
+            out.push_back(entity);
+        }
+        return out;
+    }
+    if (const BanditArchetype* arch = find_bandit_type(type_id, arch_idx)) {
+        camp_states_.push_back({center, 30.0, true});
+        const auto lit = look_indices_.find(arch->template_path);
+        for (int i = 0; i < count; ++i) {
+            GameServer::NpcCombatSpec spec;
+            spec.actor_kind = 3;
+            spec.max_health = arch->health;
+            spec.hit_radius = 0.45;
+            spec.hit_height = 1.8;
+            spec.walk_speed = 4.2;
+            spec.run_speed = 6.5;
+            spec.loadout = build_bandit_loadout(*arch);
+            if (const WeaponDef* w = weapon_in_slot(spec.loadout, primary_slot)) {
+                spec.weapon_model = w->model;
+                spec.anim_set = w->anim_set;
+            }
+            const Vec3 pos = around();
+            const uint32_t entity = server_.add_combat_npc(arch->name, pos, random_unit() * 2.0 * std::numbers::pi,
+                                                           lit != look_indices_.end() ? lit->second : 0, spec,
+                                                           uint16_t(random_unit() * 99.0) + 1);
+            BanditMob mob;
+            mob.entity = entity;
+            mob.archetype = arch_idx;
+            mob.camp = camp_states_.size() - 1;
+            mob.home = pos;
+            mob.patrol_goal = pos;
+            mob.target = target;
+            mob.loadout = std::move(spec.loadout);
+            mob.brain.aim_phase = random_unit() * 100.0;
+            camp_states_.back().mobs.push_back(bandits_.size());
+            by_entity_[entity] = {true, bandits_.size()};
+            bandits_.push_back(std::move(mob));
+            out.push_back(entity);
+        }
+    }
+    return out;
+}
+
 void WorldPopulation::retire_mark(const std::vector<uint32_t>& entities) {
     for (const uint32_t entity : entities) {
         const auto it = by_entity_.find(entity);

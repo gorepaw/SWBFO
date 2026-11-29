@@ -416,6 +416,11 @@ public:
     // What a creature or bandit counts as for quests (the hub's population
     // knows): for using a quest's item on one. Empty type: not one.
     std::function<KillTags(uint32_t npc_entity)> kill_tags_of;
+    // Springs a quest's ambush (the hub's population: WorldPopulation::
+    // spawn_ambush): `count` of creature or bandit type `type` round `at`,
+    // after player `target`. Their entities. on_retire_mark takes them back.
+    std::function<std::vector<uint32_t>(const std::string& type, int count, Vec3 at, uint32_t target)>
+        on_spawn_ambush;
     // Decides who may join, given the team they ask for (-1: any;
     // natives_team: a native, a bot): their team (-1: the smaller one), or
     // nullopt to refuse. Unset: anyone, on the smaller team (natives on
@@ -452,6 +457,19 @@ private:
         int combo_count = 0;
         double combo_time = -1e9;
         double charge_ready = 0;      // a shoulder charge can stagger again from this time
+    };
+
+    // A quest's ambush under way (QuestEffects::ambushes): its waves to
+    // come, those spawned, and when the last fell (its dead lie a while,
+    // to be looted, before they're taken away).
+    struct AmbushRun {
+        std::string quest_id;
+        QuestAmbush ambush;
+        int waves_left = 0;
+        Vec3 at;
+        double started = 0;
+        double cleared_at = -1;
+        std::vector<uint32_t> entities;
     };
 
     struct Client {
@@ -511,6 +529,7 @@ private:
         // Creatures and bandits a quest's item was used on, by quest id and
         // step ("id#step"): each counts once.
         std::map<std::string, std::set<uint32_t>> quest_applied;
+        std::vector<AmbushRun> ambushes;  // quest ambushes sprung on this player
         std::vector<std::string> offers;   // quest ids the last giver or terminal offered
         std::string offer_source;
         std::string offer_note;  // the last giver offered nothing: why
@@ -562,6 +581,11 @@ private:
     };
 
     void report_left_match(const Client& client);
+    // Quest ambushes (server_quests.cpp): sprung, their waves sent on, and
+    // taken back (cleared, expired, the player gone).
+    void spring_ambush(Client& client, const std::string& quest_id, const QuestAmbush& ambush);
+    void update_ambushes(Client& client);
+    void retire_ambushes(const Client& client);
     // How a player in this match has done so far, for the hub (MatchResult).
     PlayerResult player_result(const Client& client);
     // A soldier's own weapons' state: aboard a vehicle, what's stashed with

@@ -67,6 +67,18 @@ double flat_distance_to_way(Vec3 p, Vec3 a, Vec3 b) {
     return std::hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t));
 }
 
+// "type count [waves]" (QuestAmbush); false if it isn't.
+bool parse_ambush(const std::string& text, QuestAmbush& out) {
+    std::istringstream in(text);
+    QuestAmbush a;
+    if (!(in >> a.type >> a.count) || a.count <= 0) return false;
+    if (!(in >> a.waves)) a.waves = 1;
+    a.count = std::min(a.count, 30);
+    a.waves = std::clamp(a.waves, 1, 10);
+    out = a;
+    return true;
+}
+
 // "2 min 30 s", "45 s".
 std::string say_seconds(double seconds) {
     const int s = int(std::lround(std::max(0.0, seconds)));
@@ -312,6 +324,13 @@ void QuestBook::load(const std::filesystem::path& path) {
             }
             step.timeout_step = int(s.number("Timeout", 0)) - 1;  // checked once the quest's steps are all read
             step.timeout_text = s.get("TimeoutText").value_or("");
+            using Key = std::pair<const char*, QuestAmbush*>;
+            for (const auto& [key, ambush] : {Key{"Ambush", &step.ambush}, Key{"TimeoutAmbush", &step.timeout_ambush}}) {
+                if (const auto text = s.get(key); text && !parse_ambush(*text, *ambush)) {
+                    throw std::runtime_error(where + ": " + current->id + ": bad " + key + " '" + *text +
+                                             "' (type count [waves])");
+                }
+            }
             if (step.kind == QuestStepKind::race) {
                 // Each Position is a checkpoint ("x z"), in order; the first is the start.
                 for (const auto& [key, value] : s.values) {
@@ -731,6 +750,7 @@ void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffec
         const QuestStep& step = def.steps[size_t(progress.step)];
         effects.notes.push_back({def.id, def.title + ": " + step.text});
         if (!step.comm.empty()) effects.comms.push_back({def.id, step.comm_from, step.comm});
+        if (!step.ambush.empty()) effects.ambushes.push_back({def.id, step.ambush});
     }
 }
 
@@ -888,6 +908,7 @@ QuestEffects QuestBook::tick(std::vector<QuestProgress>& journal, double now) co
         p.deadline = 0;
         p.count = 0;
         effects.changed = true;
+        if (!timer.timeout_ambush.empty()) effects.ambushes.push_back({def->id, timer.timeout_ambush});
         if (step.kind == QuestStepKind::race) {
             const std::string& name = step.text.empty() ? def->title : step.text;
             effects.notes.push_back({def->id, !timer.timeout_text.empty()
@@ -1079,6 +1100,9 @@ QuestEffects QuestBook::accept(std::vector<QuestProgress>& journal, const QuestD
     effects.given = def.grants;
     if (!def.steps.empty() && !def.steps[0].comm.empty()) {
         effects.comms.push_back({def.id, def.steps[0].comm_from, def.steps[0].comm});
+    }
+    if (!def.steps.empty() && !def.steps[0].ambush.empty()) {
+        effects.ambushes.push_back({def.id, def.steps[0].ambush});
     }
     return effects;
 }

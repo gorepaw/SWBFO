@@ -1291,6 +1291,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     } else if (std::holds_alternative<net::Goodbye>(message)) {
         say(std::format("{} (entity {}) left", client->name, client->entity));
         report_left_match(*client);
+        retire_ambushes(*client);
         save({client, 1});
         clients_.erase(clients_.begin() + (client - clients_.data()));
     }
@@ -1997,6 +1998,7 @@ void GameServer::step() {
         if (gone) {
             say(std::format("{} (entity {}) transferred", client.name, client.entity));
             report_left_match(client);
+            retire_ambushes(client);
             save({&client, 1});
         }
         return gone;
@@ -3711,6 +3713,7 @@ void GameServer::drop_silent(double now) {
         if (silent) {
             say(std::format("{} (entity {}) timed out", client.name, client.entity));
             report_left_match(client);
+            retire_ambushes(client);
             save({&client, 1});
         }
         return silent;

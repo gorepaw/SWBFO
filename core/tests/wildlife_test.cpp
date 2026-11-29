@@ -486,6 +486,62 @@ void test_interest_and_dormancy() {
     CHECK(hdist(server.npc_info(mobs[2])->state.position, {-450, 0, 0}) < 6.0);
 }
 
+// A quest's ambush (Legacy phase 1e): its creatures come from round the
+// player, already after them (even a kind that never starts a fight), and
+// retire_mark takes them back. A type that's no creature or bandit: none.
+void test_ambush() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    CreatureArchetype worrt;
+    worrt.id = "worrt";
+    worrt.name = "Worrt";
+    worrt.template_path = "object/mobile/shared_worrt.iff";
+    worrt.behavior = CreatureBehavior::passive;
+    worrt.health = 100;
+    worrt.damage = 12;
+    worrt.leash_radius = 60;
+    spawns.creatures.push_back(worrt);
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{worrt.template_path, uint8_t(1)}});
+    pop.spawn_all();
+    ClientConfig ccfg;
+    ccfg.server = {1, 1};
+    ccfg.name = "Bait";
+    ccfg.loadout = scfg.loadout;
+    GameClient client(cli_link, world, ccfg);
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            client.update(now);
+            server.update(now);
+            pop.update(now);
+        }
+    };
+    run(0.6);
+    CHECK(client.spawned());
+    CHECK(pop.spawn_ambush("nothing", 3, {0, 0, 0}, client.entity_id()).empty());
+    const std::vector<uint32_t> ambush = pop.spawn_ambush("worrt", 3, {0, 0, 0}, client.entity_id());
+    CHECK(ambush.size() == 3);
+    for (const uint32_t e : ambush) {
+        const auto info = server.npc_info(e);
+        const double d = info ? std::hypot(info->state.position.x, info->state.position.z) : 0;
+        CHECK(info && info->name == "Worrt" && d >= 13.0 && d <= 24.0);
+    }
+    const double before = server.health_of(client.entity_id());
+    run(6);
+    CHECK(server.health_of(client.entity_id()) < before);  // they came for us
+    pop.retire_mark(ambush);
+    for (const uint32_t e : ambush) CHECK(!server.npc_info(e));
+}
+
 } // namespace
 
 int main() {
@@ -493,5 +549,6 @@ int main() {
     test_creature_behaviors_leash_and_respawn();
     test_bandit_pvp_disabled_and_cloning();
     test_interest_and_dormancy();
+    test_ambush();
     return swbfo::test::finish("wildlife_test");
 }

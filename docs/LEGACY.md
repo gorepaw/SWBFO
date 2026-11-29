@@ -65,7 +65,8 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
 | `battle` steps: queue a space battle, with Skip | the 4 space legs | 1d (done) |
 | Timers and checkpoint races | the Lars bomb, Darklighter Cache, Pod Retrieval's races | 1e (done) |
 | Using an item on a person, creature or bandit (`apply` steps) | Remodeling, Runaways | 1e (done) |
-| Follow-without-attacking, fights that end in surrender, don't-kill rules, click-to-spawn ambushes, photographing a target, quests offered only to Rebels or Imperials | where they occur | 1e, when the content needs them |
+| Ambushes (`Ambush`, `TimeoutAmbush`), in waves | the Lars bomb's womp rats; later Talus's blood trail and Narmle's gundark statue | 1e (done) |
+| Follow-without-attacking, fights that end in surrender, don't-kill rules, photographing a target, quests offered only to Rebels or Imperials | where they occur | 1e, when the content needs them |
 
 ### Content conventions
 
@@ -110,6 +111,11 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
        - An apply step: `Kind = apply`, `Item =` (carried), and `Npc =` (a hub person) or `On =` (a kill target: a creature or bandit type, a gang; optionally in an `Area`), with `Count`. `Consume = yes` takes one item per use; `Defeats = yes` defeats each creature or bandit it's used on (credited to the player: experience, loot, kills for other quests). Each creature or bandit counts once.
        - A `[quest]`'s `Grant =` items are handed over when it's taken (EV-9D9's datadisc). Quest items go back when it's done or abandoned, as before.
        - Standing in talking reach of one it's for, the interact key uses the item instead of talking (`QuestRequest::apply`, the entity). The hub says "Press E to use the Override Chip on Binary Load Lifter". The server checks the item, the reach and the target. A use that defeats checks first that it counts, so the kill can't count for the next step too.
+     - [x] **Ambushes** (2026-11-28; server only, no protocol change). Tests: `quest_test` (`test_ambush_steps`, `test_server_ambush`, the Lars bomb in `test_tatooine_quests`), `wildlife_test` (`test_ambush`).
+       - `Ambush = type count [waves]` on a step springs it when the step starts (on taking the quest, for its first step); `TimeoutAmbush` on a step with a `Time` springs it when the clock runs out. The type is a creature or bandit type id of the planet's spawns.
+       - The hub's population spawns them (`WorldPopulation::spawn_ambush`) 15 to 22 m round the player, already after them, even a kind that never starts a fight. Like a bounty mark's, their dead stay dead. They're ordinary creatures and bandits otherwise: experience, loot, and kills for quests.
+       - The server keeps each player's ambushes (`GameServer::AmbushRun`). When a wave is all dead the next comes, round where the player is then ("Another wave!"). A minute after the last falls (time to loot), or 10 minutes after it began, or once the player is 300 m away or gone, the rest are taken back.
+       - A click-to-spawn ambush (Narmle's statue) is a use step followed by a step with the `Ambush`.
 2. **Sites and data checks**
    - [x] Check every site against the *Total Experience* snapshots. The checker is `E:\swbfo_work\legacy\site_check.py` and writes `sites.md` next to it. Results, 2026-11-28, for 97 sites:
      - **About 14 exist as the Legacy's site.**
@@ -156,7 +162,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
      - [x] **Tosche Station to Watto**, 9 quests (2026-11-28): Tosche Station, Lar's Homestead, Flowers for Shmi (optional, from Sorna), Jawa Tracks, Valarian Haul, Darklighter Cache, Rebel Spy or Agent of the Empire (Jem Lavar offers the version for the side met in Starting the Search), and Go See Watto. Both sides' Starting the Search hand off to Tosche Station.
        - **People:** Cuan Talon, Sorna, Janus, Zef Ando, FA-2PO, the Darklighter guard and Jem Lavar (in `anchorhead.ini`), and Watto in Mos Espa. The Total Experience has no Toydarian, so a merchant stands in for Watto.
        - **Enemies:** raiders at Janus's warehouse (the planet's Desert Demons), modified battle droids at Zef's harvester, sand people by the sandcrawler, the Valarian smugglers' depot (two camps, one at its pallets), Valarian looters at the Darklighter cave, and the gunrunners around Jem. **Item:** the Jawa encryption keys.
-       - **Timers (phase 1e, done):** five minutes for the harvester's droids and bomb, fifteen for Darklighter Cache. **Not yet:** the womp rats when the bomb goes off (an ambush), and the Grace of Shmi buff. **Rewards:** the gadgets are our weapon and armor modules; Hugo's Bodyspray (cosmetic) and Valarian Haul's Rebel faction are left out.
+       - **Timers (phase 1e, done):** five minutes for the harvester's droids and bomb, fifteen for Darklighter Cache. When it goes off, ten greater desert womp rats come (`TimeoutAmbush`, phase 1e). **Not yet:** the Grace of Shmi buff. **Rewards:** the gadgets are our weapon and armor modules; Hugo's Bodyspray (cosmetic) and Valarian Haul's Rebel faction are left out.
        - **Placed without the guide:** Shmi's grave and Zef's datapad (by the homestead), the Jawa leader's datapad (at the sandcrawler), and the cache's five terminals (around the cave mouth until its rooms are checked).
      - [x] **Watto's errands**, 7 quests (2026-11-28): Watto's Bargain, Body Building (a speeder bike), Leg Work, Pod Retrieval, Repo Man, Squill Diving (a pick of seven weapons), each requiring the one before, all from Watto; and Wald's Woes (optional, from Wald).
        - **People:** Wald, Pegin Dulin, Syndil Na'Marr, Pah and Qord D'Baelor in Mos Espa; An'Kwee and Draknus in Mos Entha; C4-ZX at the Jawa traders, the injured miner and the downed pilot out west.

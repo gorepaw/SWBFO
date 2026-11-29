@@ -12,6 +12,9 @@ namespace {
 
 constexpr double talk_reach = 6;  // meters from a quest NPC
 constexpr size_t comms_kept = 4;  // QuestSync::comms
+constexpr double ambush_lasts = 600;      // seconds before an ambush's survivors are taken back
+constexpr double ambush_corpses = 60;     // seconds its dead lie, once all are down
+constexpr double ambush_leash = 300;      // meters away the player leaves it behind
 
 double flat_distance(Vec3 a, Vec3 b) {
     return std::hypot(a.x - b.x, a.z - b.z);
@@ -123,6 +126,9 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             }
         }
         hear(effects.comms);
+        for (const QuestEffects::Ambush& ambush : effects.ambushes) {
+            spring_ambush(client, ambush.quest_id, ambush.ambush);
+        }
         for (const std::string& item : effects.grant) {
             give_item(client, item);
             notes.push_back("Found " + item_name(item));
@@ -214,6 +220,9 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                 QuestEffects started = quest_book_->accept(client.quests, *next);
                 for (const QuestEffects::Note& note : started.notes) notes.push_back(note.text);
                 hear(started.comms);
+                for (const QuestEffects::Ambush& ambush : started.ambushes) {
+                    spring_ambush(client, ambush.quest_id, ambush.ambush);
+                }
                 for (const std::string& item : started.given) {
                     give_item(client, item);
                     notes.push_back("Received " + item_name(item));
@@ -312,7 +321,57 @@ void GameServer::check_quest_positions() {
                 apply_quests(client, std::move(clock));
             }
         }
+        update_ambushes(client);
     }
+}
+
+void GameServer::spring_ambush(Client& client, const std::string& quest_id, const QuestAmbush& ambush) {
+    if (!on_spawn_ambush || ambush.empty() || client.life != Life::alive) return;
+    AmbushRun run;
+    run.quest_id = quest_id;
+    run.ambush = ambush;
+    run.waves_left = ambush.waves - 1;
+    run.at = client.state.position;
+    run.started = perk_clock();
+    run.entities = on_spawn_ambush(ambush.type, ambush.count, run.at, client.entity);
+    if (run.entities.empty()) {
+        say(std::format("{}: no creature or bandit type {} to ambush with", quest_id, ambush.type));
+        return;
+    }
+    notify(client.entity, ambush.waves > 1 ? std::format("Ambush! ({} waves)", ambush.waves) : "Ambush!");
+    client.ambushes.push_back(std::move(run));
+}
+
+void GameServer::update_ambushes(Client& client) {
+    const double now = perk_clock();
+    std::erase_if(client.ambushes, [&](AmbushRun& run) {
+        const bool any_alive = std::any_of(run.entities.begin(), run.entities.end(), [&](uint32_t entity) {
+            const auto info = npc_info(entity);
+            return info && info->life == Life::alive;
+        });
+        const bool left_behind = flat_distance(run.at, client.state.position) > ambush_leash;
+        if (!any_alive && run.waves_left > 0 && !left_behind && client.life == Life::alive) {
+            // The next wave, round where the player is now.
+            --run.waves_left;
+            std::vector<uint32_t> more = on_spawn_ambush ? on_spawn_ambush(run.ambush.type, run.ambush.count,
+                                                                            client.state.position, client.entity)
+                                                         : std::vector<uint32_t>{};
+            run.entities.insert(run.entities.end(), more.begin(), more.end());
+            notify(client.entity, run.waves_left > 0 ? std::format("Another wave! ({} more after it)", run.waves_left)
+                                                     : "Another wave! (the last)");
+            return false;
+        }
+        if (!any_alive && run.cleared_at < 0) run.cleared_at = now;
+        const bool done = (run.cleared_at >= 0 && now - run.cleared_at > ambush_corpses) ||
+                          now - run.started > ambush_lasts || left_behind;
+        if (done && on_retire_mark) on_retire_mark(run.entities);
+        return done;
+    });
+}
+
+void GameServer::retire_ambushes(const Client& client) {
+    if (!on_retire_mark) return;
+    for (const AmbushRun& run : client.ambushes) on_retire_mark(run.entities);
 }
 
 void GameServer::handle_quest_request(Client& client, const net::QuestRequest& request) {

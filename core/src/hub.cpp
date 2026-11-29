@@ -761,6 +761,10 @@ void Hub::add_people() {
         server_.on_spawn_quarry = [this](const std::string& name, Vec3 at, int tier) {
             return population_->spawn_quarry(name, at, tier);
         };
+        // A quest's ambush.
+        server_.on_spawn_ambush = [this](const std::string& type, int count, Vec3 at, uint32_t target) {
+            return population_->spawn_ambush(type, count, at, target);
+        };
     }
 }
 
@@ -860,6 +864,7 @@ Hub::~Hub() {
     server_.on_spawn_squad = nullptr;
     server_.on_retire_mark = nullptr;
     server_.on_spawn_quarry = nullptr;
+    server_.on_spawn_ambush = nullptr;
     for (auto& battle : battles_) {
         battle->stop_bots();
         battle->bots->disconnect();

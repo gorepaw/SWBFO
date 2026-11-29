@@ -143,6 +143,11 @@ public:
     // up to `tier`, tougher than its kind, that never comes back once dead.
     // Its entity, or 0 if there are no creatures to make it of.
     uint32_t spawn_quarry(const std::string& name, Vec3 center, int tier);
+    // A quest's ambush (Legacy phase 1e): `count` of a creature or bandit
+    // type (its id), 15 to 22 m from `center`, already after `target` (a
+    // player). Like a mark's, their dead stay dead (retire_mark takes the
+    // rest). Their entities; empty if the type is neither.
+    std::vector<uint32_t> spawn_ambush(const std::string& type_id, int count, Vec3 center, uint32_t target);
     // Takes a mark's outlaws or a quarry (spawn_mark's, spawn_quarry's
     // entities) out of the world for good.
     void retire_mark(const std::vector<uint32_t>& entities);
