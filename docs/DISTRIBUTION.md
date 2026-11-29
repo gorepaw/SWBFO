@@ -135,6 +135,16 @@ channels/<channel>/<version>.json(.sig)    kept for rollback
 
 #### Releasing
 
+Clients and the game server drop each other's packets on a protocol mismatch, so a release ships all three from one commit:
+
+```powershell
+python -I tools\release\release.py --host <server> [--ref <commit>]     # --no-server: clients only
+```
+
+It builds the commit in the release worktree, stages both builds, deploys the server (which rolls back by itself if it fails, and then nothing is published), and publishes `stable` and `portable` with the next version number. The portable's `SWBFO-portable-full.zip` holds the whole build, assets, `state/installed.json` and `portable.token`: unzipped, it plays and updates with no setup, and a fresh copy costs the Worker no requests (one from the channel is ~35k). Keep it private; if it leaks, rotate `PORTABLE_TOKEN`.
+
+The steps it runs, by hand:
+
 ```powershell
 cmake --build E:\swbfo_build\release --config Release --target swbfo_godot bf2tool swgtool swbfo_extract launcher swbfo_sign
 python -I tools\release\stage.py --out E:\swbfo_stage\player              # + --assets for portable
@@ -148,7 +158,7 @@ Deployed 2026-11-28 (tokens in `%USERPROFILE%\.swbfo\`, beside the signing key).
 
 ### 8. The portable build
 
-The same launcher with `portable.flag` and `portable.token` next to it. It skips discovery and extraction, follows the `portable` channel, and installs into its own folder (a USB drive works). To set up a new machine, unzip `SWBFO-portable.zip`, put `portable.token` (a text file holding the token) next to `launcher.exe`, and run it.
+The same launcher with `portable.flag` and `portable.token` next to it. It skips discovery and extraction, follows the `portable` channel, and installs into its own folder (a USB drive works). To set up a new machine, unzip `SWBFO-portable-full.zip` and run `launcher.exe`: everything is already there, and later updates download only changed files.
 
 ### Order
 

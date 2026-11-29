@@ -122,6 +122,34 @@ def bootstrap_zip(stage, channel, url, area):
     return out
 
 
+def full_zip(stage, channel, url, area, rels, body):
+    """The whole build in one zip, assets included (portable: never public).
+
+    Unzipped, it plays and updates as is: its state/installed.json is the
+    manifest just published, so the launcher counts every file as installed and
+    later downloads only what changes (a fresh install from the channel would
+    be one Worker request per file, ~35k), and portable.token is in it. The zip
+    holds the assets that token guards, so it adds little exposure; keep the
+    zip private, and if it leaks, rotate PORTABLE_TOKEN (wrangler secret put).
+    """
+    token_file = os.path.join(os.path.expanduser("~"), ".swbfo", "portable.token")
+    if not os.path.exists(token_file):
+        sys.exit("no portable token at %s" % token_file)
+    with open(token_file, encoding="utf-8") as f:
+        token = f.read().strip()
+    out = os.path.join(os.path.dirname(os.path.abspath(stage)), "SWBFO-%s-full.zip" % channel)
+    cfg = "# SWBFO launcher\nchannel = %s\nurl = %s/%s\n" % (channel, url.rstrip("/"), area)
+    print("writing %s ..." % out, flush=True)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+        for rel in rels:
+            z.write(os.path.join(stage, *rel.split("/")), "SWBFO/" + rel)
+        z.writestr("SWBFO/launcher.cfg", cfg)
+        z.writestr("SWBFO/state/installed.json", body)
+        z.writestr("SWBFO/portable.flag", "")
+        z.writestr("SWBFO/portable.token", token)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--stage", required=True, help="a folder tools/release/stage.py made")
@@ -133,7 +161,11 @@ def main():
     ap.add_argument("--min-launcher", type=int, default=1)
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--dry-run", action="store_true", help="hash and list, upload nothing")
+    ap.add_argument("--full-zip", action="store_true",
+                    help="also write SWBFO-<channel>-full.zip: the whole build, ready to play (portable only)")
     args = ap.parse_args()
+    if args.full_zip and args.channel != "portable":
+        sys.exit("--full-zip is for the portable channel only (stable's zip stays the small bootstrap)")
 
     stage = os.path.abspath(args.stage)
     if not os.path.exists(os.path.join(stage, "launcher.exe")):
@@ -214,6 +246,8 @@ def main():
     server.put_bytes(ch + "latest.json", body)
     print("published %s %s" % (args.channel, args.version))
     print("bootstrap:", bootstrap_zip(stage, args.channel, args.url, AREAS[args.channel]))
+    if args.full_zip:
+        print("full:", full_zip(stage, args.channel, args.url, AREAS[args.channel], rels, body))
 
 
 if __name__ == "__main__":
