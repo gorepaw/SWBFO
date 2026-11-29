@@ -1790,6 +1790,47 @@ void test_naboo_quests() {
     const QuestDef* vault = hub.quests.find("legacy_4_borvos_battle_droid");
     CHECK(vault != nullptr && vault->steps[0].npc == "Borvo the Hutt" && vault->steps[1].spots.size() == 8 &&
           vault->steps[1].spot_heights && vault->steps.back().target == "RSF Computer");
+    // Part 5: Borvo's vault hands on to the droideka. Vance Groten's chores win
+    // the beacon (the mercenaries' crate gives it; it's delivered to Hudmasse),
+    // Tanoa Vills's parts the sequencer; then the droideka's chip, and Boss
+    // Nass's five artifact quests at once. Each names the passcode as Next and
+    // it requires all five, so the last one done starts it. The modules end
+    // with the side met in Starting the Search.
+    CHECK(vault->next == std::vector<std::string>{"legacy_5_the_droideka"});
+    const QuestDef* droideka = hub.quests.find("legacy_5_the_droideka");
+    CHECK(droideka != nullptr && droideka->steps[0].npc == "Professor Hudmasse");
+    const QuestDef* mercs = hub.quests.find("legacy_5_beacon_from_mercenaries");
+    CHECK(mercs != nullptr && mercs->steps[4].gives == "quest_legacy_security_beacon" &&
+          mercs->steps[5].kind == QuestStepKind::deliver && mercs->steps[5].npc == "Professor Hudmasse");
+    const QuestDef* shuttle = hub.quests.find("legacy_5_crashed_shuttle");
+    CHECK(shuttle != nullptr && shuttle->reward.choices.size() == 2 && shuttle->steps[3].spots.size() == 8);
+    const QuestDef* nass = hub.quests.find("legacy_5_gungan_battle_droid");
+    CHECK(nass != nullptr && nass->steps[0].npc == "Boss Nass" && nass->next.size() == 5);
+    const QuestDef* passcode = hub.quests.find("legacy_5_ultragungan_passcode");
+    CHECK(passcode != nullptr && passcode->prerequisites.size() == 5 && passcode->steps[1].spots.size() == 9);
+    for (const std::string& artifact : nass->next) {
+        const QuestDef* def = hub.quests.find(artifact);
+        CHECK(def != nullptr && def->next == std::vector<std::string>{"legacy_5_ultragungan_passcode"});
+        CHECK(std::find(passcode->prerequisites.begin(), passcode->prerequisites.end(), artifact) !=
+              passcode->prerequisites.end());
+    }
+    const QuestDef* pieces = hub.quests.find("legacy_5_scattered_artifact");
+    CHECK(pieces != nullptr && pieces->steps[0].spots.size() == 6 && pieces->steps[0].spot_heights);
+    std::vector<QuestProgress> four_of_five = {{"legacy_5_gungan_battle_droid", 1, 0, true},
+                                               {"legacy_5_artifact_maulers", 5, 0, true},
+                                               {"legacy_5_artifact_skaak", 5, 0, true},
+                                               {"legacy_5_artifact_muskegs", 4, 0, true},
+                                               {"legacy_5_artifact_darkwalkers", 3, 0, true}};
+    CHECK(!hub.quests.open_to(*passcode, four_of_five));
+    four_of_five.push_back({"legacy_5_scattered_artifact", 1, 0, true});
+    CHECK(hub.quests.open_to(*passcode, four_of_five));
+    const QuestDef* last = hub.quests.find("legacy_5_ultragungan_battle_droid");
+    CHECK(last != nullptr && last->steps.back().target == "RSF Computer" &&
+          last->next == std::vector<std::string>({"legacy_5_droid_modules_rebel", "legacy_5_droid_modules_imperial"}));
+    std::vector<QuestProgress> imperial_side = {{"legacy_1_starting_the_search_imperial", 1, 0, true},
+                                                {"legacy_5_ultragungan_battle_droid", 2, 0, true}};
+    CHECK(!hub.quests.open_to(*hub.quests.find("legacy_5_droid_modules_rebel"), imperial_side));
+    CHECK(hub.quests.open_to(*hub.quests.find("legacy_5_droid_modules_imperial"), imperial_side));
 }
 
 int main() {
