@@ -1941,6 +1941,24 @@ void test_corellia_quests() {
         const QuestDef* def = hub.quests.find(side);
         CHECK(def != nullptr && !def->giver.empty() && def->next.empty() && hub.quests.open_to(*def, found_kyran));
     }
+    // Part 11: the case files, Tyrena then Kor Vella, on to Captain Baize;
+    // six optional quests from people met along the way.
+    CHECK(evidence->next == std::vector<std::string>{"legacy_11_speak_with_walden"});
+    int cases = 0;
+    for (const QuestDef* q = hub.quests.find("legacy_11_speak_with_walden"); q != nullptr && q->id.starts_with("legacy_11");
+         q = q->next.empty() ? nullptr : hub.quests.find(q->next[0])) {
+        ++cases;
+        if (q->next.empty() || !q->next[0].starts_with("legacy_11")) CHECK(q->id == "legacy_11_speak_with_baize");
+    }
+    CHECK(cases == 7);
+    for (const char* side : {"legacy_11_recovering_goods", "legacy_11_hrath_koo", "legacy_11_meatlump_quitting",
+                             "legacy_11_vermin_bunker", "legacy_11_database_purge", "legacy_11_smuggle_civius"}) {
+        const QuestDef* def = hub.quests.find(side);
+        CHECK(def != nullptr && !def->giver.empty() && def->next.empty());
+    }
+    const QuestDef* battery = hub.quests.find("legacy_11_assault_and_battery");
+    CHECK(battery != nullptr && battery->steps[2].spots.size() == 5 && battery->steps[3].spots.size() == 6 &&
+          battery->steps[4].spots.size() == 4 && battery->steps[4].spot_heights);
 }
 
 int main() {
