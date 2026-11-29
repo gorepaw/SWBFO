@@ -1,0 +1,56 @@
+extends SceneTree
+
+# A building's outside shell is hidden only while the camera is in one of its
+# rooms: over the room's floor, not merely inside its bounds, which reach out
+# past its walls (beside Mos Eisley's cloning centre its shell vanished from
+# the street). Needs the imported Mos Eisley city. Run:
+#   godot --headless --path game --script res://tests/building_exterior_test.gd
+
+const SwgBuilding = preload("res://rendering/swg_building.gd")
+const FILE := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_cloning_s01.gltf"
+
+var _failures := 0
+
+
+func _check(ok: bool, what: String) -> void:
+	print(("ok   " if ok else "FAIL ") + what)
+	if not ok:
+		_failures += 1
+
+
+func _process(_delta: float) -> bool:
+	var building := SwgBuilding.load_lit(FILE)
+	root.add_child(building)
+	var exterior := building.get_node(building.get_meta(SwgBuilding.EXTERIOR)) as Node3D
+	var rooms: Array = building.get_meta(SwgBuilding.ROOMS)
+	var floors: Array = building.get_meta(SwgBuilding.FLOORS)
+	var list: Array[Node3D] = [building]
+	# Over a room's floor (the middle of one of its triangles), eye high.
+	var f: PackedVector3Array = floors[3]  # spawn
+	var on := (f[0] + f[1] + f[2]) / 3.0 + Vector3(0, 1.7, 0)
+	SwgBuilding.update_exteriors(list, building.global_transform * on)
+	_check(not exterior.visible, "in the spawn room: its outside's shell hidden")
+	# In a room's bounds but over none of the floors: outside.
+	var off := Vector3.INF
+	var box := (rooms[3] as AABB)
+	var x := box.position.x
+	while x < box.end.x and off == Vector3.INF:
+		var z := box.position.z
+		while z < box.end.z:
+			var p := Vector3(x, box.position.y + 1.7, z)
+			var any := false
+			for fl: PackedVector3Array in floors:
+				if SwgBuilding._over_floor(fl, p):
+					any = true
+			if not any:
+				off = p
+				break
+			z += 0.5
+		x += 0.5
+	_check(off != Vector3.INF, "the spawn room's bounds reach past its floor")
+	SwgBuilding.update_exteriors(list, building.global_transform * off)
+	_check(exterior.visible, "beside it, outside: its shell drawn")
+	SwgBuilding.update_exteriors(list, building.global_transform * on)
+	_check(not exterior.visible, "back in: hidden again")
+	quit(1 if _failures > 0 else 0)
+	return true

@@ -21,12 +21,14 @@ static func load_lit(path: String) -> Node3D:
 	var building: Node3D = document.generate_scene(state)
 	var cells: Array = layout["cells"]
 	var rooms: Array[AABB] = []  # its interior cells' bounds, in its own space
+	var floors: Array[PackedVector3Array] = []  # and their floors' triangles
 	for i in cells.size():
 		var cell: Dictionary = cells[i]
 		var mesh := building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
 		if mesh != null and i > 0:  # cell 0 is the outside, lit by the sun
 			apply_cell_lighting(mesh, cell)
 			rooms.append(_in_building(building, mesh) * mesh.get_aabb())
+			floors.append(_floor_of(building, cell["name"]))
 		elif mesh != null:
 			building.set_meta(EXTERIOR, building.get_path_to(mesh))
 		for suffix in ["_floor", "_walls"]:
@@ -36,6 +38,7 @@ static func load_lit(path: String) -> Node3D:
 	draw_additive(building)
 	if not rooms.is_empty() and building.has_meta(EXTERIOR):
 		building.set_meta(ROOMS, rooms)
+		building.set_meta(FLOORS, floors)
 		var all := rooms[0]
 		for room in rooms:
 			all = all.merge(room)
@@ -46,6 +49,35 @@ static func load_lit(path: String) -> Node3D:
 const EXTERIOR := "swg_exterior"  # a building's outside cell's mesh (r0's), a NodePath from it
 const ROOMS := "swg_rooms"        # its interior cells' bounds
 const ROOMS_REACH := "swg_rooms_reach"  # m from its origin that all of them lie within
+const FLOORS := "swg_floors"      # its interior cells' floors (triangles, in its space)
+
+
+# A cell's floor (its <cell>_floor collision mesh: Galaxies' own, which says
+# which cell you're in) as triangles in the building's space.
+static func _floor_of(building: Node3D, cell: String) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var floor := building.find_child(cell + "_floor", true, false) as MeshInstance3D
+	if floor == null or floor.mesh == null:
+		return out
+	var xf := _in_building(building, floor)
+	for v in floor.mesh.get_faces():
+		out.append(xf * v)
+	return out
+
+
+# Whether `at` (in the building's space) stands over the floor: a triangle of
+# it under it, seen from above, and not above it.
+static func _over_floor(floor: PackedVector3Array, at: Vector3) -> bool:
+	var p := Vector2(at.x, at.z)
+	for t in range(0, floor.size() - 2, 3):
+		var a := floor[t]
+		var b := floor[t + 1]
+		var c := floor[t + 2]
+		if minf(a.y, minf(b.y, c.y)) > at.y + 0.5:
+			continue
+		if Geometry2D.point_is_inside_triangle(p, Vector2(a.x, a.z), Vector2(b.x, b.z), Vector2(c.x, c.z)):
+			return true
+	return false
 
 # The buildings with rooms (load_lit's) among `parent`'s children.
 static func with_rooms(parent: Node) -> Array[Node3D]:
@@ -70,9 +102,17 @@ static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> void:
 		var inside := false
 		var reach := float(building.get_meta(ROOMS_REACH, 1e9))
 		if building.global_position.distance_squared_to(camera) <= reach * reach:
+			# In a room: in its bounds and over its floor (its bounds alone
+			# reach out past its walls: over the street by the cloning
+			# centre, its shell was hidden from outside).
 			var local := building.global_transform.affine_inverse() * camera
-			for room: AABB in building.get_meta(ROOMS):
-				if room.grow(0.25).has_point(local):
+			var rooms: Array = building.get_meta(ROOMS)
+			var floors: Array = building.get_meta(FLOORS, [])
+			for i in rooms.size():
+				if not (rooms[i] as AABB).grow(0.25).has_point(local):
+					continue
+				if i >= floors.size() or (floors[i] as PackedVector3Array).is_empty() \
+						or _over_floor(floors[i], local):
 					inside = true
 					break
 		var exterior := building.get_node_or_null(building.get_meta(EXTERIOR)) as Node3D
