@@ -1959,6 +1959,32 @@ void test_corellia_quests() {
     const QuestDef* battery = hub.quests.find("legacy_11_assault_and_battery");
     CHECK(battery != nullptr && battery->steps[2].spots.size() == 5 && battery->steps[3].spots.size() == 6 &&
           battery->steps[4].spots.size() == 4 && battery->steps[4].spot_heights);
+    // Part 12: Captain Baize's Chirq Council case ends Corellia's Legacy; the
+    // camera Lilith hands over is used on Ebala Puckett (an apply step).
+    CHECK(hub.quests.find("legacy_11_speak_with_baize")->next == std::vector<std::string>{"legacy_12_seek_council"});
+    int council = 0;
+    for (const QuestDef* q = hub.quests.find("legacy_12_seek_council"); q != nullptr && q->id.starts_with("legacy_12");
+         q = q->next.empty() ? nullptr : hub.quests.find(q->next[0])) {
+        ++council;
+        if (q->next.empty() || !q->next[0].starts_with("legacy_12")) CHECK(q->id == "legacy_12_elite_council");
+    }
+    CHECK(council == 6);
+    const QuestDef* moving = hub.quests.find("legacy_12_moving_up_one");
+    bool camera = false, photo = false;
+    for (const QuestStep& step : moving->steps) {
+        camera |= step.gives == "quest_legacy_camera";
+        photo |= step.kind == QuestStepKind::apply && step.target == "quest_legacy_camera" && step.on == "ebala_puckett" &&
+                 !step.defeats;
+    }
+    CHECK(camera && photo);
+    const QuestDef* elite = hub.quests.find("legacy_12_elite_council");
+    CHECK(elite != nullptr && elite->steps.size() == 10);
+    for (const char* side : {"legacy_12_gather_intel", "legacy_12_power_cell_schematic", "legacy_12_racing_durni",
+                             "legacy_12_find_vryim", "legacy_12_biological_warfare", "legacy_12_mechanical_guardians",
+                             "legacy_12_sub_councilors", "legacy_12_heavy_weapons"}) {
+        const QuestDef* def = hub.quests.find(side);
+        CHECK(def != nullptr && !def->giver.empty() && def->next.empty());
+    }
 }
 
 int main() {
