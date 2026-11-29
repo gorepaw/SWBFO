@@ -28,6 +28,9 @@ struct CityArea {
 };
 
 inline constexpr double site_room_depth = 6;  // meters of terrain over a site's floor that stays
+// Meters of terrain over a building's outside floor (room_terrain_holes'
+// outside_*) that's taken away: deeper, it was meant to be buried.
+inline constexpr double outside_floor_depth = 0.6;
 
 struct CityExport {
     std::string snapshot;             // the planet's world snapshot (.ws)
@@ -99,9 +102,14 @@ void export_hub_people(TreLibrary& library, const CityExport& city, std::ostream
 // its walls' foot. Terrain under a floor stays (the floor covers it).
 // `keep_deeper` (meters, 0: never): terrain standing more than that over a
 // floor stays too (a site's cave: CityArea::site).
+// The buildings' outsides' floors (walked, drawn: a step, a porch) too, where
+// the terrain stands just over them (under outside_floor_depth) over a
+// cell's center: taken away over a walked one, else hidden.
 core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& walked,
                                       const std::vector<std::array<Vec3, 3>>& drawn,
                                       const std::function<double(double, double)>& terrain_height,
-                                      double keep_deeper = 0);
+                                      double keep_deeper = 0,
+                                      const std::vector<std::array<Vec3, 3>>& outside_walked = {},
+                                      const std::vector<std::array<Vec3, 3>>& outside_drawn = {});
 
 } // namespace swbfo::swg

@@ -389,8 +389,11 @@ def run(steps, log_dir):
 # Bump a tool's number when its exports change (new data in an existing export,
 # a fixed exporter): every recipe step it runs gets a new key, so launchers
 # export them again after updating. New or changed commands need no bump.
+# A "<tool> <command>" entry bumps that command's steps only.
 # bf2tool 2: collision meshes keep their MASK (Polis Massa's vehicle-only walls).
-EXPORT_VERSIONS = {"bf2tool": 2, "swgtool": 1}
+# swgtool export-city 2: terrain taken away over buildings' shallowly buried
+# outside floors (a house's step by Mos Eisley's cloning centre).
+EXPORT_VERSIONS = {"bf2tool": 2, "swgtool": 1, "swgtool export-city": 2}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini")]}
 
@@ -402,7 +405,10 @@ def step_key(argv, copy):
     catalog exports again."""
     h = hashlib.sha256(json.dumps([argv, copy]).encode())
     exe = os.path.splitext(os.path.basename(argv[0]))[0]
-    h.update(("%s=%d" % (exe, EXPORT_VERSIONS.get(exe, 0))).encode())
+    version = EXPORT_VERSIONS.get(exe, 0)
+    if len(argv) > 1:
+        version = EXPORT_VERSIONS.get("%s %s" % (exe, argv[1]), version)
+    h.update(("%s=%d" % (exe, version)).encode())
     inputs = [t for t in argv[1:] if not t.startswith("{") and os.path.isfile(t)]
     for t in list(inputs):
         if os.path.normpath(t).startswith(os.path.join("game", "hubs") + os.sep):

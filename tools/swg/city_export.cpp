@@ -43,6 +43,8 @@ struct Model {
     AppearanceCollision collision;  // glTF space
     std::vector<std::array<Vec3, 3>> rooms;  // a building's rooms' walked floors (every cell but the outside)
     std::vector<std::array<Vec3, 3>> drawn_rooms;  // and their drawn floors
+    std::vector<std::array<Vec3, 3>> outside;        // its outside's walked floor
+    std::vector<std::array<Vec3, 3>> drawn_outside;  // and its drawn one (steps, porches, roofs)
     // Its lifts: each elevator cell's floors (one over another).
     std::vector<std::vector<std::array<Vec3, 3>>> lifts;
     // A building's doors: one per doorway that names a door style.
@@ -558,6 +560,9 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     // Per town: every building's rooms' walked floors, game space, and their drawn floors.
     std::vector<std::vector<std::array<Vec3, 3>>> rooms(areas.size());
     std::vector<std::vector<std::array<Vec3, 3>>> drawn_rooms(areas.size());
+    // And their outsides' (walked, drawn).
+    std::vector<std::vector<std::array<Vec3, 3>>> outsides(areas.size());
+    std::vector<std::vector<std::array<Vec3, 3>>> drawn_outsides(areas.size());
     size_t placed_count = 0, furniture = 0, doors = 0;
     // Galaxies' door styles: each one's door, how far it slides and how fast.
     struct DoorStyle {
@@ -604,6 +609,11 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                         if (!cell_layout.floor.empty()) {
                             const FloorMesh floor = parse_floor(library.read(cell_layout.floor));
                             add_floor_collision(floor, Mat4{}, model.collision);
+                            if (c == 0) {
+                                AppearanceCollision outside;
+                                add_floor_collision(floor, Mat4{}, outside);
+                                model.outside = std::move(outside.floors);
+                            }
                             if (c > 0) {
                                 AppearanceCollision room;
                                 add_floor_collision(floor, Mat4{}, room);
@@ -613,9 +623,8 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                 }
                             }
                         }
-                        if (c > 0) {
-                            add_drawn_floors(load_static_appearance(library, cell_layout.appearance), model.drawn_rooms);
-                        }
+                        add_drawn_floors(load_static_appearance(library, cell_layout.appearance),
+                                         c > 0 ? model.drawn_rooms : model.drawn_outside);
                         // A doorway's door, named on either side: once.
                         for (const PortalLayout::CellPortal& link : cell_layout.portals) {
                             if (!link.door_style.empty() && link.has_door_hardpoint &&
@@ -767,6 +776,12 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         }
         for (const auto& t : model.drawn_rooms) {
             drawn_rooms[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
+        }
+        for (const auto& t : model.outside) {
+            outsides[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
+        }
+        for (const auto& t : model.drawn_outside) {
+            drawn_outsides[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
         }
         // Its lifts: each elevator cell's footprint, and its floors' heights
         // (vertices more than a metre apart in height are separate floors).
@@ -920,7 +935,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         }
         patches.push_back(room_terrain_holes(
             rooms[i], drawn_rooms[i], [&](double x, double z) { return ground->height_at(x, z); },
-            areas[i].site ? site_room_depth : 0));
+            areas[i].site ? site_room_depth : 0, outsides[i], drawn_outsides[i]));
         holes_text += std::format("; {} {} x {}", areas[i].name, patches.back().width, patches.back().height);
     }
     if (!patches.empty()) {
@@ -952,13 +967,34 @@ void export_hub_people(TreLibrary& library, const CityExport& city, std::ostream
 core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& walked,
                                       const std::vector<std::array<Vec3, 3>>& drawn,
                                       const std::function<double(double, double)>& terrain_height,
-                                      double keep_deeper) {
+                                      double keep_deeper,
+                                      const std::vector<std::array<Vec3, 3>>& outside_walked,
+                                      const std::vector<std::array<Vec3, 3>>& outside_drawn) {
     core::TerrainHoles holes;
-    if (walked.empty() && drawn.empty()) {
+    // The outsides' floors the terrain stands just over somewhere (the rest
+    // needn't widen the patch).
+    const auto buried = [&](const std::vector<std::array<Vec3, 3>>& floors) {
+        std::vector<std::array<Vec3, 3>> out;
+        for (const auto& t : floors) {
+            const Vec3 mid{(t[0].x + t[1].x + t[2].x) / 3, (t[0].y + t[1].y + t[2].y) / 3,
+                           (t[0].z + t[1].z + t[2].z) / 3};
+            for (const Vec3& v : {t[0], t[1], t[2], mid}) {
+                const double over = terrain_height(v.x, v.z) - v.y;
+                if (over > 0.02 && over < outside_floor_depth) {
+                    out.push_back(t);
+                    break;
+                }
+            }
+        }
+        return out;
+    };
+    const std::vector<std::array<Vec3, 3>> outside_w = buried(outside_walked);
+    const std::vector<std::array<Vec3, 3>> outside_d = buried(outside_drawn);
+    if (walked.empty() && drawn.empty() && outside_w.empty() && outside_d.empty()) {
         return holes;
     }
     double lo_x = 1e30, lo_z = 1e30, hi_x = -1e30, hi_z = -1e30;
-    for (const auto* rooms : {&walked, &drawn}) {
+    for (const auto* rooms : {&walked, &drawn, &outside_w, &outside_d}) {
         for (const auto& t : *rooms) {
             for (const Vec3& v : t) {
                 lo_x = std::min(lo_x, double(v.x)), hi_x = std::max(hi_x, double(v.x));
@@ -1003,6 +1039,42 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
     };
     mark(walked, true);
     mark(drawn, false);
+    // A building's outside floor (a house's front step, a porch) the terrain
+    // stands just over: as a room's, by a cell's center only (around them is
+    // the street, nothing to hide the terrain down to), and only where it's
+    // shallow (a building set into a hillside keeps its earth). Beside the
+    // cloning centre a house's step was 0.25 m under the street, which cut
+    // across it in the rooms' holes' steps.
+    const auto mark_outside = [&](const std::vector<std::array<Vec3, 3>>& floors, bool walked_on) {
+        for (const auto& t : floors) {
+            const double x_lo = std::min({t[0].x, t[1].x, t[2].x}), x_hi = std::max({t[0].x, t[1].x, t[2].x});
+            const double z_lo = std::min({t[0].z, t[1].z, t[2].z}), z_hi = std::max({t[0].z, t[1].z, t[2].z});
+            for (int row = int((z_lo - holes.z0) / holes.cell); row <= int((z_hi - holes.z0) / holes.cell); ++row) {
+                for (int column = int((x_lo - holes.x0) / holes.cell); column <= int((x_hi - holes.x0) / holes.cell);
+                     ++column) {
+                    const double px = holes.x0 + (column + 0.5) * holes.cell;
+                    const double pz = holes.z0 + (row + 0.5) * holes.cell;
+                    const double a = side(t[0].x, t[0].z, t[1].x, t[1].z, px, pz);
+                    const double b = side(t[1].x, t[1].z, t[2].x, t[2].z, px, pz);
+                    const double c = side(t[2].x, t[2].z, t[0].x, t[0].z, px, pz);
+                    if (!((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))) {
+                        continue;
+                    }
+                    const double over = terrain_height(px, pz) - plane_height(t, px, pz);
+                    if (over <= 0.02 || over >= outside_floor_depth) {
+                        continue;
+                    }
+                    if (walked_on) {
+                        holes.set(column, row);
+                    } else {
+                        holes.hide(column, row);
+                    }
+                }
+            }
+        }
+    };
+    mark_outside(outside_w, true);
+    mark_outside(outside_d, false);
     return holes;
 }
 

@@ -502,6 +502,26 @@ void test_room_terrain_holes() {
     CHECK(!deep.at(1.0, 0.5) && cell(deep, 1.0, 0.5) == 0 && cell(deep, 3.375, 0.375) == 0);
     const auto shallow = room_terrain_holes(walked, drawn, [](double, double) { return 4.0; }, site_room_depth);
     CHECK(shallow.at(1.0, 0.5) && cell(shallow, 3.375, 0.375) == 2);
+
+    // A building's outside: a step 0.25 m under the street (walked, x 10..12)
+    // and a drawn porch (x 14..15). Taken away over the step and hidden over
+    // the porch by cells' centers; not beside them, nor where the terrain is
+    // under them, nor where they're deep under it (meant to be buried).
+    const std::vector<std::array<Vec3, 3>> step{{Vec3{10, -0.25f, 0}, Vec3{12, -0.25f, 0}, Vec3{10, -0.25f, 2}}};
+    const std::vector<std::array<Vec3, 3>> porch{{Vec3{14, -0.25f, 0}, Vec3{15, -0.25f, 0}, Vec3{14, -0.25f, 1}}};
+    const auto street = room_terrain_holes(walked, drawn, [](double, double) { return 0.0; }, 0, step, porch);
+    CHECK(street.at(10.375, 0.375) && cell(street, 10.375, 0.375) == 1);
+    CHECK(cell(street, 14.375, 0.375) == 2 && !street.at(14.375, 0.375));
+    CHECK(cell(street, 11.875, 0.375) == 0);  // only a corner over the step: the street stays
+    CHECK(cell(street, 9.875, 0.375) == 0);   // beside it
+    const auto under = room_terrain_holes(walked, drawn, [](double, double) { return -1.0; }, 0, step, porch);
+    CHECK(cell(under, 10.375, 0.375) == 0 && cell(under, 14.375, 0.375) == 0);
+    const auto hill = room_terrain_holes(walked, drawn, [](double, double) { return 3.0; }, 0, step, porch);
+    CHECK(cell(hill, 10.375, 0.375) == 0 && cell(hill, 14.375, 0.375) == 0);
+    // Only the outside's, nothing else to cut: a patch all the same.
+    const auto alone = room_terrain_holes({}, {}, [](double, double) { return 0.0; }, 0, step, {});
+    CHECK(!alone.empty() && alone.at(10.375, 0.375));
+    CHECK(room_terrain_holes({}, {}, [](double, double) { return -1.0; }, 0, step, porch).empty());
 }
 
 // A particle effect: a fire's emitter, its waveforms in their places (the
