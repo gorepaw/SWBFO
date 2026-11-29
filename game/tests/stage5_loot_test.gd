@@ -98,7 +98,12 @@ func _process(_delta: float) -> bool:
 		kinds.append(str(v.get("kind", "")))
 	assert(kinds.has("junk_dealer") and kinds.has("gear_vendor"), "missing junk_dealer or gear_vendor")
 	assert(client.get_quartermasters().filter(func(q: Dictionary) -> bool: return str(q.get("town", "")) == "").size() == 4, "expected 4 faction quartermasters")
-	assert(client.get_quartermasters().filter(func(q: Dictionary) -> bool: return str(q.get("town", "")) != "").size() == 7, "expected a city quartermaster in each of Tatooine's 7 towns")
+	var towns: Array = client.get_quartermasters().filter(func(q: Dictionary) -> bool:
+		return str(q.get("town", "")) != "" and not str(q["town"]).begins_with("group:"))
+	assert(towns.size() == 7, "expected a city quartermaster in each of Tatooine's 7 towns, got %d" % towns.size())
+	# (And the guilds' own: Jabba's and the swoop racers'.)
+	assert(client.get_quartermasters().any(func(q: Dictionary) -> bool: return str(q.get("town", "")).begins_with("group:")),
+			"expected a guild quartermaster on Tatooine")
 	print("Stage 5 Milestone 3 Mos Eisley vendors: OK")
 	_cleanup(0)
 	return true

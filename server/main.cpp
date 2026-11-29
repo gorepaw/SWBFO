@@ -35,6 +35,8 @@
 // --auth <public key hex> --server-id <id> admits only players with a join
 // token the accounts API signed for that server id (docs/BACKEND.md); their
 // characters belong to their accounts.
+// Run from the game folder: its professions/, crafting/ and vehicles/ load as a
+// hosting client loads them (professions/specialists.ini too).
 // Each finished battle's telemetry (map, mode, era, sides, winner, tickets,
 // duration, players and bots, kills by weapon) is recorded in the --db file.
 //
@@ -59,6 +61,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <iostream>
@@ -78,6 +81,10 @@
 #include "swbfo/core/client.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
+#include "swbfo/core/crafting.h"
+#include "swbfo/core/profession.h"
+#include "swbfo/core/specialist.h"
+#include "swbfo/core/vehicle.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/galaxy.h"
 #include "swbfo/core/hub.h"
@@ -311,6 +318,34 @@ int main(int argc, char** argv) {
             catalog.load(catalog_path, bf2_items_dir);
             config.catalog = &catalog;
         }
+        // The game's own data, from the game folder it runs in, as a hosting
+        // client loads it (game_session.gd): without the professions no one
+        // earns profession experience or learns a perk.
+        swbfo::core::ProfessionBook professions;
+        swbfo::core::SpecialistBook specialists;
+        swbfo::core::CraftingBook crafting;
+        if (std::filesystem::exists("professions/professions.ini")) {
+            professions.load("professions/professions.ini");
+            config.professions = &professions;
+            if (std::filesystem::exists("professions/specialists.ini")) {
+                specialists.load("professions/specialists.ini");
+                config.specialists = &specialists;
+            }
+        } else {
+            std::cout << "no professions/professions.ini here: no profession experience or perks\n";
+        }
+        if (std::filesystem::exists("crafting/resources.ini") && std::filesystem::exists("crafting/schematics.ini")) {
+            crafting.load_resources("crafting/resources.ini");
+            crafting.load_schematics("crafting/schematics.ini");
+            config.crafting = &crafting;
+        }
+        if (!config.battlefield && std::filesystem::is_directory("vehicles")) {
+            config.world_vehicles = swbfo::core::load_vehicle_classes("vehicles");
+        }
+        std::cout << std::format("professions: {}, specialists: {}, crafting: {}, world vehicles: {}\n",
+                                 config.professions ? professions.all().size() : 0,
+                                 config.specialists ? "yes" : "no", config.crafting ? "yes" : "no",
+                                 config.world_vehicles.size());
         swbfo::core::net::UdpLink link{uint16_t(port), true};  // verify_peers: challenge unknown addresses
         swbfo::core::World world(ground);
         // A Battlefront map's props (bf2tool export-map), next to its bake.

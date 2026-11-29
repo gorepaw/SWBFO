@@ -317,6 +317,15 @@ void test_tatooine_quests() {
     const QuestDef* speeder = hub.quests.find("legacy_1_a_speeder_for_me");
     CHECK(speeder != nullptr && speeder->steps.size() == 4 && speeder->steps[0].kind == QuestStepKind::use &&
           !speeder->steps[0].comm.empty() && speeder->next == std::vector<std::string>{"legacy_1_talk_to_pall"});
+    if (speeder != nullptr) {
+        // Each part is salvaged standing at it (docs/notes.md: the engine wasn't).
+        std::vector<QuestProgress> parts = {{speeder->id, 0, 0, false}};
+        for (int step = 0; step < 4; ++step) {
+            const Vec3 at = speeder->steps[size_t(step)].spots.at(0) + Vec3{1.5, 0, 0};
+            CHECK(hub.quests.on_use(parts, speeder->id, 0, at).changed);
+            CHECK(parts[0].step == step + 1);
+        }
+    }
     const QuestDef* shipping = hub.quests.find("legacy_1_shipping_out");
     CHECK(shipping != nullptr && shipping->reward.choices.size() == 7);
     // Jabba's Theme Park: seven of his court in order, Jabba himself last.

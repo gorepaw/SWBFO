@@ -338,6 +338,8 @@ func is_any_screen_open() -> bool:
 
 
 func try_open_terminal(client: Object) -> bool:
+	if client == null or not client.is_spawned() or not bool(client.get_presented()["alive"]):
+		return false  # (the dead use nothing)
 	# A quest's object (or a mission's wreck) first: it was put there to be used.
 	var quest_object := at_quest_object(client)
 	if not quest_object.is_empty():
@@ -1129,8 +1131,9 @@ func _screen_marker(camera: Camera3D, at: Vector3, distance: String) -> Dictiona
 
 # Battlefront's objective chevrons, for quests' objectives only: over the
 # person a quest wants you to talk to (the chevrons as they are), and over
-# what it wants killed (smaller). Every other creature and bandit wears one
-# chevron: red if it will fight you, white if it leaves you be.
+# what it wants killed (smaller, and red if it will fight you). Every other
+# creature and bandit wears one chevron: red if it will fight you, white if
+# it leaves you be.
 func _update_objective_markers(client: Object) -> void:
 	if _world_root == null or _hub_hud == null:
 		return
@@ -1164,10 +1167,11 @@ func _update_objective_markers(client: Object) -> void:
 		var height := 1.0 + float(r.get("max_health", 100.0)) / 400.0 + (0.9 if kind == 3 else 0.0)
 		var key := "m%d" % int(r["id"])
 		seen[key] = true
+		var fights := kind == 3 or not bool(r.get("passive", false))
 		if _is_quest_prey(str(r["name"]), at, wanted):
-			_place_marker(key, full, 0.0009, GIVER_COLOR, at + Vector3.UP * height)
+			# The objective's chevrons, red still if it will fight you.
+			_place_marker(key, full, 0.0009, RED_CHEVRON if fights else GIVER_COLOR, at + Vector3.UP * height)
 		else:
-			var fights := kind == 3 or not bool(r.get("passive", false))
 			_place_marker(key, _single_chevron, 0.0012, RED_CHEVRON if fights else WHITE_CHEVRON, at + Vector3.UP * height)
 	for t: Dictionary in client.get_mission_terminals():
 		var at: Vector3 = t["position"]
@@ -1902,17 +1906,19 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 			_update_hub_text_hud(client, center_label, match_label)
 		return
 
-	var terminal: Dictionary = at_recruiter(client) if in_hub else {}
-	var qm: Dictionary = at_quartermaster(client) if in_hub else {}
-	var vendor: Dictionary = at_vendor(client) if in_hub else {}
-	var service: Dictionary = at_service(client) if in_hub else {}
-	var wb: Dictionary = at_workbench(client) if in_hub else {}
-	var corpse: Dictionary = at_lootable_corpse(client) if in_hub else {}
-	var quest_npc: Dictionary = at_quest_npc(client) if in_hub else {}
-	var mission_terminal: Dictionary = at_mission_terminal(client) if in_hub else {}
-	var quest_object: Dictionary = at_quest_object(client) if in_hub else {}
-	var lift: Dictionary = at_lift(client) if in_hub else {}
-	var apply: Dictionary = at_apply_target(client) if in_hub else {}
+	# (The dead reach nothing: what was open closes, and nothing opens.)
+	var reach: bool = in_hub and bool(client.get_presented()["alive"])
+	var terminal: Dictionary = at_recruiter(client) if reach else {}
+	var qm: Dictionary = at_quartermaster(client) if reach else {}
+	var vendor: Dictionary = at_vendor(client) if reach else {}
+	var service: Dictionary = at_service(client) if reach else {}
+	var wb: Dictionary = at_workbench(client) if reach else {}
+	var corpse: Dictionary = at_lootable_corpse(client) if reach else {}
+	var quest_npc: Dictionary = at_quest_npc(client) if reach else {}
+	var mission_terminal: Dictionary = at_mission_terminal(client) if reach else {}
+	var quest_object: Dictionary = at_quest_object(client) if reach else {}
+	var lift: Dictionary = at_lift(client) if reach else {}
+	var apply: Dictionary = at_apply_target(client) if reach else {}
 	if _terminal_screen.visible and terminal.is_empty():
 		close_all_screens()
 	if _qm_screen != null and _qm_screen.visible and qm.is_empty():
@@ -1920,6 +1926,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	if _vendor_screen != null and _vendor_screen.visible and vendor.is_empty():
 		close_all_screens()
 	if (_trainer_screen != null and _trainer_screen.visible or _bank_screen != null and _bank_screen.visible or _info_screen != null and _info_screen.visible) and service.is_empty():
+		close_all_screens()
+	if _loot_screen != null and _loot_screen.visible and not reach:
 		close_all_screens()
 	if _loot_screen != null and _loot_screen.visible:
 		var cid := int(_loot_screen.corpse.get("entity_id", 0))
