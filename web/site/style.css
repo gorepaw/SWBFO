@@ -201,6 +201,7 @@ section { margin: 84px 0; }
 }
 .shot figcaption b { display: block; font-weight: 400; font-size: 9px; letter-spacing: 0.3em; margin-bottom: 4px; color: var(--gold); }
 .shot figcaption b.calm { color: var(--holo); }
+.shot figcaption b.game { color: var(--good); }
 .shot.wide figcaption { font-size: 13px; padding: 50px 20px 16px; }
 
 .lightbox {
