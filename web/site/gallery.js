@@ -10,7 +10,11 @@ if (box && links.length) {
     at = (i + links.length) % links.length;
     img.src = links[at].href;
     img.alt = links[at].querySelector("img").alt;
-    caption.textContent = links[at].closest("figure").querySelector("figcaption").textContent.trim();
+    // "In battle" and "Felucia" sit in separate lines on the card; joined here, with a gap.
+    const fig = links[at].closest("figure").querySelector("figcaption");
+    const kind = fig.querySelector("b")?.textContent.trim() ?? "";
+    const place = [...fig.childNodes].filter((n) => n.nodeName !== "B").map((n) => n.textContent).join("").trim();
+    caption.textContent = kind ? `${kind} · ${place}` : place;
     count.textContent = `${at + 1} / ${links.length}`;
   };
   links.forEach((a, i) =>
