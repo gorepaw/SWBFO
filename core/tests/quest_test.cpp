@@ -1108,6 +1108,26 @@ void test_naboo_quests() {
     const QuestDef* karl = hub.quests.find("legacy_3_rescue_karl");
     CHECK(karl != nullptr && karl->steps[1].target == "solon_gaw" && karl->steps[3].target == "marcus_gaw" &&
           karl->steps.back().npc == "Pooja Naberrie");
+    // Khartoor waits for both of Pooja's tasks: each chain's end names her, and
+    // she opens only once the other is done too.
+    const QuestDef* khartoor = hub.quests.find("legacy_3_report_to_khartoor");
+    CHECK(khartoor != nullptr && terror->next == std::vector<std::string>{"legacy_3_report_to_khartoor"} &&
+          karl->next == terror->next);
+    std::vector<QuestProgress> one_task = {{"legacy_3_bring_terror", 1, 0, true}};
+    CHECK(!hub.quests.open_to(*khartoor, one_task));
+    one_task.push_back({"legacy_3_rescue_karl", 1, 0, true});
+    CHECK(hub.quests.open_to(*khartoor, one_task));
+    // The hunt: six West Side stashes, ale from the cantina for Hunnos's father,
+    // and Hunnos in the ranch house; Pooja closes it.
+    const QuestDef* find = hub.quests.find("legacy_3_find_escaped_murderer");
+    CHECK(find != nullptr && find->steps[1].spots.size() == 6 && !find->steps[1].spot_heights);
+    CHECK(find->steps[4].gives == "quest_legacy_corellian_ale" && find->steps[4].spot_heights &&
+          find->steps[5].kind == QuestStepKind::deliver && find->steps[5].npc == "Ados Jarkey");
+    const QuestDef* chase = hub.quests.find("legacy_3_chase_escaped_murderer");
+    CHECK(chase != nullptr && chase->steps[3].target == "dubbin_sharr" && chase->steps[4].target == "Skaak Tippers");
+    const QuestDef* caught = hub.quests.find("legacy_3_catch_escaped_murderer");
+    CHECK(caught != nullptr && caught->steps[3].target == "hunnos_jarkey" &&
+          caught->steps.back().npc == "Pooja Naberrie");
 }
 
 int main() {
