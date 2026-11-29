@@ -1565,7 +1565,7 @@ void test_group_rewards() {
     CHECK(catalog.find("bp_wp_melee_rsf_sword") && catalog.find("bp_wp_melee_rsf_sword")->town == "group:rsf");
 
     // Every shipped Reputation and Rank names a group (and a rank of its).
-    for (const char* file : {"tatooine.ini", "naboo.ini"}) {
+    for (const char* file : {"tatooine.ini", "naboo.ini", "corellia.ini"}) {
         QuestBook book;
         book.load(root / "game" / "hubs" / "legacy" / "quests" / file);
         for (const QuestDef& def : book.quests()) {
@@ -1585,10 +1585,16 @@ void test_group_rewards() {
                 for (const auto& [id, amount] : def.reward.reputation) jabba += id == "jabba" ? amount : 0;
             }
             CHECK(jabba >= 9000);  // the Bounty Hunter Armor's Honored is in reach
-        } else {
+        } else if (std::string(file) == "naboo.ini") {
             const QuestDef* catch_him = book.find("legacy_3_catch_escaped_murderer");
             CHECK(catch_him && catch_him->reward.ranks == (std::vector<std::pair<std::string, std::string>>{
                                                              {"rsf", "Lieutenant"}}));
+        } else {
+            int64_t corsec = 0;
+            for (const QuestDef& def : book.quests()) {
+                for (const auto& [id, amount] : def.reward.reputation) corsec += id == "corsec" ? amount : 0;
+            }
+            CHECK(corsec >= 12000);  // Part 6 alone: Jasper's cases
         }
     }
     const auto dir = std::filesystem::temp_directory_path() / "swbfo_group_quests";
@@ -1833,12 +1839,60 @@ void test_naboo_quests() {
     CHECK(hub.quests.open_to(*hub.quests.find("legacy_5_droid_modules_imperial"), imperial_side));
 }
 
+// Corellia's quests (Coronet's hub loads the planet's towns and every Legacy
+// file): Part 6, Working for CorSec. The Naboo hand-over names it as Next;
+// each space leg's Skip leads to its ground version, and both versions hand
+// on alike; the drop boxes' thugs are ambushes.
+void test_corellia_quests() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    const HubConfig hub = load_hub(root / "game" / "hubs" / "coronet.ini");
+    check_planet_quests(hub, catalog, "corellia");
+    for (const char* side : {"legacy_5_droid_modules_rebel", "legacy_5_droid_modules_imperial"}) {
+        const QuestDef* handover = hub.quests.find(side);
+        CHECK(handover != nullptr && handover->next == std::vector<std::string>{"legacy_6_working_for_corsec"});
+    }
+    const QuestDef* start = hub.quests.find("legacy_6_working_for_corsec");
+    CHECK(start != nullptr && start->planet == "corellia" && start->steps[0].npc == "Lt. Jasper" &&
+          start->steps[0].comm_from == "Colonel Panaka");
+    const QuestDef* shipment = hub.quests.find("legacy_6_missing_shipment");
+    CHECK(shipment != nullptr && shipment->next == std::vector<std::string>{"legacy_6_reacquire_shipment_space"});
+    for (const char* leg : {"legacy_6_reacquire_shipment", "legacy_6_vandalism"}) {
+        const QuestDef* space = hub.quests.find(std::string(leg) + "_space");
+        const QuestDef* ground = hub.quests.find(std::string(leg) + "_ground");
+        CHECK(space != nullptr && ground != nullptr);
+        CHECK(space->steps[0].kind == QuestStepKind::battle && space->steps[0].skip_to == ground->id);
+        CHECK(space->next == ground->next && !space->next.empty());
+        CHECK(space->excludes == std::vector<std::string>{ground->id});
+    }
+    std::vector<QuestProgress> flying = {{"legacy_6_missing_shipment", 4, 0, true},
+                                         {"legacy_6_reacquire_shipment_space", 0, 0, false}};
+    CHECK(hub.quests.skip(flying, "legacy_6_reacquire_shipment_space").changed &&
+          flying.back().id == "legacy_6_reacquire_shipment_ground");
+    const QuestDef* government = hub.quests.find("legacy_6_working_for_government");
+    int ambushes = 0, boxes = 0;
+    for (const QuestStep& step : government->steps) {
+        ambushes += step.ambush.count > 0;
+        if (step.kind == QuestStepKind::use && step.target == "Government Drop Box") boxes += int(step.spots.size());
+    }
+    CHECK(ambushes == 3 && boxes == 7);
+    const QuestDef* informant = hub.quests.find("legacy_6_informant");
+    CHECK(informant != nullptr && informant->steps[2].spot_heights && informant->steps[4].ambush.count == 5);
+    const QuestDef* office = hub.quests.find("legacy_6_diktat_office");
+    CHECK(office != nullptr && office->steps[0].gives == "quest_legacy_remote_device" &&
+          office->steps.back().kind == QuestStepKind::deliver);
+    const QuestDef* thanks = hub.quests.find("legacy_6_grateful_diktat");
+    CHECK(thanks != nullptr && thanks->steps[0].npc == "Diktat Daclift Gallamby");
+}
+
 int main() {
     test_book_steps();
     test_missions();
     test_targets_and_waiting_givers();
     test_tatooine_quests();
     test_naboo_quests();
+    test_corellia_quests();
     test_server_quest();
     test_legacy_book();
     test_server_chain();
