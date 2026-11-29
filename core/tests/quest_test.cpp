@@ -364,6 +364,14 @@ void test_tatooine_quests() {
     const QuestDef* cache = hub.quests.find("legacy_2_darklighter_cache");
     CHECK(cache != nullptr && cache->steps[1].time == 900 && QuestBook::timer_start(*cache, 2) == 1 &&
           QuestBook::timer_start(*cache, 3) == -1);
+    // ... and the items used on someone: the chip on the load lifter, the datadisc on the droids.
+    const QuestDef* remodeling = hub.quests.find("legacy_2_remodeling");
+    CHECK(remodeling != nullptr && remodeling->steps[1].kind == QuestStepKind::apply &&
+          remodeling->steps[1].npc == "Binary Load Lifter" && remodeling->steps[1].consume);
+    const QuestDef* ground = hub.quests.find("legacy_2_runaways_ground");
+    CHECK(ground != nullptr && ground->grants == std::vector<std::string>{"quest_legacy_runaway_datadisc"} &&
+          ground->steps[0].kind == QuestStepKind::apply && ground->steps[0].on == "runaway_droid" &&
+          ground->steps[0].defeats && catalog.find("quest_legacy_runaway_datadisc") != nullptr);
     // EV-9D9: the head needs Jabba's trust; Runaways' space battle can be
     // skipped for its ground version, and both hand the droid to Watto.
     const QuestDef* head = hub.quests.find("legacy_2_tracking_the_head");
@@ -1240,6 +1248,158 @@ void test_server_timers() {
     run(0.1);
 }
 
+// Legacy phase 1e: an item used on someone (Galaxies' "drag it onto"): a
+// person, or creatures and bandits by kill target; Grant hands the item over.
+void test_apply_steps() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_apply_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto load = [&](const std::string& text) {
+        std::ofstream(dir / "q.ini") << text;
+        QuestBook book;
+        book.load(dir / "q.ini");
+        return book;
+    };
+    QuestBook book = load(
+        "[quest]\nId = lifter\nTitle = Lifter\n"
+        "[step]\nKind = apply\nItem = chip\nNpc = Load Lifter\nConsume = yes\n"
+        "[quest]\nId = runaways\nTitle = Runaways\nGrant = disc\n"
+        "[step]\nKind = apply\nItem = disc\nOn = runaway_droid\nCount = 2\nDefeats = yes\nText = Load the disc\n");
+    const QuestDef* lifter = book.find("lifter");
+    const QuestDef* runaways = book.find("runaways");
+    CHECK(lifter != nullptr && lifter->steps[0].kind == QuestStepKind::apply && lifter->steps[0].target == "chip" &&
+          lifter->steps[0].npc == "Load Lifter" && lifter->steps[0].consume && !lifter->steps[0].defeats);
+    CHECK(runaways != nullptr && runaways->grants == std::vector<std::string>{"disc"} &&
+          runaways->steps[0].on == "runaway_droid" && runaways->steps[0].defeats && !runaways->steps[0].consume);
+    if (lifter == nullptr || runaways == nullptr) return;
+
+    std::vector<QuestProgress> journal;
+    book.accept(journal, *lifter);
+    CHECK(!book.on_apply(journal, "lifter", "Somebody Else", nullptr, {}).changed);
+    QuestEffects fitted = book.on_apply(journal, "lifter", "Load Lifter", nullptr, {});
+    CHECK(fitted.changed && fitted.take == (std::vector<std::pair<std::string, int>>{{"chip", 1}}) &&
+          fitted.completed == std::vector<std::string>{"lifter"});
+
+    QuestEffects taken = book.accept(journal, *runaways);
+    CHECK(taken.given == std::vector<std::string>{"disc"});
+    const KillTags droid{"runaway_droid", "Runaway Droids", true};
+    const KillTags rat{"womp_rat", "", false};
+    CHECK(!book.on_apply(journal, "runaways", "", &rat, {}).changed);             // not what it's for
+    CHECK(!book.on_apply(journal, "runaways", "Load Lifter", nullptr, {}).changed);  // nor a person
+    QuestEffects one = book.on_apply(journal, "runaways", "", &droid, {});
+    CHECK(one.changed && one.take.empty() && !one.notes.empty() && one.notes[0].text == "Load the disc: 1/2");
+    CHECK(book.on_apply(journal, "runaways", "", &droid, {}).completed == std::vector<std::string>{"runaways"});
+
+    const auto throws = [&](const std::string& text) {
+        try {
+            load(text);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(throws("[quest]\nId = a\n[step]\nKind = apply\nNpc = X\n"));                     // no Item
+    CHECK(throws("[quest]\nId = a\n[step]\nKind = apply\nItem = i\n"));                    // nothing to use it on
+    CHECK(throws("[quest]\nId = a\n[step]\nKind = apply\nItem = i\nNpc = X\nOn = rat\n"));  // both
+    std::filesystem::remove_all(dir);
+}
+
+// Through a server: the item handed over with the quest, used on a quest
+// person (taken) and on a bandit (it's defeated); not without the item,
+// not out of reach, not on the wrong one.
+void test_server_apply() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    {
+        QuestDef def;
+        def.id = "remodel";
+        def.title = "Remodel";
+        def.giver = "Ev";
+        def.grants = {"quest_legacy_runaway_datadisc"};
+        QuestStep lifter;
+        lifter.kind = QuestStepKind::apply;
+        lifter.target = "quest_legacy_runaway_datadisc";
+        lifter.npc = "Lifter";
+        QuestStep droids;
+        droids.kind = QuestStepKind::apply;
+        droids.target = "quest_legacy_runaway_datadisc";
+        droids.on = "runaway_droid";
+        droids.count = 1;
+        droids.defeats = true;
+        QuestStep back;
+        back.kind = QuestStepKind::talk_to;
+        back.npc = "Ev";
+        def.steps = {lifter, droids, back};
+        book.add(def);
+    }
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, nullptr);
+    server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+    const uint32_t ev = server.add_npc("Ev", {3, 0, 0}, 0, 1);
+    const uint32_t lifter = server.add_npc("Lifter", {0, 0, 4}, 0, 1);
+    GameServer::NpcCombatSpec spec;
+    spec.actor_kind = 3;
+    spec.passive = true;
+    spec.max_health = 380;
+    const uint32_t droid = server.add_combat_npc("Runaway Droid", {-3, 0, 0}, 0, 0, spec);
+    const uint32_t far_droid = server.add_combat_npc("Runaway Droid", {-40, 0, 0}, 0, 0, spec);
+    const uint32_t rat = server.add_combat_npc("Womp Rat", {0, 0, -3}, 0, 0, spec);
+    server.kill_tags_of = [&](uint32_t entity) {
+        return entity == droid || entity == far_droid ? KillTags{"runaway_droid", "Runaway Droids", true}
+               : entity == rat                         ? KillTags{"womp_rat", "", false}
+                                                       : KillTags{};
+    };
+    server.set_quests(&book, {{ev, "Ev", {3, 0, 0}, true}, {lifter, "Lifter", {0, 0, 4}, false}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Fixer"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto step = [&] {
+        return client.quests().active.empty() ? -1 : int(client.quests().active[0].step);
+    };
+    run(0.5);
+    client.talk_to(ev);
+    run(0.3);
+    client.accept_quest("remodel");
+    run(0.5);
+    CHECK(step() == 0 && client.quests().active[0].apply_item == "EV-9D9's Datadisc" &&
+          client.quests().active[0].step_npc == "Lifter");
+    client.apply_quest_item("remodel", ev);  // not the one it's for
+    run(0.3);
+    CHECK(step() == 0);
+    client.apply_quest_item("remodel", lifter);
+    run(0.3);
+    CHECK(step() == 1);  // (the datadisc is kept: no Consume)
+    if (step() == 1) {
+        const net::QuestInfo& q = client.quests().active[0];
+        CHECK(q.targets.empty() || std::find(q.targets.begin(), q.targets.end(), "Runaway Droid") != q.targets.end());
+    }
+    client.apply_quest_item("remodel", rat);        // the wrong kind
+    client.apply_quest_item("remodel", far_droid);  // out of reach
+    run(0.3);
+    CHECK(step() == 1 && server.npc_info(far_droid)->life == Life::alive);
+    client.apply_quest_item("remodel", droid);
+    run(0.3);
+    CHECK(step() == 2 && server.npc_info(droid) && server.npc_info(droid)->life == Life::dead);
+    client.disconnect();
+    run(0.1);
+}
+
 } // namespace
 
 // The Legacy's part 3 on Naboo: Theed's hub (with its towns) holds its people
@@ -1345,5 +1505,7 @@ int main() {
     test_server_battle();
     test_timers_and_races();
     test_server_timers();
+    test_apply_steps();
+    test_server_apply();
     return swbfo::test::finish("quest_test");
 }

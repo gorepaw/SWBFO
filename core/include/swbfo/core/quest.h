@@ -31,6 +31,9 @@ enum class QuestStepKind : uint8_t {
                   // player may skip it (QuestBook::skip): it passes, or the quest gives way to `skip_to`
     race = 8,     // pass the checkpoints at `spots` in order (each within `radius`), the first being the
                   // start: from it the clock runs (`time`); out of time, back to the start
+    apply = 9,    // use item `target` (carried) on `count` of: the hub person `npc`, or creatures or
+                  // bandits that kill target `on` stands for (inside `where`/`radius` if it has one);
+                  // `consume`: each use takes one; `defeats`: a creature or bandit used on is defeated
 };
 
 // A use step's most objects (its progress is a mask of those used).
@@ -85,6 +88,12 @@ struct QuestStep {
     bool timed = false;
     int timeout_step = -1;
     std::string timeout_text;
+    // An apply step's (Legacy phase 1e: Galaxies' "drag the item onto"):
+    // what it's used on when that's creatures or bandits (On), and whether
+    // each use takes the item (Consume) or defeats the one used on (Defeats).
+    std::string on;
+    bool consume = false;
+    bool defeats = false;
 };
 
 // Races' most checkpoints.
@@ -114,6 +123,9 @@ struct QuestDef {
     std::vector<std::string> excludes;
     // Quests completing this one starts by itself (no giver needed).
     std::vector<std::string> next;
+    // Items handed over with the quest (Grant =, repeated: what the giver
+    // gives to do it with, as EV-9D9's datadisc); quest items go back at the end.
+    std::vector<std::string> grants;
     std::string planet;  // see QuestStep::planet
     bool repeatable = false;
     int level = 1;         // how strong a character it suits (their combat level)
@@ -154,6 +166,7 @@ struct QuestEffects {
     std::vector<Comm> comms;
     std::vector<std::string> completed;  // quest ids just completed: grant their rewards
     std::vector<std::string> grant;      // items to give (quest drops)
+    std::vector<std::string> given;      // items to give, handed over (a quest's Grant)
     std::vector<std::pair<std::string, int>> take;  // items to take (deliveries)
     std::vector<std::pair<std::string, std::string>> chosen;  // (quest id, reward item): a completed quest's choice
     bool changed = false;  // the journal changed (sync and save it)
@@ -254,6 +267,11 @@ public:
     // Uses object `index` of quest `id`'s current step (a use step), from
     // `at`: within the step's reach, each object once.
     QuestEffects on_use(std::vector<QuestProgress>& journal, std::string_view id, int index, Vec3 at) const;
+    // Uses quest `id`'s current step's item (an apply step) on the hub person
+    // `npc`, or on a creature or bandit (`tags`, standing at `at`). The
+    // caller checks the item is carried, and that it's in reach.
+    QuestEffects on_apply(std::vector<QuestProgress>& journal, std::string_view id, std::string_view npc,
+                          const KillTags* tags, Vec3 at) const;
     // A battle fought to its end (space or ground; won or not).
     QuestEffects on_battle(std::vector<QuestProgress>& journal, bool space, bool won) const;
     // Skips quest `id`'s current step, a battle step: it passes, or the quest

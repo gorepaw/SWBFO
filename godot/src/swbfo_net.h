@@ -232,6 +232,7 @@ public:
     void delete_recipe_preset(const godot::String& name);
     void talk_to(int64_t npc_entity);
     void use_quest_object(const godot::String& quest_id, int64_t index);
+    void apply_quest_item(const godot::String& quest_id, int64_t entity);
     void choose_reward(const godot::String& quest_id, int64_t index);
     void skip_quest_step(const godot::String& quest_id);
     // The comm messages heard since the last call: [{quest_id, from, text}].

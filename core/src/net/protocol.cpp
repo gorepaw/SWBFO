@@ -113,6 +113,7 @@ void put_quest(ByteWriter& out, const QuestInfo& q) {
     for (size_t i = 0; i < q.course.size() && i < 32; ++i) {
         put_vec3(out, q.course[i]);
     }
+    out.put_string(q.apply_item);
 }
 
 QuestInfo get_quest(ByteReader& in) {
@@ -177,6 +178,7 @@ QuestInfo get_quest(ByteReader& in) {
     for (size_t i = 0; i < course; ++i) {
         q.course.push_back(get_vec3(in));
     }
+    q.apply_item = in.get_string();
     return q;
 }
 
@@ -2131,7 +2133,7 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::quest_request: {
         QuestRequest m;
         const uint8_t action = in.get<uint8_t>();
-        if (action > QuestRequest::skip) throw PacketError("bad quest action");
+        if (action > QuestRequest::apply) throw PacketError("bad quest action");
         m.action = QuestRequest::Action(action);
         m.target = in.get<uint32_t>();
         m.quest_id = in.get_string();

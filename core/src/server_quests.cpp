@@ -128,6 +128,11 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             notes.push_back("Found " + item_name(item));
             inventory = true;
         }
+        for (const std::string& item : effects.given) {
+            give_item(client, item);
+            notes.push_back("Received " + item_name(item));
+            inventory = true;
+        }
         for (const auto& [item, count] : effects.take) {
             take_items(client, item, count);
             notes.push_back(count > 1 ? std::format("Handed over {} x{}", item_name(item), count)
@@ -209,6 +214,10 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                 QuestEffects started = quest_book_->accept(client.quests, *next);
                 for (const QuestEffects::Note& note : started.notes) notes.push_back(note.text);
                 hear(started.comms);
+                for (const std::string& item : started.given) {
+                    give_item(client, item);
+                    notes.push_back("Received " + item_name(item));
+                }
                 granted = true;
             }
         }
@@ -398,7 +407,67 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
                                                  client.state.position));
         break;
     }
+    case net::QuestRequest::apply: {
+        if (client.life != Life::alive) return;
+        handle_quest_apply(client, request.quest_id, request.target);
+        break;
     }
+    }
+}
+
+void GameServer::handle_quest_apply(Client& client, const std::string& quest_id, uint32_t target) {
+    const auto progress = std::find_if(client.quests.begin(), client.quests.end(),
+                                       [&](const QuestProgress& p) { return !p.done && p.id == quest_id; });
+    const QuestDef* def = progress != client.quests.end() ? quest_book_->find(quest_id) : nullptr;
+    if (def == nullptr || progress->step >= int(def->steps.size())) return;
+    const QuestStep& step = def->steps[size_t(progress->step)];
+    if (step.kind != QuestStepKind::apply) return;
+    // Who: a quest person, or a creature or bandit, alive and in reach.
+    std::string person;
+    std::optional<KillTags> tags;
+    Vec3 where;
+    const auto npc = std::find_if(quest_npcs_.begin(), quest_npcs_.end(),
+                                  [&](const net::QuestNpc& n) { return n.entity == target; });
+    if (npc != quest_npcs_.end()) {
+        person = npc->name;
+        const MoveState* state = state_of(npc->entity);
+        where = state ? state->position : npc->position;
+    } else if (const Npc* other = find_npc(target);
+               other != nullptr && other->life == Life::alive && other->actor_kind >= 2 && kill_tags_of) {
+        tags = kill_tags_of(target);
+        if (tags->type_id.empty()) return;
+        where = other->state.position;
+    } else {
+        return;
+    }
+    if (flat_distance(where, client.state.position) > talk_reach) return;
+    if (held_count(client, step.target) < 1) {
+        notify(client.entity, "You need the " + item_name(step.target));
+        return;
+    }
+    const std::string key = std::format("{}#{}", quest_id, progress->step);
+    if (tags && client.quest_applied[key].contains(target)) {
+        notify(client.entity, "You've already done that one");
+        return;
+    }
+    // Whether it counts, first: a creature it defeats dies before the step
+    // moves on (its kill can't count for the next step too).
+    std::vector<QuestProgress> trial = client.quests;
+    if (!quest_book_->on_apply(trial, quest_id, person, tags ? &*tags : nullptr, where).changed) {
+        notify(client.entity, "That's not what the " + item_name(step.target) + " is for");
+        return;
+    }
+    const bool defeats = tags && step.defeats;
+    std::erase_if(client.quest_applied, [&](const auto& entry) {
+        return entry.first.starts_with(quest_id + "#") && entry.first != key;
+    });
+    if (tags) client.quest_applied[key].insert(target);
+    if (defeats) {
+        if (Npc* other = find_npc(target)) {
+            damage_npc(*other, other->health * 1000 + 1e6, DamageType::electro, client.entity);
+        }
+    }
+    apply_quests(client, quest_book_->on_apply(client.quests, quest_id, person, tags ? &*tags : nullptr, where));
 }
 
 std::string GameServer::step_text(const QuestStep& step) const {
@@ -415,6 +484,7 @@ std::string GameServer::step_text(const QuestStep& step) const {
         return std::format("{} a {} battle{}", step.win ? "Win" : "Fight", step.target,
                            step.count > 1 ? std::format(" ({} times)", step.count) : "");
     case QuestStepKind::race: return "Run the race";
+    case QuestStepKind::apply: return "Use the " + item_name(step.target) + " on " + (step.npc.empty() ? step.on : step.npc);
     }
     return {};
 }
@@ -530,12 +600,17 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
             }
         }
     }
-    if (step.kind == QuestStepKind::talk_to || step.kind == QuestStepKind::deliver) {
+    if (step.kind == QuestStepKind::talk_to || step.kind == QuestStepKind::deliver ||
+        step.kind == QuestStepKind::apply) {
         info.step_npc = step.npc;
+    }
+    if (step.kind == QuestStepKind::apply) {
+        info.apply_item = item_name(step.target);
     }
     // What to kill (or take the drop from): marked in the world, and the
     // nearest place they live is the waypoint when the step names none.
-    const std::string& prey = step.kind == QuestStepKind::kill ? step.target
+    const std::string& prey = step.kind == QuestStepKind::kill    ? step.target
+                              : step.kind == QuestStepKind::apply ? step.on
                               : step.kind == QuestStepKind::collect
                                   ? (!step.drop_from.empty() ? step.drop_from : step.track)
                                   : std::string();

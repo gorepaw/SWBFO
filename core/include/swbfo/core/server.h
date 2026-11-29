@@ -413,6 +413,9 @@ public:
 
     std::function<void(const std::string&)> log;
     std::function<void(uint32_t npc_entity, uint32_t killer_entity)> on_npc_killed;
+    // What a creature or bandit counts as for quests (the hub's population
+    // knows): for using a quest's item on one. Empty type: not one.
+    std::function<KillTags(uint32_t npc_entity)> kill_tags_of;
     // Decides who may join, given the team they ask for (-1: any;
     // natives_team: a native, a bot): their team (-1: the smaller one), or
     // nullopt to refuse. Unset: anyone, on the smaller team (natives on
@@ -505,6 +508,9 @@ private:
         uint32_t quest_sync_tick = 0;
         uint32_t quest_inventory_rev = 0;  // the inventory revision quests last looked at
         std::optional<Vec3> quest_from;    // where quests last looked for the player (race checkpoints)
+        // Creatures and bandits a quest's item was used on, by quest id and
+        // step ("id#step"): each counts once.
+        std::map<std::string, std::set<uint32_t>> quest_applied;
         std::vector<std::string> offers;   // quest ids the last giver or terminal offered
         std::string offer_source;
         std::string offer_note;  // the last giver offered nothing: why
@@ -787,6 +793,8 @@ private:
     void save_materials(Client& client);
     // Quests (server_quests.cpp).
     void handle_quest_request(Client& client, const net::QuestRequest& request);
+    // An apply step: the quest's item used on `target` (a quest person, a creature or a bandit).
+    void handle_quest_apply(Client& client, const std::string& quest_id, uint32_t target);
     void apply_quests(Client& client, QuestEffects effects);
     void check_quest_positions();
     void send_quest_sync(Client& client);

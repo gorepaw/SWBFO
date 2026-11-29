@@ -592,6 +592,9 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             for (const auto& [space, won] : fought) server_.quest_battle(name, space, won);
         }
     };
+    server_.kill_tags_of = [this](uint32_t npc_entity) {
+        return population_ ? population_->kill_tags(npc_entity) : KillTags{};
+    };
     server_.on_npc_killed = [this](uint32_t npc_entity, uint32_t killer_entity) {
         if (!population_ || killer_entity == 0) return;
         const int64_t xp = population_->xp_for(npc_entity);

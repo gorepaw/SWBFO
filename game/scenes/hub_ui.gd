@@ -344,6 +344,12 @@ func try_open_terminal(client: Object) -> bool:
 		else:
 			client.use_quest_object(str(quest_object["quest_id"]), int(quest_object["index"]))
 		return false  # what it did comes back as a notice
+	# A quest's item, used on the one it's for (the override chip on the
+	# load lifter): instead of talking to them.
+	var apply := at_apply_target(client)
+	if not apply.is_empty():
+		client.apply_quest_item(str(apply["quest_id"]), int(apply["entity"]))
+		return false
 	# A lift: up a floor, or down (crouching, or from its top floor).
 	var lift := at_lift(client)
 	if not lift.is_empty():
@@ -858,8 +864,6 @@ func _usable_objects(client: Object) -> Array:
 	return out
 
 
-# The nearest usable object in reach (_usable_objects'); a little short of
-# the server's reach, which measures from where it has us.
 # The lift the player stands in (World::lift_at): {"up", "down", "floors"};
 # empty if none.
 func at_lift(client: Object) -> Dictionary:
@@ -868,6 +872,54 @@ func at_lift(client: Object) -> Dictionary:
 	return client.lift_at(client.get_presented()["position"])
 
 
+# Who our quests' items are for (an apply step's: its person, or the
+# creatures or bandits it names, alive, in its area if it has one), the
+# nearest in talking reach: {quest_id, entity, item, name}; empty if none.
+func at_apply_target(client: Object) -> Dictionary:
+	if client == null or not client.is_spawned():
+		return {}
+	var own: Vector3 = client.get_presented()["position"]
+	var remotes: Array = client.get_remotes()
+	var best := {}
+	var best_d := TALK_REACH
+	for q: Dictionary in client.get_quests().get("active", []):
+		var item := str(q.get("apply_item", ""))
+		if item == "":
+			continue
+		var person := str(q.get("step_npc", ""))
+		var names: PackedStringArray = q.get("targets", PackedStringArray())
+		var candidates: Array = []  # [entity, name, position]
+		if person != "":
+			for npc: Dictionary in client.get_quest_npcs():
+				if str(npc["name"]) != person:
+					continue
+				var at: Vector3 = npc["position"]
+				for r: Dictionary in remotes:  # where they've walked to
+					if int(r["id"]) == int(npc["entity"]):
+						at = r["position"]
+						break
+				candidates.append([int(npc["entity"]), person, at])
+		else:
+			var center: Vector3 = q.get("waypoint", Vector3.ZERO)
+			var area := float(q.get("area_radius", 0.0))
+			for r: Dictionary in remotes:
+				var at: Vector3 = r["position"]
+				if not bool(r.get("alive", true)) or not names.has(str(r["name"])):
+					continue
+				if area > 0.0 and Vector2(at.x - center.x, at.z - center.z).length() > area:
+					continue
+				candidates.append([int(r["id"]), str(r["name"]), at])
+		for c: Array in candidates:
+			var at: Vector3 = c[2]
+			var d := Vector2(own.x - at.x, own.z - at.z).length()
+			if d <= best_d:
+				best_d = d
+				best = {"quest_id": str(q["id"]), "entity": c[0], "item": item, "name": c[1]}
+	return best
+
+
+# The nearest usable object in reach (_usable_objects'); a little short of
+# the server's reach, which measures from where it has us.
 func at_quest_object(client: Object) -> Dictionary:
 	if client == null or not client.is_spawned():
 		return {}
@@ -1852,6 +1904,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	var mission_terminal: Dictionary = at_mission_terminal(client) if in_hub else {}
 	var quest_object: Dictionary = at_quest_object(client) if in_hub else {}
 	var lift: Dictionary = at_lift(client) if in_hub else {}
+	var apply: Dictionary = at_apply_target(client) if in_hub else {}
 	if _terminal_screen.visible and terminal.is_empty():
 		close_all_screens()
 	if _qm_screen != null and _qm_screen.visible and qm.is_empty():
@@ -1897,6 +1950,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	if not quest_object.is_empty():
 		tip = ("Press %s to salvage the wreck" % _key_name("interact")) if quest_object.has("contract_id") \
 				else "Press %s to use the %s" % [_key_name("interact"), quest_object["name"]]
+	elif not apply.is_empty():
+		tip = "Press %s to use the %s on %s" % [_key_name("interact"), apply["item"], apply["name"]]
 	elif not lift.is_empty():
 		if bool(lift["up"]) and bool(lift["down"]):
 			tip = "Press %s to ride the lift up (%s and %s: down)" % [_key_name("interact"), _key_name("crouch"),

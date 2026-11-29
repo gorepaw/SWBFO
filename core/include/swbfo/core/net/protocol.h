@@ -20,7 +20,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 70;
+inline constexpr uint16_t protocol_version = 71;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -175,6 +175,8 @@ struct QuestInfo {
     // A race: its checkpoints still to pass, the next first (`waypoint`),
     // each `area_radius` across.
     std::vector<Vec3> course;
+    // An apply step: the item's name, used on `step_npc` or on `targets`.
+    std::string apply_item;
 
     friend bool operator==(const QuestInfo&, const QuestInfo&) = default;
 };
@@ -606,9 +608,10 @@ struct QuestAck {
 // Client -> server: talk to a quest NPC (by entity), use a mission
 // terminal (by index), accept or abandon a quest (by id), or use one of a
 // quest's objects (QuestObject::index of quest `quest_id`), choose a
-// quest's reward (QuestInfo::choices index), or skip a quest's battle step.
+// quest's reward (QuestInfo::choices index), skip a quest's battle step, or
+// use a quest's item on someone (an apply step: `target` is their entity).
 struct QuestRequest {
-    enum Action : uint8_t { talk = 0, terminal = 1, accept = 2, abandon = 3, use = 4, choose = 5, skip = 6 };
+    enum Action : uint8_t { talk = 0, terminal = 1, accept = 2, abandon = 3, use = 4, choose = 5, skip = 6, apply = 7 };
     Action action = talk;
     uint32_t target = 0;
     std::string quest_id;

@@ -130,6 +130,12 @@ void GameClient::use_quest_object(const std::string& quest_id, int index) {
     }
 }
 
+void GameClient::apply_quest_item(const std::string& quest_id, uint32_t entity) {
+    if (status_ == Status::connected && entity != 0 && !quest_id.empty() && quest_id.size() <= 255) {
+        link_.send(config_.server, net::encode(net::QuestRequest{net::QuestRequest::apply, entity, quest_id}));
+    }
+}
+
 void GameClient::choose_reward(const std::string& quest_id, int index) {
     if (status_ == Status::connected && index >= 0 && !quest_id.empty() && quest_id.size() <= 255) {
         link_.send(config_.server,

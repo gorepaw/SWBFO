@@ -195,6 +195,8 @@ public:
     void talk_to(uint32_t npc_entity);
     // Uses one of a quest's objects (net::QuestObject::index).
     void use_quest_object(const std::string& quest_id, int index);
+    // Uses quest `quest_id`'s item (an apply step) on the person, creature or bandit `entity`.
+    void apply_quest_item(const std::string& quest_id, uint32_t entity);
     // Chooses a quest's reward (net::QuestInfo::choices index).
     void choose_reward(const std::string& quest_id, int index);
     // Skips a quest's battle step (net::QuestInfo::can_skip).

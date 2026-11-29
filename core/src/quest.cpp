@@ -128,6 +128,7 @@ std::optional<QuestStepKind> quest_step_kind_from_name(std::string_view name) {
     if (same_ci(name, "use")) return QuestStepKind::use;
     if (same_ci(name, "battle")) return QuestStepKind::battle;
     if (same_ci(name, "race")) return QuestStepKind::race;
+    if (same_ci(name, "apply") || same_ci(name, "use_item")) return QuestStepKind::apply;
     return std::nullopt;
 }
 
@@ -142,6 +143,7 @@ std::string_view quest_step_kind_name(QuestStepKind kind) {
     case QuestStepKind::use: return "use";
     case QuestStepKind::battle: return "battle";
     case QuestStepKind::race: return "race";
+    case QuestStepKind::apply: return "apply";
     }
     return "go_to";
 }
@@ -219,6 +221,8 @@ void QuestBook::load(const std::filesystem::path& path) {
                     def.reward.items.push_back(trim(value));
                 } else if (same_ci(key, "Choice")) {
                     def.reward.choices.push_back(trim(value));
+                } else if (same_ci(key, "Grant")) {
+                    def.grants.push_back(trim(value));
                 }
             }
             if (def.reward.choices.size() == 1 || int(def.reward.choices.size()) > max_reward_choices) {
@@ -324,6 +328,18 @@ void QuestBook::load(const std::filesystem::path& path) {
                 step.radius = s.number("Radius", 12);
                 step.count = int(step.spots.size());
                 step.timed = false;  // its clock is its own
+            }
+            if (step.kind == QuestStepKind::apply) {
+                // Item = what's used; Npc = a hub person, or On = a kill target.
+                const auto yes = [&](const char* key) {
+                    const std::string v = s.get(key).value_or("no");
+                    return same_ci(v, "yes") || same_ci(v, "true") || v == "1";
+                };
+                step.on = s.get("On").value_or("");
+                step.consume = yes("Consume");
+                step.defeats = yes("Defeats");
+                need(!step.target.empty(), "an Item");
+                need(step.npc.empty() != step.on.empty(), "an Npc or an On (not both)");
             }
             switch (step.kind) {
             case QuestStepKind::go_to: need(step.where.has_value(), "a Position"); break;
@@ -818,6 +834,33 @@ QuestEffects QuestBook::on_position(std::vector<QuestProgress>& journal, Vec3 at
     return effects;
 }
 
+QuestEffects QuestBook::on_apply(std::vector<QuestProgress>& journal, std::string_view id, std::string_view npc,
+                                const KillTags* tags, Vec3 at) const {
+    QuestEffects effects;
+    for (QuestProgress& p : journal) {
+        if (p.done || p.id != id) continue;
+        const QuestDef* def = find(p.id);
+        if (def == nullptr || p.step >= int(def->steps.size())) break;
+        const QuestStep& step = def->steps[size_t(p.step)];
+        if (step.kind != QuestStepKind::apply || !here(step)) break;
+        const bool fits = tags != nullptr ? !step.on.empty() && target_matches(step.on, *tags) && inside(step, at)
+                                          : !step.npc.empty() && same_ci(step.npc, npc);
+        if (!fits) break;
+        if (step.consume) effects.take.emplace_back(step.target, 1);
+        ++p.count;
+        effects.changed = true;
+        if (p.count >= step.count) {
+            advance(p, *def, effects);
+        } else {
+            const std::string& text = step.text.empty() ? def->title : step.text;
+            effects.notes.push_back({def->id, std::format("{}: {}/{}", text, p.count, step.count)});
+        }
+        break;
+    }
+    tidy(journal, *this);
+    return effects;
+}
+
 QuestEffects QuestBook::tick(std::vector<QuestProgress>& journal, double now) const {
     QuestEffects effects;
     for (QuestProgress& p : journal) {
@@ -1033,6 +1076,7 @@ QuestEffects QuestBook::accept(std::vector<QuestProgress>& journal, const QuestD
     journal.push_back({def.id, 0, 0, false});
     effects.changed = true;
     effects.notes.push_back({def.id, "Quest accepted: " + def.title});
+    effects.given = def.grants;
     if (!def.steps.empty() && !def.steps[0].comm.empty()) {
         effects.comms.push_back({def.id, def.steps[0].comm_from, def.steps[0].comm});
     }

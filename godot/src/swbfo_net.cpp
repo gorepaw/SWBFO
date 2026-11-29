@@ -686,6 +686,7 @@ godot::Dictionary quest_dictionary(const core::net::QuestInfo& q, double age = 0
     godot::Array course;
     for (const core::Vec3& point : q.course) course.push_back(to_godot(point));
     out["course"] = course;
+    out["apply_item"] = godot::String::utf8(q.apply_item.c_str());
     return out;
 }
 
@@ -1212,6 +1213,12 @@ void SwbfoClient::talk_to(int64_t npc_entity) {
 void SwbfoClient::use_quest_object(const godot::String& quest_id, int64_t index) {
     if (client()) {
         client()->use_quest_object(to_std(quest_id), int(index));
+    }
+}
+
+void SwbfoClient::apply_quest_item(const godot::String& quest_id, int64_t entity) {
+    if (client()) {
+        client()->apply_quest_item(to_std(quest_id), uint32_t(entity));
     }
 }
 
@@ -2261,6 +2268,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("delete_recipe_preset", "name"), &SwbfoClient::delete_recipe_preset);
     ClassDB::bind_method(D_METHOD("talk_to", "npc_entity"), &SwbfoClient::talk_to);
     ClassDB::bind_method(D_METHOD("use_quest_object", "quest_id", "index"), &SwbfoClient::use_quest_object);
+    ClassDB::bind_method(D_METHOD("apply_quest_item", "quest_id", "entity"), &SwbfoClient::apply_quest_item);
     ClassDB::bind_method(D_METHOD("take_comms"), &SwbfoClient::take_comms);
     ClassDB::bind_method(D_METHOD("choose_reward", "quest_id", "index"), &SwbfoClient::choose_reward);
     ClassDB::bind_method(D_METHOD("skip_quest_step", "quest_id"), &SwbfoClient::skip_quest_step);
