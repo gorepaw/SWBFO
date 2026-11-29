@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -163,6 +164,8 @@ public:
     const std::vector<net::QuestNpc>& quest_npcs() const { return quest_npcs_; }
     const std::vector<net::MissionTerminal>& mission_terminals() const { return mission_terminals_; }
     const net::QuestSync& quests() const { return quests_; }
+    // Seconds since the journal last came (QuestInfo::time_left counts down from then).
+    double quests_age() const;
     // Our experience in each profession (ProfessionSync).
     const net::ProfessionSync& professions() const { return professions_; }
     // Stage 12: our kit, effects, datapad, contracts and bazaar page
@@ -288,6 +291,7 @@ private:
     std::vector<net::MissionTerminal> mission_terminals_;
     std::vector<net::Workbench> workbenches_;
     net::QuestSync quests_;
+    std::chrono::steady_clock::time_point quests_at_ = std::chrono::steady_clock::now();
     uint32_t last_comm_ = 0;  // the newest comm heard (QuestComm::id, this connection's)
     std::vector<net::QuestComm> new_comms_;
     net::ProfessionSync professions_;

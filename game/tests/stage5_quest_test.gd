@@ -77,8 +77,13 @@ func _initialize() -> void:
 
 	var hud := HubHud.new(art)
 	root.add_child(hud)
+	# (Legacy phase 1e: a step against the clock shows what's left.)
 	hud.tracker = {"title": "Pests at the Gate", "step": "Kill kreetles", "progress": "2/5", "distance": "120 m",
-			"log_key": "L"}
+			"log_key": "L", "timer": {"text": HubUi.clock_text(74.2), "urgent": false}}
+	assert(HubUi.clock_text(74.2) == "1:15" and HubUi.clock_text(0.0) == "0:00", "clock text")
+	var gate := HubUi._make_race_gate(12.0)
+	assert(gate is MeshInstance3D and is_equal_approx((gate.mesh as CylinderMesh).top_radius, 12.0), "race gate")
+	gate.free()
 	hud.waypoint = {"at": Vector2(1200, 60), "onscreen": false, "angle": -0.3, "distance": "120 m"}
 	# Legacy phase 1b's comm window.
 	hud.comm = {"from": "Han Solo", "text": "Hey kid, I hear you're looking for work. Meet me at the cantina.",

@@ -348,6 +348,22 @@ void test_tatooine_quests() {
     }
     const QuestDef* squill = hub.quests.find("legacy_2_squill_diving");
     CHECK(squill != nullptr && squill->steps[1].spot_heights && squill->reward.choices.size() == 7);
+    // Phase 1e: Pod Retrieval's three races, and the clocks on the bomb and the cache.
+    const QuestDef* pods = hub.quests.find("legacy_2_pod_retrieval");
+    int races = 0;
+    for (const QuestStep& step : pods ? pods->steps : std::vector<QuestStep>{}) {
+        if (step.kind == QuestStepKind::race) {
+            ++races;
+            CHECK(step.time > 0 && step.spots.size() >= 8);
+        }
+    }
+    CHECK(races == 3);
+    const QuestDef* lars = hub.quests.find("legacy_2_lars_homestead");
+    CHECK(lars != nullptr && lars->steps[1].time == 300 && lars->steps[2].timed &&
+          QuestBook::timer_start(*lars, 2) == 1);
+    const QuestDef* cache = hub.quests.find("legacy_2_darklighter_cache");
+    CHECK(cache != nullptr && cache->steps[1].time == 900 && QuestBook::timer_start(*cache, 2) == 1 &&
+          QuestBook::timer_start(*cache, 3) == -1);
     // EV-9D9: the head needs Jabba's trust; Runaways' space battle can be
     // skipped for its ground version, and both hand the droid to Watto.
     const QuestDef* head = hub.quests.find("legacy_2_tracking_the_head");
@@ -1054,6 +1070,176 @@ void test_server_battle() {
     run(0.1);
 }
 
+// Legacy phase 1e: steps against the clock (one timer over several steps,
+// sent back when it runs out) and checkpoint races.
+void test_timers_and_races() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_timer_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto load = [&](const std::string& text) {
+        std::ofstream(dir / "q.ini") << text;
+        QuestBook book;
+        book.load(dir / "q.ini");
+        return book;
+    };
+    QuestBook book = load(
+        "[quest]\nId = cache\nTitle = Cache\n"
+        "[step]\nKind = talk_to\nNpc = Guard\n"
+        "[step]\nKind = kill\nTarget = looter\nCount = 2\nTime = 900\nTimeoutText = The looters got away\n"
+        "Text = Clear the looters\n"
+        "[step]\nKind = use\nObject = Terminal\nPosition = 10 0\nPosition = 20 0\nTimed = yes\n"
+        "[step]\nKind = talk_to\nNpc = Guard\n"
+        "[quest]\nId = derby\nTitle = Derby\n[step]\nKind = race\nText = Race of Speed\nTime = 60\nRadius = 10\n"
+        "Position = 0 0\nPosition = -100 0\nPosition = -200 0\n");
+    const QuestDef* cache = book.find("cache");
+    const QuestDef* derby = book.find("derby");
+    CHECK(cache != nullptr && cache->steps[1].time == 900 && cache->steps[2].timed && !cache->steps[3].timed);
+    CHECK(derby != nullptr && derby->steps[0].kind == QuestStepKind::race && derby->steps[0].spots.size() == 3 &&
+          derby->steps[0].spots[1].x == 100 && derby->steps[0].radius == 10 && derby->steps[0].count == 3);
+    if (cache == nullptr || derby == nullptr) return;
+    CHECK(QuestBook::timer_start(*cache, 0) == -1 && QuestBook::timer_start(*cache, 1) == 1 &&
+          QuestBook::timer_start(*cache, 2) == 1 && QuestBook::timer_start(*cache, 3) == -1);
+    const auto held = [](const std::string&) { return 0; };
+    const KillTags looter{"looter", "", true};
+
+    // The clock starts with the kill step, runs on through the Timed one,
+    // and out of time sends the quest back to the kill step.
+    std::vector<QuestProgress> journal;
+    book.accept(journal, *cache);
+    CHECK(!book.tick(journal, 100).changed && journal[0].deadline == 0);  // talking isn't timed
+    book.on_talk(journal, "Guard", held);
+    CHECK(book.tick(journal, 100).changed && journal[0].deadline == 1000);
+    CHECK(!book.tick(journal, 500).changed);
+    book.on_kill(journal, looter, {}, {});
+    book.on_kill(journal, looter, {}, {});
+    CHECK(journal[0].step == 2 && journal[0].deadline == 1000);  // carried on
+    book.on_use(journal, "cache", 0, {-10, 0, 0});
+    QuestEffects late = book.tick(journal, 1000);
+    CHECK(late.changed && journal[0].step == 1 && journal[0].count == 0 && journal[0].deadline == 1900);  // a fresh 15 minutes
+    CHECK(!late.notes.empty() && late.notes[0].text == "The looters got away. Clear the looters");
+    book.on_kill(journal, looter, {}, {});
+    book.on_kill(journal, looter, {}, {});
+    book.on_use(journal, "cache", 0, {-10, 0, 0});
+    book.on_use(journal, "cache", 1, {-20, 0, 0});
+    CHECK(journal[0].step == 3 && journal[0].deadline == 0);  // done in time: the clock stops
+    CHECK(!book.tick(journal, 5000).changed && journal[0].step == 3);
+
+    // A race: from its start, checkpoints in order, passed on the way.
+    journal.clear();
+    book.accept(journal, *derby);
+    CHECK(!book.tick(journal, 0).changed);                    // not started
+    CHECK(!book.on_position(journal, {50, 0, 0}).changed);    // not at the start
+    QuestEffects go = book.on_position(journal, {3, 0, 0});
+    CHECK(go.changed && journal[0].count == 1 && !go.notes.empty() &&
+          go.notes[0].text == "Race of Speed: go! 1 min to finish");
+    CHECK(book.tick(journal, 10).changed && journal[0].deadline == 70);
+    CHECK(!book.on_position(journal, {200, 0, 0}).changed);   // a checkpoint skipped doesn't count
+    const Vec3 before{60, 0, 0};
+    CHECK(book.on_position(journal, {140, 0, 0}, &before).changed && journal[0].count == 2);  // passed through it
+    QuestEffects slow = book.tick(journal, 80);
+    CHECK(slow.changed && journal[0].count == 0 && journal[0].deadline == 0 && !slow.notes.empty() &&
+          slow.notes[0].text.find("out of time") != std::string::npos);
+    book.on_position(journal, {0, 0, 0});
+    book.tick(journal, 100);
+    book.on_position(journal, {105, 0, 0});
+    QuestEffects won = book.on_position(journal, {195, 0, 0});
+    CHECK(won.completed == std::vector<std::string>{"derby"} && journal.size() == 1 && journal[0].done);
+
+    const auto throws = [&](const std::string& text) {
+        try {
+            load(text);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(throws("[quest]\nId = a\n[step]\nKind = race\nTime = 30\nPosition = 0 0\n"));     // one checkpoint
+    CHECK(throws("[quest]\nId = a\n[step]\nKind = race\nPosition = 0 0\nPosition = 5 0\n")); // no Time
+    CHECK(throws("[quest]\nId = a\n[step]\nKind = talk_to\nNpc = X\nTimed = yes\n"));        // no Time to carry on
+    CHECK(throws("[quest]\nId = a\n[step]\nKind = talk_to\nNpc = X\nTime = 5\nTimeout = 2\n"
+                 "[step]\nKind = talk_to\nNpc = Y\n"));                                       // Timeout ahead of it
+    std::filesystem::remove_all(dir);
+}
+
+// The clock through a server: the time left and a race's course reach the
+// client, and a timer out of time starts over.
+void test_server_timers() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    {
+        QuestDef bomb;
+        bomb.id = "bomb";
+        bomb.title = "Bomb";
+        bomb.giver = "Vourk";
+        QuestStep defuse;
+        defuse.kind = QuestStepKind::kill;
+        defuse.target = "nobody";
+        defuse.time = 2;
+        bomb.steps = {defuse};
+        book.add(bomb);
+        QuestDef derby;
+        derby.id = "derby";
+        derby.title = "Derby";
+        derby.giver = "Vourk";
+        QuestStep race;
+        race.kind = QuestStepKind::race;
+        race.spots = {{0, 0, 0}, {100, 0, 0}, {150, 0, 50}};
+        race.where = race.spots[0];
+        race.radius = 12;
+        race.count = 3;
+        race.time = 90;
+        derby.steps = {race};
+        book.add(derby);
+    }
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, nullptr);
+    server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+    const uint32_t vourk = server.add_npc("Vourk", {3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{vourk, "Vourk", {3, 0, 0}, true}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Racer"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto find = [&](const std::string& id) -> const net::QuestInfo* {
+        for (const net::QuestInfo& q : client.quests().active) {
+            if (q.id == id) return &q;
+        }
+        return nullptr;
+    };
+    run(0.5);
+    client.talk_to(vourk);
+    run(0.3);
+    client.accept_quest("bomb");
+    client.accept_quest("derby");
+    run(0.5);
+    const net::QuestInfo* bomb = find("bomb");
+    CHECK(bomb != nullptr && bomb->time_limit == 2 && bomb->time_left > 1 && bomb->time_left <= 2);
+    // The player stands at the race's start: it's begun.
+    const net::QuestInfo* derby = find("derby");
+    CHECK(derby != nullptr && derby->needed == 2 && derby->count == 0 && derby->time_left > 80 &&
+          derby->course.size() == 2 && derby->has_waypoint && derby->waypoint.x == 100 && derby->area_radius == 12);
+    run(1.8);  // past the bomb's 2 s: it starts over
+    bomb = find("bomb");
+    CHECK(bomb != nullptr && bomb->time_left > 1.2);
+    client.disconnect();
+    run(0.1);
+}
+
 } // namespace
 
 // The Legacy's part 3 on Naboo: Theed's hub (with its towns) holds its people
@@ -1157,5 +1343,7 @@ int main() {
     test_server_choice();
     test_battle_steps();
     test_server_battle();
+    test_timers_and_races();
+    test_server_timers();
     return swbfo::test::finish("quest_test");
 }

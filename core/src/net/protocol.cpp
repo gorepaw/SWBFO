@@ -107,6 +107,12 @@ void put_quest(ByteWriter& out, const QuestInfo& q) {
     out.put(uint8_t(q.choosing));
     out.put(uint8_t(q.can_skip));
     out.put_string(q.skip_to);
+    out.put(q.time_left);
+    out.put(q.time_limit);
+    out.put(uint8_t(std::min<size_t>(q.course.size(), 32)));
+    for (size_t i = 0; i < q.course.size() && i < 32; ++i) {
+        put_vec3(out, q.course[i]);
+    }
 }
 
 QuestInfo get_quest(ByteReader& in) {
@@ -164,6 +170,13 @@ QuestInfo get_quest(ByteReader& in) {
     q.choosing = in.get<uint8_t>() != 0;
     q.can_skip = in.get<uint8_t>() != 0;
     q.skip_to = in.get_string();
+    q.time_left = in.get<float>();
+    q.time_limit = in.get<float>();
+    const size_t course = in.get<uint8_t>();
+    if (course > 32) throw PacketError("too many race checkpoints");
+    for (size_t i = 0; i < course; ++i) {
+        q.course.push_back(get_vec3(in));
+    }
     return q;
 }
 

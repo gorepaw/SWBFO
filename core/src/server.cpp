@@ -1460,6 +1460,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             rebuild_client_loadouts(joined);
             joined.inventory_rev = 1;
             joined.quests = store_->list_quests(joined.character);
+            for (QuestProgress& quest : joined.quests) quest.deadline = 0;  // the clock starts over
             joined.quest_rev = 1;
             joined.professions = store_->list_professions(joined.character);
             joined.profession_rev = 1;

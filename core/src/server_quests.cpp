@@ -286,9 +286,21 @@ void GameServer::check_quest_positions() {
             }
         }
         if (!client.quests.empty() && client.life == Life::alive) {
-            QuestEffects effects = quest_book_->on_position(client.quests, client.state.position);
+            // (From where it last looked, unless the player was moved there: respawned, travelled.)
+            const Vec3 at = client.state.position;
+            const bool walked = client.quest_from && std::hypot(at.x - client.quest_from->x, at.z - client.quest_from->z) < 60;
+            QuestEffects effects = quest_book_->on_position(client.quests, at, walked ? &*client.quest_from : nullptr);
+            client.quest_from = at;
             if (effects.changed) {
                 apply_quests(client, std::move(effects));
+            }
+        } else {
+            client.quest_from.reset();
+        }
+        if (!client.quests.empty()) {
+            QuestEffects clock = quest_book_->tick(client.quests, perk_clock());  // (the server's seconds)
+            if (clock.changed) {
+                apply_quests(client, std::move(clock));
             }
         }
     }
@@ -402,6 +414,7 @@ std::string GameServer::step_text(const QuestStep& step) const {
     case QuestStepKind::battle:
         return std::format("{} a {} battle{}", step.win ? "Win" : "Fight", step.target,
                            step.count > 1 ? std::format(" ({} times)", step.count) : "");
+    case QuestStepKind::race: return "Run the race";
     }
     return {};
 }
@@ -441,6 +454,27 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
     const QuestStep& step = def.steps[current];
     info.step = uint8_t(current);
     info.needed = uint16_t(step.kind == QuestStepKind::go_to || step.kind == QuestStepKind::talk_to ? 0 : step.count);
+    if (progress && progress->deadline > 0) {
+        info.time_left = float(std::max(0.0, progress->deadline - perk_clock()));
+    }
+    if (const int timer = QuestBook::timer_start(def, int(current)); timer >= 0) {
+        info.time_limit = float(def.steps[size_t(timer)].time);
+    }
+    if (step.kind == QuestStepKind::race && progress && (quest_book_ == nullptr || quest_book_->here(step))) {
+        // The checkpoints after the start; the next is the waypoint, and the
+        // rest are drawn as gates.
+        info.needed = uint16_t(step.spots.size() - 1);
+        info.count = uint16_t(std::clamp(progress->count - 1, 0, int(info.needed)));
+        for (size_t i = size_t(std::max(0, progress->count)); i < step.spots.size(); ++i) {
+            info.course.push_back(step.spots[i]);
+        }
+        if (!info.course.empty()) {
+            info.has_waypoint = true;
+            info.waypoint = info.course.front();
+        }
+        info.area_radius = float(step.radius);
+        return info;
+    }
     if (progress) {
         const int have = step.kind == QuestStepKind::collect || step.kind == QuestStepKind::deliver
                              ? held_count(client, step.target)

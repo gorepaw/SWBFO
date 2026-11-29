@@ -20,7 +20,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 69;
+inline constexpr uint16_t protocol_version = 70;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -169,6 +169,12 @@ struct QuestInfo {
     bool choosing = false;             // active: its steps are done, it waits on that choice
     bool can_skip = false;             // active: the current step is a battle the player may skip
     std::string skip_to;               // ... skipping it takes this quest instead (its title); empty: it passes
+    // Against the clock: the seconds left when this was sent (0: no clock
+    // running), and the time the step allows (0: none).
+    float time_left = 0, time_limit = 0;
+    // A race: its checkpoints still to pass, the next first (`waypoint`),
+    // each `area_radius` across.
+    std::vector<Vec3> course;
 
     friend bool operator==(const QuestInfo&, const QuestInfo&) = default;
 };

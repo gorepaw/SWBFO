@@ -504,6 +504,7 @@ private:
         uint32_t acked_quest_rev = 0;
         uint32_t quest_sync_tick = 0;
         uint32_t quest_inventory_rev = 0;  // the inventory revision quests last looked at
+        std::optional<Vec3> quest_from;    // where quests last looked for the player (race checkpoints)
         std::vector<std::string> offers;   // quest ids the last giver or terminal offered
         std::string offer_source;
         std::string offer_note;  // the last giver offered nothing: why

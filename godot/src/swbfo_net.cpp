@@ -628,7 +628,8 @@ void SwbfoClient::use_item(int64_t item_id) {
 
 namespace {
 
-godot::Dictionary quest_dictionary(const core::net::QuestInfo& q) {
+// `age`: seconds since the journal came (its clocks have run on since).
+godot::Dictionary quest_dictionary(const core::net::QuestInfo& q, double age = 0) {
     godot::Dictionary out;
     out["id"] = godot::String::utf8(q.id.c_str());
     out["title"] = godot::String::utf8(q.title.c_str());
@@ -678,6 +679,13 @@ godot::Dictionary quest_dictionary(const core::net::QuestInfo& q) {
     out["choosing"] = q.choosing;
     out["can_skip"] = q.can_skip;
     out["skip_to"] = godot::String::utf8(q.skip_to.c_str());
+    if (q.time_left > 0) {
+        out["time_left"] = std::max(0.0, double(q.time_left) - age);
+    }
+    out["time_limit"] = double(q.time_limit);
+    godot::Array course;
+    for (const core::Vec3& point : q.course) course.push_back(to_godot(point));
+    out["course"] = course;
     return out;
 }
 
@@ -1176,7 +1184,8 @@ godot::Dictionary SwbfoClient::get_quests() const {
     const core::net::QuestSync& sync = client()->quests();
     out["revision"] = int64_t(sync.revision);
     godot::Array active, completed, offers;
-    for (const core::net::QuestInfo& q : sync.active) active.push_back(quest_dictionary(q));
+    const double age = client()->quests_age();
+    for (const core::net::QuestInfo& q : sync.active) active.push_back(quest_dictionary(q, age));
     for (const std::string& title : sync.completed) completed.push_back(godot::String::utf8(title.c_str()));
     for (const core::net::QuestInfo& q : sync.offers) offers.push_back(quest_dictionary(q));
     out["active"] = active;

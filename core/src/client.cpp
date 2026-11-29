@@ -119,6 +119,10 @@ void GameClient::talk_to(uint32_t npc_entity) {
     }
 }
 
+double GameClient::quests_age() const {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - quests_at_).count();
+}
+
 void GameClient::use_quest_object(const std::string& quest_id, int index) {
     if (status_ == Status::connected && index >= 0 && !quest_id.empty() && quest_id.size() <= 255) {
         link_.send(config_.server,
@@ -468,6 +472,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         if (status_ == Status::connected) {
             if (sync->revision >= quests_.revision) {
                 quests_ = *sync;
+                quests_at_ = std::chrono::steady_clock::now();
                 for (const net::QuestComm& comm : sync->comms) {
                     if (comm.id > last_comm_) {
                         last_comm_ = comm.id;

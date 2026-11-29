@@ -29,6 +29,8 @@ enum class QuestStepKind : uint8_t {
                   // `target` is what they're called
     battle = 7,   // fight `count` battles (`target`: "space" or "ground") to the end, won if `win`; the
                   // player may skip it (QuestBook::skip): it passes, or the quest gives way to `skip_to`
+    race = 8,     // pass the checkpoints at `spots` in order (each within `radius`), the first being the
+                  // start: from it the clock runs (`time`); out of time, back to the start
 };
 
 // A use step's most objects (its progress is a mask of those used).
@@ -73,7 +75,20 @@ struct QuestStep {
     // leg; empty: skipping just passes the step).
     bool win = false;
     std::string skip_to;
+    // Against the clock (Legacy phase 1e). Time: seconds from the step's
+    // start (a race's: from its first checkpoint) to finish it in. Timed:
+    // the step carries on the countdown of the one before (a timer over
+    // several steps). Out of time, the quest goes back to step `timeout_step`
+    // (Timeout, 1-based in the ini; default: the step whose Time it was),
+    // saying `timeout_text`; a race goes back to its start.
+    double time = 0;
+    bool timed = false;
+    int timeout_step = -1;
+    std::string timeout_text;
 };
+
+// Races' most checkpoints.
+inline constexpr int max_race_checkpoints = 32;
 
 struct QuestReward {
     int64_t credits = 0;
@@ -110,12 +125,15 @@ struct QuestDef {
 // One quest a character has taken: on step `step`, `count` of its steps'
 // count done (a use step's: a mask of the objects used); past its last
 // step but not done: waiting on the player's reward choice; or done
-// (completed; kept for prerequisites and the log).
+// (completed; kept for prerequisites and the log). A step against the
+// clock has a deadline (server seconds, QuestBook::tick; 0: not running).
+// Deadlines aren't saved: back in the game, the clock starts over.
 struct QuestProgress {
     std::string id;
     int step = 0;
     int count = 0;
     bool done = false;
+    double deadline = 0;
 
     friend bool operator==(const QuestProgress&, const QuestProgress&) = default;
 };
@@ -218,7 +236,16 @@ public:
     // gives a uniform number in [0, 1).
     QuestEffects on_kill(std::vector<QuestProgress>& journal, const KillTags& tags, Vec3 at,
                          const std::function<double()>& roll) const;
-    QuestEffects on_position(std::vector<QuestProgress>& journal, Vec3 at) const;
+    // Being at `at` (go_to steps, race checkpoints); `from`, if given, is
+    // where the player was at the last check: a race checkpoint counts if
+    // the way between passed it (a fast swoop doesn't skip one).
+    QuestEffects on_position(std::vector<QuestProgress>& journal, Vec3 at, const Vec3* from = nullptr) const;
+    // The clock (`now` in server seconds): starts the countdown of steps
+    // against it, and sends back those out of time.
+    QuestEffects tick(std::vector<QuestProgress>& journal, double now) const;
+    // The step whose Time the current step `step` runs against (itself, or
+    // the one a Timed chain started from); -1: no clock.
+    static int timer_start(const QuestDef& def, int step);
     QuestEffects on_event(std::vector<QuestProgress>& journal, std::string_view name) const;
     QuestEffects on_talk(std::vector<QuestProgress>& journal, std::string_view npc,
                          const std::function<int(const std::string&)>& held) const;

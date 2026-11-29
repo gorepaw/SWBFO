@@ -16,7 +16,7 @@ var notice_alpha := 0.0
 var level_up := {}    # {title, detail, alpha}: BF2-style profession level-up banner
 var info := {}        # {credits, fp, xp, loadout_name, inv_key}
 var switching := {}   # {name, progress}: non-empty while channeling a loadout switch
-var tracker := {}     # the tracked quest: {title, step, progress, distance, log_key}; empty: none
+var tracker := {}     # the tracked quest: {title, step, progress, distance, log_key, timer {text, urgent}}; empty: none
 # Where the tracked quest's step is, on screen: {at (pixels), onscreen,
 # angle (radians: which way it lies, off screen), distance}; empty: none.
 var waypoint := {}
@@ -77,7 +77,9 @@ func _paint_tracker() -> void:
 	var step := str(tracker.get("step", ""))
 	var progress := str(tracker.get("progress", ""))
 	var lines := _wrap_line(step + ("  " + progress if progress != "" else ""), 268 * u)
-	var box := Rect2(Vector2(size.x - 296 * u, 150 * u), Vector2(282 * u, (58 + 15 * lines.size()) * u))
+	var timer: Dictionary = tracker.get("timer", {})
+	var box := Rect2(Vector2(size.x - 296 * u, 150 * u),
+			Vector2(282 * u, (58 + 15 * lines.size() + (24 if not timer.is_empty() else 0)) * u))
 	frame(box, "border_3_pieces")
 	text("gamefont_tiny", "Quest   [%s] Log" % str(tracker.get("log_key", "L")), box.position + Vector2(12, 8) * u,
 			"Left", DIM)
@@ -89,6 +91,10 @@ func _paint_tracker() -> void:
 	for line in lines:
 		text("gamefont_tiny", line, Vector2(box.position.x + 12 * u, y), "Left", TEXT)
 		y += 15 * u
+	if not timer.is_empty():
+		# The clock, as the queue's countdown is drawn; red in its last 30 s.
+		text("gamefont_small", str(timer.get("text", "")), Vector2(box.position.x + 12 * u, y + 4 * u), "Left",
+				DEFEAT if bool(timer.get("urgent", false)) else ACCENT)
 
 
 # A comm message, at the left under the loadout box: an incoming

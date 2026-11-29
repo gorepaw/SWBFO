@@ -59,6 +59,21 @@ double flat_distance(Vec3 a, Vec3 b) {
     return std::hypot(a.x - b.x, a.z - b.z);
 }
 
+// From `p` to the nearest point of the way from `a` to `b`, across.
+double flat_distance_to_way(Vec3 p, Vec3 a, Vec3 b) {
+    const double dx = b.x - a.x, dz = b.z - a.z;
+    const double length2 = dx * dx + dz * dz;
+    const double t = length2 > 0 ? std::clamp(((p.x - a.x) * dx + (p.z - a.z) * dz) / length2, 0.0, 1.0) : 0.0;
+    return std::hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t));
+}
+
+// "2 min 30 s", "45 s".
+std::string say_seconds(double seconds) {
+    const int s = int(std::lround(std::max(0.0, seconds)));
+    if (s < 60) return std::format("{} s", s);
+    return s % 60 == 0 ? std::format("{} min", s / 60) : std::format("{} min {} s", s / 60, s % 60);
+}
+
 uint64_t mix(uint64_t z) {
     z += 0x9E3779B97F4A7C15ull;
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -112,6 +127,7 @@ std::optional<QuestStepKind> quest_step_kind_from_name(std::string_view name) {
     if (same_ci(name, "event") || same_ci(name, "do")) return QuestStepKind::event;
     if (same_ci(name, "use")) return QuestStepKind::use;
     if (same_ci(name, "battle")) return QuestStepKind::battle;
+    if (same_ci(name, "race")) return QuestStepKind::race;
     return std::nullopt;
 }
 
@@ -125,6 +141,7 @@ std::string_view quest_step_kind_name(QuestStepKind kind) {
     case QuestStepKind::event: return "event";
     case QuestStepKind::use: return "use";
     case QuestStepKind::battle: return "battle";
+    case QuestStepKind::race: return "race";
     }
     return "go_to";
 }
@@ -283,6 +300,31 @@ void QuestBook::load(const std::filesystem::path& path) {
                 step.radius = s.number("Radius", 3);
                 step.count = std::clamp(int(s.number("Count", double(step.spots.size()))), 1, int(step.spots.size()));
             }
+            // Against the clock.
+            step.time = std::max(0.0, s.number("Time", 0));
+            {
+                const std::string timed = s.get("Timed").value_or("no");
+                step.timed = same_ci(timed, "yes") || same_ci(timed, "true") || timed == "1";
+            }
+            step.timeout_step = int(s.number("Timeout", 0)) - 1;  // checked once the quest's steps are all read
+            step.timeout_text = s.get("TimeoutText").value_or("");
+            if (step.kind == QuestStepKind::race) {
+                // Each Position is a checkpoint ("x z"), in order; the first is the start.
+                for (const auto& [key, value] : s.values) {
+                    if (!same_ci(key, "Position")) continue;
+                    if (!galaxies_point(value, point)) {
+                        throw std::runtime_error(where + ": " + current->id + ": bad Position '" + value + "'");
+                    }
+                    step.spots.push_back(point);
+                }
+                need(step.spots.size() >= 2 && int(step.spots.size()) <= max_race_checkpoints,
+                     "2 to 32 Positions (its checkpoints)");
+                need(step.time > 0, "a Time");
+                step.where = step.spots.front();
+                step.radius = s.number("Radius", 12);
+                step.count = int(step.spots.size());
+                step.timed = false;  // its clock is its own
+            }
             switch (step.kind) {
             case QuestStepKind::go_to: need(step.where.has_value(), "a Position"); break;
             case QuestStepKind::kill: need(!step.target.empty(), "a Target"); break;
@@ -297,6 +339,15 @@ void QuestBook::load(const std::filesystem::path& path) {
     for (const QuestDef& def : quests_) {
         if (def.steps.empty()) {
             throw std::runtime_error(where + ": " + def.id + " has no [step]s");
+        }
+        for (size_t i = 0; i < def.steps.size(); ++i) {
+            const QuestStep& step = def.steps[i];
+            if (step.timed && step.time <= 0 && timer_start(def, int(i)) < 0) {
+                throw std::runtime_error(where + ": " + def.id + ": a Timed step carries on no step's Time");
+            }
+            if (step.timeout_step > int(i)) {
+                throw std::runtime_error(where + ": " + def.id + ": Timeout must name a step at or before its own");
+            }
         }
     }
 }
@@ -634,10 +685,26 @@ bool QuestBook::matches(const QuestStep& step, const KillTags& tags, Vec3 at) {
     return step.kind == QuestStepKind::kill && target_matches(step.target, tags) && inside(step, at);
 }
 
+int QuestBook::timer_start(const QuestDef& def, int step) {
+    for (int i = std::min(step, int(def.steps.size()) - 1); i >= 0; --i) {
+        const QuestStep& s = def.steps[size_t(i)];
+        if (s.kind == QuestStepKind::race) return i == step ? i : -1;
+        if (s.time > 0) return i;
+        if (!s.timed) return -1;
+    }
+    return -1;
+}
+
 void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffects& effects) const {
     ++progress.step;
     progress.count = 0;
     effects.changed = true;
+    // A Timed step carries the countdown on; anything else stops it (a new
+    // Time starts its own, from tick).
+    if (progress.step >= int(def.steps.size()) || !def.steps[size_t(progress.step)].timed ||
+        def.steps[size_t(progress.step)].time > 0) {
+        progress.deadline = 0;
+    }
     if (progress.step >= int(def.steps.size()) && !def.reward.choices.empty()) {
         effects.notes.push_back({def.id, def.title + ": choose your reward in the quest log"});
     } else if (progress.step >= int(def.steps.size())) {
@@ -711,12 +778,35 @@ QuestEffects QuestBook::on_event(std::vector<QuestProgress>& journal, std::strin
     return effects;
 }
 
-QuestEffects QuestBook::on_position(std::vector<QuestProgress>& journal, Vec3 at) const {
+QuestEffects QuestBook::on_position(std::vector<QuestProgress>& journal, Vec3 at, const Vec3* from) const {
     QuestEffects effects;
     for (QuestProgress& p : journal) {
         const QuestDef* def = p.done ? nullptr : find(p.id);
         while (def != nullptr && !p.done && p.step < int(def->steps.size())) {
             const QuestStep& step = def->steps[size_t(p.step)];
+            if (step.kind == QuestStepKind::race && here(step)) {
+                // The next checkpoint, passed on the way here (the start
+                // only where the player is: a race starts from standing).
+                const size_t next = size_t(std::max(0, p.count));
+                if (next >= step.spots.size()) break;
+                const Vec3 gate = step.spots[next];
+                const double off = from != nullptr && next > 0 ? flat_distance_to_way(gate, *from, at)
+                                                               : flat_distance(gate, at);
+                if (off > step.radius) break;
+                ++p.count;
+                effects.changed = true;
+                const std::string& name = step.text.empty() ? def->title : step.text;
+                if (p.count >= int(step.spots.size())) {
+                    effects.notes.push_back({def->id, name + ": finished!"});
+                    advance(p, *def, effects);
+                    continue;
+                }
+                effects.notes.push_back(
+                    {def->id, p.count == 1 ? std::format("{}: go! {} to finish", name, say_seconds(step.time))
+                                           : std::format("{}: checkpoint {}/{}", name, p.count - 1,
+                                                         step.spots.size() - 1)});
+                break;
+            }
             if (step.kind != QuestStepKind::go_to || !step.where || !here(step) ||
                 flat_distance(*step.where, at) > step.radius) {
                 break;
@@ -725,6 +815,52 @@ QuestEffects QuestBook::on_position(std::vector<QuestProgress>& journal, Vec3 at
         }
     }
     tidy(journal, *this);
+    return effects;
+}
+
+QuestEffects QuestBook::tick(std::vector<QuestProgress>& journal, double now) const {
+    QuestEffects effects;
+    for (QuestProgress& p : journal) {
+        const QuestDef* def = p.done ? nullptr : find(p.id);
+        if (def == nullptr || p.step >= int(def->steps.size())) continue;
+        const QuestStep& step = def->steps[size_t(p.step)];
+        const int start = here(step) ? timer_start(*def, p.step) : -1;
+        // A race's clock runs from its first checkpoint.
+        const bool running = start >= 0 && (step.kind != QuestStepKind::race || p.count > 0);
+        if (!running) {
+            if (p.deadline != 0) {
+                p.deadline = 0;
+                effects.changed = true;
+            }
+            continue;
+        }
+        const QuestStep& timer = def->steps[size_t(start)];
+        if (p.deadline == 0) {
+            p.deadline = now + timer.time;
+            effects.changed = true;
+            continue;
+        }
+        if (now < p.deadline) continue;
+        // Out of time.
+        p.deadline = 0;
+        p.count = 0;
+        effects.changed = true;
+        if (step.kind == QuestStepKind::race) {
+            const std::string& name = step.text.empty() ? def->title : step.text;
+            effects.notes.push_back({def->id, !timer.timeout_text.empty()
+                                                  ? timer.timeout_text
+                                                  : name + ": out of time. Back to the start to try again"});
+            continue;
+        }
+        p.step = timer.timeout_step >= 0 ? timer.timeout_step : start;
+        const QuestStep& back = def->steps[size_t(p.step)];
+        if (const int again = timer_start(*def, p.step); again >= 0) {
+            p.deadline = now + def->steps[size_t(again)].time;  // back on a timed step: the clock starts over
+        }
+        effects.notes.push_back(
+            {def->id, (!timer.timeout_text.empty() ? timer.timeout_text : def->title + ": out of time") + ". " +
+                          (back.text.empty() ? std::string("Try again") : back.text)});
+    }
     return effects;
 }
 

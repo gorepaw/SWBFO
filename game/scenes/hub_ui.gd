@@ -36,6 +36,8 @@ const GIVER_WAITING := 1
 const GIVER_READY := 2
 const GIVER_TURNIN := 3
 const MARKER_RANGE := 160.0  # m a creature's or bandit's chevron shows from
+const RACE_GATE_RANGE := 600.0  # m a race checkpoint's ring shows from
+const RACE_GATE_HEIGHT := 5.0  # m: its ring of light
 const WHITE_CHEVRON := Color(0.95, 0.95, 0.95)
 const RED_CHEVRON := Color(1.0, 0.3, 0.25)
 const TERMINAL_COLOR := Color(0.45, 0.85, 1.0)
@@ -138,6 +140,8 @@ var _marker_nodes: Dictionary = {}  # key -> Sprite3D: the objective chevrons ov
 # Quests' objects to use (a use step's: a terminal, a datapad, a crate).
 var _quest_object_nodes := {}       # "quest id:index" -> Node3D standing there
 var _quest_object_floors := {}      # "quest id:index" -> where it stands (one without a height: on the floor)
+var _race_gates := {}               # "x,z" -> a race checkpoint's ring of light (MeshInstance3D)
+var _race_gate_floors := {}         # "x,z" -> the ground under that checkpoint
 var _look_models := {}              # an object template (no "shared_") -> its model in the planet's city export
 var _look_models_prefix := ""       # the bake they were read from
 var _look_scenes := {}              # model file -> its loaded scene (null: it failed), copied for each object
@@ -1005,9 +1009,21 @@ func _update_quest_hud(client: Object) -> void:
 		var camera := _world_root.get_viewport().get_camera_3d() if _world_root != null else null
 		if camera != null and meters > 3.0:
 			waypoint = _screen_marker(camera, _waypoint_marker(client, at, own), distance)
+	# Against the clock: what's left (a race's limit, before its start).
+	var timer := {}
+	if quest.has("time_left"):
+		timer = {"text": clock_text(float(quest["time_left"])), "urgent": float(quest["time_left"]) < 30.0}
+	elif float(quest.get("time_limit", 0.0)) > 0.0:
+		timer = {"text": "%s limit" % clock_text(float(quest["time_limit"])), "urgent": false}
 	_hub_hud.tracker = {"title": str(quest.get("title", "")), "step": step_text,
-			"progress": progress, "distance": distance, "log_key": _key_name("quest_log")}
+			"progress": progress, "distance": distance, "log_key": _key_name("quest_log"), "timer": timer}
 	_hub_hud.waypoint = waypoint
+
+
+# "4:05", "0:09": a quest's clock.
+static func clock_text(seconds: float) -> String:
+	var s := ceili(maxf(seconds, 0.0))
+	return "%d:%02d" % [s / 60, s % 60]
 
 
 # A step's "(1.2 km north-east)" was measured when the quest was given (from
@@ -1106,6 +1122,7 @@ func _update_objective_markers(client: Object) -> void:
 			_place_marker(key, _single_chevron, 0.0012, _mission_terminal_color(str(t.get("kind", "general"))),
 					at + Vector3.UP * _height_over_prop(key, at, CHEVRON_OVER_PROP, TERMINAL_CHEVRON_HEIGHT))
 	_update_quest_objects(client, own, full, seen)
+	_update_race_gates(client, own)
 	for key: String in _marker_nodes.keys():
 		if not seen.has(key):
 			if is_instance_valid(_marker_nodes[key]):
@@ -1155,6 +1172,72 @@ func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, see
 				(_quest_object_nodes[key] as Node).queue_free()
 			_quest_object_nodes.erase(key)
 			_quest_object_floors.erase(key)
+
+
+# The tracked race's next two checkpoints: rings of light as wide as the
+# checkpoint, the next bright and the one after it dim.
+func _update_race_gates(client: Object, own: Vector3) -> void:
+	var wanted := {}
+	var quest := tracked_quest(client)
+	var course: Array = quest.get("course", [])
+	var radius := maxf(float(quest.get("area_radius", 12.0)), 2.0)
+	for i in mini(course.size(), 2):
+		var at: Vector3 = course[i]
+		if Vector2(at.x - own.x, at.z - own.z).length() > RACE_GATE_RANGE:
+			continue
+		var key := "%.1f,%.1f" % [at.x, at.z]
+		if not _race_gate_floors.has(key):
+			var from := Vector3(at.x, own.y + 60.0, at.z)
+			var to := Vector3(at.x, own.y - 120.0, at.z)
+			var t := float(client.raycast(from, to))
+			if t < 0.0:
+				continue  # (not loaded there yet)
+			_race_gate_floors[key] = from.lerp(to, t)
+		wanted[key] = true
+		var gate: MeshInstance3D = _race_gates.get(key)
+		if gate == null or not is_instance_valid(gate):
+			gate = _make_race_gate(radius)
+			_world_root.add_child(gate)
+			_race_gates[key] = gate
+		gate.position = (_race_gate_floors[key] as Vector3) + Vector3.UP * RACE_GATE_HEIGHT * 0.5
+		(gate.material_override as StandardMaterial3D).albedo_color = Color(GIVER_COLOR, 0.8 if i == 0 else 0.3)
+	for key: String in _race_gates.keys():
+		if not wanted.has(key):
+			if is_instance_valid(_race_gates[key]):
+				(_race_gates[key] as Node).queue_free()
+			_race_gates.erase(key)
+			_race_gate_floors.erase(key)
+
+
+static func _make_race_gate(radius: float) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = RACE_GATE_HEIGHT
+	mesh.radial_segments = 48
+	mesh.rings = 1
+	mesh.cap_top = false
+	mesh.cap_bottom = false
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1, 1, 1, 0))  # the top (the mesh's v = 0)
+	fade.set_color(1, Color(1, 1, 1, 1))
+	var tex := GradientTexture2D.new()
+	tex.gradient = fade
+	tex.fill_from = Vector2(0, 0)
+	tex.fill_to = Vector2(0, 1)
+	tex.width = 4
+	tex.height = 64
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_texture = tex
+	var gate := MeshInstance3D.new()
+	gate.mesh = mesh
+	gate.material_override = mat
+	gate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return gate
 
 
 # A quest object's look: its template's model, as the planet's city export
