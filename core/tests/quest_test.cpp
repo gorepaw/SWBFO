@@ -1888,10 +1888,10 @@ void test_corellia_quests() {
     // by Next to Shut Them Down, and Jeridel's Missing Brother is optional.
     CHECK(thanks->next == std::vector<std::string>{"legacy_7_new_assignment"});
     int chain = 0;
-    for (const QuestDef* q = hub.quests.find("legacy_7_new_assignment"); q != nullptr && chain < 20;
+    for (const QuestDef* q = hub.quests.find("legacy_7_new_assignment"); q != nullptr && q->id.starts_with("legacy_7");
          q = q->next.empty() ? nullptr : hub.quests.find(q->next[0])) {
         ++chain;
-        if (q->next.empty()) CHECK(q->id == "legacy_7_shut_them_down");
+        if (q->next.empty() || !q->next[0].starts_with("legacy_7")) CHECK(q->id == "legacy_7_shut_them_down");
     }
     CHECK(chain == 8);
     const QuestDef* brother = hub.quests.find("legacy_7_missing_brother");
@@ -1900,6 +1900,17 @@ void test_corellia_quests() {
     CHECK(rumors != nullptr && rumors->steps[1].drop_from == "Rogue CorSec");
     const QuestDef* admin = hub.quests.find("legacy_7_administrative_secrets");
     CHECK(admin != nullptr && admin->steps[1].spots.size() == 4 && admin->steps[1].spot_heights);
+    // Part 8: Shut Them Down hands on to Tyrena; nine quests by Next.
+    CHECK(hub.quests.find("legacy_7_shut_them_down")->next == std::vector<std::string>{"legacy_8_talk_to_sinis"});
+    int tyrena = 0;
+    for (const QuestDef* q = hub.quests.find("legacy_8_talk_to_sinis"); q != nullptr && q->id.starts_with("legacy_8");
+         q = q->next.empty() ? nullptr : hub.quests.find(q->next[0])) {
+        ++tyrena;
+        if (q->next.empty() || !q->next[0].starts_with("legacy_8")) CHECK(q->id == "legacy_8_ragtag_first_strike");
+    }
+    CHECK(tyrena == 9);
+    const QuestDef* donovan = hub.quests.find("legacy_8_donovan");
+    CHECK(donovan != nullptr && donovan->steps[0].kind == QuestStepKind::go_to && donovan->steps[2].drop_from == "vinros");
 }
 
 int main() {
