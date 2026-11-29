@@ -20,7 +20,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 68;
+inline constexpr uint16_t protocol_version = 69;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -524,6 +524,7 @@ struct ServiceRequest {
         learn_perk = 8,            // `id`: the perk (docs/PERKS.md)
         forget = 9,                // `id`: a perk
         leave_match = 10,          // in a match a hub sent you to: back to that hub now (the pause menu's)
+        lift = 11,                 // ride the lift you stand in a floor up (`amount` > 0) or down (World::lift_at)
     };
     uint8_t action = 0;
     std::string id;

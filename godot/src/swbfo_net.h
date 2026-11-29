@@ -250,6 +250,9 @@ public:
     // Where along from..to (0..1) the segment first hits the world (terrain,
     // buildings, a map's props), as a shot would; -1 if nothing.
     double raycast(const godot::Vector3& from, const godot::Vector3& to) const;
+    // The lift feet at `feet` stand in: {"up": bool, "down": bool, "floors": n}
+    // (whether it goes a floor up or down from here); empty if none.
+    godot::Dictionary lift_at(const godot::Vector3& feet) const;
     // Whether a point is on the battlefield (its bounds and boundaries);
     // true outside a match.
     bool in_battlefield(const godot::Vector3& point) const;

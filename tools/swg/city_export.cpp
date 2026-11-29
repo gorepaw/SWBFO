@@ -42,6 +42,8 @@ struct Model {
     AppearanceCollision collision;  // glTF space
     std::vector<std::array<Vec3, 3>> rooms;  // a building's rooms' walked floors (every cell but the outside)
     std::vector<std::array<Vec3, 3>> drawn_rooms;  // and their drawn floors
+    // Its lifts: each elevator cell's floors (one over another).
+    std::vector<std::vector<std::array<Vec3, 3>>> lifts;
     // A building's doors: one per doorway that names a door style.
     struct Door {
         std::string style;
@@ -489,6 +491,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     std::ostringstream objects;
     objects << "{\n  \"city\": " << std::format("\"{}\"", out_name) << ",\n  \"objects\": [";
     core::MapCollision collision;
+    std::vector<core::Lift> lifts;  // game space
     // Per town: every building's rooms' walked floors, game space, and their drawn floors.
     std::vector<std::vector<std::array<Vec3, 3>>> rooms(areas.size());
     std::vector<std::vector<std::array<Vec3, 3>>> drawn_rooms(areas.size());
@@ -542,6 +545,9 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                 AppearanceCollision room;
                                 add_floor_collision(floor, Mat4{}, room);
                                 model.rooms.insert(model.rooms.end(), room.floors.begin(), room.floors.end());
+                                if (cell_layout.name.starts_with("elevator")) {
+                                    model.lifts.push_back(room.floors);
+                                }
                             }
                         }
                         if (c > 0) {
@@ -697,6 +703,37 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         for (const auto& t : model.drawn_rooms) {
             drawn_rooms[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
         }
+        // Its lifts: each elevator cell's footprint, and its floors' heights
+        // (vertices more than a metre apart in height are separate floors).
+        for (const auto& cell : model.lifts) {
+            core::Lift lift{1e30, 1e30, -1e30, -1e30, {}};
+            std::vector<double> heights;
+            for (const auto& t : cell) {
+                for (const Vec3& corner : t) {
+                    const Vec3 v = p.apply(corner);
+                    lift.min_x = std::min(lift.min_x, double(v.x));
+                    lift.max_x = std::max(lift.max_x, double(v.x));
+                    lift.min_z = std::min(lift.min_z, double(v.z));
+                    lift.max_z = std::max(lift.max_z, double(v.z));
+                    heights.push_back(v.y);
+                }
+            }
+            std::sort(heights.begin(), heights.end());
+            for (size_t i = 0; i < heights.size();) {
+                size_t j = i;
+                double sum = 0;
+                while (j < heights.size() && heights[j] - heights[i] < 1.0) {
+                    sum += heights[j++];
+                }
+                lift.levels.push_back(sum / double(j - i));
+                i = j;
+            }
+            if (lift.levels.size() >= 2) {
+                lifts.push_back(std::move(lift));
+            } else {
+                ++skipped["lift with one floor"];
+            }
+        }
         return true;
     };
 
@@ -767,6 +804,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     const std::filesystem::path objects_path = city.bake.string() + ".objects.json";
     std::ofstream(objects_path, std::ios::binary) << objects.str();
     core::save_map_collision(collision, core::map_collision_path(city.bake));
+    core::save_lifts(lifts, core::lifts_path(city.bake));
     std::vector<core::TerrainHoles> patches;
     std::string holes_text;
     std::optional<core::Heightfield> ground;
@@ -786,9 +824,10 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         core::save_terrain_hole_patches(patches, city.bake.string() + ".holes");
     }
     log << std::format("placed {} objects ({} inside buildings, {} doors, {} models) in {} town(s) in {}; {} collision "
-                       "triangles; terrain holes over the rooms{}\n",
+                       "triangles; {} lifts; terrain holes over the rooms{}\n",
                        placed_count, furniture, doors, models.size(), areas.size(), out_dir.string(),
-                       collision.triangles.size(), holes_text.empty() ? std::string(": none") : holes_text);
+                       collision.triangles.size(), lifts.size(),
+                       holes_text.empty() ? std::string(": none") : holes_text);
     for (const auto& [why, count] : skipped) {
         log << std::format("  not placed: {} ({})\n", why, count);
     }

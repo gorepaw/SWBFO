@@ -7,6 +7,7 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 
 #include "swbfo/core/net/bytes.h"
 
@@ -282,6 +283,83 @@ std::filesystem::path map_collision_path(const std::filesystem::path& bake) {
     return std::filesystem::path(bake.string() + ".collision");
 }
 
+// Lifts, as text: a header line, then one lift per line: its footprint
+// (min x, min z, max x, max z), its floor count, and the floors.
+void save_lifts(const std::vector<Lift>& lifts, const std::filesystem::path& path) {
+    std::ofstream out(path, std::ios::binary);
+    if (!out) {
+        throw std::runtime_error("can't write " + path.string());
+    }
+    out.precision(10);
+    out << "swbfo-lifts 1\n";
+    for (const Lift& lift : lifts) {
+        out << lift.min_x << ' ' << lift.min_z << ' ' << lift.max_x << ' ' << lift.max_z << ' ' << lift.levels.size();
+        for (const double level : lift.levels) {
+            out << ' ' << level;
+        }
+        out << '\n';
+    }
+}
+
+std::vector<Lift> load_lifts(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::string magic;
+    int version = 0;
+    if (!(in >> magic >> version) || magic != "swbfo-lifts" || version != 1) {
+        throw std::runtime_error("not a lifts file: " + path.string());
+    }
+    std::vector<Lift> lifts;
+    Lift lift;
+    size_t count = 0;
+    while (in >> lift.min_x >> lift.min_z >> lift.max_x >> lift.max_z >> count) {
+        if (count < 2 || count > 64) {
+            throw std::runtime_error("bad lift in " + path.string());
+        }
+        lift.levels.assign(count, 0);
+        for (double& level : lift.levels) {
+            if (!(in >> level)) {
+                throw std::runtime_error("truncated lift in " + path.string());
+            }
+        }
+        std::sort(lift.levels.begin(), lift.levels.end());
+        lifts.push_back(lift);
+    }
+    if (!in.eof()) {
+        throw std::runtime_error("malformed lifts file: " + path.string());
+    }
+    return lifts;
+}
+
+std::filesystem::path lifts_path(const std::filesystem::path& bake) {
+    return std::filesystem::path(bake.string() + ".lifts");
+}
+
+const Lift* World::lift_at(Vec3 feet) const {
+    for (const Lift& lift : lifts_) {
+        if (feet.x >= lift.min_x && feet.x <= lift.max_x && feet.z >= lift.min_z && feet.z <= lift.max_z &&
+            feet.y >= lift.levels.front() - 1.0 && feet.y <= lift.levels.back() + 2.0) {
+            return &lift;
+        }
+    }
+    return nullptr;
+}
+
+std::optional<double> World::lift_stop(const Lift& lift, double y, int direction) {
+    if (lift.levels.empty() || direction == 0) {
+        return std::nullopt;
+    }
+    size_t at = 0;
+    for (size_t i = 1; i < lift.levels.size(); ++i) {
+        if (std::abs(lift.levels[i] - y) < std::abs(lift.levels[at] - y)) {
+            at = i;
+        }
+    }
+    if (direction > 0) {
+        return at + 1 < lift.levels.size() ? std::optional<double>(lift.levels[at + 1]) : std::nullopt;
+    }
+    return at > 0 ? std::optional<double>(lift.levels[at - 1]) : std::nullopt;
+}
+
 Placement placement_from_galaxies(double x, double y, double z, double yaw_degrees) {
     // Mirroring X turns a left-handed yaw into its negative.
     return {{-x, y, z}, -yaw_degrees * std::numbers::pi / 180};
@@ -396,6 +474,11 @@ void World::set_destroyed(size_t index, bool destroyed) const {
 }
 
 size_t World::add_map_collision_of(const std::filesystem::path& bake) {
+    if (const std::filesystem::path lifts = lifts_path(bake); std::filesystem::exists(lifts)) {
+        for (const Lift& lift : load_lifts(lifts)) {
+            add_lift(lift);
+        }
+    }
     const std::filesystem::path path = map_collision_path(bake);
     if (!std::filesystem::exists(path)) {
         return 0;

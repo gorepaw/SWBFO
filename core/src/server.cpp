@@ -959,6 +959,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     } else if (const auto* service = std::get_if<net::ServiceRequest>(&message)) {
         if (service->action == net::ServiceRequest::leave_match) {
             if (conquest_ && on_leave_match && !client->transfer) on_leave_match(client->entity);
+        } else if (service->action == net::ServiceRequest::lift) {
+            handle_lift(*client, service->amount);
         } else {
             handle_service_request(*client, *service);
         }

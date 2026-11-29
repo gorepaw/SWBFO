@@ -2164,6 +2164,21 @@ double SwbfoClient::raycast(const godot::Vector3& from, const godot::Vector3& to
     return t ? *t : -1;
 }
 
+godot::Dictionary SwbfoClient::lift_at(const godot::Vector3& feet) const {
+    godot::Dictionary out;
+    if (!world()) {
+        return out;
+    }
+    const core::Lift* lift = world()->lift_at({feet.x, feet.y, feet.z});
+    if (lift == nullptr) {
+        return out;
+    }
+    out["up"] = core::World::lift_stop(*lift, feet.y, 1).has_value();
+    out["down"] = core::World::lift_stop(*lift, feet.y, -1).has_value();
+    out["floors"] = int64_t(lift->levels.size());
+    return out;
+}
+
 bool SwbfoClient::in_battlefield(const godot::Vector3& point) const {
     return !battlefield() || battlefield()->contains({point.x, point.y, point.z});
 }
@@ -2274,6 +2289,7 @@ void SwbfoClient::_bind_methods() {
                          DEFVAL(1e9));
     ClassDB::bind_method(D_METHOD("get_swim_floor", "x", "z"), &SwbfoClient::get_swim_floor);
     ClassDB::bind_method(D_METHOD("raycast", "from", "to"), &SwbfoClient::raycast);
+    ClassDB::bind_method(D_METHOD("lift_at", "feet"), &SwbfoClient::lift_at);
 }
 
 SwbfoServer::~SwbfoServer() {

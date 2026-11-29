@@ -3,6 +3,7 @@
 // quest steps that ask for something done at them.
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <tuple>
 #include <vector>
@@ -303,7 +304,76 @@ void test_travel() {
     std::filesystem::remove(db_path);
 }
 
+// A lift (an elevator cell, World::lift_at) between the ground and a floor
+// 8 m up: the player rides it up and down, and nowhere past its floors.
+void test_lift() {
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_lift_test.sqlite";
+    std::filesystem::remove(db_path);
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    BuildingCollision upper;
+    upper.floors.push_back({{-12, 8, -12}, {-12, 8, 12}, {12, 8, 12}});
+    upper.floors.push_back({{-12, 8, -12}, {12, 8, 12}, {12, 8, -12}});
+    world.add_building(upper, {});
+    const Lift lift{-12, -12, 12, 12, {0, 8}};
+    world.add_lift(lift);
+
+    // Saved and loaded as the city export writes it.
+    const auto lifts_file = std::filesystem::temp_directory_path() / "swbfo_lift_test.lifts";
+    save_lifts({lift, Lift{1.5, -2.25, 4, 3, {-22.6, -14.6, 5.4}}}, lifts_file);
+    const std::vector<Lift> loaded = load_lifts(lifts_file);
+    CHECK(loaded.size() == 2 && loaded[0] == lift && loaded[1].levels.size() == 3 && loaded[1].levels[0] == -22.6);
+    std::filesystem::remove(lifts_file);
+    CHECK(world.lift_at({0, 0, 0}) != nullptr && world.lift_at({20, 0, 0}) == nullptr &&
+          world.lift_at({0, 12, 0}) == nullptr);
+    CHECK(World::lift_stop(loaded[1], -15, 1) == 5.4 && World::lift_stop(loaded[1], -15, -1) == -22.6 &&
+          !World::lift_stop(loaded[1], 5, 1));
+    {
+        SqliteCharacterStore store(db_path);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Rider"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        const auto height = [&] { return server.state_of(client.entity_id())->position.y; };
+        CHECK(std::abs(height()) < 0.1);
+
+        // Down from the bottom: nothing.
+        client.service(net::ServiceRequest::lift, "", -1, 0);
+        run(0.3);
+        CHECK(std::abs(height()) < 0.1);
+        // Up: on the upper floor, and it holds them there; the client follows.
+        client.service(net::ServiceRequest::lift, "", 1, 0);
+        run(0.5);
+        CHECK(std::abs(height() - 8) < 0.1 && std::abs(client.predicted().position.y - 8) < 0.2);
+        client.service(net::ServiceRequest::lift, "", 1, 0);
+        run(0.3);
+        CHECK(std::abs(height() - 8) < 0.1);
+        // And down again.
+        client.service(net::ServiceRequest::lift, "", -1, 0);
+        run(0.5);
+        CHECK(std::abs(height()) < 0.1);
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove(db_path);
+}
+
 int main() {
+    test_lift();
     test_trivial_quests_grey();
     test_event_steps();
     test_services();

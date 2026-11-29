@@ -66,6 +66,24 @@ MapCollision load_map_collision(const std::filesystem::path& path);
 // Where a terrain bake's map collision is: <bake prefix>.collision.
 std::filesystem::path map_collision_path(const std::filesystem::path& bake);
 
+// A lift: a building's elevator cell, where one floor stands over another.
+// Its footprint (game space, axis-aligned) and the floors it stops at,
+// lowest first. A player standing in it rides to the next floor up or down
+// (ServiceRequest::lift); `swgtool export-city` writes a bake's lifts next
+// to it (lifts_path).
+struct Lift {
+    double min_x = 0, min_z = 0, max_x = 0, max_z = 0;
+    std::vector<double> levels;
+
+    friend bool operator==(const Lift&, const Lift&) = default;
+};
+
+void save_lifts(const std::vector<Lift>& lifts, const std::filesystem::path& path);
+// Throws std::runtime_error on a missing or malformed file.
+std::vector<Lift> load_lifts(const std::filesystem::path& path);
+// Where a terrain bake's lifts are: <bake prefix>.lifts.
+std::filesystem::path lifts_path(const std::filesystem::path& bake);
+
 // Where a building stands: game-space position, and yaw in radians about +Y
 // (Godot's rotation.y).
 struct Placement {
@@ -93,9 +111,19 @@ public:
     // them out, like walls (except one a character is already deep inside,
     // which it can walk out of). Shots stop at triangles that stop shots.
     void add_map_collision(const MapCollision& collision);
-    // Adds the map collision next to a terrain bake, if there is one; returns
-    // its triangle count (0 if none). Throws on a malformed file.
+    // Adds the map collision next to a terrain bake, if there is one, and its
+    // lifts; returns the collision's triangle count (0 if none). Throws on a
+    // malformed file.
     size_t add_map_collision_of(const std::filesystem::path& bake);
+
+    void add_lift(const Lift& lift) { lifts_.push_back(lift); }
+    const std::vector<Lift>& lifts() const { return lifts_; }
+    // The lift a character with feet at `feet` stands in, if any: inside its
+    // footprint, between a metre under its lowest floor and 2 m over its top.
+    const Lift* lift_at(Vec3 feet) const;
+    // Where a lift takes feet at `y` (at the floor nearest them) one floor
+    // up (direction > 0) or down: that floor's height, if there is one.
+    static std::optional<double> lift_stop(const Lift& lift, double y, int direction);
 
     struct Ground {
         double height = 0;
@@ -179,6 +207,7 @@ public:
     const Heightfield& terrain() const { return terrain_; }
 
 private:
+    std::vector<Lift> lifts_;
     std::optional<RayHit> cast(Vec3 a, Vec3 b, uint8_t blocks, bool front_only) const;
     struct Floor {
         Vec3 a, b, c;

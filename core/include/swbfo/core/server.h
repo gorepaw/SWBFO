@@ -750,6 +750,9 @@ private:
     void quest_event(Client& client, const std::string& name);
     // Service points (server_services.cpp): trainers, the bank, clinics and cloning terminals.
     void handle_service_request(Client& client, const net::ServiceRequest& request);
+    // ServiceRequest::lift: the lift the player stands in takes them a floor
+    // up (direction > 0) or down.
+    void handle_lift(Client& client, int64_t direction);
     void load_services_data(Client& client);
     // What a character has learned of a profession, into its extras
     // (trained:, paid:, perks:, paid_perks:).

@@ -457,4 +457,17 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
     }
 }
 
+void GameServer::handle_lift(Client& client, int64_t direction) {
+    if (client.life != Life::alive || client.state.vehicle >= 0 || direction == 0) return;
+    const Lift* lift = world_.lift_at(client.state.position);
+    if (lift == nullptr) return;
+    const std::optional<double> stop = World::lift_stop(*lift, client.state.position.y, direction > 0 ? 1 : -1);
+    if (!stop) return;
+    // Straight up or down the shaft, standing where they stood.
+    client.state.position.y = *stop;
+    client.state.velocity = {};
+    client.history.clear();
+    ++client.spawn_count;  // clients jump there rather than glide
+}
+
 } // namespace swbfo::core

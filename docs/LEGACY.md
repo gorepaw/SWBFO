@@ -95,6 +95,9 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
      - A battle ends while its players are still in it, so the hub keeps each result by name and applies it when they're back, as it does their battle notice.
      - Every battle step can be skipped from the quest log (Skip Battle, then Confirm Skip; the tracker says so). With a `SkipTo`, the quest gives way to that one, taken in its place even though the two exclude each other; without one, the step passes. When space play is solid enough, the plan is to keep Skip only where the original had a ground version.
    - [ ] 1e. The special mechanics, each when its content comes up.
+     - [x] **Lifts** (protocol 69, 2026-11-28). Tests: `services_test` (`test_lift`), `stage13_naboo_test.gd` (the vault's lift).
+       - `swgtool export-city` writes each placed building's elevator cells (cells named `elevator…`) to `<bake>.lifts`: a footprint and the floors it stops at (floor heights more than a metre apart). Naboo has 21, six of them in Borvo's vault; the town buildings' lifts work too.
+       - The World loads them with the map collision (`World::lift_at`, `lift_stop`), so server and client agree. Standing in a lift, the interact key rides up a floor (down from the top floor, or with crouch held); the server moves the player (`ServiceRequest::lift`) and the client jumps there as after travel. The hub shows the key to press.
 2. **Sites and data checks**
    - [x] Check every site against the *Total Experience* snapshots. The checker is `E:\swbfo_work\legacy\site_check.py` and writes `sites.md` next to it. Results, 2026-11-28, for 97 sites:
      - **About 14 exist as the Legacy's site.**
@@ -179,7 +182,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
      - [x] **Part 4: the RSF computer, droid modules 1-2**, 3 quests (2026-11-28): RSF Mainframe (Pooja opens it after the escaped murderer), Old Republic Droid Modules: The Mouse Droid, and Borvo's Battle Droid. Each module's quest starts when the last one ends at the RSF computer (the Typho Police Work terminal in Theed Palace).
        - **The Mouse Droid:** one Old Republic mouse droid (passive) in the Kaadara hideout's computer room (floor y −241.4); destroying it gives the Positional Awareness Triangulator Chip. The guide's spot (6610 7104) lies outside our placed hideout.
        - **Borvo's Battle Droid:** Borvo the Hutt in the back room of Moenia's cantina (the guide's spot is its front door), then his vault: eight security terminals and the droid control terminal in our placed warren's rooms, from their floor nodes in the export. The vault holds battle droids, an IG assassin droid, murra, a rancor and the Enraged Acklay (in the deepest room you can reach). The guide's R2 units are left out.
-       - **Lifts:** the warren's lower floors (below y −22.6) are reached only by lift, and the game has no lifts yet, so the quest keeps to the four floors you can walk to. Lifts are an open item below; they also cut off parts of later bunkers.
+       - **Lifts:** the warren's lower floors (below y −22.6) are reached only by lift. The quest was placed before lifts existed (1e), so it keeps to the four floors you can walk to; its deeper rooms are open now and could take the acklay and the control terminal.
        - **Rewards:** experience and credits only, as in the guide. **Item:** the triangulator chip.
        - **Still to check in game:** the mouse droid's room, Borvo's back room, the vault's terminals and the acklay's room.
    - [ ] Parts 6-12 (Corellia)
@@ -188,7 +191,6 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
 
 ## Open items
 
-- Lifts in buildings: an elevator cell joins two floors at the same spot. Without lifts, deep bunkers like the warren (Borvo's vault) only use their upper floors.
 - Level and XP mapping (Galaxies' level 1-65 against our combat levels).
 - Faction reputations for Jabba, the RSF, CorSec and Swoop (only the four war factions and cities have one now).
 - Missing from the guide: Bib's "Find Trehla" and pilot-trainer branches, the Jonni Skaak side quest, the Meatlump Themepark opening quest, and a few spots without coordinates.

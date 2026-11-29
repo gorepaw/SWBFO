@@ -81,6 +81,11 @@ func _process(_delta: float) -> bool:
 					"Old Vessa", "Harbormaster Jel Corrin", "Constable Ree Hadrel"]:
 				if not givers.has(wanted):
 					_fail("no quest giver " + wanted)
+			# Borvo's vault's lift from its third floor (y -22.6) to the second.
+			var lift: Dictionary = client.lift_at(Vector3(-4300, -22.6, -4876))
+			print("Vault lift: ", lift)
+			if lift.is_empty() or not bool(lift["up"]) or bool(lift["down"]):
+				_fail("expected the vault's lift to go up only from its lower floor")
 			_next_phase()
 		1:
 			# Sergeant Talwyn in his room, on its floor.

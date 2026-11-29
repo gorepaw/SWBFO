@@ -84,6 +84,7 @@ signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStri
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
 signal service_requested(action: int, id: String, amount: int, item_id: int)
+const SERVICE_LIFT := 11  # ServiceRequest::lift (amount: 1 up, -1 down)
 
 var _hub_hud: HubHud
 var _terminal_screen: WarTerminalScreen
@@ -339,6 +340,13 @@ func try_open_terminal(client: Object) -> bool:
 		else:
 			client.use_quest_object(str(quest_object["quest_id"]), int(quest_object["index"]))
 		return false  # what it did comes back as a notice
+	# A lift: up a floor, or down (crouching, or from its top floor).
+	var lift := at_lift(client)
+	if not lift.is_empty():
+		var down := bool(lift["down"]) and (Input.is_action_pressed("crouch") or not bool(lift["up"]))
+		if down or bool(lift["up"]):
+			service_requested.emit(SERVICE_LIFT, "", -1 if down else 1, 0)
+		return false
 	# Talking to someone a quest names counts, whatever else they do (the
 	# junk dealer buys junk too).
 	var person := at_quest_npc(client)
@@ -848,6 +856,14 @@ func _usable_objects(client: Object) -> Array:
 
 # The nearest usable object in reach (_usable_objects'); a little short of
 # the server's reach, which measures from where it has us.
+# The lift the player stands in (World::lift_at): {"up", "down", "floors"};
+# empty if none.
+func at_lift(client: Object) -> Dictionary:
+	if client == null or not client.is_spawned():
+		return {}
+	return client.lift_at(client.get_presented()["position"])
+
+
 func at_quest_object(client: Object) -> Dictionary:
 	if client == null or not client.is_spawned():
 		return {}
@@ -1752,6 +1768,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	var quest_npc: Dictionary = at_quest_npc(client) if in_hub else {}
 	var mission_terminal: Dictionary = at_mission_terminal(client) if in_hub else {}
 	var quest_object: Dictionary = at_quest_object(client) if in_hub else {}
+	var lift: Dictionary = at_lift(client) if in_hub else {}
 	if _terminal_screen.visible and terminal.is_empty():
 		close_all_screens()
 	if _qm_screen != null and _qm_screen.visible and qm.is_empty():
@@ -1797,6 +1814,12 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	if not quest_object.is_empty():
 		tip = ("Press %s to salvage the wreck" % _key_name("interact")) if quest_object.has("contract_id") \
 				else "Press %s to use the %s" % [_key_name("interact"), quest_object["name"]]
+	elif not lift.is_empty():
+		if bool(lift["up"]) and bool(lift["down"]):
+			tip = "Press %s to ride the lift up (%s and %s: down)" % [_key_name("interact"), _key_name("crouch"),
+					_key_name("interact")]
+		elif bool(lift["up"]) or bool(lift["down"]):
+			tip = "Press %s to ride the lift %s" % [_key_name("interact"), "up" if bool(lift["up"]) else "down"]
 	elif not terminal.is_empty() and queued < 0:
 		tip = "Press %s to use the %s" % [_key_name("interact"), terminal["name"]]
 	elif not qm.is_empty():
