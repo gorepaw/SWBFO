@@ -1911,6 +1911,20 @@ void test_corellia_quests() {
     CHECK(tyrena == 9);
     const QuestDef* donovan = hub.quests.find("legacy_8_donovan");
     CHECK(donovan != nullptr && donovan->steps[0].kind == QuestStepKind::go_to && donovan->steps[2].drop_from == "vinros");
+    // Part 9: Ragtag First Strike hands on to Doaba Guerfel; seven quests.
+    CHECK(hub.quests.find("legacy_8_ragtag_first_strike")->next ==
+          std::vector<std::string>{"legacy_9_new_assignment"});
+    int doaba = 0;
+    for (const QuestDef* q = hub.quests.find("legacy_9_new_assignment"); q != nullptr && q->id.starts_with("legacy_9");
+         q = q->next.empty() ? nullptr : hub.quests.find(q->next[0])) {
+        ++doaba;
+        if (q->next.empty() || !q->next[0].starts_with("legacy_9")) CHECK(q->id == "legacy_9_final_reckoning");
+    }
+    CHECK(doaba == 7);
+    const QuestDef* rescue = hub.quests.find("legacy_9_rescue");
+    CHECK(rescue != nullptr && rescue->steps[0].count == 3 && rescue->steps[1].spots.size() == 3 &&
+          rescue->steps[1].spot_heights && rescue->steps[2].npc == "Ilyamo");
+    CHECK(hub.quests.find("legacy_9_final_reckoning")->reward.choices.size() == 3);
 }
 
 int main() {
