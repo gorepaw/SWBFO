@@ -33,7 +33,7 @@ std::string GameServer::armor_profession(const Client& client) const {
     return def && def->available ? def->id : std::string();
 }
 
-void GameServer::earn_profession_xp(Client& client, const std::string& id, int64_t xp) {
+void GameServer::earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced) {
     const ProfessionBook* book = config_.professions;
     const ProfessionDef* def = book ? book->find(id) : nullptr;
     if (def == nullptr || !def->available || xp <= 0) {
@@ -46,6 +46,9 @@ void GameServer::earn_profession_xp(Client& client, const std::string& id, int64
         // A match: the hub saves it with the battle's rewards.
         client.battle_profession_xp[id] += xp;
         return;
+    }
+    if (paced) {
+        xp = int64_t(std::llround(double(xp) * book->xp_pace()));
     }
     if (!licensed(*book, client.professions, id)) {
         return;  // only a licence holder levels it (docs/PERKS.md)
@@ -67,7 +70,7 @@ void GameServer::earn_profession_xp(Client& client, const std::string& id, int64
     save_professions(client);
 }
 
-void GameServer::route_xp(Client& client, int64_t xp) {
+void GameServer::route_xp(Client& client, int64_t xp, bool paced) {
     if (config_.professions == nullptr || xp <= 0) {
         return;
     }
@@ -77,7 +80,7 @@ void GameServer::route_xp(Client& client, int64_t xp) {
     }
     const int64_t share = std::max<int64_t>(1, xp / int64_t(ids.size()));
     for (const std::string& id : ids) {
-        earn_profession_xp(client, id, share);
+        earn_profession_xp(client, id, share, paced);
     }
 }
 
@@ -128,9 +131,10 @@ void GameServer::award_profession_xp(const std::string& name, const std::map<std
             return;
         }
         std::vector<ProfessionProgress> progress = store_->list_professions(saved->id);
+        const auto paced = [&](int64_t xp) { return int64_t(std::llround(double(xp) * book->xp_pace())); };
         for (const auto& [id, xp] : earned) {
             if (const ProfessionDef* def = book->find(id); def && def->available && xp > 0) {
-                add_profession_xp(progress, id, xp);
+                add_profession_xp(progress, id, paced(xp));
             }
         }
         if (routed > 0 && config_.catalog != nullptr) {
@@ -144,7 +148,7 @@ void GameServer::award_profession_xp(const std::string& name, const std::map<std
                 const std::vector<std::string> ids = routed_professions(*book, lo);
                 for (const std::string& id : ids) {
                     if (const ProfessionDef* def = book->find(id); def && def->available) {
-                        add_profession_xp(progress, id, std::max<int64_t>(1, routed / int64_t(ids.size())));
+                        add_profession_xp(progress, id, paced(std::max<int64_t>(1, routed / int64_t(ids.size()))));
                     }
                 }
             }

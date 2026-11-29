@@ -52,7 +52,9 @@ public:
     std::vector<MatchTelemetry> list_matches(size_t limit) override;  // Stage 11
 
     // The schema version this build writes (PRAGMA user_version).
-    static constexpr int schema_version = 10;
+    // 11: profession experience times 8, for the 8x curve (2026-11-28):
+    // everyone keeps the levels they had.
+    static constexpr int schema_version = 11;
 
 private:
     void close();

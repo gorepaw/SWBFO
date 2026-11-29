@@ -71,10 +71,11 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
 ### Content conventions
 
 - **Ids:** `legacy_<part>_<slug>`, e.g. `legacy_1_a_speeder_for_me`. Jabba's are `jabba_<n>_<slug>`.
-- **Levels:** Galaxies' level goes into `Level` unchanged. Our combat level and XP curve still need checking against it (open item).
+- **Levels:** Galaxies' level goes into `Level` unchanged: its levels are ours (decided 2026-11-28). The profession curve was lengthened 8x for that (`professions.ini` `[curve]`: Base 800, PerLevel 120, 661,320 to level 100). Doing every Tatooine and Naboo quest (Galaxies 1-28, one branch of each choice) with the kills they ask for comes to about combat level 28; the first levels lag a little behind, which missions and the rest make up.
+  - Everything but the open world's kills, the hits taken there, and quests is multiplied by `Pace = 8` (`ProfessionBook::xp_pace`), so battles, missions, contracts, crafting, salvaging, merchant and pilot experience keep the pace they had. Saved characters' profession experience was multiplied by 8 (database schema 11), so everyone kept their levels.
 - **Rewards:**
   - Credits come from the guide.
-  - XP is scaled to our curve (open item).
+  - XP is a fifth of the guide's (on the 8x curve, about the quests' own levels).
   - Items map onto our catalog. Under the no-cosmetic-only-items rule, hats and costume rewards become equipment (or are dropped).
   - Guild faction rewards (Jabba, the RSF, CorSec, the swoop racers) are `Reputation` and `Rank` (phase 1e): the guide's faction points times 20.
 
@@ -215,6 +216,6 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
 
 ## Open items
 
-- Level and XP mapping (Galaxies' level 1-65 against our combat levels).
 - Missing from the guide: Bib's "Find Trehla" and pilot-trainer branches, the Jonni Skaak side quest, the Meatlump Themepark opening quest, and a few spots without coordinates.
+- Creature tiers mean two things: missions show a lair's tier as level 1 + 8 x (tier - 1) (tier 4 is level 25), while bounty and faction missions take a tier every 25 levels; and every planet's creatures run tiers 1-4 (Lok 5). With levels now Galaxies', planets should climb (Corellia and Talus 30-45, Rori 45-55, Lok 65) and the level-gap modifier DESIGN.md describes is still to be written.
 - Mission ids (`mission:lair:3`) mean a different lair on each planet. A mission taken on one planet and carried to another is wrong today. This is unrelated to the Legacy, but turns up next to the planet work.

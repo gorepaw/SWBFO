@@ -207,6 +207,26 @@ void test_sqlite_file() {
         CHECK(items.size() == 3 && items[0].grade == ItemGrade::flawed && items[1].grade == ItemGrade::fine &&
               items[2].grade == ItemGrade::standard);
     }
+    // A v10 database's profession experience is 8x for the 8x curve: the same levels.
+    {
+        TempDatabase v10;
+        PersistentId owner = 0;
+        {
+            SqliteCharacterStore fresh(v10.path);
+            owner = fresh.create("veteran", {}, 0).id;
+            fresh.save_professions(owner, std::vector<ProfessionProgress>{{"carbines", 500}, {"unarmored", 7}});
+        }
+        sqlite3* db = nullptr;
+        CHECK(sqlite3_open(v10.path.string().c_str(), &db) == SQLITE_OK);
+        sqlite3_exec(db, "PRAGMA user_version = 10", nullptr, nullptr, nullptr);
+        sqlite3_close(db);
+        SqliteCharacterStore migrated(v10.path);
+        const auto progress = migrated.list_professions(owner);
+        CHECK(progress.size() == 2 && profession_xp(progress, "carbines") == 4000 &&
+              profession_xp(progress, "unarmored") == 56);
+        SqliteCharacterStore again(v10.path);  // once only
+        CHECK(profession_xp(again.list_professions(owner), "carbines") == 4000);
+    }
     // A v1 database migrates cleanly to v2, preserving existing characters.
     {
         TempDatabase v1;

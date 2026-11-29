@@ -150,7 +150,7 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             if (def == nullptr) continue;
             client.credits += def->reward.credits;
             client.experience += def->reward.experience;
-            route_xp(client, def->reward.experience);
+            route_xp(client, def->reward.experience, def->mission);  // (a quest isn't paced; a mission is)
             client.faction_points += int64_t(std::llround(double(def->reward.faction_points) * client.stats.faction_gain));
             save_economy(client);
             grant_group_rewards(client, def->reward);

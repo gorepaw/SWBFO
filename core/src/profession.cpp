@@ -162,6 +162,10 @@ void ProfessionBook::parse(const Ini& ini, const std::string& where) {
         if (same(s.name, "curve")) {
             curve_base_ = int64_t(s.number("Base", double(curve_base_)));
             curve_per_level_ = int64_t(s.number("PerLevel", double(curve_per_level_)));
+            xp_pace_ = s.number("Pace", xp_pace_);
+            if (xp_pace_ <= 0) {
+                throw std::runtime_error(where + ": [curve] Pace must be more than 0");
+            }
             if (curve_base_ <= 0 || curve_per_level_ < 0) {
                 throw std::runtime_error(where + ": [curve] needs Base > 0 and PerLevel >= 0");
             }

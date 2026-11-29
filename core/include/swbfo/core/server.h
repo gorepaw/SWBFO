@@ -320,7 +320,9 @@ public:
     void respawn_npc(uint32_t entity, Vec3 position, double yaw);
     void set_npc_hidden(uint32_t entity, bool hidden);
     void npc_melee(uint32_t attacker_entity, uint32_t victim_entity, double raw_damage, DamageType type);
-    void award_xp(uint32_t entity, int64_t xp);
+    // `paced`: times the curve's Pace (ProfessionBook::xp_pace); the open
+    // world's kills aren't.
+    void award_xp(uint32_t entity, int64_t xp, bool paced = true);
     void award_credits(uint32_t entity, int64_t credits);
     void set_corpse_loot(uint32_t npc_entity, uint32_t owner_entity, const std::string& name, Vec3 position,
                          std::vector<net::LootItemEntry> items);
@@ -766,9 +768,12 @@ private:
     // Professions (server_professions.cpp).
     std::string held_profession(const Client& client) const;   // the weapon in hand's
     std::string armor_profession(const Client& client) const;  // the loadout's armor's
-    void earn_profession_xp(Client& client, const std::string& id, int64_t xp);
+    // `paced`: times the curve's Pace, if the hub keeps it (a match's is
+    // paced when the hub gets it). Not: the open world's kills, the hits
+    // taken there, quests.
+    void earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced = true);
     // Experience for what isn't one profession's: to the active loadout's routed professions.
-    void route_xp(Client& client, int64_t xp);
+    void route_xp(Client& client, int64_t xp, bool paced = true);
     void save_professions(Client& client);
     void send_profession_sync(Client& client);
     void apply_professions(const Client& client, const CharacterLoadout& cl, Loadout& loadout) const;

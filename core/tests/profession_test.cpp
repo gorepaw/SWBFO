@@ -121,17 +121,20 @@ void test_roster() {
     CHECK(book.for_armor("none") && book.for_armor("none")->id == "unarmored");
     CHECK(book.for_armor("heavy") && book.for_armor("heavy")->id == "heavy_armor");
 
-    // The curve: 100 to level 2, 15 more each level after; 82,665 to 100.
+    // The curve: 800 to level 2, 120 more each level after; 661,320 to 100
+    // (8x the first one's, for the Legacy's levels), and experience from
+    // all but the open world's kills and quests paced to match.
     CHECK(book.xp_for_level(1) == 0);
-    CHECK(book.xp_for_level(2) == 100);
-    CHECK(book.xp_for_level(3) == 215);
-    CHECK(book.xp_to_next(2) == 115);
-    CHECK(book.xp_for_level(100) == 82665);
+    CHECK(book.xp_for_level(2) == 800);
+    CHECK(book.xp_for_level(3) == 1720);
+    CHECK(book.xp_to_next(2) == 920);
+    CHECK(book.xp_for_level(100) == 661320);
     CHECK(book.level_for(0) == 1);
-    CHECK(book.level_for(99) == 1);
-    CHECK(book.level_for(100) == 2);
-    CHECK(book.level_for(82664) == 99);
-    CHECK(book.level_for(82665) == 100);
+    CHECK(book.level_for(799) == 1);
+    CHECK(book.level_for(800) == 2);
+    CHECK(book.level_for(661319) == 99);
+    CHECK(book.level_for(661320) == 100);
+    CHECK(book.xp_pace() == 8);
     CHECK(book.level_for(10'000'000) == 100);
     CHECK(book.xp_to_next(100) == 0);
 
@@ -1455,14 +1458,18 @@ void test_server_professions() {
         CHECK(client.status() == GameClient::Status::connected);
         const uint32_t me = client.entity_id();
 
-        // A creature killed with the starter E-11 in hand trains Carbines.
+        // Experience with the starter E-11 in hand trains Carbines: paced
+        // (a contract's, say), 150 is 1200; an open-world kill's isn't.
         server.award_xp(me, 150);
         run(0.3);
         const auto* mine = server.professions_of(me);
-        CHECK(mine && profession_xp(*mine, "carbines") == 150);
+        CHECK(mine && profession_xp(*mine, "carbines") == 1200);
         CHECK(client.professions().professions.size() == 1 &&
-              client.professions().professions[0].id == "carbines" && client.professions().professions[0].xp == 150);
+              client.professions().professions[0].id == "carbines" && client.professions().professions[0].xp == 1200);
         CHECK(client.player_status().notice.find("Carbines reached level 2") != std::string::npos);
+        server.award_xp(me, 30, false);  // a womp rat's, out in the world
+        run(0.2);
+        CHECK(mine && profession_xp(*mine, "carbines") == 1230);
 
         // Hits taken in no armor train Unarmored: a point for each 10 damage.
         server.npc_melee(rat, me, 55, DamageType::melee);
@@ -1523,9 +1530,9 @@ void test_server_professions() {
         // Quest and mission experience goes to the carried weapon's and the worn armor's professions.
         server.award_profession_xp("Trainee", {{"pistols", 40}}, 60);
         run(0.3);
-        CHECK(mine && profession_xp(*mine, "pistols") == 40);
-        CHECK(mine && profession_xp(*mine, "carbines") == 580);
-        CHECK(mine && profession_xp(*mine, "unarmored") == 41);
+        CHECK(mine && profession_xp(*mine, "pistols") == 320);     // 40, paced
+        CHECK(mine && profession_xp(*mine, "carbines") == 4670);  // (+ 400, paced, for Carbines 5) + 60's half, paced
+        CHECK(mine && profession_xp(*mine, "unarmored") == 251);  // the world's hits (11) + 240
         client.disconnect();
         run(0.1);
     }
@@ -1534,11 +1541,11 @@ void test_server_professions() {
         const auto saved = store.find_by_name("Trainee");
         CHECK(saved.has_value());
         const auto progress = saved ? store.list_professions(saved->id) : std::vector<ProfessionProgress>{};
-        CHECK(profession_xp(progress, "carbines") == 580);
+        CHECK(profession_xp(progress, "carbines") == 4670);
         CHECK(saved && store.get_extra(saved->id, "perks:carbines") == "carbines_burst_control");
         CHECK(saved && store.get_extra(saved->id, "paid_perks:carbines") == "carbines_burst_control");
-        CHECK(profession_xp(progress, "unarmored") == 41);
-        CHECK(profession_xp(progress, "pistols") == 40);
+        CHECK(profession_xp(progress, "unarmored") == 251);
+        CHECK(profession_xp(progress, "pistols") == 320);
 
         // Rewarded while away (on a battle's server): saved for when they're back.
         net::LoopbackHub links;
@@ -1549,10 +1556,10 @@ void test_server_professions() {
         GameServer server(srv_link, world, config, &store);
         server.award_profession_xp("Trainee", {{"carbines", 25}, {"bounty_hunter", 99}}, 30);
         const auto later = saved ? store.list_professions(saved->id) : std::vector<ProfessionProgress>{};
-        CHECK(profession_xp(later, "carbines") == 620);
-        CHECK(profession_xp(later, "bounty_hunter") == 99);  // in the game since Stage 12
+        CHECK(profession_xp(later, "carbines") == 4990);  // + (25 + 15) x 8: paced away too
+        CHECK(profession_xp(later, "bounty_hunter") == 792);  // 99 x 8 (in the game since Stage 12)
         CHECK(profession_xp(later, "rifles") == 0);
-        CHECK(profession_xp(later, "unarmored") == 56);
+        CHECK(profession_xp(later, "unarmored") == 371);
     }
     std::filesystem::remove(db_path);
 }

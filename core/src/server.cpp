@@ -659,14 +659,14 @@ void GameServer::npc_melee(uint32_t attacker_entity, uint32_t victim_entity, dou
     }
 }
 
-void GameServer::award_xp(uint32_t entity, int64_t xp) {
+void GameServer::award_xp(uint32_t entity, int64_t xp, bool paced) {
     Client* client = find(entity);
     if (!client || xp <= 0) return;
     client->experience += xp;
     if (const std::string held = held_profession(*client); !held.empty()) {
-        earn_profession_xp(*client, held, xp);
+        earn_profession_xp(*client, held, xp, paced);
     } else {
-        route_xp(*client, xp);
+        route_xp(*client, xp, paced);
     }
     if (store_ != nullptr && client->character != 0) {
         try {
@@ -3472,7 +3472,7 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
             if (victim.armor_xp >= 1) {
                 const auto points = int64_t(victim.armor_xp);
                 victim.armor_xp -= double(points);
-                earn_profession_xp(victim, armor, points);
+                earn_profession_xp(victim, armor, points, conquest_.has_value());  // (the open world's hits aren't paced)
             }
         }
     }

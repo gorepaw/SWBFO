@@ -134,12 +134,18 @@ public:
     // The level curve: experience from `level` to the next, and in all to reach `level`.
     int64_t xp_to_next(int level) const;
     int64_t xp_for_level(int level) const;
+    // What experience from everything but the open world's kills, the hits
+    // taken there, and quests is multiplied by ([curve] Pace): the curve was
+    // lengthened for the Legacy's levels to match ours (docs/LEGACY.md), and
+    // battles, missions, contracts and crafting keep the pace they had.
+    double xp_pace() const { return xp_pace_; }
     int level_for(int64_t xp) const;
 
 private:
     std::vector<ProfessionDef> professions_;
     int64_t curve_base_ = 100;     // level 1 to 2
     int64_t curve_per_level_ = 15;  // more for each level after
+    double xp_pace_ = 1;            // [curve] Pace (xp_pace)
 };
 
 int64_t profession_xp(std::span<const ProfessionProgress> progress, std::string_view id);

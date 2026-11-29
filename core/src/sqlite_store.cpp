@@ -167,7 +167,7 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
                  ") STRICT");
             exec(("PRAGMA user_version = " + std::to_string(schema_version)).c_str());
             exec("COMMIT");
-        } else if (version >= 1 && version <= 9) {
+        } else if (version >= 1 && version <= 10) {
             exec("BEGIN");
             if (version == 1) {
                 exec("ALTER TABLE characters ADD COLUMN species TEXT NOT NULL DEFAULT 'human'");
@@ -293,6 +293,11 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
                  " reputation INTEGER NOT NULL DEFAULT 0,"
                  " PRIMARY KEY (owner_id, faction_id)"
                  ") STRICT");
+            if (version <= 10) {
+                // The curve went 8x longer (professions.ini [curve]): the
+                // experience saved under the old one, times 8, is the same level.
+                exec("UPDATE professions SET xp = xp * 8");
+            }
             exec(("PRAGMA user_version = " + std::to_string(schema_version)).c_str());
             exec("COMMIT");
         } else if (version != schema_version) {

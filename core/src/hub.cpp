@@ -608,7 +608,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         if (!population_ || killer_entity == 0) return;
         const int64_t xp = population_->xp_for(npc_entity);
         if (xp > 0) {
-            server_.award_xp(killer_entity, xp);
+            server_.award_xp(killer_entity, xp, false);  // (the open world's kills aren't paced)
         }
         const std::string table_id = population_->loot_table_for(npc_entity);
         const RolledLoot rolled = table_id.empty() ? RolledLoot{} : config_.loot_tables.roll(table_id, loot_rng_);
