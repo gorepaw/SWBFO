@@ -29,6 +29,12 @@ const TERMINAL := Color(0.55, 0.85, 1.0)
 const BATTLE := Color(1.0, 0.45, 0.4)
 const KINDS := [["battle", "Battle Terminals"], ["quest", "Quests"], ["shop", "Shops"], ["craft", "Crafting"],
 		["service", "Services"], ["terminal", "Terminals"]]
+# How far from you the list reaches (the slider by Close): its stops, in
+# meters, the last everything. 1 km keeps it to the town you're in.
+const LIST_RANGES := [100.0, 200.0, 300.0, 500.0, 750.0, 1000.0, 1500.0, 2000.0, 3000.0, 5000.0, 10000.0, INF]
+const LIST_RANGE_DEFAULT := 5
+
+var list_range := LIST_RANGE_DEFAULT  # an index into LIST_RANGES (kept while the game runs)
 
 var title := "Map"
 var places: Array = []
@@ -145,6 +151,7 @@ func _paint() -> void:
 	frame(box)
 	text("gamefont_medium", title, box.position + Vector2(18, 12) * u)
 	button(Rect2(box.end.x - 110 * u, box.position.y + 10 * u, 92 * u, 28 * u), "Close", "close", false, true)
+	_paint_range_slider(Vector2(box.end.x - 400 * u, box.position.y + 14 * u))
 
 	var map_rect := Rect2(box.position + Vector2(18, 48) * u, Vector2(490, 490) * u)
 	draw_rect(map_rect, Color(0.05, 0.06, 0.08))
@@ -204,7 +211,7 @@ func _paint() -> void:
 	for kind: Array in KINDS:
 		var mine: Array = []
 		for i in places.size():
-			if str(places[i].get("kind", "")) == kind[0]:
+			if str(places[i].get("kind", "")) == kind[0] and _distance(places[i]) <= LIST_RANGES[list_range]:
 				mine.append(i)
 		if mine.is_empty():
 			continue
@@ -316,6 +323,47 @@ func _tooltip(name: String, detail: String, color: Color) -> void:
 	text("gamefont_tiny", detail, box.position + Vector2(12, 23) * u, "Left", DIM)
 
 
+# "List within [----o---] 1 km": Battlefront's slider, as the options'.
+func _paint_range_slider(at: Vector2) -> void:
+	text("gamefont_tiny", "List within", at + Vector2(0, 4) * u, "Left", DIM)
+	var track := Rect2(at + Vector2(70, 6) * u, Vector2(130, 9) * u)
+	var fill := float(list_range) / float(LIST_RANGES.size() - 1)
+	draw_rect(track, Color(0.02, 0.03, 0.06, 0.9))
+	var bar: Texture2D = art.texture("slider_bg")
+	if bar != null:
+		draw_texture_rect_region(bar, Rect2(track.position, Vector2(track.size.x * fill, track.size.y)),
+				Rect2(0, 0, bar.get_width(), bar.get_height()), Color(0.75, 0.85, 1.0))
+	draw_rect(track, Color(0.55, 0.6, 0.7), false, maxf(1.0, u))
+	var knob := Vector2(track.position.x + fill * track.size.x, track.get_center().y)
+	draw_rect(Rect2(knob - Vector2(6, 10) * u, Vector2(12, 20) * u), Color(0.05, 0.05, 0.08))
+	art.draw_icon(self, "slider_fg", Rect2(knob - Vector2(5, 9) * u, Vector2(10, 18) * u))
+	text("gamefont_tiny", _range_label(LIST_RANGES[list_range]), at + Vector2(210, 4) * u, "Left", TEXT)
+	region(Rect2(track.position - Vector2(6, 8) * u, track.size + Vector2(12, 16) * u), "range")
+
+
+static func _range_label(meters: float) -> String:
+	if is_inf(meters):
+		return "All"
+	return "%d m" % roundi(meters) if meters < 1000.0 else ("%.1f km" % (meters / 1000.0)).replace(".0 km", " km")
+
+
+func _set_range_from(at: Vector2) -> void:
+	for r: Dictionary in _regions:
+		if r["id"] == "range":
+			var area: Rect2 = r["rect"]
+			var fraction := clampf((at.x - area.position.x - 6 * u) / (area.size.x - 12 * u), 0.0, 1.0)
+			var stop := roundi(fraction * float(LIST_RANGES.size() - 1))
+			if stop != list_range:
+				list_range = stop
+				_list_scroll = 0
+				queue_redraw()
+
+
+func _on_drag(id: String, at: Vector2) -> void:
+	if id == "range":
+		_set_range_from(at)
+
+
 func _distance(place: Dictionary) -> float:
 	var at: Vector3 = place["position"]
 	return Vector2(at.x - player_position.x, at.z - player_position.z).length()
@@ -329,9 +377,11 @@ func _fit(value: String, width: float) -> String:
 	return value + "..."
 
 
-func _on_click(id: String, _at: Vector2) -> void:
+func _on_click(id: String, at: Vector2) -> void:
 	if id == "close":
 		closed.emit()
+	elif id == "range":
+		_set_range_from(at)
 
 
 func _gui_input(event: InputEvent) -> void:

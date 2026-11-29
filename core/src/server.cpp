@@ -1715,8 +1715,8 @@ void GameServer::step() {
                     int cur = std::max<int>(0, sw.rounds) + std::max<int>(0, sw.reserve);
                     if (cur < full) {
                         client.secondary_recharge_timer += dt;
-                        while (client.secondary_recharge_timer >= 20.0 && cur < full) {
-                            client.secondary_recharge_timer -= 20.0;
+                        while (client.secondary_recharge_timer >= tactical_recharge_seconds && cur < full) {
+                            client.secondary_recharge_timer -= tactical_recharge_seconds;
                             if (sw.rounds < clip) ++sw.rounds;
                             else sw.reserve = int16_t(std::max<int>(0, sw.reserve) + 1);
                             ++cur;
@@ -1848,6 +1848,16 @@ void GameServer::step() {
             client.switching_to >= 0
                 ? float(std::clamp(1.0 - client.switch_remaining / loadout_switch_time, 0.0, 1.0))
                 : 0.0f;
+        client.status.tactical_next = 0;
+        if (!conquest_ && client.state.vehicle < 0) {
+            if (const WeaponDef* sec = weapon_in_slot(loadout_of(client), secondary_slot); sec && sec->ammo > 0) {
+                const WeaponState& sw = client.state.combat.weapons[secondary_slot];
+                if (std::max<int>(0, sw.rounds) + std::max<int>(0, sw.reserve) < sec->ammo * std::max(1, sec->rounds_per_clip)) {
+                    client.status.tactical_next = uint8_t(std::clamp(
+                        int(std::ceil(tactical_recharge_seconds - client.secondary_recharge_timer)), 1, 255));
+                }
+            }
+        }
         client.status.extract_progress =
             client.extract_started >= 0.0 && extract_time_for(client) > 0.0
                 ? float(std::clamp((now_ - client.extract_started) / extract_time_for(client), 0.0, 1.0))

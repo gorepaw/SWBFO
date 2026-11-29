@@ -880,6 +880,7 @@ void put_contract(ByteWriter& out, const Contract& c) {
     out.put(c.id);
     out.put(uint8_t(c.kind));
     out.put_string(c.title);
+    out.put_string(c.description);
     out.put_string(c.target_name);
     out.put(c.target_entity);
     put_vec3(out, c.waypoint);
@@ -900,6 +901,7 @@ Contract get_contract(ByteReader& in) {
     if (kind > uint8_t(ContractKind::supply_run)) throw PacketError("bad contract kind");
     c.kind = ContractKind(kind);
     c.title = in.get_string();
+    c.description = in.get_string();
     c.target_name = in.get_string();
     c.target_entity = in.get<uint32_t>();
     c.waypoint = get_vec3(in);
@@ -958,7 +960,11 @@ void put_field(ByteWriter& out, const FieldState& f) {
     out.put(uint16_t(std::min<size_t>(f.cloaked.size(), 512)));
     for (size_t i = 0; i < f.cloaked.size() && i < 512; ++i) out.put(f.cloaked[i]);
     out.put(uint16_t(std::min<size_t>(f.performers.size(), 512)));
-    for (size_t i = 0; i < f.performers.size() && i < 512; ++i) out.put(f.performers[i]);
+    for (size_t i = 0; i < f.performers.size() && i < 512; ++i) {
+        out.put(f.performers[i].entity);
+        out.put(f.performers[i].style);
+        out.put(f.performers[i].radius);
+    }
     out.put(uint16_t(std::min<size_t>(f.companions.size(), 512)));
     for (size_t i = 0; i < f.companions.size() && i < 512; ++i) {
         out.put(f.companions[i].first);
@@ -1006,7 +1012,13 @@ FieldState get_field(ByteReader& in) {
         f.marks.push_back(m);
     }
     for (size_t i = 0, n = count("cloaks"); i < n; ++i) f.cloaked.push_back(in.get<uint32_t>());
-    for (size_t i = 0, n = count("performers"); i < n; ++i) f.performers.push_back(in.get<uint32_t>());
+    for (size_t i = 0, n = count("performers"); i < n; ++i) {
+        net::FieldPerformer p;
+        p.entity = in.get<uint32_t>();
+        p.style = in.get<uint8_t>();
+        p.radius = in.get<float>();
+        f.performers.push_back(p);
+    }
     for (size_t i = 0, n = count("companions"); i < n; ++i) {
         const uint32_t entity = in.get<uint32_t>();
         f.companions.emplace_back(entity, in.get<uint32_t>());
@@ -1279,6 +1291,7 @@ struct Encoder {
         out.put(m.you.combat_level);
         out.put(m.you.extract_progress);
         out.put(m.you.inventory_rev);
+        out.put(m.you.tactical_next);
         put_field(out, m.field);
     }
     void operator()(const Goodbye&) { out.put(uint8_t(Type::goodbye)); }
@@ -1940,6 +1953,7 @@ Message decode(std::span<const uint8_t> packet) {
         m.you.combat_level = in.get<uint8_t>();
         m.you.extract_progress = in.get<float>();
         m.you.inventory_rev = in.get<uint32_t>();
+        m.you.tactical_next = in.get<uint8_t>();
         m.field = get_field(in);
         message = std::move(m);
         break;

@@ -398,7 +398,8 @@ std::optional<ContractKind> contract_kind_from_name(std::string_view name);
 struct Contract {
     uint64_t id = 0;
     ContractKind kind = ContractKind::npc_mark;
-    std::string title;
+    std::string title;          // short: "Crafting Order: Muscle Shirt"
+    std::string description;    // the rest: how many, where, at what terms
     std::string target_name;    // the mark's, the creature's, the venue's
     uint32_t target_entity = 0; // an NPC or a player (0: a place)
     Vec3 waypoint;              // where (a mark's last known position, the drop point)
@@ -478,7 +479,7 @@ inline constexpr int64_t min_posted_bounty = 500;
 std::string format_posted_bounties(std::span<const PostedBounty> bounties);
 std::vector<PostedBounty> parse_posted_bounties(std::string_view text);
 // How many contracts a character may hold at once.
-inline constexpr size_t max_contracts = 3;
+inline constexpr size_t max_contracts = 5;
 inline constexpr double contract_lifetime = 1800;  // seconds
 
 // ---------------------------------------------------------------------------

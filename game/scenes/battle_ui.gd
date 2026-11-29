@@ -64,6 +64,10 @@ var _shield_notice := 0.0      # until we're told again
 var _aimed := {}            # what the reticle is on this frame (an aim candidate; {} nothing)
 var _shot_target := ""      # what you last hit (its candidate key), shown for SHOT_TARGET_TIME
 var _shot_time := 0.0
+# The open world's tactical refill (status tactical_next: whole seconds to
+# the next charge): counted down here between the server's seconds.
+const TACTICAL_RECHARGE_SECONDS := 20.0  # core tactical_recharge_seconds
+var _tactical_left := 0.0
 
 var _prev_post_owners: Array[int] = []
 var _prev_phase := ""
@@ -635,6 +639,16 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 		var max_shield := maxf(float(own.get("max_shield", 0.0)), float(client.get_max_shield()))
 		_bf2_hud.shield_fraction = clampf(float(own.get("shield", 0.0)) / max_shield, 0.0, 1.0) \
 				if max_shield > 0.0 and driving.is_empty() else -1.0
+		var next := int(client.get_player_status().get("tactical_next", 0))
+		if next > 0 and client.get_match().is_empty() and driving.is_empty():
+			_tactical_left = maxf(0.0, _tactical_left - delta)
+			if absf(_tactical_left - float(next) + 0.5) > 0.75:
+				_tactical_left = float(next) - 0.5
+			_bf2_hud.tactical_recharge = clampf(1.0 - _tactical_left / TACTICAL_RECHARGE_SECONDS, 0.0, 1.0)
+			_bf2_hud.tactical_seconds = ceili(_tactical_left)
+		else:
+			_tactical_left = 0.0
+			_bf2_hud.tactical_recharge = -1.0
 		var candidates := _aim_candidates(client, team)
 		var target := _aimed_at(client, camera, candidates)
 		_aimed = target

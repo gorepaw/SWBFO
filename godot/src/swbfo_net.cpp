@@ -338,6 +338,7 @@ godot::Dictionary SwbfoClient::get_player_status() const {
         out["extract_progress"] = double(status.extract_progress);
         out["combat_level"] = int64_t(status.combat_level);
         out["inventory_rev"] = int64_t(status.inventory_rev);
+        out["tactical_next"] = int64_t(status.tactical_next);
     }
     return out;
 }
@@ -797,6 +798,7 @@ godot::Dictionary contract_dictionary(const core::Contract& c) {
     d["id"] = int64_t(c.id);
     d["kind"] = godot::String::utf8(std::string(core::contract_kind_name(c.kind)).c_str());
     d["title"] = godot::String::utf8(c.title.c_str());
+    d["description"] = godot::String::utf8(c.description.c_str());
     d["target_name"] = godot::String::utf8(c.target_name.c_str());
     d["target_entity"] = int64_t(c.target_entity);
     d["waypoint"] = to_godot(c.waypoint);
@@ -940,9 +942,15 @@ godot::Dictionary SwbfoClient::get_field() const {
         marks.push_back(d);
     }
     out["marks"] = marks;
-    godot::PackedInt64Array cloaked, performers;
+    godot::PackedInt64Array cloaked;
     for (const uint32_t e : f.cloaked) cloaked.push_back(int64_t(e));
-    for (const uint32_t e : f.performers) performers.push_back(int64_t(e));
+    godot::Dictionary performers;  // entity -> {style: "dance" | "music", radius}
+    for (const core::net::FieldPerformer& p : f.performers) {
+        godot::Dictionary d;
+        d["style"] = p.style == core::net::FieldPerformer::music ? "music" : "dance";
+        d["radius"] = double(p.radius);
+        performers[int64_t(p.entity)] = d;
+    }
     out["cloaked"] = cloaked;
     out["performers"] = performers;
     godot::Dictionary companions;  // companion entity -> owner entity

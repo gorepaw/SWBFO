@@ -24,6 +24,7 @@ signal closed
 signal bar_edit(ability: String, slot: int)
 
 # net::SpecialistRequest::Action
+const MAX_CONTRACTS := 5  # core max_contracts
 const SUMMON := 1
 const DISMISS := 2
 const RENAME := 4
@@ -384,7 +385,7 @@ func _paint_contracts(body: Rect2) -> void:
 	var x := body.position.x
 	var y := body.position.y
 	var held: Array = spec.get("contracts", [])
-	text("gamefont_small", "Your contracts (%d of 3)" % held.size(), Vector2(x, y), "Left", TEXT)
+	text("gamefont_small", "Your contracts (%d of %d)" % [held.size(), MAX_CONTRACTS], Vector2(x, y), "Left", TEXT)
 	y += 26 * u
 	for c: Dictionary in held:
 		var rect := Rect2(x, y, body.size.x, 40 * u)

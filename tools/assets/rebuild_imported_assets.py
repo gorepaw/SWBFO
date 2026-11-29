@@ -393,7 +393,8 @@ def run(steps, log_dir):
 # bf2tool 2: collision meshes keep their MASK (Polis Massa's vehicle-only walls).
 # swgtool export-city 2: terrain taken away over buildings' shallowly buried
 # outside floors (a house's step by Mos Eisley's cloning centre).
-EXPORT_VERSIONS = {"bf2tool": 2, "swgtool": 1, "swgtool export-city": 2}
+# swgtool export-species 2: Galaxies' dance and music loops (performing).
+EXPORT_VERSIONS = {"bf2tool": 2, "swgtool": 1, "swgtool export-city": 2, "swgtool export-species": 2}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini")]}
 

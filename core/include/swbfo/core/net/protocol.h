@@ -20,7 +20,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 71;
+inline constexpr uint16_t protocol_version = 72;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -274,6 +274,11 @@ struct PlayerStatus {
     uint8_t combat_level = 1;        // the higher of the levels of the carried weapon's and the worn armor's professions
     float extract_progress = -1.0f;  // an extraction under way: how far along it is (0..1); else -1
     uint32_t inventory_rev = 0;
+    // The open world: whole seconds until the tactical slot's next charge
+    // comes back (one each tactical_recharge_seconds), 0 when it's full or
+    // has none. (Whole seconds: the status changes once a second; the
+    // client counts down between.)
+    uint8_t tactical_next = 0;
 
     friend bool operator==(const PlayerStatus&, const PlayerStatus&) = default;
 };
@@ -469,10 +474,22 @@ struct FieldHazard {
     friend bool operator==(const FieldHazard&, const FieldHazard&) = default;
 };
 
+// A performer: how they perform (their level-1 Entertainer perk's: dance
+// or music, each drawn with Galaxies' own loop) and how far their audience
+// is reached (drawn round them for everyone).
+struct FieldPerformer {
+    enum Style : uint8_t { dance = 0, music = 1 };
+    uint32_t entity = 0;
+    uint8_t style = dance;
+    float radius = 0;
+
+    friend bool operator==(const FieldPerformer&, const FieldPerformer&) = default;
+};
+
 struct FieldState {
     std::vector<FieldMark> marks;
     std::vector<uint32_t> cloaked;     // the viewer's side's cloaked (drawn faint); enemies' aren't sent at all
-    std::vector<uint32_t> performers;
+    std::vector<FieldPerformer> performers;
     std::vector<std::pair<uint32_t, uint32_t>> companions;  // companion entity, owner entity
     std::vector<FieldDeployable> deployables;
     std::vector<FieldHazard> hazards;

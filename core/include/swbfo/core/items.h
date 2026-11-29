@@ -74,6 +74,9 @@ int64_t quest_town_reputation(int quest_level, bool mission);
 inline constexpr int64_t contract_town_reputation = 60;
 
 inline constexpr double loadout_switch_time = 3.0;
+// The open world: seconds for the tactical slot (grenades, mines, medpacks) to
+// get a charge back, one at a time (game/scenes/battle_ui.gd draws it).
+inline constexpr double tactical_recharge_seconds = 20.0;
 inline constexpr int max_character_loadouts = 5;
 
 struct BattleReward {

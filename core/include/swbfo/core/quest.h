@@ -209,7 +209,7 @@ struct KillTags {
 };
 
 inline constexpr int max_active_quests = 12;
-inline constexpr int max_active_missions = 2;  // as Galaxies' mission terminals allowed
+inline constexpr int max_active_missions = 5;  // (Galaxies' terminals allowed 2: docs/notes.md wants more)
 
 // The quests a hub offers (game/hubs/*_quests.ini) and the missions its
 // terminals generate. Missions are named by what they're about

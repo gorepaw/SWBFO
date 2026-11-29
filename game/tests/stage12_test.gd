@@ -131,7 +131,7 @@ func _process(_delta: float) -> bool:
 		_field.update({
 			"marks": [{"entity": 2, "remaining": 5.0, "kind": 0}],
 			"cloaked": PackedInt64Array([3]),
-			"performers": PackedInt64Array([1]),
+			"performers": {1: {"style": "music", "radius": 20.0}},
 			"companions": {9: 1},
 			"deployables": [{"id": 1, "kind": "spawn_beacon", "owner": 1, "friendly": true, "position": Vector3(1, 0, 1), "radius": 3.0, "remaining": 80.0},
 					{"id": 2, "kind": "trap", "owner": 2, "friendly": false, "position": Vector3(3, 0, 1), "radius": 2.5, "remaining": 80.0}],

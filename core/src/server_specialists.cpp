@@ -182,7 +182,13 @@ net::FieldState GameServer::field_state_for(uint32_t entity) const {
         if (has_effect_flag(c.spec.effects, effect_flag::cloaked) && !hidden_from(entity, c.entity)) {
             field.cloaked.push_back(c.entity);
         }
-        if (c.spec.performing) field.performers.push_back(c.entity);
+        if (c.spec.performing) {
+            // (The radius as the performance pulse reckons it.)
+            const bool musician = granted(c, "entertainer", "musician");
+            field.performers.push_back({c.entity,
+                                        uint8_t(musician ? net::FieldPerformer::music : net::FieldPerformer::dance),
+                                        float(musician ? 20.0 : performance_radius)});
+        }
         uint8_t flags = 0;
         if (has_effect_flag(c.spec.effects, effect_flag::holo_flair)) flags |= 1;
         if (has_effect_flag(c.spec.effects, effect_flag::inspired)) flags |= 2;
@@ -2106,7 +2112,7 @@ void GameServer::update_specialists(double dt) {
         if (band == 1 && has("soloist")) band = 2;  // alone, as fast as a band of two
         const double gain =
             inspiration_gain(performance_pulse, band, has("band_leader"), flourish) * (has("dancer") ? 1.25 : 1.0);
-        const double radius = has("musician") ? 20.0 : performance_radius;
+        const double radius = has("musician") ? 20.0 : performance_radius;  // (the field's performers say so too)
         int audience = 0;
         for (Client& listener : clients_) {
             if (&listener == &performer || listener.spec.performing || listener.life != Life::alive ||
@@ -2392,7 +2398,10 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.waypoint = *spot;
             c.tier = mark_tier;
             c.guards = guards;
-            c.title = std::format("Bounty: {} (tier {}, {} guards)", c.target_name, mark_tier, guards);
+            c.title = std::format("Bounty: {}", c.target_name);
+            c.description = std::format("Bring in {}: a tier {} mark, {} guards with them. Their last known "
+                                        "whereabouts are at the waypoint.",
+                                        c.target_name, mark_tier, guards);
             c.reward = contract_reward(c.kind, mark_tier, flat_distance(*spot, at)) * pay_times;
             c.xp = 120 + mark_tier * 40;
             spec.offers.push_back(dressed(c));
@@ -2408,8 +2417,11 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.target_entity = other.entity;
             c.waypoint = other.state.position;
             const int64_t posted = posted_on(other.name);
-            c.title = posted > 0 ? std::format("Bounty: {} (player, opted in; {} cr posted)", other.name, posted)
-                                 : std::format("Bounty: {} (player, opted in)", other.name);
+            c.title = std::format("Bounty: {}", other.name);
+            c.description = posted > 0 ? std::format("A player who has opted in to being hunted. {} cr has been "
+                                                     "posted on their head.",
+                                                     posted)
+                                       : std::string("A player who has opted in to being hunted.");
             c.reward = pvp_bounty_base + posted;
             c.xp = 400;
             spec.offers.push_back(dressed(c));
@@ -2429,7 +2441,10 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.waypoint = *spot;
             c.radius = 100;
             c.tier = tier;
-            c.title = std::format("Hunt: {} (tier {}), somewhere near the waypoint", c.target_name, tier);
+            c.title = std::format("Hunt: {}", c.target_name);
+            c.description = std::format("A tier {} beast, somewhere within 100 m of the waypoint: track it down "
+                                        "and kill it.",
+                                        tier);
             c.reward = contract_reward(ContractKind::npc_mark, tier, flat_distance(*spot, at));
             c.xp = 140 + tier * 40;
             spec.offers.push_back(dressed(c));
@@ -2448,7 +2463,8 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.waypoint = venues[k].second;
             c.radius = 15;
             c.needed = 180;  // with an audience
-            c.title = std::format("Gig: perform by {} for three minutes, to an audience", venues[k].first);
+            c.title = std::format("Gig: {}", venues[k].first);
+            c.description = std::format("Perform by {} for three minutes, with an audience watching.", venues[k].first);
             c.reward = contract_reward(c.kind, 1, 0);
             c.xp = 200;
             spec.offers.push_back(dressed(c));
@@ -2479,6 +2495,7 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             Contract c;
             double pay = 1.0;
             std::string what;  // "2 E-11 Blaster Rifle (Mk III or better)"
+            std::string name;  // "E-11 Blaster Rifle"
         };
         const auto order_of = [&](const SchematicDef& s, int count, bool terms) {
             Order o;
@@ -2486,7 +2503,8 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             o.c.item = s.output_item;
             const int per = std::max(1, s.output_count);
             o.c.needed = count * per;
-            o.what = std::format("{} {}", count * per, item_name(s.output_item));
+            o.name = item_name(s.output_item);
+            o.what = std::format("{} {}", count * per, o.name);
             const ItemDef* def = config_.catalog->find(s.output_item);
             if (terms && def != nullptr && (item_takes_marks(*def) || item_takes_grade(*def))) {
                 const int lv = config_.professions
@@ -2520,7 +2538,8 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.target_name = t.name;
             c.waypoint = t.position;
             c.radius = t.radius + 2;
-            c.title = std::format("Crafting order: {} for {}", o.what, t.name);
+            c.title = std::format("Crafting Order: {}", o.name);
+            c.description = std::format("Make {} and bring them to {}.", o.what, t.name);
             c.reward = int64_t(double(contract_reward(c.kind, tier, 0) * count) * o.pay);
             c.xp = s.base_xp * count;
             spec.offers.push_back(dressed(c));
@@ -2562,7 +2581,9 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
                 c.radius = to.radius + 2;
                 c.tier = tier;
                 const TownArea* there = town_at(to.position);
-                c.title = std::format("Supply run: {} to {}{}", o.what, to.name, there ? " in " + there->name : std::string());
+                c.title = std::format("Supply Run: {}", o.name);
+                c.description = std::format("Carry {} to {}{}.", o.what, to.name,
+                                            there ? " in " + there->name : std::string());
                 c.reward = contract_reward(c.kind, tier, d) * count;
                 c.xp = s.base_xp * count + int64_t(d / 20);
                 spec.offers.push_back(dressed(c));
@@ -2597,8 +2618,11 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.radius = survey_mission_distance;
             c.target_name = t.name;
             c.tier = tier;
-            c.title = std::format("Survey: extract {} at {}% concentration or richer, {} m or more from {}",
-                                  resource_category_label(cat), int(std::lround(c.needed * 100)), int(c.radius), t.name);
+            c.title = std::format("Survey: {}", resource_category_label(cat));
+            c.description = std::format("Find {} at {}% concentration or richer, {} m or more from {}, and "
+                                        "extract some there.",
+                                        resource_category_label(cat), int(std::lround(c.needed * 100)),
+                                        int(c.radius), t.name);
             c.reward = contract_reward(c.kind, tier, 0);
             c.xp = 100 + 40 * tier;
             spec.offers.push_back(dressed(c));
@@ -2615,7 +2639,10 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.radius = wreck_reach;
             c.tier = tier;
             c.guards = 2 + tier / 2;
-            c.title = std::format("Salvage: a wreck out in the wilds, {}'s gang guarding it (tier {})", c.target_name, tier);
+            c.title = std::format("Salvage: {}'s Wreck", c.target_name);
+            c.description = std::format("A wreck out in the wilds, guarded by {}'s gang (tier {}). Deal with them, "
+                                        "then salvage it.",
+                                        c.target_name, tier);
             c.reward = contract_reward(c.kind, tier, flat_distance(*spot, at));
             c.xp = 140 + 50 * tier;
             spec.offers.push_back(dressed(c));
@@ -2638,7 +2665,9 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.waypoint = t.position;
             c.radius = t.radius + 2;
             c.tier = tier;
-            c.title = std::format("Harvest: {} {}, harvested from now on, brought to {}", int(c.needed), r.name, t.name);
+            c.title = std::format("Harvest: {}", r.name);
+            c.description = std::format("Harvest {} {} (what you harvest from now on counts) and bring it to {}.",
+                                        int(c.needed), r.name, t.name);
             c.reward = contract_reward(c.kind, tier, 0);
             c.xp = 90 + 40 * tier;
             spec.offers.push_back(dressed(c));
@@ -2665,8 +2694,10 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.waypoint = *spot;
             c.tier = tier;
             c.guards = 2 + tier / 2;
-            c.title = std::format("{} orders: destroy {} ({} troopers, tier {})", imperial ? "Imperial" : "Rebel",
-                                  c.target_name, c.guards + 1, tier);
+            c.title = std::format("{} Orders: {}", imperial ? "Imperial" : "Rebel",
+                                  imperial ? "Destroy a Rebel Cell" : "Destroy an Imperial Patrol");
+            c.description = std::format("Destroy {} at the waypoint: {} troopers, tier {}.", c.target_name,
+                                        c.guards + 1, tier);
             c.reward = contract_reward(c.kind, tier, flat_distance(*spot, at));
             c.xp = 150 + 50 * tier;
             spec.offers.push_back(dressed(c));
@@ -2680,7 +2711,8 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.radius = 15;
             c.needed = 10;
             c.tier = tier;
-            c.title = std::format("{} orders: recon a site and hold it for 10 s", imperial ? "Imperial" : "Rebel");
+            c.title = std::format("{} Orders: Recon", imperial ? "Imperial" : "Rebel");
+            c.description = "Reach the site at the waypoint and hold it for 10 seconds.";
             c.reward = contract_reward(c.kind, tier, flat_distance(*spot, at));
             c.xp = 100 + 30 * tier;
             spec.offers.push_back(dressed(c));
@@ -2702,14 +2734,20 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.radius = o.radius + 2;
             c.tier = tier;
             const TownArea* there = town_at(o.position);
-            c.title = std::format("{} orders: carry a dispatch to {}{}", imperial ? "Imperial" : "Rebel", o.name,
-                                  there ? " in " + there->name : std::string());
+            c.title = std::format("{} Orders: Dispatch", imperial ? "Imperial" : "Rebel");
+            c.description = std::format("Carry a dispatch to {}{}.", o.name,
+                                        there ? " in " + there->name : std::string());
             c.reward = contract_reward(c.kind, tier, flat_distance(o.position, t.position));
             c.xp = 80 + 20 * tier;
             spec.offers.push_back(dressed(c));
         }
     }
-    if (t.kind == "general" || t.kind == "bounty" || t.kind == "artisan") {
+    // Contraband: the underworld's work, at bounty terminals (not the
+    // general one everyone uses).
+    if (t.kind == "bounty") {
+        static constexpr std::array<std::string_view, 10> goods{
+            "Deathsticks", "Spice", "Glitterstim", "Ryll", "Blaster Parts", "Stolen Datapads", "Slicing Kits",
+            "Black-Market Bacta", "Imperial Rations", "Unlicensed Droid Parts"};
         for (int i = 0; i < 2; ++i) {
             // A drop point out in the dunes, 300 to 900 m off.
             const double angle = random_unit() * 2 * std::numbers::pi;
@@ -2722,7 +2760,11 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             c.target_name = "a drop point";
             c.waypoint = p;
             c.radius = 10;
-            c.title = "Contraband run: a package to a drop point, no questions asked";
+            const std::string_view cargo = goods[size_t(random_unit() * double(goods.size())) % goods.size()];
+            c.title = std::format("Contraband Run: {}", cargo);
+            c.description = std::format("Carry a crate of {} to the drop point at the waypoint, {} m off. "
+                                        "Someone may come looking for it on the way.",
+                                        cargo, int(std::lround(flat_distance(p, at) / 10) * 10));
             c.reward = contract_reward(c.kind, 1, flat_distance(p, at));
             c.xp = 180;
             spec.offers.push_back(dressed(c));

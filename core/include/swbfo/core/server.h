@@ -550,7 +550,7 @@ private:
         double shield = 0;
         double shield_recharge_timer = 0;
         double shield_disrupt_timer = 0;
-        double secondary_recharge_timer = 0;
+        double secondary_recharge_timer = 0;  // toward the next tactical charge (tactical_recharge_seconds)
         double ammo_sync_timer = 0;
         int synced_std_ammo = -1;
         int synced_hvy_ammo = -1;

@@ -123,9 +123,23 @@ var _over_props := {}         # place key -> its hologram's height over its term
 var _waypoint_ground := {}    # quest waypoint (x, z) -> where it is on the floor
 var _target_nodes: Dictionary = {}  # target_id -> {root, body, label, hits: Array[{t, dmg}], last_dmg, flash}
 var _notice_id := 0
-var _notice := ""
+var _notice := ""        # a battle's outcome ("Victory at ..."): the big headline in the middle
 var _notice_time := 0.0
 var _notice_lines: PackedStringArray = []
+# The rest of the notices: a stack of boxes at the left, under the comm
+# window, each kept FEED_SECONDS (newest last; FEED_MOST at once).
+const FEED_SECONDS := 8.0
+const FEED_MOST := 4
+var _feed: Array = []               # [{text, time (s left)}]
+# What you earn, floating up by the crosshair: each profession's experience
+# and your credits, gathered a moment (GAIN_GATHER s) so a stream of small
+# gains (a performance's pulses, armor hit by hit) reads as one.
+const GAIN_GATHER := 0.6
+const GAIN_SECONDS := 2.2
+var _prof_xp := {}                  # profession id -> last seen experience
+var _last_credits := -1
+var _gains := {}                    # key ("xp:<id>", "credits") -> {amount, quiet (s since it last grew), age}
+var _floaters: Array = []           # [{text, color, age}]
 var _prof_levels := {}              # profession id -> last seen level (for level-up banner)
 var _level_up_queue: Array = []     # [{title, detail}]
 var _level_up_active: Dictionary = {}
@@ -482,8 +496,61 @@ func loot_all_and_harvest(_client: Object) -> void:
 
 
 func show_local_notice(msg: String) -> void:
-	_notice = msg
-	_notice_time = 5.0
+	_push_feed(msg)
+
+
+func _push_feed(msg: String) -> void:
+	_feed.append({"text": msg, "time": FEED_SECONDS})
+	while _feed.size() > FEED_MOST:
+		_feed.pop_front()
+
+
+# A battle's outcome keeps the big headline; everything else goes in the feed.
+static func _is_outcome(msg: String) -> bool:
+	for outcome in ["Victory ", "Defeat ", "Draw "]:
+		if msg.begins_with(outcome):
+			return true
+	return false
+
+
+# Profession experience and credits gained since last seen, gathered into
+# floaters (see _gains).
+func _watch_gains(client: Object, delta: float) -> void:
+	var names := {}
+	for d: Dictionary in _professions:
+		names[str(d.get("id", ""))] = str(d.get("name", d.get("id", "")))
+	for p: Dictionary in client.get_professions():
+		var id := str(p.get("id", ""))
+		var xp := int(p.get("xp", 0))
+		if _prof_xp.has(id) and xp > int(_prof_xp[id]):
+			_gain("xp:" + id, xp - int(_prof_xp[id]))
+		_prof_xp[id] = xp
+	var credits := int(client.get_player_status().get("credits", 0))
+	if _last_credits >= 0 and credits > _last_credits:
+		_gain("credits", credits - _last_credits)
+	_last_credits = credits
+	for key: String in _gains.keys():
+		var g: Dictionary = _gains[key]
+		g["quiet"] = float(g["quiet"]) + delta
+		g["age"] = float(g["age"]) + delta
+		if float(g["quiet"]) >= GAIN_GATHER or float(g["age"]) >= GAIN_GATHER * 3.0:
+			if key == "credits":
+				_floaters.append({"text": "+%d Cr" % int(g["amount"]), "color": Color(1.0, 0.85, 0.35), "age": 0.0})
+			else:
+				var id := key.substr(3)
+				_floaters.append({"text": "+%d %s XP" % [int(g["amount"]), str(names.get(id, id.capitalize()))],
+						"color": Color(0.55, 0.85, 1.0), "age": 0.0})
+			_gains.erase(key)
+	for f: Dictionary in _floaters:
+		f["age"] = float(f["age"]) + delta
+	_floaters = _floaters.filter(func(f: Dictionary) -> bool: return float(f["age"]) < GAIN_SECONDS)
+
+
+func _gain(key: String, amount: int) -> void:
+	var g: Dictionary = _gains.get(key, {"amount": 0, "quiet": 0.0, "age": 0.0})
+	g["amount"] = int(g["amount"]) + amount
+	g["quiet"] = 0.0
+	_gains[key] = g
 
 
 # The professions' defs for a trainer's `detail` (their ids, comma-separated).
@@ -1091,13 +1158,17 @@ func _sync_quests(client: Object) -> Dictionary:
 func _contract_offer(c: Dictionary, source: String) -> Dictionary:
 	var profession := str(c.get("profession", ""))
 	var kind := str(c.get("kind", ""))
+	var description := str(c.get("description", ""))
 	var summary := ("A contract for a %s: it pays in %s experience." % [profession.replace("_", " "),
 			profession.replace("_", " ").capitalize()]) if profession != "" \
 			else ("Faction orders: they pay in standing." if kind.begins_with("faction_") else "A contract.")
 	summary += " It runs %d minutes once taken, and shows in your datapad's Contracts." \
 			% ceili(float(c.get("expires_in", 0.0)) / 60.0)
+	if description != "":
+		summary = description + "\n\n" + summary
 	var out := {"id": "contract:%d" % int(c["id"]), "title": str(c.get("title", "Contract")), "giver": source,
-			"summary": summary, "steps": [str(c.get("title", ""))], "credits": int(c.get("reward", 0)),
+			"summary": summary, "steps": [description if description != "" else str(c.get("title", ""))],
+			"credits": int(c.get("reward", 0)),
 			"experience": int(c.get("xp", 0)), "level": _quest_screen.combat_level, "contract": true}
 	var at: Vector3 = c.get("waypoint", Vector3.ZERO)
 	if at != Vector3.ZERO:
@@ -1894,10 +1965,49 @@ func _trainer_detail(client: Object) -> String:
 	return ""
 
 
+# The shooting range's targets are practice droids: Galaxies' battle droid
+# (exported with the town's people, as droid companions are), standing idle
+# and facing you; a box and ball if the export hasn't it.
+const TARGET_MODEL := "battle_droid"
+var _target_model: Node3D = null
+var _target_model_tried := ""
+
+
+func _target_droid(client: Object) -> Node3D:
+	var path := "res://" + ProjectSettings.localize_path(str(client.get_bake())).trim_prefix("res://") \
+			+ "_city/people/" + TARGET_MODEL + ".gltf"
+	if path != _target_model_tried:
+		_target_model_tried = path
+		_target_model = null
+		var document := GLTFDocument.new()
+		var state := GLTFState.new()
+		if FileAccess.file_exists(path) and document.append_from_file(path, state) == OK:
+			_target_model = document.generate_scene(state) as Node3D
+	if _target_model == null:
+		return null
+	var model := _target_model.duplicate() as Node3D
+	var player: AnimationPlayer = null
+	for node: Node in model.find_children("*", "AnimationPlayer", true, false):
+		player = node as AnimationPlayer
+		break
+	if player != null and not player.get_animation_list().is_empty():
+		var clip := player.get_animation_list()[0]
+		for name: String in player.get_animation_list():
+			if name.to_lower().contains("idle"):
+				clip = name
+				break
+		var anim := player.get_animation(clip)
+		if anim != null:
+			anim.loop_mode = Animation.LOOP_LINEAR
+		player.play(clip)
+	return model
+
+
 func _update_targets(client: Object, delta: float) -> void:
 	var targets: Array = client.get_targets()
 	var seen := {}
 	var now_s := Time.get_ticks_msec() / 1000.0
+	var own: Vector3 = client.get_presented()["position"] if client.is_spawned() else Vector3.ZERO
 	for t: Dictionary in targets:
 		var id := int(t["id"])
 		seen[id] = true
@@ -1907,6 +2017,20 @@ func _update_targets(client: Object, delta: float) -> void:
 			root.add_child(body)
 			var mat := StandardMaterial3D.new()
 			mat.albedo_color = Color(0.85, 0.28, 0.22)
+			var droid := _target_droid(client)
+			if droid != null:
+				# Hit: a flash over its own colors.
+				var flash := StandardMaterial3D.new()
+				flash.albedo_color = Color(1.0, 0.85, 0.3, 0.0)
+				flash.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				flash.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				for m: Node in droid.find_children("*", "MeshInstance3D", true, false):
+					(m as MeshInstance3D).material_overlay = flash
+				body.add_child(droid)
+				_world_root.add_child(root)
+				_target_nodes[id] = {"root": root, "body": body, "mat": flash, "droid": true,
+						"hits": [], "last_dmg": 0.0, "flash": 0.0}
+				continue
 			var torso := MeshInstance3D.new()
 			var tmesh := BoxMesh.new()
 			tmesh.size = Vector3(0.55, 1.15, 0.25)
@@ -1933,7 +2057,14 @@ func _update_targets(client: Object, delta: float) -> void:
 		var alive := bool(t["alive"])
 		body.rotation.x = lerpf(body.rotation.x, 0.0 if alive else -PI * 0.48, minf(1.0, 12.0 * delta))
 		entry["flash"] = maxf(0.0, float(entry["flash"]) - delta)
-		(entry["mat"] as StandardMaterial3D).albedo_color = Color(1.0, 0.85, 0.3) if float(entry["flash"]) > 0.0 else Color(0.85, 0.28, 0.22)
+		if entry.get("droid", false):
+			(entry["mat"] as StandardMaterial3D).albedo_color.a = 0.55 if float(entry["flash"]) > 0.0 else 0.0
+			# Facing whoever's shooting at it (you).
+			var to := Vector2(own.x - root.position.x, own.z - root.position.z)
+			if alive and to.length() > 0.5:
+				root.rotation.y = lerp_angle(root.rotation.y, atan2(to.x, to.y), minf(1.0, 4.0 * delta))
+		else:
+			(entry["mat"] as StandardMaterial3D).albedo_color = Color(1.0, 0.85, 0.3) if float(entry["flash"]) > 0.0 else Color(0.85, 0.28, 0.22)
 		var hits: Array = entry["hits"]
 		while not hits.is_empty() and now_s - float(hits[0]["t"]) > 5.0:
 			hits.pop_front()
@@ -1958,6 +2089,9 @@ func _update_targets(client: Object, delta: float) -> void:
 func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool,
 		center_label: Label, match_label: RichTextLabel) -> void:
 	_notice_time = maxf(0.0, _notice_time - delta)
+	for f: Dictionary in _feed:
+		f["time"] = float(f["time"]) - delta
+	_feed = _feed.filter(func(f: Dictionary) -> bool: return float(f["time"]) > 0.0)
 	_level_up_time = maxf(0.0, _level_up_time - delta)
 	if _level_up_time <= 0.0:
 		if not _level_up_queue.is_empty():
@@ -1976,17 +2110,19 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		if _quest_screen != null and _hub_hud != null:
 			_update_quest_hud(client)
 	_check_profession_level_ups(client)
+	if in_hub:
+		_watch_gains(client, delta)
 	var status: Dictionary = client.get_player_status()
 	if int(status.get("notice_id", 0)) != _notice_id:
 		_notice_id = int(status["notice_id"])
 		var incoming := str(status.get("notice", ""))
 		if incoming.contains(" reached level "):
 			_queue_level_up("PROFESSION LEVEL UP", incoming)
-			_notice = ""
-			_notice_time = 0.0
-		else:
+		elif _is_outcome(incoming):
 			_notice = incoming
 			_notice_time = 10.0
+		elif incoming != "":
+			_push_feed(incoming)
 		if incoming != "":
 			print("notice: ", incoming)
 			_notice_lines.append(incoming)
@@ -2151,6 +2287,14 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		_hub_hud.switching = {}
 	_hub_hud.notice = _notice
 	_hub_hud.notice_alpha = clampf(_notice_time, 0.0, 1.0)
+	var feed: Array = []
+	for f: Dictionary in _feed:
+		feed.append({"text": str(f["text"]), "alpha": clampf(float(f["time"]), 0.0, 1.0)})
+	_hub_hud.feed = feed
+	var floaters: Array = []
+	for f: Dictionary in _floaters:
+		floaters.append({"text": str(f["text"]), "color": f["color"], "t": float(f["age"]) / GAIN_SECONDS})
+	_hub_hud.floaters = floaters
 	_hub_hud.comm = {} if _comm_active.is_empty() else {"from": str(_comm_active.get("from", "")),
 			"text": str(_comm_active.get("text", "")), "alpha": clampf(_comm_time, 0.0, 1.0),
 			"waiting": _comm_queue.size()}

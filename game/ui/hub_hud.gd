@@ -22,6 +22,8 @@ var tracker := {}     # the tracked quest: {title, step, progress, distance, log
 var waypoint := {}
 var scanner := {}     # {mode, resource_name, concentration, peak_distance, cooldown, hint}; empty: off
 var comm := {}        # a comm message being shown: {from, text, alpha, waiting (more after it)}; empty: none
+var feed: Array = []  # notices, oldest first: [{text, alpha}], stacked at the left under the comm window
+var floaters: Array = []  # gains floating up by the crosshair: [{text, color, t (0..1 of its life)}]
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -46,6 +48,10 @@ func _paint() -> void:
 		_paint_switching()
 	if not comm.is_empty() and float(comm.get("alpha", 0.0)) > 0.0:
 		_paint_comm()
+	if not feed.is_empty():
+		_paint_feed()
+	if not floaters.is_empty():
+		_paint_floaters()
 	if notice != "" and notice_alpha > 0:
 		_paint_notice()
 	if not level_up.is_empty() and float(level_up.get("alpha", 0.0)) > 0.0:
@@ -99,11 +105,17 @@ func _paint_tracker() -> void:
 
 # A comm message, at the left under the loadout box: an incoming
 # transmission, who it's from, and what they say.
+func _comm_rect() -> Rect2:
+	var lines := _wrap_line(str(comm.get("text", "")), 316 * u)
+	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
+	return Rect2(Vector2(14, 122) * u, Vector2(340 * u, 50 * u + lines.size() * lh))  # (down from 82: it met what else is at the top left)
+
+
 func _paint_comm() -> void:
 	var alpha := clampf(float(comm.get("alpha", 0.0)), 0.0, 1.0)
 	var lines := _wrap_line(str(comm.get("text", "")), 316 * u)
 	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
-	var box := Rect2(Vector2(14, 122) * u, Vector2(340 * u, 50 * u + lines.size() * lh))  # (down from 82: it met what else is at the top left)
+	var box := _comm_rect()
 	frame(box, "border_3_pieces", Color(1, 1, 1, alpha))
 	var waiting := int(comm.get("waiting", 0))
 	text("gamefont_tiny", "Incoming transmission" + ("  (+%d)" % waiting if waiting > 0 else ""),
@@ -115,6 +127,39 @@ func _paint_comm() -> void:
 	for line in lines:
 		text("gamefont_tiny", line, Vector2(box.position.x + 12 * u, y), "Left", Color(TEXT, alpha))
 		y += lh
+
+
+# The notices, a box each in the comm window's frame, under it (or where it
+# would be), oldest at the top; each fades as it goes.
+func _paint_feed() -> void:
+	var y := 122 * u
+	if not comm.is_empty() and float(comm.get("alpha", 0.0)) > 0.0:
+		y = _comm_rect().end.y + 8 * u
+	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
+	for f: Dictionary in feed:
+		var alpha := clampf(float(f.get("alpha", 1.0)), 0.0, 1.0)
+		var lines := _wrap_line(str(f.get("text", "")), 316 * u)
+		var box := Rect2(Vector2(14 * u, y), Vector2(340 * u, 16 * u + lines.size() * lh))
+		frame(box, "border_3_pieces", Color(1, 1, 1, alpha))
+		var ty := y + 8 * u
+		for line in lines:
+			text("gamefont_tiny", line, Vector2(box.position.x + 12 * u, ty), "Left", Color(TEXT, alpha))
+			ty += lh
+		y = box.end.y + 6 * u
+
+
+# What you just earned, rising from right of the crosshair and fading;
+# several at once side by side in time, one over another.
+func _paint_floaters() -> void:
+	var base := Vector2(size.x * 0.5 + 60 * u, size.y * 0.5 - 20 * u)
+	var lh: float = art.line_height("gamefont_small", u) + 4 * u
+	for i in floaters.size():
+		var f: Dictionary = floaters[i]
+		var t := clampf(float(f.get("t", 0.0)), 0.0, 1.0)
+		var color: Color = f.get("color", ACCENT)
+		color.a = 1.0 - smoothstep(0.6, 1.0, t)
+		var at := base + Vector2(0, -t * 70 * u - (floaters.size() - 1 - i) * lh)
+		text("gamefont_small", str(f.get("text", "")), at, "Left", color)
 
 
 func _wrap_line(value: String, width: float, font_name := "gamefont_tiny") -> PackedStringArray:

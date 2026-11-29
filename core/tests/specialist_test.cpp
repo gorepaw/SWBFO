@@ -425,7 +425,7 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
           near(fan->inspiration.strength, 1.0));
     CHECK(fan && has_effect_flag(fan->effects, effect_flag::inspired));
     CHECK(std::any_of(vet_client.field().performers.begin(), vet_client.field().performers.end(),
-                      [&](uint32_t e) { return e == me; }));
+                      [&](const net::FieldPerformer& p) { return p.entity == me && p.radius > 0; }));
     // The buyer chooses Composure (a Band Leader's, which a master offers): it's built instead.
     net::SpecialistRequest choose;
     choose.action = net::SpecialistRequest::choose_inspiration;
@@ -1130,8 +1130,8 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     };
     // (Not the D-18: the Mk IX one above would count.)
     const std::optional<Contract> order = find_offer([](const Contract& c) {
-        return c.kind == ContractKind::craft_order && c.title.find("Mk") != std::string::npos &&
-               c.title.find("Fine") == std::string::npos && c.item != "wp_pistol_d18";
+        return c.kind == ContractKind::craft_order && c.description.find("Mk") != std::string::npos &&
+               c.description.find("Fine") == std::string::npos && c.item != "wp_pistol_d18";
     });
     CHECK(order.has_value());
     if (!order) return;
@@ -1908,10 +1908,10 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     const auto player = std::find_if(offers.begin(), offers.end(), [](const Contract& c) { return c.kind == ContractKind::pvp_mark; });
     CHECK(player != offers.end() && player->reward == 1500 && player->target_name == "Mark");
     CHECK(std::any_of(offers.begin(), offers.end(), [](const Contract& c) {
-        return c.kind == ContractKind::npc_mark && c.title.find("tier 4, 3 guards") != std::string::npos;
+        return c.kind == ContractKind::npc_mark && c.description.find("tier 4 mark, 3 guards") != std::string::npos;
     }));
     const auto first = std::find_if(offers.begin(), offers.end(), [](const Contract& c) {
-        return c.kind == ContractKind::npc_mark && c.title.find("tier 3, 2 guards") != std::string::npos;
+        return c.kind == ContractKind::npc_mark && c.description.find("tier 3 mark, 2 guards") != std::string::npos;
     });
     CHECK(first != offers.end() && first->target_entity == 0);
     if (first == offers.end() || player == offers.end()) return;
@@ -2023,7 +2023,8 @@ void test_smuggler(const SpecialistBook& book, const ProfessionBook& professions
     config.spawn = {0, 0, 0};
     config.respawn_delay = 1;
     GameServer server(srv_link, world, config, &store);
-    server.set_quests(nullptr, {}, {{"Mission Terminal", {0, 0, 0}, 8, "general"}});
+    // (Contraband is the underworld's: a bounty terminal's.)
+    server.set_quests(nullptr, {}, {{"Bounty Terminal", {0, 0, 0}, 8, "bounty"}});
     int ambushes = 0;
     server.on_spawn_mark = [&](const std::string& name, Vec3 at, int, int guards) {
         ++ambushes;
@@ -2095,6 +2096,9 @@ void test_smuggler(const SpecialistBook& book, const ProfessionBook& professions
     }
     CHECK(runs.size() == 2);
     if (runs.size() < 2) return;
+    // A short title naming the goods; where and how far in the description.
+    CHECK(runs[0].title.starts_with("Contraband Run: ") && runs[0].title.size() < 40);
+    CHECK(runs[0].description.find("drop point") != std::string::npos);
     act(runner, R::contract_accept, int64_t(runs[0].id));
     act(runner, R::contract_accept, int64_t(runs[1].id));
     run(0.5);
@@ -2191,7 +2195,7 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     const std::vector<Contract> offers = client.specialist().offers;
     const auto hunt = std::find_if(offers.begin(), offers.end(), [](const Contract& c) { return c.kind == ContractKind::track; });
     CHECK(std::count_if(offers.begin(), offers.end(), [](const Contract& c) { return c.kind == ContractKind::track; }) == 2);
-    CHECK(hunt != offers.end() && hunt->title.find("tier 4") != std::string::npos && hunt->target_entity == 0);
+    CHECK(hunt != offers.end() && hunt->description.find("tier 4") != std::string::npos && hunt->target_entity == 0);
     if (hunt == offers.end()) return;
     act(R::contract_accept, int64_t(hunt->id));
     run(0.5);

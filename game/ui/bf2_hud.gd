@@ -59,6 +59,8 @@ const TABLE_OUTPUT := "6903ed32"
 
 var bindings := {}        # event -> bool, float, String, Color, Array
 var shield_fraction := -1.0  # 0..1 when wearing a Deflector Shield (PSG), < 0 when none
+var tactical_recharge := -1.0  # the open world: how far the tactical slot's next charge has come (0..1); < 0 none
+var tactical_seconds := 0      # ... and the seconds left
 var minimap := {}         # {texture, left_x, top_z, right_x, bottom_z} (game space), or empty
 var map_range := MAP_RANGE  # meters to the small map's edge (a hub's open world shows further)
 var map_markers: Array = []  # [{position: Vector2 (game x, z), color, kind: "post" | "soldier" | "droid", label, icon}]
@@ -139,6 +141,8 @@ func _draw() -> void:
 	draw_set_transform_matrix(Transform2D())
 	if shield_fraction >= 0.0:
 		_draw_shield_bar(screen)
+	if tactical_recharge >= 0.0:
+		_draw_tactical_ring(screen)
 	if not perks.is_empty():
 		_draw_perks(screen)
 
@@ -159,6 +163,27 @@ func _draw_shield_bar(_screen: Vector2) -> void:
 		var fill := Rect2(bar.position + Vector2(1, 1), Vector2((bar.size.x - 2) * frac, bar.size.y - 2))
 		draw_rect(fill, Color(0.28, 0.85, 1.0, 0.96))
 	draw_rect(bar.grow(1.0), Color(0.03, 0.05, 0.08, 0.98), false, 1.5)
+
+
+# The tactical slot's next charge coming back: a ring filling clockwise at
+# the right of its panel (the second weapon's), the seconds left in it.
+func _draw_tactical_ring(screen: Vector2) -> void:
+	var panel: Rect2 = _panels.get("player1weapon2", Rect2())
+	if panel.size.x <= 0.0:
+		return
+	var radius := panel.size.y * 0.32
+	var center := Vector2(panel.end.x + radius + panel.size.y * 0.15, panel.get_center().y)
+	draw_circle(center, radius + 2.0, Color(0.02, 0.03, 0.05, 0.75))
+	draw_arc(center, radius, 0.0, TAU, 40, Color(0.35, 0.45, 0.6, 0.55), maxf(2.0, radius * 0.22), true)
+	var frac := clampf(tactical_recharge, 0.0, 1.0)
+	if frac > 0.0:
+		draw_arc(center, radius, -PI * 0.5, -PI * 0.5 + TAU * frac, maxi(4, roundi(40 * frac)),
+				Color(1.0, 0.82, 0.35, 0.95), maxf(2.0, radius * 0.22), true)
+	if art != null and art.has_font("gamefont_tiny") and tactical_seconds > 0:
+		var scale := screen.y / FONT_REFERENCE
+		var h: float = art.line_height("gamefont_tiny", scale)
+		art.draw_text(self, "gamefont_tiny", str(tactical_seconds), center - Vector2(0, h * 0.5), scale, "Center",
+				Color(0.9, 0.93, 1.0, 0.95), true)
 
 
 # Active and just-fired perks: a short list stacked up from above the health

@@ -209,10 +209,11 @@ void test_missions() {
     CHECK(book.find("mission:lair:99") == nullptr && book.find("mission:junk") == nullptr);
     CHECK(describe_direction({0, 0, 0}, {0, 0, 300}) == "300 m north");
 
-    // At most two missions; a finished one leaves the journal.
+    // Up to max_active_missions (5) at once; a finished one leaves the journal.
+    CHECK(max_active_missions == 5);
     book.accept(journal, *book.find("mission:lair:1"));
     book.accept(journal, *east);
-    CHECK(!book.can_accept(*camp, journal));
+    CHECK(book.can_accept(*camp, journal));  // a third: room for it
     CHECK(book.missions(0, journal).size() == 1);  // what's taken isn't offered again
     book.on_position(journal, {-1500, 0, 10});
     for (int i = 0; i < 5; ++i) {

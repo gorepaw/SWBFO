@@ -6,6 +6,33 @@ extends RefCounted
 
 
 # An armor class's name for the player ("none" is clothing's: Unarmored).
+# A weapon's type by its archetype, and the weapon profession it trains
+# (game/professions/professions.ini's Archetypes): "" for none.
+const WEAPON_TYPES := {
+	"pistol": ["Pistol", "Pistols"], "scatter_pistol": ["Scatter Pistol", "Pistols"],
+	"carbine_burst": ["Carbine", "Carbines"], "scatter": ["Scattergun", "Carbines"],
+	"rifle_auto": ["Rifle", "Rifles"], "sniper": ["Sniper Rifle", "Rifles"], "beam": ["Beam Rifle", "Rifles"],
+	"heavy_launcher": ["Launcher", "Heavy Weapons"], "beam_cannon": ["Beam Cannon", "Heavy Weapons"],
+	"flamer": ["Flamethrower", "Heavy Weapons"],
+	"melee": ["One-Handed Melee", "Melee"], "melee_2h": ["Two-Handed Melee", "Melee"],
+	"grenade": ["Grenade", ""], "placed": ["Placed Explosive", ""], "utility": ["Utility", ""],
+	"medpack": ["Medpack", ""], "jump_pack": ["Jump Pack", ""],
+}
+
+
+# "Sniper Rifle (Rifles)", "Carbine" (its profession's name says no more),
+# "Grenade"; "" for an archetype it doesn't know.
+static func weapon_type_label(archetype: String) -> String:
+	if not WEAPON_TYPES.has(archetype):
+		return ""
+	var pair: Array = WEAPON_TYPES[archetype]
+	var type := str(pair[0])
+	var profession := str(pair[1])
+	if profession == "" or profession == type + "s" or profession == type:
+		return type
+	return "%s (%s)" % [type, profession]
+
+
 static func armor_class_label(armor_class: String) -> String:
 	if armor_class == "none" or armor_class == "":
 		return "Unarmored"
@@ -99,6 +126,8 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 	var kind_label := kind.replace("_", " ").capitalize()
 	if kind == "armor" and str(def.get("armor_class", "")) != "":
 		kind_label = armor_class_label(str(def["armor_class"]))  # "Medium Armor"
+	elif kind == "weapon" and weapon_type_label(str(def.get("archetype", ""))) != "":
+		kind_label = weapon_type_label(str(def["archetype"]))  # "Sniper Rifle (Rifles)"
 	lines.append({"text": "%s | %s | %s" % [kind_label, slot_label(slot), faction],
 			"color": Bf2Screen.DIM})
 	if kind == "clothing":

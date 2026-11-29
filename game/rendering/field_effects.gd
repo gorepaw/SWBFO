@@ -36,7 +36,12 @@ var _root: Node3D
 var _marks := {}        # entity -> Label3D
 var _deployables := {}  # id -> Node3D
 var _hazards := {}      # key -> MeshInstance3D
-var _tags := {}         # "perf:<entity>" / "flair:<entity>" / "cloak:<entity>" / "pet:<entity>" -> Label3D
+var _tags := {}         # "flair:<entity>" / "cloak:<entity>" / "pet:<entity>" -> Label3D
+var _auras := {}        # performer entity -> Node3D: the ring their audience is reached within
+# A performance's aura: gold and rose for a dancer, blue and violet for a
+# musician, turning slowly on the ground at the audience's edge.
+const AURA_COLORS := {"dance": [Color(1.0, 0.8, 0.35), Color(1.0, 0.45, 0.7)],
+		"music": [Color(0.45, 0.8, 1.0), Color(0.75, 0.5, 1.0)]}
 var _time := 0.0
 
 
@@ -175,11 +180,33 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 		if not seen.has(key):
 			(_hazards[key] as Node).queue_free()
 			_hazards.erase(key)
-	# Tags: performers, flair, cloaked allies, companions.
+	# Performers' auras (everyone sees them).
+	seen.clear()
+	var performers: Dictionary = field.get("performers", {})
+	for e: int in performers:
+		if not positions.has(e):
+			continue
+		var p: Dictionary = performers[e]
+		seen[e] = true
+		var aura: Node3D = _auras.get(e)
+		if aura == null:
+			aura = _aura_node(str(p.get("style", "dance")), float(p.get("radius", 14.0)))
+			_auras[e] = aura
+		aura.global_position = (positions[e] as Vector3) + Vector3(0, 0.08, 0)
+		aura.rotation.y = _time * 0.35
+		var pulse := 0.5 + 0.5 * sin(_time * 2.2 + float(e))
+		for child: Node in aura.get_children():
+			var mi := child as MeshInstance3D
+			if mi != null and mi.material_override is StandardMaterial3D:
+				var m := mi.material_override as StandardMaterial3D
+				m.albedo_color.a = float(mi.get_meta("alpha", 0.4)) * (0.65 + 0.35 * pulse)
+	for e: int in _auras.keys():
+		if not seen.has(e):
+			(_auras[e] as Node).queue_free()
+			_auras.erase(e)
+	# Tags: flair, cloaked allies, companions.
 	seen.clear()
 	var want := {}
-	for e: int in field.get("performers", PackedInt64Array()):
-		want["perf:%d" % e] = ["~ performing ~", Color(1.0, 0.85, 0.4), e, 2.3]
 	var flair: Dictionary = field.get("flair", {})
 	for e: int in flair:
 		if int(flair[e]) & 1:
@@ -208,8 +235,60 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 			_tags.erase(key)
 
 
+# A performer's aura: a bright ring at `radius`, a fainter one inside it, a
+# soft floor between, and motes spaced round the edge.
+func _aura_node(style: String, radius: float) -> Node3D:
+	var colors: Array = AURA_COLORS.get(style, AURA_COLORS["dance"])
+	var root := Node3D.new()
+	var rim := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.outer_radius = radius
+	torus.inner_radius = radius - 0.18
+	torus.rings = 96
+	rim.mesh = torus
+	rim.material_override = _material(Color(colors[0], 0.85))
+	rim.set_meta("alpha", 0.85)
+	rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(rim)
+	var inner := MeshInstance3D.new()
+	var torus2 := TorusMesh.new()
+	torus2.outer_radius = radius * 0.6
+	torus2.inner_radius = radius * 0.6 - 0.08
+	torus2.rings = 64
+	inner.mesh = torus2
+	inner.material_override = _material(Color(colors[1], 0.45))
+	inner.set_meta("alpha", 0.45)
+	inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(inner)
+	var floor := MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	disc.top_radius = radius
+	disc.bottom_radius = radius
+	disc.height = 0.02
+	floor.mesh = disc
+	floor.material_override = _material(Color(colors[1], 0.07))
+	floor.set_meta("alpha", 0.07)
+	floor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(floor)
+	var motes := 12
+	for i in motes:
+		var mote := MeshInstance3D.new()
+		var ball := SphereMesh.new()
+		ball.radius = 0.16
+		ball.height = 0.32
+		mote.mesh = ball
+		mote.material_override = _material(Color(colors[i % 2], 0.9))
+		mote.set_meta("alpha", 0.9)
+		mote.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var a := TAU * float(i) / float(motes)
+		mote.position = Vector3(cos(a) * radius, 0.35, sin(a) * radius)
+		root.add_child(mote)
+	_root.add_child(root)
+	return root
+
+
 func clear() -> void:
-	for group: Dictionary in [_marks, _deployables, _hazards, _tags]:
+	for group: Dictionary in [_marks, _deployables, _hazards, _tags, _auras]:
 		for node: Variant in group.values():
 			if node != null and is_instance_valid(node):
 				(node as Node).queue_free()

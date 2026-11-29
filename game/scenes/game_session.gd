@@ -1348,11 +1348,25 @@ func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void
 			soldier.set_weapon("")
 			soldier.pose(seated, _delta)
 		return
-	var posed := _with_swimming(state)
-	# Its own weapon's model (slung while it swims).
-	soldier.set_weapon("" if posed.get("swimming", false) else str(state.get("weapon_model", "")))
+	var posed := _with_performing(_with_swimming(state), entity_id)
+	# Its own weapon's model (slung while it swims or performs).
+	soldier.set_weapon("" if posed.get("swimming", false) or str(posed.get("performing", "")) != ""
+			else str(state.get("weapon_model", "")))
 	soldier.set_anim_set(str(state.get("anim_set", "rifle")))  # held as its kind is
 	soldier.pose(posed, _delta)
+
+
+# Whether a character performs (an Entertainer: the field's performers say how),
+# for its pose: its state with "performing" = "dance" or "music".
+func _with_performing(state: Dictionary, entity_id: int) -> Dictionary:
+	if _client == null or entity_id == 0:
+		return state
+	var performers: Variant = _client.get_field().get("performers", {})
+	if not performers is Dictionary or not (performers as Dictionary).has(entity_id):
+		return state
+	var performing := state.duplicate()
+	performing["performing"] = str(((performers as Dictionary)[entity_id] as Dictionary).get("style", "dance"))
+	return performing
 
 
 # Whether a character swims (feet at deep water's swim floor), for its pose.

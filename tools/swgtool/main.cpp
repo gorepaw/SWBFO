@@ -1458,9 +1458,13 @@ int cmd_export_species(const std::vector<std::string>& args) {
                 }
             }
             // Galaxies' own swimming (Battlefront's soldiers don't swim):
-            // stroking along and treading water, on the species' skeleton.
+            // stroking along and treading water, on the species' skeleton;
+            // and its performing, an Entertainer's: a dancer's loop and a
+            // musician's (game/rendering/soldier.gd plays them).
             for (const char* ans : {"appearance/animation/all_b_loc_swim.ans",
-                                    "appearance/animation/all_b_idl_tread_water.ans"}) {
+                                    "appearance/animation/all_b_idl_tread_water.ans",
+                                    "appearance/animation/all_b_dnc_bowie_loop.ans",
+                                    "appearance/animation/all_b_dnc_musician_bandfill_loop.ans"}) {
                 if (library.contains(ans)) {
                     req.clips.push_back(sample_animation(parse_keyframe_animation(library.read(ans)), skel,
                                                          std::filesystem::path(ans).stem().string()));

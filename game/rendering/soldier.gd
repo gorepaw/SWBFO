@@ -65,6 +65,11 @@ const CROUCH_WALK_SPEED := 3.5  # m/s the crouch walk plays at its own pace (ASS
 const SWIM := &"all_b_loc_swim"
 const TREAD := &"all_b_idl_tread_water"
 const SWIM_SPEED := 3.5  # m/s the stroke plays at its own pace (core swim_factor x run speed)
+# Performing (state "performing": "dance" or "music", an Entertainer's):
+# Galaxies' own loops, which swgtool export-species adds too.
+const DANCE := &"all_b_dnc_bowie_loop"
+const MUSIC := &"all_b_dnc_musician_bandfill_loop"
+const PERFORM_BLEND := 3.0  # per second, into a performance or out
 const SWIM_BLEND := 4.0  # per second, into the water or out
 const CROUCH_BLEND := 6.0       # per second, getting down or up
 const ROLL_TIME := 0.75         # s a roll lasts (core MoveParams::roll_time)
@@ -139,6 +144,9 @@ var _step := 0.0             # m the chest still lags a step up or down
 var _crouch := 0.0           # 0 standing .. 1 crouched
 var _swim := 0.0             # 0 on foot .. 1 swimming
 var _can_swim := false       # the export has the swimming clips
+var _perform := 0.0          # 0 not .. 1 performing
+var _can_perform := false    # the export has the performing clips
+var _perform_clip: AnimationNodeAnimation
 var _rolling := false
 var _ride_clip := &""         # riding: the pose it holds (its first frame)
 var _dip := 0.0              # first person: 0 .. 1 the gun dipped to reload or throw
@@ -383,6 +391,10 @@ func _init(scene: Node3D) -> void:
 	if _player == null or not _player.has_animation(SHOOT):
 		return  # an older export without the firing clips: run and idle only
 	_can_swim = _player.has_animation(SWIM) and _player.has_animation(TREAD)
+	_can_perform = _player.has_animation(DANCE) and _player.has_animation(MUSIC)
+	for clip: StringName in [DANCE, MUSIC]:
+		if _player.has_animation(clip):
+			_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	for looping: StringName in [IDLE, RUN, RUN_BACK, CROUCH_IDLE, CROUCH_WALK, CROUCH_BACK, SWIM, TREAD]:
 		if _player.has_animation(looping):
 			_player.get_animation(looping).loop_mode = Animation.LOOP_LINEAR
@@ -461,9 +473,9 @@ func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 	root.connect_node(&"roll_rate", 0, &"roll_clip")
 	root.connect_node(&"roll", 0, last)
 	root.connect_node(&"roll", 1, &"roll_rate")
+	var top := &"roll"
 	if not _can_swim:
-		root.connect_node(&"output", 0, &"roll")
-		return root
+		return _with_performing(root, top)
 	# Swimming: the whole body, treading water to stroking by speed.
 	var swim_move := AnimationNodeBlendSpace1D.new()
 	var tread := AnimationNodeAnimation.new()
@@ -478,7 +490,21 @@ func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 	root.add_node(&"swimming", AnimationNodeBlend2.new())
 	root.connect_node(&"swimming", 0, &"roll")
 	root.connect_node(&"swimming", 1, &"swim_speed")
-	root.connect_node(&"output", 0, &"swimming")
+	return _with_performing(root, &"swimming")
+
+
+# Performing over everything else: the whole body, its loop (dance or music).
+func _with_performing(root: AnimationNodeBlendTree, below: StringName) -> AnimationNodeBlendTree:
+	if not _can_perform:
+		root.connect_node(&"output", 0, below)
+		return root
+	_perform_clip = AnimationNodeAnimation.new()
+	_perform_clip.animation = DANCE
+	root.add_node(&"perform_clip", _perform_clip)
+	root.add_node(&"performing", AnimationNodeBlend2.new())
+	root.connect_node(&"performing", 0, below)
+	root.connect_node(&"performing", 1, &"perform_clip")
+	root.connect_node(&"output", 0, &"performing")
 	return root
 
 
@@ -603,6 +629,17 @@ func pose(state: Dictionary, delta: float) -> void:
 			_leg_yaw = clampf(_signed_angle(facing, flat), -MAX_LEG_TURN, MAX_LEG_TURN)
 	for blend_node: String in ["posture", "shoot_posture", "reload_clip"]:
 		_tree.set("parameters/%s/blend_amount" % blend_node, _crouch)
+	if _can_perform:
+		var style := str(state.get("performing", ""))
+		if style != "" and _perform_clip != null:
+			var want := MUSIC if style == "music" else DANCE
+			if _perform_clip.animation != want:
+				_perform_clip.animation = want
+		# (Not your own body seen from its eyes: the camera's in its head.)
+		_perform = move_toward(_perform, 1.0 if style != "" and not first_person else 0.0, PERFORM_BLEND * delta)
+		_tree.set("parameters/performing/blend_amount", _perform)
+		if _perform > 0.0:
+			_leg_yaw = 0.0
 	if _can_swim:
 		_swim = move_toward(_swim, 1.0 if bool(state.get("swimming", false)) and not first_person else 0.0,
 				SWIM_BLEND * delta)
