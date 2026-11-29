@@ -30,6 +30,10 @@ using swbfo::test::near;
 
 namespace {
 
+// A hub with mission terminals but no quests of its own: its profession
+// terminals' jobs are the journal's only missions.
+const QuestBook no_quests;
+
 std::filesystem::path repo_root() {
     auto p = std::filesystem::current_path();
     while (!p.empty() && !std::filesystem::exists(p / "game" / "professions" / "specialists.ini")) {
@@ -257,27 +261,27 @@ void test_wire() {
     sync.active_companion = 3;
     sync.companion_entity = 77;
     sync.samples = {{1, "dewback", 0.75}};
-    Contract c;
-    c.id = 5;
-    c.kind = ContractKind::track;
-    c.title = "Track: a worrt";
-    c.reward = 120;
-    Contract order;
-    order.id = 6;
-    order.kind = ContractKind::craft_order;
-    order.item = "wp_medpack_stim";
-    order.needed = 3;
-    sync.contracts = {c, order};
     sync.prices = {{"wp_rifle_e11", PriceStats{2, 100, 300, 200, 300}}};
     sync.performing = true;
     sync.inspiration_choice = "insp_fleet";
     const auto decoded = std::get<net::SpecialistSync>(net::decode(net::encode(sync)));
     CHECK(decoded.revision == 9 && decoded.abilities == sync.abilities && decoded.effects == sync.effects);
     CHECK(decoded.companions.size() == 1 && decoded.companions[0].name == "Biter");
-    CHECK(decoded.contracts.size() == 2 && decoded.contracts[0].kind == ContractKind::track && decoded.contracts[0].reward == 120);
-    CHECK(decoded.contracts.size() == 2 && decoded.contracts[1] == order);
     CHECK(decoded.prices.size() == 1 && decoded.prices[0].second.average == 200);
     CHECK(decoded.performing && decoded.inspiration_choice == "insp_fleet");
+
+    // A profession terminal's job is a quest: a bounty terminal's player
+    // mark names whose head it is (for posting on it), and its id the job.
+    net::QuestSync quests;
+    net::QuestInfo mark;
+    mark.id = job_quest_id(42);
+    mark.title = "Bounty: Mark";
+    mark.mission = true;
+    mark.bounty_target = "Mark";
+    quests.offers = {mark};
+    const auto journal = std::get<net::QuestSync>(net::decode(net::encode(quests)));
+    CHECK(journal.offers.size() == 1 && journal.offers[0] == mark);
+    CHECK(job_of_quest(journal.offers[0].id) == 42 && job_of_quest("mission:lair:3") == 0 && job_of_quest("mission:job:x") == 0);
 
     net::SpecialistRequest request;
     request.action = net::SpecialistRequest::bazaar_list;
@@ -612,7 +616,7 @@ void test_craft_orders(const std::filesystem::path& root, const SpecialistBook& 
     config.crafting = &crafting;
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
-    server.set_quests(nullptr, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
+    server.set_quests(&no_quests, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Medic"});
     double now = 0;
     const auto run = [&](double seconds) {
@@ -630,20 +634,20 @@ void test_craft_orders(const std::filesystem::path& root, const SpecialistBook& 
     };
     run(1.0);
     CHECK(client.status() == GameClient::Status::connected);
-    act(net::SpecialistRequest::contracts, 0, 0);
+    client.use_mission_terminal(0);
     run(0.5);
-    const auto& offers = client.specialist().offers;
+    const auto& offers = server.job_offers_of(client.entity_id());
     const auto order = std::find_if(offers.begin(), offers.end(),
-                                    [](const Contract& c) { return c.kind == ContractKind::craft_order; });
+                                    [](const Job& c) { return c.kind == JobKind::craft_order; });
     CHECK(order != offers.end());
     if (order == offers.end()) return;
-    CHECK(order->profession == "doctor" && order->needed >= 1 && order->needed <= 3 && order->reward > 0);
+    CHECK(order->profession == "doctor" && order->needed >= 1 && order->needed <= 3 && order->quest.reward.credits > 0);
     const int needed = int(order->needed);
     const int64_t credits = client.player_status().credits;
-    act(net::SpecialistRequest::contract_accept, int64_t(order->id));
+    client.accept_quest(job_quest_id(order->id));
     run(1.0);
     // At the terminal, holding them: handed in at once.
-    CHECK(client.specialist().contracts.empty());
+    CHECK(server.jobs_of(client.entity_id()).empty());
     CHECK(client.player_status().credits > credits);
     CHECK(store.list_items(medic.id).size() == held_before - size_t(needed));
     const auto* mine = server.professions_of(client.entity_id());
@@ -680,7 +684,7 @@ void test_surveying(const std::filesystem::path& root, const SpecialistBook& boo
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
     server.set_crafting(&crafting, {});
-    server.set_quests(nullptr, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
+    server.set_quests(&no_quests, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Surveyor"});
     double now = 0;
     const auto run = [&](double seconds) {
@@ -706,27 +710,22 @@ void test_surveying(const std::filesystem::path& root, const SpecialistBook& boo
     CHECK(client.status() == GameClient::Status::connected);
     // A survey mission from the terminal: a master's asks for 85% (less if
     // the kind's richest peak is poorer).
-    net::SpecialistRequest ask;
-    ask.action = net::SpecialistRequest::contracts;
-    client.specialist_request(ask);
+    client.use_mission_terminal(0);
     run(0.5);
-    std::vector<Contract> surveys;
-    for (const Contract& c : client.specialist().offers) {
-        if (c.kind == ContractKind::survey && c.profession == "surveying") surveys.push_back(c);
+    std::vector<Job> surveys;
+    for (const Job& c : server.job_offers_of(client.entity_id())) {
+        if (c.kind == JobKind::survey && c.profession == "surveying") surveys.push_back(c);
     }
     CHECK(surveys.size() == 2);
     if (surveys.empty()) return;
-    const Contract mission = surveys[0];
-    CHECK(mission.profession == "surveying" && mission.needed <= 0.85 + 1e-4 && mission.needed >= 0.2 - 1e-4 && mission.reward > 0);
+    const Job mission = surveys[0];
+    CHECK(mission.profession == "surveying" && mission.needed <= 0.85 + 1e-4 && mission.needed >= 0.2 - 1e-4 && mission.quest.reward.credits > 0);
     const auto cat = resource_category_from_name(mission.item);
     CHECK(cat.has_value() && *cat != ResourceCategory::flora);
     if (!cat) return;
-    net::SpecialistRequest take;
-    take.action = net::SpecialistRequest::contract_accept;
-    take.amount = int64_t(mission.id);
-    client.specialist_request(take);
+    client.accept_quest(job_quest_id(mission.id));
     run(0.5);
-    CHECK(client.specialist().contracts.size() == 1);
+    CHECK(server.jobs_of(client.entity_id()).size() == 1);
 
     // Quick Extraction: done in 4 s (not 6), out past the town's edge.
     move_to(60, 0);
@@ -739,7 +738,7 @@ void test_surveying(const std::filesystem::path& root, const SpecialistBook& boo
     client.gather_extract(*cat);
     run(4.4);
     CHECK(total() > first);
-    CHECK(client.specialist().contracts.size() == 1);  // (not rich enough here)
+    CHECK(server.jobs_of(client.entity_id()).size() == 1);  // (not rich enough here)
 
     // At the richest peak of its kind, far from the terminal: the mission's done.
     const ResourceDef* peak = nullptr;
@@ -761,7 +760,7 @@ void test_surveying(const std::filesystem::path& root, const SpecialistBook& boo
     client.gather_extract(*cat);
     run(4.4);
     run(1.0);
-    CHECK(client.specialist().contracts.empty());
+    CHECK(server.jobs_of(client.entity_id()).empty());
     CHECK(client.player_status().credits > credits);
     // Core Sample: another kind with it, where there's any.
     bool other_here = false;
@@ -810,7 +809,7 @@ void test_foraging(const std::filesystem::path& root, const SpecialistBook& book
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
     server.set_crafting(&crafting, {});
-    server.set_quests(nullptr, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
+    server.set_quests(&no_quests, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Forager"});
     double now = 0;
     const auto run = [&](double seconds) {
@@ -857,29 +856,24 @@ void test_foraging(const std::filesystem::path& root, const SpecialistBook& book
     CHECK(small > 0 && big == 2 * small);
 
     // The terminal's missions: a flora survey and a harvest, both Foraging's.
-    net::SpecialistRequest ask;
-    ask.action = net::SpecialistRequest::contracts;
-    client.specialist_request(ask);
+    client.use_mission_terminal(0);
     run(0.5);
-    std::optional<Contract> harvest;
+    std::optional<Job> harvest;
     bool flora_survey = false;
-    for (const Contract& c : client.specialist().offers) {
-        if (c.kind == ContractKind::harvest) harvest = c;
-        flora_survey = flora_survey || (c.kind == ContractKind::survey && c.item == "flora" && c.profession == "foraging");
+    for (const Job& c : server.job_offers_of(client.entity_id())) {
+        if (c.kind == JobKind::harvest) harvest = c;
+        flora_survey = flora_survey || (c.kind == JobKind::survey && c.item == "flora" && c.profession == "foraging");
     }
     CHECK(flora_survey && harvest.has_value());
     if (!harvest) return;
     CHECK(harvest->profession == "foraging" && near(harvest->needed, 65, 1e-6));  // (a master's: tier 5)
-    net::SpecialistRequest take;
-    take.action = net::SpecialistRequest::contract_accept;
-    take.amount = int64_t(harvest->id);
-    client.specialist_request(take);
+    client.accept_quest(job_quest_id(harvest->id));
     run(1.0);
     // At the terminal with a vault full of it: not done (it's from before).
-    CHECK(client.specialist().contracts.size() == 1 && held(harvest->item) >= 100);
+    CHECK(server.jobs_of(client.entity_id()).size() == 1 && held(harvest->item) >= 100);
     const int64_t credits = client.player_status().credits;
-    for (int i = 0; i < 40 && !client.specialist().contracts.empty(); ++i) hunt(1200);
-    CHECK(client.specialist().contracts.empty());
+    for (int i = 0; i < 40 && !server.jobs_of(client.entity_id()).empty(); ++i) hunt(1200);
+    CHECK(server.jobs_of(client.entity_id()).empty());
     CHECK(client.player_status().credits > credits);
 }
 
@@ -915,7 +909,7 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
     server.set_crafting(&crafting, {});
-    server.set_quests(nullptr, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
+    server.set_quests(&no_quests, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Salvager"});
     double now = 0;
     const auto run = [&](double seconds) {
@@ -960,21 +954,16 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     CHECK(vault() > before);
 
     // A wreck mission: its gang first, then 5 s at the wreck (Wreck Diver).
-    net::SpecialistRequest ask;
-    ask.action = net::SpecialistRequest::contracts;
-    client.specialist_request(ask);
+    client.use_mission_terminal(0);
     run(0.5);
-    std::optional<Contract> wreck;
-    for (const Contract& c : client.specialist().offers) {
-        if (c.kind == ContractKind::salvage_site) wreck = c;
+    std::optional<Job> wreck;
+    for (const Job& c : server.job_offers_of(client.entity_id())) {
+        if (c.kind == JobKind::salvage_site) wreck = c;
     }
     CHECK(wreck.has_value());
     if (!wreck) return;
-    CHECK(wreck->profession == "salvaging" && wreck->reward > 0);
-    net::SpecialistRequest take;
-    take.action = net::SpecialistRequest::contract_accept;
-    take.amount = int64_t(wreck->id);
-    client.specialist_request(take);
+    CHECK(wreck->profession == "salvaging" && wreck->quest.reward.credits > 0);
+    client.accept_quest(job_quest_id(wreck->id));
     run(0.5);
     std::vector<uint32_t> gang;
     for (const uint32_t e : server.npcs()) {
@@ -986,21 +975,32 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     s.position = {wreck->waypoint.x, 0, wreck->waypoint.z};
     server.set_state(client.entity_id(), s);
     run(0.5);
-    net::SpecialistRequest salvage;
-    salvage.action = net::SpecialistRequest::salvage_site;
-    salvage.amount = int64_t(wreck->id);
-    client.specialist_request(salvage);
+    // In the journal: its gang first (their names marked, about the wreck).
+    const auto salvage_quest = [&]() -> std::optional<net::QuestInfo> {
+        for (const net::QuestInfo& q : client.quests().active) {
+            if (q.id == job_quest_id(wreck->id)) return q;
+        }
+        return std::nullopt;
+    };
+    auto shown = salvage_quest();
+    CHECK(shown && shown->step == 0 && shown->has_waypoint && shown->area_radius > 0 && !shown->targets.empty() &&
+          shown->objects.empty());
+    // The wreck is the quest's second step's object: no use before its gang's down.
+    client.use_quest_object(job_quest_id(wreck->id), 0);
     run(0.5);
     CHECK(client.specialist().channel.empty());  // (the gang's still up)
     for (const uint32_t e : gang) server.npc_melee(client.entity_id(), e, 1e6, DamageType::laser);
     run(0.5);
+    shown = salvage_quest();
+    CHECK(shown && shown->step == 1 && shown->objects.size() == 1 && shown->objects[0].look == wreck_looks &&
+          shown->has_waypoint);
     const int64_t credits = client.player_status().credits;
     before = vault();
-    client.specialist_request(salvage);
+    client.use_quest_object(job_quest_id(wreck->id), 0);
     run(1.0);
     CHECK(client.specialist().channel == "salvage_site");
     run(5.0);
-    CHECK(client.specialist().contracts.empty());
+    CHECK(server.jobs_of(client.entity_id()).empty());
     CHECK(client.player_status().credits > credits && vault() > before);
 }
 
@@ -1050,7 +1050,7 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
     server.set_crafting(&crafting, {{"Crafting Station", {0, 0, 0}, 6.0, "general"}});
-    server.set_quests(nullptr, {},
+    server.set_quests(&no_quests, {},
                       {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}, {"Far Artisan Terminal", {600, 0, 0}, 3, "artisan"}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Gunsmith"});
     double now = 0;
@@ -1102,25 +1102,20 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
 
     // Orders: one asking a Mk (and no grade) or better, asked for again until one does.
     const auto ask = [&] {
-        net::SpecialistRequest r;
-        r.action = net::SpecialistRequest::contracts;
-        client.specialist_request(r);
+        client.use_mission_terminal(0);
         run(0.3);
     };
-    const auto accept = [&](const Contract& c) {
-        net::SpecialistRequest r;
-        r.action = net::SpecialistRequest::contract_accept;
-        r.amount = int64_t(c.id);
-        client.specialist_request(r);
+    const auto accept = [&](const Job& c) {
+        client.accept_quest(job_quest_id(c.id));
         run(0.5);
     };
     // (Offers are drawn afresh each time they're asked for: one is taken from
     // the batch it came in.)
-    const auto find_offer = [&](const auto& wanted) -> std::optional<Contract> {
+    const auto find_offer = [&](const auto& wanted) -> std::optional<Job> {
         for (int i = 0; i < 80; ++i) {
             ask();
-            for (const Contract& c : client.specialist().offers) {
-                if (c.kind == ContractKind::craft_order || c.kind == ContractKind::supply_run) {
+            for (const Job& c : server.job_offers_of(client.entity_id())) {
+                if (c.kind == JobKind::craft_order || c.kind == JobKind::supply_run) {
                     CHECK(c.profession == "weaponsmith");  // (the one it's trained in)
                 }
                 if (wanted(c)) return c;
@@ -1129,14 +1124,14 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
         return std::nullopt;
     };
     // (Not the D-18: the Mk IX one above would count.)
-    const std::optional<Contract> order = find_offer([](const Contract& c) {
-        return c.kind == ContractKind::craft_order && c.description.find("Mk") != std::string::npos &&
-               c.description.find("Fine") == std::string::npos && c.item != "wp_pistol_d18";
+    const std::optional<Job> order = find_offer([](const Job& c) {
+        return c.kind == JobKind::craft_order && c.quest.summary.find("Mk") != std::string::npos &&
+               c.quest.summary.find("Fine") == std::string::npos && c.item != "wp_pistol_d18";
     });
     CHECK(order.has_value());
     if (!order) return;
     // Making enough of an order's item, at a Mk.
-    const auto make = [&](const Contract& c, int mark) {
+    const auto make = [&](const Job& c, int mark) {
         const auto sch = std::find_if(crafting.schematics().begin(), crafting.schematics().end(),
                                       [&](const SchematicDef& s) { return s.output_item == c.item && !s.blueprint; });
         CHECK(sch != crafting.schematics().end());
@@ -1151,30 +1146,30 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     // Mk 0 ones don't count toward a Mk order...
     accept(*order);
     make(*order, 0);
-    CHECK(client.specialist().contracts.size() == 1 && client.specialist().contracts[0].progress == 0);
+    CHECK(server.jobs_of(client.entity_id()).size() == 1 && server.jobs_of(client.entity_id())[0].progress == 0);
     // ... Mk IX ones do (an order asks at most the crafter's own top, Mk VIII).
     int64_t credits = client.player_status().credits;
     make(*order, 9);
     run(1.0);
-    CHECK(client.specialist().contracts.empty() && client.player_status().credits > credits);
+    CHECK(server.jobs_of(client.entity_id()).empty() && client.player_status().credits > credits);
 
     // The supply run: held at the near terminal isn't enough; at the far one, handed over.
-    const std::optional<Contract> supply =
-        find_offer([](const Contract& c) { return c.kind == ContractKind::supply_run; });
+    const std::optional<Job> supply =
+        find_offer([](const Job& c) { return c.kind == JobKind::supply_run; });
     CHECK(supply.has_value());
     if (!supply) return;
-    CHECK(supply->target_name == "Far Artisan Terminal" && supply->reward > 0);
+    CHECK(supply->target_name == "Far Artisan Terminal" && supply->quest.reward.credits > 0);
     accept(*supply);
     make(*supply, -1);
     run(0.5);
-    CHECK(client.specialist().contracts.size() == 1);
-    CHECK(client.specialist().contracts[0].progress >= client.specialist().contracts[0].needed);
+    CHECK(server.jobs_of(client.entity_id()).size() == 1);
+    CHECK(server.jobs_of(client.entity_id())[0].progress >= server.jobs_of(client.entity_id())[0].needed);
     credits = client.player_status().credits;
     MoveState s = *server.state_of(client.entity_id());
     s.position = {600, 0, 0};
     server.set_state(client.entity_id(), s);
     run(1.0);
-    CHECK(client.specialist().contracts.empty() && client.player_status().credits > credits);
+    CHECK(server.jobs_of(client.entity_id()).empty() && client.player_status().credits > credits);
 }
 
 // An Armorsmith (docs/PERKS.md): Shield Specialist's odds a grade up, and
@@ -1212,7 +1207,7 @@ void test_armorsmith(const std::filesystem::path& root, const SpecialistBook& bo
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
     server.set_crafting(&crafting, {{"Crafting Station", {0, 0, 0}, 6.0, "general"}});
-    server.set_quests(nullptr, {},
+    server.set_quests(&no_quests, {},
                       {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}, {"Imperial Terminal", {600, 0, 0}, 3, "imperial"}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Armorer"});
     double now = 0;
@@ -1241,21 +1236,19 @@ void test_armorsmith(const std::filesystem::path& root, const SpecialistBook& bo
     CHECK(made >= 20 && flawed == 0);
 
     const auto ask = [&] {
-        net::SpecialistRequest r;
-        r.action = net::SpecialistRequest::contracts;
-        client.specialist_request(r);
+        client.use_mission_terminal(0);
         run(0.3);
     };
     bool ordered = false;
-    std::optional<Contract> supply;
+    std::optional<Job> supply;
     for (int i = 0; i < 80 && (!ordered || !supply); ++i) {
         ask();
-        for (const Contract& c : client.specialist().offers) {
-            if (c.kind == ContractKind::craft_order) {
+        for (const Job& c : server.job_offers_of(client.entity_id())) {
+            if (c.kind == JobKind::craft_order) {
                 CHECK(c.profession == "armorsmith");
                 ordered = true;
             }
-            if (c.kind == ContractKind::supply_run && !supply) supply = c;
+            if (c.kind == JobKind::supply_run && !supply) supply = c;
         }
     }
     CHECK(ordered && supply.has_value());
@@ -1308,7 +1301,7 @@ void test_tailor(const std::filesystem::path& root, const SpecialistBook& book, 
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
     server.set_crafting(&crafting, {{"Crafting Station", {0, 0, 0}, 6.0, "general"}});
-    server.set_quests(nullptr, {},
+    server.set_quests(&no_quests, {},
                       {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}, {"Imperial Terminal", {600, 0, 0}, 3, "imperial"}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Tailor"});
     double now = 0;
@@ -1367,16 +1360,14 @@ void test_tailor(const std::filesystem::path& root, const SpecialistBook& book, 
 
     bool ordered = false, supplied = false;
     for (int i = 0; i < 40; ++i) {
-        net::SpecialistRequest r;
-        r.action = net::SpecialistRequest::contracts;
-        client.specialist_request(r);
+        client.use_mission_terminal(0);
         run(0.3);
-        for (const Contract& c : client.specialist().offers) {
-            if (c.kind == ContractKind::craft_order) {
+        for (const Job& c : server.job_offers_of(client.entity_id())) {
+            if (c.kind == JobKind::craft_order) {
                 CHECK(c.profession == "tailor");
                 ordered = true;
             }
-            supplied = supplied || c.kind == ContractKind::supply_run;
+            supplied = supplied || c.kind == JobKind::supply_run;
         }
     }
     CHECK(ordered && !supplied);
@@ -1429,7 +1420,7 @@ void test_chef(const std::filesystem::path& root, const SpecialistBook& book, co
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
     server.set_crafting(&crafting, {{"Crafting Station", {0, 0, 0}, 6.0, "general"}});
-    server.set_quests(nullptr, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
+    server.set_quests(&no_quests, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Chef"});
     double now = 0;
     const auto run = [&](double seconds) {
@@ -1477,14 +1468,12 @@ void test_chef(const std::filesystem::path& root, const SpecialistBook& book, co
 
     bool ordered = false;
     for (int i = 0; i < 20; ++i) {
-        net::SpecialistRequest r;
-        r.action = net::SpecialistRequest::contracts;
-        client.specialist_request(r);
+        client.use_mission_terminal(0);
         run(0.3);
-        for (const Contract& c : client.specialist().offers) {
-            if (c.kind == ContractKind::craft_order || c.kind == ContractKind::supply_run) {
+        for (const Job& c : server.job_offers_of(client.entity_id())) {
+            if (c.kind == JobKind::craft_order || c.kind == JobKind::supply_run) {
                 CHECK(c.profession == "chef");
-                ordered = ordered || c.kind == ContractKind::craft_order;
+                ordered = ordered || c.kind == JobKind::craft_order;
             }
         }
     }
@@ -1545,7 +1534,7 @@ void test_architect(const std::filesystem::path& root, const SpecialistBook& boo
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
     server.set_crafting(&crafting, {{"Crafting Station", {0, 0, 0}, 6.0, "general"}});
-    server.set_quests(nullptr, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
+    server.set_quests(&no_quests, {}, {{"Artisan Terminal", {2, 0, 0}, 3, "artisan"}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Architect"});
     double now = 0;
     const auto run = [&](double seconds) {
@@ -1598,14 +1587,12 @@ void test_architect(const std::filesystem::path& root, const SpecialistBook& boo
 
     bool ordered = false;
     for (int i = 0; i < 20; ++i) {
-        net::SpecialistRequest r;
-        r.action = net::SpecialistRequest::contracts;
-        client.specialist_request(r);
+        client.use_mission_terminal(0);
         run(0.3);
-        for (const Contract& c : client.specialist().offers) {
-            if (c.kind == ContractKind::craft_order || c.kind == ContractKind::supply_run) {
+        for (const Job& c : server.job_offers_of(client.entity_id())) {
+            if (c.kind == JobKind::craft_order || c.kind == JobKind::supply_run) {
                 CHECK(c.profession == "architect");
-                ordered = ordered || c.kind == ContractKind::craft_order;
+                ordered = ordered || c.kind == JobKind::craft_order;
             }
         }
     }
@@ -1635,7 +1622,7 @@ void test_faction_missions(const SpecialistBook& book, const ProfessionBook& pro
     config.pvp_enabled = false;
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
-    server.set_quests(nullptr, {}, {{"Imperial Terminal", {2, 0, 0}, 3, "imperial"},
+    server.set_quests(&no_quests, {}, {{"Imperial Terminal", {2, 0, 0}, 3, "imperial"},
                                     {"Outpost Imperial Terminal", {0, 0, 400}, 3, "imperial"}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Loyalist"});
     double now = 0;
@@ -1652,19 +1639,14 @@ void test_faction_missions(const SpecialistBook& book, const ProfessionBook& pro
         run(0.5);
     };
     const auto ask = [&](GameClient& who) {
-        net::SpecialistRequest r;
-        r.action = net::SpecialistRequest::contracts;
-        who.specialist_request(r);
+        who.use_mission_terminal(0);
         run(0.5);
     };
-    const auto take = [&](ContractKind kind) -> std::optional<Contract> {
-        for (const Contract& c : client.specialist().offers) {
+    const auto take = [&](JobKind kind) -> std::optional<Job> {
+        for (const Job& c : server.job_offers_of(client.entity_id())) {
             if (c.kind != kind) continue;
-            net::SpecialistRequest r;
-            r.action = net::SpecialistRequest::contract_accept;
-            r.amount = int64_t(c.id);
-            client.specialist_request(r);
-            const Contract taken = c;
+            client.accept_quest(job_quest_id(c.id));
+            const Job taken = c;
             run(0.5);
             return taken;
         }
@@ -1678,37 +1660,42 @@ void test_faction_missions(const SpecialistBook& book, const ProfessionBook& pro
     run(1.0);
     CHECK(client.status() == GameClient::Status::connected);
     ask(client);
-    const auto& offers = client.specialist().offers;
+    const auto& offers = server.job_offers_of(client.entity_id());
     CHECK(offers.size() == 3);
-    for (const ContractKind k : {ContractKind::faction_destroy, ContractKind::faction_recon, ContractKind::faction_dispatch}) {
-        CHECK(std::any_of(offers.begin(), offers.end(), [&](const Contract& c) { return c.kind == k && c.item == "imperial"; }));
+    // Offered as quests, with the terminal's missions.
+    CHECK(client.quests().offers.size() == 3 && client.quests().offer_source == "Imperial Terminal");
+    CHECK(std::all_of(client.quests().offers.begin(), client.quests().offers.end(), [](const net::QuestInfo& q) {
+        return q.mission && q.giver == "Imperial Terminal" && job_of_quest(q.id) != 0 && q.credits > 0;
+    }));
+    for (const JobKind k : {JobKind::faction_destroy, JobKind::faction_recon, JobKind::faction_dispatch}) {
+        CHECK(std::any_of(offers.begin(), offers.end(), [&](const Job& c) { return c.kind == k && c.item == "imperial"; }));
     }
     // A dispatch to the outpost's terminal.
     const int64_t credits = client.player_status().credits;
-    const auto dispatch = take(ContractKind::faction_dispatch);
-    CHECK(dispatch.has_value() && client.specialist().contracts.size() == 1);
+    const auto dispatch = take(JobKind::faction_dispatch);
+    CHECK(dispatch.has_value() && server.jobs_of(client.entity_id()).size() == 1);
     if (!dispatch) return;
     move_to(dispatch->waypoint);
     run(1.0);
-    CHECK(client.specialist().contracts.empty());
+    CHECK(server.jobs_of(client.entity_id()).empty());
     CHECK(client.player_status().credits > credits);
     CHECK(standing("empire") > 0 && standing("rebellion") < 0);
     const int64_t after_dispatch = standing("empire");
     // A recon: 10 s at the site.
     move_to({2, 0, 0});
     ask(client);
-    const auto recon = take(ContractKind::faction_recon);
+    const auto recon = take(JobKind::faction_recon);
     CHECK(recon.has_value());
     if (!recon) return;
     move_to(recon->waypoint);
     run(5.0);
-    CHECK(client.specialist().contracts.size() == 1);  // (not yet)
+    CHECK(server.jobs_of(client.entity_id()).size() == 1);  // (not yet)
     run(6.5);
-    CHECK(client.specialist().contracts.empty() && standing("empire") > after_dispatch);
+    CHECK(server.jobs_of(client.entity_id()).empty() && standing("empire") > after_dispatch);
     // A Rebel squad: every one of them down.
     move_to({2, 0, 0});
     ask(client);
-    const auto destroy = take(ContractKind::faction_destroy);
+    const auto destroy = take(JobKind::faction_destroy);
     CHECK(destroy.has_value());
     if (!destroy) return;
     std::vector<uint32_t> squad;
@@ -1719,10 +1706,10 @@ void test_faction_missions(const SpecialistBook& book, const ProfessionBook& pro
     CHECK(squad.size() == 3);  // (tier 1: two and their leader)
     for (size_t i = 0; i + 1 < squad.size(); ++i) server.npc_melee(client.entity_id(), squad[i], 100000, DamageType::laser);
     run(1.0);
-    CHECK(client.specialist().contracts.size() == 1);  // (one left standing)
+    CHECK(server.jobs_of(client.entity_id()).size() == 1);  // (one left standing)
     if (!squad.empty()) server.npc_melee(client.entity_id(), squad.back(), 100000, DamageType::laser);
     run(1.0);
-    CHECK(client.specialist().contracts.empty());
+    CHECK(server.jobs_of(client.entity_id()).empty());
     // Hated by the Empire: nothing offered.
     GameClient other(link2, world, ClientConfig{.server = server_ep, .name = "Traitor"});
     for (int i = 0; i < 30; ++i) {
@@ -1730,15 +1717,14 @@ void test_faction_missions(const SpecialistBook& book, const ProfessionBook& pro
         other.update(now);
         now += 1.0 / 30.0;
     }
-    net::SpecialistRequest r;
-    r.action = net::SpecialistRequest::contracts;
-    other.specialist_request(r);
+    other.use_mission_terminal(0);
     for (int i = 0; i < 15; ++i) {
         server.update(now);
         other.update(now);
         now += 1.0 / 30.0;
     }
-    CHECK(other.status() == GameClient::Status::connected && other.specialist().offers.empty());
+    CHECK(other.status() == GameClient::Status::connected && other.quests().offers.empty() &&
+          other.quests().offer_note.find("won't deal with you") != std::string::npos);
 }
 
 // A Doctor's heals: Field Triage reaching everyone near, Lingering Bacta
@@ -1841,7 +1827,7 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     config.bounty_post_seconds = 100;
     config.wall_clock = [&] { return wall; };
     GameServer server(srv_link, world, config, &store);
-    server.set_quests(nullptr, {}, {{"Bounty Terminal", {0, 0, 0}, 8, "bounty"}});
+    server.set_quests(&no_quests, {}, {{"Bounty Terminal", {0, 0, 0}, 8, "bounty"}});
     // The test's population: a frail outlaw beside the terminal, and two guards.
     std::vector<std::vector<uint32_t>> spawned, retired;
     server.on_spawn_mark = [&](const std::string& name, Vec3, int, int guards) {
@@ -1898,43 +1884,58 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     CHECK(parse_posted_bounties(store.get_extra(0, "posted_bounties")) == server.posted_bounties());
 
     // The terminal: three tier-3 marks (Hunter 60), Big Game's tier 4 at double pay, and the player.
-    act(hunter, R::contracts, 0);
+    hunter.use_mission_terminal(0);
     run(0.5);
-    std::vector<Contract> offers = hunter.specialist().offers;
-    const auto count_kind = [&](ContractKind k) {
-        return std::count_if(offers.begin(), offers.end(), [&](const Contract& c) { return c.kind == k; });
+    std::vector<Job> offers = server.job_offers_of(hunter.entity_id());
+    const auto count_kind = [&](JobKind k) {
+        return std::count_if(offers.begin(), offers.end(), [&](const Job& c) { return c.kind == k; });
     };
-    CHECK(count_kind(ContractKind::npc_mark) == 4 && count_kind(ContractKind::pvp_mark) == 1);
-    const auto player = std::find_if(offers.begin(), offers.end(), [](const Contract& c) { return c.kind == ContractKind::pvp_mark; });
-    CHECK(player != offers.end() && player->reward == 1500 && player->target_name == "Mark");
-    CHECK(std::any_of(offers.begin(), offers.end(), [](const Contract& c) {
-        return c.kind == ContractKind::npc_mark && c.description.find("tier 4 mark, 3 guards") != std::string::npos;
+    CHECK(count_kind(JobKind::npc_mark) == 4 && count_kind(JobKind::pvp_mark) == 1);
+    const auto player = std::find_if(offers.begin(), offers.end(), [](const Job& c) { return c.kind == JobKind::pvp_mark; });
+    CHECK(player != offers.end() && player->quest.reward.credits == 1500 && player->target_name == "Mark");
+    CHECK(std::any_of(offers.begin(), offers.end(), [](const Job& c) {
+        return c.kind == JobKind::npc_mark && c.quest.summary.find("tier 4 mark, 3 guards") != std::string::npos;
     }));
-    const auto first = std::find_if(offers.begin(), offers.end(), [](const Contract& c) {
-        return c.kind == ContractKind::npc_mark && c.description.find("tier 3 mark, 2 guards") != std::string::npos;
+    const auto first = std::find_if(offers.begin(), offers.end(), [](const Job& c) {
+        return c.kind == JobKind::npc_mark && c.quest.summary.find("tier 3 mark, 2 guards") != std::string::npos;
     });
     CHECK(first != offers.end() && first->target_entity == 0);
     if (first == offers.end() || player == offers.end()) return;
 
     // Taken: its outlaw and two guards spawn; abandoned: they go.
-    act(hunter, R::contract_accept, int64_t(first->id));
+    hunter.accept_quest(job_quest_id(first->id));
     run(0.5);
     CHECK(spawned.size() == 1 && spawned[0].size() == 3);
-    CHECK(hunter.specialist().contracts.size() == 1 && hunter.specialist().contracts[0].target_entity == spawned[0][0]);
+    CHECK(server.jobs_of(hunter.entity_id()).size() == 1 && server.jobs_of(hunter.entity_id())[0].target_entity == spawned[0][0]);
     CHECK(server.npc_info(spawned[0][0]) && server.npc_info(spawned[0][0])->name == first->target_name);
-    act(hunter, R::contract_abandon, int64_t(first->id));
+    // In the quest journal, a mission: its waypoint where the mark was last
+    // seen, and the mark and their guards marked as its targets.
+    const auto active = [](const GameClient& who, uint64_t job) -> std::optional<net::QuestInfo> {
+        for (const net::QuestInfo& q : who.quests().active) {
+            if (q.id == job_quest_id(job)) return q;
+        }
+        return std::nullopt;
+    };
+    const auto bounty = active(hunter, first->id);
+    CHECK(bounty && bounty->mission && bounty->title == first->quest.title && bounty->giver == "Bounty Terminal");
+    CHECK(bounty && bounty->has_waypoint && near(bounty->waypoint.x, first->waypoint.x, 1e-3) &&
+          near(bounty->waypoint.z, first->waypoint.z, 1e-3));
+    CHECK(bounty && std::find(bounty->targets.begin(), bounty->targets.end(), first->target_name) != bounty->targets.end() &&
+          std::find(bounty->targets.begin(), bounty->targets.end(), "Guard") != bounty->targets.end());
+    hunter.abandon_quest(job_quest_id(first->id));
     run(0.5);
     CHECK(retired.size() == 1 && !server.npc_info(spawned[0][0]));
+    CHECK(!active(hunter, first->id) && server.jobs_of(hunter.entity_id()).empty());
 
     // Another, killed with a toxin dart: paid, and his body lies a while before going.
-    act(hunter, R::contracts, 0);
+    hunter.use_mission_terminal(0);
     run(0.5);
-    offers = hunter.specialist().offers;
-    const auto second = std::find_if(offers.begin(), offers.end(), [](const Contract& c) { return c.kind == ContractKind::npc_mark; });
+    offers = server.job_offers_of(hunter.entity_id());
+    const auto second = std::find_if(offers.begin(), offers.end(), [](const Job& c) { return c.kind == JobKind::npc_mark; });
     CHECK(second != offers.end());
     if (second == offers.end()) return;
     const int64_t before = hunter.player_status().credits;
-    act(hunter, R::contract_accept, int64_t(second->id));
+    hunter.accept_quest(job_quest_id(second->id));
     run(0.5);
     CHECK(spawned.size() == 2);
     if (spawned.size() != 2) return;
@@ -1945,21 +1946,21 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     dart.position = {8, 0, 0};
     hunter.specialist_request(dart);
     run(2.0);
-    CHECK(hunter.specialist().contracts.empty());
-    CHECK(hunter.player_status().credits == before + second->reward);
+    CHECK(server.jobs_of(hunter.entity_id()).empty());
+    CHECK(hunter.player_status().credits == before + second->quest.reward.credits);
     CHECK(retired.size() == 1 && server.npc_info(spawned[1][0]));
     run(31.0);
     CHECK(retired.size() == 2 && !server.npc_info(spawned[1][0]));
 
     // The player mark: what's posted paid out on top of the base, and gone.
-    act(hunter, R::contracts, 0);
+    hunter.use_mission_terminal(0);
     run(0.5);
-    offers = hunter.specialist().offers;
-    const auto pvp = std::find_if(offers.begin(), offers.end(), [](const Contract& c) { return c.kind == ContractKind::pvp_mark; });
+    offers = server.job_offers_of(hunter.entity_id());
+    const auto pvp = std::find_if(offers.begin(), offers.end(), [](const Job& c) { return c.kind == JobKind::pvp_mark; });
     CHECK(pvp != offers.end());
     if (pvp == offers.end()) return;
     const int64_t before_pvp = hunter.player_status().credits;
-    act(hunter, R::contract_accept, int64_t(pvp->id));
+    hunter.accept_quest(job_quest_id(pvp->id));
     run(0.5);
     // Hunted, they're an enemy: a flashbang blinds them (no slow), not the poster beside them.
     net::SpecialistRequest bang;
@@ -2024,7 +2025,7 @@ void test_smuggler(const SpecialistBook& book, const ProfessionBook& professions
     config.respawn_delay = 1;
     GameServer server(srv_link, world, config, &store);
     // (Contraband is the underworld's: a bounty terminal's.)
-    server.set_quests(nullptr, {}, {{"Bounty Terminal", {0, 0, 0}, 8, "bounty"}});
+    server.set_quests(&no_quests, {}, {{"Bounty Terminal", {0, 0, 0}, 8, "bounty"}});
     int ambushes = 0;
     server.on_spawn_mark = [&](const std::string& name, Vec3 at, int, int guards) {
         ++ambushes;
@@ -2088,21 +2089,21 @@ void test_smuggler(const SpecialistBook& book, const ProfessionBook& professions
     CHECK(server.alive(er));
 
     // Contraband: one package at a time.
-    act(runner, R::contracts, 0);
+    runner.use_mission_terminal(0);
     run(0.5);
-    std::vector<Contract> runs;
-    for (const Contract& c : runner.specialist().offers) {
-        if (c.kind == ContractKind::contraband) runs.push_back(c);
+    std::vector<Job> runs;
+    for (const Job& c : server.job_offers_of(runner.entity_id())) {
+        if (c.kind == JobKind::contraband) runs.push_back(c);
     }
     CHECK(runs.size() == 2);
     if (runs.size() < 2) return;
     // A short title naming the goods; where and how far in the description.
-    CHECK(runs[0].title.starts_with("Contraband Run: ") && runs[0].title.size() < 40);
-    CHECK(runs[0].description.find("drop point") != std::string::npos);
-    act(runner, R::contract_accept, int64_t(runs[0].id));
-    act(runner, R::contract_accept, int64_t(runs[1].id));
+    CHECK(runs[0].quest.title.starts_with("Contraband Run: ") && runs[0].quest.title.size() < 40);
+    CHECK(runs[0].quest.summary.find("drop point") != std::string::npos);
+    runner.accept_quest(job_quest_id(runs[0].id));
+    runner.accept_quest(job_quest_id(runs[1].id));
     run(0.5);
-    CHECK(runner.specialist().contracts.size() == 1);
+    CHECK(server.jobs_of(runner.entity_id()).size() == 1);
     // Near the drop, pirates wait.
     MoveState near = *server.state_of(er);
     near.position = runs[0].waypoint + Vec3{60, 0, 0};
@@ -2112,10 +2113,10 @@ void test_smuggler(const SpecialistBook& book, const ProfessionBook& professions
     // Fallen (Lucky spent first: it's back each life), the package is lost.
     server.npc_melee(0, er, 1e6, DamageType::ballistic);
     run(0.2);
-    CHECK(server.alive(er) && runner.specialist().contracts.size() == 1);
+    CHECK(server.alive(er) && server.jobs_of(runner.entity_id()).size() == 1);
     server.npc_melee(0, er, 1e6, DamageType::ballistic);
     run(0.3);
-    CHECK(!server.alive(er) && runner.specialist().contracts.empty());
+    CHECK(!server.alive(er) && server.jobs_of(runner.entity_id()).empty());
 }
 
 // A Ranger: a hunt from a scout terminal (its named quarry spawned, brought
@@ -2140,7 +2141,7 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     config.specialists = &book;
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
-    server.set_quests(nullptr, {}, {{"Scout Terminal", {0, 0, 0}, 8, "scout"}});
+    server.set_quests(&no_quests, {}, {{"Scout Terminal", {0, 0, 0}, 8, "scout"}});
     std::vector<std::vector<uint32_t>> retired;
     uint32_t quarry = 0;
     server.on_spawn_quarry = [&](const std::string& name, Vec3, int) {
@@ -2190,17 +2191,17 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     CHECK(server.health_of(me) > hurt + 30);
 
     // A hunt: two offered (tier 4 at Ranger 80); taken, its quarry spawns.
-    act(R::contracts, 0);
+    client.use_mission_terminal(0);
     run(0.5);
-    const std::vector<Contract> offers = client.specialist().offers;
-    const auto hunt = std::find_if(offers.begin(), offers.end(), [](const Contract& c) { return c.kind == ContractKind::track; });
-    CHECK(std::count_if(offers.begin(), offers.end(), [](const Contract& c) { return c.kind == ContractKind::track; }) == 2);
-    CHECK(hunt != offers.end() && hunt->description.find("tier 4") != std::string::npos && hunt->target_entity == 0);
+    const std::vector<Job> offers = server.job_offers_of(client.entity_id());
+    const auto hunt = std::find_if(offers.begin(), offers.end(), [](const Job& c) { return c.kind == JobKind::track; });
+    CHECK(std::count_if(offers.begin(), offers.end(), [](const Job& c) { return c.kind == JobKind::track; }) == 2);
+    CHECK(hunt != offers.end() && hunt->quest.summary.find("tier 4") != std::string::npos && hunt->target_entity == 0);
     if (hunt == offers.end()) return;
-    act(R::contract_accept, int64_t(hunt->id));
+    client.accept_quest(job_quest_id(hunt->id));
     run(0.5);
-    CHECK(quarry != 0 && client.specialist().contracts.size() == 1 && client.specialist().contracts[0].target_entity == quarry);
-    CHECK(client.specialist().contracts[0].target_name.find("the Kreetle") != std::string::npos);
+    CHECK(quarry != 0 && server.jobs_of(client.entity_id()).size() == 1 && server.jobs_of(client.entity_id())[0].target_entity == quarry);
+    CHECK(server.jobs_of(client.entity_id())[0].target_name.find("the Kreetle") != std::string::npos);
     // A Trapper's first trap, out of the way; the second, under the quarry, brings it down.
     trap({-5, 0, 0});
     run(0.5);
@@ -2209,7 +2210,7 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     const int64_t before = client.player_status().credits;
     trap({5, 0, 0});
     run(1.5);
-    CHECK(client.specialist().contracts.empty() && client.player_status().credits == before + hunt->reward);
+    CHECK(server.jobs_of(client.entity_id()).empty() && client.player_status().credits == before + hunt->quest.reward.credits);
     CHECK(server.deployable_count() == 1);  // the first trap's still set (the second sprang)
     run(31.0);
     CHECK(retired.size() == 1);

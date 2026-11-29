@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 73;
+inline constexpr uint16_t protocol_version = 74;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -178,6 +178,9 @@ struct QuestInfo {
     std::vector<Vec3> course;
     // An apply step: the item's name, used on `step_npc` or on `targets`.
     std::string apply_item;
+    // A bounty terminal's player mark: whose head it is (anyone at the
+    // terminal may put credits on it: SpecialistRequest post_bounty).
+    std::string bounty_target;
 
     friend bool operator==(const QuestInfo&, const QuestInfo&) = default;
 };
@@ -711,9 +714,8 @@ struct SpecialistRequest {
         grow_tissue = 9,        // `amount`: a DNA sample's id; `id`: "tissue" or "additive"
         assemble_droid = 10,    // `id`: the chassis; `text`: its modules, comma-separated
         register_droid = 11,    // `item_id`: a droid: into the datapad
-        contracts = 12,         // `target`: a mission terminal's index: what it offers you
-        contract_accept = 13,   // `amount`: an offer's id
-        contract_abandon = 14,  // `amount`: a contract's id
+        // 12 to 14 were contracts: a profession terminal's jobs are quests now
+        // (QuestRequest terminal, accept, abandon).
         bazaar_browse = 15,     // `text`: what to search for
         bazaar_list = 16,       // `item_id`, `amount`: its price
         bazaar_buy = 17,        // `amount`: a listing's id
@@ -722,7 +724,7 @@ struct SpecialistRequest {
         slice_item = 21,        // `item_id`; `id`: the slice
         // 22 was Image Designer's dye.
         bounty_flag = 23,       // `amount`: 1 opts in to being hunted by other players, 0 out
-        supply_contract = 24,   // `item_id`: supplied to the quartermaster you stand at
+        // 24 was a faction quartermaster's supply contract.
         set_companion_slot = 25,  // `amount`: a datapad id (0: none) for the active loadout
         cancel_channel = 26,
         choose_inspiration = 27,  // `id`: the Inspiration to build in a performer's audience ("": theirs)
@@ -730,7 +732,7 @@ struct SpecialistRequest {
         slice_request = 29,       // `item_id`: yours; `id`: the slice; `text`: the Smuggler (near) to ask
         slice_answer = 30,        // `amount`: a slice job's id; `target`: 1 do it, 0 decline (the Smuggler's)
         refit_droid = 31,         // `item_id`: a droid you carry; `text`: its modules now (a Droid Engineer's Refit)
-        salvage_site = 32,        // `amount`: a wreck mission's contract id: salvage the wreck you stand at
+        // 32 was a wreck's salvage: the wreck is its quest step's object now (QuestRequest use).
     };
     uint8_t action = 0;
     std::string id;
@@ -759,7 +761,7 @@ struct EffectStatus {
 };
 
 // Server -> client, repeated until acknowledged: a character's kit, effects,
-// datapad, contracts, the bazaar page it last browsed and any design offered.
+// datapad, the bazaar page it last browsed and any design offered.
 struct SpecialistSync {
     uint32_t revision = 0;
     std::vector<AbilityStatus> abilities;  // the active loadout's, here (match or world)
@@ -773,9 +775,6 @@ struct SpecialistSync {
     uint8_t companion_mode = 0;
     uint64_t companion_slot = 0;  // the active loadout's Companion Slot
     std::vector<DnaSample> samples;
-    std::vector<Contract> contracts;
-    std::vector<Contract> offers;
-    std::string offer_source;
     std::vector<BazaarListing> bazaar;     // the last browse
     std::vector<BazaarListing> my_listings;
     std::vector<std::pair<std::string, PriceStats>> prices;  // Market Analytics: by item def

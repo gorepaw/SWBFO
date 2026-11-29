@@ -128,7 +128,7 @@ Every town has a reputation and a quartermaster: the 10 planet hubs and their 34
 |---|---|---|
 | A quest | the town nearest its giver | 150 + 50 x its level |
 | A mission | the town nearest its target (its lair or camp) | 75 + 15 x its level |
-| A mission terminal's contract | the town of the terminal that offered it | 60 |
+| A profession terminal's job | the town of the terminal that offered it | 60 |
 
 The server knows each planet's towns (`GameServer::set_towns`, `town_at`: the nearest by its edge).
 

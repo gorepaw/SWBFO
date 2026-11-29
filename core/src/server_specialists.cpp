@@ -1,8 +1,8 @@
 // Stage 12 on the server (docs/ROADMAP.md, docs/PROFESSIONS.md): the Wave 7B
 // and 7C professions played out. Abilities and the timed effects they leave,
 // deployables, hazards and call-ins, marks, fielded companions (tamed and
-// hatched creatures, assembled droids), mounts, contracts from mission
-// terminals, the bazaar and slicing. See specialist.h.
+// hatched creatures, assembled droids), mounts, jobs from profession
+// terminals (as quests), the bazaar and slicing. See specialist.h.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -99,6 +99,18 @@ void GameServer::add_companion_looks() {
             looks_.push_back(c.look);
         }
     }
+}
+
+const std::vector<Job>& GameServer::jobs_of(uint32_t entity) const {
+    static const std::vector<Job> none;
+    const Client* client = find(entity);
+    return client ? client->jobs : none;
+}
+
+const std::vector<Job>& GameServer::job_offers_of(uint32_t entity) const {
+    static const std::vector<Job> none;
+    const Client* client = find(entity);
+    return client ? client->job_offers : none;
 }
 
 const SpecialistState* GameServer::specialist_state(uint32_t entity) const {
@@ -540,8 +552,8 @@ bool GameServer::bounty_pvp_allowed(uint32_t shooter, uint32_t victim) const {
     if (a == nullptr || b == nullptr || a == b) return false;
     const auto hunts = [](const Client& hunter, const Client& mark) {
         if (!mark.spec.bounty_flag) return false;
-        return std::any_of(hunter.spec.contracts.begin(), hunter.spec.contracts.end(), [&](const Contract& c) {
-            return c.kind == ContractKind::pvp_mark && c.target_entity == mark.entity;
+        return std::any_of(hunter.jobs.begin(), hunter.jobs.end(), [&](const Job& j) {
+            return j.kind == JobKind::pvp_mark && j.target_entity == mark.entity;
         });
     };
     // The hunter may strike their mark, and the mark may fight back.
@@ -669,102 +681,6 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
     case R::bazaar_cancel:
         bazaar_action(client, request);
         return;
-    case R::contracts:
-        offer_contracts(client, size_t(request.target));
-        return;
-    case R::contract_accept: {
-        const auto it = std::find_if(client.spec.offers.begin(), client.spec.offers.end(),
-                                     [&](const Contract& c) { return int64_t(c.id) == request.amount; });
-        if (it == client.spec.offers.end()) return;
-        if (client.spec.contracts.size() >= max_contracts) {
-            notify(client.entity, std::format("You can hold {} contracts at once", max_contracts));
-            return;
-        }
-        Contract taken = *it;
-        if (taken.kind == ContractKind::contraband) {
-            const int runs = int(std::count_if(client.spec.contracts.begin(), client.spec.contracts.end(),
-                                               [](const Contract& c) { return c.kind == ContractKind::contraband; }));
-            const int most = granted(client, "smuggler", "hidden_compartments") ? 2 : 1;
-            if (runs >= most) {
-                notify(client.entity, most == 1 ? "One package at a time (Hidden Compartments carries two)"
-                                                : "Two packages at a time");
-                return;
-            }
-        }
-        if (taken.kind == ContractKind::track && taken.target_entity == 0) {
-            // The quarry, somewhere within 100 m of the waypoint.
-            const double angle = random_unit() * 2 * std::numbers::pi;
-            const double dist = random_unit() * 80.0;
-            Vec3 at = world_.clamp(taken.waypoint + Vec3{std::cos(angle) * dist, 0, std::sin(angle) * dist});
-            at.y = world_.terrain().height_at(at.x, at.z);
-            uint32_t quarry = on_spawn_quarry ? on_spawn_quarry(taken.target_name, at, taken.tier) : 0;
-            if (quarry == 0) {
-                NpcCombatSpec spec;
-                spec.actor_kind = 2;
-                spec.max_health = 150 * (2.0 + 0.5 * taken.tier);
-                quarry = add_combat_npc(taken.target_name, at, 0, 0, spec);
-            }
-            if (const Npc* n = find_npc(quarry)) taken.target_name = n->name;
-            taken.target_entity = quarry;
-            bounty_marks_.push_back({client.entity, taken.id, {quarry}});
-        }
-        if (taken.kind == ContractKind::salvage_site && taken.target_entity == 0) {
-            // The wreck's guards, about it (a bounty gang's wits).
-            const Vec3 camp = taken.waypoint + Vec3{5, 0, 3};
-            std::vector<uint32_t> gang;
-            if (on_spawn_mark) gang = on_spawn_mark(taken.target_name, camp, taken.tier, taken.guards);
-            if (gang.empty()) {
-                NpcCombatSpec spec;
-                spec.actor_kind = 3;
-                for (int g = 0; g <= taken.guards; ++g) {
-                    spec.max_health = 220 + 30 * taken.tier;
-                    const Vec3 at = camp + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
-                    gang.push_back(add_combat_npc(g == 0 ? taken.target_name : "Scavenger", at, 0, 0, spec));
-                }
-            }
-            taken.target_entity = gang.front();
-            bounty_marks_.push_back({client.entity, taken.id, std::move(gang)});
-        }
-        if (taken.kind == ContractKind::faction_destroy && taken.target_entity == 0) {
-            // The other side's troopers, where it said.
-            const std::string enemy = taken.item == "imperial" ? "rebel" : "imperial";
-            std::vector<uint32_t> squad;
-            if (on_spawn_squad) squad = on_spawn_squad(enemy, taken.waypoint, taken.tier, taken.guards);
-            if (squad.empty()) {
-                NpcCombatSpec spec;
-                spec.actor_kind = 3;
-                for (int g = 0; g <= taken.guards; ++g) {
-                    spec.max_health = 240 + 40 * taken.tier;
-                    const Vec3 at = taken.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
-                    squad.push_back(add_combat_npc(enemy == "rebel" ? "Rebel Trooper" : "Stormtrooper", at, 0, 0, spec));
-                }
-            }
-            taken.target_entity = squad.front();
-            bounty_marks_.push_back({client.entity, taken.id, std::move(squad)});
-        }
-        if (taken.kind == ContractKind::npc_mark && taken.target_entity == 0) {
-            // Its outlaw and gang, where it said (the hub's population gives them wits).
-            std::vector<uint32_t> gang;
-            if (on_spawn_mark) gang = on_spawn_mark(taken.target_name, taken.waypoint, taken.tier, taken.guards);
-            if (gang.empty()) {
-                NpcCombatSpec spec;
-                spec.actor_kind = 3;
-                for (int g = 0; g <= taken.guards; ++g) {
-                    spec.max_health = g == 0 ? 220 * (1.5 + 0.25 * taken.tier) : 220;
-                    const Vec3 at = g == 0 ? taken.waypoint : taken.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
-                    gang.push_back(add_combat_npc(g == 0 ? taken.target_name : "Outlaw", at, 0, 0, spec));
-                }
-            }
-            taken.target_entity = gang.front();
-            bounty_marks_.push_back({client.entity, taken.id, std::move(gang)});
-        }
-        client.spec.contracts.push_back(taken);
-        notify(client.entity, "Contract accepted: " + it->title);
-        client.spec.offers.erase(it);
-        ++client.spec.revision;
-        client.spec.sync_tick = 0;
-        return;
-    }
     case R::post_bounty:
         post_bounty(client, request.id, request.amount);
         return;
@@ -773,44 +689,6 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
         return;
     case R::slice_answer:
         answer_slice(client, uint64_t(std::max<int64_t>(0, request.amount)), request.target == 1);
-        return;
-    case R::salvage_site: {
-        // A wreck mission's wreck: at it, its guards down, a licensed salvager.
-        const auto c = std::find_if(client.spec.contracts.begin(), client.spec.contracts.end(), [&](const Contract& k) {
-            return k.kind == ContractKind::salvage_site && int64_t(k.id) == request.amount;
-        });
-        if (c == client.spec.contracts.end() || client.life != Life::alive || conquest_) return;
-        if (flat_distance(client.state.position, c->waypoint) > c->radius) {
-            notify(client.entity, "Get to the wreck first");
-            return;
-        }
-        if (config_.professions == nullptr || !licensed(*config_.professions, client.professions, "salvaging")) {
-            notify(client.entity, "Salvaging a wreck takes a Salvaging licence");
-            return;
-        }
-        for (const BountyMark& m : bounty_marks_) {
-            if (m.contract != c->id) continue;
-            for (const uint32_t e : m.entities) {
-                if (const Npc* n = find_npc(e); n != nullptr && n->life == Life::alive) {
-                    notify(client.entity, "Deal with the wreck's guards first");
-                    return;
-                }
-            }
-        }
-        if (!client.spec.channel.empty()) return;
-        client.spec.channel = std::string(wreck_channel);
-        client.spec.channel_target = uint32_t(c->id);
-        client.spec.channel_remaining = granted(client, "salvaging", "wreck_diver") ? wreck_salvage_time / 2 : wreck_salvage_time;
-        client.spec.channel_from = client.state.position;
-        notify(client.entity, "Salvaging the wreck: hold still");
-        ++client.spec.revision;
-        client.spec.sync_tick = 0;
-        return;
-    }
-    case R::contract_abandon:
-        std::erase_if(client.spec.contracts, [&](const Contract& c) { return int64_t(c.id) == request.amount; });
-        ++client.spec.revision;
-        client.spec.sync_tick = 0;
         return;
     default:
         datapad_action(client, request);
@@ -1325,11 +1203,16 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
     }
     case AbilityEffect::seeker: {
         int found = 0;
-        for (Contract& c : client.spec.contracts) {
-            if (c.target_entity == 0) continue;
-            if (const auto p = position_of(c.target_entity)) {
-                c.waypoint = *p;
-                mark_entity(c.target_entity, -2, me, a.duration, net::FieldMark::bounty);
+        for (Job& j : client.jobs) {
+            if (j.target_entity == 0) continue;
+            if (const auto p = position_of(j.target_entity)) {
+                if (j.kind == JobKind::npc_mark || j.kind == JobKind::pvp_mark) {
+                    j.waypoint = *p;  // a mark's last known whereabouts: the quest's waypoint
+                    for (QuestStep& step : j.quest.steps) {
+                        if (step.kind == QuestStepKind::kill) step.where = *p;
+                    }
+                }
+                mark_entity(j.target_entity, -2, me, a.duration, net::FieldMark::bounty);
                 ++found;
             }
         }
@@ -1337,8 +1220,8 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             notify(client.entity, "No marks to seek");
             return false;
         }
-        ++client.spec.revision;
-        client.spec.sync_tick = 0;
+        ++client.quest_rev;
+        client.quest_sync_tick = 0;
         earn_specialist_xp(client, profession, a.xp);
         return true;
     }
@@ -1415,11 +1298,11 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
 
 void GameServer::finish_channel(Client& client) {
     if (client.spec.channel == wreck_channel) {
-        const uint64_t contract = client.spec.channel_target;
+        const uint64_t job = client.spec.channel_target;
         client.spec.channel.clear();
         ++client.spec.revision;
         client.spec.sync_tick = 0;
-        finish_wreck(client, contract);
+        finish_wreck(client, job);
         return;
     }
     const SpecialistBook* book = config_.specialists;
@@ -1911,42 +1794,13 @@ void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
             }
         }
     }
-    for (auto it = hunter->spec.contracts.begin(); it != hunter->spec.contracts.end(); ++it) {
-        if ((it->kind == ContractKind::npc_mark || it->kind == ContractKind::pvp_mark || it->kind == ContractKind::track) &&
-            it->target_entity == victim) {
-            int64_t reward = it->reward;
-            int64_t xp = it->xp;
-            if (it->kind == ContractKind::pvp_mark) {
-                // What players put up on them, as it stands now: paid out, and gone.
-                reward = pvp_bounty_base + posted_on(it->target_name);
-                std::vector<PostedBounty> paid;
-                std::erase_if(posted_, [&](const PostedBounty& b) {
-                    if (b.target != it->target_name) return false;
-                    paid.push_back(b);
-                    return true;
-                });
-                if (!paid.empty()) save_posted_bounties();
-                for (const PostedBounty& b : paid) {
-                    for (Client& c : clients_) {
-                        if (c.character == b.poster) notify(c.entity, std::format("{} collected your bounty on {}", hunter->name, b.target));
-                    }
-                }
-            }
-            if (granted(*hunter, "bounty_hunter", "collector")) {  // Collector: half again
-                reward += reward / 2;
-                xp += xp / 2;
-            }
-            hunter->credits += reward;
-            save_economy(*hunter);
-            notify(hunter->entity, std::format("{}: {} (+{} credits)", it->kind == ContractKind::track ? "Hunt done" : "Bounty collected",
-                                               it->target_name, reward));
-            earn_specialist_xp(*hunter, it->profession, xp);
-            if (it->kind == ContractKind::pvp_mark) {
-                if (Client* mark = find(victim)) notify(mark->entity, std::format("{} collected the bounty on you", hunter->name));
-            }
-            hunter->spec.contracts.erase(it);
-            ++hunter->spec.revision;
-            hunter->spec.sync_tick = 0;
+    // A mark or a hunt's quarry: the job done, paid.
+    for (Job& j : hunter->jobs) {
+        if ((j.kind == JobKind::npc_mark || j.kind == JobKind::pvp_mark || j.kind == JobKind::track) &&
+            j.target_entity == victim) {
+            const uint64_t id = j.id;
+            pay_job(*hunter, j);
+            end_job(*hunter, id);
             break;
         }
     }
@@ -1973,13 +1827,11 @@ void GameServer::update_effects(Client& client, double dt) {
         spec.second_wind_used = false;  // (each life its own)
         spec.lucky_used = false;
         // A contraband run's package is lost with its runner.
-        const size_t before = spec.contracts.size();
-        std::erase_if(spec.contracts, [](const Contract& c) { return c.kind == ContractKind::contraband; });
-        if (spec.contracts.size() != before) {
-            notify(client.entity, "Contract failed: the package was lost when you fell");
-            ++spec.revision;
-            spec.sync_tick = 0;
+        std::vector<uint64_t> lost;
+        for (const Job& j : client.jobs) {
+            if (j.kind == JobKind::contraband) lost.push_back(j.id);
         }
+        for (const uint64_t id : lost) fail_job(client, id, "the package was lost when you fell");
     }
     if (!spec.inspiration.id.empty()) {
         spec.inspiration.remaining -= dt;
@@ -2087,7 +1939,7 @@ void GameServer::update_specialists(double dt) {
                 spec.sync_tick = 0;
             }
         }
-        if (!spec.contracts.empty() && tick_ % 10 == client.entity % 10) update_contracts(client);
+        if (!client.jobs.empty() && tick_ % 10 == client.entity % 10) update_jobs(client);
         if (spec.acked != spec.revision && (spec.sync_tick == 0 || tick_ - spec.sync_tick >= sync_resend_ticks)) {
             send_specialist_sync(client);
         }
@@ -2126,9 +1978,11 @@ void GameServer::update_specialists(double dt) {
             performer.credits += performance_tips(st.level, audience) * (has("showstopper") ? 3 : has("encore") ? 2 : 1);
             save_economy(performer);
         }
-        for (Contract& c : performer.spec.contracts) {
-            if (c.kind == ContractKind::gig && audience > 0 && flat_distance(performer.state.position, c.waypoint) <= c.radius) {
-                c.progress += performance_pulse;
+        for (Job& j : performer.jobs) {
+            if (j.kind == JobKind::gig && audience > 0 && flat_distance(performer.state.position, j.waypoint) <= j.radius) {
+                j.progress += performance_pulse;
+                ++performer.quest_rev;  // (its count in the log)
+                performer.quest_sync_tick = 0;
             }
         }
     }
@@ -2353,36 +2207,41 @@ void GameServer::update_specialists(double dt) {
 }
 
 // ---------------------------------------------------------------------------
-// Contracts
+// Terminal jobs: a profession terminal's missions, kept in the quest journal
 
-void GameServer::offer_contracts(Client& client, size_t terminal) {
-    if (terminal >= mission_terminals_.size() || conquest_) return;
-    const net::MissionTerminal& t = mission_terminals_[terminal];
-    if (flat_distance(client.state.position, t.position) > t.radius + 2) {
-        notify(client.entity, "Too far from the terminal");
-        return;
-    }
-    SpecialistState& spec = client.spec;
-    spec.offers.clear();
-    spec.offer_source = t.name;
+void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
     const Vec3 at = client.state.position;
     const TownArea* offered_in = town_at(t.position);
-    const auto dressed = [&](Contract c) {
-        c.id = next_contract_++;
-        c.expires = specialist_clock_ + contract_lifetime;
-        if (offered_in != nullptr) c.town = offered_in->id;
-        return c;
-    };
-    const auto pick_npcs = [&](uint8_t kind, double lo, double hi, size_t want) {
-        std::vector<const Npc*> found;
-        for (const Npc& n : npcs_) {
-            const double d = flat_distance(n.state.position, at);
-            if (n.actor_kind == kind && !n.hidden && n.life == Life::alive && d >= lo && d <= hi) found.push_back(&n);
+    const int level = combat_level_of(client);
+    const size_t before = client.job_offers.size();
+    // Each one as the quest log shows it: its terminal, a mission, what it
+    // pays (its profession's experience, or a faction's standing).
+    const auto offer = [&](Job j) {
+        j.id = next_job_++;
+        if (offered_in != nullptr) j.town = offered_in->id;
+        QuestDef& q = j.quest;
+        q.id = job_quest_id(j.id);
+        q.giver = t.name;
+        q.mission = true;
+        q.level = level;
+        if (!j.profession.empty()) {
+            const ProfessionDef* def = config_.professions ? config_.professions->find(j.profession) : nullptr;
+            const std::string name = def ? def->name : j.profession;
+            q.summary += std::format(" It pays {} experience, and takes a trained {}.", name, name);
+        } else if (!j.item.empty()) {
+            q.summary += std::format(" Orders: they pay in standing with the {}.", j.item == "imperial" ? "Empire" : "Rebellion");
         }
-        // A spread of them: shuffled, the first `want`.
-        for (size_t i = found.size(); i > 1; --i) std::swap(found[i - 1], found[size_t(random_unit() * double(i)) % i]);
-        if (found.size() > want) found.resize(want);
-        return found;
+        client.offers.push_back(q.id);
+        client.job_offers.push_back(std::move(j));
+    };
+    const auto step = [](QuestStepKind kind, std::string text, std::optional<Vec3> where, double radius, int count = 1) {
+        QuestStep s;
+        s.kind = kind;
+        s.text = std::move(text);
+        s.where = where;
+        s.radius = radius;
+        s.count = std::max(1, count);
+        return s;
     };
     if (t.kind == "bounty") {
         // Marks of their own, out in the wilds, as tough as the hunter is
@@ -2391,41 +2250,74 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
         const auto mark = [&](int mark_tier, int guards, int64_t pay_times) {
             const auto spot = bounty_spot(at);
             if (!spot) return;
-            Contract c;
-            c.kind = ContractKind::npc_mark;
-            c.profession = "bounty_hunter";
-            c.target_name = bounty_mark_name(random_unit(), random_unit());
-            c.waypoint = *spot;
-            c.tier = mark_tier;
-            c.guards = guards;
-            c.title = std::format("Bounty: {}", c.target_name);
-            c.description = std::format("Bring in {}: a tier {} mark, {} guards with them. Their last known "
-                                        "whereabouts are at the waypoint.",
-                                        c.target_name, mark_tier, guards);
-            c.reward = contract_reward(c.kind, mark_tier, flat_distance(*spot, at)) * pay_times;
-            c.xp = 120 + mark_tier * 40;
-            spec.offers.push_back(dressed(c));
+            Job j;
+            j.kind = JobKind::npc_mark;
+            j.profession = "bounty_hunter";
+            j.target_name = bounty_mark_name(random_unit(), random_unit());
+            j.waypoint = *spot;
+            j.tier = mark_tier;
+            j.guards = guards;
+            j.quest.title = std::format("Bounty: {}", j.target_name);
+            j.quest.summary = std::format("Bring in {}: a tier {} mark, {} guards with them. Their last known "
+                                          "whereabouts are at the waypoint.",
+                                          j.target_name, mark_tier, guards);
+            j.quest.steps = {step(QuestStepKind::kill, "Bring in " + j.target_name, *spot, 0)};
+            j.quest.steps[0].target = j.target_name;
+            j.quest.reward.credits = job_reward(j.kind, mark_tier, flat_distance(*spot, at)) * pay_times;
+            j.quest.reward.experience = 120 + mark_tier * 40;
+            offer(std::move(j));
         };
         for (int i = 0; i < 3; ++i) mark(tier, 2, 1);
         if (granted(client, "bounty_hunter", "big_game")) mark(tier + 1, 3, 2);  // Big Game: harder, double pay
+        size_t players = 0;
         for (const Client& other : clients_) {
             if (&other == &client || !other.spec.bounty_flag || other.life == Life::waiting) continue;
-            Contract c;
-            c.kind = ContractKind::pvp_mark;
-            c.profession = "bounty_hunter";
-            c.target_name = other.name;
-            c.target_entity = other.entity;
-            c.waypoint = other.state.position;
+            Job j;
+            j.kind = JobKind::pvp_mark;
+            j.profession = "bounty_hunter";
+            j.target_name = other.name;
+            j.target_entity = other.entity;
+            j.waypoint = other.state.position;
             const int64_t posted = posted_on(other.name);
-            c.title = std::format("Bounty: {}", other.name);
-            c.description = posted > 0 ? std::format("A player who has opted in to being hunted. {} cr has been "
-                                                     "posted on their head.",
-                                                     posted)
-                                       : std::string("A player who has opted in to being hunted.");
-            c.reward = pvp_bounty_base + posted;
-            c.xp = 400;
-            spec.offers.push_back(dressed(c));
-            if (spec.offers.size() >= 8) break;
+            j.quest.title = std::format("Bounty: {}", other.name);
+            j.quest.summary = posted > 0 ? std::format("A player who has opted in to being hunted. {} cr has been "
+                                                       "posted on their head.",
+                                                       posted)
+                                         : std::string("A player who has opted in to being hunted.");
+            j.quest.steps = {step(QuestStepKind::kill, "Defeat " + other.name + " (last seen at the waypoint)",
+                                  other.state.position, 0)};
+            j.quest.steps[0].target = other.name;
+            j.quest.reward.credits = pvp_bounty_base + posted;
+            j.quest.reward.experience = 400;
+            offer(std::move(j));
+            if (++players >= 4) break;
+        }
+        // Contraband: the underworld's work, at bounty terminals (not the
+        // general one everyone uses).
+        static constexpr std::array<std::string_view, 10> goods{
+            "Deathsticks", "Spice", "Glitterstim", "Ryll", "Blaster Parts", "Stolen Datapads", "Slicing Kits",
+            "Black-Market Bacta", "Imperial Rations", "Unlicensed Droid Parts"};
+        for (int i = 0; i < 2; ++i) {
+            // A drop point out in the dunes, 300 to 900 m off.
+            const double angle = random_unit() * 2 * std::numbers::pi;
+            const double dist = 300 + random_unit() * 600;
+            Vec3 p = world_.clamp(at + Vec3{std::cos(angle) * dist, 0, std::sin(angle) * dist});
+            p.y = world_.terrain().height_at(p.x, p.z);
+            Job j;
+            j.kind = JobKind::contraband;
+            j.profession = "smuggler";
+            j.target_name = "a drop point";
+            j.waypoint = p;
+            j.radius = 10;
+            const std::string_view cargo = goods[size_t(random_unit() * double(goods.size())) % goods.size()];
+            j.quest.title = std::format("Contraband Run: {}", cargo);
+            j.quest.summary = std::format("Carry a crate of {} to the drop point at the waypoint, {} m off. "
+                                          "Someone may come looking for it on the way, and it's lost if you fall.",
+                                          cargo, int(std::lround(flat_distance(p, at) / 10) * 10));
+            j.quest.steps = {step(QuestStepKind::go_to, std::format("Carry the {} to the drop point", cargo), p, j.radius)};
+            j.quest.reward.credits = job_reward(j.kind, 1, flat_distance(p, at));
+            j.quest.reward.experience = 180;
+            offer(std::move(j));
         }
     } else if (t.kind == "scout") {
         // Hunts: a named beast out in the wilds (it's somewhere within 100 m
@@ -2434,20 +2326,22 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
         for (int i = 0; i < 2; ++i) {
             const auto spot = bounty_spot(at);
             if (!spot) continue;
-            Contract c;
-            c.kind = ContractKind::track;
-            c.profession = "ranger";
-            c.target_name = quarry_name(random_unit());
-            c.waypoint = *spot;
-            c.radius = 100;
-            c.tier = tier;
-            c.title = std::format("Hunt: {}", c.target_name);
-            c.description = std::format("A tier {} beast, somewhere within 100 m of the waypoint: track it down "
-                                        "and kill it.",
-                                        tier);
-            c.reward = contract_reward(ContractKind::npc_mark, tier, flat_distance(*spot, at));
-            c.xp = 140 + tier * 40;
-            spec.offers.push_back(dressed(c));
+            Job j;
+            j.kind = JobKind::track;
+            j.profession = "ranger";
+            j.target_name = quarry_name(random_unit());
+            j.waypoint = *spot;
+            j.radius = 100;
+            j.tier = tier;
+            j.quest.title = std::format("Hunt: {}", j.target_name);
+            j.quest.summary = std::format("A tier {} beast, somewhere within 100 m of the waypoint: track it down "
+                                          "and kill it.",
+                                          tier);
+            j.quest.steps = {step(QuestStepKind::kill, "Track down and kill " + j.target_name, *spot, j.radius)};
+            j.quest.steps[0].target = j.target_name;
+            j.quest.reward.credits = job_reward(JobKind::npc_mark, tier, flat_distance(*spot, at));
+            j.quest.reward.experience = 140 + tier * 40;
+            offer(std::move(j));
         }
     } else if (t.kind == "entertainer") {
         // Gigs at the hub's busy places: by its quest people and service points.
@@ -2456,18 +2350,20 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
         for (const net::QuestNpc& q : quest_npcs_) venues.emplace_back(q.name, q.position);
         for (size_t i = 0; i < 3 && !venues.empty(); ++i) {
             const size_t k = size_t(random_unit() * double(venues.size())) % venues.size();
-            Contract c;
-            c.kind = ContractKind::gig;
-            c.profession = "entertainer";
-            c.target_name = venues[k].first;
-            c.waypoint = venues[k].second;
-            c.radius = 15;
-            c.needed = 180;  // with an audience
-            c.title = std::format("Gig: {}", venues[k].first);
-            c.description = std::format("Perform by {} for three minutes, with an audience watching.", venues[k].first);
-            c.reward = contract_reward(c.kind, 1, 0);
-            c.xp = 200;
-            spec.offers.push_back(dressed(c));
+            Job j;
+            j.kind = JobKind::gig;
+            j.profession = "entertainer";
+            j.target_name = venues[k].first;
+            j.waypoint = venues[k].second;
+            j.radius = 15;
+            j.needed = 180;  // with an audience
+            j.quest.title = std::format("Gig: {}", venues[k].first);
+            j.quest.summary = std::format("Perform by {} for three minutes, with an audience watching.", venues[k].first);
+            j.quest.steps = {step(QuestStepKind::event, std::format("Perform by {} with an audience (seconds)", venues[k].first),
+                                  j.waypoint, j.radius, int(j.needed))};
+            j.quest.reward.credits = job_reward(j.kind, 1, 0);
+            j.quest.reward.experience = 200;
+            offer(std::move(j));
             venues.erase(venues.begin() + std::ptrdiff_t(k));
         }
     } else if (t.kind == "artisan" && config_.crafting != nullptr && config_.catalog != nullptr) {
@@ -2492,17 +2388,17 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
         }
         const std::vector<const SchematicDef*> makeable = made;
         struct Order {
-            Contract c;
+            Job j;
             double pay = 1.0;
             std::string what;  // "2 E-11 Blaster Rifle (Mk III or better)"
             std::string name;  // "E-11 Blaster Rifle"
         };
         const auto order_of = [&](const SchematicDef& s, int count, bool terms) {
             Order o;
-            o.c.profession = s.profession;
-            o.c.item = s.output_item;
+            o.j.profession = s.profession;
+            o.j.item = s.output_item;
             const int per = std::max(1, s.output_count);
-            o.c.needed = count * per;
+            o.j.needed = count * per;
             o.name = item_name(s.output_item);
             o.what = std::format("{} {}", count * per, o.name);
             const ItemDef* def = config_.catalog->find(s.output_item);
@@ -2512,17 +2408,17 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
                                    : 1;
                 const int top = item_takes_marks(*def) ? craft_max_mark(lv) : 0;
                 if (top > 0 && random_unit() < 0.5) {
-                    o.c.min_mark = 1 + int(random_unit() * double(top)) % top;
-                    o.pay *= 1.0 + 0.25 * o.c.min_mark;
+                    o.j.min_mark = 1 + int(random_unit() * double(top)) % top;
+                    o.pay *= 1.0 + 0.25 * o.j.min_mark;
                 }
                 if (item_takes_grade(*def) && !def->grade && random_unit() < 0.35) {
-                    o.c.min_grade = int(ItemGrade::fine);
+                    o.j.min_grade = int(ItemGrade::fine);
                     o.pay *= 1.5;
                 }
-                if (o.c.min_mark > 0 || o.c.min_grade > 0) {
-                    o.what += std::format(" ({}{}{})", o.c.min_mark > 0 ? mark_name(o.c.min_mark) + " or better" : "",
-                                          o.c.min_mark > 0 && o.c.min_grade > 0 ? ", " : "",
-                                          o.c.min_grade > 0 ? "Fine or better" : "");
+                if (o.j.min_mark > 0 || o.j.min_grade > 0) {
+                    o.what += std::format(" ({}{}{})", o.j.min_mark > 0 ? mark_name(o.j.min_mark) + " or better" : "",
+                                          o.j.min_mark > 0 && o.j.min_grade > 0 ? ", " : "",
+                                          o.j.min_grade > 0 ? "Fine or better" : "");
                 }
             }
             return o;
@@ -2533,16 +2429,18 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             const int tier = std::clamp(s.required_level / 25 + 1, 1, 5);
             const int count = std::max(1, 4 - tier);
             Order o = order_of(s, count, true);
-            Contract& c = o.c;
-            c.kind = ContractKind::craft_order;
-            c.target_name = t.name;
-            c.waypoint = t.position;
-            c.radius = t.radius + 2;
-            c.title = std::format("Crafting Order: {}", o.name);
-            c.description = std::format("Make {} and bring them to {}.", o.what, t.name);
-            c.reward = int64_t(double(contract_reward(c.kind, tier, 0) * count) * o.pay);
-            c.xp = s.base_xp * count;
-            spec.offers.push_back(dressed(c));
+            Job& j = o.j;
+            j.kind = JobKind::craft_order;
+            j.target_name = t.name;
+            j.waypoint = t.position;
+            j.radius = t.radius + 2;
+            j.quest.title = std::format("Crafting Order: {}", o.name);
+            j.quest.summary = std::format("Make {} and bring them to {}.", o.what, t.name);
+            j.quest.steps = {step(QuestStepKind::event, std::format("Bring {} to {}", o.what, t.name), j.waypoint,
+                                  j.radius, int(j.needed))};
+            j.quest.reward.credits = int64_t(double(job_reward(j.kind, tier, 0) * count) * o.pay);
+            j.quest.reward.experience = s.base_xp * count;
+            offer(std::move(j));
             made.erase(made.begin() + std::ptrdiff_t(k));
         }
         // A supply run: a few of what one of them makes, carried to another
@@ -2574,19 +2472,21 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
                 const int count = std::max(1, 3 - tier);
                 const double d = flat_distance(to.position, t.position);
                 Order o = order_of(s, count, false);
-                Contract& c = o.c;
-                c.kind = ContractKind::supply_run;
-                c.target_name = to.name;
-                c.waypoint = to.position;
-                c.radius = to.radius + 2;
-                c.tier = tier;
+                Job& j = o.j;
+                j.kind = JobKind::supply_run;
+                j.target_name = to.name;
+                j.waypoint = to.position;
+                j.radius = to.radius + 2;
+                j.tier = tier;
                 const TownArea* there = town_at(to.position);
-                c.title = std::format("Supply Run: {}", o.name);
-                c.description = std::format("Carry {} to {}{}.", o.what, to.name,
-                                            there ? " in " + there->name : std::string());
-                c.reward = contract_reward(c.kind, tier, d) * count;
-                c.xp = s.base_xp * count + int64_t(d / 20);
-                spec.offers.push_back(dressed(c));
+                const std::string where = to.name + (there ? " in " + there->name : std::string());
+                j.quest.title = std::format("Supply Run: {}", o.name);
+                j.quest.summary = std::format("Carry {} to {}.", o.what, where);
+                j.quest.steps = {step(QuestStepKind::event, std::format("Carry {} to {}", o.what, where), j.waypoint,
+                                      j.radius, int(j.needed))};
+                j.quest.reward.credits = job_reward(j.kind, tier, d) * count;
+                j.quest.reward.experience = s.base_xp * count + int64_t(d / 20);
+                offer(std::move(j));
             }
         }
         // Survey missions (Surveying, and Foraging's flora): a resource kind,
@@ -2603,49 +2503,62 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
             const bool flora = i == 2;
             const ResourceCategory cat = flora ? ResourceCategory::flora : kinds[(first + i * 2) % kinds.size()];
             const int tier = tier_in(flora ? "foraging" : "surveying");
-            Contract c;
-            c.kind = ContractKind::survey;
-            c.profession = flora ? "foraging" : "surveying";
-            c.item = std::string(resource_category_name(cat));
-            c.needed = std::min(0.9, 0.35 + 0.1 * tier);
+            Job j;
+            j.kind = JobKind::survey;
+            j.profession = flora ? "foraging" : "surveying";
+            j.item = std::string(resource_category_name(cat));
+            j.needed = std::min(0.9, 0.35 + 0.1 * tier);
             // (No richer than the kind's richest peak: a whole percent under it.)
             double richest = 0.0;
             for (const ResourceDef& r : config_.crafting->resources()) {
                 if (r.category == cat) richest = std::max(richest, config_.crafting->concentration_at(r, r.peak_x, r.peak_z));
             }
-            if (richest > 0.0) c.needed = std::max(0.2, std::min(c.needed, std::floor(richest * 100.0 - 1.0) / 100.0));
-            c.waypoint = t.position;
-            c.radius = survey_mission_distance;
-            c.target_name = t.name;
-            c.tier = tier;
-            c.title = std::format("Survey: {}", resource_category_label(cat));
-            c.description = std::format("Find {} at {}% concentration or richer, {} m or more from {}, and "
-                                        "extract some there.",
-                                        resource_category_label(cat), int(std::lround(c.needed * 100)),
-                                        int(c.radius), t.name);
-            c.reward = contract_reward(c.kind, tier, 0);
-            c.xp = 100 + 40 * tier;
-            spec.offers.push_back(dressed(c));
+            if (richest > 0.0) j.needed = std::max(0.2, std::min(j.needed, std::floor(richest * 100.0 - 1.0) / 100.0));
+            j.waypoint = t.position;
+            j.radius = survey_mission_distance;
+            j.target_name = t.name;
+            j.tier = tier;
+            j.quest.title = std::format("Survey: {}", resource_category_label(cat));
+            j.quest.summary = std::format("Find {} at {}% concentration or richer, {} m or more from {}, and "
+                                          "extract some there.",
+                                          resource_category_label(cat), int(std::lround(j.needed * 100)),
+                                          int(j.radius), t.name);
+            // (No waypoint: anywhere far enough out that's rich enough.)
+            j.quest.steps = {step(QuestStepKind::event,
+                                  std::format("Extract {} at {}%+, {} m or more from {}", resource_category_label(cat),
+                                              int(std::lround(j.needed * 100)), int(j.radius), t.name),
+                                  std::nullopt, 0)};
+            j.quest.reward.credits = job_reward(j.kind, tier, 0);
+            j.quest.reward.experience = 100 + 40 * tier;
+            offer(std::move(j));
         }
         // A wreck mission (Salvaging): a wreck out in the wilds, a gang
         // guarding it, salvaged once they're down.
         if (const auto spot = bounty_spot(at)) {
             const int tier = tier_in("salvaging");
-            Contract c;
-            c.kind = ContractKind::salvage_site;
-            c.profession = "salvaging";
-            c.target_name = bounty_mark_name(random_unit(), random_unit());
-            c.waypoint = *spot;
-            c.radius = wreck_reach;
-            c.tier = tier;
-            c.guards = 2 + tier / 2;
-            c.title = std::format("Salvage: {}'s Wreck", c.target_name);
-            c.description = std::format("A wreck out in the wilds, guarded by {}'s gang (tier {}). Deal with them, "
-                                        "then salvage it.",
-                                        c.target_name, tier);
-            c.reward = contract_reward(c.kind, tier, flat_distance(*spot, at));
-            c.xp = 140 + 50 * tier;
-            spec.offers.push_back(dressed(c));
+            Job j;
+            j.kind = JobKind::salvage_site;
+            j.profession = "salvaging";
+            j.target_name = bounty_mark_name(random_unit(), random_unit());
+            j.waypoint = *spot;
+            j.radius = wreck_reach;
+            j.tier = tier;
+            j.guards = 2 + tier / 2;
+            j.quest.title = std::format("Salvage: {}'s Wreck", j.target_name);
+            j.quest.summary = std::format("A wreck out in the wilds, guarded by {}'s gang (tier {}). Deal with them, "
+                                          "then salvage it (a Salvaging licence's work).",
+                                          j.target_name, tier);
+            QuestStep guards = step(QuestStepKind::kill, std::format("Deal with {}'s gang", j.target_name), *spot, 30,
+                                    j.guards + 1);
+            guards.target = j.target_name;
+            QuestStep salvage = step(QuestStepKind::use, "Salvage the wreck", std::nullopt, j.radius);
+            salvage.target = "wreck";
+            salvage.look = std::string(wreck_looks);
+            salvage.spots = {*spot};
+            j.quest.steps = {guards, salvage};
+            j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(*spot, at));
+            j.quest.reward.experience = 140 + 50 * tier;
+            offer(std::move(j));
         }
         // A harvest mission (Foraging): so much of one organic, harvested from
         // here on, brought back here.
@@ -2656,66 +2569,69 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
         if (!organics.empty()) {
             const ResourceDef& r = *organics[size_t(random_unit() * double(organics.size())) % organics.size()];
             const int tier = tier_in("foraging");
-            Contract c;
-            c.kind = ContractKind::harvest;
-            c.profession = "foraging";
-            c.item = r.id;
-            c.needed = double(15 + 10 * tier);
-            c.target_name = t.name;
-            c.waypoint = t.position;
-            c.radius = t.radius + 2;
-            c.tier = tier;
-            c.title = std::format("Harvest: {}", r.name);
-            c.description = std::format("Harvest {} {} (what you harvest from now on counts) and bring it to {}.",
-                                        int(c.needed), r.name, t.name);
-            c.reward = contract_reward(c.kind, tier, 0);
-            c.xp = 90 + 40 * tier;
-            spec.offers.push_back(dressed(c));
+            Job j;
+            j.kind = JobKind::harvest;
+            j.profession = "foraging";
+            j.item = r.id;
+            j.needed = double(15 + 10 * tier);
+            j.target_name = t.name;
+            j.waypoint = t.position;
+            j.radius = t.radius + 2;
+            j.tier = tier;
+            j.quest.title = std::format("Harvest: {}", r.name);
+            j.quest.summary = std::format("Harvest {} {} (what you harvest from now on counts) and bring it to {}.",
+                                          int(j.needed), r.name, t.name);
+            j.quest.steps = {step(QuestStepKind::event, std::format("Harvest {} {}", int(j.needed), r.name), std::nullopt, 0,
+                                  int(j.needed)),
+                             step(QuestStepKind::go_to, std::format("Bring the {} to {}", r.name, t.name), j.waypoint, j.radius)};
+            j.quest.reward.credits = job_reward(j.kind, tier, 0);
+            j.quest.reward.experience = 90 + 40 * tier;
+            offer(std::move(j));
         }
-    }
-    if (t.kind == "imperial" || t.kind == "rebel") {
+    } else if (t.kind == "imperial" || t.kind == "rebel") {
         // Faction missions (docs/PROFESSIONS.md): for anyone the side isn't
         // hostile to (Hated), as hard as they fight.
         const std::string side = normalize_faction(t.kind);
         const auto standing = client.reputation.find(side);
         if (reputation_tier(standing == client.reputation.end() ? 0 : standing->second) == RepTier::hated) {
-            notify(client.entity, std::format("The {} won't deal with you", t.kind == "imperial" ? "Empire" : "Rebellion"));
-            ++spec.revision;
-            spec.sync_tick = 0;
+            client.offer_note = std::format("The {} won't deal with you.", t.kind == "imperial" ? "Empire" : "Rebellion");
             return;
         }
         const bool imperial = t.kind == "imperial";
-        const int tier = std::clamp(1 + combat_level_of(client) / 25, 1, 5);
+        const int tier = std::clamp(1 + level / 25, 1, 5);
         if (const auto spot = bounty_spot(at)) {
-            Contract c;
-            c.kind = ContractKind::faction_destroy;
-            c.item = t.kind;
-            c.target_name = imperial ? "a Rebel cell" : "an Imperial patrol";
-            c.waypoint = *spot;
-            c.tier = tier;
-            c.guards = 2 + tier / 2;
-            c.title = std::format("{} Orders: {}", imperial ? "Imperial" : "Rebel",
-                                  imperial ? "Destroy a Rebel Cell" : "Destroy an Imperial Patrol");
-            c.description = std::format("Destroy {} at the waypoint: {} troopers, tier {}.", c.target_name,
-                                        c.guards + 1, tier);
-            c.reward = contract_reward(c.kind, tier, flat_distance(*spot, at));
-            c.xp = 150 + 50 * tier;
-            spec.offers.push_back(dressed(c));
+            Job j;
+            j.kind = JobKind::faction_destroy;
+            j.item = t.kind;
+            j.target_name = imperial ? "a Rebel cell" : "an Imperial patrol";
+            j.waypoint = *spot;
+            j.tier = tier;
+            j.guards = 2 + tier / 2;
+            j.quest.title = std::format("{} Orders: {}", imperial ? "Imperial" : "Rebel",
+                                        imperial ? "Destroy a Rebel Cell" : "Destroy an Imperial Patrol");
+            j.quest.summary = std::format("Destroy {} at the waypoint: {} troopers, tier {}.", j.target_name,
+                                          j.guards + 1, tier);
+            j.quest.steps = {step(QuestStepKind::kill, "Destroy " + j.target_name, *spot, 30, j.guards + 1)};
+            j.quest.steps[0].target = j.target_name;
+            j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(*spot, at));
+            j.quest.reward.experience = 150 + 50 * tier;
+            offer(std::move(j));
         }
         if (const auto spot = bounty_spot(at)) {
-            Contract c;
-            c.kind = ContractKind::faction_recon;
-            c.item = t.kind;
-            c.target_name = "the site";
-            c.waypoint = *spot;
-            c.radius = 15;
-            c.needed = 10;
-            c.tier = tier;
-            c.title = std::format("{} Orders: Recon", imperial ? "Imperial" : "Rebel");
-            c.description = "Reach the site at the waypoint and hold it for 10 seconds.";
-            c.reward = contract_reward(c.kind, tier, flat_distance(*spot, at));
-            c.xp = 100 + 30 * tier;
-            spec.offers.push_back(dressed(c));
+            Job j;
+            j.kind = JobKind::faction_recon;
+            j.item = t.kind;
+            j.target_name = "the site";
+            j.waypoint = *spot;
+            j.radius = 15;
+            j.needed = 10;
+            j.tier = tier;
+            j.quest.title = std::format("{} Orders: Recon", imperial ? "Imperial" : "Rebel");
+            j.quest.summary = "Reach the site at the waypoint and hold it for 10 seconds.";
+            j.quest.steps = {step(QuestStepKind::event, "Hold the site (seconds)", *spot, j.radius, int(j.needed))};
+            j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(*spot, at));
+            j.quest.reward.experience = 100 + 30 * tier;
+            offer(std::move(j));
         }
         // Orders to the same side's terminal in another town.
         std::vector<const net::MissionTerminal*> others;
@@ -2726,63 +2642,205 @@ void GameServer::offer_contracts(Client& client, size_t terminal) {
         }
         if (!others.empty()) {
             const net::MissionTerminal& o = *others[size_t(random_unit() * double(others.size())) % others.size()];
-            Contract c;
-            c.kind = ContractKind::faction_dispatch;
-            c.item = t.kind;
-            c.target_name = o.name;
-            c.waypoint = o.position;
-            c.radius = o.radius + 2;
-            c.tier = tier;
+            Job j;
+            j.kind = JobKind::faction_dispatch;
+            j.item = t.kind;
+            j.target_name = o.name;
+            j.waypoint = o.position;
+            j.radius = o.radius + 2;
+            j.tier = tier;
             const TownArea* there = town_at(o.position);
-            c.title = std::format("{} Orders: Dispatch", imperial ? "Imperial" : "Rebel");
-            c.description = std::format("Carry a dispatch to {}{}.", o.name,
-                                        there ? " in " + there->name : std::string());
-            c.reward = contract_reward(c.kind, tier, flat_distance(o.position, t.position));
-            c.xp = 80 + 20 * tier;
-            spec.offers.push_back(dressed(c));
+            const std::string where = o.name + (there ? " in " + there->name : std::string());
+            j.quest.title = std::format("{} Orders: Dispatch", imperial ? "Imperial" : "Rebel");
+            j.quest.summary = std::format("Carry a dispatch to {}.", where);
+            j.quest.steps = {step(QuestStepKind::go_to, "Carry the dispatch to " + where, j.waypoint, j.radius)};
+            j.quest.reward.credits = job_reward(j.kind, tier, flat_distance(o.position, t.position));
+            j.quest.reward.experience = 80 + 20 * tier;
+            offer(std::move(j));
         }
     }
-    // Contraband: the underworld's work, at bounty terminals (not the
-    // general one everyone uses).
-    if (t.kind == "bounty") {
-        static constexpr std::array<std::string_view, 10> goods{
-            "Deathsticks", "Spice", "Glitterstim", "Ryll", "Blaster Parts", "Stolen Datapads", "Slicing Kits",
-            "Black-Market Bacta", "Imperial Rations", "Unlicensed Droid Parts"};
-        for (int i = 0; i < 2; ++i) {
-            // A drop point out in the dunes, 300 to 900 m off.
-            const double angle = random_unit() * 2 * std::numbers::pi;
-            const double dist = 300 + random_unit() * 600;
-            Vec3 p = world_.clamp(at + Vec3{std::cos(angle) * dist, 0, std::sin(angle) * dist});
-            p.y = world_.terrain().height_at(p.x, p.z);
-            Contract c;
-            c.kind = ContractKind::contraband;
-            c.profession = "smuggler";
-            c.target_name = "a drop point";
-            c.waypoint = p;
-            c.radius = 10;
-            const std::string_view cargo = goods[size_t(random_unit() * double(goods.size())) % goods.size()];
-            c.title = std::format("Contraband Run: {}", cargo);
-            c.description = std::format("Carry a crate of {} to the drop point at the waypoint, {} m off. "
-                                        "Someone may come looking for it on the way.",
-                                        cargo, int(std::lround(flat_distance(p, at) / 10) * 10));
-            c.reward = contract_reward(c.kind, 1, flat_distance(p, at));
-            c.xp = 180;
-            spec.offers.push_back(dressed(c));
-        }
-    }
-    if (spec.offers.empty()) notify(client.entity, "No contracts for you here right now");
-    ++spec.revision;
-    spec.sync_tick = 0;
+    if (client.job_offers.size() == before) client.offer_note = std::format("{} has no work for you right now.", t.name);
 }
 
-void GameServer::finish_wreck(Client& client, uint64_t contract) {
-    Contract* c = nullptr;
-    for (Contract& k : client.spec.contracts) {
-        if (k.kind == ContractKind::salvage_site && uint32_t(k.id) == uint32_t(contract)) c = &k;
+Job* GameServer::find_job(Client& client, std::string_view quest_id) {
+    const uint64_t id = job_of_quest(quest_id);
+    for (Job& j : client.jobs) {
+        if (id != 0 && j.id == id) return &j;
     }
-    if (c == nullptr || config_.crafting == nullptr) return;
+    return nullptr;
+}
+
+void GameServer::accept_job(Client& client, const std::string& quest_id) {
+    const auto it = std::find_if(client.job_offers.begin(), client.job_offers.end(),
+                                 [&](const Job& j) { return j.quest.id == quest_id; });
+    if (it == client.job_offers.end()) return;
+    if (quest_book_ != nullptr && !quest_book_->can_accept(it->quest, client.quests)) {
+        notify(client.entity, std::format("You can take at most {} missions at a time", max_active_missions));
+        return;
+    }
+    // Only those who have the profession may take its work (it must be learned, level 1).
+    if (config_.professions != nullptr && !it->profession.empty() &&
+        profession_standing(*config_.professions, client.professions, it->profession).trained < 1) {
+        const ProfessionDef* def = config_.professions->find(it->profession);
+        notify(client.entity, std::format("That's work for a trained {}", def ? def->name : it->profession));
+        return;
+    }
+    Job taken = *it;
+    if (taken.kind == JobKind::contraband) {
+        const int runs = int(std::count_if(client.jobs.begin(), client.jobs.end(),
+                                           [](const Job& j) { return j.kind == JobKind::contraband; }));
+        const int most = granted(client, "smuggler", "hidden_compartments") ? 2 : 1;
+        if (runs >= most) {
+            notify(client.entity, most == 1 ? "One package at a time (Hidden Compartments carries two)"
+                                            : "Two packages at a time");
+            return;
+        }
+    }
+    if (taken.kind == JobKind::pvp_mark) {
+        const Client* mark = find(taken.target_entity);
+        if (mark == nullptr || !mark->spec.bounty_flag) {
+            notify(client.entity, std::format("{} isn't open to bounty hunters any more", taken.target_name));
+            return;
+        }
+    }
+    if (taken.kind == JobKind::track) {
+        // The quarry, somewhere within 100 m of the waypoint.
+        const double angle = random_unit() * 2 * std::numbers::pi;
+        const double dist = random_unit() * 80.0;
+        Vec3 at = world_.clamp(taken.waypoint + Vec3{std::cos(angle) * dist, 0, std::sin(angle) * dist});
+        at.y = world_.terrain().height_at(at.x, at.z);
+        uint32_t quarry = on_spawn_quarry ? on_spawn_quarry(taken.target_name, at, taken.tier) : 0;
+        if (quarry == 0) {
+            NpcCombatSpec spec;
+            spec.actor_kind = 2;
+            spec.max_health = 150 * (2.0 + 0.5 * taken.tier);
+            quarry = add_combat_npc(taken.target_name, at, 0, 0, spec);
+        }
+        if (const Npc* n = find_npc(quarry)) {
+            taken.target_name = n->name;
+            taken.quest.steps[0].target = n->name;
+            taken.quest.steps[0].text = "Track down and kill " + n->name;
+        }
+        taken.target_entity = quarry;
+        bounty_marks_.push_back({client.entity, taken.id, {quarry}});
+    }
+    if (taken.kind == JobKind::salvage_site) {
+        // The wreck's guards, about it (a bounty gang's wits).
+        const Vec3 camp = taken.waypoint + Vec3{5, 0, 3};
+        std::vector<uint32_t> gang;
+        if (on_spawn_mark) gang = on_spawn_mark(taken.target_name, camp, taken.tier, taken.guards);
+        if (gang.empty()) {
+            NpcCombatSpec spec;
+            spec.actor_kind = 3;
+            for (int g = 0; g <= taken.guards; ++g) {
+                spec.max_health = 220 + 30 * taken.tier;
+                const Vec3 at = camp + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
+                gang.push_back(add_combat_npc(g == 0 ? taken.target_name : "Scavenger", at, 0, 0, spec));
+            }
+        }
+        taken.target_entity = gang.front();
+        taken.quest.steps[0].count = int(gang.size());
+        bounty_marks_.push_back({client.entity, taken.id, std::move(gang)});
+    }
+    if (taken.kind == JobKind::faction_destroy) {
+        // The other side's troopers, where it said.
+        const std::string enemy = taken.item == "imperial" ? "rebel" : "imperial";
+        std::vector<uint32_t> squad;
+        if (on_spawn_squad) squad = on_spawn_squad(enemy, taken.waypoint, taken.tier, taken.guards);
+        if (squad.empty()) {
+            NpcCombatSpec spec;
+            spec.actor_kind = 3;
+            for (int g = 0; g <= taken.guards; ++g) {
+                spec.max_health = 240 + 40 * taken.tier;
+                const Vec3 at = taken.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
+                squad.push_back(add_combat_npc(enemy == "rebel" ? "Rebel Trooper" : "Stormtrooper", at, 0, 0, spec));
+            }
+        }
+        taken.target_entity = squad.front();
+        taken.quest.steps[0].count = int(squad.size());
+        bounty_marks_.push_back({client.entity, taken.id, std::move(squad)});
+    }
+    if (taken.kind == JobKind::npc_mark) {
+        // Its outlaw and gang, where it said (the hub's population gives them wits).
+        std::vector<uint32_t> gang;
+        if (on_spawn_mark) gang = on_spawn_mark(taken.target_name, taken.waypoint, taken.tier, taken.guards);
+        if (gang.empty()) {
+            NpcCombatSpec spec;
+            spec.actor_kind = 3;
+            for (int g = 0; g <= taken.guards; ++g) {
+                spec.max_health = g == 0 ? 220 * (1.5 + 0.25 * taken.tier) : 220;
+                const Vec3 at = g == 0 ? taken.waypoint : taken.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)};
+                gang.push_back(add_combat_npc(g == 0 ? taken.target_name : "Outlaw", at, 0, 0, spec));
+            }
+        }
+        taken.target_entity = gang.front();
+        bounty_marks_.push_back({client.entity, taken.id, std::move(gang)});
+    }
+    client.job_offers.erase(it);
+    std::erase(client.offers, quest_id);
+    client.quests.push_back({taken.quest.id, 0, 0, false, 0});
+    notify(client.entity, std::format("{}: {}", taken.quest.title, taken.quest.steps.front().text));
+    client.jobs.push_back(std::move(taken));
+    ++client.quest_rev;
+    client.quest_sync_tick = 0;
+    quest_event(client, "mission");
+}
+
+void GameServer::end_job(Client& client, uint64_t id) {
+    std::erase_if(client.jobs, [&](const Job& j) { return j.id == id; });
+    const std::string quest_id = job_quest_id(id);
+    std::erase_if(client.quests, [&](const QuestProgress& p) { return p.id == quest_id; });
+    ++client.quest_rev;
+    client.quest_sync_tick = 0;
+}
+
+void GameServer::fail_job(Client& client, uint64_t id, std::string_view why) {
+    for (const Job& j : client.jobs) {
+        if (j.id == id) notify(client.entity, std::format("Mission failed: {} ({})", j.quest.title, why));
+    }
+    end_job(client, id);
+}
+
+void GameServer::abandon_job(Client& client, uint64_t id) {
+    for (const Job& j : client.jobs) {
+        if (j.id == id) notify(client.entity, "Mission abandoned: " + j.quest.title);
+    }
+    end_job(client, id);
+}
+
+void GameServer::use_job_object(Client& client, Job& job, int index) {
+    // A wreck mission's wreck: at it, its guards down, a licensed salvager.
+    if (job.kind != JobKind::salvage_site || index != 0 || client.life != Life::alive || conquest_) return;
+    if (job.step < 1) {
+        notify(client.entity, "Deal with the wreck's guards first");
+        return;
+    }
+    if (flat_distance(client.state.position, job.waypoint) > job.radius) {
+        notify(client.entity, "Get to the wreck first");
+        return;
+    }
+    if (config_.professions == nullptr || !licensed(*config_.professions, client.professions, "salvaging")) {
+        notify(client.entity, "Salvaging a wreck takes a Salvaging licence");
+        return;
+    }
+    if (!client.spec.channel.empty()) return;
+    client.spec.channel = std::string(wreck_channel);
+    client.spec.channel_target = uint32_t(job.id);
+    client.spec.channel_remaining = granted(client, "salvaging", "wreck_diver") ? wreck_salvage_time / 2 : wreck_salvage_time;
+    client.spec.channel_from = client.state.position;
+    notify(client.entity, "Salvaging the wreck: hold still");
+    ++client.spec.revision;
+    client.spec.sync_tick = 0;
+}
+
+void GameServer::finish_wreck(Client& client, uint64_t job_id) {
+    Job* j = nullptr;
+    for (Job& k : client.jobs) {
+        if (k.kind == JobKind::salvage_site && uint32_t(k.id) == uint32_t(job_id)) j = &k;
+    }
+    if (j == nullptr || config_.crafting == nullptr) return;
     // Alloy and electronics, a lot of them: more the harder the wreck (a Wreck Diver's 30% more).
-    double amount = double(gathered_amount(client, "salvaging", 14 + 8 * c->tier));
+    double amount = double(gathered_amount(client, "salvaging", 14 + 8 * j->tier));
     if (granted(client, "salvaging", "wreck_diver")) amount *= 1.3;
     std::string summary;
     bool first = true;
@@ -2798,7 +2856,7 @@ void GameServer::finish_wreck(Client& client, uint64_t contract) {
     client.crafting_sync_tick = 0;
     notify(client.entity, "Salvaged the wreck: " + summary);
     salvage_treasure(client);
-    c->progress = 1;  // (update_contracts pays it)
+    j->progress = 1;  // (update_jobs pays it)
 }
 
 void GameServer::earn_faction_standing(Client& client, const std::string& faction, int64_t points) {
@@ -2817,184 +2875,290 @@ void GameServer::earn_faction_standing(Client& client, const std::string& factio
 
 // Whether an item counts toward a crafting order or a supply run: its item,
 // held (not in a loadout), at the order's Mk and grade or better.
-bool GameServer::order_counts(const Client& client, const Contract& c, const ItemInstance& inst) const {
-    return inst.def_id == c.item && clamp_mark(inst.mark) >= c.min_mark && int(inst.grade) >= c.min_grade &&
+bool GameServer::order_counts(const Client& client, const Job& j, const ItemInstance& inst) const {
+    return inst.def_id == j.item && clamp_mark(inst.mark) >= j.min_mark && int(inst.grade) >= j.min_grade &&
            !item_equipped_in_loadouts(client.char_loadouts, inst.id);
 }
 
-void GameServer::update_contracts(Client& client) {
-    SpecialistState& spec = client.spec;
+// A finished job's pay: its credits (with the perks that add to them), its
+// profession's experience (a faction's orders: standing and the loadout's),
+// and its town's reputation. What it asked for is handed over.
+void GameServer::pay_job(Client& client, Job& j) {
+    int64_t reward = j.quest.reward.credits;
+    int64_t xp = j.quest.reward.experience;
+    switch (j.kind) {
+    case JobKind::contraband:
+        if (granted(client, "smuggler", "smooth_talker")) reward += reward / 2;
+        break;
+    case JobKind::gig:
+        if (granted(client, "entertainer", "encore")) reward += reward / 2;
+        break;
+    case JobKind::craft_order:
+    case JobKind::supply_run:
+    case JobKind::survey:
+    case JobKind::harvest:
+    case JobKind::salvage_site:
+        reward = order_pay(client, j.profession, reward);  // an artisan's order_pay perks
+        break;
+    case JobKind::pvp_mark: {
+        // What players put up on them, as it stands now: paid out, and gone.
+        reward = pvp_bounty_base + posted_on(j.target_name);
+        std::vector<PostedBounty> paid;
+        std::erase_if(posted_, [&](const PostedBounty& b) {
+            if (b.target != j.target_name) return false;
+            paid.push_back(b);
+            return true;
+        });
+        if (!paid.empty()) save_posted_bounties();
+        for (const PostedBounty& b : paid) {
+            for (Client& c : clients_) {
+                if (c.character == b.poster) notify(c.entity, std::format("{} collected your bounty on {}", client.name, b.target));
+            }
+        }
+        if (Client* mark = find(j.target_entity)) notify(mark->entity, std::format("{} collected the bounty on you", client.name));
+        break;
+    }
+    default:
+        break;
+    }
+    if ((j.kind == JobKind::npc_mark || j.kind == JobKind::pvp_mark || j.kind == JobKind::track) &&
+        granted(client, "bounty_hunter", "collector")) {  // Collector: half again
+        reward += reward / 2;
+        xp += xp / 2;
+    }
+    if ((j.kind == JobKind::craft_order || j.kind == JobKind::supply_run) && store_ != nullptr) {
+        // The order's items handed over (a stack only in part, if that's enough).
+        int left = int(j.needed);
+        for (const ItemInstance& inst : std::vector<ItemInstance>(client.items)) {
+            if (left <= 0) break;
+            if (!order_counts(client, j, inst)) continue;
+            const int q = std::max(1, inst.quantity);
+            if (q > left) {
+                store_->update_item_quantity(inst.id, q - left);
+                left = 0;
+            } else {
+                store_->remove_item(inst.id);
+                left -= q;
+            }
+        }
+        client.items = store_->list_items(client.character);
+        ++client.inventory_rev;
+        client.last_sync_tick = 0;
+    }
+    if (j.kind == JobKind::harvest) {
+        add_material(client.materials, j.item, -int64_t(j.needed));  // handed over
+        save_materials(client);
+        ++client.crafting_rev;
+        client.crafting_sync_tick = 0;
+    }
+    client.credits += reward;
+    save_economy(client);
+    std::string paid = std::format("+{} Cr", reward);
+    if (j.profession.empty()) {
+        // A faction mission's: standing with its side, and experience to the
+        // loadout's professions (a quest's way).
+        earn_faction_standing(client, j.item, faction_mission_points * std::max(1, j.tier));
+        award_xp(client.entity, xp);
+        paid += std::format(", +{} XP, {} standing", xp, j.item == "imperial" ? "Imperial" : "Rebel");
+    } else {
+        earn_specialist_xp(client, j.profession, xp);
+        const ProfessionDef* def = config_.professions ? config_.professions->find(j.profession) : nullptr;
+        paid += std::format(", +{} {} XP", xp, def ? def->name : j.profession);
+    }
+    for (const TownArea& town : towns_) {
+        if (town.id == j.town) earn_town_reputation(client, town, job_town_reputation);
+    }
+    notify(client.entity, std::format("Mission complete: {} ({})", j.quest.title, paid));
+    say(std::format("{} completed {}", client.name, j.quest.title));
+}
+
+void GameServer::update_jobs(Client& client) {
     const ProfessionBook* professions = config_.professions;
     bool changed = false;
-    for (auto it = spec.contracts.begin(); it != spec.contracts.end();) {
-        Contract& c = *it;
-        bool done = false, failed = false;
+    // How many of a job's spawned NPCs are down (by anyone's hand), of how many.
+    const auto down = [&](const Job& j) {
+        int fallen = 0, all = 0;
+        for (const BountyMark& m : bounty_marks_) {
+            if (m.job != j.id || m.hunter != client.entity) continue;
+            for (const uint32_t e : m.entities) {
+                const Npc* n = find_npc(e);
+                ++all;
+                fallen += n == nullptr || n->life != Life::alive ? 1 : 0;
+            }
+        }
+        return std::pair{fallen, all};
+    };
+    const auto set = [&](Job& j, int step, double progress) {
+        if (step != j.step) {
+            j.step = step;
+            changed = true;
+            if (size_t(step) < j.quest.steps.size()) notify(client.entity, j.quest.title + ": " + j.quest.steps[size_t(step)].text);
+        }
+        if (int(progress) != int(j.progress)) changed = true;
+        j.progress = progress;
+    };
+    std::vector<std::pair<uint64_t, std::string>> failed;  // (job, why)
+    std::vector<uint64_t> done_ids;
+    for (Job& j : client.jobs) {
+        bool done = false;
         std::string why;
-        if (specialist_clock_ > c.expires) {
-            failed = true;
-            why = "it expired";
-        } else if (c.kind == ContractKind::contraband) {
-            const double near = flat_distance(client.state.position, c.waypoint);
+        const bool alive = client.life == Life::alive;
+        const bool there = flat_distance(client.state.position, j.waypoint) <= j.radius;
+        switch (j.kind) {
+        case JobKind::contraband: {
+            const double near = flat_distance(client.state.position, j.waypoint);
             // Near the drop, pirates lie in wait (not for Hidden Compartments).
-            if (!c.ambushed && near <= 120 && client.life == Life::alive) {
-                c.ambushed = true;
+            if (!j.ambushed && near <= 120 && alive) {
+                j.ambushed = true;
                 if (!granted(client, "smuggler", "hidden_compartments")) {
                     const int tier = std::clamp(1 + specialist_level(client, "smuggler") / 25, 1, 5);
                     const std::string boss = "Pirate " + bounty_mark_name(random_unit(), random_unit());
                     std::vector<uint32_t> gang;
-                    if (on_spawn_mark) gang = on_spawn_mark(boss, c.waypoint, tier, 2);
+                    if (on_spawn_mark) gang = on_spawn_mark(boss, j.waypoint, tier, 2);
                     if (gang.empty()) {
                         NpcCombatSpec spec_npc;
                         spec_npc.actor_kind = 3;
                         spec_npc.max_health = 220;
                         for (int g = 0; g < 3; ++g) {
                             gang.push_back(add_combat_npc(g == 0 ? boss : "Pirate",
-                                                          c.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)},
+                                                          j.waypoint + Vec3{4.0 * std::cos(g * 2.1), 0, 4.0 * std::sin(g * 2.1)},
                                                           0, 0, spec_npc));
                         }
                     }
-                    bounty_marks_.push_back({client.entity, c.id, std::move(gang)});
+                    bounty_marks_.push_back({client.entity, j.id, std::move(gang)});
                     notify(client.entity, "Pirates wait at the drop");
                 }
             }
-            done = near <= c.radius && client.life == Life::alive;
-            if (done && granted(client, "smuggler", "smooth_talker")) c.reward += c.reward / 2;
-        } else if (c.kind == ContractKind::gig) {
-            done = c.progress >= c.needed;
-        } else if (c.kind == ContractKind::survey) {
-            done = c.progress >= c.needed - 1e-9 && client.life == Life::alive;  // (finish_extraction's)
-        } else if (c.kind == ContractKind::salvage_site) {
-            done = c.progress >= 1;  // (finish_wreck's)
-        } else if (c.kind == ContractKind::harvest) {
-            // Harvested since (harvest_remains counts it), held in the vault, and here.
-            int64_t held = 0;
-            for (const MaterialStack& m : client.materials) {
-                if (m.resource_id == c.item) held += m.amount;
+            done = near <= j.radius && alive;
+            break;
+        }
+        case JobKind::gig:
+            done = j.progress >= j.needed;  // (counted by the performance pulse)
+            break;
+        case JobKind::survey:
+            done = j.progress >= j.needed - 1e-9 && alive;  // (finish_extraction's)
+            break;
+        case JobKind::salvage_site:
+            if (j.step == 0) {
+                const auto [fallen, all] = down(j);
+                if (all > 0 && fallen >= all) {
+                    set(j, 1, 0);
+                } else {
+                    set(j, 0, fallen);
+                }
+            } else {
+                done = j.progress >= 1;  // (finish_wreck's)
             }
-            done = c.progress >= c.needed - 1e-9 && held >= int64_t(c.needed) && client.life == Life::alive &&
-                   flat_distance(client.state.position, c.waypoint) <= c.radius;
-        } else if (c.kind == ContractKind::faction_destroy) {
-            // Every trooper of its squad down (by anyone's hand).
-            bool any = false, standing = false;
-            for (const BountyMark& m : bounty_marks_) {
-                if (m.contract != c.id || m.hunter != client.entity) continue;
-                any = true;
-                for (const uint32_t e : m.entities) {
-                    const Npc* n = find_npc(e);
-                    standing = standing || (n != nullptr && n->life == Life::alive);
+            break;
+        case JobKind::harvest:
+            // Harvested since (harvest_remains counts it), then brought here, still held.
+            if (j.step == 0) {
+                if (j.progress >= j.needed - 1e-9) set(j, 1, j.progress);
+            } else {
+                int64_t held = 0;
+                for (const MaterialStack& m : client.materials) {
+                    if (m.resource_id == j.item) held += m.amount;
+                }
+                done = held >= int64_t(j.needed) && alive && there;
+                if (there && alive && held < int64_t(j.needed) && tick_ % 150 == client.entity % 150) {
+                    notify(client.entity, std::format("{}: you need {} on you", j.quest.title, int(j.needed)));
                 }
             }
-            done = any && !standing;
-        } else if (c.kind == ContractKind::faction_recon) {
+            break;
+        case JobKind::faction_destroy: {
+            // Every trooper of its squad down (by anyone's hand).
+            const auto [fallen, all] = down(j);
+            set(j, 0, fallen);
+            done = all > 0 && fallen >= all;
+            break;
+        }
+        case JobKind::faction_recon:
             // Held: ten seconds within its radius, alive (this runs every tenth tick).
-            if (client.life == Life::alive && flat_distance(client.state.position, c.waypoint) <= c.radius) {
-                c.progress = std::min(c.needed, c.progress + 10.0 / std::max(1.0, config_.tick_rate));
-                changed = true;
-            }
-            done = c.progress >= c.needed - 1e-9;
-        } else if (c.kind == ContractKind::faction_dispatch) {
-            done = client.life == Life::alive && flat_distance(client.state.position, c.waypoint) <= c.radius;
-        } else if (c.kind == ContractKind::craft_order || c.kind == ContractKind::supply_run) {
+            if (alive && there) set(j, 0, std::min(j.needed, j.progress + 10.0 / std::max(1.0, config_.tick_rate)));
+            done = j.progress >= j.needed - 1e-9;
+            break;
+        case JobKind::faction_dispatch:
+            done = alive && there;
+            break;
+        case JobKind::craft_order:
+        case JobKind::supply_run: {
             // How many of its item are held (not in a loadout; its Mk and grade
             // or better); handed in at the terminal (a supply run's: the far one).
             int have = 0;
             for (const ItemInstance& inst : client.items) {
-                if (order_counts(client, c, inst)) have += std::max(1, inst.quantity);
+                if (order_counts(client, j, inst)) have += std::max(1, inst.quantity);
             }
-            const double held = std::min(double(have), c.needed);
-            if (held != c.progress) {
-                c.progress = held;
-                changed = true;
-            }
-            done = have >= int(c.needed) && client.life == Life::alive &&
-                   flat_distance(client.state.position, c.waypoint) <= c.radius;
-        } else if (c.kind == ContractKind::track) {
+            set(j, 0, std::min(double(have), j.needed));
+            done = have >= int(j.needed) && alive && there;
+            break;
+        }
+        case JobKind::track: {
             // Done by the kill (specialist_kill); asleep out of sight it's still there.
-            const Npc* n = find_npc(c.target_entity);
-            if (n == nullptr || n->life != Life::alive) {
-                failed = true;
-                why = "someone else got to it";
-            }
-        } else {
-            const bool gone = c.kind == ContractKind::pvp_mark
-                                  ? find(c.target_entity) == nullptr
-                                  : (find_npc(c.target_entity) == nullptr || find_npc(c.target_entity)->life != Life::alive);
-            if (gone) {
-                failed = true;
-                why = "the mark is gone";
-            }
+            const Npc* n = find_npc(j.target_entity);
+            if (n == nullptr || n->life != Life::alive) why = "someone else got to it";
+            break;
+        }
+        case JobKind::npc_mark:
+        case JobKind::pvp_mark: {
+            const bool gone = j.kind == JobKind::pvp_mark
+                                  ? find(j.target_entity) == nullptr
+                                  : (find_npc(j.target_entity) == nullptr || find_npc(j.target_entity)->life != Life::alive);
+            if (gone) why = "the mark is gone";
+            break;
+        }
         }
         // Only those who have the profession may profit (it must be learned, level 1).
-        if (done && professions != nullptr && !c.profession.empty()) {
-            const ProfessionStanding st = profession_standing(*professions, client.professions, c.profession);
-            if (st.trained < 1) {
-                done = false;
-                failed = true;
-                const ProfessionDef* def = professions->find(c.profession);
-                why = std::format("you aren't a trained {}", def ? def->name : c.profession);
-            }
-        }
-        if (done && (c.kind == ContractKind::craft_order || c.kind == ContractKind::supply_run) && store_ != nullptr) {
-            // The order's items handed over (a stack only in part, if that's enough).
-            int left = int(c.needed);
-            for (const ItemInstance& inst : std::vector<ItemInstance>(client.items)) {
-                if (left <= 0) break;
-                if (!order_counts(client, c, inst)) continue;
-                const int q = std::max(1, inst.quantity);
-                if (q > left) {
-                    store_->update_item_quantity(inst.id, q - left);
-                    left = 0;
-                } else {
-                    store_->remove_item(inst.id);
-                    left -= q;
-                }
-            }
-            client.items = store_->list_items(client.character);
-            ++client.inventory_rev;
-            client.last_sync_tick = 0;
-        }
-        if (done && c.kind == ContractKind::gig && granted(client, "entertainer", "encore")) {
-            c.reward += c.reward / 2;  // an Encore's
-        }
-        if (done && c.kind == ContractKind::harvest) {
-            add_material(client.materials, c.item, -int64_t(c.needed));  // handed over
-            save_materials(client);
-            ++client.crafting_rev;
-            client.crafting_sync_tick = 0;
-        }
-        if (done && (c.kind == ContractKind::craft_order || c.kind == ContractKind::survey || c.kind == ContractKind::harvest ||
-                     c.kind == ContractKind::salvage_site || c.kind == ContractKind::supply_run)) {
-            c.reward = order_pay(client, c.profession, c.reward);  // an artisan's order_pay perks
+        if (done && professions != nullptr && !j.profession.empty() &&
+            profession_standing(*professions, client.professions, j.profession).trained < 1) {
+            done = false;
+            const ProfessionDef* def = professions->find(j.profession);
+            why = std::format("you aren't a trained {}", def ? def->name : j.profession);
         }
         if (done) {
-            client.credits += c.reward;
-            save_economy(client);
-            notify(client.entity, std::format("Contract complete: {} (+{} credits)", c.title, c.reward));
-            if (c.profession.empty()) {
-                // A faction mission's: standing with its side, and experience
-                // to the loadout's professions (a quest's way).
-                earn_faction_standing(client, c.item, faction_mission_points * std::max(1, c.tier));
-                award_xp(client.entity, c.xp);
-            } else {
-                earn_specialist_xp(client, c.profession, c.xp);
-            }
-            for (const TownArea& town : towns_) {
-                if (town.id == c.town) earn_town_reputation(client, town, contract_town_reputation);
-            }
-            it = spec.contracts.erase(it);
-            changed = true;
-        } else if (failed) {
-            notify(client.entity, std::format("Contract failed: {} ({})", c.title, why));
-            it = spec.contracts.erase(it);
-            changed = true;
-        } else {
-            ++it;
+            done_ids.push_back(j.id);
+        } else if (!why.empty()) {
+            failed.emplace_back(j.id, why);
         }
     }
-    if (changed || tick_ % 90 == 0) {
-        ++spec.revision;
-        spec.sync_tick = 0;
+    for (const uint64_t id : done_ids) {
+        const auto it = std::find_if(client.jobs.begin(), client.jobs.end(), [&](const Job& j) { return j.id == id; });
+        if (it == client.jobs.end()) continue;
+        pay_job(client, *it);
+        end_job(client, id);
     }
+    for (const auto& [id, why] : failed) fail_job(client, id, why);
+    if (changed) {
+        ++client.quest_rev;
+        client.quest_sync_tick = 0;
+    }
+}
+
+// A job as the quest log shows it (`taken`: from the journal, on its step;
+// else as offered). Its kill step's targets are the very NPCs it spawned.
+net::QuestInfo GameServer::describe_job(const Client& client, const Job& j, bool taken) const {
+    QuestProgress p{j.quest.id, j.step, 0, false, 0};
+    const QuestStep* step = size_t(j.step) < j.quest.steps.size() ? &j.quest.steps[size_t(j.step)] : nullptr;
+    if (step != nullptr && step->kind != QuestStepKind::use) {
+        p.count = j.kind == JobKind::survey ? (j.progress >= j.needed - 1e-9 ? 1 : 0) : int(j.progress);
+    }
+    net::QuestInfo info = describe_quest(client, j.quest, taken ? &p : nullptr);
+    if (j.kind == JobKind::pvp_mark) info.bounty_target = j.target_name;
+    if (step == nullptr || step->kind != QuestStepKind::kill) return info;
+    info.targets.clear();
+    if (taken) {
+        for (const BountyMark& m : bounty_marks_) {
+            if (m.job != j.id || m.hunter != client.entity) continue;
+            for (const uint32_t e : m.entities) {
+                const Npc* n = find_npc(e);
+                if (n != nullptr && n->life == Life::alive &&
+                    std::find(info.targets.begin(), info.targets.end(), n->name) == info.targets.end()) {
+                    info.targets.push_back(n->name);
+                }
+            }
+        }
+    }
+    if (info.targets.empty() && !j.target_name.empty()) info.targets.push_back(j.target_name);
+    return info;
 }
 
 // ---------------------------------------------------------------------------
@@ -3634,8 +3798,6 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         }
         changed();
         return;
-    case R::supply_contract:
-        return;  // (faction supply contracts are gone: docs/PROFESSIONS.md, Merchant)
     case R::set_companion_slot: {
         if (!world || client.loadout >= client.char_loadouts.size()) return;
         CharacterLoadout& cl = client.char_loadouts[client.loadout];
@@ -3772,13 +3934,8 @@ void GameServer::send_specialist_sync(Client& client) {
         sync.companion_slot = std::strtoull(client.char_loadouts[client.loadout].companion.c_str(), nullptr, 10);
     }
     sync.samples = spec.samples;
-    sync.contracts = spec.contracts;
-    for (Contract& c : sync.contracts) c.expires = std::max(0.0, c.expires - specialist_clock_);
     sync.slice_jobs = spec.slice_jobs;
     for (SliceJob& j : sync.slice_jobs) j.expires = std::max(0.0, j.expires - specialist_clock_);
-    sync.offers = spec.offers;
-    for (Contract& c : sync.offers) c.expires = std::max(0.0, c.expires - specialist_clock_);
-    sync.offer_source = spec.offer_source;
     sync.bazaar = spec.bazaar_view;
     for (const BazaarListing& l : bazaar_) {
         if (l.seller == client.character && client.character != 0) sync.my_listings.push_back(l);
@@ -3959,13 +4116,13 @@ void GameServer::update_spawn_points() {
 }
 
 void GameServer::update_bounties(double dt) {
-    // Marks whose contract is over (done, failed, abandoned, or their hunter
+    // Marks whose job is over (done, failed, abandoned, or their hunter
     // gone) leave the world: at once, or a dead outlaw after his body has lain a while.
     for (auto it = bounty_marks_.begin(); it != bounty_marks_.end();) {
         if (it->retire_in < 0) {
             const Client* hunter = find(it->hunter);
-            const bool held = hunter != nullptr && std::any_of(hunter->spec.contracts.begin(), hunter->spec.contracts.end(),
-                                                               [&](const Contract& c) { return c.id == it->contract; });
+            const bool held = hunter != nullptr && std::any_of(hunter->jobs.begin(), hunter->jobs.end(),
+                                                               [&](const Job& j) { return j.id == it->job; });
             if (!held) {
                 const Npc* outlaw = it->entities.empty() ? nullptr : find_npc(it->entities.front());
                 it->retire_in = outlaw != nullptr && outlaw->life != Life::alive ? 30.0 : 0.0;
@@ -4000,13 +4157,20 @@ void GameServer::update_bounties(double dt) {
     }
     // Bloodhound, in the world: marks within 150 m stay on the hunter's HUD.
     for (Client& c : clients_) {
-        if (c.life != Life::alive || c.spec.contracts.empty() || !granted(c, "bounty_hunter", "bloodhound")) continue;
-        for (Contract& k : c.spec.contracts) {
-            if ((k.kind != ContractKind::npc_mark && k.kind != ContractKind::pvp_mark) || k.target_entity == 0) continue;
+        if (c.life != Life::alive || c.jobs.empty() || !granted(c, "bounty_hunter", "bloodhound")) continue;
+        for (Job& k : c.jobs) {
+            if ((k.kind != JobKind::npc_mark && k.kind != JobKind::pvp_mark) || k.target_entity == 0) continue;
             std::optional<Vec3> p;
             if (const Client* o = find(k.target_entity)) p = o->state.position;
             else if (const Npc* n = find_npc(k.target_entity)) p = n->state.position;
             if (p && flat_distance(*p, c.state.position) <= 150.0) {
+                if (flat_distance(*p, k.waypoint) > 5.0) {  // (the quest's waypoint follows)
+                    for (QuestStep& step : k.quest.steps) {
+                        if (step.kind == QuestStepKind::kill) step.where = *p;
+                    }
+                    ++c.quest_rev;
+                    c.quest_sync_tick = 0;
+                }
                 k.waypoint = *p;
                 mark_entity(k.target_entity, -2, c.entity, 1.5, net::FieldMark::bounty);
             }

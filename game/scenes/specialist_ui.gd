@@ -409,9 +409,6 @@ func _fill_datapad(client: Object) -> void:
 				and (r["position"] as Vector3).distance_to(at) <= 10.0:
 			nearby.append(str(r["name"]))
 	_datapad.nearby = nearby
-	var terminal := _near(at, client.get_mission_terminals())
-	_datapad.terminal = terminal
-	_datapad.at_quartermaster = not _near(at, client.get_quartermasters()).is_empty()
 
 
 func _fill_bazaar(client: Object) -> void:

@@ -137,7 +137,7 @@ public:
     // What experience from everything but the open world's kills, the hits
     // taken there, and quests is multiplied by ([curve] Pace): the curve was
     // lengthened for the Legacy's levels to match ours (docs/LEGACY.md), and
-    // battles, missions, contracts and crafting keep the pace they had.
+    // battles, missions and crafting keep the pace they had.
     double xp_pace() const { return xp_pace_; }
     int level_for(int64_t xp) const;
 

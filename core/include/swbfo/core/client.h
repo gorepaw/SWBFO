@@ -170,7 +170,7 @@ public:
     double quests_age() const;
     // Our experience in each profession (ProfessionSync).
     const net::ProfessionSync& professions() const { return professions_; }
-    // Stage 12: our kit, effects, datapad, contracts and bazaar page
+    // Stage 12: our kit, effects, datapad and bazaar page
     // (SpecialistSync), what specialists have put in the field (each
     // snapshot's), and asking to do something with them.
     const net::SpecialistSync& specialist() const { return specialist_; }

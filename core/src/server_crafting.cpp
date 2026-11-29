@@ -404,11 +404,11 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
         add_material(client.materials, r->id, n);
         summary += std::format("{}{}x {}", summary.empty() ? "" : ", ", n, r->name);
         // An artisan terminal's harvest mission: this resource, harvested since it was taken.
-        for (Contract& c : client.spec.contracts) {
-            if (c.kind == ContractKind::harvest && c.item == r->id && c.progress < c.needed) {
-                c.progress = std::min(c.needed, c.progress + double(n));
-                ++client.spec.revision;
-                client.spec.sync_tick = 0;
+        for (Job& j : client.jobs) {
+            if (j.kind == JobKind::harvest && j.step == 0 && j.item == r->id && j.progress < j.needed) {
+                j.progress = std::min(j.needed, j.progress + double(n));
+                ++client.quest_rev;  // (its count in the log)
+                client.quest_sync_tick = 0;
             }
         }
     }
@@ -506,17 +506,17 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     notify(client.entity, std::format("Extracted {}x {} ({}% concentration){}", qty, res->name, int(conc * 100.0), extra));
     quest_event(client, "extract");
     // An artisan terminal's survey mission: this kind, rich enough, far enough out.
-    for (Contract& c : client.spec.contracts) {
-        if (c.kind != ContractKind::survey || c.item != resource_category_name(cat)) continue;
-        if (std::hypot(client.state.position.x - c.waypoint.x, client.state.position.z - c.waypoint.z) < c.radius) {
-            notify(client.entity, std::format("Too near the terminal for {}: {} m out at least", c.title, int(c.radius)));
+    for (Job& j : client.jobs) {
+        if (j.kind != JobKind::survey || j.item != resource_category_name(cat)) continue;
+        if (std::hypot(client.state.position.x - j.waypoint.x, client.state.position.z - j.waypoint.z) < j.radius) {
+            notify(client.entity, std::format("Too near the terminal for {}: {} m out at least", j.quest.title, int(j.radius)));
             continue;
         }
-        if (conc > c.progress) {
-            c.progress = conc;
-            ++client.spec.revision;
-            client.spec.sync_tick = 0;
+        if (conc < j.needed - 1e-9) {
+            notify(client.entity, std::format("Not rich enough for {}: {}% of {}%", j.quest.title, int(conc * 100.0),
+                                              int(std::lround(j.needed * 100))));
         }
+        j.progress = std::max(j.progress, conc);  // (update_jobs pays it once rich enough)
     }
 }
 

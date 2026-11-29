@@ -14,6 +14,7 @@
 #include "swbfo/core/items.h"
 #include "swbfo/core/loadout.h"
 #include "swbfo/core/profession.h"
+#include "swbfo/core/quest.h"
 #include "swbfo/core/vec3.h"
 
 namespace swbfo::core {
@@ -27,8 +28,8 @@ namespace swbfo::core {
 //   - timed effects: buffs and debuffs on characters (and the gear they make);
 //   - companions: tamed or hatched creatures and assembled droids, kept in a
 //     character's datapad, one fielded at a time, some rideable as mounts;
-//   - contracts: bounty marks, contraband runs, tracking jobs and gigs from
-//     mission terminals;
+//   - jobs: bounty marks, contraband runs, hunts, gigs, orders and faction
+//     missions from profession terminals, as quests;
 //   - the bazaar: player listings, fees and price history (Merchant);
 //   - slicing: permanent sidegrades on weapons and armor (Smuggler).
 
@@ -374,9 +375,13 @@ inline constexpr double companion_match_death_cooldown = 30;
 inline constexpr double companion_leash = 60;
 
 // ---------------------------------------------------------------------------
-// Contracts (mission terminals: bounty, general, scout, entertainer, artisan)
+// Terminal jobs (mission terminals: bounty, scout, entertainer, artisan,
+// imperial and rebel): missions made for the one who asked, taken into their
+// quest journal like a general terminal's (QuestBook::missions) and counted
+// with them. The server keeps each one's state here and plays its rules;
+// `quest` is how the offer, the quest log and the tracker show it.
 
-enum class ContractKind : uint8_t {
+enum class JobKind : uint8_t {
     npc_mark,    // kill a named outlaw (Bounty Hunter)
     pvp_mark,    // defeat a player who opted in to being hunted (Bounty Hunter)
     contraband,  // carry a package to a drop point in time (Smuggler)
@@ -392,38 +397,38 @@ enum class ContractKind : uint8_t {
     salvage_site, // a wreck at the waypoint, its guards down, salvaged there (Salvaging)
     supply_run,  // carry `needed` of a crafted item (`item`) to another town's terminal on the planet (the crafters)
 };
-std::string_view contract_kind_name(ContractKind kind);
-std::optional<ContractKind> contract_kind_from_name(std::string_view name);
 
-struct Contract {
+struct Job {
     uint64_t id = 0;
-    ContractKind kind = ContractKind::npc_mark;
-    std::string title;          // short: "Crafting Order: Muscle Shirt"
-    std::string description;    // the rest: how many, where, at what terms
+    JobKind kind = JobKind::npc_mark;
+    // As a quest: its title ("Crafting Order: Muscle Shirt"), summary, steps
+    // (what each asks, where, how many), credits and experience.
+    QuestDef quest;
     std::string target_name;    // the mark's, the creature's, the venue's
     uint32_t target_entity = 0; // an NPC or a player (0: a place)
     Vec3 waypoint;              // where (a mark's last known position, the drop point)
     double radius = 10;         // a place's: how near counts
-    int64_t reward = 0;         // credits
-    int64_t xp = 0;             // its profession's experience
-    double expires = 0;         // server seconds
-    double progress = 0;        // a gig's seconds performed so far
-    double needed = 0;          // ... and needed
-    std::string profession;     // whose experience it is
-    std::string item;           // a crafting order's item (its id); progress: how many are held
-    std::string town;           // (not sent) the town whose terminal offered it: its reputation's
-    // A bounty mark's (not sent): its tier and how many guards it has, for
-    // when it's spawned on accepting.
+    int step = 0;               // its quest step (a wreck's guards, then its salvage; a harvest, then its hand-in)
+    double progress = 0;        // seconds performed or held, items held, units harvested, a survey's best
+    double needed = 0;          // ... and needed (a survey's: the concentration)
+    std::string profession;     // whose experience it pays (empty: a faction's orders, the loadout's)
+    std::string item;           // a crafting order's item (its id), a survey's resource kind, a harvest's
+                                // resource; a faction job's side
+    std::string town;           // the town whose terminal offered it: its reputation's
+    // A mark's, a wreck's or a squad's: its tier and how many guards it has,
+    // for when it's spawned on accepting.
     int tier = 0;
     int guards = 0;
     bool ambushed = false;  // a contraband run's: its ambush has sprung
-    // A crafting order's (not sent): what counts, at least this Mk and grade
-    // (an ItemGrade); its title says so.
+    // A crafting order's: what counts, at least this Mk and grade (an
+    // ItemGrade); its title says so.
     int min_mark = 0;
     int min_grade = 0;
-
-    friend bool operator==(const Contract&, const Contract&) = default;
 };
+// A job's quest id ("mission:job:7": a mission, so the journal counts it
+// toward max_active_missions), and the job a quest id names (0: none).
+std::string job_quest_id(uint64_t id);
+uint64_t job_of_quest(std::string_view quest_id);
 
 // A mark's or a run's pay for its tier and how far it is (a crafting
 // order's: each item's, its tier its schematic's level / 25 + 1).
@@ -456,7 +461,13 @@ inline constexpr double big_game_health = 1000;
 inline constexpr double wreck_salvage_time = 10;
 inline constexpr double wreck_reach = 6;
 inline constexpr std::string_view wreck_channel = "salvage_site";
-int64_t contract_reward(ContractKind kind, int tier, double distance);
+// The wreck, as its quest step's object: the first of these looks the
+// planet's city export has (no one wreck stands on every planet), else a marker.
+inline constexpr std::string_view wreck_looks =
+    "object/static/structure/general/shared_lucky_despot_debris_sm_engine.iff;"
+    "object/static/structure/general/shared_debris_deathstar_large_tube.iff;"
+    "object/static/structure/tatooine/shared_debris_tatt_crate_metal_1.iff";
+int64_t job_reward(JobKind kind, int tier, double distance);
 
 // A bounty a player put up on an opted-in player (docs/PROFESSIONS.md,
 // Bounty Hunter): held until a hunter collects it (on top of the base pay),
@@ -478,9 +489,6 @@ std::string quarry_name(double roll);
 inline constexpr int64_t min_posted_bounty = 500;
 std::string format_posted_bounties(std::span<const PostedBounty> bounties);
 std::vector<PostedBounty> parse_posted_bounties(std::string_view text);
-// How many contracts a character may hold at once.
-inline constexpr size_t max_contracts = 5;
-inline constexpr double contract_lifetime = 1800;  // seconds
 
 // ---------------------------------------------------------------------------
 // The bazaar (Merchant)
@@ -650,7 +658,7 @@ struct ActiveCompanion {
 };
 
 // A character's Stage 12 state on the server: its kit's cooldowns, the
-// effects on it, its datapad, samples, contracts and offers.
+// effects on it, its datapad and samples.
 // A slice another player asked of a Smuggler (docs/PROFESSIONS.md): their
 // item, the slice, and the fee they'll pay on it being done.
 struct SliceJob {
@@ -681,9 +689,6 @@ struct SpecialistState {
     uint64_t second_companion = 0;   // a second fielded at once (a Creature Handler's The Pack; 0: none)
     uint32_t second_entity = 0;
     double companion_cooldown = 0;   // seconds until another can be fielded
-    std::vector<Contract> contracts;  // accepted
-    std::vector<Contract> offers;     // what the last terminal offered
-    std::string offer_source;
     bool performing = false;
     double perform_pulse = 0;
     // Inspiration (docs/PROFESSIONS.md): what's built, what the character

@@ -132,43 +132,43 @@ Every one starts at **1**: either level-1 perk is its licence (gather, or craft 
 
 #### Surveying
 
-A licence at 1; no buttons. Survey missions come from artisan terminals (`ContractKind::survey`): a resource kind at a concentration that climbs with the surveyor's level (45% at tier 1 up to 85%), extracted 300 m or more from the terminal (`survey_mission_distance`).
+A licence at 1; no buttons. Survey missions come from artisan terminals (`JobKind::survey`): a resource kind at a concentration that climbs with the surveyor's level (45% at tier 1 up to 85%), extracted 300 m or more from the terminal (`survey_mission_distance`).
 
 | Level | A | B |
 |---|---|---|
 | 1 | **Prospector's Scanner**: 15% more per extraction (`yield`) | **Quick Extraction**: extracting takes 4 s, not 6 (`extract_time_for`) |
 | 25 | **Rich Veins**: 30% more at 60% concentration or richer | **Close Spacing**: ground worked out for 10 m, not 25 |
-| 45 | **Twin Seams**: 15% chance of a double haul | **Survey Contracts**: survey missions pay 50% more (`order_pay`) |
+| 45 | **Twin Seams**: 15% chance of a double haul | **Survey Missions**: survey missions pay 50% more (`order_pay`) |
 | 65 | **Core Sample**: a quarter as much again of the richest other resource there | **Seasoned Prospector**: 25% more Surveying experience |
 | 85 | **Mother Lode**: double at 80% concentration or richer | **Rare Finds**: one extraction in 20 turns up a few of the finest-quality resource of its kind on the planet |
 
 #### Foraging
 
-A licence at 1; no buttons. Artisan terminals offer a flora survey (as Surveying's) and a harvest mission (`ContractKind::harvest`): so many units of one organic, counted only as they're harvested after taking it (`harvest_remains`), handed in from the vault at the terminal.
+A licence at 1; no buttons. Artisan terminals offer a flora survey (as Surveying's) and a harvest mission (`JobKind::harvest`): so many units of one organic, counted only as they're harvested after taking it (`harvest_remains`), handed in from the vault at the terminal.
 
 | Level | A | B |
 |---|---|---|
 | 1 | **Field Skinning**: 15% more per harvest and flora extraction (`yield`) | **Quick Hands**: flora extraction 4 s, flora ground worked out for 10 m |
 | 25 | **Big Game**: twice from a body of 1,000 health or more (`big_game_health`) | **Full Carcass**: hide, meat and bone from every body, half of each |
-| 45 | **Bountiful Harvest**: 15% chance of a double haul | **Harvest Contracts**: harvest and flora survey missions pay 50% more (`order_pay`) |
+| 45 | **Bountiful Harvest**: 15% chance of a double haul | **Harvest Missions**: harvest and flora survey missions pay 50% more (`order_pay`) |
 | 65 | **Lush Patches**: 30% more flora at 60% concentration or richer | **Seasoned Forager**: 25% more Foraging experience |
 | 85 | **Field Dresser**: creatures you kill harvested where they fall | **Plentiful Land**: double the flora at 80% concentration or richer |
 
 #### Salvaging
 
-A licence at 1; no buttons. A humanoid's body (a bandit, a trooper: an NPC of actor kind 3) is Salvaging's, a creature's Foraging's, whatever it's called. Breaking an item down stays flat for everyone (6 alloy, 3 from junk). Artisan terminals offer wreck missions (`ContractKind::salvage_site`): a wreck out in the wilds, a named gang guarding it; with them down, 10 s salvaging at it (`SpecialistRequest::salvage_site`, a channel) gives a large haul. The wreck is a usable object like a quest's (`_usable_objects` in hub_ui.gd): the first of `WRECK_LOOKS` the planet's city export has, used with the interact key.
+A licence at 1; no buttons. A humanoid's body (a bandit, a trooper: an NPC of actor kind 3) is Salvaging's, a creature's Foraging's, whatever it's called. Breaking an item down stays flat for everyone (6 alloy, 3 from junk). Artisan terminals offer wreck missions (`JobKind::salvage_site`): a wreck out in the wilds, a named gang guarding it; with them down, 10 s salvaging at it (`SpecialistRequest::salvage_site`, a channel) gives a large haul. The wreck is a usable object like a quest's (`_usable_objects` in hub_ui.gd): the first of `WRECK_LOOKS` the planet's city export has, used with the interact key.
 
 | Level | A | B |
 |---|---|---|
 | 1 | **Scrapper**: 15% more per salvage (`yield`) | **Tinkerer**: breaking an item down gives back the modules crafted into it |
 | 25 | **Reclaimer**: breaking down, +15% a Mk, Fine ×1.5, Exceptional ×2 | **Circuit Recovery**: weapons, shields and droid parts give electronics too |
-| 45 | **Spare Parts**: 15% chance of a double haul | **Salvage Contracts**: wreck missions pay 50% more (`order_pay`) |
+| 45 | **Spare Parts**: 15% chance of a double haul | **Wreck Missions**: wreck missions pay 50% more (`order_pay`) |
 | 65 | **Wreck Diver**: a wreck in 5 s, 30% more from it | **Seasoned Salvager**: 25% more Salvaging experience |
 | 85 | **Battlefield Scavenger**: humanoids you kill salvaged where they fall | **Treasure in the Trash**: one salvage in 10 turns up a crafting module |
 
 #### Weaponsmith
 
-A licence at 1; no buttons. Artisan terminals take Weaponsmith crafting orders (a weapon's sometimes at a Mk, up to the crafter's own top, or Fine or better, for more pay) and offer supply runs (`ContractKind::supply_run`): a few of an item carried to another town's artisan terminal on the planet, or a weapon to a faction terminal whose side doesn't hate you, paid by the distance and handed over on arrival. The crafting keys below are generic (in `perk_bonus`), for the other crafters to share.
+A licence at 1; no buttons. Artisan terminals take Weaponsmith crafting orders (a weapon's sometimes at a Mk, up to the crafter's own top, or Fine or better, for more pay) and offer supply runs (`JobKind::supply_run`): a few of an item carried to another town's artisan terminal on the planet, or a weapon to a faction terminal whose side doesn't hate you, paid by the distance and handed over on arrival. The crafting keys below are generic (in `perk_bonus`), for the other crafters to share.
 
 | Level | A | B |
 |---|---|---|

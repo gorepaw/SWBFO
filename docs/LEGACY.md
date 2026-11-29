@@ -72,7 +72,7 @@ Nym's Themepark is **not** part of it (only swgr.org links them). Part 18 needs 
 
 - **Ids:** `legacy_<part>_<slug>`, e.g. `legacy_1_a_speeder_for_me`. Jabba's are `jabba_<n>_<slug>`.
 - **Levels:** Galaxies' level goes into `Level` unchanged: its levels are ours (decided 2026-11-28). The profession curve was lengthened 8x for that (`professions.ini` `[curve]`: Base 800, PerLevel 120, 661,320 to level 100). Doing every Tatooine and Naboo quest (Galaxies 1-28, one branch of each choice) with the kills they ask for comes to about combat level 28; the first levels lag a little behind, which missions and the rest make up.
-  - Everything but the open world's kills, the hits taken there, and quests is multiplied by `Pace = 8` (`ProfessionBook::xp_pace`), so battles, missions, contracts, crafting, salvaging, merchant and pilot experience keep the pace they had. Saved characters' profession experience was multiplied by 8 (database schema 11), so everyone kept their levels.
+  - Everything but the open world's kills, the hits taken there, and quests is multiplied by `Pace = 8` (`ProfessionBook::xp_pace`), so battles, missions, crafting, salvaging, merchant and pilot experience keep the pace they had. Saved characters' profession experience was multiplied by 8 (database schema 11), so everyone kept their levels.
 - **Rewards:**
   - Credits come from the guide.
   - XP is a fifth of the guide's (on the 8x curve, about the quests' own levels).

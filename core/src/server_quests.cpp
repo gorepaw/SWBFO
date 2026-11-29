@@ -255,13 +255,7 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
     if (changed) {
         ++client.quest_rev;
         client.quest_sync_tick = 0;
-        if (store_ != nullptr && client.character != 0) {
-            try {
-                store_->save_quests(client.character, client.quests);
-            } catch (const std::exception& error) {
-                say(std::format("quest save error for {}: {}", client.name, error.what()));
-            }
-        }
+        save_journal(client);
     }
     if (!notes.empty()) {
         // The newest few, newest last (a notice is one line).
@@ -270,6 +264,19 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             text += (text.empty() ? "" : "  |  ") + notes[i];
         }
         notify(client.entity, text);
+    }
+}
+
+void GameServer::save_journal(Client& client) {
+    if (store_ == nullptr || client.character == 0) return;
+    std::vector<QuestProgress> kept;
+    for (const QuestProgress& p : client.quests) {
+        if (job_of_quest(p.id) == 0) kept.push_back(p);
+    }
+    try {
+        store_->save_quests(client.character, kept);
+    } catch (const std::exception& error) {
+        say(std::format("quest save error for {}: {}", client.name, error.what()));
     }
 }
 
@@ -418,16 +425,16 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         const net::MissionTerminal& terminal = mission_terminals_[request.target];
         if (flat_distance(terminal.position, client.state.position) > terminal.radius + 1.5) return;
         client.offers.clear();
+        client.job_offers.clear();
+        client.offer_note.clear();
         if (terminal.kind.empty() || terminal.kind == "general") {
             for (const QuestDef* def :
                  quest_book_->missions(tick_ / config_.tick_rate, client.quests, 6, &terminal.position)) {
                 client.offers.push_back(def->id);
             }
-            client.offer_note.clear();
         } else {
-            // A profession's terminal: its contracts (SpecialistRequest
-            // contracts, which the client asks for with this) are its work.
-            client.offer_note = std::format("{} has no contracts for you right now.", terminal.name);
+            // A profession's terminal: jobs made for whoever asks.
+            offer_jobs(client, terminal);
         }
         client.offer_source = terminal.name;
         ++client.offer_serial;
@@ -437,6 +444,10 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
     }
     case net::QuestRequest::accept: {
         if (std::find(client.offers.begin(), client.offers.end(), request.quest_id) == client.offers.end()) return;
+        if (job_of_quest(request.quest_id) != 0) {
+            accept_job(client, request.quest_id);
+            break;
+        }
         const QuestDef* def = quest_book_->find(request.quest_id);
         if (def == nullptr || !quest_book_->can_accept(*def, client.quests)) {
             notify(client.entity, def && def->mission ? std::format("You can take at most {} missions at a time",
@@ -450,6 +461,10 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         break;
     }
     case net::QuestRequest::abandon: {
+        if (const Job* job = find_job(client, request.quest_id)) {
+            abandon_job(client, job->id);
+            break;
+        }
         const QuestDef* def = quest_book_->find(request.quest_id);
         QuestEffects effects = quest_book_->abandon(client.quests, request.quest_id);
         if (def != nullptr && effects.changed) {
@@ -473,6 +488,10 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
     }
     case net::QuestRequest::use: {
         if (client.life != Life::alive) return;
+        if (Job* job = find_job(client, request.quest_id)) {
+            use_job_object(client, *job, int(request.target));
+            break;
+        }
         apply_quests(client, quest_book_->on_use(client.quests, request.quest_id, int(request.target),
                                                  client.state.position));
         break;
@@ -701,6 +720,12 @@ void GameServer::send_quest_sync(Client& client) {
     sync.revision = client.quest_rev;
     if (quest_book_ != nullptr) {
         for (const QuestProgress& progress : client.quests) {
+            if (const uint64_t job = job_of_quest(progress.id); job != 0) {
+                for (const Job& j : client.jobs) {
+                    if (j.id == job) sync.active.push_back(describe_job(client, j, true));
+                }
+                continue;
+            }
             const QuestDef* def = quest_book_->find(progress.id);
             if (def == nullptr) continue;
             if (progress.done) {
@@ -710,7 +735,11 @@ void GameServer::send_quest_sync(Client& client) {
             }
         }
         for (const std::string& id : client.offers) {
-            if (const QuestDef* def = quest_book_->find(id)) {
+            if (job_of_quest(id) != 0) {
+                for (const Job& j : client.job_offers) {
+                    if (j.quest.id == id) sync.offers.push_back(describe_job(client, j, false));
+                }
+            } else if (const QuestDef* def = quest_book_->find(id)) {
                 sync.offers.push_back(describe_quest(client, *def, nullptr));
             }
         }

@@ -58,14 +58,6 @@ const TARGET_HOLO_ID := 1 << 40  # practice targets' hologram ids, past any enti
 
 # Stage 11: `mode` is the game mode id wanted ("conquest", "ctf", "1flag",
 # "hunt", "xl", "any"; "assault" at a Space Terminal); "" when leaving.
-# A wreck mission's wreck (Salvaging): the first of these the planet's city
-# export has (no one wreck stands in every planet's), else a marker.
-const WRECK_LOOKS := "object/static/structure/general/shared_lucky_despot_debris_sm_engine.iff;" + \
-		"object/static/structure/general/shared_debris_deathstar_large_tube.iff;" + \
-		"object/static/structure/tatooine/shared_debris_tatt_crate_metal_1.iff"
-const SALVAGE_SITE := 32  # SpecialistRequest::salvage_site
-const CONTRACTS := 12  # SpecialistRequest::contracts: a terminal's
-
 signal queue_requested(side: int, mode: String)
 signal item_bought(def_id: String, use_fp: bool)
 signal loadout_saved(slot_index: int, loadout: Dictionary)
@@ -80,6 +72,7 @@ signal quest_accepted(id: String)
 signal quest_abandoned(id: String)
 signal reward_chosen(id: String, index: int)
 signal quest_skipped(id: String)
+signal bounty_posted(target: String, amount: int)
 signal corpse_harvested(corpse_entity: int)
 signal craft_requested(schematic_id: String, resource_ids: PackedStringArray, enhancement_ids: PackedInt64Array, exp_quality_pct: int, batch_count: int, mark: int)
 signal dye_requested(item_id: int, dye: String)
@@ -217,8 +210,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_quest_screen = QuestScreen.new(art)
 	_quest_screen.visible = false
 	_quest_screen.quest_accepted.connect(func(id: String) -> void:
-		if not id.begins_with("contract:"):  # (a contract's in the datapad, not the log)
-			_tracked = id
+		_tracked = id
 		quest_accepted.emit(id)
 		# A person's quest taken, the talk's done (one of theirs at a time);
 		# a terminal's list stays for more missions.
@@ -227,6 +219,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_quest_screen.quest_abandoned.connect(func(id: String) -> void: quest_abandoned.emit(id))
 	_quest_screen.reward_chosen.connect(func(id: String, index: int) -> void: reward_chosen.emit(id, index))
 	_quest_screen.quest_skipped.connect(func(id: String) -> void: quest_skipped.emit(id))
+	_quest_screen.bounty_posted.connect(func(target: String, amount: int) -> void: bounty_posted.emit(target, amount))
 	_quest_screen.quest_tracked.connect(func(id: String) -> void:
 		_tracked = id
 		_quest_screen.tracked = id
@@ -367,10 +360,7 @@ func try_open_terminal(client: Object) -> bool:
 	var aimed := _aim_pick(client, picks)
 	var quest_object: Dictionary = picks["quest_object"] if aimed == "quest_object" else {}
 	if not quest_object.is_empty():
-		if quest_object.has("contract_id"):
-			client.specialist(SALVAGE_SITE, "", 0, Vector3.ZERO, int(quest_object["contract_id"]), 0, "")
-		else:
-			client.use_quest_object(str(quest_object["quest_id"]), int(quest_object["index"]))
+		client.use_quest_object(str(quest_object["quest_id"]), int(quest_object["index"]))
 		return false  # what it did comes back as a notice
 	# A quest's item, used on the one it's for (the override chip on the
 	# load lifter): instead of talking to them.
@@ -460,11 +450,9 @@ func try_open_terminal(client: Object) -> bool:
 		return true
 	var mission_terminal: Dictionary = picks["terminal"] if aimed == "terminal" else {}
 	if _quest_screen != null and not mission_terminal.is_empty():
+		# Its missions: a general terminal's lairs and camps, a profession
+		# terminal's jobs (bounties, hunts, gigs, orders, faction orders).
 		client.use_mission_terminal(int(mission_terminal["index"]))
-		# Its professions' contracts too (a bounty, scout, entertainer or
-		# artisan terminal's; a general one's contraband runs), listed with
-		# its missions.
-		client.specialist(CONTRACTS, "", int(mission_terminal["index"]), Vector3.ZERO, 0, 0, "")
 		_await_offers(client, str(mission_terminal["name"]))
 		_offers_from_person = false
 		return true
@@ -993,10 +981,9 @@ func at_quest_npc(client: Object) -> Dictionary:
 
 
 # What can be used where it stands: our quests' objects (a use step's, with
-# the quest's id and the object's index) and our wreck missions' wrecks
-# (Salvaging, with the contract's id). Each with a key, a name, a look (or
-# looks, ;-separated, the first the planet's export has), a position, whether
-# that has a height, and the reach.
+# the quest's id and the object's index; a wreck mission's wreck is one).
+# Each with a key, a name, a look (or looks, ;-separated, the first the
+# planet's export has), a position, whether that has a height, and the reach.
 func _usable_objects(client: Object) -> Array:
 	var out: Array = []
 	for q: Dictionary in client.get_quests().get("active", []):
@@ -1008,12 +995,6 @@ func _usable_objects(client: Object) -> Array:
 			var spot: Vector3 = o["position"]
 			entry["key"] = "%s:%d@%.0f,%.0f" % [str(q["id"]), int(o["index"]), spot.x, spot.z]
 			out.append(entry)
-	for c: Dictionary in (client.get_specialist() as Dictionary).get("contracts", []):
-		if str(c.get("kind", "")) != "salvage_site":
-			continue
-		out.append({"key": "wreck:%d" % int(c["id"]), "name": "wreck", "look": WRECK_LOOKS,
-				"position": c["waypoint"], "has_height": false, "reach": float(c.get("radius", 6.0)),
-				"contract_id": int(c["id"])})
 	return out
 
 
@@ -1138,42 +1119,12 @@ func _sync_quests(client: Object) -> Dictionary:
 				if offers.is_empty() and note == "__completed__":
 					close_all_screens()
 					return quests
-				# The terminal's contracts after its missions (the specialist
-				# state's offers, once they're this terminal's).
-				var spec: Dictionary = client.get_specialist()
-				if str(spec.get("offer_source", "")) != "" \
-						and str(spec.get("offer_source", "")) == str(quests.get("offer_source", "")):
-					offers = offers.duplicate()
-					for c: Dictionary in spec.get("offers", []):
-						offers.append(_contract_offer(c, str(spec["offer_source"])))
 				_quest_screen.offers = offers
 				_quest_screen.offer_note = note
 				_quest_screen.source = str(quests.get("offer_source", _quest_screen.source))
 		if _quest_screen.visible:
 			_quest_screen.queue_redraw()
 	return quests
-
-
-# A contract on offer, as the quest screen lists offers.
-func _contract_offer(c: Dictionary, source: String) -> Dictionary:
-	var profession := str(c.get("profession", ""))
-	var kind := str(c.get("kind", ""))
-	var description := str(c.get("description", ""))
-	var summary := ("A contract for a %s: it pays in %s experience." % [profession.replace("_", " "),
-			profession.replace("_", " ").capitalize()]) if profession != "" \
-			else ("Faction orders: they pay in standing." if kind.begins_with("faction_") else "A contract.")
-	summary += " It runs %d minutes once taken, and shows in your datapad's Contracts." \
-			% ceili(float(c.get("expires_in", 0.0)) / 60.0)
-	if description != "":
-		summary = description + "\n\n" + summary
-	var out := {"id": "contract:%d" % int(c["id"]), "title": str(c.get("title", "Contract")), "giver": source,
-			"summary": summary, "steps": [description if description != "" else str(c.get("title", ""))],
-			"credits": int(c.get("reward", 0)),
-			"experience": int(c.get("xp", 0)), "level": _quest_screen.combat_level, "contract": true}
-	var at: Vector3 = c.get("waypoint", Vector3.ZERO)
-	if at != Vector3.ZERO:
-		out["waypoint"] = at
-	return out
 
 
 func tracked_quest(client: Object) -> Dictionary:
@@ -2232,8 +2183,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	if aimed != "corpse": corpse = {}
 	var tip := ""
 	if not quest_object.is_empty():
-		tip = ("Press %s to salvage the wreck" % _key_name("interact")) if quest_object.has("contract_id") \
-				else "Press %s to use the %s" % [_key_name("interact"), quest_object["name"]]
+		tip = "Press %s to use the %s" % [_key_name("interact"), quest_object["name"]]
 	elif not apply.is_empty():
 		tip = "Press %s to use the %s on %s" % [_key_name("interact"), apply["item"], apply["name"]]
 	elif not lift.is_empty():

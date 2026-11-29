@@ -45,9 +45,6 @@ func _initialize() -> void:
 				"health": 1.1, "damage": 1.1, "speed": 1.0, "modules": PackedStringArray(["dmod_blaster"]), "mount": false}],
 		"active_companion": 1, "companion_entity": 9, "companion_cooldown": 0.0, "companion_mode": 0, "companion_slot": 2,
 		"samples": [{"id": 4, "template": "dewback", "quality": 0.7}],
-		"contracts": [{"id": 5, "kind": "track", "title": "Track: a worrt", "reward": 120, "expires_in": 600.0,
-				"progress": 0.0, "needed": 0.0, "profession": "ranger"}],
-		"offers": [], "offer_source": "",
 		"bazaar": [{"id": 8, "seller": "Gubb", "shop": "Gubb's Shop", "def_id": "wp_rifle_e11", "grade": 1,
 				"custom_name": "", "price": 900}],
 		"my_listings": [], "prices": [{"def_id": "wp_rifle_e11", "count": 2, "low": 800, "high": 1000, "average": 900, "last": 1000}],
@@ -71,7 +68,6 @@ func _initialize() -> void:
 		pad.items = items
 		pad.catalog = catalog
 		pad.levels = {"creature_handler": 60, "droid_engineer": 80, "smuggler": 100, "bio_engineer": 90}
-		pad.terminal = {"index": 0, "kind": "bounty", "name": "Bounty Mission Terminal"}
 		layer.add_child(pad)
 		pad.open_datapad(tab)
 		_screens.append(pad)

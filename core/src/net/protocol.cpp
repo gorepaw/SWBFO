@@ -117,6 +117,7 @@ void put_quest(ByteWriter& out, const QuestInfo& q) {
         put_vec3(out, q.course[i]);
     }
     out.put_string(q.apply_item);
+    out.put_string(q.bounty_target);
 }
 
 QuestInfo get_quest(ByteReader& in) {
@@ -182,6 +183,7 @@ QuestInfo get_quest(ByteReader& in) {
         q.course.push_back(get_vec3(in));
     }
     q.apply_item = in.get_string();
+    q.bounty_target = in.get_string();
     return q;
 }
 
@@ -879,46 +881,6 @@ CompanionRecord get_companion(ByteReader& in) {
     return r;
 }
 
-void put_contract(ByteWriter& out, const Contract& c) {
-    out.put(c.id);
-    out.put(uint8_t(c.kind));
-    out.put_string(c.title);
-    out.put_string(c.description);
-    out.put_string(c.target_name);
-    out.put(c.target_entity);
-    put_vec3(out, c.waypoint);
-    out.put(float(c.radius));
-    out.put(c.reward);
-    out.put(c.xp);
-    out.put(float(c.expires));
-    out.put(float(c.progress));
-    out.put(float(c.needed));
-    out.put_string(c.profession);
-    out.put_string(c.item);
-}
-
-Contract get_contract(ByteReader& in) {
-    Contract c;
-    c.id = in.get<uint64_t>();
-    const uint8_t kind = in.get<uint8_t>();
-    if (kind > uint8_t(ContractKind::supply_run)) throw PacketError("bad contract kind");
-    c.kind = ContractKind(kind);
-    c.title = in.get_string();
-    c.description = in.get_string();
-    c.target_name = in.get_string();
-    c.target_entity = in.get<uint32_t>();
-    c.waypoint = get_vec3(in);
-    c.radius = in.get<float>();
-    c.reward = in.get<int64_t>();
-    c.xp = in.get<int64_t>();
-    c.expires = in.get<float>();
-    c.progress = in.get<float>();
-    c.needed = in.get<float>();
-    c.profession = in.get_string();
-    c.item = in.get_string();
-    return c;
-}
-
 void put_listing(ByteWriter& out, const BazaarListing& l) {
     out.put(l.id);
     out.put(l.seller);
@@ -1583,11 +1545,6 @@ struct Encoder {
             out.put_string(m.samples[i].template_id);
             out.put(float(m.samples[i].quality));
         }
-        out.put(uint8_t(std::min<size_t>(m.contracts.size(), 16)));
-        for (size_t i = 0; i < m.contracts.size() && i < 16; ++i) put_contract(out, m.contracts[i]);
-        out.put(uint8_t(std::min<size_t>(m.offers.size(), 16)));
-        for (size_t i = 0; i < m.offers.size() && i < 16; ++i) put_contract(out, m.offers[i]);
-        out.put_string(m.offer_source);
         out.put(uint8_t(std::min<size_t>(m.bazaar.size(), 40)));
         for (size_t i = 0; i < m.bazaar.size() && i < 40; ++i) put_listing(out, m.bazaar[i]);
         out.put(uint8_t(std::min<size_t>(m.my_listings.size(), 40)));
@@ -2279,7 +2236,7 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::specialist_request: {
         SpecialistRequest m;
         m.action = in.get<uint8_t>();
-        if (m.action > uint8_t(SpecialistRequest::salvage_site)) throw PacketError("bad specialist action");
+        if (m.action > uint8_t(SpecialistRequest::refit_droid)) throw PacketError("bad specialist action");
         m.id = in.get_string();
         m.target = in.get<uint32_t>();
         m.position = get_vec3(in);
@@ -2330,13 +2287,6 @@ Message decode(std::span<const uint8_t> packet) {
             d.quality = in.get<float>();
             m.samples.push_back(std::move(d));
         }
-        const size_t kn = in.get<uint8_t>();
-        if (kn > 16) throw PacketError("too many contracts");
-        for (size_t i = 0; i < kn; ++i) m.contracts.push_back(get_contract(in));
-        const size_t on = in.get<uint8_t>();
-        if (on > 16) throw PacketError("too many contract offers");
-        for (size_t i = 0; i < on; ++i) m.offers.push_back(get_contract(in));
-        m.offer_source = in.get_string();
         const size_t bn = in.get<uint8_t>();
         if (bn > 40) throw PacketError("too many listings");
         for (size_t i = 0; i < bn; ++i) m.bazaar.push_back(get_listing(in));

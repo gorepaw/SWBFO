@@ -69,9 +69,9 @@ std::string group_rank_key(std::string_view group);
 // or town file's stem.
 std::string town_reputation_key(std::string_view town);
 // City reputation a finished quest earns with its town (a mission's, less),
-// and a mission terminal's contract.
+// and a profession terminal's job.
 int64_t quest_town_reputation(int quest_level, bool mission);
-inline constexpr int64_t contract_town_reputation = 60;
+inline constexpr int64_t job_town_reputation = 60;
 
 inline constexpr double loadout_switch_time = 3.0;
 // The open world: seconds for the tactical slot (grenades, mines, medpacks) to

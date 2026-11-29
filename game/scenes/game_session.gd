@@ -2131,11 +2131,10 @@ func _setup_scene() -> void:
 	_hub_ui.item_salvaged.connect(func(iid: int) -> void: _client.salvage_item(iid))
 	_hub_ui.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
 		_client.service(action, id, amount, item_id))
-	_hub_ui.quest_accepted.connect(func(id: String) -> void:
-		if id.begins_with("contract:"):  # a terminal's contract (SpecialistRequest contract_accept)
-			_client.specialist(13, "", 0, Vector3.ZERO, int(id.substr(9)), 0, "")
-		else:
-			_client.accept_quest(id))
+	_hub_ui.quest_accepted.connect(func(id: String) -> void: _client.accept_quest(id))
+	# Credits on an opted-in player's head (SpecialistRequest post_bounty), from a bounty terminal's offer.
+	_hub_ui.bounty_posted.connect(func(target: String, amount: int) -> void:
+		_client.specialist(28, target, 0, Vector3.ZERO, amount, 0, ""))
 	_hub_ui.quest_abandoned.connect(func(id: String) -> void: _client.abandon_quest(id))
 	_hub_ui.reward_chosen.connect(func(id: String, index: int) -> void: _client.choose_reward(id, index))
 	_hub_ui.quest_skipped.connect(func(id: String) -> void: _client.skip_quest_step(id))

@@ -9,9 +9,11 @@
 #               eggs and register droids you carry
 #   Droids      assemble a chassis with modules from the Material Vault;
 #               a Droid Engineer's Refit changes a carried droid's modules
-#   Contracts   bounties, contraband runs, tracking jobs and gigs
 #   Slicing     a Smuggler's permanent sidegrades on weapons and armor
 #   Inspiration what to build in an Entertainer's audience, and what you have
+#
+# (A profession terminal's jobs, bounties among them, are quests: the quest
+# log has them, and a bounty terminal's offers post bounties.)
 #
 # The controller (SpecialistUI) sets the data; requests go out as `request`.
 extends "res://ui/bf2_screen.gd"
@@ -24,7 +26,6 @@ signal closed
 signal bar_edit(ability: String, slot: int)
 
 # net::SpecialistRequest::Action
-const MAX_CONTRACTS := 5  # core max_contracts
 const SUMMON := 1
 const DISMISS := 2
 const RENAME := 4
@@ -35,21 +36,15 @@ const HATCH_EGG := 8
 const GROW_TISSUE := 9
 const ASSEMBLE := 10
 const REGISTER := 11
-const CONTRACTS := 12
-const ACCEPT := 13
-const ABANDON := 14
 const SLICE := 21
 const BOUNTY_FLAG := 23
-const SUPPLY := 24
 const COMPANION_SLOT := 25
 const CHOOSE_INSPIRATION := 27
-const POST_BOUNTY := 28
 const SLICE_REQUEST := 29
 const SLICE_ANSWER := 30
 const REFIT := 31
-const POSTED_AMOUNTS := [500, 2500]  # what a "Post" button puts up on an opted-in player
 
-const TABS := ["Kit", "Companions", "Lab", "Droids", "Contracts", "Slicing", "Inspiration"]
+const TABS := ["Kit", "Companions", "Lab", "Droids", "Slicing", "Inspiration"]
 const ROWS := 8
 
 var spec := {}             # SwbfoClient.get_specialist()
@@ -58,8 +53,6 @@ var items: Array = []      # what you carry (SwbfoClient.get_inventory())
 var catalog: Array = []    # item defs, for names
 var levels := {}           # profession id -> level
 var perks: Array = []      # the perks learned (ids), every profession's
-var terminal := {}         # a mission terminal in reach: {index, kind, name}; empty: none
-var at_quartermaster := false
 var nearby: Array = []     # players within 10 m (names), to ask a slice of
 var feedback := ""
 var key_names := {}        # action -> key label
@@ -164,9 +157,8 @@ func _paint() -> void:
 		1: _paint_companions(body)
 		2: _paint_lab(body)
 		3: _paint_droids(body)
-		4: _paint_contracts(body)
-		5: _paint_slicing(body)
-		6: _paint_inspiration(body)
+		4: _paint_slicing(body)
+		5: _paint_inspiration(body)
 	if feedback != "":
 		text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT)
 
@@ -381,64 +373,6 @@ func _paint_droids(body: Rect2) -> void:
 			"assemble", false, false, _chassis != "")
 
 
-func _paint_contracts(body: Rect2) -> void:
-	var x := body.position.x
-	var y := body.position.y
-	var held: Array = spec.get("contracts", [])
-	text("gamefont_small", "Your contracts (%d of %d)" % [held.size(), MAX_CONTRACTS], Vector2(x, y), "Left", TEXT)
-	y += 26 * u
-	for c: Dictionary in held:
-		var rect := Rect2(x, y, body.size.x, 40 * u)
-		_row(rect, "")
-		text("gamefont_tiny", str(c.get("title", "")), Vector2(rect.position.x + 8 * u, y + 3 * u), "Left", ACCENT)
-		var detail := "%d cr  ·  %s XP  ·  %d min left" % [int(c.get("reward", 0)), str(c.get("profession", "")).capitalize(),
-				ceili(float(c.get("expires_in", 0.0)) / 60.0)]
-		if str(c.get("kind", "")) in ["craft_order", "supply_run"]:
-			detail += "  ·  %d / %d held" % [int(c.get("progress", 0.0)), int(c.get("needed", 0.0))]
-		elif str(c.get("kind", "")) == "faction_recon":
-			detail = "%d cr  ·  faction standing  ·  %d min left  ·  %d / %d s held" % [int(c.get("reward", 0)),
-					ceili(float(c.get("expires_in", 0.0)) / 60.0), int(c.get("progress", 0.0)), int(c.get("needed", 0.0))]
-		elif str(c.get("kind", "")).begins_with("faction_"):
-			detail = "%d cr  ·  faction standing  ·  %d min left" % [int(c.get("reward", 0)), ceili(float(c.get("expires_in", 0.0)) / 60.0)]
-		elif str(c.get("kind", "")) == "harvest":
-			detail += "  ·  %d / %d harvested" % [int(c.get("progress", 0.0)), int(c.get("needed", 0.0))]
-		elif str(c.get("kind", "")) == "survey":
-			detail += "  ·  best %d%% of %d%%" % [roundi(float(c.get("progress", 0.0)) * 100), roundi(float(c.get("needed", 0.0)) * 100)]
-		elif float(c.get("needed", 0.0)) > 0:
-			detail += "  ·  %d / %d s performed" % [int(c.get("progress", 0.0)), int(c.get("needed", 0.0))]
-		text("gamefont_tiny", detail, Vector2(rect.position.x + 8 * u, y + 21 * u), "Left", DIM, 0.85)
-		button(Rect2(rect.end.x - 100 * u, y + 7 * u, 92 * u, 26 * u), "Abandon", "abandon:%d" % int(c["id"]))
-		y += 44 * u
-	y += 10 * u
-	var offers: Array = spec.get("offers", [])
-	if not terminal.is_empty():
-		button(Rect2(x, y, 300 * u, 28 * u), "Ask %s for work" % str(terminal.get("name", "the terminal")), "ask")
-		y += 36 * u
-	else:
-		text("gamefont_tiny", "Stand at a bounty, scout, entertainer or general mission terminal for contracts.",
-				Vector2(x, y), "Left", DIM)
-		y += 22 * u
-	if not offers.is_empty():
-		text("gamefont_small", "Offered by %s" % str(spec.get("offer_source", "")), Vector2(x, y), "Left", TEXT)
-		y += 24 * u
-		for c: Dictionary in offers:
-			if y > body.end.y - 40 * u:
-				break
-			var rect := Rect2(x, y, body.size.x, 34 * u)
-			_row(rect, "")
-			text("gamefont_tiny", "%s  ·  %d cr" % [str(c.get("title", "")), int(c.get("reward", 0))],
-					Vector2(rect.position.x + 8 * u, y + 9 * u), "Left", TEXT)
-			button(Rect2(rect.end.x - 100 * u, y + 4 * u, 92 * u, 26 * u), "Accept", "accept:%d" % int(c["id"]))
-			# An opted-in player: anyone may put credits on their head too.
-			if str(c.get("kind", "")) == "pvp_mark":
-				var bx := rect.end.x - 100 * u
-				for amount: int in POSTED_AMOUNTS:
-					bx -= 104 * u
-					button(Rect2(bx, y + 4 * u, 98 * u, 26 * u), "Post %d" % amount,
-							"post:%d:%s" % [amount, str(c.get("target_name", ""))])
-			y += 38 * u
-
-
 func _paint_slicing(body: Rect2) -> void:
 	var half := (body.size.x - 18 * u) * 0.5
 	var x := body.position.x
@@ -613,15 +547,6 @@ func _on_click(id: String, _at: Vector2) -> void:
 			_send(REFIT, 0, _refit, "", ",".join(_modules))
 		else:
 			_send(ASSEMBLE, 0, 0, _chassis, ",".join(_modules))
-	elif id == "ask":
-		_send(CONTRACTS, 0, 0, "", "", int(terminal.get("index", 0)))
-	elif id.begins_with("post:"):
-		var parts := id.split(":", true, 2)
-		_send(POST_BOUNTY, int(parts[1]), 0, parts[2])
-	elif id.begins_with("accept:"):
-		_send(ACCEPT, int(id.substr(7)))
-	elif id.begins_with("abandon:"):
-		_send(ABANDON, int(id.substr(8)))
 	elif id.begins_with("sliceitem:"):
 		_slice_item = int(id.substr(10))
 	elif id.begins_with("slice:"):

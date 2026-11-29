@@ -240,6 +240,10 @@ public:
     void quest_kill(uint32_t killer, const KillTags& tags, Vec3 at);
     // A connected player's quest journal; nullptr if not connected.
     const std::vector<QuestProgress>* quests_of(uint32_t entity) const;
+    // A connected player's profession terminal jobs (server_specialists.cpp):
+    // those taken (in their journal), and what the last terminal offered.
+    const std::vector<Job>& jobs_of(uint32_t entity) const;
+    const std::vector<Job>& job_offers_of(uint32_t entity) const;
     // A player (by name) fought a battle to its end: advances their battle
     // steps. False if they aren't here (the hub tells them when they're back).
     bool quest_battle(const std::string& name, bool space, bool won);
@@ -352,7 +356,7 @@ public:
         cloning_facilities_ = std::move(facilities);
     }
     // A planet's towns, for city reputation: a quest earns its giver's
-    // nearest town's, a mission its target's, a contract its terminal's
+    // nearest town's, a mission its target's (a profession terminal's job: its terminal's)
     // (docs/CRAFTING.md, City quartermasters).
     struct TownArea {
         std::string id;    // its file's stem (town_reputation_key)
@@ -394,7 +398,7 @@ public:
     // A bazaar terminal's listings, everyone's (they're saved with the world).
     const std::vector<BazaarListing>& bazaar_listings() const { return bazaar_; }
     // Bounty marks (docs/PROFESSIONS.md, Bounty Hunter): the hub's population
-    // spawns a contract's outlaw and guards (their entities, the leader
+    // spawns a job's outlaw and guards (their entities, the leader
     // first) and takes them away. Unset: lone outlaws without a gang's wits.
     std::function<std::vector<uint32_t>(const std::string& name, Vec3 at, int tier, int guards)> on_spawn_mark;
     // A faction terminal's destroy mission (docs/PROFESSIONS.md): a squad of
@@ -563,6 +567,10 @@ private:
         std::string offer_source;
         std::string offer_note;  // the last giver offered nothing: why
         uint16_t offer_serial = 0;
+        // A profession terminal's jobs: those taken (each in `quests`, as
+        // job_quest_id), and the last terminal's offered (in `offers`).
+        std::vector<Job> jobs;
+        std::vector<Job> job_offers;
         std::vector<net::QuestComm> comms;  // the latest few comm messages (QuestSync::comms)
         uint32_t comm_serial = 0;
         uint32_t notice_tick = UINT32_MAX;  // when the notice was last set
@@ -605,7 +613,7 @@ private:
             uint32_t last_full = 0;  // tick the strings were last sent
         };
         std::map<uint32_t, SentStatic> sent_static;
-        SpecialistState spec;  // Stage 12: kit, effects, datapad, contracts (server_specialists.cpp)
+        SpecialistState spec;  // Stage 12: kit, effects, datapad (server_specialists.cpp)
         PerkState perks;       // triggered perks' memory (server_perks.cpp)
     };
 
@@ -898,9 +906,9 @@ private:
     bool use_ability(Client& client, const AbilityDef& ability, uint32_t target, Vec3 at);
     void finish_channel(Client& client);
     // A wreck mission's salvaging done: its haul, and the mission complete.
-    void finish_wreck(Client& client, uint64_t contract);
+    void finish_wreck(Client& client, uint64_t job);
     // Whether an item counts toward a crafting order or supply run (its Mk and grade).
-    bool order_counts(const Client& client, const Contract& c, const ItemInstance& inst) const;
+    bool order_counts(const Client& client, const Job& job, const ItemInstance& inst) const;
     // A Salvager's Treasure in the Trash: one salvage in 10 turns up a module.
     void salvage_treasure(Client& client);
     void give_effect(Client& client, TimedEffect effect);
@@ -912,7 +920,7 @@ private:
     bool granted(const Client& client, std::string_view profession, std::string_view grant) const;
     // Bounty Hunter (server_specialists.cpp): an ability's charges (Twin
     // Charges: 2 for the profession's level-25 button), marks spawned for
-    // contracts and retired after, posted bounties, Bloodhound.
+    // jobs and retired after, posted bounties, Bloodhound.
     int ability_charges(const Client& client, const AbilityDef& a) const;
     void update_bounties(double dt);
     // A hit's marks (Bloodhound, Spotter): from damage() and damage_npc().
@@ -1015,8 +1023,21 @@ private:
     // Pilot experience for time riding on the move (vehicles, speeders, mounts).
     void ride_xp(Client& client, double dt);
     void break_cloak(Client& client);
-    void offer_contracts(Client& client, size_t terminal);
-    void update_contracts(Client& client);
+    // A profession terminal's jobs (server_specialists.cpp): offered (with
+    // the quest offers, `client.offers`), taken into the journal, played by
+    // their kind's rules every few ticks, paid, failed or abandoned.
+    void offer_jobs(Client& client, const net::MissionTerminal& terminal);
+    Job* find_job(Client& client, std::string_view quest_id);
+    void accept_job(Client& client, const std::string& quest_id);
+    void use_job_object(Client& client, Job& job, int index);
+    void update_jobs(Client& client);
+    void pay_job(Client& client, Job& job);
+    void end_job(Client& client, uint64_t id);
+    void fail_job(Client& client, uint64_t id, std::string_view why);
+    void abandon_job(Client& client, uint64_t id);
+    net::QuestInfo describe_job(const Client& client, const Job& job, bool taken) const;
+    // The journal saved: its jobs left out (they're over when their character leaves).
+    void save_journal(Client& client);
     void bazaar_action(Client& client, const net::SpecialistRequest& request);
     void load_bazaar();
     void save_bazaar();
@@ -1127,9 +1148,9 @@ private:
     bool bazaar_loaded_ = false;
     struct BountyMark {
         uint32_t hunter = 0;
-        uint64_t contract = 0;
+        uint64_t job = 0;
         std::vector<uint32_t> entities;  // the outlaw first
-        double retire_in = -1;           // once its contract is over: seconds left (its body lies a while)
+        double retire_in = -1;           // once its job is over: seconds left (its body lies a while)
     };
     std::vector<BountyMark> bounty_marks_;
     std::vector<PostedBounty> posted_;
@@ -1137,9 +1158,9 @@ private:
     double bounty_tick_ = 0;
     uint64_t next_slice_job_ = 1;
     uint64_t next_listing_ = 1;
-    uint64_t next_contract_ = 1;
+    uint64_t next_job_ = 1;
     uint32_t next_field_id_ = 1;
-    double specialist_clock_ = 0;  // seconds of ticks (contracts expire by it)
+    double specialist_clock_ = 0;  // seconds of ticks (slice asks expire by it)
     double cohesion_pulse_ = 0;
 };
 

@@ -708,6 +708,7 @@ godot::Dictionary quest_dictionary(const core::net::QuestInfo& q, double age = 0
     for (const core::Vec3& point : q.course) course.push_back(to_godot(point));
     out["course"] = course;
     out["apply_item"] = godot::String::utf8(q.apply_item.c_str());
+    if (!q.bounty_target.empty()) out["bounty_target"] = godot::String::utf8(q.bounty_target.c_str());
     return out;
 }
 
@@ -813,26 +814,6 @@ godot::Dictionary companion_dictionary(const core::CompanionRecord& r) {
     return d;
 }
 
-godot::Dictionary contract_dictionary(const core::Contract& c) {
-    godot::Dictionary d;
-    d["id"] = int64_t(c.id);
-    d["kind"] = godot::String::utf8(std::string(core::contract_kind_name(c.kind)).c_str());
-    d["title"] = godot::String::utf8(c.title.c_str());
-    d["description"] = godot::String::utf8(c.description.c_str());
-    d["target_name"] = godot::String::utf8(c.target_name.c_str());
-    d["target_entity"] = int64_t(c.target_entity);
-    d["waypoint"] = to_godot(c.waypoint);
-    d["radius"] = c.radius;
-    d["reward"] = int64_t(c.reward);
-    d["xp"] = int64_t(c.xp);
-    d["expires_in"] = c.expires;
-    d["progress"] = c.progress;
-    d["needed"] = c.needed;
-    d["profession"] = godot::String::utf8(c.profession.c_str());
-    d["item"] = godot::String::utf8(c.item.c_str());
-    return d;
-}
-
 godot::Dictionary listing_dictionary(const core::BazaarListing& l) {
     godot::Dictionary d;
     d["id"] = int64_t(l.id);
@@ -908,9 +889,7 @@ godot::Dictionary SwbfoClient::get_specialist() const {
         samples.push_back(e);
     }
     out["samples"] = samples;
-    godot::Array contracts, offers, bazaar, mine, prices;
-    for (const core::Contract& c : s.contracts) contracts.push_back(contract_dictionary(c));
-    for (const core::Contract& c : s.offers) offers.push_back(contract_dictionary(c));
+    godot::Array bazaar, mine, prices;
     for (const core::BazaarListing& l : s.bazaar) bazaar.push_back(listing_dictionary(l));
     for (const core::BazaarListing& l : s.my_listings) mine.push_back(listing_dictionary(l));
     for (const auto& [def, p] : s.prices) {
@@ -923,9 +902,6 @@ godot::Dictionary SwbfoClient::get_specialist() const {
         d["last"] = int64_t(p.last);
         prices.push_back(d);
     }
-    out["contracts"] = contracts;
-    out["offers"] = offers;
-    out["offer_source"] = godot::String::utf8(s.offer_source.c_str());
     out["bazaar"] = bazaar;
     out["my_listings"] = mine;
     out["prices"] = prices;

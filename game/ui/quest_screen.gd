@@ -7,6 +7,9 @@
 #   A quest on a battle step can skip it (Skip Battle, confirmed): it passes,
 #   or the quest gives way to its ground version. Its Standing tab: your
 #   standing and rank with each guild faction (Jabba, the RSF, ...).
+# A profession terminal's jobs (bounties, hunts, gigs, orders, faction
+# orders) are missions like any terminal's; a bounty terminal's player mark
+# offers to put credits on their head too (Post).
 # Quests are the dictionaries SwbfoClient.get_quests() gives.
 extends "res://ui/bf2_screen.gd"
 
@@ -17,9 +20,11 @@ signal quest_abandoned(id: String)
 signal quest_tracked(id: String)
 signal reward_chosen(id: String, index: int)
 signal quest_skipped(id: String)
+signal bounty_posted(target: String, amount: int)
 signal closed
 
 const DONE_COLOR := Color(0.45, 0.85, 0.5)
+const POSTED_AMOUNTS := [500, 2500]  # what a Post button puts on an opted-in player's head
 
 var mode := "log"            # "offers" or "log"
 var source := ""             # offers: who offers them
@@ -344,6 +349,14 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 				Vector2(x, buttons_y - 20 * u), "Left", DIM)
 	if mode == "offers":
 		button(Rect2(rect.end.x - 140 * u, buttons_y, 140 * u, 30 * u), "Accept", "accept:" + id, false, true)
+		var mark := str(quest.get("bounty_target", ""))
+		if mark != "":
+			# Anyone at the terminal may add to a player's bounty: whoever collects it gets it.
+			text("gamefont_tiny", _fit("Put credits on %s's head: theirs who collects it." % mark, rect.size.x),
+					Vector2(x, buttons_y - 20 * u), "Left", DIM)
+			for i in POSTED_AMOUNTS.size():
+				var amount: int = POSTED_AMOUNTS[i]
+				button(Rect2(x + i * 128 * u, buttons_y, 120 * u, 30 * u), "Post %d" % amount, "post:%d:%s" % [amount, mark])
 	else:
 		var is_tracked := id == tracked
 		button(Rect2(x, buttons_y, 130 * u, 30 * u), "Tracked" if is_tracked else "Track", "track:" + id, is_tracked)
@@ -393,6 +406,9 @@ func _on_click(id: String, _at: Vector2) -> void:
 			_picked = -1
 	elif id.begins_with("accept:"):
 		quest_accepted.emit(id.substr(7))
+	elif id.begins_with("post:"):
+		var parts := id.split(":", true, 2)
+		bounty_posted.emit(parts[2], int(parts[1]))
 	elif id.begins_with("track:"):
 		quest_tracked.emit(id.substr(6))
 	elif id.begins_with("abandon:"):

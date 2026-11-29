@@ -131,10 +131,6 @@ constexpr std::array<std::string_view, 29> effect_names{
 constexpr std::array<std::string_view, 5> target_names{"self", "ally", "enemy", "ground", "creature"};
 constexpr std::array<std::string_view, 9> deploy_names{"none",         "heal_aura", "buff_aura", "sensor",
                                                        "trap",         "spawn_beacon", "camp", "rest", "barricade"};
-constexpr std::array<std::string_view, 13> contract_names{"npc_mark", "pvp_mark", "contraband", "track", "gig",
-                                                          "craft_order", "survey", "faction_destroy", "faction_recon",
-                                                          "faction_dispatch", "harvest", "salvage_site",
-                                                          "supply_run"};
 
 template <typename E, size_t N>
 std::optional<E> from_names(const std::array<std::string_view, N>& names, std::string_view name) {
@@ -192,12 +188,6 @@ std::string_view companion_kind_name(CompanionKind kind) {
 }
 std::string_view companion_role_name(CompanionRole role) {
     return role == CompanionRole::recon ? "recon" : role == CompanionRole::support ? "support" : "combat";
-}
-std::string_view contract_kind_name(ContractKind kind) {
-    return size_t(kind) < contract_names.size() ? contract_names[size_t(kind)] : "npc_mark";
-}
-std::optional<ContractKind> contract_kind_from_name(std::string_view name) {
-    return from_names<ContractKind>(contract_names, name);
 }
 
 // ---------------------------------------------------------------------------
@@ -680,24 +670,39 @@ std::vector<DnaSample> parse_samples(std::string_view text) {
 }
 
 // ---------------------------------------------------------------------------
-// Contracts
+// Terminal jobs
 
-int64_t contract_reward(ContractKind kind, int tier, double distance) {
+std::string job_quest_id(uint64_t id) {
+    return std::format("mission:job:{}", id);
+}
+
+uint64_t job_of_quest(std::string_view quest_id) {
+    constexpr std::string_view prefix = "mission:job:";
+    if (!quest_id.starts_with(prefix)) return 0;
+    uint64_t id = 0;
+    for (const char c : quest_id.substr(prefix.size())) {
+        if (c < '0' || c > '9') return 0;
+        id = id * 10 + uint64_t(c - '0');
+    }
+    return id;
+}
+
+int64_t job_reward(JobKind kind, int tier, double distance) {
     const double d = std::max(0.0, distance);
     switch (kind) {
-    case ContractKind::npc_mark: return int64_t(150 * std::max(1, tier) + d * 0.5);
-    case ContractKind::pvp_mark: return pvp_bounty_base;
-    case ContractKind::contraband: return int64_t(100 + d * 0.8);
-    case ContractKind::track: return int64_t(80 + d * 0.4);
-    case ContractKind::gig: return 300;
-    case ContractKind::craft_order: return int64_t(60 * std::max(1, tier));
-    case ContractKind::survey: return int64_t(120 + 80 * std::max(1, tier));
-    case ContractKind::faction_destroy: return int64_t(200 * std::max(1, tier) + d * 0.5);
-    case ContractKind::faction_recon: return int64_t(90 * std::max(1, tier) + d * 0.4);
-    case ContractKind::faction_dispatch: return int64_t(80 + d * 0.3);
-    case ContractKind::harvest: return int64_t(100 + 70 * std::max(1, tier));
-    case ContractKind::salvage_site: return int64_t(180 * std::max(1, tier) + d * 0.4);
-    case ContractKind::supply_run: return int64_t(50 * std::max(1, tier) + d * 0.1);  // an item's
+    case JobKind::npc_mark: return int64_t(150 * std::max(1, tier) + d * 0.5);
+    case JobKind::pvp_mark: return pvp_bounty_base;
+    case JobKind::contraband: return int64_t(100 + d * 0.8);
+    case JobKind::track: return int64_t(80 + d * 0.4);
+    case JobKind::gig: return 300;
+    case JobKind::craft_order: return int64_t(60 * std::max(1, tier));
+    case JobKind::survey: return int64_t(120 + 80 * std::max(1, tier));
+    case JobKind::faction_destroy: return int64_t(200 * std::max(1, tier) + d * 0.5);
+    case JobKind::faction_recon: return int64_t(90 * std::max(1, tier) + d * 0.4);
+    case JobKind::faction_dispatch: return int64_t(80 + d * 0.3);
+    case JobKind::harvest: return int64_t(100 + 70 * std::max(1, tier));
+    case JobKind::salvage_site: return int64_t(180 * std::max(1, tier) + d * 0.4);
+    case JobKind::supply_run: return int64_t(50 * std::max(1, tier) + d * 0.1);  // an item's
     }
     return 0;
 }
