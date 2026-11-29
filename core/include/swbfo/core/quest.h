@@ -137,7 +137,8 @@ struct QuestDef {
     std::string title;
     std::string giver;    // a hub person's name, or "Mission Terminal"
     std::string summary;  // the offer's text
-    std::string done_text;  // shown on completion
+    std::string done_text;  // shown on completion: a comm (a quest's), or with the notice (a mission's)
+    std::string done_from;  // who says it (DoneFrom; else the last step's CommFrom, else the giver)
     std::vector<std::string> prerequisites;  // quests that must be completed first
     // Quests it rules out, and that rule it out (both ways): once one of them
     // is taken or done, this one isn't offered (a choice between branches).

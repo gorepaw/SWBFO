@@ -219,6 +219,7 @@ void QuestBook::load(const std::filesystem::path& path) {
             def.giver = s.get("Giver").value_or("");
             def.summary = s.get("Summary").value_or("");
             def.done_text = s.get("Done").value_or("");
+            def.done_from = s.get("DoneFrom").value_or("");
             def.repeatable = s.number("Repeatable", 0) != 0;
             def.level = std::clamp(int(s.number("Level", 1)), 1, 100);
             def.planet = normalize_planet(s.get("Planet").value_or(""));

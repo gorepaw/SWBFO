@@ -966,13 +966,30 @@ bool Hub::players_connected(const Battle& battle) const {
     return false;
 }
 
-void Hub::send(Battle& battle, const Queued& player) {
+void Hub::send(Battle& battle, const Queued& player, Battle* from) {
     uint64_t ticket = 0;
     while (ticket == 0 || ticket == battle.bot_ticket || battle.tickets.contains(ticket)) {
         ticket = random_();
     }
     const int team = player.team == battle.field.sides[1] ? battle.field.teams[1] : battle.field.teams[0];
     battle.tickets[ticket] = {player.name, team};
+    ++battle.soldiers[size_t(team)];
+    ++battle.players[size_t(team)];
+    if (from != nullptr) {
+        // Straight on from the battle that's over, as they went into it.
+        if (const auto it = from->profiles.find(player.name); it != from->profiles.end()) {
+            battle.profiles[player.name] = it->second;
+        }
+        if (const auto it = from->player_loadouts.find(player.name); it != from->player_loadouts.end()) {
+            battle.player_loadouts[player.name] = it->second;
+            const auto worn = from->player_worn.find(player.name);
+            battle.player_worn[player.name] = worn != from->player_worn.end() ? worn->second : std::vector<std::string>{};
+        }
+        from->server->transfer(player.entity, net::Transfer{0, battle.port, ticket, battle.field.id});
+        say(std::format("sent {} on from battle {} to battle {} on {} for the {}", player.name, from->id, battle.id,
+                        battle.field.field.name, config_.sides[size_t(player.team)]));
+        return;
+    }
     if (const auto prof = server_.profile_of(player.entity)) {
         battle.profiles[player.name] = *prof;
     }
@@ -982,8 +999,6 @@ void Hub::send(Battle& battle, const Queued& player) {
         battle.player_loadouts[player.name] = std::move(loadouts);
         battle.player_worn[player.name] = std::move(worn);
     }
-    ++battle.soldiers[size_t(team)];
-    ++battle.players[size_t(team)];
     server_.transfer(player.entity, net::Transfer{0, battle.port, ticket, battle.field.id});
     if (net::PlayerStatus* status = server_.status(player.entity)) {
         status->queue = net::PlayerStatus::none;
@@ -1192,7 +1207,20 @@ void Hub::start_battle(const QueueKey& key) {
         }
     };
 
-    // Send the queue, up to the team size per side.
+    // The players of a battle of this queue that's over first (they keep
+    // playing), then the queue, up to the team size per side.
+    for (const auto& old : battles_) {
+        if (old->key != key) continue;
+        for (const Queued& player : old->carry) {
+            if (has_room(*b, player.team)) {
+                send(*b, player, old.get());
+            } else {
+                old->server->transfer(player.entity, net::Transfer{0, port_, 0, "", config_.planet});
+            }
+        }
+        if (!old->carry.empty()) old->over_since = now_;  // (it closes a little after they've gone)
+        old->carry.clear();
+    }
     std::vector<Queued> waiting;
     std::swap(waiting, queue);
     for (const Queued& player : waiting) {
@@ -1357,7 +1385,7 @@ void Hub::update(double now) {
         }
         if (!queue.empty()) {
             active_keys.push_back(key);
-        } else if (const auto nit = next_.find(key); nit != next_.end()) {
+        } else if (const auto nit = next_.find(key); nit != next_.end() && !awaited(key)) {
             abandoned_.push_back(std::move(nit->second.loaded));
             next_.erase(nit);
         }
@@ -1435,20 +1463,33 @@ void Hub::update(double now) {
         if (players_connected(*battle)) {
             battle->last_player = now;
         }
+        // The results: the next battle of its queue is chosen and loads while
+        // they read them, for its players to go straight on to.
+        if (!battle->next_asked && battle->server->match()->state().phase == Phase::ended &&
+            players_connected(*battle)) {
+            battle->next_asked = true;
+            if (!next_.contains(battle->key)) {
+                choose_next(battle->key);
+            }
+        }
         if (battle->over_since < 0 && battle->server->match_over()) {
             battle->over_since = now;
             for (const uint32_t entity : battle->server->entities()) {
                 const std::string name = battle->server->name_of(entity);
-                if (std::any_of(battle->tickets.begin(), battle->tickets.end(),
-                                [&](const auto& t) { return t.second.first == name; })) {
-                    battle->server->transfer(entity, net::Transfer{0, port_, 0, "", config_.planet});
-                }
+                const auto ticket = std::find_if(battle->tickets.begin(), battle->tickets.end(),
+                                                 [&](const auto& t) { return t.second.first == name; });
+                if (ticket == battle->tickets.end()) continue;  // a bot
+                const int team = ticket->second.second;
+                const int side = battle->field.teams[1] == team ? battle->field.sides[1] : battle->field.sides[0];
+                battle->carry.push_back({entity, name, side, now});
             }
-            say(std::format("battle {} is over: sending everyone back", battle->id));
+            say(std::format("battle {} is over: {} player(s) on to the next", battle->id, battle->carry.size()));
         }
     }
+    carry_on(now);
     std::erase_if(battles_, [&](const std::unique_ptr<Battle>& battle) {
-        const bool done = battle->over_since >= 0 && now - battle->over_since >= config_.return_delay;
+        const bool done = battle->over_since >= 0 && now - battle->over_since >= config_.return_delay &&
+                          battle->carry.empty();
         const bool abandoned = now - battle->last_player > 30;
         if (done || abandoned) {
             say(std::format("battle {} closed{}", battle->id, abandoned && !done ? " (no players left)" : ""));
@@ -1457,6 +1498,55 @@ void Hub::update(double now) {
         }
         return done || abandoned;
     });
+}
+
+bool Hub::awaited(const QueueKey& key) const {
+    return std::any_of(battles_.begin(), battles_.end(), [&](const auto& b) {
+        return b->key == key && ((b->next_asked && b->over_since < 0) || !b->carry.empty());
+    });
+}
+
+// A finished battle's players: into a battle of its queue with room, or the
+// next one once it's loaded; back here if it doesn't come (Leave Match on the
+// results sends them back before).
+void Hub::carry_on(double now) {
+    std::vector<QueueKey> starting;
+    for (const auto& battle : battles_) {
+        std::erase_if(battle->carry, [&](const Queued& c) { return battle->server->name_of(c.entity) != c.name; });
+        if (battle->carry.empty()) continue;
+        std::vector<Queued> carried;
+        std::swap(carried, battle->carry);
+        for (const Queued& player : carried) {
+            const auto open = std::find_if(battles_.begin(), battles_.end(), [&](const auto& b) {
+                return b.get() != battle.get() && b->key == battle->key && has_room(*b, player.team);
+            });
+            if (open != battles_.end()) {
+                send(**open, player, battle.get());
+            } else {
+                battle->carry.push_back(player);
+            }
+        }
+        if (battle->carry.size() < carried.size()) battle->over_since = now;  // (it closes a little after)
+        if (battle->carry.empty()) continue;
+        if (now - battle->over_since > config_.carry_wait) {
+            for (const Queued& player : battle->carry) {
+                battle->server->transfer(player.entity, net::Transfer{0, port_, 0, "", config_.planet});
+            }
+            say(std::format("battle {}: no next battle came; sending its players back", battle->id));
+            battle->carry.clear();
+            continue;
+        }
+        if (!next_.contains(battle->key)) {
+            choose_next(battle->key);
+        }
+        if (next_ready(battle->key) &&
+            std::find(starting.begin(), starting.end(), battle->key) == starting.end()) {
+            starting.push_back(battle->key);
+        }
+    }
+    for (const QueueKey& key : starting) {
+        start_battle(key);
+    }
 }
 
 void Hub::set_bot_skill(BotSkill skill) {

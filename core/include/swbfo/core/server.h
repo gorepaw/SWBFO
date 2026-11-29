@@ -546,7 +546,7 @@ private:
         uint32_t profession_sync_tick = 0;
         mutable bool professions_dirty = false;  // not saved since it last changed
         std::map<std::string, int64_t> battle_profession_xp;  // in a match: for the hub to save
-        double armor_xp = 0;  // toward the armor profession's next point, from hits taken
+        std::map<std::string, double> armor_xp;  // toward each armor profession's next point, from hits taken
         double shield = 0;
         double shield_recharge_timer = 0;
         double shield_disrupt_timer = 0;
@@ -767,7 +767,7 @@ private:
     net::VehicleState describe(const Vehicle& vehicle) const;
     // Professions (server_professions.cpp).
     std::string held_profession(const Client& client) const;   // the weapon in hand's
-    std::string armor_profession(const Client& client) const;  // the loadout's armor's
+
     // `paced`: times the curve's Pace, if the hub keeps it (a match's is
     // paced when the hub gets it). Not: the open world's kills, the hits
     // taken there, quests.

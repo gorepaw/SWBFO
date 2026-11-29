@@ -389,7 +389,8 @@ def run(steps, log_dir):
 # Bump a tool's number when its exports change (new data in an existing export,
 # a fixed exporter): every recipe step it runs gets a new key, so launchers
 # export them again after updating. New or changed commands need no bump.
-EXPORT_VERSIONS = {"bf2tool": 1, "swgtool": 1}
+# bf2tool 2: collision meshes keep their MASK (Polis Massa's vehicle-only walls).
+EXPORT_VERSIONS = {"bf2tool": 2, "swgtool": 1}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini")]}
 

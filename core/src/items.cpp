@@ -1468,6 +1468,7 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
         }
     }
     out.armor_class = loadout_armor_class(armor_classes);
+    out.armor_pieces = armor_classes;
 
     // Health along the level curve: the weighted mark of what's worn (the
     // weights sum to 1 over every slot).

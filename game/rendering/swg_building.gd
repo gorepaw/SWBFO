@@ -59,8 +59,10 @@ static func with_rooms(parent: Node) -> Array[Node3D]:
 # Galaxies draws a building's outside (its r0 cell) from within only through
 # the portals that lead out; drawn whole, its walls cut through the rooms
 # they wrap (Mos Eisley's starport's sandstone shell through its lobby's
-# doorways). So a building's outside isn't drawn while the camera is in one of
-# its rooms.
+# doorways). So the shell of a building's outside isn't drawn while the camera
+# is in one of its rooms. The rest of the outside (its stairs, patio, the dome
+# by the door: what's not around a room) stays, split off the first time
+# someone goes in (docs/notes.md: from inside the combat hall they vanished).
 static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> void:
 	for building in buildings:
 		if not is_instance_valid(building):
@@ -74,8 +76,72 @@ static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> void:
 					inside = true
 					break
 		var exterior := building.get_node_or_null(building.get_meta(EXTERIOR)) as Node3D
+		if inside and exterior is MeshInstance3D and not building.has_meta(SPLIT):
+			_split_exterior(building, exterior as MeshInstance3D)
 		if exterior != null and exterior.visible == inside:
 			exterior.visible = not inside
+
+
+const SPLIT := "swg_exterior_split"  # its outside's shell and surroundings are apart
+
+
+# The outside's triangles round a room (their middle within 1 m of one) stay
+# in its mesh, the shell; the rest go to a mesh beside it, always drawn.
+static func _split_exterior(building: Node3D, exterior: MeshInstance3D) -> void:
+	building.set_meta(SPLIT, true)
+	var source := exterior.mesh as ArrayMesh
+	if source == null:
+		return
+	var to_building := _in_building(building, exterior)
+	var rooms: Array[AABB] = []
+	for room: AABB in building.get_meta(ROOMS):
+		rooms.append(room.grow(1.0))
+	var shell := ArrayMesh.new()
+	var outer := ArrayMesh.new()
+	for s in source.get_surface_count():
+		var arrays := source.surface_get_arrays(s)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		if indices.is_empty():
+			indices = PackedInt32Array(range(vertices.size()))
+		var shell_idx := PackedInt32Array()
+		var outer_idx := PackedInt32Array()
+		for t in range(0, indices.size() - 2, 3):
+			var middle := to_building * ((vertices[indices[t]] + vertices[indices[t + 1]] + vertices[indices[t + 2]]) / 3.0)
+			var round_a_room := false
+			for room in rooms:
+				if room.has_point(middle):
+					round_a_room = true
+					break
+			var into := shell_idx if round_a_room else outer_idx
+			into.append(indices[t])
+			into.append(indices[t + 1])
+			into.append(indices[t + 2])
+		for pair: Array in [[shell, shell_idx], [outer, outer_idx]]:
+			if (pair[1] as PackedInt32Array).is_empty():
+				continue
+			var part := arrays.duplicate()
+			part[Mesh.ARRAY_INDEX] = pair[1]
+			var mesh := pair[0] as ArrayMesh
+			mesh.add_surface_from_arrays(source.surface_get_primitive_type(s), part)
+			# Its material as drawn (an override: the additive glow's), now its own.
+			var material := exterior.get_surface_override_material(s)
+			mesh.surface_set_material(mesh.get_surface_count() - 1,
+					material if material != null else source.surface_get_material(s))
+	if outer.get_surface_count() == 0:
+		return  # all of it is shell
+	var around := MeshInstance3D.new()
+	around.name = exterior.name + "_around"
+	around.mesh = outer
+	around.transform = exterior.transform
+	around.material_override = exterior.material_override
+	around.cast_shadow = exterior.cast_shadow
+	around.visibility_range_end = exterior.visibility_range_end
+	around.visibility_range_end_margin = exterior.visibility_range_end_margin
+	exterior.get_parent().add_child(around)
+	exterior.mesh = shell
+	for i in exterior.get_surface_override_material_count():
+		exterior.set_surface_override_material(i, null)  # (by surface index, which the split changed)
 
 
 static func _in_building(building: Node3D, node: Node3D) -> Transform3D:

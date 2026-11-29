@@ -128,9 +128,13 @@ func _paint() -> void:
 	if _mode == "buy" and vendor_kind == "garage":
 		_category = "vehicle"
 	elif _mode == "buy" and _sells_gear():
+		# As many to a row as fit; the rest on the next (a shop of many kinds).
 		var cx := x
+		var bw := 102.0 * u
 		for cat: Array in BUY_CATEGORIES:
-			var bw := 102.0 * u
+			if cx + bw > box.end.x - 18 * u and cx > x:
+				cx = x
+				y += 32 * u
 			button(Rect2(cx, y, bw, 26 * u), cat[1], "cat:" + cat[0], _category == cat[0])
 			cx += bw + 6 * u
 		y += 34 * u

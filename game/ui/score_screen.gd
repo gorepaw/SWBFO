@@ -10,6 +10,7 @@ var own_team := -1
 var ended := false
 var winner := -1
 var next_in := 0.0         # seconds to the next match, at the end
+var leave_hint := ""       # how to go back to the terminal instead (a hub's battle)
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -33,7 +34,10 @@ func _paint() -> void:
 		var x: float = size.x * 0.5 + (-width - 10 if i == 0 else 10) * u
 		_paint_side(Rect2(Vector2(x, top * u), Vector2(width, 600 - top - 60) * u), side)
 	if ended:
-		text("gamefont_medium", "Next battle in %d" % ceili(next_in), Vector2(size.x * 0.5, size.y - 44 * u), "Center", DIM)
+		var y := size.y - (64 if leave_hint != "" else 44) * u
+		text("gamefont_medium", "Next battle in %d" % ceili(next_in), Vector2(size.x * 0.5, y), "Center", DIM)
+		if leave_hint != "":
+			text("gamefont_small", leave_hint, Vector2(size.x * 0.5, y + 24 * u), "Center", ACCENT)
 
 
 func _paint_side(box: Rect2, side: Dictionary) -> void:

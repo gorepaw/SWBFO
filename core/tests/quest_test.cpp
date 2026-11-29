@@ -826,6 +826,7 @@ void test_server_chain() {
         first.title = "Short Walk";
         first.giver = "Vourk";
         first.next = {"respect"};
+        first.done_text = "Good. Now go and earn some respect.";
         QuestStep talk;
         talk.kind = QuestStepKind::talk_to;
         talk.npc = "Vourk";
@@ -878,10 +879,13 @@ void test_server_chain() {
           client.player_status().notice.find("Respect") != std::string::npos);
     const auto journal = server.quests_of(client.entity_id());
     CHECK(journal != nullptr && journal->size() == 2 && journal->at(1).id == "respect" && !journal->at(1).done);
-    // Respect's comm reaches the comm window, once.
+    // Short Walk's last words (from its giver: no step spoke over the comm),
+    // then Respect's comm, reach the comm window, once.
     const auto comms = client.take_comms();
-    CHECK(comms.size() == 1 && comms[0].from == "Bib Fortuna" && comms[0].text == "You work for Jabba now." &&
-          comms[0].quest_id == "respect");
+    CHECK(comms.size() == 2 && comms[0].from == "Vourk" && comms[0].quest_id == "short_walk" &&
+          comms[0].text == "Good. Now go and earn some respect.");
+    CHECK(comms.size() == 2 && comms[1].from == "Bib Fortuna" && comms[1].text == "You work for Jabba now." &&
+          comms[1].quest_id == "respect");
     run(0.3);
     CHECK(client.take_comms().empty());
     client.disconnect();

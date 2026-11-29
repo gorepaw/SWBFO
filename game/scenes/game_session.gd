@@ -634,6 +634,10 @@ func _input(event: InputEvent) -> void:
 		_view_setting = _settings.first_person
 		_pause_menu.open()
 		return
+	if _from_hub and not _battlefield.is_empty() and event.is_action_pressed("interact") and not event.is_echo() \
+			and str(_client.get_match().get("phase", "")) == "ended":
+		_client.service(10, "", 0, 0)  # Leave Match: back to the terminal, not on to the next battle
+		return
 	var choosing := _battle_ui.is_choosing_spawn(_client)
 	var screen_spawn := _battle_ui.has_bf2_hud() and choosing
 	if event is InputEventMouseMotion and _mouse_captured:
@@ -1465,9 +1469,14 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		# X-wing), and over it by its height.
 		var bmin: Vector3 = cls.get("bounds_min", Vector3(-1, 0, -2))
 		var bmax: Vector3 = cls.get("bounds_max", Vector3(1, 2, 2))
+		# A ground vehicle's as far and high as they say in full (a combat
+		# speeder's 10 m back, 3 m up: at three quarters its hull filled the
+		# view).
+		var flyer := str(cls.get("kind", "")) == "flyer"
 		var radius := maxf(1.5, (bmax - bmin).length() * 0.5)
-		var distance := maxf(maxf(3.5, (offset.z - track.z) * 0.75), radius * 1.25 + 1.5)
-		var height := maxf(track.y, (bmin.y + bmax.y) * 0.5 + (bmax.y - bmin.y) * 0.6)
+		var distance := maxf(maxf(3.5, (offset.z - track.z) * (0.75 if flyer else 1.0)), radius * 1.25 + 1.5)
+		var height := maxf(track.y + (0.0 if flyer else maxf(0.0, offset.y)),
+				(bmin.y + bmax.y) * 0.5 + (bmax.y - bmin.y) * 0.6)
 		var pivot := target + Vector3.UP * height
 		var at := pivot + look * Vector3(0, 0.3, distance)
 		if not bool(_battlefield.get("is_space", false)):
@@ -2073,7 +2082,11 @@ func _setup_scene() -> void:
 	_hub_ui.item_salvaged.connect(func(iid: int) -> void: _client.salvage_item(iid))
 	_hub_ui.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
 		_client.service(action, id, amount, item_id))
-	_hub_ui.quest_accepted.connect(func(id: String) -> void: _client.accept_quest(id))
+	_hub_ui.quest_accepted.connect(func(id: String) -> void:
+		if id.begins_with("contract:"):  # a terminal's contract (SpecialistRequest contract_accept)
+			_client.specialist(13, "", 0, Vector3.ZERO, int(id.substr(9)), 0, "")
+		else:
+			_client.accept_quest(id))
 	_hub_ui.quest_abandoned.connect(func(id: String) -> void: _client.abandon_quest(id))
 	_hub_ui.reward_chosen.connect(func(id: String, index: int) -> void: _client.choose_reward(id, index))
 	_hub_ui.quest_skipped.connect(func(id: String) -> void: _client.skip_quest_step(id))
@@ -2126,6 +2139,10 @@ func _arrive() -> void:
 		printerr("cannot draw ", bake)
 	_hub_ui.on_world_arrived()
 	_battle_ui.on_world_arrived(_battlefield)
+	# A hub's battle goes on to the next at the end; this key goes back instead.
+	var interact_key := Settings.binding_name(_settings.bindings["interact"]) if _settings.bindings.has("interact") else "E"
+	_battle_ui.return_hint = ("Press %s to return to the terminal" % interact_key) \
+			if _from_hub and not _battlefield.is_empty() else ""
 	_battle_ui.set_world_context(_world_bake, _map_meta, _battlefield)
 	_battle_ui.add_posts()
 	_bind_powerups()

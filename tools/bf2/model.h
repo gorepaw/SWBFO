@@ -100,7 +100,15 @@ struct CollisionMesh {
     std::string bone;
     std::vector<std::array<float, 3>> vertices;
     std::vector<std::array<uint32_t, 3>> triangles;
+    // Its MASK, when it has one: what it stops (collision_mask_*); without
+    // one, everything. (Polis Massa's radar building has a wall that only
+    // keeps vehicles out, over its doorway.)
+    std::optional<uint8_t> mask;
 };
+inline constexpr uint8_t collision_mask_soldier = 0x01;
+inline constexpr uint8_t collision_mask_vehicle = 0x02;
+inline constexpr uint8_t collision_mask_ordnance = 0x10;
+inline constexpr uint8_t collision_mask_flyer = 0x20;
 
 // Collision primitives ("prim"), each on a bone of its model. Names say what
 // they stop: "p_-so-trunk" stops soldiers (s) and ordnance (o); other letters

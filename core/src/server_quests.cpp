@@ -200,7 +200,16 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             for (const std::string& item : def->reward.items) reward += ", " + item_name(item);
             for (const std::string& item : chosen) reward += ", " + item_name(item);
             std::string line = "Quest complete: " + def->title + (reward.empty() ? "" : " (" + reward.substr(1) + ")");
-            if (!def->done_text.empty()) {
+            if (!def->done_text.empty() && !def->mission) {
+                // Its last words in the comm window, as its steps' comms come:
+                // from DoneFrom, else whoever last spoke over the comm, else the giver.
+                std::string from = def->done_from;
+                for (auto step = def->steps.rbegin(); from.empty() && step != def->steps.rend(); ++step) {
+                    from = step->comm_from;
+                }
+                if (from.empty()) from = def->giver;
+                hear({{def->id, from, def->done_text}});
+            } else if (!def->done_text.empty()) {
                 line = def->done_text + "\n" + line;
             }
             notes.push_back(std::move(line));
@@ -416,8 +425,9 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
             }
             client.offer_note.clear();
         } else {
-            client.offer_note = std::format(
-                "{} — Specialized {} contracts are coming soon.", terminal.name, terminal.kind);
+            // A profession's terminal: its contracts (SpecialistRequest
+            // contracts, which the client asks for with this) are its work.
+            client.offer_note = std::format("{} has no contracts for you right now.", terminal.name);
         }
         client.offer_source = terminal.name;
         ++client.offer_serial;

@@ -102,6 +102,7 @@ func set_hair(hair_rel_gltf: String, color_overrides: Dictionary) -> void:
 		holder.name = "HairAttachment"
 		for m in hair_meshes:
 			var mi := m as MeshInstance3D
+			PlayerAppearance.name_binds(mi)
 			mi.get_parent().remove_child(mi)
 			holder.add_child(mi)
 		_skeleton.add_child(holder)
@@ -248,6 +249,7 @@ func set_worn_models(worn_paths: Array, weapon_model: String) -> void:
 				has_helmet = true
 			for m: Node in scene.find_children("*", "MeshInstance3D", true, false):
 				var mi := m as MeshInstance3D
+				PlayerAppearance.name_binds(mi)
 				mi.get_parent().remove_child(mi)
 				mi.owner = null
 				holder.add_child(mi)

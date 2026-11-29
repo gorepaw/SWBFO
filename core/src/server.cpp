@@ -3467,11 +3467,16 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
     victim.health = std::max(0.0, victim.health - hit.health_damage);
     events_.push_back({net::CombatEvent::hit, attacker, victim.entity, float(amount)});
     if (attacker != 0 && attacker != victim.entity) {
-        if (const std::string armor = armor_profession(victim); !armor.empty()) {
-            victim.armor_xp += raw / armor_damage_per_xp;
-            if (victim.armor_xp >= 1) {
-                const auto points = int64_t(victim.armor_xp);
-                victim.armor_xp -= double(points);
+        // Shared among the armor professions by the pieces worn (two light
+        // pieces of five: two fifths to Light Armor).
+        const auto shares = config_.professions ? armor_xp_shares(*config_.professions, loadout_of(victim))
+                                                : std::vector<std::pair<std::string, double>>{};
+        for (const auto& [armor, share] : shares) {
+            double& part = victim.armor_xp[armor];
+            part += raw / armor_damage_per_xp * share;
+            if (part >= 1) {
+                const auto points = int64_t(part);
+                part -= double(points);
                 earn_profession_xp(victim, armor, points, conquest_.has_value());  // (the open world's hits aren't paced)
             }
         }

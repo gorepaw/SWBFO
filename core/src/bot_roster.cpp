@@ -230,9 +230,31 @@ BotProfileEntry build_entry(std::string name, std::string faction, Species speci
         if (const uint64_t sh = add_item(r.shield)) {
             cl.gear_ids["deflector_shield"] = sh;
         }
+        // Each piece in its own slot (a recipe's third may be bracers or a
+        // belt: worn as gloves it fitted nowhere and wasn't worn).
+        const auto slot_of = [&](const char* id, const char* fallback) {
+            const ItemDef* def = id ? catalog->find(id) : nullptr;
+            return def && !def->slot.empty() ? def->slot : std::string(fallback);
+        };
         for (size_t k = 0; k < armor_slot_keys.size(); ++k) {
             if (const uint64_t id = add_item(r.armor[k])) {
-                cl.gear_ids[armor_slot_keys[k]] = id;
+                cl.gear_ids[slot_of(r.armor[k], armor_slot_keys[k])] = id;
+            }
+        }
+        // The arms: Galaxies' chest plates have no sleeves, so the chest's
+        // set's biceps, bracers and gloves where the recipe has none (else
+        // a stormtrooper's arms were bare).
+        if (r.armor[1] != nullptr) {
+            const std::string chest = r.armor[1];
+            const std::string set = chest.substr(0, chest.rfind('_'));
+            for (const char* piece : {"biceps", "bracers", "gloves"}) {
+                const std::string id = set + "_" + piece;
+                const ItemDef* def = catalog->find(id);
+                if (def != nullptr && !cl.gear_ids.contains(def->slot)) {
+                    if (const uint64_t added = add_item(id.c_str())) {
+                        cl.gear_ids[def->slot] = added;
+                    }
+                }
             }
         }
         for (size_t k = 0; k < look_slot_keys.size(); ++k) {

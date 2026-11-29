@@ -103,7 +103,7 @@ func _paint_comm() -> void:
 	var alpha := clampf(float(comm.get("alpha", 0.0)), 0.0, 1.0)
 	var lines := _wrap_line(str(comm.get("text", "")), 316 * u)
 	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
-	var box := Rect2(Vector2(14, 82) * u, Vector2(340 * u, 50 * u + lines.size() * lh))
+	var box := Rect2(Vector2(14, 122) * u, Vector2(340 * u, 50 * u + lines.size() * lh))  # (down from 82: it met what else is at the top left)
 	frame(box, "border_3_pieces", Color(1, 1, 1, alpha))
 	var waiting := int(comm.get("waiting", 0))
 	text("gamefont_tiny", "Incoming transmission" + ("  (+%d)" % waiting if waiting > 0 else ""),

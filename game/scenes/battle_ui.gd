@@ -42,6 +42,7 @@ var _bf2_hud: Bf2Hud
 var _scope: ScopeOverlay
 var _spawn_screen: SpawnScreen
 var _score_screen: ScoreScreen
+var return_hint := ""  # on the results: how to go back to the terminal (a hub's battle)
 
 var _hud: Label
 var _crosshair: Label
@@ -790,6 +791,7 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 		_score_screen.ended = ended
 		_score_screen.winner = int(game.get("winner", -1))
 		_score_screen.next_in = float(game.get("time_left", 0.0))
+		_score_screen.leave_hint = return_hint
 		_score_screen.queue_redraw()
 
 

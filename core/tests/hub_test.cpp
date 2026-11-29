@@ -234,7 +234,7 @@ void test_queue_battle_and_back() {
         int team;
         std::unique_ptr<Bot> bot;
         int generation = -1;
-        bool queued = false, fought = false;
+        bool queued = false, fought = false, left = false;
         double battle_height = -1;  // where it stood in the battle
         std::string notice;
     };
@@ -252,7 +252,9 @@ void test_queue_battle_and_back() {
                 p.bot = std::make_unique<Bot>(uint64_t(p.team + 7));
                 p.bot->set_queue_team(p.team);
             }
-            p.bot->update(p.session.client(), p.session.world(), now);
+            if (!p.left || p.session.client().match()) {  // (back, they stay: no queueing again)
+                p.bot->update(p.session.client(), p.session.world(), now);
+            }
             p.session.update(now);
             const GameClient& client = p.session.client();
             p.queued |= client.player_status().queue == net::PlayerStatus::queued;
@@ -265,6 +267,13 @@ void test_queue_battle_and_back() {
             }
             if (!client.player_status().notice.empty()) {
                 p.notice = client.player_status().notice;
+            }
+            // At the end they go straight on to the next battle; in it,
+            // Leave Match takes them back to the hub.
+            if (p.session.generation() == 2 && client.match() && client.status() == GameClient::Status::connected &&
+                !p.left) {
+                p.left = true;
+                p.session.client().service(net::ServiceRequest::leave_match, "", 0, 0);
             }
         }
         hub_server.update(now);
@@ -282,13 +291,16 @@ void test_queue_battle_and_back() {
     }
     std::printf("hub: back after %.0f s; alice: \"%s\", bob: \"%s\"\n", now, players[0].notice.c_str(),
                 players[1].notice.c_str());
-    // Both queued, went to the same battle, fought, and came back to the hub.
-    CHECK(players[0].queued && players[1].queued && battles_started == 1 && next_battle == "Test Field (Conquest)");
-    // In the battle's world, on the server and the clients; back at the hub, in its own.
-    CHECK(worlds_loaded == 1 && client_worlds == 2);
+    // Both queued, went to the same battle, fought, went on to the next
+    // together, left it and came back to the hub.
+    CHECK(players[0].queued && players[1].queued && battles_started == 2 && next_battle == "Test Field (Conquest)");
+    CHECK(players[0].left && players[1].left);
+    // In the battles' world, on the server (loaded once) and the clients; back
+    // at the hub, in its own.
+    CHECK(worlds_loaded == 1 && client_worlds == 4);
     CHECK(std::abs(players[0].battle_height - 10) < 0.01 && std::abs(players[1].battle_height - 10) < 0.01);
     CHECK(&alice.world() == &world && std::abs(alice.client().self().state.position.y) < 0.01);
-    CHECK(alice.generation() == 2 && bob.generation() == 2 && alice.error().empty());
+    CHECK(alice.generation() == 3 && bob.generation() == 3 && alice.error().empty());
     CHECK(players[0].fought && players[1].fought);
     CHECK(alice.client().status() == GameClient::Status::connected && !alice.client().match());
     CHECK(alice.client().recruiters().size() == 1 && alice.client().factions()[1] == "Rebellion");
@@ -695,6 +707,18 @@ void test_stock_bot_roster() {
     CHECK(!rep.empty() && rep[0]->worn_per_loadout[0].find("rep_inf_") != std::string::npos);
     const auto cis = roster_for_faction(roster, "separatists");
     CHECK(!cis.empty() && cis[0]->worn_per_loadout[0].find("cis_inf_") != std::string::npos);
+    // A stormtrooper in plates wears its arms too (docs/notes.md: bare arms).
+    bool plated = false;
+    for (const BotProfileEntry* b : roster_for_faction(roster, "empire")) {
+        const std::string& worn = b->worn_per_loadout[0];
+        if (worn.find("armor/stormtrooper/chest_") != std::string::npos) {
+            plated = true;
+            CHECK(worn.find("armor/stormtrooper/bicep_l_") != std::string::npos &&
+                  worn.find("armor/stormtrooper/bracer_l_") != std::string::npos &&
+                  worn.find("armor/stormtrooper/gloves_") != std::string::npos);
+        }
+    }
+    CHECK(plated);
 }
 
 int main() {

@@ -187,12 +187,18 @@ std::vector<CollisionTriangle> model_collision(const AssetLibrary& library, std:
     if (const UcfbNode* skel = library.skeleton(model)) {
         skeleton = read_skeleton(*skel);
     }
-    const bool mesh_soldiers = !use.soldiers || listed(use.soldiers, "collisionmesh");
-    const bool mesh_ordnance = !use.ordnance || listed(use.ordnance, "collisionmesh");
-    const bool mesh_vehicles = !use.vehicles || listed(use.vehicles, "collisionmesh");
     const UcfbNode* coll = library.collision_mesh(model);
-    if (coll != nullptr && (mesh_soldiers || mesh_ordnance || mesh_vehicles)) {
-        const CollisionMesh mesh = read_collision_mesh(*coll);
+    const std::optional<CollisionMesh> read = coll ? std::optional(read_collision_mesh(*coll)) : std::nullopt;
+    // What the class lists; else the mesh's MASK; else everything.
+    const auto meets = [&](const std::optional<std::vector<std::string>>& names, uint8_t bits) {
+        if (names) return listed(names, "collisionmesh");
+        return !read || !read->mask || (*read->mask & bits) != 0;
+    };
+    const bool mesh_soldiers = meets(use.soldiers, collision_mask_soldier);
+    const bool mesh_ordnance = meets(use.ordnance, collision_mask_ordnance);
+    const bool mesh_vehicles = meets(use.vehicles, collision_mask_vehicle | collision_mask_flyer);
+    if (read && (mesh_soldiers || mesh_ordnance || mesh_vehicles)) {
+        const CollisionMesh& mesh = *read;
         const Transform bone = skeleton.model_transform(mesh.bone);
         for (const auto& t : mesh.triangles) {
             out.push_back({bone.apply(mesh.vertices[t[0]]), bone.apply(mesh.vertices[t[1]]),

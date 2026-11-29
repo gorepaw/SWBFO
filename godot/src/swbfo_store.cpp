@@ -167,6 +167,7 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["description"] = godot::String::utf8(d.description.c_str());
     out["kind"] = godot::String::utf8(std::string(core::item_kind_name(d.kind)).c_str());
     out["slot"] = godot::String::utf8(d.slot.c_str());
+    out["armor_class"] = godot::String::utf8(d.armor_class.c_str());  // armor's: light, medium, heavy (the tooltip says)
     out["archetype"] = godot::String::utf8(core::weapon_archetype_info(d.archetype).id.c_str());
     out["anim_set"] = godot::String::utf8(d.anim_set.c_str());
     out["faction"] = godot::String::utf8(d.faction.c_str());

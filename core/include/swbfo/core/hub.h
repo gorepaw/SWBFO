@@ -102,6 +102,7 @@ struct HubConfig {
     BotSkill bot_skill;          // theirs (the players' difficulty setting, when they host)
     double queue_time = 10;      // seconds from the first player queueing to the battle starting
     double return_delay = 5;     // seconds after a battle's results before it closes
+    double carry_wait = 20;      // seconds its players wait for the next battle before going back
     // Its people: how they look (Galaxies object templates), the set pieces
     // and the crowd.
     std::vector<std::string> looks;
@@ -242,6 +243,10 @@ private:
         double started = 0;             // when it was launched (telemetry)
         double over_since = -1;
         double last_player = 0;  // when a player was last connected
+        // Its players at the end, on to the next battle of its queue (chosen
+        // and loading from its results on): `entity` is theirs in this battle.
+        bool next_asked = false;
+        std::vector<Queued> carry;
         // What its passes cost, for a line in the log every 10 s.
         double server_seconds = 0;
         double worst_pass = 0;
@@ -296,7 +301,10 @@ private:
     void choose_next(const QueueKey& key);
     bool next_ready(const QueueKey& key);
     void start_battle(const QueueKey& key);
-    void send(Battle& battle, const Queued& player);
+    // `from`: a battle that's over, its player going on to the next.
+    void send(Battle& battle, const Queued& player, Battle* from = nullptr);
+    void carry_on(double now);
+    bool awaited(const QueueKey& key) const;  // a battle's players are waiting for its next
     bool has_room(const Battle& battle, int side) const;
     bool players_connected(const Battle& battle) const;
     std::pair<int, int> queue_pair_for_side(int side) const;

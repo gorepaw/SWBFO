@@ -468,8 +468,11 @@ struct Loadout {
     std::array<bool, 3> ammo_spent{};
     std::vector<Gear> gear;
     // What its armor makes it: none, light, medium or heavy (empty: not
-    // known, Battlefront's own). Says which armor profession it levels.
+    // known, Battlefront's own): its combat level's armor profession.
     std::string armor_class;
+    // Each worn piece's class (clothing's "none"): the armor professions'
+    // shares of the experience hits earn. Not sent to clients.
+    std::vector<std::string> armor_pieces;
     // Stage 12 (specialist.h), filled from the character's professions so a
     // match a hub hands the loadout to knows them: the abilities it brings
     // (world and match ones), the levels of its specialist and companion

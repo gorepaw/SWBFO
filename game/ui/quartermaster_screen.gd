@@ -102,11 +102,15 @@ func _paint() -> void:
 	draw_rect(Rect2(rep_bar.position, Vector2(rep_bar.size.x * float(rinfo["frac"]), rep_bar.size.y)), Color(0.35, 0.78, 0.98, 0.9))
 	y += 14 * u
 	var cx := x
+	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
 	for cat: Array in CATEGORIES:
 		var bw := 142.0 * u if cat[0] == "body" else 112.0 * u
+		# As many to a row as fit before Close; the rest on the next.
+		if cx + bw > box.end.x - 118 * u and cx > x:
+			cx = x
+			y += 34 * u
 		button(Rect2(cx, y, bw, 28 * u), cat[1], "cat:" + cat[0], _category == cat[0])
 		cx += bw + 8 * u
-	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
 
 	y += 40 * u
 	_filtered.clear()

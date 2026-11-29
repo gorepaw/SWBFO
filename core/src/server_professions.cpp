@@ -21,18 +21,6 @@ std::string GameServer::held_profession(const Client& client) const {
     return def && def->available ? def->id : std::string();
 }
 
-std::string GameServer::armor_profession(const Client& client) const {
-    if (config_.professions == nullptr) {
-        return {};
-    }
-    const Loadout& lo = loadout_of(client);
-    if (lo.armor_class.empty()) {
-        return {};  // Battlefront's own soldiers'
-    }
-    const ProfessionDef* def = config_.professions->for_armor(lo.armor_class);
-    return def && def->available ? def->id : std::string();
-}
-
 void GameServer::earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced) {
     const ProfessionBook* book = config_.professions;
     const ProfessionDef* def = book ? book->find(id) : nullptr;

@@ -345,6 +345,23 @@ void test_perks() {
     CHECK(loadout_armor_class(std::vector<std::string>{"light", "medium"}) == "medium");
     CHECK(loadout_armor_class(std::vector<std::string>{"light", "light", "heavy"}) == "light");
     CHECK(loadout_armor_class(std::vector<std::string>{"medium", "heavy", "heavy", "light"}) == "heavy");
+    // Hits' experience, shared by the pieces worn (docs/notes.md): two light
+    // and three clothing, two fifths to Light Armor and three to Unarmored.
+    {
+        Loadout mixed;
+        mixed.armor_class = "none";
+        mixed.armor_pieces = {"light", "none", "light", "none", "none"};
+        const auto shares = armor_xp_shares(book, mixed);
+        CHECK(shares.size() == 2);
+        for (const auto& [id, share] : shares) {
+            CHECK((id == "light_armor" && std::abs(share - 0.4) < 1e-9) ||
+                  (id == "unarmored" && std::abs(share - 0.6) < 1e-9));
+        }
+        Loadout bare;
+        bare.armor_class = "none";
+        CHECK(armor_xp_shares(book, bare).size() == 1 && armor_xp_shares(book, bare)[0].first == "unarmored");
+        CHECK(armor_xp_shares(book, Loadout{}).empty());  // Battlefront's own soldier
+    }
 
     // The catalog's armor says its class; a loadout of it is that class.
     ItemCatalog catalog;

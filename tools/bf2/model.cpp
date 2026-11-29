@@ -286,7 +286,8 @@ bool CollisionPrimitive::stops(char kind) const {
     return !f || f->find(kind) != std::string::npos;  // no flags: everything
 }
 
-// "coll": NAME (the model), NODE (its bone), INFO (vertex, node, leaf and
+// "coll": NAME (the model), MASK (a byte: what it stops; not always there),
+// NODE (its bone), INFO (vertex, node, leaf and
 // index counts, then a bounding box), POSI (float vertices), TREE (NODE and
 // LEAF chunks; a LEAF is an index count, 6 bytes of quantized bounds, then
 // uint16 indices of a convex polygon).
@@ -295,6 +296,9 @@ CollisionMesh read_collision_mesh(const UcfbNode& coll) {
     mesh.model = coll.name();
     if (const UcfbNode* node = coll.child("NODE")) {
         mesh.bone = text(node->data);
+    }
+    if (const UcfbNode* mask = coll.child("MASK"); mask != nullptr && !mask->data.empty()) {
+        mesh.mask = mask->data[0];
     }
     if (const UcfbNode* positions = coll.child("POSI")) {
         for (size_t at = 0; at + 12 <= positions->data.size(); at += 12) {

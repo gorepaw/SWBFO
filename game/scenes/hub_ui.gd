@@ -64,6 +64,7 @@ const WRECK_LOOKS := "object/static/structure/general/shared_lucky_despot_debris
 		"object/static/structure/general/shared_debris_deathstar_large_tube.iff;" + \
 		"object/static/structure/tatooine/shared_debris_tatt_crate_metal_1.iff"
 const SALVAGE_SITE := 32  # SpecialistRequest::salvage_site
+const CONTRACTS := 12  # SpecialistRequest::contracts: a terminal's
 
 signal queue_requested(side: int, mode: String)
 signal item_bought(def_id: String, use_fp: bool)
@@ -135,6 +136,7 @@ var _crafting_store: Object = null
 var _tracked := ""                 # the tracked quest's id
 var _known_quests := {}            # active quest ids last seen (a new one is tracked)
 var _offer_serial := -1            # the offer serial when we asked; -1: not waiting
+var _offers_from_person := false   # the offers are a person's (taking one ends the talk), not a terminal's
 var _offer_at := Vector3.ZERO      # where the offer was asked for
 var _marker_nodes: Dictionary = {}  # key -> Sprite3D: the objective chevrons over people and mobs
 # Quests' objects to use (a use step's: a terminal, a datapad, a crate).
@@ -201,8 +203,13 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_quest_screen = QuestScreen.new(art)
 	_quest_screen.visible = false
 	_quest_screen.quest_accepted.connect(func(id: String) -> void:
-		_tracked = id
-		quest_accepted.emit(id))
+		if not id.begins_with("contract:"):  # (a contract's in the datapad, not the log)
+			_tracked = id
+		quest_accepted.emit(id)
+		# A person's quest taken, the talk's done (one of theirs at a time);
+		# a terminal's list stays for more missions.
+		if _offers_from_person:
+			close_all_screens())
 	_quest_screen.quest_abandoned.connect(func(id: String) -> void: quest_abandoned.emit(id))
 	_quest_screen.reward_chosen.connect(func(id: String, index: int) -> void: reward_chosen.emit(id, index))
 	_quest_screen.quest_skipped.connect(func(id: String) -> void: quest_skipped.emit(id))
@@ -340,8 +347,11 @@ func is_any_screen_open() -> bool:
 func try_open_terminal(client: Object) -> bool:
 	if client == null or not client.is_spawned() or not bool(client.get_presented()["alive"]):
 		return false  # (the dead use nothing)
-	# A quest's object (or a mission's wreck) first: it was put there to be used.
-	var quest_object := at_quest_object(client)
+	# Of what's in reach, what you're looking at (docs/notes.md: two things
+	# side by side, the one you point at).
+	var picks := _interact_picks(client)
+	var aimed := _aim_pick(client, picks)
+	var quest_object: Dictionary = picks["quest_object"] if aimed == "quest_object" else {}
 	if not quest_object.is_empty():
 		if quest_object.has("contract_id"):
 			client.specialist(SALVAGE_SITE, "", 0, Vector3.ZERO, int(quest_object["contract_id"]), 0, "")
@@ -350,12 +360,12 @@ func try_open_terminal(client: Object) -> bool:
 		return false  # what it did comes back as a notice
 	# A quest's item, used on the one it's for (the override chip on the
 	# load lifter): instead of talking to them.
-	var apply := at_apply_target(client)
+	var apply: Dictionary = picks["apply"] if aimed == "apply" else {}
 	if not apply.is_empty():
 		client.apply_quest_item(str(apply["quest_id"]), int(apply["entity"]))
 		return false
 	# A lift: up a floor, or down (crouching, or from its top floor).
-	var lift := at_lift(client)
+	var lift: Dictionary = picks["lift"] if aimed == "lift" else {}
 	if not lift.is_empty():
 		var down := bool(lift["down"]) and (Input.is_action_pressed("crouch") or not bool(lift["up"]))
 		if down or bool(lift["up"]):
@@ -363,13 +373,14 @@ func try_open_terminal(client: Object) -> bool:
 		return false
 	# Talking to someone a quest names counts, whatever else they do (the
 	# junk dealer buys junk too).
-	var person := at_quest_npc(client)
+	# (Or the one whose shop or service you're aiming at: the junk dealer.)
+	var person: Dictionary = picks["npc"] if aimed == "npc" or _same_spot(picks["npc"], picks.get(aimed, {})) else {}
 	if not person.is_empty():
 		client.talk_to(int(person["entity"]))
-	if _terminal_screen != null and not at_recruiter(client).is_empty():
+	if _terminal_screen != null and aimed == "recruiter":
 		_terminal_screen.visible = true
 		return true
-	var qm := at_quartermaster(client)
+	var qm: Dictionary = picks["qm"] if aimed == "qm" else {}
 	if _qm_screen != null and not qm.is_empty():
 		_qm_screen.title = str(qm.get("name", "Quartermaster"))
 		_qm_screen.faction = str(qm.get("faction", "neutral"))
@@ -380,7 +391,7 @@ func try_open_terminal(client: Object) -> bool:
 		_qm_screen.visible = true
 		_qm_screen.queue_redraw()
 		return true
-	var service := at_service(client)
+	var service: Dictionary = picks["service"] if aimed == "service" else {}
 	if not service.is_empty():
 		match str(service["kind"]):
 			"trainer":
@@ -419,27 +430,33 @@ func try_open_terminal(client: Object) -> bool:
 			"cloning":
 				service_requested.emit(6, "", 0, 0)
 		return false  # (a clinic and a cloning terminal answer with a notice)
-	var vendor := at_vendor(client)
+	var vendor: Dictionary = picks["vendor"] if aimed == "vendor" else {}
 	if _vendor_screen != null and not vendor.is_empty():
 		_sync_screen_data(client)
 		_vendor_screen.open_vendor(str(vendor.get("name", "Vendor")), str(vendor.get("kind", "gear_vendor")))
 		return true
-	var wb := at_workbench(client)
+	var wb: Dictionary = picks["wb"] if aimed == "wb" else {}
 	if _workbench_screen != null and not wb.is_empty():
 		_sync_screen_data(client)
 		_workbench_screen.open_screen(str(wb.get("kind", "general")), str(wb.get("name", "Workbench")))
 		return true
 	if _quest_screen != null and not person.is_empty() and bool(person.get("giver", false)):
 		_await_offers(client, str(person["name"]))
+		_offers_from_person = true
 		return true
-	var mission_terminal := at_mission_terminal(client)
+	var mission_terminal: Dictionary = picks["terminal"] if aimed == "terminal" else {}
 	if _quest_screen != null and not mission_terminal.is_empty():
 		client.use_mission_terminal(int(mission_terminal["index"]))
+		# Its professions' contracts too (a bounty, scout, entertainer or
+		# artisan terminal's; a general one's contraband runs), listed with
+		# its missions.
+		client.specialist(CONTRACTS, "", int(mission_terminal["index"]), Vector3.ZERO, 0, 0, "")
 		_await_offers(client, str(mission_terminal["name"]))
+		_offers_from_person = false
 		return true
 	if not person.is_empty():
 		return false  # talked: what it did comes back as a notice
-	var corpse := at_lootable_corpse(client)
+	var corpse: Dictionary = picks["corpse"] if aimed == "corpse" else {}
 	if _loot_screen != null and not corpse.is_empty():
 		_loot_screen.corpse = corpse
 		_loot_screen.feedback = ""
@@ -752,26 +769,88 @@ func terminal_pick(n: int) -> void:
 		_terminal_screen.pick(n)
 
 
+# What's in reach to use, by kind (each kind's own pick, the one aimed at).
+func _interact_picks(client: Object) -> Dictionary:
+	return {"quest_object": at_quest_object(client), "apply": at_apply_target(client), "lift": at_lift(client),
+			"recruiter": at_recruiter(client), "qm": at_quartermaster(client), "service": at_service(client),
+			"vendor": at_vendor(client), "wb": at_workbench(client), "npc": at_quest_npc(client),
+			"terminal": at_mission_terminal(client), "corpse": at_lootable_corpse(client)}
+
+
+# Which kind's pick the interact key uses: the one most nearly where you're
+# looking (a lift, where you stand, only when there's nothing else).
+func _aim_pick(client: Object, picks: Dictionary) -> String:
+	var best := ""
+	var best_cost := INF
+	for kind: String in picks:
+		var pick: Dictionary = picks[kind]
+		if pick.is_empty() or kind == "lift" or not pick.has("position"):
+			continue
+		var cost := _aim_cost(client, pick["position"])
+		if cost < best_cost:
+			best_cost = cost
+			best = kind
+	if best == "" and not (picks.get("lift", {}) as Dictionary).is_empty():
+		best = "lift"
+	return best
+
+
+# How far off your aim something is (radians, across the ground), and a
+# little for how far away: the least is what the interact key uses. Without
+# a camera, just the distance.
+func _aim_cost(client: Object, at: Vector3) -> float:
+	var own: Vector3 = client.get_presented()["position"]
+	var to := Vector2(at.x - own.x, at.z - own.z)
+	var d := to.length()
+	var camera := _world_root.get_viewport().get_camera_3d() if _world_root != null else null
+	if camera == null:
+		return d
+	var look := -camera.global_basis.z
+	var ahead := Vector2(look.x, look.z)
+	if d < 0.75 or ahead.length() < 0.01:
+		return d * 0.05  # (on top of it: whichever way you look)
+	return acos(clampf(ahead.normalized().dot(to / d), -1.0, 1.0)) + d * 0.05
+
+
+# Whether two picks stand together (a quest's person and their shop).
+static func _same_spot(a: Dictionary, b: Dictionary) -> bool:
+	if a.is_empty() or b.is_empty() or not a.has("position") or not b.has("position"):
+		return false
+	var pa: Vector3 = a["position"]
+	var pb: Vector3 = b["position"]
+	return Vector2(pa.x - pb.x, pa.z - pb.z).length() < 1.5
+
+
 func at_recruiter(client: Object) -> Dictionary:
 	if client == null or not client.is_spawned():
 		return {}
 	var position: Vector3 = client.get_presented()["position"]
+	var best := {}
+	var best_cost := INF
 	for recruiter: Dictionary in client.get_recruiters():
 		var at: Vector3 = recruiter["position"]
 		if Vector2(position.x - at.x, position.z - at.z).length() <= float(recruiter["radius"]):
-			return recruiter
-	return {}
+			var cost := _aim_cost(client, at)
+			if cost < best_cost:
+				best_cost = cost
+				best = recruiter
+	return best
 
 
 func at_quartermaster(client: Object) -> Dictionary:
 	if client == null or not client.is_spawned():
 		return {}
 	var position: Vector3 = client.get_presented()["position"]
+	var best := {}
+	var best_cost := INF
 	for qm: Dictionary in client.get_quartermasters():
 		var at: Vector3 = qm["position"]
 		if Vector2(position.x - at.x, position.z - at.z).length() <= float(qm["radius"]):
-			return qm
-	return {}
+			var cost := _aim_cost(client, at)
+			if cost < best_cost:
+				best_cost = cost
+				best = qm
+	return best
 
 
 func at_vendor(client: Object) -> Dictionary:
@@ -785,9 +864,9 @@ func at_vendor(client: Object) -> Dictionary:
 			continue
 		var at: Vector3 = v["position"]
 		var d := Vector2(position.x - at.x, position.z - at.z).length()
-		if d <= float(v["radius"]) and d < best_d:  # the nearest, where they stand together
+		if d <= float(v["radius"]) and _aim_cost(client, at) < best_d:  # the one aimed at, where they stand together
 			best = v
-			best_d = d
+			best_d = _aim_cost(client, at)
 	return best
 
 
@@ -809,9 +888,9 @@ func at_service(client: Object) -> Dictionary:
 			continue  # (another planet's starport: not here)
 		var at: Vector3 = v["position"]
 		var d := Vector2(position.x - at.x, position.z - at.z).length()
-		if d <= float(v["radius"]) and d < best_d:  # the nearest (trainers stand side by side)
+		if d <= float(v["radius"]) and _aim_cost(client, at) < best_d:  # the one aimed at (trainers stand side by side)
 			best = v
-			best_d = d
+			best_d = _aim_cost(client, at)
 	return best
 
 
@@ -824,9 +903,9 @@ func at_workbench(client: Object) -> Dictionary:
 	for wb: Dictionary in client.get_workbenches():
 		var at: Vector3 = wb["position"]
 		var d := Vector2(position.x - at.x, position.z - at.z).length()
-		if d <= float(wb["radius"]) and d < best_d:  # the nearest, where stations stand together
+		if d <= float(wb["radius"]) and _aim_cost(client, at) < best_d:  # the one aimed at, where stations stand together
 			best = wb
-			best_d = d
+			best_d = _aim_cost(client, at)
 	return best
 
 
@@ -836,12 +915,12 @@ func at_quest_npc(client: Object) -> Dictionary:
 		return {}
 	var position: Vector3 = client.get_presented()["position"]
 	var best := {}
-	var best_d := TALK_REACH
+	var best_cost := INF
 	for npc: Dictionary in client.get_quest_npcs():
 		var at: Vector3 = npc["position"]
 		var d := Vector2(position.x - at.x, position.z - at.z).length()
-		if d <= best_d:
-			best_d = d
+		if d <= TALK_REACH and _aim_cost(client, at) < best_cost:
+			best_cost = _aim_cost(client, at)
 			best = npc
 	return best
 
@@ -857,7 +936,10 @@ func _usable_objects(client: Object) -> Array:
 		for o: Dictionary in q.get("objects", []):
 			var entry := o.duplicate()
 			entry["quest_id"] = q["id"]
-			entry["key"] = "%s:%d" % [str(q["id"]), int(o["index"])]
+			# (Its spot too: each step's first object is index 0, and a step's
+			# object kept the last one's model and floor when they were near.)
+			var spot: Vector3 = o["position"]
+			entry["key"] = "%s:%d@%.0f,%.0f" % [str(q["id"]), int(o["index"]), spot.x, spot.z]
 			out.append(entry)
 	for c: Dictionary in (client.get_specialist() as Dictionary).get("contracts", []):
 		if str(c.get("kind", "")) != "salvage_site":
@@ -885,7 +967,7 @@ func at_apply_target(client: Object) -> Dictionary:
 	var own: Vector3 = client.get_presented()["position"]
 	var remotes: Array = client.get_remotes()
 	var best := {}
-	var best_d := TALK_REACH
+	var best_d := INF  # (the least aim cost, in talking reach)
 	for q: Dictionary in client.get_quests().get("active", []):
 		var item := str(q.get("apply_item", ""))
 		if item == "":
@@ -916,9 +998,9 @@ func at_apply_target(client: Object) -> Dictionary:
 		for c: Array in candidates:
 			var at: Vector3 = c[2]
 			var d := Vector2(own.x - at.x, own.z - at.z).length()
-			if d <= best_d:
-				best_d = d
-				best = {"quest_id": str(q["id"]), "entity": c[0], "item": item, "name": c[1]}
+			if d <= TALK_REACH and _aim_cost(client, at) < best_d:
+				best_d = _aim_cost(client, at)
+				best = {"quest_id": str(q["id"]), "entity": c[0], "item": item, "name": c[1], "position": at}
 	return best
 
 
@@ -933,11 +1015,11 @@ func at_quest_object(client: Object) -> Dictionary:
 	for o: Dictionary in _usable_objects(client):
 		var at: Vector3 = o["position"]
 		var d := Vector2(position.x - at.x, position.z - at.z).length()
-		if d > float(o.get("reach", 3.0)) - 0.3 or d >= best_d:
+		if d > float(o.get("reach", 3.0)) - 0.3 or _aim_cost(client, at) >= best_d:
 			continue
 		if bool(o.get("has_height", false)) and absf(position.y - at.y) > 2.8:
 			continue
-		best_d = d
+		best_d = _aim_cost(client, at)
 		best = o
 	return best
 
@@ -946,11 +1028,16 @@ func at_mission_terminal(client: Object) -> Dictionary:
 	if client == null or not client.is_spawned():
 		return {}
 	var position: Vector3 = client.get_presented()["position"]
+	var best := {}
+	var best_cost := INF
 	for t: Dictionary in client.get_mission_terminals():
 		var at: Vector3 = t["position"]
 		if Vector2(position.x - at.x, position.z - at.z).length() <= float(t["radius"]):
-			return t
-	return {}
+			var cost := _aim_cost(client, at)
+			if cost < best_cost:
+				best_cost = cost
+				best = t
+	return best
 
 
 # The quest journal into the quest screen; tracks a quest that's new, or
@@ -984,12 +1071,38 @@ func _sync_quests(client: Object) -> Dictionary:
 				if offers.is_empty() and note == "__completed__":
 					close_all_screens()
 					return quests
+				# The terminal's contracts after its missions (the specialist
+				# state's offers, once they're this terminal's).
+				var spec: Dictionary = client.get_specialist()
+				if str(spec.get("offer_source", "")) != "" \
+						and str(spec.get("offer_source", "")) == str(quests.get("offer_source", "")):
+					offers = offers.duplicate()
+					for c: Dictionary in spec.get("offers", []):
+						offers.append(_contract_offer(c, str(spec["offer_source"])))
 				_quest_screen.offers = offers
 				_quest_screen.offer_note = note
 				_quest_screen.source = str(quests.get("offer_source", _quest_screen.source))
 		if _quest_screen.visible:
 			_quest_screen.queue_redraw()
 	return quests
+
+
+# A contract on offer, as the quest screen lists offers.
+func _contract_offer(c: Dictionary, source: String) -> Dictionary:
+	var profession := str(c.get("profession", ""))
+	var kind := str(c.get("kind", ""))
+	var summary := ("A contract for a %s: it pays in %s experience." % [profession.replace("_", " "),
+			profession.replace("_", " ").capitalize()]) if profession != "" \
+			else ("Faction orders: they pay in standing." if kind.begins_with("faction_") else "A contract.")
+	summary += " It runs %d minutes once taken, and shows in your datapad's Contracts." \
+			% ceili(float(c.get("expires_in", 0.0)) / 60.0)
+	var out := {"id": "contract:%d" % int(c["id"]), "title": str(c.get("title", "Contract")), "giver": source,
+			"summary": summary, "steps": [str(c.get("title", ""))], "credits": int(c.get("reward", 0)),
+			"experience": int(c.get("xp", 0)), "level": _quest_screen.combat_level, "contract": true}
+	var at: Vector3 = c.get("waypoint", Vector3.ZERO)
+	if at != Vector3.ZERO:
+		out["waypoint"] = at
+	return out
 
 
 func tracked_quest(client: Object) -> Dictionary:
@@ -1581,8 +1694,12 @@ func _waypoint_marker(client: Object, at: Vector3, own: Vector3) -> Vector3:
 	if _waypoint_ground.has(key):
 		at = _waypoint_ground[key]
 	else:
-		var from := Vector3(at.x, own.y + 30.0, at.z)
-		var to := Vector3(at.x, own.y - 30.0, at.z)
+		# From over the terrain there too: a hilltop more than 30 m over you
+		# (the swoop gang's in Respect) put the start inside the hill and the
+		# marker far under it. (A step's place without a height is outdoors.)
+		var terrain := float(client.get_ground_height(at.x, at.z, -1e9))
+		var from := Vector3(at.x, maxf(own.y + 30.0, terrain + 3.0), at.z)
+		var to := Vector3(at.x, minf(own.y - 30.0, terrain - 3.0), at.z)
 		var t := float(client.raycast(from, to))
 		if t < 0.0:
 			return Vector3(at.x, own.y + 2.2, at.z)  # (not loaded there yet)
@@ -1625,15 +1742,15 @@ func at_lootable_corpse(client: Object) -> Dictionary:
 		return {}
 	var position: Vector3 = client.get_presented()["position"]
 	var best: Dictionary = {}
-	var best_d := 5.5
+	var best_d := INF
 	for c: Dictionary in client.get_corpses():
 		var items: Array = c.get("items", [])
 		if items.is_empty():
 			continue
 		var at: Vector3 = c["position"]
 		var d := Vector2(position.x - at.x, position.z - at.z).length()
-		if d <= best_d:
-			best_d = d
+		if d <= 5.5 and _aim_cost(client, at) < best_d:
+			best_d = _aim_cost(client, at)
 			best = c
 	return best
 
@@ -1962,6 +2079,21 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		_terminal_screen.keys = {"leave": _key_name("leave_queue"), "close": "Esc"}
 		_terminal_screen.queue_redraw()
 	_hub_hud.visible = in_hub and not (pause_visible or is_any_screen_open())
+	# The prompt is for what the interact key would use: the one aimed at.
+	var aimed := _aim_pick(client, {"quest_object": quest_object, "apply": apply, "lift": lift,
+			"recruiter": terminal, "qm": qm, "service": service, "vendor": vendor, "wb": wb, "npc": quest_npc,
+			"terminal": mission_terminal, "corpse": corpse}) if reach else ""
+	if aimed != "quest_object": quest_object = {}
+	if aimed != "apply": apply = {}
+	if aimed != "lift": lift = {}
+	if aimed != "recruiter": terminal = {}
+	if aimed != "qm": qm = {}
+	if aimed != "vendor": vendor = {}
+	if aimed != "service": service = {}
+	if aimed != "wb": wb = {}
+	if aimed != "npc": quest_npc = {}
+	if aimed != "terminal": mission_terminal = {}
+	if aimed != "corpse": corpse = {}
 	var tip := ""
 	if not quest_object.is_empty():
 		tip = ("Press %s to salvage the wreck" % _key_name("interact")) if quest_object.has("contract_id") \

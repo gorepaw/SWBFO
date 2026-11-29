@@ -333,10 +333,13 @@ func _model(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: V
 		var at := panel.get_center() + Vector2(panel.size.x * 0.18, 0.0)
 		placed = Transform2D(0.0, Vector2(size, size), 0.0, at)
 		# Once, in the HUD's color for it (a "shadow" drawn offset under it
-		# was offset in the profile's units, far down and right of it).
+		# was offset in the profile's units, far down and right of it):
+		# opaque and lightened, as the panel's alpha times the model's own
+		# dark texture left it faint (docs/notes.md).
+		var shown := Color(color.lerp(Color.WHITE, 0.55), 1.0)
 		_add(z, func() -> void:
 			draw_set_transform_matrix(placed)
-			draw_mesh(model["mesh"], model["texture"], Transform2D(), color))
+			draw_mesh(model["mesh"], model["texture"], Transform2D(), shown))
 		return
 	_add(z, func() -> void:
 		draw_set_transform_matrix(placed)

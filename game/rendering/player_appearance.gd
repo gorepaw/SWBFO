@@ -190,6 +190,26 @@ static func load_character(species_id: String, gender: String, appearance_json: 
 # "twk_m_leccu"; its skull cap, "twk_m_skull_hs9", goes over the head's own).
 # Hides the pieces of the model's head the style (`hair_gltf`, its file; ""
 # shows them all again) swaps, so two sets of lekku don't stand one over the other.
+# A worn piece's (or a hair style's) skin bound by bone name, for the
+# skeleton it's moved onto: as exported, its binds are its own skeleton's bone
+# indices, which another species' skeleton orders otherwise (a Rodian's, with
+# its antennae and without some face bones: its clothes were torn apart).
+# Call while it's still in its own scene, under its own skeleton.
+static func name_binds(mi: MeshInstance3D) -> void:
+	if mi.skin == null:
+		return
+	var source := mi.get_node_or_null(mi.skeleton) as Skeleton3D
+	if source == null:
+		return
+	var skin := mi.skin.duplicate() as Skin
+	for k in skin.get_bind_count():
+		if String(skin.get_bind_name(k)) == "":
+			var bone := skin.get_bind_bone(k)
+			if bone >= 0 and bone < source.get_bone_count():
+				skin.set_bind_name(k, source.get_bone_name(bone))
+	mi.skin = skin
+
+
 static func hide_replaced_head_parts(model: Node, hair_gltf: String) -> void:
 	var replaced := {}
 	if hair_gltf != "" and FileAccess.file_exists(hair_gltf):
@@ -250,6 +270,7 @@ static func _attach_hair(model: Node3D, hair_gltf: String, color_overrides: Dict
 		holder.name = "HairAttachment"
 		for m in hair_meshes:
 			var mi := m as MeshInstance3D
+			name_binds(mi)
 			mi.get_parent().remove_child(mi)
 			holder.add_child(mi)
 		skeleton.add_child(holder)
@@ -361,6 +382,7 @@ static func set_worn_models(character: Dictionary, worn_csv: String) -> void:
 		var is_helmet := rel.contains("helmet")
 		for m: Node in scene.find_children("*", "MeshInstance3D", true, false):
 			var mi := m as MeshInstance3D
+			name_binds(mi)
 			mi.get_parent().remove_child(mi)
 			mi.owner = null
 			holder.add_child(mi)

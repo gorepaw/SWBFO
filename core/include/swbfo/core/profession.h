@@ -229,4 +229,9 @@ void apply_profession_perks(Loadout& loadout, const ProfessionBook& book, std::s
 // a tie; "none" without armor.
 std::string loadout_armor_class(std::span<const std::string> piece_classes);
 
+// The armor professions a loadout's hits train, each with its share: by how
+// many of the worn pieces are its class (clothing counts as unarmored; nothing
+// worn, all unarmored). None for Battlefront's own soldiers (no armor class).
+std::vector<std::pair<std::string, double>> armor_xp_shares(const ProfessionBook& book, const Loadout& loadout);
+
 } // namespace swbfo::core

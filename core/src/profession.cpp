@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <format>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 
@@ -713,6 +714,22 @@ void apply_profession_perks(Loadout& loadout, const ProfessionBook& book, std::s
     if (!perks.modifiers.empty()) {
         loadout.gear.push_back(std::move(perks));
     }
+}
+
+std::vector<std::pair<std::string, double>> armor_xp_shares(const ProfessionBook& book, const Loadout& loadout) {
+    std::vector<std::pair<std::string, double>> out;
+    if (loadout.armor_class.empty()) return out;
+    std::map<std::string, int> counts;
+    for (const std::string& c : loadout.armor_pieces) ++counts[c.empty() ? "none" : c];
+    if (counts.empty()) counts["none"] = 1;
+    int total = 0;
+    for (const auto& [c, n] : counts) total += n;
+    for (const auto& [c, n] : counts) {
+        if (const ProfessionDef* def = book.for_armor(c); def && def->available) {
+            out.emplace_back(def->id, double(n) / double(total));
+        }
+    }
+    return out;
 }
 
 std::string loadout_armor_class(std::span<const std::string> piece_classes) {
