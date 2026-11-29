@@ -153,6 +153,7 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             route_xp(client, def->reward.experience);
             client.faction_points += int64_t(std::llround(double(def->reward.faction_points) * client.stats.faction_gain));
             save_economy(client);
+            grant_group_rewards(client, def->reward);
             // City reputation: with the giver's town (a mission's: its target's).
             {
                 std::optional<Vec3> from;

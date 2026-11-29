@@ -123,6 +123,11 @@ struct QuestReward {
     // Items to choose one of (Choice =, repeated): the quest finishes when
     // the player has chosen.
     std::vector<std::string> choices;
+    // Standing with guild factions (Reputation = <group> <amount>, repeated:
+    // the catalog's [group]s), and ranks in them (Rank = <group> <rank>: the
+    // RSF's badges; never lowers one).
+    std::vector<std::pair<std::string, int64_t>> reputation;
+    std::vector<std::pair<std::string, std::string>> ranks;
 };
 
 inline constexpr int max_reward_choices = 8;

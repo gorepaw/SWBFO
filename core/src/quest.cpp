@@ -235,6 +235,25 @@ void QuestBook::load(const std::filesystem::path& path) {
                     def.reward.choices.push_back(trim(value));
                 } else if (same_ci(key, "Grant")) {
                     def.grants.push_back(trim(value));
+                } else if (same_ci(key, "Reputation") || same_ci(key, "Rank")) {
+                    // "<group> <amount>" / "<group> <rank name>"
+                    const std::string text = trim(value);
+                    const size_t space = text.find(' ');
+                    if (space == std::string::npos) {
+                        throw std::runtime_error(where + ": " + def.id + ": " + key + " needs a group and " +
+                                                 (same_ci(key, "Rank") ? "a rank" : "an amount"));
+                    }
+                    const std::string group = text.substr(0, space);
+                    const std::string rest = trim(text.substr(space + 1));
+                    if (same_ci(key, "Rank")) {
+                        def.reward.ranks.emplace_back(group, rest);
+                    } else {
+                        try {
+                            def.reward.reputation.emplace_back(group, std::stoll(rest));
+                        } catch (const std::exception&) {
+                            throw std::runtime_error(where + ": " + def.id + ": bad Reputation amount '" + rest + "'");
+                        }
+                    }
                 }
             }
             if (def.reward.choices.size() == 1 || int(def.reward.choices.size()) > max_reward_choices) {

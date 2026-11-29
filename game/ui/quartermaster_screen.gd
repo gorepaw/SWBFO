@@ -183,7 +183,7 @@ func _paint() -> void:
 func _paint_town(box: Rect2) -> void:
 	var x := box.position.x + 18 * u
 	var y := box.position.y + 14 * u
-	var rinfo := _rep_info("town:" + town)
+	var rinfo := _rep_info(town if town.begins_with("group:") else "town:" + town)  # (a guild faction's: its key)
 	text("gamefont_medium", "%s   [%s: %d]" % [town_name, rinfo["tier"], int(rinfo["val"])],
 			Vector2(x, y), "Left", TEXT)
 	text("gamefont_medium", "%d Cr   |   Blueprints" % credits, Vector2(box.end.x - 18 * u, y), "Right", ACCENT)

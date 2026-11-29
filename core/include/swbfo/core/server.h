@@ -811,6 +811,11 @@ private:
     // City reputation (docs/CRAFTING.md): `amount` more with a town, saved and
     // told to the player.
     void earn_town_reputation(Client& client, const TownArea& town, int64_t amount);
+    // Any reputation (a town's, a guild faction's: `key`, called `name`):
+    // `amount` more, saved and told.
+    void earn_reputation(Client& client, const std::string& key, const std::string& name, int64_t amount);
+    // A quest's guild faction rewards (QuestReward::reputation, ranks).
+    void grant_group_rewards(Client& client, const QuestReward& reward);
     // A city quartermaster's sale: one of its town's blueprints, for credits
     // at the standing it needs.
     void buy_city_blueprint(Client& client, const net::Quartermaster& qm, const ItemDef& def);

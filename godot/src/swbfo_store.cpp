@@ -332,6 +332,21 @@ godot::Array SwbfoCharacterStore::get_catalog() const {
     return out;
 }
 
+godot::Array SwbfoCharacterStore::get_reputation_groups() const {
+    godot::Array out;
+    for (const core::ReputationGroup& g : catalog_.groups()) {
+        godot::Dictionary d;
+        d["id"] = godot::String::utf8(g.id.c_str());
+        d["name"] = godot::String::utf8(g.name.c_str());
+        d["description"] = godot::String::utf8(g.description.c_str());
+        godot::PackedStringArray ranks;
+        for (const std::string& r : g.ranks) ranks.push_back(godot::String::utf8(r.c_str()));
+        d["ranks"] = ranks;
+        out.push_back(d);
+    }
+    return out;
+}
+
 godot::Array SwbfoCharacterStore::list_items(int64_t char_id) {
     godot::Array out;
     if (!store_) return out;
@@ -970,6 +985,7 @@ void SwbfoCharacterStore::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_last_error"), &SwbfoCharacterStore::get_last_error);
     ClassDB::bind_method(D_METHOD("load_catalog", "catalog_ini", "bf2_items_dir"), &SwbfoCharacterStore::load_catalog);
     ClassDB::bind_method(D_METHOD("get_catalog"), &SwbfoCharacterStore::get_catalog);
+    ClassDB::bind_method(D_METHOD("get_reputation_groups"), &SwbfoCharacterStore::get_reputation_groups);
     ClassDB::bind_method(D_METHOD("list_items", "char_id"), &SwbfoCharacterStore::list_items);
     ClassDB::bind_method(D_METHOD("get_reputation", "char_id"), &SwbfoCharacterStore::get_reputation);
     ClassDB::bind_method(D_METHOD("grant_item", "char_id", "def_id", "grade"), &SwbfoCharacterStore::grant_item,

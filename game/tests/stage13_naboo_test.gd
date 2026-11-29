@@ -86,6 +86,14 @@ func _process(_delta: float) -> bool:
 			print("Vault lift: ", lift)
 			if lift.is_empty() or not bool(lift["up"]) or bool(lift["down"]):
 				_fail("expected the vault's lift to go up only from its lower floor")
+			# The RSF's quartermaster (a guild faction's): its name from the catalog.
+			var rsf := {}
+			for qm: Dictionary in client.get_quartermasters():
+				if str(qm["town"]) == "group:rsf":
+					rsf = qm
+			print("RSF quartermaster: ", rsf.get("name", "none"), " for ", rsf.get("town_name", ""))
+			if rsf.is_empty() or str(rsf["town_name"]) != "Royal Security Forces":
+				_fail("expected the RSF's quartermaster, for the Royal Security Forces")
 			_next_phase()
 		1:
 			# Sergeant Talwyn in his room, on its floor.

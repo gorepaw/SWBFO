@@ -138,6 +138,7 @@ ASSUMPTION: the amounts are a starting point, to tune in play. A town's quest ch
 
 - A `[quartermaster]` with no `Faction` in a town's file is that town's (`Quartermaster::town`, `town_name`).
 - It sells only the town's blueprints, for credits, each at a standing with the town (`buy_city_blueprint`).
+- Guild factions have quartermasters too (Jabba's, the swoop racers', the RSF's: [LEGACY.md](LEGACY.md), Guild factions). A `[quartermaster]` with `Group =` sells the `[blueprint]`s with that `Group` (not a `Town`), for standing with the group (`group:<id>`); six blueprints moved to them from Tatooine's towns and Theed.
 - Each stands 3 m to the right of the town's quest giver (or its bazaar terminal, where it has no quest giver), dressed like the town's crowd. Lok's Pirate Outpost and Endor's Research Outpost already had quartermasters (Jessa Tarn, Dessa Rook), so those NPCs are the city quartermasters there.
 - Its screen lists the blueprints from the lowest standing up, with the town's standing bar. Hovering one shows what it makes. A blueprint you know is marked Learned.
 

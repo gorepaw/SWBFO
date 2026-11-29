@@ -5,9 +5,12 @@
 #   Abandon, and the completed ones). A quest whose steps are done and that
 #   offers a choice of rewards waits here for it: pick one, Claim Reward.
 #   A quest on a battle step can skip it (Skip Battle, confirmed): it passes,
-#   or the quest gives way to its ground version.
+#   or the quest gives way to its ground version. Its Standing tab: your
+#   standing and rank with each guild faction (Jabba, the RSF, ...).
 # Quests are the dictionaries SwbfoClient.get_quests() gives.
 extends "res://ui/bf2_screen.gd"
+
+const QuartermasterScreen = preload("res://ui/quartermaster_screen.gd")
 
 signal quest_accepted(id: String)
 signal quest_abandoned(id: String)
@@ -29,8 +32,10 @@ var tracked := ""            # the tracked quest's id
 var catalog: Array = []      # item defs, for reward names
 var player_position := Vector3.ZERO
 var combat_level := 1        # yours: quests' levels are shown against it
+var groups: Array = []       # the guild factions (SwbfoCharacterStore.get_reputation_groups())
+var reputation: Dictionary = {}  # yours (SwbfoClient.get_reputation()): "group:<id>", "rank:<id>"
 
-var _tab := "active"         # log: "active" or "completed"
+var _tab := "active"         # log: "active", "completed" or "standing"
 var _selected := 0
 var _confirm_abandon := ""
 var _picked := -1            # log: the reward choice picked (of the selected quest)
@@ -134,11 +139,16 @@ func _paint() -> void:
 		button(Rect2(x, y, 140 * u, 28 * u), "Active (%d)" % active.size(), "tab:active", _tab == "active")
 		button(Rect2(x + 148 * u, y, 160 * u, 28 * u), "Completed (%d)" % completed.size(), "tab:completed",
 				_tab == "completed")
+		if not groups.is_empty():
+			button(Rect2(x + 316 * u, y, 120 * u, 28 * u), "Standing", "tab:standing", _tab == "standing")
 	else:
 		text("gamefont_medium", "Missions" if offers.any(func(q: Dictionary) -> bool: return bool(q.get("mission", false)))
 				else "Work on offer", Vector2(x, y + 4 * u), "Left", TEXT)
 	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
 	y += 40 * u
+	if mode == "log" and _tab == "standing":
+		_paint_standing(Rect2(x, y, box.size.x - 36 * u, box.end.y - y - 18 * u))
+		return
 
 	# The list, left.
 	var list_rect := Rect2(x, y, 250 * u, box.end.y - y - 18 * u)
@@ -187,6 +197,50 @@ func _paint() -> void:
 		return
 	var quest: Dictionary = list[_selected]
 	_paint_detail(quest, detail)
+
+
+# Each guild faction: its name, your rank in it (if it gives ranks), your
+# standing and how far to the next, and what it is.
+func _paint_standing(rect: Rect2) -> void:
+	draw_rect(rect, Color(0.04, 0.06, 0.09, 0.6))
+	var y := rect.position.y + 10 * u
+	var lh: float = art.line_height("gamefont_tiny", u) + 2 * u
+	for g: Dictionary in groups:
+		var id := str(g.get("id", ""))
+		var info := standing_of(int(reputation.get("group:" + id, 0)))
+		var ranks: PackedStringArray = g.get("ranks", PackedStringArray())
+		var rank := int(reputation.get("rank:" + id, 0))
+		var left := rect.position.x + 12 * u
+		text("gamefont_small", str(g.get("name", id)), Vector2(left, y), "Left", ACCENT)
+		if rank > 0 and rank <= ranks.size():
+			text("gamefont_tiny", ranks[rank - 1], Vector2(rect.end.x - 12 * u, y + 2 * u), "Right", DONE_COLOR)
+		y += 20 * u
+		var bar := Rect2(left, y + 3 * u, 220 * u, 8 * u)
+		draw_rect(bar, Color(0.12, 0.16, 0.2, 0.85))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * float(info["frac"]), bar.size.y)), ACCENT)
+		text("gamefont_tiny", "%s  %d / %d" % [info["tier"], int(info["val"]), int(info["next_v"])],
+				Vector2(bar.end.x + 10 * u, y), "Left", TEXT)
+		y += 16 * u
+		for line in _wrap("gamefont_tiny", str(g.get("description", "")), rect.size.x - 24 * u):
+			text("gamefont_tiny", line, Vector2(left, y), "Left", DIM)
+			y += lh
+		y += 10 * u
+		if y > rect.end.y - 40 * u:
+			break
+
+
+# A standing's tier (the seven, as the quartermasters show them), the next
+# tier's threshold, and how far toward it.
+static func standing_of(value: int) -> Dictionary:
+	var tiers: Array = QuartermasterScreen.REP_THRESHOLDS
+	var idx := 0
+	for i in tiers.size():
+		if value >= int(tiers[i][1]):
+			idx = i
+	var floor_v := int(tiers[idx][1])
+	var next_v := int(tiers[idx + 1][1]) if idx + 1 < tiers.size() else 42999
+	return {"val": value, "tier": str(tiers[idx][0]), "next_v": next_v,
+			"frac": clampf(float(value - floor_v) / maxf(1.0, float(next_v - floor_v)), 0.0, 1.0)}
 
 
 # A quest's level against yours: grey when trivial (10 or more below), green

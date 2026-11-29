@@ -245,12 +245,17 @@ HubConfig load_hub(const std::filesystem::path& path) {
             qm.name = s.get("Name").value_or("Quartermaster");
             qm.faction = s.get("Faction").value_or("neutral");
             // One without a Faction is its town's: it sells the town's
-            // blueprints for its reputation (docs/CRAFTING.md).
-            if (!s.get("Faction")) {
+            // blueprints for its reputation (docs/CRAFTING.md). One with a
+            // Group is a guild faction's (Jabba's, the RSF's): its name
+            // comes from the catalog's [group].
+            if (const auto group = s.get("Group")) {
+                qm.town = group_reputation_key(*group);
+            } else if (!s.get("Faction")) {
                 qm.town = town_id;
                 qm.town_name = town_name;
             }
             qm.position = point(s.get("Position").value_or(""), "a [quartermaster]'s Position");
+            qm.position.y = s.number("Height", 0.0);  // a floor's, indoors (absolute)
             qm.radius = s.number("Radius", qm.radius);
             hub.quartermasters.push_back(std::move(qm));
         } else if (s.name == "recruiter") {
@@ -518,6 +523,10 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     server_.set_recruiters(config_.recruiters, config_.sides);
     for (net::Quartermaster& qm : config_.quartermasters) {
         snap_floor(qm.position);
+        if (qm.town.starts_with("group:") && qm.town_name.empty()) {
+            const ReputationGroup* group = server_.catalog() ? server_.catalog()->group(qm.town.substr(6)) : nullptr;
+            qm.town_name = group ? group->name : qm.town.substr(6);
+        }
     }
     server_.set_quartermasters(config_.quartermasters);
     for (net::Vendor& v : config_.vendors) {

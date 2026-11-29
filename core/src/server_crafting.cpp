@@ -129,8 +129,11 @@ const GameServer::TownArea* GameServer::town_at(Vec3 at) const {
 }
 
 void GameServer::earn_town_reputation(Client& client, const TownArea& town, int64_t amount) {
+    earn_reputation(client, town_reputation_key(town.id), town.name, amount);
+}
+
+void GameServer::earn_reputation(Client& client, const std::string& key, const std::string& name, int64_t amount) {
     if (amount == 0 || client.character == 0) return;
-    const std::string key = town_reputation_key(town.id);
     const RepTier before = reputation_tier(client.reputation[key]);
     client.reputation[key] = clamp_reputation(client.reputation[key] + amount);
     const RepTier after = reputation_tier(client.reputation[key]);
@@ -144,9 +147,42 @@ void GameServer::earn_town_reputation(Client& client, const TownArea& town, int6
     ++client.inventory_rev;  // (reputation rides with the inventory)
     client.last_sync_tick = 0;
     notify(client.entity, after != before
-                              ? std::format("+{} {} reputation: you are now {}", amount, town.name,
+                              ? std::format("+{} {} reputation: you are now {}", amount, name,
                                             reputation_tier_name(after))
-                              : std::format("+{} {} reputation", amount, town.name));
+                              : std::format("+{} {} reputation", amount, name));
+}
+
+void GameServer::grant_group_rewards(Client& client, const QuestReward& reward) {
+    if (client.character == 0 || config_.catalog == nullptr) return;
+    for (const auto& [id, amount] : reward.reputation) {
+        if (const ReputationGroup* group = config_.catalog->group(id)) {
+            earn_reputation(client, group_reputation_key(id), group->name, amount);
+        } else {
+            say(std::format("a quest gives reputation with {}, which isn't a [group]", id));
+        }
+    }
+    for (const auto& [id, rank] : reward.ranks) {
+        const ReputationGroup* group = config_.catalog->group(id);
+        const auto it = group ? std::find(group->ranks.begin(), group->ranks.end(), rank) : std::vector<std::string>::const_iterator{};
+        if (group == nullptr || it == group->ranks.end()) {
+            say(std::format("a quest gives rank {} with {}, which isn't one of its [group]'s", rank, id));
+            continue;
+        }
+        const int64_t level = int64_t(it - group->ranks.begin()) + 1;
+        int64_t& held = client.reputation[group_rank_key(id)];
+        if (level <= held) continue;  // (never lowered)
+        held = level;
+        if (store_ != nullptr) {
+            try {
+                store_->save_reputation(client.character, client.reputation);
+            } catch (const std::exception& error) {
+                say(std::format("reputation save error for {}: {}", client.name, error.what()));
+            }
+        }
+        ++client.inventory_rev;
+        client.last_sync_tick = 0;
+        notify(client.entity, std::format("Promoted: {} ({})", rank, group->name));
+    }
 }
 
 void GameServer::buy_city_blueprint(Client& client, const net::Quartermaster& qm, const ItemDef& def) {

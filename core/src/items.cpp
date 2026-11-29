@@ -418,7 +418,17 @@ int64_t clamp_reputation(int64_t reputation) {
 }
 
 std::string town_reputation_key(std::string_view town) {
+    // (A guild faction's quartermaster's "town" is its key already.)
+    if (town.starts_with("group:")) return std::string(town);
     return "town:" + std::string(town);
+}
+
+std::string group_reputation_key(std::string_view group) {
+    return "group:" + std::string(group);
+}
+
+std::string group_rank_key(std::string_view group) {
+    return "rank:" + std::string(group);
 }
 
 int64_t quest_town_reputation(int quest_level, bool mission) {
@@ -602,6 +612,20 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
     for (const Ini::Section& s : ini.sections()) {
         if (s.name == "basic") {
             basics.push_back(&s);
+            continue;
+        }
+        if (s.name == "group") {
+            ReputationGroup g;
+            g.id = s.get("Id").value_or("");
+            g.name = s.get("Name").value_or(g.id);
+            g.description = s.get("Description").value_or("");
+            for (const auto& [k, v] : s.values) {
+                if (k == "Rank") g.ranks.push_back(v);
+            }
+            if (g.id.empty() || group(g.id) != nullptr) {
+                throw std::runtime_error(where + ": a [group] needs an Id of its own");
+            }
+            groups_.push_back(std::move(g));
             continue;
         }
         if (s.name == "blueprint") {
@@ -929,9 +953,16 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
     // City quartermasters' blueprints (after the items they teach).
     for (const Ini::Section* s : blueprints) {
         const std::vector<std::string> globs = globs_of(s->get("Items").value_or(""));
-        const std::string town = s->get("Town").value_or("");
+        std::string town = s->get("Town").value_or("");
+        if (const auto group_id = s->get("Group")) {
+            // A guild faction's quartermaster's, at a standing with it.
+            if (group(*group_id) == nullptr) {
+                throw std::runtime_error(where + ": [blueprint] names Group " + *group_id + ", no [group] of that Id");
+            }
+            town = group_reputation_key(*group_id);
+        }
         if (globs.empty() || town.empty()) {
-            throw std::runtime_error(where + ": a [blueprint] needs a Town and Items");
+            throw std::runtime_error(where + ": a [blueprint] needs a Town (or a Group) and Items");
         }
         const std::vector<size_t> taught = matching(globs);
         if (taught.empty()) throw std::runtime_error(where + ": [blueprint] " + globs[0] + " matches no item");
@@ -970,6 +1001,13 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             throw std::runtime_error(where + ": " + def.id + " has OnHit = " + def.hit_effect + ", no [hit_effect] of that Id");
         }
     }
+}
+
+const ReputationGroup* ItemCatalog::group(std::string_view id) const {
+    for (const ReputationGroup& g : groups_) {
+        if (g.id == id) return &g;
+    }
+    return nullptr;
 }
 
 void apply_armor_budget(ItemDef& def) {

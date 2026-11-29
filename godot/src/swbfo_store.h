@@ -34,6 +34,8 @@ public:
 
     godot::Error load_catalog(const godot::String& catalog_ini, const godot::String& bf2_items_dir);
     godot::Array get_catalog() const;
+    // The guild factions (the catalog's [group]s): {id, name, description, ranks}.
+    godot::Array get_reputation_groups() const;
     godot::Array list_items(int64_t char_id);
     godot::Dictionary get_reputation(int64_t char_id);
     godot::Dictionary grant_item(int64_t char_id, const godot::String& def_id, int64_t grade = 1);

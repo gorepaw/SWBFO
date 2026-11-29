@@ -297,6 +297,8 @@ func set_catalog(catalog: Array, store: Object, species: String, gender: String,
 		_vendor_screen.store = store
 	if _quest_screen != null:
 		_quest_screen.catalog = catalog
+		if store != null and store.has_method("get_reputation_groups"):
+			_quest_screen.groups = store.get_reputation_groups()
 
 
 # The profession roster (SwbfoCharacterStore.get_professions()) and the store
@@ -966,6 +968,7 @@ func _sync_quests(client: Object) -> Dictionary:
 	if _quest_screen != null:
 		_quest_screen.active = active
 		_quest_screen.completed = quests.get("completed", [])
+		_quest_screen.reputation = client.get_reputation()
 		_quest_screen.tracked = _tracked
 		_quest_screen.player_position = client.get_presented()["position"]
 		_quest_screen.combat_level = int(client.get_player_status().get("combat_level", 1))

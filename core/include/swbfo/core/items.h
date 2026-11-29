@@ -50,6 +50,21 @@ std::string_view reputation_tier_name(RepTier tier);
 std::optional<RepTier> reputation_tier_from_name(std::string_view name);
 int64_t reputation_threshold(RepTier tier);
 int64_t clamp_reputation(int64_t reputation);
+// A guild faction's (Legacy: Jabba, the RSF, CorSec, the swoop racers): a
+// [group] of the catalog's, its standing kept with the factions' as
+// "group:<id>" (the same seven standings), and the rank its quests have
+// given ("rank:<id>": 1 + the index of its Rank).
+struct ReputationGroup {
+    std::string id;           // "jabba"
+    std::string name;         // "Jabba the Hutt"
+    std::string description;
+    std::vector<std::string> ranks;  // lowest first (the RSF's badges); may be empty
+
+    friend bool operator==(const ReputationGroup&, const ReputationGroup&) = default;
+};
+std::string group_reputation_key(std::string_view group);
+std::string group_rank_key(std::string_view group);
+
 // A city's reputation, kept with the factions' ("town:anchorhead"): its hub
 // or town file's stem.
 std::string town_reputation_key(std::string_view town);
@@ -145,7 +160,7 @@ struct ItemDef {
     std::string teaches;
     // A city quartermaster's blueprint: the town that sells it (its hub or
     // town file's stem, "anchorhead"), for CostCredits at RequiredRank with
-    // that town (town_reputation_key).
+    // that town (town_reputation_key); a guild faction's: "group:<id>".
     std::string town;
     // A basic item ([basic] Items): the one weapon of each crafting group,
     // armor set of each class and Deflector Shield anyone can make from level
@@ -437,6 +452,9 @@ public:
     void load(const std::filesystem::path& catalog_ini, const std::filesystem::path& bf2_items_dir = {});
 
     const ItemDef* find(std::string_view id) const;
+    // The guild factions ([group]s), and one by id; nullptr if none.
+    const std::vector<ReputationGroup>& groups() const { return groups_; }
+    const ReputationGroup* group(std::string_view id) const;
     const std::vector<ItemDef>& all() const { return items_; }
     // A [hit_effect] section's effect by its Id; nullptr if there's none.
     const HitEffect* hit_effect(std::string_view id) const;
@@ -460,6 +478,7 @@ private:
     std::vector<ItemDef> items_;
     std::map<std::string, size_t, std::less<>> index_;
     std::vector<HitEffect> hit_effects_;
+    std::vector<ReputationGroup> groups_;
     std::vector<SpeciesArmorLook> species_looks_;
     std::map<std::string, WeaponDef, std::less<>> bf2_bases_;
 };

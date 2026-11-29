@@ -1533,6 +1533,163 @@ void test_server_ambush() {
     CHECK(retired.size() == 6);
 }
 
+// Guild factions (Legacy phase 1e): the catalog's [group]s, quests'
+// Reputation and Rank rewards (each naming a group, and a rank of its), and
+// the blueprints their quartermasters sell.
+void test_group_rewards() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    const ReputationGroup* rsf = catalog.group("rsf");
+    CHECK(catalog.group("jabba") && catalog.group("swoop") && catalog.group("corsec") && rsf &&
+          rsf->ranks.size() == 7 && rsf->ranks.front() == "Private" && rsf->ranks.back() == "Lieutenant");
+    CHECK(town_reputation_key("anchorhead") == "town:anchorhead" && town_reputation_key("group:jabba") == "group:jabba");
+    const ItemDef* ee3 = catalog.find("bp_wp_carbine_ee3");
+    const ItemDef* bounty = catalog.find("bp_armor_bounty_hunter");
+    CHECK(ee3 && ee3->town == "group:jabba" && ee3->required_rank == RepTier::friendly && ee3->cost_credits == 4000);
+    CHECK(bounty && bounty->town == "group:jabba" && bounty->required_rank == RepTier::honored);
+    CHECK(catalog.find("bp_wp_melee_rsf_sword") && catalog.find("bp_wp_melee_rsf_sword")->town == "group:rsf");
+
+    // Every shipped Reputation and Rank names a group (and a rank of its).
+    for (const char* file : {"tatooine.ini", "naboo.ini"}) {
+        QuestBook book;
+        book.load(root / "game" / "hubs" / "legacy" / "quests" / file);
+        for (const QuestDef& def : book.quests()) {
+            for (const auto& [id, amount] : def.reward.reputation) {
+                CHECK(catalog.group(id) != nullptr && amount > 0);
+            }
+            for (const auto& [id, rank] : def.reward.ranks) {
+                const ReputationGroup* g = catalog.group(id);
+                CHECK(g != nullptr && std::find(g->ranks.begin(), g->ranks.end(), rank) != g->ranks.end());
+            }
+        }
+        if (std::string(file) == "tatooine.ini") {
+            const QuestDef* pods = book.find("legacy_2_pod_retrieval");
+            CHECK(pods && pods->reward.reputation == (std::vector<std::pair<std::string, int64_t>>{{"swoop", 3000}}));
+            int64_t jabba = 0;
+            for (const QuestDef& def : book.quests()) {
+                for (const auto& [id, amount] : def.reward.reputation) jabba += id == "jabba" ? amount : 0;
+            }
+            CHECK(jabba >= 9000);  // the Bounty Hunter Armor's Honored is in reach
+        } else {
+            const QuestDef* catch_him = book.find("legacy_3_catch_escaped_murderer");
+            CHECK(catch_him && catch_him->reward.ranks == (std::vector<std::pair<std::string, std::string>>{
+                                                             {"rsf", "Lieutenant"}}));
+        }
+    }
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_group_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto throws = [&](const std::string& text) {
+        std::ofstream(dir / "q.ini") << text;
+        try {
+            QuestBook book;
+            book.load(dir / "q.ini");
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(throws("[quest]\nId = a\nReputation = jabba\n[step]\nKind = talk_to\nNpc = X\n"));      // no amount
+    CHECK(throws("[quest]\nId = a\nReputation = jabba lots\n[step]\nKind = talk_to\nNpc = X\n"));
+    CHECK(!throws("[quest]\nId = a\nRank = rsf Lance Corporal\n[step]\nKind = talk_to\nNpc = X\n"));
+    std::filesystem::remove_all(dir);
+}
+
+// Through a server, with a store: a quest's guild faction standing and rank
+// (never lowered), and a guild faction's quartermaster selling for it.
+void test_server_groups() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_group_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    const auto quest = [&](const std::string& id, std::vector<std::pair<std::string, int64_t>> rep,
+                           std::vector<std::pair<std::string, std::string>> ranks) {
+        QuestDef def;
+        def.id = id;
+        def.title = id;
+        def.giver = "Bib";
+        QuestStep talk;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = "Bib";
+        def.steps = {talk};
+        def.reward.credits = 5000;
+        def.reward.reputation = std::move(rep);
+        def.reward.ranks = std::move(ranks);
+        book.add(def);
+    };
+    quest("errand", {{"jabba", 3500}}, {{"rsf", "Corporal"}});
+    quest("lesser", {{"rsf", 100}}, {{"rsf", "Private"}});
+    {
+        SqliteCharacterStore store(db_path);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+        const uint32_t bib = server.add_npc("Bib", {3, 0, 0}, 0, 1);
+        server.set_quests(&book, {{bib, "Bib", {3, 0, 0}, true}}, {});
+        server.set_quartermasters({{"Jabba's Quartermaster", "neutral", {0, 0, -3}, 4, "group:jabba", "Jabba the Hutt"}});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Hireling"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        const auto rep = [&](const std::string& key) {
+            const auto it = client.reputation().find(key);
+            return it == client.reputation().end() ? int64_t(0) : it->second;
+        };
+        run(0.5);
+        for (const char* id : {"errand", "lesser"}) {
+            client.talk_to(bib);
+            run(0.3);
+            client.accept_quest(id);
+            run(0.3);
+            client.talk_to(bib);  // done
+            run(0.5);
+        }
+        CHECK(rep("group:jabba") == 3500 && rep("group:rsf") == 100);
+        CHECK(rep("rank:rsf") == 3);  // Corporal, not lowered to Private
+        client.buy_item("bp_armor_bounty_hunter", false);  // needs Honored
+        run(0.3);
+        CHECK(client.player_status().notice.find("Requires Honored standing with Jabba the Hutt") != std::string::npos);
+        client.buy_item("bp_wp_carbine_ee3", false);  // Friendly: 3500 will do
+        run(0.3);
+        CHECK(client.player_status().notice.find("Purchased") != std::string::npos);
+        client.buy_item("bp_wp_pistol_dl44_metal", false);  // a town's: not Jabba's to sell
+        run(0.3);
+        const auto holds = [&](const std::string& id) {
+            return std::any_of(client.items().begin(), client.items().end(),
+                               [&](const ItemInstance& item) { return item.def_id == id; });
+        };
+        CHECK(holds("bp_wp_carbine_ee3") && !holds("bp_wp_pistol_dl44_metal") && !holds("bp_armor_bounty_hunter"));
+        client.disconnect();
+        run(0.1);
+    }
+    {
+        SqliteCharacterStore store(db_path);  // saved
+        const auto character = store.find_by_name("Hireling");
+        CHECK(character.has_value());
+        if (character) {
+            const auto saved = store.list_reputation(character->id);
+            CHECK(saved.contains("group:jabba") && saved.at("group:jabba") == 3500 && saved.at("rank:rsf") == 3);
+        }
+    }
+    std::filesystem::remove(db_path);
+}
+
 } // namespace
 
 // The Legacy's part 3 on Naboo: Theed's hub (with its towns) holds its people
@@ -1642,5 +1799,7 @@ int main() {
     test_server_apply();
     test_ambush_steps();
     test_server_ambush();
+    test_group_rewards();
+    test_server_groups();
     return swbfo::test::finish("quest_test");
 }

@@ -74,6 +74,15 @@ func _initialize() -> void:
 	screen._on_click("skip:b", Vector2.ZERO)
 	assert(skipped == ["b"], "Skip Battle didn't emit")
 	screen.queue_redraw()
+	# (Legacy phase 1e: the guild factions' Standing tab.)
+	screen.groups = [{"id": "rsf", "name": "Royal Security Forces", "description": "Naboo's security forces.",
+			"ranks": PackedStringArray(["Private", "Corporal"])}]
+	screen.reputation = {"group:rsf": 4200, "rank:rsf": 2}
+	screen._on_click("tab:standing", Vector2.ZERO)
+	assert(screen._tab == "standing", "no Standing tab")
+	var standing: Dictionary = QuestScreen.standing_of(4200)
+	assert(standing["tier"] == "Friendly" and int(standing["next_v"]) == 9000, "standing tier")
+	screen.queue_redraw()
 
 	var hud := HubHud.new(art)
 	root.add_child(hud)
