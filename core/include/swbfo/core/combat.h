@@ -113,6 +113,11 @@ std::optional<double> ballistic_pitch(double speed, double gravity, double dx, d
 // Where along the segment a..b (0..1) it first enters an upright cylinder
 // standing at `feet`, if it does.
 std::optional<double> segment_hits_cylinder(Vec3 a, Vec3 b, Vec3 feet, double radius, double height);
+// A long body (a creature's: `length` nose to tail along its facing, `yaw`
+// as MoveState's): cylinders of `radius` in a row along it, its ends
+// rounded; `length` no more than twice `radius`, one cylinder.
+std::optional<double> segment_hits_body(Vec3 a, Vec3 b, Vec3 feet, double yaw, double radius, double height,
+                                        double length);
 
 // A droid's resupply: each weapon that carries limited ammo gets `fraction`
 // of its full ammunition back (clip and spare clips together), up to full:

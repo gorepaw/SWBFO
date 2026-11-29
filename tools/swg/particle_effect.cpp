@@ -1,6 +1,7 @@
 #include "swg/particle_effect.h"
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 
 #include "swg/iff.h"
@@ -59,13 +60,21 @@ Waveform read_waveform(const IffNode& form) {
     return out;
 }
 
-ParticleEmitter read_emitter(const IffNode& emitter) {
-    const IffNode* version = emitter.child("0012");
-    if (version == nullptr) {
-        version = emitter.child("0011");
+// (Versions 0009 to 0012 alike: the same 16 waveforms, read by position; an
+// entertainer's dazzle and spot light are 0009's. A mesh particle's emitter
+// (PTMH: the colored lights' disco ball) has no quad: none, not an error.)
+std::optional<ParticleEmitter> read_emitter(const IffNode& emitter) {
+    const IffNode* version = nullptr;
+    for (const char* tag : {"0012", "0011", "0010", "0009"}) {
+        if (version == nullptr) {
+            version = emitter.child(tag);
+        }
     }
     if (version == nullptr) {
         throw std::runtime_error("emitter: unknown version");
+    }
+    if (version->child("PTQD") == nullptr && version->child("PTMH") != nullptr) {
+        return std::nullopt;
     }
     const std::vector<const IffNode*> waves = version->children_with("WVFM");
     if (waves.size() < 16) {
@@ -128,7 +137,9 @@ void collect(const IffNode& node, std::vector<ParticleEmitter>& out) {
             continue;
         }
         if (child.tag == "EMTR") {
-            out.push_back(read_emitter(child));
+            if (std::optional<ParticleEmitter> emitter = read_emitter(child)) {
+                out.push_back(std::move(*emitter));
+            }
         } else {
             collect(child, out);
         }

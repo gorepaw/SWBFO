@@ -145,6 +145,7 @@ var _crouch := 0.0           # 0 standing .. 1 crouched
 var _swim := 0.0             # 0 on foot .. 1 swimming
 var _can_swim := false       # the export has the swimming clips
 var _perform := 0.0          # 0 not .. 1 performing
+var _stowed := false         # its weapon put away (performing, swimming): none in its hands
 var _can_perform := false    # the export has the performing clips
 var _perform_clip: AnimationNodeAnimation
 var _rolling := false
@@ -410,11 +411,33 @@ func _init(scene: Node3D) -> void:
 
 
 # Legs: idle <-> run (back or forward) scaled by speed, standing or
-# crouched (blended by "posture"). Upper body on top: the raised-rifle firing
+# crouched (blended by "posture"), always the rifle set's: Battlefront's
+# pistol and bazooka runs and walks move only the upper body (their legs
+# stand still: with a sidearm out a soldier slid along unwalking), so theirs
+# go over the rifle's legs ("set_upper"). Upper body on top: the raised-rifle firing
 # clip (restarted per shot; the crouched one crouched), then reload, throw and
 # flinch as one-shots, and the roll over everything.
 func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 	var root := AnimationNodeBlendTree.new()
+	# The rifle's legs (not swapped by an animation set).
+	var legs_move := AnimationNodeBlendSpace1D.new()
+	legs_move.add_blend_point(_fixed(RUN_BACK if _player.has_animation(RUN_BACK) else RUN), -1.0, -1, &"back")
+	legs_move.add_blend_point(_fixed(IDLE), 0.0, -1, &"idle")
+	legs_move.add_blend_point(_fixed(RUN), 1.0, -1, &"run")
+	root.add_node(&"legs_move", legs_move)
+	root.add_node(&"legs_move_speed", AnimationNodeTimeScale.new())
+	root.connect_node(&"legs_move_speed", 0, &"legs_move")
+	var legs_crouch := AnimationNodeBlendSpace1D.new()
+	legs_crouch.add_blend_point(_fixed(CROUCH_BACK, CROUCH_IDLE), -1.0, -1, &"back")
+	legs_crouch.add_blend_point(_fixed(CROUCH_IDLE), 0.0, -1, &"idle")
+	legs_crouch.add_blend_point(_fixed(CROUCH_WALK, CROUCH_IDLE), 1.0, -1, &"walk")
+	root.add_node(&"legs_crouch_move", legs_crouch)
+	root.add_node(&"legs_crouch_speed", AnimationNodeTimeScale.new())
+	root.connect_node(&"legs_crouch_speed", 0, &"legs_crouch_move")
+	root.add_node(&"legs_posture", AnimationNodeBlend2.new())
+	root.connect_node(&"legs_posture", 0, &"legs_move_speed")
+	root.connect_node(&"legs_posture", 1, &"legs_crouch_speed")
+	# The animation set's (its upper body over those legs).
 	var move := AnimationNodeBlendSpace1D.new()
 	move.add_blend_point(_clip(RUN_BACK if _player.has_animation(RUN_BACK) else RUN), -1.0, -1, &"back")
 	move.add_blend_point(_clip(IDLE), 0.0, -1, &"idle")
@@ -432,6 +455,11 @@ func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 	root.add_node(&"posture", AnimationNodeBlend2.new())
 	root.connect_node(&"posture", 0, &"move_speed")
 	root.connect_node(&"posture", 1, &"crouch_speed")
+	var set_upper := AnimationNodeBlend2.new()
+	_filter(set_upper, upper)
+	root.add_node(&"set_upper", set_upper)
+	root.connect_node(&"set_upper", 0, &"legs_posture")
+	root.connect_node(&"set_upper", 1, &"posture")
 
 	root.add_node(&"shoot", _clip(SHOOT))
 	root.add_node(&"crouch_shoot", _clip(CROUCH_SHOOT, SHOOT))
@@ -443,7 +471,7 @@ func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 	var aim := AnimationNodeBlend2.new()
 	_filter(aim, upper)
 	root.add_node(&"aim", aim)
-	root.connect_node(&"aim", 0, &"posture")
+	root.connect_node(&"aim", 0, &"set_upper")
 	root.connect_node(&"aim", 1, &"shoot_seek")
 
 	root.add_node(&"reload_stand", _clip(RELOAD))
@@ -508,6 +536,14 @@ func _with_performing(root: AnimationNodeBlendTree, below: StringName) -> Animat
 	return root
 
 
+# A clip node no animation set swaps; `fallback` (or idle) if the export
+# doesn't have it.
+func _fixed(animation: StringName, fallback: StringName = IDLE) -> AnimationNodeAnimation:
+	var node := AnimationNodeAnimation.new()
+	node.animation = animation if _player.has_animation(animation) else fallback
+	return node
+
+
 # A clip node; `fallback` (or idle) if the export doesn't have it.
 func _clip(animation: StringName, fallback: StringName = IDLE) -> AnimationNodeAnimation:
 	var node := AnimationNodeAnimation.new()
@@ -540,6 +576,8 @@ func _show_anim_set(anim_set: String) -> void:
 		_aimer.two_handed = anim_set == "melee_2h"
 	_set_grip()
 	var clips: Dictionary = ANIM_SETS.get("pistol" if anim_set == "melee" else anim_set, {})
+	# Its upper body over the rifle's legs (the rifle's own: all of it).
+	_tree.set("parameters/set_upper/blend_amount", 0.0 if clips.is_empty() else 1.0)
 	for entry: Dictionary in _clip_nodes:
 		var role: StringName = entry["role"]
 		var wanted: StringName = clips.get(role, role)
@@ -614,20 +652,23 @@ func pose(state: Dictionary, delta: float) -> void:
 		leg_yaw = clampf(_signed_angle(facing, heading), -MAX_LEG_TURN, MAX_LEG_TURN)
 		blend *= clampf(speed / 2.0, 0.0, 1.0)
 	_leg_yaw = lerp_angle(_leg_yaw, leg_yaw, minf(1.0, 10.0 * delta))
-	_tree.set("parameters/move/blend_position", blend)
-	_tree.set("parameters/move_speed/scale", clampf(speed / RUN_SPEED, 0.6, 1.5) if speed > 0.5 else 1.0)
-	_tree.set("parameters/crouch_move/blend_position", blend)
-	_tree.set("parameters/crouch_speed/scale", clampf(speed / CROUCH_WALK_SPEED, 0.6, 1.5) if speed > 0.5 else 1.0)
+	for prefix: String in ["", "legs_"]:
+		_tree.set("parameters/%smove/blend_position" % prefix, blend)
+		_tree.set("parameters/%smove_speed/scale" % prefix, clampf(speed / RUN_SPEED, 0.6, 1.5) if speed > 0.5 else 1.0)
+		_tree.set("parameters/%scrouch_move/blend_position" % prefix, blend)
+		_tree.set("parameters/%scrouch_speed/scale" % prefix,
+				clampf(speed / CROUCH_WALK_SPEED, 0.6, 1.5) if speed > 0.5 else 1.0)
 	_crouch = move_toward(_crouch, 1.0 if bool(state.get("crouched", false)) else 0.0, CROUCH_BLEND * delta)
 	# A slide (a perk's): down at once, gliding on a crouch, legs still and
 	# turned the way it goes (no crouch walk).
 	if float(state.get("slide", 0.0)) > 0.0:
 		_crouch = 1.0
-		_tree.set("parameters/crouch_move/blend_position", 0.0)
-		_tree.set("parameters/crouch_speed/scale", 1.0)
+		for prefix: String in ["", "legs_"]:
+			_tree.set("parameters/%scrouch_move/blend_position" % prefix, 0.0)
+			_tree.set("parameters/%scrouch_speed/scale" % prefix, 1.0)
 		if speed > 0.5:
 			_leg_yaw = clampf(_signed_angle(facing, flat), -MAX_LEG_TURN, MAX_LEG_TURN)
-	for blend_node: String in ["posture", "shoot_posture", "reload_clip"]:
+	for blend_node: String in ["posture", "legs_posture", "shoot_posture", "reload_clip"]:
 		_tree.set("parameters/%s/blend_amount" % blend_node, _crouch)
 	if _can_perform:
 		var style := str(state.get("performing", ""))
@@ -640,6 +681,10 @@ func pose(state: Dictionary, delta: float) -> void:
 		_tree.set("parameters/performing/blend_amount", _perform)
 		if _perform > 0.0:
 			_leg_yaw = 0.0
+		# The arms the dance's own: no aim, no hand on a grip, no fingers
+		# closed round one.
+		if _aimer != null:
+			_aimer.influence = 1.0 - _perform
 	if _can_swim:
 		_swim = move_toward(_swim, 1.0 if bool(state.get("swimming", false)) and not first_person else 0.0,
 				SWIM_BLEND * delta)
@@ -651,6 +696,7 @@ func pose(state: Dictionary, delta: float) -> void:
 			# Swimming the way it goes, whichever way it looks.
 			if speed > 0.5 and _swim > 0.5:
 				model.rotation.y = atan2(-flat.x, -flat.y) + PI
+	_stow(_perform > 0.25 or _swim > 0.5)
 
 	# A roll: Battlefront's dive roll in third person; in first person, the
 	# gun dips (the clip would tumble the camera).
@@ -891,6 +937,22 @@ func _show_weapon(path: String) -> void:
 		baked.get_parent().add_child(_weapon)
 		_muzzle = _weapon.find_child("hp_muzzle", true, false) as Node3D
 	_set_grip()
+	_apply_stow()
+
+
+# Puts its weapon away (whichever it holds) or takes it out again.
+func _stow(stowed: bool) -> void:
+	if stowed != _stowed:
+		_stowed = stowed
+		_apply_stow()
+
+
+func _apply_stow() -> void:
+	var baked := _baked_weapon()
+	if _weapon != null:
+		_weapon.visible = not _stowed
+	if baked != null:
+		baked.visible = _weapon == null and not _stowed
 
 
 # Where the left hand holds a rifle: along the barrel, from the grip (the

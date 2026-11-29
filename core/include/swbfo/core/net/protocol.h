@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 
+#include "swbfo/core/chat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/crafting.h"
 #include "swbfo/core/movement.h"
@@ -20,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 72;
+inline constexpr uint16_t protocol_version = 73;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -797,6 +798,22 @@ struct SpecialistAck {
 // snapshot of tick `baseline` as the preset dictionary: one the client said it
 // holds (InputBatch::snapshot_ack), or 0 for none. Unchanged state costs a few
 // bytes instead of its full size.
+// Client -> server: a line said in the server's chat (ChatChannel).
+struct ChatSend {
+    std::string text;
+};
+
+// Server -> client: the chat's lines after the last the client acknowledged
+// (ChatAck), sent again until it does.
+struct ChatSync {
+    std::vector<ChatLine> lines;
+};
+
+// Client -> server: the chat's lines up to `id` arrived.
+struct ChatAck {
+    uint32_t id = 0;
+};
+
 struct PackedSnapshot {
     uint32_t tick = 0;      // the packed snapshot's server tick
     uint32_t baseline = 0;  // the dictionary's server tick; 0: none
@@ -808,7 +825,7 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              ShopBuyRequest, DestroyItemRequest, LootTakeRequest, VendorSellRequest, UseItemRequest,
                              QuestSync, QuestAck, QuestRequest, ProfessionSync, ProfessionAck, CraftingSync,
                              CraftingAck, GatherRequest, CraftRequest, ServiceRequest, SpecialistRequest,
-                             SpecialistSync, SpecialistAck, PackedSnapshot>;
+                             SpecialistSync, SpecialistAck, PackedSnapshot, ChatSend, ChatSync, ChatAck>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

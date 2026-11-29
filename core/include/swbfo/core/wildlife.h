@@ -31,6 +31,9 @@ struct CreatureArchetype {
     double run_speed = 6.0;
     double radius = 0.6;
     double height = 1.2;
+    // Nose to tail (m), hit along its facing (an eopie's 5.7 m: a row of
+    // its radius's cylinders); 0, as wide as it's long (one).
+    double length = 0;
     double damage = 14;
     double attack_range = 2.4;
     double attack_cooldown = 1.4;
@@ -165,10 +168,15 @@ private:
         double next_attack = 0;
         uint32_t target = 0;
         double flee_until = 0;
+        double flee_turn = 0;    // radians its flight turns off straight away (a wall met)
         bool returning = false;
         double dead_since = -1;
         bool corpse_hidden = false;
         uint32_t last_seen_damage_tick = 0;
+        // Where it last got somewhere, and when (moving, and not on from
+        // there for a while: stuck on a wall).
+        Vec3 progress_at;
+        double progress_since = 0;
         bool dormant = false;  // alive, out of the world while its lair sleeps
         bool gone = false;     // a retired quarry's: out of the world for good
     };

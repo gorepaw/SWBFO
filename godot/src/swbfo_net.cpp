@@ -627,6 +627,26 @@ void SwbfoClient::use_item(int64_t item_id) {
     }
 }
 
+void SwbfoClient::send_chat(const godot::String& text) {
+    if (client()) {
+        client()->send_chat(text.utf8().get_data());
+    }
+}
+
+godot::Array SwbfoClient::take_chat() {
+    godot::Array out;
+    if (client()) {
+        for (const core::ChatLine& line : client()->take_chat()) {
+            godot::Dictionary entry;
+            entry["id"] = int64_t(line.id);
+            entry["from"] = godot::String::utf8(line.from.c_str());
+            entry["text"] = godot::String::utf8(line.text.c_str());
+            out.push_back(entry);
+        }
+    }
+    return out;
+}
+
 namespace {
 
 // `age`: seconds since the journal came (its clocks have run on since).
@@ -2293,6 +2313,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("take_events"), &SwbfoClient::take_events);
     ClassDB::bind_method(D_METHOD("take_explosions"), &SwbfoClient::take_explosions);
     ClassDB::bind_method(D_METHOD("take_impacts"), &SwbfoClient::take_impacts);
+    ClassDB::bind_method(D_METHOD("take_chat"), &SwbfoClient::take_chat);
+    ClassDB::bind_method(D_METHOD("send_chat", "text"), &SwbfoClient::send_chat);
     ClassDB::bind_method(D_METHOD("get_pickups"), &SwbfoClient::get_pickups);
     ClassDB::bind_method(D_METHOD("get_secondary"), &SwbfoClient::get_secondary);
     ClassDB::bind_method(D_METHOD("get_weapons"), &SwbfoClient::get_weapons);

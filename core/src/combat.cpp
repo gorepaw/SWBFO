@@ -609,6 +609,26 @@ double explosion_damage(const WeaponDef& weapon, Vec3 center, Vec3 feet) {
            (weapon.explosion_outer - weapon.explosion_inner);
 }
 
+std::optional<double> segment_hits_body(Vec3 a, Vec3 b, Vec3 feet, double yaw, double radius, double height,
+                                        double length) {
+    const double reach = length * 0.5 - radius;  // from the middle to the end cylinders' middles
+    if (reach <= 0) {
+        return segment_hits_cylinder(a, b, feet, radius, height);
+    }
+    const Vec3 forward{-std::sin(yaw), 0, -std::cos(yaw)};
+    // Overlapping (a cylinder each radius along): no gaps between them.
+    const int count = 1 + int(std::ceil(2.0 * reach / radius));
+    std::optional<double> nearest;
+    for (int i = 0; i < count; ++i) {
+        const double along = -reach + 2.0 * reach * double(i) / double(count - 1);
+        if (const auto t = segment_hits_cylinder(a, b, feet + forward * along, radius, height);
+            t && (!nearest || *t < *nearest)) {
+            nearest = t;
+        }
+    }
+    return nearest;
+}
+
 std::optional<double> segment_hits_cylinder(Vec3 a, Vec3 b, Vec3 feet, double radius, double height) {
     // The part of the segment inside the infinite cylinder, in XZ...
     const double dx = b.x - a.x, dz = b.z - a.z;

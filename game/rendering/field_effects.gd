@@ -35,13 +35,28 @@ var tag_heights := {}   # entity -> how tall it stands (m), for tags over compan
 var _root: Node3D
 var _marks := {}        # entity -> Label3D
 var _deployables := {}  # id -> Node3D
-var _hazards := {}      # key -> MeshInstance3D
+var _hazards := {}      # key -> Node3D: Battlefront's effects for it (else a shape)
+# Hazards in Battlefront's own effects (exported: game/imported_assets/
+# effects), when the game's effects player is there (the session's
+# _effects): smoke screens its smoke plumes over their ground, bio clouds
+# its radiation bursts, electrified ground its EMP bursts, an incoming
+# strike its grenade's red flare blinking where it'll land. Without it (a
+# test's bare scene), shapes.
+const HAZARD_SMOKE := "com_sfx_smokeplume"
+const HAZARD_BURSTS := {"bio": ["com_sfx_weap_rad_exp_md", 0.45], "electro": ["com_sfx_weap_emp_exp_sm", 0.25],
+		"strike": ["com_sfx_weap_grenade_red", 0.5]}  # kind -> [effect, seconds between bursts]
 var _tags := {}         # "flair:<entity>" / "cloak:<entity>" / "pet:<entity>" -> Label3D
-var _auras := {}        # performer entity -> Node3D: the ring their audience is reached within
-# A performance's aura: gold and rose for a dancer, blue and violet for a
-# musician, turning slowly on the ground at the audience's edge.
-const AURA_COLORS := {"dance": [Color(1.0, 0.8, 0.35), Color(1.0, 0.45, 0.7)],
-		"music": [Color(0.45, 0.8, 1.0), Color(0.75, 0.5, 1.0)]}
+var _auras := {}        # performer entity -> Node3D: Galaxies' stage effects over their audience
+# A performance, in Galaxies' own entertainer effects (swgtool
+# export-particles: game/imported_assets/effects/swg_entertainer): the
+# colored lights' flashing bulbs over the ground its audience is reached
+# within, and on the performer a dancer's colored lights or a musician's
+# dazzle.
+const ENTERTAINER_EFFECTS := "res://imported_assets/effects/swg_entertainer/"
+const AUDIENCE_LIGHTS := "pt_entertainer_colorlights_a1.json"
+const LIGHTS_HEIGHT := 0.9  # m over the ground (their 2 m flashes half under it, lower)
+const PERFORMER_EFFECTS := {"dance": "pt_entertainer_colorlights.json", "music": "pt_entertainer_dazzle_a1.json"}
+const SwgParticles = preload("res://rendering/swg_particles.gd")
 var _time := 0.0
 
 
@@ -152,9 +167,12 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 			_deployables.erase(id)
 	# Clouds and strikes.
 	seen.clear()
+	var fx: Object = _root.get("_effects") if is_instance_valid(_root) else null
 	for h: Dictionary in field.get("hazards", []):
 		var key := "%s:%s:%s" % [str(h["kind"]), str(h["id"]), str(h["position"])]
 		seen[key] = true
+		if fx != null and _hazard_effects(fx, key, h):
+			continue
 		var mesh: MeshInstance3D = _hazards.get(key)
 		if mesh == null:
 			mesh = MeshInstance3D.new()
@@ -178,7 +196,11 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 			mesh.visible = fmod(_time, 0.4) < 0.25
 	for key: String in _hazards.keys():
 		if not seen.has(key):
-			(_hazards[key] as Node).queue_free()
+			var gone := _hazards[key] as Node
+			for trail: Node in gone.get_meta("trails", []):
+				if is_instance_valid(trail) and fx != null:
+					fx.detach_trail(trail)  # (its smoke drifts off)
+			gone.queue_free()
 			_hazards.erase(key)
 	# Performers' auras (everyone sees them).
 	seen.clear()
@@ -193,13 +215,6 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 			aura = _aura_node(str(p.get("style", "dance")), float(p.get("radius", 14.0)))
 			_auras[e] = aura
 		aura.global_position = (positions[e] as Vector3) + Vector3(0, 0.08, 0)
-		aura.rotation.y = _time * 0.35
-		var pulse := 0.5 + 0.5 * sin(_time * 2.2 + float(e))
-		for child: Node in aura.get_children():
-			var mi := child as MeshInstance3D
-			if mi != null and mi.material_override is StandardMaterial3D:
-				var m := mi.material_override as StandardMaterial3D
-				m.albedo_color.a = float(mi.get_meta("alpha", 0.4)) * (0.65 + 0.35 * pulse)
 	for e: int in _auras.keys():
 		if not seen.has(e):
 			(_auras[e] as Node).queue_free()
@@ -235,56 +250,78 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 			_tags.erase(key)
 
 
-# A performer's aura: a bright ring at `radius`, a fainter one inside it, a
-# soft floor between, and motes spaced round the edge.
+# A performer's stage effects (_auras'): the audience's lights spread to
+# `radius` and the performer's own; nothing if they weren't exported.
 func _aura_node(style: String, radius: float) -> Node3D:
-	var colors: Array = AURA_COLORS.get(style, AURA_COLORS["dance"])
 	var root := Node3D.new()
-	var rim := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.outer_radius = radius
-	torus.inner_radius = radius - 0.18
-	torus.rings = 96
-	rim.mesh = torus
-	rim.material_override = _material(Color(colors[0], 0.85))
-	rim.set_meta("alpha", 0.85)
-	rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(rim)
-	var inner := MeshInstance3D.new()
-	var torus2 := TorusMesh.new()
-	torus2.outer_radius = radius * 0.6
-	torus2.inner_radius = radius * 0.6 - 0.08
-	torus2.rings = 64
-	inner.mesh = torus2
-	inner.material_override = _material(Color(colors[1], 0.45))
-	inner.set_meta("alpha", 0.45)
-	inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(inner)
-	var floor := MeshInstance3D.new()
-	var disc := CylinderMesh.new()
-	disc.top_radius = radius
-	disc.bottom_radius = radius
-	disc.height = 0.02
-	floor.mesh = disc
-	floor.material_override = _material(Color(colors[1], 0.07))
-	floor.set_meta("alpha", 0.07)
-	floor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(floor)
-	var motes := 12
-	for i in motes:
-		var mote := MeshInstance3D.new()
-		var ball := SphereMesh.new()
-		ball.radius = 0.16
-		ball.height = 0.32
-		mote.mesh = ball
-		mote.material_override = _material(Color(colors[i % 2], 0.9))
-		mote.set_meta("alpha", 0.9)
-		mote.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var a := TAU * float(i) / float(motes)
-		mote.position = Vector3(cos(a) * radius, 0.35, sin(a) * radius)
-		root.add_child(mote)
+	var lights := _entertainer_effect(AUDIENCE_LIGHTS)
+	if lights != null:
+		SwgParticles.widen(lights, radius)
+		lights.position.y = LIGHTS_HEIGHT
+		root.add_child(lights)
+	var own := _entertainer_effect(str(PERFORMER_EFFECTS.get(style, PERFORMER_EFFECTS["dance"])))
+	if own != null:
+		# Not the colored lights' beams: Galaxies draws them along their way
+		# out, swg_particles only facing the camera (soft squares round you).
+		for emitter: Node in own.get_children():
+			if str(emitter.name) == "beams":
+				emitter.free()
+		root.add_child(own)
 	_root.add_child(root)
 	return root
+
+
+func _entertainer_effect(file: String) -> Node3D:
+	var path := ENTERTAINER_EFFECTS + file
+	return SwgParticles.load_effect(path) if FileAccess.file_exists(path) else null
+
+
+# A hazard in Battlefront's effects (HAZARD_SMOKE, HAZARD_BURSTS); false if
+# its kind has none (drawn as a shape).
+func _hazard_effects(fx: Object, key: String, h: Dictionary) -> bool:
+	var kind := str(h["kind"])
+	if kind != "smoke" and not HAZARD_BURSTS.has(kind):
+		return false
+	var at: Vector3 = h["position"]
+	var r := float(h.get("radius", 3.0))
+	var node: Node3D = _hazards.get(key)
+	if node == null:
+		node = Node3D.new()
+		_root.add_child(node)
+		node.global_position = at
+		_hazards[key] = node
+		node.set_meta("next", 0.0)
+		if kind == "smoke":
+			# Plumes over its ground: one in the middle, a ring round it.
+			var trails: Array = []
+			var around := clampi(roundi(r * 1.2), 4, 10)
+			for i in around + 1:
+				var spot := Node3D.new()
+				node.add_child(spot)
+				if i > 0:
+					var a := TAU * float(i) / float(around)
+					spot.position = Vector3(cos(a), 0, sin(a)) * r * 0.6
+				var trail: Node3D = fx.attach_trail(spot, HAZARD_SMOKE)
+				if trail != null:
+					trails.append(trail)
+			node.set_meta("trails", trails)
+			if trails.is_empty():
+				node.queue_free()
+				_hazards.erase(key)
+				return false
+	if HAZARD_BURSTS.has(kind) and _time >= float(node.get_meta("next", 0.0)):
+		var burst: Array = HAZARD_BURSTS[kind]
+		node.set_meta("next", _time + float(burst[1]))
+		# Somewhere over its ground (a strike: where it'll land).
+		var spot := at
+		if kind != "strike":
+			var a := randf() * TAU
+			spot += Vector3(cos(a), 0, sin(a)) * r * sqrt(randf())
+		if not fx.spawn_burst(str(burst[0]), spot + Vector3(0, 0.3, 0)):
+			node.queue_free()
+			_hazards.erase(key)
+			return false
+	return true
 
 
 func clear() -> void:

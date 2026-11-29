@@ -52,5 +52,31 @@ func _process(_delta: float) -> bool:
 	_check(exterior.visible, "beside it, outside: its shell drawn")
 	SwgBuilding.update_exteriors(list, building.global_transform * on)
 	_check(not exterior.visible, "back in: hidden again")
+	# The walkway along its front (flat, beside the foyer: in the shell's
+	# reach, over no room's floor) is drawn still: hidden, it left the
+	# ground bare from the foyer.
+	var around := exterior.get_parent().get_node_or_null(NodePath(str(exterior.name) + "_around")) as MeshInstance3D
+	_check(around != null and around.visible, "split: the outside round the rooms kept apart, drawn")
+	var walkway := Vector3(2.5, 0.08, 18.5)  # the foyer's entrance, outside (its walked floor)
+	var in_shell := 0
+	var in_around := 0
+	var to_building := SwgBuilding._in_building(building, exterior)
+	for part: Array in [[exterior as MeshInstance3D, "shell"], [around, "around"]]:
+		if part[0] == null:
+			continue
+		var faces := ((part[0] as MeshInstance3D).mesh as Mesh).get_faces()
+		for i in range(0, faces.size() - 2, 3):
+			var a := to_building * faces[i]
+			var b := to_building * faces[i + 1]
+			var c := to_building * faces[i + 2]
+			if absf((a.y + b.y + c.y) / 3.0 - walkway.y) > 0.3 or not Geometry2D.point_is_inside_triangle(
+					Vector2(walkway.x, walkway.z), Vector2(a.x, a.z), Vector2(b.x, b.z), Vector2(c.x, c.z)):
+				continue
+			if part[1] == "shell":
+				in_shell += 1
+			else:
+				in_around += 1
+	_check(in_around > 0 and in_shell == 0, "the walkway by its entrance drawn from inside (%d kept, %d hidden)"
+			% [in_around, in_shell])
 	quit(1 if _failures > 0 else 0)
 	return true

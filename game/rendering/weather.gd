@@ -1,10 +1,12 @@
-# Planetary weather (Stage 11): what falls or blows on a battlefield (or the
-# open world) by its planet: Kamino's storm (rain streaks, a darker sky,
-# lightning and thunder), Geonosis's blowing sand, Hoth's and
-# Mygeeto's snow, Mustafar's ash and embers, Dagobah's and Felucia's mist
-# (Dagobah's with a drizzle). Particles fall in a box that follows the
-# camera; the ambience (rain hiss, wind, thunder) is made here from noise,
-# so it needs no sound files. Looks only: it changes nothing in play.
+# Planetary weather (Stage 11): what falls or blows on a battlefield by its
+# planet, as Battlefront's own maps have it (their world effects' Precipitation
+# and Wind, bf2tool export-effects: effects/weather/<map>.json): Kamino's
+# storm (its rain streaks, splashing on the ground in its rain-splash effect,
+# a darker sky, lightning and thunder), Hoth's snow, Mygeeto's silt,
+# Mustafar's embers, Felucia's pollen, each in its own texture, color, pace
+# and wind. Dagobah and Geonosis have none (Battlefront's don't). Particles
+# fall in a box that follows the camera; the ambience (rain hiss, wind,
+# thunder) is made here from noise. Looks only: it changes nothing in play.
 extends RefCounted
 
 # Per planet code (a Battlefront map's first three letters, or "swg_tat"
@@ -12,13 +14,9 @@ extends RefCounted
 const PROFILES := {
 	"kam": {"kind": "rain", "amount": 9000, "fall": 22.0, "wind": Vector3(2.5, 0, 1.0), "fog": 0.0035,
 			"fog_color": Color(0.42, 0.47, 0.55), "dim": 0.62, "lightning": true, "hiss": 0.55},
-	"dag": {"kind": "rain", "amount": 2200, "fall": 14.0, "wind": Vector3(0.4, 0, 0.2), "fog": 0.009,
-			"fog_color": Color(0.5, 0.56, 0.5), "dim": 0.85, "lightning": false, "hiss": 0.2},
 	"fel": {"kind": "mist", "amount": 900, "fall": -0.15, "wind": Vector3(0.3, 0, 0.1), "fog": 0.006,
 			"fog_color": Color(0.55, 0.62, 0.5), "dim": 0.95, "lightning": false, "hiss": 0.0},
 	# Tatooine ("tat", "swg_tat") has no weather: the blowing sand was cut.
-	"geo": {"kind": "sand", "amount": 3200, "fall": 0.6, "wind": Vector3(9.0, 0, -3.0), "fog": 0.0028,
-			"fog_color": Color(0.8, 0.55, 0.38), "dim": 0.92, "lightning": false, "hiss": 0.3},
 	"hot": {"kind": "snow", "amount": 4500, "fall": 2.2, "wind": Vector3(6.0, 0, 2.5), "fog": 0.0026,
 			"fog_color": Color(0.82, 0.86, 0.92), "dim": 0.95, "lightning": false, "hiss": 0.3},
 	"myg": {"kind": "snow", "amount": 1800, "fall": 1.6, "wind": Vector3(2.0, 0, 1.0), "fog": 0.0012,
@@ -28,6 +26,13 @@ const PROFILES := {
 }
 
 const BOX := Vector3(46, 26, 46)  # m: where particles live, centered on the camera
+var _box := BOX  # (a Battlefront map's: as far round the camera as its Range)
+const BF2_WEATHER := "res://imported_assets/effects/weather/"
+const BF2_TEXTURES := "res://imported_assets/effects/textures/"
+const BF2_DENSITY := 40.0     # particles in the box per unit of a map's ParticleDensity (ASSUMPTION: by eye)
+const BF2_QUAD_SCALE := 7.0   # a quad's size per unit of its ParticleSize (ASSUMPTION: by eye; theirs are tiny)
+var _host: Node               # the game (its effects player and ground, for the rain's splashes)
+var _splashes := 0.0          # splashes owed
 
 var _root: Node3D
 var _particles: Array[GPUParticles3D] = []
@@ -64,7 +69,12 @@ func setup(parent: Node3D, planet: String, environment: Environment, sun: Direct
 	clear()
 	if not PROFILES.has(planet) or parent == null:
 		return
-	_profile = PROFILES[planet]
+	_profile = _with_bf2(PROFILES[planet], planet)
+	_box = BOX
+	if _profile.has("bf2"):
+		var reach := float(_profile.get("range", 15.0))
+		_box = Vector3(reach * 2.0, minf(BOX.y, reach * 1.6), reach * 2.0)
+	_host = audio_parent
 	_environment = environment
 	_sun = sun
 	_root = Node3D.new()
@@ -86,6 +96,43 @@ func setup(parent: Node3D, planet: String, environment: Environment, sun: Direct
 		_add_ambience(audio_parent)
 
 
+# A planet's profile with its Battlefront map's own weather over it, if
+# exported: what falls (streaks: rain; quads: its texture), how much, its
+# color and alpha, how fast (below 0, it rises), and the wind.
+static func _with_bf2(profile: Dictionary, planet: String) -> Dictionary:
+	var file := ""
+	for f in DirAccess.get_files_at(BF2_WEATHER):
+		if f.begins_with(planet) and f.ends_with(".json"):
+			file = f
+			break
+	if file == "":
+		return profile
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(BF2_WEATHER + file))
+	if not parsed is Dictionary:
+		return profile
+	var out := profile.duplicate()
+	var rain: Dictionary = (parsed as Dictionary).get("precipitation", {})
+	if not rain.is_empty():
+		var first := func(key: String, fallback: float) -> float:
+			var v: Array = rain.get(key, [])
+			return float(v[0]) if not v.is_empty() else fallback
+		var color: Array = rain.get("color", [255, 255, 255])
+		var alpha: Array = rain.get("alpha", [0.4, 0.4])
+		out["bf2"] = rain
+		out["kind"] = "rain" if str(rain.get("type", "")) == "streaks" else "bf2_quads"
+		out["amount"] = int(first.call("density", 100.0) * BF2_DENSITY)
+		out["fall"] = first.call("velocity", 2.0)
+		out["color"] = Color(float(color[0]) / 255.0, float(color[1]) / 255.0, float(color[2]) / 255.0,
+				(float(alpha[0]) + float(alpha[alpha.size() - 1])) * 0.5)
+		out["size"] = first.call("size", 0.02)
+		out["streak"] = first.call("streak_length", 1.0)
+		out["range"] = first.call("range", 15.0)
+	var wind: Array = ((parsed as Dictionary).get("wind", {}) as Dictionary).get("velocity", [])
+	if wind.size() >= 2:
+		out["wind"] = Vector3(float(wind[0]), 0, float(wind[1]))
+	return out
+
+
 func clear() -> void:
 	if _root != null and is_instance_valid(_root):
 		_root.queue_free()
@@ -105,18 +152,29 @@ func _add_particles() -> void:
 		var particles := GPUParticles3D.new()
 		particles.amount = int(_profile["amount"]) / layers
 		particles.local_coords = false
-		particles.lifetime = BOX.y / maxf(1.0, absf(float(_profile["fall"]))) if kind in ["rain", "snow"] else 6.0
+		particles.lifetime = _box.y / maxf(1.0, absf(float(_profile["fall"]))) if kind in ["rain", "snow"] else 6.0
+		if kind == "bf2_quads":
+			particles.lifetime = clampf(_box.y / maxf(0.5, absf(float(_profile["fall"]))), 4.0, 12.0)
 		particles.preprocess = particles.lifetime
-		particles.visibility_aabb = AABB(-BOX, BOX * 2)
+		particles.visibility_aabb = AABB(-_box, _box * 2)
 		particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var process := ParticleProcessMaterial.new()
 		process.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-		process.emission_box_extents = Vector3(BOX.x * 0.5, BOX.y * 0.5, BOX.z * 0.5)
+		process.emission_box_extents = Vector3(_box.x * 0.5, _box.y * 0.5, _box.z * 0.5)
 		var wind: Vector3 = _profile["wind"]
 		var fall := float(_profile["fall"]) * (1.0 + 0.25 * layer)
 		var velocity := wind + Vector3.DOWN * fall
 		process.direction = velocity.normalized() if velocity.length() > 0.01 else Vector3.DOWN
 		process.spread = 4.0 if kind == "rain" else 20.0
+		if kind == "bf2_quads":
+			# Drifting as Battlefront's do: slowly, every which way, turning.
+			process.spread = 60.0
+			process.initial_velocity_min = maxf(0.2, velocity.length() * 0.5)
+			process.initial_velocity_max = maxf(0.6, velocity.length() * 1.5)
+			process.angle_min = 0.0
+			process.angle_max = 360.0
+			process.turbulence_enabled = true
+			process.turbulence_noise_strength = 0.4
 		process.initial_velocity_min = velocity.length() * 0.85
 		process.initial_velocity_max = velocity.length() * 1.15
 		process.gravity = Vector3.ZERO
@@ -148,6 +206,18 @@ func _particle_mesh(kind: String) -> Mesh:
 			quad.size = Vector2(0.012, 0.55)
 			material.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
 			material.albedo_color = Color(0.72, 0.78, 0.88, 0.35)
+			if _profile.has("bf2"):
+				quad.size = Vector2(float(_profile["size"]), 0.55 * float(_profile["streak"]))
+				material.albedo_color = _profile["color"]
+		"bf2_quads":
+			var size := float(_profile["size"]) * BF2_QUAD_SCALE
+			quad.size = Vector2(size, size)
+			material.albedo_color = _profile["color"]
+			var image := Image.new()
+			var tex := str((_profile["bf2"] as Dictionary).get("texture", ""))
+			var bytes := FileAccess.get_file_as_bytes(BF2_TEXTURES + tex + ".png")
+			if tex != "" and not bytes.is_empty() and image.load_png_from_buffer(bytes) == OK:
+				material.albedo_texture = ImageTexture.create_from_image(image)
 		"snow":
 			quad.size = Vector2(0.06, 0.06)
 			material.albedo_color = Color(1, 1, 1, 0.85)
@@ -185,7 +255,7 @@ func update(camera_position: Vector3, delta: float) -> void:
 	if _root == null or _profile.is_empty():
 		return
 	for particles in _particles:
-		particles.global_position = camera_position + Vector3.UP * (BOX.y * 0.25)
+		particles.global_position = camera_position + Vector3.UP * (_box.y * 0.25)
 	if bool(_profile.get("lightning", false)) and _sun != null:
 		_next_flash -= delta
 		if _next_flash <= 0.0:
@@ -202,7 +272,33 @@ func update(camera_position: Vector3, delta: float) -> void:
 			if _thunder_in < 0.0:
 				_rumble = 1.0
 	_gust = 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.0004) * sin(Time.get_ticks_msec() * 0.00013)
+	_splash(camera_position, delta)
 	_fill_audio()
+
+
+# The rain's splashes (its map's ground effect: Kamino's com_sfx_rainsplash)
+# on the ground round the camera, as many a second as the map says.
+func _splash(camera_position: Vector3, delta: float) -> void:
+	var rain: Dictionary = _profile.get("bf2", {})
+	var effect := str(rain.get("ground_effect", ""))
+	if effect == "" or _host == null or not is_instance_valid(_host):
+		return
+	var fx: Object = _host.get("_effects")
+	var client: Object = _host.get("_client")
+	if fx == null or client == null:
+		return
+	var per_sec: Array = rain.get("ground_effects_per_sec", [15])
+	var spread: Array = rain.get("ground_effect_spread", [8])
+	_splashes = minf(_splashes + delta * (float(per_sec[0]) if not per_sec.is_empty() else 15.0), 8.0)
+	while _splashes >= 1.0:
+		_splashes -= 1.0
+		var a := _rng.randf() * TAU
+		var r := (float(spread[0]) if not spread.is_empty() else 8.0) * sqrt(_rng.randf())
+		var at := camera_position + Vector3(cos(a) * r, 0, sin(a) * r)
+		var ground := float(client.get_ground_height(at.x, at.z, camera_position.y + 2.0))
+		if ground < -1e6:
+			continue
+		fx.spawn_burst(effect, Vector3(at.x, ground + 0.02, at.z))
 
 
 # Rain hisses (bright noise with droplet ticks); wind and sand rush (low,

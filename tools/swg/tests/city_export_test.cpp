@@ -503,25 +503,32 @@ void test_room_terrain_holes() {
     const auto shallow = room_terrain_holes(walked, drawn, [](double, double) { return 4.0; }, site_room_depth);
     CHECK(shallow.at(1.0, 0.5) && cell(shallow, 3.375, 0.375) == 2);
 
-    // A building's outside: a step 0.25 m under the street (walked, x 10..12)
-    // and a drawn porch (x 14..15). Taken away over the step and hidden over
-    // the porch by cells' centers; not beside them, nor where the terrain is
-    // under them, nor where they're deep under it (meant to be buried).
+    // A building's outside: a step 0.25 m under the street (walked and drawn,
+    // x 10..12), a drawn porch (x 14..15) and walked ground drawn nowhere
+    // (x 18..20). Taken away over the step and hidden over the porch by
+    // cells' centers; not over the bare walked ground (nothing drawn would
+    // cover the hole), nor beside them, nor where the terrain is under them,
+    // nor where they're deep under it (meant to be buried).
     const std::vector<std::array<Vec3, 3>> step{{Vec3{10, -0.25f, 0}, Vec3{12, -0.25f, 0}, Vec3{10, -0.25f, 2}}};
-    const std::vector<std::array<Vec3, 3>> porch{{Vec3{14, -0.25f, 0}, Vec3{15, -0.25f, 0}, Vec3{14, -0.25f, 1}}};
-    const auto street = room_terrain_holes(walked, drawn, [](double, double) { return 0.0; }, 0, step, porch);
+    const std::array<Vec3, 3> porch_floor{Vec3{14, -0.25f, 0}, Vec3{15, -0.25f, 0}, Vec3{14, -0.25f, 1}};
+    const std::array<Vec3, 3> bare{Vec3{18, -0.25f, 0}, Vec3{20, -0.25f, 0}, Vec3{18, -0.25f, 2}};
+    const std::vector<std::array<Vec3, 3>> outside_walked{step[0], bare};
+    const std::vector<std::array<Vec3, 3>> outside_drawn{step[0], porch_floor};
+    const auto flat = [](double h) { return [h](double, double) { return h; }; };
+    const auto street = room_terrain_holes(walked, drawn, flat(0.0), 0, outside_walked, outside_drawn);
     CHECK(street.at(10.375, 0.375) && cell(street, 10.375, 0.375) == 1);
     CHECK(cell(street, 14.375, 0.375) == 2 && !street.at(14.375, 0.375));
+    CHECK(cell(street, 18.375, 0.375) == 0);  // walked, drawn nowhere: the street stays
     CHECK(cell(street, 11.875, 0.375) == 0);  // only a corner over the step: the street stays
     CHECK(cell(street, 9.875, 0.375) == 0);   // beside it
-    const auto under = room_terrain_holes(walked, drawn, [](double, double) { return -1.0; }, 0, step, porch);
+    const auto under = room_terrain_holes(walked, drawn, flat(-1.0), 0, outside_walked, outside_drawn);
     CHECK(cell(under, 10.375, 0.375) == 0 && cell(under, 14.375, 0.375) == 0);
-    const auto hill = room_terrain_holes(walked, drawn, [](double, double) { return 3.0; }, 0, step, porch);
+    const auto hill = room_terrain_holes(walked, drawn, flat(3.0), 0, outside_walked, outside_drawn);
     CHECK(cell(hill, 10.375, 0.375) == 0 && cell(hill, 14.375, 0.375) == 0);
     // Only the outside's, nothing else to cut: a patch all the same.
-    const auto alone = room_terrain_holes({}, {}, [](double, double) { return 0.0; }, 0, step, {});
+    const auto alone = room_terrain_holes({}, {}, flat(0.0), 0, step, step);
     CHECK(!alone.empty() && alone.at(10.375, 0.375));
-    CHECK(room_terrain_holes({}, {}, [](double, double) { return -1.0; }, 0, step, porch).empty());
+    CHECK(room_terrain_holes({}, {}, flat(-1.0), 0, outside_walked, outside_drawn).empty());
 }
 
 // A particle effect: a fire's emitter, its waveforms in their places (the
@@ -591,6 +598,13 @@ void test_particle_effect() {
     CHECK(e.color.size() == 2 && e.color[1][1] == 0.2f && e.alpha.points.size() == 3 && e.alpha.points[1].value == 1);
     CHECK(e.speed_scale.mean() == 1 && std::abs(e.size.mean() - 0.6f) < 1e-6f);
     CHECK(e.shader == "shader/fire.sht" && e.frames == 16 && e.grid == 4 && e.fps == 16);
+    // An older emitter (0009: an entertainer's dazzle) reads the same, and a
+    // mesh particle's (PTMH, a disco ball) is passed over.
+    const Bytes older =
+        form("PEFT", {form("0001", {form("EMGP", {form("0001", {form("EMTR", {form("0009", emitter)}),
+                                                               form("EMTR", {form("0011", {form("PTMH", {})})})})})})});
+    const std::vector<ParticleEmitter> old_emitters = parse_particle_effect(older);
+    CHECK(old_emitters.size() == 1 && !old_emitters.empty() && old_emitters[0].rate.mean() == 4);
     bool threw = false;
     try {
         parse_particle_effect(form("XXXX", {}));

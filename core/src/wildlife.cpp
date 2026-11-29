@@ -60,6 +60,15 @@ WeaponDef fallback_bandit_weapon() {
 }
 
 constexpr double corpse_visible_seconds = 45.0;
+// A grazing point's room (random_point_around): this far from any wall, up
+// to this height, seen straight from its herd's middle this high up (over
+// the ground's small bumps, under any wall).
+constexpr double wander_clearance = 1.0;
+constexpr double wander_clearance_height = 1.5;
+constexpr double wander_sight_height = 1.0;
+// Moving and not this far on in this long: stuck (a wall in the way).
+constexpr double stuck_distance = 0.5;
+constexpr double stuck_seconds = 2.0;
 
 } // namespace
 
@@ -83,6 +92,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             a.run_speed = std::max(a.walk_speed, s.number("RunSpeed", 6.0));
             a.radius = std::max(0.2, s.number("Radius", 0.6));
             a.height = std::max(0.4, s.number("Height", 1.2));
+            a.length = std::max(0.0, s.number("Length", 0));
             a.damage = std::max(0.0, s.number("Damage", 14));
             a.attack_range = std::max(1.2, s.number("AttackRange", 2.4));
             a.attack_cooldown = std::max(0.4, s.number("AttackCooldown", 1.4));
@@ -164,20 +174,31 @@ double WorldPopulation::random_unit() {
 }
 
 Vec3 WorldPopulation::random_point_around(Vec3 center, double radius, std::optional<double> floor) {
-    Vec3 p;
-    // Somewhere dry, if a few tries find it (a lair on a lake's shore).
-    for (int attempt = 0; attempt < 6; ++attempt) {
+    const auto feet_at = [&](Vec3 p) {
+        const double h = world_.terrain().height_at(p.x, p.z);
+        p.y = world_.ground_at(p.x, p.z, (floor ? *floor : h) + 1.0, 0.5).height;
+        if (p.y < -1e8) p.y = floor ? *floor : h;
+        return p;
+    };
+    // Somewhere dry and open, reached straight from the middle (not in a
+    // building, behind its wall nor up against one: by Mos Eisley an eopie
+    // grazing toward a point past a house's wall pressed into it for good);
+    // else somewhere dry; else anywhere (a lair on a lake's shore).
+    const Vec3 middle = feet_at(world_.clamp(center)) + Vec3{0, wander_sight_height, 0};
+    std::optional<Vec3> dry, any;
+    for (int attempt = 0; attempt < 8; ++attempt) {
         const double angle = random_unit() * 2.0 * std::numbers::pi;
         const double r = std::sqrt(random_unit()) * radius;
-        p = world_.clamp(center + Vec3{std::cos(angle) * r, 0.0, std::sin(angle) * r});
-        if (!world_.swim_floor_at(p.x, p.z)) {
-            break;
+        const Vec3 p = feet_at(world_.clamp(center + Vec3{std::cos(angle) * r, 0.0, std::sin(angle) * r}));
+        if (!any) any = p;
+        if (world_.swim_floor_at(p.x, p.z)) continue;
+        if (!dry) dry = p;
+        if (!world_.overlaps_walls(p, wander_clearance, wander_clearance_height, 0.4) &&
+            !world_.walk_blocked(middle, p + Vec3{0, wander_sight_height, 0})) {
+            return p;
         }
     }
-    const double h = world_.terrain().height_at(p.x, p.z);
-    p.y = world_.ground_at(p.x, p.z, (floor ? *floor : h) + 1.0, 0.5).height;
-    if (p.y < -1e8) p.y = floor ? *floor : h;
-    return p;
+    return dry ? *dry : *any;
 }
 
 const CreatureArchetype* WorldPopulation::find_creature_type(const std::string& id, size_t& out_index) const {
@@ -239,6 +260,7 @@ void WorldPopulation::spawn_all() {
             spec.max_health = arch->health;
             spec.hit_radius = arch->radius;
             spec.hit_height = arch->height;
+            spec.hit_length = arch->length;
             spec.walk_speed = arch->walk_speed;
             spec.run_speed = arch->run_speed;
             const uint16_t colors = uint16_t((li * 17 + i * 7) % 100 + 1);
@@ -528,6 +550,16 @@ void WorldPopulation::update_creatures(double now) {
             mob.pose = 0;
             server_.set_npc_pose(mob.entity, 0);
         }
+        // Got somewhere since last time? Else, moving, stuck (below).
+        if (horiz_dist(pos, mob.progress_at) > stuck_distance) {
+            mob.progress_at = pos;
+            mob.progress_since = now;
+        }
+        const auto stuck = [&] { return now - mob.progress_since > stuck_seconds; };
+        const auto unstuck = [&] {
+            mob.progress_at = pos;
+            mob.progress_since = now;
+        };
 
         // Handle returning / leashing
         if (mob.returning) {
@@ -575,7 +607,12 @@ void WorldPopulation::update_creatures(double now) {
                 away = {pos.x - att->position.x, 0, pos.z - att->position.z};
             }
             if (away.length() < 1e-3) away = {1, 0, 0};
-            input.yaw = float(std::atan2(-away.x, -away.z));
+            // Against a wall, off along it (a quarter turn more each time).
+            if (stuck()) {
+                mob.flee_turn += (mob.entity % 2 == 0 ? 1.0 : -1.0) * std::numbers::pi * 0.5;
+                unstuck();
+            }
+            input.yaw = float(std::atan2(-away.x, -away.z) + mob.flee_turn);
             input.forward = 127;
             input.buttons = MoveInput::sprint;
             server_.steer_npc(mob.entity, input);
@@ -636,8 +673,15 @@ void WorldPopulation::update_creatures(double now) {
             continue;
         }
 
-        // Idle / Wander / Herd
+        mob.flee_turn = 0;  // (not fleeing)
+        // Idle / Wander / Herd. A goal it can't get on toward (a wall in
+        // the way), given up: it waits there, then picks another.
+        if (horiz_dist(pos, mob.goal) > 1.2 && stuck()) {
+            mob.goal = pos;
+            mob.wait_until = now + 1.0 + random_unit() * 2.0;
+        }
         if (horiz_dist(pos, mob.goal) <= 1.2) {
+            unstuck();  // (standing still isn't stuck)
             if (now >= mob.wait_until) {
                 const Vec3 anchor = arch.behavior == CreatureBehavior::herd ? lair_states_[mob.lair].herd_anchor : mob.home;
                 mob.goal = random_point_around(anchor, arch.behavior == CreatureBehavior::herd ? 10.0 : 14.0,
@@ -901,6 +945,7 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
     spec.max_health = arch.health * (2.0 + 0.5 * tier);  // a beast of a kind
     spec.hit_radius = arch.radius;
     spec.hit_height = arch.height;
+    spec.hit_length = arch.length;
     spec.walk_speed = arch.walk_speed;
     spec.run_speed = arch.run_speed;
     const uint32_t entity = server_.add_combat_npc(std::format("{} the {}", name, arch.name), center,
@@ -943,6 +988,7 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
             spec.max_health = arch->health;
             spec.hit_radius = arch->radius;
             spec.hit_height = arch->height;
+            spec.hit_length = arch->length;
             spec.walk_speed = arch->walk_speed;
             spec.run_speed = arch->run_speed;
             const Vec3 pos = around();

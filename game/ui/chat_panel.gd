@@ -1,0 +1,175 @@
+# The server's chat (core ChatChannel: one channel for every planet and
+# battle): its latest lines at the bottom right, in Battlefront's frame and
+# fonts, each fading a while after it's said; the system's (who came online
+# or went offline) in the accent color. Enter opens it to type (the line
+# under them), Enter sends, Escape puts it away. The game feeds it lines
+# (add) and time (tick), and sends what it says (said).
+extends "res://ui/bf2_screen.gd"
+
+signal said(text: String)
+signal closed
+
+const SHOWN := 6            # lines shown while not typing
+const SHOWN_OPEN := 10      # and while typing
+const KEEP := 60            # lines kept
+const LINGER := 12.0        # s a line shows once said (not typing), then fades
+const FADE := 2.0
+const WIDTH := 330.0        # units across
+const NAME_COLOR := Color(0.55, 0.85, 1.0)
+
+var _lines: Array = []  # {from, text, age}
+var _edit: LineEdit
+var _open := false
+var _caret := 0.0
+
+
+func _init(shared_art: RefCounted = null) -> void:
+	super._init(shared_art)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	focus_mode = Control.FOCUS_NONE
+	# What's typed: a LineEdit for the keys (and the clipboard), unseen; the
+	# line is drawn in Battlefront's font below.
+	_edit = LineEdit.new()
+	_edit.max_length = 200
+	_edit.visible = false
+	_edit.modulate = Color(1, 1, 1, 0)
+	_edit.size = Vector2(4, 4)
+	_edit.context_menu_enabled = false
+	_edit.text_submitted.connect(_submit)
+	_edit.gui_input.connect(_edit_input)
+	_edit.text_changed.connect(func(_t: String) -> void: queue_redraw())
+	add_child(_edit)
+
+
+func is_open() -> bool:
+	return _open
+
+
+func open() -> void:
+	_open = true
+	_edit.text = ""
+	_edit.visible = true
+	_edit.grab_focus()
+	queue_redraw()
+
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	_edit.release_focus()
+	_edit.visible = false
+	for line: Dictionary in _lines:
+		line["age"] = minf(float(line["age"]), LINGER * 0.5)  # read just now: a moment longer
+	queue_redraw()
+	closed.emit()
+
+
+# Lines from the client (SwbfoClient.take_chat: {id, from, text}).
+func add(lines: Array) -> void:
+	for line: Dictionary in lines:
+		_lines.append({"from": str(line.get("from", "")), "text": str(line.get("text", "")), "age": 0.0})
+	while _lines.size() > KEEP:
+		_lines.pop_front()
+	if not lines.is_empty():
+		queue_redraw()
+
+
+func tick(delta: float) -> void:
+	var showing := _open
+	for line: Dictionary in _lines:
+		var was := float(line["age"])
+		line["age"] = was + delta
+		showing = showing or was < LINGER + FADE
+	_caret += delta
+	if showing:
+		queue_redraw()
+
+
+func _submit(value: String) -> void:
+	var line := value.strip_edges()
+	if line != "":
+		said.emit(line)
+	close()
+
+
+func _edit_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+		_edit.accept_event()
+		close()
+
+
+func _alpha(line: Dictionary) -> float:
+	if _open:
+		return 1.0
+	return 1.0 - clampf((float(line["age"]) - LINGER) / FADE, 0.0, 1.0)
+
+
+func _paint() -> void:
+	var shown: Array = []
+	for i in range(_lines.size() - 1, -1, -1):
+		var line: Dictionary = _lines[i]
+		if shown.size() >= (SHOWN_OPEN if _open else SHOWN) or _alpha(line) <= 0.0:
+			break
+		shown.push_front(line)
+	if shown.is_empty() and not _open:
+		return
+	var width := WIDTH * u
+	var inner := width - 24 * u
+	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
+	# Each line wrapped, its speaker's name first.
+	var rows: Array = []  # [{text, color, name (the first row's speaker, colored), alpha}]
+	var box_alpha := 1.0 if _open else 0.0
+	for line: Dictionary in shown:
+		var alpha := _alpha(line)
+		box_alpha = maxf(box_alpha, alpha)
+		var from := str(line["from"])
+		var full := (from + ": " if from != "" else "") + str(line["text"])
+		var wrapped := _wrap(full, inner)
+		for k in wrapped.size():
+			rows.append({"text": wrapped[k], "name": from + ":" if k == 0 and from != "" else "",
+					"color": TEXT if from != "" else ACCENT, "alpha": alpha})
+	var input_h := (lh + 10 * u) if _open else 0.0
+	var height := 16 * u + rows.size() * lh + input_h
+	var box := Rect2(Vector2(size.x - width - 14 * u, size.y - height - 14 * u), Vector2(width, height))
+	draw_rect(box.grow(-2 * u), Color(0.02, 0.03, 0.05, 0.55 * box_alpha))
+	frame(box, "border_3_pieces", Color(1, 1, 1, box_alpha))
+	var x := box.position.x + 12 * u
+	var y := box.position.y + 8 * u
+	for row: Dictionary in rows:
+		var alpha := float(row["alpha"])
+		var name := str(row["name"])
+		if name != "":
+			text("gamefont_tiny", name, Vector2(x, y), "Left", Color(NAME_COLOR, alpha))
+			var rest := str(row["text"]).substr(name.length())
+			text("gamefont_tiny", rest, Vector2(x + art.text_width("gamefont_tiny", name, u), y), "Left",
+					Color(row["color"], alpha))
+		else:
+			text("gamefont_tiny", str(row["text"]), Vector2(x, y), "Left", Color(row["color"], alpha))
+		y += lh
+	if _open:
+		var sep := box.end.y - input_h - 2 * u
+		draw_line(Vector2(box.position.x + 8 * u, sep), Vector2(box.end.x - 8 * u, sep), Color(DIM, 0.6), maxf(1.0, u))
+		var typed := _edit.text
+		var label := "Say: "
+		var room: float = inner - art.text_width("gamefont_tiny", label + "_", u)
+		while typed != "" and art.text_width("gamefont_tiny", typed, u) > room:
+			typed = typed.substr(1)  # the end of a long line, where the caret is
+		var caret := "_" if fmod(_caret, 1.0) < 0.6 else ""
+		text("gamefont_tiny", label, Vector2(x, sep + 6 * u), "Left", ACCENT)
+		text("gamefont_tiny", typed + caret, Vector2(x + art.text_width("gamefont_tiny", label, u), sep + 6 * u),
+				"Left", TEXT)
+
+
+func _wrap(value: String, width: float) -> PackedStringArray:
+	var lines := PackedStringArray()
+	var line := ""
+	for word in value.split(" ", false):
+		var candidate := word if line == "" else line + " " + word
+		if line != "" and art.text_width("gamefont_tiny", candidate, u) > width:
+			lines.append(line)
+			line = word
+		else:
+			line = candidate
+	lines.append(line)
+	return lines

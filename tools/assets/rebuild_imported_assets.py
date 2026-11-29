@@ -68,8 +68,10 @@ STORMTROOPER = ["hum_m"] + ["armor_stormtrooper_%s_m" % p for p in
                             ["helmet", "chest_plate", "chest_plate_pad", "bicep_l", "bicep_r", "bracer_l",
                              "bracer_r", "gloves", "utility_belt", "leggings", "boots"]]
 NATIVES = ["jawa", "gamorrean", "ewok", "geonosian"]  # battlefields' [natives] Look
-# Maps whose destructibles and walkers name effects (export-effects --map).
-EFFECT_MAPS = ["kas2", "mus1", "tan1", "kam1", "cor1", "dea1", "nab2", "dag1", "hot1"]
+# Maps whose destructibles and walkers name effects, and whose weather is
+# exported (export-effects --map: Kamino's rain, Hoth's snow, Mygeeto's silt,
+# Mustafar's embers, Felucia's pollen).
+EFFECT_MAPS = ["kas2", "mus1", "tan1", "kam1", "cor1", "dea1", "nab2", "dag1", "hot1", "myg1", "fel1", "geo1"]
 # Planet bakes: 4,097 x 4,097 samples 4 m apart around the origin (16 x 16 km).
 PLANET_SAMPLES, PLANET_SPACING = 4097, 4
 
@@ -198,6 +200,14 @@ def plan(bf2, swg, scratch):
     steps.append(Step("swg", "items", [tool("swgtool"), "export-items", swg, OUT]))
     steps.append(Step("swg", "swg vehicles", [tool("swgtool"), "export-vehicles", swg,
                                               os.path.join(OUT, "swg_vehicles")]))
+    # An entertainer's stage effects (game/rendering/field_effects.gd: a
+    # performer's audience lights and their own) and the colored lights'
+    # disco ball (game/rendering/cantina_lights.gd: hung in the cantinas).
+    steps.append(Step("swg", "entertainer effects", [tool("swgtool"), "export-effects", swg,
+                                                     os.path.join(OUT, "effects", "swg_entertainer")] +
+                      ["appearance/pt_entertainer_%s.prt" % n for n in ["colorlights", "colorlights_a1",
+                                                                        "dazzle_a1"]] +
+                      ["appearance/cef_entertainer_coloredlights_discoball.apt"]))
     me = os.path.join(OUT, "terrain", "tatooine_mos_eisley")  # the 4 km test region (tests, net_demo)
     steps.append(Step("swg", "mos eisley bake", [tool("swgtool"), "bake-terrain", swg, me, "--trn",
                                                  "terrain/tatooine.trn", "--center", "3500", "-4800", "--samples",
@@ -394,7 +404,7 @@ def run(steps, log_dir):
 # swgtool export-city 2: terrain taken away over buildings' shallowly buried
 # outside floors (a house's step by Mos Eisley's cloning centre).
 # swgtool export-species 2: Galaxies' dance and music loops (performing).
-EXPORT_VERSIONS = {"bf2tool": 2, "swgtool": 1, "swgtool export-city": 2, "swgtool export-species": 2}
+EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-effects": 3, "swgtool": 1, "swgtool export-city": 3, "swgtool export-species": 2}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini")]}
 

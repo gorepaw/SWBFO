@@ -126,7 +126,10 @@ const SPLIT := "swg_exterior_split"  # its outside's shell and surroundings are 
 
 
 # The outside's triangles round a room (their middle within 1 m of one) stay
-# in its mesh, the shell; the rest go to a mesh beside it, always drawn.
+# in its mesh, the shell; the rest go to a mesh beside it, always drawn. A
+# flat one not over a room's floor (a walkway along its wall, a step) isn't
+# shell: it cuts through no room, and hidden it left the ground under it bare
+# (the cloning centre's walkway, seen from its foyer).
 static func _split_exterior(building: Node3D, exterior: MeshInstance3D) -> void:
 	building.set_meta(SPLIT, true)
 	var source := exterior.mesh as ArrayMesh
@@ -136,6 +139,7 @@ static func _split_exterior(building: Node3D, exterior: MeshInstance3D) -> void:
 	var rooms: Array[AABB] = []
 	for room: AABB in building.get_meta(ROOMS):
 		rooms.append(room.grow(1.0))
+	var floors: Array = building.get_meta(FLOORS, [])
 	var shell := ArrayMesh.new()
 	var outer := ArrayMesh.new()
 	for s in source.get_surface_count():
@@ -147,12 +151,21 @@ static func _split_exterior(building: Node3D, exterior: MeshInstance3D) -> void:
 		var shell_idx := PackedInt32Array()
 		var outer_idx := PackedInt32Array()
 		for t in range(0, indices.size() - 2, 3):
-			var middle := to_building * ((vertices[indices[t]] + vertices[indices[t + 1]] + vertices[indices[t + 2]]) / 3.0)
+			var a := to_building * vertices[indices[t]]
+			var b := to_building * vertices[indices[t + 1]]
+			var c := to_building * vertices[indices[t + 2]]
+			var middle := (a + b + c) / 3.0
 			var round_a_room := false
 			for room in rooms:
 				if room.has_point(middle):
 					round_a_room = true
 					break
+			if round_a_room and absf((b - a).cross(c - a).normalized().y) > 0.8:
+				round_a_room = false
+				for floor: PackedVector3Array in floors:
+					if _over_floor(floor, middle):
+						round_a_room = true
+						break
 			var into := shell_idx if round_a_room else outer_idx
 			into.append(indices[t])
 			into.append(indices[t + 1])

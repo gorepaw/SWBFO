@@ -82,6 +82,7 @@ Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const 
             planet->world = load_world(planet->config.bake);
             ServerConfig server_config = base;
             server_config.planet = planet->config.name;
+            server_config.chat = home.chat_channel();  // one chat for every planet
             server_config.battlefield.reset();
             if (hub.spawn) {
                 server_config.spawn = *hub.spawn;

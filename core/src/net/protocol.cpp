@@ -43,6 +43,9 @@ enum class Type : uint8_t {
     specialist_sync,
     specialist_ack,
     packed_snapshot,
+    chat_send,
+    chat_sync,
+    chat_ack,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -1620,6 +1623,24 @@ struct Encoder {
         out.put(uint8_t(Type::specialist_ack));
         out.put(m.revision);
     }
+    void operator()(const ChatSend& m) {
+        out.put(uint8_t(Type::chat_send));
+        out.put_string(m.text.substr(0, 255));
+    }
+    void operator()(const ChatSync& m) {
+        out.put(uint8_t(Type::chat_sync));
+        const size_t n = std::min<size_t>(m.lines.size(), 32);
+        out.put(uint8_t(n));
+        for (size_t i = m.lines.size() - n; i < m.lines.size(); ++i) {
+            out.put(m.lines[i].id);
+            out.put_string(m.lines[i].from);
+            out.put_string(m.lines[i].text);
+        }
+    }
+    void operator()(const ChatAck& m) {
+        out.put(uint8_t(Type::chat_ack));
+        out.put(m.id);
+    }
     void operator()(const PackedSnapshot& m) {
         out.put(uint8_t(Type::packed_snapshot));
         out.put(m.tick);
@@ -2368,6 +2389,25 @@ Message decode(std::span<const uint8_t> packet) {
         message = std::move(m);
         break;
     }
+    case Type::chat_send:
+        message = ChatSend{in.get_string()};
+        break;
+    case Type::chat_sync: {
+        ChatSync m;
+        const size_t n = in.get<uint8_t>();
+        for (size_t i = 0; i < n; ++i) {
+            ChatLine line;
+            line.id = in.get<uint32_t>();
+            line.from = in.get_string();
+            line.text = in.get_string();
+            m.lines.push_back(std::move(line));
+        }
+        message = std::move(m);
+        break;
+    }
+    case Type::chat_ack:
+        message = ChatAck{in.get<uint32_t>()};
+        break;
     default:
         throw PacketError("unknown message type");
     }

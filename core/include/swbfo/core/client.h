@@ -158,6 +158,8 @@ public:
     void sell_item(uint64_t item_id);
     void sell_all_junk();
     void use_item(uint64_t item_id);
+    // Says a line on the server's chat.
+    void send_chat(const std::string& text);
     // Quests: the hub's quest people and mission terminals, our journal and
     // what was last offered (QuestSync), and asking to talk to one of them
     // (by entity), use a terminal (by index), or accept or abandon a quest.
@@ -221,6 +223,8 @@ public:
     std::vector<net::Explosion> take_explosions();
     // Bolt impacts since the last call (for sparks and scorch marks).
     std::vector<net::Impact> take_impacts();
+    // The chat's lines that arrived since the last call, oldest first.
+    std::vector<ChatLine> take_chat();
     // Dropped health, ammo, dual and energy canisters from the newest snapshot.
     const std::vector<net::PickupState>& pickups() const { return pickups_; }
 
@@ -322,6 +326,8 @@ private:
     std::vector<net::CombatEvent> events_;
     std::vector<net::Explosion> explosions_;
     std::vector<net::Impact> impacts_;
+    std::vector<ChatLine> chat_;
+    uint32_t chat_seen_ = 0;  // the newest chat line's id taken in
     std::vector<net::PickupState> pickups_;
 };
 

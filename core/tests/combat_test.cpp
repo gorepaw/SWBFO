@@ -214,6 +214,19 @@ void test_cylinder() {
     CHECK(!segment_hits_cylinder({-10, 1, 0.6}, {10, 1, 0.6}, feet, 0.5, 1.8));  // beside
     CHECK(!segment_hits_cylinder({-10, 1, 0}, {-5, 1, 0}, feet, 0.5, 1.8));      // short of it
     CHECK(near(*segment_hits_cylinder({0, 5, 0}, {0, -5, 0}, feet, 0.5, 1.8), 3.2 / 10));  // from above
+
+    // A long body (an eopie: 5.7 m nose to tail, 0.75 m round, 4.2 m tall),
+    // facing -z (yaw 0): a shot across its head 2.5 m ahead of its middle,
+    // or its rump behind, hits; one past its nose doesn't, nor (turned a
+    // quarter, facing -x) across where its head was. Round, only its middle.
+    const auto across = [&](double z, double yaw, double length) {
+        return segment_hits_body({-10, 3, z}, {10, 3, z}, feet, yaw, 0.75, 4.2, length);
+    };
+    CHECK(across(-2.5, 0, 5.7) && across(2.5, 0, 5.7) && across(0, 0, 5.7));
+    CHECK(!across(-3.2, 0, 5.7));
+    CHECK(!across(-2.5, std::numbers::pi / 2, 5.7));
+    CHECK(!across(-2.5, 0, 0) && across(0, 0, 0));
+    CHECK(near(*across(0, 0, 5.7), *across(0, 0, 0)));  // its middle as before
 }
 
 // A server and two clients on flat ground, 12 m apart along x.

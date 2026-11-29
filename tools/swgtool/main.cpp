@@ -25,6 +25,7 @@
 #include "swg/datatable.h"
 #include "swg/keyframe_animation.h"
 #include "swg/object_template.h"
+#include "swg/particle_export.h"
 #include "swg/gltf_assets.h"
 #include "swg/iff.h"
 #include "swg/image.h"
@@ -65,6 +66,7 @@ files byte-identical to the reference's are read.
   swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl>] [--species <id>] [--max-hairs <n>]
   swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--only <item id>]...
   swgtool export-vehicles <dir> <out_dir>
+  swgtool export-effects <dir> <out_dir> <path.prt|path.apt>...
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
                        [--snapshot <path.ws>]
   swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
@@ -1579,6 +1581,40 @@ int cmd_export_species(const std::vector<std::string>& args) {
     return 0;
 }
 
+// Galaxies effects not placed in any town (an entertainer's stage effects, a
+// cantina's disco ball): a particle effect (.prt) as <out_dir>/<stem>.json
+// and its textures, as the towns' (particle_export.h); a model (.apt, .lod,
+// .msh) as <out_dir>/<stem>.gltf, as a town's props.
+int cmd_export_effects(const std::vector<std::string>& args) {
+    if (args.size() < 3) {
+        std::cerr << "usage: swgtool export-effects <dir> <out_dir> <path.prt|path.apt>...\n";
+        return 2;
+    }
+    TreLibrary lib(args[0]);
+    const std::filesystem::path out_dir(args[1]);
+    std::filesystem::create_directories(out_dir);
+    int failed = 0;
+    for (size_t i = 2; i < args.size(); ++i) {
+        try {
+            if (std::filesystem::path(args[i]).extension() == ".prt") {
+                std::cout << export_particle_effect(lib, args[i], out_dir, std::cout) << "\n";
+                continue;
+            }
+            const std::string name = std::filesystem::path(args[i]).stem().string();
+            Gltf gltf;
+            GltfAssets assets(lib, gltf, out_dir, std::cout);
+            gltf.nodes.push_back({.name = name, .mesh = assets.add_static_mesh(load_static_appearance(lib, args[i]), name)});
+            gltf.scene_nodes = {0};
+            gltf.write(out_dir / (name + ".gltf"));
+            std::cout << name << ".gltf\n";
+        } catch (const std::exception& error) {
+            std::cerr << args[i] << ": " << error.what() << "\n";
+            ++failed;
+        }
+    }
+    return failed == 0 ? 0 : 1;
+}
+
 // Galaxies' personal vehicles (the speeder bike, the swoop, the
 // landspeeders, the BARC speeder): each one's most detailed mesh as a glTF
 // with its hardpoints, into <out_dir>/<id>/<id>.gltf, and its box printed
@@ -1882,6 +1918,9 @@ int main(int argc, char** argv) {
         }
         if (command == "export-vehicles") {
             return cmd_export_vehicles(args);
+        }
+        if (command == "export-effects") {
+            return cmd_export_effects(args);
         }
         if (command == "bake-terrain") {
             return cmd_bake_terrain(args);

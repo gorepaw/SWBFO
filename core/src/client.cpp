@@ -107,6 +107,16 @@ void GameClient::sell_all_junk() {
     }
 }
 
+void GameClient::send_chat(const std::string& text) {
+    if (status_ == Status::connected && !text.empty()) {
+        link_.send(config_.server, net::encode(net::ChatSend{text.substr(0, chat_max_length + 8)}));
+    }
+}
+
+std::vector<ChatLine> GameClient::take_chat() {
+    return std::exchange(chat_, {});
+}
+
 void GameClient::use_item(uint64_t item_id) {
     if (status_ == Status::connected) {
         link_.send(config_.server, net::encode(net::UseItemRequest{item_id}));
@@ -425,6 +435,20 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
             factions_ = welcome->factions;
             looks_ = welcome->looks;
             last_comm_ = 0;  // a new server counts its comms from 1
+        }
+        return;
+    }
+    if (const auto* sync = std::get_if<net::ChatSync>(&message)) {
+        // (Each line once: a server's history again after a transfer, or a
+        // sync sent again, adds nothing.)
+        for (const ChatLine& line : sync->lines) {
+            if (line.id > chat_seen_) {
+                chat_.push_back(line);
+                chat_seen_ = line.id;
+            }
+        }
+        if (!sync->lines.empty()) {
+            link_.send(config_.server, net::encode(net::ChatAck{sync->lines.back().id}));
         }
         return;
     }

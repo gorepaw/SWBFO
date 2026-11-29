@@ -2979,6 +2979,93 @@ int cmd_export_hud(const std::vector<std::string>& args) {
 // Writes Battlefront II's projectile & weapon effects (<name>.json), their
 // particle and laser textures (textures/), and shared ordnance & muzzle flash
 // models (models/) from ingame.lvl and side/*.lvl.
+// A map's weather, from its world effects (the fx__ chunk whose Effect
+// records include Precipitation, Wind and Lightning): as JSON for the game
+// (game/rendering/weather.gd), and what it names (its precipitation's
+// texture, its ground effect: the rain's splashes).
+struct MapWeather {
+    bool found = false;
+    std::string json;
+    std::string texture;
+    std::string ground_effect;
+};
+
+MapWeather read_map_weather(const UcfbNode& root) {
+    MapWeather out;
+    const uint32_t effect = effect_name_hash("Effect");
+    visit_ucfb(root, [&](const UcfbNode& node, int) {
+        if (out.found || node.tag != "fx__") {
+            return;
+        }
+        const std::vector<HudNode> tree = read_config_tree(node);
+        const auto block = [&](std::string_view name) -> const HudNode* {
+            for (const HudNode& n : tree) {
+                if (n.hash == effect && n.has_text && lowercase(n.text) == lowercase(std::string(name))) {
+                    return &n;
+                }
+            }
+            return nullptr;
+        };
+        const HudNode* rain = block("Precipitation");
+        const HudNode* wind = block("Wind");
+        const HudNode* lightning = block("Lightning");
+        if (rain == nullptr && wind == nullptr && lightning == nullptr) {
+            return;
+        }
+        out.found = true;
+        const auto field = [](const HudNode* b, std::string_view key) -> const HudNode* {
+            if (b == nullptr) return nullptr;
+            const uint32_t h = effect_name_hash(key);
+            for (const HudNode& c : b->children) {
+                if (c.hash == h) return &c;
+            }
+            return nullptr;
+        };
+        const auto numbers = [&](const HudNode* b, std::string_view key) {
+            std::string s = "[";
+            if (const HudNode* f = field(b, key)) {
+                for (size_t i = 0; i < f->values.size(); ++i) {
+                    if (!f->values[i].is_text) s += std::format("{}{}", s.size() > 1 ? ", " : "", f->values[i].number);
+                }
+            }
+            return s + "]";
+        };
+        const auto text = [&](const HudNode* b, std::string_view key) {
+            const HudNode* f = field(b, key);
+            return f != nullptr && f->has_text ? lowercase(f->text) : std::string();
+        };
+        const auto on = [&](const HudNode* b) {
+            const HudNode* f = field(b, "Enable");
+            return b != nullptr && (f == nullptr || f->values.empty() || f->values[0].number != 0);
+        };
+        std::string json = "{";
+        if (on(rain)) {
+            out.texture = text(rain, "Texture");
+            out.ground_effect = text(rain, "GroundEffect");
+            json += std::format(
+                "\n  \"precipitation\": {{\"type\": \"{}\", \"texture\": \"{}\", \"size\": {}, \"color\": {}, "
+                "\"range\": {}, \"velocity\": {}, \"velocity_range\": {}, \"density\": {}, \"alpha\": {}, "
+                "\"streak_length\": {}, \"rotation_range\": {}, \"ground_effect\": \"{}\", "
+                "\"ground_effects_per_sec\": {}, \"ground_effect_spread\": {}}}",
+                text(rain, "Type"), out.texture, numbers(rain, "ParticleSize"), numbers(rain, "Color"),
+                numbers(rain, "Range"), numbers(rain, "Velocity"), numbers(rain, "VelocityRange"),
+                numbers(rain, "ParticleDensity"), numbers(rain, "AlphaMinMax"), numbers(rain, "StreakLength"),
+                numbers(rain, "RotationRange"), out.ground_effect, numbers(rain, "GroundEffectsPerSec"),
+                numbers(rain, "GroundEffectSpread"));
+        }
+        if (on(wind)) {
+            json += std::format("{}\n  \"wind\": {{\"velocity\": {}}}", json.size() > 1 ? "," : "",
+                                numbers(wind, "Velocity"));
+        }
+        if (on(lightning)) {
+            json += std::format("{}\n  \"lightning\": {{\"color\": {}, \"sound\": \"{}\"}}",
+                                json.size() > 1 ? "," : "", numbers(lightning, "Color"), text(lightning, "SoundCrack"));
+        }
+        out.json = json + "\n}\n";
+    });
+    return out;
+}
+
 int cmd_export_effects(const std::vector<std::string>& args) {
     if (args.empty()) {
         std::cerr << usage;
@@ -3002,11 +3089,14 @@ int cmd_export_effects(const std::vector<std::string>& args) {
         }
     }
     // --map <map>: a map's level too, for what its destructibles name
-    // (their damage smoke and sparks, their chunks' trails, their explosions).
+    // (their damage smoke and sparks, their chunks' trails, their explosions)
+    // and its weather (write_map_weather).
+    std::vector<std::pair<std::string, size_t>> map_levels;  // map, its index in lvl_files
     for (size_t i = 1; i + 1 < args.size(); ++i) {
         if (args[i] == "--map") {
             const std::string map = args[i + 1];
             if (const auto p = lvl_dir / map.substr(0, 3) / (map + ".lvl"); std::filesystem::exists(p)) {
+                map_levels.emplace_back(map, lvl_files.size());
                 lvl_files.push_back(p);
             } else {
                 std::cerr << "no level " << p.string() << "\n";
@@ -3097,6 +3187,24 @@ int cmd_export_effects(const std::vector<std::string>& args) {
         }
     }
 
+    // Each map's weather, and its precipitation's texture and ground effect.
+    std::filesystem::create_directories(out_dir / "weather");
+    size_t weathers = 0;
+    for (const auto& [map, index] : map_levels) {
+        const MapWeather weather = read_map_weather(roots[index]);
+        if (!weather.found) {
+            continue;
+        }
+        if (!weather.texture.empty()) {
+            laser_textures.insert(weather.texture);
+        }
+        if (!weather.ground_effect.empty()) {
+            effect_names.insert(weather.ground_effect);
+        }
+        std::ofstream(out_dir / "weather" / (map + ".json"), std::ios::binary) << weather.json;
+        ++weathers;
+    }
+
     std::set<std::string> textures;
     for (const std::string& tex : laser_textures) {
         if (library.texture(tex) != nullptr && export_texture(library, tex, texture_dir / (tex + ".png"))) {
@@ -3136,7 +3244,8 @@ int cmd_export_effects(const std::vector<std::string>& args) {
         }
     }
 
-    std::cout << exported_effects << " effects, " << textures.size() << " textures, " << exported_models << " models\n";
+    std::cout << exported_effects << " effects, " << textures.size() << " textures, " << exported_models << " models, "
+              << weathers << " maps' weather\n";
     return 0;
 }
 

@@ -1116,6 +1116,7 @@ void Hub::start_battle(const QueueKey& key) {
     config.single_match = true;
     config.professions = server_.profession_book();
     config.specialists = server_.specialist_book();  // Stage 12: abilities and companions in battle
+    config.chat = server_.chat_channel();  // the hub's chat in its battles too
     b->server = std::make_unique<GameServer>(*b->link, world, config);
     b->server->log = [this, id = b->id](const std::string& line) { say(std::format("battle {}: {}", id, line)); };
     b->server->on_join = [b](uint32_t entity, const std::string& name) {
@@ -1126,6 +1127,11 @@ void Hub::start_battle(const QueueKey& key) {
             const auto wit = b->player_worn.find(name);
             b->server->set_player_loadouts(entity, lit->second, wit != b->player_worn.end() ? wit->second : std::vector<std::string>{});
         }
+    };
+    // On the chat: its players (their tickets'), not its bots.
+    b->server->chat_member = [b](const std::string& name) {
+        return std::any_of(b->tickets.begin(), b->tickets.end(),
+                           [&](const auto& ticket) { return ticket.second.first == name; });
     };
     // Players with their ticket, on their side; bots wherever there's room.
     b->server->admit = [b](const std::string& name, uint64_t ticket, int asked) -> std::optional<int> {

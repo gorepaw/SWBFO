@@ -97,6 +97,59 @@ void test_load_tatooine_spawns() {
     }
 }
 
+// A lair by a building (Mos Eisley's eopies): grazing points are open and
+// in sight of the herd, so none is behind the wall nor up against it, and
+// a creature never ends up pressing into it.
+void test_grazing_beside_a_wall() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    World world(ground);
+    BuildingCollision building;
+    building.walls.push_back({{4, 0, -60}, {4, 0, 60}, 4});  // a long wall at x 4
+    world.add_building(building, {});
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {-12, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+
+    WorldSpawns spawns;
+    CreatureArchetype eopie;
+    eopie.id = "eopie";
+    eopie.name = "Eopie";
+    eopie.template_path = "object/mobile/shared_eopie.iff";
+    eopie.behavior = CreatureBehavior::herd;
+    eopie.radius = 0.75;
+    eopie.health = 180;
+    spawns.creatures.push_back(eopie);
+    spawns.lairs.push_back({"eopie", {0, 0, 0}, 12.0, 4});  // its middle 4 m from the wall
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{eopie.template_path, uint8_t(1)}});
+    pop.spawn_all();
+    ClientConfig ccfg;
+    ccfg.server = {1, 1};
+    ccfg.name = "Watcher";
+    ccfg.loadout = scfg.loadout;
+    GameClient client(cli_link, world, ccfg);
+
+    double closest = 1e9, furthest = -1e9;
+    for (double now = 0; now < 180; now += 1.0 / 30.0) {
+        client.update(now);
+        server.update(now);
+        pop.update(now);
+        for (const uint32_t e : pop.mob_entities()) {
+            if (const auto info = server.npc_info(e); info && info->life == Life::alive) {
+                closest = std::min(closest, 4.0 - info->state.position.x);
+                furthest = std::max(furthest, info->state.position.x);
+            }
+        }
+    }
+    CHECK(client.spawned() && pop.awake_groups() == 1);
+    CHECK(furthest < 4.0);  // never past it
+    CHECK(closest > eopie.radius + 0.1);  // nor pressed against it
+}
+
 void test_creature_behaviors_leash_and_respawn() {
     const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
     const World world(ground);
@@ -546,6 +599,7 @@ void test_ambush() {
 
 int main() {
     test_load_tatooine_spawns();
+    test_grazing_beside_a_wall();
     test_creature_behaviors_leash_and_respawn();
     test_bandit_pvp_disabled_and_cloning();
     test_interest_and_dormancy();

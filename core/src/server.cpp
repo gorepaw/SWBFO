@@ -36,6 +36,7 @@ bool from_behind(Vec3 way, float yaw) {
 
 GameServer::GameServer(net::Link& link, const World& world, ServerConfig config, CharacterStore* store)
     : link_(link), world_(world), config_(std::move(config)), store_(config_.battlefield ? nullptr : store) {
+    chat_ = config_.chat ? config_.chat : std::make_shared<ChatChannel>();
     if (config_.battlefield) {
         conquest_.emplace(*config_.battlefield, !config_.single_match);
     }
@@ -468,6 +469,7 @@ uint32_t GameServer::add_combat_npc(const std::string& name, Vec3 position, doub
     npc.health = npc.max_health;
     npc.hit_radius = std::max(0.2, spec.hit_radius);
     npc.hit_height = std::max(0.4, spec.hit_height);
+    npc.hit_length = std::max(0.0, spec.hit_length);
     npc.mitigation = std::clamp(spec.mitigation, 0.0, 0.9);
     npc.walk_speed = spec.walk_speed;
     npc.run_speed = spec.run_speed;
@@ -853,6 +855,7 @@ void GameServer::update(double now) {
         next_save_time_ = now + config_.save_interval;
     }
     now_ = now;
+    chat_->update(now);
     std::erase_if(corpse_loots_, [now](const CorpseLoot& c) { return c.expires > 0 && now >= c.expires; });
     receive(now);
     const double dt = 1 / config_.tick_rate;
@@ -893,6 +896,16 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 const uint32_t entity = client->entity;
                 on_join(entity, client->name);
                 client = find(entity);
+            }
+            if (client != nullptr && !client->name.empty() &&
+                (chat_member ? chat_member(client->name) : !config_.auth_key || client->account != 0)) {
+                // On the chat: the last few lines said, and (first on any of
+                // the process's servers) that they came online.
+                const uint32_t latest = chat_->latest();
+                chat_->arrive(client->name);
+                client->chat_present = true;
+                client->chat_acked = latest > 8 ? latest - 8 : 0;
+                client->chat_sent = client->chat_acked;
             }
         }
         // Also answers a repeated Hello whose Welcome was lost.
@@ -1288,8 +1301,15 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 }
             }
         }
+    } else if (const auto* chat = std::get_if<net::ChatSend>(&message)) {
+        handle_chat(*client, chat->text, now);
+    } else if (const auto* chat_ack = std::get_if<net::ChatAck>(&message)) {
+        if (chat_ack->id > client->chat_acked && chat_ack->id <= chat_->latest()) {
+            client->chat_acked = chat_ack->id;
+        }
     } else if (std::holds_alternative<net::Goodbye>(message)) {
         say(std::format("{} (entity {}) left", client->name, client->entity));
+        chat_depart(*client, now);
         report_left_match(*client);
         retire_ambushes(*client);
         save({client, 1});
@@ -2009,6 +2029,10 @@ void GameServer::step() {
             (client.crafting_sync_tick == 0 || tick_ - client.crafting_sync_tick >= 8)) {
             send_crafting_sync(client);
         }
+        if (client.chat_acked < chat_->latest() &&
+            (client.chat_sent < chat_->latest() || client.chat_sync_tick == 0 || tick_ - client.chat_sync_tick >= 8)) {
+            send_chat_sync(client);
+        }
         if (client.transfer) {
             send(client.endpoint, *client.transfer);
         }
@@ -2018,6 +2042,7 @@ void GameServer::step() {
         const bool gone = client.transfer && tick_ >= client.transfer_tick;
         if (gone) {
             say(std::format("{} (entity {}) transferred", client.name, client.entity));
+            if (client.chat_present) chat_->depart(client.name, now_);
             report_left_match(client);
             retire_ambushes(client);
             save({&client, 1});
@@ -2790,7 +2815,8 @@ void GameServer::advance_bolts() {
             for (Npc& npc : npcs_) {
                 if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || npc.entity == bolt.passed) continue;
                 const double h = npc.state.crouched ? std::min(npc.hit_height, crouched_hit_height) : npc.hit_height;
-                const auto t = segment_hits_cylinder(from, to, npc.state.position, npc.hit_radius, h);
+                const auto t = segment_hits_body(from, to, npc.state.position, npc.state.yaw, npc.hit_radius, h,
+                                                 npc.hit_length);
                 if (t && (!nearest || *t < *nearest)) {
                     nearest = t;
                     victim = nullptr;
@@ -3728,6 +3754,40 @@ CombatState GameServer::soldier_combat(const Client& client) {
     return client.state.combat;
 }
 
+// A player's line on the chat: as many at once as their allowance has (it
+// refills), else a notice to slow down.
+void GameServer::handle_chat(Client& client, const std::string& text, double now) {
+    if (!client.chat_present) return;
+    client.chat_allowance = std::min(chat_burst, client.chat_allowance + (now - client.chat_said_at) / chat_refill);
+    client.chat_said_at = now;
+    if (client.chat_allowance < 1) {
+        notify(client.entity, "Chat: slow down a moment");
+        return;
+    }
+    if (chat_->say(client.name, text) != 0) {
+        client.chat_allowance -= 1;
+    }
+}
+
+void GameServer::send_chat_sync(Client& client) {
+    net::ChatSync sync;
+    sync.lines = chat_->since(client.chat_acked, 32);
+    if (sync.lines.empty()) {
+        client.chat_acked = chat_->latest();  // (older than the channel keeps)
+        return;
+    }
+    client.chat_sent = sync.lines.back().id;
+    client.chat_sync_tick = std::max<uint32_t>(1, tick_);
+    send(client.endpoint, sync);
+}
+
+void GameServer::chat_depart(Client& client, double now) {
+    if (client.chat_present) {
+        chat_->depart(client.name, now);
+        client.chat_present = false;
+    }
+}
+
 void GameServer::drop_silent(double now) {
     for (Client& client : clients_) {
         if (now - client.last_heard > config_.client_timeout) {
@@ -3738,6 +3798,7 @@ void GameServer::drop_silent(double now) {
         const bool silent = now - client.last_heard > config_.client_timeout;
         if (silent) {
             say(std::format("{} (entity {}) timed out", client.name, client.entity));
+            if (client.chat_present) chat_->depart(client.name, now);
             report_left_match(client);
             retire_ambushes(client);
             save({&client, 1});

@@ -25,6 +25,22 @@ static func load_effect(path: String) -> Node3D:
 	return effect
 
 
+# Spreads an effect's emitters over a disc `radius` across (those that
+# spread over one at all: an entertainer's colored lights' bulbs over its
+# audience), more of them by as many times as it's wider (not by its area:
+# as thick as on its own disc, a 14 m audience was a carpet of lights).
+static func widen(effect: Node3D, radius: float) -> void:
+	for node: Node in effect.get_children():
+		var particles := node as CPUParticles3D
+		if particles == null or particles.emission_shape != CPUParticles3D.EMISSION_SHAPE_RING:
+			continue
+		var was := particles.emission_ring_radius
+		if was <= 0.0 or radius <= was:
+			continue
+		particles.emission_ring_radius = radius
+		particles.amount = clampi(roundi(particles.amount * radius / was), 1, MAX_PARTICLES)
+
+
 static func _emitter(e: Dictionary, dir: String) -> CPUParticles3D:
 	var particles := CPUParticles3D.new()
 	particles.name = String(e.get("name", "emitter")).validate_node_name()

@@ -1039,12 +1039,16 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
     };
     mark(walked, true);
     mark(drawn, false);
-    // A building's outside floor (a house's front step, a porch) the terrain
-    // stands just over: as a room's, by a cell's center only (around them is
-    // the street, nothing to hide the terrain down to), and only where it's
-    // shallow (a building set into a hillside keeps its earth). Beside the
-    // cloning centre a house's step was 0.25 m under the street, which cut
-    // across it in the rooms' holes' steps.
+    // A building's drawn outside floor (a house's front step, a porch, a
+    // walkway) the terrain stands just over: hidden by a cell's center only
+    // (around them is the street, nothing to hide the terrain down to), and
+    // only where it's shallow (a building set into a hillside keeps its
+    // earth); taken away where it's walked on too. Beside the cloning centre
+    // a house's step was 0.25 m under the street, which cut across it in the
+    // rooms' holes' steps. Its walked floor alone cuts nothing: Galaxies'
+    // outside floors reach past what's drawn (round the cloning centre's
+    // front, under the street), and a hole there shows the sky through it.
+    std::vector<bool> outside_drawn_at(holes.cells.size(), false);
     const auto mark_outside = [&](const std::vector<std::array<Vec3, 3>>& floors, bool walked_on) {
         for (const auto& t : floors) {
             const double x_lo = std::min({t[0].x, t[1].x, t[2].x}), x_hi = std::max({t[0].x, t[1].x, t[2].x});
@@ -1064,17 +1068,19 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                     if (over <= 0.02 || over >= outside_floor_depth) {
                         continue;
                     }
-                    if (walked_on) {
-                        holes.set(column, row);
-                    } else {
+                    const size_t at = size_t(row) * size_t(holes.width) + size_t(column);
+                    if (!walked_on) {
+                        outside_drawn_at[at] = true;
                         holes.hide(column, row);
+                    } else if (outside_drawn_at[at]) {
+                        holes.set(column, row);
                     }
                 }
             }
         }
     };
-    mark_outside(outside_w, true);
     mark_outside(outside_d, false);
+    mark_outside(outside_w, true);
     return holes;
 }
 

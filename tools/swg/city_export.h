@@ -104,7 +104,8 @@ void export_hub_people(TreLibrary& library, const CityExport& city, std::ostream
 // floor stays too (a site's cave: CityArea::site).
 // The buildings' outsides' floors (walked, drawn: a step, a porch) too, where
 // the terrain stands just over them (under outside_floor_depth) over a
-// cell's center: taken away over a walked one, else hidden.
+// cell's center of a drawn one: taken away where it's walked on too, else
+// hidden. (Walked alone, nothing: nothing drawn would cover the hole.)
 core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& walked,
                                       const std::vector<std::array<Vec3, 3>>& drawn,
                                       const std::function<double(double, double)>& terrain_height,

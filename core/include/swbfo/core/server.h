@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "swbfo/core/auth.h"
+#include "swbfo/core/chat.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/crafting.h"
@@ -35,6 +37,11 @@ struct PlayerProfile {
     Gender gender = Gender::male;
     std::string appearance;
 };
+
+// A player's chat: at most chat_burst lines at once, one more each
+// chat_refill seconds.
+inline constexpr double chat_burst = 4;
+inline constexpr double chat_refill = 1.5;
 
 struct ServerConfig {
     double tick_rate = 30;
@@ -97,6 +104,9 @@ struct ServerConfig {
     // deploy probe, in-process bots) needs none.
     std::optional<PublicKey> auth_key;
     std::string server_id;
+    // The chat every server in the process shares (its planets', their
+    // battles'); none: the server has its own.
+    std::shared_ptr<ChatChannel> chat;
 };
 
 inline constexpr int hostile_npc_team = 100;
@@ -293,6 +303,7 @@ public:
         double max_health = 100;
         double hit_radius = 0.45;
         double hit_height = 1.8;
+        double hit_length = 0;  // nose to tail along its facing (a creature's), 0: round
         double mitigation = 0.0;
         double walk_speed = 4.0;
         double run_speed = 6.5;
@@ -374,6 +385,8 @@ public:
     // Stage 12 (server_specialists.cpp): the specialist roster, a player's
     // kit and datapad, their fielded companion, and what's in the field.
     const SpecialistBook* specialist_book() const { return config_.specialists; }
+    // The chat this server's players say things on (shared, or its own).
+    const std::shared_ptr<ChatChannel>& chat_channel() const { return chat_; }
     const SpecialistState* specialist_state(uint32_t entity) const;
     std::optional<ActiveCompanion> companion_of(uint32_t owner) const;
     size_t deployable_count() const { return deployables_.size(); }
@@ -428,6 +441,11 @@ public:
     // nullopt to refuse. Unset: anyone, on the smaller team (natives on
     // theirs, while there's room).
     std::function<std::optional<int>(const std::string& name, uint64_t ticket, int team)> admit;
+    // Whether a player who joined is one of the chat's (online on it, saying
+    // things): unset, everyone who joined with an account (or anyone, with
+    // no accounts: a solo game, a test); a battle's, its ticketed players
+    // (not its bots).
+    std::function<bool(const std::string& name)> chat_member;
     std::function<void(uint32_t entity, const std::string& name)> on_join;
     // A player standing at a war terminal asked to queue for a side (-1: leave).
     // Stage 11: `mode` is the core::GameMode asked for (or
@@ -505,6 +523,15 @@ private:
         uint32_t snapshot_ack = 0;
         std::deque<std::pair<uint32_t, std::vector<uint8_t>>> sent_snapshots;
         double last_heard = 0;
+        // The chat: its lines up to chat_acked arrived, chat_sent the newest
+        // sent at chat_sync_tick (sent again until acknowledged); when it last
+        // said something, and how many lines it may say at once (refilling).
+        uint32_t chat_acked = 0;
+        uint32_t chat_sent = 0;
+        uint32_t chat_sync_tick = 0;
+        double chat_allowance = chat_burst;
+        double chat_said_at = 0;
+        bool chat_present = false;  // counted on the channel (arrive()d)
         net::PlayerStatus status;
         std::optional<net::Transfer> transfer;  // sent every tick until it leaves
         uint32_t transfer_tick = 0;            // dropped then if it hasn't left
@@ -648,6 +675,7 @@ private:
         double max_health = 100;
         double hit_radius = 0.45;
         double hit_height = 1.8;
+        double hit_length = 0;  // nose to tail along its facing (a creature's), 0: round
         double mitigation = 0.0;
         double walk_speed = 4.0;
         double run_speed = 6.5;
@@ -1000,6 +1028,10 @@ private:
     net::Link& link_;
     const World& world_;
     ServerConfig config_;
+    std::shared_ptr<ChatChannel> chat_;
+    void handle_chat(Client& client, const std::string& text, double now);
+    void send_chat_sync(Client& client);
+    void chat_depart(Client& client, double now);
     CharacterStore* store_;
     std::optional<Conquest> conquest_;
     double match_live_time_ = 0;    // Stage 11: seconds the current match has been live

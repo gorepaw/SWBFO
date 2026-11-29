@@ -54,9 +54,30 @@ vec3 family_color(ivec2 sample_index, float macro_blend) {
 	return mix(detail, macro, macro_blend);
 }
 
+// Whether a patch's cell is a hole (1 or 0; 0 off its edge).
+float hole_cell(sampler2D patch, ivec2 at, ivec2 cells) {
+	if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, cells))) {
+		return 0.0;
+	}
+	return texelFetch(patch, at, 0).r > 0.001 ? 1.0 : 0.0;
+}
+
+// Within a hole: the four cells round the point, blended by how near their
+// middles it is, more than half holes. Its edge runs smooth between the
+// cells' middles, not along their 0.25 m squares' sides (a staircase where
+// it crossed the grid: by the cloning centre).
 bool in_hole(sampler2D patch, vec2 origin, vec2 size, vec2 xz) {
 	vec2 h = (xz - origin) / size;
-	return all(greaterThanEqual(h, vec2(0.0))) && all(lessThan(h, vec2(1.0))) && texture(patch, h).r > 0.001;
+	if (any(lessThan(h, vec2(0.0))) || any(greaterThanEqual(h, vec2(1.0)))) {
+		return false;
+	}
+	ivec2 cells = textureSize(patch, 0);
+	vec2 t = h * vec2(cells) - 0.5;
+	ivec2 i = ivec2(floor(t));
+	vec2 f = t - floor(t);
+	float low = mix(hole_cell(patch, i, cells), hole_cell(patch, i + ivec2(1, 0), cells), f.x);
+	float high = mix(hole_cell(patch, i + ivec2(0, 1), cells), hole_cell(patch, i + ivec2(1, 1), cells), f.x);
+	return mix(low, high, f.y) > 0.5;
 }
 
 void fragment() {

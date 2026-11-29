@@ -12,6 +12,7 @@ extends RefCounted
 
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const SwgParticles = preload("res://rendering/swg_particles.gd")
+const CantinaLights = preload("res://rendering/cantina_lights.gd")
 
 
 static func has_city(prefix: String) -> bool:
@@ -81,6 +82,8 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 			node.add_to_group(DOORS_GROUP)
 		parent.add_child(node)
 		placed[placed.size() - 1] = node
+		if object.get("building", false):
+			CantinaLights.hang(node, model)  # (a cantina's disco balls)
 		count += 1
 		var template: String = object.get("template", "")
 		if int(object.get("inside", -1)) < 0 and (template.contains("shuttleport") or template.contains("landing_pad_shuttle")):

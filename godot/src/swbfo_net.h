@@ -112,6 +112,10 @@ public:
     // Bolt impacts since the last call (for sparks and scorch marks):
     // [{position, normal, hit_character, effect, color}].
     godot::Array take_impacts();
+    // The server's chat: lines arrived since the last call ({id, from, text};
+    // from "" is the system's), and saying one.
+    godot::Array take_chat();
+    void send_chat(const godot::String& text);
     // Dropped health, ammo, dual and energy canisters on the ground:
     // [{id, kind, model, position, time_left}].
     godot::Array get_pickups() const;

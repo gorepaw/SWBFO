@@ -9,6 +9,7 @@ const Terrain3DBake = preload("res://tools/terrain3d_bake.gd")
 const SwgTerrainStreamer = preload("res://rendering/swg_terrain_streamer.gd")
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
+const ChatPanel = preload("res://ui/chat_panel.gd")
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const Weather = preload("res://rendering/weather.gd")  # Stage 11: rain, sand, snow, ash, mist
 const SwgCity = preload("res://rendering/swg_city.gd")
@@ -134,6 +135,7 @@ var _pause_menu: PauseMenu
 var _from_hub := false  # the session began in the world (a hub), so a match it's sent to can be left back to it
 var _hub_ui: HubUI
 var _specialist_ui: SpecialistUIScript  # Stage 12: ability bar, datapad, bazaar, field effects
+var _chat: ChatPanel  # the server's chat, bottom right (Enter to talk)
 var _battle_ui: BattleUI
 var _catalog_store: Object
 var _catalog: Array = []
@@ -364,6 +366,9 @@ func _process(delta: float) -> void:
 func step_frame(delta: float) -> void:
 	_elapsed += delta
 	_delta = delta
+	if _chat != null and _client != null:
+		_chat.add(_client.take_chat())
+		_chat.tick(delta)
 	_empty_click_cd = maxf(0.0, _empty_click_cd - delta)
 	_fire_lockout = maxf(0.0, _fire_lockout - delta)
 	if _wait_fire_release and not Input.is_action_pressed("fire"):
@@ -600,7 +605,11 @@ func _map_title() -> String:
 func _input(event: InputEvent) -> void:
 	if not _started or _exiting or _bot != "":
 		return
-	# Typing into a text box (a loadout's name, a search): its keys are its own.
+	# A click away from the chat while typing in it puts it away.
+	if _chat != null and _chat.is_open() and event is InputEventMouseButton and event.pressed:
+		_chat.close()
+		return
+	# Typing into a text box (a loadout's name, a search, the chat): its keys are its own.
 	var typing_in := get_viewport().gui_get_focus_owner()
 	if event is InputEventKey and typing_in is LineEdit and typing_in.is_visible_in_tree():
 		return
@@ -627,6 +636,15 @@ func _input(event: InputEvent) -> void:
 		return
 	if _specialist_ui != null and _specialist_ui.handle_input(event, _client, _camera, _battle_ui.spawn_loadout):
 		return  # Stage 12: its keys, and everything while its screens are open
+	# Enter: talk on the chat (the mouse free while typing; movement stops).
+	# Not on the spawn screen: Enter spawns there.
+	if _chat != null and _bot == "" and event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).physical_keycode in [KEY_ENTER, KEY_KP_ENTER] \
+			and _client != null and not _battle_ui.is_choosing_spawn(_client):
+		_capture_mouse(false)
+		_chat.open()
+		get_viewport().set_input_as_handled()
+		return
 	if escape and _pause_menu != null:
 		_capture_mouse(false)
 		_pause_menu.in_match = not _battlefield.is_empty()
@@ -1349,9 +1367,8 @@ func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void
 			soldier.pose(seated, _delta)
 		return
 	var posed := _with_performing(_with_swimming(state), entity_id)
-	# Its own weapon's model (slung while it swims or performs).
-	soldier.set_weapon("" if posed.get("swimming", false) or str(posed.get("performing", "")) != ""
-			else str(state.get("weapon_model", "")))
+	# Its own weapon's model (put away while it swims or performs: Soldier's).
+	soldier.set_weapon(str(state.get("weapon_model", "")))
 	soldier.set_anim_set(str(state.get("anim_set", "rifle")))  # held as its kind is
 	soldier.pose(posed, _delta)
 
@@ -1367,6 +1384,12 @@ func _with_performing(state: Dictionary, entity_id: int) -> Dictionary:
 	var performing := state.duplicate()
 	performing["performing"] = str(((performers as Dictionary)[entity_id] as Dictionary).get("style", "dance"))
 	return performing
+
+
+# Whether you're performing (the field's performers have you).
+func _own_performing() -> bool:
+	var performers: Variant = _client.get_field().get("performers", {})
+	return performers is Dictionary and (performers as Dictionary).has(_client.get_entity_id())
 
 
 # Whether a character swims (feet at deep water's swim floor), for its pose.
@@ -1499,7 +1522,10 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		_camera.look_at(pivot + look * Vector3(0, 0, -10), Vector3.UP)
 		return
 	var scoped := _update_zoom(delta)
-	var from_eyes := (_first_person or scoped) and soldier != null and bool(_client.get_presented()["alive"])
+	# Performing, seen from behind (the dance is the body's: from its eyes
+	# it stood still); first person again after, if it was.
+	var from_eyes := ((_first_person and not _own_performing()) or scoped) and soldier != null \
+			and bool(_client.get_presented()["alive"])
 	if soldier != null:
 		PlayerAppearance.set_first_person(_own, from_eyes)
 	if from_eyes:
@@ -2072,6 +2098,15 @@ func _setup_scene() -> void:
 	_specialist_ui = SpecialistUIScript.new()
 	add_child(_specialist_ui)
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)
+	_chat = ChatPanel.new(_battle_ui.art())
+	layer.add_child(_chat)
+	_chat.said.connect(func(line: String) -> void:
+		if _client != null:
+			_client.send_chat(line))
+	_chat.closed.connect(func() -> void:
+		if _bot == "" and (_pause_menu == null or not _pause_menu.visible) \
+				and (_hub_ui == null or not _hub_ui.is_terminal_open()):
+			_capture_mouse(true))
 	_specialist_ui.screen_opened.connect(func() -> void: _capture_mouse(false))
 	_specialist_ui.screen_closed.connect(func() -> void:
 		if _bot == "" and (_pause_menu == null or not _pause_menu.visible):

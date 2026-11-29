@@ -430,15 +430,17 @@ func _paint_paperdoll(box: Rect2) -> void:
 		var eq_id := _equipped_id_in_slot(lo, s_id, is_app)
 		var eq_inst := _inst_by_id(eq_id)
 		var eq_name := "(Empty)"
+		var eq_color := DIM
 		if not eq_inst.is_empty():
 			var edef: Dictionary = _def_by_id.get(str(eq_inst.get("def_id", "")), {})
 			eq_name = ItemTooltip.item_name(edef, eq_inst)
+			eq_color = ItemTooltip.name_color(edef, eq_inst)  # its quality's, as in the list
 		# Its two rows centred in the slot (slots shrink when there are many).
 		var pad := maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)
 		text("gamefont_tiny", s_lbl + (" (not shown)" if hidden else ""), Vector2(sx + 6 * u, sy + pad), "Left", DIM)
 		# Within the slot (and clear of its [x]): a long name with a Mk is cut short.
 		text("gamefont_tiny", fit_text("gamefont_tiny", eq_name, col_w - (32.0 if eq_id > 0 else 12.0) * u),
-				Vector2(sx + 6 * u, sy + pad + 15 * u), "Left", TEXT if eq_id > 0 else DIM)
+				Vector2(sx + 6 * u, sy + pad + 15 * u), "Left", eq_color)
 		if eq_id > 0:
 			var clear_r := Rect2(r.end.x - 20 * u, sy + pad, 16 * u, 16 * u)
 			button(clear_r, "x", "unequip:%s:%s" % ["app" if is_app else "gear", s_id])
