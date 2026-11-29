@@ -1884,6 +1884,22 @@ void test_corellia_quests() {
           office->steps.back().kind == QuestStepKind::deliver);
     const QuestDef* thanks = hub.quests.find("legacy_6_grateful_diktat");
     CHECK(thanks != nullptr && thanks->steps[0].npc == "Diktat Daclift Gallamby");
+    // Part 7: Lt. Joth's murmurs lead to the illegal lab; the main line runs
+    // by Next to Shut Them Down, and Jeridel's Missing Brother is optional.
+    CHECK(thanks->next == std::vector<std::string>{"legacy_7_new_assignment"});
+    int chain = 0;
+    for (const QuestDef* q = hub.quests.find("legacy_7_new_assignment"); q != nullptr && chain < 20;
+         q = q->next.empty() ? nullptr : hub.quests.find(q->next[0])) {
+        ++chain;
+        if (q->next.empty()) CHECK(q->id == "legacy_7_shut_them_down");
+    }
+    CHECK(chain == 8);
+    const QuestDef* brother = hub.quests.find("legacy_7_missing_brother");
+    CHECK(brother != nullptr && brother->giver == "Jeridel" && brother->next.empty());
+    const QuestDef* rumors = hub.quests.find("legacy_7_tracking_rumors");
+    CHECK(rumors != nullptr && rumors->steps[1].drop_from == "Rogue CorSec");
+    const QuestDef* admin = hub.quests.find("legacy_7_administrative_secrets");
+    CHECK(admin != nullptr && admin->steps[1].spots.size() == 4 && admin->steps[1].spot_heights);
 }
 
 int main() {
