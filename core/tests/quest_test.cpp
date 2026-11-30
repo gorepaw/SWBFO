@@ -2049,6 +2049,35 @@ void test_talus_quests() {
     CHECK(grim->steps.front().spot_heights);
     const QuestDef* tracking = hub.quests.find("legacy_15_tracking_the_crew");
     CHECK(tracking != nullptr && tracking->steps.back().spot_heights);
+
+    // Part 16: Genocide starts Plea for Pity and A Better Life (which leads
+    // to Find the Source); both lines lead to The Queen, which needs both.
+    // Jana's Adaptive Biology is optional. The lab's objects stand on its
+    // rooms' floors; the cabinet gives the virus.
+    CHECK(grim->next == std::vector<std::string>{"legacy_16_genocide"});
+    const QuestDef* genocide = hub.quests.find("legacy_16_genocide");
+    CHECK(genocide != nullptr && genocide->next.size() == 2);
+    const QuestDef* queen = hub.quests.find("legacy_16_the_queen");
+    CHECK(queen != nullptr && queen->prerequisites.size() == 2 && queen->steps.back().npc == "Taarna");
+    CHECK(queen->reward.credits == 10000 && queen->steps[1].spots.size() == 6 && queen->steps[1].spot_heights);
+    CHECK(hub.quests.find("legacy_16_better_life")->next == std::vector<std::string>{"legacy_16_find_the_source"});
+    std::vector<QuestProgress> lab = {{"legacy_16_genocide", 2, 0, true}};
+    for (const char* line : {"legacy_16_plea_for_pity", "legacy_16_find_the_source"}) {
+        const QuestDef* def = hub.quests.find(line);
+        CHECK(def != nullptr && def->next == std::vector<std::string>{"legacy_16_the_queen"});
+        CHECK(!hub.quests.open_to(*queen, lab));
+        lab.push_back({line, 1, 0, true});
+    }
+    CHECK(hub.quests.open_to(*queen, lab));
+    const QuestDef* biology = hub.quests.find("legacy_16_adaptive_biology");
+    CHECK(biology != nullptr && biology->giver == "Jana T'bayr" && biology->next.empty());
+    const QuestDef* source = hub.quests.find("legacy_16_find_the_source");
+    CHECK(source->steps[1].gives == "quest_legacy_intron_virus");
+    int eggs = 0;
+    for (const QuestStep& step : source->steps) {
+        if (step.target == "Mature Egg" && step.spot_heights) eggs += int(step.spots.size());
+    }
+    CHECK(eggs == 16);
 }
 
 int main() {
