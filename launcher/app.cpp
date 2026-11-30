@@ -620,23 +620,49 @@ void App::play(const std::wstring& args) {
     if (preview_) {
         return;
     }
-    const fs::path game = dir_ / "game";
-    STARTUPINFOW si{sizeof(si)};
-    PROCESS_INFORMATION pi{};
-    const std::wstring exe = (game / "SWBFO.exe").wstring();
+    // CreateProcess is stricter about the working directory than std::filesystem
+    // (a \\?\ prefix, an over-long path): it fails with ERROR_DIRECTORY (267)
+    // though the folder is there. The release template starts in its own
+    // folder whatever it's given, so plain-drive the path, and if Windows still
+    // won't take it, start without one.
+    std::wstring game = (dir_ / "game").wstring();
+    if (game.starts_with(LR"(\\?\)") && !game.starts_with(LR"(\\?\UNC\)")) {
+        game.erase(0, 4);
+    }
+    const std::wstring exe = game + L"\\SWBFO.exe";
     std::wstring cmd = L"\"" + exe + L"\"";
     if (!args.empty()) {
         cmd += L" -- " + args;
     }
-    if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, game.wstring().c_str(), &si,
-                       &pi)) {
+    const auto start = [&](const wchar_t* cwd) {
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, cwd, &si, &pi)) {
+            return GetLastError();
+        }
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-        quit_ = true;
-    } else {
-        std::lock_guard lock(mutex_);
-        error_ = "Couldn't start the game (error " + std::to_string(GetLastError()) + ")";
+        return DWORD(ERROR_SUCCESS);
+    };
+    DWORD err = start(game.c_str());
+    if (err == ERROR_DIRECTORY) {
+        err = start(nullptr);
     }
+    if (err == ERROR_SUCCESS) {
+        quit_ = true;
+        return;
+    }
+    wchar_t* text = nullptr;
+    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+                   err, 0, reinterpret_cast<wchar_t*>(&text), 0, nullptr);
+    std::string why = text ? path_utf8(fs::path(text)) : std::string();
+    LocalFree(text);
+    while (!why.empty() && (why.back() == '\n' || why.back() == '\r' || why.back() == ' ' || why.back() == '.')) {
+        why.pop_back();
+    }
+    std::lock_guard lock(mutex_);
+    error_ = std::format("Couldn't start {} (error {}{}{})", path_utf8(fs::path(exe)), err, why.empty() ? "" : ": ",
+                         why);
 }
 
 bool App::frame() {
