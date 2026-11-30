@@ -2006,6 +2006,19 @@ void test_corellia_quests() {
     }
     const QuestDef* terminals = hub.quests.find("legacy_17_control_terminals");
     CHECK(terminals != nullptr && terminals->steps[0].spots.size() == 4 && terminals->steps[0].spot_heights);
+
+    // Part 18: Right Handless Man, Part 3 (Rori) names Revenge at Last! as
+    // Next (standing in for the Meatlump Themepark's opening quest); it hands
+    // on to Bountied!, and Bountied! to Bounty by Proxy on Lok. C-3PO's nine
+    // interface units are optional.
+    CHECK(hub.quests.find("legacy_17_right_handless_man_3")->next ==
+          std::vector<std::string>{"legacy_18_revenge_at_last"});
+    CHECK(hub.quests.find("legacy_18_revenge_at_last")->next == std::vector<std::string>{"legacy_18_bountied"});
+    const QuestDef* bountied = hub.quests.find("legacy_18_bountied");
+    CHECK(bountied != nullptr && bountied->next == std::vector<std::string>{"legacy_18_bounty_by_proxy"});
+    const QuestDef* forever = hub.quests.find("legacy_18_last_forever");
+    CHECK(forever != nullptr && forever->giver == "C-3PO" && forever->steps[0].spots.size() == 9 &&
+          forever->steps[0].spot_heights);
 }
 
 // Rori's quests (Narmle's hub): Part 17's second half. Vengeance visits
@@ -2025,7 +2038,8 @@ void test_rori_quests() {
         const QuestDef* def = hub.quests.find(chain[i]);
         CHECK(def != nullptr && def->planet == "rori");
         if (i + 1 < chain.size()) CHECK(def->next == std::vector<std::string>{chain[i + 1]});
-        else CHECK(def->next.empty() && def->steps.back().npc == "Lieutenant Orden Tarc");
+        else CHECK(def->next == std::vector<std::string>{"legacy_18_revenge_at_last"} &&
+                   def->steps.back().npc == "Lieutenant Orden Tarc");
     }
     const QuestDef* vengeance = hub.quests.find("legacy_17_vengeance");
     CHECK(vengeance->steps[1].planet == "corellia");
@@ -2039,6 +2053,25 @@ void test_rori_quests() {
     CHECK(ambush.type == "gundark_ambusher" && ambush.waves == 3);
     CHECK(std::any_of(hub.spawns->bandits.begin(), hub.spawns->bandits.end(),
                       [&](const BanditArchetype& b) { return b.id == ambush.type; }));
+}
+
+// Lok's quest (Nym's Stronghold's hub): Part 18's Bounty by Proxy, the
+// Legacy's last. Balfur's hired guns are an ambush on the last kill step,
+// and more of them stand by his speeder, so it can always be finished.
+void test_lok_quests() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    const HubConfig hub = load_hub(root / "game" / "hubs" / "lok_nyms_stronghold.ini");
+    check_planet_quests(hub, catalog, "lok");
+    const QuestDef* proxy = hub.quests.find("legacy_18_bounty_by_proxy");
+    CHECK(proxy != nullptr && proxy->planet == "lok" && proxy->next.empty());
+    CHECK(proxy->reward.choices.size() == 6 && proxy->reward.credits == 2567);
+    const QuestStep& last = proxy->steps.back();
+    CHECK(last.kind == QuestStepKind::kill && last.ambush.type == last.target);
+    CHECK(std::any_of(hub.spawns->camps.begin(), hub.spawns->camps.end(), [&](const CampSpawn& camp) {
+        return std::find(camp.members.begin(), camp.members.end(), last.target) != camp.members.end();
+    }));
 }
 
 // Talus's quests (Dearic's hub loads the planet's towns and every Legacy
@@ -2143,6 +2176,7 @@ int main() {
     test_corellia_quests();
     test_talus_quests();
     test_rori_quests();
+    test_lok_quests();
     test_server_quest();
     test_legacy_book();
     test_server_chain();
