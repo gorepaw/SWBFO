@@ -1985,6 +1985,60 @@ void test_corellia_quests() {
         const QuestDef* def = hub.quests.find(side);
         CHECK(def != nullptr && !def->giver.empty() && def->next.empty());
     }
+
+    // Part 17: the droid factory. The Queen (Talus) names Contact the
+    // CorSec Agent as Next; the chain runs by Next to Disable the Droid
+    // Factory, which hands on to Rori. Menev's four quests are optional.
+    CHECK(hub.quests.find("legacy_16_the_queen")->next == std::vector<std::string>{"legacy_17_contact_agent"});
+    int factory = 0;
+    for (const QuestDef* q = hub.quests.find("legacy_17_contact_agent"); q != nullptr && q->planet == "corellia";
+         q = q->next.empty() ? nullptr : hub.quests.find(q->next[0])) {
+        ++factory;
+        if (q->id == "legacy_17_disable_factory") {
+            CHECK(q->next == std::vector<std::string>{"legacy_17_traveling_to_rori"});
+        }
+    }
+    CHECK(factory == 6);
+    for (const char* side : {"legacy_17_battle_droids", "legacy_17_super_battle_droids", "legacy_17_droidekas",
+                             "legacy_17_prototype_droid"}) {
+        const QuestDef* def = hub.quests.find(side);
+        CHECK(def != nullptr && def->giver == "Sergeant Menev" && def->next.empty());
+    }
+    const QuestDef* terminals = hub.quests.find("legacy_17_control_terminals");
+    CHECK(terminals != nullptr && terminals->steps[0].spots.size() == 4 && terminals->steps[0].spot_heights);
+}
+
+// Rori's quests (Narmle's hub): Part 17's second half. Vengeance visits
+// Coronet's news archives (a Corellia step); Part 2 hands on to Orden Tarc's
+// Right Handless Man case; Boba Fett's job is optional.
+void test_rori_quests() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    const HubConfig hub = load_hub(root / "game" / "hubs" / "narmle.ini");
+    check_planet_quests(hub, catalog, "rori");
+    const std::vector<std::string> chain = {"legacy_17_traveling_to_rori", "legacy_17_vengeance",
+                                            "legacy_17_vengeance_2", "legacy_17_orden_tarc",
+                                            "legacy_17_right_handless_man", "legacy_17_right_handless_man_2",
+                                            "legacy_17_right_handless_man_3"};
+    for (size_t i = 0; i < chain.size(); ++i) {
+        const QuestDef* def = hub.quests.find(chain[i]);
+        CHECK(def != nullptr && def->planet == "rori");
+        if (i + 1 < chain.size()) CHECK(def->next == std::vector<std::string>{chain[i + 1]});
+        else CHECK(def->next.empty() && def->steps.back().npc == "Lieutenant Orden Tarc");
+    }
+    const QuestDef* vengeance = hub.quests.find("legacy_17_vengeance");
+    CHECK(vengeance->steps[1].planet == "corellia");
+    const QuestDef* second = hub.quests.find("legacy_17_vengeance_2");
+    CHECK(second->steps[0].spots.size() == 9 && second->reward.credits == 33989);
+    const QuestDef* fett = hub.quests.find("legacy_17_boba_fett");
+    CHECK(fett != nullptr && fett->giver == "Boba Fett" && fett->next.empty());
+    // The statue's ambush: the Gundark gang, three waves, on the step after it.
+    const QuestDef* trail = hub.quests.find("legacy_17_right_handless_man_2");
+    const QuestAmbush& ambush = trail->steps.back().ambush;
+    CHECK(ambush.type == "gundark_ambusher" && ambush.waves == 3);
+    CHECK(std::any_of(hub.spawns->bandits.begin(), hub.spawns->bandits.end(),
+                      [&](const BanditArchetype& b) { return b.id == ambush.type; }));
 }
 
 // Talus's quests (Dearic's hub loads the planet's towns and every Legacy
@@ -2088,6 +2142,7 @@ int main() {
     test_naboo_quests();
     test_corellia_quests();
     test_talus_quests();
+    test_rori_quests();
     test_server_quest();
     test_legacy_book();
     test_server_chain();
