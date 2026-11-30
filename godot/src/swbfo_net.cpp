@@ -11,6 +11,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
+#include "swbfo/core/roulette.h"
 #include "swbfo/core/slots.h"
 #include "swbfo/core/species.h"
 #include "swbfo/core/specialist.h"
@@ -823,6 +824,41 @@ godot::Dictionary SwbfoClient::get_slot_machine() const {
     out["pays"] = pays;
     out["interval"] = core::slot_spin_interval;
     out["rtp"] = core::slot_return_to_player();
+    return out;
+}
+
+godot::Dictionary SwbfoClient::get_roulette_spin() const {
+    const core::net::RouletteSpin spin = client() ? client()->roulette_spin() : core::net::RouletteSpin{};
+    godot::Dictionary out;
+    out["serial"] = int64_t(spin.serial);
+    out["pocket"] = int64_t(spin.pocket);
+    out["spot"] = godot::String::utf8(spin.spot.c_str());
+    out["stake"] = spin.stake;
+    out["payout"] = spin.payout;
+    return out;
+}
+
+godot::Dictionary SwbfoClient::get_roulette_wheel() const {
+    godot::Dictionary out;
+    godot::Array stakes, wheel, blue;
+    for (const int64_t stake : core::roulette_stakes) stakes.push_back(stake);
+    for (const int pocket : core::roulette_wheel) wheel.push_back(int64_t(pocket));
+    for (int n = 0; n < core::roulette_pockets; ++n) blue.push_back(core::roulette_blue(n));
+    // What each kind of bet returns on a stake of 10: when it wins, and on
+    // the zero (the Jubilee). (The screen's table says it in words.)
+    godot::Dictionary pays;
+    for (const char* spot : {"n1", "blue", "d1"}) {  // (1 wins each)
+        godot::Dictionary p;
+        p["win"] = core::roulette_return(spot, 1, 10);
+        p["zero"] = core::roulette_return(spot, 0, 10);
+        p["rtp"] = core::roulette_return_to_player(spot);
+        pays[godot::String(spot)] = p;
+    }
+    out["stakes"] = stakes;
+    out["wheel"] = wheel;
+    out["blue"] = blue;
+    out["interval"] = core::roulette_spin_interval;
+    out["pays"] = pays;
     return out;
 }
 
@@ -2301,6 +2337,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("service", "action", "id", "amount", "item_id"), &SwbfoClient::service);
     ClassDB::bind_method(D_METHOD("get_slot_spin"), &SwbfoClient::get_slot_spin);
     ClassDB::bind_method(D_METHOD("get_slot_machine"), &SwbfoClient::get_slot_machine);
+    ClassDB::bind_method(D_METHOD("get_roulette_spin"), &SwbfoClient::get_roulette_spin);
+    ClassDB::bind_method(D_METHOD("get_roulette_wheel"), &SwbfoClient::get_roulette_wheel);
     ClassDB::bind_method(D_METHOD("specialist", "action", "id", "target", "position", "amount", "item_id", "text"),
                          &SwbfoClient::specialist);
     ClassDB::bind_method(D_METHOD("get_specialist"), &SwbfoClient::get_specialist);

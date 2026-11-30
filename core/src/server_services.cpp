@@ -8,6 +8,7 @@
 #include <format>
 #include <sstream>
 
+#include "swbfo/core/roulette.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/slots.h"
 
@@ -274,6 +275,16 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         store_->update_economy(client.character, client.credits, client.faction_points, client.experience,
                                int(client.loadout));
     };
+    // A "gambling" service in reach whose name says which game it plays
+    // ("Slot Machine", "Roulette Wheel"); null if none.
+    const auto gambling_near = [&](const std::string& game) -> const net::Vendor* {
+        const auto it = std::find_if(vendors_.begin(), vendors_.end(), [&](const net::Vendor& v) {
+            if (v.kind != "gambling" || v.name.find(game) == std::string::npos) return false;
+            const Vec3 d = client.state.position - v.position;
+            return std::hypot(d.x, d.z) <= v.radius + 1.5;
+        });
+        return it == vendors_.end() ? nullptr : &*it;
+    };
     switch (req.action) {
     case net::ServiceRequest::learn_perk:
     case net::ServiceRequest::forget: {
@@ -455,14 +466,9 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         return;
     }
     case net::ServiceRequest::slot_spin: {
-        // A Lugjack (slots.h): a "gambling" service that's a slot machine
-        // (the others, sabacc and roulette, aren't played yet).
-        const auto machine = std::find_if(vendors_.begin(), vendors_.end(), [&](const net::Vendor& v) {
-            if (v.kind != "gambling" || v.name.find("Slot") == std::string::npos) return false;
-            const Vec3 d = client.state.position - v.position;
-            return std::hypot(d.x, d.z) <= v.radius + 1.5;
-        });
-        if (machine == vendors_.end()) {
+        // A Lugjack (slots.h): a "gambling" service that's a slot machine.
+        const net::Vendor* machine = gambling_near("Slot");
+        if (machine == nullptr) {
             notify(client.entity, "You are too far from the machine to play.");
             return;
         }
@@ -488,6 +494,34 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         if (payout >= req.amount * 100) {
             say(std::format("{} hit {}x on {} ({} Cr)", client.name, payout / req.amount, machine->name, payout));
         }
+        return;
+    }
+    case net::ServiceRequest::roulette_spin: {
+        // A Jubilee Wheel (roulette.h): one bet a spin, `amount` on the spot `id`.
+        if (gambling_near("Roulette") == nullptr) {
+            notify(client.entity, "You are too far from the wheel to bet.");
+            return;
+        }
+        if (!is_roulette_spot(req.id) || !is_roulette_stake(req.amount) || now_ < client.next_roulette_spin) {
+            return;  // (not a bet the wheel takes, or the ball still rolling)
+        }
+        if (client.credits < req.amount) {
+            notify(client.entity, std::format("You need {} Cr on you to bet that.", req.amount));
+            return;
+        }
+        const int pocket = std::uniform_int_distribution<int>(0, roulette_pockets - 1)(slot_rng_);
+        const int64_t payout = roulette_return(req.id, pocket, req.amount);
+        client.credits += payout - req.amount;
+        save_economy_now();
+        client.next_roulette_spin = now_ + roulette_spin_interval;
+        net::RouletteSpin& spin = client.roulette_spin;
+        ++spin.serial;
+        spin.pocket = uint8_t(pocket);
+        spin.spot = req.id;
+        spin.stake = req.amount;
+        spin.payout = payout;
+        ++client.inventory_rev;  // (the result goes in InventorySync)
+        client.last_sync_tick = 0;
         return;
     }
     default:

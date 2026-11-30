@@ -14,7 +14,8 @@ Run from the repository root after building the tools (cmake --build build\\msvc
   vehicles  the vehicles and turrets the battlefields list, then the space maps' own
             (starfighters from the side files, capital ships' turrets from the map's level)
   swg       Galaxies' species, the stormtrooper and natives, the catalog's weapons,
-            armor and clothing, personal vehicles, the Mos Eisley test region, and music
+            armor and clothing, personal vehicles, the Mos Eisley test region, music,
+            and UI textures (game/ui/swg_ui_files.txt: the casinos' roulette wheel)
   planets   each planet in game/hubs/galaxy.ini: its 16 x 16 km bake, its towns
             (the hub file and its Town files) and their people
   check     every imported_assets path the repo's data and code name exists
@@ -220,6 +221,9 @@ def plan(bf2, swg, scratch):
     steps.append(Step("swg", "swg audio", [tool("swgtool"), "extract-list", swg,
                                            os.path.join("game", "audio", "swg_audio_files.txt"),
                                            os.path.join(OUT, "audio", "swg")]))
+    steps.append(Step("swg", "swg ui", [tool("swgtool"), "extract-list", swg,
+                                        os.path.join("game", "ui", "swg_ui_files.txt"),
+                                        os.path.join(OUT, "ui", "swg")]))
 
     # planets
     planets, cur = [], None
@@ -346,7 +350,8 @@ def required_paths():
                     need(os.path.join(OUT, "vehicles", cls, cls + ".ini"), f)
     for p in ["characters/stormtrooper/stormtrooper.gltf", "audio/sounds.json", "hud/hud.json",
               "vehicles/imp_fly_tiefighter_sc/imp_fly_tiefighter.gltf",
-              "vehicles/all_fly_xwing_sc/all_fly_xwing.gltf", "terrain/tatooine_mos_eisley.objects.json"]:
+              "vehicles/all_fly_xwing_sc/all_fly_xwing.gltf", "terrain/tatooine_mos_eisley.objects.json",
+              "ui/swg/ui_gambling.dds"]:
         need(os.path.join(OUT, p), "game code")
     for sp in ["human", "zabrak", "twilek", "rodian", "moncal", "trandoshan", "wookiee", "ithorian", "bothan",
                "sullustan"]:

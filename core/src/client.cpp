@@ -463,6 +463,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 bank_items_ = sync->bank_items;
                 reputation_ = sync->reputation;
                 slot_spin_ = sync->slot_spin;
+                roulette_spin_ = sync->roulette_spin;
                 if (spawned_) {
                     const Species sp = Species(std::min<size_t>(self_.species, species_count - 1));
                     character_stats_ = stats_for(loadout(), sp, config_.base_stats);

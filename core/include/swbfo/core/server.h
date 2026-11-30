@@ -607,6 +607,8 @@ private:
         std::optional<Vec3> bound;      // where their clone is kept (cloning terminals), else the hub's facility
         net::SlotSpin slot_spin;        // their last Lugjack spin (InventorySync)
         double next_slot_spin = 0;      // when they may spin again (slot_spin_interval)
+        net::RouletteSpin roulette_spin;  // their last Jubilee Wheel spin (InventorySync)
+        double next_roulette_spin = 0;    // when they may spin again (roulette_spin_interval)
         // Stage 13: what its last snapshot had (interest management), and
         // which entities' strings it has been sent (net::EntityState::has_static).
         std::set<uint32_t> seen_entities;
@@ -1108,7 +1110,7 @@ private:
     uint32_t next_bolt_ = 1;
     uint32_t next_pickup_ = 1;
     uint64_t rng_ = 0x574D5049434B5550ull;
-    // The Lugjacks' own (server_services.cpp): seeded afresh each run, so no
+    // The Lugjacks' and Jubilee Wheels' own (server_services.cpp): seeded afresh each run, so no
     // one can learn where a fixed sequence stands.
     std::mt19937_64 slot_rng_{std::random_device{}()};
     uint32_t next_spawn_slot_ = 0;  // spreads spawns around a post

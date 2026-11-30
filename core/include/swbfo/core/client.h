@@ -185,6 +185,8 @@ public:
     const std::vector<ItemInstance>& bank_items() const { return bank_items_; }
     // The last Lugjack spin the server rolled (ServiceRequest::slot_spin).
     const net::SlotSpin& slot_spin() const { return slot_spin_; }
+    // The last Jubilee Wheel spin (ServiceRequest::roulette_spin).
+    const net::RouletteSpin& roulette_spin() const { return roulette_spin_; }
     void harvest_corpse(uint32_t corpse_entity);
     void salvage_item(uint64_t item_id);
     // `mark`: the Mk to make (-1: the highest the crafter may).
@@ -296,6 +298,7 @@ private:
     int64_t bank_credits_ = 0;
     std::vector<ItemInstance> bank_items_;
     net::SlotSpin slot_spin_;
+    net::RouletteSpin roulette_spin_;
     std::vector<net::QuestNpc> quest_npcs_;
     std::vector<net::MissionTerminal> mission_terminals_;
     std::vector<net::Workbench> workbenches_;

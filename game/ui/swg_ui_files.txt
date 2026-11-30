@@ -1,0 +1,8 @@
+# Galaxies UI textures the game's screens draw, as their paths in Galaxies'
+# archives. tools/assets/rebuild_imported_assets.py ("swg ui") extracts them
+# with swgtool extract-list to game/imported_assets/ui/swg/ (game data from
+# your install: never committed). Godot reads the .dds as it is.
+#
+# The casinos' roulette wheel and its parts (game/ui/roulette_screen.gd
+# draws the wheel's numbered ring from it).
+texture/ui_gambling.dds

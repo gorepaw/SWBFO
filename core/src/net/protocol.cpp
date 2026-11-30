@@ -1337,6 +1337,11 @@ struct Encoder {
         for (const uint8_t symbol : m.slot_spin.reels) out.put(symbol);
         out.put(m.slot_spin.bet);
         out.put(m.slot_spin.payout);
+        out.put(m.roulette_spin.serial);
+        out.put(m.roulette_spin.pocket);
+        out.put_string(m.roulette_spin.spot);
+        out.put(m.roulette_spin.stake);
+        out.put(m.roulette_spin.payout);
     }
 
     void operator()(const InventoryAck& m) {
@@ -2044,6 +2049,11 @@ Message decode(std::span<const uint8_t> packet) {
         for (uint8_t& symbol : m.slot_spin.reels) symbol = in.get<uint8_t>();
         m.slot_spin.bet = in.get<int64_t>();
         m.slot_spin.payout = in.get<int64_t>();
+        m.roulette_spin.serial = in.get<uint32_t>();
+        m.roulette_spin.pocket = in.get<uint8_t>();
+        m.roulette_spin.spot = in.get_string();
+        m.roulette_spin.stake = in.get<int64_t>();
+        m.roulette_spin.payout = in.get<int64_t>();
         message = std::move(m);
         break;
     }

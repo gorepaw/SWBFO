@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 75;
+inline constexpr uint16_t protocol_version = 76;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -536,6 +536,18 @@ struct SlotSpin {
     friend bool operator==(const SlotSpin&, const SlotSpin&) = default;
 };
 
+// A Jubilee Wheel spin's outcome (roulette.h), as the server rolled it:
+// where the ball fell on the player's last spin (ServiceRequest::roulette_spin).
+struct RouletteSpin {
+    uint32_t serial = 0;     // counts the character's spins this visit; 0: none yet
+    uint8_t pocket = 0;      // the number the ball fell on (0 .. 36)
+    std::string spot;        // what was backed (roulette.h)
+    int64_t stake = 0;
+    int64_t payout = 0;      // credits returned (0: lost)
+
+    friend bool operator==(const RouletteSpin&, const RouletteSpin&) = default;
+};
+
 // Server -> client: authoritative inventory, saved loadouts, resolved combat loadouts, and faction standing.
 struct InventorySync {
     uint32_t revision = 0;
@@ -546,6 +558,7 @@ struct InventorySync {
     std::vector<ItemInstance> bank_items;  // the bank's: their ids are its own
     std::map<std::string, int64_t> reputation;
     SlotSpin slot_spin;  // the last Lugjack spin
+    RouletteSpin roulette_spin;  // the last Jubilee Wheel spin
 
     friend bool operator==(const InventorySync&, const InventorySync&) = default;
 };
@@ -567,6 +580,7 @@ struct ServiceRequest {
         leave_match = 10,          // in a match a hub sent you to: back to that hub now (the pause menu's)
         lift = 11,                 // ride the lift you stand in a floor up (`amount` > 0) or down (World::lift_at)
         slot_spin = 12,            // spin the Lugjack you stand at, betting `amount` (slots.h); InventorySync::slot_spin
+        roulette_spin = 13,        // spin the Jubilee Wheel you stand at: `amount` on the spot `id` (roulette.h); InventorySync::roulette_spin
     };
     uint8_t action = 0;
     std::string id;

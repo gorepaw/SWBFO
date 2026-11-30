@@ -126,7 +126,7 @@ func _paint() -> void:
 	y += 46 * u
 	var panel := Rect2(x, y, box.size.x - 36 * u, box.end.y - y - 18 * u)
 	draw_rect(panel, Color(0.04, 0.06, 0.09, 0.6))
-	var stub_text := "Place your credits at the Lucky Despot!\nSabacc tables and roulette wheels are currently offline for calibration and will open in a later update. The slot machines are open." \
+	var stub_text := "Place your credits at the Lucky Despot!\nThe sabacc tables are currently offline for calibration and will open in a later update. The slot machines and roulette wheels are open." \
 			if mode == "gambling" else \
 			"Public Civic Terminal.\nLocal directory services, bounties, and planetary datapads will populate this terminal in a future update."
 	var py := panel.position.y + 36 * u

@@ -217,6 +217,12 @@ public:
     // rules {bets, weights, interval, rtp, pays: [{name, multiplier, shows}]}.
     godot::Dictionary get_slot_spin() const;
     godot::Dictionary get_slot_machine() const;
+    // The Jubilee Wheel (core/include/swbfo/core/roulette.h): the last spin
+    // {serial, pocket, spot, stake, payout}, and the wheel's rules {stakes,
+    // wheel: [pockets clockwise from 0], blue: [bool x37], interval,
+    // pays: {spot: credits back for a stake of 10, on a win and on the zero}}.
+    godot::Dictionary get_roulette_spin() const;
+    godot::Dictionary get_roulette_wheel() const;
     // Stage 12: the specialist and companion professions. `action` is a
     // net::SpecialistRequest::Action; see core/include/swbfo/core/net/protocol.h.
     void specialist(int64_t action, const godot::String& id, int64_t target, const godot::Vector3& position,
