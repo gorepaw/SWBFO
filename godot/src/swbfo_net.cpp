@@ -12,6 +12,7 @@
 #include <godot_cpp/variant/vector3.hpp>
 
 #include "swbfo/core/roulette.h"
+#include "swbfo/core/sabacc.h"
 #include "swbfo/core/slots.h"
 #include "swbfo/core/species.h"
 #include "swbfo/core/specialist.h"
@@ -824,6 +825,88 @@ godot::Dictionary SwbfoClient::get_slot_machine() const {
     out["pays"] = pays;
     out["interval"] = core::slot_spin_interval;
     out["rtp"] = core::slot_return_to_player();
+    return out;
+}
+
+namespace {
+
+godot::Dictionary sabacc_card_dict(const core::net::SabaccCardState& c) {
+    static const char* kinds[] = {"table", "plus", "minus", "flip", "flip_2_4", "flip_3_6", "flip_5_7",
+                                  "double", "tiebreaker", "variable"};
+    const core::SabaccCard card{core::SabaccCardType(std::min<int>(c.type, 9)), c.value};
+    godot::Dictionary d;
+    d["type"] = int64_t(c.type);
+    d["kind"] = godot::String(kinds[std::min<int>(c.type, 9)]);
+    d["value"] = int64_t(c.value);
+    d["counted"] = int64_t(c.counted);
+    d["from_hand"] = c.from_hand;
+    d["label"] = godot::String::utf8(core::sabacc_card_label(card).c_str());
+    d["choices"] = int64_t(core::sabacc_card_choices(card));
+    return d;
+}
+
+} // namespace
+
+godot::Dictionary SwbfoClient::get_sabacc() const {
+    const core::net::SabaccSync s = client() ? client()->sabacc() : core::net::SabaccSync{};
+    godot::Dictionary out;
+    out["table"] = godot::String::utf8(s.table.c_str());
+    godot::PackedStringArray deck;
+    for (const std::string& id : s.deck) deck.push_back(godot::String::utf8(id.c_str()));
+    out["deck"] = deck;
+    godot::Array seekers;
+    for (const core::net::SabaccSeeker& sk : s.seekers) {
+        godot::Dictionary d;
+        d["entity"] = int64_t(sk.entity);
+        d["name"] = godot::String::utf8(sk.name.c_str());
+        d["stake"] = sk.stake;
+        seekers.push_back(d);
+    }
+    out["seekers"] = seekers;
+    out["seeking"] = s.seeking;
+    out["note"] = godot::String::utf8(s.note.c_str());
+    out["game"] = int64_t(s.game);
+    out["house"] = s.house;
+    out["practice"] = s.practice;
+    out["stake"] = s.stake;
+    out["opponent"] = godot::String::utf8(s.opponent.c_str());
+    out["you"] = int64_t(s.you);
+    out["turn"] = int64_t(s.turn);
+    out["phase"] = int64_t(s.phase);
+    out["set_number"] = int64_t(s.set_number);
+    out["sets_to_win"] = int64_t(s.sets_to_win);
+    out["set_end"] = int64_t(s.set_end);
+    out["set_winner"] = int64_t(s.set_winner);
+    out["winner"] = int64_t(s.winner);
+    out["played"] = s.played;
+    godot::Array boards, totals, standing, tiebreaker, sets;
+    for (size_t p = 0; p < 2; ++p) {
+        godot::Array board;
+        int total = 0;
+        for (const core::net::SabaccCardState& c : s.boards[p]) {
+            board.push_back(sabacc_card_dict(c));
+            total += c.counted;
+        }
+        boards.push_back(board);
+        totals.push_back(int64_t(total));
+        standing.push_back(s.standing[p]);
+        tiebreaker.push_back(s.tiebreaker[p]);
+        sets.push_back(int64_t(s.sets[p]));
+    }
+    out["boards"] = boards;
+    out["totals"] = totals;
+    out["standing"] = standing;
+    out["tiebreaker"] = tiebreaker;
+    out["sets"] = sets;
+    godot::Array hand;
+    for (const core::net::SabaccCardState& c : s.hand) hand.push_back(sabacc_card_dict(c));
+    out["hand"] = hand;
+    out["their_hand"] = int64_t(s.their_hand);
+    out["turn_left"] = s.turn_left;
+    out["payout"] = s.payout;
+    godot::Array stakes;
+    for (const int64_t stake : core::sabacc_stakes) stakes.push_back(stake);
+    out["stakes"] = stakes;
     return out;
 }
 
@@ -2339,6 +2422,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_slot_machine"), &SwbfoClient::get_slot_machine);
     ClassDB::bind_method(D_METHOD("get_roulette_spin"), &SwbfoClient::get_roulette_spin);
     ClassDB::bind_method(D_METHOD("get_roulette_wheel"), &SwbfoClient::get_roulette_wheel);
+    ClassDB::bind_method(D_METHOD("get_sabacc"), &SwbfoClient::get_sabacc);
     ClassDB::bind_method(D_METHOD("specialist", "action", "id", "target", "position", "amount", "item_id", "text"),
                          &SwbfoClient::specialist);
     ClassDB::bind_method(D_METHOD("get_specialist"), &SwbfoClient::get_specialist);

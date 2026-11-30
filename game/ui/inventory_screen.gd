@@ -488,7 +488,7 @@ func _paint_inventory(box: Rect2) -> void:
 		var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
 		var k := str(def.get("kind", ""))
 		if _category == "misc":
-			if k != "junk" and k != "supply" and k != "quest":
+			if k != "junk" and k != "supply" and k != "quest" and k != "sabacc_card":
 				continue
 		elif _category == "clothing":
 			if k != "clothing" and k != "bodysuit":  # (bodysuits with the clothes)
@@ -540,6 +540,8 @@ func _paint_inventory(box: Rect2) -> void:
 			sub_txt = "Ammo | %d / %d rounds %s" % [int(inst.get("quantity", 1)), cap, used_in]
 		elif kind == "quest":
 			sub_txt = "Quest item"
+		elif kind == "sabacc_card":
+			sub_txt = "Sabacc card %s | Put it in your side deck at a Sabacc table" % str(def.get("card_label", ""))
 		elif kind == "vehicle":
 			sub_txt = "Vehicle | Use to call it, again to put it away"
 		else:
@@ -654,7 +656,7 @@ func _quick_equip(inst: Dictionary) -> void:
 		_paperdoll_mode = "gear"
 		_try_equip_into(inst, "mount", false)
 		return
-	if kind == "junk" or kind == "quest":
+	if kind == "junk" or kind == "quest" or kind == "sabacc_card":
 		return
 	# Into the panel that's open, if it fits there: worn things go in either,
 	# a bodysuit only in the Cosmetic Override.

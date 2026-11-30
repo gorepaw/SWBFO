@@ -17,7 +17,8 @@ namespace swbfo::core {
 // A bodysuit is the one look-only item (docs/ARMOR.md): a whole-body model
 // (a Battlefront II clone or droid), worn only in the cosmetic override.
 enum class ItemKind : uint8_t {
-    weapon, armor, deflector_shield, clothing, junk, supply, quest, enhancement, vehicle, ammo, bodysuit
+    weapon, armor, deflector_shield, clothing, junk, supply, quest, enhancement, vehicle, ammo, bodysuit,
+    sabacc_card  // a side-deck card for the casinos' Sabacc tables (sabacc.h): its Card says which
 };
 
 // Item grades (docs/DESIGN.md, Grades): an owned weapon's, armor piece's or
@@ -165,6 +166,18 @@ struct ItemDef {
     // town file's stem, "anchorhead"), for CostCredits at RequiredRank with
     // that town (town_reputation_key); a guild faction's: "group:<id>".
     std::string town;
+    // A Sabacc side-deck card (Kind = sabacc_card): its Card spec, "plus 3",
+    // "flip_2_4" ... (sabacc_card_from_spec).
+    std::string sabacc_card;
+    // Where else it's sold ([sabacc_offer]): quartermasters of these towns
+    // (or guild factions, "group:<id>") sell it for Cost credits at Rank
+    // standing with them. Each card is sold by a few, scattered.
+    struct Offer {
+        std::string town;
+        RepTier rank = RepTier::neutral;
+        int64_t cost = 0;
+    };
+    std::vector<Offer> offers;
     // A basic item ([basic] Items): the one weapon of each crafting group,
     // armor set of each class and Deflector Shield anyone can make from level
     // 1 (never a blueprint). Gear vendors and the bazaar's general store sell it.
@@ -438,6 +451,9 @@ bool is_smith_gear(const ItemDef& def);
 // city's blueprint and what one teaches (of the smiths' gear, the basics and
 // what no crafter makes, like the Katarn).
 bool gear_vendor_sells(const ItemDef& def);
+// The offer a quartermaster of `town` makes for a Sabacc card (its town
+// key, as net::Quartermaster::town has it); null if it doesn't sell it.
+const ItemDef::Offer* find_offer(const ItemDef& def, std::string_view town);
 // The schematics a blueprint teaches (its Teaches, comma-separated).
 std::vector<std::string> blueprint_teaches(const ItemDef& def);
 // What a city blueprint costs at a standing, in credits (a whole armor set's

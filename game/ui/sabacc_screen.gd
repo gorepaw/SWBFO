@@ -1,0 +1,512 @@
+# Sabacc at a casino's table (a "gambling" service named "Sabacc Table"), in
+# Battlefront II's frame: Knights of the Old Republic II's Pazaak, played to
+# 23 (docs/SABACC.md, core/include/swbfo/core/sabacc.h). Neither game's art
+# has cards, so these are drawn here in Battlefront's palette: green table
+# cards, blue plus cards, red minus cards, split flip cards, gold specials.
+#
+# Two views: at the table (your side deck of 10 from the cards you own, a
+# stake, the house or a player waiting there, a practice hand) and the match
+# (both boards, the totals, the sets won, your hand). The server runs it all
+# (server_sabacc.cpp); this screen sends your moves and shows its SabaccSync.
+#
+#   screen.open_table(name)       # then each frame:
+#   screen.state = client.get_sabacc(); screen.inventory = [...]; screen.catalog = [...]
+#   signal service_requested(action, id, amount, item_id)   # ServiceRequest::sabacc_*
+extends "res://ui/bf2_screen.gd"
+
+signal service_requested(action: int, id: String, amount: int, item_id: int)
+signal closed
+
+# net::ServiceRequest's Sabacc actions.
+const OPEN := 14
+const DECK := 15
+const HOUSE := 16
+const SEEK := 17
+const JOIN := 18
+const CANCEL := 19
+const PLAY := 20
+const END_TURN := 21
+const STAND := 22
+const FORFEIT := 23
+const LEAVE := 24
+
+const DECK_SIZE := 10
+const PHASE_TURN := 0
+const PHASE_SET_OVER := 1
+const PHASE_MATCH_OVER := 2
+const SET_ENDS := ["", "scores", "bust", "nine_cards", "tiebreaker", "push", "forfeit"]
+
+# The cards' colours (Battlefront's HUD blues, reds and golds).
+const GREEN := Color(0.16, 0.5, 0.24)
+const BLUE := Color(0.16, 0.38, 0.72)
+const RED := Color(0.66, 0.16, 0.14)
+const GOLD := Color(0.72, 0.56, 0.16)
+const BACK := Color(0.13, 0.16, 0.22)
+const STEEL := Color(0.55, 0.6, 0.68)
+
+var title := "Sabacc Table"
+var state := {}           # SwbfoClient.get_sabacc()
+var inventory: Array = []
+var catalog: Array = []
+var audio: RefCounted = null  # Bf2Audio
+
+var _stake_index := 0
+var _selected := -1       # the hand card chosen to play
+var _choice := 0          # how it's to be played
+var _defs := {}           # card def id -> catalog entry
+var _last := {}           # the state last seen (for its sounds)
+var _clock := 0.0
+
+
+func open_table(table_name: String) -> void:
+	title = table_name
+	_selected = -1
+	_choice = 0
+	_last = {}
+	visible = true
+	if is_inside_tree():
+		grab_focus()
+	service_requested.emit(OPEN, "", 0, 0)
+	queue_redraw()
+
+
+# Getting up from the table (a match under way is forfeited): the hub
+# calls it as it closes the screen.
+func close_table() -> void:
+	service_requested.emit(LEAVE, "", 0, 0)
+
+
+func _sound(sound_name: String) -> void:
+	if audio != null:
+		audio.play_2d(sound_name)
+
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	_clock += delta
+	_listen()
+	queue_redraw()
+
+
+# Sounds for what changed since the last state: a card dealt or played, a
+# set or the match won or lost.
+func _listen() -> void:
+	if state.is_empty():
+		return
+	var game := int(state.get("game", 0))
+	if not _last.is_empty() and game != 0 and int(_last.get("game", 0)) == game:
+		var you := int(state.get("you", 0))
+		var cards_now := 0
+		var cards_before := 0
+		for p in 2:
+			cards_now += (state["boards"][p] as Array).size()
+			cards_before += (_last["boards"][p] as Array).size()
+		if cards_now > cards_before:
+			_sound("com_weap_inf_equip_sm")
+		var phase := int(state.get("phase", 0))
+		if phase != int(_last.get("phase", 0)):
+			var winner := int(state.get("winner", -1)) if phase == PHASE_MATCH_OVER else int(state.get("set_winner", -1))
+			if phase == PHASE_MATCH_OVER:
+				_sound("com_blg_commandpost_capture" if winner == you else "com_blg_commandpost_lost")
+			elif phase == PHASE_SET_OVER:
+				_sound("com_weap_powerup_pickup" if winner == you else "com_weap_inf_weapon_empty")
+		if int(state.get("turn", 0)) != int(_last.get("turn", 0)) or int(state.get("set_number", 0)) != int(_last.get("set_number", 0)):
+			_selected = -1
+	_last = state.duplicate(true)
+
+
+func _stakes() -> Array:
+	var stakes: Array = state.get("stakes", [])
+	return stakes if not stakes.is_empty() else [20, 40, 100, 200]
+
+
+func _stake() -> int:
+	return int(_stakes()[clampi(_stake_index, 0, _stakes().size() - 1)])
+
+
+func _def(id: String) -> Dictionary:
+	if _defs.is_empty() or _defs.size() > catalog.size():
+		_defs.clear()
+		for d: Dictionary in catalog:
+			if str(d.get("kind", "")) == "sabacc_card":
+				_defs[str(d.get("id", ""))] = d
+	return _defs.get(id, {})
+
+
+# The cards you own, def id -> how many.
+func _owned() -> Dictionary:
+	var out := {}
+	for item: Dictionary in inventory:
+		var id := str(item.get("def_id", ""))
+		if not _def(id).is_empty():
+			out[id] = int(out.get(id, 0)) + maxi(1, int(item.get("quantity", 1)))
+	return out
+
+
+func _deck() -> PackedStringArray:
+	return state.get("deck", PackedStringArray())
+
+
+static func _cr(n: int) -> String:
+	var digits := str(absi(n))
+	var out := ""
+	while digits.length() > 3:
+		out = "," + digits.right(3) + out
+		digits = digits.left(digits.length() - 3)
+	return ("-" if n < 0 else "") + digits + out
+
+
+# --- painting -------------------------------------------------------------
+
+func _paint() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	var box := centered(820, 520, Vector2(0, 14))
+	text("gamefont_large", title.to_upper(), Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
+	draw_rect(box, Color(0.04, 0.05, 0.07, 1.0))
+	frame(box)
+	var in_match := int(state.get("game", 0)) != 0
+	var over := int(state.get("phase", 0)) == PHASE_MATCH_OVER
+	button(Rect2(box.end.x - 150 * u, box.position.y + 12 * u, 132 * u, 28 * u),
+			"Forfeit & Leave" if in_match and not over else "Leave Table", "close", false, true)
+	if in_match:
+		_paint_match(box)
+	else:
+		_paint_lobby(box)
+	var note := str(state.get("note", ""))
+	if note != "":
+		text("gamefont_small", note, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT)
+
+
+func _paint_lobby(box: Rect2) -> void:
+	var x := box.position.x + 22 * u
+	var y := box.position.y + 14 * u
+	text("gamefont_medium", "Sabacc  -  played to 23", Vector2(x, y), "Left", TEXT)
+	text("gamefont_tiny", "A table card each turn; play one of your 4 hand cards; end your turn or stand. Over 23, you bust. " +
+			"Exactly -23 counts as 23. First to 3 sets.", Vector2(x, y + 26 * u), "Left", DIM)
+	# Your side deck (click a card to take it out) and the cards you own (click to put one in).
+	y += 54 * u
+	var deck := _deck()
+	text("gamefont_small", "Side deck  %d / %d" % [deck.size(), DECK_SIZE], Vector2(x, y), "Left",
+			ACCENT if deck.size() == DECK_SIZE else Color(1.0, 0.55, 0.4))
+	y += 24 * u
+	var card := Vector2(46, 64) * u
+	for i in DECK_SIZE:
+		var r := Rect2(Vector2(x + i * (card.x + 6 * u), y), card)
+		if i < deck.size():
+			var def := _def(deck[i])
+			_draw_card(r, str(def.get("card", "")), str(def.get("card_label", "?")), _hover == "out:%d" % i)
+			region(r, "out:%d" % i)
+		else:
+			draw_rect(r, Color(0.08, 0.1, 0.14, 0.9))
+			draw_rect(r, Color(STEEL, 0.4), false, 1.0 * u)
+	y += card.y + 18 * u
+	text("gamefont_small", "Your cards", Vector2(x, y), "Left", TEXT)
+	text("gamefont_tiny", "Quartermasters across the galaxy sell them, each a few.", Vector2(x + 110 * u, y + 4 * u), "Left", DIM)
+	y += 24 * u
+	var owned := _owned()
+	var spare := owned.duplicate()
+	for id in deck:
+		spare[id] = int(spare.get(id, 0)) - 1
+	var ids := owned.keys()
+	ids.sort_custom(func(a: String, b: String) -> bool: return _card_order(a) < _card_order(b))
+	if ids.is_empty():
+		text("gamefont_small", "You have no Sabacc cards yet. Ask the dealer about learning the game.",
+				Vector2(x, y + 10 * u), "Left", DIM)
+	var small := Vector2(40, 56) * u
+	var per_row := 15
+	for i in ids.size():
+		var id: String = ids[i]
+		var r := Rect2(Vector2(x + (i % per_row) * (small.x + 8 * u), y + (i / per_row) * (small.y + 18 * u)), small)
+		var def := _def(id)
+		var left := int(spare.get(id, 0))
+		_draw_card(r, str(def.get("card", "")), str(def.get("card_label", "?")), _hover == "in:" + id, left <= 0)
+		text("gamefont_super_tiny", "x%d" % left, Vector2(r.get_center().x, r.end.y + 2 * u), "Center", DIM if left <= 0 else TEXT)
+		if left > 0 and deck.size() < DECK_SIZE:
+			region(r, "in:" + id)
+	# The stake, and who to play.
+	var by := box.end.y - 150 * u
+	text("gamefont_small", "Stake", Vector2(x, by + 5 * u), "Left", DIM)
+	var stakes := _stakes()
+	for i in stakes.size():
+		button(Rect2(x + 70 * u + i * 72 * u, by, 64 * u, 28 * u), "%d" % int(stakes[i]), "stake:%d" % i, i == _stake_index)
+	var seeking := int(state.get("seeking", 0))
+	var seekers: Array = state.get("seekers", [])
+	by += 40 * u
+	button(Rect2(x, by, 200 * u, 34 * u), "Play the House (%d Cr)" % _stake(), "house", false, true, seeking == 0)
+	if seeking > 0:
+		button(Rect2(x + 212 * u, by, 200 * u, 34 * u), "Stop Waiting (%d Cr)" % seeking, "cancel", false, false)
+	else:
+		button(Rect2(x + 212 * u, by, 200 * u, 34 * u), "Wait for a Player", "seek", false, false)
+	button(Rect2(x + 424 * u, by, 150 * u, 34 * u), "Practice Hand", "practice", false, false, seeking == 0)
+	# Players waiting here.
+	var lx := box.end.x - 210 * u
+	var ly := box.end.y - 150 * u
+	text("gamefont_small", "Waiting to play", Vector2(lx, ly + 5 * u), "Left", DIM)
+	ly += 30 * u
+	var shown := 0
+	for sk: Dictionary in seekers:
+		if shown >= 3:
+			break
+		button(Rect2(lx, ly + shown * 32 * u, 190 * u, 28 * u), "%s  (%d Cr)" % [str(sk.get("name", "")), int(sk.get("stake", 0))],
+				"join:%d" % int(sk.get("entity", 0)))
+		shown += 1
+	if shown == 0:
+		text("gamefont_tiny", "No one yet.", Vector2(lx, ly + 4 * u), "Left", DIM)
+
+
+func _card_order(id: String) -> int:
+	var def := _def(id)
+	var spec := str(def.get("card", ""))
+	var kinds := ["plus", "minus", "flip", "tiebreaker", "variable", "double", "flip_2_4", "flip_3_6", "flip_5_7"]
+	var kind := spec.get_slice(" ", 0)
+	return kinds.find(kind) * 10 + int(spec.get_slice(" ", 1)) if " " in spec else kinds.find(kind) * 10
+
+
+func _paint_match(box: Rect2) -> void:
+	var you := int(state.get("you", 0))
+	var them := 1 - you
+	var phase := int(state.get("phase", 0))
+	var my_turn := phase == PHASE_TURN and int(state.get("turn", 0)) == you
+	var x := box.position.x + 22 * u
+	var y := box.position.y + 14 * u
+	var stake := int(state.get("stake", 0))
+	var what := "Practice hand" if bool(state.get("practice", false)) else "%s Cr a side" % _cr(stake)
+	text("gamefont_medium", "Set %d   -   %s" % [int(state.get("set_number", 1)), what], Vector2(x, y), "Left", TEXT)
+	var timer := float(state.get("turn_left", 0.0))
+	if timer > 0.0:
+		text("gamefont_small", "%ds" % int(ceil(timer)), Vector2(box.end.x - 170 * u, y + 4 * u), "Right",
+				Color(1.0, 0.45, 0.35) if timer < 10.0 else DIM)
+	# The two sides: theirs above, yours below.
+	var card := Vector2(44, 62) * u
+	_paint_side(Vector2(x, y + 36 * u), them, str(state.get("opponent", "")), card, phase == PHASE_TURN and int(state.get("turn", 0)) == them)
+	_paint_side(Vector2(x, y + 214 * u), you, "You", card, my_turn)
+	# Your hand, and what to do.
+	var hx := box.position.x + 470 * u
+	var hy := y + 214 * u
+	text("gamefont_small", "Your hand", Vector2(hx, hy), "Left", TEXT)
+	var hand: Array = state.get("hand", [])
+	var hcard := Vector2(56, 78) * u
+	for i in hand.size():
+		var c: Dictionary = hand[i]
+		var r := Rect2(Vector2(hx + i * (hcard.x + 10 * u), hy + 24 * u), hcard)
+		if i == _selected:
+			r.position.y -= 8 * u
+		_draw_card_state(r, c, _hover == "hand:%d" % i or i == _selected)
+		if my_turn and not bool(state.get("played", false)):
+			region(r, "hand:%d" % i)
+	var ay := hy + 24 * u + hcard.y + 14 * u
+	if _selected >= 0 and _selected < hand.size() and my_turn:
+		var c: Dictionary = hand[_selected]
+		var choices := int(c.get("choices", 1))
+		var labels := _choice_labels(c)
+		var bx := hx
+		if choices > 1:  # (how to play it: + or -, or the Variable's four)
+			for k in choices:
+				button(Rect2(bx, ay, 52 * u, 26 * u), labels[k], "choice:%d" % k, k == _choice)
+				bx += 58 * u
+			bx += 6 * u
+		button(Rect2(bx, ay, 110 * u, 26 * u), "Play Card", "play", false, false)
+	ay += 38 * u
+	button(Rect2(hx, ay, 150 * u, 34 * u), "End Turn", "end_turn", false, false, my_turn)
+	button(Rect2(hx + 160 * u, ay, 150 * u, 34 * u), "Stand", "stand", false, true, my_turn)
+	# How the set or match ended.
+	var banner := _banner()
+	if banner != "":
+		var br := Rect2(box.position.x + 120 * u, box.position.y + 186 * u, 340 * u, 36 * u)
+		draw_rect(br, Color(0.02, 0.03, 0.05, 0.92))
+		frame(br, "border_popup")
+		text("gamefont_medium", banner, Vector2(br.get_center().x, br.position.y + 8 * u), "Center", ACCENT)
+	elif bool(state.get("practice", false)):
+		_paint_tips(Vector2(hx, box.position.y + 50 * u), my_turn)
+
+
+# A side: its name and sets won, its board of nine, its total.
+func _paint_side(at: Vector2, side: int, who: String, card: Vector2, to_play: bool) -> void:
+	var sets := int((state.get("sets", [0, 0]) as Array)[side])
+	var need := int(state.get("sets_to_win", 3))
+	text("gamefont_small", who, at, "Left", ACCENT if to_play else TEXT)
+	for k in need:
+		var c := at + Vector2(160 * u + k * 18 * u, 9 * u)
+		draw_circle(c, 6 * u, ACCENT if k < sets else Color(0.15, 0.18, 0.24))
+		draw_arc(c, 6 * u, 0, TAU, 16, STEEL, 1.0 * u, true)
+	if side != int(state.get("you", 0)):
+		var n := int(state.get("their_hand", 0))
+		for k in n:
+			_draw_back(Rect2(at + Vector2(240 * u + k * 22 * u, -2 * u), Vector2(18, 24) * u))
+	var board: Array = (state.get("boards", [[], []]) as Array)[side]
+	var top := at + Vector2(0, 24 * u)
+	for i in 9:
+		var r := Rect2(top + Vector2((i % 9) * (card.x + 4 * u), 0), card)
+		if i < board.size():
+			_draw_card_state(r, board[i], false, true)
+		else:
+			draw_rect(r, Color(0.07, 0.09, 0.12, 0.9))
+			draw_rect(r, Color(STEEL, 0.25), false, 1.0 * u)
+	var total := int((state.get("totals", [0, 0]) as Array)[side])
+	var standing := bool((state.get("standing", [false, false]) as Array)[side])
+	var tx := top.x
+	var ty := top.y + card.y + 8 * u
+	var tone := Color(1.0, 0.4, 0.3) if total > 23 else (ACCENT if total == 23 or total == -23 else TEXT)
+	text("gamefont_large", str(total), Vector2(tx, ty), "Left", tone)
+	var tags := []
+	if standing:
+		tags.append("STANDING")
+	if bool((state.get("tiebreaker", [false, false]) as Array)[side]):
+		tags.append("TIEBREAKER")
+	if total == -23:
+		tags.append("-23: PERFECT")
+	text("gamefont_small", "   ".join(tags), Vector2(tx + 70 * u, ty + 8 * u), "Left", DIM)
+
+
+func _banner() -> String:
+	var you := int(state.get("you", 0))
+	var phase := int(state.get("phase", 0))
+	if phase == PHASE_MATCH_OVER:
+		var w := int(state.get("winner", -1))
+		var pay := int(state.get("payout", 0))
+		if w < 0:
+			return "A drawn match"
+		if w == you:
+			return "You win the match" + ("  +%s Cr" % _cr(pay) if pay > 0 else "")
+		return "%s wins the match" % str(state.get("opponent", ""))
+	if phase == PHASE_SET_OVER:
+		var w := int(state.get("set_winner", -1))
+		var how: String = SET_ENDS[clampi(int(state.get("set_end", 0)), 0, SET_ENDS.size() - 1)]
+		if w < 0:
+			return "A tie: the set is pushed"
+		var who := "You win the set" if w == you else "%s wins the set" % str(state.get("opponent", ""))
+		match how:
+			"bust": return who + " (a bust)"
+			"nine_cards": return who + " (nine cards)"
+			"tiebreaker": return who + " (the Tiebreaker)"
+		return who
+	return ""
+
+
+# A practice hand's hints, for what you can do now.
+func _paint_tips(at: Vector2, my_turn: bool) -> void:
+	var you := int(state.get("you", 0))
+	var total := int((state.get("totals", [0, 0]) as Array)[you])
+	var tips: Array = []
+	if not my_turn:
+		tips = ["The house is playing.", "It stands on a good total, or plays a card to reach one."]
+	elif total > 23:
+		tips = ["You're over 23: you'll bust when your turn ends.", "Play a red minus card from your hand to come back under."]
+	elif total >= 20:
+		tips = ["%d is a strong total: Stand to keep it." % total, "Or play a card to make exactly 23."]
+	else:
+		tips = ["A table card was dealt to your board: you're on %d." % total,
+				"End Turn to take another next turn, or play a hand card first."]
+	tips.append("Closest to 23 without going over wins the set.")
+	for i in tips.size():
+		text("gamefont_tiny", str(tips[i]), at + Vector2(0, i * 18 * u), "Left", DIM if i > 0 else TEXT)
+
+
+func _choice_labels(card: Dictionary) -> Array:
+	var kind := str(card.get("kind", ""))
+	var v := int(card.get("value", 0))
+	if kind == "variable":
+		return ["+1", "-1", "+2", "-2"]
+	if kind == "flip" or kind == "tiebreaker":
+		return ["+%d" % v, "-%d" % v]
+	return [""]
+
+
+# --- the cards --------------------------------------------------------------
+
+func _draw_card_state(r: Rect2, c: Dictionary, lit: bool, on_board := false) -> void:
+	var kind := str(c.get("kind", "table"))
+	var label := str(c.get("label", "?"))
+	# On a board a card shows what it counts for: a flip card as it was
+	# played, the Double what it copied, any card a gold flip turned over.
+	var counted := int(c.get("counted", 0))
+	if on_board and kind in ["flip", "tiebreaker", "variable", "double"] and (kind != "double" or counted != 0):
+		label = ("+%d" % counted) if counted > 0 else str(counted)
+	elif on_board and kind in ["table", "plus", "minus"] and counted != 0 and absi(counted) == int(c.get("value", 0)) \
+			and (counted < 0) != (kind == "minus"):
+		label = ("+%d" % counted) if kind != "table" and counted > 0 else str(counted)  # turned over
+	_draw_card(r, kind if kind != "table" else "table", label, lit)
+
+
+# A card's face: its colour by what it is, a steel edge, its label.
+func _draw_card(r: Rect2, spec: String, label: String, lit := false, faded := false) -> void:
+	var kind := spec.get_slice(" ", 0)
+	var fill := GREEN
+	match kind:
+		"plus": fill = BLUE
+		"minus": fill = RED
+		"flip", "tiebreaker", "variable": fill = BLUE
+		"flip_2_4", "flip_3_6", "flip_5_7", "double": fill = GOLD
+	if kind == "tiebreaker" or kind == "variable":
+		fill = GOLD
+	var a := 0.4 if faded else 1.0
+	draw_rect(r, Color(fill.darkened(0.35), a))
+	draw_rect(r.grow(-3 * u), Color(fill, a))
+	if kind == "flip":
+		# Half blue, half red, corner to corner.
+		var inner := r.grow(-3 * u)
+		draw_colored_polygon(PackedVector2Array([inner.position + Vector2(inner.size.x, 0), inner.end,
+				inner.position + Vector2(0, inner.size.y)]), Color(RED, a))
+	# A sheen across the top.
+	draw_rect(Rect2(r.position + Vector2(3, 3) * u, Vector2(r.size.x - 6 * u, r.size.y * 0.22)), Color(1, 1, 1, 0.1 * a))
+	draw_rect(r, Color(ACCENT, a) if lit else Color(STEEL, 0.9 * a), false, (2.0 if lit else 1.0) * u)
+	var font := "gamefont_medium" if label.length() <= 3 else "gamefont_small"
+	text(font, label, Vector2(r.get_center().x, r.get_center().y - art.line_height(font, u) * 0.5), "Center",
+			Color(1, 1, 1, a))
+
+
+func _draw_back(r: Rect2) -> void:
+	draw_rect(r, BACK)
+	draw_rect(r.grow(-2 * u), BACK.lightened(0.08))
+	draw_rect(r, STEEL, false, 1.0 * u)
+	draw_line(r.position + Vector2(3, 3) * u, r.end - Vector2(3, 3) * u, Color(STEEL, 0.4), 1.0 * u)
+	draw_line(Vector2(r.end.x - 3 * u, r.position.y + 3 * u), Vector2(r.position.x + 3 * u, r.end.y - 3 * u), Color(STEEL, 0.4), 1.0 * u)
+
+
+# --- input ---------------------------------------------------------------
+
+func _on_click(id: String, _at: Vector2) -> void:
+	var deck := _deck()
+	if id == "close":
+		closed.emit()  # (the hub gets you up: close_table)
+	elif id.begins_with("stake:"):
+		_stake_index = int(id.substr(6))
+		_sound("shell_select_unit")
+	elif id == "house":
+		service_requested.emit(HOUSE, "", _stake(), 0)
+	elif id == "practice":
+		service_requested.emit(HOUSE, "", 0, 0)
+	elif id == "seek":
+		service_requested.emit(SEEK, "", _stake(), 0)
+	elif id == "cancel":
+		service_requested.emit(CANCEL, "", 0, 0)
+	elif id.begins_with("join:"):
+		service_requested.emit(JOIN, "", 0, int(id.substr(5)))
+	elif id.begins_with("in:"):
+		var ids := Array(deck)
+		ids.append(id.substr(3))
+		service_requested.emit(DECK, ",".join(PackedStringArray(ids)), 0, 0)
+		_sound("shell_select_unit")
+	elif id.begins_with("out:"):
+		var ids := Array(deck)
+		ids.remove_at(int(id.substr(4)))
+		service_requested.emit(DECK, ",".join(PackedStringArray(ids)), 0, 0)
+		_sound("shell_select_unit")
+	elif id.begins_with("hand:"):
+		var i := int(id.substr(5))
+		_selected = -1 if _selected == i else i
+		_choice = 0
+		_sound("shell_select_unit")
+	elif id.begins_with("choice:"):
+		_choice = int(id.substr(7))
+	elif id == "play" and _selected >= 0:
+		service_requested.emit(PLAY, "", _selected, _choice)
+		_selected = -1
+	elif id == "end_turn":
+		service_requested.emit(END_TURN, "", 0, 0)
+		_selected = -1
+	elif id == "stand":
+		service_requested.emit(STAND, "", 0, 0)
+		_selected = -1
+		_sound("com_weap_inf_reload_med")

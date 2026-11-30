@@ -21,6 +21,7 @@ const BankScreen = preload("res://ui/bank_screen.gd")
 const InfoTerminalScreen = preload("res://ui/info_terminal_screen.gd")
 const SlotMachineScreen = preload("res://ui/slot_machine_screen.gd")
 const RouletteScreen = preload("res://ui/roulette_screen.gd")
+const SabaccScreen = preload("res://ui/sabacc_screen.gd")
 const TravelScreen = preload("res://ui/travel_screen.gd")
 const MultiScanner3D = preload("res://rendering/multi_scanner.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
@@ -100,6 +101,7 @@ var _bank_screen: BankScreen
 var _info_screen: InfoTerminalScreen
 var _slot_screen: SlotMachineScreen  # the Lugjack (a "Slot Machine" gambling service)
 var _roulette_screen: RouletteScreen  # the Jubilee Wheel (a "Roulette Wheel" gambling service)
+var _sabacc_screen: SabaccScreen  # Sabacc (a "Sabacc Table" gambling service)
 var _travel_screen: TravelScreen
 var _professions: Array = []       # the professions' defs (set_professions), for the trainers
 var _trained_by := ""              # the trainer (their name) whose screen is open
@@ -291,6 +293,13 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_roulette_screen.closed.connect(close_all_screens)
 	layer.add_child(_roulette_screen)
 
+	_sabacc_screen = SabaccScreen.new(art)
+	_sabacc_screen.visible = false
+	_sabacc_screen.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
+		service_requested.emit(action, id, amount, item_id))
+	_sabacc_screen.closed.connect(close_all_screens)
+	layer.add_child(_sabacc_screen)
+
 	_travel_screen = TravelScreen.new(art)
 	_travel_screen.visible = false
 	_travel_screen.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
@@ -309,6 +318,8 @@ func set_audio(audio: RefCounted) -> void:
 		_slot_screen.audio = audio
 	if _roulette_screen != null:
 		_roulette_screen.audio = audio
+	if _sabacc_screen != null:
+		_sabacc_screen.audio = audio
 
 
 func set_crafting(store: Object) -> void:
@@ -380,6 +391,7 @@ func is_any_screen_open() -> bool:
 			or (_info_screen != null and _info_screen.visible) \
 			or (_slot_screen != null and _slot_screen.visible) \
 			or (_roulette_screen != null and _roulette_screen.visible) \
+			or (_sabacc_screen != null and _sabacc_screen.visible) \
 			or (_travel_screen != null and _travel_screen.visible) \
 			or (_map_screen != null and _map_screen.visible)
 
@@ -445,8 +457,8 @@ func try_open_terminal(client: Object) -> bool:
 					_bank_screen.open_bank(str(service["name"]))
 					return true
 			"bazaar", "newsnet", "gambling", "data_terminal":
-				# A slot machine plays (the Lugjack), and a roulette wheel (the
-				# Jubilee Wheel); sabacc isn't played yet.
+				# A slot machine plays (the Lugjack), a roulette wheel (the
+				# Jubilee Wheel) and a Sabacc table.
 				if str(service["kind"]) == "gambling" and str(service["name"]).contains("Slot") \
 						and _slot_screen != null and client.has_method("get_slot_machine"):
 					_slot_screen.credits = int(client.get_player_status().get("credits", 0))
@@ -458,6 +470,13 @@ func try_open_terminal(client: Object) -> bool:
 					_roulette_screen.credits = int(client.get_player_status().get("credits", 0))
 					_roulette_screen.open_wheel(str(service["name"]), str(service.get("detail", "")),
 							client.get_roulette_wheel(), client.get_roulette_spin())
+					return true
+				if str(service["kind"]) == "gambling" and str(service["name"]).contains("Sabacc") \
+						and _sabacc_screen != null and client.has_method("get_sabacc"):
+					_sabacc_screen.catalog = _catalog
+					_sabacc_screen.inventory = client.get_inventory()
+					_sabacc_screen.state = client.get_sabacc()
+					_sabacc_screen.open_table(str(service["name"]))
 					return true
 				if _info_screen != null:
 					_info_screen.open_terminal(str(service["kind"]), str(service["name"]), str(service.get("detail", "")))
@@ -561,10 +580,11 @@ func _watch_gains(client: Object, delta: float) -> void:
 			_gain("xp:" + id, xp - int(_prof_xp[id]))
 		_prof_xp[id] = xp
 	var credits := int(client.get_player_status().get("credits", 0))
-	# (At a slot machine or a roulette wheel the game tells what it paid,
-	# when the reels stop or the ball drops: a floater would tell it first.)
+	# (At a slot machine, a roulette wheel or a Sabacc table the game tells
+	# what it paid, when it's over: a floater would tell it first.)
 	var at_slots := _slot_screen != null and _slot_screen.visible \
-			or _roulette_screen != null and _roulette_screen.visible
+			or _roulette_screen != null and _roulette_screen.visible \
+			or _sabacc_screen != null and _sabacc_screen.visible
 	if _last_credits >= 0 and credits > _last_credits and not at_slots:
 		_gain("credits", credits - _last_credits)
 	_last_credits = credits
@@ -800,6 +820,9 @@ func close_all_screens() -> void:
 		_slot_screen.visible = false
 	if _roulette_screen != null:
 		_roulette_screen.visible = false
+	if _sabacc_screen != null and _sabacc_screen.visible:
+		_sabacc_screen.close_table()  # (gets up from the table)
+		_sabacc_screen.visible = false
 	if _travel_screen != null:
 		_travel_screen.visible = false
 	_offer_serial = -1
@@ -1871,6 +1894,9 @@ func _sync_screen_data(client: Object) -> void:
 	if _slot_screen != null and _slot_screen.visible and client.has_method("get_slot_spin"):
 		_slot_screen.credits = int(status.get("credits", 0))
 		_slot_screen.last_spin = client.get_slot_spin()
+	if _sabacc_screen != null and _sabacc_screen.visible and client.has_method("get_sabacc"):
+		_sabacc_screen.state = client.get_sabacc()
+		_sabacc_screen.inventory = client.get_inventory()
 	if _roulette_screen != null and _roulette_screen.visible and client.has_method("get_roulette_spin"):
 		_roulette_screen.credits = int(status.get("credits", 0))
 		_roulette_screen.last_spin = client.get_roulette_spin()
@@ -2200,7 +2226,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	if _vendor_screen != null and _vendor_screen.visible and vendor.is_empty():
 		close_all_screens()
 	if (_trainer_screen != null and _trainer_screen.visible or _bank_screen != null and _bank_screen.visible or _info_screen != null and _info_screen.visible \
-			or _slot_screen != null and _slot_screen.visible or _roulette_screen != null and _roulette_screen.visible) \
+			or _slot_screen != null and _slot_screen.visible or _roulette_screen != null and _roulette_screen.visible \
+			or _sabacc_screen != null and _sabacc_screen.visible) \
 			and service.is_empty():
 		close_all_screens()
 	if _loot_screen != null and _loot_screen.visible and not reach:

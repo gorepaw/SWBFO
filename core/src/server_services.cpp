@@ -271,6 +271,10 @@ void GameServer::save_bank(Client& client) {
 
 void GameServer::handle_service_request(Client& client, const net::ServiceRequest& req) {
     if (conquest_ || store_ == nullptr || client.character == 0 || client.life != Life::alive) return;
+    if (req.action >= net::ServiceRequest::sabacc_open && req.action <= net::ServiceRequest::sabacc_leave) {
+        handle_sabacc_request(client, req);
+        return;
+    }
     const auto save_economy_now = [&] {
         store_->update_economy(client.character, client.credits, client.faction_points, client.experience,
                                int(client.loadout));

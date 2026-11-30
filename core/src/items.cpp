@@ -1,4 +1,5 @@
 #include "swbfo/core/items.h"
+#include "swbfo/core/sabacc.h"
 
 #include <algorithm>
 #include <array>
@@ -362,6 +363,7 @@ std::optional<ItemKind> item_kind_from_name(std::string_view name) {
     if (name == "enhancement") return ItemKind::enhancement;
     if (name == "ammo") return ItemKind::ammo;
     if (name == "bodysuit") return ItemKind::bodysuit;
+    if (name == "sabacc_card") return ItemKind::sabacc_card;
     return std::nullopt;
 }
 
@@ -378,6 +380,7 @@ std::string_view item_kind_name(ItemKind k) {
     case ItemKind::enhancement: return "enhancement";
     case ItemKind::ammo: return "ammo";
     case ItemKind::bodysuit: return "bodysuit";
+    case ItemKind::sabacc_card: return "sabacc_card";
     }
     return "weapon";
 }
@@ -456,7 +459,16 @@ bool is_smith_gear(const ItemDef& def) {
 }
 
 bool gear_vendor_sells(const ItemDef& def) {
-    return def.cost_credits > 0 && def.town.empty() && !def.blueprint_taught;
+    // (Sabacc cards come from the quartermasters that offer them, scattered.)
+    return def.cost_credits > 0 && def.town.empty() && !def.blueprint_taught && def.kind != ItemKind::sabacc_card;
+}
+
+const ItemDef::Offer* find_offer(const ItemDef& def, std::string_view town) {
+    if (town.empty()) return nullptr;
+    for (const ItemDef::Offer& o : def.offers) {
+        if (o.town == town) return &o;
+    }
+    return nullptr;
 }
 
 std::vector<std::string> blueprint_teaches(const ItemDef& def) {
@@ -607,7 +619,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         text += more;
     }
     const Ini ini = Ini::parse(text);
-    std::vector<const Ini::Section*> basics, blueprints;
+    std::vector<const Ini::Section*> basics, blueprints, card_offers;
 
     for (const Ini::Section& s : ini.sections()) {
         if (s.name == "basic") {
@@ -630,6 +642,10 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         }
         if (s.name == "blueprint") {
             blueprints.push_back(&s);
+            continue;
+        }
+        if (s.name == "sabacc_offer") {
+            card_offers.push_back(&s);
             continue;
         }
         if (s.name == "species_armor") {
@@ -716,6 +732,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             else if (def.kind == ItemKind::quest) default_slot = "quest";
             else if (def.kind == ItemKind::enhancement) default_slot = "enhancement";
             else if (def.kind == ItemKind::vehicle) default_slot = "vehicle";
+            else if (def.kind == ItemKind::sabacc_card) default_slot = "sabacc";
             else if (def.kind == ItemKind::ammo) {
                 if (def.ammo_class == AmmoClass::none) def.ammo_class = AmmoClass::standard;
                 default_slot = def.ammo_class == AmmoClass::heavy ? "ammo_heavy" : "ammo_standard";
@@ -752,6 +769,14 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         def.carried = std::max(0, int(s.number("Carried", 0)));
         def.jump = std::max(0.0, s.number("Jump", 0.0));
         def.teaches = s.get("Teaches").value_or("");
+        if (def.kind == ItemKind::sabacc_card) {
+            def.sabacc_card = s.get("Card").value_or("");
+            if (!sabacc_card_from_spec(def.sabacc_card)) {
+                throw std::runtime_error(where + " (" + def.id + "): a sabacc_card needs Card = a side card "
+                                         "(plus 3, minus 3, flip 3, flip_2_4, flip_3_6, flip_5_7, double, "
+                                         "tiebreaker or variable)");
+            }
+        }
         def.vehicle = s.get("Vehicle").value_or("");
         if (def.kind == ItemKind::vehicle && def.vehicle.empty()) {
             throw std::runtime_error(where + " (" + def.id + "): a vehicle needs Vehicle = its class");
@@ -995,6 +1020,34 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
                               : std::format("Teaches a crafter to make the {}.", what);
         index_[def.id] = items_.size();
         items_.push_back(std::move(def));
+    }
+    // Quartermasters' Sabacc cards: Town (or Group), Rank, Cards (id globs),
+    // optionally Cost (default: the card's CostCredits).
+    for (const Ini::Section* s : card_offers) {
+        std::string town = s->get("Town").value_or("");
+        if (const auto group_id = s->get("Group")) {
+            if (group(*group_id) == nullptr) {
+                throw std::runtime_error(where + ": [sabacc_offer] names Group " + *group_id + ", no [group] of that Id");
+            }
+            town = group_reputation_key(*group_id);
+        }
+        const std::vector<std::string> globs = globs_of(s->get("Cards").value_or(""));
+        if (town.empty() || globs.empty()) throw std::runtime_error(where + ": a [sabacc_offer] needs a Town (or a Group) and Cards");
+        const auto rank = reputation_tier_from_name(s->get("Rank").value_or("neutral"));
+        if (!rank) throw std::runtime_error(where + ": a [sabacc_offer] for " + town + " has an unknown Rank");
+        const std::vector<size_t> sold = matching(globs);
+        if (sold.empty()) throw std::runtime_error(where + ": [sabacc_offer] " + globs[0] + " matches no item");
+        for (const size_t i : sold) {
+            ItemDef& card = items_[i];
+            if (card.kind != ItemKind::sabacc_card) {
+                throw std::runtime_error(where + ": [sabacc_offer] offers " + card.id + ", which isn't a sabacc_card");
+            }
+            const auto same = [&](const ItemDef::Offer& o) { return o.town == town; };
+            if (std::any_of(card.offers.begin(), card.offers.end(), same)) {
+                throw std::runtime_error(where + ": " + card.id + " is offered twice by " + town);
+            }
+            card.offers.push_back({town, *rank, int64_t(s->number("Cost", double(card.cost_credits)))});
+        }
     }
     for (const ItemDef& def : items_) {
         if (!def.hit_effect.empty() && hit_effect(def.hit_effect) == nullptr) {

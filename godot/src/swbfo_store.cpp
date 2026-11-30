@@ -6,6 +6,7 @@
 
 #include <godot_cpp/core/class_db.hpp>
 
+#include "swbfo/core/sabacc.h"
 #include "swbfo/core/species.h"
 
 namespace swbfo::godot_bindings {
@@ -183,6 +184,23 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["teaches"] = godot::String::utf8(d.teaches.c_str());
     out["town"] = godot::String::utf8(d.town.c_str());  // a city quartermaster's blueprint: its town's id
     out["basic"] = d.basic;
+    if (d.kind == core::ItemKind::sabacc_card) {
+        // A Sabacc card: its spec and face, and the quartermasters that sell it.
+        out["card"] = godot::String::utf8(d.sabacc_card.c_str());
+        if (const auto card = core::sabacc_card_from_spec(d.sabacc_card)) {
+            out["card_label"] = godot::String::utf8(core::sabacc_card_label(*card).c_str());
+        }
+        godot::Array offers;
+        for (const core::ItemDef::Offer& o : d.offers) {
+            godot::Dictionary od;
+            od["town"] = godot::String::utf8(o.town.c_str());
+            od["required_rank"] = godot::String::utf8(std::string(core::reputation_tier_name(o.rank)).c_str());
+            od["required_rep"] = int64_t(core::reputation_threshold(o.rank));
+            od["cost_credits"] = int64_t(o.cost);
+            offers.push_back(od);
+        }
+        out["offers"] = offers;
+    }
     out["vendor_sells"] = core::gear_vendor_sells(d);  // what a gear vendor offers
     out["ammo_class"] = godot::String::utf8(std::string(core::ammo_class_name(d.ammo_class)).c_str());
     out["ammo_batch"] = int64_t(d.ammo_batch);

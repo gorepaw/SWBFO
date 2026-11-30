@@ -473,6 +473,13 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         }
         return;
     }
+    if (const auto* sync = std::get_if<net::SabaccSync>(&message)) {
+        if (status_ == Status::connected) {
+            if (sync->revision >= sabacc_.revision) sabacc_ = *sync;
+            link_.send(config_.server, net::encode(net::SabaccAck{sync->revision}));
+        }
+        return;
+    }
     if (const auto* sync = std::get_if<net::ProfessionSync>(&message)) {
         if (status_ == Status::connected) {
             if (sync->revision >= professions_.revision) {

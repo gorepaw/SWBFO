@@ -190,7 +190,7 @@ func _paint_town(box: Rect2) -> void:
 	var rinfo := _rep_info(town if town.begins_with("group:") else "town:" + town)  # (a guild faction's: its key)
 	text("gamefont_medium", "%s   [%s: %d]" % [town_name, rinfo["tier"], int(rinfo["val"])],
 			Vector2(x, y), "Left", TEXT)
-	text("gamefont_medium", "%d Cr   |   Blueprints" % credits, Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
+	text("gamefont_medium", "%d Cr   |   Wares" % credits, Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
 	y += 24 * u
 	var rep_bar := Rect2(x, y, box.size.x - 36 * u, 6 * u)
 	draw_rect(rep_bar, Color(0.08, 0.1, 0.14, 0.9))
@@ -206,6 +206,14 @@ func _paint_town(box: Rect2) -> void:
 	for def: Dictionary in catalog:
 		if str(def.get("town", "")) == town:
 			_filtered.append(def)
+			continue
+		# A Sabacc card this quartermaster offers: at the offer's standing and price.
+		for offer: Dictionary in def.get("offers", []):
+			if str(offer.get("town", "")) == town:
+				var sold := def.duplicate()
+				sold.merge(offer, true)
+				_filtered.append(sold)
+				break
 	_filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return int(a.get("required_rep", 0)) < int(b.get("required_rep", 0)))
 	var owned_counts := {}

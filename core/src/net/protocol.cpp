@@ -46,6 +46,8 @@ enum class Type : uint8_t {
     chat_send,
     chat_sync,
     chat_ack,
+    sabacc_sync,
+    sabacc_ack,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -1607,6 +1609,58 @@ struct Encoder {
         out.put(uint8_t(Type::chat_ack));
         out.put(m.id);
     }
+    void put_sabacc_cards(const std::vector<SabaccCardState>& cards) {
+        out.put(uint8_t(std::min<size_t>(cards.size(), 16)));
+        for (size_t i = 0; i < cards.size() && i < 16; ++i) {
+            out.put(cards[i].type);
+            out.put(cards[i].value);
+            out.put(cards[i].counted);
+            out.put(uint8_t(cards[i].from_hand));
+        }
+    }
+    void operator()(const SabaccSync& m) {
+        out.put(uint8_t(Type::sabacc_sync));
+        out.put(m.revision);
+        out.put_string(m.table);
+        out.put(uint8_t(std::min<size_t>(m.deck.size(), 16)));
+        for (size_t i = 0; i < m.deck.size() && i < 16; ++i) out.put_string(m.deck[i]);
+        out.put(uint8_t(std::min<size_t>(m.seekers.size(), 16)));
+        for (size_t i = 0; i < m.seekers.size() && i < 16; ++i) {
+            out.put(m.seekers[i].entity);
+            out.put_string(m.seekers[i].name);
+            out.put(m.seekers[i].stake);
+        }
+        out.put(m.seeking);
+        out.put_string(m.note);
+        out.put(m.game);
+        out.put(uint8_t(m.house));
+        out.put(uint8_t(m.practice));
+        out.put(m.stake);
+        out.put_string(m.opponent);
+        out.put(m.you);
+        out.put(m.turn);
+        out.put(m.phase);
+        out.put(m.set_number);
+        out.put(m.sets_to_win);
+        out.put(m.set_end);
+        out.put(m.set_winner);
+        out.put(m.winner);
+        out.put(uint8_t(m.played));
+        for (size_t p = 0; p < 2; ++p) {
+            put_sabacc_cards(m.boards[p]);
+            out.put(uint8_t(m.standing[p]));
+            out.put(uint8_t(m.tiebreaker[p]));
+            out.put(m.sets[p]);
+        }
+        put_sabacc_cards(m.hand);
+        out.put(m.their_hand);
+        out.put(m.turn_left);
+        out.put(m.payout);
+    }
+    void operator()(const SabaccAck& m) {
+        out.put(uint8_t(Type::sabacc_ack));
+        out.put(m.revision);
+    }
     void operator()(const PackedSnapshot& m) {
         out.put(uint8_t(Type::packed_snapshot));
         out.put(m.tick);
@@ -2375,6 +2429,66 @@ Message decode(std::span<const uint8_t> packet) {
     }
     case Type::chat_ack:
         message = ChatAck{in.get<uint32_t>()};
+        break;
+    case Type::sabacc_sync: {
+        const auto get_cards = [&] {
+            const size_t count = in.get<uint8_t>();
+            if (count > 16) throw PacketError("too many sabacc cards");
+            std::vector<SabaccCardState> cards(count);
+            for (SabaccCardState& c : cards) {
+                c.type = in.get<uint8_t>();
+                c.value = in.get<int8_t>();
+                c.counted = in.get<int8_t>();
+                c.from_hand = in.get<uint8_t>() != 0;
+            }
+            return cards;
+        };
+        SabaccSync m;
+        m.revision = in.get<uint32_t>();
+        m.table = in.get_string();
+        const size_t decks = in.get<uint8_t>();
+        if (decks > 16) throw PacketError("too big a sabacc deck");
+        m.deck.resize(decks);
+        for (std::string& d : m.deck) d = in.get_string();
+        const size_t seekers = in.get<uint8_t>();
+        if (seekers > 16) throw PacketError("too many sabacc seekers");
+        m.seekers.resize(seekers);
+        for (SabaccSeeker& sk : m.seekers) {
+            sk.entity = in.get<uint32_t>();
+            sk.name = in.get_string();
+            sk.stake = in.get<int64_t>();
+        }
+        m.seeking = in.get<int64_t>();
+        m.note = in.get_string();
+        m.game = in.get<uint32_t>();
+        m.house = in.get<uint8_t>() != 0;
+        m.practice = in.get<uint8_t>() != 0;
+        m.stake = in.get<int64_t>();
+        m.opponent = in.get_string();
+        m.you = in.get<uint8_t>();
+        m.turn = in.get<uint8_t>();
+        m.phase = in.get<uint8_t>();
+        m.set_number = in.get<uint8_t>();
+        m.sets_to_win = in.get<uint8_t>();
+        m.set_end = in.get<uint8_t>();
+        m.set_winner = in.get<int8_t>();
+        m.winner = in.get<int8_t>();
+        m.played = in.get<uint8_t>() != 0;
+        for (size_t p = 0; p < 2; ++p) {
+            m.boards[p] = get_cards();
+            m.standing[p] = in.get<uint8_t>() != 0;
+            m.tiebreaker[p] = in.get<uint8_t>() != 0;
+            m.sets[p] = in.get<uint8_t>();
+        }
+        m.hand = get_cards();
+        m.their_hand = in.get<uint8_t>();
+        m.turn_left = in.get<float>();
+        m.payout = in.get<int64_t>();
+        message = std::move(m);
+        break;
+    }
+    case Type::sabacc_ack:
+        message = SabaccAck{in.get<uint32_t>()};
         break;
     default:
         throw PacketError("unknown message type");

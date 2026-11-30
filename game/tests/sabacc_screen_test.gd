@@ -1,0 +1,143 @@
+# Checks for the Sabacc screen (game/ui/sabacc_screen.gd), fed SabaccSync
+# states as SwbfoClient.get_sabacc() gives them:
+# 1. At the table: the side deck and your cards (from the catalog's
+#    sabacc_card items), building the deck, the stake, the house, a player
+#    waiting, a practice hand.
+# 2. In a match: both boards and totals, your hand, playing a flip card as
+#    minus, standing; a set's end.
+# Pass a path prefix as the first user argument to save screenshots
+# (<prefix>_table.png, <prefix>_match.png).
+extends SceneTree
+
+const Bf2Art = preload("res://ui/bf2_art.gd")
+const SabaccScreen = preload("res://ui/sabacc_screen.gd")
+
+var _screen: SabaccScreen
+var _asked: Array = []
+var _shot := ""
+var _frames := 0
+
+
+func _card(kind: String, value: int, counted: int, from_hand := false) -> Dictionary:
+	var label := str(value)
+	var choices := 1
+	match kind:
+		"plus": label = "+%d" % value
+		"minus": label = "-%d" % value
+		"flip":
+			label = "±%d" % value
+			choices = 2
+		"double": label = "D"
+		"tiebreaker":
+			label = "±1T"
+			choices = 2
+		"variable":
+			label = "1±2"
+			choices = 4
+	return {"kind": kind, "value": value, "counted": counted, "from_hand": from_hand, "label": label, "choices": choices}
+
+
+func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	_shot = args[0] if args.size() > 0 else ""
+	DisplayServer.window_set_size(Vector2i(1280, 720))
+	var art := Bf2Art.load_from("res://imported_assets/hud")
+	assert(art != null, "missing hud art")
+	var store: Object = ClassDB.instantiate("SwbfoCharacterStore")
+	var db := OS.get_user_data_dir().path_join("sabacc_screen_test.sqlite")
+	for suffix in ["", "-wal", "-shm"]:
+		if FileAccess.file_exists(db + suffix):
+			DirAccess.remove_absolute(db + suffix)
+	assert(store.open(db) == OK)
+	assert(store.load_catalog(ProjectSettings.globalize_path("res://items/swg_catalog.ini"),
+			ProjectSettings.globalize_path("res://imported_assets/items")) == OK, store.get_last_error())
+	var catalog: Array = store.get_catalog()
+	var cards := catalog.filter(func(d: Dictionary) -> bool: return str(d.get("kind", "")) == "sabacc_card")
+	assert(cards.size() == 27, "expected 27 Sabacc cards, got %d" % cards.size())
+	var double: Dictionary = cards.filter(func(d: Dictionary) -> bool: return str(d["id"]) == "sabacc_double")[0]
+	assert(str(double["card"]) == "double" and str(double["card_label"]) == "D")
+	assert((double["offers"] as Array).size() == 2 and str(double["offers"][0]["town"]) != "")
+	var client: Object = ClassDB.instantiate("SwbfoClient")
+	var empty: Dictionary = client.get_sabacc()
+	assert(int(empty["game"]) == 0 and str(empty["table"]) == "" and (empty["stakes"] as Array).size() == 4)
+
+	_screen = SabaccScreen.new(art)
+	_screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(_screen)
+	_screen.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
+		_asked.append([action, id, amount, item_id]))
+	_screen.catalog = catalog
+	_screen.inventory = []
+	for id in ["sabacc_plus_1", "sabacc_plus_2", "sabacc_plus_3", "sabacc_minus_1", "sabacc_minus_2",
+			"sabacc_minus_3", "sabacc_minus_3", "sabacc_flip_4", "sabacc_double", "sabacc_tiebreaker"]:
+		_screen.inventory.append({"def_id": id, "quantity": 1})
+	_screen.state = {"table": "Sabacc Table", "deck": PackedStringArray(["sabacc_plus_1", "sabacc_plus_2",
+			"sabacc_minus_1", "sabacc_minus_3"]), "seekers": [{"entity": 7, "name": "Mark", "stake": 40}],
+			"seeking": 0, "note": "", "game": 0, "stakes": [20, 40, 100, 200]}
+	_screen.open_table("Sabacc Table")
+	assert(_asked == [[14, "", 0, 0]], "asked: %s" % [_asked])  # sat down
+	# Building the deck: a card in, a card out.
+	_screen._on_click("in:sabacc_flip_4", Vector2.ZERO)
+	assert(_asked[-1] == [15, "sabacc_plus_1,sabacc_plus_2,sabacc_minus_1,sabacc_minus_3,sabacc_flip_4", 0, 0], "%s" % [_asked[-1]])
+	_screen._on_click("out:0", Vector2.ZERO)
+	assert(_asked[-1] == [15, "sabacc_plus_2,sabacc_minus_1,sabacc_minus_3", 0, 0], "%s" % [_asked[-1]])
+	var owned: Dictionary = _screen._owned()
+	assert(int(owned["sabacc_minus_3"]) == 2 and owned.size() == 9)
+	# The stake, the house, a player, practice.
+	_screen._on_click("stake:1", Vector2.ZERO)
+	_screen._on_click("house", Vector2.ZERO)
+	assert(_asked[-1] == [16, "", 40, 0])
+	_screen._on_click("join:7", Vector2.ZERO)
+	assert(_asked[-1] == [18, "", 0, 7])
+	_screen._on_click("practice", Vector2.ZERO)
+	assert(_asked[-1] == [16, "", 0, 0])
+	_screen._on_click("seek", Vector2.ZERO)
+	assert(_asked[-1] == [17, "", 40, 0])
+
+
+func _process(_delta: float) -> bool:
+	if _screen == null:
+		quit(1)  # (setup failed: see the error above)
+		return true
+	_frames += 1
+	if _frames == 3:
+		if _shot != "":
+			root.get_texture().get_image().save_png(_shot + "_table.png")
+		# A match: your turn, on 16 with a flip card in hand.
+		_screen.state = {"table": "Sabacc Table", "deck": PackedStringArray(), "seekers": [], "seeking": 0, "note": "",
+				"game": 3, "house": true, "practice": false, "stake": 100, "opponent": "The House", "you": 0,
+				"turn": 0, "phase": 0, "set_number": 2, "sets_to_win": 3, "set_end": 0, "set_winner": -1,
+				"winner": -1, "played": false,
+				"boards": [[_card("table", 7, 7), _card("table", 5, 5), _card("plus", 4, 4, true)],
+						[_card("table", 9, 9), _card("table", 12, 12), _card("flip", 3, -3, true), _card("table", 2, 2)]],
+				"totals": [16, 20], "standing": [false, true], "tiebreaker": [false, false], "sets": [1, 0],
+				"hand": [_card("flip", 3, 0, true), _card("minus", 2, 0, true), _card("double", 0, 0, true)],
+				"their_hand": 2, "turn_left": 0.0, "payout": 0, "stakes": [20, 40, 100, 200]}
+	if _frames == 5:
+		_screen._on_click("hand:0", Vector2.ZERO)
+		_screen._on_click("choice:1", Vector2.ZERO)
+		_screen._on_click("play", Vector2.ZERO)
+		assert(_asked[-1] == [20, "", 0, 1], "%s" % [_asked[-1]])  # the ±3 as -3
+		_screen._on_click("hand:2", Vector2.ZERO)  # (selected, to show it)
+	if _frames == 8:
+		if _shot != "":
+			root.get_texture().get_image().save_png(_shot + "_match.png")
+		_screen._on_click("stand", Vector2.ZERO)
+		assert(_asked[-1] == [22, "", 0, 0])
+		# The set's end shows who won it.
+		var over: Dictionary = _screen.state.duplicate(true)
+		over["phase"] = 1
+		over["set_end"] = 2
+		over["set_winner"] = 1
+		_screen.state = over
+		assert(_screen._banner().contains("wins the set") and _screen._banner().contains("bust"))
+		over["phase"] = 2
+		over["winner"] = 0
+		over["payout"] = 205
+		_screen.state = over
+		assert(_screen._banner() == "You win the match  +205 Cr", _screen._banner())
+		_screen.close_table()
+		assert(_asked[-1] == [24, "", 0, 0])
+		print("sabacc_screen_test: all passed")
+		quit(0)
+	return false

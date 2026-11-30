@@ -963,6 +963,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         }
     } else if (const auto* quest = std::get_if<net::QuestRequest>(&message)) {
         handle_quest_request(*client, *quest);
+    } else if (const auto* sabacc_ack = std::get_if<net::SabaccAck>(&message)) {
+        if (sabacc_ack->revision == client->sabacc_rev) {
+            client->acked_sabacc_rev = sabacc_ack->revision;
+        }
     } else if (const auto* crafting_ack = std::get_if<net::CraftingAck>(&message)) {
         if (crafting_ack->revision == client->crafting_rev) {
             client->acked_crafting_rev = crafting_ack->revision;
@@ -1075,6 +1079,14 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 for (const net::Quartermaster& q : quartermasters_) {
                     const Vec3 d = client->state.position - q.position;
                     if (std::hypot(d.x, d.z) > q.radius + 1.5) continue;
+                    // A Sabacc card from a quartermaster that offers it (they're scattered).
+                    if (def->kind == ItemKind::sabacc_card) {
+                        if (find_offer(*def, q.town) != nullptr) {
+                            matched_qm = &q;
+                            break;
+                        }
+                        continue;
+                    }
                     // A city's blueprints from its own quartermaster, who sells nothing else.
                     if (!def->town.empty() || !q.town.empty()) {
                         if (def->town == q.town) {
@@ -1784,6 +1796,7 @@ void GameServer::step() {
     }
     update_extractions(now_);
     update_specialists(1 / config_.tick_rate);
+    update_sabacc();
 
     net::Snapshot base_snapshot;
     base_snapshot.server_tick = tick_;
@@ -2037,6 +2050,10 @@ void GameServer::step() {
         if (client.crafting_rev != client.acked_crafting_rev &&
             (client.crafting_sync_tick == 0 || tick_ - client.crafting_sync_tick >= 8)) {
             send_crafting_sync(client);
+        }
+        if (client.sabacc_rev != client.acked_sabacc_rev &&
+            (client.sabacc_sync_tick == 0 || tick_ - client.sabacc_sync_tick >= 8)) {
+            send_sabacc_sync(client);
         }
         if (client.chat_acked < chat_->latest() &&
             (client.chat_sent < chat_->latest() || client.chat_sync_tick == 0 || tick_ - client.chat_sync_tick >= 8)) {

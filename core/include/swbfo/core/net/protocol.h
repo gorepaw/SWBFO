@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 76;
+inline constexpr uint16_t protocol_version = 77;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -581,6 +581,18 @@ struct ServiceRequest {
         lift = 11,                 // ride the lift you stand in a floor up (`amount` > 0) or down (World::lift_at)
         slot_spin = 12,            // spin the Lugjack you stand at, betting `amount` (slots.h); InventorySync::slot_spin
         roulette_spin = 13,        // spin the Jubilee Wheel you stand at: `amount` on the spot `id` (roulette.h); InventorySync::roulette_spin
+        // Sabacc at the table you stand at (sabacc.h, server_sabacc.cpp; SabaccSync):
+        sabacc_open = 14,          // sit down: the table's state comes in SabaccSync
+        sabacc_deck = 15,          // `id`: your side deck, its cards' item def ids, comma-separated (10)
+        sabacc_house = 16,         // play the house for `amount` (sabacc_stakes; 0: a practice hand)
+        sabacc_seek = 17,          // wait for a player, for `amount`
+        sabacc_join = 18,          // play the player waiting at your table, entity `item_id`
+        sabacc_cancel = 19,        // stop waiting
+        sabacc_play = 20,          // play your hand's card `amount`, as `item_id` (its choice: sabacc_card_choices)
+        sabacc_end_turn = 21,
+        sabacc_stand = 22,
+        sabacc_forfeit = 23,
+        sabacc_leave = 24,         // get up (a match under way is forfeited)
     };
     uint8_t action = 0;
     std::string id;
@@ -819,6 +831,64 @@ struct SpecialistAck {
     uint32_t revision = 0;
 };
 
+// A card on a Sabacc board or in a hand (sabacc.h).
+struct SabaccCardState {
+    uint8_t type = 0;      // SabaccCardType
+    int8_t value = 0;      // the card's own (table 1-12, side 1-7)
+    int8_t counted = 0;    // what it counts for on a board (signed)
+    bool from_hand = false;
+
+    friend bool operator==(const SabaccCardState&, const SabaccCardState&) = default;
+};
+
+// A player waiting at a Sabacc table for someone to play.
+struct SabaccSeeker {
+    uint32_t entity = 0;
+    std::string name;
+    int64_t stake = 0;
+
+    friend bool operator==(const SabaccSeeker&, const SabaccSeeker&) = default;
+};
+
+// Server -> client, repeated until acknowledged: the Sabacc table you sit at,
+// your side deck, and your match if one is under way (server_sabacc.cpp).
+struct SabaccSync {
+    uint32_t revision = 0;
+    std::string table;                  // the table's name (empty: not at one)
+    std::vector<std::string> deck;      // your side deck (item def ids)
+    std::vector<SabaccSeeker> seekers;  // the others waiting at this table
+    int64_t seeking = 0;                // the stake you wait for a player at (0: you don't)
+    std::string note;                   // what the table last told you
+    uint32_t game = 0;                  // your match (0: none)
+    bool house = false;                 // against the house
+    bool practice = false;              // a practice hand: nothing staked
+    int64_t stake = 0;
+    std::string opponent;
+    uint8_t you = 0;                    // your seat (0 or 1)
+    uint8_t turn = 0;
+    uint8_t phase = 0;                  // SabaccPhase
+    uint8_t set_number = 0;
+    uint8_t sets_to_win = 0;
+    uint8_t set_end = 0;                // SabaccSetEnd
+    int8_t set_winner = -1;
+    int8_t winner = -1;                 // the match's, once over (-1: drawn)
+    bool played = false;                // a hand card played this turn
+    std::array<std::vector<SabaccCardState>, 2> boards;
+    std::array<bool, 2> standing{};
+    std::array<bool, 2> tiebreaker{};
+    std::array<uint8_t, 2> sets{};
+    std::vector<SabaccCardState> hand;  // yours
+    uint8_t their_hand = 0;             // how many they hold
+    float turn_left = 0;                // seconds left on a timed turn (0: untimed)
+    int64_t payout = 0;                 // credits you got, once over
+
+    friend bool operator==(const SabaccSync&, const SabaccSync&) = default;
+};
+
+struct SabaccAck {
+    uint32_t revision = 0;
+};
+
 // Server -> client: a Snapshot as the server sends it (docs/BACKEND.md). The
 // snapshot is encoded as usual, then deflated (net/pack.h) with the encoded
 // snapshot of tick `baseline` as the preset dictionary: one the client said it
@@ -851,7 +921,8 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              ShopBuyRequest, DestroyItemRequest, LootTakeRequest, VendorSellRequest, UseItemRequest,
                              QuestSync, QuestAck, QuestRequest, ProfessionSync, ProfessionAck, CraftingSync,
                              CraftingAck, GatherRequest, CraftRequest, ServiceRequest, SpecialistRequest,
-                             SpecialistSync, SpecialistAck, PackedSnapshot, ChatSend, ChatSync, ChatAck>;
+                             SpecialistSync, SpecialistAck, PackedSnapshot, ChatSend, ChatSync, ChatAck, SabaccSync,
+                             SabaccAck>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

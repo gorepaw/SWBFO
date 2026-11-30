@@ -26,6 +26,7 @@
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/quest.h"
+#include "swbfo/core/sabacc.h"
 #include "swbfo/core/species.h"
 #include "swbfo/core/specialist.h"
 #include "swbfo/core/spatial.h"
@@ -609,6 +610,19 @@ private:
         double next_slot_spin = 0;      // when they may spin again (slot_spin_interval)
         net::RouletteSpin roulette_spin;  // their last Jubilee Wheel spin (InventorySync)
         double next_roulette_spin = 0;    // when they may spin again (roulette_spin_interval)
+        // Sabacc (server_sabacc.cpp): the table they sit at, their side deck
+        // (item def ids, kept as the "sabacc_deck" extra), the stake they wait
+        // for a player at, their match, what the table last told them, and
+        // the SabaccSync of it all.
+        std::string sabacc_table;
+        std::vector<std::string> sabacc_deck;
+        bool sabacc_deck_loaded = false;
+        int64_t sabacc_seek = 0;
+        uint32_t sabacc_game = 0;
+        std::string sabacc_note;
+        uint32_t sabacc_rev = 0;
+        uint32_t acked_sabacc_rev = 0;
+        uint32_t sabacc_sync_tick = 0;
         // Stage 13: what its last snapshot had (interest management), and
         // which entities' strings it has been sent (net::EntityState::has_static).
         std::set<uint32_t> seen_entities;
@@ -834,6 +848,12 @@ private:
     void quest_event(Client& client, const std::string& name);
     // Service points (server_services.cpp): trainers, the bank, clinics and cloning terminals.
     void handle_service_request(Client& client, const net::ServiceRequest& request);
+    // Sabacc at the casinos' tables (server_sabacc.cpp): a player's moves
+    // (ServiceRequest::sabacc_*), the matches' clocks and the house's play
+    // (each tick), and a player's SabaccSync.
+    void handle_sabacc_request(Client& client, const net::ServiceRequest& request);
+    void update_sabacc();
+    void send_sabacc_sync(Client& client);
     // ServiceRequest::lift: the lift the player stands in takes them a floor
     // up (direction > 0) or down.
     void handle_lift(Client& client, int64_t direction);
@@ -1113,6 +1133,24 @@ private:
     // The Lugjacks' and Jubilee Wheels' own (server_services.cpp): seeded afresh each run, so no
     // one can learn where a fixed sequence stands.
     std::mt19937_64 slot_rng_{std::random_device{}()};
+    // Sabacc matches under way (server_sabacc.cpp): two seats, a player's
+    // entity in each or 0 for the house.
+    struct SabaccGame {
+        uint32_t id = 0;
+        std::string table;
+        std::array<uint32_t, 2> seats{};
+        std::array<std::string, 2> names;
+        std::optional<SabaccMatch> match;
+        int64_t stake = 0;
+        bool practice = false;
+        double turn_since = 0;   // when the turn under way began
+        double act_at = 0;       // when the house (or the house for a slow player) moves next
+        double next_set_at = -1;
+        double over_at = -1;     // when the match ended (shown a while, then gone)
+        std::array<int64_t, 2> paid{};
+    };
+    std::vector<SabaccGame> sabacc_games_;
+    uint32_t next_sabacc_game_ = 1;
     uint32_t next_spawn_slot_ = 0;  // spreads spawns around a post
     double next_tick_time_ = 0;
     double now_ = 0;  // the clock as of the last update()

@@ -187,6 +187,8 @@ public:
     const net::SlotSpin& slot_spin() const { return slot_spin_; }
     // The last Jubilee Wheel spin (ServiceRequest::roulette_spin).
     const net::RouletteSpin& roulette_spin() const { return roulette_spin_; }
+    // The Sabacc table you sit at and your match there (SabaccSync).
+    const net::SabaccSync& sabacc() const { return sabacc_; }
     void harvest_corpse(uint32_t corpse_entity);
     void salvage_item(uint64_t item_id);
     // `mark`: the Mk to make (-1: the highest the crafter may).
@@ -299,6 +301,7 @@ private:
     std::vector<ItemInstance> bank_items_;
     net::SlotSpin slot_spin_;
     net::RouletteSpin roulette_spin_;
+    net::SabaccSync sabacc_;
     std::vector<net::QuestNpc> quest_npcs_;
     std::vector<net::MissionTerminal> mission_terminals_;
     std::vector<net::Workbench> workbenches_;

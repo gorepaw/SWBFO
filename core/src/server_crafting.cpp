@@ -187,28 +187,33 @@ void GameServer::grant_group_rewards(Client& client, const QuestReward& reward) 
 
 void GameServer::buy_city_blueprint(Client& client, const net::Quartermaster& qm, const ItemDef& def) {
     if (store_ == nullptr || client.character == 0) return;
-    if (def.town != qm.town) {
+    // Its own town's blueprint, or a Sabacc card this quartermaster offers
+    // (at the offer's standing and price).
+    const ItemDef::Offer* offer = find_offer(def, qm.town);
+    if (def.town != qm.town && offer == nullptr) {
         notify(client.entity, qm.name + " doesn't sell that");
         return;
     }
+    const RepTier rank = offer ? offer->rank : def.required_rank;
+    const int64_t cost = offer ? offer->cost : def.cost_credits;
+    // (A city's standing is "town:<id>"; a guild faction's, its group key.)
     const auto it = client.reputation.find(town_reputation_key(qm.town));
     const int64_t standing = it == client.reputation.end() ? 0 : it->second;
-    if (reputation_tier(standing) < def.required_rank) {
-        notify(client.entity, std::format("Requires {} standing with {}", reputation_tier_name(def.required_rank),
-                                          qm.town_name));
+    if (reputation_tier(standing) < rank) {
+        notify(client.entity, std::format("Requires {} standing with {}", reputation_tier_name(rank), qm.town_name));
         return;
     }
-    if (client.credits < def.cost_credits) {
+    if (client.credits < cost) {
         notify(client.entity, "Not enough credits");
         return;
     }
-    client.credits -= def.cost_credits;
+    client.credits -= cost;
     save_economy(client);
     store_->grant_item({0, client.character, def.id, ItemGrade::standard, "", "{}", 1});
     client.items = store_->list_items(client.character);
     ++client.inventory_rev;
     client.last_sync_tick = 0;
-    notify(client.entity, std::format("Purchased {} (-{} Cr)", def.display_name, def.cost_credits));
+    notify(client.entity, std::format("Purchased {} (-{} Cr)", def.display_name, cost));
 }
 
 // A haul with a gathering profession's perks: more from each (Bonus =

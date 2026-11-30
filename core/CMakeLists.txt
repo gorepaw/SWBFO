@@ -25,6 +25,7 @@ add_library(swbfo_core STATIC
   src/profession.cpp
   src/quest.cpp
   src/roulette.cpp
+  src/sabacc.cpp
   src/server.cpp
   src/chat.cpp
   src/server_crafting.cpp
@@ -32,6 +33,7 @@ add_library(swbfo_core STATIC
   src/server_services.cpp
   src/server_tow.cpp
   src/server_quests.cpp
+  src/server_sabacc.cpp
   src/server_specialists.cpp
   src/server_perks.cpp
   src/server_vehicles.cpp
@@ -58,7 +60,7 @@ add_library(swbfo_sqlite_store STATIC src/sqlite_store.cpp)
 target_link_libraries(swbfo_sqlite_store PUBLIC swbfo_core PRIVATE swbfo::sqlite3)
 swbfo_target_warnings(swbfo_sqlite_store)
 
-foreach(test core_test movement_test nav_test net_test persistence_test combat_test match_test hub_test species_test items_test wildlife_test loot_test quest_test vehicle_test space_test profession_test crafting_test services_test modes_test specialist_test galaxy_test auth_test chat_test slots_test roulette_test)
+foreach(test core_test movement_test nav_test net_test persistence_test combat_test match_test hub_test species_test items_test wildlife_test loot_test quest_test vehicle_test space_test profession_test crafting_test services_test modes_test specialist_test galaxy_test auth_test chat_test slots_test roulette_test sabacc_test)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE swbfo_core swbfo_sqlite_store)
   swbfo_target_warnings(${test})
