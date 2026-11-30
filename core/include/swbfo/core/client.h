@@ -183,6 +183,8 @@ public:
     void service(uint8_t action, const std::string& id, int64_t amount, uint64_t item_id);
     int64_t bank_credits() const { return bank_credits_; }
     const std::vector<ItemInstance>& bank_items() const { return bank_items_; }
+    // The last Lugjack spin the server rolled (ServiceRequest::slot_spin).
+    const net::SlotSpin& slot_spin() const { return slot_spin_; }
     void harvest_corpse(uint32_t corpse_entity);
     void salvage_item(uint64_t item_id);
     // `mark`: the Mk to make (-1: the highest the crafter may).
@@ -293,6 +295,7 @@ private:
     std::vector<net::Vendor> vendors_;
     int64_t bank_credits_ = 0;
     std::vector<ItemInstance> bank_items_;
+    net::SlotSpin slot_spin_;
     std::vector<net::QuestNpc> quest_npcs_;
     std::vector<net::MissionTerminal> mission_terminals_;
     std::vector<net::Workbench> workbenches_;

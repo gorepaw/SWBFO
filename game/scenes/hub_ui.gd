@@ -19,6 +19,7 @@ const WorldMapScreen = preload("res://ui/world_map_screen.gd")
 const TrainerScreen = preload("res://ui/trainer_screen.gd")
 const BankScreen = preload("res://ui/bank_screen.gd")
 const InfoTerminalScreen = preload("res://ui/info_terminal_screen.gd")
+const SlotMachineScreen = preload("res://ui/slot_machine_screen.gd")
 const TravelScreen = preload("res://ui/travel_screen.gd")
 const MultiScanner3D = preload("res://rendering/multi_scanner.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
@@ -96,6 +97,7 @@ var _map_screen: WorldMapScreen
 var _trainer_screen: TrainerScreen
 var _bank_screen: BankScreen
 var _info_screen: InfoTerminalScreen
+var _slot_screen: SlotMachineScreen  # the Lugjack (a "Slot Machine" gambling service)
 var _travel_screen: TravelScreen
 var _professions: Array = []       # the professions' defs (set_professions), for the trainers
 var _trained_by := ""              # the trainer (their name) whose screen is open
@@ -273,6 +275,13 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_info_screen.closed.connect(close_all_screens)
 	layer.add_child(_info_screen)
 
+	_slot_screen = SlotMachineScreen.new(art)
+	_slot_screen.visible = false
+	_slot_screen.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
+		service_requested.emit(action, id, amount, item_id))
+	_slot_screen.closed.connect(close_all_screens)
+	layer.add_child(_slot_screen)
+
 	_travel_screen = TravelScreen.new(art)
 	_travel_screen.visible = false
 	_travel_screen.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
@@ -283,6 +292,12 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	if world_root != null:
 		_scanner = MultiScanner3D.new()
 		world_root.add_child(_scanner)
+
+
+# Battlefront II's sounds (Bf2Audio), for the screens that make any (the slot machine's).
+func set_audio(audio: RefCounted) -> void:
+	if _slot_screen != null:
+		_slot_screen.audio = audio
 
 
 func set_crafting(store: Object) -> void:
@@ -352,6 +367,7 @@ func is_any_screen_open() -> bool:
 			or (_trainer_screen != null and _trainer_screen.visible) \
 			or (_bank_screen != null and _bank_screen.visible) \
 			or (_info_screen != null and _info_screen.visible) \
+			or (_slot_screen != null and _slot_screen.visible) \
 			or (_travel_screen != null and _travel_screen.visible) \
 			or (_map_screen != null and _map_screen.visible)
 
@@ -417,6 +433,14 @@ func try_open_terminal(client: Object) -> bool:
 					_bank_screen.open_bank(str(service["name"]))
 					return true
 			"bazaar", "newsnet", "gambling", "data_terminal":
+				# A slot machine plays (the Lugjack); sabacc and roulette
+				# aren't played yet.
+				if str(service["kind"]) == "gambling" and str(service["name"]).contains("Slot") \
+						and _slot_screen != null and client.has_method("get_slot_machine"):
+					_slot_screen.credits = int(client.get_player_status().get("credits", 0))
+					_slot_screen.open_machine(str(service["name"]), str(service.get("detail", "")),
+							client.get_slot_machine(), client.get_slot_spin())
+					return true
 				if _info_screen != null:
 					_info_screen.open_terminal(str(service["kind"]), str(service["name"]), str(service.get("detail", "")))
 					return true
@@ -519,7 +543,10 @@ func _watch_gains(client: Object, delta: float) -> void:
 			_gain("xp:" + id, xp - int(_prof_xp[id]))
 		_prof_xp[id] = xp
 	var credits := int(client.get_player_status().get("credits", 0))
-	if _last_credits >= 0 and credits > _last_credits:
+	# (At a slot machine the reels tell what it paid, when they stop: a
+	# floater would tell it first.)
+	var at_slots := _slot_screen != null and _slot_screen.visible
+	if _last_credits >= 0 and credits > _last_credits and not at_slots:
 		_gain("credits", credits - _last_credits)
 	_last_credits = credits
 	for key: String in _gains.keys():
@@ -750,6 +777,8 @@ func close_all_screens() -> void:
 		_bank_screen.visible = false
 	if _info_screen != null:
 		_info_screen.visible = false
+	if _slot_screen != null:
+		_slot_screen.visible = false
 	if _travel_screen != null:
 		_travel_screen.visible = false
 	_offer_serial = -1
@@ -1818,6 +1847,9 @@ func notice_time() -> float:
 
 func _sync_screen_data(client: Object) -> void:
 	var status: Dictionary = client.get_player_status()
+	if _slot_screen != null and _slot_screen.visible and client.has_method("get_slot_spin"):
+		_slot_screen.credits = int(status.get("credits", 0))
+		_slot_screen.last_spin = client.get_slot_spin()
 	var inv: Array = client.get_inventory()
 	var los: Array = client.get_character_loadouts()
 	var active := int(status.get("active_loadout", 0))
@@ -2143,7 +2175,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		close_all_screens()
 	if _vendor_screen != null and _vendor_screen.visible and vendor.is_empty():
 		close_all_screens()
-	if (_trainer_screen != null and _trainer_screen.visible or _bank_screen != null and _bank_screen.visible or _info_screen != null and _info_screen.visible) and service.is_empty():
+	if (_trainer_screen != null and _trainer_screen.visible or _bank_screen != null and _bank_screen.visible or _info_screen != null and _info_screen.visible \
+			or _slot_screen != null and _slot_screen.visible) and service.is_empty():
 		close_all_screens()
 	if _loot_screen != null and _loot_screen.visible and not reach:
 		close_all_screens()

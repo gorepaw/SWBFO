@@ -844,6 +844,7 @@ void GameServer::send_inventory_sync(Client& client) {
     sync.bank_credits = client.bank_credits;
     sync.bank_items = client.bank_items;
     sync.reputation = client.reputation;
+    sync.slot_spin = client.slot_spin;
     send(client.endpoint, sync);
     client.last_sync_tick = tick_;
 }

@@ -2097,6 +2097,7 @@ func _setup_scene() -> void:
 	_hub_ui = HubUI.new()
 	add_child(_hub_ui)
 	_hub_ui.setup(layer, self, _battle_ui.art(), _settings)
+	_hub_ui.set_audio(_audio)
 	_specialist_ui = SpecialistUIScript.new()
 	add_child(_specialist_ui)
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)

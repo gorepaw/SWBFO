@@ -9,6 +9,7 @@
 #include <sstream>
 
 #include "swbfo/core/server.h"
+#include "swbfo/core/slots.h"
 
 namespace swbfo::core {
 
@@ -451,6 +452,42 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         notify(client.entity, std::format("Arrived at {} ({} Cr)", to->name, fare));
         quest_event(client, "travel");
         say(std::format("{} travelled from {} to {}", client.name, from->name, to->name));
+        return;
+    }
+    case net::ServiceRequest::slot_spin: {
+        // A Lugjack (slots.h): a "gambling" service that's a slot machine
+        // (the others, sabacc and roulette, aren't played yet).
+        const auto machine = std::find_if(vendors_.begin(), vendors_.end(), [&](const net::Vendor& v) {
+            if (v.kind != "gambling" || v.name.find("Slot") == std::string::npos) return false;
+            const Vec3 d = client.state.position - v.position;
+            return std::hypot(d.x, d.z) <= v.radius + 1.5;
+        });
+        if (machine == vendors_.end()) {
+            notify(client.entity, "You are too far from the machine to play.");
+            return;
+        }
+        if (!is_slot_bet(req.amount) || now_ < client.next_slot_spin) return;  // (the reels still turning)
+        if (client.credits < req.amount) {
+            notify(client.entity, std::format("You need {} Cr on you to bet that.", req.amount));
+            return;
+        }
+        std::uniform_int_distribution<int> stop(0, slot_reel_stops - 1);
+        SlotReels reels{};
+        for (SlotSymbol& symbol : reels) symbol = slot_symbol_at(stop(slot_rng_));
+        const int64_t payout = req.amount * slot_payout(reels);
+        client.credits += payout - req.amount;
+        save_economy_now();
+        client.next_slot_spin = now_ + slot_spin_interval;
+        net::SlotSpin& spin = client.slot_spin;
+        ++spin.serial;
+        for (size_t i = 0; i < reels.size(); ++i) spin.reels[i] = uint8_t(reels[i]);
+        spin.bet = req.amount;
+        spin.payout = payout;
+        ++client.inventory_rev;  // (the result goes in InventorySync)
+        client.last_sync_tick = 0;
+        if (payout >= req.amount * 100) {
+            say(std::format("{} hit {}x on {} ({} Cr)", client.name, payout / req.amount, machine->name, payout));
+        }
         return;
     }
     default:

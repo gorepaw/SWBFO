@@ -107,6 +107,7 @@ Fix immediate visual, collision, HUD, and gameplay bugs, polish the open-world l
   - *NewsNet Terminals (`shared_terminal_newsnet.iff`, 2 inside Starport building 358):* Label and implement as a **Dev Newsboard / Galactic News** terminal reading developer-authored news/patch messages from a data file.
   - *Space Terminals (`shared_terminal_space.iff`, 7 inside Starport building 358):* Confirmed as the sole space/travel terminal template in the Mos Eisley snapshot; unify **Space Battle queueing** (Stage 11) and **interplanetary travel** (Stage 13, stubbed until additional planets open) at these terminals.
   - *Gambling & Generic Data Terminals (stubs):* Label and add stub interactions for `gambling/slot/shared_standard.iff` (7), `gambling/table/shared_table_base.iff` (4), `gambling/wheel/shared_roulette.iff` (4) in building 47, plus generic `shared_data_terminal_*` consoles across interiors.
+    - *Slot machines: done (2026-11-29).* Every "Slot Machine" gambling service (50, all towns) plays the **Lugjack** (Galaxies' Standard Lugjack): three reels of Battlefront II HUD art, one payline, bets of 10/25/50/100 Cr, spun on the server (`ServiceRequest::slot_spin`, result in `InventorySync::slot_spin`; `core/include/swbfo/core/slots.h`, `game/ui/slot_machine_screen.gd`). Returns 102.5% of bets on average (268739/262144, exact), with high variance: after 1,000 spins a player is ahead only ~55% of the time; `slots_test` holds both. Sabacc and roulette remain stubs (Galaxies' `texture/ui_gambling.dds` holds a roulette wheel for later).
 
 ### Exit Criteria
 

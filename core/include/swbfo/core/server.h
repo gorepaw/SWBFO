@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <set>
 #include <span>
 #include <string>
@@ -604,6 +605,8 @@ private:
         std::vector<ItemInstance> bank_items;  // ids are the bank's own
         uint64_t next_bank_id = 1;
         std::optional<Vec3> bound;      // where their clone is kept (cloning terminals), else the hub's facility
+        net::SlotSpin slot_spin;        // their last Lugjack spin (InventorySync)
+        double next_slot_spin = 0;      // when they may spin again (slot_spin_interval)
         // Stage 13: what its last snapshot had (interest management), and
         // which entities' strings it has been sent (net::EntityState::has_static).
         std::set<uint32_t> seen_entities;
@@ -1105,6 +1108,9 @@ private:
     uint32_t next_bolt_ = 1;
     uint32_t next_pickup_ = 1;
     uint64_t rng_ = 0x574D5049434B5550ull;
+    // The Lugjacks' own (server_services.cpp): seeded afresh each run, so no
+    // one can learn where a fixed sequence stands.
+    std::mt19937_64 slot_rng_{std::random_device{}()};
     uint32_t next_spawn_slot_ = 0;  // spreads spawns around a post
     double next_tick_time_ = 0;
     double now_ = 0;  // the clock as of the last update()

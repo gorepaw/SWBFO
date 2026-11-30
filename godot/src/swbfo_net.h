@@ -212,6 +212,11 @@ public:
     godot::Array get_workbenches() const;
     godot::Dictionary get_bank() const;
     void service(int64_t action, const godot::String& id, int64_t amount, int64_t item_id);
+    // The Lugjack (core/include/swbfo/core/slots.h): the last spin the server
+    // rolled {serial, reels: [symbol x3], bet, payout}, and the machine's
+    // rules {bets, weights, interval, rtp, pays: [{name, multiplier, shows}]}.
+    godot::Dictionary get_slot_spin() const;
+    godot::Dictionary get_slot_machine() const;
     // Stage 12: the specialist and companion professions. `action` is a
     // net::SpecialistRequest::Action; see core/include/swbfo/core/net/protocol.h.
     void specialist(int64_t action, const godot::String& id, int64_t target, const godot::Vector3& position,

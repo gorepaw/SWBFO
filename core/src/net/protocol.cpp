@@ -1333,6 +1333,10 @@ struct Encoder {
             out.put_string(faction);
             out.put(rep);
         }
+        out.put(m.slot_spin.serial);
+        for (const uint8_t symbol : m.slot_spin.reels) out.put(symbol);
+        out.put(m.slot_spin.bet);
+        out.put(m.slot_spin.payout);
     }
 
     void operator()(const InventoryAck& m) {
@@ -2036,6 +2040,10 @@ Message decode(std::span<const uint8_t> packet) {
             const std::string faction = in.get_string();
             m.reputation[faction] = in.get<int64_t>();
         }
+        m.slot_spin.serial = in.get<uint32_t>();
+        for (uint8_t& symbol : m.slot_spin.reels) symbol = in.get<uint8_t>();
+        m.slot_spin.bet = in.get<int64_t>();
+        m.slot_spin.payout = in.get<int64_t>();
         message = std::move(m);
         break;
     }

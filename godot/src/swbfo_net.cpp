@@ -11,6 +11,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
+#include "swbfo/core/slots.h"
 #include "swbfo/core/species.h"
 #include "swbfo/core/specialist.h"
 
@@ -789,6 +790,40 @@ godot::Dictionary SwbfoClient::get_bank() const {
 
 void SwbfoClient::service(int64_t action, const godot::String& id, int64_t amount, int64_t item_id) {
     if (client()) client()->service(uint8_t(action), std::string(id.utf8().get_data()), amount, uint64_t(item_id));
+}
+
+godot::Dictionary SwbfoClient::get_slot_spin() const {
+    const core::net::SlotSpin spin = client() ? client()->slot_spin() : core::net::SlotSpin{};
+    godot::Dictionary out;
+    out["serial"] = int64_t(spin.serial);
+    godot::Array reels;
+    for (const uint8_t symbol : spin.reels) reels.push_back(int64_t(symbol));
+    out["reels"] = reels;
+    out["bet"] = spin.bet;
+    out["payout"] = spin.payout;
+    return out;
+}
+
+godot::Dictionary SwbfoClient::get_slot_machine() const {
+    godot::Dictionary out;
+    godot::Array bets, weights, pays;
+    for (const int64_t bet : core::slot_bets) bets.push_back(bet);
+    for (const int weight : core::slot_reel_weights) weights.push_back(int64_t(weight));
+    for (const core::SlotPayRow& row : core::slot_pay_table()) {
+        godot::Dictionary d;
+        d["name"] = godot::String::utf8(row.name);
+        d["multiplier"] = int64_t(row.multiplier);
+        godot::Array shows;
+        for (const int8_t symbol : row.shows) shows.push_back(int64_t(symbol));
+        d["shows"] = shows;
+        pays.push_back(d);
+    }
+    out["bets"] = bets;
+    out["weights"] = weights;
+    out["pays"] = pays;
+    out["interval"] = core::slot_spin_interval;
+    out["rtp"] = core::slot_return_to_player();
+    return out;
 }
 
 // Stage 12 ---------------------------------------------------------------
@@ -2264,6 +2299,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_professions"), &SwbfoClient::get_professions);
     ClassDB::bind_method(D_METHOD("get_bank"), &SwbfoClient::get_bank);
     ClassDB::bind_method(D_METHOD("service", "action", "id", "amount", "item_id"), &SwbfoClient::service);
+    ClassDB::bind_method(D_METHOD("get_slot_spin"), &SwbfoClient::get_slot_spin);
+    ClassDB::bind_method(D_METHOD("get_slot_machine"), &SwbfoClient::get_slot_machine);
     ClassDB::bind_method(D_METHOD("specialist", "action", "id", "target", "position", "amount", "item_id", "text"),
                          &SwbfoClient::specialist);
     ClassDB::bind_method(D_METHOD("get_specialist"), &SwbfoClient::get_specialist);

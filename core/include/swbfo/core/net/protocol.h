@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 74;
+inline constexpr uint16_t protocol_version = 75;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -525,6 +525,17 @@ struct Snapshot {
 // Either direction: leaving.
 struct Goodbye {};
 
+// A Lugjack spin's outcome (slots.h), as the server rolled it: what the
+// player's last spin (ServiceRequest::slot_spin) came up and paid.
+struct SlotSpin {
+    uint32_t serial = 0;                // counts the character's spins this visit; 0: none yet
+    std::array<uint8_t, 3> reels{};     // SlotSymbol on the payline, left to right
+    int64_t bet = 0;
+    int64_t payout = 0;                 // credits returned (0: lost)
+
+    friend bool operator==(const SlotSpin&, const SlotSpin&) = default;
+};
+
 // Server -> client: authoritative inventory, saved loadouts, resolved combat loadouts, and faction standing.
 struct InventorySync {
     uint32_t revision = 0;
@@ -534,6 +545,7 @@ struct InventorySync {
     int64_t bank_credits = 0;
     std::vector<ItemInstance> bank_items;  // the bank's: their ids are its own
     std::map<std::string, int64_t> reputation;
+    SlotSpin slot_spin;  // the last Lugjack spin
 
     friend bool operator==(const InventorySync&, const InventorySync&) = default;
 };
@@ -554,6 +566,7 @@ struct ServiceRequest {
         forget = 9,                // `id`: a perk
         leave_match = 10,          // in a match a hub sent you to: back to that hub now (the pause menu's)
         lift = 11,                 // ride the lift you stand in a floor up (`amount` > 0) or down (World::lift_at)
+        slot_spin = 12,            // spin the Lugjack you stand at, betting `amount` (slots.h); InventorySync::slot_spin
     };
     uint8_t action = 0;
     std::string id;
