@@ -2012,6 +2012,27 @@ void test_talus_quests() {
     CHECK(hub.quests.open_to(*mother, den));
     const QuestDef* missing = hub.quests.find("legacy_13_gather_missing");
     CHECK(missing != nullptr && missing->steps[1].spots.size() == 3 && missing->steps[1].spot_heights);
+
+    // Part 14: both sides' investigations start at once; the reports
+    // exclude each other and both lead to Crisis of Allegiance; each side's
+    // extra quest is for its own faction only.
+    CHECK(mother->next == std::vector<std::string>{"legacy_14_fellow_agent"});
+    const QuestDef* agent = hub.quests.find("legacy_14_fellow_agent");
+    CHECK(agent != nullptr && agent->next.size() == 2);
+    const QuestDef* to_rebels = hub.quests.find("legacy_14_report_to_rebels");
+    const QuestDef* to_empire = hub.quests.find("legacy_14_report_to_imperials");
+    CHECK(to_rebels != nullptr && to_empire != nullptr);
+    CHECK(to_rebels->next == std::vector<std::string>{"legacy_14_crisis_of_allegiance"});
+    CHECK(to_empire->next == std::vector<std::string>{"legacy_14_crisis_of_allegiance"});
+    const std::vector<QuestProgress> reporting = {{"legacy_14_report_to_rebels", 0, 0, false}};
+    CHECK(!hub.quests.open_to(*to_empire, reporting));
+    const QuestDef* escort = hub.quests.find("legacy_14_prisoner_escort");
+    CHECK(escort != nullptr);
+    std::vector<QuestProgress> freed = {{"legacy_14_medical_officer", 6, 0, true}};
+    freed.push_back({"legacy_1_starting_the_search_imperial", 1, 0, true});
+    CHECK(!hub.quests.open_to(*escort, freed));
+    freed.back().id = "legacy_1_starting_the_search_rebel";
+    CHECK(hub.quests.open_to(*escort, freed));
 }
 
 int main() {
