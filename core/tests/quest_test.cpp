@@ -2033,6 +2033,22 @@ void test_talus_quests() {
     CHECK(!hub.quests.open_to(*escort, freed));
     freed.back().id = "legacy_1_starting_the_search_rebel";
     CHECK(hub.quests.open_to(*escort, freed));
+
+    // Part 15: four quests by Next from Crisis of Allegiance, ending back
+    // with Taarna; the caves' datapads stand on their rooms' floors.
+    const QuestDef* crisis = hub.quests.find("legacy_14_crisis_of_allegiance");
+    CHECK(crisis != nullptr && crisis->next == std::vector<std::string>{"legacy_15_rescue_operation"});
+    const std::vector<std::string> genetic = {"legacy_15_rescue_operation", "legacy_15_tracking_the_crew",
+                                              "legacy_15_evolution", "legacy_15_grim_discovery"};
+    for (size_t i = 0; i + 1 < genetic.size(); ++i) {
+        const QuestDef* def = hub.quests.find(genetic[i]);
+        CHECK(def != nullptr && def->next == std::vector<std::string>{genetic[i + 1]});
+    }
+    const QuestDef* grim = hub.quests.find("legacy_15_grim_discovery");
+    CHECK(grim != nullptr && grim->reward.credits == 6000 && grim->steps.back().npc == "Taarna");
+    CHECK(grim->steps.front().spot_heights);
+    const QuestDef* tracking = hub.quests.find("legacy_15_tracking_the_crew");
+    CHECK(tracking != nullptr && tracking->steps.back().spot_heights);
 }
 
 int main() {
