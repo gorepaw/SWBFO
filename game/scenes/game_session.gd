@@ -917,7 +917,7 @@ func _show_vehicle_prompt() -> void:
 				label.text = "Press %s to take off" % jump
 			elif _client.get_ground_height(own["position"].x, own["position"].z, own["position"].y) \
 					> float(own["position"].y) - 14.0:
-				label.text = "Hold %s to land" % crouch
+				label.text = "Press %s to land" % crouch  # (it keeps on down: vehicle.cpp)
 		return
 	var found := _vehicles.enterable(_client.get_vehicles(), own["position"], int(own["team"]),
 			_client.get_entity_id(), bool(_battlefield.get("is_space", false)))
@@ -1541,7 +1541,9 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		if scoped:
 			soldier.model.visible = false
 		return
-	var crouched := bool(_client.get_presented().get("crouched", false))
+	# (A starfighter's `crouched` is its landing, not a crouch.)
+	var presented: Dictionary = _client.get_presented()
+	var crouched := bool(presented.get("crouched", false)) and int(presented.get("vehicle", -1)) < 0
 	_crouch_view = move_toward(_crouch_view, 1.0 if crouched else 0.0, CROUCH_CAMERA_RATE * delta)
 	_camera_yaw = _yaw if _bot == "" else lerp_angle(_camera_yaw, _yaw, minf(1.0, 4.0 * delta))
 	var basis := _camera_basis()

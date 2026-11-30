@@ -205,7 +205,43 @@ func _update_effects(entry: Dictionary, v: Dictionary) -> void:
 		var flying := bool(v["alive"]) and not bool(v.get("grounded", false)) and (v["velocity"] as Vector3).length() > 15.0
 		var bmin: Vector3 = c.get("bounds_min", Vector3.ZERO)
 		_run(node, running, "contrail", contrail, Vector3(0, 0, bmin.z * 0.85), flying)
+	# A starfighter's engines' glow while it's flown, swelling from its least
+	# speed to boosting (Battlefront's ThrustEffect, Min/MaxScale).
+	var thrusts: Array = c.get("thrusts", [])
+	if not thrusts.is_empty():
+		var lit := bool(v["alive"]) and int(v.get("driver", 0)) != 0
+		var least := float(c.get("min_speed", 0.0))
+		var most := maxf(least + 1.0, maxf(float(c.get("boost_speed", 0.0)), float(c.get("top_speed", 1.0))))
+		var t := clampf(((v["velocity"] as Vector3).length() - least) / (most - least), 0.0, 1.0)
+		for i in thrusts.size():
+			var th: Dictionary = thrusts[i]
+			var key := "thrust%d" % i
+			if lit and not running.has(key):
+				running[key] = _thrust_node(node, str(th["effect"]), th["at"])
+			elif not lit and running.has(key):
+				var old: Node3D = running[key]
+				running.erase(key)
+				if is_instance_valid(old):
+					old.queue_free()
+			if running.has(key) and is_instance_valid(running[key]):
+				var size := lerpf(float(th.get("min_scale", 1.0)), float(th.get("max_scale", 1.0)), t)
+				(running[key] as Node3D).scale = Vector3.ONE * maxf(0.05, size)
 	entry["effects"] = running
+
+
+# An engine's glow: its effect held to the engine (its particles go with
+# the ship, not left behind it at speed), streaming back out of it.
+func _thrust_node(node: Node3D, effect: String, at: Vector3) -> Node3D:
+	var holder := Node3D.new()
+	holder.position = at
+	holder.rotation = Vector3(-PI * 0.5, 0, 0)  # its effect's up: back, out of the engine (models face +z)
+	node.add_child(holder)
+	var glow: Node3D = _effects.attach_trail(holder, effect)
+	if glow != null:
+		for p: Node in glow.get_children():
+			if p is CPUParticles3D:
+				(p as CPUParticles3D).local_coords = true
+	return holder
 
 
 # Its engine: on while it's driven (rising over TurnOnTime), off once it's

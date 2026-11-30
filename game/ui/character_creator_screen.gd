@@ -161,8 +161,28 @@ func _reload_species() -> void:
 	else:
 		_stage.set_hair("", _colors)
 	_order_color_vars()
+	for d: Dictionary in _discrete_vars:
+		d["max_count"] = _choice_count(str(d["variable"]))
+	_discrete_vars = _discrete_vars.filter(func(d: Dictionary) -> bool: return int(d["max_count"]) > 1)
 	_apply_clothes()
 	_apply_to_stage()
+
+
+# How many choices a numbered variable (index_age, index_texture_1) has: the
+# most files a texture swap of it picks among, or styles a face layer of it.
+func _choice_count(variable: String) -> int:
+	var most := 0
+	for data: Dictionary in [_stage.colors_data, _stage.hair_colors_data]:
+		var materials: Dictionary = data.get("materials", {})
+		for mat_name: String in materials:
+			var entry: Dictionary = materials[mat_name]
+			var swap: Variant = entry.get("swap")
+			if swap is Dictionary and str((swap as Dictionary).get("variable", "")) == variable:
+				most = maxi(most, ((swap as Dictionary).get("files", []) as Array).size())
+			for layer: Dictionary in entry.get("layers", []):
+				if str(layer.get("style", "")) == variable:
+					most = maxi(most, (layer.get("textures", []) as Array).size())
+	return most
 
 
 # The colours in the order the species' customizations list them (skin,
@@ -404,7 +424,7 @@ func _paint_hair(x: float, y: float, w: float) -> void:
 		var val := int(_colors.get(vname, 0))
 		text("gamefont_small", str(d["name"]), Vector2(x, dy), "Left", TEXT)
 		button(Rect2(x + w - 120 * u, dy - 4 * u, 40 * u, 26 * u), "-", "disc:%s:-1" % vname)
-		text("gamefont_small", str(val), Vector2(x + w - 60 * u, dy), "Center", ACCENT)
+		text("gamefont_small", "%d/%d" % [val + 1, int(d.get("max_count", 1))], Vector2(x + w - 60 * u, dy), "Center", ACCENT)
 		button(Rect2(x + w - 40 * u, dy - 4 * u, 40 * u, 26 * u), "+", "disc:%s:1" % vname)
 		dy += 36 * u
 
@@ -435,9 +455,49 @@ func _on_click(id: String, at: Vector2) -> void:
 		_char_name = _random_name()
 		_reload_species()
 	elif id.begins_with("gender:"):
+		if id.substr(7) == _gender:
+			return
+		# The other gender's body, keeping what was chosen where it has the
+		# same choice (a slider, a colour, a numbered style, the hair style
+		# by name), not starting over.
+		var sliders := _sliders.duplicate()
+		var colors := _colors.duplicate()
+		var hair_name := str(_hairs[_hair_idx]["name"]) if _hair_idx >= 0 and _hair_idx < _hairs.size() else ""
+		var was_bald := _hair_idx < 0
 		_gender = id.substr(7)
-		_face_page = 0
 		_reload_species()
+		for k: String in sliders:
+			if _sliders.has(k):
+				_sliders[k] = sliders[k]
+		for cv: Dictionary in _color_vars:
+			var v := str(cv["variable"])
+			if colors.has(v):
+				_colors[v] = clampi(int(colors[v]), 0, mini(int(cv["count"]), SWATCH_LIMIT) - 1)
+		for d: Dictionary in _discrete_vars:
+			var v := str(d["variable"])
+			if colors.has(v):
+				_colors[v] = clampi(int(colors[v]), 0, maxi(1, int(d.get("max_count", 1))) - 1)
+		var hair_was := _hair_idx
+		if was_bald and _allow_bald:
+			_hair_idx = -1
+		else:
+			for i in _hairs.size():
+				if str(_hairs[i]["name"]) == hair_name:
+					_hair_idx = i
+		if _hair_idx != hair_was:
+			_stage.set_hair(str(_hairs[_hair_idx]["gltf"]) if _hair_idx >= 0 else "", _colors)
+			_color_vars = _color_vars.filter(func(cv: Dictionary) -> bool: return not bool(cv["hair"]))
+			var seen := {}
+			for cv: Dictionary in _color_vars:
+				seen[str(cv["variable"])] = true
+			if _hair_idx >= 0:
+				_register_hair_colors(seen)
+			_order_color_vars()
+			for cv: Dictionary in _color_vars:  # the hair's colours as they were
+				var v := str(cv["variable"])
+				if bool(cv["hair"]) and colors.has(v):
+					_colors[v] = clampi(int(colors[v]), 0, mini(int(cv["count"]), SWATCH_LIMIT) - 1)
+		_apply_to_stage()
 	elif id.begins_with("tab:"):
 		_tab = int(id.substr(4))
 	elif id == "cam_toggle":
@@ -476,7 +536,12 @@ func _on_click(id: String, at: Vector2) -> void:
 		var parts := id.split(":")
 		var vname := parts[1]
 		var step := int(parts[2])
-		_colors[vname] = maxi(0, int(_colors.get(vname, 0)) + step)
+		# Round its choices (no numbers past the last real one).
+		var count := 1
+		for d: Dictionary in _discrete_vars:
+			if str(d["variable"]) == vname:
+				count = maxi(1, int(d.get("max_count", 1)))
+		_colors[vname] = posmod(int(_colors.get(vname, 0)) + step, count)
 		_apply_to_stage()
 	elif id == "rand_name":
 		_char_name = _random_name()

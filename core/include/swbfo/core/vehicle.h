@@ -128,6 +128,15 @@ struct VehicleClass {
     // Visual effects & transport properties
     std::string wake_effect;
     std::string contrail_effect;
+    // A starfighter's engines' glow (Battlefront's ThrustEffect, one per
+    // engine): the effect, where (its model's space), and how big from its
+    // least speed to boosting.
+    struct Thrust {
+        std::string effect;
+        Vec3 at;
+        double min_scale = 1, max_scale = 1;
+    };
+    std::vector<Thrust> thrusts;
     bool is_transport = false;
     std::vector<Vec3> spawn_points;  // local offsets in game space (commandflyer mobile spawns)
     // A walker's footfalls: the sound and the effect as each foot lands.

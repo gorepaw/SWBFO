@@ -1513,11 +1513,24 @@ void BotPlayers::update(double now) {
     using clock = std::chrono::steady_clock;
     const auto began = clock::now();
     double thinking = 0;
+    auto heard = began;
     for (auto& player : players_) {
         const auto start = clock::now();
         player->bot.update(player->client, world_, now);
         thinking += std::chrono::duration<double>(clock::now() - start).count();
         player->client.update(now);
+        // A slow pass (their first routes over a big map take seconds, all
+        // of them at once at a battle's start) mustn't leave them silent
+        // past the server's timeout (5 s: it dropped every bot of a battle
+        // once): every second of it, they all hear from the server and
+        // send, at the time it is by then.
+        if (clock::now() - heard > std::chrono::seconds(1)) {
+            heard = clock::now();
+            const double at = now + std::chrono::duration<double>(heard - began).count();
+            for (auto& other : players_) {
+                other->client.update(at);
+            }
+        }
     }
     const double total = std::chrono::duration<double>(clock::now() - began).count();
     perf_.thinking += thinking;

@@ -1114,6 +1114,10 @@ void Hub::start_battle(const QueueKey& key) {
     ServerConfig config;
     config.battlefield = b->field.field;
     config.single_match = true;
+    // Patient with its bots: their first routes (all of them at once, on a
+    // big map or in space) took up to 13 s once, and at 5 s of silence every
+    // bot was dropped, leaving the players alone on the battlefield.
+    config.client_timeout = 15;
     config.professions = server_.profession_book();
     config.specialists = server_.specialist_book();  // Stage 12: abilities and companions in battle
     config.chat = server_.chat_channel();  // the hub's chat in its battles too
@@ -1443,15 +1447,14 @@ void Hub::update(double now) {
             }
         }
         // A battle shares the hub's loop: when it's slow, everyone's is.
-        if (now - battle->perf_since >= 10) {
-            BotPlayers::Perf bots;
-            {
-                std::unique_lock lock(battle->bots_mutex, std::defer_lock);
-                if (threaded) {
-                    lock.lock();
-                }
-                bots = battle->bots->take_perf();
-            }
+        // Never waiting for the bots' thread: in a pass of theirs (seconds:
+        // their first routes, as a battle starts) that held up every planet's
+        // loop once, long enough to drop a player in a space battle's warmup.
+        // Busy, the report waits for the next pass.
+        std::unique_lock perf_lock(battle->bots_mutex, std::defer_lock);
+        if (now - battle->perf_since >= 10 && (!threaded || perf_lock.try_lock())) {
+            const BotPlayers::Perf bots = battle->bots->take_perf();
+            if (perf_lock.owns_lock()) perf_lock.unlock();
             const uint32_t tick = battle->server->tick();
             // (Bots on their own thread: their seconds over the window, not per pass of the loop.)
             const double per = threaded ? 1.0 / std::max(1e-6, now - battle->perf_since) : 1.0 / std::max(1, battle->passes);

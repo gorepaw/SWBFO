@@ -237,6 +237,8 @@ void test_queue_battle_and_back() {
         bool queued = false, fought = false, left = false;
         double battle_height = -1;  // where it stood in the battle
         std::string notice;
+        double next_since = -1;     // when it got into the next battle
+        size_t next_alive = 0;      // the most others it saw alive there
     };
     Player players[] = {{alice, 0, nullptr}, {bob, 1, nullptr}};
 
@@ -271,7 +273,16 @@ void test_queue_battle_and_back() {
             // At the end they go straight on to the next battle; in it,
             // Leave Match takes them back to the hub.
             if (p.session.generation() == 2 && client.match() && client.status() == GameClient::Status::connected &&
-                !p.left) {
+                p.next_since < 0) {
+                p.next_since = now;
+            }
+            if (p.session.generation() == 2 && client.match()) {
+                size_t alive = 0;
+                for (const auto& r : client.remotes()) alive += r.life == Life::alive;
+                p.next_alive = std::max(p.next_alive, alive);
+            }
+            if (p.session.generation() == 2 && client.match() && client.status() == GameClient::Status::connected &&
+                !p.left && now - p.next_since > 15) {
                 p.left = true;
                 p.session.client().service(net::ServiceRequest::leave_match, "", 0, 0);
             }
@@ -302,6 +313,10 @@ void test_queue_battle_and_back() {
     CHECK(&alice.world() == &world && std::abs(alice.client().self().state.position.y) < 0.01);
     CHECK(alice.generation() == 3 && bob.generation() == 3 && alice.error().empty());
     CHECK(players[0].fought && players[1].fought);
+    // In the next battle too, the bots come and fight (each sees the other
+    // player and the two bots).
+    std::printf("hub: in the next battle, alice saw %zu alive, bob %zu\n", players[0].next_alive, players[1].next_alive);
+    CHECK(players[0].next_alive >= 3 && players[1].next_alive >= 3);
     CHECK(alice.client().status() == GameClient::Status::connected && !alice.client().match());
     CHECK(alice.client().recruiters().size() == 1 && alice.client().factions()[1] == "Rebellion");
     // Two players and two bots, on their chosen sides (alice the Empire, the

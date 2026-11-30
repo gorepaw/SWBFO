@@ -162,6 +162,15 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
                      std::equal(vtype.begin(), vtype.end(), "transport",
                                 [](char a, char b) { return std::tolower(uint8_t(a)) == b; });
     for (const auto& [key, val] : s.values) {
+        if (key.size() == 6 &&
+            std::equal(key.begin(), key.end(), "thrust", [](char a, char b) { return std::tolower(uint8_t(a)) == b; })) {
+            // Thrust = <effect> x y z <min scale> <max scale>
+            VehicleClass::Thrust t;
+            std::istringstream in(val);
+            if (in >> t.effect >> t.at.x >> t.at.y >> t.at.z >> t.min_scale >> t.max_scale) {
+                v.thrusts.push_back(t);
+            }
+        }
         if (key.size() == 10 &&
             std::equal(key.begin(), key.end(), "spawnpoint",
                        [](char a, char b) { return std::tolower(uint8_t(a)) == b; })) {
@@ -221,6 +230,12 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
         // (the beam turret's 1, an AT-ST's 6) left one clip and no spare, so
         // after a shot or a few it was dead for good. Clips still reload.
         w.ammo = 0;
+        // A starfighter's guns go where its reticle is: Battlefront's
+        // ShotElevate on its missiles (0.1) sent them about 6 degrees over
+        // it (100 m high at a kilometer).
+        if (v.kind == VehicleKind::flyer && seat == 0) {
+            w.shot_elevate = 0;
+        }
     }
     return v;
 }
@@ -231,7 +246,9 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
 // (TurnRate, PitchRate) and it goes along it at a speed between MinSpeed and
 // MaxSpeed (forward speeds up, back slows; BoostSpeed on energy), never into
 // the ground. The crouch button (its landing) over the ground (in space, a
-// hangar's) slows it and sets it down at LandingSpeed; low, slow and level
+// hangar's) slows it and sets it down at LandingSpeed, a press enough (it
+// keeps on down, `crouched`, until throttle or take-off breaks it off, or
+// it's no longer over the floor); low, slow and level
 // with the throttle back, it settles and lands too (ASSUMPTION). Hitting the
 // ground or a wall stops it (the server reckons the damage).
 std::vector<VehicleClass> load_vehicle_classes(const std::filesystem::path& dir) {
@@ -296,7 +313,10 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
             world.ground_at(before.position.x, before.position.z, before.position.y + 0.5, 1.5).height;
         const bool over_floor = space ? field->in_landing_region(before.position) && before.position.y - floor <= 35.0
                                       : before.position.y - floor <= vehicle.takeoff_height + 12.0;
-        if (input.held(MoveInput::crouch) && over_floor) {
+        const bool landing = input.held(MoveInput::crouch) ||
+                             (before.crouched && f <= 0.1 && !input.held(MoveInput::jump));
+        if (landing && over_floor) {
+            state.crouched = true;  // (on down, without the button held)
             const Vec3 flat{state.velocity.x, 0, state.velocity.z};
             const double h = flat.length();
             const double slowed = std::max(0.0, h - std::max(vehicle.acceleration, 10.0) * 2 * dt);
@@ -310,6 +330,7 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
                 state.position = world.clamp(position);
                 state.velocity = {};
                 state.grounded = true;
+                state.crouched = false;
                 state.pitch = 0;
                 state.roll = 0;
                 return;

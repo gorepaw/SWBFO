@@ -1188,7 +1188,13 @@ func _flyer_aim_point(own: Dictionary, camera: Camera3D) -> Vector2:
 	var pitch := nose_pitch + clampf(look_pitch - nose_pitch, float(driving.get("pitch_min", -0.09)),
 			float(driving.get("pitch_max", 0.09)))
 	var dir := Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
-	var at: Vector3 = (own["position"] as Vector3) + dir * 250.0
+	# As far along the guns as what they're on (last frame's), else well out:
+	# the camera rides over the guns, so a point nearer than the target put
+	# the shots over the reticle (at 250 m always, anything farther).
+	var reach := 600.0
+	if not _aimed.is_empty() and _aimed.has("at"):
+		reach = clampf((own["position"] as Vector3).distance_to(_aimed["at"] as Vector3), 30.0, 2000.0)
+	var at: Vector3 = (own["position"] as Vector3) + dir * reach
 	if camera.is_position_behind(at):
 		return Vector2(-1, -1)
 	var screen := camera.unproject_position(at)

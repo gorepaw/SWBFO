@@ -308,7 +308,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
                                      [&](const ItemInstance& inst) { return inst.id == item_id; });
         if (it == client.items.end()) return;
         const ItemDef* def = config_.catalog->find(it->def_id);
-        if (def == nullptr || def->kind == ItemKind::quest) return;
+        if (def == nullptr || def->kind == ItemKind::quest || def->id == rescue_beacon_item) return;
 
         const int lv = profession_level(config_.professions, client.professions, "salvaging");
         const double bonus =

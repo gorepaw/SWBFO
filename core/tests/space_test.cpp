@@ -305,6 +305,24 @@ void test_space_systems_and_scoring() {
     CHECK(!c.destructible_shielded(1));
     CHECK(c.turret_disabled("reb_turret"));
 
+    // The shield is a pool, shot down from outside too: it takes hits,
+    // grows back, and emptied, brings its generator down.
+    {
+        Battlefield pooled = field;
+        pooled.shield_links[0].max_shield = 1000;
+        pooled.shield_links[0].add_shield = 100;  // one target: 100 a second
+        Conquest s(pooled);
+        s.step(1.0 / 30.0, {}, 2);
+        const Conquest::ShieldHit first = s.hit_shield(1, 400);
+        CHECK(first.through == 0 && first.broken == -1 && std::abs(s.shield_left(0) - 600) < 1e-6);
+        for (int i = 0; i < 30; ++i) s.step(1.0 / 30.0, {}, 2);
+        CHECK(std::abs(s.shield_left(0) - 700) < 5);
+        CHECK(s.destructible_shielded(1));
+        const Conquest::ShieldHit second = s.hit_shield(1, 1000);
+        CHECK(second.through > 290 && second.through < 310 && second.broken == 0);
+        CHECK(!s.destructible_shielded(1));
+    }
+
     c.killed(1, true);   // Rebel flyer destroyed -> +2 points for Empire
     c.killed(1, false);  // Rebel soldier killed -> +1 point for Empire
     c.step(1.0 / 30.0, {}, 2);
@@ -494,6 +512,36 @@ void test_exported_space_assets() {
                                  state.grounded ? "landed" : "flying");
                 }
                 CHECK(out);
+            }
+        }
+
+        // And lands again: flying in over its spawn, 8 m up, at its least
+        // speed, a press of the landing button (a frame of it) sets it down.
+        for (const VehicleSpawn& s : f.vehicle_spawns) {
+            for (const int index : s.vehicle) {
+                if (index < 0 || f.vehicles[size_t(index)].kind != VehicleKind::flyer) {
+                    continue;
+                }
+                const VehicleClass& cls = f.vehicles[size_t(index)];
+                MoveState state;
+                state.position = s.position + Vec3{0, 8, 0};
+                state.yaw = float(s.yaw + 3.14159265);  // back in
+                state.velocity = Vec3{std::sin(s.yaw), 0, std::cos(s.yaw)} * cls.min_speed;
+                MoveInput input;
+                input.buttons = MoveInput::crouch;
+                input.yaw = state.yaw;
+                for (int i = 0; i < 6 * 60 && !state.grounded; ++i) {
+                    simulate_vehicle(state, input, *world, cls, 1.0 / 60.0, &f);
+                    input.buttons = 0;
+                }
+                if (!state.grounded) {
+                    std::fprintf(stderr, "%s: %s from %s doesn't land (at %.1f %.1f %.1f from %.1f %.1f %.1f; in a "
+                                         "landing region: %d)\n",
+                                 name, cls.name.c_str(), s.name.c_str(), state.position.x, state.position.y,
+                                 state.position.z, s.position.x, s.position.y, s.position.z,
+                                 int(f.in_landing_region(s.position + Vec3{0, 8, 0})));
+                }
+                CHECK(state.grounded);
             }
         }
     }

@@ -645,6 +645,47 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             }
         }
     }
+    // A starfighter's engines' glow (ThrustEffect, one per engine): the
+    // effect, where (ThrustAttachOffset in its ThrustAttachPoint node, in the
+    // model's space), and how big from its least throttle to its most
+    // (ThrustEffectMinScale, MaxScale): the game swells it as it speeds up
+    // and boosts.
+    {
+        struct Thrust {
+            std::string effect, node;
+            std::array<float, 3> offset{};
+            double min = 1, max = 1;
+        };
+        std::vector<Thrust> thrusts;
+        for (const auto& [hash, value] : vehicle.properties) {
+            if (hash == odf_hash("ThrustEffect") && !value.empty()) {
+                thrusts.push_back({lowercase(first_token(value))});
+            } else if (thrusts.empty()) {
+                continue;
+            } else if (hash == odf_hash("ThrustAttachPoint")) {
+                thrusts.back().node = first_token(value);
+            } else if (hash == odf_hash("ThrustAttachOffset")) {
+                auto& o = thrusts.back().offset;
+                std::istringstream(value) >> o[0] >> o[1] >> o[2];
+            } else if (hash == odf_hash("ThrustEffectMinScale")) {
+                std::istringstream(value) >> thrusts.back().min;
+            } else if (hash == odf_hash("ThrustEffectMaxScale")) {
+                std::istringstream(value) >> thrusts.back().max;
+            }
+        }
+        if (!thrusts.empty()) {
+            Skeleton skeleton;
+            if (const UcfbNode* skel = library.skeleton(geometry)) {
+                skeleton = read_skeleton(*skel);
+            }
+            for (const Thrust& t : thrusts) {
+                // (A node the skeleton hasn't: the offset alone.)
+                const auto p = skeleton.model_transform(t.node).apply(t.offset);
+                out << std::format("Thrust = {} {:.3f} {:.3f} {:.3f} {:g} {:g}\n", t.effect, -p[0], p[1], p[2], t.min,
+                                   t.max);
+            }
+        }
+    }
     // Its explosion when destroyed: damage and reach, for whoever's near.
     const auto explosion_name = vehicle.get("ExplosionName").has_value() ? vehicle.get("ExplosionName")
                                                                          : vehicle.get("ExplosionDestruct");
@@ -3153,15 +3194,16 @@ int cmd_export_effects(const std::vector<std::string>& args) {
                 }
             }
             // Vehicles' (and turrets'): smoking and burning as they're hurt,
-            // a hover vehicle's wake, a flyer's contrail, and a walker's footfalls.
+            // a hover vehicle's wake, a flyer's contrail and engines' glow, and
+            // a walker's footfalls.
             if (base == "hover" || base == "walker" || base == "commandwalker" || base == "flyer" ||
                 base == "commandflyer" || base == "armedbuilding") {
                 for (const auto& [hash, value] : resolved.properties) {
                     if ((hash == odf_hash("DamageEffect") || hash == odf_hash("WakeEffect") ||
                          hash == odf_hash("ContrailEffect") || hash == odf_hash("ChunkTrailEffect") ||
-                         hash == odf_hash("StompEffect")) &&
+                         hash == odf_hash("StompEffect") || hash == odf_hash("ThrustEffect")) &&
                         !value.empty()) {
-                        effect_names.insert(lowercase(value));
+                        effect_names.insert(lowercase(first_token(value)));
                     }
                 }
             }

@@ -771,6 +771,13 @@ private:
     void explode(const Blast& blast, std::vector<Blast>& blasts);
     void kill(Client& victim, uint32_t attacker, bool is_flyer = false);
     void respawn(Client& client);
+    // Where a character's clone is kept: their cloning terminal's, else the
+    // nearest town's facility to `near` (its name in `facility`); nullopt
+    // with neither.
+    std::optional<Vec3> clone_bay(const Client& client, Vec3 near, std::string& facility) const;
+    // A rescue beacon used: off to the clone bay, once every
+    // rescue_beacon_cooldown (it isn't used up).
+    void use_rescue_beacon(Client& client);
     bool is_mobile_spawn(const Vehicle& vehicle, int team, const Battlefield& field,
                          std::span<const VehicleClass> classes) const;
     bool can_spawn_at(int team, size_t post) const;

@@ -70,8 +70,10 @@ STORMTROOPER = ["hum_m"] + ["armor_stormtrooper_%s_m" % p for p in
 NATIVES = ["jawa", "gamorrean", "ewok", "geonosian"]  # battlefields' [natives] Look
 # Maps whose destructibles and walkers name effects, and whose weather is
 # exported (export-effects --map: Kamino's rain, Hoth's snow, Mygeeto's silt,
-# Mustafar's embers, Felucia's pollen).
-EFFECT_MAPS = ["kas2", "mus1", "tan1", "kam1", "cor1", "dea1", "nab2", "dag1", "hot1", "myg1", "fel1", "geo1"]
+# Mustafar's embers, Felucia's pollen), and the space maps' (frigates and
+# cruisers breaking up, ships' flames, turrets blowing).
+EFFECT_MAPS = ["kas2", "mus1", "tan1", "kam1", "cor1", "dea1", "nab2", "dag1", "hot1", "myg1", "fel1", "geo1",
+               "spa1", "spa3", "spa6", "spa7", "spa8", "spa9"]
 # Planet bakes: 4,097 x 4,097 samples 4 m apart around the origin (16 x 16 km).
 PLANET_SAMPLES, PLANET_SPACING = 4097, 4
 
@@ -404,7 +406,9 @@ def run(steps, log_dir):
 # swgtool export-city 2: terrain taken away over buildings' shallowly buried
 # outside floors (a house's step by Mos Eisley's cloning centre).
 # swgtool export-species 2: Galaxies' dance and music loops (performing).
-EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-effects": 3, "swgtool": 1, "swgtool export-city": 3, "swgtool export-species": 2}
+# bf2tool export-vehicle 3, export-effects 4: starfighters' engine glow (Thrust).
+EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 3, "bf2tool export-effects": 4, "swgtool": 1,
+                   "swgtool export-city": 3, "swgtool export-species": 2}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini")]}
 

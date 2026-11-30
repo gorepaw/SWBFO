@@ -1,5 +1,6 @@
 #include "swbfo/core/persistence.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace swbfo::core {
@@ -227,6 +228,13 @@ void ensure_starter_kit(CharacterStore& store, PersistentId char_id) {
     store.save_loadout(char_id, lo);
     if (ch->credits == 0 && ch->faction_points == 0 && ch->experience == 0) {
         store.update_economy(char_id, 500, 100, 0, 0);
+    }
+}
+
+void ensure_rescue_beacon(CharacterStore& store, PersistentId char_id) {
+    const std::vector<ItemInstance> items = store.list_items(char_id);
+    if (std::none_of(items.begin(), items.end(), [](const ItemInstance& i) { return i.def_id == rescue_beacon_item; })) {
+        store.grant_item({0, char_id, rescue_beacon_item, ItemGrade::standard, "", "{}"});
     }
 }
 

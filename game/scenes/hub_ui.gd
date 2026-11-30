@@ -83,6 +83,7 @@ signal service_requested(action: int, id: String, amount: int, item_id: int)
 const SERVICE_LIFT := 11  # ServiceRequest::lift (amount: 1 up, -1 down)
 
 var _hub_hud: HubHud
+var _feed_hud: HubHud  # the notice feed, over everything (screens included)
 var _terminal_screen: WarTerminalScreen
 var _qm_screen: QuartermasterScreen
 var _inv_screen: InventoryScreen
@@ -168,6 +169,10 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		return
 	_hub_hud = HubHud.new(art)
 	layer.add_child(_hub_hud)
+	_feed_hud = HubHud.new(art)
+	_feed_hud.feed_only = true
+	_feed_hud.z_index = 100  # over the screens added after it, and the datapad's
+	layer.add_child(_feed_hud)
 	_terminal_screen = WarTerminalScreen.new(art)
 	_terminal_screen.visible = false
 	_terminal_screen.side_chosen.connect(func(side: int, mode: String) -> void: queue_requested.emit(side, mode))
@@ -1288,6 +1293,11 @@ func _update_objective_markers(client: Object) -> void:
 		if not names.is_empty():
 			wanted.append({"names": names, "at": q.get("waypoint", Vector3.ZERO), "radius": float(q.get("area_radius", 0.0))})
 	var own: Vector3 = client.get_presented()["position"]
+	# Those with a field mark (tracked, spotted, a bounty) wear its chevron
+	# instead (FieldEffects), not one of these as well.
+	var field_marked := {}
+	for m: Dictionary in client.get_field().get("marks", []):
+		field_marked[int(m["entity"])] = true
 	var seen := {}
 	for npc: Dictionary in client.get_quest_npcs():
 		if people.has(str(npc["name"])):
@@ -1300,6 +1310,8 @@ func _update_objective_markers(client: Object) -> void:
 			continue
 		var at: Vector3 = r["position"]
 		var height := 1.0 + float(r.get("max_health", 100.0)) / 400.0 + (0.9 if kind == 3 else 0.0)
+		if field_marked.has(int(r["id"])):
+			continue
 		var key := "m%d" % int(r["id"])
 		seen[key] = true
 		var fights := kind == 3 or not bool(r.get("passive", false))
@@ -2051,6 +2063,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		else:
 			_level_up_active = {}
 	if client == null or not client.is_spawned():
+		if _feed_hud != null:
+			_feed_hud.visible = false
 		return
 	add_recruiters(client, world)
 	var in_hub: bool = client.is_spawned() and not client.get_recruiters().is_empty() and client.get_match().is_empty()
@@ -2240,7 +2254,10 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	var feed: Array = []
 	for f: Dictionary in _feed:
 		feed.append({"text": str(f["text"]), "alpha": clampf(float(f["time"]), 0.0, 1.0)})
-	_hub_hud.feed = feed
+	# The feed is drawn by its own HUD, over any screen open.
+	_hub_hud.feed = []
+	_feed_hud.feed = feed
+	_feed_hud.visible = in_hub and not pause_visible and not feed.is_empty()
 	var floaters: Array = []
 	for f: Dictionary in _floaters:
 		floaters.append({"text": str(f["text"]), "color": f["color"], "t": float(f["age"]) / GAIN_SECONDS})
@@ -2265,6 +2282,9 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 				_scanner.visible = false
 			_hub_hud.scanner = {}
 	_hub_hud.queue_redraw()
+	# Under the comm window where it's shown; at its place when it isn't.
+	_feed_hud.comm = _hub_hud.comm if _hub_hud.visible else {}
+	_feed_hud.queue_redraw()
 
 
 # The grade color of a corpse's best item (white if it holds nothing graded).

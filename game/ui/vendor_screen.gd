@@ -1,7 +1,8 @@
 # Battlefront II-style Open-World Vendor screen for Mos Eisley:
 # - junk_dealer: Sell tab with one-click "Sell All Junk" and per-item selling.
-# - gear_vendor: Buy tab (neutral weapons, armor, shields, clothing, supplies
-#   for Credits, with equipped stat tooltips) and Sell tab.
+# - gear_vendor: Buy (neutral weapons, armor, shields, clothing, supplies
+#   for Credits, with equipped stat tooltips). Only junk dealers buy, and only
+#   junk (a new player sold all their starter gear to an outfitter once).
 extends "res://ui/bf2_screen.gd"
 
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
@@ -115,8 +116,8 @@ func _paint() -> void:
 
 	y += 32 * u
 	if _sells_gear():
-		button(Rect2(x, y, 108 * u, 28 * u), "Buy", "mode:buy", _mode == "buy")
-		button(Rect2(x + 116 * u, y, 108 * u, 28 * u), "Sell", "mode:sell", _mode == "sell")
+		_mode = "buy"
+		text("gamefont_small", "Junk dealers buy salvage and hides", Vector2(x, y + 6 * u), "Left", DIM)
 	else:
 		var junk := _junk_summary()
 		button(Rect2(x, y, 220 * u, 28 * u),
@@ -197,8 +198,8 @@ func _paint() -> void:
 	else:
 		for inst: Dictionary in inventory:
 			var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
-			if int(def.get("sell_value", 0)) <= 0:
-				continue
+			if int(def.get("sell_value", 0)) <= 0 or str(def.get("kind", "")) != "junk":
+				continue  # (junk only: gear isn't sold)
 			_filtered.append(inst)
 		_filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			var da: Dictionary = _def_by_id.get(str(a.get("def_id", "")), {})
@@ -211,7 +212,7 @@ func _paint() -> void:
 		)
 		_scroll = clampi(_scroll, 0, maxi(0, _filtered.size() - _rows_visible))
 		if _filtered.is_empty():
-			text("gamefont_small", "No sellable items in inventory.", Vector2(box.get_center().x, y + 80 * u), "Center", DIM)
+			text("gamefont_small", "No junk in inventory.", Vector2(box.get_center().x, y + 80 * u), "Center", DIM)
 		for row_i in _rows_visible:
 			var idx := _scroll + row_i
 			if idx >= _filtered.size():

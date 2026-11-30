@@ -24,6 +24,10 @@ var scanner := {}     # {mode, resource_name, concentration, peak_distance, cool
 var comm := {}        # a comm message being shown: {from, text, alpha, waiting (more after it)}; empty: none
 var feed: Array = []  # notices, oldest first: [{text, alpha}], stacked at the left under the comm window
 var floaters: Array = []  # gains floating up by the crosshair: [{text, color, t (0..1 of its life)}]
+# Draws only the feed (placed under `comm`, which it doesn't draw): the hub's
+# second HUD, over its screens, so a notice from one (a job you can't take)
+# is seen over it.
+var feed_only := false
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -32,6 +36,10 @@ func _init(shared_art: RefCounted = null) -> void:
 
 
 func _paint() -> void:
+	if feed_only:
+		if not feed.is_empty():
+			_paint_feed()
+		return
 	if not info.is_empty():
 		_paint_info()
 	if not waypoint.is_empty():
@@ -139,7 +147,12 @@ func _paint_feed() -> void:
 	for f: Dictionary in feed:
 		var alpha := clampf(float(f.get("alpha", 1.0)), 0.0, 1.0)
 		var lines := _wrap_line(str(f.get("text", "")), 316 * u)
-		var box := Rect2(Vector2(14 * u, y), Vector2(340 * u, 16 * u + lines.size() * lh))
+		# As wide as its longest line (a short notice gets a short box), at
+		# most the comm window's width.
+		var widest := 0.0
+		for line in lines:
+			widest = maxf(widest, art.text_width("gamefont_tiny", line, u))
+		var box := Rect2(Vector2(14 * u, y), Vector2(minf(340 * u, widest + 26 * u), 16 * u + lines.size() * lh))
 		frame(box, "border_3_pieces", Color(1, 1, 1, alpha))
 		var ty := y + 8 * u
 		for line in lines:

@@ -63,6 +63,12 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Re
 	_field = FieldEffectsScript.new(world_root)
 	if art == null:
 		return
+	var objective: Texture2D = art.texture("hud_objective_icon")
+	if objective != null:
+		var chevron := AtlasTexture.new()
+		chevron.atlas = objective
+		chevron.region = Rect2(8, 1, 48, 22)  # its top chevron (as hub_ui's over creatures)
+		_field.chevron = chevron
 	_bar = AbilityBar.new(art)
 	layer.add_child(_bar)
 	_datapad = DatapadScreen.new(art)

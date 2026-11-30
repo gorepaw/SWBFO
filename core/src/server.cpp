@@ -1210,8 +1210,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         }
     } else if (const auto* sell = std::get_if<net::VendorSellRequest>(&message)) {
         if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
+            // Only junk dealers buy, and only junk: a new player sold all
+            // their starter gear to an outfitter once, not knowing better.
             const bool near_vendor = std::any_of(vendors_.begin(), vendors_.end(), [&](const net::Vendor& v) {
-                if (v.kind != "junk_dealer" && v.kind != "gear_vendor") return false;  // (a shop buys; a service doesn't)
+                if (v.kind != "junk_dealer") return false;
                 const Vec3 d = client->state.position - v.position;
                 return std::hypot(d.x, d.z) <= v.radius + 1.5;
             });
@@ -1241,7 +1243,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                                                  [&](const ItemInstance& inst) { return inst.id == sell->item_id; });
                     if (it != client->items.end()) {
                         const ItemDef* def = config_.catalog->find(it->def_id);
-                        if (def != nullptr && def->sell_value > 0 && store_->remove_item(sell->item_id)) {
+                        if (def != nullptr && def->kind != ItemKind::junk) {
+                            notify(client->entity, "Junk dealers buy only junk");
+                        } else if (def != nullptr && def->sell_value > 0 && store_->remove_item(sell->item_id)) {
                             scrub_item_from_loadouts(*client, sell->item_id);
                             const int64_t paid = black_market(*client, def->sell_value);
                             client->credits += paid;
@@ -1269,7 +1273,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                                          [&](const ItemInstance& inst) { return inst.id == use->item_id; });
             if (it != client->items.end()) {
                 const ItemDef* def = config_.catalog->find(it->def_id);
-                if (def != nullptr && def->kind == ItemKind::vehicle) {
+                if (def != nullptr && def->id == rescue_beacon_item) {
+                    use_rescue_beacon(*client);
+                } else if (def != nullptr && def->kind == ItemKind::vehicle) {
                     call_vehicle(*client, *def);
                 } else if (def != nullptr && learn_blueprint(*client, *def, use->item_id)) {
                     // A blueprint: learned (or said why not).
@@ -1477,6 +1483,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     if (store_ != nullptr && config_.catalog != nullptr && joined.character != 0) {
         try {
             ensure_starter_kit(*store_, joined.character);
+            ensure_rescue_beacon(*store_, joined.character);
             if (auto refreshed = store_->find(joined.character)) {
                 joined.credits = refreshed->credits;
                 joined.faction_points = refreshed->faction_points;
@@ -3200,11 +3207,25 @@ void GameServer::damage_destructible(size_t index, double amount, uint32_t attac
         }
     }
     if (conquest_->destructible_shielded(index)) {
-        if (attacker != 0 && amount < 1e11) {
-            // Its shield took it: the shooter's told (else nothing showed it).
-            events_.push_back({net::CombatEvent::shielded, attacker, uint32_t(index), float(amount)});
+        // Its shield takes it, the pool its ship's systems share (a linked
+        // destruction, 1e12, it stops); what an emptied one doesn't takes
+        // the system, and the shield generator goes with it.
+        if (amount >= 1e11) {
+            return;
         }
-        return;
+        const Conquest::ShieldHit hit = conquest_->hit_shield(index, amount);
+        if (attacker != 0 && hit.through < amount) {
+            // The shooter's told (else nothing showed it).
+            events_.push_back({net::CombatEvent::shielded, attacker, uint32_t(index), float(amount - hit.through)});
+        }
+        if (hit.broken >= 0) {
+            say(std::format("{}'s shield is down", field.destructibles[size_t(hit.broken)].name));
+            damage_destructible(size_t(hit.broken), 1e12, attacker, blasts);
+        }
+        if (hit.through <= 0) {
+            return;
+        }
+        amount = hit.through;
     }
     if (attacker != 0 && amount < 1e11) {
         events_.push_back({net::CombatEvent::hit, attacker, 0, float(amount)});
@@ -3236,27 +3257,40 @@ void GameServer::damage_destructible(size_t index, double amount, uint32_t attac
                 }
             }
         }
+        // The turrets that go with it: a DestroyTurrets link's, and a
+        // frigate's own, named after it (cis_frig1_tur2: Battlefront's
+        // SetupFrigateDeaths kills them with it; they were left hanging in
+        // space where it had been).
+        const auto lower = [](std::string s) {
+            for (char& ch : s) ch = char(std::tolower(uint8_t(ch)));
+            return s;
+        };
+        std::vector<std::string> names, prefixes;
         for (const TurretMainframe& link : field.destroy_turrets) {
             if (link.destructible == int(index)) {
-                for (Vehicle& v : vehicles_) {
-                    if (v.dead_for >= 0 || v.spawn < 0 || size_t(v.spawn) >= field.vehicle_spawns.size()) {
-                        continue;
-                    }
-                    const std::string& tname = field.vehicle_spawns[size_t(v.spawn)].name;
-                    const bool linked = std::any_of(link.turrets.begin(), link.turrets.end(), [&](const std::string& n) {
-                        return n.size() == tname.size() &&
-                               std::equal(n.begin(), n.end(), tname.begin(),
-                                          [](char a, char b) { return std::tolower(uint8_t(a)) == std::tolower(uint8_t(b)); });
-                    });
-                    if (linked) {
-                        if (v.driver != 0) {
-                            if (Client* driver = find(v.driver)) {
-                                leave_vehicle(*driver);
-                                kill(*driver, attacker);
-                            }
+                for (const std::string& n : link.turrets) names.push_back(lower(n));
+            }
+        }
+        for (const SpaceSystem& sys : field.space_systems) {
+            if (sys.destructible == int(index) && sys.kind == "frigates") prefixes.push_back(lower(d.name) + "_");
+        }
+        if (!names.empty() || !prefixes.empty()) {
+            for (Vehicle& v : vehicles_) {
+                if (v.dead_for >= 0 || v.spawn < 0 || size_t(v.spawn) >= field.vehicle_spawns.size()) {
+                    continue;
+                }
+                const std::string tname = lower(field.vehicle_spawns[size_t(v.spawn)].name);
+                const bool linked = std::find(names.begin(), names.end(), tname) != names.end() ||
+                                    std::any_of(prefixes.begin(), prefixes.end(),
+                                                [&](const std::string& p) { return tname.starts_with(p); });
+                if (linked) {
+                    if (v.driver != 0) {
+                        if (Client* driver = find(v.driver)) {
+                            leave_vehicle(*driver);
+                            kill(*driver, attacker);
                         }
-                        v.dead_for = 1e9;
                     }
+                    v.dead_for = 1e9;
                 }
             }
         }
@@ -3687,20 +3721,8 @@ void GameServer::respawn(Client& client) {
     const float yaw = client.state.yaw;
     const Vec3 fell_at = client.state.position;
     client.state = MoveState{};
-    std::optional<Vec3> clone_at = client.bound ? client.bound : cloning_facility_;
-    std::string facility = "Mos Eisley Cloning Facility";
-    if (!client.bound && !cloning_facilities_.empty()) {
-        // The nearest town's (Stage 13).
-        double best = 1e300;
-        for (const auto& [name, at] : cloning_facilities_) {
-            const double d = std::hypot(at.x - fell_at.x, at.z - fell_at.z);
-            if (d < best) {
-                best = d;
-                clone_at = at;
-                facility = name;
-            }
-        }
-    }
+    std::string facility;
+    const std::optional<Vec3> clone_at = clone_bay(client, fell_at, facility);
     if (!conquest_ && clone_at) {
         const uint32_t slot = client.entity > 0 ? client.entity - 1 : 0;
         Vec3 pos = world_.clamp(*clone_at + Vec3{1.5 * (slot % 4), 0, 0});
@@ -3717,6 +3739,24 @@ void GameServer::respawn(Client& client) {
     client.history.clear();
     ++client.spawn_count;
     say(std::format("{} respawned", client.name));
+}
+
+std::optional<Vec3> GameServer::clone_bay(const Client& client, Vec3 near, std::string& facility) const {
+    facility = "Mos Eisley Cloning Facility";
+    std::optional<Vec3> at = client.bound ? client.bound : cloning_facility_;
+    if (!client.bound && !cloning_facilities_.empty()) {
+        // The nearest town's (Stage 13).
+        double best = 1e300;
+        for (const auto& [name, where] : cloning_facilities_) {
+            const double d = std::hypot(where.x - near.x, where.z - near.z);
+            if (d < best) {
+                best = d;
+                at = where;
+                facility = name;
+            }
+        }
+    }
+    return at;
 }
 
 PlayerResult GameServer::player_result(const Client& client) {

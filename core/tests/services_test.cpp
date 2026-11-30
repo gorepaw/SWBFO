@@ -304,6 +304,81 @@ void test_travel() {
     std::filesystem::remove(db_path);
 }
 
+// The rescue beacon: every character has one (an old one is given one on
+// joining); used, it takes them to the nearest town's cloning facility and
+// stays in the pack, and again only after 10 minutes; it isn't sold.
+void test_rescue_beacon() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_beacon_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    const ItemDef* def = catalog.find(rescue_beacon_item);
+    CHECK(def != nullptr && def->sell_value == 0 && def->kind == ItemKind::supply);
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    {
+        SqliteCharacterStore store(db_path);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        const Vec3 near_bay{-120, 0, 80}, far_bay{150, 0, -150};
+        server.set_cloning_facilities({{"Near Cloning Facility", near_bay}, {"Far Cloning Facility", far_bay}});
+        server.set_vendors({{"Junk Dealer", "junk_dealer", {0, 0, 0}, 6, ""}});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Stranded"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        uint64_t beacon = 0;
+        for (const ItemInstance& i : client.items()) {
+            if (i.def_id == rescue_beacon_item) beacon = i.id;
+        }
+        CHECK(beacon != 0);
+        const auto distance_to = [&](Vec3 p) {
+            const Vec3 at = server.state_of(client.entity_id())->position;
+            return std::hypot(at.x - p.x, at.z - p.z);
+        };
+
+        // Not sold, even to a junk dealer.
+        const int64_t credits = client.player_status().credits;
+        client.sell_item(beacon);
+        run(0.3);
+        CHECK(client.player_status().credits == credits);
+
+        // To the nearest facility (from the origin, the near one), kept.
+        client.use_item(beacon);
+        run(0.5);
+        CHECK(distance_to(near_bay) < 8);
+        CHECK(std::any_of(client.items().begin(), client.items().end(),
+                          [&](const ItemInstance& i) { return i.id == beacon; }));
+
+        // Again at once: still recharging, nowhere.
+        MoveState moved = *server.state_of(client.entity_id());
+        moved.position = {0, 0, 0};
+        server.set_state(client.entity_id(), moved);
+        run(0.3);
+        client.use_item(beacon);
+        run(0.5);
+        CHECK(distance_to({0, 0, 0}) < 4);
+        CHECK(client.player_status().notice.find("recharging") != std::string::npos);
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove(db_path);
+}
+
 // A lift (an elevator cell, World::lift_at) between the ground and a floor
 // 8 m up: the player rides it up and down, and nowhere past its floors.
 void test_lift() {
@@ -378,5 +453,6 @@ int main() {
     test_event_steps();
     test_services();
     test_travel();
+    test_rescue_beacon();
     return swbfo::test::finish("services_test");
 }

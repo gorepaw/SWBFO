@@ -153,4 +153,13 @@ private:
 // Grants the standard-issue starter kit and Loadout 0 if the character has no items yet.
 void ensure_starter_kit(CharacterStore& store, PersistentId char_id);
 
+// The rescue beacon everyone carries: used, it takes its owner to their
+// clone bay, once every rescue_beacon_cooldown seconds; never used up, sold
+// or listed.
+inline constexpr const char* rescue_beacon_item = "rescue_beacon";
+inline constexpr int64_t rescue_beacon_cooldown = 600;
+// Gives a character a rescue beacon if they have none (a new one, and every
+// character made before there were any).
+void ensure_rescue_beacon(CharacterStore& store, PersistentId char_id);
+
 } // namespace swbfo::core

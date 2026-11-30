@@ -1309,6 +1309,8 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes) {
         entry["stride_speed"] = v.stride_speed;
         // Its top speed ahead (not boosting): its engine's sound goes by it.
         entry["top_speed"] = v.kind == core::VehicleKind::flyer ? v.max_speed : v.forward_speed;
+        entry["min_speed"] = v.min_speed;      // a flyer's least
+        entry["boost_speed"] = v.boost_speed;  // and boosting
         entry["rider_seat"] = to_godot(v.rider_seat);
         entry["wake_effect"] = godot::String::utf8(v.wake_effect.c_str());
         entry["step_sound"] = godot::String::utf8(v.step_sound.c_str());
@@ -1328,6 +1330,16 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes) {
         entry["health_texture"] = godot::String::utf8(v.health_texture.c_str());
         entry["is_transport"] = v.is_transport;
         entry["contrail_effect"] = godot::String::utf8(v.contrail_effect.c_str());
+        godot::Array thrusts;
+        for (const core::VehicleClass::Thrust& t : v.thrusts) {
+            godot::Dictionary e;
+            e["effect"] = godot::String::utf8(t.effect.c_str());
+            e["at"] = to_godot(t.at);
+            e["min_scale"] = t.min_scale;
+            e["max_scale"] = t.max_scale;
+            thrusts.push_back(e);
+        }
+        entry["thrusts"] = thrusts;
         godot::Array spawn_points;
         for (const core::Vec3& p : v.spawn_points) {
             spawn_points.push_back(to_godot(p));

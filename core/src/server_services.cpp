@@ -2,6 +2,7 @@
 // milestones), the bank (credits and spare items, safe from death), clinics
 // (who patch you up for a fee) and cloning terminals (where your clone is kept).
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <format>
@@ -455,6 +456,46 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
     default:
         return;
     }
+}
+
+// The rescue beacon (persistence.h): to the clone bay (the cloning terminal
+// they're bound to, else the nearest town's facility), stepping off as from a
+// shuttle; again only after rescue_beacon_cooldown, kept with the character.
+void GameServer::use_rescue_beacon(Client& client) {
+    if (conquest_ || client.life != Life::alive || store_ == nullptr || client.character == 0) return;
+    if (client.state.vehicle >= 0) {
+        notify(client.entity, "Leave your vehicle before calling for rescue.");
+        return;
+    }
+    const int64_t now =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const int64_t ready = std::atoll(store_->get_extra(client.character, "rescue_beacon_ready").c_str());
+    if (now < ready) {
+        const int64_t left = ready - now;
+        notify(client.entity, std::format("Your rescue beacon is recharging: {}:{:02} left.", left / 60, left % 60));
+        return;
+    }
+    std::string facility;
+    const std::optional<Vec3> bay = clone_bay(client, client.state.position, facility);
+    if (!bay) {
+        notify(client.entity, "No clone bay answers your beacon here.");
+        return;
+    }
+    const uint32_t slot = client.entity > 0 ? client.entity - 1 : 0;
+    Vec3 pos = world_.clamp(*bay + Vec3{1.5 * double(slot % 4), 0, 0});
+    const double ground = world_.terrain().height_at(pos.x, pos.z);
+    pos.y = world_.support_at(pos.x, pos.z, ground + 1.0, client.stats.move.step_up).height;
+    if (pos.y < -1e8) pos.y = ground;
+    client.state.position = pos;
+    client.state.velocity = {};
+    client.history.clear();
+    ++client.spawn_count;  // clients jump there rather than glide
+    client.extract_started = -1.0;
+    client.switching_to = -1;
+    store_->set_extra(client.character, "rescue_beacon_ready", std::to_string(now + rescue_beacon_cooldown));
+    notify(client.entity, client.bound ? std::string("Your rescue beacon brought you to your cloning terminal.")
+                                       : std::format("Your rescue beacon brought you to {}.", facility));
+    say(std::format("{} used a rescue beacon", client.name));
 }
 
 void GameServer::handle_lift(Client& client, int64_t direction) {

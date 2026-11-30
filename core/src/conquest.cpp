@@ -877,6 +877,11 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         }
         return -1;
     };
+    struct Pool {
+        std::string controller;
+        double max_shield, add_shield;
+    };
+    std::vector<Pool> pools;  // ShieldPool lines, for the ShieldLinks once all are read
     const auto read_space_links = [&](const Ini::Section* sec) {
         if (sec == nullptr) return;
         for (const auto& [key, value] : sec->values) {
@@ -914,6 +919,16 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
                 } else {
                     field.destroy_turrets.push_back(std::move(entry));
                 }
+            } else if (iequals(key, "ShieldPool")) {
+                // A map script's own LinkedShields maxShield and addShield.
+                std::istringstream ss(value);
+                std::string head;
+                double max_shield = 0, add_shield = 0;
+                if (!(ss >> head >> max_shield >> add_shield) || max_shield <= 0 || add_shield < 0) {
+                    throw std::runtime_error(where + ": ShieldPool is \"<controller> <max> <add>\", got \"" + value +
+                                             "\"");
+                }
+                pools.push_back({head, max_shield, add_shield});
             } else if (iequals(key, "SpaceSystem")) {
                 std::istringstream ss(value);
                 std::string name, kind;
@@ -933,6 +948,15 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         read_space_links(map_ini.section("map"));
     }
     read_space_links(main);
+    for (const Pool& pool : pools) {
+        const int controller = find_destructible(pool.controller);
+        for (ShieldLink& link : field.shield_links) {
+            if (controller >= 0 && link.controller == controller) {
+                link.max_shield = pool.max_shield;
+                link.add_shield = pool.add_shield;
+            }
+        }
+    }
     // Associate turret Teams if not resolved yet (`[turret]` Team = 1|2 in map_ini):
     if (const auto map = main->get("Map")) {
         const Ini map_ini = Ini::load(path.parent_path() / *map);
@@ -1122,6 +1146,10 @@ void Conquest::reset() {
     for (const Destructible& d : battlefield_.destructibles) {
         state_.destructibles.push_back(float(d.max_health));
     }
+    shield_pools_.clear();
+    for (const ShieldLink& link : battlefield_.shield_links) {
+        shield_pools_.push_back(link.max_shield);
+    }
 }
 
 bool Conquest::can_spawn(int team, size_t post) const {
@@ -1161,13 +1189,34 @@ bool Conquest::destructible_alive(size_t index) const {
 }
 
 bool Conquest::destructible_shielded(size_t index) const {
-    for (const ShieldLink& link : battlefield_.shield_links) {
-        if (link.controller >= 0 && destructible_alive(size_t(link.controller)) &&
+    for (size_t i = 0; i < battlefield_.shield_links.size(); ++i) {
+        const ShieldLink& link = battlefield_.shield_links[i];
+        if (link.controller >= 0 && destructible_alive(size_t(link.controller)) && shield_left(i) > 0 &&
             std::find(link.targets.begin(), link.targets.end(), int(index)) != link.targets.end()) {
             return true;
         }
     }
     return false;
+}
+
+Conquest::ShieldHit Conquest::hit_shield(size_t index, double amount) {
+    for (size_t i = 0; i < battlefield_.shield_links.size(); ++i) {
+        const ShieldLink& link = battlefield_.shield_links[i];
+        if (link.controller < 0 || !destructible_alive(size_t(link.controller)) || shield_left(i) <= 0 ||
+            std::find(link.targets.begin(), link.targets.end(), int(index)) == link.targets.end()) {
+            continue;
+        }
+        double& pool = shield_pools_[i];
+        const double taken = std::min(pool, std::max(0.0, amount));
+        pool -= taken;
+        ShieldHit out{amount - taken, -1};
+        if (pool <= 0) {
+            pool = 0;
+            out.broken = link.controller;
+        }
+        return out;
+    }
+    return {amount, -1};
 }
 
 bool Conquest::damage_destructible(size_t index, double amount) {
@@ -1238,6 +1287,18 @@ void Conquest::mend(double dt) {
             }
         } else {
             health = std::min(float(d.max_health), health + float(d.regen * dt));
+        }
+    }
+    // Shields grow back while their controller stands (each target its
+    // share, a hit on one setting them all to it: the pool, its share); down
+    // with it.
+    for (size_t i = 0; i < battlefield_.shield_links.size() && i < shield_pools_.size(); ++i) {
+        const ShieldLink& link = battlefield_.shield_links[i];
+        if (link.controller < 0 || !destructible_alive(size_t(link.controller))) {
+            shield_pools_[i] = 0;
+        } else if (shield_pools_[i] > 0) {
+            const double share = link.add_shield / double(std::max<size_t>(1, link.targets.size()));
+            shield_pools_[i] = std::min(link.max_shield, shield_pools_[i] + share * dt);
         }
     }
 }

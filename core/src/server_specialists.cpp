@@ -1947,7 +1947,7 @@ void GameServer::update_specialists(double dt) {
     }
 
     // Performances: every pulse, the audience builds Inspiration (a band of
-    // performers, and a flourish, faster); a gig counts with an audience.
+    // performers, and a flourish, faster); a gig counts, an audience or not.
     for (Client& performer : clients_) {
         if (!performer.spec.performing || performer.life != Life::alive) continue;
         performer.spec.perform_pulse -= dt;
@@ -1979,7 +1979,7 @@ void GameServer::update_specialists(double dt) {
             save_economy(performer);
         }
         for (Job& j : performer.jobs) {
-            if (j.kind == JobKind::gig && audience > 0 && flat_distance(performer.state.position, j.waypoint) <= j.radius) {
+            if (j.kind == JobKind::gig && flat_distance(performer.state.position, j.waypoint) <= j.radius) {
                 j.progress += performance_pulse;
                 ++performer.quest_rev;  // (its count in the log)
                 performer.quest_sync_tick = 0;
@@ -2356,10 +2356,10 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.target_name = venues[k].first;
             j.waypoint = venues[k].second;
             j.radius = 15;
-            j.needed = 180;  // with an audience
+            j.needed = 180;  // an audience or not
             j.quest.title = std::format("Gig: {}", venues[k].first);
-            j.quest.summary = std::format("Perform by {} for three minutes, with an audience watching.", venues[k].first);
-            j.quest.steps = {step(QuestStepKind::event, std::format("Perform by {} with an audience (seconds)", venues[k].first),
+            j.quest.summary = std::format("Perform by {} for three minutes.", venues[k].first);
+            j.quest.steps = {step(QuestStepKind::event, std::format("Perform by {} (seconds)", venues[k].first),
                                   j.waypoint, j.radius, int(j.needed))};
             j.quest.reward.credits = job_reward(j.kind, 1, 0);
             j.quest.reward.experience = 200;
@@ -3273,6 +3273,10 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         };
         if (equipped(it->id)) {
             notify(client.entity, "Unequip it first");
+            return;
+        }
+        if (it->def_id == rescue_beacon_item) {
+            notify(client.entity, "Your rescue beacon isn't for sale");
             return;
         }
         const int64_t price = std::clamp<int64_t>(request.amount, 1, bazaar_max_price);

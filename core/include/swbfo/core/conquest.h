@@ -243,9 +243,18 @@ struct TurretChair {
     int team = -1;
 };
 
+// A capital ship's shield (Battlefront's LinkedShields): a pool its targets
+// share, taking what's shot at them first, growing back `add_shield` a second
+// shared out among them (each grows its own share, and a hit on one sets
+// them all to it); empty, its controller (the shield generator) goes with
+// it. Its controller destroyed, it's down. Battlefront's class gives 200000
+// and 10000; a map's script may give its own (`ShieldPool = <controller>
+// <max> <add>`).
 struct ShieldLink {
     int controller = -1;
     std::vector<int> targets;
+    double max_shield = 200000;
+    double add_shield = 10000;
 };
 
 struct DestroyLink {
@@ -523,8 +532,19 @@ public:
     bool damage_powerup(size_t index, double amount);
     // Whether destructible `index` stands.
     bool destructible_alive(size_t index) const;
-    // Whether destructible `index` is currently protected by an alive shield controller.
+    // Whether destructible `index` is behind a shield that's up (its
+    // controller stands and its pool isn't empty).
     bool destructible_shielded(size_t index) const;
+    // A hit of `amount` on destructible `index`'s shield: what gets through
+    // (past an emptied pool), and the controller of a shield it brought down
+    // (-1 if none), for the caller to destroy.
+    struct ShieldHit {
+        double through = 0;
+        int broken = -1;
+    };
+    ShieldHit hit_shield(size_t index, double amount);
+    // What's left of a shield link's pool (0..max_shield).
+    double shield_left(size_t link) const { return link < shield_pools_.size() ? shield_pools_[link] : 0.0; }
     // Damages destructible `index`. Returns true on the hit that destroys it.
     bool damage_destructible(size_t index, double amount);
     // Whether a turret named `turret_name` has its mainframe or frigate destroyed.
@@ -549,6 +569,7 @@ private:
     Battlefield battlefield_;
     bool repeat_ = true;
     MatchState state_;
+    std::vector<double> shield_pools_;  // each shield link's (the server's own: not sent)
     double clock_ = 0;  // seconds since the battlefield started
 };
 

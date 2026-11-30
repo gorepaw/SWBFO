@@ -649,7 +649,8 @@ void test_craft_orders(const std::filesystem::path& root, const SpecialistBook& 
     // At the terminal, holding them: handed in at once.
     CHECK(server.jobs_of(client.entity_id()).empty());
     CHECK(client.player_status().credits > credits);
-    CHECK(store.list_items(medic.id).size() == held_before - size_t(needed));
+    // (Plus the rescue beacon everyone's given on joining.)
+    CHECK(store.list_items(medic.id).size() == held_before + 1 - size_t(needed));
     const auto* mine = server.professions_of(client.entity_id());
     CHECK(mine && profession_xp(*mine, "doctor") > xp);
 }
@@ -2223,8 +2224,9 @@ void test_ranger(const SpecialistBook& book, const ProfessionBook& professions, 
     CHECK(std::none_of(left.begin(), left.end(), [&](const ItemInstance& i) { return i.id == kit.id; }));
 }
 
-// A Merchant at a gear vendor: a Haggler pays 10% less, and buying and
-// selling there earn Merchant experience; anyone sells on the bazaar.
+// A Merchant at a gear vendor: a Haggler pays 10% less, and buying there and
+// selling junk to a junk dealer earn Merchant experience (gear isn't bought
+// back); anyone sells on the bazaar.
 void test_merchant(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
     Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
     World world{ground};
@@ -2234,6 +2236,10 @@ void test_merchant(const SpecialistBook& book, const ProfessionBook& professions
     store.save_professions(rec.id, std::vector<ProfessionProgress>{{"merchant", xp0, 0}});
     store.set_extra(rec.id, "perks:merchant", "mer_perk_trader,mer_perk_haggler");
     store.update_economy(rec.id, 1000, 0, 0, 0);
+    ItemInstance hide;
+    hide.owner_id = rec.id;
+    hide.def_id = "junk_womp_rat_hide";
+    hide = store.grant_item(hide);
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
     net::LoopbackLink srv_link{links, server_ep};
@@ -2244,7 +2250,7 @@ void test_merchant(const SpecialistBook& book, const ProfessionBook& professions
     config.specialists = &book;
     config.spawn = {0, 0, 0};
     GameServer server(srv_link, world, config, &store);
-    server.set_vendors({{"Gear Vendor", "gear_vendor", {0, 0, 0}, 6, ""}});
+    server.set_vendors({{"Gear Vendor", "gear_vendor", {0, 0, 0}, 6, ""}, {"Junk Dealer", "junk_dealer", {0, 0, 0}, 6, ""}});
     GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Trader"});
     double now = 0;
     const auto run = [&](double seconds) {
@@ -2272,9 +2278,15 @@ void test_merchant(const SpecialistBook& book, const ProfessionBook& professions
         if (i.def_id == "arch_field_camp") bought = i.id;
     }
     CHECK(bought != 0);
+    // Gear isn't bought back (even with a junk dealer by); junk is.
     client.sell_item(bought);
     run(0.5);
-    CHECK(client.player_status().credits == credits - 86 + 32);
+    CHECK(client.player_status().credits == credits - 86);
+    const ItemDef* womp = catalog.find("junk_womp_rat_hide");
+    CHECK(womp != nullptr && womp->sell_value > 0);
+    client.sell_item(hide.id);
+    run(0.5);
+    CHECK(client.player_status().credits > credits - 86);
     CHECK(merchant_xp() > after_buy);
 }
 

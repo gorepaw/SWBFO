@@ -535,6 +535,16 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
         } else if (input.held(MoveInput::fire)) {
             aimed.weapon = 0;
         }
+        // At once: a soldier's swap time held the first shot back, so a
+        // press of the button didn't drop a bomb (it had to be held). The
+        // one put away goes on reloading, as a holstered gun does.
+        if (CombatState& c = state.combat;
+            aimed.weapon != c.weapon && aimed.weapon < hand_slots && weapon_in_slot(vehicle.loadout, aimed.weapon)) {
+            c.weapons[c.weapon].reload = float(c.reload);
+            c.weapon = uint8_t(aimed.weapon);
+            c.reload = double(c.weapons[c.weapon].reload);
+            c.weapons[c.weapon].reload = 0;
+        }
         aimed.buttons &= uint8_t(~(MoveInput::secondary | MoveInput::crouch | MoveInput::jump));
         std::optional<Shot> shot = simulate_weapons(state, aimed, vehicle.loadout, dt);
         if (shot) {

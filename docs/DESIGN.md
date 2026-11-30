@@ -84,7 +84,8 @@ Galaxies has hundreds of weapons and dozens of armor sets. Battlefront has about
 - **Spawning resources:** each resource has rated stats (e.g. overall quality, conductivity, decay resistance), spawns in specific areas for a limited time, then depletes.
 - **Streamlined UX:** one Unified Multi-Scanner with 3D terrain contours, a dedicated Material Vault with plain-English stat sorting, and a single-screen workbench (auto-fill, 1-step base crafting + optional enhancement slots, visible experimentation odds, Recipe Presets, and artisan terminal orders/salvage instead of grind-trash).
 - Items are mostly player-crafted. Loot supplements crafting instead of replacing it.
-- Creatures and NPCs drop credits, junk to sell to junk dealers (as in Galaxies), and now and then gear.
+- Creatures and NPCs drop credits, junk to sell to junk dealers (as in Galaxies), and now and then gear. Junk dealers buy only junk, and no other vendor buys anything: gear goes on the bazaar.
+- Every character carries a Rescue Beacon (never used up, sold or listed): used, it takes them to their clone bay (their cloning terminal, else the nearest town's facility), once every 10 minutes.
 - Item decay and repair keep demand alive.
 - Vendors and player-run shops.
 

@@ -1,6 +1,7 @@
 # Stage 12: what specialists put in the field, drawn from each snapshot's
 # field state (SwbfoClient.get_field()): marks over spotted enemies (red),
-# tracked creatures (amber) and bounty marks (orange); deployables (sensors,
+# tracked creatures (yellow) and bounty marks (orange), each one of
+# Battlefront's objective chevrons, seen through walls; deployables (sensors,
 # traps, bacta dispensers, holo-emitters, spawn beacons, camps) with their
 # reach; bio clouds, smoke and incoming strikes; performers and holo flair;
 # your side's cloaked soldiers, faint. Placeholder art (ASSUMPTION: Battlefront
@@ -8,7 +9,7 @@
 class_name FieldEffects
 extends RefCounted
 
-const MARK_COLORS := [Color(1.0, 0.25, 0.2), Color(1.0, 0.75, 0.2), Color(1.0, 0.5, 0.1)]
+const MARK_COLORS := [Color(1.0, 0.25, 0.2), Color(1.0, 0.85, 0.2), Color(1.0, 0.5, 0.1)]
 const DEPLOY_COLORS := {
 	"heal_aura": Color(0.3, 1.0, 0.5),
 	"buff_aura": Color(0.9, 0.6, 1.0),
@@ -33,7 +34,10 @@ const HAZARD_COLORS := {
 
 var tag_heights := {}   # entity -> how tall it stands (m), for tags over companions
 var _root: Node3D
-var _marks := {}        # entity -> Label3D
+var _marks := {}        # entity -> Sprite3D (a chevron) or, without Battlefront's art, Label3D
+# One of Battlefront's objective chevrons (hud_objective_icon's top one), set
+# by whoever has the art; null: a "v".
+var chevron: Texture2D
 var _deployables := {}  # id -> Node3D
 var _hazards := {}      # key -> Node3D: Battlefront's effects for it (else a shape)
 # Hazards in Battlefront's own effects (exported: game/imported_assets/
@@ -76,6 +80,20 @@ func _label(text_value: String, color: Color, size := 48) -> Label3D:
 	label.pixel_size = 0.0009
 	_root.add_child(label)
 	return label
+
+
+# A mark: one chevron, as the hub's over creatures, but seen through walls.
+func _mark_node() -> Node3D:
+	if chevron == null:
+		return _label("v", Color.WHITE, 64)
+	var sprite := Sprite3D.new()
+	sprite.texture = chevron
+	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sprite.fixed_size = true
+	sprite.pixel_size = 0.0012
+	sprite.no_depth_test = true
+	_root.add_child(sprite)
+	return sprite
 
 
 func _material(color: Color, unshaded := true) -> StandardMaterial3D:
@@ -141,12 +159,12 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 		if not positions.has(e):
 			continue
 		seen[e] = true
-		var label: Label3D = _marks.get(e)
-		if label == null:
-			label = _label("v", MARK_COLORS[clampi(int(m.get("kind", 0)), 0, 2)], 64)
-			_marks[e] = label
-		label.modulate = MARK_COLORS[clampi(int(m.get("kind", 0)), 0, 2)]
-		label.global_position = (positions[e] as Vector3) + Vector3(0, 2.6 + 0.12 * sin(_time * 5.0), 0)
+		var node: Node3D = _marks.get(e)
+		if node == null:
+			node = _mark_node()
+			_marks[e] = node
+		node.set("modulate", MARK_COLORS[clampi(int(m.get("kind", 0)), 0, 2)])
+		node.global_position = (positions[e] as Vector3) + Vector3(0, 2.6 + 0.12 * sin(_time * 5.0), 0)
 	for e: int in _marks.keys():
 		if not seen.has(e):
 			(_marks[e] as Node).queue_free()

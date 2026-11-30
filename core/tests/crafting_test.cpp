@@ -600,7 +600,7 @@ void test_marks_modules_and_dyes() {
         };
         run(0.5);
         CHECK(client.status() == GameClient::Status::connected);
-        CHECK(client.items().size() == 4);
+        CHECK(client.items().size() == 5);  // (and the rescue beacon everyone's given on joining)
 
         const SchematicDef* sch = crafting.find_schematic("sch_wp_pistol_dh17");
         CHECK(sch != nullptr && sch->marks && sch->blueprint);
