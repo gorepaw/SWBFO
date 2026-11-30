@@ -1916,6 +1916,7 @@ func _add_building(path: String, galaxies_position: Vector3, yaw_degrees: float)
 	building.position = Vector3(-galaxies_position.x, galaxies_position.y, galaxies_position.z)
 	building.rotation.y = deg_to_rad(-yaw_degrees)
 	_world.add_child(building)
+	SwgCity.add_footprint(_world, building)
 	SwgBuilding.add_camera_collision(building)
 	return true
 

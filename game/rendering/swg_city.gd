@@ -90,14 +90,15 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 			pads.append(node)
 		elif template.contains("player_shuttle") or template.contains("lambda_shuttle"):
 			shuttles.append(node.position)
-		if not object.get("particles", false) and not object.get("creature", false) and not object.get("building", false):
+		if not object.get("particles", false) and not object.get("creature", false):
 			if not bounds.has(model):
 				bounds[model] = _bounds(models[model] as Node3D)
 			if int(object.get("inside", -1)) < 0:
 				var footprint := _footprint(node, bounds[model])
 				if not footprint.is_empty():
 					footprints.append(footprint)
-			_add_prop(props, node, bounds[model])
+			if not object.get("building", false):
+				_add_prop(props, node, bounds[model])
 		if object.get("creature", false):
 			_breathe(node, placed.size())
 		var inside := int(object.get("inside", -1))
@@ -249,6 +250,16 @@ static func _bounds(model: Node3D) -> AABB:
 		out = box if first else out.merge(box)
 		first = false
 	return out
+
+
+# Files a structure placed some other way (game_session's _add_building)
+# among the parent's footprints, for the radar.
+static func add_footprint(parent: Node, node: Node3D) -> void:
+	var footprint := _footprint(node, _bounds(node))
+	if not footprint.is_empty():
+		var footprints: Array = parent.get_meta(FOOTPRINTS, [])
+		footprints.append(footprint)
+		parent.set_meta(FOOTPRINTS, footprints)
 
 
 # Its outline on the ground (game x z, as placed), or empty for a prop.
