@@ -603,7 +603,7 @@ void test_marks_modules_and_dyes() {
         // The DH-17 is a blueprint (Coronet's quartermaster sells it).
         const ItemInstance dh17_blueprint = store.grant_item({0, smith.id, "bp_wp_pistol_dh17"});
         store.save_reputation(smith.id, {{town_reputation_key("coronet"), 3000},     // Friendly with Coronet
-                                         {town_reputation_key("mos_taike"), 3000}}); // and Mos Taike
+                                         {town_reputation_key("mos_taike"), 42000}}); // Exalted with Mos Taike
 
         net::LoopbackHub links;
         net::Endpoint server_ep{1, 1}, client_ep{2, 1};
@@ -677,6 +677,8 @@ void test_marks_modules_and_dyes() {
         run(0.4);
         CHECK(owned(jawa.id).empty());
         server.set_quartermasters({{"Mos Taike Quartermaster", "neutral", {0, 0, 0}, 6, "mos_taike", "Mos Taike"}});
+        server.award_credits(client.entity_id(), jawa_cost);
+        run(0.3);
         const int64_t cr2 = client.player_status().credits;
         client.buy_item(jawa.id, false);
         run(0.4);
