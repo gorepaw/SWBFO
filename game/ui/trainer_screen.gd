@@ -138,7 +138,7 @@ func _paint() -> void:
 		text("gamefont_tiny", "Scroll for more (row %d of %d)" % [_scroll + 1, _rows.size()],
 				Vector2(box.get_center().x, box.end.y - 22 * u), "Center", DIM)
 	if feedback != "":
-		text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 44 * u), "Center", ACCENT)
+		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 44 * u), "Center", ACCENT, box.size.x - 24 * u)
 
 
 const OR_GAP := 44.0  # units between a level's two perks, for the OR

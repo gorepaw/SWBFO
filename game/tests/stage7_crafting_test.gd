@@ -172,7 +172,9 @@ func _process(delta: float) -> bool:
 					_cleanup(1)
 				return false
 			var hub_ui: Node = _session.get("_hub_ui")
-			assert(hub_ui.toggle_workbench(client), "workbench did not open")
+			# The Material Vault: the inventory's second page (the B screen's gone).
+			assert(hub_ui.toggle_inventory(client), "inventory did not open")
+			(hub_ui.get("_inv_screen") as Object).emit_signal("vault_requested")
 			var wb: Object = hub_ui.get("_workbench_screen")
 			assert(wb.visible and (wb.materials as Array).size() >= 1 and (wb.presets as Array).size() >= 1)
 			print("Stage 7 Mos Eisley crafting: OK (%d materials, %d presets)" % [

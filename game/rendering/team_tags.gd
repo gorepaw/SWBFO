@@ -26,6 +26,8 @@ const SIZE_PER_METER := 0.018  # its width, per meter away, so it reads at range
 const MIN_SIZE := 0.3          # m
 const MAX_SIZE := 1.4
 const RAYS_PER_FRAME := 8
+const BLOCK_SLACK := 2.5       # m: a hit this near the icon is what it stands over, not in the way
+const BLOCK_OVER := 1.2        # m over the icon the second line goes
 const FADE := 8.0              # per second, seen <-> blocked
 const SWAY := 0.5              # radians either way it turns from facing the camera
 const SWAY_RATE := 0.35        # turns a second
@@ -102,12 +104,14 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		_next = 0
 	var eye := camera.global_position
 	# A few rays a frame: is the map between the camera and the hologram?
-	for i in mini(RAYS_PER_FRAME, _order.size()):
+	# (More a frame when there are many: a city's hundreds of icons each
+	# looked at about twice a second.)
+	for i in mini(maxi(RAYS_PER_FRAME, _order.size() / 30), _order.size()):
 		_next = (_next + 1) % _order.size()
 		var tag: Dictionary = _tags[_order[_next]]
 		var pivot: Node3D = tag["pivot"]
 		if pivot.is_inside_tree():
-			tag["blocked"] = float(raycast.call(eye, pivot.global_position)) >= 0.0
+			tag["blocked"] = _blocked(raycast, eye, pivot.global_position)
 	var flicker := 0.85 + 0.15 * sin(_time * 23.0) * sin(_time * 7.0)
 	for id: int in _tags:
 		var tag: Dictionary = _tags[id]
@@ -140,6 +144,22 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		var facing := atan2(to_camera.x, to_camera.y) + SWAY * sin(_time * SWAY_RATE * TAU + id)
 		var size := clampf(at.distance_to(eye) * SIZE_PER_METER, MIN_SIZE, MAX_SIZE) * float(tag.get("scale", 1.0))
 		pivot.global_basis = Basis(Vector3.UP, facing).scaled(Vector3.ONE * size / _width(tag))
+
+
+# Whether something really stands between the camera and an icon. Far off,
+# the line to it runs nearly level a couple of metres up and grazed every
+# dune, step and awning edge on the way, so icons greyed with distance alone:
+# now a hit within BLOCK_SLACK of the icon doesn't count (what it's over), and
+# it's hidden only when a line to just over it is blocked too.
+func _blocked(raycast: Callable, eye: Vector3, at: Vector3) -> bool:
+	var length := eye.distance_to(at)
+	if length <= 0.01:
+		return false
+	var t := float(raycast.call(eye, at))
+	if t < 0.0 or (1.0 - t) * length < BLOCK_SLACK:
+		return false
+	var over := float(raycast.call(eye, at + Vector3.UP * BLOCK_OVER))
+	return over >= 0.0 and (1.0 - over) * length >= BLOCK_SLACK
 
 
 func _width(tag: Dictionary) -> float:

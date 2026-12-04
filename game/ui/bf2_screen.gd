@@ -13,6 +13,7 @@ const ACCENT := Color(1.0, 0.8, 0.35)
 
 var art: RefCounted
 var u := 1.0              # pixels per unit (screen height / 600)
+var dock_left := false    # placed() boxes against the left edge (room for the chat at the right)
 var _regions: Array = []  # [{rect, id}] painted this frame
 var _hover := ""
 var _pressed := ""        # held since a press (sliders drag)
@@ -60,6 +61,34 @@ func text(font: String, value: String, at: Vector2, align := "Left", color := TE
 	art.draw_text(self, font, value, at, u * scale, align, color, true)
 
 
+# A notice (a screen's feedback line) wrapped to `max_width` pixels (the
+# box's width by default), its last line at `at` and the rest above it: a
+# long one ran off the screen's edges.
+func feedback_text(font: String, value: String, at: Vector2, align := "Center", color := ACCENT,
+		max_width := -1.0) -> void:
+	var width := max_width if max_width > 0.0 else size.x - 40.0 * u
+	if align == "Center":
+		width = minf(width, 2.0 * minf(at.x, size.x - at.x) - 16.0 * u)
+	else:
+		width = minf(width, size.x - at.x - 16.0 * u)
+	var lines := PackedStringArray()
+	var line := ""
+	for word in value.split(" ", false):
+		var candidate := word if line == "" else line + " " + word
+		if line != "" and art.text_width(font, candidate, u) > width:
+			lines.append(line)
+			line = word
+		else:
+			line = candidate
+	if line != "":
+		lines.append(line)
+	var lh: float = art.line_height(font, u) + 2.0 * u
+	var y := at.y - (lines.size() - 1) * lh
+	for l in lines:
+		text(font, l, Vector2(at.x, y), align, color)
+		y += lh
+
+
 # `value`, cut short with ".." if it's wider than `max_width` pixels.
 func fit_text(font: String, value: String, max_width: float, scale := 1.0) -> String:
 	if art == null or art.text_width(font, value, u * scale) <= max_width:
@@ -75,6 +104,15 @@ func frame(rect: Rect2, style := "border_3_pieces", tint := Color.WHITE) -> void
 
 
 # A centered rectangle `w` x `h` units, offset by `offset` units.
+# A box as centered() places it, or against the screen's left edge while
+# dock_left (a gambling table beside the chat, docked at the right).
+func placed(w: float, h: float, offset := Vector2.ZERO) -> Rect2:
+	var r := centered(w, h, offset)
+	if dock_left:
+		r.position.x = 14.0 * u
+	return r
+
+
 func centered(w: float, h: float, offset := Vector2.ZERO) -> Rect2:
 	var s := Vector2(w, h) * u
 	return Rect2((size - s) * 0.5 + offset * u, s)

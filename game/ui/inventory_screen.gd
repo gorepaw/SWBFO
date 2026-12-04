@@ -11,6 +11,7 @@ signal loadout_saved(slot_index: int, loadout: Dictionary)
 signal loadout_activated(slot_index: int)
 signal item_destroyed(item_id: int)
 signal item_used(item_id: int)
+signal vault_requested  # its Material Vault page
 signal closed
 
 const GEAR_SLOTS := [
@@ -354,7 +355,8 @@ func _paint() -> void:
 			"Active" if _edit_slot == active_loadout_idx else "Activate Loadout",
 			"activate", false, false, _edit_slot != active_loadout_idx)
 	text("gamefont_small", "%d FP  |  %d Cr  |  %d XP" % [faction_points, credits, experience],
-			Vector2(box.end.x - 120 * u, y + 6 * u), "Right", ACCENT)
+			Vector2(box.end.x - 8 * u, box.position.y - 22 * u), "Right", ACCENT)
+	button(Rect2(box.end.x - 254 * u, y, 142 * u, 28 * u), "Material Vault", "vault")
 	button(Rect2(box.end.x - 104 * u, y, 88 * u, 28 * u), "Close", "close", false, true)
 
 	var left := Rect2(x, y + 38 * u, 468 * u, box.size.y - 62 * u)
@@ -533,8 +535,12 @@ func _paint_inventory(box: Rect2) -> void:
 			sub_txt = "Junk | Sell: %d Cr" % int(def.get("sell_value", 0))
 		elif kind == "supply" and str(def.get("teaches", "")) != "":
 			sub_txt = "Blueprint | Use to learn its schematic"
-		elif kind == "supply":
+		elif kind == "supply" and str(def.get("id", "")) == "rescue_beacon":
+			sub_txt = "Teleport | To your clone bay (10 min recharge)"
+		elif kind == "supply" and float(def.get("heal_amount", 0.0)) > 0.0:
 			sub_txt = "Supply | +%d HP" % roundi(float(def.get("heal_amount", 0.0)))
+		elif kind == "supply":
+			sub_txt = "Supply"
 		elif kind == "ammo":
 			var cap := 99 if str(def.get("ammo_class", "")) == "heavy" else 999
 			sub_txt = "Ammo | %d / %d rounds %s" % [int(inst.get("quantity", 1)), cap, used_in]
@@ -557,6 +563,10 @@ func _paint_inventory(box: Rect2) -> void:
 				"Confirm Destroy" if confirming else "Destroy Item", "destroy", confirming, confirming)
 		var sel_inst := _inst_by_id(_selected_item_id)
 		var sel_def: Dictionary = _def_by_id.get(str(sel_inst.get("def_id", "")), {})
+		var in_loadouts := _loadout_badges(_selected_item_id).strip_edges()
+		if confirming and in_loadouts != "":
+			text("gamefont_tiny", "In a loadout %s: destroying it takes it out" % in_loadouts,
+					Vector2(x, foot_y - 16 * u), "Left", Color(1.0, 0.6, 0.35))
 		if str(sel_def.get("kind", "")) == "supply":
 			button(Rect2(x + 142 * u, foot_y, 112 * u, 26 * u), "Use Supply", "use_supply")
 		elif str(sel_def.get("kind", "")) == "vehicle":
@@ -733,5 +743,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 			_selected_item_id = 0
 		else:
 			_confirm_destroy_id = _selected_item_id
+	elif id == "vault":
+		vault_requested.emit()
 	elif id == "close":
 		closed.emit()

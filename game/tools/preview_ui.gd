@@ -127,11 +127,17 @@ func _next() -> void:
 			"in_queue": 3, "leave_key": "X"} if shot == "hub" else {}
 	_hub.notice = "Victory at Endor: 12 kills, 1 death, 3 captures" if shot == "back" else ""
 	_hub.notice_alpha = 1.0
+	# The left rail's notices beside a level-up banner in the middle.
+	_hub.feed = [{"text": "You have learned Rifleman: Steady Aim and a much longer notice that wraps", "alpha": 1.0},
+			{"text": "Mission accepted", "alpha": 0.7}] if shot == "quests" else []
+	_hub.level_up = {"title": "PROFESSION LEVEL UP", "detail": "Rifleman reached level 5: a new perk tier is open",
+			"alpha": 1.0} if shot == "quests" else {}
 	for control: Control in [_hud, _spawn, _scores, _pause, _terminal, _hub, _quests]:
 		control.queue_redraw()
 
 
 func _sample_hud() -> void:
+	_hud.shield_fraction = 0.8  # wearing a Deflector Shield
 	var b := _hud.bindings
 	b["player1.weaponsEnable"] = true
 	b["player1.weapon1.reticule.position"] = true

@@ -706,6 +706,26 @@ void WorldPopulation::update_bandits(double now) {
     const double dt = std::clamp(now - last_update_, 0.0, 0.25);
 
     const std::vector<PlayerPos>& players = players_;
+    // How long a hit (to it or its camp) keeps a bandit hitting back.
+    constexpr double retaliate_seconds = 20.0;
+    // Its campmates near `from` (the camp's whole spread and then some: a
+    // sniper's shot at one is heard across the camp) turn on `attacker`.
+    const auto alert_camp = [&](size_t camp, uint32_t self, Vec3 from, uint32_t attacker) {
+        const double reach = std::max(30.0, camp_states_[camp].radius + 40.0);
+        for (const size_t i : camp_states_[camp].mobs) {
+            BanditMob& mate = bandits_[i];
+            if (mate.entity == self || mate.dormant || mate.gone) continue;
+            if (const auto mi = server_.npc_info(mate.entity);
+                mi && mi->life == Life::alive && horiz_dist(mi->state.position, from) <= reach) {
+                mate.retaliating_until = now + retaliate_seconds;
+                if (mate.target == 0 || mate.returning) {
+                    mate.target = attacker;
+                    mate.lost_target_at = 0;
+                    mate.returning = false;
+                }
+            }
+        }
+    };
 
     for (BanditMob& mob : bandits_) {
         if (mob.dormant) continue;
@@ -720,6 +740,10 @@ void WorldPopulation::update_bandits(double now) {
                 mob.target = 0;
                 mob.returning = false;
                 mob.brain.reset();
+                // Killed (one sniper shot does it): the camp sees its dead.
+                if (info->last_attacker != 0 && server_.alive(info->last_attacker)) {
+                    alert_camp(mob.camp, mob.entity, info->state.position, info->last_attacker);
+                }
             }
             if (!mob.corpse_hidden && now - mob.dead_since >= corpse_visible_seconds) {
                 server_.set_npc_hidden(mob.entity, true);
@@ -745,6 +769,17 @@ void WorldPopulation::update_bandits(double now) {
         MoveInput input;
         input.yaw = info->state.yaw;
 
+        if (info->last_damaged_tick != mob.last_seen_damage_tick && info->last_attacker != 0) {
+            mob.last_seen_damage_tick = info->last_damaged_tick;
+            mob.target = info->last_attacker;
+            mob.lost_target_at = 0;
+            mob.retaliating_until = now + retaliate_seconds;
+            if (mob.returning) {
+                mob.returning = false;  // (hit on the way home: it turns back)
+            }
+            alert_camp(mob.camp, mob.entity, pos, info->last_attacker);
+        }
+
         if (mob.returning) {
             server_.heal_npc(mob.entity, arch.health * 0.2 * dt);
             if (horiz_dist(pos, mob.home) <= 4.0) {
@@ -762,21 +797,6 @@ void WorldPopulation::update_bandits(double now) {
             }
         }
 
-        if (info->last_damaged_tick != mob.last_seen_damage_tick && info->last_attacker != 0) {
-            mob.last_seen_damage_tick = info->last_damaged_tick;
-            mob.target = info->last_attacker;
-            mob.lost_target_at = 0;
-            // Alert campmates within 30 m
-            for (BanditMob& mate : bandits_) {
-                if (mate.camp == mob.camp && mate.entity != mob.entity && !mate.returning && mate.target == 0) {
-                    if (const auto mi = server_.npc_info(mate.entity);
-                        mi && mi->life == Life::alive && horiz_dist(mi->state.position, pos) <= 30.0) {
-                        mate.target = info->last_attacker;
-                    }
-                }
-            }
-        }
-
         if (mob.target == 0) {
             double best = arch.aggro_radius;
             for (const PlayerPos& p : players) {
@@ -790,7 +810,12 @@ void WorldPopulation::update_bandits(double now) {
             }
         }
 
-        if (horiz_dist(pos, camp_states_[mob.camp].center) > arch.leash_radius) {
+        // Past the leash it goes home, unless it's hitting back: then it holds
+        // at the leash's edge (up to 15 m past it) and fights from there.
+        const Vec3 camp_center = camp_states_[mob.camp].center;
+        const double from_camp = horiz_dist(pos, camp_center);
+        const bool retaliating = mob.target != 0 && now < mob.retaliating_until;
+        if (from_camp > arch.leash_radius + (retaliating ? 15.0 : 0.0)) {
             mob.returning = true;
             mob.target = 0;
             mob.brain.reset();
@@ -822,9 +847,31 @@ void WorldPopulation::update_bandits(double now) {
             }
             CharacterStats stats;
             stats.max_health = arch.health;
+            // Hitting back, it shoots from as far as its target is (to 120 m;
+            // its aim error spreads the shots the further it is).
+            BotSkill skill = arch.skill;
+            if (retaliating) {
+                skill.fire_range = std::max(skill.fire_range,
+                                            std::min(120.0, (target_st->position - pos).length() + 5.0));
+            }
             input = mob.brain.step_combat(info->state, info->health / std::max(1.0, info->max_health), mob.loadout,
                                           stats, mob.target, target_st->position, target_st->velocity, world_, nav_,
-                                          arch.skill, now, rng_);
+                                          skill, now, rng_);
+            // At the leash's edge: no further out (it keeps aiming and firing).
+            if (from_camp > arch.leash_radius - 3.0) {
+                const double s = std::sin(double(input.yaw)), c = std::cos(double(input.yaw));
+                const Vec3 fwd{-s, 0, -c}, right{c, 0, -s};
+                Vec3 move = fwd * (input.forward / 127.0) + right * (input.right / 127.0);
+                Vec3 out{pos.x - camp_center.x, 0, pos.z - camp_center.z};
+                if (out.length() > 1e-3) {
+                    out = out * (1.0 / out.length());
+                    const double outward = move.dot(out);
+                    if (outward > 0) move = move - out * outward;
+                    if (from_camp > arch.leash_radius) move = move - out * 0.5;  // (past it: back in)
+                }
+                input.forward = int8_t(std::lround(std::clamp(move.dot(fwd), -1.0, 1.0) * 127.0));
+                input.right = int8_t(std::lround(std::clamp(move.dot(right), -1.0, 1.0) * 127.0));
+            }
             server_.steer_npc(mob.entity, input);
             continue;
         }

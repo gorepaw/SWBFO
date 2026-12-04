@@ -372,10 +372,11 @@ func add_feed_line(line: String) -> void:
 		_feed_lines.remove_at(0)
 
 
-func set_scope_visible(vis: bool, weapon_name: String) -> void:
+func set_scope_visible(vis: bool, weapon_name: String, range_m := -1.0) -> void:
 	if _scope != null:
 		_scope.visible = vis
 		_scope.side = weapon_name.substr(0, 3)
+		_scope.range_m = range_m
 
 
 func is_choosing_spawn(client: Object) -> bool:
@@ -690,11 +691,15 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 				else:
 					b["player1.weapon1.totalAmmoBullets"] = "%d/%d" % [own["rounds"], own["reserve"]]
 			elif str(weapon.get("projectile", "")) == "melee":
-				b["player1.weapon1.totalAmmoBullets"] = "MELEE"
-				b["player1.weapon1.ammoInfinite"] = true
+				b["player1.weapon1.ammoInfinite"] = true  # (no "MELEE" over it: the icon says it)
 			else:
+				# On heat: plain ammo's unlimited (the infinity icon); an equipped
+				# special ammo's stack is counted down instead.
 				b["player1.weapon1.heat"] = clampf(float(own["heat"]), 0.0, 1.0)
-				b["player1.weapon1.ammoInfinite"] = true
+				if int(own.get("reserve", -1)) >= 0:
+					b["player1.weapon1.totalAmmoBullets"] = str(own["reserve"])
+				else:
+					b["player1.weapon1.ammoInfinite"] = true
 		# Driving something with two weapons (a starfighter's cannons and
 		# torpedoes): both always on the HUD, each its own panel, not one
 		# swapping into the other while the secondary's button is held.

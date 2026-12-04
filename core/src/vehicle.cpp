@@ -531,12 +531,45 @@ void simulate_vehicle(MoveState& state, const MoveInput& input, const World& wor
     const double feet = before.position.y - vehicle.altitude;
     World::Ground ground = world.support_at(position.x, position.z, feet, vehicle.step_up);
     // Ground too steep to climb (ASSUMPTION: as a soldier's, 55 degrees):
-    // it stays put across it.
-    if (!ground.on_floor && ground.height > feet + 0.05 && ground.normal.y < std::cos(55 * degrees)) {
-        position.x = before.position.x;
-        position.z = before.position.z;
-        velocity.x = velocity.z = 0;
-        ground = world.support_at(position.x, position.z, feet, vehicle.step_up);
+    // it slides along the face (the part of its move up the slope taken
+    // out), and stays put only if that's steep too. (It used to stop dead,
+    // and at speed every steep lip of a dune or rock caught it.)
+    const auto too_steep = [&](const World::Ground& g) {
+        return !g.on_floor && g.height > feet + 0.05 && g.normal.y < std::cos(55 * degrees);
+    };
+    if (too_steep(ground)) {
+        Vec3 downhill{ground.normal.x, 0, ground.normal.z};
+        const double len = downhill.length();
+        bool slid = false;
+        if (len > 1e-6) {
+            downhill = downhill * (1.0 / len);
+            Vec3 move{position.x - before.position.x, 0, position.z - before.position.z};
+            const double into = move.dot(downhill);
+            if (into < 0) {
+                move = move - downhill * into;
+                Vec3 along_face = world.clamp(before.position + move);
+                along_face = world.resolve_walls(before.position, along_face, vehicle.radius(), vehicle.height(),
+                                                 vehicle.step_up, velocity, blocks_vehicles);
+                const World::Ground g = world.support_at(along_face.x, along_face.z, feet, vehicle.step_up);
+                if (!too_steep(g)) {
+                    position.x = along_face.x;
+                    position.z = along_face.z;
+                    ground = g;
+                    const double v_into = velocity.x * downhill.x + velocity.z * downhill.z;
+                    if (v_into < 0) {
+                        velocity.x -= downhill.x * v_into;
+                        velocity.z -= downhill.z * v_into;
+                    }
+                    slid = true;
+                }
+            }
+        }
+        if (!slid) {
+            position.x = before.position.x;
+            position.z = before.position.z;
+            velocity.x = velocity.z = 0;
+            ground = world.support_at(position.x, position.z, feet, vehicle.step_up);
+        }
     }
     // Over deep water, it hovers over the surface (not a swimmer's depth).
     const double ride = ground.height + (ground.water ? World::swim_depth : 0.0) + vehicle.altitude;

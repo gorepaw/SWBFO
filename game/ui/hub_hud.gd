@@ -7,6 +7,8 @@ extends "res://ui/bf2_screen.gd"
 const TOOLTIP_COLOR := Color8(192, 224, 224)  # Battlefront's tooltip box's
 const VICTORY := Color(0.4, 0.65, 1.0)
 const DEFEAT := Color(1.0, 0.35, 0.3)
+const RAIL_GAP := 6.0      # between the left rail's boxes (and under the loadout box)
+const NOTICE_MAX_W := 520.0  # the middle notice's widest (it was 680: it met the left rail)
 
 # Set by the game before each redraw:
 var tooltip := ""     # e.g. "Press E to use the War Terminal"; empty: none
@@ -114,16 +116,45 @@ func _paint_tracker() -> void:
 # A comm message, at the left under the loadout box: an incoming
 # transmission, who it's from, and what they say.
 func _comm_rect() -> Rect2:
-	var lines := _wrap_line(str(comm.get("text", "")), 316 * u)
+	var w := _rail_width()
+	var lines := _wrap_line(str(comm.get("text", "")), w - 24 * u)
 	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
-	return Rect2(Vector2(14, 122) * u, Vector2(340 * u, 50 * u + lines.size() * lh))  # (down from 82: it met what else is at the top left)
+	return Rect2(Vector2(14 * u, _rail_top()), Vector2(w, 50 * u + lines.size() * lh))
+
+
+# The left rail (comm window, then the notices) starts under the loadout box
+# at the gap the notices keep between themselves.
+func _rail_top() -> float:
+	return (14 + 56 + RAIL_GAP) * u
+
+
+# The left rail's width: 340 at most, and never into what's in the middle
+# (the queue, a notice, a level-up banner), RAIL_GAP short of it.
+func _rail_width() -> float:
+	var middle := size.x
+	if not queue.is_empty():
+		middle = minf(middle, size.x * 0.5 - 170 * u)
+	if notice != "" and notice_alpha > 0:
+		middle = minf(middle, (size.x - _notice_width()) * 0.5 - 20 * u)  # (its box's padding)
+	if not level_up.is_empty() and float(level_up.get("alpha", 0.0)) > 0.0:
+		middle = minf(middle, (size.x - _level_up_width()) * 0.5)
+	return clampf(middle - RAIL_GAP * 2 * u - 14 * u, 160 * u, 340 * u)
+
+
+# How wide the middle's notice and level-up banner are drawn.
+func _notice_width() -> float:
+	return minf(size.x - 80 * u, NOTICE_MAX_W * u)
+
+
+func _level_up_width() -> float:
+	return minf(size.x - 100 * u, 460 * u)
 
 
 func _paint_comm() -> void:
 	var alpha := clampf(float(comm.get("alpha", 0.0)), 0.0, 1.0)
-	var lines := _wrap_line(str(comm.get("text", "")), 316 * u)
-	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
 	var box := _comm_rect()
+	var lines := _wrap_line(str(comm.get("text", "")), box.size.x - 24 * u)
+	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
 	frame(box, "border_3_pieces", Color(1, 1, 1, alpha))
 	var waiting := int(comm.get("waiting", 0))
 	text("gamefont_tiny", "Incoming transmission" + ("  (+%d)" % waiting if waiting > 0 else ""),
@@ -140,25 +171,26 @@ func _paint_comm() -> void:
 # The notices, a box each in the comm window's frame, under it (or where it
 # would be), oldest at the top; each fades as it goes.
 func _paint_feed() -> void:
-	var y := 122 * u
+	var y := _rail_top()
 	if not comm.is_empty() and float(comm.get("alpha", 0.0)) > 0.0:
-		y = _comm_rect().end.y + 8 * u
+		y = _comm_rect().end.y + RAIL_GAP * u
+	var rail_w := _rail_width()
 	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
 	for f: Dictionary in feed:
 		var alpha := clampf(float(f.get("alpha", 1.0)), 0.0, 1.0)
-		var lines := _wrap_line(str(f.get("text", "")), 316 * u)
+		var lines := _wrap_line(str(f.get("text", "")), rail_w - 24 * u)
 		# As wide as its longest line (a short notice gets a short box), at
 		# most the comm window's width.
 		var widest := 0.0
 		for line in lines:
 			widest = maxf(widest, art.text_width("gamefont_tiny", line, u))
-		var box := Rect2(Vector2(14 * u, y), Vector2(minf(340 * u, widest + 26 * u), 16 * u + lines.size() * lh))
+		var box := Rect2(Vector2(14 * u, y), Vector2(minf(rail_w, widest + 26 * u), 16 * u + lines.size() * lh))
 		frame(box, "border_3_pieces", Color(1, 1, 1, alpha))
 		var ty := y + 8 * u
 		for line in lines:
 			text("gamefont_tiny", line, Vector2(box.position.x + 12 * u, ty), "Left", Color(TEXT, alpha))
 			ty += lh
-		y = box.end.y + 6 * u
+		y = box.end.y + RAIL_GAP * u
 
 
 # What you just earned, rising from right of the crosshair and fading;
@@ -255,7 +287,7 @@ func _paint_notice() -> void:
 		if notice.begins_with(outcome + " "):
 			headline = outcome
 			detail = notice.substr(outcome.length() + 1).trim_prefix("at ")
-	var max_w := minf(size.x - 80 * u, 680 * u)
+	var max_w := _notice_width()
 	if detail == "" and art.text_width("gamefont_large", headline, u) > max_w:
 		var lines := _wrap_line(headline, max_w, "gamefont_small")
 		var top_w := size.y * 0.22
@@ -285,7 +317,7 @@ func _paint_level_up() -> void:
 	var alpha := clampf(float(level_up.get("alpha", 0.0)), 0.0, 1.0)
 	var title_txt := str(level_up.get("title", "PROFESSION LEVEL UP"))
 	var detail_txt := str(level_up.get("detail", ""))
-	var max_w := minf(size.x - 100 * u, 460 * u)
+	var max_w := _level_up_width()
 	var lines := _wrap_line(detail_txt, max_w - 28 * u, "gamefont_small")
 	var lh: float = art.line_height("gamefont_small", u) + 2 * u
 	var box_h := (44 + maxi(1, lines.size()) * 20) * u

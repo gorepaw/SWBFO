@@ -19,7 +19,8 @@ const ROWS := 10
 var title := "Galactic Bazaar"
 var spec := {}           # SwbfoClient.get_specialist()
 var items: Array = []    # what you carry
-var equipped := {}       # item id -> true, for what's in a loadout (can't be listed)
+var equipped := {}       # item id -> true, for what's in a loadout (listed only once confirmed)
+var _confirm_list := -1  # the item in a loadout whose listing waits on a second click
 var catalog: Array = []
 var credits := 0
 var merchant_level := 0
@@ -158,7 +159,7 @@ func _paint() -> void:
 	ry += 24 * u
 	var listable: Array = []
 	for item: Dictionary in items:
-		if not equipped.has(int(item["id"])):
+		if str(item.get("def_id", "")) != "rescue_beacon":
 			listable.append(item)
 	_scroll_right = clampi(_scroll_right, 0, maxi(0, listable.size() - 5))
 	for i in mini(5, listable.size() - _scroll_right):
@@ -168,13 +169,17 @@ func _paint() -> void:
 		draw_rect(rect, Color(0.2, 0.25, 0.35, 0.6) if iid == _selected or _hover == "pick:%d" % iid else Color(0.1, 0.13, 0.18, 0.4))
 		text("gamefont_tiny", _name(str(item["def_id"]), str(item.get("custom_name", "")), int(item.get("mark", 0))), Vector2(rect.position.x + 8 * u, ry + 6 * u),
 				"Left", ACCENT if iid == _selected else TEXT)
+		if equipped.has(iid):
+			text("gamefont_tiny", "in a loadout", Vector2(rect.end.x - 8 * u, ry + 6 * u), "Right", DIM)
 		region(rect, "pick:%d" % iid)
 		ry += 28 * u
 	_price.position = Vector2(rx, box.end.y - 70 * u)
 	_price.size = Vector2(half - 130 * u, 26 * u)
-	button(Rect2(rx + half - 120 * u, box.end.y - 70 * u, 120 * u, 26 * u), "List it", "list", false, false, _selected >= 0)
+	var confirming := _confirm_list >= 0 and _confirm_list == _selected
+	button(Rect2(rx + half - 120 * u, box.end.y - 70 * u, 120 * u, 26 * u), "Confirm List" if confirming else "List it",
+			"list", confirming, false, _selected >= 0)
 	if feedback != "":
-		text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT)
+		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT, box.size.x - 24 * u)
 
 
 func _on_click(id: String, _at: Vector2) -> void:
@@ -189,11 +194,18 @@ func _on_click(id: String, _at: Vector2) -> void:
 		request.emit(CANCEL, "", 0, Vector3.ZERO, int(id.substr(7)), 0, "")
 	elif id.begins_with("pick:"):
 		_selected = int(id.substr(5))
+		_confirm_list = -1
 	elif id == "list":
 		var price := int(_price.text.strip_edges())
 		if price <= 0:
 			feedback = "Set a price first"
+		elif equipped.has(_selected) and _confirm_list != _selected:
+			# In a loadout: warn, and list it on a second click.
+			_confirm_list = _selected
+			feedback = "That's in a loadout: listing it takes it out of your loadouts. Click Confirm List."
 		else:
-			request.emit(LIST, "", 0, Vector3.ZERO, price, _selected, "")
+			request.emit(LIST, "", 0, Vector3.ZERO, price, _selected,
+					"from_loadout" if equipped.has(_selected) else "")
 			_selected = -1
+			_confirm_list = -1
 	queue_redraw()

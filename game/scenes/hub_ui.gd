@@ -116,6 +116,9 @@ var _recruiters_added := false
 var _corpse_nodes: Dictionary = {}  # corpse_entity -> {icon (its loot beam), color}
 var _catalog_by_id: Dictionary = {}  # item id -> catalog entry (for loot beams' colors)
 var _holograms: TeamTags      # holograms over the world's people and places (null: no insignia exported)
+# (id) -> float: how tall a creature's or bandit's model is drawn (0: not known); set by the game.
+var model_top: Callable
+var _inv_client: Object  # the client the inventory last opened for (its vault page syncs from it)
 var _holograms_looked := false
 var _holo_anchors := {}       # place key -> Node3D standing where it is
 var _over_roofs := {}         # place key -> its hologram's height over a building's roof (cloning)
@@ -201,6 +204,11 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_inv_screen.item_destroyed.connect(func(iid: int) -> void: item_destroyed.emit(iid))
 	_inv_screen.item_used.connect(func(iid: int) -> void: item_used.emit(iid))
 	_inv_screen.closed.connect(close_all_screens)
+	_inv_screen.vault_requested.connect(func() -> void:
+		if _inv_client != null:
+			close_all_screens()
+			_sync_screen_data(_inv_client)
+			_workbench_screen.open_vault())
 	layer.add_child(_inv_screen)
 
 	_loot_screen = LootScreen.new(art)
@@ -253,6 +261,11 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_workbench_screen.preset_deleted.connect(func(pname: String) -> void: preset_deleted.emit(pname))
 	_workbench_screen.item_salvaged.connect(func(iid: int) -> void: item_salvaged.emit(iid))
 	_workbench_screen.closed.connect(close_all_screens)
+	_workbench_screen.inventory_requested.connect(func() -> void:
+		if _inv_client != null:
+			close_all_screens()
+			_sync_screen_data(_inv_client)
+			_inv_screen.open_screen())
 	layer.add_child(_workbench_screen)
 
 	_map_screen = WorldMapScreen.new(art)
@@ -373,6 +386,21 @@ func has_ui() -> bool:
 	return _terminal_screen != null
 
 
+# A slot machine, roulette wheel or Sabacc table is open (the chat docks
+# beside it, and Enter talks).
+func is_gambling_open() -> bool:
+	return (_slot_screen != null and _slot_screen.visible) \
+			or (_roulette_screen != null and _roulette_screen.visible) \
+			or (_sabacc_screen != null and _sabacc_screen.visible)
+
+
+func set_gambling_docked(docked: bool) -> void:
+	for screen: Control in [_slot_screen, _roulette_screen, _sabacc_screen]:
+		if screen != null and screen.get("dock_left") != docked:
+			screen.set("dock_left", docked)
+			screen.queue_redraw()
+
+
 func is_terminal_open() -> bool:
 	return is_any_screen_open()
 
@@ -425,7 +453,12 @@ func try_open_terminal(client: Object) -> bool:
 	# (Or the one whose shop or service you're aiming at: the junk dealer.)
 	var person: Dictionary = picks["npc"] if aimed == "npc" or _same_spot(picks["npc"], picks.get(aimed, {})) else {}
 	if not person.is_empty():
+		# A turn-in waiting with them: this press hands it in, and that's all
+		# (talking to them, their offers or shop, takes another press).
+		var turning_in := _giver_state(client.get_quests(), str(person["name"])) == GIVER_TURNIN
 		client.talk_to(int(person["entity"]))
+		if turning_in:
+			return false
 	if _terminal_screen != null and aimed == "recruiter":
 		_terminal_screen.visible = true
 		return true
@@ -664,6 +697,7 @@ func toggle_inventory(client: Object) -> bool:
 		close_all_screens()
 		return false
 	close_all_screens()
+	_inv_client = client
 	_sync_screen_data(client)
 	_inv_screen.open_screen()
 	return true
@@ -738,24 +772,6 @@ func map_towns(client: Object) -> Array:
 	for name: String in sums:
 		out.append({"name": name, "position": sums[name][0] / float(sums[name][1])})
 	return out
-
-
-func toggle_workbench(client: Object) -> bool:
-	if _workbench_screen == null or client == null or not client.is_spawned():
-		return false
-	if _workbench_screen.visible:
-		close_all_screens()
-		return false
-	close_all_screens()
-	_sync_screen_data(client)
-	# At a station, its own; elsewhere the vault, orders and salvage, and the
-	# schematics to look over (made only at their stations).
-	var wb := at_workbench(client)
-	if wb.is_empty():
-		_workbench_screen.open_screen("none", "Workbench")
-	else:
-		_workbench_screen.open_screen(str(wb.get("kind", "general")), str(wb.get("name", "Workbench")))
-	return true
 
 
 func toggle_scanner() -> bool:
@@ -1382,7 +1398,10 @@ func _update_objective_markers(client: Object) -> void:
 		if kind < 2 or not bool(r["alive"]) or (r["position"] as Vector3).distance_to(own) > MARKER_RANGE:
 			continue
 		var at: Vector3 = r["position"]
-		var height := 1.0 + float(r.get("max_health", 100.0)) / 400.0 + (0.9 if kind == 3 else 0.0)
+		# Over its drawn model's top (the game's measure of it), else a guess
+		# by its health (an eopie's chevron was down in its body).
+		var top := float(model_top.call(int(r["id"]))) if model_top.is_valid() else 0.0
+		var height := top + 0.6 if top > 0.3 else 1.0 + float(r.get("max_health", 100.0)) / 400.0 + (0.9 if kind == 3 else 0.0)
 		if field_marked.has(int(r["id"])):
 			continue
 		var key := "m%d" % int(r["id"])

@@ -50,6 +50,14 @@ const CROUCH_CAMERA_DROP := 0.5
 const CROUCH_CAMERA_RATE := 6.0
 const ZOOM_RATE := 12.0
 const AIM_DISTANCE := 40.0
+const MELEE_HIT_DIR := "res://imported_assets/audio/swg"
+# What a melee weapon's name or model says -> its hit sound (else a blade's).
+const MELEE_HIT_SOUNDS := [
+	["knuckler", "wep_knuckler_hit_flesh.wav"],
+	["baton,club,mace,staff,stick,lance,blunt,hammer", "wep_blunt_vibro_hit_flesh.wav"],
+	["knife,dagger,survival,ryyk", "wep_sm_blade_hit_flesh.wav"],
+	["unarmed,fist,brawl", "pl_punch_lt_hit_flesh.wav"],
+]
 # Riding (_reticle_point): the farthest the reticle's point is looked for, m;
 # how near its line a soldier is under it; and gravity (m/s^2) for a shell's arc.
 const RETICLE_REACH := 400.0
@@ -369,6 +377,15 @@ func step_frame(delta: float) -> void:
 	if _chat != null and _client != null:
 		_chat.add(_client.take_chat())
 		_chat.tick(delta)
+		# Gambling: the table moves left and the chat docks, full height, at
+		# the right (as wide as the room left: the tables are 780-820 across).
+		var gambling := _hub_ui != null and _hub_ui.is_gambling_open()
+		if _hub_ui != null:
+			_hub_ui.set_gambling_docked(gambling)
+		_chat.docked = gambling
+		if gambling:
+			var unit := _chat.u if _chat.u > 0.0 else 1.0
+			_chat.dock_width = clampf(_chat.size.x / unit - 14.0 - 820.0 - 24.0, 180.0, ChatPanel.WIDTH)
 	_empty_click_cd = maxf(0.0, _empty_click_cd - delta)
 	_fire_lockout = maxf(0.0, _fire_lockout - delta)
 	if _wait_fire_release and not Input.is_action_pressed("fire"):
@@ -620,11 +637,20 @@ func _input(event: InputEvent) -> void:
 			_pause_menu.visible = false
 			_resume()
 		return
+	# At a gambling table Enter talks (Space plays): the chat's docked beside it.
+	if _hub_ui != null and _hub_ui.is_gambling_open() and _chat != null and not _chat.is_open() \
+			and event is InputEventKey and event.pressed and not event.echo \
+			and (event as InputEventKey).physical_keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		_chat.open()
+		get_viewport().set_input_as_handled()
+		return
 	if _hub_ui != null and _hub_ui.is_terminal_open():
 		if _hub_ui.is_loot_open() and event.is_action_pressed("interact") and not event.is_echo():
 			_hub_ui.loot_all_and_harvest(_client)
+		# Its own key (or another panel's) puts a panel away again.
 		elif escape or event.is_action_pressed("interact") or event.is_action_pressed("quest_log") \
-				or event.is_action_pressed("professions") or event.is_action_pressed("workbench") \
+				or event.is_action_pressed("inventory") \
+				or event.is_action_pressed("professions") \
 				or event.is_action_pressed("world_map"):
 			_hub_ui.close_terminal()
 		elif event.is_action_pressed("leave_queue"):
@@ -700,9 +726,6 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("professions") and not event.is_echo() and _hub_ui != null \
 			and _client.get_match().is_empty() and not _client.get_recruiters().is_empty():
 		_capture_mouse(not _hub_ui.toggle_professions(_client))
-	elif event.is_action_pressed("workbench") and not event.is_echo() and _hub_ui != null \
-			and _client.get_match().is_empty() and not _client.get_recruiters().is_empty():
-		_capture_mouse(not _hub_ui.toggle_workbench(_client))
 	elif event.is_action_pressed("scanner") and not event.is_echo() and _hub_ui != null \
 			and _client.get_match().is_empty() and not _client.get_recruiters().is_empty():
 		_hub_ui.toggle_scanner()
@@ -971,6 +994,13 @@ func _aim() -> Vector2:
 	var gunning := driving >= 0 and (seat > 0 or str(_vehicles.class_of(driving).get("kind", "")) != "flyer")
 	if gunning:
 		target = _reticle_point(eye, own)
+	elif driving < 0 and not _first_person:
+		# On foot in third person the camera's over the shoulder, off the
+		# eye's line: aimed at a set AIM_DISTANCE down the camera's line, shots
+		# crossed it there and went wide of anything nearer or further. Aimed
+		# at what's under the reticle (the ground, a wall, a soldier or a
+		# creature), they land where it points.
+		target = _reticle_point(eye, own, true)
 	var to := target - eye
 	var pitch := atan2(to.y, Vector2(to.x, to.z).length())
 	if gunning:
@@ -984,7 +1014,7 @@ func _aim() -> Vector2:
 # crossed it there and missed everything nearer or further. The point is
 # where the line meets the ground, a wall or a soldier, from abreast of the
 # gun on (not what stands behind it), or the gun's reach.
-func _reticle_point(muzzle: Vector3, own: Dictionary) -> Vector3:
+func _reticle_point(muzzle: Vector3, own: Dictionary, with_npcs := false) -> Vector3:
 	var from := _camera.global_position
 	var dir := -_camera.global_basis.z
 	var start := maxf(0.0, (muzzle - from).dot(dir))
@@ -995,7 +1025,7 @@ func _reticle_point(muzzle: Vector3, own: Dictionary) -> Vector3:
 	if t >= 0.0:
 		best = start + reach * t
 	for remote: Dictionary in _client.get_remotes():
-		if not remote["alive"] or int(remote.get("look", 0)) > 0:
+		if not remote["alive"] or (int(remote.get("look", 0)) > 0 and not with_npcs):
 			continue
 		var body: Vector3 = (remote["position"] as Vector3) + Vector3.UP
 		var along := (body - from).dot(dir)
@@ -1234,15 +1264,23 @@ func _update_person(id: int, state: Dictionary) -> void:
 			for mesh: Node in model.find_children("*", "MeshInstance3D", true, false):
 				var box := (mesh as MeshInstance3D).get_aabb()
 				top_y = maxf(top_y, box.position.y + box.size.y)
+		# How tall it's drawn (its meshes' tops, as placed in the model and at
+		# its scale): what a chevron over it stands on (an eopie's is tall).
+		var drawn_top := 0.0
+		for mesh: Node in model.find_children("*", "MeshInstance3D", true, false):
+			var mi := mesh as MeshInstance3D
+			var box := (model.global_transform.affine_inverse() * mi.global_transform) * mi.get_aabb()
+			drawn_top = maxf(drawn_top, box.end.y)
+		drawn_top *= model.scale.y
 		if actor_kind == 3 and player != null and player.has_animation("human_rifle_stand_idle_emote_full"):
 			var soldier := Soldier.new(model)
 			if soldier._tree != null:
 				soldier._tree.advance(fposmod(float(id) * 0.618034, 1.0) * 2.5)
 			_remotes[id] = {"model": model, "person": true, "actor_kind": actor_kind,
-					"soldier": soldier, "tag": tag, "holo_height": top_y + 0.45}
+					"soldier": soldier, "tag": tag, "holo_height": top_y + 0.45, "top": drawn_top}
 		else:
 			_remotes[id] = {"model": model, "person": true, "actor_kind": actor_kind,
-					"player": player, "tag": tag, "holo_height": top_y + 0.45}
+					"player": player, "tag": tag, "holo_height": top_y + 0.45, "top": drawn_top}
 	var person: Dictionary = _remotes[id]
 	if actor_kind == 3 and _hub_ui != null:
 		var alive_now := bool(state.get("alive", true)) and str(state.get("life", "alive")) == "alive"
@@ -1603,7 +1641,15 @@ func _update_zoom(delta: float) -> bool:
 	_camera.fov = rad_to_deg(2.0 * atan(tan(base / 2.0) / _zoom))
 	var weapon: Dictionary = _weapons[_weapon] if _weapon < _weapons.size() else {}
 	var scoped := _zoom_step > 0 and bool(weapon.get("zoom_first_person", false))
-	_battle_ui.set_scope_visible(scoped, str(weapon.get("name", "imp_")))
+	# Scoped: the range to what's under the crosshair (within the gun's reach).
+	var range_m := -1.0
+	if scoped and bool(own.get("alive", false)):
+		var from := _camera.global_position
+		var point := _reticle_point(from, own, true)
+		var reach := clampf(float(weapon.get("bolt_speed", 0.0)) * float(weapon.get("bolt_life", 0.0)), 30.0, RETICLE_REACH)
+		var d := from.distance_to(point)
+		range_m = d if d < reach - 0.5 else -1.0
+	_battle_ui.set_scope_visible(scoped, str(weapon.get("name", "imp_")), range_m)
 	return scoped
 
 
@@ -1692,6 +1738,14 @@ func _update_events() -> void:
 			var victim := _soldier_of(vid)
 			if victim != null:
 				victim.flinch()
+			# A melee hit landing (anyone's: yours, a creature's, a bandit's):
+			# Galaxies' sound of that weapon striking flesh.
+			var thud := _melee_hit_sound(int(event["attacker"]))
+			if thud != "" and _audio != null:
+				var at: Vector3 = _camera.global_position
+				if victim != null:
+					at = victim.model.global_position + Vector3.UP
+				_audio.play_file_3d(MELEE_HIT_DIR.path_join(thud), at, _camera.global_position)
 			if _audio != null and _elapsed - float(_hurt_vo_cd.get(vid, -10.0)) >= 1.0:
 				var vside := _battle_ui.side_code(_entity_team(vid))
 				if vside != "" and vside != "cis" and victim != null:
@@ -1724,6 +1778,42 @@ func _update_events() -> void:
 		elif str(event["kind"]).begins_with("flag_"):
 			_battle_ui.handle_flag_event(event, own_team, _who)
 		_battle_ui.push_hud_message(event, _client)
+
+
+# The melee hit sound (a file of MELEE_HIT_DIR) for a hit by `attacker`, or ""
+# when it isn't a melee hit: by what they hold (a creature's bite and claws
+# are a heavy punch's).
+func _melee_hit_sound(attacker: int) -> String:
+	if attacker == 0:
+		return ""
+	var held := ""
+	if attacker == _client.get_entity_id():
+		var own: Dictionary = _client.get_presented()
+		var weapon := _held_weapon(own)
+		if str(weapon.get("projectile", "")) != "melee":
+			return ""
+		held = (str(weapon.get("name", "")) + " " + str(weapon.get("held_model", "")) + " " +
+				str(weapon.get("anim_set", ""))).to_lower()
+	else:
+		var found := false
+		for remote: Dictionary in _client.get_remotes():
+			if int(remote["id"]) != attacker:
+				continue
+			found = true
+			if int(remote.get("actor_kind", 0)) == 2:
+				return "pl_punch_hv_hit_flesh.wav"
+			var anim := str(remote.get("anim_set", ""))
+			if not anim.begins_with("melee"):
+				return ""
+			held = (str(remote.get("weapon_model", "")) + " " + anim).to_lower()
+			break
+		if not found:
+			return ""
+	for pair: Array in MELEE_HIT_SOUNDS:
+		for word: String in (pair[0] as String).split(","):
+			if word in held:
+				return pair[1]
+	return "wep_lg_blade_hit_flesh.wav" if "melee_2h" in held else "wep_edged_vibro_hit_flesh.wav"
 
 
 func _soldier_of(id: int) -> Soldier:
@@ -2099,6 +2189,8 @@ func _setup_scene() -> void:
 	add_child(_hub_ui)
 	_hub_ui.setup(layer, self, _battle_ui.art(), _settings)
 	_hub_ui.set_audio(_audio)
+	_hub_ui.model_top = func(id: int) -> float:
+		return float((_remotes.get(id, {}) as Dictionary).get("top", 0.0))
 	_specialist_ui = SpecialistUIScript.new()
 	add_child(_specialist_ui)
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)

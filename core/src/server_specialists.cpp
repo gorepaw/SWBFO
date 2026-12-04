@@ -2361,11 +2361,21 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             offer(std::move(j));
         }
     } else if (t.kind == "entertainer") {
-        // Gigs at the hub's busy places: by its quest people and service points.
+        // Gigs at the town's busy places: by its quest people and service
+        // points, within gig_reach of the terminal (else the nearest ones:
+        // the whole planet's made most gigs a long trip out of town).
+        constexpr double gig_reach = 600.0;
+        constexpr size_t gig_offers = 5;
         std::vector<std::pair<std::string, Vec3>> venues;
         for (const net::Vendor& v : vendors_) venues.emplace_back(v.name, v.position);
         for (const net::QuestNpc& q : quest_npcs_) venues.emplace_back(q.name, q.position);
-        for (size_t i = 0; i < 3 && !venues.empty(); ++i) {
+        std::sort(venues.begin(), venues.end(), [&](const auto& a, const auto& b) {
+            return flat_distance(a.second, at) < flat_distance(b.second, at);
+        });
+        size_t near = 0;
+        while (near < venues.size() && flat_distance(venues[near].second, at) <= gig_reach) ++near;
+        venues.resize(std::min(venues.size(), std::max(near, gig_offers * 2)));
+        for (size_t i = 0; i < gig_offers && !venues.empty(); ++i) {
             const size_t k = size_t(random_unit() * double(venues.size())) % venues.size();
             Job j;
             j.kind = JobKind::gig;
@@ -3288,8 +3298,11 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             }
             return false;
         };
-        if (equipped(it->id)) {
-            notify(client.entity, "Unequip it first");
+        // In a loadout: listed only once the seller's confirmed it (the
+        // client asks; its text "from_loadout"), and it leaves the loadouts.
+        const bool in_loadout = equipped(it->id);
+        if (in_loadout && request.text != "from_loadout") {
+            notify(client.entity, "It's in a loadout: confirm to list it anyway");
             return;
         }
         if (it->def_id == rescue_beacon_item) {
@@ -3313,8 +3326,17 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         l.item = *it;
         l.price = price;
         l.listed_at = epoch_seconds();
-        if (!store_->remove_item(it->id)) return;
+        const uint64_t listed_id = it->id;
+        if (!store_->remove_item(listed_id)) return;
         client.items = store_->list_items(client.character);
+        if (in_loadout) {
+            scrub_item_from_loadouts(client, listed_id);
+            client.char_loadouts = store_->list_loadouts(client.character);
+            rebuild_client_loadouts(client);
+            client.stats = stats_for(loadout_of(client), client.species, config_.base_stats);
+            client.health = std::min(client.health, client.stats.max_health);
+            reset_loadout(client.state, loadout_of(client), client.stats);
+        }
         ++client.inventory_rev;
         client.last_sync_tick = 0;
         bazaar_.push_back(std::move(l));

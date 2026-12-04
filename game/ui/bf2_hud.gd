@@ -51,6 +51,11 @@ const ANGLE_START := "04507e24"
 const ANGLE_END := "7197bcbd"
 const SEGMENT_COUNT := "40fbdebd"
 const TEXTURE_RECT := "1ffad2e0"   # u0, v0, u1, v1 of a bitmap's texture
+# The health and stamina bars' own dark backs (uneven in size): not drawn;
+# one shaded panel goes behind the shield, health and stamina bars instead.
+const STAT_BAR_BACKS := ["player1health_empty", "player1energy_empty"]
+const STAT_PANEL_COLOR := Color(0.02, 0.03, 0.05, 0.62)
+const STAT_TRACK_COLOR := Color(0.0, 0.0, 0.0, 0.45)
 const MAX_LINES := "0269babe"
 const COLOR_TABLE := "0d34920d"     # hudtransforms: an event's value -> a color event
 const TABLE_ENTRY := "ed01cbb7"     # value, r, g, b
@@ -78,6 +83,7 @@ var _layout: Array = []
 var _tables: Array = []   # color tables from hudtransforms
 var _meshes := {}
 var _health_rect := Rect2()  # where the health bar is drawn (all of it), this frame; the shield's goes above
+var _energy_rect := Rect2()  # ... and the stamina (energy) bar
 var _panels := {}  # weapon panel ("player1weapon1") -> its backdrop's screen rect, where its held weapon goes
 var _draws: Array = []    # collected each redraw: [{z, order, call}]
 
@@ -131,9 +137,11 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	_draws.clear()
 	_health_rect = Rect2()
+	_energy_rect = Rect2()
 	var screen := size
 	for node: Dictionary in _layout:
 		_element(node, Transform2D(), Color.WHITE, 128.0, true, screen)
+	_add_stat_panel()
 	_draws.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a["z"] > b["z"] if a["z"] != b["z"] else a["order"] < b["order"])
 	for entry: Dictionary in _draws:
@@ -153,16 +161,44 @@ func _draw_shield_bar(_screen: Vector2) -> void:
 	var health := _health_rect
 	if health.size.x <= 0.0:
 		return
-	var tall := maxf(3.0, health.size.y * 0.55)
-	var bar := Rect2(Vector2(health.position.x, health.position.y - tall - health.size.y * 0.75),
-			Vector2(health.size.x, tall))
-	draw_rect(bar.grow(1.5), Color(0.02, 0.03, 0.05, 0.95))
-	draw_rect(bar, Color(0.05, 0.09, 0.14, 0.88))
+	var bar := _shield_rect()
+	draw_rect(bar, STAT_TRACK_COLOR)
 	var frac := clampf(shield_fraction, 0.0, 1.0)
 	if frac > 0.0:
-		var fill := Rect2(bar.position + Vector2(1, 1), Vector2((bar.size.x - 2) * frac, bar.size.y - 2))
-		draw_rect(fill, Color(0.28, 0.85, 1.0, 0.96))
-	draw_rect(bar.grow(1.0), Color(0.03, 0.05, 0.08, 0.98), false, 1.5)
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * frac, bar.size.y)), Color(0.28, 0.85, 1.0, 0.96))
+
+
+func _shield_rect() -> Rect2:
+	var health := _health_rect
+	var tall := maxf(3.0, health.size.y * 0.55)
+	return Rect2(Vector2(health.position.x, health.position.y - tall - health.size.y * 0.75),
+			Vector2(health.size.x, tall))
+
+
+# One shaded panel behind the shield, health and stamina bars (drawn behind
+# everything), with a dim track under each bar's empty part.
+func _add_stat_panel() -> void:
+	var bars: Array[Rect2] = []
+	if _health_rect.size.x > 0.0:
+		bars.append(_health_rect)
+		if shield_fraction >= 0.0:
+			bars.append(_shield_rect())
+	if _energy_rect.size.x > 0.0:
+		bars.append(_energy_rect)
+	if bars.is_empty():
+		return
+	var panel: Rect2 = bars[0]
+	for r: Rect2 in bars:
+		panel = panel.merge(r)
+	var pad := maxf(3.0, size.y * 0.006)
+	panel = panel.grow(pad)
+	var tracks := [_health_rect, _energy_rect].filter(func(r: Rect2) -> bool: return r.size.x > 0.0)
+	_add(10000.0, func() -> void:
+		draw_set_transform_matrix(Transform2D())
+		draw_rect(panel, STAT_PANEL_COLOR)
+		draw_rect(panel, Color(0.0, 0.0, 0.0, 0.5), false, 1.0)
+		for r: Rect2 in tracks:
+			draw_rect(r, STAT_TRACK_COLOR))
 
 
 # The tactical slot's next charge coming back: a ring filling clockwise at
@@ -317,8 +353,13 @@ func _bitmap(node: Dictionary, xf: Transform2D, color: Color, z: float, bar: boo
 		var v: Array = t["values"]
 		uv = Rect2(v[0], v[1], float(v[2]) - float(v[0]), float(v[3]) - float(v[1]))
 	if bar:
-		if str(_prop(node, "EventValue").get("text", "")) == "player1.healthFraction":
+		if str(node.get("text", "")) in STAT_BAR_BACKS:
+			return
+		var value_event := str(_prop(node, "EventValue").get("text", ""))
+		if value_event == "player1.healthFraction":
 			_health_rect = Rect2(xf * rect.position, xf.basis_xform(rect.size)).abs()
+		elif value_event == "player1.energyFraction":
+			_energy_rect = Rect2(xf * rect.position, xf.basis_xform(rect.size)).abs()
 		var fraction := clampf(_number_event(node, "EventValue", _value(node, "Value", 0, 1.0)), 0.0, 1.0)
 		rect.size.x *= fraction
 		uv.size.x *= fraction
@@ -347,6 +388,22 @@ func _model(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: V
 		var corner := placed * Vector2(box.position.x, box.position.y)
 		var far := placed * Vector2(box.end.x, box.end.y)
 		_panels[text.trim_suffix("backdrop")] = Rect2(corner, far - corner).abs()
+	elif text.ends_with("ammoInfinite"):
+		# The infinite-ammo disc sat a little left of its panel's backdrop:
+		# its left edge flush with the backdrop's.
+		# (Looked up when drawn: the backdrop comes later in the layout.)
+		var key := text.trim_suffix("ammoInfinite")
+		var box: AABB = (model["mesh"] as ArrayMesh).get_aabb()
+		var base := placed
+		_add(z, func() -> void:
+			var at := base
+			var panel: Rect2 = _panels.get(key, Rect2())
+			if panel.size.x > 0.0:
+				at.origin.x += panel.position.x - minf((base * Vector2(box.position.x, 0)).x,
+						(base * Vector2(box.end.x, 0)).x)
+			draw_set_transform_matrix(at)
+			draw_mesh(model["mesh"], model["texture"], Transform2D(), color))
+		return
 	elif name.ends_with(".gltf"):
 		# A held weapon's profile (Battlefront places its own weapons' meshes by
 		# a per-weapon table this doesn't read): over its panel's backdrop,
@@ -438,18 +495,42 @@ func _message_list(node: Dictionary, xf: Transform2D, color: Color, z: float, sc
 	if not art.has_font(font) or messages.is_empty():
 		return
 	var lines := int(_value(node, MAX_LINES, 0, 8))
-	var shown := messages.slice(maxi(0, messages.size() - lines))
 	var scale := screen.y / FONT_REFERENCE
 	var step: float = art.line_height(font, scale)
-	for i in shown.size():
-		var message: Dictionary = shown[i]
+	# Each message wrapped to the screen's edge (a long one ran off it), the
+	# newest `lines` lines shown.
+	var room := maxf(80.0, (screen.x - 16.0 - xf.origin.x) / maxf(0.01, xf.get_scale().x))
+	var rows: Array = []  # [text, color]
+	for message: Dictionary in messages.slice(maxi(0, messages.size() - lines)):
 		var fade := clampf(14.0 - float(message["age"]), 0.0, 1.0)  # out over the last second of 15
 		var line_color: Color = message.get("color", color * _color(format))
 		line_color.a *= fade
+		for row in _wrap_words(str(message["text"]), font, scale, room):
+			rows.append([row, line_color])
+	rows = rows.slice(maxi(0, rows.size() - lines))
+	for i in rows.size():
+		var row: Array = rows[i]
 		var at := Vector2(0, i * step)
 		_add(z, func() -> void:
 			draw_set_transform_matrix(xf)
-			art.draw_text(self, font, str(message["text"]), at, scale, "Left", line_color, true))
+			art.draw_text(self, font, str(row[0]), at, scale, "Left", row[1], true))
+
+
+# `value` in lines at most `width` pixels wide in `font` (a word longer than
+# that on a line of its own).
+func _wrap_words(value: String, font: String, scale: float, width: float) -> PackedStringArray:
+	var out := PackedStringArray()
+	var line := ""
+	for word in value.split(" ", false):
+		var candidate := word if line == "" else line + " " + word
+		if line != "" and art.text_width(font, candidate, scale) > width:
+			out.append(line)
+			line = word
+		else:
+			line = candidate
+	if line != "" or out.is_empty():
+		out.append(line)
+	return out
 
 
 # The small map: Battlefront's round radar (its map_mask backdrop), turned so

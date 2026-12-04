@@ -125,6 +125,18 @@ struct WeaponArchetypeInfo {
 };
 
 const WeaponArchetypeInfo& weapon_archetype_info(WeaponArchetype a);
+
+// An item weapon of these runs on heat, its clip turned into heat
+// (resolve_weapon): every gun but the heavy weapons and tactical items
+// (pistols and beams always did); melee has neither.
+inline constexpr bool weapon_runs_on_heat(WeaponArchetype a) {
+    return a == WeaponArchetype::rifle_auto || a == WeaponArchetype::carbine_burst || a == WeaponArchetype::sniper ||
+           a == WeaponArchetype::scatter || a == WeaponArchetype::pistol || a == WeaponArchetype::scatter_pistol ||
+           a == WeaponArchetype::beam;
+}
+// After overheating, a converted gun fires again at this heat (Battlefront
+// II's pistol's 0.25).
+inline constexpr double heat_converted_threshold = 0.25;
 std::optional<WeaponArchetype> weapon_archetype_from_name(std::string_view name);
 std::optional<ItemKind> item_kind_from_name(std::string_view name);
 std::string_view item_kind_name(ItemKind k);

@@ -193,6 +193,30 @@ func play_3d(sound_name: String, pos: Vector3, camera_pos: Vector3, volume_scale
 	player.play()
 
 
+# A WAV file of the game's own (res:// path: a Galaxies sample under
+# imported_assets/audio/swg), played once at `pos`. Nothing if it's missing.
+func play_file_3d(path: String, pos: Vector3, camera_pos: Vector3, volume_db := 0.0, max_dist := 40.0) -> void:
+	if pos.distance_squared_to(camera_pos) > max_dist * max_dist:
+		return
+	var stream: AudioStreamWAV = _wav_cache.get(path)
+	if stream == null:
+		var abs_path := ProjectSettings.globalize_path(path)
+		if not FileAccess.file_exists(abs_path):
+			return
+		stream = AudioStreamWAV.load_from_file(abs_path)
+		if stream == null:
+			return
+		_wav_cache[path] = stream
+	var player := _acquire_3d_player(pos, camera_pos)
+	player.stream = stream
+	player.global_position = pos
+	player.unit_size = 4.0
+	player.max_distance = max_dist
+	player.volume_db = volume_db
+	player.pitch_scale = randf_range(0.95, 1.05)
+	player.play()
+
+
 func queue_vo(sound_name: String, urgent := false) -> void:
 	var key := sound_name.to_lower()
 	if key == "" or not _sounds.has(key):

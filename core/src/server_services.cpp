@@ -338,6 +338,10 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         if (it == client.items.end()) return;
         const ItemDef* def = config_.catalog->find(it->def_id);
         if (def == nullptr || def->kind == ItemKind::quest) return;
+        if (def->id == rescue_beacon_item) {
+            notify(client.entity, "Your rescue beacon stays with you.");
+            return;
+        }
         if (equipped_anywhere(client.char_loadouts, it->id)) {
             notify(client.entity, "Unequip that before banking it.");
             return;

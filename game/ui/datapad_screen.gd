@@ -160,7 +160,7 @@ func _paint() -> void:
 		4: _paint_slicing(body)
 		5: _paint_inspiration(body)
 	if feedback != "":
-		text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT)
+		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT, box.size.x - 24 * u)
 
 
 func _paint_kit(body: Rect2) -> void:

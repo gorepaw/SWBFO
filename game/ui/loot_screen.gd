@@ -106,7 +106,7 @@ func _paint() -> void:
 		text("gamefont_tiny", "Scroll (%d-%d of %d)" % [_scroll + 1, mini(_scroll + _rows_visible, items.size()), items.size()],
 				Vector2(box.end.x - 18 * u, box.end.y - 22 * u), "Right", DIM)
 	if feedback != "":
-		text("gamefont_tiny", feedback, Vector2(x, box.end.y - 22 * u), "Left", ACCENT)
+		feedback_text("gamefont_tiny", feedback, Vector2(x, box.end.y - 22 * u), "Left", ACCENT, box.size.x - 24 * u)
 
 	if not _hover_entry.is_empty():
 		var hdid := str(_hover_entry.get("def_id", ""))

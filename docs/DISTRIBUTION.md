@@ -141,7 +141,7 @@ Clients and the game server drop each other's packets on a protocol mismatch, so
 python -I tools\release\release.py --host <server> [--ref <commit>]     # --no-server: clients only
 ```
 
-It builds the commit in the release worktree, stages both builds, deploys the server (which rolls back by itself if it fails, and then nothing is published), and publishes `stable` and `portable` with the next version number. The portable's `SWBFO-portable-full.zip` holds the whole build, assets, `state/installed.json` and `portable.token`: unzipped, it plays and updates with no setup, and a fresh copy costs the Worker no requests (one from the channel is ~35k). Keep it private; if it leaks, rotate `PORTABLE_TOKEN`.
+It builds the commit in the release worktree, stages both builds, deploys the server (which rolls back by itself if it fails, and then nothing is published), and publishes `stable` and `portable` with the next version number. With `--portable-zip` it also writes `SWBFO-portable-full.zip` (off by default: existing portable copies update through the channel, so the ~4 GB zip is only for setting up a new copy). It holds the whole build, assets, `state/installed.json` and `portable.token`: unzipped, it plays and updates with no setup, and a fresh copy costs the Worker no requests (one from the channel is ~35k). Keep it private; if it leaks, rotate `PORTABLE_TOKEN`.
 
 The steps it runs, by hand:
 

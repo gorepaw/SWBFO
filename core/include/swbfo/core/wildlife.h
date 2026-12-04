@@ -202,6 +202,10 @@ private:
         double wait_until = 0;
         uint32_t target = 0;
         double lost_target_at = 0;
+        // Until then it's hitting back at whoever hit it or its camp: it
+        // shoots at them from further than its FireRange and holds at the
+        // leash's edge instead of going home (a sniper out of reach).
+        double retaliating_until = 0;
         bool returning = false;
         double dead_since = -1;
         bool corpse_hidden = false;

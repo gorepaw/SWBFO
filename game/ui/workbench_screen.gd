@@ -1,6 +1,7 @@
-# Single-Screen Unified Workbench + Dedicated Material Vault + Work Orders +
-# Salvage + Dye (docs/PROFESSIONS.md, docs/CRAFTING.md) in Battlefront II's
-# frames, fonts and colors.
+# A crafting station's screen (docs/PROFESSIONS.md, docs/CRAFTING.md) in
+# Battlefront II's frames, fonts and colors: its schematics, the Material
+# Vault, salvage, and dye (at a clothing station, where dyeing is done). The
+# vault alone is also the inventory's second page (open_vault).
 extends "res://ui/bf2_screen.gd"
 
 signal craft_requested(schematic_id: String, resource_ids: PackedStringArray, enhancement_ids: PackedInt64Array, exp_quality_pct: int, batch_count: int, mark: int)
@@ -8,6 +9,7 @@ signal dye_requested(item_id: int, dye: String)
 signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStringArray, enhancement_defs: PackedStringArray, exp_quality_pct: int)
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
+signal inventory_requested  # the vault page's "Inventory & Loadouts" tab
 signal closed
 
 const TABS := [
@@ -74,6 +76,7 @@ var perks: Dictionary = {}  # profession id -> PackedStringArray of the perks kn
 var feedback := ""
 var station_kind := "general"  # a station's kind; "none" away from one (nothing is made)
 var station_title := ""
+var vault_only := false  # the inventory's Material Vault page: the vault, nothing else
 
 var _tab := "workbench"
 var _prof_filter := "all"
@@ -97,7 +100,34 @@ var _res_by_id: Dictionary = {}
 var _cat_by_id: Dictionary = {}
 
 
+# The Material Vault alone, as the inventory's second page.
+func open_vault() -> void:
+	vault_only = true
+	station_kind = "none"
+	station_title = "Material Vault"
+	_tab = "vault"
+	_rebuild_lookups()
+	visible = true
+	queue_redraw()
+
+
+# The tabs shown: a station's own (Dye only where dyeing is done), or the
+# vault page's two (back to the inventory, the vault).
+func _tabs() -> Array:
+	if vault_only:
+		return [["inventory", "Inventory & Loadouts"], ["vault", "Material Vault"]]
+	var out: Array = []
+	for tab: Array in TABS:
+		if tab[0] == "dye" and not station_kind in ["clothing", "general"]:
+			continue
+		out.append(tab)
+	return out
+
+
 func open_screen(kind := "general", title := "") -> void:
+	vault_only = false
+	if not _tabs().any(func(t: Array) -> bool: return t[0] == _tab):
+		_tab = "workbench"
 	station_kind = kind
 	station_title = title
 	_prof_filter = "all"
@@ -353,13 +383,15 @@ func _paint() -> void:
 	_rebuild_lookups()
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
 	var box := centered(940, 536, Vector2(0, -6))
-	var hdr := station_title if station_title != "" else "Unified Workbench"
+	var hdr := station_title if station_title != "" else "Crafting Station"
 	text("gamefont_large", hdr, Vector2(size.x * 0.5, box.position.y - 38 * u), "Center", ACCENT)
 	frame(box)
 	var x := box.position.x + 16 * u
 	var y := box.position.y + 14 * u
 	var tx := x
-	for tab: Array in TABS:
+	if not vault_only and not _tabs().any(func(t: Array) -> bool: return t[0] == _tab):
+		_tab = "workbench"
+	for tab: Array in _tabs():
 		var w: float = art.text_width("gamefont_small", tab[1], u) + 28 * u
 		button(Rect2(tx, y, w, 28 * u), tab[1], "tab:" + str(tab[0]), _tab == tab[0])
 		tx += w + 6 * u
@@ -834,6 +866,9 @@ func _on_click(id: String, _at: Vector2) -> void:
 	if id == "close":
 		closed.emit()
 	elif id.begins_with("tab:"):
+		if id == "tab:inventory":
+			inventory_requested.emit()
+			return
 		_tab = id.substr(4)
 	elif id.begins_with("pfilter:"):
 		_prof_filter = id.substr(8)

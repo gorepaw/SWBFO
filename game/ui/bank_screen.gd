@@ -66,12 +66,12 @@ func _name_of(item: Dictionary) -> String:
 	return ItemTooltip.item_name(_defs.get(str(item.get("def_id", "")), {}), item)
 
 
-# What you carry that can be banked: not a quest item.
+# What you carry that can be banked: not a quest item, nor the rescue beacon.
 func _carried() -> Array:
 	var out: Array = []
 	for item: Dictionary in inventory:
 		var def: Dictionary = _defs.get(str(item.get("def_id", "")), {})
-		if str(def.get("kind", "")) != "quest":
+		if str(def.get("kind", "")) != "quest" and str(item.get("def_id", "")) != "rescue_beacon":
 			out.append(item)
 	return out
 
@@ -128,7 +128,7 @@ func _paint() -> void:
 			text("gamefont_tiny", "<< take", Vector2(rect.end.x - 8 * u, ry + 7 * u), "Right", DIM)
 			region(rect, "out:%d" % int(item["id"]))
 	if feedback != "":
-		text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT)
+		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT, box.size.x - 24 * u)
 
 
 func _on_click(id: String, _at: Vector2) -> void:

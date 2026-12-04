@@ -18,6 +18,14 @@ const WIDTH := 330.0        # units across
 const NAME_COLOR := Color(0.55, 0.85, 1.0)
 
 var _lines: Array = []  # {from, text, age}
+# Docked (beside a gambling table): the right side's whole height, every
+# line that fits, none fading; `dock_width` units across.
+var docked := false:
+	set(value):
+		if value != docked:
+			docked = value
+			queue_redraw()
+var dock_width := WIDTH
 var _edit: LineEdit
 var _open := false
 var _caret := 0.0
@@ -100,21 +108,22 @@ func _edit_input(event: InputEvent) -> void:
 
 
 func _alpha(line: Dictionary) -> float:
-	if _open:
+	if _open or docked:
 		return 1.0
 	return 1.0 - clampf((float(line["age"]) - LINGER) / FADE, 0.0, 1.0)
 
 
 func _paint() -> void:
 	var shown: Array = []
+	var most := KEEP if docked else (SHOWN_OPEN if _open else SHOWN)
 	for i in range(_lines.size() - 1, -1, -1):
 		var line: Dictionary = _lines[i]
-		if shown.size() >= (SHOWN_OPEN if _open else SHOWN) or _alpha(line) <= 0.0:
+		if shown.size() >= most or _alpha(line) <= 0.0:
 			break
 		shown.push_front(line)
-	if shown.is_empty() and not _open:
+	if shown.is_empty() and not _open and not docked:
 		return
-	var width := WIDTH * u
+	var width := (dock_width if docked else WIDTH) * u
 	var inner := width - 24 * u
 	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
 	# Each line wrapped, its speaker's name first.
@@ -130,7 +139,16 @@ func _paint() -> void:
 			rows.append({"text": wrapped[k], "name": from + ":" if k == 0 and from != "" else "",
 					"color": TEXT if from != "" else ACCENT, "alpha": alpha})
 	var input_h := (lh + 10 * u) if _open else 0.0
+	if docked:
+		box_alpha = 1.0
+		# The newest rows that fit the full height (the oldest scrolled off).
+		var fit := maxi(1, int((size.y - 28 * u - 16 * u - (lh + 10 * u)) / lh))
+		rows = rows.slice(maxi(0, rows.size() - fit))
+		if not _open:
+			rows.append({"text": "Enter: talk", "name": "", "color": DIM, "alpha": 1.0})
 	var height := 16 * u + rows.size() * lh + input_h
+	if docked:
+		height = size.y - 28 * u
 	var box := Rect2(Vector2(size.x - width - 14 * u, size.y - height - 14 * u), Vector2(width, height))
 	draw_rect(box.grow(-2 * u), Color(0.02, 0.03, 0.05, 0.55 * box_alpha))
 	frame(box, "border_3_pieces", Color(1, 1, 1, box_alpha))

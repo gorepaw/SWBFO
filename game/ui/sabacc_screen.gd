@@ -161,8 +161,8 @@ static func _cr(n: int) -> String:
 
 func _paint() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
-	var box := centered(820, 520, Vector2(0, 14))
-	text("gamefont_large", title.to_upper(), Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
+	var box := placed(820, 520, Vector2(0, 14))
+	text("gamefont_large", title.to_upper(), Vector2(box.get_center().x, box.position.y - 42 * u), "Center", ACCENT)
 	draw_rect(box, Color(0.04, 0.05, 0.07, 1.0))
 	frame(box)
 	var in_match := int(state.get("game", 0)) != 0

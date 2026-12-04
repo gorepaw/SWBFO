@@ -49,6 +49,26 @@ func _sells_gear() -> bool:
 	return vendor_kind == "gear_vendor" or vendor_kind == "garage"
 
 
+# What this vendor sells for credits.
+func _on_sale(def: Dictionary) -> bool:
+	var kind := str(def.get("kind", ""))
+	if kind == "junk" or kind == "quest":
+		return false
+	if int(def.get("cost_credits", 0)) <= 0:
+		return false
+	# Not what a city blueprint teaches (a crafter's) nor a blueprint (gear_vendor_sells).
+	return not (vendor_kind == "gear_vendor" and not bool(def.get("vendor_sells", true)))
+
+
+# BUY_CATEGORIES with at least one item on sale (All always).
+func _stocked_categories() -> Array:
+	var out: Array = []
+	for cat: Array in BUY_CATEGORIES:
+		if cat[0] == "all" or catalog.any(func(d: Dictionary) -> bool: return _on_sale(d) and str(d.get("kind", "")) == cat[0]):
+			out.append(cat)
+	return out
+
+
 func open_vendor(vname: String, vkind: String) -> void:
 	title = vname
 	vendor_kind = vkind
@@ -132,7 +152,12 @@ func _paint() -> void:
 		# As many to a row as fit; the rest on the next (a shop of many kinds).
 		var cx := x
 		var bw := 102.0 * u
-		for cat: Array in BUY_CATEGORIES:
+		# Only categories with something on sale (stock changes never leave an
+		# empty heading); a chosen category that emptied falls back to All.
+		var shown_cats := _stocked_categories()
+		if not shown_cats.any(func(c: Array) -> bool: return c[0] == _category):
+			_category = "all"
+		for cat: Array in shown_cats:
 			if cx + bw > box.end.x - 18 * u and cx > x:
 				cx = x
 				y += 32 * u
@@ -158,17 +183,8 @@ func _paint() -> void:
 			var did := str(inst.get("def_id", ""))
 			owned_counts[did] = int(owned_counts.get(did, 0)) + 1
 		for def: Dictionary in catalog:
-			var kind := str(def.get("kind", ""))
-			if kind == "junk" or kind == "quest":
-				continue
-			if int(def.get("cost_credits", 0)) <= 0:
-				continue
-			# Not what a city blueprint teaches (a crafter's) nor a blueprint (gear_vendor_sells).
-			if vendor_kind == "gear_vendor" and not bool(def.get("vendor_sells", true)):
-				continue
-			if _category != "all" and kind != _category:
-				continue
-			_filtered.append(def)
+			if _on_sale(def) and (_category == "all" or str(def.get("kind", "")) == _category):
+				_filtered.append(def)
 		_scroll = clampi(_scroll, 0, maxi(0, _filtered.size() - _rows_visible))
 		for row_i in _rows_visible:
 			var idx := _scroll + row_i
@@ -244,7 +260,7 @@ func _paint() -> void:
 		text("gamefont_tiny", "Scroll (%d-%d of %d)" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
 				Vector2(box.get_center().x, box.end.y - 24 * u), "Center", DIM)
 	if feedback != "":
-		text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 44 * u), "Center", ACCENT)
+		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 44 * u), "Center", ACCENT, box.size.x - 24 * u)
 
 	if not _hover_def.is_empty():
 		var eq := _find_equipped(_hover_def) if _mode == "buy" else {}

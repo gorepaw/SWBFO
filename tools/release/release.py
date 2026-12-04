@@ -1,7 +1,7 @@
 """Release one commit everywhere at once: game server, stable and portable (docs/DISTRIBUTION.md).
 
   python -I tools/release/release.py --host <server> [--ref HEAD] [--version <v>]
-                                     [--no-server] [--server-assets]
+                                     [--no-server] [--server-assets] [--portable-zip]
 
 Clients and server speak one protocol version and drop each other's packets on
 any other, so they ship from the same commit, together:
@@ -15,8 +15,12 @@ any other, so they ship from the same commit, together:
   3. deploy_server.py deploys the commit to the game server (it rolls back on
      its own if the new server doesn't come up); if that fails, nothing is
      published
-  4. publish.py publishes `stable` and `portable` (+ SWBFO-portable-full.zip):
-     launchers update on their next start
+  4. publish.py publishes `stable` and `portable`: launchers (portable copies
+     too) update on their next start, fetching only the files that changed
+
+--portable-zip also writes SWBFO-portable-full.zip (~4 GB, the whole build
+ready to unzip and play): only needed to set up a NEW portable copy, since an
+existing one updates itself through the portable channel.
 
 Steps 1-2 touch nothing live, so the gap between the server switching and the
 clients' manifests switching is just the uploads of step 4.
@@ -130,6 +134,8 @@ def main():
     ap.add_argument("--host", default=os.environ.get("SWBFO_SERVER_HOST"), help="the game server's address")
     ap.add_argument("--no-server", action="store_true", help="publish the clients only")
     ap.add_argument("--server-assets", action="store_true", help="also upload the server's game data")
+    ap.add_argument("--portable-zip", action="store_true",
+                    help="also write SWBFO-portable-full.zip (for a new portable copy; existing ones self-update)")
     args = ap.parse_args()
     if not args.no_server and not args.host:
         sys.exit("no host: --host or SWBFO_SERVER_HOST (or --no-server)")
@@ -158,10 +164,12 @@ def main():
     publish = [sys.executable, "-I", os.path.join(HERE, "publish.py"), "--version", version,
                "--sign-tool", os.path.join(BUILD, "launcher", "Release", "swbfo_sign.exe")]
     run(publish + ["--stage", os.path.join(STAGES, "player"), "--channel", "stable"], env=env)
-    run(publish + ["--stage", os.path.join(STAGES, "portable"), "--channel", "portable", "--full-zip"], env=env)
+    run(publish + ["--stage", os.path.join(STAGES, "portable"), "--channel", "portable"]
+        + (["--full-zip"] if args.portable_zip else []), env=env)
     print("released %s as %s (protocol %s): server%s, stable, portable" %
           (commit, version, proto, " skipped" if args.no_server else " deployed"))
-    print("portable zip: %s" % os.path.join(STAGES, "SWBFO-portable-full.zip"))
+    if args.portable_zip:
+        print("portable zip: %s" % os.path.join(STAGES, "SWBFO-portable-full.zip"))
     print("if the launcher changed: copy SWBFO-stable.zip to web/site/download/ and deploy web/api")
 
 

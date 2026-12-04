@@ -74,3 +74,12 @@ music/mus_sunrise_a.mp3
 music/mus_sunset_a.mp3
 music/mus_starport_a_lp.mp3
 sample/amb_corellia_vreni_island_lp.wav
+
+# Melee hits landing (game_session.gd: the attacker's weapon picks which).
+sample/wep_edged_vibro_hit_flesh.wav
+sample/wep_sm_blade_hit_flesh.wav
+sample/wep_lg_blade_hit_flesh.wav
+sample/wep_blunt_vibro_hit_flesh.wav
+sample/wep_knuckler_hit_flesh.wav
+sample/pl_punch_lt_hit_flesh.wav
+sample/pl_punch_hv_hit_flesh.wav

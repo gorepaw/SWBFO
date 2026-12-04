@@ -67,6 +67,37 @@ func _gui_input(event: InputEvent) -> void:
 	super._gui_input(event)
 
 
+# What this (faction) quartermaster sells: FP-priced, neutral or its side's.
+func _on_sale(def: Dictionary) -> bool:
+	if int(def.get("cost_fp", 0)) <= 0:
+		return false
+	var df := str(def.get("faction", "neutral"))
+	return df == "neutral" or faction == "neutral" or df == faction
+
+
+func _in_category(def: Dictionary, cat: String) -> bool:
+	var slot := str(def.get("slot", ""))
+	match cat:
+		"full_body":
+			return slot == "full_body"
+		"helmet":
+			return slot == "helmet"
+		"body":
+			return not slot in ["full_body", "helmet"] and str(def.get("kind", "")) in ["armor", "clothing"]
+		"blueprint":
+			return str(def.get("teaches", "")) != ""
+	return true
+
+
+# CATEGORIES with at least one item on sale (All always).
+func _stocked_categories() -> Array:
+	var out: Array = []
+	for cat: Array in CATEGORIES:
+		if cat[0] == "all" or catalog.any(func(d: Dictionary) -> bool: return _on_sale(d) and _in_category(d, cat[0])):
+			out.append(cat)
+	return out
+
+
 func _rep_info(fac: String) -> Dictionary:
 	var val := int(reputation.get(fac.to_lower(), 0))
 	var idx := 0
@@ -104,7 +135,12 @@ func _paint() -> void:
 	y += 14 * u
 	var cx := x
 	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
-	for cat: Array in CATEGORIES:
+	# Only categories with something on sale (stock changes never leave an
+	# empty heading); a chosen category that emptied falls back to All.
+	var shown_cats := _stocked_categories()
+	if not shown_cats.any(func(c: Array) -> bool: return c[0] == _category):
+		_category = "all"
+	for cat: Array in shown_cats:
 		var bw := 142.0 * u if cat[0] == "body" else 112.0 * u
 		# As many to a row as fit before Close; the rest on the next.
 		if cx + bw > box.end.x - 118 * u and cx > x:
@@ -121,21 +157,8 @@ func _paint() -> void:
 		owned_counts[did] = int(owned_counts.get(did, 0)) + 1
 
 	for def: Dictionary in catalog:
-		if int(def.get("cost_fp", 0)) <= 0:
-			continue
-		var df := str(def.get("faction", "neutral"))
-		if df != "neutral" and faction != "neutral" and df != faction:
-			continue
-		var slot := str(def.get("slot", ""))
-		if _category == "full_body" and slot != "full_body":
-			continue
-		elif _category == "helmet" and slot != "helmet":
-			continue
-		elif _category == "body" and (slot in ["full_body", "helmet"] or not str(def.get("kind", "")) in ["armor", "clothing"]):
-			continue
-		elif _category == "blueprint" and str(def.get("teaches", "")) == "":
-			continue
-		_filtered.append(def)
+		if _on_sale(def) and _in_category(def, _category):
+			_filtered.append(def)
 
 	_scroll = clampi(_scroll, 0, maxi(0, _filtered.size() - _rows_visible))
 	_hover_def = {}
@@ -187,7 +210,7 @@ func _paint() -> void:
 		text("gamefont_tiny", "Scroll mouse wheel (%d-%d of %d)" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
 				Vector2(box.get_center().x, box.end.y - 26 * u), "Center", DIM)
 	if feedback != "":
-		text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 46 * u), "Center", ACCENT)
+		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 46 * u), "Center", ACCENT, box.size.x - 24 * u)
 
 	if not _hover_def.is_empty():
 		var eq := _find_equipped(_hover_def)
@@ -277,7 +300,7 @@ func _paint_town(box: Rect2) -> void:
 		text("gamefont_tiny", "Scroll mouse wheel (%d-%d of %d)" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
 				Vector2(box.get_center().x, box.end.y - 26 * u), "Center", DIM)
 	if feedback != "":
-		text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 46 * u), "Center", ACCENT)
+		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 46 * u), "Center", ACCENT, box.size.x - 24 * u)
 	if not _hover_def.is_empty():
 		var eq := _find_equipped(_hover_def)
 		var lines := ItemTooltip.build_lines(_hover_def, {}, store, eq.get("def", {}), eq.get("inst", {}))

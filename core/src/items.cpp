@@ -1429,6 +1429,22 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
         w.rounds_per_clip = std::max(1, int(std::lround(w.rounds_per_clip * def.clip_mult)));
     }
     w.reload_time *= def.reload_mult;
+    // Rifles, carbines, snipers and shotguns run on heat as Battlefront II's
+    // pistols do, not clips: a cold gun fires its clip's worth of shots
+    // non-stop before it overheats, and cools from overheated to firing
+    // again in its reload time (heat drains while firing too, so short
+    // bursts last longer). Its clip and reload modifiers still count.
+    if (weapon_runs_on_heat(def.archetype) && w.rounds_per_clip > 0) {
+        const double shots = std::max(1.0, double(w.rounds_per_clip) / std::max(1, w.shots_per_salvo));
+        w.heat_threshold = heat_converted_threshold;
+        w.heat_recover_rate = (1.0 - w.heat_threshold) / std::max(0.25, w.reload_time);
+        w.heat_per_shot = (1.0 / shots + w.heat_recover_rate * w.shot_delay) * def.heat_mult /
+                          (1.0 + (g_mult - 1.0) * 0.5);
+        w.rounds_per_clip = 0;
+        w.ammo = 0;
+        if (w.overheat_sound.empty()) w.overheat_sound = "com_weap_energy_depleted";
+        if (w.overheat_stop_sound.empty()) w.overheat_stop_sound = "com_weap_energy_refilled";
+    }
     if (def.melee_range > 0.0) w.melee_range = def.melee_range;
     if (def.melee_arc > 0.0) w.melee_arc = def.melee_arc;
     if (def.melee_lunge > 0.0) w.melee_lunge = def.melee_lunge;

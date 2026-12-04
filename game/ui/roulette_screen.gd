@@ -368,8 +368,8 @@ func _settle() -> void:
 
 func _paint() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
-	var box := centered(820, 520, Vector2(0, 14))
-	text("gamefont_large", title.to_upper(), Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
+	var box := placed(820, 520, Vector2(0, 14))
+	text("gamefont_large", title.to_upper(), Vector2(box.get_center().x, box.position.y - 42 * u), "Center", ACCENT)
 	draw_rect(box, Color(0.04, 0.05, 0.07, 1.0))
 	frame(box)
 	button(Rect2(box.end.x - 110 * u, box.position.y + 12 * u, 92 * u, 28 * u), "Close", "close", false, true)
@@ -574,7 +574,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo \
-			and (event as InputEventKey).keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]:
+			and (event as InputEventKey).keycode == KEY_SPACE:  # (Enter: the chat)
 		_spin()
 		queue_redraw()
 		accept_event()
