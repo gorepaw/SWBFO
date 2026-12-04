@@ -440,10 +440,22 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
           fan->inspiration.remaining < 70);
     CHECK(buyer.specialist().inspiration_choice == "insp_composure");
     CHECK(vet_client.player_status().credits == before_tips + 2 * performance_tips(100, 1));  // two pulses, one watching
+    // Perform again plays on (its taper's clock starts over); Cancel Action stops it.
     run(0.6);  // its cooldown
+    CHECK(spec && spec->perform_elapsed > 6.5);
     use("ent_perform", 0, {});
-    run(2.1);
+    run(0.5);
+    CHECK(spec && spec->performing && spec->perform_elapsed < 1.0);
+    net::SpecialistRequest cancel;
+    cancel.action = net::SpecialistRequest::cancel_action;
+    vet_client.specialist_request(cancel);
+    run(0.5);
     CHECK(spec && !spec->performing);
+    // The taper: a quarter at first, a twentieth at an hour, 1 a pulse from two.
+    CHECK(near(performance_xp(54, 0), 13.5) && near(performance_xp(54, 1800), 8.1) &&
+          near(performance_xp(54, 3600), 2.7) && near(performance_xp(54, 5400), 1.85) &&
+          near(performance_xp(54, 7200), 1.0) && near(performance_xp(54, 20000), 1.0));
+    CHECK(near(performance_xp(6, 0), 1.5) && near(performance_xp(6, 3600), 0.3) && near(performance_xp(6, 9000), 0.3));
 
     // DNA from the wounded rat, then taming it: Steady Hand drugs it as the bonding begins.
     use("bio_sample", rat, {});

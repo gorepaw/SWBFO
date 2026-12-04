@@ -638,9 +638,11 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
         }
         return;
     }
-    case R::cancel_channel:
-        if (!client.spec.channel.empty()) {
+    case R::cancel_action:  // the Cancel Action key: a channel under way, or a performance
+        if (!client.spec.channel.empty() || client.spec.performing) {
+            if (client.spec.performing) notify(client.entity, "You stop performing");
             client.spec.channel.clear();
+            client.spec.performing = false;
             ++client.spec.revision;
             client.spec.sync_tick = 0;
         }
@@ -1172,13 +1174,21 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         return true;
     }
     case AbilityEffect::perform:
-        if (!client.spec.performing && in_combat(client)) {
+        // Performing already: it carries on (no fresh start to the dance),
+        // only its taper's clock starts over. Moving stops it, or Cancel Action.
+        if (client.spec.performing) {
+            client.spec.perform_elapsed = 0;
+            notify(client.entity, "You play on to a fresh crowd");
+            return true;
+        }
+        if (in_combat(client)) {
             notify(client.entity, "Not in a fight: performances are for when it's over");
             return false;
         }
-        client.spec.performing = !client.spec.performing;
+        client.spec.performing = true;
         client.spec.perform_pulse = 1.0;
-        notify(client.entity, client.spec.performing ? "You begin to perform" : "You stop performing");
+        client.spec.perform_elapsed = 0;
+        notify(client.entity, "You begin to perform");
         return true;
     case AbilityEffect::track: {
         int found = 0;
@@ -1950,6 +1960,7 @@ void GameServer::update_specialists(double dt) {
     // performers, and a flourish, faster); a gig counts, an audience or not.
     for (Client& performer : clients_) {
         if (!performer.spec.performing || performer.life != Life::alive) continue;
+        performer.spec.perform_elapsed += dt;
         performer.spec.perform_pulse -= dt;
         if (performer.spec.perform_pulse > 0) continue;
         performer.spec.perform_pulse = performance_pulse;
@@ -1973,8 +1984,14 @@ void GameServer::update_specialists(double dt) {
             }
             if (inspire(listener, performer, gain)) ++audience;
         }
-        earn_specialist_xp(performer, "entertainer", 6 + 6 * std::min(audience, 8) + 3 * (band - 1));
-        if (st.trained >= 1) {  // tips, even to an empty room
+        // Tapering the longer it's left untouched (Perform again starts it over).
+        performer.spec.perform_xp_carry += performance_xp(6 + 6 * std::min(audience, 8) + 3 * (band - 1),
+                                                          performer.spec.perform_elapsed);
+        const double whole = std::floor(performer.spec.perform_xp_carry);
+        performer.spec.perform_xp_carry -= whole;
+        if (whole >= 1) earn_specialist_xp(performer, "entertainer", int64_t(whole));
+        // Tips, even to an empty room, for an hour since Perform was last pressed.
+        if (st.trained >= 1 && (audience > 0 || performer.spec.perform_elapsed < performance_taper)) {
             performer.credits += performance_tips(st.level, audience) * (has("showstopper") ? 3 : has("encore") ? 2 : 1);
             save_economy(performer);
         }

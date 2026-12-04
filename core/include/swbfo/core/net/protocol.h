@@ -765,7 +765,7 @@ struct SpecialistRequest {
         bounty_flag = 23,       // `amount`: 1 opts in to being hunted by other players, 0 out
         // 24 was a faction quartermaster's supply contract.
         set_companion_slot = 25,  // `amount`: a datapad id (0: none) for the active loadout
-        cancel_channel = 26,
+        cancel_action = 26,       // stops a channel under way (taming, sampling) or a performance
         choose_inspiration = 27,  // `id`: the Inspiration to build in a performer's audience ("": theirs)
         post_bounty = 28,         // `id`: an opted-in player's name; `amount`: credits put up (at a bounty terminal)
         slice_request = 29,       // `item_id`: yours; `id`: the slice; `text`: the Smuggler (near) to ask

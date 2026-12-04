@@ -52,6 +52,7 @@ const ACTIONS := [
 	["companion_command", "Companion: Attack / Guard / Follow", KEY_T],
 	["companion_summon", "Companion: Field / Store", KEY_Y],
 	["beacon_spawn", "Spawn at Squad Beacon", KEY_N],
+	["cancel_action", "Cancel Action (Performance, Taming...)", KEY_J],
 ]
 
 var bindings := {}           # action -> physical keycode (int) or "mouse:<button>"

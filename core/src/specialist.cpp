@@ -924,6 +924,16 @@ int64_t performance_tips(int entertainer_level, int audience) {
     return 1 + std::clamp(entertainer_level, 0, profession_max_level) / 50 + std::clamp(audience, 0, 8);
 }
 
+double performance_xp(double base, double seconds) {
+    base = std::max(0.0, base);
+    seconds = std::max(0.0, seconds);
+    const double hour_mark = base * 0.05;
+    if (seconds <= performance_taper) return base * (0.25 + (0.05 - 0.25) * seconds / performance_taper);
+    const double floor = std::min(hour_mark, 1.0);
+    const double t = std::min(1.0, (seconds - performance_taper) / performance_taper);
+    return hour_mark + (floor - hour_mark) * t;
+}
+
 double inspiration_gain(double seconds, int band_size, bool band_leader, bool flourish) {
     // Each performer past the first a quarter more (a Band Leader's a half), up to a band of four.
     const double band = double(std::clamp(band_size, 1, 4) - 1) * (band_leader ? 0.5 : 0.25);

@@ -8,6 +8,7 @@
 #                  ground, guard there; twice quickly, follow / recall
 #   companion_summon   field the Companion Slot's (or first) companion, or store it
 #   beacon_spawn   in a match, waiting to spawn: at your side's squad beacon
+#   cancel_action  stops a performance or a channel (taming, sampling)
 #
 #   var ui := SpecialistUI.new(); add_child(ui); ui.setup(layer, world, art, settings)
 #   ui.update(client, camera, catalog, delta)          # every frame
@@ -24,6 +25,7 @@ const USE_ABILITY := 0
 const SUMMON := 1
 const DISMISS := 2
 const COMMAND := 3
+const CANCEL_ACTION := 26
 const MODE_NAMES := ["Following", "Attacking", "Guarding"]
 const ABILITY_KEYS := 6
 const DOUBLE_TAP := 0.35
@@ -545,6 +547,11 @@ func handle_input(event: InputEvent, client: Object, camera: Camera3D, spawn_loa
 		if pressed.call("ability_%d" % (i + 1)):
 			_use(client, camera, i)
 			return true
+	if pressed.call("cancel_action"):
+		if bool(_spec.get("performing", false)) or str(_spec.get("channel", "")) != "":
+			client.specialist(CANCEL_ACTION, "", 0, Vector3.ZERO, 0, 0, "")
+			return true
+		return false
 	if pressed.call("companion_command"):
 		_command(client, camera)
 		return true

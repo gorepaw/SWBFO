@@ -587,6 +587,14 @@ double inspiration_strength(int entertainer_level);
 // while there are few players): 1 credit, 2 from level 50, 3 at 100, and
 // 1 more for each of up to 8 watching.
 int64_t performance_tips(int entertainer_level, int audience);
+// A performance left to run untouched pays less as it goes: pressing Perform
+// again (while performing) starts the clock over. `base` is a pulse's
+// experience as it used to be; `seconds` the time since the last press. A
+// quarter of `base` at first, easing down to a twentieth over the first hour,
+// then to 1 a pulse (or less, if a twentieth already is) over the next, and
+// that from then on. Fractional: the caller carries the remainder.
+inline constexpr double performance_taper = 3600;  // s: each leg of the taper, and an empty room's tips
+double performance_xp(double base, double seconds);
 // Its buff for this many seconds watched, from a band of `band_size`
 // (a Band Leader's band counts double), a flourish doubling it.
 double inspiration_gain(double seconds, int band_size, bool band_leader, bool flourish);
@@ -691,6 +699,8 @@ struct SpecialistState {
     double companion_cooldown = 0;   // seconds until another can be fielded
     bool performing = false;
     double perform_pulse = 0;
+    double perform_elapsed = 0;   // s since Perform was last pressed (performance_xp's taper, an empty room's tips)
+    double perform_xp_carry = 0;  // a pulse's fraction of experience, toward the next whole point
     // Inspiration (docs/PROFESSIONS.md): what's built, what the character
     // chose to build from a performer's menu, what was last saved, and (a
     // match) whether the loadout's has been taken up.
