@@ -447,6 +447,27 @@ int main() {
             const ItemDef* b1 = real.find("suit_cis_bdroid");
             CHECK(b1 && b1->kind == ItemKind::bodysuit && item_fits_slot(*b1, "full_body", true) &&
                   !item_fits_slot(*b1, "full_body", false) && !item_fits_slot(*helm, "full_body", true));
+            // Every one of Battlefront's character models is a bodysuit, each
+            // its faction quartermaster's for Faction Points; a native's
+            // (neutral) its town's quartermaster's, for credits ([offer]).
+            std::map<std::string, int> suits;
+            for (const ItemDef& d : real.all()) {
+                if (d.kind != ItemKind::bodysuit) continue;
+                CHECK(d.cost_credits == 0 && d.model_path.starts_with("characters/"));
+                if (d.faction == "neutral") {
+                    CHECK(d.cost_faction_points == 0 && !d.offers.empty() && d.offers[0].cost > 0);
+                } else {
+                    CHECK(d.cost_faction_points > 0 && d.offers.empty());
+                }
+                ++suits[d.faction];
+            }
+            const ItemDef* jawa = real.find("suit_nat_jawa");
+            CHECK(jawa && find_offer(*jawa, "mos_taike") != nullptr && find_offer(*jawa, "anchorhead") == nullptr &&
+                  find_offer(*jawa, "mos_taike")->cost == city_blueprint_cost(RepTier::friendly, false));
+            CHECK(suits["empire"] >= 14 && suits["rebellion"] >= 19 && suits["republic"] >= 25 &&
+                  suits["separatists"] >= 9 && suits["neutral"] >= 4);
+            const ItemDef* vader = real.find("suit_imp_vader");
+            CHECK(vader && vader->faction == "empire" && vader->required_rank == RepTier::exalted);
         }
 
         // Species armor (docs/ARMOR.md): a Wookiee or an Ithorian shows its

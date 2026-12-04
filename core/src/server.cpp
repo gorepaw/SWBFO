@@ -1079,8 +1079,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 for (const net::Quartermaster& q : quartermasters_) {
                     const Vec3 d = client->state.position - q.position;
                     if (std::hypot(d.x, d.z) > q.radius + 1.5) continue;
-                    // A Sabacc card from a quartermaster that offers it (they're scattered).
-                    if (def->kind == ItemKind::sabacc_card) {
+                    // A Sabacc card (they're scattered) or a native's bodysuit,
+                    // from a quartermaster that offers it ([offer]).
+                    if (!def->offers.empty()) {
                         if (find_offer(*def, q.town) != nullptr) {
                             matched_qm = &q;
                             break;

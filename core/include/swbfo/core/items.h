@@ -160,11 +160,12 @@ struct ItemDef {
     double jump = 0.0;
     // A blueprint (a supply: `Teaches = <schematic id>, ...`): used, its
     // owner learns those `Blueprint = yes` schematics (docs/CRAFTING.md). A
-    // [blueprint] section makes one (a city quartermaster's).
+    // [blueprint] section makes one (a city or faction quartermaster's).
     std::string teaches;
     // A city quartermaster's blueprint: the town that sells it (its hub or
     // town file's stem, "anchorhead"), for CostCredits at RequiredRank with
-    // that town (town_reputation_key); a guild faction's: "group:<id>".
+    // that town (town_reputation_key); a guild faction's: "group:<id>". A
+    // faction quartermaster's has no town: its Faction, for CostFactionPoints.
     std::string town;
     // A Sabacc side-deck card (Kind = sabacc_card): its Card spec, "plus 3",
     // "flip_2_4" ... (sabacc_card_from_spec).
@@ -464,10 +465,11 @@ class ItemCatalog {
 public:
     // A catalog file; its [include] Path = <file> sections (relative to it)
     // are read with it. Besides [item]s: [basic] Items = <id globs> marks the
-    // basics, and each [blueprint] (Town, Rank, Items = <id globs>, Name,
-    // Cost) makes a city quartermaster's blueprint item that teaches the
-    // matching items' schematics (sch_<id>), its id bp_<item id> (a set's
-    // glob armor_bone_*: bp_armor_bone).
+    // basics, and each [blueprint] (Town, Group or Faction; Rank, Items =
+    // <id globs>, Name, Cost) makes a quartermaster's blueprint item, named
+    // "Blueprint: <Name>", that teaches the matching items' schematics
+    // (sch_<id>), its id bp_<item id> (a set's glob armor_bone_*:
+    // bp_armor_bone). A Faction's costs Faction Points (Cost, required).
     void load(const std::filesystem::path& catalog_ini, const std::filesystem::path& bf2_items_dir = {});
 
     const ItemDef* find(std::string_view id) const;

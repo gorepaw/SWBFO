@@ -3654,11 +3654,13 @@ int cmd_export_character(const std::vector<std::string>& args) {
     const std::string target = lowercase(args[2]);
     std::string model_name = target;
     std::string anim_prefix = "human";
+    std::string override_texture;  // a class's recolor of its model (OverrideTexture)
     if (library.classes().find(target) != nullptr) {
         try {
             const OdfClass cls = library.classes().resolve(target);
             if (const auto g = cls.get("GeometryName")) model_name = lowercase(*g);
             if (const auto a = cls.get("AnimationName")) anim_prefix = lowercase(*a);
+            if (const auto t = cls.get("OverrideTexture")) override_texture = lowercase(*t);
         } catch (...) {
         }
     }
@@ -3810,7 +3812,7 @@ int cmd_export_character(const std::vector<std::string>& args) {
     const std::string out_name = opt_name.empty() ? target : lowercase(opt_name);
     std::set<std::string> textures_written;
     const ModelExport written = export_model(library, model_name, out_dir, out_dir, textures_written, clips,
-                                             bone_rename, out_name);
+                                             bone_rename, out_name, override_texture);
     std::cout << std::format("exported {} -> {}/{}.gltf ({} segments, {} clips, {} textures)\n", model_name,
                              out_dir.string(), out_name, written.segments, clips.size(), textures_written.size());
     return 0;

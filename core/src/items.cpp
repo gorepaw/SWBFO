@@ -644,7 +644,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             blueprints.push_back(&s);
             continue;
         }
-        if (s.name == "sabacc_offer") {
+        if (s.name == "sabacc_offer" || s.name == "offer") {
             card_offers.push_back(&s);
             continue;
         }
@@ -986,8 +986,11 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             }
             town = group_reputation_key(*group_id);
         }
-        if (globs.empty() || town.empty()) {
-            throw std::runtime_error(where + ": a [blueprint] needs a Town (or a Group) and Items");
+        // A faction quartermaster's (Faction = empire): for Faction Points, at
+        // a standing with the faction.
+        const std::string faction = normalize_faction(s->get("Faction").value_or("neutral"));
+        if (globs.empty() || (town.empty() == (faction == "neutral"))) {
+            throw std::runtime_error(where + ": a [blueprint] needs one Town, Group or Faction, and Items");
         }
         const std::vector<size_t> taught = matching(globs);
         if (taught.empty()) throw std::runtime_error(where + ": [blueprint] " + globs[0] + " matches no item");
@@ -1007,7 +1010,15 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         const auto rank = reputation_tier_from_name(s->get("Rank").value_or("friendly"));
         if (!rank) throw std::runtime_error(where + ": [blueprint] " + def.id + " has an unknown Rank");
         def.required_rank = *rank;
-        def.cost_credits = int64_t(s->number("Cost", double(city_blueprint_cost(*rank, set))));
+        if (faction != "neutral") {
+            def.faction = faction;
+            def.cost_faction_points = int64_t(s->number("Cost", 0));
+            if (def.cost_faction_points <= 0) {
+                throw std::runtime_error(where + ": [blueprint] " + def.id + " needs a Cost (Faction Points)");
+            }
+        } else {
+            def.cost_credits = int64_t(s->number("Cost", double(city_blueprint_cost(*rank, set))));
+        }
         def.sell_value = 0;
         for (const size_t i : taught) {
             if (items_[i].basic) {
@@ -1021,32 +1032,43 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         index_[def.id] = items_.size();
         items_.push_back(std::move(def));
     }
-    // Quartermasters' Sabacc cards: Town (or Group), Rank, Cards (id globs),
-    // optionally Cost (default: the card's CostCredits).
+    // City (or guild) quartermasters' wares besides blueprints: Town (or
+    // Group), Rank, optionally Cost. A [sabacc_offer]'s Cards (id globs) are
+    // Sabacc cards (default Cost: the card's CostCredits); an [offer]'s Items
+    // anything (default: its CostCredits, else what a blueprint at that
+    // standing costs): the natives' bodysuits.
     for (const Ini::Section* s : card_offers) {
+        const bool cards = s->name == "sabacc_offer";
+        const std::string tag = "[" + s->name + "]";
         std::string town = s->get("Town").value_or("");
         if (const auto group_id = s->get("Group")) {
             if (group(*group_id) == nullptr) {
-                throw std::runtime_error(where + ": [sabacc_offer] names Group " + *group_id + ", no [group] of that Id");
+                throw std::runtime_error(where + ": " + tag + " names Group " + *group_id + ", no [group] of that Id");
             }
             town = group_reputation_key(*group_id);
         }
-        const std::vector<std::string> globs = globs_of(s->get("Cards").value_or(""));
-        if (town.empty() || globs.empty()) throw std::runtime_error(where + ": a [sabacc_offer] needs a Town (or a Group) and Cards");
+        const std::vector<std::string> globs = globs_of(s->get(cards ? "Cards" : "Items").value_or(""));
+        if (town.empty() || globs.empty()) {
+            throw std::runtime_error(where + ": a " + tag + " needs a Town (or a Group) and " + (cards ? "Cards" : "Items"));
+        }
         const auto rank = reputation_tier_from_name(s->get("Rank").value_or("neutral"));
-        if (!rank) throw std::runtime_error(where + ": a [sabacc_offer] for " + town + " has an unknown Rank");
+        if (!rank) throw std::runtime_error(where + ": a " + tag + " for " + town + " has an unknown Rank");
         const std::vector<size_t> sold = matching(globs);
-        if (sold.empty()) throw std::runtime_error(where + ": [sabacc_offer] " + globs[0] + " matches no item");
+        if (sold.empty()) throw std::runtime_error(where + ": " + tag + " " + globs[0] + " matches no item");
         for (const size_t i : sold) {
-            ItemDef& card = items_[i];
-            if (card.kind != ItemKind::sabacc_card) {
-                throw std::runtime_error(where + ": [sabacc_offer] offers " + card.id + ", which isn't a sabacc_card");
+            ItemDef& item = items_[i];
+            if (cards && item.kind != ItemKind::sabacc_card) {
+                throw std::runtime_error(where + ": [sabacc_offer] offers " + item.id + ", which isn't a sabacc_card");
             }
             const auto same = [&](const ItemDef::Offer& o) { return o.town == town; };
-            if (std::any_of(card.offers.begin(), card.offers.end(), same)) {
-                throw std::runtime_error(where + ": " + card.id + " is offered twice by " + town);
+            if (std::any_of(item.offers.begin(), item.offers.end(), same)) {
+                throw std::runtime_error(where + ": " + item.id + " is offered twice by " + town);
             }
-            card.offers.push_back({town, *rank, int64_t(s->number("Cost", double(card.cost_credits)))});
+            const int64_t fallback =
+                cards || item.cost_credits > 0 ? item.cost_credits : city_blueprint_cost(*rank, false);
+            const int64_t cost = int64_t(s->number("Cost", double(fallback)));
+            if (!cards && cost <= 0) throw std::runtime_error(where + ": " + tag + " sells " + item.id + " for nothing");
+            item.offers.push_back({town, *rank, cost});
         }
     }
     for (const ItemDef& def : items_) {

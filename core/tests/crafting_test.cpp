@@ -306,9 +306,13 @@ void test_families() {
         if (def.kind == ItemKind::bodysuit) CHECK(!made(def.id));  // (the quartermasters')
     }
     CHECK(!made("wp_trap_laser"));
-    // The crafted armor sets, not the faction issue or the Katarn.
+    // The crafted armor sets, the Empire's trooper sets and the Rebels' Battle
+    // and Assault sets (from their faction quartermasters' blueprints), not the
+    // rest of the faction issue or the Katarn.
     CHECK(made("armor_padded_gloves") && made("armor_ubese_helmet") && made("armor_mandalorian_boots"));
-    CHECK(!made("armor_katarn_chest") && !made("armor_marine_chest") && !made("armor_stormtrooper_chest"));
+    CHECK(made("armor_stormtrooper_chest") && made("armor_scout_trooper_belt") && made("armor_shocktrooper_helmet"));
+    CHECK(made("armor_rebel_battle_chest") && made("armor_rebel_assault_boots"));
+    CHECK(!made("armor_katarn_chest") && !made("armor_marine_chest") && !made("armor_marine_chest_rebel"));
 
     // A family's schematic: its group, level and recipe; a piece costs its
     // slot's share of a chest's.
@@ -353,12 +357,13 @@ void test_blueprints() {
     catalog.load(root / "game" / "items" / "swg_catalog.ini");
     // Every weaponsmith's and armorsmith's weapon, armor and shield is a
     // blueprint but the basics: one in each crafting group, the same that
-    // gear vendors sell. Each blueprint is taught by exactly one city
-    // quartermaster's blueprint item (docs/CRAFTING.md).
+    // gear vendors sell. Each blueprint is taught by exactly one city's (or
+    // guild's, or faction's) quartermaster's blueprint item (docs/CRAFTING.md).
     std::map<std::string, int> taught_by;
     for (const ItemDef& def : catalog.all()) {
-        if (def.town.empty()) continue;
-        CHECK(def.kind == ItemKind::supply && def.cost_credits > 0 && !gear_vendor_sells(def));
+        if (def.teaches.empty()) continue;
+        CHECK(def.kind == ItemKind::supply && !gear_vendor_sells(def));
+        CHECK(def.town.empty() ? def.cost_faction_points > 0 : def.cost_credits > 0);
         for (const std::string& id : blueprint_teaches(def)) ++taught_by[id];
     }
     std::map<std::string, int> basics_in;  // crafting group -> its basics (an armor set's pieces count once)
@@ -400,6 +405,35 @@ void test_blueprints() {
     const ItemDef* ubese = catalog.find("bp_armor_ubese");
     CHECK(ubese != nullptr && ubese->town == "dantooine_agro_outpost" && blueprint_teaches(*ubese).size() >= 6 &&
           ubese->cost_credits == city_blueprint_cost(ubese->required_rank, true));
+    // The Imperial quartermaster's: the trooper sets' blueprints, whole, for
+    // Faction Points; their pieces aren't sold.
+    for (const std::string set : {"stormtrooper", "scout_trooper", "shocktrooper"}) {
+        const ItemDef* bp = catalog.find("bp_armor_" + set);
+        CHECK(bp != nullptr && bp->faction == "empire" && bp->town.empty() && bp->cost_faction_points > 0 &&
+              bp->cost_credits == 0 && blueprint_teaches(*bp).size() == 8);
+        for (const char* slot : {"helmet", "chest", "boots"}) {
+            const ItemDef* piece = catalog.find("armor_" + set + "_" + slot);
+            CHECK(piece != nullptr && piece->cost_faction_points == 0 && piece->blueprint_taught);
+        }
+    }
+    // The Rebel quartermaster's: the Battle and Assault sets' (no belt).
+    for (const std::string set : {"rebel_battle", "rebel_assault"}) {
+        const ItemDef* bp = catalog.find("bp_armor_" + set);
+        CHECK(bp != nullptr && bp->faction == "rebellion" && bp->town.empty() && bp->cost_faction_points > 0 &&
+              bp->cost_credits == 0 && blueprint_teaches(*bp).size() == 7);
+        for (const char* slot : {"helmet", "chest", "boots"}) {
+            const ItemDef* piece = catalog.find("armor_" + set + "_" + slot);
+            CHECK(piece != nullptr && piece->cost_faction_points == 0 && piece->blueprint_taught);
+        }
+    }
+    // A blueprint's name says it is one.
+    CHECK(catalog.find("bp_armor_scout_trooper")->display_name == "Blueprint: Scout Trooper Armor");
+    for (const ItemDef& d : catalog.all()) {
+        if (!d.teaches.empty() && !d.display_name.starts_with("Blueprint: ")) {
+            std::printf("%s is named %s\n", d.id.c_str(), d.display_name.c_str());
+            CHECK(false);
+        }
+    }
 
     CraftingBook book;
     book.load_resources(root / "game" / "crafting" / "resources.ini");
@@ -568,7 +602,8 @@ void test_marks_modules_and_dyes() {
         const ItemInstance shirt = store.grant_item({0, smith.id, "cloth_shirt_s04"});
         // The DH-17 is a blueprint (Coronet's quartermaster sells it).
         const ItemInstance dh17_blueprint = store.grant_item({0, smith.id, "bp_wp_pistol_dh17"});
-        store.save_reputation(smith.id, {{town_reputation_key("coronet"), 3000}});  // Friendly with Coronet
+        store.save_reputation(smith.id, {{town_reputation_key("coronet"), 3000},     // Friendly with Coronet
+                                         {town_reputation_key("mos_taike"), 3000}}); // and Mos Taike
 
         net::LoopbackHub links;
         net::Endpoint server_ep{1, 1}, client_ep{2, 1};
@@ -634,6 +669,35 @@ void test_marks_modules_and_dyes() {
         client.buy_item(corsec.id, false);
         run(0.4);
         CHECK(owned(corsec.id).size() == 1 && client.player_status().credits == cr - corsec.cost_credits);
+        // A native's bodysuit is its town's quartermaster's ([offer]): the
+        // Jawa at Mos Taike's, for credits; not Coronet's.
+        const ItemDef& jawa = *catalog.find("suit_nat_jawa");
+        const int64_t jawa_cost = find_offer(jawa, "mos_taike")->cost;
+        client.buy_item(jawa.id, false);
+        run(0.4);
+        CHECK(owned(jawa.id).empty());
+        server.set_quartermasters({{"Mos Taike Quartermaster", "neutral", {0, 0, 0}, 6, "mos_taike", "Mos Taike"}});
+        const int64_t cr2 = client.player_status().credits;
+        client.buy_item(jawa.id, false);
+        run(0.4);
+        CHECK(owned(jawa.id).size() == 1 && client.player_status().credits == cr2 - jawa_cost);
+        // The Imperial quartermaster sells the trooper sets' blueprints for
+        // Faction Points, at Honored with the Empire; not their pieces.
+        server.set_quartermasters({{"Imperial Quartermaster", "empire", {0, 0, 0}, 6}});
+        const ItemDef& trooper = *catalog.find("bp_armor_stormtrooper");
+        CHECK(trooper.required_rank == RepTier::honored);
+        client.buy_item(trooper.id, true);
+        run(0.4);
+        CHECK(owned(trooper.id).empty());  // (no standing yet)
+        server.award_battle_rewards("Smith", "empire", {.faction_points = 9000});
+        run(0.3);
+        const int64_t fp = client.player_status().faction_points;
+        CHECK(fp >= 9000);
+        client.buy_item("armor_stormtrooper_chest", true);
+        client.buy_item(trooper.id, true);
+        run(0.4);
+        CHECK(owned("armor_stormtrooper_chest").empty() && owned(trooper.id).size() == 1);
+        CHECK(client.player_status().faction_points == fp - trooper.cost_faction_points);
         server.set_quartermasters({});
         const int64_t mineral_before = material_amount(client.crafting().materials, rids[0]);
 

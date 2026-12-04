@@ -78,12 +78,16 @@ struct ModelClip {
 // `textures_written`. With `clips` (a door's opening), each skeleton bone is
 // a node of its own holding the segments that hang from it, and each clip is
 // a glTF animation moving those nodes; without, one mesh in model space.
+// With `override_texture` (a class's OverrideTexture), it takes the place of
+// the model's primary texture (its first segment's) wherever that is used:
+// how a soldier class recolors a shared model (the Naboo guard's red and
+// blue; its own texture isn't shipped at all).
 // Throws std::runtime_error if there's no such model.
 ModelExport export_model(const AssetLibrary& library, std::string_view name, const std::filesystem::path& model_dir,
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips = {},
                          const std::map<std::string, std::string>& bone_rename = {},
-                         std::string_view out_name = {});
+                         std::string_view out_name = {}, std::string_view override_texture = {});
 
 // A model's collision, in its model space (Battlefront coordinates): its
 // collision mesh, and its primitives as triangles (boxes, 12-sided

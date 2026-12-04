@@ -1,6 +1,6 @@
 # Faction Quartermaster screen in Battlefront II's style: browse the faction's
-# requisitions (its armor, suits, clothing and the rest it sells for Faction
-# Points), compare stats with what's equipped via ItemTooltip, and buy.
+# requisitions (its armor, suits, clothing, blueprints and the rest it sells
+# for Faction Points), compare stats with what's equipped via ItemTooltip, and buy.
 extends "res://ui/bf2_screen.gd"
 
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
@@ -13,6 +13,7 @@ const CATEGORIES := [
 	["full_body", "Bodysuits"],
 	["helmet", "Helmets"],
 	["body", "Armor & Clothing"],
+	["blueprint", "Blueprints"],
 ]
 
 const REP_THRESHOLDS := [
@@ -132,10 +133,13 @@ func _paint() -> void:
 			continue
 		elif _category == "body" and (slot in ["full_body", "helmet"] or not str(def.get("kind", "")) in ["armor", "clothing"]):
 			continue
+		elif _category == "blueprint" and str(def.get("teaches", "")) == "":
+			continue
 		_filtered.append(def)
 
 	_scroll = clampi(_scroll, 0, maxi(0, _filtered.size() - _rows_visible))
 	_hover_def = {}
+	var hover_name := ""
 
 	var list_w := box.size.x - 36 * u
 	var row_h := 36.0 * u
@@ -148,19 +152,28 @@ func _paint() -> void:
 		var ry := y + row_i * (row_h + 4 * u)
 		var row_rect := Rect2(x, ry, list_w, row_h)
 		var hovered := row_rect.has_point(_mouse_pos)
+		var teaches := str(def.get("teaches", "")).split(",", false)
 		if hovered:
 			_hover_def = def
+			hover_name = str(def.get("name", ""))
+			if teaches.size() > 0:  # a blueprint: what it makes (a set's first piece)
+				_hover_def = _taught_def(teaches)
 		frame(row_rect, "border_3_pieces", Color(0.75, 0.88, 1.0) if hovered else Color(0.85, 0.85, 0.9))
 		var did := str(def.get("id", ""))
 		var owned_n := int(owned_counts.get(did, 0))
 		var name_str := str(def.get("name", did))
-		if owned_n > 0:
+		var learned := _learned(teaches)
+		if teaches.size() > 1:
+			name_str += " (%d pieces)" % teaches.size()
+		if learned:
+			name_str += "  [Learned]"
+		elif owned_n > 0:
 			name_str += "  [Owned x%d]" % owned_n
-		text("gamefont_small", name_str, Vector2(x + 12 * u, ry + 8 * u), "Left", ACCENT if owned_n > 0 else TEXT)
+		text("gamefont_small", name_str, Vector2(x + 12 * u, ry + 8 * u), "Left", ACCENT if owned_n > 0 or learned else TEXT)
 		var req_rank := str(def.get("required_rank", "Neutral"))
 		var req_rep := int(def.get("required_rep", 0))
 		var rank_ok := cur_rep >= req_rep
-		var slot_label := ItemTooltip.slot_label(str(def.get("slot", "")))
+		var slot_label := "Blueprint" if teaches.size() > 0 else ItemTooltip.slot_label(str(def.get("slot", "")))
 		text("gamefont_tiny", "%s  |  Req: %s" % [slot_label, req_rank],
 				Vector2(x + 370 * u, ry + 11 * u), "Left", DIM if rank_ok else Color(1.0, 0.45, 0.35))
 
@@ -179,7 +192,7 @@ func _paint() -> void:
 	if not _hover_def.is_empty():
 		var eq := _find_equipped(_hover_def)
 		var lines := ItemTooltip.build_lines(_hover_def, {}, store, eq.get("def", {}), eq.get("inst", {}))
-		ItemTooltip.draw(self, _mouse_pos, str(_hover_def.get("name", "")), lines)
+		ItemTooltip.draw(self, _mouse_pos, hover_name, lines)
 
 
 # A city quartermaster: the town's blueprints, lowest standing first, with the
@@ -235,21 +248,14 @@ func _paint_town(box: Rect2) -> void:
 		var row_rect := Rect2(x, ry, list_w, row_h)
 		var did := str(def.get("id", ""))
 		var teaches := str(def.get("teaches", "")).split(",", false)
-		var learned := teaches.size() > 0
-		for sid in teaches:
-			if not known.has(sid.strip_edges()):
-				learned = false
+		var learned := _learned(teaches)
 		var hovered := row_rect.has_point(_mouse_pos)
 		if hovered and teaches.size() > 0:
 			# What it teaches (a set's first piece), compared with what's worn.
-			var out_id := teaches[0].strip_edges().trim_prefix("sch_")
-			for cd: Dictionary in catalog:
-				if str(cd.get("id", "")) == out_id:
-					_hover_def = cd
-					break
+			_hover_def = _taught_def(teaches)
 			hover_name = str(def.get("name", did))
 		frame(row_rect, "border_3_pieces", Color(0.75, 0.88, 1.0) if hovered else Color(0.85, 0.85, 0.9))
-		var name_str := str(def.get("name", did)).trim_prefix("Blueprint: ")
+		var name_str := str(def.get("name", did))  # ("Blueprint: Ubese Armor")
 		if teaches.size() > 1:
 			name_str += " (%d pieces)" % teaches.size()
 		if learned:
@@ -276,6 +282,25 @@ func _paint_town(box: Rect2) -> void:
 		var eq := _find_equipped(_hover_def)
 		var lines := ItemTooltip.build_lines(_hover_def, {}, store, eq.get("def", {}), eq.get("inst", {}))
 		ItemTooltip.draw(self, _mouse_pos, hover_name, lines)
+
+
+# Whether every schematic a blueprint teaches is known (false: not a blueprint).
+func _learned(teaches: PackedStringArray) -> bool:
+	if teaches.is_empty():
+		return false
+	for sid in teaches:
+		if not known.has(sid.strip_edges()):
+			return false
+	return true
+
+
+# What a blueprint makes (a set's first piece), to compare with what's worn.
+func _taught_def(teaches: PackedStringArray) -> Dictionary:
+	var out_id := teaches[0].strip_edges().trim_prefix("sch_")
+	for cd: Dictionary in catalog:
+		if str(cd.get("id", "")) == out_id:
+			return cd
+	return {}
 
 
 func _find_equipped(def: Dictionary) -> Dictionary:

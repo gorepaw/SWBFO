@@ -272,12 +272,20 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips,
                          const std::map<std::string, std::string>& bone_rename,
-                         std::string_view out_name) {
+                         std::string_view out_name, std::string_view override_texture) {
     const UcfbNode* modl = library.model(name);
     if (modl == nullptr) {
         throw std::runtime_error("no model " + std::string(name));
     }
     const Model model = read_model(*modl);
+    // The primary texture (its first textured segment's), which an override replaces.
+    std::string primary_texture;
+    for (const ModelSegment& segment : model.segments) {
+        if (!segment.textures[0].empty()) {
+            primary_texture = lowercase(segment.textures[0]);
+            break;
+        }
+    }
     Skeleton skeleton;
     if (const UcfbNode* skel = library.skeleton(model.name)) {
         skeleton = read_skeleton(*skel);
@@ -358,7 +366,11 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
         swg::Gltf::Material material;
         material.name = segment.textures[0].empty() ? "untextured" : lowercase(segment.textures[0]);
         if (!segment.textures[0].empty()) {
-            const std::string texture = lowercase(segment.textures[0]);
+            std::string texture = lowercase(segment.textures[0]);
+            if (!override_texture.empty() && texture == primary_texture) {
+                texture = lowercase(override_texture);
+                material.name = texture;
+            }
             if (!textures_written.contains(texture)) {
                 if (export_texture(library, texture, texture_dir / (texture + ".png"))) {
                     textures_written.insert(texture);

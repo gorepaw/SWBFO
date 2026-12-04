@@ -8,7 +8,7 @@ Run from the repository root after building the tools (cmake --build build\\msvc
 --config Release --target swgtool bf2tool). Phases, in order (all by default):
 
   bf2       Battlefront II's HUD, audio, effects, the soldiers' kits (loadouts and
-            their weapons, items/) and the clone and droid models (characters/)
+            their weapons, items/) and the character models, the bodysuits (characters/)
   maps      every conquest map, every other mode's layer (tools/assets/mode_exports.txt),
             and the space maps with their Space Assault rules (space_assault.py)
   vehicles  the vehicles and turrets the battlefields list, then the space maps' own
@@ -141,8 +141,13 @@ def plan(bf2, swg, scratch):
                                                     "-o", os.path.join(OUT, "loadouts", kit + ".ini")]))
     models = sorted({m.group(1) for ln in open(os.path.join("game", "items", "swg_catalog.ini"), encoding="utf-8")
                      for m in [re.match(r"^Model\s*=\s*characters/([a-z0-9_]+)/", ln)] if m} - {"stormtrooper"})
+    # Each from its side file (side/<prefix>.lvl), but the natives whose
+    # prefix is their planet's: Tatooine's in des, Geonosis' in geo, Hoth's
+    # wampa in snw, Naboo's Gungan in gun.
+    side_of = {"tat": "des", "gen": "geo", "hot": "snw", "nab": "gun"}
     for name in models:
-        steps.append(Step("bf2", "character " + name, [tool("bf2tool"), "export-character", bf2, name.split("_")[0],
+        side = side_of.get(name.split("_")[0], name.split("_")[0])
+        steps.append(Step("bf2", "character " + name, [tool("bf2tool"), "export-character", bf2, side,
                                                        name, "-o", os.path.join(OUT, "characters", name)]))
 
     # maps: conquest (the battlefield files' lines; a Galactic Civil War file's

@@ -36,7 +36,7 @@ Where its commands come from, so a new asset is added by recording it, not by re
 | Space maps (Space Assault rules) | worked out from the mission scripts each run by [`tools/assets/space_assault.py`](assets/space_assault.py) |
 | Vehicles and turrets | the battlefield file's `; for <side> <class>, ...` line; the space maps' own spawns |
 | Soldiers' kits | the battlefield files' `Loadout = ../imported_assets/loadouts/<side>_<class>.ini` |
-| Clone and droid models | the catalog's `Model = characters/<name>/...` |
+| Battlefront's character models (the bodysuits) | the catalog's `Model = characters/<name>/...` (a model or a soldier class; its side file by its prefix, natives' by their planet's: `tat_` in `des`, `gen_` in `geo`, `hot_` in `snw`, `nab_` in `gun`) |
 | Weapons, armor, clothing | the catalog's `Template =` (`swgtool export-items`) |
 | Planets, towns, people | `game/hubs/galaxy.ini` (`Bake`, `Hub`) and each hub's `[hub]` and `Town =` files |
 | Species, stormtrooper, natives, HUD, audio, effects | `rebuild_imported_assets.py` itself (the clip lists and armor pieces the client uses) |
