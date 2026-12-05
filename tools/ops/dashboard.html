@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SWBFO ops</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #111213; --card: #191919; --card2: #202021; --border: #2b2b2c; --grid: #2c2c2c;
+  --text: #efefef; --text2: #9c9c9c; --text3: #6f6f6f;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888;
+  --good: #0aac23; --warn: #fbb315; --serious: #f18a59; --crit: #dc3c3d;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f3f3f3; --card: #ffffff; --card2: #f7f7f7; --border: #e2e2e2; --grid: #e8e8e8;
+    --text: #191919; --text2: #666666; --text3: #959595;
+    --s1: #257de0; --s2: #f47230; --s3: #00b894;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1440px; margin: 0 auto; padding: 20px 24px 60px; }
+header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+h2 { font-size: 15px; margin: 34px 0 12px; color: var(--text); letter-spacing: .03em; text-transform: uppercase; }
+h3 { font-size: 13px; margin: 0 0 10px; font-weight: 600; }
+h3 small { font-weight: 400; color: var(--text2); margin-left: 6px; }
+.muted { color: var(--text2); }
+.faint { color: var(--text3); }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 9px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.ico { font-weight: 700; font-size: 11px; width: 12px; text-align: center; }
+.good .dot { background: var(--good); } .good .ico { color: var(--good); }
+.warn .dot { background: var(--warn); } .warn .ico { color: var(--warn); }
+.serious .dot { background: var(--serious); } .serious .ico { color: var(--serious); }
+.crit .dot { background: var(--crit); } .crit .ico { color: var(--crit); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; }
+.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.kpi .v { font-size: 26px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.kpi .l { color: var(--text2); font-size: 12px; }
+.kpi .s { color: var(--text3); font-size: 11.5px; margin-top: 2px; }
+.grid { display: grid; gap: 12px; grid-template-columns: repeat(12, 1fr); }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.c3 { grid-column: span 3; } .c4 { grid-column: span 4; } .c5 { grid-column: span 5; } .c6 { grid-column: span 6; }
+.c7 { grid-column: span 7; } .c8 { grid-column: span 8; } .c12 { grid-column: span 12; }
+@media (max-width: 1000px) { .c3, .c4, .c5, .c6, .c7, .c8 { grid-column: span 12; } }
+.tablewrap { overflow-x: auto; }
+.scroll .tablewrap { max-height: 420px; overflow-y: auto; }
+.scroll th { position: sticky; top: 0; background: var(--card); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 500; color: var(--text2); font-size: 12px; padding: 5px 10px 6px 0; border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer; user-select: none; }
+th.num, td.num { text-align: right; }
+th:hover { color: var(--text); }
+th .arr { color: var(--text3); margin-left: 3px; }
+td { padding: 5px 10px 5px 0; border-bottom: 1px solid var(--grid); white-space: nowrap; vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+td.wrap { white-space: normal; min-width: 180px; }
+.tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--card2); border: 1px solid var(--border); color: var(--text2); margin-left: 4px; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+.kv dt { color: var(--text2); } .kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.meter { margin: 10px 0 2px; }
+.meter .top { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
+.meter .bar { height: 8px; background: var(--card2); border: 1px solid var(--border); border-radius: 4px; margin-top: 4px; overflow: hidden; }
+.meter .fill { height: 100%; border-radius: 3px; }
+.err { background: color-mix(in srgb, var(--crit) 14%, var(--card)); border: 1px solid var(--crit); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; white-space: pre-wrap; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart .axis { fill: var(--text2); font-size: 11px; }
+.chart .gridline { stroke: var(--grid); stroke-width: 1; }
+.chart .base { stroke: var(--text3); stroke-width: 1; }
+.chart .hit { fill: transparent; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--text2); margin: -4px 0 6px; }
+.legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.25); display: none; max-width: 320px; }
+#tip b { font-weight: 600; }
+#tip .row { display: flex; gap: 8px; align-items: center; }
+#tip .sw { width: 10px; height: 3px; border-radius: 2px; }
+.log { font: 11.5px/1.5 ui-monospace, Consolas, monospace; color: var(--text2); white-space: pre-wrap; margin-top: 6px; }
+.empty { color: var(--text3); padding: 18px 0; text-align: center; }
+footer { margin-top: 40px; color: var(--text3); font-size: 12px; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div id="tip"></div>
+<script>
+const D = /*__DATA__*/null;
+
+// ------------------------------------------------------------ formatting
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (n, d = 0) => n == null || isNaN(n) ? "–" : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
+function bytes(b) {
+  if (b == null) return "–";
+  const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return num(b, b < 10 && i ? 1 : 0) + " " + u[i];
+}
+function dur(s) {
+  if (s == null) return "–";
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return s + "s";
+  const m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (d) return d + "d " + (h % 24) + "h";
+  if (h) return h + "h " + (m % 60) + "m";
+  return m + "m";
+}
+const ago = (t, now = NOW) => t ? dur(now - t) + " ago" : "never";
+const until = (t, now = NOW) => t ? "in " + dur(t - now) : "–";
+function when(t) {
+  if (!t) return "–";
+  const d = new Date(t * 1000);
+  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+const dayKey = (t) => { const d = new Date(t * 1000); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+const dayLabel = (k) => new Date(k + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+// ------------------------------------------------------------ data
+const SRV = D.server.ok ? D.server.data : null;
+const ACC = D.accounts.ok ? D.accounts.data : null;
+const NOW = SRV ? SRV.now : D.generated;
+const chars = SRV ? SRV.db.characters : [];
+const charById = Object.fromEntries(chars.map((c) => [c.id, c]));
+const isPlayer = (id) => !!(charById[id] && charById[id].account);
+const sessions = (SRV ? SRV.sessions : []).map((s) => ({ ...s, end: s.online ? NOW : s.end, dur: (s.online ? NOW : s.end) - s.start }));
+const playerSessions = sessions.filter((s) => isPlayer(s.char) && s.ip !== "127.0.0.1");
+const accounts = ACC ? ACC.accounts : [];
+const sessByAcc = ACC ? Object.fromEntries(ACC.sessions.map((s) => [String(s.account_id), s])) : {};
+const accById = Object.fromEntries(accounts.map((a) => [String(a.id), a]));
+
+function charStats(id) {
+  const ss = sessions.filter((s) => s.char === id);
+  return { sessions: ss.length, time: ss.reduce((a, s) => a + s.dur, 0), last: ss.length ? Math.max(...ss.map((s) => s.start)) : null,
+           first: ss.length ? Math.min(...ss.map((s) => s.start)) : null, online: ss.some((s) => s.online),
+           ips: new Set(ss.map((s) => s.ip)).size };
+}
+
+// Per-day play time and distinct characters, last 30 local days (sessions split at midnight).
+function perDay(list, days = 30) {
+  const out = [];
+  const today = new Date(NOW * 1000); today.setHours(0, 0, 0, 0);
+  for (let i = days - 1; i >= 0; i--) {
+    const d0 = new Date(today); d0.setDate(d0.getDate() - i);
+    const d1 = new Date(d0); d1.setDate(d1.getDate() + 1);
+    const a = d0 / 1000, b = d1 / 1000;
+    let secs = 0, joins = 0; const who = new Set();
+    for (const s of list) {
+      const ov = Math.min(b, s.end) - Math.max(a, s.start);
+      if (ov > 0 || (s.start >= a && s.start < b)) { secs += Math.max(0, ov); who.add(s.char); }
+      if (s.start >= a && s.start < b) joins++;
+    }
+    out.push({ key: dayKey(a + 3600), secs, joins, chars: who.size, names: [...who].map((c) => charById[c]?.name || "#" + c) });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ tooltip
+const tip = $("#tip");
+function showTip(html, ev) {
+  tip.innerHTML = html; tip.style.display = "block";
+  const r = tip.getBoundingClientRect();
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+const hideTip = () => { tip.style.display = "none"; };
+
+// ------------------------------------------------------------ charts
+const charts = [];
+function niceMax(v) {
+  if (!(v > 0)) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v))), f = v / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+}
+
+// opt.max fixes the scale; opt.int keeps the three gridlines on whole numbers
+function scaleMax(v, opt) {
+  if (opt.max) return opt.max;
+  if (opt.int) return Math.max(3, Math.ceil(v / 3) * 3);
+  return niceMax(v);
+}
+
+// items: [{label, value, tip}]
+function barChart(el, items, opt = {}) {
+  const draw = () => {
+    const W = el.clientWidth || 600, H = opt.height || 170, L = 38, R = 6, T = 8, B = 22;
+    const max = scaleMax(Math.max(opt.min || 0, ...items.map((d) => d.value)), opt);
+    const n = items.length, slot = (W - L - R) / n, bw = Math.max(2, Math.min(28, slot - 2));
+    const y = (v) => T + (H - T - B) * (1 - v / max);
+    let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
+    for (let i = 0; i <= 3; i++) {
+      const v = max * i / 3, yy = y(v), zero = i === 0;
+      s += `<line class="${i ? "gridline" : "base"}" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/>`;
+      s += `<text class="axis" x="${L - 6}" y="${yy + 4}" text-anchor="end">${zero ? "0" : esc(opt.yfmt ? opt.yfmt(v) : num(v, v < 10 && max < 10 ? 1 : 0))}</text>`;
+    }
+    const every = Math.ceil(n / Math.max(1, Math.floor((W - L) / 58)));
+    items.forEach((d, i) => {
+      const x = L + i * slot + (slot - bw) / 2, h = y(0) - y(d.value);
+      if (d.value > 0) {
+        const r = Math.min(4, bw / 2, h);
+        s += `<path fill="${opt.color || "var(--s1)"}" d="M${x},${y(0)} V${y(d.value) + r} q0,-${r} ${r},-${r} H${x + bw - r} q${r},0 ${r},${r} V${y(0)} Z"/>`;
+      }
+      if ((i % every === 0 && n - 1 - i >= every) || i === n - 1) s += `<text class="axis" x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(d.label)}</text>`;
+      s += `<rect class="hit" data-i="${i}" x="${L + i * slot}" y="${T}" width="${slot}" height="${H - T - B}"/>`;
+    });
+    el.innerHTML = s + "</svg>";
+    el.querySelectorAll(".hit").forEach((r) => {
+      r.addEventListener("mousemove", (ev) => showTip(items[+r.dataset.i].tip, ev));
+      r.addEventListener("mouseleave", hideTip);
+    });
+  };
+  charts.push(draw); draw();
+}
+
+// xs: unix times; series: [{name, values, color}]
+function lineChart(el, xs, series, opt = {}) {
+  const draw = () => {
+    const W = el.clientWidth || 600, H = opt.height || 170, L = 44, R = 8, T = 8, B = 22;
+    if (!xs.length) { el.innerHTML = `<div class="empty">no data</div>`; return; }
+    const vals = series.flatMap((s) => s.values).filter((v) => v != null);
+    const max = scaleMax(Math.max(opt.min || 0, ...vals), opt);
+    const x0 = xs[0], x1 = xs[xs.length - 1] || x0 + 1;
+    const x = (t) => L + (W - L - R) * (t - x0) / Math.max(1, x1 - x0);
+    const y = (v) => T + (H - T - B) * (1 - v / max);
+    let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
+    for (let i = 0; i <= 3; i++) {
+      const v = max * i / 3, yy = y(v), zero = i === 0;
+      s += `<line class="${i ? "gridline" : "base"}" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/>`;
+      s += `<text class="axis" x="${L - 6}" y="${yy + 4}" text-anchor="end">${zero ? "0" : esc(opt.yfmt ? opt.yfmt(v) : num(v, max < 10 ? 1 : 0))}</text>`;
+    }
+    if (opt.target != null) s += `<line x1="${L}" x2="${W - R}" y1="${y(opt.target)}" y2="${y(opt.target)}" stroke="var(--text3)" stroke-dasharray="3 4"/>`;
+    const ticks = Math.max(2, Math.floor((W - L) / 90));
+    for (let i = 0; i <= ticks; i++) {
+      const t = x0 + (x1 - x0) * i / ticks;
+      const lab = new Date(t * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+      s += `<text class="axis" x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === ticks ? "end" : "middle"}">${lab}</text>`;
+    }
+    for (const se of series) {
+      let d = "", pen = false;
+      se.values.forEach((v, i) => {
+        if (v == null) { pen = false; return; }
+        const px = x(xs[i]), py = y(v);
+        if (opt.step && pen) d += `H${px.toFixed(1)}V${py.toFixed(1)}`;
+        else d += (pen ? "L" : "M") + px.toFixed(1) + "," + py.toFixed(1);
+        pen = true;
+      });
+      s += `<path d="${d}" fill="none" stroke="${se.color}" stroke-width="${se.width || 2}" stroke-linejoin="round" stroke-linecap="round" opacity="${se.opacity || 1}"/>`;
+    }
+    s += `<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--text3)" style="display:none"/>`;
+    s += `<rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/>`;
+    el.innerHTML = s + "</svg>";
+    const svg = el.querySelector("svg"), xh = el.querySelector(".xh"), hit = el.querySelector(".hit");
+    hit.addEventListener("mousemove", (ev) => {
+      const r = svg.getBoundingClientRect(), mx = (ev.clientX - r.left) * W / r.width;
+      const t = x0 + (mx - L) / (W - L - R) * (x1 - x0);
+      let i = 0, best = Infinity;
+      xs.forEach((xt, j) => { const dd = Math.abs(xt - t); if (dd < best) { best = dd; i = j; } });
+      xh.setAttribute("x1", x(xs[i])); xh.setAttribute("x2", x(xs[i])); xh.style.display = "";
+      let h = `<b>${esc(when(xs[i]))}</b>`;
+      for (const se of series) h += `<div class="row"><span class="sw" style="background:${se.color}"></span>${esc(se.name)}: ${esc(se.values[i] == null ? "–" : (opt.yfmt ? opt.yfmt(se.values[i]) : num(se.values[i], 2)))}</div>`;
+      showTip(h, ev);
+    });
+    hit.addEventListener("mouseleave", () => { xh.style.display = "none"; hideTip(); });
+  };
+  charts.push(draw); draw();
+}
+const legend = (series) => series.length < 2 ? "" : `<div class="legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>`;
+addEventListener("resize", () => charts.forEach((f) => f()));
+
+// ------------------------------------------------------------ tables
+// cols: [{label, get(row) -> sort value, fmt(row) -> html, num}]
+function table(el, cols, rows, sortCol = 0, desc = true) {
+  let sc = sortCol, sd = desc;
+  const draw = () => {
+    const sorted = [...rows].sort((a, b) => {
+      const va = cols[sc].get(a), vb = cols[sc].get(b);
+      if (va == null || vb == null) return (va == null) - (vb == null);  // empty always last
+      const c = typeof va === "string" ? va.localeCompare(vb) : va - vb;
+      return sd ? -c : c;
+    });
+    let h = `<div class="tablewrap"><table><thead><tr>`;
+    cols.forEach((c, i) => h += `<th data-i="${i}" class="${c.num ? "num" : ""}">${esc(c.label)}${i === sc ? `<span class="arr">${sd ? "▾" : "▴"}</span>` : ""}</th>`);
+    h += `</tr></thead><tbody>`;
+    if (!sorted.length) h += `<tr><td colspan="${cols.length}" class="empty">none</td></tr>`;
+    for (const r of sorted) h += "<tr>" + cols.map((c) => `<td class="${c.num ? "num" : ""}${c.wrap ? " wrap" : ""}">${c.fmt ? c.fmt(r) : esc(c.get(r) ?? "–")}</td>`).join("") + "</tr>";
+    el.innerHTML = h + "</tbody></table></div>";
+    el.querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
+      const i = +th.dataset.i; if (i === sc) sd = !sd; else { sc = i; sd = true; } draw();
+    }));
+  };
+  draw();
+}
+
+// ------------------------------------------------------------ pieces
+const STATUS_ICON = { good: "✓", warn: "!", serious: "!", crit: "✕" };
+const pill = (level, text, title = "") => `<span class="pill ${level}" title="${esc(title)}"><span class="ico">${STATUS_ICON[level]}</span>${esc(text)}</span>`;
+const kpi = (v, l, s = "") => `<div class="kpi"><div class="v">${v}</div><div class="l">${esc(l)}</div>${s ? `<div class="s">${s}</div>` : ""}</div>`;
+function meter(label, used, total, fmt = num, warnAt = 0.7, critAt = 0.9) {
+  const f = total ? used / total : 0;
+  const lvl = f >= critAt ? "crit" : f >= warnAt ? "warn" : "good";
+  return `<div class="meter"><div class="top"><span>${esc(label)}</span><span class="muted">${esc(fmt(used))} / ${esc(fmt(total))} · ${f > 0 && f < 0.0001 ? "&lt;0.01" : num(f * 100, f < 0.01 && f > 0 ? 2 : 0)}%</span></div>
+    <div class="bar"><div class="fill" style="width:${Math.max(f > 0 ? 0.5 : 0, Math.min(100, f * 100))}%;background:var(--${lvl === "crit" ? "crit" : lvl === "warn" ? "warn" : "s1"})"></div></div></div>`;
+}
+const errBox = (what, part) => part.ok ? "" : `<div class="err"><b>${esc(what)} could not be read.</b>\n${esc(part.error)}</div>`;
+
+// ------------------------------------------------------------ render
+function render() {
+  const app = $("#app");
+  const week = NOW - 7 * 86400;
+  const g = SRV?.services.galaxy, perf = SRV?.perf, jobs = SRV?.services.jobs || [];
+  const guard = ACC?.guard;
+  const lastHour = (perf?.series || []).filter((b) => b.t > NOW - 3600);
+  const tpsMin = Math.min(...lastHour.map((b) => b.tps).filter((v) => v != null));
+  const online = playerSessions.filter((s) => s.online);
+  const week7 = playerSessions.filter((s) => s.end > week);
+  const verified = accounts.filter((a) => a.email_verified).length;
+  const behind = D.git.ok ? D.git.data.behind : null;
+  const release = SRV?.releases.current;
+
+  // --- status pills
+  const pills = [];
+  if (SRV) {
+    pills.push(g.ActiveState === "active" ? pill("good", `Galaxy up · ${dur(NOW - g.ActiveEnterTimestamp)}`) : pill("crit", `Galaxy ${g.ActiveState}/${g.SubState}`));
+    const lat = perf.latest;
+    if (lat.budget != null) pills.push(pill(lat.budget < 50 && !(tpsMin < 27) ? "good" : lat.budget < 90 ? "warn" : "crit",
+      `Tick ${num(lat.avg, 2)} ms avg · ${lat.budget}% budget` + (isFinite(tpsMin) ? ` · ${num(tpsMin, 1)} TPS min (1 h)` : "")));
+    for (const j of jobs) {
+      const fresh = j.last_exit && NOW - j.last_exit < 26 * 3600;
+      pills.push(pill(j.result === "success" && fresh ? "good" : j.result === "success" ? "warn" : "crit",
+        `${j.name === "swbfo-backup" ? "Backup" : "Account cleanup"} ${j.result === "success" ? ago(j.last_exit) : j.result || "never ran"}`, j.log.join("\n")));
+    }
+    const dpct = SRV.system.disk_used / SRV.system.disk_total;
+    pills.push(pill(dpct < .8 ? "good" : dpct < .9 ? "warn" : "crit", `Disk ${num(dpct * 100)}%`));
+    if (SRV.system.reboot_required) pills.push(pill("warn", "Reboot required (updates)"));
+  } else pills.push(pill("crit", "Game server unreachable"));
+  const webOk = D.web.ok && D.web.data.every((c) => c.status >= 200 && c.status < 400);
+  pills.push(pill(webOk ? "good" : "crit", webOk ? `swbfo.com up · ${num(Math.max(...D.web.data.map((c) => c.ms)))} ms` : "swbfo.com problem",
+    D.web.ok ? D.web.data.map((c) => `${c.name}: ${c.status} ${num(c.ms)} ms`).join("\n") : D.web.error));
+  if (ACC) {
+    const stale = !guard || Date.now() - guard.checked > 30 * 60 * 1000;
+    pills.push(pill(guard && guard.open && guard.email_open && !stale ? "good" : "crit",
+      !guard ? "Usage guard: no data (API closed)" : stale ? "Usage guard stale (API closed)" : guard.open && guard.email_open ? `API open · guard ${ago(guard.checked / 1000, Date.now() / 1000)}` : "API closed: budget spent"));
+  } else pills.push(pill("crit", "Accounts DB unreachable"));
+  if (release) pills.push(pill(behind ? "warn" : "good", behind == null ? `Live ${release.slice(0, 7)}` : behind ? `Live ${release.slice(0, 7)} · ${behind} commit${behind > 1 ? "s" : ""} behind origin/main` : `Live ${release.slice(0, 7)} · up to date`));
+
+  // --- KPIs
+  const days30 = perDay(playerSessions);
+  const pl7 = new Set(week7.map((s) => s.char));
+  const newChars7 = playerSessions.filter((s) => s.new && s.start > week).length;
+  const t7 = week7.reduce((a, s) => a + Math.min(s.end, NOW) - Math.max(s.start, week), 0);
+  const kpis = [
+    kpi(SRV ? num(online.length) : "–", "Online now", online.map((s) => esc(s.name)).join(", ") || (SRV ? "nobody" : "")),
+    kpi(ACC ? num(accounts.length) : "–", "Accounts", ACC ? `${verified} verified · ${ACC.deleted.length} deleted · ${num(ACC.max_id)} ever made` : ""),
+    kpi(num(chars.filter((c) => c.account).length), "Player characters", `${chars.filter((c) => !c.account).length} test/legacy without account`),
+    kpi(num(pl7.size), "Played last 7 days", `${newChars7} new character${newChars7 === 1 ? "" : "s"}`),
+    kpi(dur(t7), "Play time last 7 days", `${week7.length} sessions`),
+    kpi(SRV ? num(SRV.db.counts.match_telemetry) : "–", "Battles played", SRV ? `${num(SRV.db.matches.filter((m) => m.ended_at > week).length)} this week` : ""),
+    kpi(SRV ? dur(NOW - g.ActiveEnterTimestamp) : "–", "Galaxy uptime", SRV ? `${SRV.restarts.length} restarts in ${SRV.event_days} days` : ""),
+    kpi(SRV ? num(SRV.system.cpu_pct, 0) + "%" : "–", "Server CPU", SRV ? `load ${SRV.system.load.map((l) => num(l, 2)).join(" ")} · ${SRV.system.cpus} cores` : ""),
+  ];
+
+  app.innerHTML = `
+  <header><h1>SWBFO ops</h1>
+    <span class="muted">collected ${esc(new Date(D.generated * 1000).toLocaleString())}</span>
+    ${D.every ? `<span class="faint">refreshes every ${D.every}s</span>` : `<span class="faint">re-run <code>python -I tools/ops/dashboard.py</code> to refresh</span>`}
+  </header>
+  ${errBox("The game server", D.server)}${errBox("The accounts database (D1)", D.accounts)}${errBox("swbfo.com", D.web)}
+  <div class="pills">${pills.join("")}</div>
+  <div class="kpis">${kpis.join("")}</div>
+
+  <h2>Players & logins</h2>
+  <div class="grid">
+    <div class="card c6"><h3>Play time per day <small>hours, last 30 days, accounts' characters</small></h3><div class="chart" id="ch-play"></div></div>
+    <div class="card c6"><h3>Characters in game per day <small>distinct, last 30 days</small></h3><div class="chart" id="ch-dau"></div></div>
+    <div class="card c12"><h3>Accounts <small>from D1 · "last API use" is the latest sign-in or launcher refresh</small></h3><div id="t-acc"></div></div>
+    <div class="card c12"><h3>Characters <small>play time and sessions over the last ${SRV?.event_days ?? 30} days (server journal)</small></h3><div id="t-chars"></div></div>
+    <div class="card c7"><h3>Recent sessions <small>galaxy joins, newest first</small></h3><div id="t-sess" class="scroll"></div></div>
+    <div class="card c5"><h3>Sign-up & email</h3><div id="emails"></div></div>
+  </div>
+
+  <h2>Gameplay</h2>
+  <div class="grid">
+    <div class="card c8"><h3>Recent battles</h3><div id="t-matches"></div></div>
+    <div class="card c4"><h3>Battle records <small>players, all time</small></h3><div id="t-mplayers"></div></div>
+    <div class="card c6"><h3>Professions <small>characters training each</small></h3><div id="t-prof" class="scroll"></div></div>
+    <div class="card c6"><h3>Quests <small>most completed</small></h3><div id="t-quests" class="scroll"></div></div>
+  </div>
+
+  <h2>Game server</h2>
+  <div class="grid">
+    <div class="card c4"><h3>Average tick <small>ms, 5-minute buckets, last 24 h</small></h3><div class="chart" id="ch-tick"></div></div>
+    <div class="card c4"><h3>Worst tick <small>ms per 5 minutes · dashed: 33.3 ms budget</small></h3><div class="chart" id="ch-worst"></div></div>
+    <div class="card c4"><h3>Tick rate <small>slowest 10 s in each 5 minutes · target 30 TPS</small></h3><div class="chart" id="ch-tps"></div></div>
+    <div class="card c4"><h3>Clients connected <small>peak per 5 minutes, last 24 h</small></h3><div class="chart" id="ch-clients"></div></div>
+    <div class="card c4"><h3>Snapshot traffic out <small>KB/s, last 24 h</small></h3><div class="chart" id="ch-kbs"></div></div>
+    <div class="card c4"><h3>Slow passes per day <small>loop passes over budget (journal)</small></h3><div class="chart" id="ch-slow"></div></div>
+    <div class="card c4"><h3>Galaxy process</h3><div id="galaxy"></div></div>
+    <div class="card c4"><h3>Machine</h3><div id="machine"></div></div>
+    <div class="card c4"><h3>Nightly jobs</h3><div id="jobs"></div></div>
+    <div class="card c6"><h3>Deploys <small>releases on the server</small></h3><div id="t-rel"></div></div>
+    <div class="card c6"><h3>Website & API usage <small>caps enforced by the usage guard</small></h3><div id="web"></div></div>
+  </div>
+  <footer>Read-only snapshot: D1 via wrangler (${D.accounts.seconds?.toFixed(1)}s), game server over SSH (${D.server.seconds?.toFixed(1)}s, database opened read-only), website (${D.web.seconds?.toFixed(1)}s).
+  This file holds player emails and IPs: keep it local.</footer>`;
+
+  // --- players charts
+  barChart($("#ch-play"), days30.map((d) => ({ label: dayLabel(d.key), value: d.secs / 3600,
+    tip: `<b>${esc(dayLabel(d.key))}</b><br>${dur(d.secs)} played · ${d.joins} join${d.joins === 1 ? "" : "s"}${d.names.length ? "<br>" + esc(d.names.join(", ")) : ""}` })), { yfmt: (v) => num(v, v < 10 ? 1 : 0) + "h" });
+  barChart($("#ch-dau"), days30.map((d) => ({ label: dayLabel(d.key), value: d.chars,
+    tip: `<b>${esc(dayLabel(d.key))}</b><br>${d.chars} character${d.chars === 1 ? "" : "s"}${d.names.length ? ": " + esc(d.names.join(", ")) : ""}` })), { int: true, yfmt: (v) => num(v) });
+
+  // --- accounts table
+  const accRows = accounts.map((a) => {
+    const cs = chars.filter((c) => String(c.account) === String(a.id)).map((c) => ({ c, st: charStats(c.id) }));
+    const ss = sessByAcc[String(a.id)];
+    return { a, cs, api: ss?.last_activity || null, active: ss?.active || 0, clients: ss?.clients || "",
+             last: Math.max(0, ...cs.map((x) => x.st.last || 0)) || null, time: cs.reduce((t, x) => t + x.st.time, 0), online: cs.some((x) => x.st.online) };
+  });
+  table($("#t-acc"), [
+    { label: "#", get: (r) => r.a.id, num: true },
+    { label: "Display name", get: (r) => r.a.display_name, fmt: (r) => esc(r.a.display_name) + (r.online ? '<span class="tag" style="color:var(--good)">online</span>' : "") + (r.a.role !== "player" ? `<span class="tag">${esc(r.a.role)}</span>` : "") + (r.a.banned_until > NOW ? '<span class="tag" style="color:var(--crit)">banned</span>' : "") },
+    { label: "Email", get: (r) => r.a.email },
+    { label: "Verified", get: (r) => r.a.email_verified, fmt: (r) => r.a.email_verified ? "yes" : '<span style="color:var(--warn)">! no</span>' },
+    { label: "Signed up", get: (r) => r.a.created, fmt: (r) => `${when(r.a.created)} <span class="faint">${ago(r.a.created)}</span>` },
+    { label: "Last API use", get: (r) => r.api, fmt: (r) => r.api ? `${ago(r.api)} <span class="faint">${esc(r.clients)}</span>` : '<span class="faint">no live session</span>' },
+    { label: "Sessions", get: (r) => r.active, num: true },
+    { label: "Last in game", get: (r) => r.last, fmt: (r) => r.online ? "now" : ago(r.last) },
+    { label: "Play time", get: (r) => r.time, fmt: (r) => dur(r.time), num: true },
+    { label: "Characters", get: (r) => r.cs.length, fmt: (r) => r.cs.map((x) => esc(x.c.name)).join(", ") || '<span class="faint">none</span>', wrap: true },
+  ], accRows, 0, false);
+
+  // --- characters table
+  table($("#t-chars"), [
+    { label: "Character", get: (c) => c.name, fmt: (c) => esc(c.name) + (c.st.online ? '<span class="tag" style="color:var(--good)">online</span>' : "") + (!c.account ? '<span class="tag">test</span>' : "") },
+    { label: "Account", get: (c) => accById[c.account]?.display_name || (c.account ? "#" + c.account : null), fmt: (c) => c.account ? esc(accById[c.account]?.display_name || "#" + c.account + " (deleted?)") : '<span class="faint">–</span>' },
+    { label: "Species", get: (c) => c.species, fmt: (c) => esc(c.species + " " + c.gender) },
+    { label: "Location", get: (c) => c.location },
+    { label: "XP", get: (c) => c.experience, fmt: (c) => num(c.experience), num: true },
+    { label: "Credits", get: (c) => c.credits + c.bank_credits, fmt: (c) => num(c.credits + c.bank_credits) + (c.bank_credits ? ` <span class="faint">(${num(c.bank_credits)} bank)</span>` : ""), num: true },
+    { label: "Items", get: (c) => c.items, num: true },
+    { label: "Quests done", get: (c) => c.quests_done, fmt: (c) => `${c.quests_done} <span class="faint">+${c.quests_open} open</span>`, num: true },
+    { label: "Professions", get: (c) => c.professions, fmt: (c) => `${c.professions} <span class="faint">${num(c.profession_xp)} xp</span>`, num: true },
+    { label: "Play time", get: (c) => c.st.time, fmt: (c) => dur(c.st.time), num: true },
+    { label: "Sessions", get: (c) => c.st.sessions, num: true },
+    { label: "Last seen", get: (c) => c.st.last, fmt: (c) => c.st.online ? "now" : ago(c.st.last) },
+    { label: "Trained", get: (c) => c.trained || "", wrap: true, fmt: (c) => `<span class="muted">${esc(c.trained || "–")}</span>` },
+  ], chars.map((c) => ({ ...c, st: charStats(c.id) })), 11, true);
+
+  // --- recent sessions
+  table($("#t-sess"), [
+    { label: "Character", get: (s) => s.name, fmt: (s) => esc(s.name) + (s.new ? '<span class="tag">new</span>' : "") + (!isPlayer(s.char) ? '<span class="tag">test</span>' : "") },
+    { label: "Joined", get: (s) => s.start, fmt: (s) => when(s.start) },
+    { label: "Length", get: (s) => s.dur, fmt: (s) => s.online ? `<span style="color:var(--good)">online</span> ${dur(s.dur)}` : dur(s.dur), num: true },
+    { label: "From", get: (s) => s.ip, fmt: (s) => s.ip === "127.0.0.1" ? '<span class="faint">local (deploy probe)</span>' : esc(s.ip) },
+  ], sessions.slice(-100), 1, true);
+
+  // --- emails
+  if (ACC) {
+    const ev = {}; ACC.emails.forEach((e) => { ev[e.kind] = (ev[e.kind] || 0) + e.n; });
+    const tok = Object.fromEntries(ACC.email_tokens.map((t) => [t.kind, t.n]));
+    const signups = perDay(accounts.map((a) => ({ start: a.created, end: a.created, char: a.id })));
+    $("#emails").innerHTML = `<div class="chart" id="ch-signup"></div>
+      <dl class="kv" style="margin-top:10px">
+        <dt>Emails sent, 31 days</dt><dd>${Object.entries(ev).map(([k, n]) => `${n} ${esc(k)}`).join(", ") || "none"}</dd>
+        <dt>Open links</dt><dd>${tok.verify || 0} verify, ${tok.reset || 0} reset</dd>
+        <dt>Unverified accounts</dt><dd>${accounts.length - verified}</dd>
+        <dt>Deleted accounts</dt><dd>${ACC.deleted.map((d) => `#${d.account_id} ${when(d.deleted_at)}`).join(", ") || "none"}</dd>
+      </dl>`;
+    barChart($("#ch-signup"), signups.map((d) => ({ label: dayLabel(d.key), value: d.joins, tip: `<b>${esc(dayLabel(d.key))}</b><br>${d.joins} sign-up${d.joins === 1 ? "" : "s"}` })),
+      { height: 120, int: true, color: "var(--s3)", yfmt: (v) => num(v) });
+    $("#emails").insertAdjacentHTML("afterbegin", `<div class="muted" style="font-size:12px;margin-bottom:4px">Sign-ups per day (still-existing accounts), last 30 days</div>`);
+  } else $("#emails").innerHTML = `<div class="empty">accounts database unavailable</div>`;
+
+  if (!SRV) return;
+  const db = SRV.db;
+
+  // --- gameplay
+  const teamName = (m, t) => t === 0 ? m.team1 : t === 1 ? m.team2 : "draw";
+  table($("#t-matches"), [
+    { label: "Ended", get: (m) => m.ended_at, fmt: (m) => when(m.ended_at) },
+    { label: "Map", get: (m) => m.map, fmt: (m) => esc(m.map) + (m.space ? '<span class="tag">space</span>' : "") },
+    { label: "Mode", get: (m) => m.mode, fmt: (m) => esc(m.mode + " · " + m.era) },
+    { label: "Sides", get: (m) => m.team1, fmt: (m) => esc(m.team1 + " v " + m.team2) },
+    { label: "Winner", get: (m) => teamName(m, m.winner), fmt: (m) => esc(teamName(m, m.winner)) },
+    { label: "Tickets", get: (m) => m.tickets1, fmt: (m) => `${num(m.tickets1)} – ${num(m.tickets2)}`, num: true },
+    { label: "Length", get: (m) => m.duration, fmt: (m) => dur(m.duration), num: true },
+    { label: "Captures", get: (m) => m.captures, num: true },
+    { label: "Players", get: (m) => m.players, fmt: (m) => `${m.players} <span class="faint">+${m.bots} bots</span>`, num: true },
+  ], db.matches, 0, true);
+  table($("#t-mplayers"), [
+    { label: "Player", get: (p) => p.name },
+    { label: "Battles", get: (p) => p.matches, num: true },
+    { label: "Won", get: (p) => p.wins, num: true },
+    { label: "K / D", get: (p) => p.kills / Math.max(1, p.deaths), fmt: (p) => `${p.kills} / ${p.deaths}`, num: true },
+    { label: "Caps", get: (p) => p.captures, num: true },
+  ], db.match_players, 1, true);
+  table($("#t-prof"), [
+    { label: "Profession", get: (p) => p.id, fmt: (p) => esc(p.id.replace(/_/g, " ")) },
+    { label: "Characters", get: (p) => p.chars, num: true },
+    { label: "Total XP", get: (p) => p.xp, fmt: (p) => num(p.xp), num: true },
+  ], db.professions, 1, true);
+  table($("#t-quests"), [
+    { label: "Quest", get: (q) => q.id, fmt: (q) => esc(q.id.replace(/_/g, " ")) },
+    { label: "Completed", get: (q) => q.done, num: true },
+    { label: "In progress", get: (q) => q.open, num: true },
+  ], db.quests, 1, true);
+
+  // --- performance
+  const ps = perf.series, xs = ps.map((b) => b.t + 150);
+  lineChart($("#ch-tick"), xs, [{ name: "average tick", values: ps.map((b) => b.avg), color: "var(--s1)" }], { yfmt: (v) => num(v, v < 10 ? 1 : 0) + " ms", min: 2 });
+  lineChart($("#ch-worst"), xs, [{ name: "worst tick", values: ps.map((b) => b.worst), color: "var(--s1)", width: 1.5 }], { yfmt: (v) => num(v) + " ms", min: 40, target: 1000 / 30 });
+  lineChart($("#ch-tps"), xs, [{ name: "ticks per second", values: ps.map((b) => b.tps), color: "var(--s1)" }], { max: 36, target: 30, yfmt: (v) => num(v, v % 1 ? 1 : 0) });
+  lineChart($("#ch-clients"), xs, [{ name: "clients", values: ps.map((b) => b.clients), color: "var(--s1)" }], { int: true, step: true, yfmt: (v) => num(v), height: 140 });
+  lineChart($("#ch-kbs"), xs, [{ name: "KB/s", values: ps.map((b) => b.kbs), color: "var(--s1)" }], { min: 5, yfmt: (v) => num(v, v < 10 ? 1 : 0), height: 140 });
+  const slowDays = perDay([]).map((d) => ({ ...d, ...(SRV.slow[d.key] || { count: 0, worst: 0 }) })).slice(-14);
+  barChart($("#ch-slow"), slowDays.map((d) => ({ label: dayLabel(d.key), value: d.count, tip: `<b>${esc(dayLabel(d.key))}</b><br>${num(d.count)} slow passes${d.count ? `<br>worst ${num(d.worst)} ms` : ""}` })), { height: 140, min: 5 });
+
+  // --- galaxy / machine / jobs
+  const sys = SRV.system, lat = perf.latest;
+  $("#galaxy").innerHTML = `<dl class="kv">
+    <dt>State</dt><dd>${esc(g.ActiveState)} / ${esc(g.SubState)} · PID ${esc(g.MainPID)}</dd>
+    <dt>Started</dt><dd>${when(g.ActiveEnterTimestamp)} <span class="faint">${ago(g.ActiveEnterTimestamp)}</span></dd>
+    <dt>Crash restarts</dt><dd>${num(g.NRestarts)} <span class="faint">since start</span></dd>
+    <dt>Memory</dt><dd>${bytes(g.MemoryCurrent)} <span class="faint">peak ${bytes(g.MemoryPeak)}</span></dd>
+    <dt>CPU time</dt><dd>${dur((g.CPUUsageNSec || 0) / 1e9)} <span class="faint">${num(100 * (g.CPUUsageNSec || 0) / 1e9 / Math.max(1, NOW - g.ActiveEnterTimestamp), 1)}% of one core avg</span></dd>
+    <dt>UDP ports</dt><dd>${num(g.udp_ports)} <span class="faint">galaxy, planets & live battles</span></dd>
+    <dt>NPCs</dt><dd>${num(lat.npcs_sim)} simulated / ${num(lat.npcs_frozen)} frozen</dd>
+    <dt>Database</dt><dd>${bytes(db.size)} · ${num(db.counts.characters)} chars, ${num(db.counts.items)} items</dd>
+    <dt>Address</dt><dd>${esc(SRV.host)} <span class="faint">${esc(SRV.address)}</span></dd>
+  </dl>`;
+  $("#machine").innerHTML = `<dl class="kv">
+      <dt>Host</dt><dd>${esc(sys.hostname)} <span class="faint">${esc(sys.os)}</span></dd>
+      <dt>Kernel</dt><dd>${esc(sys.kernel)}${sys.reboot_required ? ' <span style="color:var(--warn)">! reboot required</span>' : ""}</dd>
+      <dt>Uptime</dt><dd>${dur(sys.uptime)}</dd>
+      <dt>Network since boot</dt><dd>${bytes(sys.net.tx)} out · ${bytes(sys.net.rx)} in</dd>
+      <dt>SSH rejected, 24 h</dt><dd>${num(sys.ssh_rejected_24h)} <span class="faint">bots knocking; passwords are off</span></dd>
+    </dl>
+    ${meter("CPU now", sys.cpu_pct, 100, (v) => num(v, 0) + "%")}
+    ${meter("Memory", sys.mem_total - sys.mem_avail, sys.mem_total, bytes)}
+    ${meter("Disk /", sys.disk_used, sys.disk_total, bytes, 0.8, 0.9)}`;
+  $("#jobs").innerHTML = jobs.map((j) => {
+    const ok = j.result === "success";
+    return `<div style="margin-bottom:12px"><div>${pill(ok && NOW - j.last_exit < 26 * 3600 ? "good" : ok ? "warn" : "crit", j.desc)}</div>
+      <dl class="kv" style="margin-top:6px"><dt>Last run</dt><dd>${when(j.last_run)} <span class="faint">${esc(j.result || "–")}, exit ${esc(j.status)}</span></dd>
+      <dt>Next run</dt><dd>${when(j.next_run)} <span class="faint">${until(j.next_run)}</span></dd></dl>
+      <div class="log">${esc(j.log.filter((l) => !/^(Starting|Finished|.*Deactivated)/.test(l)).join("\n"))}</div></div>`;
+  }).join("");
+
+  // --- deploys
+  const subj = D.git.ok ? D.git.data.subjects : {};
+  table($("#t-rel"), [
+    { label: "Installed", get: (r) => r.time, fmt: (r) => `${when(r.time)} <span class="faint">${ago(r.time)}</span>` },
+    { label: "Commit", get: (r) => r.commit, fmt: (r) => `<code>${esc(r.commit.slice(0, 7))}</code>` + (r.commit === release ? '<span class="tag" style="color:var(--good)">live</span>' : "") },
+    { label: "Subject", get: (r) => subj[r.commit] || "", wrap: true, fmt: (r) => esc(subj[r.commit] || "(not in local history)") },
+  ], SRV.releases.recent, 0, true);
+  const restarts = SRV.restarts.slice(-6).reverse().map((t) => when(t)).join(" · ");
+  $("#t-rel").insertAdjacentHTML("beforeend", `<div class="muted" style="margin-top:8px;font-size:12px">Galaxy starts (deploys and restarts): ${restarts}</div>`);
+
+  // --- website & guard
+  let w = "";
+  if (D.web.ok) w += `<table><tbody>${D.web.data.map((c) => `<tr><td>${pill(c.status >= 200 && c.status < 400 ? "good" : "crit", c.name)}</td><td class="num">${c.status || "failed"}</td><td class="num">${num(c.ms)} ms</td><td class="num">${c.bytes ? bytes(c.bytes) : ""}</td></tr>`).join("")}</tbody></table>`;
+  if (guard) {
+    w += `<div class="muted" style="margin-top:12px;font-size:12px">Measured ${ago(guard.checked / 1000, Date.now() / 1000)} by the */10 cron · this month</div>
+      ${meter("D1 rows read", guard.usage.rows_read, guard.budgets.d1_rows_read)}
+      ${meter("D1 rows written", guard.usage.rows_written, guard.budgets.d1_rows_written)}
+      ${meter("D1 storage", guard.usage.storage_bytes, guard.budgets.d1_storage_bytes, bytes)}
+      ${meter("Emails, 31 days", guard.usage.emails, guard.budgets.emails)}`;
+  }
+  $("#web").innerHTML = w || `<div class="empty">no data</div>`;
+}
+
+render();
+if (D.every) setTimeout(() => location.reload(), D.every * 1000);
+</script>
+</body>
+</html>
