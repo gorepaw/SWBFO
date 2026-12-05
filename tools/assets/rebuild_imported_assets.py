@@ -149,6 +149,14 @@ def plan(bf2, swg, scratch):
         side = side_of.get(name.split("_")[0], name.split("_")[0])
         steps.append(Step("bf2", "character " + name, [tool("bf2tool"), "export-character", bf2, side,
                                                        name, "-o", os.path.join(OUT, "characters", name)]))
+    # The catalog's Battlefront weapons (Bf2Base, Bf2Weapon): each item file
+    # again, with its models (weapons/bf2/), after the kits' copies. Each from
+    # its side file, Tatooine's natives' from des.
+    weapon_side = {"tat": "des", "hot": "snw"}
+    for name in sorted({v.strip() for f in glob.glob(os.path.join("game", "items", "*.ini"))
+                        for key in ("Bf2Base", "Bf2Weapon") for v in ini_values(f, key) if v.strip()}):
+        side = weapon_side.get(name.split("_")[0], name.split("_")[0])
+        steps.append(Step("bf2", "weapon " + name, [tool("bf2tool"), "export-weapon", bf2, side, name, "-o", OUT]))
 
     # maps: conquest (the battlefield files' lines; a Galactic Civil War file's
     # wins over its Clone Wars copy), the other modes, space
@@ -419,7 +427,10 @@ def run(steps, log_dir):
 # swgtool export-species 3: Galaxies' empty-handed and melee clips (stowed
 # weapons; melee by the weapon's kind).
 # bf2tool export-vehicle 3, export-effects 4: starfighters' engine glow (Thrust).
-EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 3, "bf2tool export-effects": 4, "swgtool": 1,
+# bf2tool export-loadout 3, export-vehicle 4: weapons' bursts, charge (a
+# charged spread's most pellets), lock-on, turn rate, cones.
+EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 4, "bf2tool export-effects": 4,
+                   "bf2tool export-loadout": 3, "swgtool": 1,
                    "swgtool export-city": 3, "swgtool export-species": 3}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini")]}

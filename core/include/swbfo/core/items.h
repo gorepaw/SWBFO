@@ -111,6 +111,7 @@ enum class WeaponArchetype : uint8_t {
     utility,         // a tactical one-shot: a bolt that leaves its effect (the flare, tangle pistols)
     medpack,         // a tactical heal: used, it heals its user, at once or over time (a Doctor's)
     jump_pack,       // a tactical hop: used, it lifts its user up and forward, a few times a life
+    gadget,          // a tactical Battlefront II gadget (ItemDef::gadget: a detpack, a recon droid, ...)
 };
 
 // A melee archetype: one-handed (`melee`, a sidearm) or two-handed (`melee_2h`).
@@ -125,6 +126,10 @@ struct WeaponArchetypeInfo {
 };
 
 const WeaponArchetypeInfo& weapon_archetype_info(WeaponArchetype a);
+// What an archetype fires: the Battlefront II weapon it names (its numbers,
+// exactly, so the game balances on Battlefront's with or without the import),
+// or our own where Battlefront has none.
+WeaponDef default_archetype_weapon(WeaponArchetype a);
 
 // An item weapon of these runs on heat, its clip turned into heat
 // (resolve_weapon): every gun but the heavy weapons and tactical items
@@ -138,6 +143,14 @@ inline constexpr bool weapon_runs_on_heat(WeaponArchetype a) {
 // II's pistol's 0.25).
 inline constexpr double heat_converted_threshold = 0.25;
 std::optional<WeaponArchetype> weapon_archetype_from_name(std::string_view name);
+// Battlefront II's gadgets, by their `Gadget` names: detpack, timebomb,
+// turret (the auto-turret dispenser), drone (the recon droid), dispenser
+// (the powerup dispenser), repair (the fusion cutter), cloak (the stealth
+// field). gadget_weapon gives one's weapon, from Battlefront's numbers;
+// none else has an empty name.
+inline constexpr std::array<std::string_view, 7> gadget_kinds{"detpack", "timebomb", "turret", "drone",
+                                                              "dispenser", "repair",   "cloak"};
+WeaponDef gadget_weapon(std::string_view kind);
 std::optional<ItemKind> item_kind_from_name(std::string_view name);
 std::string_view item_kind_name(ItemKind k);
 
@@ -203,6 +216,11 @@ struct ItemDef {
     std::string armor_class;  // armor: light, medium or heavy (its armor profession's)
     std::string vehicle;      // a vehicle: its class (a world vehicle class file's Name), called by using it
     std::string model_path;  // relative to game/imported_assets/, may contain {g} for m/f; worn pieces may list several, comma-separated
+    std::string ordnance_model;  // a weapon's thrown or placed model (OrdnanceModel), if not its own
+    // One of Battlefront II's own weapons (its Bf2Base not its archetype's,
+    // or a Bf2Weapon whose models it takes): as Battlefront balanced it,
+    // not held to the sidegrade budget.
+    bool battlefront = false;
     // A weapon's Galaxies object (Template = object/weapon/.../shared_*.iff):
     // `swgtool export-items` exports its model, as Galaxies shows it, to
     // weapons/<id>/<id>.gltf, which is its Model unless it names another.
@@ -231,6 +249,9 @@ struct ItemDef {
     // A placed trap (the auto laser trap): bolts it fires at an enemy who
     // comes near, instead of exploding. 0: a mine.
     int trap_shots = 0;
+    // A gadget (Archetype = gadget): which of Battlefront II's it is
+    // (`Gadget`, gadget_kinds: gadget_weapon), Carried a life (0: its own).
+    std::string gadget;
     double velocity_mult = 1.0;  // >1 faster bolts (over the same reach)
     double headshot_mult = 1.0;  // times the base headshot multiplier
     double crit_chance = 0.0;    // added to the weapon's (0: none)

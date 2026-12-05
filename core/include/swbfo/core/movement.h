@@ -57,6 +57,9 @@ struct WeaponState {
     float heat = 0;        // 0..1
     bool overheated = false;
     float reload = 0;      // holstered: seconds of reloading itself left (a perk's: WeaponDef::holster_reload)
+    // A tactical gadget that's out until the next press: a detpack waiting
+    // to be set off, a recon droid flying, a stealth field on.
+    bool out = false;
 
     friend bool operator==(const WeaponState&, const WeaponState&) = default;
 };
@@ -67,6 +70,9 @@ struct CombatState {
     double reload = 0;    // seconds of reloading left
     double spread = 0;    // degrees of bloom from recent shots
     float idle = 0;       // seconds since it last fired (a "paused" perk's trigger)
+    uint8_t burst = 0;    // shots of the held weapon's salvo still to come (WeaponDef::salvo_count)
+    float charge = 0;     // seconds the held weapon's been charging (WeaponDef::max_pressed_time)
+    bool tactical_held = false;  // the tactical button was down last tick (a press uses a TriggerSingle gadget)
     std::array<WeaponState, 3> weapons{};  // primary, sidearm, secondary
 
     friend bool operator==(const CombatState&, const CombatState&) = default;

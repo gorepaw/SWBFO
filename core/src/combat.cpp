@@ -247,6 +247,18 @@ bool add_ammo(MoveState& state, const Loadout& loadout, auto amount_for) {
 
 } // namespace
 
+std::vector<Vec3> cone_streaks(Vec3 aim, const WeaponDef& weapon) {
+    const int streaks = weapon.cone_angle >= 30 ? 3 : 1;
+    const double yaw = std::atan2(-aim.x, -aim.z);
+    const double pitch = std::asin(std::clamp(aim.y, -1.0, 1.0));
+    std::vector<Vec3> out;
+    for (int i = 0; i < streaks; ++i) {
+        const double spread = streaks == 1 ? 0.0 : (i - 1) * weapon.cone_angle * 0.25 * degrees;
+        out.push_back(aim_direction(yaw + spread, pitch));
+    }
+    return out;
+}
+
 double bolt_damage(const WeaponDef& weapon, double flown) {
     if (weapon.damage_final < 0 || flown <= weapon.damage_transition_delay) {
         return weapon.damage;
@@ -365,6 +377,8 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
             }
         }
         c.weapon = wanted;
+        c.burst = 0;
+        c.charge = 0;
         WeaponState& brought = c.weapons[wanted];
         c.reload = brought.reload > 0 ? double(brought.reload) : 0.0;
         brought.reload = 0;
@@ -372,19 +386,54 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
                                               perk_handling(loadout, state, wanted).swap);
     }
 
-    // The secondary (a throwable) is used instead of firing, when ready.
+    // The secondary (a throwable or a gadget) is used instead of firing,
+    // when ready. A stealth field drains energy while it's on, and is gone
+    // with it.
     const WeaponDef* thrown = weapon_in_slot(loadout, secondary_slot);
-    if (thrown != nullptr && input.held(MoveInput::secondary) && c.cooldown <= 0 && c.reload <= 0) {
+    const bool tactical_down = input.held(MoveInput::secondary);
+    const bool tactical_press = tactical_down && !c.tactical_held;
+    c.tactical_held = tactical_down;
+    if (thrown != nullptr && thrown->projectile == Projectile::cloak && c.weapons[secondary_slot].out) {
+        state.energy = std::max(0.0, state.energy - thrown->cloak_drain * dt);
+        if (state.energy <= 0) {
+            c.weapons[secondary_slot].out = false;
+        }
+    }
+    if (thrown != nullptr && tactical_down && c.cooldown <= 0 && c.reload <= 0) {
         WeaponState& throwables = c.weapons[secondary_slot];
-        if (throwables.rounds > 0) {
-            c.cooldown += thrown->shot_delay;
-            throwables.rounds = int16_t(throwables.rounds - 1);
-            if (throwables.rounds == 0) {
-                refill(throwables, *thrown);  // the next one comes out of the pouch
+        const Vec3 eye = state.position + Vec3{0, eye_height_of(state), 0};
+        const double pitch = std::min(1.5, double(input.pitch) + thrown->shot_elevate);
+        const bool toggles = thrown->remote_detonate || thrown->drone || thrown->projectile == Projectile::cloak;
+        if (toggles && throwables.out) {
+            // Its second press: set off, brought down, switched off.
+            if (tactical_press) {
+                throwables.out = false;
+                c.cooldown += std::max(0.25, thrown->shot_delay);
+                Shot shot{eye, {aim_direction(input.yaw, pitch)}, secondary_slot};
+                shot.release = true;
+                return shot;
             }
-            const double pitch = std::min(1.5, double(input.pitch) + thrown->shot_elevate);
-            return Shot{state.position + Vec3{0, eye_height_of(state), 0}, {aim_direction(input.yaw, pitch)},
-                        secondary_slot};
+        } else if (!thrown->trigger_single || tactical_press) {
+            bool used = false;
+            if (thrown->rounds_per_clip <= 0) {
+                // On heat (the fusion cutter): used while it holds.
+                if (!throwables.overheated) {
+                    throwables.heat = float(std::min(1.0, throwables.heat + thrown->heat_per_shot));
+                    throwables.overheated = thrown->heat_per_shot > 0 && throwables.heat >= 1;
+                    used = true;
+                }
+            } else if (throwables.rounds > 0) {
+                throwables.rounds = int16_t(throwables.rounds - 1);
+                if (throwables.rounds == 0) {
+                    refill(throwables, *thrown);  // the next one comes out of the pouch
+                }
+                used = true;
+            }
+            if (used) {
+                c.cooldown += thrown->shot_delay;
+                throwables.out = toggles;
+                return Shot{eye, {aim_direction(input.yaw, pitch)}, secondary_slot};
+            }
         }
     }
 
@@ -413,7 +462,27 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
         c.reload = def.reload_time * perk.reload;
     }
 
-    if (!input.held(MoveInput::fire) || c.cooldown > 0 || c.reload > 0) {
+    // A salvo under way fires on by itself, unless it can't (Battlefront's
+    // SalvoCount: the trigger starts it). A charged weapon charges while
+    // the trigger's held, ready to fire, and fires when it's let go.
+    if (c.burst > 0 && (c.reload > 0 || weapon.overheated || (uses_clip && weapon.rounds <= 0))) {
+        c.burst = 0;
+    }
+    bool trigger = input.held(MoveInput::fire) || c.burst > 0;
+    double charge = 0;
+    if (def.max_pressed_time > 0 && c.burst == 0) {
+        const bool ready = c.cooldown <= 0 && c.reload <= 0 && !weapon.overheated && !(uses_clip && weapon.rounds <= 0);
+        if (trigger && ready) {
+            c.charge = float(std::min(def.max_pressed_time, double(c.charge) + dt));
+            return std::nullopt;
+        }
+        if (!trigger && c.charge > 0) {
+            trigger = true;
+            charge = std::clamp(double(c.charge) / def.max_pressed_time, 0.0, 1.0);
+        }
+        c.charge = 0;
+    }
+    if (!trigger || c.cooldown > 0 || c.reload > 0) {
         return std::nullopt;
     }
     if (uses_clip && weapon.rounds <= 0) {
@@ -431,8 +500,18 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
 
     // Fire: melee swings lunge forward and sweep; ranged shots fire pellets.
     // (A "paused" perk saw the pause first: its handling is this shot's.)
-    c.cooldown += def.shot_delay * perk.speed;
+    // Within a salvo, its shots are its salvo delay apart.
+    if (c.burst > 0) {
+        --c.burst;
+    } else if (def.salvo_count > 1) {
+        c.burst = uint8_t(std::min(63, def.salvo_count - 1));  // six bits on the wire
+    }
+    c.cooldown += (c.burst > 0 ? def.salvo_delay : def.shot_delay) * perk.speed;
     c.idle = 0;
+    // Firing gives a stealth field away.
+    if (thrown != nullptr && thrown->projectile == Projectile::cloak) {
+        c.weapons[secondary_slot].out = false;
+    }
     if (def.projectile == Projectile::melee) {
         if (def.melee_lunge > 0) {
             const Vec3 fwd{-std::sin(double(input.yaw)), 0, -std::cos(double(input.yaw))};
@@ -448,9 +527,14 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
         return Shot{state.position + Vec3{0, eye_height_of(state), 0}, {aim_direction(input.yaw, input.pitch)}, c.weapon,
                     input.aiming};
     }
+    // Charged, a spread fires more of its pellets the longer it charged
+    // (the bowcaster's one to seven).
+    const int salvo = def.max_pressed_time > 0 && def.shots_per_salvo > 1
+                          ? 1 + int(std::lround((def.shots_per_salvo - 1) * charge))
+                          : def.shots_per_salvo;
     const int pellets = uses_clip
-        ? std::min<int>(def.shots_per_salvo, weapon.rounds)
-        : (uses_unified ? std::min<int>(def.shots_per_salvo, std::max<int>(0, weapon.reserve)) : def.shots_per_salvo);
+        ? std::min<int>(salvo, weapon.rounds)
+        : (uses_unified ? std::min<int>(salvo, std::max<int>(0, weapon.reserve)) : salvo);
     if (uses_clip) {
         weapon.rounds = int16_t(weapon.rounds - pellets);
     } else if (uses_unified) {
@@ -471,6 +555,7 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
         }
     }
     Shot shot{state.position + Vec3{0, eye_height_of(state), 0}, {}, c.weapon, input.aiming};
+    shot.charge = charge;
     for (int i = 0; i < pellets; ++i) {
         const auto [u, v] = random_pair(input.sequence ^ (uint64_t(i) << 32));
         const double aim = state.crouched ? 1 / crouch_aim_factor : 1.0;  // steadier crouched

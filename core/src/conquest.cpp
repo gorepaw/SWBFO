@@ -1184,6 +1184,19 @@ bool Conquest::damage_powerup(size_t index, double amount) {
     return state_.powerup_health[index] <= 0.0f;
 }
 
+bool Conquest::repair_powerup(size_t index, double amount) {
+    if (index >= state_.powerup_health.size() || index >= battlefield_.powerups.size()) {
+        return false;
+    }
+    const double top = battlefield_.powerups[index].max_health;
+    float& health = state_.powerup_health[index];
+    if (double(health) >= top) {
+        return false;
+    }
+    health = float(std::min(top, double(health) + std::max(0.0, amount)));
+    return true;
+}
+
 bool Conquest::destructible_alive(size_t index) const {
     return index < state_.destructibles.size() && state_.destructibles[index] > 0.0f;
 }

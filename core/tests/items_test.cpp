@@ -4,8 +4,39 @@
 
 #include <filesystem>
 #include <fstream>
+#include <regex>
+#include <cmath>
 
 #include "test.h"
+
+// A Battlefront weapon's strength against another's, on the sidegrade
+// budget's terms (core::sidegrade_score): its damage a second (a shot's
+// pellets and blast, a burst's shots, a clip's reload spread over its
+// rounds), spread, reach, heat, bolt speed and vehicle damage.
+double battlefront_score(const swbfo::core::WeaponDef& w, const swbfo::core::WeaponDef& b) {
+    using namespace swbfo::core;
+    const auto pw = [](double v, double e) { return std::pow(std::max(v, 0.01), e); };
+    const auto ratio = [](double x, double y) { return x > 0 && y > 0 ? x / y : 1.0; };
+    const auto shot = [](const WeaponDef& x) {
+        return x.projectile == Projectile::cone ? std::max(x.damage, x.cone_max_damage)
+                                                : x.damage * x.shots_per_salvo + x.explosion_damage;
+    };
+    const auto cycle = [](const WeaponDef& x) {  // a shot's share of the time
+        double t = x.shot_delay + (x.salvo_count - 1) * x.salvo_delay + x.max_pressed_time;
+        if (x.rounds_per_clip > 0) t += x.reload_time * x.shots_per_salvo * x.salvo_count / x.rounds_per_clip;
+        return t / x.salvo_count;
+    };
+    const auto reach = [](const WeaponDef& x) {
+        return x.projectile == Projectile::grenade ? 1.0
+               : x.projectile == Projectile::cone  ? x.cone_length
+                                                   : x.bolt_speed * x.bolt_life;
+    };
+    double s = ratio(shot(w), shot(b)) * ratio(cycle(b), cycle(w));
+    s *= pw(ratio(w.yaw_spread + w.pitch_spread, b.yaw_spread + b.pitch_spread), -0.35);
+    s *= pw(ratio(reach(w), reach(b)), 0.35) * pw(ratio(w.heat_per_shot, b.heat_per_shot), -0.3);
+    s *= pw(ratio(w.bolt_speed, b.bolt_speed), 0.1) * pw(ratio(w.vehicle_factor, b.vehicle_factor), 0.1);
+    return s;
+}
 
 using namespace swbfo::core;
 using swbfo::test::near;
@@ -355,11 +386,94 @@ int main() {
         real.load(root / "game" / "items" / "swg_catalog.ini");
         for (const ItemDef& def : real.all()) {
             if (def.kind != ItemKind::weapon && def.kind != ItemKind::ammo) continue;
+            if (def.battlefront) continue;  // (Battlefront II's own, as it balanced them)
             const double score = sidegrade_score(def);
             const bool ok = std::abs(score - sidegrade_budget(def)) <= sidegrade_tolerance;
             std::printf("%-28s %-15s %.3f / %.2f%s\n", def.id.c_str(), weapon_archetype_info(def.archetype).id.c_str(),
                         score, sidegrade_budget(def), ok ? "" : "  OVER/UNDER");
             CHECK(ok);
+        }
+
+        // Battlefront II's weapons (docs/WEAPONS.md): every gadget is one of
+        // Battlefront's, and with the imported classes at hand (an install's
+        // export: not in the repo), every item on one finds it.
+        for (const ItemDef& def : real.all()) {
+            if (def.kind == ItemKind::weapon && def.archetype == WeaponArchetype::gadget) {
+                CHECK(!gadget_weapon(def.gadget).name.empty());
+            }
+        }
+        if (const auto bf2_items = root / "game" / "imported_assets" / "items"; std::filesystem::exists(bf2_items)) {
+            // Battlefront II is the center of balance: an archetype's own
+            // numbers (what it fires without the import) are the Battlefront
+            // weapon it names, exactly.
+            for (int a = 0; a <= int(WeaponArchetype::gadget); ++a) {
+                const WeaponArchetypeInfo& info = weapon_archetype_info(WeaponArchetype(a));
+                if (info.bf2_weapon_base.empty()) continue;
+                const auto path = bf2_items / (info.bf2_weapon_base + ".ini");
+                if (!std::filesystem::exists(path)) {
+                    std::printf("%s: no imported %s\n", info.id.c_str(), info.bf2_weapon_base.c_str());
+                    CHECK(false);
+                    continue;
+                }
+                const WeaponDef real = load_weapon(path);
+                const WeaponDef own = default_archetype_weapon(info.archetype);
+                const auto same = [&](const char* field, double a, double b) {
+                    if (std::abs(a - b) > 1e-6 * std::max(1.0, std::abs(b))) {
+                        std::printf("%s %s: %g, %s has %g\n", info.id.c_str(), field, a, info.bf2_weapon_base.c_str(), b);
+                        CHECK(false);
+                    }
+                };
+#define SAME(f) same(#f, double(own.f), double(real.f))
+                SAME(projectile); SAME(ammo); SAME(shot_delay); SAME(rounds_per_clip); SAME(reload_time);
+                SAME(heat_per_shot); SAME(heat_recover_rate); SAME(heat_threshold); SAME(yaw_spread);
+                SAME(pitch_spread); SAME(spread_per_shot); SAME(spread_recover_rate); SAME(spread_limit);
+                SAME(shots_per_salvo); SAME(salvo_count); SAME(salvo_delay); SAME(max_pressed_time); SAME(zoom_min);
+                SAME(zoom_max); SAME(damage); SAME(vehicle_factor); SAME(explosion_vehicle_factor); SAME(bolt_speed);
+                SAME(bolt_gravity); SAME(bolt_life); SAME(damage_transition_delay); SAME(damage_transition_period);
+                SAME(damage_final); SAME(bolt_acceleration); SAME(rebound); SAME(friction); SAME(explode_on_impact);
+                SAME(fuse); SAME(timer_on_contact); SAME(lock_on_range); SAME(turn_rate); SAME(cone_length);
+                SAME(cone_angle); SAME(max_targets); SAME(cone_max_damage); SAME(explosion_damage);
+                SAME(explosion_inner); SAME(explosion_outer); SAME(explosion_push); SAME(push_inner);
+                SAME(push_outer); SAME(shot_elevate);
+#undef SAME
+            }
+            ItemCatalog imported;
+            imported.load(root / "game" / "items" / "swg_catalog.ini", bf2_items);
+            for (const ItemDef& def : imported.all()) {
+                if (def.kind != ItemKind::weapon || !def.battlefront || def.bf2_base.empty() ||
+                    def.archetype == WeaponArchetype::gadget) {
+                    continue;  // (an archetype's own, or a gadget's numbers)
+                }
+                if (!std::filesystem::exists(bf2_items / (def.bf2_base + ".ini"))) {
+                    std::printf("%s: no imported %s\n", def.id.c_str(), def.bf2_base.c_str());
+                    CHECK(false);
+                    continue;
+                }
+                // The four sides' standard issue (rifle, pistol, sniper rifle,
+                // shotgun, launcher, thermal detonator) is the center the
+                // Galaxies weapons are budgeted around: each within the same
+                // tolerance of its archetype's Battlefront weapon.
+                static const std::regex standard_issue(
+                    "(rep|cis|imp|all)_weap_inf_(rifle|pistol|sniper_rifle|shotgun|rocket_launcher|thermaldetonator)");
+                if (std::regex_match(def.bf2_base, standard_issue)) {
+                    ItemDef plain;
+                    plain.id = "plain";
+                    plain.kind = ItemKind::weapon;
+                    plain.archetype = def.archetype;
+                    plain.bf2_base = weapon_archetype_info(def.archetype).bf2_weapon_base;
+                    const double score = battlefront_score(imported.resolve_weapon(def, ItemGrade::standard, 0),
+                                                           imported.resolve_weapon(plain, ItemGrade::standard, 0));
+                    const bool ok = std::abs(score - 1.0) <= sidegrade_tolerance;
+                    std::printf("standard issue %-28s %-15s %.3f%s\n", def.id.c_str(),
+                                weapon_archetype_info(def.archetype).id.c_str(), score, ok ? "" : "  OVER/UNDER");
+                    CHECK(ok);
+                }
+                const WeaponDef w = imported.resolve_weapon(def, ItemGrade::standard, 0);
+                std::printf("%-34s %-9s dmg %6.1f x%d salvo %d charge %.2f cone %.0f/%.0f lock %.0f%s turn %.1f\n",
+                            def.id.c_str(), projectile_name(w.projectile), w.damage, w.shots_per_salvo, w.salvo_count,
+                            w.max_pressed_time, w.cone_length, w.cone_angle, w.lock_on_range, w.guided ? " guided" : "",
+                            w.turn_rate);
+            }
         }
 
         // Armor (docs/ARMOR.md): every piece is its slot's share of its

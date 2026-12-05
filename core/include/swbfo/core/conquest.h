@@ -530,6 +530,10 @@ public:
     bool powerup_alive(size_t index) const;
     // Damages health/ammo droid `index`. Returns true on the hit that destroys it.
     bool damage_powerup(size_t index, double amount);
+    // Mends health/ammo droid `index` by `amount` (a fusion cutter's: a
+    // destroyed one is rebuilt so). Returns whether it was short of its
+    // health (with 0, only that).
+    bool repair_powerup(size_t index, double amount);
     // Whether destructible `index` stands.
     bool destructible_alive(size_t index) const;
     // Whether destructible `index` is behind a shield that's up (its

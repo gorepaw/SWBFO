@@ -766,12 +766,7 @@ godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& d
         out["zoom_max"] = w.zoom_max;
         out["explosion_damage"] = w.explosion_damage;
         out["explosion_outer"] = w.explosion_outer;
-        out["projectile"] = w.projectile == core::Projectile::bolt      ? "bolt"
-                            : w.projectile == core::Projectile::missile ? "missile"
-                            : w.projectile == core::Projectile::grenade ? "grenade"
-                            : w.projectile == core::Projectile::heal    ? "heal"
-                            : w.projectile == core::Projectile::jump    ? "jump"
-                                                                        : "melee";
+        out["projectile"] = core::projectile_name(w.projectile);
         out["heal"] = w.heal;  // a medpack's (its grade and mark in it), over heal_time s (0: at once)
         out["heal_time"] = w.heal_time;
         out["jump"] = w.jump;  // a jump pack's lift, m/s

@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "swbfo/core/client.h"
+#include "swbfo/core/items.h"
 #include "swbfo/core/net/bytes.h"
 #include "swbfo/core/net/pack.h"
 #include "swbfo/core/net/protocol.h"
@@ -95,7 +96,13 @@ void test_protocol() {
     rifle.spread_recover_rate = 7.0 / 3.0;
     rifle.heat_per_shot = 0.07 * 1.15;
     rifle.modifiers = {{Stat::sprint_factor, 0.0, 0.85 * 1.1}};
+    rifle.salvo_count = 3;  // Battlefront II's: bursts, charging, cones, gadgets
+    rifle.salvo_delay = 0.1;
+    rifle.max_pressed_time = 1.25;
+    rifle.cone_length = 25;
+    rifle.max_targets = 3;
     rl.weapons[0] = rifle;
+    rl.weapons[secondary_slot] = gadget_weapon("drone");
     isync.resolved_loadouts.push_back(rl);
     const Message decoded_sync = decode(encode(isync));
     const auto* ds = std::get_if<InventorySync>(&decoded_sync);
@@ -110,6 +117,12 @@ void test_protocol() {
               got.weapons[0]->spread_recover_rate == rifle.spread_recover_rate &&
               got.weapons[0]->heat_per_shot == rifle.heat_per_shot &&
               got.weapons[0]->modifiers.size() == 1 && got.weapons[0]->modifiers[0].multiply == 0.85 * 1.1);
+        CHECK(got.weapons[0]->salvo_count == 3 && got.weapons[0]->salvo_delay == 0.1 &&
+              got.weapons[0]->max_pressed_time == 1.25 && got.weapons[0]->cone_length == 25 &&
+              got.weapons[0]->max_targets == 3);
+        const auto& drone = got.weapons[secondary_slot];
+        CHECK(drone.has_value() && drone->drone && drone->trigger_single && drone->deploy_health == 100 &&
+              drone->projectile == Projectile::grenade);
     }
 
     CHECK(std::get<InventoryAck>(decode(encode(InventoryAck{4}))).revision == 4);
@@ -438,6 +451,7 @@ void test_packed_snapshots() {
         e.name = "Citizen " + std::to_string(id);
         e.state.position = {double(id) * 3.0, 5.0, -double(id) * 2.0};
         e.health = 100;
+        e.full_state = id == 1;  // as the server sends it: the receiver's own in full, the rest as drawn
         older.entities.push_back(e);
     }
     Snapshot newer = older;

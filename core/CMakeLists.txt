@@ -35,6 +35,7 @@ add_library(swbfo_core STATIC
   src/server_quests.cpp
   src/server_sabacc.cpp
   src/server_specialists.cpp
+  src/server_gadgets.cpp
   src/server_perks.cpp
   src/server_vehicles.cpp
   src/slots.cpp

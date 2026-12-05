@@ -50,7 +50,17 @@ struct Shot {
     std::vector<Vec3> directions;  // unit; one per pellet (ShotsPerSalvo)
     int weapon = 0;                // the slot
     bool aimed = false;            // fired aimed down the sights (a perk's condition)
+    // How charged it was, 0..1 (WeaponDef::max_pressed_time; 0 for others).
+    double charge = 0;
+    // A tactical gadget's second press: set off its detpack, bring down its
+    // droid, end its cloak (WeaponState::out). Nothing is fired.
+    bool release = false;
 };
+
+// How a cone's shot is drawn (it hits at once: server_gadgets.cpp): a few
+// streaks through it, harmless, flying its length in `cone_streak_life`.
+inline constexpr double cone_streak_life = 0.2;
+std::vector<Vec3> cone_streaks(Vec3 aim, const WeaponDef& weapon);
 
 // Advances a character's weapons by one tick: cooldown, reloading, heat,
 // switching between the held weapons, firing, and throwing the secondary.

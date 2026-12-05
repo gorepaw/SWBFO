@@ -186,6 +186,7 @@ bf2tool skeleton <file.lvl> <bank>
 bf2tool anims <file.lvl> <bank> [name...]
 bf2tool odf <file.lvl> [class]
 bf2tool export-loadout <_lvl_pc dir> <side> <soldier class> -o <loadout.ini> [--items <dir>]
+bf2tool export-weapon <_lvl_pc dir> <side> <weapon class> -o <imported_assets dir>
 bf2tool export-map <_lvl_pc dir> <map> -o <out dir> [--mode conquest|assault|ctf|1flag|hunt|xl] [--layer <sublevel>] [--skip <layer>]...
                    [--death <region>]... [--open <object>]... [--team <post>=<n>]... [--disable <barrier>]...
                    [--drop-boundary <path>]... [--set <object>.<property>=<value>]...
@@ -225,6 +226,12 @@ Battlefront II munged files (`.lvl`) are `ucfb` chunk trees: `lvl_` sub-levels h
     bf2tool export-loadout "<Battlefront>\GameData\Data\_lvl_pc" rep "rep_inf_$class" -o "game\imported_assets\loadouts\rep_inf_$class.ini" }
   foreach ($class in "rifleman", "rocketeer", "sniper", "engineer", "officer") {
     bf2tool export-loadout "<Battlefront>\GameData\Data\_lvl_pc" cis "cis_inf_$class" -o "game\imported_assets\loadouts\cis_inf_$class.ini" }
+  ```
+
+- **export-weapon**: write one Battlefront weapon (`<side>_weap_<name>`, resolved across `side/<side>.lvl` and `ingame.lvl`) as `items/<class>.ini`, the file a catalog item's `Bf2Base` or `Bf2Weapon` names, and its models (held, and the ordnance it fires or puts down) as glTFs in `weapons/bf2/`, a model's `hp_fire` as its muzzle (`Model`, `OrdnanceModel`). Besides what `export-loadout` writes: bursts (`SalvoCount`, `SalvoDelay`), charging (`MaxPressedTime`, a charged spread's most pellets), lock-on (`LockOnRange`, `TurnRate`; `Guided` for remote rockets), and cones (`ConeLength`, `ConeAngle`, `MaxTargets`, the arc casters). What the game doesn't fire as such (mines, detpacks, droids, dispensers, cutters) gets only its name and models (`Projectile = none`); its item says what it does (`Gadget =`). `rebuild_imported_assets.py` runs it for every weapon the catalog names. Example, the Jawa arccaster:
+
+  ```
+  bf2tool export-weapon "<Battlefront>\GameData\Data\_lvl_pc" des tat_weap_inf_jawa_arccaster -o game\imported_assets
   ```
 
 - **export-map**: write a Battlefront II map (`<map>.lvl`, e.g. `dag1`) for the game. Out come:

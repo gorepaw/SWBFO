@@ -1088,6 +1088,7 @@ func eye() -> Vector3:
 # Where bolts leave the barrel (world space); the chest if the weapon has no
 # muzzle point.
 static var _weapon_models := {}  # model path -> template (null: none there)
+var _bare := false  # its weapon has no model (Model = none): its hands are empty
 var _weapon_path := "<baked>"    # what it holds: "" or "<baked>" the model's own (the E-11 it was exported with)
 var _weapon: Node3D              # the weapon it holds in place of that, if any
 
@@ -1142,7 +1143,9 @@ func _show_weapon(path: String) -> void:
 		_weapon.queue_free()
 		_weapon = null
 	var template: Node3D = null
-	if path != "":
+	# "none": worn on the wrist (Jango's and Boba's flamethrowers and rockets), nothing in the hands.
+	_bare = path == "none"
+	if path != "" and not _bare:
 		var full := "res://imported_assets/" + path
 		if not _weapon_models.has(full):
 			_weapon_models[full] = null
@@ -1154,8 +1157,8 @@ func _show_weapon(path: String) -> void:
 		template = _weapon_models[full]
 	if template == null or baked == null:
 		if baked != null:
-			baked.visible = true
-		_muzzle = model.find_child("hp_muzzle", true, false) as Node3D
+			baked.visible = not _bare
+		_muzzle = null if _bare else model.find_child("hp_muzzle", true, false) as Node3D
 	else:
 		baked.visible = false
 		_weapon = template.duplicate() as Node3D
@@ -1188,7 +1191,7 @@ func _apply_stow() -> void:
 	if _weapon != null:
 		_weapon.visible = not _stowed
 	if baked != null:
-		baked.visible = _weapon == null and not _stowed
+		baked.visible = _weapon == null and not _stowed and not _bare
 
 
 # Where the left hand holds a rifle: along the barrel, from the grip (the

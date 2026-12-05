@@ -1985,22 +1985,26 @@ godot::Array SwbfoClient::take_shots() {
         const bool riding = client()->predicted().vehicle >= 0;
         for (const core::Shot& shot : client()->take_shots()) {
             const core::WeaponDef* weapon = core::weapon_in_slot(own, shot.weapon);
-            if (weapon == nullptr ||
-                (weapon->projectile != core::Projectile::bolt && weapon->projectile != core::Projectile::melee)) {
+            const bool cone = weapon != nullptr && weapon->projectile == core::Projectile::cone;
+            if (weapon == nullptr || (weapon->projectile != core::Projectile::bolt &&
+                                      weapon->projectile != core::Projectile::melee && !cone)) {
                 continue;  // drawn from the server's snapshots
             }
             godot::Dictionary entry;
             entry["origin"] = to_godot(shot.origin);
             godot::Array directions;
-            for (const core::Vec3& direction : shot.directions) {
+            // (A cone hits at once; it's drawn as its streaks, as the server sends others.)
+            const std::vector<core::Vec3> streaks =
+                cone && !shot.directions.empty() ? core::cone_streaks(shot.directions[0], *weapon) : shot.directions;
+            for (const core::Vec3& direction : streaks) {
                 directions.push_back(to_godot(direction));
             }
             entry["directions"] = directions;
             entry["weapon"] = int64_t(shot.weapon);
             entry["riding"] = riding;
-            entry["bolt_speed"] = weapon->bolt_speed;
-            entry["bolt_life"] = weapon->bolt_life;
-            entry["bolt_gravity"] = weapon->bolt_gravity;
+            entry["bolt_speed"] = cone ? std::max(1.0, weapon->cone_length) / core::cone_streak_life : weapon->bolt_speed;
+            entry["bolt_life"] = cone ? core::cone_streak_life : weapon->bolt_life;
+            entry["bolt_gravity"] = cone ? 0.0 : weapon->bolt_gravity;
             entry["projectile"] = weapon->projectile == core::Projectile::melee ? "melee" : "bolt";
             entry["melee_range"] = weapon->melee_range;
             entry["melee_lunge"] = weapon->melee_lunge;
@@ -2247,12 +2251,7 @@ godot::Array SwbfoClient::get_weapons() const {
         entry["recoil"] = w.recoil;        // degrees a shot kicks the aim up
         entry["aim_speed"] = w.aim_speed;  // times the standard zoom-in rate
         entry["swap_time"] = w.swap_time;
-        entry["projectile"] = w.projectile == core::Projectile::bolt      ? "bolt"
-                              : w.projectile == core::Projectile::missile ? "missile"
-                              : w.projectile == core::Projectile::grenade ? "grenade"
-                              : w.projectile == core::Projectile::heal    ? "heal"
-                            : w.projectile == core::Projectile::jump    ? "jump"
-                                                                          : "melee";
+        entry["projectile"] = core::projectile_name(w.projectile);
         entry["heal"] = w.heal;            // a medpack's, at once or over heal_time seconds
         entry["heal_time"] = w.heal_time;
         entry["melee_range"] = w.melee_range;

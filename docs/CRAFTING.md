@@ -22,7 +22,7 @@ and dyes.
 
 Not crafted:
 
-- **Faction issue:** the marine set and its Rebel chest plate; faction weapons and shields. These come from their quartermasters. The faction armor sets are the exception: the Imperial quartermaster sells the blueprints of the Empire's three trooper sets (Stormtrooper, Scout Trooper, Shock Trooper), the Rebel quartermaster those of the Rebels' two (Battle, Assault), not their pieces, and armorsmiths make them (below).
+- **Faction issue:** the marine set and its Rebel chest plate; faction shields. These come from their quartermasters. Faction weapons and armor sets are the exception. A faction quartermaster sells every faction weapon's blueprint, Galaxies' and Battlefront II's ([WEAPONS.md](WEAPONS.md), Battlefront II's weapons), and weaponsmiths make them; every weapon family's schematics are made for all five factions. Likewise the Imperial quartermaster sells the blueprints of the Empire's three trooper sets (Stormtrooper, Scout Trooper, Shock Trooper), the Rebel quartermaster those of the Rebels' two (Battle, Assault), not their pieces, and armorsmiths make them (below).
 - **The Katarn:** quartermasters sell it in their paint ([ARMOR.md](ARMOR.md), Paint).
 - **Bodysuits:** cosmetic only, from quartermasters.
 - **Species looks:** not items at all.
@@ -139,6 +139,7 @@ ASSUMPTION: the amounts are a starting point, to tune in play. A town's quest ch
 - A `[quartermaster]` with no `Faction` in a town's file is that town's (`Quartermaster::town`, `town_name`).
 - It sells only the town's blueprints, for credits, each at a standing with the town (`buy_city_blueprint`), and the town's `[offer]`s: the same, for something else (Town or Group, Rank, Items, Cost: by default the item's credits, else a blueprint's at that standing). Four towns sell Battlefront's natives' bodysuits so ([ARMOR.md](ARMOR.md), Bodysuits); `[sabacc_offer]` is the Sabacc cards' kind of it.
 - A faction quartermaster (`Faction = empire`) sells, besides its faction's gear, the `[blueprint]`s with that `Faction`, for Faction Points at a standing with the faction (its Requisitions screen has a Blueprints tab). The Imperial quartermaster's are the three trooper sets', whole, at Honored: Stormtrooper Armor 1,500 FP, Scout Trooper and Shock Trooper Armor 1,300 FP. The Rebel quartermaster's are the Rebel Battle (medium) and Rebel Assault (heavy) sets', at Honored, 1,200 FP each: Galaxies' files have no Rebel light set (its Rebel snow and SpecForce armor came later). The Republic's and the Separatists' have none: Galaxies' only clone trooper armor is the Katarn's model. Their pieces aren't sold.
+- Weapons: every faction weapon's blueprint is at its faction's quartermaster (`game/items/bf2_weapons.ini`): standard issue at Friendly or Honored (200 to 700 FP), Battlefront II's award weapons at Revered (1,200 FP) and its heroes' at Exalted (2,000 FP). The Galaxies faction weapons (the E-11, DC-15, E-5, DL-44 and the rest) left the vendors for these. Gadgets (detpacks, turrets, droids, dispensers, repair tools, the cloak) are made from Grenades & Mines.
 - Guild factions have quartermasters too (Jabba's, the swoop racers', the RSF's: [LEGACY.md](LEGACY.md), Guild factions). A `[quartermaster]` with `Group =` sells the `[blueprint]`s with that `Group` (not a `Town`), for standing with the group (`group:<id>`); six blueprints moved to them from Tatooine's towns and Theed.
 - Each stands 3 m to the right of the town's quest giver (or its bazaar terminal, where it has no quest giver), dressed like the town's crowd. Lok's Pirate Outpost and Endor's Research Outpost already had quartermasters (Jessa Tarn, Dessa Rook), so those NPCs are the city quartermasters there.
 - Its screen lists the blueprints from the lowest standing up, with the town's standing bar. Hovering one shows what it makes. A blueprint you know is marked Learned.
@@ -146,7 +147,7 @@ ASSUMPTION: the amounts are a starting point, to tune in play. A town's quest ch
 **The blueprints** (`game/items/city_quartermasters.ini`):
 
 - Each `[blueprint]` (Town, Group or Faction; Rank, Items = id globs, Name, Cost) makes an item `bp_<item id>` (a set's: `bp_armor_ubese`), named "Blueprint: <Name>" ("Blueprint: Ubese Armor"), and every screen shows it by that name. A Faction's Cost is in Faction Points, and required.
-- 121 of them (5 the faction quartermasters') teach every weapon, armor set and shield that isn't a basic, each exactly once (`crafting_test` checks this). Every town sells two to seven.
+- 251 of them (113 the faction quartermasters') teach every weapon, armor set and shield that isn't a basic, each exactly once (`crafting_test` checks this). Every town sells two to seven.
 - Stock is themed by place: Tusken rifles at Anchorhead, Jawa ion guns at Mos Taike, CorSec at Coronet, Trandoshan gear at Lok's Pirate Outpost, Massassi blades and the Sith sword on Yavin 4, Ewok crossbows in the Ewok villages, the marauder sets at Endor's Smuggler Outpost, Wookiee goods at Dathomir's Trade Outpost, the Nightsister lance at the Imperial Prison.
 - **Cost by standing** (`city_blueprint_cost`; an armor set's is twice):
 

@@ -45,6 +45,7 @@ constexpr const char* usage = R"(usage:
   bf2tool anims <file.lvl> <bank> [name...]
   bf2tool odf <file.lvl> [class]
   bf2tool export-loadout <_lvl_pc dir> <side> <soldier class> -o <loadout.ini> [--items <dir>]
+  bf2tool export-weapon <_lvl_pc dir> <side> <weapon class> -o <imported_assets dir>
   bf2tool export-vehicle <_lvl_pc dir> <side> <vehicle class> -o <out dir>
   bf2tool export-map <_lvl_pc dir> <map> -o <out dir> [--mode conquest] [--sky <planet>] [--skip <layer>]...
                      [--death <region>]... [--landing <region>]... [--open <object>]... [--team <post>=<n>]...
@@ -236,15 +237,23 @@ std::string projectile_of(const OdfClass& weapon, const OdfClass& ordnance) {
     if (gun && (ordnance.base == "beam" || ordnance.base == "fatray")) {
         return "beam";  // the Geonosian turret's fat ray too
     }
+    // An emitter (flamethrowers, the incinerator, the arc caster): a cone
+    // that hits what's in it at once.
+    if (ordnance.base == "emitterordnance") {
+        return "cone";
+    }
     // ASSUMPTION: a cannon's shell (Kashyyyk's recoilless) as a lobbed
     // grenade that bursts where it lands.
     if (gun && ordnance.base == "shell") {
         return "shell";
     }
-    if ((weapon.base == "launcher" || weapon.base == "weapon") && ordnance.base == "missile") {
+    // A wrist rocket is a "cannon" firing missiles.
+    if ((weapon.base == "launcher" || weapon.base == "weapon" || weapon.base == "cannon") && ordnance.base == "missile") {
         return "missile";
     }
-    if (weapon.base == "remote") {
+    // A remote rocket (the award launcher's, steered by its firer), not a
+    // remote droid (piloted: an item's, the game's own).
+    if (weapon.base == "remote" && ordnance.base != "droid") {
         return "missile";
     }
     if (weapon.base == "grenade" && (ordnance.base == "sticky" || ordnance.base == "shell" || ordnance.base == "grenade")) {
@@ -279,8 +288,19 @@ void write_weapon(std::ostream& out, const char* section, const CarriedWeapon& c
                             "HeatThreshold", "YawSpread", "PitchSpread", "SpreadPerShot", "SpreadRecoverRate",
                             "SpreadLimit", "ShotsPerSalvo", "ShotElevate", "MaxRange", "ZoomMin", "ZoomMax",
                             "ZoomFirstPerson", "MuzzleFlash", "FlashColor",
-                            "FlashLength", "FlashLightColor", "FlashLightRadius", "FlashLightDuration"}) {
+                            "FlashLength", "FlashLightColor", "FlashLightRadius", "FlashLightDuration",
+                            "SalvoCount", "SalvoDelay", "MaxPressedTime", "LockOnRange", "LockTime"}) {
         if (const auto value = weapon.get(key)) {
+            // A charged weapon lists its pellets for a tap and for a full
+            // charge (the bowcaster's 7, then 1): ours charges up to the most.
+            if (std::string_view(key) == "ShotsPerSalvo" && std::atof(weapon.get("MaxPressedTime").value_or("0").c_str()) > 0) {
+                int most = 0;
+                for (const auto& [hash, v] : weapon.properties) {
+                    if (hash == odf_hash("ShotsPerSalvo")) most = std::max(most, std::atoi(v.c_str()));
+                }
+                out << key << " = " << std::max(most, 1) << "\n";
+                continue;
+            }
             out << key << " = " << *value << "\n";
         }
     }
@@ -307,12 +327,23 @@ void write_weapon(std::ostream& out, const char* section, const CarriedWeapon& c
         out << "WeaponChangeSound = " << change_sound << "\n";
     }
     out << "; ordnance: " << ordnance.type << " (" << ordnance.base << ")\n";
-    for (const char* key : {"MaxDamage", "PersonScale", "VehicleScale", "Velocity", "Acceleration", "Gravity", "Rebound", "LifeSpan",
+    for (const char* key : {"MaxDamage", "PersonScale", "VehicleScale", "ShieldScale", "Velocity", "Acceleration", "MinSpeed",
+                            "TurnRate", "Gravity", "Rebound", "LifeSpan",
                             "DamageTransitionDelay", "DamageTransitionPeriod", "DamageFinalDamage",
                             "LaserTexture", "LaserGlowColor", "LaserLength", "LaserWidth", "GlowLength", "BlurLength",
                             "LightColor", "LightRadius", "GeometryName", "TrailEffect"}) {
         if (const auto value = ordnance.get(key)) {
             out << key << " = " << *value << "\n";
+        }
+    }
+    if (projectile == "cone") {
+        // An emitter (a flamethrower, the incinerator, the arc caster): each
+        // shot hits up to MaxTargets within ConeAngle degrees and ConeLength
+        // m, at Damage each (MaxDamage fully charged).
+        for (const char* key : {"ConeLength", "ConeAngle", "MaxTargets", "Damage"}) {
+            if (const auto value = ordnance.get(key)) {
+                out << key << " = " << *value << "\n";
+            }
         }
     }
     if (beam) {
@@ -483,6 +514,88 @@ int cmd_export_loadout(const std::vector<std::string>& args) {
         throw std::runtime_error("cannot write " + out_path.string());
     }
     std::cerr << "wrote " << out_path.string() << "\n";
+    return 0;
+}
+
+// Writes one of Battlefront's weapons for the item catalog (docs/WEAPONS.md,
+// Battlefront II's weapons): its definition as an item file
+// (core::load_weapon), as export-loadout writes it, into
+// <out>/items/<class>.ini; and the models it shows into <out>/weapons/bf2/,
+// each <model>.gltf with its textures there: the one held (GeometryName, its
+// muzzle hp_fire as hp_muzzle), and, where what it fires or puts down has a
+// model of its own (a grenade's, a mine's, a turret's, a droid's), that one.
+// Its WeaponAmmo is the first soldier's in the side that carries it.
+int cmd_export_weapon(const std::vector<std::string>& args) {
+    const std::filesystem::path out_root = option(args, "-o");
+    if (args.size() < 5 || out_root.empty()) {
+        std::cerr << usage;
+        return 2;
+    }
+    const std::filesystem::path dir = args[0];
+    const std::string name = lowercase(args[2]);
+    AssetLibrary assets;
+    for (const std::filesystem::path& path : {dir / "side" / (args[1] + ".lvl"), dir / "ingame.lvl"}) {
+        assets.add(read_file(path));
+    }
+    const OdfLibrary& library = assets.classes();
+    if (library.find(name) == nullptr) {
+        throw std::runtime_error(name + " is not a class in side/" + args[1] + ".lvl");
+    }
+    const OdfClass weapon = library.resolve(name);
+    const OdfClass ordnance = ordnance_of(weapon, library);
+
+    CarriedWeapon carried{name};
+    for (const OdfClass& cls : library.all()) {
+        bool carries = false;
+        for (const auto& [hash, value] : cls.properties) {
+            if (hash == odf_hash("WeaponName")) {
+                carries = lowercase(value) == name;
+            } else if (carries && hash == odf_hash("WeaponAmmo")) {
+                carried.ammo = value;
+                break;
+            }
+        }
+        if (!carried.ammo.empty()) break;
+    }
+
+    // Its models: held, and what it fires or puts down (an entity class's,
+    // a mine's or a droid's, or an ordnance's own).
+    const std::filesystem::path model_dir = out_root / "weapons" / "bf2";
+    std::set<std::string> textures;
+    const auto export_one = [&](const std::string& model) -> std::string {
+        if (model.empty() || assets.model(model) == nullptr) return {};
+        std::filesystem::create_directories(model_dir);
+        export_model(assets, model, model_dir, model_dir, textures, {}, {{"hp_fire", "hp_muzzle"}});
+        return "weapons/bf2/" + lowercase(model) + ".gltf";
+    };
+    const std::string held = export_one(lowercase(weapon.get("GeometryName").value_or("")));
+    const std::string fired = export_one(lowercase(ordnance.get("GeometryName").value_or("")));
+
+    std::string projectile = projectile_of(weapon, ordnance);
+    std::filesystem::create_directories(out_root / "items");
+    const std::filesystem::path item = out_root / "items" / (name + ".ini");
+    std::ofstream file(item, std::ios::binary);
+    file << "; " << name << " from Battlefront II (" << args[1]
+         << ".lvl, ingame.lvl), written by bf2tool export-weapon.\n"
+            "; Game data from your own install: don't commit or share it.\n";
+    if (!projectile.empty()) {
+        write_weapon(file, "weapon", carried, library, projectile);
+        if (projectile == "missile" && weapon.base == "remote") {
+            file << "Guided = 1\n";  // remote rockets: steered by their firer's aim
+        }
+    } else {
+        // What the game doesn't fire as such (a mine, a droid, a dispenser,
+        // a cutter): only its name and models, for an item to draw.
+        file << "\n[weapon]\nName = " << name << "\nProjectile = none\n";
+    }
+    if (!held.empty()) file << "Model = " << held << "\n";
+    if (!fired.empty()) file << "OrdnanceModel = " << fired << "\n";
+    if (!file) {
+        throw std::runtime_error("cannot write " + item.string());
+    }
+    std::cerr << std::format("{} ({} / {}: {}) model {} ordnance model {}\n", name, weapon.base, ordnance.base,
+                             projectile.empty() ? "none" : projectile, held.empty() ? "-" : held,
+                             fired.empty() ? "-" : fired);
     return 0;
 }
 
@@ -3848,6 +3961,9 @@ int main(int argc, char** argv) {
         }
         if (command == "export-loadout") {
             return cmd_export_loadout(args);
+        }
+        if (command == "export-weapon") {
+            return cmd_export_weapon(args);
         }
         if (command == "export-map") {
             return cmd_export_map(args);

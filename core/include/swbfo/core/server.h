@@ -740,6 +740,8 @@ private:
         int pierces = 0;
         uint32_t passed = 0;
         bool aimed = false;
+        uint32_t homing = 0;  // a missile's locked-on vehicle (its id; 0: none)
+        bool visual = false;  // drawn only: a cone's streak, harming nothing
     };
 
     struct Pickup {
@@ -776,6 +778,14 @@ private:
     void step();
     void run_match();
     void fire(Client& shooter, const Shot& shot, double view_tick);
+    // Battlefront II's weapons beyond bolts (server_gadgets.cpp).
+    void fire_cone(Client& shooter, const Shot& shot, const WeaponDef& weapon, double rewind);
+    void fire_repair(Client& shooter, const Shot& shot, const WeaponDef& weapon);
+    void release_gadget(Client& shooter, int slot, const WeaponDef& weapon);
+    void sync_gadgets(Client& client);
+    uint32_t missile_lock(const Client& shooter, Vec3 origin, Vec3 direction, double range) const;
+    void steer_missile(Bolt& bolt, double dt) const;
+    void advance_drone(Bolt& drone, double dt);
     void fire_npc(const Npc& shooter, const Shot& shot);
     void advance_bolts();
     void advance_pickups();

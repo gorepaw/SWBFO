@@ -412,6 +412,20 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
     }
     gltf.nodes.push_back(node);
     gltf.scene_nodes = {0};
+    if (!animated) {
+        // Without clips, the bones `bone_rename` names (a weapon's hp_fire)
+        // as empty nodes under the root, where they sit in model space.
+        for (const ModelBone& bone : skeleton.bones) {
+            const auto r = bone_rename.find(lowercase(bone.name));
+            if (r == bone_rename.end()) continue;
+            const auto p = skeleton.model_transform(bone.name).position;
+            swg::Gltf::Node point;
+            point.name = r->second;
+            point.translation = Vec3{-p[0], p[1], p[2]};
+            gltf.nodes[0].children.push_back(int(gltf.nodes.size()));
+            gltf.nodes.push_back(point);
+        }
+    }
     if (animated) {
         if (!bone_rename.empty()) {
             const bool has_weapon = std::any_of(skeleton.bones.begin(), skeleton.bones.end(),

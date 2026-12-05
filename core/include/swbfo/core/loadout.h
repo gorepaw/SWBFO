@@ -124,8 +124,17 @@ double mitigated_damage(const CharacterStats& stats, double amount, DamageType t
 // ordnance and its explosion, via `bf2tool export-loadout`), and the stats it
 // changes while carried. Defaults are the Imperial E-11's. A `heal` fires
 // nothing: used from the tactical slot, it heals its user (a medpack); nor
-// does a `jump`: it hops its user up and forward (a jump pack).
-enum class Projectile : uint8_t { bolt, missile, grenade, melee, heal, jump };
+// does a `jump`: it hops its user up and forward (a jump pack). A `cone`
+// hits whatever is in a cone in front of it at once (Battlefront's emitter
+// ordnance: flamethrowers, the incinerator, the arc caster). The rest are
+// Battlefront II's gadgets, used from the tactical slot: a `dispense` drops
+// a pickup in front of its user (the powerup dispenser), a `repair` mends
+// what it's aimed at near by (the fusion cutter), a `cloak` turns its user
+// unseen until the next press (the stealth field).
+enum class Projectile : uint8_t { bolt, missile, grenade, melee, heal, jump, cone, dispense, repair, cloak };
+// Its name in data files and to scripts ("bolt", "cone", ...), and back.
+const char* projectile_name(Projectile p);
+std::optional<Projectile> projectile_from_name(std::string_view name);
 
 // For a Battlefront weapon (by its class name), the Galaxies weapon of the
 // same kind soldiers hold for it, game/imported_assets/-relative ("" none):
@@ -253,8 +262,46 @@ struct WeaponDef {
     double arm_time = 0;
     int trap_shots = 0;
     double trap_interval = 0;
+    // A pull of the trigger fires `salvo_count` shots, `salvo_delay` apart
+    // (SalvoCount, SalvoDelay: the award rifles' bursts of three).
+    int salvo_count = 1;
+    double salvo_delay = 0;
+    // Charged (MaxPressedTime): held, it charges up to this many seconds,
+    // and fires when let go; a full charge fires every pellet (the
+    // bowcaster's spread, else one), throws a shell as far as it goes (the
+    // mortar launchers) or hits a cone as hard as it can (the arc caster).
+    double max_pressed_time = 0;
+    // Missiles: one fired with a vehicle within `lock_on_range` m of its aim
+    // homes on it, turning at most `turn_rate` radians a second; a `guided`
+    // one (Battlefront's remote rockets) follows its firer's aim instead.
+    double lock_on_range = 0;
+    double turn_rate = 0;
+    bool guided = false;
+    // A cone (Projectile::cone): it hits up to `max_targets` within
+    // `cone_length` m and `cone_angle` degrees of its aim, `damage` each
+    // (`cone_max_damage` fully charged).
+    double cone_length = 0;
+    double cone_angle = 0;
+    int max_targets = 0;
+    double cone_max_damage = 0;
+    // The tactical slot: a press uses it, holding doesn't use it again
+    // (TriggerSingle). A `remote_detonate` explosive goes off at the next
+    // press (the detpack), a `drone` is fielded until it does (the recon
+    // droid: it flies where its user aims and fires at enemies near it, a
+    // trap that moves), a cloak lasts until it does, draining
+    // `cloak_drain` energy a second. Placed things and drones take
+    // `deploy_health` damage (0: a mine's).
+    bool trigger_single = false;
+    bool remote_detonate = false;
+    bool drone = false;
+    double cloak_drain = 0;
+    double deploy_health = 0;
+    // A dispenser's pickup (PickupKind), dropped in front of its user.
+    uint8_t dispense = 0;
     // A medpack (Projectile::heal): the health it gives its user, at once,
-    // or spread over `heal_time` seconds if that's above 0.
+    // or spread over `heal_time` seconds if that's above 0. A repair's
+    // (Projectile::repair) is the health it gives a use, to what it's aimed
+    // at within `cone_length` m.
     double heal = 0;
     double heal_time = 0;
     // A jump pack (Projectile::jump): how fast it lifts its user, m/s up
@@ -333,7 +380,9 @@ struct WeaponDef {
     double blur_length = 5.0;        // BlurLength, m
     std::array<double, 4> light_color{253 / 255.0, 43 / 255.0, 43 / 255.0, 150 / 255.0};  // LightColor
     double light_radius = 4.0;       // LightRadius, m
-    std::string ordnance_model;      // ordnance GeometryName (grenade, missile, mortar shell)
+    // Ordnance drawn (grenade, missile, mortar shell, placed gadget): its
+    // GeometryName, or a game/imported_assets/-relative glTF (OrdnanceModel).
+    std::string ordnance_model;
     std::string trail_effect;        // TrailEffect
     std::string impact_effect = "com_sfx_ord_exp";  // ImpactEffectSoft / Terrain
     std::string explosion_effect;    // explosion Effect

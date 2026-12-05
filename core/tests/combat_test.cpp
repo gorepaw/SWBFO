@@ -925,7 +925,9 @@ void test_beam_and_flamer() {
     }
 
     const WeaponDef flame = catalog.resolve_weapon(*catalog.find("flame"));
-    CHECK(flame.shots_per_salvo > 1 && flame.rounds_per_clip == 0 && flame.hit_effect);
+    // Battlefront II's incinerator: 15 bursts to a pull through a 10 m cone.
+    CHECK(flame.projectile == Projectile::cone && flame.salvo_count == 15 && flame.rounds_per_clip == 15 &&
+          flame.cone_length == 10 && flame.hit_effect);
     for (const bool reach : {false, true}) {
         Loadout carried;
         carried.weapons[primary_slot] = catalog.resolve_weapon(*catalog.find(reach ? "long_flame" : "flame"));
@@ -1235,6 +1237,195 @@ void test_jump_pack() {
     std::printf("jump pack: up %.1f m\n", highest - ground);
 }
 
+// Battlefront II's bursts and charging (SalvoCount, MaxPressedTime): a pull
+// starts a salvo that fires on by itself; a charged spread fires when let
+// go, more pellets the longer it charged.
+void test_bursts_and_charge() {
+    {
+        Loadout loadout;
+        WeaponDef rifle;  // an award rifle's: three shots 0.1 s apart, 0.5 s between salvos
+        rifle.salvo_count = 3;
+        rifle.salvo_delay = 0.1;
+        rifle.shot_delay = 0.5;
+        rifle.rounds_per_clip = 30;
+        loadout.weapons[0] = rifle;
+        MoveState state;
+        reset_loadout(state, loadout, stats_for(loadout));
+        uint32_t sequence = 0;
+        int shots = hold(state, loadout, MoveInput::fire, 1, sequence);  // a tap
+        shots += hold(state, loadout, 0, 9, sequence);                   // the salvo goes on
+        CHECK(shots == 3 && state.combat.weapons[0].rounds == 27 && state.combat.burst == 0);
+        // Held a second more: the next salvo, 0.5 s after the last one's end.
+        CHECK(hold(state, loadout, MoveInput::fire, 30, sequence) == 3);
+        // An empty clip ends a salvo.
+        state.combat.weapons[0].rounds = 1;
+        state.combat.cooldown = 0;
+        state.combat.burst = 0;
+        CHECK(hold(state, loadout, MoveInput::fire, 1, sequence) == 1 && hold(state, loadout, 0, 6, sequence) == 0 &&
+              state.combat.burst == 0);
+    }
+    {
+        Loadout loadout;
+        WeaponDef bowcaster;  // charged up to 1.25 s: one bolt tapped, seven fully charged
+        bowcaster.max_pressed_time = 1.25;
+        bowcaster.shots_per_salvo = 7;
+        bowcaster.shot_delay = 1.0;
+        bowcaster.rounds_per_clip = 35;
+        loadout.weapons[0] = bowcaster;
+        MoveState state;
+        reset_loadout(state, loadout, stats_for(loadout));
+        uint32_t sequence = 0;
+        CHECK(hold(state, loadout, MoveInput::fire, 45, sequence) == 0 && state.combat.charge > 1.2f);
+        MoveInput let_go;
+        let_go.sequence = ++sequence;
+        const auto full = simulate_weapons(state, let_go, loadout, dt);
+        CHECK(full && full->directions.size() == 7 && near(full->charge, 1.0) && state.combat.charge == 0);
+        hold(state, loadout, 0, 40, sequence);
+        hold(state, loadout, MoveInput::fire, 1, sequence);
+        let_go.sequence = ++sequence;
+        const auto tap = simulate_weapons(state, let_go, loadout, dt);
+        CHECK(tap && tap->directions.size() == 1 && tap->charge < 0.1);
+    }
+}
+
+// Battlefront II's gadgets in the tactical slot: a detpack is tossed by one
+// press and set off by the next; a stealth field is on until the next
+// press, firing, or its drain running the energy out.
+void test_tactical_toggles() {
+    CHECK(gadget_weapon("nothing").name.empty());
+    for (const std::string_view kind : gadget_kinds) {
+        CHECK(!gadget_weapon(kind).name.empty());
+    }
+    const auto press = [](MoveState& state, const Loadout& loadout, uint32_t& sequence, uint8_t buttons) {
+        MoveInput input;
+        input.sequence = ++sequence;
+        input.buttons = buttons;
+        return simulate_weapons(state, input, loadout, dt);
+    };
+    {
+        Loadout loadout;
+        loadout.weapons[secondary_slot] = gadget_weapon("detpack");
+        MoveState state;
+        reset_loadout(state, loadout, stats_for(loadout));
+        uint32_t sequence = 0;
+        const auto toss = press(state, loadout, sequence, MoveInput::secondary);
+        CHECK(toss && !toss->release && toss->weapon == secondary_slot && state.combat.weapons[secondary_slot].out);
+        // Held on, nothing more; let go, and the next press sets it off.
+        CHECK(hold(state, loadout, MoveInput::secondary, 60, sequence) == 0);
+        hold(state, loadout, 0, 2, sequence);
+        const auto boom = press(state, loadout, sequence, MoveInput::secondary);
+        CHECK(boom && boom->release && boom->directions.size() == 1 && !state.combat.weapons[secondary_slot].out);
+        CHECK(state.combat.weapons[secondary_slot].rounds + state.combat.weapons[secondary_slot].reserve == 1);
+    }
+    {
+        Loadout loadout;  // a rifle, and the stealth field
+        loadout.weapons[secondary_slot] = gadget_weapon("cloak");
+        MoveState state;
+        reset_loadout(state, loadout, stats_for(loadout));
+        uint32_t sequence = 0;
+        CHECK(press(state, loadout, sequence, MoveInput::secondary) && state.combat.weapons[secondary_slot].out);
+        hold(state, loadout, 0, 30, sequence);
+        CHECK(state.combat.weapons[secondary_slot].out && state.energy < 85);  // drained 20 a second
+        CHECK(hold(state, loadout, MoveInput::fire, 1, sequence) == 1 && !state.combat.weapons[secondary_slot].out);
+        // On again, then off by a press.
+        hold(state, loadout, 0, 20, sequence);
+        press(state, loadout, sequence, MoveInput::secondary);
+        hold(state, loadout, 0, 20, sequence);
+        const auto off = press(state, loadout, sequence, MoveInput::secondary);
+        CHECK(off && off->release && !state.combat.weapons[secondary_slot].out);
+        // Run dry, it's off.
+        press(state, loadout, sequence, MoveInput::secondary);
+        state.energy = 1;
+        hold(state, loadout, 0, 3, sequence);
+        CHECK(!state.combat.weapons[secondary_slot].out);
+    }
+}
+
+// Battlefront II's weapons on the server: a cone hits at once (and no one
+// behind its first targets past MaxTargets), a detpack goes off at the
+// second press, the stealth field hides its user until they fire, a
+// dispenser drops a pickup, an auto-turret shoots enemies near it, and a
+// recon droid hovers until it's brought down.
+void test_bf2_weapons_on_server() {
+    const auto tap = [](int& steps, int from) { return steps >= from && steps < from + 6; };
+    {
+        WeaponDef cone;  // an arc caster's: 25 m, 40 degrees, three targets
+        cone.projectile = Projectile::cone;
+        cone.damage = 100;
+        cone.cone_length = 25;
+        cone.cone_angle = 40;
+        cone.max_targets = 3;
+        cone.shot_delay = 1.0;
+        cone.rounds_per_clip = 5;
+        Loadout carried;
+        carried.weapons[primary_slot] = cone;
+        Arena arena(0, 0.5, {}, carried);
+        arena.run(0.5, [] {});
+        const uint32_t b = arena.b.entity_id();
+        int steps = 0;
+        arena.run(0.5, [&] { arena.a.set_input(arena.a_aims_at_b(steps++ < 6)); });
+        CHECK(near(arena.server.health_of(b), 300, 0.5));
+        std::printf("cone: B at %.0f\n", arena.server.health_of(b));
+    }
+    for (const std::string_view kind : {"detpack", "cloak", "dispenser", "turret", "drone"}) {
+        Loadout carried;
+        carried.weapons[primary_slot] = WeaponDef{};
+        carried.weapons[secondary_slot] = gadget_weapon(kind);
+        Arena arena(0, 0.5, {}, carried);
+        arena.run(0.5, [] {});
+        const uint32_t a = arena.a.entity_id();
+        const uint32_t b = arena.b.entity_id();
+        std::vector<net::Explosion> explosions;
+        const size_t pickups = arena.server.pickup_count();
+        // A faces B (+X) and uses it once.
+        int steps = 0;
+        arena.run(2.5, [&] {
+            arena.a.set_input({.yaw = -std::numbers::pi / 2, .pitch = -0.3, .secondary = tap(steps, 0)});
+            ++steps;
+            for (const auto& e : arena.a.take_explosions()) explosions.push_back(e);
+        });
+        const bool out = arena.a.predicted().combat.weapons[secondary_slot].out;
+        if (kind == "detpack") {
+            CHECK(out && explosions.empty());
+            steps = 0;
+            arena.run(0.5, [&] {
+                arena.a.set_input({.yaw = -std::numbers::pi / 2, .secondary = tap(steps, 0)});
+                ++steps;
+                for (const auto& e : arena.a.take_explosions()) explosions.push_back(e);
+            });
+            CHECK(explosions.size() == 1 && !arena.a.predicted().combat.weapons[secondary_slot].out);
+        } else if (kind == "cloak") {
+            CHECK(out && arena.server.cloaked(a));
+            arena.run(0.3, [&] { arena.a.set_input({.yaw = -std::numbers::pi / 2, .fire = true}); });
+            CHECK(!arena.server.cloaked(a));
+        } else if (kind == "dispenser") {
+            CHECK(arena.server.pickup_count() == pickups + 1);
+        } else if (kind == "turret") {
+            // Within its 20 m, B is shot at, salvo after salvo.
+            CHECK(arena.server.mine_count() == 1);
+            arena.run(2.0, [&] { arena.a.set_input({}); });
+            CHECK(arena.server.health_of(b) < 400);
+            std::printf("auto-turret: B at %.0f\n", arena.server.health_of(b));
+        } else if (kind == "drone") {
+            CHECK(out && arena.server.mine_count() == 1);
+            double height = 0;
+            for (const net::BoltState& bolt : arena.b.bolts(arena.now)) {
+                if (bolt.kind == Projectile::grenade) height = bolt.position.y;
+            }
+            CHECK(height > 1.5 && height < 2.5);  // hovering 2 m up
+            CHECK(arena.server.health_of(b) < 400);  // and shooting B
+            steps = 0;
+            arena.run(0.5, [&] {
+                arena.a.set_input({.secondary = tap(steps, 0)});
+                ++steps;
+                for (const auto& e : arena.a.take_explosions()) explosions.push_back(e);
+            });
+            CHECK(arena.server.mine_count() == 0 && explosions.size() == 1);
+            std::printf("recon droid: hovered at %.1f m, B at %.0f\n", height, arena.server.health_of(b));
+        }
+    }
+}
+
 int main() {
     test_placed_mines_and_traps();
     test_beam_and_flamer();
@@ -1263,5 +1454,8 @@ int main() {
     test_unified_ammo();
     test_medpacks();
     test_jump_pack();
+    test_bursts_and_charge();
+    test_tactical_toggles();
+    test_bf2_weapons_on_server();
     return swbfo::test::finish("combat_test");
 }

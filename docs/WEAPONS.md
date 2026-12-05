@@ -187,6 +187,8 @@ Galaxies' scout traps have their own models too: `wp_grenade_flash_bomb`, `wp_gr
 
 Within an archetype, weapons are different but not better. `sidegrade_score` (`core/include/swbfo/core/items.h`) turns a weapon's multipliers over its archetype into one number. The archetype itself scores 1.
 
+**Battlefront II is the center.** An archetype is a real Battlefront II weapon, its numbers exactly (`default_archetype_weapon`, and the imported `.ini` where there is one): the automatic rifle is the Empire's E-11 (`imp_weap_inf_rifle`), the carbine the Rebels' A280 (`all_weap_inf_rifle`), and the sniper rifle, shotgun, pistol, rocket launcher and thermal detonator the Empire's; beams are the Republic's chaingun, flamers the Rebels' incinerator, mines Battlefront's landmine. So a Galaxies weapon scoring 1 is as strong as Battlefront's standard issue. `items_test` checks both ends: each archetype's numbers match the Battlefront weapon it names, and the four sides' standard issue (rifle, pistol, sniper rifle, shotgun, launcher, thermal detonator) scores within the same ±6% of its archetype (all of it is within 1%). Battlefront's specialist, award and hero weapons are stronger, as they were there, and cost rank to match. Melee, the scatter pistol, utility shots, medpacks and jump packs have no Battlefront counterpart (lightsabers aside), so their numbers are our own.
+
 | Term | Weight |
 |---|---|
 | Damage, rate of fire | in full (damage × rate) |
@@ -239,10 +241,10 @@ Galaxies' variants of one model (quest, Corsec, noob, Lithitanium, "light" or "h
 Most weapons fit the archetypes we had. These handling styles didn't:
 
 - **`beam`** (Rifles) and **`beam_cannon`** (Heavy Weapons): a near-instant stream that runs on heat, built on Battlefront II's chaingun (`rep_weap_inf_chaingun`: 20,000 m/s, 20 shots a second). The cannons hit harder and slow their carrier. Done.
-- **`flamer`** (Heavy Weapons): a cone of slow pellets that drop and die out at about 11 m, on heat, setting its effect (the flamethrower burns, the acid launcher poisons). Battlefront II has no flamethrower, so the numbers are our own. Done.
+- **`flamer`** (Heavy Weapons): Battlefront II's incinerator (`all_weap_inf_incinerator`). A pull pours 15 bursts of flame, 0.1 s apart, through a 10 m cone 45° wide, each hitting up to ten enemies in it for 30; 15 to a clip, 3 s to reload. The Galaxies flamers add their effect (the flamethrower burns, the acid launcher poisons) and slow their carrier. Done.
 - **`scatter_pistol`** (Pistols): a shotgun's spread at sidearm size, on the pistol's heat instead of a clip. About a pistol's damage a second up close; five pellets that spread 5° and die out at 24 m. Battlefront II has none, so the numbers are our own. Done.
 - **`melee_2h`** (Melee): two-handed swords, axes, hammers and polearms, a primary. A primary should outweigh a sidearm, so its swings are slower but hit harder: about a fifth more damage a second than one-handed `melee` (165 every 0.65 s against 115 every 0.55 s), 3.2 m of reach against 2.6, a 90° arc against 70, more stagger (0.5 against 0.35) and shield disruption (3 against 2.5), and a shorter lunge (4.5 m against 5). Done.
-- **`placed`** (Heavy Weapons): a mine or trap, tossed a few meters from the tactical slot. It arms 1.5 s after it comes to rest, then goes off when an enemy (a soldier, creature or vehicle) comes within 2 m, and is gone, harmlessly, after 60 s. Battlefront II's landmine (`com_weap_inf_landmine`) also lies 60 s, but kills outright (8000 damage); ours does about a thermal detonator's (400, full within 2 m, none past 5 m), so a mine is a warning, not a sentence. A trap (`TrapShots`, the Auto Laser Trap) covers 8 m and fires that many bolts at whoever comes near, 0.3 s apart, instead of exploding. Done.
+- **`placed`** (Heavy Weapons): a mine or trap, tossed a few meters from the tactical slot. It is Battlefront II's landmine (`com_weap_inf_landmine`): it arms 1.5 s after it comes to rest (ASSUMPTION: the game's files don't name its arming time), then goes off when an enemy (a soldier, creature or vehicle) comes within 1 m, and is gone, harmlessly, after 60 s. It kills outright: 8000, full within 4.5 m and nothing past 6.5, half again on vehicles. Three carried, 1.25 s apart. A trap (`TrapShots`, the Auto Laser Trap) covers 8 m and fires that many bolts at whoever comes near, 0.3 s apart, instead of exploding. Done.
 - **`utility`** (Heavy Weapons): a tactical one-shot, three carried: a slow, lobbed bolt whose effect is the point. The Flare Pistol sets its target burning; the Tangle Pistol leaves it **tangled** (45% run speed and 60% sprint for 2.5 s, every hit). Done.
 
 A grenade's or mine's `RangeMult` sizes its blast (its fuse or trigger, not its flight, decides where it goes off), and thrown or placed, it's drawn as its own Galaxies model. The Heavy Fragmentation Grenade now has the wider blast its description promised (`RangeMult` 1.15, `DamageMult` 0.95).
@@ -261,9 +263,38 @@ As planned in itemsideas: primaries, then sidearms, then tactical.
 4. ~~**Two-handed melee** (25).~~ Done: 25 items (24 new) on the new `melee_2h` archetype, every one within budget. The Vibrolance moved to it and was retuned (longer reach, a wider arc). Quest and recolor variants (the Grooved sword, the Gamorrean battleaxe, the Nightsister and Janta versions) aren't separate items. The Cryo Lance chills and the Shock Lance ionizes; the Executioner's Hack bleeds. The Trandoshan pike and Wookiee polearm are species weapons.
 5. ~~**Tactical:** grenades (6), mines and the laser trap (4) with `placed`, and scout traps (6).~~ Done, but for the scout traps (they wait for the scout rework): the Thermal Detonator, Imperial Detonator, Proton Grenade and CryoBan Grenade (chilled); the DRX, XG and Anti-Vehicle mines and the Auto Laser Trap; and the Flare and Tangle pistols. 14 tactical items (10 new), every one within budget.
 
-Mines and traps at rest can be dealt with: each has 200 health, as Battlefront's landmine does, so shots or a blast destroy it (a small, harmless burst). An enemy standing within 3 m (just outside a mine's 2 m trigger, if they spot it) disarms it with the use button. A trap turns to face whoever it fires at. Bots put a mine down in front of themselves when an enemy is 10 to 30 m off, in their way, and fire a tactical shot straight at them; they don't throw from mid-roll any more (that's why a bot's grenade was sometimes lost).
+Mines and traps at rest can be dealt with: each has 200 health, as Battlefront's landmine does, so shots or a blast destroy it (a small, harmless burst). An enemy standing within 3 m (outside a mine's 1 m trigger, if they spot it) disarms it with the use button. A trap turns to face whoever it fires at. Bots put a mine down in front of themselves when an enemy is 10 to 30 m off, in their way, and fire a tactical shot straight at them; they don't throw from mid-roll any more (that's why a bot's grenade was sometimes lost).
 
 How they're held: two-handed melee has its own animation set (`melee_2h`): the rifle's stance, the left hand on the haft, and the swing a slower chop from the chest. A tactical pistol (flare, tangle) is drawn and fired, held a moment in place of the weapon in hand; setting a mine down bends low, with the throw.
 
 The scout traps still wait for the scout rework.
 
+## Battlefront II's weapons
+
+Every infantry weapon in Battlefront II is an item, built from the game's own numbers: lightsabers and Force powers aside (they wait on the Jedi decision), and the officer's buffs, which are the Squad Leader's abilities. 111 items in `game/items/bf2_weapons.ini`, ids `wp_bf2_<side>_<weapon>`: the Republic's (19), the Separatists' (24), the Empire's (21), the Rebellion's (20), the natives' (Naboo's guards, Gungans, Ewoks, Wookiees, Tuskens and Jawas, the Gamorrean axe: 18) and the heroes' (9).
+
+An item names its Battlefront weapon with `Bf2Base = <side>_weap_<name>` (the exported `.ini` in `game/imported_assets/items`, its statistics in full) or `Bf2Weapon` (the model only, where the numbers are ours: gadgets, placed mines, the Gamorrean axe). Such an item is **faithful**: it keeps Battlefront's numbers, and the sidegrade budget doesn't apply to it (`ItemDef::battlefront`). `bf2tool export-weapon` writes the `.ini`s (`rebuild_imported_assets.py` runs it for every weapon).
+
+What Battlefront's weapons brought that ours didn't have:
+
+- **Bursts** (`SalvoCount`, `SalvoDelay`): one pull fires the salvo, that far apart. The award rifles fire three; Han's DL-44 two. Twin-linked vehicle guns now fire both barrels.
+- **Charging** (`MaxPressedTime`): held, the shot builds; let go, it fires. A charged spread fires more pellets (the bowcaster, 1 to 7), a charged mortar throws farther (40% to 100%), a charged cone hits harder.
+- **Homing** (`LockOnRange`, `TurnRate`): a launcher's missile follows the enemy vehicle nearest its aim, within 12°. **Guided** missiles (Battlefront's "remote" rockets: the award launchers, Chewbacca's) follow the firer's aim instead.
+- **Cones** (`ConeLength`, `ConeAngle`, `MaxTargets`): the Jawa and Imperial arccasters strike up to that many targets in front, in sight, at once, drawn as brief streaks. So are the flamethrowers: the incinerator, and with it every `flamer`, and Jango's and Boba's (their own: 20 lighter bursts to a pull, a quicker reload).
+- **Wrist weapons** (`Model = none`): Jango's and Boba's flamethrowers and rockets show no gun in hand.
+
+**Gadgets** go in the tactical slot, one archetype (`gadget`) whose `Gadget =` names what it does (`core::gadget_weapon`, Battlefront's numbers):
+
+| Gadget | Use |
+|---|---|
+| `detpack` | Thrown; press again to set it off (1200, 0.5 to 3.5 m; ×2.5 on vehicles). Lies 60 s. |
+| `timebomb` | Thrown, goes off after 5 s (1500, 3 to 6 m). One carried. |
+| `turret` | Set down: a trap with 20 m reach, 100 a shot, 50 health, 60 s. |
+| `drone` | Press to send it, again to blow it: it hovers 2 m up toward where its owner aims, fires on enemies within 32 m (60 a shot), and explodes (800). 100 health, 60 s. |
+| `dispenser` | Drops a health or ammo pickup ahead (three carried). |
+| `repair` | A beam on heat: mends, within 4 m ahead, an allied vehicle, a command post's station, a droid companion, or a mine or turret, 100 a second. |
+| `cloak` | Press to vanish, again to show. Drains 20 energy a second; firing breaks it. |
+
+**Duplicates.** Where Galaxies and Battlefront share a weapon, Battlefront's wins: the E-11, DC-15, E-5 (now a rifle), DL-44, bowcaster, thermal detonator, Tusken rifle (now automatic, still ballistic), Geonosian pistol and the PLX-1 launcher keep their Galaxies ids (so nothing anyone owns changes) but take Battlefront's model and statistics.
+
+**Where they're sold.** Each is a blueprint (see `docs/CRAFTING.md`): its faction's quartermaster, for faction points, standard issue at Friendly or Honored, award weapons at Revered (1200), heroes' at Exalted (2000). The natives' come from their towns (Moenia, Anchorhead, Mos Taike, the Dathomir trade outpost, the Ewok village), Naboo's guards' from the Royal Security Forces, Boba Fett's and the Gamorrean axe from Jabba, Han's DL-44 from Mos Eisley.

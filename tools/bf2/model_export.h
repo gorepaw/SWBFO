@@ -77,7 +77,9 @@ struct ModelClip {
 // written once each, as `<texture_dir>/<name>.png` (lowercase), and listed in
 // `textures_written`. With `clips` (a door's opening), each skeleton bone is
 // a node of its own holding the segments that hang from it, and each clip is
-// a glTF animation moving those nodes; without, one mesh in model space.
+// a glTF animation moving those nodes; without, one mesh in model space, and
+// the bones `bone_rename` names (a weapon's hp_fire) as empty nodes at their
+// places in it, under their new names.
 // With `override_texture` (a class's OverrideTexture), it takes the place of
 // the model's primary texture (its first segment's) wherever that is used:
 // how a soldier class recolors a shared model (the Naboo guard's red and

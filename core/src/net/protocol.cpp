@@ -222,7 +222,7 @@ void put_state(ByteWriter& out, const MoveState& state) {
         out.put(w.rounds);
         out.put(w.reserve);
         out.put(w.heat);
-        out.put(uint8_t(w.overheated));
+        out.put(uint8_t(uint8_t(w.overheated) | (uint8_t(w.out) << 1)));
         out.put(w.reload);
     }
     // Triggered perks' timers (the trailing zeros left off) and stillness.
@@ -231,6 +231,10 @@ void put_state(ByteWriter& out, const MoveState& state) {
     out.put(uint8_t(timers));
     for (size_t i = 0; i < timers; ++i) out.put(state.perk_time[i]);
     out.put(state.still);
+    // A burst's shots left, the tactical button held, and whether a charge is
+    // building (its fraction follows only then).
+    out.put(uint8_t((std::min<int>(c.burst, 63) << 2) | (uint8_t(c.tactical_held) << 1) | uint8_t(c.charge > 0)));
+    if (c.charge > 0) out.put(c.charge);
 }
 
 // What's drawn of someone else's state (Stage 13): floats (a millimeter at
@@ -320,13 +324,21 @@ MoveState get_state(ByteReader& in) {
         w.rounds = in.get<int16_t>();
         w.reserve = in.get<int16_t>();
         w.heat = in.get<float>();
-        w.overheated = in.get<uint8_t>() != 0;
+        const uint8_t flags = in.get<uint8_t>();
+        w.overheated = (flags & 1) != 0;
+        w.out = (flags & 2) != 0;
         w.reload = in.get<float>();
     }
     const size_t timers = in.get<uint8_t>();
     if (timers > state.perk_time.size()) throw PacketError("too many perk timers");
     for (size_t i = 0; i < timers; ++i) state.perk_time[i] = in.get<float>();
     state.still = in.get<float>();
+    {
+        const uint8_t packed = in.get<uint8_t>();
+        c.burst = uint8_t(packed >> 2);
+        c.tactical_held = (packed & 2) != 0;
+        c.charge = (packed & 1) != 0 ? in.get<float>() : 0.0f;
+    }
     if (c.weapon >= hand_slots) {
         throw PacketError("bad weapon slot");
     }
@@ -644,6 +656,16 @@ void put_weapon_def(ByteWriter& out, const WeaponDef& w) {
     out.put(uint8_t(std::clamp(w.pierces, 0, 255)));
     out.put(uint8_t(uint8_t(w.holster_reload) | (uint8_t(w.reload_sprinting) << 1) | (uint8_t(w.fire_rolling) << 2) |
                     (uint8_t(w.riposte) << 3) | (uint8_t(w.unblockable) << 4)));
+    // Battlefront II's: bursts, charging, homing, cones, gadgets.
+    out.put(uint8_t(std::clamp(w.salvo_count, 1, 255)));
+    for (const double v : {w.salvo_delay, w.max_pressed_time, w.lock_on_range, w.turn_rate, w.cone_length, w.cone_angle,
+                           w.cone_max_damage, w.cloak_drain, w.deploy_health}) {
+        out.put(v);
+    }
+    out.put(uint8_t(std::clamp(w.max_targets, 0, 255)));
+    out.put(uint8_t(uint8_t(w.guided) | (uint8_t(w.trigger_single) << 1) | (uint8_t(w.remote_detonate) << 2) |
+                    (uint8_t(w.drone) << 3)));
+    out.put(w.dispense);
     out.put(uint8_t(w.hit_effect.has_value()));
     if (w.hit_effect) {
         const HitEffect& e = *w.hit_effect;
@@ -695,7 +717,7 @@ WeaponDef get_weapon_def(ByteReader& in) {
     if (dt >= damage_type_count) throw PacketError("bad damage type");
     w.damage_type = DamageType(dt);
     const uint8_t proj = in.get<uint8_t>();
-    if (proj > uint8_t(Projectile::jump)) throw PacketError("bad projectile");
+    if (proj > uint8_t(Projectile::cloak)) throw PacketError("bad projectile");
     w.projectile = Projectile(proj);
     w.ammo = in.get<int16_t>();
     w.shot_delay = in.get<double>();
@@ -768,6 +790,20 @@ WeaponDef get_weapon_def(ByteReader& in) {
         w.riposte = (flags & 8) != 0;
         w.unblockable = (flags & 16) != 0;
     }
+    w.salvo_count = std::max<int>(1, in.get<uint8_t>());
+    for (double* v : {&w.salvo_delay, &w.max_pressed_time, &w.lock_on_range, &w.turn_rate, &w.cone_length,
+                      &w.cone_angle, &w.cone_max_damage, &w.cloak_drain, &w.deploy_health}) {
+        *v = in.get<double>();
+    }
+    w.max_targets = in.get<uint8_t>();
+    {
+        const uint8_t flags = in.get<uint8_t>();
+        w.guided = (flags & 1) != 0;
+        w.trigger_single = (flags & 2) != 0;
+        w.remote_detonate = (flags & 4) != 0;
+        w.drone = (flags & 8) != 0;
+    }
+    w.dispense = in.get<uint8_t>();
     if (in.get<uint8_t>() != 0) {
         HitEffect e;
         e.id = in.get_string();

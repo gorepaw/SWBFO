@@ -1643,6 +1643,7 @@ void GameServer::step() {
             }
             client.use_held = use;
         }
+        sync_gadgets(client);
     }
     // Where the players in the world are, for what's near them (Stage 13).
     player_grid_.clear();
@@ -2432,7 +2433,6 @@ void GameServer::spawn_at_post(Client& client, size_t loadout_index, size_t post
 }
 
 void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
-    break_cloak(shooter);  // Stage 12
     const auto classes = vehicle_classes();
     const bool driving = shooter.state.vehicle >= 0 && size_t(shooter.state.vehicle) < classes.size();
     const VehicleSeat* seat = driving ? vehicle_seat(classes[size_t(shooter.state.vehicle)], shooter.state.seat) : nullptr;
@@ -2448,6 +2448,29 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         return;
     }
     const WeaponDef& weapon = *def;
+    if (weapon.projectile != Projectile::cloak) {
+        break_cloak(shooter);  // Stage 12 (a stealth field is its own: sync_gadgets)
+    }
+    if (shot.release) {
+        release_gadget(shooter, shot.weapon, weapon);  // a detpack set off, a droid brought down
+        return;
+    }
+    if (weapon.projectile == Projectile::cloak) {
+        return;  // (on: sync_gadgets shows it)
+    }
+    if (weapon.projectile == Projectile::dispense) {
+        // A powerup dispenser: its pickup, dropped a step ahead.
+        if (driving) return;
+        const double yaw = shooter.state.yaw;
+        Vec3 at = shooter.state.position + Vec3{-std::sin(yaw), 0, -std::cos(yaw)} * 1.5;
+        at.y = world_.support_at(at.x, at.z, shooter.state.position.y + 1.0, 1.5).height;
+        spawn_pickup(PickupKind(std::min<size_t>(weapon.dispense, pickup_kind_count - 1)), at);
+        return;
+    }
+    if (weapon.projectile == Projectile::repair) {
+        if (!driving) fire_repair(shooter, shot, weapon);
+        return;
+    }
     if (weapon.projectile == Projectile::jump) {
         // A jump pack: no shot, its user lifted up and forward (not from a vehicle).
         if (driving) return;
@@ -2477,6 +2500,10 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
     }
     // The tick being simulated is tick_ + 1; the shooter saw others at view_tick.
     const double rewind = std::clamp(double(tick_ + 1) - view_tick, 0.0, config_.max_rewind * config_.tick_rate);
+    if (weapon.projectile == Projectile::cone) {
+        fire_cone(shooter, shot, weapon, rewind);
+        return;
+    }
     if (weapon.projectile == Projectile::melee) {
         const bool harmless = conquest_ && conquest_->state().phase == Phase::ended;
         const bool pvp_blocked = !conquest_ && !config_.pvp_enabled && shooter.team != hostile_npc_team;
@@ -2636,6 +2663,9 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         }
         return;
     }
+    // A charged throw (the mortar launchers') goes further the longer it charged.
+    const double throw_factor =
+        weapon.max_pressed_time > 0 && weapon.projectile == Projectile::grenade ? 0.4 + 0.6 * shot.charge : 1.0;
     for (const Vec3& direction : shot.directions) {
         Bolt bolt;
         bolt.id = next_bolt_++;
@@ -2644,7 +2674,22 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         bolt.weapon = uint8_t(shot.weapon);
         bolt.position = shot.origin;
         bolt.def = weapon;
-        bolt.velocity = direction * weapon.bolt_speed;
+        bolt.velocity = direction * (weapon.bolt_speed * throw_factor);
+        if (weapon.drone) {
+            // A recon droid: out at once, hovering a little ahead, a trap that flies.
+            bolt.position = shot.origin + Vec3{direction.x, 0, direction.z} * 1.0;
+            bolt.velocity = {};
+            bolt.resting = true;
+            bolt.life = weapon.fuse;
+            bolt.wait = weapon.arm_time;
+            bolt.shots_left = weapon.trap_shots;
+            bolt.health = weapon.deploy_health > 0 ? weapon.deploy_health : mine_health;
+            mines_.push_back(bolt);
+            continue;
+        }
+        if (weapon.projectile == Projectile::missile && weapon.lock_on_range > 0 && !weapon.guided) {
+            bolt.homing = missile_lock(shooter, shot.origin, direction, weapon.lock_on_range);
+        }
         // A grenade timed from where it lands flies at most this long first.
         constexpr double longest_flight = 10;
         const bool timed = weapon.projectile == Projectile::grenade && !weapon.explode_on_impact;
@@ -2730,9 +2775,11 @@ void GameServer::advance_bolts() {
     // chest (a vehicle's middle).
     const auto mine_target = [&](const Bolt& bolt) -> std::optional<Vec3> {
         const double r = bolt.def.trigger_radius;
+        // (A turret's or a droid's reach, wider, is as far up and down as half of it.)
         const auto near = [&](Vec3 at, double reach) {
             const Vec3 d = at - bolt.position;
-            return d.x * d.x + d.z * d.z <= reach * reach && d.y > -1.0 && d.y < 2.5;
+            const bool level = r > 6 ? std::abs(d.y) < r * 0.5 : d.y > -1.0 && d.y < 2.5;
+            return d.x * d.x + d.z * d.z <= reach * reach && level;
         };
         const bool pvp_blocked = !conquest_ && !config_.pvp_enabled && bolt.team != hostile_npc_team;
         for (const Client& target : clients_) {
@@ -2765,6 +2812,9 @@ void GameServer::advance_bolts() {
             if (bolt.life <= 0 || bolt.health <= 0) {
                 return true;
             }
+            if (def.drone) {
+                advance_drone(bolt, dt);
+            }
             bolt.wait -= dt;
             if (harmless || bolt.wait > 0) {
                 return false;
@@ -2785,6 +2835,8 @@ void GameServer::advance_bolts() {
             Vec3 aim = *target - shot.position;
             aim = aim.length() > 1e-6 ? aim * (1 / aim.length()) : Vec3{0, 1, 0};
             shot.def.projectile = Projectile::bolt;
+            shot.def.drone = false;
+            shot.def.remote_detonate = false;
             shot.def.trigger_radius = 0;
             shot.def.explosion_damage = 0;
             shot.def.explosion_outer = 0;
@@ -2803,15 +2855,27 @@ void GameServer::advance_bolts() {
     std::erase_if(bolts_, [&](Bolt& bolt) {
         const WeaponDef& def = bolt.def;
         bolt.life -= dt;
+        if (bolt.visual) {
+            // A cone's streak: drawn, it stops at walls and harms nothing.
+            const Vec3 to = bolt.position + bolt.velocity * dt;
+            if (shot_hit(bolt.position, to)) return true;
+            bolt.position = to;
+            return bolt.life <= 0;
+        }
         if (bolt.resting) {
             if (bolt.life <= 0) {
-                blasts.push_back({bolt, bolt.position, {0, 1, 0}, false});
+                if (!def.remote_detonate) {  // (a detpack left too long fizzles: ExplosionExpire)
+                    blasts.push_back({bolt, bolt.position, {0, 1, 0}, false});
+                }
                 return true;
             }
             return false;
         }
         const Vec3 from = bolt.position;
         bolt.velocity.y -= bolt.gravity * dt;
+        if (def.projectile == Projectile::missile) {
+            steer_missile(bolt, dt);
+        }
         if (def.projectile == Projectile::missile && def.bolt_acceleration > 0) {
             const double speed = bolt.velocity.length();
             if (speed > 0) {
@@ -3160,7 +3224,7 @@ void GameServer::advance_bolts() {
                 bolt.velocity = {};
                 bolt.wait = def.arm_time;  // a mine arms a moment after it settles
                 if (def.trigger_radius > 0) {
-                    bolt.health = mine_health;
+                    bolt.health = def.deploy_health > 0 ? def.deploy_health : mine_health;
                     settled.push_back(bolt);
                     return true;
                 }

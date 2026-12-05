@@ -431,6 +431,22 @@ std::string default_weapon_model(std::string_view name) {
     return "";
 }
 
+namespace {
+constexpr std::array<const char*, 10> projectile_names{"bolt", "missile", "grenade", "melee", "heal",
+                                                       "jump", "cone", "dispense", "repair", "cloak"};
+} // namespace
+
+const char* projectile_name(Projectile p) {
+    return size_t(p) < projectile_names.size() ? projectile_names[size_t(p)] : "bolt";
+}
+
+std::optional<Projectile> projectile_from_name(std::string_view name) {
+    for (size_t i = 0; i < projectile_names.size(); ++i) {
+        if (name == projectile_names[i]) return Projectile(i);
+    }
+    return std::nullopt;
+}
+
 std::string default_anim_set(std::string_view name, bool missile) {
     if (name.find("pistol") != std::string_view::npos) {
         return "pistol";
@@ -457,11 +473,9 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
     const Ini::Section& s = ini.sections().at(section);
     WeaponDef w;
     w.name = s.get("Name").value_or(fallback_name);
+    // ("none": a gadget bf2tool writes only the looks of; its item says what it does.)
     const std::string projectile = s.get("Projectile").value_or("bolt");
-    w.projectile = projectile == "missile" ? Projectile::missile
-                   : projectile == "grenade" ? Projectile::grenade
-                   : projectile == "melee"   ? Projectile::melee
-                                             : Projectile::bolt;
+    w.projectile = projectile_from_name(projectile).value_or(Projectile::bolt);
     w.model = s.get("Model").value_or(default_weapon_model(w.name));
     w.anim_set = s.get("AnimSet").value_or(default_anim_set(w.name, w.projectile == Projectile::missile));
     // Explosives hit explosive; blasters are lasers, unless the file says.
@@ -489,10 +503,27 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
     w.spread_recover_rate = s.number("SpreadRecoverRate", w.spread_recover_rate);
     w.spread_limit = s.number("SpreadLimit", 0);
     w.shots_per_salvo = std::max(1, int(s.number("ShotsPerSalvo", w.shots_per_salvo)));
+    w.salvo_count = std::max(1, int(s.number("SalvoCount", w.salvo_count)));
+    w.salvo_delay = std::max(0.0, s.number("SalvoDelay", w.salvo_delay));
+    w.max_pressed_time = std::max(0.0, s.number("MaxPressedTime", w.max_pressed_time));
+    w.cone_length = std::max(0.0, s.number("ConeLength", w.cone_length));
+    w.cone_angle = std::clamp(s.number("ConeAngle", w.cone_angle), 0.0, 180.0);
+    w.max_targets = std::max(0, int(s.number("MaxTargets", w.max_targets)));
+    // Only missiles home: other weapons' LockOnRange is their aim assist's.
+    if (w.projectile == Projectile::missile) {
+        w.lock_on_range = std::max(0.0, s.number("LockOnRange", 0));
+        w.turn_rate = std::max(0.0, s.number("TurnRate", 0));
+        w.guided = s.number("Guided", 0) != 0;
+    }
     w.zoom_min = std::max(1.0, s.number("ZoomMin", w.zoom_min));
     w.zoom_max = std::max(w.zoom_min, s.number("ZoomMax", w.zoom_min));
     w.zoom_first_person = s.number("ZoomFirstPerson", 0) != 0;
     w.damage = s.number("MaxDamage", w.damage) * s.number("PersonScale", 1.0);
+    if (w.projectile == Projectile::cone) {
+        // An emitter's Damage, MaxDamage fully charged (the arc caster's 300 to 325).
+        w.damage = s.number("Damage", w.damage) * s.number("PersonScale", 1.0);
+        w.cone_max_damage = s.number("MaxDamage", w.damage) * s.number("PersonScale", 1.0);
+    }
     const double person_scale = s.number("PersonScale", 1.0);
     w.vehicle_factor = person_scale > 0 ? s.number("VehicleScale", 1.0) / person_scale : 0;
     const double explosion_person = s.number("ExplosionPersonScale", 1.0);
@@ -554,7 +585,7 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
     w.blur_length = s.number("BlurLength", w.glow_length);
     read_color("LightColor", w.light_color);
     w.light_radius = s.number("LightRadius", w.light_radius);
-    w.ordnance_model = s.get("GeometryName").value_or("");
+    w.ordnance_model = s.get("OrdnanceModel").value_or(s.get("GeometryName").value_or(""));
     w.trail_effect = s.get("TrailEffect").value_or("");
     w.impact_effect = s.get("ImpactEffect").value_or(w.impact_effect);
     w.explosion_effect = s.get("ExplosionEffect").value_or("");

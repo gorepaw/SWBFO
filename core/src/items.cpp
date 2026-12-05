@@ -17,7 +17,7 @@
 namespace swbfo::core {
 namespace {
 
-const std::array<WeaponArchetypeInfo, 17> archetype_table{{
+const std::array<WeaponArchetypeInfo, 18> archetype_table{{
     {WeaponArchetype::rifle_auto, "rifle_auto", "imp_weap_inf_rifle", "rifle", "primary"},
     {WeaponArchetype::carbine_burst, "carbine_burst", "all_weap_inf_rifle", "rifle", "primary"},
     {WeaponArchetype::sniper, "sniper", "imp_weap_inf_sniper_rifle", "rifle", "primary"},
@@ -29,7 +29,7 @@ const std::array<WeaponArchetypeInfo, 17> archetype_table{{
     // Beams: Battlefront II's chaingun, the closest thing it has to a stream.
     {WeaponArchetype::beam, "beam", "rep_weap_inf_chaingun", "rifle", "primary"},
     {WeaponArchetype::beam_cannon, "beam_cannon", "rep_weap_inf_chaingun", "rifle", "primary"},
-    {WeaponArchetype::flamer, "flamer", "", "rifle", "primary"},
+    {WeaponArchetype::flamer, "flamer", "all_weap_inf_incinerator", "rifle", "primary"},
     {WeaponArchetype::scatter_pistol, "scatter_pistol", "", "pistol", "sidearm"},
     {WeaponArchetype::melee_2h, "melee_2h", "", "melee_2h", "primary"},
     // Tactical: Battlefront II's landmine (com_weap_inf_landmine) has no
@@ -38,110 +38,200 @@ const std::array<WeaponArchetypeInfo, 17> archetype_table{{
     {WeaponArchetype::utility, "utility", "", "grenade", "secondary"},
     {WeaponArchetype::medpack, "medpack", "", "grenade", "secondary"},
     {WeaponArchetype::jump_pack, "jump_pack", "", "grenade", "secondary"},
+    {WeaponArchetype::gadget, "gadget", "", "grenade", "secondary"},
 }};
+
+} // namespace
 
 WeaponDef default_archetype_weapon(WeaponArchetype a) {
     WeaponDef w;
     switch (a) {
+    // The Battlefront II weapons the archetypes name (archetype_table), their
+    // numbers as bf2tool export-weapon writes them (items_test checks they
+    // match the import): Battlefront is the center of balance.
     case WeaponArchetype::rifle_auto:
         w.name = "imp_weap_inf_rifle";
-        w.shot_delay = 0.166;
-        w.rounds_per_clip = 50;
-        w.damage = 60;
-        w.bolt_speed = 300;
-        w.bolt_life = 0.8;
-        w.zoom_min = 1.5;
+        w.ammo = 4;
+        w.zoom_min = 2.5;
         w.zoom_max = 2.5;
+        w.vehicle_factor = 0.1;
+        w.damage_transition_delay = 0.4;
+        w.damage_transition_period = 0.2;
+        w.damage_final = 40;
+        w.fuse = 0.8;
+        w.ordnance_sound = "com_weap_inf_ord_hum_sm";
         break;
     case WeaponArchetype::carbine_burst:
         w.name = "all_weap_inf_rifle";
-        w.shot_delay = 0.135;
-        w.rounds_per_clip = 45;
-        w.damage = 50;
-        w.bolt_speed = 300;
-        w.bolt_life = 0.7;
-        w.zoom_min = 1.5;
-        w.zoom_max = 2.0;
+        w.ammo = 4;
+        w.shot_delay = 0.2;
+        w.zoom_min = 2.5;
+        w.zoom_max = 2.5;
+        w.damage = 75;
+        w.vehicle_factor = 0.1;
+        w.damage_transition_delay = 0.2;
+        w.damage_transition_period = 0.1;
+        w.damage_final = 50;
+        w.fuse = 0.8;
+        w.fire_sound = "all_weap_inf_rifle_fire";
+        w.ordnance_sound = "com_weap_inf_ord_hum_sm";
         break;
     case WeaponArchetype::sniper:
         w.name = "imp_weap_inf_sniper_rifle";
-        w.shot_delay = 0.9;
-        w.rounds_per_clip = 6;
-        w.damage = 300;
-        w.bolt_speed = 600;
-        w.bolt_life = 1.2;
-        w.yaw_spread = 0.05;
-        w.pitch_spread = 0.05;
-        w.zoom_min = 2.0;
-        w.zoom_max = 8.0;
+        w.ammo = 7;
+        w.shot_delay = 0.8;
+        w.rounds_per_clip = 8;
+        w.reload_time = 2;
+        w.yaw_spread = 0;
+        w.pitch_spread = 0;
+        w.spread_per_shot = 1.1;
+        w.spread_recover_rate = 4.8;
+        w.spread_limit = 6;
+        w.zoom_min = 2;
+        w.zoom_max = 8;
         w.zoom_first_person = true;
+        w.damage = 300;
+        w.vehicle_factor = 0.1;
+        w.bolt_speed = 2000;
+        w.bolt_life = 0.15;
+        w.fuse = 0.15;
+        w.fire_sound = "imp_weap_inf_sniper_rifle_fire";
+        w.ordnance_sound = "com_weap_inf_ord_hum_sm";
         break;
     case WeaponArchetype::scatter:
         w.name = "imp_weap_inf_shotgun";
-        w.shot_delay = 0.75;
-        w.rounds_per_clip = 8;
-        w.shots_per_salvo = 6;
-        w.damage = 36;
-        w.bolt_speed = 240;
-        w.bolt_life = 0.25;
-        w.yaw_spread = 3.5;
-        w.pitch_spread = 3.5;
+        w.ammo = 8;
+        w.shot_delay = 1;
+        w.rounds_per_clip = 40;
+        w.reload_time = 1.75;
+        w.yaw_spread = 4.5;
+        w.pitch_spread = 3;
+        w.spread_per_shot = 1.1;
+        w.spread_recover_rate = 4.8;
+        w.spread_limit = 6;
+        w.shots_per_salvo = 8;
+        w.zoom_min = 2;
+        w.zoom_max = 2;
+        w.damage = 65;
+        w.vehicle_factor = 0.1;
+        w.shield_factor = 0.25;
+        w.bolt_speed = 2000;
+        w.bolt_life = 0.1;
+        w.damage_transition_period = 0.1;
+        w.damage_final = 15;
+        w.fuse = 0.1;
+        w.fire_sound = "imp_weap_inf_shotgun_fire";
+        w.ordnance_sound = "com_weap_inf_ord_hum_sm";
         break;
     case WeaponArchetype::pistol:
         w.name = "imp_weap_inf_pistol";
-        w.shot_delay = 0.22;
+        w.shot_delay = 0.2;
         w.rounds_per_clip = 0;
-        w.heat_per_shot = 0.14;
-        w.heat_recover_rate = 0.45;
-        w.heat_threshold = 0.35;
-        w.damage = 55;
-        w.bolt_speed = 260;
-        w.bolt_life = 0.55;
+        w.reload_time = 2;
+        w.heat_per_shot = 0.175;
+        w.heat_recover_rate = 0.3;
+        w.heat_threshold = 0.25;
+        w.yaw_spread = 0.4;
+        w.pitch_spread = 0.4;
+        w.spread_per_shot = 1.1;
+        w.spread_recover_rate = 4.8;
+        w.spread_limit = 6;
+        w.zoom_min = 2.5;
+        w.zoom_max = 2.5;
+        w.damage = 45;
+        w.vehicle_factor = 0.1;
+        w.bolt_speed = 200;
+        w.damage_transition_delay = 0.4;
+        w.damage_transition_period = 0.2;
+        w.damage_final = 40;
+        w.fuse = 0.8;
+        w.fire_sound = "imp_weap_inf_pistol_fire";
+        w.fire_empty_sound = "com_weap_inf_weapon_empty";
+        w.overheat_sound = "com_weap_energy_depleted";
+        w.overheat_stop_sound = "com_weap_energy_refilled";
+        w.weapon_change_sound = "com_weap_inf_equip_sm";
+        w.ordnance_sound = "com_weap_inf_ord_hum_sm";
         break;
     case WeaponArchetype::heavy_launcher:
         w.name = "imp_weap_inf_rocket_launcher";
         w.projectile = Projectile::missile;
         w.damage_type = DamageType::explosive;
-        w.shot_delay = 1.5;
+        w.ammo = 4;
+        w.shot_delay = 0;
         w.rounds_per_clip = 1;
-        w.ammo = 6;
-        w.reload_time = 2.2;
-        w.damage = 300;
-        w.explosion_damage = 280;
-        w.explosion_inner = 2.0;
-        w.explosion_outer = 6.0;
-        w.explosion_push = 8.0;
-        w.push_inner = 2.0;
-        w.push_outer = 6.0;
-        w.bolt_speed = 45;
-        w.bolt_gravity = 0.0;
-        w.bolt_life = 4.0;
+        w.reload_time = 4;
+        w.yaw_spread = 0;
+        w.pitch_spread = 0;
+        w.spread_per_shot = 1.1;
+        w.spread_recover_rate = 4.8;
+        w.spread_limit = 6;
+        w.zoom_min = 2;
+        w.zoom_max = 2;
+        w.damage = 500;
+        w.explosion_vehicle_factor = 0;
+        w.bolt_speed = 100;
+        w.bolt_gravity = 0;
+        w.bolt_life = 10;
+        w.damage_transition_period = 0.5;
+        w.damage_final = 1500;
+        w.bolt_acceleration = 80;
+        w.fuse = 10;
+        w.lock_on_range = 250;
+        w.turn_rate = 2;
+        w.explosion_damage = 400;
+        w.explosion_inner = 1;
+        w.explosion_outer = 3;
+        w.explosion_push = 10;
+        w.push_inner = 4;
+        w.push_outer = 4;
+        w.trail_effect = "com_sfx_weap_rockettrail_green";
+        w.explosion_effect = "com_sfx_weap_flame_exp_md";
+        w.fire_sound = "imp_weap_inf_rocket_launcher_fire";
+        w.reload_sound = "com_weap_inf_reload_lg";
+        w.weapon_change_sound = "com_weap_inf_equip_lg";
+        w.ordnance_sound = "com_weap_inf_ord_hum_rocket";
+        w.explosion_sound = "com_weap_rocket_small_exp";
         break;
     case WeaponArchetype::grenade:
         w.name = "imp_weap_inf_thermaldetonator";
         w.projectile = Projectile::grenade;
         w.damage_type = DamageType::explosive;
-        w.shot_delay = 0.8;
+        w.ammo = 4;
+        w.shot_delay = 1.3;
         w.rounds_per_clip = 1;
-        w.ammo = 3;
+        w.reload_time = 0;
+        w.yaw_spread = 0;
+        w.pitch_spread = 0;
+        w.spread_per_shot = 0;
+        w.spread_limit = 0;
+        w.bolt_speed = 25;
+        w.bolt_gravity = 1.25;
+        w.bolt_life = 0.6;
+        w.rebound = 0.2;
+        w.friction = 2;
         w.explode_on_impact = false;
         w.fuse = 0.6;
         w.timer_on_contact = true;
-        w.rebound = 0.45;
-        w.friction = 0.5;
-        w.bolt_speed = 22;
-        w.bolt_gravity = 1.0;
-        w.bolt_life = 5.0;
-        w.explosion_damage = 350;
-        w.explosion_inner = 2.5;
+        w.explosion_damage = 450;
+        w.explosion_inner = 4.5;
         w.explosion_outer = 6.5;
-        w.explosion_push = 10.0;
-        w.push_inner = 2.5;
+        w.explosion_push = 10;
+        w.push_inner = 6.5;
         w.push_outer = 6.5;
+        w.shot_elevate = 0.21;
+        w.trail_effect = "com_sfx_weap_grenade_red";
+        w.impact_effect = "com_sfx_explosion_lg";
+        w.explosion_effect = "com_sfx_explosion_lg";
+        w.muzzle_flash = "";
+        w.fire_sound = "com_weap_throw";
+        w.reload_sound = "com_weap_inf_equip_sm";
+        w.weapon_change_sound = "com_weap_inf_equip_sm";
+        w.bounce_sound = "com_weap_inf_grenade_bounce";
+        w.explosion_sound = "com_weap_thermaldetonator_exp";
         break;
     case WeaponArchetype::beam:
     case WeaponArchetype::beam_cannon:
-        // rep_weap_inf_chaingun's, where it isn't imported.
+        // Battlefront II's chaingun, the closest thing it has to a stream.
         w.name = "rep_weap_inf_chaingun";
         w.shot_delay = 0.05;
         w.rounds_per_clip = 0;
@@ -152,34 +242,49 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.yaw_spread = 0.25;
         w.pitch_spread = 0.25;
         w.spread_per_shot = 0.125;
-        w.spread_recover_rate = 1.0;
+        w.spread_recover_rate = 1;
         w.spread_limit = 2.5;
         w.zoom_min = 2.5;
         w.zoom_max = 2.5;
         w.damage = 25;
+        w.vehicle_factor = 0.1;
+        w.shield_factor = 0.25;
         w.bolt_speed = 20000;
         w.bolt_gravity = 0.1;
         w.bolt_life = 0.05;
+        w.fuse = 0.05;
+        w.reload_sound = "com_weap_inf_reload_lg";
+        w.weapon_change_sound = "com_weap_inf_equip_lg";
+        w.ordnance_sound = "com_weap_inf_ord_hum_sm";
         break;
     case WeaponArchetype::flamer:
-        // Battlefront II has none: a cone of slow, short-lived pellets that
-        // drop (some 11 m), on heat. ASSUMPTION: by eye, about the
-        // chaingun's damage a second before its effect.
-        w.name = "swg_flamer";
+        // Battlefront II's incinerator: a pull sends 15 bursts of flame, 0.1 s
+        // apart, through a 10 m cone, each burning up to ten in it for 30.
+        w.name = "all_weap_inf_incinerator";
+        w.projectile = Projectile::cone;
+        w.damage_type = DamageType::explosive;
+        w.ammo = 10;
         w.shot_delay = 0.1;
-        w.rounds_per_clip = 0;
-        w.reload_time = 0;
-        w.heat_per_shot = 0.04;
-        w.heat_recover_rate = 0.3;
-        w.heat_threshold = 0.3;
-        w.shots_per_salvo = 3;
-        w.yaw_spread = 6;
-        w.pitch_spread = 4;
+        w.rounds_per_clip = 15;
+        w.reload_time = 3;
+        w.heat_recover_rate = 0.2;
+        w.yaw_spread = 0;
+        w.pitch_spread = 0;
         w.spread_per_shot = 0;
-        w.damage = 9;
-        w.bolt_speed = 18;
-        w.bolt_gravity = 0.2;
-        w.bolt_life = 0.6;
+        w.spread_limit = 0;
+        w.salvo_count = 15;
+        w.salvo_delay = 0.1;
+        w.zoom_min = 2.5;
+        w.zoom_max = 2.5;
+        w.damage = 30;
+        w.vehicle_factor = 0.1;
+        w.fuse = 0.8;
+        w.cone_length = 10;
+        w.cone_angle = 45;
+        w.max_targets = 10;
+        w.cone_max_damage = 30;
+        w.muzzle_flash = "med_muzzle_flash";
+        w.fire_sound = "all_weap_inf_incinerator_fire";
         break;
     case WeaponArchetype::scatter_pistol:
         // Battlefront II has none: the shotgun's spread on the pistol's heat,
@@ -199,23 +304,26 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.pitch_spread = 5;
         break;
     case WeaponArchetype::placed:
-        // Battlefront II's landmine lies 60 s and kills outright (8000
-        // damage); ours lies as long but does about a thermal detonator's
-        // damage, so a mine is a warning, not a sentence. Tossed a few meters,
-        // it arms 1.5 s after it comes to rest, and goes off at 2 m.
-        w.name = "swg_placed";
+        // Battlefront II's landmine (com_weap_inf_landmine, its explosion
+        // com_weap_inf_landmine_exp): it lies 60 s, with 200 health, and goes
+        // off when an enemy comes within 1 m (TriggerRadius): 8000, full
+        // within 4.5 m and nothing past 6.5, half again on vehicles. Three
+        // carried (the heavy trooper's WeaponAmmo), 1.25 s apart (its
+        // dispenser's ReloadTime). ASSUMPTION: it arms 1.5 s after it comes
+        // to rest (the arming property isn't named in the game's files).
+        w.name = "com_weap_inf_landmine";
         w.projectile = Projectile::grenade;
         w.damage_type = DamageType::explosive;
-        w.shot_delay = 1.0;
+        w.shot_delay = 1.25;
         w.rounds_per_clip = 1;
-        w.ammo = 2;
+        w.ammo = 3;
         w.reload_time = 0;
         w.yaw_spread = 0;
         w.pitch_spread = 0;
         w.spread_per_shot = 0;
         w.explode_on_impact = false;
         w.fuse = 60;
-        w.trigger_radius = 2.0;
+        w.trigger_radius = 1.0;
         w.arm_time = 1.5;
         w.rebound = 0;
         w.friction = 1.0;
@@ -223,12 +331,13 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.bolt_gravity = 1.0;
         w.bolt_life = 60;
         w.damage = 40;  // a trap's bolt
-        w.explosion_damage = 400;
-        w.explosion_inner = 2.0;
-        w.explosion_outer = 5.0;
-        w.explosion_push = 8.0;
-        w.push_inner = 2.0;
-        w.push_outer = 5.0;
+        w.explosion_damage = 8000;
+        w.explosion_inner = 4.5;
+        w.explosion_outer = 6.5;
+        w.explosion_push = 10.0;
+        w.push_inner = 4.5;
+        w.push_outer = 4.5;
+        w.explosion_vehicle_factor = 1.5;
         w.fire_sound = "com_weap_throw";
         w.muzzle_flash.clear();
         break;
@@ -312,9 +421,14 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
             w.shield_disrupt = 3.0;
         }
         break;
+    case WeaponArchetype::gadget:
+        w = gadget_weapon("dispenser");
+        break;
     }
     return w;
 }
+
+namespace {
 
 StatModifier parse_catalog_modifier(const std::string& text, const std::string& where) {
     std::istringstream fields(text);
@@ -340,6 +454,147 @@ StatModifier parse_catalog_modifier(const std::string& text, const std::string& 
 const WeaponArchetypeInfo& weapon_archetype_info(WeaponArchetype a) {
     const size_t i = size_t(a);
     return archetype_table[i < archetype_table.size() ? i : 0];
+}
+
+WeaponDef gadget_weapon(std::string_view kind) {
+    // Battlefront II's numbers (their ODFs), where ours can use them; a
+    // tactical slot's, a press each (TriggerSingle), none of them aimed.
+    WeaponDef w;
+    w.name = "bf2_" + std::string(kind);
+    w.rounds_per_clip = 1;
+    w.ammo = 2;
+    w.reload_time = 0;
+    w.yaw_spread = w.pitch_spread = w.spread_per_shot = 0;
+    w.damage = 0;
+    w.trigger_single = true;
+    w.ammo_class = AmmoClass::none;
+    w.muzzle_flash.clear();
+    w.fire_sound = "com_weap_throw";
+    w.reload_sound.clear();
+    // Tossed down a few meters, where it stops dead (Rebound 0, Friction 1).
+    const auto tossed = [&] {
+        w.projectile = Projectile::grenade;
+        w.damage_type = DamageType::explosive;
+        w.explode_on_impact = false;
+        w.rebound = 0;
+        w.friction = 1;
+        w.bolt_speed = 8;
+        w.bolt_gravity = 1;
+        w.shot_elevate = 0.25;
+    };
+    if (kind == "detpack") {
+        // com_weap_inf_detpack: lies 60 s (then fizzles), set off by the
+        // next press; its blast 3000 at 0.5 m to nothing at 3.5 m, 0.4 of it
+        // on soldiers (VehicleScale 1). Shot to 20 health, it's destroyed.
+        tossed();
+        w.remote_detonate = true;
+        w.shot_delay = 1.0;
+        w.fuse = w.bolt_life = 60;
+        w.explosion_damage = 1200;
+        w.explosion_vehicle_factor = 2.5;
+        w.explosion_inner = 0.5;
+        w.explosion_outer = 3.5;
+        w.explosion_push = 12;
+        w.push_inner = 2;
+        w.push_outer = 3.5;
+        w.deploy_health = 20;
+    } else if (kind == "timebomb") {
+        // com_weap_inf_timebomb: goes off 5 s after it's placed (its
+        // ExplosionExpire), 5000 within 3 m to nothing at 6 m. ASSUMPTION:
+        // ours does 1500 to soldiers (still enough for any), the full 5000
+        // to vehicles. ReloadTime 3 between bombs.
+        tossed();
+        w.shot_delay = 3.0;
+        w.fuse = w.bolt_life = 5;
+        w.timer_on_contact = false;
+        w.explosion_damage = 1500;
+        w.explosion_vehicle_factor = 5000.0 / 1500.0;
+        w.explosion_inner = 3;
+        w.explosion_outer = 6;
+        w.explosion_push = 16;
+        w.push_inner = 4;
+        w.push_outer = 6;
+        w.ammo = 1;
+    } else if (kind == "turret") {
+        // com_bldg_inf_autoturret: a turret of 50 health firing salvos of
+        // four 100-damage bolts (SalvoDelay 0.15 to 0.3), ShotDelay 1.7
+        // apart, at enemies within 20 m (its LockOnRange). ASSUMPTION: it
+        // stands 60 s, and its four shots a salvo are spread even.
+        tossed();
+        w.bolt_speed = 5;
+        w.shot_delay = 1.0;
+        w.fuse = w.bolt_life = 60;
+        w.trigger_radius = 20;
+        w.arm_time = 1.0;
+        w.trap_shots = 999;
+        w.trap_interval = 1.7 / 4;
+        w.damage = 100;
+        w.damage_type = DamageType::laser;
+        w.deploy_health = 50;
+        w.explosion_damage = 50;  // com_bldg_inf_autoturret_exp
+        w.explosion_outer = 2;
+        w.ammo = 1;
+    } else if (kind == "drone") {
+        // com_weap_inf_remotedroid: a probe droid of 100 health hovering 2 m
+        // up, its blaster's bolts 60 each at up to 32 m (MaxRange), its
+        // energy lasting about a minute (EnergyAutoRestore -1.7); the next
+        // press sets off its self-destruct (an incinerator that kills what
+        // it reaches, 4.5 m to 6.5 m). Ours flies where its user looks
+        // instead of being driven. ASSUMPTION: 800 damage, a shot every 0.5 s.
+        w.projectile = Projectile::grenade;
+        w.damage_type = DamageType::explosive;
+        w.drone = true;
+        w.shot_delay = 1.4;
+        w.fuse = w.bolt_life = 60;
+        w.trigger_radius = 32;
+        w.arm_time = 0.5;
+        w.trap_shots = 999;
+        w.trap_interval = 0.5;
+        w.damage = 60;
+        w.deploy_health = 100;
+        w.explosion_damage = 800;
+        w.explosion_vehicle_factor = 0;
+        w.explosion_inner = 4.5;
+        w.explosion_outer = 6.5;
+        w.ammo = 1;
+        w.fire_sound = "com_weap_inf_remotedroid_fire";
+    } else if (kind == "dispenser") {
+        // all_weap_inf_powerup_dispenser: drops a health-and-ammo pickup
+        // (com_item_powerup_dual), ReloadTime 1. ASSUMPTION: three a life.
+        w.projectile = Projectile::dispense;
+        w.dispense = 3;  // PickupKind::dual
+        w.shot_delay = 1.0;
+        w.ammo = 3;
+    } else if (kind == "repair") {
+        // com_weap_inf_fusioncutter: held, it mends what's within 4 m
+        // (LockOnRange) every 0.5 s, on heat (0.06 a use, cooling 0.16 a
+        // second, firing again at 0.7). ASSUMPTION: 100 health a use (its
+        // ODF's unnamed rates run 50 to 200).
+        w.projectile = Projectile::repair;
+        w.trigger_single = false;
+        w.rounds_per_clip = 0;
+        w.ammo = 0;
+        w.shot_delay = 0.5;
+        w.heat_per_shot = 0.06;
+        w.heat_recover_rate = 0.16;
+        w.heat_threshold = 0.7;
+        w.cone_length = 4;
+        w.heal = 100;
+        w.fire_sound.clear();
+    } else if (kind == "cloak") {
+        // all_weap_inf_invisibility: a toggle ("Invisibility Field"),
+        // broken by firing. ASSUMPTION: it drains 20 energy a second (some
+        // 10 s on the move, 20 standing), and ends when that runs out.
+        w.projectile = Projectile::cloak;
+        w.rounds_per_clip = 0;
+        w.ammo = 0;
+        w.shot_delay = 0.5;
+        w.cloak_drain = 20;
+        w.fire_sound.clear();
+    } else {
+        w.name.clear();
+    }
+    return w;
 }
 
 std::optional<WeaponArchetype> weapon_archetype_from_name(std::string_view name) {
@@ -724,6 +979,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             def.slot = s.get("Slot").value_or(info.default_slot);
             def.anim_set = s.get("AnimSet").value_or(info.anim_set);
             def.bf2_base = s.get("Bf2Base").value_or(info.bf2_weapon_base);
+            def.battlefront = def.bf2_base != info.bf2_weapon_base || s.get("Bf2Weapon").has_value();
         } else {
             const char* default_slot = "chest";
             if (def.kind == ItemKind::deflector_shield) default_slot = "deflector_shield";
@@ -789,6 +1045,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         }
         def.swg_template = s.get("Template").value_or("");
         def.model_path = s.get("Model").value_or(def.swg_template.empty() ? "" : "weapons/" + def.id + "/" + def.id + ".gltf");
+        def.ordnance_model = s.get("OrdnanceModel").value_or("");
         if (const auto f = s.get("ModelForward")) {
             if (*f == "+y") def.model_forward = 1;
             else if (*f == "-y") def.model_forward = -1;
@@ -811,6 +1068,12 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         def.melee_stagger = s.number("MeleeStagger", 0.0);
         def.shield_disrupt = s.number("ShieldDisrupt", 0.0);
         def.trap_shots = std::max(0, int(s.number("TrapShots", 0)));
+        def.gadget = s.get("Gadget").value_or("");
+        if (def.kind == ItemKind::weapon && def.archetype == WeaponArchetype::gadget &&
+            gadget_weapon(def.gadget).name.empty()) {
+            throw std::runtime_error(where + " (" + def.id + "): a gadget needs Gadget = detpack, timebomb, turret, "
+                                     "drone, dispenser, repair or cloak");
+        }
         def.velocity_mult = s.number("VelocityMult", 1.0);
         def.headshot_mult = s.number("HeadshotMult", 1.0);
         def.crit_chance = s.number("CritChance", 0.0);
@@ -1390,8 +1653,9 @@ const ItemDef* ItemCatalog::find(std::string_view id) const {
 }
 
 WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int mark) const {
-    WeaponDef w = default_archetype_weapon(def.archetype);
-    if (const auto it = bf2_bases_.find(def.bf2_base); it != bf2_bases_.end()) {
+    WeaponDef w = def.archetype == WeaponArchetype::gadget ? gadget_weapon(def.gadget)
+                                                           : default_archetype_weapon(def.archetype);
+    if (const auto it = bf2_bases_.find(def.bf2_base); it != bf2_bases_.end() && def.archetype != WeaponArchetype::gadget) {
         w = it->second;
     }
     w.name = def.id;
@@ -1409,6 +1673,7 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
         w.damage_final *= power;
     }
     w.explosion_damage *= power;
+    w.cone_max_damage *= power;
     w.shot_delay /= std::max(0.1, def.rate_mult);
     w.heat_per_shot *= def.heat_mult / (1.0 + (g_mult - 1.0) * 0.5);
     w.yaw_spread *= def.spread_mult;
@@ -1421,6 +1686,8 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
         w.explosion_outer *= def.range_mult;
         w.push_inner *= def.range_mult;
         w.push_outer *= def.range_mult;
+    } else if (w.projectile == Projectile::cone) {
+        w.cone_length *= def.range_mult;  // a cone's reach
     } else {
         w.bolt_life *= def.range_mult;
     }
@@ -1467,6 +1734,10 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
         if (def.jump > 0) w.jump = def.jump;
         if (def.carried > 0) w.ammo = def.carried;
     }
+    if (def.archetype == WeaponArchetype::gadget) {
+        if (def.carried > 0 && w.rounds_per_clip > 0) w.ammo = def.carried;
+        w.heal *= g_mult * mark_scale(mark);  // (a fusion cutter's mending, as a weapon's damage)
+    }
     if (w.projectile == Projectile::melee) {
         w.melee_range *= def.range_mult;
     }
@@ -1476,7 +1747,7 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
         w.ammo_class = AmmoClass::heavy;
     } else if (w.projectile == Projectile::melee || w.projectile == Projectile::heal || w.projectile == Projectile::jump ||
                def.archetype == WeaponArchetype::grenade || def.archetype == WeaponArchetype::placed ||
-               def.archetype == WeaponArchetype::utility) {
+               def.archetype == WeaponArchetype::utility || def.archetype == WeaponArchetype::gadget) {
         w.ammo_class = AmmoClass::none;
     } else {
         w.ammo_class = AmmoClass::standard;
@@ -1484,8 +1755,12 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     if (def.damage_type) {
         w.damage_type = *def.damage_type;
     }
-    if (w.projectile == Projectile::grenade && !def.model_path.empty()) {
-        w.ordnance_model = def.model_path;  // thrown or placed, it's drawn as its own model
+    // Thrown or placed, it's drawn as its own model, unless its Battlefront
+    // class names another (a detpack's, a mine dispenser's mine): OrdnanceModel.
+    if (!def.ordnance_model.empty()) {
+        w.ordnance_model = def.ordnance_model;
+    } else if (w.projectile == Projectile::grenade && !def.model_path.empty() && !w.ordnance_model.ends_with(".gltf")) {
+        w.ordnance_model = def.model_path;
     }
     apply_bolt_color(w, def.bolt_color_name);
     apply_item_extras(w, def, def.hit_effect.empty() ? nullptr : hit_effect(def.hit_effect));
