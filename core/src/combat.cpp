@@ -489,6 +489,9 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
     for (float& t : state.perk_time) {
         t = std::max(0.0f, t - float(dt));
     }
+    if (state.vehicle >= 0 && size_t(state.vehicle) < vehicles.size()) {
+        state.stowed = false;  // a vehicle's guns are never put away
+    }
     if (state.vehicle >= 0 && size_t(state.vehicle) < vehicles.size() && state.seat > 0) {
         // A gunner: carried, its guns turned within the seat's limits.
         const VehicleSeat* seat = vehicle_seat(vehicles[size_t(state.vehicle)], state.seat);
@@ -563,6 +566,11 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
     const WeaponDef* active_w = weapon_in_slot(loadout, state.combat.weapon);
     if (active_w == nullptr || active_w->projectile != Projectile::melee) {
         char_input.buttons &= uint8_t(~MoveInput::block);
+    }
+    // Its weapon put away: nothing fired, thrown, reloaded or blocked with.
+    state.stowed = input.stowed;
+    if (state.stowed) {
+        char_input.buttons &= uint8_t(~(MoveInput::fire | MoveInput::secondary | MoveInput::reload | MoveInput::block));
     }
     // Active perks change how it moves (Pathfinder, Ghost Step...); a melee
     // weapon how it blocks and parries (Iron Guard, Riposte).

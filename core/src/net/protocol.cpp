@@ -200,7 +200,8 @@ void put_state(ByteWriter& out, const MoveState& state) {
     out.put(uint8_t(state.grounded));
     out.put(state.energy);
     out.put(uint8_t(state.sprinting));
-    out.put(uint8_t(uint8_t(state.crouched) | (uint8_t(state.crouch_held) << 1) | (uint8_t(state.blocking) << 2)));
+    out.put(uint8_t(uint8_t(state.crouched) | (uint8_t(state.crouch_held) << 1) | (uint8_t(state.blocking) << 2) |
+                    (uint8_t(state.stowed) << 3)));
     out.put(state.roll);
     out.put(state.roll_yaw);
     out.put(state.slide);
@@ -244,7 +245,8 @@ void put_remote_state(ByteWriter& out, const MoveState& state) {
     out.put(state.pitch);
     out.put(uint8_t(uint8_t(state.grounded) | (uint8_t(state.sprinting) << 1) | (uint8_t(state.crouched) << 2) |
                     (uint8_t(state.crouch_held) << 3) | (uint8_t(state.blocking) << 4) |
-                    (uint8_t(state.combat.reload > 0) << 5) | (uint8_t(state.slide > 0) << 6)));
+                    (uint8_t(state.combat.reload > 0) << 5) | (uint8_t(state.slide > 0) << 6) |
+                    (uint8_t(state.stowed) << 7)));
     out.put(state.roll);
     out.put(state.roll_yaw);
     out.put(state.stagger);
@@ -271,6 +273,7 @@ MoveState get_remote_state(ByteReader& in) {
     state.blocking = (bits & 16) != 0;
     state.combat.reload = (bits & 32) != 0 ? 1.0 : 0.0;
     state.slide = (bits & 64) != 0 ? 1.0f : 0.0f;  // (sliding; how long, not drawn)
+    state.stowed = (bits & 128) != 0;
     state.roll = in.get<float>();
     state.roll_yaw = in.get<float>();
     state.stagger = in.get<float>();
@@ -296,6 +299,7 @@ MoveState get_state(ByteReader& in) {
     state.crouched = (posture & 1) != 0;
     state.crouch_held = (posture & 2) != 0;
     state.blocking = (posture & 4) != 0;
+    state.stowed = (posture & 8) != 0;
     state.roll = in.get<float>();
     state.roll_yaw = in.get<float>();
     state.slide = in.get<float>();
@@ -334,7 +338,8 @@ void put_input(ByteWriter& out, const MoveInput& input) {
     out.put(input.yaw);
     out.put(input.pitch);
     out.put(input.buttons);
-    out.put(uint8_t((input.weapon & 0x7f) | (input.aiming ? 0x80 : 0)));  // aiming in the top bit
+    // The slot in the low bits, stowed and aiming in the top two.
+    out.put(uint8_t((input.weapon & 0x3f) | (input.stowed ? 0x40 : 0) | (input.aiming ? 0x80 : 0)));
     out.put(input.view_tick);
 }
 
@@ -347,7 +352,8 @@ MoveInput get_input(ByteReader& in) {
     input.pitch = in.get<float>();
     input.buttons = in.get<uint8_t>();
     const uint8_t weapon = in.get<uint8_t>();
-    input.weapon = uint8_t(weapon & 0x7f);
+    input.weapon = uint8_t(weapon & 0x3f);
+    input.stowed = (weapon & 0x40) != 0;
     input.aiming = (weapon & 0x80) != 0;
     input.view_tick = in.get<double>();
     return input;

@@ -1308,6 +1308,54 @@ std::string json_escape(std::string_view s) {
     return out + "\"";
 }
 
+// Galaxies' own clips every species gets, besides Battlefront's soldier
+// clips (game/rendering/soldier.gd plays them by these names):
+constexpr const char* galaxies_body_clips[] = {
+    // swimming (Battlefront's soldiers don't swim): stroking along, and
+    // treading water;
+    "all_b_loc_swim",
+    "all_b_idl_tread_water",
+    // performing, an Entertainer's: a dancer's loop and a musician's;
+    "all_b_dnc_bowie_loop",
+    "all_b_dnc_musician_bandfill_loop",
+    // empty-handed (its weapon stowed): standing, running, walking back,
+    // crouched;
+    "all_b_idl_breathe_normally",
+    "all_b_loc_run",
+    "all_b_loc_walk_backwards",
+    "all_b_idl_crouched_idle1",
+    "all_b_loc_crouched_walk",
+    "all_b_loc_crouched_step_backward",
+    // and melee, by the weapon's kind (its Galaxies template's folder): a
+    // one-handed blade, knife or baton (sword_1h), a two-handed sword or axe
+    // (sword_2h), a polearm (pole), knucklers (unarmed). Each: its ready
+    // stance, its swings, its block.
+    "all_b_cbt_sword_1h_standing_ready_idle_1",
+    "all_b_cbt_sword_1h_standing_ready_hrz_slash_middle_r",
+    "all_b_cbt_sword_1h_standing_ready_hrz_slash_middle_l",
+    "all_b_cbt_sword_1h_standing_ready_vrt_slash",
+    "all_b_cbt_sword_1h_standing_ready_thrust_middle",
+    "all_b_cbt_sword_1h_standing_ready_block_middle_r",
+    "all_b_cbt_sword_2h_standing_ready_idle_1",
+    "all_b_cbt_sword_2h_standing_ready_hrz_slash_middle_r",
+    "all_b_cbt_sword_2h_standing_ready_hrz_slash_middle_l",
+    "all_b_cbt_sword_2h_standing_ready_vrt_slash",
+    "all_b_cbt_sword_2h_standing_ready_thrust_middle",
+    "all_b_cbt_sword_2h_standing_ready_block_middle_r",
+    "all_b_cbt_pole_standing_ready_idle_1",
+    "all_b_cbt_pole_standing_ready_hrz_slash_middle_r",
+    "all_b_cbt_pole_standing_ready_hrz_slash_middle_l",
+    "all_b_cbt_pole_standing_ready_thrust_high",
+    "all_b_cbt_pole_standing_ready_lunge_middle",
+    "all_b_cbt_pole_standing_ready_block_middle_r",
+    "all_b_cbt_unarmed_standing_ready_idle_1",
+    "all_b_cbt_unarmed_standing_ready_jab",
+    "all_b_cbt_unarmed_standing_ready_punch",
+    "all_b_cbt_unarmed_standing_ready_lead_uppercut",
+    "all_b_cbt_unarmed_standing_ready_rear_handhook",
+    "all_b_cbt_unarmed_standing_ready_block_high_one_han",
+};
+
 int cmd_export_species(const std::vector<std::string>& args) {
     if (args.size() < 2) {
         std::cerr << usage;
@@ -1459,17 +1507,12 @@ int cmd_export_species(const std::vector<std::string>& args) {
                     }
                 }
             }
-            // Galaxies' own swimming (Battlefront's soldiers don't swim):
-            // stroking along and treading water, on the species' skeleton;
-            // and its performing, an Entertainer's: a dancer's loop and a
-            // musician's (game/rendering/soldier.gd plays them).
-            for (const char* ans : {"appearance/animation/all_b_loc_swim.ans",
-                                    "appearance/animation/all_b_idl_tread_water.ans",
-                                    "appearance/animation/all_b_dnc_bowie_loop.ans",
-                                    "appearance/animation/all_b_dnc_musician_bandfill_loop.ans"}) {
+            // Galaxies' own clips, on the species' skeleton
+            // (game/rendering/soldier.gd plays them).
+            for (const char* stem : galaxies_body_clips) {
+                const std::string ans = std::string("appearance/animation/") + stem + ".ans";
                 if (library.contains(ans)) {
-                    req.clips.push_back(sample_animation(parse_keyframe_animation(library.read(ans)), skel,
-                                                         std::filesystem::path(ans).stem().string()));
+                    req.clips.push_back(sample_animation(parse_keyframe_animation(library.read(ans)), skel, stem));
                 }
             }
 

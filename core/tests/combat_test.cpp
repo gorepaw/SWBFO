@@ -940,6 +940,59 @@ void test_beam_and_flamer() {
     }
 }
 
+// A stowed weapon (the player's toggle) can't fire, throw, reload or block;
+// drawn again it fires. Stowed rides the wire both ways, never in a vehicle.
+void test_stowed() {
+    Heightfield ground{51, 2.0, -50, -50, std::vector<float>(51 * 51, 0.0f)};
+    World world{ground};
+    Loadout loadout;
+    loadout.weapons[0]->rounds_per_clip = 12;
+    const CharacterStats stats = stats_for(loadout);
+    MoveState state;
+    reset_loadout(state, loadout, stats);
+    MoveInput input;
+    input.stowed = true;
+    input.buttons = MoveInput::fire | MoveInput::secondary | MoveInput::reload;
+    int shots = 0;
+    for (int i = 0; i < 30; ++i) {
+        input.sequence++;
+        shots += simulate_character(state, input, true, world, loadout, stats, dt) ? 1 : 0;
+    }
+    CHECK(shots == 0 && state.stowed && state.combat.reload == 0);
+    CHECK(state.combat.weapons[0].rounds == 12);
+    input.stowed = false;
+    input.buttons = MoveInput::fire;
+    for (int i = 0; i < 30; ++i) {
+        input.sequence++;
+        shots += simulate_character(state, input, true, world, loadout, stats, dt) ? 1 : 0;
+    }
+    CHECK(shots > 0 && !state.stowed);
+
+    net::InputBatch batch;
+    MoveInput sent;
+    sent.weapon = 1;
+    sent.stowed = true;
+    sent.aiming = true;
+    batch.inputs = {sent};
+    const auto got = std::get<net::InputBatch>(net::decode(net::encode(batch)));
+    CHECK(got.inputs.size() == 1 && got.inputs[0].weapon == 1 && got.inputs[0].stowed && got.inputs[0].aiming);
+    sent.stowed = false;
+    batch.inputs = {sent};
+    const auto plain = std::get<net::InputBatch>(net::decode(net::encode(batch)));
+    CHECK(plain.inputs.size() == 1 && !plain.inputs[0].stowed && plain.inputs[0].weapon == 1);
+    net::Snapshot snapshot;
+    net::EntityState own;
+    own.id = 1;
+    own.full_state = true;
+    own.state.stowed = true;
+    net::EntityState other = own;
+    other.id = 2;
+    other.full_state = false;
+    snapshot.entities = {own, other};
+    const auto seen = std::get<net::Snapshot>(net::decode(net::encode(snapshot)));
+    CHECK(seen.entities.size() == 2 && seen.entities[0].state.stowed && seen.entities[1].state.stowed);
+}
+
 void test_melee_combat() {
     WeaponDef blade;
     blade.name = "vibroblade";
@@ -1206,6 +1259,7 @@ int main() {
     test_armor_in_combat();
     test_deflector_shield();
     test_melee_combat();
+    test_stowed();
     test_unified_ammo();
     test_medpacks();
     test_jump_pack();

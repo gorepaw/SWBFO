@@ -84,6 +84,7 @@ public:
         bool use = false;        // get into the vehicle at hand, or out of the one driven (a press)
         bool block = false;      // melee block / timed parry
         bool aim = false;        // aimed down the sights (zoomed in)
+        bool stowed = false;     // weapon put away (see MoveInput::stowed)
         int weapon = 0;
     };
     void set_input(const Controls& controls);

@@ -16,6 +16,10 @@ Every weapon model in Galaxies, sorted into our seven categories, and how we tur
 
 Melee goes by size, the same way shotguns do: knives, batons, one-handed swords and knucklers are sidearms; two-handed swords, axes and polearms are primaries.
 
+Melee is held and swung on Galaxies' own melee animations (`swgtool export-species` adds them to every species; `game/rendering/soldier.gd` plays them), by the folder of the item's Galaxies template: `sword`, `knife` and `baton` use the one-handed sword set, `2h_sword` and `axe` the two-handed one, `polearm` the polearm one, and `special` (the knucklers) the unarmed one. Each has its ready stance, four swings taken in turn (sped up from Galaxies' 1-2 s clips) and a held block. The model is held as Galaxies modeled it, undoing the quarter turn `ModelForward` gives it for Battlefront's holds. With a melee weapon out the camera goes to third person, as Battlefront's melee heroes are: Galaxies' stances hold the weapon low and to the side, out of a first-person view. A weapon whose template isn't a Galaxies melee one (or a body exported before these clips) falls back to the pistol hold with a swung arm.
+
+Any weapon can be stowed (Stow / Draw Weapon, default B): stowed, a character moves on Galaxies' empty-handed clips and can't fire, throw, reload or block until it draws again (the key, or picking a weapon). Others see it stowed (`MoveState::stowed`).
+
 ## The models
 
 Galaxies has 409 weapon templates but only 166 models: variants (quest, Corsec, "noob", Lithitanium) reuse a base model. Leaving out creature attacks, turrets, droids and lightsabers, **133 models** remain. ✅ marks the ones already in our catalog.

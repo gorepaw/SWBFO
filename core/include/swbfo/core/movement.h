@@ -36,6 +36,9 @@ struct MoveInput {
     uint8_t buttons = 0;
     uint8_t weapon = 0;     // the weapon slot wanted
     bool aiming = false;    // aimed down its sights (zoomed: a perk's condition, Spotter)
+    // Its weapon put away (the player's toggle, sent every tick as it
+    // stands): it can't fire, throw, reload or block until drawn again.
+    bool stowed = false;
     // The server tick the client was showing other characters at when it
     // made this input (they're drawn in the past). The server rewinds them to
     // it to judge this input's shots: what the shooter saw is what it hits.
@@ -90,6 +93,7 @@ struct MoveState {
     float slide = 0;           // seconds of sliding left (a perk's: MoveParams::slide_time)
     uint8_t rolls = 0;         // rolls in a row so far (a perk lets one follow another: roll_chain)
     bool blocking = false;
+    bool stowed = false;       // its weapon put away (MoveInput::stowed); never in a vehicle
     float parry_window = 0;    // seconds of timed parry left
     float stagger = 0;         // seconds of melee stagger left
     // The vehicle it drives (an index into the battlefield's vehicle

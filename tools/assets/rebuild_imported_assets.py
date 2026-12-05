@@ -416,9 +416,11 @@ def run(steps, log_dir):
 # swgtool export-city 2: terrain taken away over buildings' shallowly buried
 # outside floors (a house's step by Mos Eisley's cloning centre).
 # swgtool export-species 2: Galaxies' dance and music loops (performing).
+# swgtool export-species 3: Galaxies' empty-handed and melee clips (stowed
+# weapons; melee by the weapon's kind).
 # bf2tool export-vehicle 3, export-effects 4: starfighters' engine glow (Thrust).
 EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 3, "bf2tool export-effects": 4, "swgtool": 1,
-                   "swgtool export-city": 3, "swgtool export-species": 2}
+                   "swgtool export-city": 3, "swgtool export-species": 3}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini")]}
 

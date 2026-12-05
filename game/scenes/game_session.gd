@@ -107,6 +107,7 @@ var _route_index := -1
 var _hit_flash_unused := 0.0
 var _weapons: Array = []
 var _weapon := 0
+var _stowed := false  # its weapon put away (the Stow / Draw key): can't fire until drawn again
 var _battlefield: Dictionary = {}
 var _crouch_view := 0.0
 var _zoom_step := 0
@@ -759,19 +760,48 @@ func _input(event: InputEvent) -> void:
 		_first_person = not _first_person
 		_view_after_ride = false  # chosen while riding: kept after
 		_pitch = clampf(_pitch, -1.2, 0.6)
-	elif event.is_action_pressed("zoom") and not event.is_echo():
+	elif event.is_action_pressed("stow_weapon") and not event.is_echo():
+		_toggle_stowed()
+	elif event.is_action_pressed("zoom") and not event.is_echo() and not _stowed:
 		var steps := _zoom_steps()
 		_zoom_step = 0 if steps.is_empty() else (_zoom_step + 1) % (steps.size() + 1)
 		_zoom_weapon = _weapon
 	elif event.is_action_pressed("primary"):
 		_weapon = 0
+		_draw_weapon()
 	elif event.is_action_pressed("sidearm"):
 		_weapon = mini(1, _weapons.size() - 1)
+		_draw_weapon()
 	elif escape:
 		if _mouse_captured:
 			_capture_mouse(false)
 		else:
 			_finish(0)
+
+
+# The Stow / Draw key: puts the weapon in hand away (on foot, alive), or
+# takes it out again. Stowed, the server fires, throws and reloads nothing.
+func _toggle_stowed() -> void:
+	if _client == null or not _client.is_spawned():
+		return
+	var own: Dictionary = _client.get_presented()
+	if not bool(own.get("alive", false)) or int(own.get("vehicle", -1)) >= 0:
+		return
+	_stowed = not _stowed
+	_zoom_step = 0
+	_play_stow_sound()
+
+
+# A weapon picked (its key) comes out if it was stowed.
+func _draw_weapon() -> void:
+	if _stowed:
+		_stowed = false
+		_play_stow_sound()
+
+
+func _play_stow_sound() -> void:
+	if _audio != null and _weapon < _weapons.size():
+		_audio.play_2d(str((_weapons[_weapon] as Dictionary).get("weapon_change_sound", "")))
 
 
 func _toggle_equipped_mount() -> void:
@@ -879,12 +909,17 @@ func _controls() -> Dictionary:
 			return {"forward": 1.0 if distance > 8.0 else 0.0, "yaw": _yaw,
 					"pitch": atan2(to.y, distance), "sprint": distance > 25.0,
 					"fire": distance < BOT_FIRE_RANGE and bool(target["alive"])}
+	if _client != null and not bool(_client.get_presented().get("alive", true)):
+		_stowed = false  # back drawn at the next spawn
 	if not _mouse_captured:
-		return {"yaw": _yaw, "weapon": _weapon}
+		return {"yaw": _yaw, "weapon": _weapon, "stowed": _stowed}
 	var forward := Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 	var right := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
 	var aim := _aim()
 	var can_fire := _fire_lockout <= 0.0 and not _wait_fire_release and not _battle_ui.aiming_at_peaceful()
+	if _stowed and Input.is_action_just_pressed("fire") and _hub_ui != null:
+		var key := Settings.binding_name(_settings.bindings["stow_weapon"]) if _settings.bindings.has("stow_weapon") else "B"
+		_hub_ui.show_local_notice("Weapon stowed: press %s to draw it." % key)
 	var is_melee := _weapon < _weapons.size() and str((_weapons[_weapon] as Dictionary).get("projectile", "")) == "melee"
 	var blocking := is_melee and (Input.is_action_pressed("block") or Input.is_action_pressed("grenade"))
 	return {"forward": forward, "right": right, "yaw": aim.x, "pitch": aim.y,
@@ -895,6 +930,7 @@ func _controls() -> Dictionary:
 			"use": Input.is_action_pressed("interact"),  # in or out of a vehicle (in the world, one's own)
 			"block": blocking,
 			"aim": _zoom_step > 0,  # aimed down the sights (a perk's condition: Spotter)
+			"stowed": _stowed,
 			"weapon": _weapon}
 
 
@@ -1562,8 +1598,10 @@ func _update_camera(target: Vector3, delta: float) -> void:
 	var scoped := _update_zoom(delta)
 	# Performing, seen from behind (the dance is the body's: from its eyes
 	# it stood still); first person again after, if it was.
-	var from_eyes := ((_first_person and not _own_performing()) or scoped) and soldier != null \
-			and bool(_client.get_presented()["alive"])
+	# A Galaxies melee weapon in hand: seen from behind too, as Battlefront's
+	# melee heroes are (Soldier.wants_third_person).
+	var from_eyes := soldier != null and bool(_client.get_presented()["alive"]) \
+			and ((_first_person and not _own_performing() and not soldier.wants_third_person()) or scoped)
 	if soldier != null:
 		PlayerAppearance.set_first_person(_own, from_eyes)
 	if from_eyes:

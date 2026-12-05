@@ -25,6 +25,7 @@ const ACTIONS := [
 	["reload", "Reload", KEY_R],
 	["primary", "Primary Weapon", KEY_1],
 	["sidearm", "Sidearm", KEY_2],
+	["stow_weapon", "Stow / Draw Weapon", KEY_B],
 	["toggle_view", "First / Third Person", KEY_V],
 	["scores", "Show Scores", KEY_TAB],
 	["interact", "Use", KEY_E],

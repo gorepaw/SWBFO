@@ -13,6 +13,10 @@
 #   soldier.first_person = true           # own soldier seen from its eyes: no head, rifle up
 #   soldier.eye()                         # where a first-person camera sits
 #
+# Its weapon stowed (state "stowed") it moves empty-handed, on Galaxies' own
+# clips; a Galaxies melee weapon (one whose catalog Template is a melee one)
+# is held and swung on Galaxies' own melee clips for its kind.
+#
 # In first person the upper body is steadied (see Aimer): the chest rides on
 # the hips' average over the run cycle, not their every bob and turn; steps
 # up and down are smoothed; the recoil and flinch clips give way to a small
@@ -69,6 +73,76 @@ const SWIM_SPEED := 3.5  # m/s the stroke plays at its own pace (core swim_facto
 # Galaxies' own loops, which swgtool export-species adds too.
 const DANCE := &"all_b_dnc_bowie_loop"
 const MUSIC := &"all_b_dnc_musician_bandfill_loop"
+# Empty-handed (its weapon stowed): Galaxies' own standing, running, walking
+# back and crouched clips (swgtool export-species adds them), by the
+# Battlefront clip each stands in for, legs and all.
+const STOWED_SET := {
+	IDLE: &"all_b_idl_breathe_normally",
+	RUN: &"all_b_loc_run",
+	RUN_BACK: &"all_b_loc_walk_backwards",
+	CROUCH_IDLE: &"all_b_idl_crouched_idle1",
+	CROUCH_WALK: &"all_b_loc_crouched_walk",
+	CROUCH_BACK: &"all_b_loc_crouched_step_backward",
+	SHOOT: &"all_b_idl_breathe_normally",
+	CROUCH_SHOOT: &"all_b_idl_crouched_idle1",
+}
+# Galaxies' melee, by the weapon's kind (its catalog Template's folder,
+# MELEE_FOLDERS): its ready stance (standing still), its swings (taken in
+# turn), its block (held at BLOCK_HOLD of the clip), and how long a swing
+# plays (s: Galaxies' clips run 1-2 s with the recovery, sped up to this).
+# Always seen from behind (wants_third_person), as Battlefront's melee
+# heroes are: its stances hold the weapon low and to the side, out of a
+# first-person view, and two-handed swings pass through the eyes.
+const MELEE_KINDS := {
+	"sword_1h": {
+		"ready": &"all_b_cbt_sword_1h_standing_ready_idle_1",
+		"swings": [&"all_b_cbt_sword_1h_standing_ready_hrz_slash_middle_r",
+				&"all_b_cbt_sword_1h_standing_ready_hrz_slash_middle_l",
+				&"all_b_cbt_sword_1h_standing_ready_thrust_middle",
+				&"all_b_cbt_sword_1h_standing_ready_vrt_slash"],
+		"block": &"all_b_cbt_sword_1h_standing_ready_block_middle_r",
+		"swing_time": 0.7,
+	},
+	"sword_2h": {
+		"ready": &"all_b_cbt_sword_2h_standing_ready_idle_1",
+		"swings": [&"all_b_cbt_sword_2h_standing_ready_hrz_slash_middle_r",
+				&"all_b_cbt_sword_2h_standing_ready_hrz_slash_middle_l",
+				&"all_b_cbt_sword_2h_standing_ready_vrt_slash",
+				&"all_b_cbt_sword_2h_standing_ready_thrust_middle"],
+		"block": &"all_b_cbt_sword_2h_standing_ready_block_middle_r",
+		"swing_time": 0.95,
+	},
+	"pole": {
+		"ready": &"all_b_cbt_pole_standing_ready_idle_1",
+		"swings": [&"all_b_cbt_pole_standing_ready_hrz_slash_middle_r",
+				&"all_b_cbt_pole_standing_ready_thrust_high",
+				&"all_b_cbt_pole_standing_ready_hrz_slash_middle_l",
+				&"all_b_cbt_pole_standing_ready_lunge_middle"],
+		"block": &"all_b_cbt_pole_standing_ready_block_middle_r",
+		"swing_time": 0.95,
+	},
+	"unarmed": {
+		"ready": &"all_b_cbt_unarmed_standing_ready_idle_1",
+		"swings": [&"all_b_cbt_unarmed_standing_ready_jab",
+				&"all_b_cbt_unarmed_standing_ready_rear_handhook",
+				&"all_b_cbt_unarmed_standing_ready_punch",
+				&"all_b_cbt_unarmed_standing_ready_lead_uppercut"],
+		"block": &"all_b_cbt_unarmed_standing_ready_block_high_one_han",
+		"swing_time": 0.55,
+	},
+}
+# A melee Template's folder (object/weapon/melee/<folder>/) -> its kind.
+const MELEE_FOLDERS := {"sword": "sword_1h", "knife": "sword_1h", "baton": "sword_1h", "2h_sword": "sword_2h",
+		"axe": "sword_2h", "polearm": "pole", "special": "unarmed"}
+const BLOCK_HOLD := 0.4   # of the block clip: where its guard is up
+const BLOCK_BLEND := 10.0  # per second, the guard going up or down
+# m/s Galaxies' run, walk back and crouch walk play at their own pace
+# (measured from the planted foot, with the same allowance as RUN_SPEED's
+# by-eye tuning); sped up to at most GALAXIES_MAX_RATE.
+const GALAXIES_RUN_SPEED := 3.6
+const GALAXIES_BACK_SPEED := 2.0
+const GALAXIES_CROUCH_SPEED := 2.6
+const GALAXIES_MAX_RATE := 2.0
 const PERFORM_BLEND := 3.0  # per second, into a performance or out
 const SWIM_BLEND := 4.0  # per second, into the water or out
 const CROUCH_BLEND := 6.0       # per second, getting down or up
@@ -157,6 +231,14 @@ var _placing := 0.0          # s left of bending to set a mine down
 var _quick := 0.0            # s left of a tactical pistol out in hand (its model shown, held as a pistol)
 var _wanted_weapon := "<baked>"  # what set_weapon / set_anim_set last asked for (shown again after a quick shot)
 var _wanted_set := "rifle"
+var _style := ""             # Galaxies' clips in play: "" (Battlefront's), "stowed", or a MELEE_KINDS key
+var _melee_kind := ""        # the held weapon's Galaxies melee kind, if any
+var _melee_forward := 0      # how its model was laid forward (ModelForward: +1, -1, 0), undone for Galaxies' clips
+var _leg_nodes: Array[Dictionary] = []  # {node, role}: the legs' clips (the rifle's, or Galaxies' whole-body ones)
+var _swing_clip: AnimationNodeAnimation
+var _swing_index := 0
+var _block := 0.0            # 0 .. 1 Galaxies' guard up
+var _wants_stowed := false
 
 
 # Bends the spine with the aim pitch and turns the legs, after the animation.
@@ -396,7 +478,11 @@ func _init(scene: Node3D) -> void:
 	for clip: StringName in [DANCE, MUSIC]:
 		if _player.has_animation(clip):
 			_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
-	for looping: StringName in [IDLE, RUN, RUN_BACK, CROUCH_IDLE, CROUCH_WALK, CROUCH_BACK, SWIM, TREAD]:
+	var looping_clips: Array = [IDLE, RUN, RUN_BACK, CROUCH_IDLE, CROUCH_WALK, CROUCH_BACK, SWIM, TREAD]
+	looping_clips.append_array(STOWED_SET.values())
+	for kind: Dictionary in MELEE_KINDS.values():
+		looping_clips.append(kind["ready"])
+	for looping: StringName in looping_clips:
 		if _player.has_animation(looping):
 			_player.get_animation(looping).loop_mode = Animation.LOOP_LINEAR
 	_tree = AnimationTree.new()
@@ -421,7 +507,7 @@ func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 	var root := AnimationNodeBlendTree.new()
 	# The rifle's legs (not swapped by an animation set).
 	var legs_move := AnimationNodeBlendSpace1D.new()
-	legs_move.add_blend_point(_fixed(RUN_BACK if _player.has_animation(RUN_BACK) else RUN), -1.0, -1, &"back")
+	legs_move.add_blend_point(_fixed(RUN_BACK if _player.has_animation(RUN_BACK) else RUN, IDLE, RUN_BACK), -1.0, -1, &"back")
 	legs_move.add_blend_point(_fixed(IDLE), 0.0, -1, &"idle")
 	legs_move.add_blend_point(_fixed(RUN), 1.0, -1, &"run")
 	root.add_node(&"legs_move", legs_move)
@@ -473,6 +559,30 @@ func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 	root.add_node(&"aim", aim)
 	root.connect_node(&"aim", 0, &"set_upper")
 	root.connect_node(&"aim", 1, &"shoot_seek")
+	# Galaxies' melee: the guard held up (its block clip stopped at
+	# BLOCK_HOLD), and a swing over it (its clip set per swing, sped up).
+	var block_clip := AnimationNodeAnimation.new()
+	block_clip.animation = IDLE
+	root.add_node(&"block_clip", block_clip)
+	root.add_node(&"block_seek", AnimationNodeTimeSeek.new())
+	root.connect_node(&"block_seek", 0, &"block_clip")
+	var block := AnimationNodeBlend2.new()
+	_filter(block, upper)
+	root.add_node(&"block", block)
+	root.connect_node(&"block", 0, &"aim")
+	root.connect_node(&"block", 1, &"block_seek")
+	_swing_clip = AnimationNodeAnimation.new()
+	_swing_clip.animation = IDLE
+	root.add_node(&"swing_clip", _swing_clip)
+	root.add_node(&"swing_rate", AnimationNodeTimeScale.new())
+	root.connect_node(&"swing_rate", 0, &"swing_clip")
+	var swing := AnimationNodeOneShot.new()
+	swing.fadein_time = 0.06
+	swing.fadeout_time = 0.25
+	_filter(swing, upper)
+	root.add_node(&"swing", swing)
+	root.connect_node(&"swing", 0, &"block")
+	root.connect_node(&"swing", 1, &"swing_rate")
 
 	root.add_node(&"reload_stand", _clip(RELOAD))
 	root.add_node(&"reload_crouch", _clip(CROUCH_RELOAD, RELOAD))
@@ -481,7 +591,7 @@ func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 	root.connect_node(&"reload_clip", 1, &"reload_crouch")
 	root.add_node(&"throw_clip", _clip(THROW))
 	root.add_node(&"flinch_clip", _clip(HIT))
-	var last := &"aim"
+	var last := &"swing"
 	for layer: StringName in [&"reload", &"throw", &"flinch"]:
 		var shot := AnimationNodeOneShot.new()
 		shot.fadein_time = 0.12
@@ -536,11 +646,13 @@ func _with_performing(root: AnimationNodeBlendTree, below: StringName) -> Animat
 	return root
 
 
-# A clip node no animation set swaps; `fallback` (or idle) if the export
-# doesn't have it.
-func _fixed(animation: StringName, fallback: StringName = IDLE) -> AnimationNodeAnimation:
+# A legs' clip node: the rifle's (no Battlefront animation set swaps it), or
+# Galaxies' whole-body clip for its `role` (stowed, melee); `fallback` (or
+# idle) if the export doesn't have it.
+func _fixed(animation: StringName, fallback: StringName = IDLE, role: StringName = &"") -> AnimationNodeAnimation:
 	var node := AnimationNodeAnimation.new()
 	node.animation = animation if _player.has_animation(animation) else fallback
+	_leg_nodes.append({"node": node, "role": animation if role == &"" else role, "rifle": node.animation})
 	return node
 
 
@@ -562,6 +674,12 @@ func has_clip(clip: String) -> bool:
 	return _player != null and clip != "" and _player.has_animation(StringName(clip))
 
 
+# Whether it should be seen from behind, not from its eyes: a Galaxies melee
+# weapon in its hands (see MELEE_KINDS).
+func wants_third_person() -> bool:
+	return MELEE_KINDS.has(_style)
+
+
 func set_anim_set(anim_set: String) -> void:
 	_wanted_set = anim_set
 	if _quick <= 0.0:
@@ -572,11 +690,43 @@ func _show_anim_set(anim_set: String) -> void:
 	if anim_set == _anim_set or _tree == null:
 		return
 	_anim_set = anim_set
+	_restyle()
+
+
+# Which clips it moves on: Galaxies' empty-handed ones with its weapon
+# stowed; Galaxies' melee for a Galaxies melee weapon (its kind's); else
+# Battlefront's animation set (melee: the pistol's, swung by the Aimer).
+func _wanted_style() -> String:
+	if _wants_stowed and _player.has_animation(STOWED_SET[IDLE]) and _player.has_animation(STOWED_SET[RUN]):
+		return "stowed"
+	if _anim_set in ["melee", "melee_2h"] and MELEE_KINDS.has(_melee_kind) \
+			and _player.has_animation(MELEE_KINDS[_melee_kind]["ready"]) and _player.has_animation(STOWED_SET[RUN]):
+		return _melee_kind
+	return ""
+
+
+func _restyle() -> void:
+	if _tree == null:
+		return
+	_style = _wanted_style()
 	if _aimer != null:
-		_aimer.two_handed = anim_set == "melee_2h"
+		_aimer.two_handed = _anim_set == "melee_2h" and _style == ""
+		# Galaxies' clips close the fingers themselves; Battlefront's don't.
+		_aimer.right_curl = 1.0 if _style == "" else 0.0
 	_set_grip()
-	var clips: Dictionary = ANIM_SETS.get("pistol" if anim_set == "melee" else anim_set, {})
-	# Its upper body over the rifle's legs (the rifle's own: all of it).
+	_orient_weapon()
+	var clips: Dictionary = ANIM_SETS.get("pistol" if _anim_set == "melee" else _anim_set, {})
+	if _style == "stowed":
+		clips = STOWED_SET
+	elif _style != "":
+		var kind: Dictionary = MELEE_KINDS[_style]
+		clips = STOWED_SET.duplicate()
+		clips[IDLE] = kind["ready"]
+		clips[SHOOT] = kind["ready"]
+		clips[CROUCH_SHOOT] = kind["ready"]
+		(_tree.tree_root as AnimationNodeBlendTree).get_node(&"block_clip").animation = kind["block"]
+	# Its upper body over the rifle's legs (the rifle's own: all of it);
+	# Galaxies' clips move the legs too.
 	_tree.set("parameters/set_upper/blend_amount", 0.0 if clips.is_empty() else 1.0)
 	for entry: Dictionary in _clip_nodes:
 		var role: StringName = entry["role"]
@@ -586,6 +736,10 @@ func _show_anim_set(anim_set: String) -> void:
 		(entry["node"] as AnimationNodeAnimation).animation = wanted
 		if role in [IDLE, RUN, RUN_BACK, CROUCH_IDLE, CROUCH_WALK, CROUCH_BACK] and _player.has_animation(wanted):
 			_player.get_animation(wanted).loop_mode = Animation.LOOP_LINEAR
+	for entry: Dictionary in _leg_nodes:
+		var wanted: StringName = clips.get(entry["role"], &"") if _style != "" else &""
+		(entry["node"] as AnimationNodeAnimation).animation = \
+				wanted if wanted != &"" and _player.has_animation(wanted) else entry["rifle"]
 
 
 static func _filter(node: AnimationNode, paths: Array[NodePath]) -> void:
@@ -652,12 +806,17 @@ func pose(state: Dictionary, delta: float) -> void:
 		leg_yaw = clampf(_signed_angle(facing, heading), -MAX_LEG_TURN, MAX_LEG_TURN)
 		blend *= clampf(speed / 2.0, 0.0, 1.0)
 	_leg_yaw = lerp_angle(_leg_yaw, leg_yaw, minf(1.0, 10.0 * delta))
+	# Galaxies' clips (stowed, melee) play at their own paces.
+	var galaxies := _style != ""
+	var run_pace := (GALAXIES_BACK_SPEED if blend < 0.0 else GALAXIES_RUN_SPEED) if galaxies else RUN_SPEED
+	var crouch_pace := GALAXIES_CROUCH_SPEED if galaxies else CROUCH_WALK_SPEED
+	var top_rate := GALAXIES_MAX_RATE if galaxies else 1.5
 	for prefix: String in ["", "legs_"]:
 		_tree.set("parameters/%smove/blend_position" % prefix, blend)
-		_tree.set("parameters/%smove_speed/scale" % prefix, clampf(speed / RUN_SPEED, 0.6, 1.5) if speed > 0.5 else 1.0)
+		_tree.set("parameters/%smove_speed/scale" % prefix, clampf(speed / run_pace, 0.6, top_rate) if speed > 0.5 else 1.0)
 		_tree.set("parameters/%scrouch_move/blend_position" % prefix, blend)
 		_tree.set("parameters/%scrouch_speed/scale" % prefix,
-				clampf(speed / CROUCH_WALK_SPEED, 0.6, 1.5) if speed > 0.5 else 1.0)
+				clampf(speed / crouch_pace, 0.6, top_rate) if speed > 0.5 else 1.0)
 	_crouch = move_toward(_crouch, 1.0 if bool(state.get("crouched", false)) else 0.0, CROUCH_BLEND * delta)
 	# A slide (a perk's): down at once, gliding on a crouch, legs still and
 	# turned the way it goes (no crouch walk).
@@ -696,7 +855,11 @@ func pose(state: Dictionary, delta: float) -> void:
 			# Swimming the way it goes, whichever way it looks.
 			if speed > 0.5 and _swim > 0.5:
 				model.rotation.y = atan2(-flat.x, -flat.y) + PI
-	_stow(_perform > 0.25 or _swim > 0.5)
+	var stowed := bool(state.get("stowed", false))
+	if stowed != _wants_stowed:
+		_wants_stowed = stowed
+		_restyle()
+	_stow(_perform > 0.25 or _swim > 0.5 or stowed)
 
 	# A roll: Battlefront's dive roll in third person; in first person, the
 	# gun dips (the clip would tumble the camera).
@@ -722,6 +885,15 @@ func pose(state: Dictionary, delta: float) -> void:
 			_show_weapon(_wanted_weapon)
 			_show_anim_set(_wanted_set)
 	var target := 1.0 if _since_shot < AIM_HOLD or first_person or _anim_set in ["pistol", "melee", "melee_2h"] else 0.0
+	if _style != "":
+		target = 1.0 if first_person else 0.0  # Galaxies' clips: the ready stance's arms in first person only
+	var guard := _style != "" and _style != "stowed" and bool(state.get("blocking", false))
+	_block = move_toward(_block, 1.0 if guard else 0.0, BLOCK_BLEND * delta)
+	_tree.set("parameters/block/blend_amount", _block)
+	if _block > 0.0:
+		var block_node: AnimationNodeAnimation = (_tree.tree_root as AnimationNodeBlendTree).get_node(&"block_clip")
+		if _player.has_animation(block_node.animation):
+			_tree.set("parameters/block_seek/seek_request", _player.get_animation(block_node.animation).length * BLOCK_HOLD)
 	_aim = move_toward(_aim, target, AIM_BLEND * delta)
 	_tree.set("parameters/aim/blend_amount", _aim)
 
@@ -734,8 +906,9 @@ func pose(state: Dictionary, delta: float) -> void:
 		# Relaxed, the rifle points down; raised, the whole aim shows.
 		_aimer.pitch = float(state.get("pitch", 0.0)) * lerpf(0.5, 1.0, _aim)
 		_aimer.leg_yaw = _leg_yaw
-		_aimer.melee_block = bool(state.get("blocking", false))
-		_aimer.melee_swing = clampf(_swing / _swing_time(), 0.0, 1.0) if _anim_set in ["melee", "melee_2h"] else 0.0
+		var procedural := _style == "" and _anim_set in ["melee", "melee_2h"]  # Galaxies' clips swing and block themselves
+		_aimer.melee_block = bool(state.get("blocking", false)) and procedural
+		_aimer.melee_swing = clampf(_swing / _swing_time(), 0.0, 1.0) if procedural else 0.0
 		_aimer.place = 1.0 - _placing / PLACE_TIME if _placing > 0.0 and not first_person else 0.0
 
 
@@ -830,6 +1003,8 @@ func fire() -> void:
 	_kick = 1.0
 	if _anim_set in ["melee", "melee_2h"]:
 		_swing = _swing_time()
+	if _tree != null and MELEE_KINDS.has(_style):
+		_galaxies_swing()
 	if _tree != null:
 		_tree.set("parameters/shoot_seek/seek_request", 0.0)
 		# Firing out of a roll (a perk's: Roll Shot, Teras Kasi Master): the
@@ -840,6 +1015,25 @@ func fire() -> void:
 
 func _swing_time() -> float:
 	return SWING_TIME_2H if _anim_set == "melee_2h" else SWING_TIME
+
+
+# A Galaxies melee swing: its kind's next, sped up to the kind's swing time,
+# over whatever it was doing.
+func _galaxies_swing() -> void:
+	var kind: Dictionary = MELEE_KINDS[_style]
+	var swings: Array = kind["swings"]
+	var clip: StringName = &""
+	for i in swings.size():
+		var tried: StringName = swings[(_swing_index + i) % swings.size()]
+		if _player.has_animation(tried):
+			clip = tried
+			break
+	_swing_index += 1
+	if clip == &"":
+		return
+	_swing_clip.animation = clip
+	_tree.set("parameters/swing_rate/scale", _player.get_animation(clip).length / float(kind["swing_time"]))
+	_tree.set("parameters/swing/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 
 
 # A throw from the tactical slot, as its kind (an item's archetype) is: a
@@ -908,10 +1102,41 @@ func set_weapon(path: String) -> void:
 		_show_weapon(path)
 
 
+# Galaxies' melee weapons in the catalog, by model path: [kind, ModelForward].
+static var _melee_models := {}
+
+
+static func melee_kind_of(path: String) -> Array:
+	if _melee_models.is_empty():
+		_melee_models[""] = ["", 0]
+		var file := FileAccess.open("res://items/swg_catalog.ini", FileAccess.READ)
+		if file != null:
+			var item := {}
+			var lines := file.get_as_text().split("\n")
+			lines.append("[end]")
+			for raw: String in lines:
+				var line := raw.strip_edges()
+				if line.begins_with("["):
+					var template := str(item.get("Template", ""))
+					if template.begins_with("object/weapon/melee/") and item.has("Id"):
+						var folder := template.get_slice("/", 3)
+						var model := str(item.get("Model", "weapons/%s/%s.gltf" % [item["Id"], item["Id"]]))
+						var forward := str(item.get("ModelForward", ""))
+						_melee_models[model] = [MELEE_FOLDERS.get(folder, ""),
+								1 if forward == "+y" else (-1 if forward == "-y" else 0)]
+					item = {}
+				elif line.contains("="):
+					item[line.get_slice("=", 0).strip_edges()] = line.get_slice("=", 1).strip_edges()
+	return _melee_models.get(path, ["", 0])
+
+
 func _show_weapon(path: String) -> void:
 	if path == _weapon_path:
 		return
 	_weapon_path = path
+	var melee := melee_kind_of(path)
+	_melee_kind = melee[0]
+	_melee_forward = melee[1]
 	var baked := _baked_weapon()
 	if _weapon != null:
 		_weapon.queue_free()
@@ -936,8 +1161,19 @@ func _show_weapon(path: String) -> void:
 		_weapon = template.duplicate() as Node3D
 		baked.get_parent().add_child(_weapon)
 		_muzzle = _weapon.find_child("hp_muzzle", true, false) as Node3D
+	_restyle()
 	_set_grip()
 	_apply_stow()
+
+
+# Galaxies' melee clips hold a weapon as Galaxies modeled it: the quarter
+# turn that laid it forward for Battlefront's holds (swgtool export-items,
+# ModelForward) is undone.
+func _orient_weapon() -> void:
+	if _weapon == null:
+		return
+	var native := MELEE_KINDS.has(_style) and _melee_forward != 0
+	_weapon.transform.basis = Basis(Vector3.RIGHT, -_melee_forward * PI / 2) if native else Basis()
 
 
 # Puts its weapon away (whichever it holds) or takes it out again.
@@ -962,6 +1198,10 @@ func _apply_stow() -> void:
 # launcher's set.
 func _set_grip() -> void:
 	if _aimer == null:
+		return
+	if _style != "":
+		_aimer.grip = null  # Galaxies' clips put both hands where they go
+		_aimer.left_curl = 0.0
 		return
 	if _anim_set == "melee_2h":
 		_aimer.grip = Vector3(0.0, 0.0, GRIP_2H)  # up the haft (melee models lie along +Z from the hand)

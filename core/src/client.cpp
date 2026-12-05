@@ -290,6 +290,7 @@ void GameClient::set_input(const Controls& c) {
                                   (c.block ? MoveInput::block : 0));
     next_input_.weapon = uint8_t(std::clamp(c.weapon, 0, hand_slots - 1));
     next_input_.aiming = c.aim;
+    next_input_.stowed = c.stowed;
 }
 
 std::vector<net::BoltState> GameClient::bolts(double now) const {
