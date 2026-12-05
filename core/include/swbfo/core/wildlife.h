@@ -25,6 +25,7 @@ struct CreatureArchetype {
     std::string name;
     std::string template_path;
     int tier = 1;
+    int level = 1;  // its combat level (Level; else tier_level(Tier))
     CreatureBehavior behavior = CreatureBehavior::passive;
     double health = 120;
     double walk_speed = 2.6;
@@ -59,6 +60,7 @@ struct BanditArchetype {
     std::string gang = "Bandits";
     std::string faction;  // a faction trooper's ("imperial", "rebel": faction_troops.ini); empty: a bandit
     int tier = 1;
+    int level = 1;  // its combat level (Level; else tier_level(Tier))
     double health = 220;
     BotSkill skill;
     std::string weapon_id = "wp_rifle_e11";
@@ -88,6 +90,13 @@ struct WorldSpawns {
 };
 
 WorldSpawns load_world_spawns(const std::filesystem::path& path);
+
+// The combat level a tier's creatures and bandits fight at when their type
+// gives no Level: tier 1 level 1, tier 4 level 10, about what the towns'
+// quests ask of their planets' tiers. A type a quest sends players after has
+// the quest's Level written in (the Legacy's foes, the Galaxies levels of
+// docs/LEGACY.md). A lair's or camp's mission suits its members' levels.
+inline int tier_level(int tier) { return 1 + 3 * (tier - 1); }
 
 // When a lair or camp is simulated (Stage 13). A whole planet's wildlife
 // can't think all the time for a few players: a group is asleep (its living

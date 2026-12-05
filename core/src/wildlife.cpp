@@ -86,6 +86,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
                 throw std::runtime_error(where + ": [creature_type] needs Id and Template");
             }
             a.tier = std::max(1, int(s.number("Tier", 1)));
+            a.level = std::clamp(int(s.number("Level", tier_level(a.tier))), 1, 100);
             a.behavior = parse_behavior(s.get("Behavior").value_or("passive"));
             a.health = std::max(10.0, s.number("Health", 120));
             a.walk_speed = std::max(0.5, s.number("WalkSpeed", 2.6));
@@ -126,6 +127,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             b.gang = s.get("Gang").value_or("Bandits");
             b.faction = s.get("Faction").value_or("");
             b.tier = std::max(1, int(s.number("Tier", 1)));
+            b.level = std::clamp(int(s.number("Level", tier_level(b.tier))), 1, 100);
             b.health = std::max(20.0, s.number("Health", 220));
             b.skill = BotSkill::preset(s.get("Difficulty").value_or("normal"));
             b.skill.fire_range = std::max(15.0, s.number("FireRange", b.skill.fire_range));
@@ -258,6 +260,7 @@ void WorldPopulation::spawn_all() {
             spec.actor_kind = 2;
             spec.passive = arch->behavior == CreatureBehavior::passive;
             spec.max_health = arch->health;
+            spec.level = arch->level;
             spec.hit_radius = arch->radius;
             spec.hit_height = arch->height;
             spec.hit_length = arch->length;
@@ -296,6 +299,7 @@ void WorldPopulation::spawn_all() {
             GameServer::NpcCombatSpec spec;
             spec.actor_kind = 3;
             spec.max_health = arch->health;
+            spec.level = arch->level;
             spec.hit_radius = 0.45;
             spec.hit_height = 1.8;
             spec.walk_speed = 4.2;
@@ -935,6 +939,7 @@ std::vector<uint32_t> WorldPopulation::spawn_mark(const std::string& name, Vec3 
         spec.actor_kind = 3;
         // The mark himself is tougher than his gang, more so the higher the tier.
         spec.max_health = m == 0 ? arch.health * (1.5 + 0.25 * tier) : arch.health;
+        spec.level = arch.level;
         spec.hit_radius = 0.45;
         spec.hit_height = 1.8;
         spec.walk_speed = 4.2;
@@ -990,6 +995,7 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
     spec.actor_kind = 2;
     spec.passive = arch.behavior == CreatureBehavior::passive;
     spec.max_health = arch.health * (2.0 + 0.5 * tier);  // a beast of a kind
+    spec.level = arch.level;
     spec.hit_radius = arch.radius;
     spec.hit_height = arch.height;
     spec.hit_length = arch.length;
@@ -1033,6 +1039,7 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
             spec.actor_kind = 2;
             spec.passive = arch->behavior == CreatureBehavior::passive;
             spec.max_health = arch->health;
+            spec.level = arch->level;
             spec.hit_radius = arch->radius;
             spec.hit_height = arch->height;
             spec.hit_length = arch->length;
@@ -1063,6 +1070,7 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
             GameServer::NpcCombatSpec spec;
             spec.actor_kind = 3;
             spec.max_health = arch->health;
+            spec.level = arch->level;
             spec.hit_radius = 0.45;
             spec.hit_height = 1.8;
             spec.walk_speed = 4.2;

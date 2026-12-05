@@ -277,7 +277,7 @@ struct PlayerStatus {
     uint8_t active_loadout = 0;
     int8_t switching_loadout = -1;
     float switch_progress = 0.0f;
-    uint8_t combat_level = 1;        // the higher of the levels of the carried weapon's and the worn armor's professions
+    uint8_t combat_level = 1;        // the average of the levels of the carried weapon's and the worn armor's professions
     float extract_progress = -1.0f;  // an extraction under way: how far along it is (0..1); else -1
     uint32_t inventory_rev = 0;
     // The open world: whole seconds until the tactical slot's next charge

@@ -228,8 +228,9 @@ void test_trivial_quests_grey() {
         run(0.6);
         CHECK(client.player_status().combat_level == 1);
         CHECK(has(client.quests().ready_givers, "Easy Ana") && has(client.quests().ready_givers, "Hard Hal"));
-        // Enough rifle experience for level 12: Ana's level-1 work is 11 below, trivial; Hal's isn't.
-        server.award_xp(client.entity_id(), book.xp_for_level(12), false);  // (unpaced: as it says)
+        // Enough weapon experience for level 23, with the armor's 1: combat
+        // level 12. Ana's level-1 work is 11 below, trivial; Hal's isn't.
+        server.award_xp(client.entity_id(), book.xp_for_level(23), false);  // (unpaced: as it says)
         run(0.8);
         CHECK(client.player_status().combat_level >= 12);
         CHECK(!has(client.quests().ready_givers, "Easy Ana") && has(client.quests().waiting_givers, "Easy Ana"));

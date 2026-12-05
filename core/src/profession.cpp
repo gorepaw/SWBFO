@@ -594,11 +594,16 @@ std::vector<std::string> routed_professions(const ProfessionBook& book, const Lo
 }
 
 int combat_level(const ProfessionBook& book, const Loadout& loadout, std::span<const ProfessionProgress> progress) {
-    int level = 1;
+    int sum = 0, count = 0;
     for (const std::string& id : routed_professions(book, loadout)) {
-        level = std::max(level, book.level_for(profession_xp(progress, id)));
+        sum += book.level_for(profession_xp(progress, id));
+        ++count;
     }
-    return level;
+    return count == 0 ? 1 : std::max(1, (sum + count / 2) / count);
+}
+
+double level_damage_factor(int attacker_level, int victim_level) {
+    return std::max(level_damage_floor, 1.0 + level_damage_step * double(attacker_level - victim_level));
 }
 
 const ProfessionDef* mark_profession(const ProfessionBook& book, const ItemDef& def) {

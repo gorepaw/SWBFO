@@ -310,12 +310,21 @@ void test_perks() {
 
     // Routed experience: the weapon's and the armor's, slotted or not.
     CHECK((routed_professions(book, lo) == std::vector<std::string>{"rifles", "light_armor"}));
-    // The combat level: the higher of the two.
+    // The combat level: the average of the two, halves rounded up.
     std::vector<ProfessionProgress> levels{{"rifles", book.xp_for_level(12)}, {"light_armor", book.xp_for_level(30)}};
-    CHECK(combat_level(book, lo, levels) == 30);
+    CHECK(combat_level(book, lo, levels) == 21);
+    levels = {{"rifles", book.xp_for_level(12)}, {"light_armor", book.xp_for_level(31)}};
+    CHECK(combat_level(book, lo, levels) == 22);
     levels = {{"rifles", book.xp_for_level(12)}};
-    CHECK(combat_level(book, lo, levels) == 12);
+    CHECK(combat_level(book, lo, levels) == 7);  // (12 + 1) / 2, up
     CHECK(combat_level(book, lo, {}) == 1);
+
+    // The open world's damage by the level difference: 5% a level, never under 10%.
+    CHECK(level_damage_factor(20, 20) == 1.0);
+    CHECK(std::abs(level_damage_factor(25, 20) - 1.25) < 1e-9);
+    CHECK(std::abs(level_damage_factor(20, 25) - 0.75) < 1e-9);
+    CHECK(std::abs(level_damage_factor(1, 100) - level_damage_floor) < 1e-9);
+    CHECK(std::abs(level_damage_factor(100, 1) - 5.95) < 1e-9);
 
     // A marked item asks for its own profession's level: a rifle Rifles', light
     // armor Light Armor's; a Deflector Shield the character's highest.
@@ -716,6 +725,78 @@ void test_server_triggers() {
     CHECK(!server.alive(g));
     guard_client.disconnect();
     run_guard(0.1);
+}
+
+// The open world's level difference: a fresh character (combat level 1)
+// against creatures of other levels, both ways; none for one without a level.
+void test_server_level_damage() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_level_damage_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    ProfessionBook book;
+    book.load(root / "game" / "professions" / "professions.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    {
+        SqliteCharacterStore store(db_path);
+        const CharacterRecord rookie = store.create("Rookie", {0, 0, 0}, 0);
+        ensure_starter_kit(store, rookie.id);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &book;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_looks({"object/mobile/shared_womp_rat.iff"});
+        const auto rat_of = [&](int level, Vec3 at) {
+            GameServer::NpcCombatSpec spec;
+            spec.actor_kind = 2;
+            spec.passive = true;
+            spec.max_health = 1000;
+            spec.level = level;
+            return server.add_combat_npc("Womp Rat", at, 0, 0, spec);
+        };
+        const uint32_t even = rat_of(1, {30, 0, 30}), tough = rat_of(11, {32, 0, 30}), elder = rat_of(40, {34, 0, 30});
+        const uint32_t unlevelled = rat_of(0, {36, 0, 30});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Rookie"});
+        double now = 0;
+        for (const double end = now + 0.6; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            client.update(now);
+        }
+        CHECK(client.status() == GameClient::Status::connected);
+        CHECK(client.player_status().combat_level == 1);
+        const uint32_t me = client.entity_id();
+        // Their losses: 5% less a level they're above me, never under 10%.
+        const auto lost = [&](uint32_t rat) {
+            server.npc_melee(me, rat, 100, DamageType::melee);
+            const auto info = server.npc_info(rat);
+            return info ? info->max_health - info->health : -1.0;
+        };
+        CHECK(near(lost(even), 100));
+        CHECK(near(lost(tough), 50));
+        CHECK(near(lost(elder), 100 * level_damage_floor));
+        CHECK(near(lost(unlevelled), 100));
+        // Mine: 5% more a level they're above me.
+        const auto taken = [&](uint32_t rat) {
+            const double before = server.health_of(me) + server.shield_of(me);
+            server.npc_melee(rat, me, 20, DamageType::melee);
+            return before - (server.health_of(me) + server.shield_of(me));
+        };
+        const double base = taken(even);
+        CHECK(base > 0);
+        CHECK(near(taken(tough), base * 1.5, 1e-6 * base + 1e-9));
+        CHECK(near(taken(unlevelled), base, 1e-6 * base + 1e-9));
+        client.disconnect();
+        server.update(now += 0.1);
+    }
+    std::filesystem::remove(db_path);
 }
 
 // Step 3's mechanics (docs/PERKS.md) without a server: the data, the weapon
@@ -1590,6 +1671,7 @@ int main() {
         test_perks();
         test_triggers();
         test_server_triggers();
+        test_server_level_damage();
         test_mechanics();
         test_server_mechanics();
         test_server_melee();

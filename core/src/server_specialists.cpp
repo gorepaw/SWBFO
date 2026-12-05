@@ -2804,6 +2804,11 @@ void GameServer::accept_job(Client& client, const std::string& quest_id) {
         taken.target_entity = gang.front();
         bounty_marks_.push_back({client.entity, taken.id, std::move(gang)});
     }
+    // What it spawned (marks, quarries, squads, a wreck's guards) fights at
+    // the mission's level, the taker's combat level when offered.
+    if (!bounty_marks_.empty() && bounty_marks_.back().job == taken.id) {
+        for (const uint32_t e : bounty_marks_.back().entities) set_npc_level(e, taken.quest.level);
+    }
     client.job_offers.erase(it);
     std::erase(client.offers, quest_id);
     client.quests.push_back({taken.quest.id, 0, 0, false, 0});
@@ -3053,6 +3058,7 @@ void GameServer::update_jobs(Client& client) {
                                                           0, 0, spec_npc));
                         }
                     }
+                    for (const uint32_t e : gang) set_npc_level(e, j.quest.level);  // (the run's level)
                     bounty_marks_.push_back({client.entity, j.id, std::move(gang)});
                     notify(client.entity, "Pirates wait at the drop");
                 }

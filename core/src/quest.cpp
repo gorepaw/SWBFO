@@ -478,6 +478,7 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     double radius = 0;
     int count = 0;
     int tier = 1;
+    int level = 1;  // its creatures' (the toughest of its bandits')
     int64_t xp_each = 0;
     std::string target, name;
     if (lair) {
@@ -490,6 +491,7 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
         radius = spawn.radius;
         count = std::max(1, spawn.count);
         tier = type->tier;
+        level = type->level;
         xp_each = type->xp_reward;
         target = type->id;
         name = plural(type->name);
@@ -507,6 +509,7 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
                                            [&](const BanditArchetype& b) { return b.id == member; });
             if (type != spawns_->bandits.end()) {
                 tier = std::max(tier, type->tier);
+                level = std::max(level, type->level);
                 xp_each = std::max(xp_each, type->xp_reward);
                 gang = type->gang;
             }
@@ -516,7 +519,7 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
         name = gang;
         def.title = "Destroy: " + spawn.name;
     }
-    def.level = 1 + 8 * (tier - 1);  // a tier's creatures and bandits are a few levels' work (ASSUMPTION)
+    def.level = level;
     // Described from the nearest town (Stage 13), else the hub's origin.
     Vec3 from = origin_;
     std::string town = "the city";

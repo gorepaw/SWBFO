@@ -77,6 +77,29 @@ int GameServer::combat_level_of(const Client& client) const {
     return config_.professions != nullptr ? combat_level(*config_.professions, loadout_of(client), client.professions) : 1;
 }
 
+int GameServer::fight_level(uint32_t entity) const {
+    if (entity == 0) return 0;
+    if (const Client* c = find(entity)) return combat_level_of(*c);
+    for (const ActiveCompanion& c : companions_) {
+        if (c.entity != entity) continue;
+        const Client* owner = find(c.owner);
+        return owner != nullptr ? combat_level_of(*owner) : 0;
+    }
+    const Npc* npc = find_npc(entity);
+    return npc != nullptr ? npc->level : 0;
+}
+
+double GameServer::level_factor(uint32_t attacker, uint32_t victim) const {
+    if (conquest_ || attacker == 0 || attacker == victim) return 1.0;
+    const int a = fight_level(attacker);
+    const int v = a > 0 ? fight_level(victim) : 0;
+    return a > 0 && v > 0 ? level_damage_factor(a, v) : 1.0;
+}
+
+void GameServer::set_npc_level(uint32_t entity, int level) {
+    if (Npc* npc = find_npc(entity)) npc->level = std::max(0, level);
+}
+
 void GameServer::save_professions(Client& client) {
     if (store_ == nullptr || client.character == 0 || !client.professions_dirty) {
         return;

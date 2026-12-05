@@ -191,10 +191,20 @@ TrainResult forget(const ProfessionBook& book, std::vector<ProfessionProgress>& 
 // weapon's (the primary's, else the sidearm's) and the armor's.
 std::vector<std::string> routed_professions(const ProfessionBook& book, const Loadout& loadout);
 
-// How strong a character is in a fight: the higher of the levels of the
-// profession of the weapon it carries and of the armor it wears. Quests and
-// missions have levels against it.
+// How strong a character is in a fight: the average of the levels of the
+// profession of the weapon it carries and of the armor it wears (rounded,
+// halves up; just the armor's with no weapon). Quests and missions have
+// levels against it, and the open world's damage goes by it
+// (level_damage_factor).
 int combat_level(const ProfessionBook& book, const Loadout& loadout, std::span<const ProfessionProgress> progress);
+
+// The open world's fights (not a match's): damage is times this, by how many
+// combat levels the attacker is above (or below) its victim: 5% more a level
+// above, 5% less a level below, never under level_damage_floor (20 levels
+// below would be nothing at all).
+inline constexpr double level_damage_step = 0.05;
+inline constexpr double level_damage_floor = 0.1;
+double level_damage_factor(int attacker_level, int victim_level);
 
 // The profession whose level a marked item asks for: a weapon's archetype's,
 // armor's class's; nullptr for anything else (a Deflector Shield, ammo),

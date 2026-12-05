@@ -463,6 +463,7 @@ uint32_t GameServer::add_combat_npc(const std::string& name, Vec3 position, doub
     npc.pose = 0;
     npc.actor_kind = spec.actor_kind;
     npc.passive = spec.passive;
+    npc.level = std::max(0, spec.level);
     npc.colors = colors;
     npc.radius = spec.hit_radius;
     npc.max_health = std::max(1.0, spec.max_health);
@@ -3562,7 +3563,7 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
     if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || raw <= 0) {
         return;
     }
-    raw *= gunnery(attacker);
+    raw *= gunnery(attacker) * level_factor(attacker, npc.entity);
     raw = companion_hit(npc.entity, attacker, raw, type);  // Stage 12
     if (raw <= 0) {
         return;
@@ -3609,7 +3610,7 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
     if (victim.life != Life::alive) {
         return;
     }
-    raw *= gunnery(attacker);
+    raw *= gunnery(attacker) * level_factor(attacker, victim.entity);
     const bool perks = !loadout_of(victim).triggered.empty();
     double amount = mitigated_damage(perks ? active_stats(victim) : victim.stats, raw, type);
     if (amount <= 0) {

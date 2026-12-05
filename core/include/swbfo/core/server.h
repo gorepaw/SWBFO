@@ -306,6 +306,7 @@ public:
     struct NpcCombatSpec {
         uint8_t actor_kind = 1;  // 1=citizen, 2=wild creature, 3=bandit
         bool passive = false;    // a creature that leaves you be unless you hit it
+        int level = 0;           // its combat level (level_damage_factor); 0: none, no level difference
         double max_health = 100;
         double hit_radius = 0.45;
         double hit_height = 1.8;
@@ -697,6 +698,7 @@ private:
         bool passive = false;
         uint16_t colors = 0;
         uint8_t scale = 100;  // percent of its look's size (EntityState::scale)
+        int level = 0;        // NpcCombatSpec::level (a companion's: its owner's, fight_level)
         double radius = 0;  // 0: a person's
         double health = 100;
         double max_health = 100;
@@ -895,6 +897,14 @@ private:
     void save_bank(Client& client);
     const net::Vendor* service_near(const Client& client, const std::string& kind, const std::string& detail = "") const;
     int combat_level_of(const Client& client) const;
+    // Who fights at what combat level in the open world: a player's, a
+    // companion's owner's, an NPC's own; 0: none (no level difference).
+    int fight_level(uint32_t entity) const;
+    // Times the damage `attacker` deals `victim`: level_damage_factor of
+    // their combat levels in the open world; 1 in a match, from nobody, to
+    // oneself, or for anyone without a level.
+    double level_factor(uint32_t attacker, uint32_t victim) const;
+    void set_npc_level(uint32_t entity, int level);
     void finish_extraction(Client& client, ResourceCategory category);
     // How long an extraction takes this character (a Surveyor's Quick Extraction: 4 s).
     double extract_time_for(const Client& client) const;
