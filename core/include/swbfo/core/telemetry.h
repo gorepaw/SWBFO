@@ -20,7 +20,7 @@ struct MatchParticipant {
     bool bot = false;
     uint16_t kills = 0, deaths = 0, captures = 0;
     std::string primary_weapon;                    // the loadout's
-    std::map<std::string, uint16_t> weapon_kills;  // kills by weapon ("vehicle": from one)
+    std::map<std::string, uint16_t> weapon_kills;  // kills by weapon ("vehicle:<its class>": from one)
 };
 
 struct MatchTelemetry {

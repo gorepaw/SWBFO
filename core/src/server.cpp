@@ -3699,7 +3699,10 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
                 ++killer->weapon_kills[w->name];
             }
         } else if (conquest_ && killer->state.vehicle >= 0) {
-            ++killer->weapon_kills["vehicle"];
+            // By its class (state.vehicle is one), so a fighter's kills can be weighed against another's.
+            const auto classes = vehicle_classes();
+            const size_t ci = size_t(killer->state.vehicle);
+            ++killer->weapon_kills[ci < classes.size() ? "vehicle:" + classes[ci].name : std::string("vehicle")];
         }
         if (conquest_ && !allied(killer->team, victim.team)) {
             if (const std::string held = held_profession(*killer); !held.empty()) {

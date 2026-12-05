@@ -1,0 +1,850 @@
+// Faction balance simulator: whole battles between stock bots, as fast as the
+// machine can play them, with the results in a database of its own (never the
+// game server's: its match telemetry is real battles', this is experiments').
+//
+//   swbfo_balance run --out <file> [--hub hubs/mos_eisley.ini] [--catalog items/swg_catalog.ini]
+//                 [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]
+//                 [--modes conquest,ctf,1flag,hunt,xl] [--only <text>]... [--threads <n>]
+//                 [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]
+//                 [--label <text>]
+//   swbfo_balance report <file> [--run <id>]... [--min <n>]
+//
+// Run from the game folder, as the server is: its battles are the hub's
+// (--hub: every battlefield it queues, in every mode each offers; --only keeps
+// those whose battle id contains the text), the bots the hub's own stock
+// roster (build_stock_bot_roster), drafted as the hub drafts them
+// (draft_battle_bots) with their loadouts built from the item catalog, at
+// Hard, on the hub's team size (or the mode's, XL's). Each battle plays on
+// its own server over in-memory links, on a simulated clock (no waiting), so
+// --threads battles go at once. --matches is how many of each battlefield and
+// mode (default 10), taken in rounds, so a run stopped early (Ctrl+C: the
+// battles under way finish first) still covers them evenly. A battle still
+// going after --max-minutes of play (default 60) is recorded as timed out
+// (with the score then); one that took more than --max-wall-minutes of real
+// time (default 30) to play, as slow: a battle the bots struggle to think
+// through, which a live hub would feel too.
+//
+// `report` sums up the runs in a file (all of them, or --run's): each era's
+// sides on the ground and in space, with a 95% interval on the win rate,
+// then by mode and by map (those with at least --min battles, default 5),
+// K/D by side, the bots' looks and weapons by side, and whether their gear's
+// quality decided anything.
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <format>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <tuple>
+#include <variant>
+#include <vector>
+
+#include <sqlite3.h>
+
+#include "swbfo/core/bot.h"
+#include "swbfo/core/bot_roster.h"
+#include "swbfo/core/build_info.h"
+#include "swbfo/core/conquest.h"
+#include "swbfo/core/hub.h"
+#include "swbfo/core/items.h"
+#include "swbfo/core/net/link.h"
+#include "swbfo/core/profession.h"
+#include "swbfo/core/server.h"
+#include "swbfo/core/specialist.h"
+#include "swbfo/core/telemetry.h"
+#include "swbfo/core/world.h"
+
+namespace core = swbfo::core;
+
+namespace {
+
+std::atomic<bool> stop_requested = false;
+
+int usage() {
+    std::cerr << "usage: swbfo_balance run --out <file> [--hub hubs/mos_eisley.ini] [--catalog items/swg_catalog.ini]\n"
+                 "                     [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]\n"
+                 "                     [--modes conquest,ctf,1flag,hunt,xl] [--only <text>]... [--threads <n>]\n"
+                 "                     [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]\n"
+                 "                     [--label <text>]\n"
+                 "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n";
+    return 2;
+}
+
+// --- The database --------------------------------------------------------
+
+class Db {
+public:
+    explicit Db(const std::string& path) {
+        if (sqlite3_open(path.c_str(), &db_) != SQLITE_OK) {
+            const std::string why = db_ ? sqlite3_errmsg(db_) : "out of memory";
+            sqlite3_close(db_);
+            throw std::runtime_error(std::format("can't open {}: {}", path, why));
+        }
+        sqlite3_busy_timeout(db_, 5000);
+        // Never the game server's database: its telemetry is real battles'.
+        bool server_db = false;
+        query("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN "
+              "('match_telemetry', 'characters', 'loadouts', 'items')",
+              {}, [&](sqlite3_stmt*) { server_db = true; });
+        if (server_db) {
+            sqlite3_close(db_);
+            throw std::runtime_error(std::format(
+                "{} is a game server's database: balance data goes in a file of its own", path));
+        }
+        exec("PRAGMA journal_mode = WAL");
+        exec("PRAGMA foreign_keys = ON");
+        exec("CREATE TABLE IF NOT EXISTS balance_runs ("
+             " id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, version TEXT NOT NULL, label TEXT NOT NULL,"
+             " seed INTEGER NOT NULL, settings TEXT NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS balance_matches ("
+             " id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES balance_runs(id) ON DELETE CASCADE,"
+             " seed INTEGER NOT NULL, ended_at INTEGER NOT NULL, battlefield TEXT NOT NULL, map TEXT NOT NULL,"
+             " mode TEXT NOT NULL, era TEXT NOT NULL, space INTEGER NOT NULL, team1 TEXT NOT NULL,"
+             " team2 TEXT NOT NULL, team_size INTEGER NOT NULL,"
+             " outcome TEXT NOT NULL,"  // finished | timeout | slow | error
+             " winner INTEGER NOT NULL, tickets1 REAL NOT NULL, tickets2 REAL NOT NULL, score1 REAL NOT NULL,"
+             " score2 REAL NOT NULL, duration REAL NOT NULL, captures INTEGER NOT NULL,"
+             " sim_seconds REAL NOT NULL, wall_seconds REAL NOT NULL, error TEXT NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS balance_participants ("
+             " match_id INTEGER NOT NULL REFERENCES balance_matches(id) ON DELETE CASCADE,"
+             " name TEXT NOT NULL, team INTEGER NOT NULL, look TEXT NOT NULL, gear_tier REAL NOT NULL,"
+             " kills INTEGER NOT NULL, deaths INTEGER NOT NULL, captures INTEGER NOT NULL,"
+             " primary_weapon TEXT NOT NULL, weapon_kills TEXT NOT NULL)");
+        exec("CREATE INDEX IF NOT EXISTS balance_matches_run ON balance_matches(run_id)");
+        exec("CREATE INDEX IF NOT EXISTS balance_participants_match ON balance_participants(match_id)");
+    }
+    ~Db() { sqlite3_close(db_); }
+    Db(const Db&) = delete;
+    Db& operator=(const Db&) = delete;
+
+    void exec(const char* sql) {
+        char* error = nullptr;
+        if (sqlite3_exec(db_, sql, nullptr, nullptr, &error) != SQLITE_OK) {
+            const std::string why = error ? error : "?";
+            sqlite3_free(error);
+            throw std::runtime_error(std::format("sqlite: {} ({})", why, sql));
+        }
+    }
+
+    using Value = std::variant<int64_t, double, std::string>;
+    // Runs `sql` with `values` bound in order, calling `row` for each row.
+    void query(const char* sql, const std::vector<Value>& values, const std::function<void(sqlite3_stmt*)>& row) {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            throw std::runtime_error(std::format("sqlite: {} ({})", sqlite3_errmsg(db_), sql));
+        }
+        for (size_t i = 0; i < values.size(); ++i) {
+            const int at = int(i + 1);
+            if (const auto* n = std::get_if<int64_t>(&values[i])) sqlite3_bind_int64(stmt, at, *n);
+            else if (const auto* d = std::get_if<double>(&values[i])) sqlite3_bind_double(stmt, at, *d);
+            else {
+                const std::string& s = std::get<std::string>(values[i]);
+                sqlite3_bind_text(stmt, at, s.c_str(), int(s.size()), SQLITE_TRANSIENT);
+            }
+        }
+        int rc = SQLITE_OK;
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            if (row) row(stmt);
+        }
+        sqlite3_finalize(stmt);
+        if (rc != SQLITE_DONE) {
+            throw std::runtime_error(std::format("sqlite: {} ({})", sqlite3_errmsg(db_), sql));
+        }
+    }
+    void run(const char* sql, const std::vector<Value>& values) { query(sql, values, {}); }
+    int64_t last_id() const { return sqlite3_last_insert_rowid(db_); }
+
+private:
+    sqlite3* db_ = nullptr;
+};
+
+std::string text_at(sqlite3_stmt* stmt, int column) {
+    const unsigned char* text = sqlite3_column_text(stmt, column);
+    return text ? reinterpret_cast<const char*>(text) : "";
+}
+
+// --- One battle ----------------------------------------------------------
+
+struct Participant {
+    std::string name;
+    int team = -1;
+    std::string look;
+    double gear_tier = 0;
+    int kills = 0, deaths = 0, captures = 0;
+    std::string primary_weapon;
+    std::map<std::string, uint16_t> weapon_kills;
+};
+
+struct Outcome {
+    std::string battlefield, map, mode, era;
+    bool space = false;
+    std::array<std::string, 2> teams;
+    int team_size = 0;
+    std::string outcome = "error";
+    int winner = -1;
+    std::array<double, 2> tickets{}, scores{};
+    double duration = 0;
+    int captures = 0;
+    double sim_seconds = 0, wall_seconds = 0;
+    std::string error;
+    uint64_t seed = 0;
+    std::vector<Participant> participants;
+};
+
+struct Job {
+    const core::HubBattlefield* battlefield = nullptr;
+    core::GameMode mode = core::GameMode::conquest;
+    int round = 0;
+    uint64_t seed = 0;
+};
+
+struct Shared {
+    std::vector<core::BotProfileEntry> roster;
+    const core::ItemCatalog* catalog = nullptr;
+    const core::ProfessionBook* professions = nullptr;
+    const core::SpecialistBook* specialists = nullptr;
+    int team_size = 8;   // the hub's (or --team-size)
+    bool team_size_forced = false;
+    double max_seconds = 3600;
+    double max_wall_seconds = 1800;
+};
+
+// Its worlds, by bake: one per worker, since a battle's server marks what's
+// destroyed in its world (and sets it all again at the start of the next).
+struct WorldCache {
+    std::map<std::filesystem::path, std::shared_ptr<const core::World>> worlds;
+    std::shared_ptr<const core::World> get(const std::filesystem::path& bake) {
+        auto& world = worlds[bake];
+        if (!world) world = core::load_world(bake);
+        return world;
+    }
+};
+
+Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
+    const auto wall_start = std::chrono::steady_clock::now();
+    Outcome out;
+    out.seed = job.seed;
+    out.battlefield = core::battlefield_id(job.battlefield->id, job.mode);
+    out.map = job.battlefield->field.name;
+    out.mode = std::string(core::game_mode_id(job.mode));
+    out.space = job.battlefield->field.is_space();
+    out.teams = {job.battlefield->field.teams[0].name, job.battlefield->field.teams[1].name};
+    out.era = core::era_of(out.teams);
+    try {
+        // As the hub sets a battle up (Hub::choose_next, start_battle).
+        core::Battlefield field = job.mode != job.battlefield->field.mode
+                                      ? core::load_battlefield(job.battlefield->path, job.mode)
+                                      : job.battlefield->field;
+        if (field.terrain.empty()) {
+            throw std::runtime_error("its map names no terrain (a hub would fight it on the planet's)");
+        }
+        const std::shared_ptr<const core::World> world = worlds.get(field.terrain);
+        out.team_size = shared.team_size_forced ? shared.team_size
+                        : field.team_size > 0   ? field.team_size
+                                                : shared.team_size;
+        std::mt19937_64 random(job.seed);
+
+        core::net::LoopbackHub network;
+        uint16_t next_port = 100;
+        constexpr uint16_t server_port = 1;
+        core::net::LoopbackLink server_link(network, core::net::Endpoint{1, server_port});
+        const uint64_t bot_ticket = random() | 1;
+
+        core::ServerConfig config;
+        config.battlefield = field;
+        config.single_match = true;
+        config.client_timeout = 15;
+        config.professions = shared.professions;
+        config.specialists = shared.specialists;
+        core::GameServer server(server_link, *world, config);
+
+        core::ClientConfig base;
+        base.server = core::net::Endpoint{1, server_port};
+        base.battlefield = field;
+        base.ticket = bot_ticket;
+        std::vector<core::DraftedBot> drafted = core::draft_battle_bots(
+            shared.roster, field, 2 * out.team_size, {0, 0}, base, shared.catalog, random, {});
+        std::map<std::string, const core::DraftedBot*> by_name;
+        for (const core::DraftedBot& bot : drafted) by_name[bot.config.name] = &bot;
+
+        std::array<int, 2> soldiers{};
+        server.admit = [&](const std::string&, uint64_t ticket, int asked) -> std::optional<int> {
+            if (ticket != bot_ticket) return std::nullopt;
+            if (asked == core::natives_team) return core::natives_team;
+            const int team = (asked == 0 || asked == 1) ? asked : (soldiers[0] <= soldiers[1] ? 0 : 1);
+            ++soldiers[size_t(team)];
+            return team;
+        };
+        server.on_join = [&](uint32_t entity, const std::string& name) {
+            const auto it = by_name.find(name);
+            if (it == by_name.end() || it->second->entry == nullptr) return;
+            server.set_player_profile(entity, it->second->profile);
+            server.set_player_loadouts(entity, it->second->loadouts.loadouts, it->second->loadouts.worn);
+        };
+        std::optional<core::MatchResult> result;
+        server.on_match_ended = [&](const core::MatchResult& r) { result = r; };
+
+        std::vector<core::ClientConfig> configs;
+        configs.reserve(drafted.size());
+        for (const core::DraftedBot& bot : drafted) configs.push_back(bot.config);
+        core::BotPlayers bots(
+            configs, *world, base,
+            [&] { return std::make_unique<core::net::LoopbackLink>(network, core::net::Endpoint{2, next_port++}); },
+            core::BotSkill::preset("hard"));
+
+        // The hub's bots think 120 times a second; its server ticks at its own rate.
+        constexpr double step = 1.0 / 120;
+        double now = 0;
+        bool slow = false;
+        for (int ticks = 0; !result && now < shared.max_seconds; ++ticks) {
+            server.update(now);
+            bots.update(now);
+            now += step;
+            // Once a simulated second: past its wall-clock allowance, it's given up.
+            if (ticks % 120 == 0 &&
+                std::chrono::steady_clock::now() - wall_start > std::chrono::duration<double>(shared.max_wall_seconds)) {
+                slow = true;
+                break;
+            }
+        }
+        bots.disconnect();
+        out.sim_seconds = now;
+        if (!result) {
+            // Where it stood when time ran out: who was ahead, and by how much.
+            out.outcome = slow ? "slow" : "timeout";
+            if (const core::Conquest* match = server.match()) {
+                out.tickets = match->state().tickets;
+                out.scores = match->state().scores;
+            }
+        } else {
+            out.outcome = "finished";
+            out.winner = result->winner;
+            out.tickets = result->tickets;
+            out.scores = result->scores;
+            out.duration = result->duration;
+            out.captures = result->captures;
+            for (const core::PlayerResult& p : result->players) {
+                Participant part;
+                part.name = p.name;
+                part.team = p.team;
+                if (const auto it = by_name.find(p.name); it != by_name.end() && it->second->entry) {
+                    part.look = it->second->entry->look;
+                    part.gear_tier = it->second->entry->gear_tier;
+                }
+                part.kills = p.kills;
+                part.deaths = p.deaths;
+                part.captures = p.captures;
+                part.primary_weapon = p.primary_weapon;
+                part.weapon_kills = p.weapon_kills;
+                out.participants.push_back(std::move(part));
+            }
+        }
+    } catch (const std::exception& error) {
+        out.outcome = "error";
+        out.error = error.what();
+    }
+    out.wall_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall_start).count();
+    return out;
+}
+
+void record(Db& db, int64_t run, const Outcome& o) {
+    db.exec("BEGIN");
+    try {
+        db.run("INSERT INTO balance_matches (run_id, seed, ended_at, battlefield, map, mode, era, space, team1, team2,"
+               " team_size, outcome, winner, tickets1, tickets2, score1, score2, duration, captures, sim_seconds,"
+               " wall_seconds, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               {run, int64_t(o.seed), int64_t(std::time(nullptr)), o.battlefield, o.map, o.mode, o.era,
+                int64_t(o.space), o.teams[0], o.teams[1], int64_t(o.team_size), o.outcome, int64_t(o.winner),
+                o.tickets[0], o.tickets[1], o.scores[0], o.scores[1], o.duration, int64_t(o.captures), o.sim_seconds,
+                o.wall_seconds, o.error});
+        const int64_t match = db.last_id();
+        for (const Participant& p : o.participants) {
+            db.run("INSERT INTO balance_participants (match_id, name, team, look, gear_tier, kills, deaths, captures,"
+                   " primary_weapon, weapon_kills) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   {match, p.name, int64_t(p.team), p.look, p.gear_tier, int64_t(p.kills), int64_t(p.deaths),
+                    int64_t(p.captures), p.primary_weapon, core::encode_weapon_kills(p.weapon_kills)});
+        }
+        db.exec("COMMIT");
+    } catch (...) {
+        db.exec("ROLLBACK");
+        throw;
+    }
+}
+
+std::vector<std::string> split(const std::string& text, char by) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= text.size()) {
+        const size_t end = std::min(text.find(by, start), text.size());
+        if (end > start) out.push_back(text.substr(start, end - start));
+        start = end + 1;
+    }
+    return out;
+}
+
+int run_command(int argc, char** argv) {
+    std::string out_path, hub_path = "hubs/mos_eisley.ini", catalog_path = "items/swg_catalog.ini",
+                          bf2_items = "imported_assets/items", label;
+    int matches = 10, threads = std::max(1, int(std::thread::hardware_concurrency()) / 2), team_size = 0;
+    bool ground = true, space = true;
+    std::optional<std::set<core::GameMode>> modes;
+    std::vector<std::string> only;
+    uint64_t seed = uint64_t(std::time(nullptr));
+    double max_minutes = 60, max_wall_minutes = 30;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const bool has = i + 1 < argc;
+        if (arg == "--out" && has) out_path = argv[++i];
+        else if (arg == "--hub" && has) hub_path = argv[++i];
+        else if (arg == "--catalog" && has) catalog_path = argv[++i];
+        else if (arg == "--bf2-items" && has) bf2_items = argv[++i];
+        else if (arg == "--label" && has) label = argv[++i];
+        else if (arg == "--matches" && has) matches = std::atoi(argv[++i]);
+        else if (arg == "--threads" && has) threads = std::atoi(argv[++i]);
+        else if (arg == "--team-size" && has) team_size = std::atoi(argv[++i]);
+        else if (arg == "--seed" && has) seed = std::strtoull(argv[++i], nullptr, 10);
+        else if (arg == "--max-minutes" && has) max_minutes = std::atof(argv[++i]);
+        else if (arg == "--max-wall-minutes" && has) max_wall_minutes = std::atof(argv[++i]);
+        else if (arg == "--only" && has) only.push_back(argv[++i]);
+        else if (arg == "--ground") space = false;
+        else if (arg == "--space") ground = false;
+        else if (arg == "--modes" && has) {
+            modes.emplace();
+            for (const std::string& id : split(argv[++i], ',')) {
+                const auto mode = core::parse_game_mode(id);
+                if (!mode) {
+                    std::cerr << "unknown mode " << id << "\n";
+                    return usage();
+                }
+                modes->insert(*mode);
+            }
+        } else {
+            return usage();
+        }
+    }
+    if (out_path.empty() || matches < 1 || threads < 1 || team_size < 0 || team_size > 64 || max_minutes <= 0 || max_wall_minutes <= 0 ||
+        (!ground && !space)) {
+        return usage();
+    }
+    try {
+        Db db(out_path);
+        core::HubConfig hub = core::load_hub(hub_path);
+        core::ItemCatalog catalog;
+        catalog.load(catalog_path, bf2_items);
+        core::ProfessionBook professions;
+        core::SpecialistBook specialists;
+        Shared shared;
+        shared.roster = core::build_stock_bot_roster();
+        shared.catalog = &catalog;
+        if (std::filesystem::exists("professions/professions.ini")) {
+            professions.load("professions/professions.ini");
+            shared.professions = &professions;
+            if (std::filesystem::exists("professions/specialists.ini")) {
+                specialists.load("professions/specialists.ini");
+                shared.specialists = &specialists;
+            }
+        } else {
+            std::cout << "no professions/professions.ini here (run from the game folder): no perks in battle\n";
+        }
+        shared.team_size = team_size > 0 ? team_size : hub.team_size;
+        shared.team_size_forced = team_size > 0;
+        shared.max_seconds = max_minutes * 60;
+        shared.max_wall_seconds = max_wall_minutes * 60;
+
+        // Every battlefield and mode wanted, then that many rounds of them.
+        std::vector<Job> combos;
+        for (const core::HubBattlefield& bf : hub.battlefields) {
+            const bool is_space = bf.field.is_space();
+            if ((is_space && !space) || (!is_space && !ground)) continue;
+            const std::vector<core::GameMode> offered =
+                is_space ? std::vector<core::GameMode>{bf.field.mode} : bf.field.modes;
+            for (const core::GameMode mode : offered) {
+                if (modes && !modes->contains(mode)) continue;
+                const std::string id = core::battlefield_id(bf.id, mode);
+                if (!only.empty() && std::none_of(only.begin(), only.end(), [&](const std::string& text) {
+                        return id.find(text) != std::string::npos;
+                    })) {
+                    continue;
+                }
+                combos.push_back(Job{&bf, mode, 0, 0});
+            }
+        }
+        if (combos.empty()) {
+            std::cerr << "no battlefield and mode of " << hub_path << " is wanted\n";
+            return 1;
+        }
+        std::vector<Job> jobs;
+        std::mt19937_64 seeds(seed);
+        for (int round = 0; round < matches; ++round) {
+            for (Job job : combos) {
+                job.round = round;
+                job.seed = seeds();
+                jobs.push_back(job);
+            }
+        }
+        const std::string settings = std::format(
+            "hub={} matches={} threads={} team_size={} max_minutes={} max_wall_minutes={} ground={} space={} only={} "
+            "modes={}",
+            hub_path, matches, threads, team_size > 0 ? std::to_string(team_size) : "hub", max_minutes,
+            max_wall_minutes, ground, space,
+            [&] {
+                std::string s;
+                for (const auto& o : only) s += (s.empty() ? "" : ",") + o;
+                return s;
+            }(),
+            [&] {
+                std::string s;
+                if (modes) for (const auto m : *modes) s += (s.empty() ? "" : ",") + std::string(core::game_mode_id(m));
+                return s;
+            }());
+        db.run("INSERT INTO balance_runs (started_at, version, label, seed, settings) VALUES (?, ?, ?, ?, ?)",
+               {int64_t(std::time(nullptr)), std::string(core::version()), label, int64_t(seed), settings});
+        const int64_t run = db.last_id();
+        std::cout << std::format("run {} into {}: {} battlefield/mode pairs x {} = {} battles on {} threads, "
+                                 "{} bots a side (seed {})\n",
+                                 run, out_path, combos.size(), matches, jobs.size(), threads, shared.team_size, seed)
+                  << std::flush;
+
+        std::signal(SIGINT, [](int) { stop_requested = true; });
+        std::atomic<size_t> next_job = 0;
+        std::atomic<int> done = 0, failed = 0;
+        std::mutex db_mutex;
+        const auto start = std::chrono::steady_clock::now();
+        const auto worker = [&] {
+            WorldCache worlds;
+            for (;;) {
+                if (stop_requested) return;
+                const size_t index = next_job++;
+                if (index >= jobs.size()) return;
+                const Outcome o = play(jobs[index], shared, worlds);
+                std::lock_guard lock(db_mutex);
+                record(db, run, o);
+                const int n = ++done;
+                if (o.outcome == "error") ++failed;
+                const double elapsed =
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+                std::string what;
+                if (o.outcome == "finished") {
+                    what = std::format("{} {:.0f} - {:.0f} {}, {}", o.teams[0],
+                                       o.space || o.mode != "conquest" ? o.scores[0] : o.tickets[0],
+                                       o.space || o.mode != "conquest" ? o.scores[1] : o.tickets[1], o.teams[1],
+                                       o.winner < 0 ? std::string("draw") : o.teams[size_t(o.winner)] + " won");
+                } else {
+                    what = o.outcome + (o.error.empty() ? "" : ": " + o.error);
+                }
+                std::cout << std::format("[{}/{}] {} ({} {}): {}; {:.0f} s played in {:.0f} s; {:.0f} min so far\n",
+                                         n, jobs.size(), o.map, o.era, o.mode, what, o.sim_seconds, o.wall_seconds,
+                                         elapsed / 60)
+                          << std::flush;
+            }
+        };
+        std::vector<std::thread> pool;
+        for (int t = 0; t < std::min<int>(threads, int(jobs.size())); ++t) pool.emplace_back(worker);
+        for (auto& t : pool) t.join();
+        std::cout << std::format("run {}: {} battles recorded ({} errors){}; `swbfo_balance report {}` sums them up\n",
+                                 run, done.load(), failed.load(), stop_requested ? ", stopped early" : "", out_path);
+        return failed == done && done > 0 ? 1 : 0;
+    } catch (const std::exception& error) {
+        std::cerr << "swbfo_balance: " << error.what() << "\n";
+        return 1;
+    }
+}
+
+// --- The report ----------------------------------------------------------
+
+struct MatchRow {
+    int64_t id = 0;
+    std::string battlefield, map, mode, era, outcome;
+    bool space = false;
+    std::array<std::string, 2> teams;
+    int winner = -1;
+    std::array<double, 2> tickets{}, scores{};
+    double duration = 0;
+    std::vector<Participant> participants;
+};
+
+// A 95% Wilson interval on a proportion.
+std::pair<double, double> wilson(int wins, int n) {
+    if (n <= 0) return {0, 1};
+    constexpr double z = 1.959964;
+    const double p = double(wins) / n;
+    const double d = 1 + z * z / n;
+    const double c = (p + z * z / (2.0 * n)) / d;
+    const double h = z * std::sqrt(p * (1 - p) / n + z * z / (4.0 * n * n)) / d;
+    return {std::max(0.0, c - h), std::min(1.0, c + h)};
+}
+
+// Sides in the order the hub lists them, so a matchup always reads the same way round.
+int side_rank(const std::string& name) {
+    static const std::array<const char*, 4> order{"rebellion", "empire", "republic", "separatists"};
+    std::string lower;
+    for (const char c : name) lower += char(std::tolower(uint8_t(c)));
+    for (size_t i = 0; i < order.size(); ++i) {
+        if (lower.find(order[i]) != std::string::npos) return int(i);
+    }
+    return 99;
+}
+
+// Wins for the matchup's first side (A) and second (B).
+struct Tally {
+    int a = 0, b = 0, draws = 0;
+    double margin = 0;  // A's lead at the end, summed: tickets (conquest) or score
+    double duration = 0;
+    int n() const { return a + b + draws; }
+    void add(const MatchRow& m, bool flipped) {
+        const int win = m.winner < 0 ? -1 : (flipped ? 1 - m.winner : m.winner);
+        if (win < 0) ++draws;
+        else if (win == 0) ++a;
+        else ++b;
+        const bool by_tickets = !m.space && m.mode == "conquest";
+        const std::array<double, 2>& v = by_tickets ? m.tickets : m.scores;
+        margin += flipped ? v[1] - v[0] : v[0] - v[1];
+        duration += m.duration;
+    }
+    std::string line() const {
+        const int decisive = a + b;
+        const auto [lo, hi] = wilson(a, decisive);
+        const double rate = decisive > 0 ? double(a) / decisive : 0.5;
+        std::string verdict = "even";
+        if (decisive >= 1 && lo > 0.5) verdict = "favours A";
+        else if (decisive >= 1 && hi < 0.5) verdict = "favours B";
+        return std::format("{:4} battles  A {:5.1f}% [{:4.1f}-{:4.1f}]  {:3}-{:3}-{:2}  margin {:+6.1f}  {:4.0f} s  {}",
+                           n(), rate * 100, lo * 100, hi * 100, a, b, draws, n() ? margin / n() : 0.0,
+                           n() ? duration / n() : 0.0, verdict);
+    }
+};
+
+struct SideStats {
+    int bots = 0, kills = 0, deaths = 0;
+    double gear = 0;
+    std::map<std::string, std::array<int, 3>> looks;    // look -> fielded, kills, deaths
+    std::map<std::string, std::array<int, 2>> weapons;  // weapon -> kills, carried
+};
+
+int report_command(int argc, char** argv) {
+    if (argc < 3) return usage();
+    const std::string path = argv[2];
+    std::vector<int64_t> runs;
+    int min_battles = 5;
+    for (int i = 3; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--run" && i + 1 < argc) runs.push_back(std::atoll(argv[++i]));
+        else if (arg == "--min" && i + 1 < argc) min_battles = std::max(1, std::atoi(argv[++i]));
+        else return usage();
+    }
+    if (!std::filesystem::exists(path)) {
+        std::cerr << "swbfo_balance: no " << path << "\n";
+        return 1;
+    }
+    try {
+        Db db(path);
+        std::string where;
+        for (const int64_t r : runs) where += (where.empty() ? " WHERE run_id IN (" : ", ") + std::to_string(r);
+        if (!where.empty()) where += ")";
+        std::map<int64_t, MatchRow> matches;
+        int timeouts = 0, errors = 0, slows = 0;
+        std::map<std::string, int> slow_maps;
+        std::map<std::string, int> error_texts;
+        std::map<std::string, std::array<int, 3>> stalemates;  // map (mode) -> first side ahead, second, level
+        std::map<std::string, std::array<std::string, 2>> stalemate_sides;
+        double sim = 0, wall = 0;
+        db.query(("SELECT id, battlefield, map, mode, era, space, team1, team2, outcome, winner, tickets1, tickets2,"
+                  " score1, score2, duration, sim_seconds, wall_seconds, error FROM balance_matches" + where)
+                     .c_str(),
+                 {}, [&](sqlite3_stmt* s) {
+                     MatchRow m;
+                     m.id = sqlite3_column_int64(s, 0);
+                     m.battlefield = text_at(s, 1);
+                     m.map = text_at(s, 2);
+                     m.mode = text_at(s, 3);
+                     m.era = text_at(s, 4);
+                     m.space = sqlite3_column_int(s, 5) != 0;
+                     m.teams = {text_at(s, 6), text_at(s, 7)};
+                     m.outcome = text_at(s, 8);
+                     m.winner = sqlite3_column_int(s, 9);
+                     m.tickets = {sqlite3_column_double(s, 10), sqlite3_column_double(s, 11)};
+                     m.scores = {sqlite3_column_double(s, 12), sqlite3_column_double(s, 13)};
+                     m.duration = sqlite3_column_double(s, 14);
+                     sim += sqlite3_column_double(s, 15);
+                     wall += sqlite3_column_double(s, 16);
+                     if (m.outcome == "slow") {
+                         ++slows;
+                         ++slow_maps[std::format("{} ({})", m.map, m.mode)];
+                     }
+                     if (m.outcome == "timeout") {
+                         ++timeouts;
+                         // A stalemate, by map: how often, and who was ahead.
+                         const bool by_tickets = !m.space && m.mode == "conquest";
+                         const auto& v = by_tickets ? m.tickets : m.scores;
+                         const std::string key = std::format("{} ({})", m.map, m.mode);
+                         ++stalemates[key][v[0] > v[1] ? 0 : v[1] > v[0] ? 1 : 2];
+                         stalemate_sides[key] = m.teams;
+                     }
+                     if (m.outcome == "error") {
+                         ++errors;
+                         ++error_texts[m.battlefield + ": " + text_at(s, 17)];
+                     }
+                     if (m.outcome == "finished") matches[m.id] = std::move(m);
+                 });
+        db.query("SELECT match_id, team, look, gear_tier, kills, deaths, primary_weapon, weapon_kills"
+                 " FROM balance_participants",
+                 {}, [&](sqlite3_stmt* s) {
+                     const auto it = matches.find(sqlite3_column_int64(s, 0));
+                     if (it == matches.end()) return;
+                     Participant p;
+                     p.team = sqlite3_column_int(s, 1);
+                     p.look = text_at(s, 2);
+                     p.gear_tier = sqlite3_column_double(s, 3);
+                     p.kills = sqlite3_column_int(s, 4);
+                     p.deaths = sqlite3_column_int(s, 5);
+                     p.primary_weapon = text_at(s, 6);
+                     p.weapon_kills = core::decode_weapon_kills(text_at(s, 7));
+                     it->second.participants.push_back(std::move(p));
+                 });
+
+        std::cout << std::format("Balance report: {} battles finished, {} timed out, {} too slow, {} failed; {:.1f} h "
+                                 "played in {:.1f} h{}\n",
+                                 matches.size(), timeouts, slows, errors, sim / 3600, wall / 3600,
+                                 runs.empty() ? std::string(" (every run)") : "");
+        for (const auto& [text, n] : error_texts) std::cout << std::format("  failed x{}: {}\n", n, text);
+        if (!slow_maps.empty()) {
+            std::cout << "Too slow to play (the bots' thinking bogged down):\n";
+            for (const auto& [map, n] : slow_maps) std::cout << std::format("  {:<30} {:3} times\n", map, n);
+        }
+        if (!stalemates.empty()) {
+            std::cout << "Timed out (no winner in the time allowed), and who was ahead then:\n";
+            for (const auto& [map, t] : stalemates) {
+                const auto& sides = stalemate_sides[map];
+                std::cout << std::format("  {:<30} {:3} times: {} ahead {}, {} ahead {}, level {}\n", map,
+                                         t[0] + t[1] + t[2], sides[0], t[0], sides[1], t[1], t[2]);
+            }
+        }
+
+        // Matchups: each pair of sides, ground and space apart.
+        struct Matchup {
+            std::string a, b;
+            bool space = false;
+            Tally all;
+            std::map<std::string, Tally> modes;
+            std::map<std::string, Tally> maps;  // "map (mode)"
+            std::array<SideStats, 2> sides;
+            double gear_gap_a_wins = 0, gear_gap_b_wins = 0;  // A's average gear tier minus B's, summed
+        };
+        std::map<std::tuple<int, int, bool>, Matchup> matchups;
+        for (const auto& [id, m] : matches) {
+            const bool flipped = side_rank(m.teams[0]) > side_rank(m.teams[1]);
+            const std::string& a = m.teams[flipped ? 1 : 0];
+            const std::string& b = m.teams[flipped ? 0 : 1];
+            Matchup& mu = matchups[{side_rank(a), side_rank(b), m.space}];
+            mu.a = a;
+            mu.b = b;
+            mu.space = m.space;
+            mu.all.add(m, flipped);
+            mu.modes[m.mode].add(m, flipped);
+            mu.maps[std::format("{} ({})", m.map, m.mode)].add(m, flipped);
+            std::array<double, 2> gear{};
+            std::array<int, 2> count{};
+            for (const Participant& p : m.participants) {
+                if (p.team < 0 || p.team > 1) continue;
+                const size_t side = size_t(flipped ? 1 - p.team : p.team);
+                SideStats& s = mu.sides[side];
+                ++s.bots;
+                s.kills += p.kills;
+                s.deaths += p.deaths;
+                s.gear += p.gear_tier;
+                gear[side] += p.gear_tier;
+                ++count[side];
+                auto& look = s.looks[p.look.empty() ? "(none)" : p.look];
+                ++look[0];
+                look[1] += p.kills;
+                look[2] += p.deaths;
+                if (!p.primary_weapon.empty()) ++s.weapons[p.primary_weapon][1];
+                for (const auto& [weapon, kills] : p.weapon_kills) s.weapons[weapon][0] += kills;
+            }
+            if (count[0] > 0 && count[1] > 0 && m.winner >= 0) {
+                const double gap = gear[0] / count[0] - gear[1] / count[1];
+                const int win = flipped ? 1 - m.winner : m.winner;
+                (win == 0 ? mu.gear_gap_a_wins : mu.gear_gap_b_wins) += gap;
+            }
+        }
+        if (matchups.empty()) {
+            std::cout << "\nNo finished battles yet.\n";
+            return 0;
+        }
+        std::cout << "\nA's win rate is over decisive battles, with its 95% interval; \"even\" means the interval\n"
+                     "holds 50%. Margin: A's lead at the end in tickets (conquest) or score (other modes).\n";
+        for (const auto& [key, mu] : matchups) {
+            std::cout << std::format("\n=== {} (A) vs {} (B), {} ===\n", mu.a, mu.b, mu.space ? "space" : "ground");
+            std::cout << "  all           " << mu.all.line() << "\n";
+            for (const auto& [mode, t] : mu.modes) std::cout << std::format("  {:<13} {}\n", mode, t.line());
+            std::cout << "  by map:\n";
+            int hidden = 0;
+            for (const auto& [map, t] : mu.maps) {
+                if (t.n() < min_battles) {
+                    ++hidden;
+                    continue;
+                }
+                std::cout << std::format("    {:<30} {}\n", map, t.line());
+            }
+            if (hidden > 0) std::cout << std::format("    ({} more with under {} battles)\n", hidden, min_battles);
+            for (size_t side = 0; side < 2; ++side) {
+                const SideStats& s = mu.sides[side];
+                std::cout << std::format("  {} ({}): K/D {:.2f}, {:.2f} kills a bot a battle, gear tier {:.3f}\n",
+                                         side == 0 ? mu.a : mu.b, side == 0 ? "A" : "B",
+                                         s.deaths ? double(s.kills) / s.deaths : double(s.kills),
+                                         s.bots ? double(s.kills) / s.bots : 0.0, s.bots ? s.gear / s.bots : 0.0);
+                std::vector<std::pair<std::string, std::array<int, 3>>> looks(s.looks.begin(), s.looks.end());
+                std::sort(looks.begin(), looks.end(), [](const auto& x, const auto& y) { return x.second[0] > y.second[0]; });
+                std::cout << "    looks (fielded, K/D):";
+                for (size_t i = 0; i < looks.size(); ++i) {
+                    const auto& [look, v] = looks[i];
+                    std::cout << std::format("{}{} {} {:.2f}", i ? ", " : " ", look, v[0],
+                                             v[2] ? double(v[1]) / v[2] : double(v[1]));
+                }
+                std::vector<std::pair<std::string, std::array<int, 2>>> weapons(s.weapons.begin(), s.weapons.end());
+                std::sort(weapons.begin(), weapons.end(), [](const auto& x, const auto& y) { return x.second[0] > y.second[0]; });
+                std::cout << "\n    weapons and vehicles (kills, kills a carrier):";
+                for (size_t i = 0; i < weapons.size() && i < 20; ++i) {
+                    const auto& [weapon, v] = weapons[i];
+                    std::cout << std::format("{}{} {}", i ? ", " : " ", weapon, v[0]);
+                    if (v[1] > 0) std::cout << std::format(" ({:.2f})", double(v[0]) / v[1]);
+                }
+                std::cout << "\n";
+            }
+            if (mu.all.a > 0 && mu.all.b > 0) {
+                std::cout << std::format("  gear: A's tier minus B's averages {:+.4f} when A won, {:+.4f} when B won\n",
+                                         mu.gear_gap_a_wins / mu.all.a, mu.gear_gap_b_wins / mu.all.b);
+            }
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "swbfo_balance: " << error.what() << "\n";
+        return 1;
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "run") return run_command(argc, argv);
+    if (argc >= 2 && std::string(argv[1]) == "report") return report_command(argc, argv);
+    return usage();
+}

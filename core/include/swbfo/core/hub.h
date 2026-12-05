@@ -132,6 +132,24 @@ HubConfig load_hub(const std::filesystem::path& path);
 // Throws std::runtime_error if one isn't there.
 std::array<int, 2> teams_for_sides(const Battlefield& field, const std::array<std::string, 2>& sides);
 
+// One of a battle's stock bots, drafted from the roster.
+struct DraftedBot {
+    ClientConfig config;                     // `base`, named and on its team
+    const BotProfileEntry* entry = nullptr;  // null: its side has no roster (a plain "Bot n")
+    PlayerProfile profile;                   // its species and look (with an entry)
+    BotLoadouts loadouts;                    // built from its plans (with an entry)
+};
+
+// The stock bots that fill a battle's `count` empty places, as a hub drafts
+// them (the balance simulator too, so its battles have the same bots): each
+// to the side with fewer (`assigned`: soldiers there already), from its
+// side's roster starting somewhere at random, skipping names taken (players
+// there, or bots drafted before), its loadouts built with `catalog`.
+std::vector<DraftedBot> draft_battle_bots(const std::vector<BotProfileEntry>& roster, const Battlefield& field,
+                                          int count, std::array<int, 2> assigned, const ClientConfig& base,
+                                          const ItemCatalog* catalog, std::mt19937_64& random,
+                                          const std::function<bool(const std::string&)>& name_taken);
+
 // How a hub opens sockets for the battle servers it launches and their
 // bots: UDP on this machine, or in-memory links in tests.
 class HubNetwork {

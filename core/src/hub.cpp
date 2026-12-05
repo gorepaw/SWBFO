@@ -104,6 +104,61 @@ std::array<int, 2> teams_for_sides(const Battlefield& field, const std::array<st
     return teams;
 }
 
+std::vector<DraftedBot> draft_battle_bots(const std::vector<BotProfileEntry>& roster, const Battlefield& field,
+                                          int count, std::array<int, 2> assigned, const ClientConfig& base,
+                                          const ItemCatalog* catalog, std::mt19937_64& random,
+                                          const std::function<bool(const std::string&)>& name_taken) {
+    std::array<std::vector<const BotProfileEntry*>, 2> pools{
+        roster_for_faction(roster, field.teams[0].name),
+        roster_for_faction(roster, field.teams[1].name),
+    };
+    // Each battle from somewhere else in its sides' rosters: not the same
+    // first few bots every time.
+    std::array<size_t, 2> faction_cursor{};
+    for (size_t t = 0; t < pools.size(); ++t) {
+        if (!pools[t].empty()) faction_cursor[t] = size_t(random() % pools[t].size());
+    }
+    std::vector<DraftedBot> out;
+    out.reserve(size_t(std::max(0, count)));
+    for (int i = 0; i < count; ++i) {
+        const int team = assigned[0] <= assigned[1] ? 0 : 1;
+        ++assigned[size_t(team)];
+        DraftedBot bot;
+        bot.config = base;
+        bot.config.team = team;
+        const auto& pool = pools[size_t(team)];
+        if (!pool.empty()) {
+            const BotProfileEntry* picked = nullptr;
+            std::string chosen_name;
+            for (size_t attempt = 0; attempt < pool.size(); ++attempt) {
+                const BotProfileEntry* cand = pool[(faction_cursor[size_t(team)] + attempt) % pool.size()];
+                const bool name_used =
+                    (name_taken && name_taken(cand->name)) ||
+                    std::any_of(out.begin(), out.end(),
+                                [&](const DraftedBot& existing) { return existing.config.name == cand->name; });
+                if (!name_used) {
+                    picked = cand;
+                    chosen_name = cand->name;
+                    faction_cursor[size_t(team)] += attempt + 1;
+                    break;
+                }
+            }
+            if (picked == nullptr) {
+                picked = pool[faction_cursor[size_t(team)]++ % pool.size()];
+                chosen_name = std::format("{} #{}", picked->name, i + 1);
+            }
+            bot.config.name = std::move(chosen_name);
+            bot.entry = picked;
+            bot.profile = PlayerProfile{picked->species, picked->gender, picked->appearance};
+            bot.loadouts = build_bot_loadouts(*picked, catalog);
+        } else {
+            bot.config.name = std::format("Bot {}", i + 1);
+        }
+        out.push_back(std::move(bot));
+    }
+    return out;
+}
+
 HubConfig load_hub(const std::filesystem::path& path) {
     const Ini ini = load_hub_ini(path);
     const std::string where = path.string();
@@ -1245,54 +1300,19 @@ void Hub::start_battle(const QueueKey& key) {
     bot_config.server = network_.local(b->port);
     bot_config.battlefield = b->field.field;
     bot_config.ticket = b->bot_ticket;
-    std::array<int, 2> assigned = b->soldiers;
-    std::array<std::vector<const BotProfileEntry*>, 2> pools{
-        roster_for_faction(bot_roster_, b->field.field.teams[0].name),
-        roster_for_faction(bot_roster_, b->field.field.teams[1].name),
-    };
-    // Each battle from somewhere else in its sides' rosters: not the same
-    // first few bots every time.
-    std::array<size_t, 2> faction_cursor{};
-    for (size_t t = 0; t < pools.size(); ++t) {
-        if (!pools[t].empty()) faction_cursor[t] = size_t(random_() % pools[t].size());
-    }
+    std::vector<DraftedBot> drafted =
+        draft_battle_bots(bot_roster_, b->field.field, bots, b->soldiers, bot_config, server_.catalog(), random_,
+                          [b](const std::string& name) { return b->profiles.contains(name); });
     std::vector<ClientConfig> bot_configs;
-    bot_configs.reserve(size_t(bots));
-    for (int i = 0; i < bots; ++i) {
-        const int team = assigned[0] <= assigned[1] ? 0 : 1;
-        ++assigned[size_t(team)];
-        ClientConfig cfg = bot_config;
-        cfg.team = team;
-        const auto& pool = pools[size_t(team)];
-        if (!pool.empty()) {
-            const BotProfileEntry* picked = nullptr;
-            std::string chosen_name;
-            for (size_t attempt = 0; attempt < pool.size(); ++attempt) {
-                const BotProfileEntry* cand = pool[(faction_cursor[size_t(team)] + attempt) % pool.size()];
-                const bool name_used =
-                    b->profiles.contains(cand->name) ||
-                    std::any_of(bot_configs.begin(), bot_configs.end(),
-                                [&](const ClientConfig& existing) { return existing.name == cand->name; });
-                if (!name_used) {
-                    picked = cand;
-                    chosen_name = cand->name;
-                    faction_cursor[size_t(team)] += attempt + 1;
-                    break;
-                }
-            }
-            if (picked == nullptr) {
-                picked = pool[faction_cursor[size_t(team)]++ % pool.size()];
-                chosen_name = std::format("{} #{}", picked->name, i + 1);
-            }
-            cfg.name = std::move(chosen_name);
-            b->profiles[cfg.name] = PlayerProfile{picked->species, picked->gender, picked->appearance};
-            BotLoadouts built = build_bot_loadouts(*picked, server_.catalog());
-            b->player_loadouts[cfg.name] = std::move(built.loadouts);
-            b->player_worn[cfg.name] = std::move(built.worn);
-        } else {
-            cfg.name = std::format("Bot {}", i + 1);
+    bot_configs.reserve(drafted.size());
+    for (DraftedBot& bot : drafted) {
+        if (bot.entry != nullptr) {
+            const std::string& name = bot.config.name;
+            b->profiles[name] = bot.profile;
+            b->player_loadouts[name] = std::move(bot.loadouts.loadouts);
+            b->player_worn[name] = std::move(bot.loadouts.worn);
         }
-        bot_configs.push_back(std::move(cfg));
+        bot_configs.push_back(std::move(bot.config));
     }
     b->bots = std::make_unique<BotPlayers>(bot_configs, world, bot_config, [this] { return network_.open_client(); },
                                            config_.bot_skill);

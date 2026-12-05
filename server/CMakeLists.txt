@@ -15,3 +15,8 @@ swbfo_target_warnings(swbfo_probe)
 add_executable(swbfo_hub_audit hub_audit.cpp)
 target_link_libraries(swbfo_hub_audit PRIVATE swbfo_core)
 swbfo_target_warnings(swbfo_hub_audit)
+
+# Faction balance: whole bot battles on a simulated clock, into a database of their own.
+add_executable(swbfo_balance balance.cpp)
+target_link_libraries(swbfo_balance PRIVATE swbfo_core swbfo::sqlite3)
+swbfo_target_warnings(swbfo_balance)
