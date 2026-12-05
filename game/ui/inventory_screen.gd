@@ -463,7 +463,10 @@ func _paint_paperdoll(box: Rect2) -> void:
 				roundi(float(st.get("mitigation_ballistic", 0)) * 100),
 				roundi(float(st.get("mitigation_explosive", 0)) * 100)],
 				Vector2(x, stats_y + 18 * u), "Left", DIM)
-	text("gamefont_tiny", "Drag items onto slots (or double-click). Right-click or [x] unequips. Cosmetic Override: worn only for its look.",
+	# Two lines: as one it ran past the panel's right edge.
+	text("gamefont_tiny", "Drag items onto slots (or double-click). Right-click or [x] unequips.",
+			Vector2(x, box.end.y - 42 * u), "Left", DIM)
+	text("gamefont_tiny", "Cosmetic Override: worn only for its look.",
 			Vector2(x, box.end.y - 24 * u), "Left", DIM)
 
 
