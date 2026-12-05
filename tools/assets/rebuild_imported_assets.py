@@ -352,6 +352,8 @@ def required_paths():
         for n, ln in enumerate(open(f, encoding="utf-8", errors="replace"), 1):
             m = re.match(r"^Model\s*=\s*(.+?)\s*$", ln)
             for model in (m.group(1).split(",") if m else []):
+                if model.strip() == "none":  # no model: worn on the wrist, nothing in the hands
+                    continue
                 for g in (["m", "f"] if "{g}" in model else [""]):
                     need(os.path.join(OUT, model.strip().replace("{g}", g)), "%s:%d" % (f, n))
     for f in glob.glob(os.path.join("game", "battlefields", "*.ini")):
