@@ -116,7 +116,7 @@ func _next() -> void:
 	if shot == "quests":
 		_sample_quest_hud()
 	_hub.tracker = {"title": "Pests at the Gate", "step": "Kill kreetles", "progress": "2/5", "distance": "540 m",
-			"log_key": "L"} if shot == "quests" else {}
+			"log_key": "L", "line": "starter"} if shot == "quests" else {}
 	_hub.waypoint = {"at": Vector2(1215, 300), "onscreen": false, "angle": -0.35, "distance": "540 m"} \
 			if shot == "quests" else {}
 	_hub.info = {"credits": 1240, "fp": 125, "xp": 860, "loadout_name": "Standard Issue", "inv_key": "I"} \
@@ -252,21 +252,22 @@ func _sample_screens() -> void:
 			"unsafe, then take a ledger from one of the enforcers.",
 			"steps": ["Thin out the Valarian Syndicate", "Take a shipping ledger from a Valarian enforcer",
 					"Bring the ledger to Teska Vo"], "step": 0, "count": 0, "needed": 4,
-			"credits": 450, "experience": 200, "faction_points": 0, "items": [], "mission": false}
+			"credits": 450, "experience": 200, "faction_points": 0, "items": [], "mission": false, "line": "legacy"}
 	var pests := {"id": "pests_at_the_gate", "title": "Pests at the Gate", "giver": "Corporal Dask",
 			"summary": "Worrts and kreetles have been chewing through the moisture lines outside the city. The " +
 			"garrison won't spend troopers on vermin, so Corporal Dask will spend credits on you instead.",
 			"steps": ["Kill lesser desert worrts", "Kill kreetles"], "step": 1, "count": 2, "needed": 5,
 			"waypoint": Vector3(-3980, 0, -4750), "credits": 300, "experience": 150, "faction_points": 25,
-			"items": [], "mission": false}
+			"items": [], "mission": false, "line": "starter"}
 	var mission := {"id": "mission:lair:7", "title": "Destroy: Cu Pa Lair", "giver": "Mission Terminal",
 			"summary": "A lair of Cu Pas has been reported 890 m east of the city. Clear it out: all 4 of them.",
 			"steps": ["Travel to the lair (890 m east)"], "step": 0, "count": 0, "needed": 0,
 			"waypoint": Vector3(-4380, 0, -4780), "credits": 462, "experience": 120, "faction_points": 0,
 			"items": [], "mission": true}
 	_quests.offers = [ledger]
-	_quests.active = [pests, mission]
+	_quests.active = [pests, ledger, mission]
 	_quests.completed = ["A Stranger in Mos Eisley"]
+	_quests.completed_lines = PackedStringArray(["starter"])
 	_quests.tracked = "pests_at_the_gate"
 	_quests.player_position = Vector3(-3500, 0, -4800)
 

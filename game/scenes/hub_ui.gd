@@ -13,6 +13,7 @@ const LootScreen = preload("res://ui/loot_screen.gd")
 const VendorScreen = preload("res://ui/vendor_screen.gd")
 const HubHud = preload("res://ui/hub_hud.gd")
 const QuestScreen = preload("res://ui/quest_screen.gd")
+const QuestLines = preload("res://ui/quest_lines.gd")
 const ProfessionScreen = preload("res://ui/profession_screen.gd")
 const WorkbenchScreen = preload("res://ui/workbench_screen.gd")
 const WorldMapScreen = preload("res://ui/world_map_screen.gd")
@@ -461,6 +462,7 @@ func try_open_terminal(client: Object) -> bool:
 			return false
 	if _terminal_screen != null and aimed == "recruiter":
 		_terminal_screen.visible = true
+		_report_opened(client, "war_terminal")
 		return true
 	var qm: Dictionary = picks["qm"] if aimed == "qm" else {}
 	if _qm_screen != null and not qm.is_empty():
@@ -477,6 +479,12 @@ func try_open_terminal(client: Object) -> bool:
 	if not service.is_empty():
 		match str(service["kind"]):
 			"trainer":
+				# A trainer with Getting Started work for you offers it first;
+				# the next press, the training (as a turn-in comes first above).
+				if _quest_screen != null and not person.is_empty() \
+						and _giver_state(client.get_quests(), str(service["name"])) == GIVER_READY:
+					_await_offers(client, str(service["name"]))
+					return true
 				if _trainer_screen != null:
 					_sync_screen_data(client)
 					_trained_by = str(service["name"])
@@ -513,6 +521,7 @@ func try_open_terminal(client: Object) -> bool:
 					return true
 				if _info_screen != null:
 					_info_screen.open_terminal(str(service["kind"]), str(service["name"]), str(service.get("detail", "")))
+					_report_opened(client, str(service["kind"]))
 					return true
 			"travel", "starport":
 				if _travel_screen != null:
@@ -664,6 +673,13 @@ func _await_offers(client: Object, from: String) -> void:
 	_quest_screen.open_offers(from)
 
 
+# Tells the server a screen was opened, for Getting Started's "open the
+# map" steps (it counts only the screens it knows).
+static func _report_opened(client: Object, screen: String) -> void:
+	if client != null and client.has_method("report_screen_opened"):
+		client.report_screen_opened(screen)
+
+
 # Opens or closes the quest log; true if it's open now.
 func toggle_quest_log(client: Object) -> bool:
 	if _quest_screen == null or client == null or not client.is_spawned():
@@ -674,6 +690,7 @@ func toggle_quest_log(client: Object) -> bool:
 	close_all_screens()
 	_sync_quests(client)
 	_quest_screen.open_log()
+	_report_opened(client, "log")
 	return true
 
 
@@ -687,6 +704,7 @@ func toggle_professions(client: Object) -> bool:
 	close_all_screens()
 	_sync_screen_data(client)
 	_profession_screen.open_screen()
+	_report_opened(client, "professions")
 	return true
 
 
@@ -700,6 +718,7 @@ func toggle_inventory(client: Object) -> bool:
 	_inv_client = client
 	_sync_screen_data(client)
 	_inv_screen.open_screen()
+	_report_opened(client, "inventory")
 	return true
 
 
@@ -722,6 +741,7 @@ func toggle_map(client: Object) -> bool:
 	_map_screen.waypoint = {"position": quest["waypoint"], "name": str(quest.get("title", ""))} \
 			if quest.has("waypoint") else {}
 	_map_screen.open_map()
+	_report_opened(client, "map")
 	return true
 
 
@@ -744,7 +764,7 @@ func map_places(client: Object) -> Array:
 		if bool(npc.get("giver", false)):
 			var state := _giver_state(quests, str(npc["name"]))
 			if state != GIVER_DONE:
-				var c := GIVER_TURNIN_COLOR if state == GIVER_TURNIN else (WorldMapScreen.QUEST if state == GIVER_READY else GIVER_WAITING_COLOR)
+				var c := _giver_color(quests, str(npc["name"]), state, WorldMapScreen.QUEST)
 				out.append({"position": npc["position"], "name": str(npc["name"]), "kind": "quest", "color": c})
 	for wb: Dictionary in client.get_workbenches():
 		out.append({"position": wb["position"], "name": str(wb["name"]), "kind": "craft", "color": WorldMapScreen.CRAFT})
@@ -1199,6 +1219,7 @@ func _sync_quests(client: Object) -> Dictionary:
 	if _quest_screen != null:
 		_quest_screen.active = active
 		_quest_screen.completed = quests.get("completed", [])
+		_quest_screen.completed_lines = quests.get("completed_lines", PackedStringArray())
 		_quest_screen.reputation = client.get_reputation()
 		_quest_screen.tracked = _tracked
 		_quest_screen.player_position = client.get_presented()["position"]
@@ -1248,7 +1269,7 @@ func radar_markers(client: Object) -> Array:
 			var state := _giver_state(quests, str(npc["name"]))
 			if state != GIVER_DONE:
 				var at: Vector3 = npc["position"]
-				var c := GIVER_TURNIN_COLOR if state == GIVER_TURNIN else (GIVER_COLOR if state == GIVER_READY else GIVER_WAITING_COLOR)
+				var c := _giver_color(quests, str(npc["name"]), state, GIVER_COLOR)
 				out.append({"position": Vector2(at.x, at.z), "kind": "giver", "color": c})
 	for t: Dictionary in client.get_mission_terminals():
 		var at: Vector3 = t["position"]
@@ -1301,7 +1322,7 @@ func _update_quest_hud(client: Object) -> void:
 		timer = {"text": clock_text(float(quest["time_left"])), "urgent": float(quest["time_left"]) < 30.0}
 	elif float(quest.get("time_limit", 0.0)) > 0.0:
 		timer = {"text": "%s limit" % clock_text(float(quest["time_limit"])), "urgent": false}
-	_hub_hud.tracker = {"title": str(quest.get("title", "")), "step": step_text,
+	_hub_hud.tracker = {"title": str(quest.get("title", "")), "step": step_text, "line": str(quest.get("line", "")),
 			"progress": progress, "distance": distance, "log_key": _key_name("quest_log"), "timer": timer}
 	_hub_hud.waypoint = waypoint
 
@@ -1763,7 +1784,7 @@ func _update_place_holograms(client: Object, delta: float) -> void:
 			var template := str(by_entity.get(int(npc["entity"]), by_name.get(str(npc["name"]), "")))
 			var side := side_of_template(template)
 			var icon := "quest" if state == GIVER_TURNIN else (side if side != "neutral" else "quest")
-			var color := GIVER_TURNIN_COLOR if state == GIVER_TURNIN else (GIVER_COLOR if state == GIVER_READY else GIVER_WAITING_COLOR)
+			var color := _giver_color(quests, str(npc["name"]), state, GIVER_COLOR)
 			_place_hologram("giver:" + str(npc["name"]), npc["position"], icon, color, seen)
 	for key: String in _holo_anchors.keys():
 		if not seen.has(key):
@@ -1788,6 +1809,19 @@ func _giver_state(quests: Dictionary, giver: String) -> int:
 	if (quests.get("waiting_givers", PackedStringArray()) as PackedStringArray).has(giver):
 		return GIVER_WAITING
 	return GIVER_DONE
+
+
+# A giver's marker color for its state: a turn-in's orange; work for you in
+# `ready` (a Getting Started giver's in its line's cyan); work later grey (a
+# Getting Started giver's a greyed cyan).
+func _giver_color(quests: Dictionary, giver: String, state: int, ready: Color) -> Color:
+	if state == GIVER_TURNIN:
+		return GIVER_TURNIN_COLOR
+	var line := str((quests.get("giver_lines", {}) as Dictionary).get(giver, ""))
+	if line == "starter":
+		var tint := QuestLines.tint_of(line)
+		return tint if state == GIVER_READY else GIVER_WAITING_COLOR.lerp(tint, 0.45)
+	return ready if state == GIVER_READY else GIVER_WAITING_COLOR
 
 
 # A hologram's height over `at` to stand `margin` m over the top of the

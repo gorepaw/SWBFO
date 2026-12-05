@@ -680,6 +680,7 @@ godot::Dictionary quest_dictionary(const core::net::QuestInfo& q, double age = 0
     }
     out["items"] = items;
     out["mission"] = q.mission;
+    out["line"] = godot::String::utf8(q.line.c_str());  // "legacy", "starter" or "": the questline's emblem
     out["level"] = int64_t(q.level);
     out["step_npc"] = godot::String::utf8(q.step_npc.c_str());
     godot::PackedStringArray targets;
@@ -1360,6 +1361,20 @@ godot::Dictionary SwbfoClient::get_quests() const {
     godot::PackedStringArray waiting;
     for (const std::string& giver : sync.waiting_givers) waiting.push_back(godot::String::utf8(giver.c_str()));
     out["waiting_givers"] = waiting;
+    // Each completed quest's questline (as "completed"), and each giver's
+    // (ready or waiting): their emblem and marker color.
+    godot::PackedStringArray completed_lines;
+    for (const std::string& line : sync.completed_lines) completed_lines.push_back(godot::String::utf8(line.c_str()));
+    out["completed_lines"] = completed_lines;
+    godot::Dictionary giver_lines;
+    for (size_t i = 0; i < sync.ready_givers.size() && i < sync.ready_lines.size(); ++i) {
+        giver_lines[godot::String::utf8(sync.ready_givers[i].c_str())] = godot::String::utf8(sync.ready_lines[i].c_str());
+    }
+    for (size_t i = 0; i < sync.waiting_givers.size() && i < sync.waiting_lines.size(); ++i) {
+        giver_lines[godot::String::utf8(sync.waiting_givers[i].c_str())] =
+            godot::String::utf8(sync.waiting_lines[i].c_str());
+    }
+    out["giver_lines"] = giver_lines;
     return out;
 }
 
@@ -1385,6 +1400,11 @@ void SwbfoClient::choose_reward(const godot::String& quest_id, int64_t index) {
     if (client()) {
         client()->choose_reward(to_std(quest_id), int(index));
     }
+}
+
+// A screen the player opened, for quests' "open" steps (Getting Started).
+void SwbfoClient::report_screen_opened(const godot::String& screen) {
+    if (client()) client()->report_screen_opened(to_std(screen));
 }
 
 void SwbfoClient::skip_quest_step(const godot::String& quest_id) {
@@ -2449,6 +2469,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("take_comms"), &SwbfoClient::take_comms);
     ClassDB::bind_method(D_METHOD("choose_reward", "quest_id", "index"), &SwbfoClient::choose_reward);
     ClassDB::bind_method(D_METHOD("skip_quest_step", "quest_id"), &SwbfoClient::skip_quest_step);
+    ClassDB::bind_method(D_METHOD("report_screen_opened", "screen"), &SwbfoClient::report_screen_opened);
     ClassDB::bind_method(D_METHOD("use_mission_terminal", "index"), &SwbfoClient::use_mission_terminal);
     ClassDB::bind_method(D_METHOD("accept_quest", "id"), &SwbfoClient::accept_quest);
     ClassDB::bind_method(D_METHOD("abandon_quest", "id"), &SwbfoClient::abandon_quest);

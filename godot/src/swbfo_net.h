@@ -258,6 +258,7 @@ public:
     void apply_quest_item(const godot::String& quest_id, int64_t entity);
     void choose_reward(const godot::String& quest_id, int64_t index);
     void skip_quest_step(const godot::String& quest_id);
+    void report_screen_opened(const godot::String& screen);
     // The comm messages heard since the last call: [{quest_id, from, text}].
     godot::Array take_comms();
     void use_mission_terminal(int64_t index);

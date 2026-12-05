@@ -536,6 +536,8 @@ func handle_input(event: InputEvent, client: Object, camera: Camera3D, spawn_loa
 		if _datapad != null:
 			_fill_datapad(client)
 			_datapad.open_datapad()
+			if client.has_method("report_screen_opened"):
+				client.report_screen_opened("datapad")
 			screen_opened.emit()
 		return true
 	if pressed.call("beacon_spawn") and _beacon_ready(client):
@@ -578,6 +580,8 @@ func handle_input(event: InputEvent, client: Object, camera: Camera3D, spawn_loa
 		if not at.is_empty():
 			_fill_bazaar(client)
 			_bazaar.open_bazaar(str(at.get("detail", at.get("name", "Galactic Bazaar"))))
+			if client.has_method("report_screen_opened"):
+				client.report_screen_opened("bazaar")
 			screen_opened.emit()
 			return true
 	return false

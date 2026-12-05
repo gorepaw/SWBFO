@@ -845,7 +845,20 @@ private:
     // to Salvaging), and the harvest missions it counts toward.
     void harvest_remains(Client& client, uint32_t npc_entity, const std::string& name, bool salvage);
     void update_extractions(double now);
-    void quest_event(Client& client, const std::string& name);
+    // An event for the client's quests (QuestBook::on_event): `detail` says
+    // what it was about (a profession's id, an item's kind), for steps with a Detail.
+    void quest_event(Client& client, const std::string& name, const std::string& detail = {});
+    // A loadout saved: "equip" with what it holds (each weapon's and armor
+    // piece's profession, "weapon", "armor", "shield"; "unarmored" without
+    // armor), and "override" if it sets a look over its gear.
+    void loadout_quest_events(Client& client, const CharacterLoadout& saved);
+    std::string loadout_tags(const Client& client, const CharacterLoadout& saved) const;
+    // Steps already done by what the character is: a learn step's perk known,
+    // an equip step's gear worn. Run after the journal changes.
+    void settle_quest_steps(Client& client);
+    int settle_depth_ = 0;
+    // A mission terminal's kind (general, artisan, scout, ...) by its name.
+    std::string terminal_kind_of(const std::string& name) const;
     // Service points (server_services.cpp): trainers, the bank, clinics and cloning terminals.
     void handle_service_request(Client& client, const net::ServiceRequest& request);
     // Sabacc at the casinos' tables (server_sabacc.cpp): a player's moves

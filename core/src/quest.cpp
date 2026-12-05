@@ -223,6 +223,11 @@ void QuestBook::load(const std::filesystem::path& path) {
             def.repeatable = s.number("Repeatable", 0) != 0;
             def.level = std::clamp(int(s.number("Level", 1)), 1, 100);
             def.planet = normalize_planet(s.get("Planet").value_or(""));
+            def.line = s.get("Line").value_or("");
+            for (char& c : def.line) c = char(std::tolower(uint8_t(c)));
+            if (!def.line.empty() && def.line != "legacy" && def.line != "starter") {
+                throw std::runtime_error(where + ": " + def.id + ": Line is legacy or starter");
+            }
             for (const auto& [key, value] : s.values) {
                 if (same_ci(key, "Requires")) {
                     for (std::string& id : split_list(value)) def.prerequisites.push_back(std::move(id));
@@ -278,6 +283,7 @@ void QuestBook::load(const std::filesystem::path& path) {
             step.kind = *parsed;
             step.text = s.get("Text").value_or("");
             step.target = s.get("Target").value_or(s.get("Item").value_or(""));
+            step.detail = s.get("Detail").value_or("");
             step.npc = s.get("Npc").value_or("");
             step.count = std::max(1, int(s.number("Count", 1)));
             step.drop_from = s.get("DropFrom").value_or("");
@@ -573,12 +579,20 @@ bool QuestBook::open_to(const QuestDef& def, const std::vector<QuestProgress>& j
 
 bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal) const {
     if (!open_to(def, journal)) return false;
-    int active = 0, missions = 0;
+    // Getting Started quests have a pool of their own: they never fill the
+    // journal against the rest, nor the rest against them.
+    int active = 0, missions = 0, starter = 0;
     for (const QuestProgress& p : journal) {
         if (p.done) continue;
+        const QuestDef* other = find(p.id);
+        if (other != nullptr && other->line == "starter") {
+            ++starter;
+            continue;
+        }
         ++active;
         missions += p.id.starts_with("mission:") ? 1 : 0;
     }
+    if (def.line == "starter") return starter < max_active_starter;
     return active < max_active_quests && (!def.mission || missions < max_active_missions);
 }
 
@@ -590,6 +604,16 @@ bool QuestBook::has_work_left(std::string_view giver, const std::vector<QuestPro
         if (p == nullptr || !p->done || def.repeatable) return true;
     }
     return false;
+}
+
+std::string QuestBook::giver_line(std::string_view giver, const std::vector<QuestProgress>& journal) const {
+    for (const QuestDef& def : quests_) {
+        if (!local(def) || !same_ci(def.giver, giver)) continue;
+        const QuestProgress* p = find_progress(journal, def.id);
+        if (p == nullptr && ruled_out(def, journal)) continue;
+        if (p == nullptr || !p->done || def.repeatable) return def.line;
+    }
+    return {};
 }
 
 std::vector<std::string> QuestBook::target_names(std::string_view target) const {
@@ -675,9 +699,21 @@ std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestP
                        : std::format("{} has work for you after {} ({}).", name, first->title, first->giver);
         }
     }
-    int active = 0;
-    for (const QuestProgress& p : journal) active += p.done ? 0 : 1;
-    if (active >= max_active_quests) {
+    int active = 0, starter = 0;
+    for (const QuestProgress& p : journal) {
+        if (p.done) continue;
+        const QuestDef* other = find(p.id);
+        (other != nullptr && other->line == "starter" ? starter : active) += 1;
+    }
+    bool offers_starter = false, offers_other = false;
+    for (const QuestDef& def : quests_) {
+        if (!local(def) || !same_ci(def.giver, giver) || !open_to(def, journal)) continue;
+        (def.line == "starter" ? offers_starter : offers_other) = true;
+    }
+    if (offers_starter && starter >= max_active_starter) {
+        return std::format("You're on {} Getting Started quests already: finish one first.", max_active_starter);
+    }
+    if (offers_other && active >= max_active_quests) {
         return std::format("Your journal is full ({} quests).", max_active_quests);
     }
     return std::format("{} has no more work for you.", name);
@@ -776,6 +812,21 @@ void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffec
 
 namespace {
 
+// Whether an event's detail (tags, comma-separated: "pistols,weaponsmith,
+// wp_pistol_d18") has a step's Detail among them.
+bool detail_matches(std::string_view wanted, std::string_view tags) {
+    for (size_t at = 0; at <= tags.size();) {
+        size_t end = tags.find(',', at);
+        if (end == std::string_view::npos) end = tags.size();
+        std::string_view tag = tags.substr(at, end - at);
+        while (!tag.empty() && tag.front() == ' ') tag.remove_prefix(1);
+        while (!tag.empty() && tag.back() == ' ') tag.remove_suffix(1);
+        if (same_ci(tag, wanted)) return true;
+        at = end + 1;
+    }
+    return false;
+}
+
 // Drops finished missions and repeatable quests: nothing to keep them for.
 // A finished quest this book doesn't know (another planet's) is kept: it's
 // still somebody's prerequisite there.
@@ -815,13 +866,15 @@ QuestEffects QuestBook::on_kill(std::vector<QuestProgress>& journal, const KillT
     return effects;
 }
 
-QuestEffects QuestBook::on_event(std::vector<QuestProgress>& journal, std::string_view name) const {
+QuestEffects QuestBook::on_event(std::vector<QuestProgress>& journal, std::string_view name,
+                                 std::string_view detail) const {
     QuestEffects effects;
     for (QuestProgress& p : journal) {
         const QuestDef* def = p.done ? nullptr : find(p.id);
         if (def == nullptr || p.step >= int(def->steps.size())) continue;
         const QuestStep& step = def->steps[size_t(p.step)];
         if (step.kind != QuestStepKind::event || !same_ci(step.target, name) || !here(step)) continue;
+        if (!step.detail.empty() && !detail_matches(step.detail, detail)) continue;
         ++p.count;
         effects.changed = true;
         if (p.count >= step.count) {

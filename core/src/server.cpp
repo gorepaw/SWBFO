@@ -948,6 +948,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         if (on_queue && !client->transfer && (queue->team < 0 || (client->life == Life::alive && terminal))) {
             const uint8_t kind = terminal ? uint8_t(terminal->kind) : uint8_t(net::Recruiter::ground);
             on_queue(client->entity, queue->team, queue->mode, kind);
+            if (queue->team >= 0) {
+                quest_event(*client, "queue", kind == uint8_t(net::Recruiter::space) ? "space" : "ground");
+            }
         }
     } else if (const auto* ack = std::get_if<net::InventoryAck>(&message)) {
         if (ack->revision == client->inventory_rev) {
@@ -1064,6 +1067,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 client->health = std::min(client->health, client->stats.max_health);
                 reset_loadout(client->state, loadout_of(*client), client->stats);
             }
+            loadout_quest_events(*client, clean);
         }
     } else if (const auto* sw = std::get_if<net::SwitchLoadoutRequest>(&message)) {
         if (!conquest_ && client->life == Life::alive && sw->slot < client->custom_loadouts.size() &&
@@ -1139,6 +1143,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                             ++client->inventory_rev;
                             client->last_sync_tick = 0;
                             notify(client->entity, std::format("Purchased {} (-{} FP)", def->display_name, fp_cost));
+                            quest_event(*client, "buy", "quartermaster," + normalize_faction(matched_qm->faction) +
+                                                            "," + def->id);
                         }
                     }
                 } else if (!buy->use_faction_points && near_gear_vendor &&
@@ -1157,6 +1163,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                     notify(client->entity, def->kind == ItemKind::ammo
                                                ? std::format("Purchased {} x{} (-{} Cr)", def->display_name, qty, cost)
                                                : std::format("Purchased {} (-{} Cr)", def->display_name, cost));
+                    quest_event(*client, "buy",
+                                std::string(def->kind == ItemKind::vehicle ? "garage" : "gear_vendor") + "," + def->id);
                 }
             }
         }
@@ -1217,6 +1225,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                     } else {
                         notify(client->entity, std::format("Looted {} item(s)", taken.size()));
                     }
+                    quest_event(*client, "loot");
                 }
                 if (cit->items.empty() && (cit->harvested || config_.crafting == nullptr)) {
                     corpse_loots_.erase(cit);
@@ -1252,6 +1261,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                         ++client->inventory_rev;
                         client->last_sync_tick = 0;
                         notify(client->entity, std::format("Sold {} junk item(s) for {} Cr", sold_count, total_cr));
+                        quest_event(*client, "sell", "junk_dealer");
                     }
                 } else if (sell->item_id != 0) {
                     const auto it = std::find_if(client->items.begin(), client->items.end(),
@@ -1276,6 +1286,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                             client->health = std::min(client->health, client->stats.max_health);
                             reset_loadout(client->state, loadout_of(*client), client->stats);
                             notify(client->entity, std::format("Sold {} for {} Cr", def->display_name, paid));
+                            quest_event(*client, "sell", "junk_dealer");
                         }
                     }
                 }
@@ -1318,6 +1329,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                         notify(client->entity, std::format("Used {} (+{} HP{})", def->display_name,
                                                            int(std::round(client->health - before)),
                                                            is_meal(*def) ? ", Well Fed" : ""));
+                        quest_event(*client, "eat", def->id + (is_meal(*def) ? ",meal" : ""));
                     }
                 }
             }
@@ -1723,6 +1735,7 @@ void GameServer::step() {
                             }
                         }
                         notify(client.entity, "Switched to " + loadout_of(client).name);
+                        quest_event(client, "loadout");
                     }
                 }
             }
@@ -3520,6 +3533,8 @@ void GameServer::damage_target(RangeTarget& target, double raw, DamageType, uint
         target.alive = false;
         target.respawn_timer = target.respawn_time;
         events_.push_back({net::CombatEvent::kill, attacker, target.entity, 0});
+        // A practice target knocked down: "range", with the weapon's profession.
+        if (Client* shooter = find(attacker)) quest_event(*shooter, "range", held_profession(*shooter));
     }
 }
 

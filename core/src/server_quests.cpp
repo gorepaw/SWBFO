@@ -1,6 +1,7 @@
 // GameServer's quests: the journal each character keeps, what advances it
 // (kills, places, talking, carrying), and the quest log clients are sent.
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <format>
@@ -18,6 +19,12 @@ constexpr double ambush_leash = 300;      // meters away the player leaves it be
 
 double flat_distance(Vec3 a, Vec3 b) {
     return std::hypot(a.x - b.x, a.z - b.z);
+}
+
+bool same_name(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::tolower(uint8_t(x)) == std::tolower(uint8_t(y));
+           });
 }
 
 } // namespace
@@ -265,6 +272,34 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
         }
         notify(client.entity, text);
     }
+    if (changed) settle_quest_steps(client);
+}
+
+void GameServer::settle_quest_steps(Client& client) {
+    // (Each settled step can start another that's settled already: a few deep at most.)
+    if (quest_book_ == nullptr || settle_depth_ >= 8) return;
+    std::vector<std::pair<std::string, std::string>> events;
+    for (const QuestProgress& p : client.quests) {
+        const QuestDef* def = p.done ? nullptr : quest_book_->find(p.id);
+        if (def == nullptr || p.step >= int(def->steps.size())) continue;
+        const QuestStep& step = def->steps[size_t(p.step)];
+        if (step.kind != QuestStepKind::event) continue;
+        if (same_name(step.target, "learn") && !step.detail.empty()) {
+            // Known already: a perk of that profession, or that perk.
+            for (const ProfessionProgress& known : client.professions) {
+                const bool perk = std::find(known.perks.begin(), known.perks.end(), step.detail) != known.perks.end();
+                if (perk || (same_name(known.id, step.detail) && !known.perks.empty())) {
+                    events.emplace_back("learn", known.id + "," + step.detail);
+                    break;
+                }
+            }
+        } else if (same_name(step.target, "equip") && client.loadout < client.char_loadouts.size()) {
+            events.emplace_back("equip", loadout_tags(client, client.char_loadouts[client.loadout]));
+        }
+    }
+    ++settle_depth_;
+    for (const auto& [name, detail] : events) quest_event(client, name, detail);
+    --settle_depth_;
 }
 
 void GameServer::save_journal(Client& client) {
@@ -286,9 +321,59 @@ void GameServer::quest_kill(uint32_t killer, const KillTags& tags, Vec3 at) {
     apply_quests(*client, quest_book_->on_kill(client->quests, tags, at, [this] { return random_unit(); }));
 }
 
-void GameServer::quest_event(Client& client, const std::string& name) {
+void GameServer::loadout_quest_events(Client& client, const CharacterLoadout& saved) {
+    if (quest_book_ == nullptr || client.quests.empty() || config_.catalog == nullptr) return;
+    quest_event(client, "equip", loadout_tags(client, saved));
+    if (!saved.appearance_ids.empty()) quest_event(client, "override");
+}
+
+std::string GameServer::loadout_tags(const Client& client, const CharacterLoadout& saved) const {
+    std::string tags;
+    if (config_.catalog == nullptr) return tags;
+    const auto tag = [&](const std::string& t) {
+        if (t.empty() || ("," + tags + ",").find("," + t + ",") != std::string::npos) return;
+        tags += (tags.empty() ? "" : ",") + t;
+    };
+    bool armored = false;
+    const auto look_at = [&](uint64_t id) {
+        if (id == 0) return;
+        const auto it = std::find_if(client.items.begin(), client.items.end(),
+                                     [&](const ItemInstance& inst) { return inst.id == id; });
+        const ItemDef* def = it == client.items.end() ? nullptr : config_.catalog->find(it->def_id);
+        if (def == nullptr) return;
+        if (config_.professions != nullptr) {
+            if (const ProfessionDef* used = mark_profession(*config_.professions, *def)) tag(used->id);
+        }
+        if (def->kind == ItemKind::weapon) tag("weapon");
+        if (def->kind == ItemKind::armor) {
+            tag("armor");
+            armored = true;
+        }
+        if (def->kind == ItemKind::deflector_shield) tag("shield");
+        if (def->kind == ItemKind::clothing) tag("clothing");
+        if (def->kind == ItemKind::vehicle) tag("mount");
+    };
+    look_at(saved.primary_id);
+    look_at(saved.sidearm_id);
+    look_at(saved.secondary_id);
+    for (const auto& [slot, id] : saved.gear_ids) look_at(id);
+    if (!armored) tag("unarmored");
+    return tags;
+}
+
+std::string GameServer::terminal_kind_of(const std::string& name) const {
+    for (const net::MissionTerminal& t : mission_terminals_) {
+        if (t.name != name) continue;
+        if (t.kind.empty()) return "general";
+        // (Either side's work is a faction's: a step may ask for any.)
+        return t.kind == "imperial" || t.kind == "rebel" ? t.kind + ",faction" : t.kind;
+    }
+    return "general";
+}
+
+void GameServer::quest_event(Client& client, const std::string& name, const std::string& detail) {
     if (quest_book_ == nullptr || client.quests.empty()) return;
-    apply_quests(client, quest_book_->on_event(client.quests, name));
+    apply_quests(client, quest_book_->on_event(client.quests, name, detail));
 }
 
 bool GameServer::quest_battle(const std::string& name, bool space, bool won) {
@@ -457,7 +542,7 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         }
         std::erase(client.offers, request.quest_id);
         apply_quests(client, quest_book_->accept(client.quests, *def));
-        if (def->mission) quest_event(client, "mission");
+        if (def->mission) quest_event(client, "mission", terminal_kind_of(client.offer_source));
         break;
     }
     case net::QuestRequest::abandon: {
@@ -476,6 +561,15 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
             }
         }
         apply_quests(client, std::move(effects));
+        break;
+    }
+    case net::QuestRequest::open: {
+        // A screen the client opened: only these count (nothing in them is worth faking).
+        static const std::array<std::string_view, 13> screens = {
+            "map", "datapad", "inventory", "loadouts", "professions", "log", "chat", "newsnet",
+            "data_terminal", "war_terminal", "options", "info_terminal", "bazaar"};
+        if (std::find(screens.begin(), screens.end(), request.quest_id) == screens.end()) return;
+        quest_event(client, "open", request.quest_id);
         break;
     }
     case net::QuestRequest::skip: {
@@ -586,6 +680,7 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
     info.giver = def.giver;
     info.summary = def.summary;
     info.mission = def.mission;
+    info.line = def.line;
     info.level = uint8_t(std::clamp(def.level, 1, 100));
     info.credits = def.reward.credits;
     info.experience = def.reward.experience;
@@ -730,6 +825,7 @@ void GameServer::send_quest_sync(Client& client) {
             if (def == nullptr) continue;
             if (progress.done) {
                 sync.completed.push_back(def->title);
+                sync.completed_lines.push_back(def->line);
             } else {
                 sync.active.push_back(describe_quest(client, *def, &progress));
             }
@@ -758,8 +854,16 @@ void GameServer::send_quest_sync(Client& client) {
             });
             if (giver != "Mission Terminal" && worth) {
                 sync.ready_givers.push_back(giver);
+                // The marker's color: the line of the work worth doing (a Legacy offer first).
+                std::string line;
+                for (const QuestDef* def : offered) {
+                    if (def->level + quest_trivial_gap <= level) continue;
+                    if (line.empty() || def->line == "legacy") line = def->line;
+                }
+                sync.ready_lines.push_back(line);
             } else if (giver != "Mission Terminal" && quest_book_->has_work_left(giver, client.quests)) {
                 sync.waiting_givers.push_back(giver);
+                sync.waiting_lines.push_back(quest_book_->giver_line(giver, client.quests));
             }
         }
     }

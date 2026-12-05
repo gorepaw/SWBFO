@@ -210,6 +210,8 @@ public:
     void choose_reward(const std::string& quest_id, int index);
     // Skips a quest's battle step (net::QuestInfo::can_skip).
     void skip_quest_step(const std::string& quest_id);
+    // A screen opened (the world map, the datapad, ...): for quests' open steps.
+    void report_screen_opened(const std::string& screen);
     // The comm messages heard since the last call, oldest first (each once).
     std::vector<net::QuestComm> take_comms();
     void use_mission_terminal(int index);

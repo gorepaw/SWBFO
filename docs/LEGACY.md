@@ -8,8 +8,21 @@ These are the user's choices (2026-11-28):
 
 - **A faithful port.** We keep Galaxies' quests, NPC names, places, step order and branches.
 - **Text is shortened** from what the original quest text must have said, so it fits our UI. Each quest gets a two-to-three sentence summary, one line per step for the tracker, and a short turn-in line.
-- **The user writes custom starting quests** that come before the Legacy and fill its gaps. The Ilsa Marn chain in `tatooine_quests.ini` came from Stage 5 and is a candidate to be replaced by them.
+- **The user writes custom starting quests** that come before the Legacy and fill its gaps. They are the **Getting Started** questline (below), which runs beside the Legacy rather than before it. The Ilsa Marn chain from Stage 5 is now its opening.
 - **Space legs queue one of our space battles**, with an option to **skip** them until space play is more solid. Every space leg in the original also has a ground version, and skipping leads to that version rather than just passing the step.
+
+## Questlines: Legacy and Getting Started
+
+Every quest may name its questline with `Line = legacy|starter`. The quest log shows each line's emblem and has filter buttons for All, Getting Started, Legacy and Other. The tracker shows the emblem too, with its frame tinted by the line. The Legacy's emblem is Battlefront II's holocron (`cor1_prop_holocron`) in gold. Getting Started uses the destination marker (`hud_dest_icon`) in cyan, and its givers' world, map and radar markers are cyan as well. Legacy givers keep the usual gold marker. The emblems and tints are defined in `game/ui/quest_lines.gd`.
+
+**Getting Started** (`game/hubs/starter/mos_eisley.ini`; Mos Eisley is the only starting city) is a granular tutorial that runs beside the Legacy. Veterans can ignore it: no other quest requires one of its quests. It has its own journal pool of 5, so it never takes one of the 12 regular slots. It covers:
+
+- every profession (it watches the profession's own XP, ability, craft or learn events);
+- every vendor, service, crafting station, mission terminal kind, battle terminal, quartermaster and range target in the city.
+
+Early on, the player surveys and extracts materials, then picks one weapon type (pistol, carbine, rifle, heavy or melee) and one armor weight (light, medium, heavy or unarmored with a shield). They gather the materials for both, craft them and wear them. Licences and perks are paid as usual. The specialist quests come after *Pests at the Gate*, by which point the player can earn credits by hunting or in battles.
+
+`quest_test` fails if a profession or a kind of place in Mos Eisley has no starter step, so a new one needs a quest. The event names and their details are documented at the top of the starter file.
 
 ## Source
 

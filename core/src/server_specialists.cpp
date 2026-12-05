@@ -635,6 +635,7 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
             left = charges > 1 ? left + cooldown : cooldown;
             ++client.spec.revision;
             client.spec.sync_tick = 0;
+            quest_event(client, "ability", ability->profession + "," + ability->id);
         }
         return;
     }
@@ -2810,7 +2811,7 @@ void GameServer::accept_job(Client& client, const std::string& quest_id) {
     client.jobs.push_back(std::move(taken));
     ++client.quest_rev;
     client.quest_sync_tick = 0;
-    quest_event(client, "mission");
+    quest_event(client, "mission", terminal_kind_of(client.offer_source));
 }
 
 void GameServer::end_job(Client& client, uint64_t id) {
@@ -3344,6 +3345,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         notify(client.entity, std::format("Listed {} for {} credits (fee on sale: {}%)", item_name(bazaar_.back().item), price,
                                           int(std::round(bazaar_fee_rate(merchant.level) * 100))));
         refresh_view();
+        quest_event(client, "bazaar", "list");
         return;
     }
     case R::bazaar_buy: {
@@ -3371,6 +3373,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             client.last_sync_tick = 0;
             notify(client.entity, std::format("Bought {} from {} (-{} credits)", def->display_name,
                                               general_store_seller, sit->price));
+            quest_event(client, "bazaar", "buy,store," + def->id);
             return;
         }
         const auto it = std::find_if(bazaar_.begin(), bazaar_.end(),
@@ -3391,6 +3394,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         const BazaarListing sold = *it;
         bazaar_.erase(it);
         client.credits -= sold.price;
+        quest_event(client, "bazaar", "buy,player," + sold.item.def_id);
         save_economy(client);
         ItemInstance bought = sold.item;
         bought.id = 0;
@@ -3898,6 +3902,7 @@ bool GameServer::use_specialist_item(Client& client, const ItemDef& def, uint64_
         deployables_.push_back(d);
         notify(client.entity, std::format("{} placed: {} minutes for your side within {} m", def.display_name,
                                           int(std::lround(d.remaining / 60.0)), int(std::lround(d.radius))));
+        quest_event(client, "place", def.id);
     } else if (def.id == "doc_antidote" || def.id == "doc_performance_stim") {
         if (store_ == nullptr || !store_->remove_item(item_id)) return true;
         if (def.id == "doc_antidote") {

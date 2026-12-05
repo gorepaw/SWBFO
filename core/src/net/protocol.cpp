@@ -120,6 +120,7 @@ void put_quest(ByteWriter& out, const QuestInfo& q) {
     }
     out.put_string(q.apply_item);
     out.put_string(q.bounty_target);
+    out.put_string(q.line);
 }
 
 QuestInfo get_quest(ByteReader& in) {
@@ -186,6 +187,7 @@ QuestInfo get_quest(ByteReader& in) {
     }
     q.apply_item = in.get_string();
     q.bounty_target = in.get_string();
+    q.line = in.get_string();
     return q;
 }
 
@@ -1397,6 +1399,7 @@ struct Encoder {
         out.put(uint16_t(std::min<size_t>(m.completed.size(), 1024)));
         for (size_t i = 0; i < m.completed.size() && i < 1024; ++i) {
             out.put_string(m.completed[i]);
+            out.put_string(i < m.completed_lines.size() ? m.completed_lines[i] : std::string());
         }
         out.put(uint8_t(std::min<size_t>(m.offers.size(), 64)));
         for (size_t i = 0; i < m.offers.size() && i < 64; ++i) {
@@ -1408,10 +1411,12 @@ struct Encoder {
         out.put(uint8_t(std::min<size_t>(m.ready_givers.size(), 255)));
         for (size_t i = 0; i < m.ready_givers.size() && i < 255; ++i) {
             out.put_string(m.ready_givers[i]);
+            out.put_string(i < m.ready_lines.size() ? m.ready_lines[i] : std::string());
         }
         out.put(uint8_t(std::min<size_t>(m.waiting_givers.size(), 255)));
         for (size_t i = 0; i < m.waiting_givers.size() && i < 255; ++i) {
             out.put_string(m.waiting_givers[i]);
+            out.put_string(i < m.waiting_lines.size() ? m.waiting_lines[i] : std::string());
         }
         out.put(uint8_t(std::min<size_t>(m.comms.size(), 16)));
         for (size_t i = 0; i < m.comms.size() && i < 16; ++i) {
@@ -2168,6 +2173,7 @@ Message decode(std::span<const uint8_t> packet) {
         if (completed > 1024) throw PacketError("too many completed quests");
         for (size_t i = 0; i < completed; ++i) {
             m.completed.push_back(in.get_string());
+            m.completed_lines.push_back(in.get_string());
         }
         const size_t offers = in.get<uint8_t>();
         for (size_t i = 0; i < offers; ++i) {
@@ -2179,10 +2185,12 @@ Message decode(std::span<const uint8_t> packet) {
         const size_t ready = in.get<uint8_t>();
         for (size_t i = 0; i < ready; ++i) {
             m.ready_givers.push_back(in.get_string());
+            m.ready_lines.push_back(in.get_string());
         }
         const size_t waiting = in.get<uint8_t>();
         for (size_t i = 0; i < waiting; ++i) {
             m.waiting_givers.push_back(in.get_string());
+            m.waiting_lines.push_back(in.get_string());
         }
         const size_t comms = in.get<uint8_t>();
         if (comms > 16) throw PacketError("too many comms");
@@ -2203,7 +2211,7 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::quest_request: {
         QuestRequest m;
         const uint8_t action = in.get<uint8_t>();
-        if (action > QuestRequest::apply) throw PacketError("bad quest action");
+        if (action > QuestRequest::open) throw PacketError("bad quest action");
         m.action = QuestRequest::Action(action);
         m.target = in.get<uint32_t>();
         m.quest_id = in.get_string();

@@ -312,7 +312,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         }
         save_training(client, def->id);
         training_changed(client);
-        if (req.action != net::ServiceRequest::forget) quest_event(client, "learn");
+        if (req.action != net::ServiceRequest::forget) quest_event(client, "learn", def->id + "," + req.id);
         return;
     }
     case net::ServiceRequest::bank_deposit_credits:
@@ -328,7 +328,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         save_economy_now();
         save_bank(client);
         notify(client.entity, std::format("{} {} Cr", deposit ? "Deposited" : "Withdrew", moved));
-        quest_event(client, "bank");
+        quest_event(client, "bank", deposit ? "credits,deposit" : "credits,withdraw");
         return;
     }
     case net::ServiceRequest::bank_deposit_item: {
@@ -358,7 +358,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         ++client.inventory_rev;
         save_bank(client);
         notify(client.entity, "Banked " + item_name(def->id));
-        quest_event(client, "bank");
+        quest_event(client, "bank", "item,deposit");
         return;
     }
     case net::ServiceRequest::bank_withdraw_item: {
@@ -432,7 +432,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
             }
             client.credits -= fare;
             save_economy_now();
-            quest_event(client, "travel");
+            quest_event(client, "travel", "starport,offworld," + offworld->name);
             say(std::format("{} bought passage from {} to {} ({} Cr)", client.name, from->name, offworld->name, fare));
             on_offworld_travel(client.entity, offworld->name);
             return;
@@ -469,7 +469,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         client.extract_started = -1.0;
         client.switching_to = -1;
         notify(client.entity, std::format("Arrived at {} ({} Cr)", to->name, fare));
-        quest_event(client, "travel");
+        quest_event(client, "travel", "shuttle," + to->name);
         say(std::format("{} travelled from {} to {}", client.name, from->name, to->name));
         return;
     }
@@ -502,6 +502,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         if (payout >= req.amount * 100) {
             say(std::format("{} hit {}x on {} ({} Cr)", client.name, payout / req.amount, machine->name, payout));
         }
+        quest_event(client, "gamble", "slots");
         return;
     }
     case net::ServiceRequest::roulette_spin: {
@@ -530,6 +531,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         spin.payout = payout;
         ++client.inventory_rev;  // (the result goes in InventorySync)
         client.last_sync_tick = 0;
+        quest_event(client, "gamble", "roulette");
         return;
     }
     default:

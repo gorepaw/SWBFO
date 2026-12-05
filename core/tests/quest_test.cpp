@@ -5,7 +5,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
+#include <format>
+#include <map>
 #include <fstream>
 #include <vector>
 
@@ -2167,6 +2170,161 @@ void test_talus_quests() {
     CHECK(eggs == 16);
 }
 
+// Questlines (Line = legacy / starter): Getting Started's own journal pool,
+// event steps narrowed by Detail, and every Legacy quest tagged.
+void test_questlines() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_line_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::string text;
+    for (int i = 0; i < 7; ++i) {
+        text += std::format("[quest]\nId = s{}\nGiver = {}\nLine = Starter\n[step]\nKind = event\nTarget = learn\n"
+                            "Detail = pistols\n", i, i < 5 ? "Guide" : "Guide2");
+    }
+    for (int i = 0; i < 13; ++i) {
+        text += std::format("[quest]\nId = o{}\nGiver = {}\n[step]\nKind = event\nTarget = bank\n", i,
+                            i < 12 ? "Other" : "Other2");
+    }
+    std::ofstream(dir / "q.ini") << text;
+    QuestBook book;
+    book.load(dir / "q.ini");
+    CHECK(book.find("s0")->line == "starter" && book.find("o0")->line.empty());
+    CHECK(book.find("s0")->steps[0].detail == "pistols");
+    // Twelve others fill the journal; Getting Started's five still fit beside them.
+    std::vector<QuestProgress> journal;
+    for (int i = 0; i < 12; ++i) {
+        CHECK(book.can_accept(*book.find(std::format("o{}", i)), journal));
+        book.accept(journal, *book.find(std::format("o{}", i)));
+    }
+    CHECK(!book.can_accept(*book.find("o12"), journal));
+    for (int i = 0; i < max_active_starter; ++i) {
+        CHECK(book.can_accept(*book.find(std::format("s{}", i)), journal));
+        book.accept(journal, *book.find(std::format("s{}", i)));
+    }
+    CHECK(!book.can_accept(*book.find("s5"), journal));
+    CHECK(book.why_none("Guide2", journal).find("Getting Started") != std::string::npos);
+    CHECK(book.why_none("Other2", journal).find("journal is full") != std::string::npos);
+    CHECK(book.giver_line("Guide", journal) == "starter" && book.giver_line("Other", journal).empty());
+    // Detail: another profession's perk doesn't count, a plain "learn" step's any does.
+    CHECK(book.on_event(journal, "learn", "rifles").completed.empty());
+    CHECK(book.on_event(journal, "learn", "Pistols").completed.size() == size_t(max_active_starter));
+    CHECK(book.on_event(journal, "bank", "anything").completed.size() == 12);
+    // A Line that's neither is refused.
+    std::ofstream(dir / "bad.ini") << "[quest]\nId = b\nLine = sidequest\n[step]\nKind = event\nTarget = bank\n";
+    bool threw = false;
+    try {
+        QuestBook bad;
+        bad.load(dir / "bad.ini");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    std::filesystem::remove_all(dir);
+
+    // The shipped quests: every Legacy quest is on its line, and no quest
+    // outside Getting Started needs one of its quests (it's a parallel track).
+    const auto root = repo_root();
+    QuestBook shipped;
+    shipped.load(root / "game" / "hubs" / "legacy" / "quests");
+    CHECK(shipped.quests().size() >= 245);
+    for (const QuestDef& def : shipped.quests()) CHECK(def.line == "legacy");
+    const HubConfig hub = load_hub(root / "game" / "hubs" / "mos_eisley.ini");
+    for (const QuestDef& def : hub.quests.quests()) {
+        if (def.line == "starter") continue;
+        for (const std::string& required : def.prerequisites) {
+            const QuestDef* first = hub.quests.find(required);
+            CHECK(first == nullptr || first->line != "starter");
+            if (first != nullptr && first->line == "starter") std::printf("  %s needs %s\n", def.id.c_str(), required.c_str());
+        }
+    }
+
+    // Getting Started covers every profession and every kind of terminal,
+    // vendor, station and battle terminal the starting city has: a new one
+    // fails here until a quest teaches it.
+    std::vector<const QuestStep*> starter_steps;
+    int starter_quests = 0;
+    for (const QuestDef& def : hub.quests.quests()) {
+        if (def.line != "starter") continue;
+        ++starter_quests;
+        for (const QuestStep& step : def.steps) starter_steps.push_back(&step);
+    }
+    CHECK(starter_quests >= 30);
+    const auto has_event = [&](std::string_view target, std::string_view detail) {
+        return std::any_of(starter_steps.begin(), starter_steps.end(), [&](const QuestStep* st) {
+            return st->kind == QuestStepKind::event && st->target == target && (detail.empty() || st->detail == detail);
+        });
+    };
+    const auto talks_to = [&](std::string_view npc) {
+        return std::any_of(starter_steps.begin(), starter_steps.end(), [&](const QuestStep* st) {
+            return st->kind == QuestStepKind::talk_to && st->npc == npc;
+        });
+    };
+    ProfessionBook roster;
+    roster.load(root / "game" / "professions" / "professions.ini");
+    for (const ProfessionDef& prof : roster.all()) {
+        if (!prof.available) continue;
+        const bool taught = std::any_of(starter_steps.begin(), starter_steps.end(), [&](const QuestStep* st) {
+            return st->kind == QuestStepKind::event && st->detail == prof.id;
+        });
+        CHECK(taught);
+        if (!taught) std::printf("  Getting Started teaches no %s\n", prof.id.c_str());
+    }
+    // What each kind of place asks of a quest (any one of these steps).
+    using Need = std::vector<std::pair<std::string, std::string>>;  // (event target, detail); talk:<npc kind>
+    const std::map<std::string, Need> places = {
+        {"vendor:junk_dealer", {{"sell", ""}}},
+        {"vendor:gear_vendor", {{"buy", "gear_vendor"}}},
+        {"vendor:garage", {{"talk", "Mos Eisley Garage"}, {"buy", "garage"}}},
+        {"service:bank", {{"bank", "deposit"}}},
+        {"service:bazaar", {{"open", "bazaar"}}},
+        {"service:newsnet", {{"open", "newsnet"}}},
+        {"service:gambling", {{"sabacc", ""}}},
+        {"service:data_terminal", {{"open", "data_terminal"}}},
+        {"service:clinic", {{"heal", ""}}},
+        {"service:cloning", {{"bind", ""}}},
+        {"service:travel", {{"travel", "shuttle"}}},
+        {"service:starport", {{"travel", "offworld"}}},
+        {"service:trainer", {{"learn", ""}}},
+        {"workbench:weapon", {{"craft", "pistols"}}},
+        {"workbench:clothing", {{"craft", "light_armor"}, {"craft", "tailor"}}},
+        {"workbench:food", {{"craft", "chef"}}},
+        {"workbench:structure", {{"craft", "architect"}}},
+        {"terminal:general", {{"mission", "general"}}},
+        {"terminal:artisan", {{"mission", "artisan"}}},
+        {"terminal:scout", {{"mission", "scout"}}},
+        {"terminal:entertainer", {{"mission", "entertainer"}}},
+        {"terminal:bounty", {{"mission", "bounty"}}},
+        {"terminal:imperial", {{"mission", "faction"}}},
+        {"terminal:rebel", {{"mission", "faction"}}},
+        {"recruiter:ground", {{"queue", "ground"}}},
+        {"recruiter:space", {{"queue", "space"}}},
+        {"quartermaster", {{"buy", "quartermaster"}}},
+        {"target", {{"range", ""}}},
+    };
+    const auto covered = [&](const std::string& kind) {
+        const auto it = places.find(kind);
+        const bool ok = it != places.end() && std::any_of(it->second.begin(), it->second.end(), [&](const auto& need) {
+            return need.first == "talk" ? talks_to(need.second) : has_event(need.first, need.second);
+        });
+        CHECK(ok);
+        if (!ok) std::printf("  Getting Started has nothing for %s\n", kind.c_str());
+    };
+    // Only the city's own places (its towns' are elsewhere on the planet).
+    for (const net::Vendor& v : hub.vendors) {
+        covered(std::string(v.kind == "junk_dealer" || v.kind == "gear_vendor" || v.kind == "garage" ? "vendor:" : "service:") +
+                v.kind);
+    }
+    for (const net::Workbench& wb : hub.workbenches) covered("workbench:" + wb.kind);
+    for (const net::MissionTerminal& t : hub.mission_terminals) {
+        covered("terminal:" + (t.kind.empty() ? std::string("general") : t.kind));
+    }
+    for (const net::Recruiter& r : hub.recruiters) {
+        covered(std::string("recruiter:") + (r.kind == net::Recruiter::space ? "space" : "ground"));
+    }
+    if (!hub.quartermasters.empty()) covered("quartermaster");
+    if (!hub.range_targets.empty()) covered("target");
+}
+
 int main() {
     test_book_steps();
     test_missions();
@@ -2194,5 +2352,6 @@ int main() {
     test_server_ambush();
     test_group_rewards();
     test_server_groups();
+    test_questlines();
     return swbfo::test::finish("quest_test");
 }

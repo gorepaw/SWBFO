@@ -4,6 +4,8 @@
 # went when you're back. Draws only; the keys are the game's.
 extends "res://ui/bf2_screen.gd"
 
+const QuestLines = preload("res://ui/quest_lines.gd")
+
 const TOOLTIP_COLOR := Color8(192, 224, 224)  # Battlefront's tooltip box's
 const VICTORY := Color(0.4, 0.65, 1.0)
 const DEFEAT := Color(1.0, 0.35, 0.3)
@@ -18,7 +20,7 @@ var notice_alpha := 0.0
 var level_up := {}    # {title, detail, alpha}: BF2-style profession level-up banner
 var info := {}        # {credits, fp, xp, loadout_name, inv_key}
 var switching := {}   # {name, progress}: non-empty while channeling a loadout switch
-var tracker := {}     # the tracked quest: {title, step, progress, distance, log_key, timer {text, urgent}}; empty: none
+var tracker := {}     # the tracked quest: {title, step, line, progress, distance, log_key, timer {text, urgent}}; empty: none
 # Where the tracked quest's step is, on screen: {at (pixels), onscreen,
 # angle (radians: which way it lies, off screen), distance}; empty: none.
 var waypoint := {}
@@ -96,9 +98,16 @@ func _paint_tracker() -> void:
 	var timer: Dictionary = tracker.get("timer", {})
 	var box := Rect2(Vector2(size.x - 296 * u, 150 * u),
 			Vector2(282 * u, (58 + 15 * lines.size() + (24 if not timer.is_empty() else 0)) * u))
-	frame(box, "border_3_pieces")
-	text("gamefont_tiny", "Quest   [%s] Log" % str(tracker.get("log_key", "L")), box.position + Vector2(12, 8) * u,
-			"Left", DIM)
+	# Its questline's emblem and name head it, the frame in the line's color.
+	var quest_line := str(tracker.get("line", ""))
+	var emblem := QuestLines.has_emblem(quest_line)
+	frame(box, "border_3_pieces", QuestLines.tint_of(quest_line) if emblem else Color.WHITE)
+	var head := box.position + Vector2(12, 8) * u
+	if emblem:
+		QuestLines.draw(art, self, quest_line, Rect2(head + Vector2(0, -2) * u, Vector2(15, 15) * u))
+		head.x += 20 * u
+	text("gamefont_tiny", "%s   [%s] Log" % [QuestLines.name_of(quest_line) if emblem else "Quest",
+			str(tracker.get("log_key", "L"))], head, "Left", QuestLines.tint_of(quest_line) if emblem else DIM)
 	var distance := str(tracker.get("distance", ""))
 	if distance != "":
 		text("gamefont_tiny", distance, Vector2(box.end.x - 12 * u, box.position.y + 8 * u), "Right", ACCENT)

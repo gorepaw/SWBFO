@@ -374,6 +374,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         }
         notify(client.entity, std::format("Salvaged {} -> {}", def->display_name, summary));
         salvage_treasure(client);
+        quest_event(client, "harvest", "salvage,item,salvaging");
     }
 }
 
@@ -423,6 +424,7 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
     earn_profession_xp(client, prof, 28);
     notify(client.entity, std::format("{} {} from {}", salvage ? "Salvaged" : "Harvested", summary, name));
     if (salvage) salvage_treasure(client);
+    quest_event(client, "harvest", salvage ? "salvage,corpse,salvaging" : "organic,corpse,foraging");
 }
 
 void GameServer::salvage_treasure(Client& client) {
@@ -509,7 +511,7 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     const int64_t xp = 15 + int64_t(std::llround(conc * 25.0));
     earn_profession_xp(client, prof, xp);
     notify(client.entity, std::format("Extracted {}x {} ({}% concentration){}", qty, res->name, int(conc * 100.0), extra));
-    quest_event(client, "extract");
+    quest_event(client, "extract", std::string(resource_category_name(cat)));
     // An artisan terminal's survey mission: this kind, rich enough, far enough out.
     for (Job& j : client.jobs) {
         if (j.kind != JobKind::survey || j.item != resource_category_name(cat)) continue;
@@ -839,7 +841,19 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         ++client.crafting_rev;
         client.crafting_sync_tick = 0;
         earn_profession_xp(client, sch->profession, mark_craft_xp(sch->base_xp, mark) * batch);
-        quest_event(client, "craft");
+        // What it was, for quests' Detail: the crafter's profession, the item,
+        // the profession the item levels (a weapon's or armor's), and its kind.
+        std::string tags = sch->profession + "," + output_id;
+        if (out_def != nullptr) {
+            if (config_.professions != nullptr) {
+                if (const ProfessionDef* used = mark_profession(*config_.professions, *out_def)) tags += "," + used->id;
+            }
+            if (out_def->kind == ItemKind::deflector_shield) tags += ",shield";
+            if (out_def->kind == ItemKind::armor) tags += ",armor";
+            if (out_def->kind == ItemKind::weapon) tags += ",weapon";
+            if (out_def->kind == ItemKind::clothing) tags += ",clothing";
+        }
+        quest_event(client, "craft", tags);
         // "Crafted 3x E-11 Blaster Rifle Mk II (2 Fine, 1 Exceptional)".
         std::string grades;
         for (int g = item_grade_count - 1; graded && g >= 0; --g) {

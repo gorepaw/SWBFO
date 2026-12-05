@@ -159,6 +159,12 @@ void GameClient::skip_quest_step(const std::string& quest_id) {
     }
 }
 
+void GameClient::report_screen_opened(const std::string& screen) {
+    if (status_ == Status::connected && !screen.empty() && screen.size() <= 64) {
+        link_.send(config_.server, net::encode(net::QuestRequest{net::QuestRequest::open, 0, screen}));
+    }
+}
+
 std::vector<net::QuestComm> GameClient::take_comms() {
     return std::exchange(new_comms_, {});
 }

@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 78;
+inline constexpr uint16_t protocol_version = 79;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -181,6 +181,8 @@ struct QuestInfo {
     // A bounty terminal's player mark: whose head it is (anyone at the
     // terminal may put credits on it: SpecialistRequest post_bounty).
     std::string bounty_target;
+    // The questline it's part of (QuestDef::line): "legacy", "starter" or "".
+    std::string line;
 
     friend bool operator==(const QuestInfo&, const QuestInfo&) = default;
 };
@@ -649,12 +651,16 @@ struct QuestSync {
     uint32_t revision = 0;
     std::vector<QuestInfo> active;
     std::vector<std::string> completed;  // titles, oldest first
+    std::vector<std::string> completed_lines;  // each one's questline (QuestInfo::line), as `completed`
     std::vector<QuestInfo> offers;
     std::string offer_source;   // who offers them: a person's name, or a terminal's
     uint16_t offer_serial = 0;  // changes each time the player talks to a giver or uses a terminal
     std::string offer_note;     // offering nothing: why (QuestBook::why_none)
     std::vector<std::string> ready_givers;  // the quest givers with something for this player now
     std::vector<std::string> waiting_givers;  // those with work that isn't open to them yet (or is under way)
+    // The questline of each one's work (QuestInfo::line), as `ready_givers`
+    // and `waiting_givers`: their marker takes its color.
+    std::vector<std::string> ready_lines, waiting_lines;
     std::vector<QuestComm> comms;  // the latest few comm messages, oldest first
 
     friend bool operator==(const QuestSync&, const QuestSync&) = default;
@@ -669,9 +675,12 @@ struct QuestAck {
 // terminal (by index), accept or abandon a quest (by id), or use one of a
 // quest's objects (QuestObject::index of quest `quest_id`), choose a
 // quest's reward (QuestInfo::choices index), skip a quest's battle step, or
-// use a quest's item on someone (an apply step: `target` is their entity).
+// use a quest's item on someone (an apply step: `target` is their entity),
+// or say a screen was opened (`quest_id`: which, as "map": open steps).
 struct QuestRequest {
-    enum Action : uint8_t { talk = 0, terminal = 1, accept = 2, abandon = 3, use = 4, choose = 5, skip = 6, apply = 7 };
+    enum Action : uint8_t {
+        talk = 0, terminal = 1, accept = 2, abandon = 3, use = 4, choose = 5, skip = 6, apply = 7, open = 8
+    };
     Action action = talk;
     uint32_t target = 0;
     std::string quest_id;

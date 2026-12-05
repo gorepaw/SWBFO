@@ -70,7 +70,7 @@ bank, the bazaar and the inventory's Misc tab like any item. Gear vendors
 never sell them.
 
 **Where they come from:**
-- **The tutorial:** `sabacc_first_hand` (level 1, `tatooine_quests.ini`).
+- **The tutorial:** `sabacc_first_hand` (level 1, Getting Started: `game/hubs/starter/mos_eisley.ini`).
   Vekk Lohran, the dealer by the Lucky Despot's table, has you play a
   practice hand and gives the **starter deck** (+1..+5, -1..-5).
 - **Reputation vendors, scattered:** each `[sabacc_offer]` makes a city's

@@ -521,6 +521,7 @@ void GameServer::call_vehicle(Client& client, const ItemDef& def) {
     reset_loadout(v.state, vehicle.loadout, CharacterStats{});
     vehicles_.push_back(v);
     notify(client.entity, std::format("{} called", vehicle.label));
+    quest_event(client, "mount", def.id);
 }
 
 // Out of the vehicle it rides in: beside it, on the ground, with its own

@@ -74,6 +74,29 @@ func _initialize() -> void:
 	screen._on_click("skip:b", Vector2.ZERO)
 	assert(skipped == ["b"], "Skip Battle didn't emit")
 	screen.queue_redraw()
+	# Questlines: the log filters by line, and completed quests keep theirs.
+	var legacy_quest := quest.duplicate()
+	legacy_quest["id"] = "l"
+	legacy_quest["line"] = "legacy"
+	var starter_quest := quest.duplicate()
+	starter_quest["id"] = "s"
+	starter_quest["line"] = "starter"
+	screen.active = [quest, legacy_quest, starter_quest]
+	screen.completed = ["A Stranger in Mos Eisley", "Raiders on the Ridge"]
+	screen.completed_lines = PackedStringArray(["starter", ""])
+	screen.open_log()
+	assert(screen._list().size() == 3, "All shows every line")
+	screen._on_click("filter:legacy", Vector2.ZERO)
+	assert(screen._list().size() == 1 and str(screen._list()[0]["id"]) == "l", "the Legacy filter")
+	screen._on_click("filter:other", Vector2.ZERO)
+	assert(screen._list().size() == 1 and str(screen._list()[0]["id"]) == "q", "the Other filter")
+	screen._on_click("tab:completed", Vector2.ZERO)
+	assert(screen._list().size() == 1 and str(screen._list()[0]["title"]) == "Raiders on the Ridge", "completed, Other")
+	screen._on_click("filter:starter", Vector2.ZERO)
+	assert(screen._list().size() == 1 and str(screen._list()[0]["line"]) == "starter", "completed, Getting Started")
+	screen._on_click("tab:active", Vector2.ZERO)
+	assert(screen._list().size() == 1 and str(screen._list()[0]["id"]) == "s", "active, Getting Started")
+	screen.queue_redraw()
 	# (Legacy phase 1e: the guild factions' Standing tab.)
 	screen.groups = [{"id": "rsf", "name": "Royal Security Forces", "description": "Naboo's security forces.",
 			"ranks": PackedStringArray(["Private", "Corporal"])}]

@@ -7,6 +7,9 @@
 #   A quest on a battle step can skip it (Skip Battle, confirmed): it passes,
 #   or the quest gives way to its ground version. Its Standing tab: your
 #   standing and rank with each guild faction (Jabba, the RSF, ...).
+#   The Active and Completed lists filter by questline (All, Getting
+#   Started, Legacy, Other), and each quest wears its line's emblem
+#   (quest_lines.gd).
 # A profession terminal's jobs (bounties, hunts, gigs, orders, faction
 # orders) are missions like any terminal's; a bounty terminal's player mark
 # offers to put credits on their head too (Post).
@@ -14,6 +17,7 @@
 extends "res://ui/bf2_screen.gd"
 
 const QuartermasterScreen = preload("res://ui/quartermaster_screen.gd")
+const QuestLines = preload("res://ui/quest_lines.gd")
 
 signal quest_accepted(id: String)
 signal quest_abandoned(id: String)
@@ -33,6 +37,7 @@ var offer_note := ""         # offering nothing: why (the server's)
 var waiting := false         # offers: asked, not answered yet
 var active: Array = []       # log: active quests
 var completed: Array = []    # log: completed quest titles
+var completed_lines: PackedStringArray = []  # log: each completed quest's questline, as `completed`
 var tracked := ""            # the tracked quest's id
 var catalog: Array = []      # item defs, for reward names
 var player_position := Vector3.ZERO
@@ -41,6 +46,7 @@ var groups: Array = []       # the guild factions (SwbfoCharacterStore.get_reput
 var reputation: Dictionary = {}  # yours (SwbfoClient.get_reputation()): "group:<id>", "rank:<id>"
 
 var _tab := "active"         # log: "active", "completed" or "standing"
+var _filter := "all"         # log: the questline shown (QuestLines.FILTERS)
 var _selected := 0
 var _confirm_abandon := ""
 var _picked := -1            # log: the reward choice picked (of the selected quest)
@@ -64,6 +70,7 @@ func open_offers(from: String) -> void:
 func open_log() -> void:
 	mode = "log"
 	_tab = "active"
+	_filter = "all"
 	_selected = 0
 	_scroll = 0
 	_confirm_abandon = ""
@@ -86,7 +93,18 @@ func open_choice() -> void:
 func _list() -> Array:
 	if mode == "offers":
 		return offers
-	return active if _tab == "active" else completed
+	var out := []
+	if _tab == "active":
+		for quest: Dictionary in active:
+			if QuestLines.passes(str(quest.get("line", "")), _filter):
+				out.append(quest)
+		return out
+	# Completed: {title, line}.
+	for i in completed.size():
+		var line := completed_lines[i] if i < completed_lines.size() else ""
+		if QuestLines.passes(line, _filter):
+			out.append({"title": str(completed[i]), "line": line})
+	return out
 
 
 func _item_name(def_id: String) -> String:
@@ -154,6 +172,18 @@ func _paint() -> void:
 	if mode == "log" and _tab == "standing":
 		_paint_standing(Rect2(x, y, box.size.x - 36 * u, box.end.y - y - 18 * u))
 		return
+	if mode == "log":
+		# The questline filters, each line's with its emblem.
+		var fx := x
+		for f: Array in QuestLines.FILTERS:
+			var fid := str(f[0])
+			var emblem := QuestLines.has_emblem(fid)
+			var w: float = art.text_width("gamefont_tiny", str(f[1]), u) + (52.0 if emblem else 30.0) * u
+			var cell := Rect2(fx, y, w, 24 * u)
+			button(cell, ("     " if emblem else "") + str(f[1]), "filter:" + fid, _filter == fid)
+			QuestLines.draw(art, self, fid, Rect2(cell.position + Vector2(9, 4) * u, Vector2(16, 16) * u))
+			fx += w + 6 * u
+		y += 32 * u
 
 	# The list, left.
 	var list_rect := Rect2(x, y, 250 * u, box.end.y - y - 18 * u)
@@ -161,9 +191,7 @@ func _paint() -> void:
 	var row_h := 38.0 * u
 	if list.is_empty():
 		var empty := "Asking..." if waiting else ((offer_note if offer_note != "" else "No work for you right now.")
-				if mode == "offers"
-				else ("No active quests. Look for people with a marker over their heads, or a mission terminal."
-				if _tab == "active" else "Nothing finished yet."))
+				if mode == "offers" else _empty_log_text())
 		var ly := list_rect.position.y + 10 * u
 		for line in _wrap("gamefont_tiny", empty, list_rect.size.x - 20 * u):
 			text("gamefont_tiny", line, Vector2(list_rect.position.x + 10 * u, ly), "Left", DIM)
@@ -175,13 +203,19 @@ func _paint() -> void:
 		draw_rect(row, Color(0.25, 0.32, 0.45, 0.55) if chosen else (Color(0.18, 0.22, 0.3, 0.4)
 				if _hover == "row:%d" % i else Color(0.1, 0.13, 0.18, 0.4)))
 		region(row, "row:%d" % i)
-		if mode == "log" and _tab == "completed":
-			text("gamefont_tiny", str(list[i]), row.position + Vector2(8, 10) * u, "Left", DONE_COLOR)
-			continue
 		var quest: Dictionary = list[i]
+		var line := str(quest.get("line", ""))
+		var indent := 26.0 if QuestLines.has_emblem(line) else 8.0
+		if mode == "log" and _tab == "completed":
+			QuestLines.draw(art, self, line, Rect2(row.position + Vector2(5, 9) * u, Vector2(16, 16) * u))
+			text("gamefont_tiny", _fit(str(quest.get("title", "")), row.size.x - (indent + 8) * u),
+					row.position + Vector2(indent, 10) * u, "Left", DONE_COLOR)
+			continue
+		QuestLines.draw(art, self, line, Rect2(row.position + Vector2(5, 3) * u, Vector2(16, 16) * u))
 		var title := str(quest.get("title", ""))
 		var mark := "> " if mode == "log" and str(quest.get("id", "")) == tracked else ""
-		text("gamefont_tiny", mark + title, row.position + Vector2(8, 4) * u, "Left", ACCENT if chosen else TEXT)
+		text("gamefont_tiny", _fit(mark + title, row.size.x - (indent + 50) * u), row.position + Vector2(indent, 4) * u,
+				"Left", ACCENT if chosen else TEXT)
 		text("gamefont_tiny", "Lv %d" % int(quest.get("level", 1)), row.position + Vector2(row.size.x - 8 * u, 4 * u),
 				"Right", level_color(int(quest.get("level", 1)), combat_level))
 		var sub := ""
@@ -278,6 +312,12 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 	text("gamefont_small", "Level %d" % int(quest.get("level", 1)), Vector2(rect.end.x, y + 4 * u), "Right",
 			level_color(int(quest.get("level", 1)), combat_level))
 	y += 26 * u
+	var quest_line := str(quest.get("line", ""))
+	if QuestLines.has_emblem(quest_line):
+		# Its questline: the emblem and the line's name, in its color.
+		QuestLines.draw(art, self, quest_line, Rect2(Vector2(x, y - 1 * u), Vector2(16, 16) * u))
+		text("gamefont_tiny", QuestLines.name_of(quest_line), Vector2(x + 22 * u, y), "Left", QuestLines.tint_of(quest_line))
+		y += 20 * u
 	var giver := str(quest.get("giver", ""))
 	var where := ""
 	if quest.has("waypoint"):
@@ -373,6 +413,15 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 					"Confirm Abandon" if confirming else "Abandon", "abandon:" + id, confirming)
 
 
+# The log's empty list: what to do, or that the filtered line has none.
+func _empty_log_text() -> String:
+	if _filter == "all":
+		return ("No active quests. Look for people with a marker over their heads, or a mission terminal."
+				if _tab == "active" else "Nothing finished yet.")
+	var which := "other" if _filter == "other" else QuestLines.name_of(_filter)
+	return "No %s quests %s." % [which, "under way" if _tab == "active" else "finished yet"]
+
+
 func _distance(meters: float) -> String:
 	return "%d m" % roundi(meters) if meters < 1000 else "%.1f km" % (meters / 1000.0)
 
@@ -380,6 +429,12 @@ func _distance(meters: float) -> String:
 func _on_click(id: String, _at: Vector2) -> void:
 	if id == "close":
 		closed.emit()
+	elif id.begins_with("filter:"):
+		_filter = id.substr(7)
+		_selected = 0
+		_scroll = 0
+		_confirm_abandon = ""
+		_picked = -1
 	elif id.begins_with("tab:"):
 		_tab = id.substr(4)
 		_selected = 0

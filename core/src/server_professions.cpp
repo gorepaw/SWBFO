@@ -41,6 +41,7 @@ void GameServer::earn_profession_xp(Client& client, const std::string& id, int64
     if (!licensed(*book, client.professions, id)) {
         return;  // only a licence holder levels it (docs/PERKS.md)
     }
+    quest_event(client, "xp", id);  // (Getting Started: "earn Pistols experience")
     const int before = book->level_for(profession_xp(client.professions, id));
     const int after = book->level_for(add_profession_xp(client.professions, id, xp));
     ++client.profession_rev;
