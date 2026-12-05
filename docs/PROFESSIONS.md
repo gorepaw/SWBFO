@@ -37,11 +37,11 @@ SWG's resource-stat economy and experimentation stay intact, while the repetitiv
 
 ---
 
-## Complete Profession Roster (29 Professions, 1–100)
+## Complete Profession Roster (31 Professions, 1–100)
 
 Professions are grouped into three implementation waves. SWG's six starter professions (*Artisan, Marksman, Brawler, Scout, Medic, Entertainer*) dissolve into these 1–100 lines rather than acting as throwaway prerequisite gates.
 
-### Wave 7A — Foundation (17 Professions)
+### Wave 7A — Foundation (19 Professions)
 
 #### Decoupled Armor Professions (4)
 Armor proficiency is completely decoupled from weapon and advanced professions. What a loadout looks like is up to its cosmetic override: any armor or clothing slotted there shows in place of its gear, without its statistics ([Armor](ARMOR.md)).
@@ -53,11 +53,12 @@ Armor proficiency is completely decoupled from weapon and advanced professions. 
 | **Medium / Battle Armor** | Balanced general + `laser` / `ballistic` mitigation, standard soldier movement | `padded`, `marine`, `rebel_battle`, `stormtrooper`, `clone_trooper`, `bounty_hunter`, `marauder`, `kashyyykian_ceremonial`, `ithorian_guardian` | Negates medium movement/acceleration drag, balanced resistance tuning, extra secondary/grenade bandolier capacity |
 | **Heavy / Assault Armor** | High general + `explosive` / `melee` / `ballistic` mitigation, slower sprint | `composite`, `rebel_assault`, `assault_trooper`, `ris`, `mandalorian`, `kashyyykian_black_mtn`, `ithorian_defender` | Reduces speed/stamina penalties, **explosion knockback (`explosion_push`) resistance**, braced firing stability |
 
-#### Weapon Professions (5)
+#### Weapon Professions (6)
 - **Pistols:** Fast draw/swap, low movement penalty while firing, tight hipfire, sidearm utility, stun/disruptor bolts.
 - **Carbines:** Run-and-gun CQB, burst/scatter/automatic carbines, fast reload on the move, close-range breaching.
 - **Rifles:** Precision mid-to-long range (automatic, battle, and sniper rifles), crouch/scope steadiness, bloom recovery, range-drop discipline.
-- **Heavy Weapons:** Launchers, mortars, flamethrowers, mines, detpacks, and thermal detonators; splash control, anti-vehicle/anti-destructible punch, recoil bracing.
+- **Heavy Weapons:** Launchers, beam cannons and flamethrowers; splash control, anti-vehicle/anti-destructible punch, recoil bracing.
+- **Tactician:** Grenades, mines, traps, utility shots and gadgets (not medpacks or jump packs). Levels by their kills, whatever's in hand when they go off, and by using the gadgets that harm nobody. Perks: Quick Hands or Wide Burst, Lingering Charge or Bandolier, Sapper or Blast Discipline, Shaped Charge or Dug In, Chain Reaction or Slip Away ([Perks](PERKS.md#tactician-grenade-placed-utility-gadget)). The Heavy Weapons trainers teach it.
 - **Melee:** Consolidated 1H, 2H, polearm, and unarmed/Teräs Käsi styles; lunge, block/parry, stagger, and deflector-shield piercing/disruption.
 
 #### Gathering Professions (3)
@@ -65,8 +66,9 @@ Armor proficiency is completely decoupled from weapon and advanced professions. 
 - **Foraging & Harvesting:** Flora/wood plus field-harvesting hides, meat, bone, and rare organic components from Stage 5 wildlife. A licence at 1: Field Skinning (15% more) or Quick Hands (flora in 4 s). Perks: Big Game or Full Carcass, Bountiful Harvest or Harvest Missions, Lush Patches or Seasoned Forager, Field Dresser (kills harvested where they fall) or Plentiful Land ([Perks](PERKS.md#foraging)). Artisan terminals offer flora surveys and harvest missions (only what's harvested after taking one counts).
 - **Salvaging:** Recovering alloys, electronics, power cells, and weapon/droid components from defeated droids, bandits, wrecks, and unwanted gear. Every humanoid enemy's body is Salvaging's (creatures' are Foraging's). A licence at 1: Scrapper (15% more) or Tinkerer (crafted-in modules back). Perks: Reclaimer (Mk and grade count) or Circuit Recovery, Spare Parts or Wreck Missions, Wreck Diver or Seasoned Salvager, Battlefield Scavenger (humanoids salvaged where they fall) or Treasure in the Trash ([Perks](PERKS.md#salvaging)). Artisan terminals offer guarded wreck missions.
 
-#### Core Crafting Professions (5)
+#### Core Crafting Professions (6)
 - **Weaponsmith:** Ranged and melee weapons, weapon enhancement modules (barrels, scopes, cooling cores), grenades and ammunition. A licence at 1: Weapon Experimentation (better grades) or Thrifty Gunsmith (fewer materials). Perks: Ammo Press or Contract Gunsmith, Gunsmith's Modules or Efficient Tooling, Focused Experimentation or Production Line, Masterwork Weapons or Ahead of the Curve ([Perks](PERKS.md#weaponsmith)). Artisan terminals take its crafting orders (some at a Mk or grade) and offer supply runs.
+- **Shipwright:** What you ride that isn't alive: speeder bikes and swoops at 1, landspeeders at 25, the BARC at 50 (starships when space flight has them). A speeder's grade is its hull. A licence at 1: Speeder Experimentation or Thrifty Mechanic. Perks: Speeder Mechanic or Shipwright's Notes, Focused Experimentation or Reinforced Hulls, Production Line or Heavy Industry, Masterwork Hulls or Test Pilot ([Perks](PERKS.md#shipwright)). The Droid Engineer trainers teach it.
 - **Armorsmith:** Light/Medium/Heavy armor pieces, universal **Deflector Shields (PSGs)**, the jump pack, armor and shield modules. A licence at 1: Armor Experimentation (better grades) or Thrifty Plating (fewer materials). Perks: Shield Specialist (shields a grade better) or Contract Armorer, Armorer's Modules or Efficient Forging, Focused Experimentation or Production Line, Masterwork Armor or Ahead of the Curve ([Perks](PERKS.md#armorsmith)). Artisan terminals take its crafting orders and offer its supply runs.
 - **Tailor:** Clothing (worn like armor, for the unarmored), armor-weave linings, and dyeing. Crafted clothing rolls a grade: the better the piece, the faster stamina comes back. A licence at 1 (crafting and dyeing take it): Fine Stitching or Thrifty Patterns. Perks: Lining Specialist or Contract Tailor, Master Dyer or Production Line, Focused Experimentation or Seasoned Tailor, Masterwork Clothing or Couturier ([Perks](PERKS.md#tailor)). Artisan terminals take its crafting orders and offer its supply runs.
 - **Chef:** Food and drink: the open world's out-of-combat healing, and a clean, readable timed buff with each meal (Well Fed: more stamina, faster stamina, more health, more profession experience; one at a time), without SWG's 50-item stacking clutter. Cooked food rolls a grade: the better the dish, the longer Well Fed lasts. A licence at 1: Fine Cooking or Thrifty Pantry. Perks: Hearty Portions (two a recipe) or Contract Chef, Slow Simmer or Production Line, Focused Experimentation or Seasoned Chef, Masterwork Cuisine or Signature Dish ([Perks](PERKS.md#chef)). Artisan terminals take its crafting orders and offer its supply runs.
@@ -93,7 +95,7 @@ Armor proficiency is completely decoupled from weapon and advanced professions. 
 
 - **Bio-Engineer:** DNA from wildlife becomes engineered **creature eggs** (the datapad's Lab, from Bio-Engineer 25); organic armor tissues and stim additives are crafted at a workbench from resources (the Lab no longer grows them). A licence at 1, one button at most: DNA Sampling (the button) or Field Harvester (no button: half the creatures you kill give a sample, 10% lower). Perks: Hybrid Vigor (spliced eggs +10% health and damage) or Twin Clutch (one egg in five comes as two), Gene Splicer (a two-sample egg takes the better quality) or Tissue Culture (crafted tissues and additives two at a time), Mutation (one egg in seven +15% to a trait) or Geneticist's Notes, Master Geneticist (eggs +10%, samples +5%) or Tactical Strain (hatched creatures bred small: tactical-sized, even in battles) ([Perks](PERKS.md#bio-engineer)).
 - **Creature Handler:** wild creatures as companions, two buttons at most. A licence at 1: Beast Tamer (the Tame button) or Breeder (no taming; hatched creatures 10% stronger). The tier you can tame and mounts (50) are levels, not perks; commands (attack, guard, follow) are free keys. Perks: Frenzy or Mend Companion (buttons, for every creature fielded), Pack Leader (+15% health) or Fierce Bond (+15% damage), Steady Hand (Tame drugs the creature as it begins and bonds in 3 s: the tranquilizer dart folded in) or Quick Recovery (half the wait after one falls), Beast Master (taming 15% likelier, tamed 10% better) or The Pack (two companions out at once in the open world; a battle loadout still has one Companion Slot) ([Perks](PERKS.md#creature-handler)).
-- **Droid Engineer:** Modular droid assembly (chassis + plug-in Core, Primary Function, and Utility modules), repair kits and speeders. A licence at 1, no buttons; the chassis and modules you can build stay levels. Perks: Precision Assembly (droids 5% better) or Salvage Engineer (20% fewer materials), Extra Bay (a droid you build has one more module bay) or Repair Bay (advanced kits, four at a time, 60%), Hardened Circuits (half the extra ion damage) or Engineer's Notes, Refit (change a carried droid's modules, paying for the new ones) or Speeder Mechanic, Masterwork Droids or Heavy Industry. Extra Bay and Hardened Circuits stay with a droid when it's sold ([Perks](PERKS.md#droid-engineer)).
+- **Droid Engineer:** Modular droid assembly (chassis + plug-in Core, Primary Function, and Utility modules), and repair kits (speeders went to the Shipwright). A licence at 1, no buttons; the chassis and modules you can build stay levels. Perks: Precision Assembly (droids 5% better) or Salvage Engineer (20% fewer materials), Extra Bay (a droid you build has one more module bay) or Repair Bay (advanced kits, four at a time, 60%), Hardened Circuits (half the extra ion damage) or Engineer's Notes, Refit (change a carried droid's modules, paying for the new ones) or Field Kits (repair kits two at a time), Masterwork Droids or Heavy Industry. Extra Bay and Hardened Circuits stay with a droid when it's sold ([Perks](PERKS.md#droid-engineer)).
 - **Droid Operations:** fielding droids, mirroring Creature Handler so pure crafters sell combat droids to frontline operators. A licence at 1, two buttons at most: Remote Repair (the button) or Self-Repair Routines (droids mend out of a fight). The chassis you can field stay levels. Perks: Overcharge or Self-Destruct (buttons), Reinforced Frame (+15% health) or Targeting Uplink (+15% damage), Sensor Link (recon and support reach further) or Quick Reboot (half the wait), Combat Programming (attacks 25% faster, Overcharge twice as long) or Droid Commander (two droids out at once in the open world, or a droid beside a creature) ([Perks](PERKS.md#droid-operations)).
 
 ### Support Scopes
@@ -120,9 +122,9 @@ Combat Medic is retired so the support professions don't step on each other. Eac
 | Classic SWG Profession | Destination in Stage 7 |
 |---|---|
 | Artisan, Marksman, Brawler, Scout, Medic | Dissolved into Wave 7A/7B 1–100 professions (no throwaway starter gates) |
-| Pistoleer, Carbineer, Rifleman, Commando | **Pistols**, **Carbines**, **Rifles**, **Heavy Weapons** |
+| Pistoleer, Carbineer, Rifleman, Commando | **Pistols**, **Carbines**, **Rifles**, **Heavy Weapons** + **Tactician** |
 | Fencer, Swordsman, Pikeman, Teräs Käsi Artist | **Melee** (consolidated) |
-| Weaponsmith, Armorsmith, Tailor, Chef, Architect | **Weaponsmith**, **Armorsmith**, **Tailor**, **Chef**, **Architect** |
+| Weaponsmith, Armorsmith, Tailor, Chef, Architect, Shipwright | **Weaponsmith**, **Armorsmith**, **Tailor**, **Chef**, **Architect**, **Shipwright** (speeders now, ships later) |
 | Bounty Hunter, Smuggler, Squad Leader, Ranger | **Bounty Hunter**, **Smuggler**, **Squad Leader**, **Ranger** |
 | Doctor, Combat Medic | **Doctor** (Combat Medic retired: its healing to Doctor, its toxin dart to Bounty Hunter) |
 | Musician, Dancer | **Entertainer** (unified) |

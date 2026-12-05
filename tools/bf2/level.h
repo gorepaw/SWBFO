@@ -141,6 +141,8 @@ struct LevelSky {
     std::array<float, 3> fog_color{};
     bool fog = false;  // FogColor given (Utapau's sky has none: no fog over its pit)
     std::vector<float> near_scene_range;  // as stored: (20, 30, 60, 80) on Dagobah
+    std::vector<float> fog_range;         // where its fog begins and is whole: (100, 1000) on Hoth; often none
+    std::vector<float> far_scene_range;   // how far its far scene reaches: (300, 1000) on Tatooine
     std::string dome_texture;
     std::vector<SkyDomeModel> dome_models;  // in order; the first is the dome
     std::array<float, 3> ambient_top{}, ambient_bottom{};  // hemisphere ambient light

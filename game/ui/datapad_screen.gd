@@ -201,6 +201,8 @@ func _paint_kit(body: Rect2) -> void:
 				Vector2(rect.end.x - 8 * u, y + 5 * u), "Right", DIM, 0.9)
 		text("gamefont_tiny", str(a.get("description", "")), Vector2(rect.position.x + 8 * u, y + 24 * u), "Left", TEXT, 0.9)
 		y += 48 * u
+	var kit_top := body.position.y + 30 * u
+	scrollbar(Rect2(body.end.x + 5 * u, kit_top, 8 * u, ROWS * 48 * u - 4 * u), "_scroll", ROWS, kit.size())
 
 
 func _paint_companions(body: Rect2) -> void:
@@ -250,6 +252,7 @@ func _paint_companions(body: Rect2) -> void:
 			button(Rect2(bx, y + 10 * u, w, 26 * u), str(b[0]), str(b[1]), str(b[0]) == "Slotted")
 			bx -= 4 * u
 		y += 50 * u
+	scrollbar(Rect2(body.end.x + 5 * u, body.position.y + 28 * u, 8 * u, 7 * 50 * u - 4 * u), "_scroll", 7, list.size())
 
 
 func _paint_lab(body: Rect2) -> void:

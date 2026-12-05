@@ -138,11 +138,14 @@ func _paint() -> void:
 	var list_rect := Rect2(x, y, 260 * u, box.end.y - y - known_h - 26 * u)
 	draw_rect(list_rect, Color(0.04, 0.06, 0.09, 0.6))
 	var row_h := (list_rect.size.y - 8 * u) / ROWS
+	var overflow := list.size() > ROWS
+	scrollbar(Rect2(list_rect.end.x - 10 * u, list_rect.position.y + 4 * u, 7 * u, list_rect.size.y - 8 * u), "_scroll",
+			ROWS, list.size())
 	for i in range(_scroll, mini(list.size(), _scroll + ROWS)):
 		var p: Dictionary = list[i]
 		var id := str(p.get("id", ""))
 		var row := Rect2(list_rect.position.x + 4 * u, list_rect.position.y + 4 * u + (i - _scroll) * row_h,
-				list_rect.size.x - 8 * u, row_h - 3 * u)
+				list_rect.size.x - (19.0 if overflow else 8.0) * u, row_h - 3 * u)
 		var chosen := i == _selected
 		draw_rect(row, Color(0.25, 0.32, 0.45, 0.55) if chosen else (Color(0.18, 0.22, 0.3, 0.4)
 				if _hover == "row:%d" % i else Color(0.1, 0.13, 0.18, 0.4)))
@@ -224,6 +227,7 @@ func _paint_detail(p: Dictionary, rect: Rect2) -> void:
 			add.call("      " + line, WAIT_COLOR if waits else (TEXT if available else LOCKED_COLOR))
 	var room := int((rect.end.y - 10 * u - y) / line_h)
 	_detail_scroll = clampi(_detail_scroll, 0, maxi(0, lines.size() - room))
+	scrollbar(Rect2(rect.end.x - 10 * u, y, 7 * u, room * line_h), "_detail_scroll", room, lines.size())
 	for i in range(_detail_scroll, mini(lines.size(), _detail_scroll + room)):
 		text("gamefont_tiny", lines[i], Vector2(x, y), "Left", colors[i])
 		y += line_h

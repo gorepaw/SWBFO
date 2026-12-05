@@ -476,7 +476,7 @@ void GameServer::use_vehicle(Client& client) {
     say(std::format("{} got into a {}", client.name, classes[size_t(best->cls)].label));
 }
 
-void GameServer::call_vehicle(Client& client, const ItemDef& def) {
+void GameServer::call_vehicle(Client& client, const ItemDef& def, const ItemInstance& item) {
     const auto classes = vehicle_classes();
     if (conquest_) {
         return;
@@ -507,6 +507,14 @@ void GameServer::call_vehicle(Client& client, const ItemDef& def) {
     v.owner = client.entity;
     v.team = client.team;
     v.health = vehicle.max_health;
+    // Its hull: its grade's (a Shipwright's craft), and Reinforced Hulls'.
+    v.hull = vehicle_hull_factor(item.grade);
+    if (const std::string hull = item_json_field(item.color_json, "hull"); !hull.empty()) {
+        try {
+            v.hull *= std::clamp(std::stod(hull), 0.5, 1.0);
+        } catch (const std::exception&) {
+        }
+    }
     Vec3 at = vehicle_to_world(client.state.position, client.state.yaw, {-(vehicle.bounds_max.x + 1.2), 0, 0});
     if (world_.raycast(client.state.position + Vec3{0, 1, 0}, at + Vec3{0, 1, 0})) {
         at = vehicle_to_world(client.state.position, client.state.yaw, {-vehicle.bounds_min.x + 1.2, 0, 0});
@@ -598,6 +606,7 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     }
     amount *= gunnery(attacker);
     amount *= vehicle_damage_factor(v.driver);  // A Pilot's Evasive Maneuvers, Reactor Tuning, Armored Hull
+    amount *= v.hull;                           // a speeder's grade and Reinforced Hulls
     v.health = std::max(0.0, v.health - amount);
     events_.push_back({net::CombatEvent::hit, attacker, v.id, float(amount)});
     if (v.health > 0) {

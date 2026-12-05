@@ -17,6 +17,8 @@ var dock_left := false    # placed() boxes against the left edge (room for the c
 var _regions: Array = []  # [{rect, id}] painted this frame
 var _hover := ""
 var _pressed := ""        # held since a press (sliders drag)
+var _scrollbars := {}     # first-row property -> {track, shown, total} painted this frame
+var _grab := 0.0          # where on a dragged thumb the press landed (pixels from its top)
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -28,6 +30,7 @@ func _init(shared_art: RefCounted = null) -> void:
 
 func _draw() -> void:
 	_regions.clear()
+	_scrollbars.clear()
 	u = size.y / Bf2Art.FONT_REFERENCE
 	if art != null:
 		_paint()
@@ -55,6 +58,40 @@ func button(rect: Rect2, label: String, id: String, selected := false, header :=
 	art.draw_button(self, rect, label, selected or (enabled and _hover == id), header, "gamefont_small", enabled)
 	if enabled:
 		region(rect, id)
+
+
+# A scroll bar down `track` for a list showing `shown` of `total` rows from
+# `property`'s row (the screen's first-row variable, e.g. "_scroll"):
+# dragging the thumb, or clicking the trough, sets that variable. Nothing
+# when the whole list fits. A track 0 wide takes the default width (8 u),
+# ending at its x.
+func scrollbar(track: Rect2, property: String, shown: int, total: int) -> void:
+	if art == null or shown <= 0 or total <= shown:
+		return
+	if track.size.x <= 0.0:
+		track = Rect2(track.position.x - 8.0 * u, track.position.y, 8.0 * u, track.size.y)
+	var first := clampi(int(get(property)), 0, total - shown)
+	art.draw_scrollbar(self, track, first, shown, total)
+	_scrollbars[property] = {"track": track, "shown": shown, "total": total}
+	region(track.grow_individual(3.0 * u, 0, 3.0 * u, 0), "scrollbar:" + property)
+
+
+# A first-row variable's value for the pointer at `at` on its bar.
+func _scroll_drag(property: String, at: Vector2, press: bool) -> void:
+	var bar: Dictionary = _scrollbars.get(property, {})
+	if bar.is_empty():
+		return
+	var track: Rect2 = bar["track"]
+	var shown: int = bar["shown"]
+	var total: int = bar["total"]
+	var thumb: Rect2 = Bf2Art.scrollbar_thumb(track, clampi(int(get(property)), 0, total - shown), shown, total)
+	if press:
+		# On the thumb: drag it from where it was held; on the trough: jump there, held in its middle.
+		_grab = at.y - thumb.position.y if thumb.grow(2.0 * u).has_point(at) else thumb.size.y * 0.5
+	var travel := track.size.y - thumb.size.y
+	var fraction := clampf((at.y - _grab - track.position.y) / travel, 0.0, 1.0) if travel > 0.0 else 0.0
+	set(property, roundi(fraction * (total - shown)))
+	queue_redraw()
 
 
 func text(font: String, value: String, at: Vector2, align := "Left", color := TEXT, scale := 1.0) -> void:
@@ -124,13 +161,17 @@ func _gui_input(event: InputEvent) -> void:
 		if id != _hover:
 			_hover = id
 			queue_redraw()
-		if _pressed != "":
+		if _pressed.begins_with("scrollbar:"):
+			_scroll_drag(_pressed.substr(10), event.position, false)
+		elif _pressed != "":
 			_on_drag(_pressed, event.position)
 			queue_redraw()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			_pressed = _region_at(event.position)
-			if _pressed != "":
+			if _pressed.begins_with("scrollbar:"):
+				_scroll_drag(_pressed.substr(10), event.position, true)
+			elif _pressed != "":
 				_on_click(_pressed, event.position)
 				clicked.emit(_pressed)
 				queue_redraw()

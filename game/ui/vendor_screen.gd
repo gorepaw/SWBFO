@@ -256,6 +256,8 @@ func _paint() -> void:
 			button(Rect2(box.end.x - 164 * u, ry + 4 * u, 136 * u, 28 * u),
 					"Sell %d Cr" % sell_v, "sell:%d" % iid)
 
+	scrollbar(Rect2(x + list_w + 5 * u, y, 8 * u, _rows_visible * (row_h + 4 * u) - 4 * u), "_scroll",
+			_rows_visible, _filtered.size())
 	if _filtered.size() > _rows_visible:
 		text("gamefont_tiny", "Scroll (%d-%d of %d)" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
 				Vector2(box.get_center().x, box.end.y - 24 * u), "Center", DIM)

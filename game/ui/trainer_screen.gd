@@ -13,6 +13,7 @@ extends "res://ui/bf2_screen.gd"
 
 signal service_requested(action: int, id: String, amount: int)
 signal closed
+signal quests_requested  # its Quests button: the trainer's quests and offers
 
 const LEARN_PERK := 8
 const FORGET := 9
@@ -26,6 +27,7 @@ var credits := 0
 var known_counts := {"combat": 0, "noncombat": 0}  # perks known, by pool (cap in each)
 var cap := 10
 var feedback := ""
+var quests := ""                 # its Quests button's label, when the trainer gives quests too ("": none)
 
 var _scroll := 0
 var _rows: Array = []            # [{kind: "head" | "pair" | "milestone", ...}]
@@ -103,7 +105,13 @@ func _paint() -> void:
 		var label := "%s %d / %d" % ["Combat" if pool == "combat" else "Non-combat", n, cap]
 		text("gamefont_small", label, Vector2(kx, y + 3 * u), "Left", ACCENT if n < cap else Color(0.95, 0.55, 0.35))
 		kx += 190 * u
-	text("gamefont_medium", "%d Credits" % credits, Vector2(box.end.x - 130 * u, y), "Right", ACCENT)
+	# A trainer who gives quests too: talking to them opens this screen, so
+	# their quests are a button away (not only when one is ready to take).
+	var credits_x := box.end.x - 130 * u
+	if quests != "":
+		button(Rect2(box.end.x - 214 * u, y - 2 * u, 96 * u, 28 * u), quests, "quests", false, false)
+		credits_x = box.end.x - 234 * u
+	text("gamefont_medium", "%d Credits" % credits, Vector2(credits_x, y), "Right", ACCENT)
 	button(Rect2(box.end.x - 110 * u, y - 2 * u, 92 * u, 28 * u), "Close", "close", false, true)
 	y += 40 * u
 	_build_rows()
@@ -114,12 +122,14 @@ func _paint() -> void:
 	var width := box.size.x - 36 * u
 	var ry := y
 	var more := false  # rows below the box
+	var painted := 0
 	for index in range(_scroll, _rows.size()):
 		var row: Dictionary = _rows[index]
 		var h := 30.0 * u if str(row["kind"]) == "head" else (row_h if str(row["kind"]) == "pair" else 46.0 * u)
 		if ry + h > bottom:
 			more = true
 			break
+		painted += 1
 		match str(row["kind"]):
 			"head":
 				text("gamefont_medium", "%s   Level %d" % [row["name"], int(row["level"])], Vector2(x, ry + 6 * u),
@@ -134,6 +144,8 @@ func _paint() -> void:
 				_paint_perk(Rect2(x + half + gap, ry, half, h), str(row["profession"]), b, a, int(row["level"]))
 				_paint_or(Vector2(x + half + gap * 0.5, ry + h * 0.5))
 		ry += h + 3 * u
+	# (Rows differ in height: the bar counts the rows painted.)
+	scrollbar(Rect2(x + width + 5 * u, y, 8 * u, bottom - y), "_scroll", painted, _rows.size())
 	if _scroll > 0 or more:
 		text("gamefont_tiny", "Scroll for more (row %d of %d)" % [_scroll + 1, _rows.size()],
 				Vector2(box.get_center().x, box.end.y - 22 * u), "Center", DIM)
@@ -199,6 +211,8 @@ func _paint_perk(rect: Rect2, profession: String, perk: Dictionary, other: Dicti
 func _on_click(id: String, _at: Vector2) -> void:
 	if id == "close":
 		closed.emit()
+	elif id == "quests":
+		quests_requested.emit()
 	elif id.begins_with("perk:"):
 		service_requested.emit(LEARN_PERK, id.substr(5), 0)
 	elif id.begins_with("forget:"):

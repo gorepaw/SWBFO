@@ -155,6 +155,7 @@ var _world: Node3D
 var _terrain_streamer: SwgTerrainStreamer
 var _world_bake := ""
 var _start_bake := ""
+var _people_bake := ""   # the Galaxies world drawn last (a planet's, not a battle's): its people's models
 var _buildings: Array = []
 var _terrain3d := false
 var _doors: Array[Node3D] = []
@@ -1037,9 +1038,17 @@ func _aim() -> Vector2:
 		# at what's under the reticle (the ground, a wall, a soldier or a
 		# creature), they land where it points.
 		target = _reticle_point(eye, own, true)
+	# A blaster's bolt drops (a pistol's, 200 m/s under the world's whole
+	# gravity, half a metre low at 60 m): on foot as from a gun seat, aimed
+	# up enough to land on what's under the reticle. Grenades and launchers
+	# keep the arc their user aims.
+	var weapon := _held_weapon(own) if driving < 0 else {}
+	var dropping := str(weapon.get("projectile", "")) == "bolt" and float(weapon.get("bolt_gravity", 0.0)) > 0.0
+	if dropping and _first_person:
+		target = _reticle_point(eye, own, true)
 	var to := target - eye
 	var pitch := atan2(to.y, Vector2(to.x, to.z).length())
-	if gunning:
+	if gunning or dropping:
 		pitch = _arc_pitch(pitch, to, own)
 	return Vector2(atan2(-to.x, -to.z), pitch)
 
@@ -1402,7 +1411,9 @@ func _load_person(look: int) -> Node3D:
 	if look < 1 or look > looks.size():
 		return null
 	var stem := looks[look - 1].get_file().get_basename().trim_prefix("shared_")
-	var path := "res://" + _start_bake + "_city/people/" + stem + ".gltf"
+	# The planet's own people (its export's): after a starport took you to
+	# Naboo they were looked for in Tatooine's, and none were drawn.
+	var path := "res://" + (_people_bake if _people_bake != "" else _start_bake) + "_city/people/" + stem + ".gltf"
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
 	if document.append_from_file(path, state) != OK:
@@ -1588,6 +1599,10 @@ func _update_camera(target: Vector3, delta: float) -> void:
 		var distance := maxf(maxf(3.5, (offset.z - track.z) * (0.75 if flyer else 1.0)), radius * 1.25 + 1.5)
 		var height := maxf(track.y + (0.0 if flyer else maxf(0.0, offset.y)),
 				(bmin.y + bmax.y) * 0.5 + (bmax.y - bmin.y) * 0.6)
+		# A turret is aimed over its top: Hoth's dish stands taller than
+		# its gunner, and from behind at that height it filled the view.
+		if str(cls.get("kind", "")) == "turret":
+			height = maxf(height, bmax.y + 1.0)
 		var pivot := target + Vector3.UP * height
 		var at := pivot + look * Vector3(0, 0.3, distance)
 		if not bool(_battlefield.get("is_space", false)):
@@ -2117,6 +2132,8 @@ func _build_world(bake: String) -> bool:
 		Bf2Map.add_objects(_world, bake)
 	elif SwgCity.has_city(bake):
 		SwgCity.add_objects(_world, bake, true)
+	if not Bf2Map.is_bf2(meta as Dictionary):
+		_people_bake = bake
 	_doors = SwgCity.doors_in(_world)
 	if bake == _start_bake:
 		for building: Array in _buildings:
@@ -2317,6 +2334,13 @@ func _arrive() -> void:
 	_prev_weapon = -1
 	_battlefield = _client.get_battlefield()
 	var bake := _game_path(_client.get_bake())
+	# Each server numbers its people's looks its own way: the models loaded
+	# for the last one's looks aren't this one's.
+	for person: Variant in _people.values():
+		if person != null and is_instance_valid(person):
+			(person as Node).free()
+	_people.clear()
+	_people_colors.clear()
 	if bake != _world_bake and not _build_world(bake):
 		printerr("cannot draw ", bake)
 	_hub_ui.on_world_arrived()

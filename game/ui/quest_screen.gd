@@ -162,8 +162,7 @@ func _paint() -> void:
 		button(Rect2(x, y, 140 * u, 28 * u), "Active (%d)" % active.size(), "tab:active", _tab == "active")
 		button(Rect2(x + 148 * u, y, 160 * u, 28 * u), "Completed (%d)" % completed.size(), "tab:completed",
 				_tab == "completed")
-		if not groups.is_empty():
-			button(Rect2(x + 316 * u, y, 120 * u, 28 * u), "Standing", "tab:standing", _tab == "standing")
+		button(Rect2(x + 316 * u, y, 120 * u, 28 * u), "Standing", "tab:standing", _tab == "standing")
 	else:
 		text("gamefont_medium", "Missions" if offers.any(func(q: Dictionary) -> bool: return bool(q.get("mission", false)))
 				else "Work on offer", Vector2(x, y + 4 * u), "Left", TEXT)
@@ -196,9 +195,11 @@ func _paint() -> void:
 		for line in _wrap("gamefont_tiny", empty, list_rect.size.x - 20 * u):
 			text("gamefont_tiny", line, Vector2(list_rect.position.x + 10 * u, ly), "Left", DIM)
 			ly += art.line_height("gamefont_tiny", u) + 2 * u
+	_scroll = clampi(_scroll, 0, maxi(0, list.size() - 9))
+	scrollbar(Rect2(list_rect.end.x - 10 * u, list_rect.position.y + 4 * u, 7 * u, 9 * row_h - 4 * u), "_scroll", 9, list.size())
 	for i in range(_scroll, mini(list.size(), _scroll + 9)):
 		var row := Rect2(list_rect.position.x + 4 * u, list_rect.position.y + 4 * u + (i - _scroll) * row_h,
-				list_rect.size.x - 8 * u, row_h - 4 * u)
+				list_rect.size.x - (19.0 if list.size() > 9 else 8.0) * u, row_h - 4 * u)
 		var chosen := i == _selected
 		draw_rect(row, Color(0.25, 0.32, 0.45, 0.55) if chosen else (Color(0.18, 0.22, 0.3, 0.4)
 				if _hover == "row:%d" % i else Color(0.1, 0.13, 0.18, 0.4)))
@@ -238,12 +239,38 @@ func _paint() -> void:
 	_paint_detail(quest, detail)
 
 
-# Each guild faction: its name, your rank in it (if it gives ranks), your
-# standing and how far to the next, and what it is.
+# The war's four sides (client.get_reputation()'s ids, core::playable_factions)
+# as their quartermasters name them, two eras side by side.
+const WAR_FACTIONS := [["rebellion", "Rebel Alliance"], ["empire", "Galactic Empire"],
+		["republic", "Galactic Republic"], ["separatists", "Separatists (CIS)"]]
+
+
+# The war's sides first (battles and faction missions move them; their
+# quartermasters sell by them), two to a row; then each guild faction: its
+# name, your rank in it (if it gives ranks), your standing and how far to
+# the next, and what it is.
 func _paint_standing(rect: Rect2) -> void:
 	draw_rect(rect, Color(0.04, 0.06, 0.09, 0.6))
 	var y := rect.position.y + 10 * u
 	var lh: float = art.line_height("gamefont_tiny", u) + 2 * u
+	var col_w := (rect.size.x - 36 * u) * 0.5
+	for i in WAR_FACTIONS.size():
+		var f: Array = WAR_FACTIONS[i]
+		var info := standing_of(int(reputation.get(str(f[0]), 0)))
+		var cx := rect.position.x + 12 * u + (i % 2) * (col_w + 12 * u)
+		var cy := y + (i / 2) * 44 * u
+		text("gamefont_small", str(f[1]), Vector2(cx, cy), "Left", ACCENT)
+		var bar := Rect2(cx, cy + 23 * u, 150 * u, 8 * u)
+		draw_rect(bar, Color(0.12, 0.16, 0.2, 0.85))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * float(info["frac"]), bar.size.y)), ACCENT)
+		text("gamefont_tiny", "%s  %d / %d" % [info["tier"], int(info["val"]), int(info["next_v"])],
+				Vector2(bar.end.x + 10 * u, cy + 20 * u), "Left", TEXT)
+	y += 2 * 44 * u + 2 * u
+	text("gamefont_tiny", "Battles, faction missions and the war's quests move these; each side's quartermaster sells by it.",
+			Vector2(rect.position.x + 12 * u, y), "Left", DIM)
+	y += lh + 6 * u
+	draw_rect(Rect2(rect.position.x + 12 * u, y, rect.size.x - 24 * u, maxf(1.0, u)), Color(0.3, 0.36, 0.5, 0.6))
+	y += 10 * u
 	for g: Dictionary in groups:
 		var id := str(g.get("id", ""))
 		var info := standing_of(int(reputation.get("group:" + id, 0)))

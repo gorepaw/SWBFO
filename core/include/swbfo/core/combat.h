@@ -27,6 +27,7 @@ inline double eye_height_of(const MoveState& state) {
 inline constexpr double hit_radius = 0.35;
 inline constexpr double hit_height = 1.8;
 inline constexpr double crouched_hit_height = 1.3;  // ASSUMPTION: a crouched soldier's height
+inline constexpr double rider_hit_height = 1.5;     // ASSUMPTION: a seated rider's, from their seat (an open vehicle's)
 // A hit within this much of the top of a soldier is in the head, and does
 // this many times the damage. ASSUMPTION: Battlefront's ODFs give no
 // multiplier (its soldiers have a head collision box); doubled, a sniper

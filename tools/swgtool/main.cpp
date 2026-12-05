@@ -63,7 +63,8 @@ files byte-identical to the reference's are read.
   swgtool export-character <dir> <out_dir> (--name <name> --sat <path.sat>... | --template <object/mobile/...iff>)
                            [--weapon <path.lod>]
                            [--bf2-lvl <ingame.lvl> --bf2-bank <bank>... --anim <name>...] [--swg-anim <path.ans>...]
-  swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl>] [--species <id>] [--max-hairs <n>]
+  swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl> [--bf2-melee <side/all.lvl>]] [--species <id>]
+                         [--max-hairs <n>]
   swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--only <item id>]...
   swgtool export-vehicles <dir> <out_dir>
   swgtool export-effects <dir> <out_dir> <path.prt|path.apt>...
@@ -1439,24 +1440,47 @@ int cmd_export_species(const std::vector<std::string>& args) {
         "human_drive",
         "human_drivesnowspeeder",
         "human_ride",
+        // human_sabre (a side's lvl: --bf2-melee): Battlefront's melee
+        // heroes' stance, swings with their recoveries, guard and dash, for
+        // Galaxies' melee weapons (game/rendering/soldier.gd MELEE_KINDS).
+        "human_sabre_stand_idle_emote_full",
+        "human_sabre_stand_attack1a_full",
+        "human_sabre_stand_attack1a_end_full",
+        "human_sabre_stand_attack1b_full",
+        "human_sabre_stand_attack1b_end_full",
+        "human_sabre_stand_attack1c_full",
+        "human_sabre_stand_block_idle_full",
+        "human_sabre_stand_block_front1_full",
+        "human_sabre_stand_dashattack_full",
     };
     if (!bf2_lvl.empty()) {
-        std::ifstream lvl_file(bf2_lvl, std::ios::binary);
-        if (!lvl_file) {
-            throw std::runtime_error("cannot open " + bf2_lvl);
+        // Its banks: ingame.lvl's soldiers', and the melee heroes' from a
+        // side's lvl (all.lvl has human_sabre).
+        std::vector<std::pair<std::string, std::vector<std::string>>> sources = {
+            {bf2_lvl, {"human_0", "human_1", "human_2", "human_3", "human_4"}}};
+        if (const std::string melee = option(args, "--bf2-melee"); !melee.empty()) {
+            sources.push_back({melee, {"human_sabre"}});
         }
-        const std::vector<uint8_t> lvl(std::istreambuf_iterator<char>(lvl_file), {});
-        const bf2::UcfbNode root = bf2::parse_ucfb(lvl);
-        for (const char* bank : {"human_0", "human_1", "human_2", "human_3", "human_4"}) {
-            const bf2::UcfbNode* zaf = bf2::find_named_chunk(root, "zaf_", bank);
-            const bf2::UcfbNode* zaa = bf2::find_named_chunk(root, "zaa_", bank);
-            if (!bf2_skeleton && zaf && zaf->child("BIN_")) {
-                bf2_skeleton = bf2::parse_animation_skeleton(zaf->child("BIN_")->data);
+        for (const auto& [path, banks] : sources) {
+            std::ifstream lvl_file(path, std::ios::binary);
+            if (!lvl_file) {
+                throw std::runtime_error("cannot open " + path);
             }
-            if (zaa && zaa->child("BIN_")) {
-                auto bank_anims = bf2::parse_animation_bank(zaa->child("BIN_")->data);
-                bf2_anims.insert(bf2_anims.end(), std::make_move_iterator(bank_anims.begin()),
-                                 std::make_move_iterator(bank_anims.end()));
+            const std::vector<uint8_t> lvl(std::istreambuf_iterator<char>(lvl_file), {});
+            const bf2::UcfbNode root = bf2::parse_ucfb(lvl);
+            for (const std::string& bank : banks) {
+                const bf2::UcfbNode* zaf = bf2::find_named_chunk(root, "zaf_", bank);
+                const bf2::UcfbNode* zaa = bf2::find_named_chunk(root, "zaa_", bank);
+                if (!bf2_skeleton && zaf && zaf->child("BIN_")) {
+                    bf2_skeleton = bf2::parse_animation_skeleton(zaf->child("BIN_")->data);
+                }
+                if (zaa && zaa->child("BIN_")) {
+                    auto bank_anims = bf2::parse_animation_bank(zaa->child("BIN_")->data);
+                    bf2_anims.insert(bf2_anims.end(), std::make_move_iterator(bank_anims.begin()),
+                                     std::make_move_iterator(bank_anims.end()));
+                } else if (bank == "human_sabre") {
+                    std::cerr << "no animation bank '" << bank << "' in " << path << "\n";
+                }
             }
         }
     }

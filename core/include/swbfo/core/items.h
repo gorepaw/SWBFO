@@ -381,8 +381,16 @@ struct ItemInstance {
     friend bool operator==(const ItemInstance&, const ItemInstance&) = default;
 };
 
-// Whether grades move an item's stats: a weapon, armor or a Deflector Shield.
+// Whether grades move an item's stats: a weapon, armor or a Deflector Shield
+// (and clothing, meals, structure kits and what you ride, their own way).
 bool item_takes_grade(const ItemDef& def);
+// A speeder's or mount's grade (a Shipwright's craft; bought ones are
+// Standard) is its hull: the damage it takes is times this (1 / its
+// grade_stat_mult: Flawed x1.09 ... Exceptional x0.86).
+double vehicle_hull_factor(ItemGrade grade);
+// A Shipwright's Reinforced Hulls: what they build takes this much of it
+// (its "hull" json field), sold or not.
+inline constexpr double reinforced_hull_factor = 0.9;
 // Clothing's grade (a Tailor's craft; dropped and sold clothing is
 // Standard): worn, stamina comes back this much faster a grade above
 // Standard, slower for Flawed; an Exceptional piece by a Couturier (its
@@ -396,8 +404,8 @@ bool is_meal(const ItemDef& def);
 double food_grade_duration(ItemGrade grade);
 // A structure kit (supply with a Structure): graded by the Architect who builds it.
 bool is_structure_kit(const ItemDef& def);
-// Whether only a craft gives it a grade (clothing, meals, structure kits):
-// dropped or sold, it's Standard.
+// Whether only a craft gives it a grade (clothing, meals, structure kits,
+// speeders and mounts): dropped or sold, it's Standard.
 bool crafted_grade_only(const ItemDef& def);
 // The grade an owned item shows: its def's Grade, else a graded item's own;
 // none (white) for anything else.

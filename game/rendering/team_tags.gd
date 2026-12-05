@@ -25,6 +25,7 @@ const HEIGHT := 2.25           # m over a soldier's feet
 const SIZE_PER_METER := 0.018  # its width, per meter away, so it reads at range
 const MIN_SIZE := 0.3          # m
 const MAX_SIZE := 1.4
+const STACK_GAP := 1.15        # icons at one spot, one over the next: this many of their widths apart
 const RAYS_PER_FRAME := 8
 const BLOCK_SLACK := 2.5       # m: a hit this near the icon is what it stands over, not in the way
 const BLOCK_OVER := 1.2        # m over the icon the second line goes
@@ -59,8 +60,11 @@ func available() -> bool:
 # A soldier's hologram, created the first time (side: "alliance", "empire",
 # "republic" or "cis"; none for anything else), `height` over its feet (a
 # native's own: an Ewok's is lower).
+# `stack`: how many others stand at the same spot under it (a trainer's
+# star under their quest marker): it stands that many of its own heights
+# higher, as big as it's drawn at any distance, so they never overlap.
 func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, height := HEIGHT,
-		tint := Color(0, 0, 0, 0), scale := 1.0) -> void:
+		tint := Color(0, 0, 0, 0), scale := 1.0, stack := 0) -> void:
 	var tag: Dictionary = _tags.get(id, {})
 	if tag.is_empty() or tag["side"] != side or not is_instance_valid(tag["pivot"]):
 		forget(id)
@@ -75,10 +79,13 @@ func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, heigh
 	tag["alive"] = alive
 	tag["tint"] = tint
 	tag["scale"] = scale
-	var follow: RemoteTransform3D = tag.get("follow")
-	if follow != null and is_instance_valid(follow) and not is_equal_approx(follow.position.y, height):
-		follow.position = Vector3.UP * height  # (a cloning facility's comes down into its room)
+	tag["stack"] = stack
+	if not is_equal_approx(float(tag.get("height", -1.0)), height):
+		tag["height"] = height  # (a cloning facility's comes down into its room)
 		tag["blocked"] = false
+		var follow: RemoteTransform3D = tag.get("follow")
+		if follow != null and is_instance_valid(follow):
+			follow.position = Vector3.UP * height
 
 
 func forget(id: int) -> void:
@@ -144,6 +151,9 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		var facing := atan2(to_camera.x, to_camera.y) + SWAY * sin(_time * SWAY_RATE * TAU + id)
 		var size := clampf(at.distance_to(eye) * SIZE_PER_METER, MIN_SIZE, MAX_SIZE) * float(tag.get("scale", 1.0))
 		pivot.global_basis = Basis(Vector3.UP, facing).scaled(Vector3.ONE * size / _width(tag))
+		var follow: RemoteTransform3D = tag.get("follow")
+		if int(tag.get("stack", 0)) > 0 and follow != null and is_instance_valid(follow):
+			follow.position = Vector3.UP * (float(tag.get("height", HEIGHT)) + int(tag["stack"]) * size * STACK_GAP)
 
 
 # Whether something really stands between the camera and an icon. Far off,

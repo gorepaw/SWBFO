@@ -55,6 +55,7 @@ const TERMINAL_CHEVRON_HEIGHT := 2.9  # over a mission terminal's (2.1 m)
 const HOLO_OVER_PROP := 0.9
 const CHEVRON_OVER_PROP := 0.55
 const BARE_TERMINAL_HOLO_HEIGHT := 1.9  # a battle terminal with nothing drawn: about a terminal's height
+const HOLO_STACK_REACH := 1.5  # m: icons this close share a spot, one stacked over the next
 const PLACE_HOLO_SCALE := 2.5  # a place's hologram, as big as a soldier's this many times (ASSUMPTION, by eye)
 const CLONING_HOLO_SCALE := 3.6  # a cloning facility's, larger: it has no terminal of its own to see
 const CLONING_INDOOR_REACH := 22.0  # m: under a roof this near a cloning facility, you're in it
@@ -120,10 +121,12 @@ var _holograms: TeamTags      # holograms over the world's people and places (nu
 # (id) -> float: how tall a creature's or bandit's model is drawn (0: not known); set by the game.
 var model_top: Callable
 var _inv_client: Object  # the client the inventory last opened for (its vault page syncs from it)
+var _trainer_client: Object  # ...and the trainer screen (its Quests button opens the offers)
 var _holograms_looked := false
 var _holo_anchors := {}       # place key -> Node3D standing where it is
 var _over_roofs := {}         # place key -> its hologram's height over a building's roof (cloning)
 var _over_props := {}         # place key -> its hologram's height over its terminal's or station's top
+var _holo_stack := {}         # Vector2i cell -> [{at, looks}]: the spots placed this frame, each its icons bottom up
 var _waypoint_ground := {}    # quest waypoint (x, z) -> where it is on the floor
 var _target_nodes: Dictionary = {}  # target_id -> {root, body, label, hits: Array[{t, dmg}], last_dmg, flash}
 var _notice_id := 0
@@ -279,6 +282,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_trainer_screen.service_requested.connect(func(action: int, id: String, amount: int) -> void:
 		service_requested.emit(action, id, amount, 0))
 	_trainer_screen.closed.connect(close_all_screens)
+	_trainer_screen.quests_requested.connect(_open_trainer_quests)
 	layer.add_child(_trainer_screen)
 
 	_bank_screen = BankScreen.new(art)
@@ -490,6 +494,10 @@ func try_open_terminal(client: Object) -> bool:
 					_trained_by = str(service["name"])
 					_trainer_screen.trainer_name = _trained_by
 					_trainer_screen.professions = _professions_of(str(service.get("detail", "")))
+					_trainer_client = client
+					var gives := not person.is_empty() and (bool(person.get("giver", false)) \
+							or _giver_state(client.get_quests(), _trained_by) != GIVER_DONE)
+					_trainer_screen.quests = "Quests" if gives else ""
 					_trainer_screen.open_trainer()
 					return true
 			"bank":
@@ -663,6 +671,14 @@ func _professions_of(ids: String) -> Array:
 			if str(p.get("id", "")) == id.strip_edges():
 				out.append(p)
 	return out
+
+
+# The trainer screen's Quests button: the trainer's quests, as talking to a
+# giver who isn't a trainer opens them.
+func _open_trainer_quests() -> void:
+	if _trainer_client != null and _quest_screen != null:
+		_await_offers(_trainer_client, _trained_by)
+		_offers_from_person = true
 
 
 func _await_offers(client: Object, from: String) -> void:
@@ -1714,6 +1730,7 @@ func _update_place_holograms(client: Object, delta: float) -> void:
 			by_name[str(r["name"])] = looks[look - 1]
 			by_entity[int(r["id"])] = looks[look - 1]
 	var seen := {}
+	_holo_stack.clear()
 	# Whether the camera is under a roof (a cloning facility's hologram comes inside).
 	var eye_camera := _world_root.get_viewport().get_camera_3d()
 	var eye: Vector3 = eye_camera.global_position if eye_camera != null else Vector3.ZERO
@@ -1881,6 +1898,28 @@ func _height_over_roof(client: Object, at: Vector3) -> float:
 
 func _place_hologram(key: String, at: Vector3, side: String, color: Color, seen: Dictionary,
 		height := HOLO_HEIGHT, scale := PLACE_HOLO_SCALE) -> void:
+	# Several at one spot (a trainer of two professions who gives quests
+	# too) stand one over another, not all in one place; the same icon there
+	# twice is shown once.
+	var flat := Vector2(at.x, at.z)
+	var cell := Vector2i(floori(at.x / HOLO_STACK_REACH), floori(at.z / HOLO_STACK_REACH))
+	var spot: Dictionary = {}
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			for other: Dictionary in _holo_stack.get(cell + Vector2i(dx, dz), []):
+				if spot.is_empty() and (other["at"] as Vector2).distance_to(flat) <= HOLO_STACK_REACH:
+					spot = other
+	if spot.is_empty():
+		spot = {"at": flat, "looks": []}
+		if not _holo_stack.has(cell):
+			_holo_stack[cell] = []
+		(_holo_stack[cell] as Array).append(spot)
+	var here: Array = spot["looks"]
+	var look := "%s %s" % [side, color.to_html()]
+	if here.has(look):
+		return
+	var stack := here.size()
+	here.append(look)
 	seen[key] = true
 	var anchor: Node3D = _holo_anchors.get(key)
 	if anchor == null:
@@ -1888,7 +1927,7 @@ func _place_hologram(key: String, at: Vector3, side: String, color: Color, seen:
 		_world_root.add_child(anchor)
 		_holo_anchors[key] = anchor
 	anchor.position = at
-	_holograms.show(key.hash(), anchor, side, true, true, height, color, scale)
+	_holograms.show(key.hash(), anchor, side, true, true, height, color, scale, stack)
 
 
 # A practice target's damage per second over the last few seconds (0 when

@@ -76,13 +76,9 @@ static func paint_keybinds(s: Control, box: Rect2, settings: Settings, rebinding
 			s.button(Rect2(Vector2(x + col_w - 150 * u, y), Vector2(150, ROW - 5) * u), key_label, "bind:" + name,
 					rebinding == name)
 	if total > rows:
-		# Where the list is: a bar down the right side.
-		var track := Rect2(box.end.x - 22 * u, top, 6 * u, rows * ROW * u)
-		s.draw_rect(track, Color(0.02, 0.03, 0.06, 0.9))
-		var share := float(rows) / total
-		var thumb := Rect2(track.position.x, track.position.y + track.size.y * float(scroll) / total, track.size.x,
-				track.size.y * share)
-		s.draw_rect(thumb, Color(0.55, 0.7, 0.95, 0.9))
+		# Where the list is: Battlefront's scroll bar down the right side (the
+		# screen's "_scroll" is this list's first row; dragging it sets that).
+		s.scrollbar(Rect2(box.end.x - 24 * u, top, 8 * u, rows * ROW * u), "_scroll", rows, total)
 		s.text("gamefont_tiny", "Scroll for more", Vector2(box.get_center().x, bottom + 2 * u), "Center", Bf2Screen.DIM)
 	return scroll
 

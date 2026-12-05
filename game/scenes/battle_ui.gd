@@ -14,7 +14,6 @@ const ScoreScreen = preload("res://ui/score_screen.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
 const BattleFlags = preload("res://rendering/battle_flags.gd")  # Stage 11: flag modes
 
-const AMMO_NUDGE := Vector2(0.025, 0)
 const TARGET_CONE := 0.035
 const TARGET_RANGE := 150.0
 const SHOT_TARGET_TIME := 3.0  # s the HUD keeps showing what you last hit
@@ -104,9 +103,6 @@ func setup(layer: CanvasLayer, world_root: Node3D, audio: Bf2Audio, hud_dir: Str
 		_scope = ScopeOverlay.new(_bf2_hud.art)
 		_scope.visible = false
 		layer.add_child(_scope)
-		for ammo in ["player1weapon1ammo", "player1weapon2ammo", "player1weapon1ammoInfinite",
-				"player1weapon2ammoInfinite"]:
-			_bf2_hud.nudges[ammo] = AMMO_NUDGE
 		layer.add_child(_bf2_hud)
 		_spawn_screen = SpawnScreen.new(_bf2_hud.art)
 		_spawn_screen.visible = false
@@ -1327,6 +1323,23 @@ func _post_models() -> Dictionary:
 					hologram = hologram.duplicate()
 					hologram["images"] = insignia
 			out[str(object["name"]).to_lower()] = {"position": Vector3(at[0], at[1], at[2]), "hologram": hologram}
+	# A post with a projector but no insignia of its own (Hoth's shield
+	# generator: its HoloOdf names no HoloImageGeometry) shows the ones the
+	# map's other posts do, as Battlefront projects its holder's over it,
+	# rather than falling back to a plain ring and beam.
+	var borrowed := {}
+	for entry: Dictionary in out.values():
+		var images: Dictionary = entry["hologram"].get("images", {})
+		if not images.is_empty():
+			borrowed = images
+			break
+	if borrowed.is_empty():
+		borrowed = _insignia_elsewhere()
+	if not borrowed.is_empty():
+		for entry: Dictionary in out.values():
+			if (entry["hologram"].get("images", {}) as Dictionary).is_empty():
+				entry["hologram"] = (entry["hologram"] as Dictionary).duplicate()
+				entry["hologram"]["images"] = borrowed
 	return out
 
 

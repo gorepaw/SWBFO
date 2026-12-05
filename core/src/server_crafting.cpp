@@ -675,15 +675,22 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             notify(client.entity, std::format("Learn the blueprint for {} first.", sch->name));
             return;
         }
-        // A Droid Engineer's Repair Bay: advanced kits, four at a time.
+        // A Droid Engineer's Repair Bay: advanced kits, four at a time (Field
+        // Kits: plain ones two at a time).
         const bool repair_bay = sch->output_item == "droid_repair_kit" && config_.professions != nullptr &&
                                 has_grant(*config_.professions, client.professions, "droid_engineer", "repair_bay");
+        const bool field_kits = !repair_bay && sch->output_item == "droid_repair_kit" && config_.professions != nullptr &&
+                                has_grant(*config_.professions, client.professions, "droid_engineer", "field_kits");
         const std::string output_id = repair_bay ? std::string("droid_repair_kit_advanced") : sch->output_item;
         const ItemDef* out_def = config_.catalog->find(output_id);
-        // A Droid Engineer's Speeder Mechanic: better speeders, from less.
-        const bool speeder_mechanic = sch->profession == "droid_engineer" && sch->group == "Speeders" &&
+        // A Shipwright's Speeder Mechanic: better speeders, from less; and
+        // Reinforced Hulls: tougher ones, for good.
+        const bool speeder_mechanic = sch->profession == "shipwright" && sch->group == "Speeders" &&
                                       config_.professions != nullptr &&
-                                      has_grant(*config_.professions, client.professions, "droid_engineer", "speeder_mechanic");
+                                      has_grant(*config_.professions, client.professions, "shipwright", "speeder_mechanic");
+        const bool reinforced = sch->profession == "shipwright" && out_def != nullptr &&
+                                out_def->kind == ItemKind::vehicle && config_.professions != nullptr &&
+                                has_grant(*config_.professions, client.professions, "shipwright", "reinforced_hulls");
         // Its mark: up to its crafter's level's (an Ahead of the Curve's one
         // more), costing more the higher (less with Efficient Tooling).
         int mark = 0;
@@ -779,6 +786,10 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         if (out_def != nullptr && out_def->kind == ItemKind::deflector_shield) {
             preview.odds = raise_grade_odds(preview.odds, int(std::lround(bonus("shield_grade"))));
         }
+        // (A Shipwright's Test Pilot: a speeder a grade better.)
+        if (out_def != nullptr && out_def->kind == ItemKind::vehicle) {
+            preview.odds = raise_grade_odds(preview.odds, int(std::lround(bonus("hull_grade"))));
+        }
         // (A Bio-Engineer's Tissue Culture: tissues and additives two at a time.)
         const bool culture = (sch->output_item == "bio_tissue_organic" || sch->output_item == "bio_stim_additive") &&
                              config_.professions != nullptr &&
@@ -790,7 +801,8 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                                                      (out_def->kind == ItemKind::weapon &&
                                                       out_def->archetype == WeaponArchetype::grenade));
         const int press = ordnance ? 1 + std::max(0, int(std::lround(bonus("ammo_batch")))) : 1;
-        const int unit_count = (repair_bay ? 4
+        const int unit_count = (repair_bay   ? 4
+                                : field_kits ? 2
                                 : sch->output_count > 1 ? sch->output_count
                                                         : (out_def && out_def->kind == ItemKind::ammo ? out_def->ammo_batch : 1)) *
                                (out_def && out_def->kind == ItemKind::ammo ? press : 1);
@@ -830,6 +842,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                     if (perimeter > 0) json = with_item_json_field(json, "perimeter", std::format("{}", 1.0 + perimeter));
                     if (encampment > 0) json = with_item_json_field(json, "encampment", std::format("{}", 1.0 + encampment));
                     if (fortified) json = with_item_json_field(json, "fortified", "1");
+                    if (reinforced) json = with_item_json_field(json, "hull", std::format("{}", reinforced_hull_factor));
                     client.items.push_back(
                         store_->grant_item({0, client.character, output_id, grade, "", json, 1, mark}));
                 }

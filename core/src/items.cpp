@@ -1406,8 +1406,10 @@ ItemGrade saved_grade(std::string_view text) {
 
 bool item_takes_grade(const ItemDef& def) {
     return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield ||
-           def.kind == ItemKind::clothing || is_meal(def) || is_structure_kit(def);
+           def.kind == ItemKind::clothing || def.kind == ItemKind::vehicle || is_meal(def) || is_structure_kit(def);
 }
+
+double vehicle_hull_factor(ItemGrade grade) { return 1.0 / grade_stat_mult(grade); }
 
 bool is_structure_kit(const ItemDef& def) { return def.kind == ItemKind::supply && !def.structure.empty(); }
 
@@ -1423,7 +1425,7 @@ double food_grade_duration(ItemGrade grade) {
 }
 
 bool crafted_grade_only(const ItemDef& def) {
-    return def.kind == ItemKind::clothing || is_meal(def) || is_structure_kit(def);
+    return def.kind == ItemKind::clothing || def.kind == ItemKind::vehicle || is_meal(def) || is_structure_kit(def);
 }
 
 double clothing_stamina_mult(ItemGrade grade, bool couture) {

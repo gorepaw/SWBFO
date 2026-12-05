@@ -80,10 +80,13 @@ func _paint() -> void:
 		button(Rect2(list.end.x - 70 * u, list.end.y + 6 * u, 32 * u, 26 * u), "^", "up", false, false, _first > 0)
 		button(Rect2(list.end.x - 34 * u, list.end.y + 6 * u, 32 * u, 26 * u), "v", "down", false, false,
 				_first + fits < _destinations.size())
+	var overflow := _destinations.size() > fits
+	scrollbar(Rect2(list.end.x - 10 * u, list.position.y + 4 * u, 7 * u, fits * row_h - 4 * u), "_first", fits, _destinations.size())
 	for r in rows:
 		var i := _first + r
 		var d: Dictionary = _destinations[i]
-		var row := Rect2(list.position.x + 4 * u, list.position.y + 4 * u + r * row_h, list.size.x - 8 * u, row_h - 4 * u)
+		var row := Rect2(list.position.x + 4 * u, list.position.y + 4 * u + r * row_h,
+				list.size.x - (19.0 if overflow else 8.0) * u, row_h - 4 * u)
 		draw_rect(row, Color(0.25, 0.32, 0.45, 0.55) if i == _selected else Color(0.1, 0.13, 0.18, 0.4))
 		region(row, "dest:%d" % i)
 		text("gamefont_small", str(d.get("name", "")), row.position + Vector2(10, 6) * u, "Left", ACCENT if i == _selected else TEXT)
@@ -96,6 +99,16 @@ func _paint() -> void:
 	var go := Rect2(box.position.x + 18 * u, box.end.y - 50 * u, 200 * u, 32 * u)
 	button(go, "Board Starship" if str(chosen["planet"]) != "" else "Board Shuttle", "board", false, false,
 			credits >= int(chosen["fare"]))
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed \
+			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		_first = maxi(0, _first + (-1 if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else 1))
+		queue_redraw()
+		accept_event()
+		return
+	super._gui_input(event)
 
 
 func _on_click(id: String, _at: Vector2) -> void:

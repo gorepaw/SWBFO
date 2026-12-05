@@ -96,6 +96,7 @@ var _stage_worn_key := ""
 var _stage_rect := Rect2()
 var _rotating := false
 var _name_edit: LineEdit       # a loadout's new name, while renaming
+var _search_edit: LineEdit     # filters the list by name as it's typed
 
 
 func _ready() -> void:
@@ -110,6 +111,19 @@ func _ready() -> void:
 			_name_edit.release_focus()
 			queue_redraw())
 	add_child(_name_edit)
+	_search_edit = LineEdit.new()
+	_search_edit.visible = false
+	_search_edit.max_length = 40
+	_search_edit.placeholder_text = "Search by name"
+	_search_edit.clear_button_enabled = true
+	_search_edit.text_changed.connect(func(_t: String) -> void:
+		_scroll = 0
+		queue_redraw())
+	_search_edit.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+			_search_edit.release_focus()  # (Escape: back to the screen; again closes it)
+			_search_edit.accept_event())
+	add_child(_search_edit)
 	if not DisplayServer.get_name().to_lower().contains("headless"):
 		_setup_viewport()
 
@@ -190,6 +204,8 @@ func close_screen() -> void:
 	visible = false
 	if _name_edit != null:
 		_name_edit.visible = false
+	if _search_edit != null:
+		_search_edit.release_focus()
 	_dragging_inst = {}
 	_drag_active = false
 	if _viewport != null:
@@ -487,11 +503,20 @@ func _paint_inventory(box: Rect2) -> void:
 		button(Rect2(cx, y, bw, 22 * u), "Sort: " + s_entry[1], "sort:" + s_entry[0], _sort_by == s_entry[0])
 		cx += bw + 4 * u
 	y += 30 * u
+	_search_edit.visible = true
+	_search_edit.position = Vector2(x, y)
+	_search_edit.size = Vector2(row_w, 24 * u)
+	_search_edit.add_theme_font_size_override("font_size", roundi(13 * u))
+	y += 30 * u
+	var needle := _search_edit.text.strip_edges().to_lower()
 
 	_filtered.clear()
 	for inst: Dictionary in inventory:
 		var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
 		var k := str(def.get("kind", ""))
+		if needle != "" and not ItemTooltip.item_name(def, inst).to_lower().contains(needle) \
+				and not str(inst.get("custom_name", "")).to_lower().contains(needle):
+			continue
 		if _category == "misc":
 			if k != "junk" and k != "supply" and k != "quest" and k != "sabacc_card":
 				continue
@@ -515,6 +540,12 @@ func _paint_inventory(box: Rect2) -> void:
 	_scroll = clampi(_scroll, 0, maxi(0, _filtered.size() - _rows_visible))
 	_hover_inst = {}
 	var row_h := 36.0 * u
+	scrollbar(Rect2(x + row_w - 8 * u, y, 8 * u, _rows_visible * (row_h + 4 * u) - 4 * u), "_scroll",
+			_rows_visible, _filtered.size())
+	if _filtered.size() > _rows_visible:
+		row_w -= 14 * u  # (room for the scroll bar)
+	if _filtered.is_empty() and needle != "":
+		text("gamefont_small", "Nothing carried matches \"%s\"." % needle, Vector2(x + row_w * 0.5, y + 30 * u), "Center", DIM)
 	for row_i in _rows_visible:
 		var idx := _scroll + row_i
 		if idx >= _filtered.size():

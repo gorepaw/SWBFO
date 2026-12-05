@@ -184,6 +184,18 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
     v.step_sound = s.get("StepSound").value_or("");
     v.stomp_effect = s.get("StompEffect").value_or("");
     v.rider_pose = s.get("RiderPose").value_or("");
+    {
+        const double width = v.bounds_max.x - v.bounds_min.x;
+        const double tall = v.bounds_max.y - v.bounds_min.y;
+        v.exposed_rider = !v.rider_pose.empty() &&
+                          (v.kind == VehicleKind::turret ||
+                           ((v.kind == VehicleKind::hover || v.kind == VehicleKind::walker) && width < 4.0 && tall < 3.5));
+        if (const auto exposed = s.get("ExposedRider")) {
+            std::string e = *exposed;
+            for (char& ch : e) ch = char(std::tolower(uint8_t(ch)));
+            v.exposed_rider = e == "yes" || e == "true" || e == "1";
+        }
+    }
     for (const Ini::Section& section : ini.sections()) {
         if (section.name != "damage") continue;
         VehicleClass::DamageEffect d;

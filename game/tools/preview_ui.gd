@@ -150,12 +150,12 @@ func _sample_hud() -> void:
 	b["player1.weapon1.target.hitColor"] = Color8(223, 60, 60)
 	b["player1.weapon1.name"] = "Rifle"
 	b["player1.weapon1.change"] = true
-	b["player1.weapon1.mesh"] = "imp_weap_inf_rifle"
+	b["player1.weapon1.mesh"] = "weapons/bf2/imp_weap_inf_rifle.gltf"
 	b["player1.weapon1.totalClipFraction"] = 0.6
 	b["player1.weapon1.totalAmmoBullets"] = "30/200"
 	b["player1.weapon2.name"] = "Thermal Detonator"
 	b["player1.weapon2.change"] = true
-	b["player1.weapon2.mesh"] = "imp_weap_inf_thermaldetonator"
+	b["player1.weapon2.mesh"] = "weapons/bf2/com_weap_inf_grenadethermal.gltf"
 	b["player1.weapon2.totalAmmoBullets"] = "4"
 	b["player1.team1.texture"] = "imp_icon"
 	b["player1.team1.reinforcements"] = 112

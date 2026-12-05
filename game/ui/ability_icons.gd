@@ -21,10 +21,33 @@ static func texture(ability: String) -> Texture2D:
 	if not _draw(image, ability):
 		_cache[ability] = null
 		return null
+	image = _centered(image)
 	image.generate_mipmaps()
 	var made := ImageTexture.create_from_image(image)
 	_cache[ability] = made
 	return made
+
+
+# What was drawn, moved to the middle of the canvas and sized to fill
+# FILL of it (the shapes were drawn wherever their helper put them, so many
+# sat off center in their slots, and some small).
+const FILL := 0.84
+
+
+static func _centered(image: Image) -> Image:
+	var used := image.get_used_rect()
+	if used.size.x <= 0 or used.size.y <= 0:
+		return image
+	var side := maxi(used.size.x, used.size.y)
+	var square := Image.create(side, side, false, Image.FORMAT_RGBA8)
+	square.fill(Color(1, 1, 1, 0))
+	square.blit_rect(image, used, Vector2i((side - used.size.x) / 2, (side - used.size.y) / 2))
+	var target := roundi(SIZE * FILL)
+	square.resize(target, target, Image.INTERPOLATE_LANCZOS)
+	var out := Image.create(SIZE, SIZE, false, Image.FORMAT_RGBA8)
+	out.fill(Color(1, 1, 1, 0))
+	out.blit_rect(square, Rect2i(Vector2i.ZERO, square.get_size()), Vector2i((SIZE - target) / 2, (SIZE - target) / 2))
+	return out
 
 
 static func _draw(image: Image, ability: String) -> bool:
@@ -39,11 +62,13 @@ static func _draw(image: Image, ability: String) -> bool:
 		"smg_emp": _bolt(image, C, 1.0)
 		"smg_getaway": _jump(image)
 		"rg_bolas": _bolas(image)
-		"sl_rally": _flag(image)
+		"sl_rally", "sl_steady_rally": _flag(image)
 		"sl_supply": _crate(image)
 		"sl_strike": _strike(image)
 		"doc_heal_dart": _dart(image, "plus")
 		"doc_cleanse": _drop(image, C + Vector2(0, 4), 1.0)
+		"doc_field_dressing": _medkit(image)
+		"doc_purge": _syringe(image)
 		"rg_track": _tracks(image)
 		"rg_motion_sensor": _waves(image, Vector2(48, 78), true)
 		"rg_cloak": _eye(image, true)

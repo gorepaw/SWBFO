@@ -53,12 +53,12 @@ double stat_after(const Loadout& lo, Stat stat) {
 void test_roster() {
     ProfessionBook book;
     book.load(repo_root() / "game" / "professions" / "professions.ini");
-    CHECK(book.all().size() == 29);  // Image Designer is gone (an NPC one day), and Combat Medic (into Doctor)
+    CHECK(book.all().size() == 31);  // Image Designer is gone (an NPC one day), and Combat Medic (into Doctor); Tactician and Shipwright new
     CHECK(book.find("image_designer") == nullptr && book.find("combat_medic") == nullptr);
     const auto in_wave = [&](const char* wave) {
         return std::count_if(book.all().begin(), book.all().end(), [&](const ProfessionDef& d) { return d.wave == wave; });
     };
-    CHECK(in_wave("7A") == 17);
+    CHECK(in_wave("7A") == 19);
     CHECK(in_wave("7B") == 8);
     CHECK(in_wave("7C") == 4);
     int perks = 0, waiting = 0, triggered = 0;
@@ -97,8 +97,8 @@ void test_roster() {
             }
         }
     }
-    CHECK(perks == 90);
-    CHECK(triggered == 31);
+    CHECK(perks == 100);
+    CHECK(triggered == 34);
     // The advanced trees so far, and their pools.
     const ProfessionDef* sl = book.find("squad_leader");
     const ProfessionDef* doc = book.find("doctor");
@@ -113,10 +113,11 @@ void test_roster() {
     for (const auto& a : {"pistol", "carbine_burst", "scatter", "rifle_auto", "sniper", "heavy_launcher", "melee"}) {
         CHECK(book.for_archetype(a) != nullptr);
     }
-    // Tacticals level no profession (their perks come with the advanced trees).
-    for (const auto& a : {"grenade", "placed", "utility"}) {
-        CHECK(book.for_archetype(a) == nullptr);
+    // Tacticals are the Tactician's (2026-12-05); medpacks and jump packs no one's.
+    for (const auto& a : {"grenade", "placed", "utility", "gadget"}) {
+        CHECK(book.for_archetype(a) && book.for_archetype(a)->id == "tactician");
     }
+    CHECK(book.for_archetype("medpack") == nullptr && book.for_archetype("jump_pack") == nullptr);
     CHECK(book.for_archetype("pistol") && book.for_archetype("pistol")->id == "pistols");
     CHECK(book.for_armor("none") && book.for_armor("none")->id == "unarmored");
     CHECK(book.for_armor("heavy") && book.for_armor("heavy")->id == "heavy_armor");
@@ -1619,6 +1620,35 @@ void test_server_professions() {
         client.service(net::ServiceRequest::learn_perk, "carbines_burst_control", 0, 0);
         run(0.4);
         CHECK(carbines_progress().perks.size() == 1 && client.player_status().credits == credits - 500);
+
+        // A grenade's kill is the Tactician's though the rifle's in hand (a
+        // new character's C-22, thrown with the grenade key): the kill is the
+        // weapon's that dealt it (credit_profession), not the one held.
+        {
+            server.on_npc_killed = [&](uint32_t, uint32_t killer) { server.award_xp(killer, 30, false); };
+            GameServer::NpcCombatSpec frail;
+            frail.actor_kind = 2;
+            frail.passive = true;
+            frail.max_health = 1;
+            // (Where a level throw lands: 25 m/s from eye height, about 13 m out.)
+            const uint32_t target = server.add_combat_npc("Womp Rat", {0, 0, -13.5}, 0, 0, frail);
+            const auto target_alive = [&] { const auto info = server.npc_info(target); return info && info->life == Life::alive; };
+            const int64_t carbines_before = profession_xp(*mine, "carbines");
+            GameClient::Controls toss;
+            toss.yaw = 0;  // facing -Z
+            toss.pitch = -0.21;  // level, less the throw's own lift (shot_elevate)
+            toss.secondary = true;
+            for (int i = 0; i < 150 && target_alive(); ++i) {
+                // (Held until it's thrown: the loadout changes above left a swap's wait.)
+                client.set_input(i < 60 ? toss : GameClient::Controls{});
+                run(1.0 / 30.0);
+            }
+            client.set_input({});
+            run(0.2);
+            CHECK(!target_alive());
+            CHECK(profession_xp(*mine, "tactician") == 30 && profession_xp(*mine, "carbines") == carbines_before);
+            server.on_npc_killed = nullptr;
+        }
 
         // Not licensed: no gathering, and none of its experience.
         server.award_profession_xp("Trainee", {{"foraging", 50}}, 0);

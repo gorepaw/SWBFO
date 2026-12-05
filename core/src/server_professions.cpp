@@ -21,6 +21,14 @@ std::string GameServer::held_profession(const Client& client) const {
     return def && def->available ? def->id : std::string();
 }
 
+std::string GameServer::credit_profession(const Client& client) const {
+    if (config_.professions != nullptr && credit_.owner == client.entity && !credit_.archetype.empty()) {
+        const ProfessionDef* def = config_.professions->for_archetype(credit_.archetype);
+        if (def != nullptr && def->available) return def->id;
+    }
+    return held_profession(client);
+}
+
 void GameServer::earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced) {
     const ProfessionBook* book = config_.professions;
     const ProfessionDef* def = book ? book->find(id) : nullptr;

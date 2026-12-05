@@ -323,6 +323,12 @@ private:
     std::map<std::string, int64_t> reputation_;
     std::vector<std::string> looks_;
     net::PlayerStatus player_status_;
+    // A loadout change asked for: held still (held_still) from the ask until
+    // the server's status shows it over, or, never shown, a grace period on
+    // (the server turned it down: dead, the same loadout, a battle).
+    bool switch_asked_ = false;
+    bool switch_seen_ = false;
+    uint32_t switch_asked_at_ = 0;  // the input sequence it was asked at
     int wanted_queue_ = -2;  // -2: no request
     uint8_t wanted_mode_ = 0;
     int queue_attempts_ = 0;  // requests sent: the hub may refuse (no such battle here), so only a few

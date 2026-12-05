@@ -101,6 +101,8 @@ func _paint() -> void:
 			text("gamefont_tiny", sub, Vector2(x + 12 * u, ry + 21 * u), "Left", DIM)
 			var slot := int(entry.get("slot", 0))
 			button(Rect2(box.end.x - 108 * u, ry + 5 * u, 80 * u, 28 * u), "Take", "take:%d" % slot)
+		scrollbar(Rect2(x + row_w + 5 * u, y, 8 * u, _rows_visible * (row_h + 5 * u) - 5 * u), "_scroll",
+				_rows_visible, items.size())
 
 	if items.size() > _rows_visible:
 		text("gamefont_tiny", "Scroll (%d-%d of %d)" % [_scroll + 1, mini(_scroll + _rows_visible, items.size()), items.size()],

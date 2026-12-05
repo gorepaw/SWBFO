@@ -51,6 +51,11 @@ struct MoveInput {
 // Quantizes stick axes (-1..1) for MoveInput.
 int8_t quantize_axis(double value);
 
+// `input` while changing loadouts: it may look around, but not move, jump,
+// fire, throw, reload, block or get into a vehicle. The client sends it so
+// and the server enforces it, so the two predict alike.
+MoveInput held_still(MoveInput input);
+
 struct WeaponState {
     int16_t rounds = 0;    // left in the clip
     int16_t reserve = -1;  // rounds carried beyond the clip; -1: unlimited

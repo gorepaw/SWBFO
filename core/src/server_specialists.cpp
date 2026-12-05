@@ -618,6 +618,10 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
             return;
         }
         if (client.life != Life::alive) return;
+        if (client.switching_to >= 0) {
+            notify(client.entity, "Busy: changing loadouts");
+            return;
+        }
         // With charges (Twin Charges), it's ready while a charge is: the
         // cooldown left is short of the time to refill all but one.
         const double cooldown = ability->cooldown * client.stats.ability_cooldown;

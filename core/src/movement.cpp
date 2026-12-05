@@ -13,6 +13,14 @@ int8_t quantize_axis(double value) {
     return int8_t(std::lround(std::clamp(value, -1.0, 1.0) * 127));
 }
 
+MoveInput held_still(MoveInput input) {
+    input.forward = 0;
+    input.right = 0;
+    input.buttons = 0;
+    input.aiming = false;
+    return input;
+}
+
 namespace {
 
 // Moves horizontal velocity toward a target by at most `step`.

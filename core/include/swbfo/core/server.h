@@ -448,6 +448,11 @@ public:
     // nullopt to refuse. Unset: anyone, on the smaller team (natives on
     // theirs, while there's room).
     std::function<std::optional<int>(const std::string& name, uint64_t ticket, int team)> admit;
+    // The ticket the hub's in-process bots join with (0: none). Their inputs
+    // come in bursts when their thread is slow (one long route holds up all
+    // of them): a bot with none waiting moves on its last one, and as many
+    // of its late ones are dropped when they come (Client::bot_owed).
+    uint64_t bot_ticket = 0;
     // Whether a player who joined is one of the chat's (online on it, saying
     // things): unset, everyone who joined with an account (or anyone, with
     // no accounts: a solo game, a test); a battle's, its ticketed players
@@ -484,6 +489,7 @@ private:
         int combo_count = 0;
         double combo_time = -1e9;
         double charge_ready = 0;      // a shoulder charge can stagger again from this time
+        double tool_xp_at = -1e9;     // a Tactician's gadget last earned for its use (tactician_use_every)
     };
 
     // A quest's ambush under way (QuestEffects::ambushes): its waves to
@@ -556,6 +562,7 @@ private:
         uint32_t last_sync_tick = 0;
         int switching_to = -1;
         double switch_remaining = 0.0;
+        uint32_t switch_from_input = 0;  // the first input held still for it (MoveInput::sequence)
         std::vector<QuestProgress> quests;
         uint32_t quest_rev = 0;
         uint32_t acked_quest_rev = 0;
@@ -578,6 +585,9 @@ private:
         uint32_t comm_serial = 0;
         uint32_t notice_tick = UINT32_MAX;  // when the notice was last set
         bool use_held = false;              // the use button, last input
+        bool bot = false;                   // the hub's in-process bot (bot_ticket)
+        uint32_t bot_owed = 0;              // ticks it was moved on without an input of its own
+        MoveInput bot_last;                 // its last input
         std::vector<ProfessionProgress> professions;
         uint32_t profession_rev = 0;
         uint32_t acked_profession_rev = 0;
@@ -663,6 +673,7 @@ private:
         std::vector<uint32_t> gunners;            // per seat: who sits there (0: no one)
         std::vector<CombatState> gunner_combat;   // per seat: its gunner's own weapons, waiting
         uint32_t owner = 0;                       // in the world: who called it (only they ride it)
+        double hull = 1;                          // ...its item's: damage it takes is times this (vehicle_hull_factor)
         double away = 0;        // seconds empty away from its spawn
         double dead_for = -1;   // seconds since destroyed; -1 alive
         double auto_cooldown = 0;  // seconds until automated ship turret fires next
@@ -834,13 +845,22 @@ private:
     void update_tow_cables(double dt);
     // In the world: an owned vehicle item used: its vehicle called beside
     // its owner, or (called already) put away.
-    void call_vehicle(Client& client, const ItemDef& def);
+    void call_vehicle(Client& client, const ItemDef& def, const ItemInstance& item);
     // (`explosive`: a rocket's, a missile's or a blast's, which a Pilot's Flares stop.)
     void damage_vehicle(Vehicle& vehicle, double amount, uint32_t attacker, std::vector<Blast>& blasts,
                         bool explosive = false);
     net::VehicleState describe(const Vehicle& vehicle) const;
     // Professions (server_professions.cpp).
     std::string held_profession(const Client& client) const;   // the weapon in hand's
+    // A kill's (and its experience's): the weapon that dealt it, though
+    // another's in hand by then (a Tactician's grenade or mine going off,
+    // explode's credit_), else the weapon in hand's.
+    std::string credit_profession(const Client& client) const;
+    struct KillCredit {
+        uint32_t owner = 0;
+        std::string archetype;  // its weapon's ("": the one in hand)
+    };
+    KillCredit credit_;
 
     // `paced`: times the curve's Pace, if the hub keeps it (a match's is
     // paced when the hub gets it). Not: the open world's kills, the hits
@@ -947,6 +967,22 @@ private:
     net::EntityState describe(const Client& client) const;
     Vec3 spawn_point(uint32_t index) const;
     Vec3 position_at(const Client& client, double tick) const;
+    // A rider in the open (VehicleClass::exposed_rider, its pilot's seat):
+    // where their feet are, so shots and blasts find them; nullopt for anyone
+    // else in a vehicle (it takes their hits) and anyone on foot.
+    std::optional<Vec3> exposed_rider_feet(const Client& client) const;
+    // A body in a vehicle shots can't reach (inside it, or not its pilot).
+    bool shielded_by_vehicle(const Client& client) const {
+        return client.state.vehicle >= 0 && !exposed_rider_feet(client);
+    }
+    // Where to aim at a character: an exposed rider's seat, else its feet
+    // (as they stood at `tick`).
+    Vec3 body_at(const Client& client, double tick) const {
+        if (client.state.vehicle >= 0) {
+            if (const auto feet = exposed_rider_feet(client)) return *feet;
+        }
+        return position_at(client, tick);
+    }
     void damage_destructible(size_t index, double amount, uint32_t attacker, std::vector<Blast>& blasts);
     void damage_target(RangeTarget& target, double raw, DamageType type, uint32_t attacker);
     // What a shot from a to b first meets: the world, or a shut door.

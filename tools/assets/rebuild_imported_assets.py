@@ -201,8 +201,9 @@ def plan(bf2, swg, scratch):
         anims += ["--bf2-bank", bank]
     for a in RIFLE + PISTOL + BAZOOKA + RIDER:
         anims += ["--anim", a]
+    # (Melee weapons swing on Battlefront's melee heroes' clips: all.lvl's human_sabre.)
     steps.append(Step("swg", "species", [tool("swgtool"), "export-species", swg, os.path.join(OUT, "species"),
-                                         "--bf2-lvl", ingame]))
+                                         "--bf2-lvl", ingame, "--bf2-melee", os.path.join(bf2, "side", "all.lvl")]))
     st = [tool("swgtool"), "export-character", swg, os.path.join(OUT, "characters", "stormtrooper"), "--name",
           "stormtrooper"]
     for s in STORMTROOPER:

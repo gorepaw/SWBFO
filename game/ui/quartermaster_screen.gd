@@ -206,6 +206,8 @@ func _paint() -> void:
 		button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u),
 				btn_label, "buy_fp:" + did, false, false, can_fp)
 
+	scrollbar(Rect2(x + list_w + 5 * u, y, 8 * u, _rows_visible * (row_h + 4 * u) - 4 * u), "_scroll",
+			_rows_visible, _filtered.size())
 	if _filtered.size() > _rows_visible:
 		text("gamefont_tiny", "Scroll mouse wheel (%d-%d of %d)" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
 				Vector2(box.get_center().x, box.end.y - 26 * u), "Center", DIM)
@@ -296,6 +298,8 @@ func _paint_town(box: Rect2) -> void:
 				btn_label, "buy_cr:" + did, false, false, rank_ok and credits >= cost)
 	if _filtered.is_empty():
 		text("gamefont_small", "Nothing to sell yet.", Vector2(box.get_center().x, y + 20 * u), "Center", DIM)
+	scrollbar(Rect2(x + list_w + 5 * u, y, 8 * u, _rows_visible * (row_h + 4 * u) - 4 * u), "_scroll",
+			_rows_visible, _filtered.size())
 	if _filtered.size() > _rows_visible:
 		text("gamefont_tiny", "Scroll mouse wheel (%d-%d of %d)" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
 				Vector2(box.get_center().x, box.end.y - 26 * u), "Center", DIM)

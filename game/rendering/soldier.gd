@@ -131,6 +131,38 @@ const MELEE_KINDS := {
 		"swing_time": 0.55,
 	},
 }
+# Battlefront II's melee, preferred where the body has it (swgtool
+# export-species --bf2-melee: its melee heroes' human_sabre bank): the
+# hero's stance, its three-swing combo taken in turn, its guard. Galaxies'
+# own clips were stiff; these are what Battlefront's sword fighters move
+# on. Battlefront has no unarmed fighting, so fists keep Galaxies' clips,
+# as does a body exported without these.
+const BF2_MELEE_KINDS := {
+	"sword_1h": {
+		"ready": &"human_sabre_stand_idle_emote_full",
+		"swings": [&"human_sabre_stand_attack1a_full", &"human_sabre_stand_attack1b_full",
+				&"human_sabre_stand_attack1c_full"],
+		"block": &"human_sabre_stand_block_idle_full",
+		"swing_time": 0.5,
+		"bf2": true,
+	},
+	"sword_2h": {
+		"ready": &"human_sabre_stand_idle_emote_full",
+		"swings": [&"human_sabre_stand_attack1a_full", &"human_sabre_stand_attack1b_full",
+				&"human_sabre_stand_attack1c_full"],
+		"block": &"human_sabre_stand_block_idle_full",
+		"swing_time": 0.75,
+		"bf2": true,
+	},
+	"pole": {
+		"ready": &"human_sabre_stand_idle_emote_full",
+		"swings": [&"human_sabre_stand_attack1b_full", &"human_sabre_stand_attack1a_full",
+				&"human_sabre_stand_dashattack_full"],
+		"block": &"human_sabre_stand_block_idle_full",
+		"swing_time": 0.75,
+		"bf2": true,
+	},
+}
 # A melee Template's folder (object/weapon/melee/<folder>/) -> its kind.
 const MELEE_FOLDERS := {"sword": "sword_1h", "knife": "sword_1h", "baton": "sword_1h", "2h_sword": "sword_2h",
 		"axe": "sword_2h", "polearm": "pole", "special": "unarmed"}
@@ -232,6 +264,7 @@ var _quick := 0.0            # s left of a tactical pistol out in hand (its mode
 var _wanted_weapon := "<baked>"  # what set_weapon / set_anim_set last asked for (shown again after a quick shot)
 var _wanted_set := "rifle"
 var _style := ""             # Galaxies' clips in play: "" (Battlefront's), "stowed", or a MELEE_KINDS key
+var _kind := {}              # the melee kind's clips in play (BF2_MELEE_KINDS' or MELEE_KINDS'), with a melee style
 var _melee_kind := ""        # the held weapon's Galaxies melee kind, if any
 var _melee_forward := 0      # how its model was laid forward (ModelForward: +1, -1, 0), undone for Galaxies' clips
 var _leg_nodes: Array[Dictionary] = []  # {node, role}: the legs' clips (the rifle's, or Galaxies' whole-body ones)
@@ -480,7 +513,7 @@ func _init(scene: Node3D) -> void:
 			_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	var looping_clips: Array = [IDLE, RUN, RUN_BACK, CROUCH_IDLE, CROUCH_WALK, CROUCH_BACK, SWIM, TREAD]
 	looping_clips.append_array(STOWED_SET.values())
-	for kind: Dictionary in MELEE_KINDS.values():
+	for kind: Dictionary in MELEE_KINDS.values() + BF2_MELEE_KINDS.values():
 		looping_clips.append(kind["ready"])
 	for looping: StringName in looping_clips:
 		if _player.has_animation(looping):
@@ -699,27 +732,37 @@ func _show_anim_set(anim_set: String) -> void:
 func _wanted_style() -> String:
 	if _wants_stowed and _player.has_animation(STOWED_SET[IDLE]) and _player.has_animation(STOWED_SET[RUN]):
 		return "stowed"
-	if _anim_set in ["melee", "melee_2h"] and MELEE_KINDS.has(_melee_kind) \
-			and _player.has_animation(MELEE_KINDS[_melee_kind]["ready"]) and _player.has_animation(STOWED_SET[RUN]):
+	if _anim_set in ["melee", "melee_2h"] and not _melee_clips(_melee_kind).is_empty() \
+			and _player.has_animation(STOWED_SET[RUN]):
 		return _melee_kind
 	return ""
+
+
+# A melee kind's clips: Battlefront's where the body has them, else
+# Galaxies'; none if it has neither.
+func _melee_clips(kind: String) -> Dictionary:
+	for table: Dictionary in [BF2_MELEE_KINDS, MELEE_KINDS]:
+		if table.has(kind) and _player.has_animation(table[kind]["ready"]):
+			return table[kind]
+	return {}
 
 
 func _restyle() -> void:
 	if _tree == null:
 		return
 	_style = _wanted_style()
+	_kind = _melee_clips(_style) if MELEE_KINDS.has(_style) else {}
 	if _aimer != null:
 		_aimer.two_handed = _anim_set == "melee_2h" and _style == ""
 		# Galaxies' clips close the fingers themselves; Battlefront's don't.
-		_aimer.right_curl = 1.0 if _style == "" else 0.0
+		_aimer.right_curl = 1.0 if _style == "" or _kind.get("bf2", false) else 0.0
 	_set_grip()
 	_orient_weapon()
 	var clips: Dictionary = ANIM_SETS.get("pistol" if _anim_set == "melee" else _anim_set, {})
 	if _style == "stowed":
 		clips = STOWED_SET
 	elif _style != "":
-		var kind: Dictionary = MELEE_KINDS[_style]
+		var kind: Dictionary = _kind
 		clips = STOWED_SET.duplicate()
 		clips[IDLE] = kind["ready"]
 		clips[SHOOT] = kind["ready"]
@@ -1020,7 +1063,7 @@ func _swing_time() -> float:
 # A Galaxies melee swing: its kind's next, sped up to the kind's swing time,
 # over whatever it was doing.
 func _galaxies_swing() -> void:
-	var kind: Dictionary = MELEE_KINDS[_style]
+	var kind: Dictionary = _kind
 	var swings: Array = kind["swings"]
 	var clip: StringName = &""
 	for i in swings.size():
@@ -1175,7 +1218,7 @@ func _show_weapon(path: String) -> void:
 func _orient_weapon() -> void:
 	if _weapon == null:
 		return
-	var native := MELEE_KINDS.has(_style) and _melee_forward != 0
+	var native: bool = MELEE_KINDS.has(_style) and not bool(_kind.get("bf2", false)) and _melee_forward != 0
 	_weapon.transform.basis = Basis(Vector3.RIGHT, -_melee_forward * PI / 2) if native else Basis()
 
 

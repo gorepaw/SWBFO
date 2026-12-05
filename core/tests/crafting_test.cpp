@@ -324,7 +324,14 @@ void test_families() {
     const SchematicDef* shirt = book.find_schematic("sch_cloth_shirt_s04");
     CHECK(shirt && shirt->group == "Shirts" && shirt->profession == "tailor" && !shirt->marks);
     const SchematicDef* speeder = book.find_schematic("sch_vehicle_speeder_bike");
-    CHECK(speeder && speeder->profession == "droid_engineer" && !speeder->marks);
+    CHECK(speeder && speeder->profession == "shipwright" && !speeder->marks && speeder->required_level == 1);
+    CHECK(book.find_schematic("sch_vehicle_landspeeder_x34")->required_level == 25);
+    CHECK(book.find_schematic("sch_vehicle_barc_speeder")->required_level == 50);
+    CHECK(station_for("shipwright") == "weapon");
+    // A speeder's grade is its hull's; bought or dropped, it's Standard.
+    CHECK(item_takes_grade(*catalog.find("vehicle_speeder_bike")) && crafted_grade_only(*catalog.find("vehicle_speeder_bike")));
+    CHECK(vehicle_hull_factor(ItemGrade::standard) == 1.0 && vehicle_hull_factor(ItemGrade::exceptional) < 0.87 &&
+          vehicle_hull_factor(ItemGrade::flawed) > 1.08);
     CHECK(book.find_schematic("sch_mount_bantha")->profession == "bio_engineer");
     // A hand-written one keeps its own id and recipe, with a group.
     const SchematicDef* d18 = book.find_schematic("sch_wp_pistol_d18");

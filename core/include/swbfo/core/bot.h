@@ -232,6 +232,7 @@ public:
         double thinking = 0;
         double clients = 0;
         double worst = 0;  // the longest update()
+        double worst_bot = 0;  // the longest one bot's thinking (a route) in it
     };
     Perf take_perf();
 

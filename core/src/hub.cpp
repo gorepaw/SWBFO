@@ -1193,6 +1193,7 @@ void Hub::start_battle(const QueueKey& key) {
                            [&](const auto& ticket) { return ticket.second.first == name; });
     };
     // Players with their ticket, on their side; bots wherever there's room.
+    b->server->bot_ticket = b->bot_ticket;
     b->server->admit = [b](const std::string& name, uint64_t ticket, int asked) -> std::optional<int> {
         if (ticket == b->bot_ticket && asked == natives_team) {
             return natives_team;  // a native: not a side's soldier
@@ -1485,11 +1486,12 @@ void Hub::update(double now) {
             // (Bots on their own thread: their seconds over the window, not per pass of the loop.)
             const double per = threaded ? 1.0 / std::max(1e-6, now - battle->perf_since) : 1.0 / std::max(1, battle->passes);
             say(std::format("battle {} perf: {} ticks in {:.1f} s; {:.2f} ms server per pass; bots {} {:.2f} ms "
-                            "thinking, {:.2f} ms clients; worst pass {:.0f} ms, bots' worst update {:.0f} ms",
+                            "thinking, {:.2f} ms clients; worst pass {:.0f} ms, bots' worst update {:.0f} ms (one bot's {:.0f} ms)",
                             battle->id, tick - battle->perf_tick, now - battle->perf_since,
                             1000 * battle->server_seconds / std::max(1, battle->passes),
                             threaded ? "(own thread) per second:" : "per pass:", 1000 * bots.thinking * per,
-                            1000 * bots.clients * per, 1000 * battle->worst_pass, 1000 * bots.worst));
+                            1000 * bots.clients * per, 1000 * battle->worst_pass, 1000 * bots.worst,
+                            1000 * bots.worst_bot));
             battle->server_seconds = battle->worst_pass = 0;
             battle->passes = 0;
             battle->perf_tick = tick;

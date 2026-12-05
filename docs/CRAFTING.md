@@ -16,7 +16,7 @@ and dyes.
 | Armor | Armorsmith | Armor & Clothing | the sets armorsmiths make in Galaxies (below) |
 | Deflector Shields, armor and shield modules | Armorsmith | Armor & Clothing | every neutral shield |
 | Clothing | Tailor | Armor & Clothing | Galaxies' clothing (below) |
-| Speeders | Droid Engineer | Weapon & Droid | every speeder |
+| Speeders | Shipwright | Weapon & Droid | bikes and swoops (1), landspeeders (25), the BARC (50) |
 | Mounts, bio modules | Bio-Engineer | Food & Chemical | every mount |
 | Food, medicine, camp kits, droid parts | Chef, Doctor, Architect, Droid Engineer | their own | hand-written schematics |
 
@@ -68,8 +68,11 @@ Levels:
 | Shirts, trousers and skirts | 1 |
 | Footwear, gloves, belts and hats | 5 |
 | Jackets and vests | 10 |
-| Speeders, robes | 30 |
+| Speeder bikes and swoops | 1 |
+| Landspeeders | 25 |
+| Robes | 30 |
 | Mounts | 40 |
+| The BARC speeder | 50 |
 
 Weapons and armor aren't gated by level (playnotes, 2026-11-26): what a crafter can make grows with the blueprints they buy from city quartermasters (below), not with their level. A new weaponsmith or armorsmith makes only the basics. Ammunition, modules, food, medicine and camp kits keep their levels.
 

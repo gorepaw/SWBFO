@@ -439,18 +439,47 @@ static func setup_environment(parent: Node, prefix: String, meta: Dictionary, en
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = _color(env["ambient_top"]).lerp(_color(env["ambient_bottom"]), 0.5)
 	environment.ambient_light_energy = 1.0
-	# ASSUMPTION: the near scene range's last two values (60 and 80 m on
-	# Dagobah) are where the view fades out. A sky with no fog color has no
-	# fog (Utapau's: the far side of its pit stays in view).
+	# The map's fog: where its FogRange puts it (Hoth's 100 to 1000 m),
+	# straight, as Battlefront's is; a fog color with no range (Dagobah's)
+	# fades the view out over the near scene range (ASSUMPTION: its first
+	# and last values, 20 and 80 m there). A sky with no fog (Tatooine's,
+	# Naboo's, Utapau's) or one turned off (a range of 0, 0: Geonosis's,
+	# Polis Massa's) gets haze instead, set with the dome below.
 	var ranges: Array = env.get("near_scene_range", [])
-	environment.fog_enabled = env.get("fog", true)
+	var fog_range: Array = env.get("fog_range", [])
+	var foggy: bool = env.get("fog", true)
+	environment.fog_enabled = true
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_light_color = fog
 	environment.fog_density = 1.0
 	environment.fog_sun_scatter = 0.0
-	environment.fog_depth_begin = float(ranges[0]) if ranges.size() >= 4 else 20.0
-	environment.fog_depth_end = float(ranges[3]) if ranges.size() >= 4 else 200.0
-	environment.fog_depth_curve = 1.5
+	environment.fog_depth_curve = 1.0
+	var hazy := not foggy
+	if foggy and fog_range.size() >= 2:
+		if float(fog_range[1]) > maxf(float(fog_range[0]), 0.0):
+			environment.fog_depth_begin = maxf(float(fog_range[0]), 0.0)
+			environment.fog_depth_end = float(fog_range[1])
+		else:
+			hazy = true
+	elif foggy:
+		environment.fog_depth_begin = float(ranges[0]) if ranges.size() >= 4 else 20.0
+		environment.fog_depth_end = float(ranges[3]) if ranges.size() >= 4 else 200.0
+		environment.fog_depth_curve = 1.5
+	if hazy:
+		# Haze: the far terrain fading into the dome's horizon (its color
+		# set once the dome is loaded) across the far scene range, where
+		# Battlefront's low-detail far scene gives way to the sky
+		# (Tatooine's 300 to 1000 m); without one, from the near scene's
+		# end out to four times as far.
+		var far: Array = env.get("far_scene_range", [])
+		var near_end := float(ranges[3]) if ranges.size() >= 4 else 200.0
+		if far.size() >= 2 and float(far[0]) > 0.0 and float(far[1]) > float(far[0]):
+			environment.fog_depth_begin = maxf(float(far[0]), near_end)
+			environment.fog_depth_end = maxf(float(far[1]), environment.fog_depth_begin * 2.0)
+		else:
+			environment.fog_depth_begin = near_end * 2.0
+			environment.fog_depth_end = near_end * 8.0
+		environment.fog_enabled = false  # until the dome's horizon gives it a color
 
 	if env.has("sun"):
 		var direction := _vector(env["sun"]["direction"])
@@ -513,11 +542,14 @@ static func setup_environment(parent: Node, prefix: String, meta: Dictionary, en
 		if reach <= 0.0:
 			continue
 		# With no fog, under the dome's lower edge (Utapau's, 8 degrees up)
-		# is its horizon's color, not black.
-		if layer == 0 and not environment.fog_enabled:
+		# is its horizon's color, not black; and the haze is that color,
+		# so the far terrain meets the sky rather than cutting across it.
+		if layer == 0 and hazy:
 			var horizon := _horizon_color(model)
 			if horizon.a > 0.0:
 				environment.background_color = Color(horizon, 1.0)
+				environment.fog_light_color = Color(horizon, 1.0)
+				environment.fog_enabled = true
 		model.scale = Vector3.ONE * (SKY_DOME_RADIUS * (1.0 - SKY_LAYER_STEP * layer) / reach)
 		sky.add_child(model)
 		layer += 1

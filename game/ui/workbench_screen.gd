@@ -23,6 +23,7 @@ const DYE_SWATCHES := 96  # a palette's first entries offered (its plain colors,
 const CRAFTERS := [
 	["weaponsmith", "Weaponsmith"],
 	["droid_engineer", "Droid Engineer"],
+	["shipwright", "Shipwright"],
 	["armorsmith", "Armorsmith"],
 	["tailor", "Tailor"],
 	["chef", "Chef"],
@@ -34,7 +35,7 @@ const CRAFTERS := [
 # stations each made their own professions' schematics); a "general" one
 # everything. The server holds to it.
 const STATION_MAKES := {
-	"weapon": ["weaponsmith", "droid_engineer"],
+	"weapon": ["weaponsmith", "droid_engineer", "shipwright"],
 	"clothing": ["armorsmith", "tailor"],
 	"food": ["chef", "doctor", "bio_engineer"],
 	"structure": ["architect"],
@@ -465,11 +466,12 @@ func _paint_workbench(rect: Rect2) -> void:
 	var rows := clampi(floori((left.end.y - list_top - 4 * u) / (34.0 * u)), 4, 10)
 	var row_h := (left.end.y - list_top - 4 * u) / rows
 	_sch_scroll = clampi(_sch_scroll, 0, maxi(0, list.size() - rows))
+	scrollbar(Rect2(left.end.x - 10 * u, list_top, 7 * u, rows * row_h - 3 * u), "_sch_scroll", rows, list.size())
 	for i in range(_sch_scroll, mini(list.size(), _sch_scroll + rows)):
 		var s: Dictionary = list[i]
 		var sid := str(s.get("id", ""))
 		var row := Rect2(left.position.x + 4 * u, list_top + (i - _sch_scroll) * row_h,
-				left.size.x - 8 * u, row_h - 3 * u)
+				left.size.x - (19.0 if list.size() > rows else 8.0) * u, row_h - 3 * u)
 		var sel := sid == _selected_schematic
 		draw_rect(row, Color(0.25, 0.34, 0.48, 0.6) if sel else Color(0.1, 0.13, 0.18, 0.45))
 		var pin_r := Rect2(row.position.x + 4 * u, row.position.y + 4 * u, 22 * u, row.size.y - 8 * u)
@@ -672,12 +674,14 @@ func _paint_vault(rect: Rect2) -> void:
 		text("gamefont_small", "Material Vault is empty. Use the Multi-Scanner (G) outside Mos Eisley!",
 				list_r.get_center(), "Center", DIM)
 		return
+	scrollbar(Rect2(list_r.end.x - 10 * u, list_r.position.y + 4 * u, 7 * u, rows * row_h - 3 * u), "_vault_scroll",
+			rows, rows_data.size())
 	for i in range(_vault_scroll, mini(rows_data.size(), _vault_scroll + rows)):
 		var entry: Dictionary = rows_data[i]
 		var r: Dictionary = entry["def"]
 		var stats: Dictionary = r.get("stats", {})
 		var ry := list_r.position.y + 4 * u + (i - _vault_scroll) * row_h
-		var row := Rect2(list_r.position.x + 6 * u, ry, list_r.size.x - 12 * u, row_h - 3 * u)
+		var row := Rect2(list_r.position.x + 6 * u, ry, list_r.size.x - (22.0 if rows_data.size() > rows else 12.0) * u, row_h - 3 * u)
 		draw_rect(row, Color(0.1, 0.14, 0.2, 0.5))
 		text("gamefont_small", "%s  (%s)" % [str(r.get("name", entry["id"])), str(r.get("category_label", ""))],
 				row.position + Vector2(10, 6) * u, "Left", ACCENT)
@@ -706,6 +710,7 @@ func _paint_salvage(rect: Rect2) -> void:
 	if list.is_empty():
 		text("gamefont_small", "No unequipped items available to salvage.", rect.get_center(), "Center", DIM)
 		return
+	scrollbar(Rect2(rect.end.x - 9 * u, rect.position.y + 6 * u, 7 * u, rows * row_h - 4 * u), "_salvage_scroll", rows, list.size())
 	for i in range(_salvage_scroll, mini(list.size(), _salvage_scroll + rows)):
 		var entry: Dictionary = list[i]
 		var inst: Dictionary = entry["inst"]
@@ -784,12 +789,13 @@ func _paint_dye(rect: Rect2) -> void:
 	_dye_scroll = clampi(_dye_scroll, 0, maxi(0, list.size() - rows))
 	if list.is_empty():
 		text("gamefont_tiny", "No clothing or armor to dye.", left.get_center(), "Center", DIM)
+	scrollbar(Rect2(left.end.x - 10 * u, left.position.y + 4 * u, 7 * u, rows * row_h - 3 * u), "_dye_scroll", rows, list.size())
 	for i in range(_dye_scroll, mini(list.size(), _dye_scroll + rows)):
 		var inst: Dictionary = list[i]["inst"]
 		var def: Dictionary = list[i]["def"]
 		var iid := int(inst.get("id", 0))
 		var row := Rect2(left.position.x + 4 * u, left.position.y + 4 * u + (i - _dye_scroll) * row_h,
-				left.size.x - 8 * u, row_h - 3 * u)
+				left.size.x - (19.0 if list.size() > rows else 8.0) * u, row_h - 3 * u)
 		draw_rect(row, Color(0.25, 0.34, 0.48, 0.6) if iid == _dye_item else Color(0.1, 0.13, 0.18, 0.45))
 		region(row, "dyeitem:%d" % iid)
 		text("gamefont_tiny", str(def.get("name", "")), row.position + Vector2(6, 3) * u, "Left",

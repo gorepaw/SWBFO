@@ -25,7 +25,7 @@ The old milestones were a fixed chain of small multipliers that every character 
   - Both learning and giving up happen at that profession's trainer, so trying things costs nothing, but rebuilding a whole character means a trip around the trainers.
 - **No more ranks** (`RankEvery`) and no level-1 certifications for weapon and armor professions. Mk gear is the reward for levelling.
 - **Perks change how you play, or trade one thing for another.** None adds flat damage or health ([Design](DESIGN.md): gear spans about 2×).
-- **Tacticals aren't Heavy Weapons.** Grenades, mines and traps (`grenade`, `placed`, `utility`) leave Heavy Weapons' archetypes. Their perks come with the advanced trees. Until then, kills with them level no profession, and their marks need the character's highest level, the way a Deflector Shield's do.
+- **Tacticals aren't Heavy Weapons.** Grenades, mines, traps, utility shots and gadgets (`grenade`, `placed`, `utility`, `gadget`; not medpacks or jump packs) are the **Tactician's** (2026-12-05). A kill is credited to the weapon that dealt it, not the one in hand (`GameServer::credit_profession`, set by `explode`), so a grenade's kill levels Tactician though a rifle's out by the time it bursts. A gadget that harms nobody (a dispenser, a repair tool, a stealth field) earns 5 experience a use, at most once every 5 s (`tactician_use_xp`). Their marks need Tactician's level, as any weapon's need its profession's.
 
 ## The perks
 
@@ -85,6 +85,18 @@ Block and parry already work against melee.
 | 45 | **Deflect**: a block turns aside blaster bolts from the front, for 10 stamina each (N) | **Shield Breaker**: Deflector Shield disruption ×1.5 (`disrupt`) |
 | 65 | **Riposte**: a 60% longer parry window, and your next hit within 1.5 s of a parry crits (N) | **Bloodrush**: a kill restores 25% shield and stamina (T) |
 | 85 | **Teräs Käsi Master**: attack out of a roll, and the third hit in a row on one target staggers twice as long (N) | **Sweeping Blows**: two-handed hits knock back and go through a block, not a parry (N) |
+
+### Tactician (`grenade`, `placed`, `utility`, `gadget`)
+
+SWG's Commando taught demolitions; here it's its own line, taught by the Heavy Weapons trainers. Its stat perks (Bandolier, Blast Discipline) work while a tactical is carried.
+
+| Level | A | B |
+|---|---|---|
+| 5 | **Quick Hands**: tacticals ready again 25% sooner (`speed`) | **Wide Burst**: blasts 15% wider, 10% softer at their center (N) |
+| 25 | **Lingering Charge**: hit effects from your tacticals last 40% longer (`effect`) | **Bandolier**: carry 20% more, guns' ammunition too (`ammo_capacity`) |
+| 45 | **Sapper**: 25% more damage to vehicles and turrets (`vehicle`) | **Blast Discipline**: half the damage from your own blasts (`self_blast`) |
+| 65 | **Shaped Charge**: blasts 20% tighter, 15% harder at their center (N) | **Dug In**: crouched, tacticals ready 30% sooner (T) |
+| 85 | **Chain Reaction**: a tactical kill, then 6 s of tacticals twice as quick (T) | **Slip Away**: a tactical kill, then 15% faster on foot for 4 s (T) |
 
 ### Unarmored
 
@@ -179,6 +191,18 @@ A licence at 1; no buttons. Artisan terminals take Weaponsmith crafting orders (
 | 85 | **Masterwork Weapons**: Exceptional twice as likely (`exceptional`) | **Ahead of the Curve**: one Mk above your level, Mk X from 90 (`mark_above`) |
 
 A grenade is gear, not a consumable: Ammo Press's second one is worth its sale price or an order.
+
+#### Shipwright
+
+A licence at 1; no buttons (2026-12-05). Speeders, moved from the Droid Engineer: bikes and swoops at 1, landspeeders at 25, the BARC at 50; starships when space flight builds them, and mechanical mounts if any come. A speeder (and a mount) takes a grade now (`item_takes_grade`): its hull, the damage it takes times `vehicle_hull_factor` (Flawed ×1.09 ... Exceptional ×0.86). Bought ones are Standard. Taught by the Droid Engineer trainers; no artisan orders yet.
+
+| Level | A | B |
+|---|---|---|
+| 1 | **Speeder Experimentation**: better grades (`grade` 0.15) | **Thrifty Mechanic**: 20% fewer materials (`materials`) |
+| 25 | **Speeder Mechanic**: speeders +0.15 grade odds, 25% fewer materials (`speeder_mechanic`) | **Shipwright's Notes**: 25% more Shipwright experience (`xp`) |
+| 45 | **Focused Experimentation**: focus at half the extra (`focus_cost` 0.5) | **Reinforced Hulls**: speeders you build take 10% less damage, kept when sold (`reinforced_hulls`, the item's `hull` field) |
+| 65 | **Production Line**: 25% chance of one more (`extra_item`) | **Heavy Industry**: 35% fewer materials (`materials`) |
+| 85 | **Masterwork Hulls**: Exceptional twice as likely (`exceptional`) | **Test Pilot**: speeders come out a grade better (`hull_grade`, `raise_grade_odds`) |
 
 #### Armorsmith
 
@@ -340,14 +364,14 @@ A licence at 1 (no creature without it); two buttons at most. The tier you can t
 
 ### Droid Engineer
 
-A licence at 1 (no assembling without it); no buttons. The chassis and modules you can build stay levels. The quality and materials perks reach assembly and the Droid Engineer's schematics (kits, speeders) alike. Extra Bay and Hardened Circuits are baked into the droid (`CompanionRecord::extra_bay`, `hardened`), so a buyer gets them.
+A licence at 1 (no assembling without it); no buttons. The chassis and modules you can build stay levels. The quality and materials perks reach assembly and the Droid Engineer's schematics (kits) alike; speeders are the Shipwright's (2026-12-05). Extra Bay and Hardened Circuits are baked into the droid (`CompanionRecord::extra_bay`, `hardened`), so a buyer gets them.
 
 | Level | A | B |
 |---|---|---|
 | 1 | **Precision Assembly**: droids +5% quality (`Bonus = droid_quality`), better grades | **Salvage Engineer**: 20% fewer materials |
 | 25 | **Extra Bay**: one more module bay on droids you build; one primary still | **Repair Bay**: Advanced Droid Repair Kits (60%), four at a time |
 | 45 | **Hardened Circuits**: droids you build take ×1.25 ion damage, not ×1.5 | **Engineer's Notes**: 25% more Droid Engineer experience |
-| 65 | **Refit**: change a carried droid's modules, paying for the new ones (`SpecialistRequest::refit_droid`, protocol 57) | **Speeder Mechanic**: speeders +0.15 grade odds, 25% fewer materials |
+| 65 | **Refit**: change a carried droid's modules, paying for the new ones (`SpecialistRequest::refit_droid`, protocol 57) | **Field Kits**: plain droid repair kits two at a time (`field_kits`; Speeder Mechanic went to the Shipwright) |
 | 85 | **Masterwork Droids**: droids +10% quality, exceptional grades twice as likely | **Heavy Industry**: 35% fewer materials |
 
 ### Droid Operations

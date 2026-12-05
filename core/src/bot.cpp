@@ -1514,17 +1514,25 @@ void BotPlayers::update(double now) {
     const auto began = clock::now();
     double thinking = 0;
     auto heard = began;
+    const auto tick_interval = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(
+        1.0 / std::max(1.0, players_.empty() ? 30.0 : players_.front()->client.tick_rate())));
     for (auto& player : players_) {
         const auto start = clock::now();
         player->bot.update(player->client, world_, now);
-        thinking += std::chrono::duration<double>(clock::now() - start).count();
+        const double one = std::chrono::duration<double>(clock::now() - start).count();
+        thinking += one;
+        perf_.worst_bot = std::max(perf_.worst_bot, one);
         player->client.update(now);
         // A slow pass (their first routes over a big map take seconds, all
-        // of them at once at a battle's start) mustn't leave them silent
-        // past the server's timeout (5 s: it dropped every bot of a battle
-        // once): every second of it, they all hear from the server and
-        // send, at the time it is by then.
-        if (clock::now() - heard > std::chrono::seconds(1)) {
+        // of them at once at a battle's start; a long route mid-battle,
+        // 200-250 ms, every few seconds on the live server) mustn't leave
+        // them silent: every tick of it, they all hear from the server and
+        // send, at the time it is by then, each its last chosen input. Once
+        // a second (as it was), they went quiet a quarter second, then sent
+        // a burst the server played three to a tick: every bot stopping
+        // and darting on, which players saw as rubberbanding; past 5 s
+        // silent the server dropped them all.
+        if (clock::now() - heard > tick_interval) {
             heard = clock::now();
             const double at = now + std::chrono::duration<double>(heard - began).count();
             for (auto& other : players_) {

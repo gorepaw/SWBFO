@@ -20,6 +20,10 @@ namespace {
 // battle's reward counts a kill).
 constexpr double armor_damage_per_xp = 10;
 constexpr int64_t match_kill_profession_xp = 25;
+// A Tactician's gadget that kills nothing (a dispenser, a repair tool, a
+// stealth field): this much experience a use, at most once this often.
+constexpr int64_t tactician_use_xp = 5;
+constexpr double tactician_use_every = 5.0;
 // Encoded snapshots kept per client as packing baselines: about a second's worth.
 constexpr size_t max_sent_snapshots = 32;
 
@@ -666,7 +670,7 @@ void GameServer::award_xp(uint32_t entity, int64_t xp, bool paced) {
     Client* client = find(entity);
     if (!client || xp <= 0) return;
     client->experience += xp;
-    if (const std::string held = held_profession(*client); !held.empty()) {
+    if (const std::string held = credit_profession(*client); !held.empty()) {
         earn_profession_xp(*client, held, xp, paced);
     } else {
         route_xp(*client, xp, paced);
@@ -1075,6 +1079,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             sw->slot != client->loadout) {
             client->switching_to = int(sw->slot);
             client->switch_remaining = loadout_switch_time;
+            // Held still from the inputs after those already here: the
+            // client stops moving as it asks (GameClient::switch_loadout).
+            client->switch_from_input = (client->queue.empty() ? client->last_input : client->queue.back().sequence) + 1;
         }
     } else if (const auto* buy = std::get_if<net::ShopBuyRequest>(&message)) {
         if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
@@ -1303,7 +1310,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 if (def != nullptr && def->id == rescue_beacon_item) {
                     use_rescue_beacon(*client);
                 } else if (def != nullptr && def->kind == ItemKind::vehicle) {
-                    call_vehicle(*client, *def);
+                    call_vehicle(*client, *def, *it);
                 } else if (def != nullptr && learn_blueprint(*client, *def, use->item_id)) {
                     // A blueprint: learned (or said why not).
                 } else if (def != nullptr && use_specialist_item(*client, *def, use->item_id)) {
@@ -1419,6 +1426,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     Client joined;
     joined.endpoint = from;
     joined.name = name;
+    joined.bot = bot_ticket != 0 && ticket == bot_ticket && from.address == 0x7F000001;
     joined.account = account;
     joined.entity = next_entity_++;
 
@@ -1623,14 +1631,36 @@ void GameServer::step() {
     const auto tick_started = std::chrono::steady_clock::now();
     const double dt = 1 / config_.tick_rate;
     for (Client& client : clients_) {
+        if (client.bot) {
+            // Late inputs, once it was moved on without them: the oldest go.
+            while (client.bot_owed > 0 && client.queue.size() > 1) {
+                client.last_input = client.queue.front().sequence;
+                client.queue.pop_front();
+                --client.bot_owed;
+            }
+            if (client.queue.empty() && client.life == Life::alive && client.bot_owed < 30) {
+                // None this tick: on as it was going (its own presses and shots stay its own).
+                MoveInput carry = client.bot_last;
+                carry.buttons &= uint8_t(MoveInput::sprint | MoveInput::block);
+                carry.sequence = client.last_input;
+                client.queue.push_back(carry);
+                ++client.bot_owed;
+            }
+        }
         for (size_t i = 0; i < config_.max_inputs_per_tick && !client.queue.empty(); ++i) {
-            const MoveInput input = client.queue.front();
+            MoveInput input = client.queue.front();
             client.queue.pop_front();
             client.last_input = input.sequence;
+            if (client.bot) {
+                client.bot_last = input;
+            }
             if (client.life == Life::waiting) {
                 continue;  // not in the world
             }
             const Battlefield* field = conquest_ ? &conquest_->battlefield() : nullptr;
+            if (client.switching_to >= 0 && input.sequence >= client.switch_from_input) {
+                input = held_still(input);  // changing loadouts: no moving, firing or using
+            }
             const auto shot = simulate_character(client.state, input, client.life == Life::alive, world_,
                                                  loadout_of(client), client.stats, dt, vehicle_classes(), field);
             if (shot) {
@@ -2456,6 +2486,18 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         release_gadget(shooter, shot.weapon, weapon);  // a detpack set off, a droid brought down
         return;
     }
+    // A Tactician's gadget that harms no one: its use is the experience
+    // (one that does, its kills: credit_profession).
+    const bool kills_nothing = weapon.projectile == Projectile::dispense || weapon.projectile == Projectile::repair ||
+                               weapon.projectile == Projectile::cloak ||
+                               (weapon.damage <= 0 && weapon.explosion_damage <= 0);
+    if (!driving && kills_nothing && config_.professions != nullptr &&
+        perk_clock() - shooter.perks.tool_xp_at >= tactician_use_every) {
+        if (const ProfessionDef* p = config_.professions->for_archetype(weapon.archetype); p && p->id == "tactician") {
+            shooter.perks.tool_xp_at = perk_clock();
+            earn_profession_xp(shooter, p->id, tactician_use_xp);
+        }
+    }
     if (weapon.projectile == Projectile::cloak) {
         return;  // (on: sync_gadgets shows it)
     }
@@ -2547,10 +2589,10 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
             for (Client& target : clients_) {
                 const bool teammate = allied(shooter.team, target.team) && !config_.friendly_fire;
                 if (target.entity == shooter.entity || target.life != Life::alive || teammate ||
-                    target.state.vehicle >= 0) {
+                    shielded_by_vehicle(target)) {
                     continue;
                 }
-                const Vec3 target_pos = position_at(target, double(tick_) - rewind);
+                const Vec3 target_pos = body_at(target, double(tick_) - rewind);
                 double dist = 0;
                 if (!in_arc(target_pos, hit_radius, dist)) {
                     continue;
@@ -2746,6 +2788,20 @@ std::optional<World::RayHit> GameServer::shot_hit(Vec3 a, Vec3 b) const {
     return hit;
 }
 
+std::optional<Vec3> GameServer::exposed_rider_feet(const Client& client) const {
+    if (client.state.vehicle < 0 || client.state.seat > 0 || size_t(client.state.vehicle) >= vehicles_.size()) {
+        return std::nullopt;
+    }
+    const Vehicle& v = vehicles_[size_t(client.state.vehicle)];
+    const auto classes = vehicle_classes();
+    if (v.cls < 0 || size_t(v.cls) >= classes.size() || !classes[size_t(v.cls)].exposed_rider) {
+        return std::nullopt;
+    }
+    Vec3 feet = vehicle_to_world(v.state.position, v.state.yaw, classes[size_t(v.cls)].rider_seat);
+    feet.y = std::max(feet.y, v.state.position.y);  // (a seat below the origin: the pose lifts them to it)
+    return feet;
+}
+
 Vec3 GameServer::position_at(const Client& client, double tick) const {
     const auto& h = client.history;
     if (h.empty() || tick >= h.back().first) {
@@ -2901,12 +2957,14 @@ void GameServer::advance_bolts() {
             const bool teammate = allied(bolt.team, target.team) && !config_.friendly_fire;
             if (bounces || harmless || (pvp_blocked && !bounty_pvp_allowed(bolt.owner, target.entity)) ||
                 target.entity == bolt.owner || target.entity == bolt.passed || target.life != Life::alive ||
-                teammate || target.state.vehicle >= 0) {
-                continue;  // (a driver: its vehicle takes the hit)
+                teammate || shielded_by_vehicle(target)) {
+                continue;  // (a driver inside: its vehicle takes the hit)
             }
-            // Its posture now (not rewound: ASSUMPTION, close enough).
-            const Vec3 feet = position_at(target, double(tick_) - bolt.rewind);
-            const double height = target.state.crouched ? crouched_hit_height : hit_height;
+            // Its posture now (not rewound: ASSUMPTION, close enough). A
+            // rider in the open (a bike's, a turret's gunner): seated, on it.
+            const bool riding = target.state.vehicle >= 0;
+            const Vec3 feet = body_at(target, double(tick_) - bolt.rewind);
+            const double height = riding ? rider_hit_height : target.state.crouched ? crouched_hit_height : hit_height;
             const auto t = segment_hits_cylinder(from, to, feet, hit_radius, height);
             if (t && (!nearest || *t < *nearest)) {
                 nearest = t;
@@ -3050,12 +3108,12 @@ void GameServer::advance_bolts() {
                 }
             };
             for (const Client& target : clients_) {
-                if (target.entity == bolt.owner || target.life != Life::alive || target.state.vehicle >= 0 ||
+                if (target.entity == bolt.owner || target.life != Life::alive || shielded_by_vehicle(target) ||
                     (allied(bolt.team, target.team) && !config_.friendly_fire) ||
                     (pvp_blocked && !bounty_pvp_allowed(bolt.owner, target.entity))) {
                     continue;
                 }
-                check(position_at(target, double(tick_) - bolt.rewind) + Vec3{0, 1.0, 0});
+                check(body_at(target, double(tick_) - bolt.rewind) + Vec3{0, 1.0, 0});
             }
             if (bolt.team != hostile_npc_team) {
                 for (const Npc& npc : npcs_) {
@@ -3419,6 +3477,14 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
         droid_def.explosion_outer = d.explosion_outer;
     }
     const WeaponDef& def = blast.droid || blast.destructible >= 0 || blast.vehicle >= 0 ? droid_def : bolt.def;
+    // Its kills are its weapon's: a Tactician's grenade or mine, though a
+    // rifle's in hand by the time it goes off (a wreck's: whatever's in hand).
+    struct Credit {
+        KillCredit& now;
+        KillCredit was;
+        ~Credit() { now = std::move(was); }
+    } credit{credit_, credit_};
+    credit_ = {bolt.owner, &def == &bolt.def ? bolt.def.archetype : std::string()};
     if (blast.vehicle >= 0 && def.explosion_damage <= 0) {
         // No harm, but drawn.
         explosions_.push_back({bolt.owner, bolt.weapon, blast.at, blast.normal, float(def.explosion_outer)});
@@ -3443,10 +3509,12 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
     for (Client& target : clients_) {
         const bool teammate = !blast.droid && allied(bolt.team, target.team) &&
                               target.entity != bolt.owner && !config_.friendly_fire;
-        if (target.life != Life::alive || target.state.vehicle >= 0) {
-            continue;  // (a driver: its vehicle takes it)
+        if (target.life != Life::alive || shielded_by_vehicle(target)) {
+            continue;  // (a driver inside: its vehicle takes it)
         }
-        const Vec3 target_pos = blast.droid ? target.state.position : position_at(target, double(tick_) - bolt.rewind);
+        const Vec3 target_pos = target.state.vehicle >= 0 ? body_at(target, double(tick_))
+                                : blast.droid ? target.state.position
+                                              : position_at(target, double(tick_) - bolt.rewind);
         if (sheltered(target_pos)) {
             continue;
         }
@@ -3599,7 +3667,7 @@ void GameServer::damage_target(RangeTarget& target, double raw, DamageType, uint
         target.respawn_timer = target.respawn_time;
         events_.push_back({net::CombatEvent::kill, attacker, target.entity, 0});
         // A practice target knocked down: "range", with the weapon's profession.
-        if (Client* shooter = find(attacker)) quest_event(*shooter, "range", held_profession(*shooter));
+        if (Client* shooter = find(attacker)) quest_event(*shooter, "range", credit_profession(*shooter));
     }
 }
 
@@ -3705,7 +3773,7 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
             ++killer->weapon_kills[ci < classes.size() ? "vehicle:" + classes[ci].name : std::string("vehicle")];
         }
         if (conquest_ && !allied(killer->team, victim.team)) {
-            if (const std::string held = held_profession(*killer); !held.empty()) {
+            if (const std::string held = credit_profession(*killer); !held.empty()) {
                 earn_profession_xp(*killer, held, match_kill_profession_xp);
             }
         }

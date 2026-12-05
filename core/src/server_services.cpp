@@ -142,10 +142,12 @@ void GameServer::load_services_data(Client& client) {
             p.paid = paid.empty() ? p.trained : clamp_level(paid);
             p.perks.clear();
             p.paid_perks.clear();
-            // Perks since replaced (aim speed: 2026-11-27) are their replacements, learned and paid for.
+            // Perks since replaced (aim speed: 2026-11-27; speeders: 2026-12-05) are their replacements, learned and paid for.
             const auto renamed = [](std::string id) {
                 if (id == "rifles_quick_scope") return std::string("rifles_high_velocity");
                 if (id == "carbines_sprint_ready") return std::string("carbines_burst_control");
+                // (Speeders went to the Shipwright, 2026-12-05: its 65B is Field Kits.)
+                if (id == "de_perk_speeders") return std::string("de_perk_field_kits");
                 return id;
             };
             for (std::string& id : split_commas(perks)) {
@@ -207,11 +209,30 @@ void GameServer::load_services_data(Client& client) {
         client.next_bank_id = std::max(client.next_bank_id, item.id + 1);
         client.bank_items.push_back(std::move(item));
     }
+    // Where their clone is kept: "x z planet". Only on its own planet: a
+    // clone kept in Mos Eisley, dying on Naboo, was cloned at Mos Eisley's
+    // spot on Naboo's map, out in the wilds (there, the nearest facility
+    // clones them). One kept before planets were saved with it counts only
+    // where this world has a cloning facility.
     const std::string bound = store_->get_extra(client.character, "bound");
     if (!bound.empty()) {
         std::istringstream fields(bound);
         double x = 0, z = 0;
-        if (fields >> x >> z) client.bound = Vec3{x, 0, z};
+        std::string planet;
+        if (fields >> x >> z) {
+            std::getline(fields >> std::ws, planet);
+            const Vec3 at{x, 0, z};
+            bool here = true;
+            if (!planet.empty()) {
+                here = config_.planet.empty() || normalize_planet(planet) == normalize_planet(config_.planet);
+            } else if (!cloning_facilities_.empty() || cloning_facility_) {
+                here = cloning_facility_ && std::hypot(cloning_facility_->x - x, cloning_facility_->z - z) < 60;
+                for (const auto& [name, where] : cloning_facilities_) {
+                    here = here || std::hypot(where.x - x, where.z - z) < 60;
+                }
+            }
+            if (here) client.bound = at;
+        }
     }
 }
 
@@ -397,7 +418,8 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         const net::Vendor* terminal = service_near(client, "cloning");
         if (terminal == nullptr) return;
         client.bound = terminal->position;
-        store_->set_extra(client.character, "bound", std::format("{} {}", terminal->position.x, terminal->position.z));
+        store_->set_extra(client.character, "bound",
+                          std::format("{} {} {}", terminal->position.x, terminal->position.z, config_.planet));
         notify(client.entity, "Your clone is kept here now: " + terminal->name);
         quest_event(client, "bind");
         return;

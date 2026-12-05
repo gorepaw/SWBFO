@@ -378,6 +378,7 @@ std::array<float, 3> first3(const std::vector<float>& numbers) {
 // texture, and DomeModel scopes naming its geometry).
 void read_sky(const UcfbNode& chunk, LevelSky& sky) {
     const uint32_t fog_color = odf_hash("FogColor"), near_range = odf_hash("NearSceneRange");
+    const uint32_t fog_range = odf_hash("FogRange"), far_range = odf_hash("FarSceneRange");
     const uint32_t dome_info = odf_hash("DomeInfo"), texture = odf_hash("Texture");
     const uint32_t dome_model = odf_hash("DomeModel"), geometry = odf_hash("Geometry");
     const uint32_t offset = odf_hash("Offset"), movement_scale = odf_hash("MovementScale");
@@ -392,6 +393,10 @@ void read_sky(const UcfbNode& chunk, LevelSky& sky) {
                 sky.fog = true;
             } else if (record.name == near_range) {
                 sky.near_scene_range = record.numbers;
+            } else if (record.name == fog_range) {
+                sky.fog_range = record.numbers;
+            } else if (record.name == far_range && sky.far_scene_range.empty()) {
+                sky.far_scene_range = record.numbers;  // (the first: Kashyyyk's gives two)
             } else if (section.name == dome_info && record.name == texture) {
                 sky.dome_texture = record.text;
             } else if (section.name == dome_info && record.name == dome_model && inner != nullptr) {

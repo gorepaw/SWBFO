@@ -140,6 +140,7 @@ func _paint() -> void:
 		var affordable := credits >= int(l["price"])
 		button(Rect2(rect.end.x - 120 * u, rect.position.y + 5 * u, 114 * u, 26 * u), "%d Cr" % int(l["price"]),
 				"buy:%d" % int(l["id"]), false, false, affordable)
+	scrollbar(Rect2(lx + half + 5 * u, y, 8 * u, ROWS * 38 * u - 2 * u), "_scroll", ROWS, listings.size())
 	# Your listings and what you carry.
 	var ry := box.position.y + 80 * u
 	var mine: Array = spec.get("my_listings", [])
@@ -173,6 +174,7 @@ func _paint() -> void:
 			text("gamefont_tiny", "in a loadout", Vector2(rect.end.x - 8 * u, ry + 6 * u), "Right", DIM)
 		region(rect, "pick:%d" % iid)
 		ry += 28 * u
+	scrollbar(Rect2(rx + half + 5 * u, box.position.y + 264 * u, 8 * u, 5 * 28 * u - 2 * u), "_scroll_right", 5, listable.size())
 	_price.position = Vector2(rx, box.end.y - 70 * u)
 	_price.size = Vector2(half - 130 * u, 26 * u)
 	var confirming := _confirm_list >= 0 and _confirm_list == _selected

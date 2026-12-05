@@ -458,8 +458,20 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
     const bool uses_clip = def.rounds_per_clip > 0;
     const bool uses_unified = def.ammo_class != AmmoClass::none && loadout.unified_ammo(def.ammo_class) >= 0;
     const bool can_reload = uses_clip && weapon.rounds < def.rounds_per_clip && weapon.reserve != 0;
+    // A reload that takes no time (Hoth's dish turret: ReloadTime 0, two
+    // rounds a clip) is done at once; counted down from 0 it never was, and
+    // the clip stayed empty for good.
+    const auto start_reload = [&] {
+        const double time = def.reload_time * perk.reload;
+        if (time > 0) {
+            c.reload = time;
+        } else {
+            refill(weapon, def);
+            sync_unified_pool(c, loadout, def.ammo_class, weapon.reserve);
+        }
+    };
     if (can_reload && c.reload == 0 && input.held(MoveInput::reload)) {
-        c.reload = def.reload_time * perk.reload;
+        start_reload();
     }
 
     // A salvo under way fires on by itself, unless it can't (Battlefront's
@@ -487,7 +499,7 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
     }
     if (uses_clip && weapon.rounds <= 0) {
         if (can_reload) {
-            c.reload = def.reload_time * perk.reload;  // pulling the trigger on an empty clip reloads
+            start_reload();  // pulling the trigger on an empty clip reloads
         }
         return std::nullopt;
     }

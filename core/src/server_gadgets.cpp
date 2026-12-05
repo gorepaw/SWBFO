@@ -77,11 +77,11 @@ void GameServer::fire_cone(Client& shooter, const Shot& shot, const WeaponDef& w
     std::vector<Hit> hits;
     for (Client& target : clients_) {
         const bool teammate = allied(shooter.team, target.team) && !config_.friendly_fire;
-        if (target.entity == shooter.entity || target.life != Life::alive || teammate || target.state.vehicle >= 0 ||
+        if (target.entity == shooter.entity || target.life != Life::alive || teammate || shielded_by_vehicle(target) ||
             (pvp_blocked && !bounty_pvp_allowed(shooter.entity, target.entity))) {
             continue;
         }
-        const Vec3 chest = position_at(target, double(tick_) - rewind) + Vec3{0, 1.1, 0};
+        const Vec3 chest = body_at(target, double(tick_) - rewind) + Vec3{0, 1.1, 0};
         if (const auto dist = in_cone(chest, hit_radius)) hits.push_back({*dist, &target, nullptr, nullptr, nullptr, chest});
     }
     if (shooter.team != hostile_npc_team) {
@@ -279,12 +279,17 @@ void GameServer::sync_gadgets(Client& client) {
 uint32_t GameServer::missile_lock(const Client& shooter, Vec3 origin, Vec3 direction, double range) const {
     // ASSUMPTION: Battlefront locks on over LockTime while the crosshair is
     // on a vehicle; ours locks at once on the enemy vehicle nearest the aim
-    // within 12 degrees of it, in sight.
-    const double cos_cone = std::cos(12 * degrees);
+    // within 5 degrees of it (the crosshair on it), in sight. (It was 12:
+    // a rocket aimed at a soldier swung off to a vehicle beside them.)
+    // Never a called speeder or mount in the open world (anyone's, the
+    // shooter's own parked beside them included: "no team" isn't an enemy),
+    // nor an empty vehicle no side holds.
+    const double cos_cone = std::cos(5 * degrees);
     uint32_t best = 0;
     double best_cos = cos_cone;
     for (const Vehicle& v : vehicles_) {
         if (v.dead_for >= 0 || allied(shooter.team, v.team)) continue;
+        if (v.owner != 0 || (v.team < 0 && v.driver == 0)) continue;
         const Vec3 d = v.state.position + Vec3{0, 1.0, 0} - origin;
         const double dist = d.length();
         if (dist < 1e-3 || dist > range) continue;

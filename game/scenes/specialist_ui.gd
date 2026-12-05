@@ -53,6 +53,7 @@ var _revision := -1
 var _synced_at := 0.0     # when the last sync arrived (cooldowns count down from it)
 var _channel_seen := ""    # the channel under way when last drawn
 var _channel_total := 1.0  # ...and how long it was when it began (a wreck's has no ability)
+var _channel_left := 0.0    # ...and its time left when last drawn (a jump back up: the same one begun again)
 var _clock := 0.0
 var _last_command := -10.0
 var _hint := ""
@@ -314,16 +315,20 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 	var channel := str(_spec.get("channel", ""))
 	if channel != "":
 		var left := maxf(0.0, float(_spec.get("channel_remaining", 0.0)) - (_clock - _synced_at))
-		# (Not an ability's, a wreck mission's: as long as it was when it began.)
-		if channel != _channel_seen:
+		# As long as it was when it began (a perk's shorter channel, a wreck
+		# mission's): measured against the ability's own time, a shortened
+		# one started part full. The same one again (a second sample) starts
+		# over when its time left jumps back up.
+		if channel != _channel_seen or left > _channel_left + 0.25:
 			_channel_seen = channel
 			_channel_total = maxf(0.1, float(_spec.get("channel_remaining", 1.0)))
-		var total := maxf(0.1, float((abilities.get(channel, {}) as Dictionary).get("channel", _channel_total)))
+		_channel_left = left
 		var label := "Salvaging the wreck" if channel == "salvage_site" else \
 				str((abilities.get(channel, {}) as Dictionary).get("name", channel))
-		_bar.channel = {"name": label + "... hold still", "progress": 1.0 - left / total}
+		_bar.channel = {"name": label + ": hold still", "progress": 1.0 - left / _channel_total, "left": left}
 	else:
 		_channel_seen = ""
+		_channel_left = 0.0
 		_bar.channel = {}
 	var hint := _hint if _hint_time > 0 else ""
 	if hint == "" and _beacon_ready(client):

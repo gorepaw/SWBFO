@@ -215,6 +215,31 @@ func draw_pill(canvas: CanvasItem, rect: Rect2, names: Array, tint := Color.WHIT
 			Rect2(Vector2(right.get_width() * 0.5, 0), half), tint)
 
 
+# A list's scroll bar: Battlefront's dark scroll box as the trough down
+# `track`, its pale scroll tab as the thumb, as long as the share of the list
+# showing and placed where the first row shown is. Returns the thumb.
+func draw_scrollbar(canvas: CanvasItem, track: Rect2, first: int, shown: int, total: int) -> Rect2:
+	var thumb := scrollbar_thumb(track, first, shown, total)
+	var box := texture("bf2_buttons_scroll_box")
+	var tab := texture("bf2_buttons_scroll_tab")
+	if box != null:
+		canvas.draw_texture_rect(box, track, false)
+	else:
+		canvas.draw_rect(track, Color(0.02, 0.03, 0.06, 0.9))
+	if tab != null:
+		canvas.draw_texture_rect(tab, thumb, false)
+	else:
+		canvas.draw_rect(thumb, Color(0.55, 0.7, 0.95, 0.9))
+	return thumb
+
+
+static func scrollbar_thumb(track: Rect2, first: int, shown: int, total: int) -> Rect2:
+	var length := clampf(track.size.y * float(shown) / maxf(1.0, total), minf(track.size.x * 2.0, track.size.y), track.size.y)
+	var travel := track.size.y - length
+	var at := travel * float(first) / maxf(1.0, total - shown)
+	return Rect2(track.position.x, track.position.y + clampf(at, 0.0, travel), track.size.x, length)
+
+
 func draw_icon(canvas: CanvasItem, name: String, rect: Rect2, tint := Color.WHITE) -> void:
 	var t := texture(name)
 	if t != null:

@@ -144,6 +144,11 @@ struct VehicleClass {
     // How its rider sits on an open vehicle: a soldier clip held at its first
     // frame ("" crouched).
     std::string rider_pose;
+    // Its rider sits in the open, to be shot off it (ExposedRider = yes/no;
+    // by default: a turret's gunner, and the rider of a hover vehicle or
+    // walker small enough not to close round them: a bike, a STAP, a
+    // tauntaun, a dewback, a landspeeder; never a flyer's pilot or a tank's).
+    bool exposed_rider = false;
 
     double radius() const;  // for walls: half its width
     double height() const { return bounds_max.y; }

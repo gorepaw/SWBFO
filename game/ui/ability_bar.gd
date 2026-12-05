@@ -8,6 +8,7 @@ extends "res://ui/bf2_screen.gd"
 const AbilityIcons = preload("res://ui/ability_icons.gd")
 
 const SLOT := 54.0          # units, a slot's side
+const ICON := 40.0          # ... and its icon's
 const GAP := 6.0
 const READY := Color(0.55, 0.85, 1.0)
 const COOLING := Color(0.05, 0.06, 0.09, 0.72)
@@ -41,27 +42,23 @@ func _paint() -> void:
 		var name := str(s.get("name", ""))
 		var icon := AbilityIcons.texture(str(s.get("id", "")))
 		if icon != null:
-			# Its icon, its name small under it.
-			var side := 34.0 * u
-			draw_texture_rect(icon, Rect2(rect.get_center().x - side * 0.5, rect.position.y + 4 * u, side, side), false, READY)
-			var short := name.split(" ", false)[0] if name != "" else ""
-			while short.length() > 1 and art.text_width("gamefont_tiny", short, u * 0.75) > (SLOT - 18.0) * u:
-				short = short.left(short.length() - 1)
-			text("gamefont_tiny", short, Vector2(rect.get_center().x + 6 * u, rect.end.y - 13 * u), "Center", READY, 0.75)
+			# Its icon alone, in the middle of the slot (the key in its corner).
+			var side := ICON * u
+			draw_texture_rect(icon, Rect2(rect.get_center() - Vector2(side, side) * 0.5, Vector2(side, side)), false, READY)
 		else:
-			var words := name.split(" ", false)
-			var first := (words[0] if words.size() > 0 else name).substr(0, 9)
-			var second := (words[1] if words.size() > 1 else "").substr(0, 9)
-			text("gamefont_tiny", first, Vector2(rect.get_center().x, rect.position.y + 16 * u), "Center", READY, 0.9)
-			if second != "":
-				text("gamefont_tiny", second, Vector2(rect.get_center().x, rect.position.y + 28 * u), "Center", READY, 0.9)
+			# (None drawn for it yet: its initials, as big.)
+			var initials := ""
+			for word in name.split(" ", false):
+				initials += word.left(1).to_upper()
+			text("gamefont_medium", initials.left(2), Vector2(rect.get_center().x,
+					rect.get_center().y - art.line_height("gamefont_medium", u) * 0.5), "Center", READY)
 		var cd := float(s.get("cooldown", 0.0))
 		var total := maxf(0.001, float(s.get("total", 1.0)))
 		if cd > 0.05:
 			var share := clampf(cd / total, 0.0, 1.0)
 			draw_rect(Rect2(rect.position.x, rect.position.y + rect.size.y * (1.0 - share), rect.size.x, rect.size.y * share), COOLING)
 			text("gamefont_small", "%d" % ceili(cd), Vector2(rect.get_center().x, rect.position.y + 22 * u), "Center", TEXT)
-		text("gamefont_tiny", str(s.get("key", "")), Vector2(rect.position.x + 4 * u, rect.end.y - 14 * u), "Left", ACCENT, 0.9)
+		text("gamefont_tiny", str(s.get("key", "")), Vector2(rect.position.x + 4 * u, rect.end.y - 15 * u), "Left", ACCENT, 0.9)
 	# Effects, over the bar.
 	var ex := x0
 	var ey := top - 22 * u
@@ -94,12 +91,25 @@ func _paint() -> void:
 			text("gamefont_tiny", str(companion.get("mode", "")), Vector2(box.position.x + 8 * u, box.position.y + 34 * u), "Left", DIM, 0.85)
 		elif cooldown > 0:
 			text("gamefont_tiny", "Companion recovering %ds" % ceili(cooldown), Vector2(box.position.x + 8 * u, box.position.y + 18 * u), "Left", DIM)
-	# A channel, in the middle.
+	# A channel, in the middle: a progress bar filling left to right, the
+	# share done and the seconds left beside it.
 	if not channel.is_empty():
-		var bar := Rect2(size.x * 0.5 - 120 * u, size.y * 0.62, 240 * u, 12 * u)
-		draw_rect(bar, Color(0.05, 0.07, 0.1, 0.85))
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(float(channel.get("progress", 0.0)), 0.0, 1.0), bar.size.y)), READY)
-		frame(bar.grow(3 * u), "border_popup")
-		text("gamefont_small", str(channel.get("name", "")), Vector2(size.x * 0.5, bar.position.y - 24 * u), "Center", TEXT)
+		var done := clampf(float(channel.get("progress", 0.0)), 0.0, 1.0)
+		var bar := Rect2(size.x * 0.5 - 130 * u, size.y * 0.62, 260 * u, 14 * u)
+		frame(bar.grow(4 * u), "border_popup")
+		draw_rect(bar, Color(0.03, 0.05, 0.08, 0.92))
+		var fill := Rect2(bar.position, Vector2(bar.size.x * done, bar.size.y))
+		if fill.size.x > 0.0:
+			draw_rect(fill, READY.darkened(0.35))
+			draw_rect(Rect2(fill.position, Vector2(fill.size.x, fill.size.y * 0.45)), READY)  # its lit top
+			draw_rect(Rect2(fill.end.x - 2 * u, fill.position.y, 2 * u, fill.size.y), Color.WHITE)  # its leading edge
+		for i in range(1, 10):  # tenths
+			var tick_x := bar.position.x + bar.size.x * i / 10.0
+			draw_line(Vector2(tick_x, bar.end.y - 4 * u), Vector2(tick_x, bar.end.y), Color(0, 0, 0, 0.5), 1.0)
+		text("gamefont_small", str(channel.get("name", "")), Vector2(size.x * 0.5, bar.position.y - 26 * u), "Center", TEXT)
+		var status := "%d%%" % int(round(done * 100.0))
+		if channel.has("left"):
+			status += "   %.1fs" % float(channel["left"])
+		text("gamefont_tiny", status, Vector2(size.x * 0.5, bar.end.y + 8 * u), "Center", DIM)
 	if hint != "":
 		text("gamefont_tiny", hint, Vector2(size.x * 0.5, top - 48 * u - (22 * u if effects.size() > 0 else 0.0)), "Center", DIM)

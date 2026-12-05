@@ -31,8 +31,29 @@ const Bf2Art = preload("res://ui/bf2_art.gd")
 const MESH_UNIT := 0.2
 const WEAPON_PROFILE_WIDTH := 2.6  # HUD units a held weapon's profile spans in its panel (ASSUMPTION, by eye)
 const WEAPON_PROFILE_HEIGHT := 1.0  # HUD units it may stand: a grenade (or a stubby pistol) fits its panel (ASSUMPTION, by eye)
+const WEAPON_PROFILE_LINE := 0.8   # of the tactical panel's width from its left: where both profiles center
+const WEAPON_AMMO_SHARE := 0.5     # ... and where the ammo count's room ends
 const WEAPON_PANEL_SHARE := 0.42   # of its panel's backdrop's width a held weapon's profile spans (ASSUMPTION, by eye)
 const ASPECT := 4.0 / 3.0
+# The gap between the shield, health and stamina bars, as a share of the
+# health bar's height (Battlefront's left 14 px at 720p under health; the
+# shield's sat 8 px over it). One gap for both.
+const STAT_BAR_GAP := 0.36
+# Battlefront's placements we move (see `nudges`):
+#  - the ammo counts a little right, clear of the panels' rounded ends;
+#  - the stamina bar up under the health bar (STAT_BAR_GAP below it);
+#  - the primary weapon's panel up toward the tactical's (Battlefront's left
+#    a 15 px gap at 720p; now 5).
+const PRIMARY_RAISE := -10.0 / 720.0
+const DEFAULT_NUDGES := {
+	"player1weapon1ammo": Vector2(0.025, PRIMARY_RAISE),
+	"player1weapon1ammoInfinite": Vector2(0.025, PRIMARY_RAISE),
+	"player1weapon2ammo": Vector2(0.025, 0.0),
+	"player1weapon2ammoInfinite": Vector2(0.025, 0.0),
+	"player1weapon1backdrop": Vector2(0.0, PRIMARY_RAISE),
+	"player1weapon1group": Vector2(0.0, PRIMARY_RAISE),
+	"player1energybar": Vector2(0.0, -10.0 / 720.0),
+}
 const FONT_REFERENCE := 600.0
 const PIXEL_REFERENCE := 480.0   # "Pixels" positions (ASSUMPTION: a 640x480 screen)
 const MAP_RADIUS := 0.125        # the small map's radius, in screen heights before its Scale (ASSUMPTION)
@@ -75,7 +96,7 @@ var messages: Array = []  # [{text, color, age}], newest last
 var perks: Array = []     # triggered perks to show (docs/PERKS.md): [{name, time (s left; < 0 held), flash (1..0)}]
 # Our adjustments to Battlefront's placements: element name -> offset, in
 # the 4:3 frame's units (x of 4/3 of the screen height, y of its height).
-var nudges := {}
+var nudges := DEFAULT_NUDGES.duplicate()
 
 var art: RefCounted       # Bf2Art: textures, fonts, strings
 var _dir := ""
@@ -171,8 +192,8 @@ func _draw_shield_bar(_screen: Vector2) -> void:
 func _shield_rect() -> Rect2:
 	var health := _health_rect
 	var tall := maxf(3.0, health.size.y * 0.55)
-	return Rect2(Vector2(health.position.x, health.position.y - tall - health.size.y * 0.75),
-			Vector2(health.size.x, tall))
+	var gap := maxf(2.0, roundf(health.size.y * STAT_BAR_GAP))
+	return Rect2(Vector2(health.position.x, health.position.y - tall - gap), Vector2(health.size.x, tall))
 
 
 # One shaded panel behind the shield, health and stamina bars (drawn behind
@@ -412,7 +433,15 @@ func _model(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: V
 		if panel.size.x <= 0.0:
 			return
 		var size := panel.size.x * WEAPON_PANEL_SHARE / WEAPON_PROFILE_WIDTH
-		var at := panel.get_center() + Vector2(panel.size.x * 0.18, 0.0)
+		# Both centered on one line, as far in from their panels' left as
+		# WEAPON_PROFILE_LINE of the tactical's (the narrower) panel: the
+		# primary's sat further right, out of line. A wide one (a rifle) is
+		# kept clear of the ammo count at the panel's left.
+		var narrow: Rect2 = _panels.get("player1weapon2", panel)
+		var reach := minf(panel.size.x, narrow.size.x) if narrow.size.x > 0.0 else panel.size.x
+		var at := Vector2(panel.position.x + reach * WEAPON_PROFILE_LINE, panel.get_center().y)
+		var half_room := reach * (WEAPON_PROFILE_LINE - WEAPON_AMMO_SHARE)
+		size = minf(size, 2.0 * half_room / WEAPON_PROFILE_WIDTH)
 		placed = Transform2D(0.0, Vector2(size, size), 0.0, at)
 		# Once, in the HUD's color for it (a "shadow" drawn offset under it
 		# was offset in the profile's units, far down and right of it):

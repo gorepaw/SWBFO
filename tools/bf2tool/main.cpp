@@ -1542,6 +1542,14 @@ int cmd_export_map(const std::vector<std::string>& args) {
         for (size_t i = 0; i < sky.near_scene_range.size(); ++i) {
             json << (i ? ", " : "") << sky.near_scene_range[i];
         }
+        json << "],\n    \"fog_range\": [";
+        for (size_t i = 0; i < sky.fog_range.size(); ++i) {
+            json << (i ? ", " : "") << sky.fog_range[i];
+        }
+        json << "],\n    \"far_scene_range\": [";
+        for (size_t i = 0; i < sky.far_scene_range.size(); ++i) {
+            json << (i ? ", " : "") << sky.far_scene_range[i];
+        }
         json << "],\n    \"ambient_top\": " << color(sky.ambient_top, 1 / 255.0f)
              << ",\n    \"ambient_bottom\": " << color(sky.ambient_bottom, 1 / 255.0f);
         // The dome, and the models drawn with it: each with how far down,

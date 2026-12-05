@@ -127,6 +127,9 @@ func _paint() -> void:
 					ItemTooltip.name_color(_defs.get(str(item.get("def_id", "")), {}), item))
 			text("gamefont_tiny", "<< take", Vector2(rect.end.x - 8 * u, ry + 7 * u), "Right", DIM)
 			region(rect, "out:%d" % int(item["id"]))
+	var list_h := ROWS * (row_h + 2 * u) - 2 * u
+	scrollbar(Rect2(left_x + half + 5 * u, y, 8 * u, list_h), "_scroll_left", ROWS, carried.size())
+	scrollbar(Rect2(right_x + half + 5 * u, y, 8 * u, list_h), "_scroll_right", ROWS, bank_items.size())
 	if feedback != "":
 		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT, box.size.x - 24 * u)
 

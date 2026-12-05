@@ -74,6 +74,11 @@ void GameClient::save_loadout(const CharacterLoadout& loadout) {
 void GameClient::switch_loadout(int slot) {
     if (status_ == Status::connected && slot >= 0 && slot < max_character_loadouts) {
         link_.send(config_.server, net::encode(net::SwitchLoadoutRequest{uint8_t(slot)}));
+        if (!config_.battlefield && slot != int(player_status_.active_loadout)) {
+            switch_asked_ = true;  // (the server's rule: never in a battle, never the same one)
+            switch_seen_ = false;
+            switch_asked_at_ = sequence_;
+        }
     }
 }
 
@@ -703,6 +708,16 @@ void GameClient::tick(double now) {
     MoveInput input = next_input_;
     input.sequence = ++sequence_;
     input.view_tick = render_tick_;
+    if (switch_asked_) {
+        if (player_status_.switching_loadout >= 0) {
+            switch_seen_ = true;
+        } else if (switch_seen_ || input.sequence - switch_asked_at_ > uint32_t(tick_rate_ * 1.5)) {
+            switch_asked_ = false;  // done, cut short by a hit, or never begun
+        }
+    }
+    if (switch_asked_) {
+        input = held_still(input);
+    }
     previous_ = current_;
     if (self_.life != Life::waiting) {
         const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
