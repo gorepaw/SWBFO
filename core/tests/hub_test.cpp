@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <thread>
 #include <map>
+#include <set>
 #include <numbers>
 #include <filesystem>
 #include <fstream>
@@ -701,39 +702,67 @@ void test_stock_bot_roster() {
     }
     ItemCatalog catalog;
     catalog.load(root / "game" / "items" / "swg_catalog.ini");
-    const auto roster = build_stock_bot_roster(&catalog, 7);
-    CHECK(roster.size() == 96);
+    const auto roster = build_stock_bot_roster(7);
+    CHECK(roster.size() == 4 * stock_bots_per_faction);
+    std::set<std::string> names;
+    for (const BotProfileEntry& b : roster) names.insert(b.name);
+    CHECK(names.size() == roster.size());  // every one its own name
+    // Battlefront's prefixes: a side's own weapons, and the natives' it fights beside.
+    const std::map<std::string, std::vector<std::string>> prefixes{
+        {"rebellion", {"all_", "wok_"}},
+        {"empire", {"imp_"}},
+        {"republic", {"rep_", "gar_", "gun_", "wok_"}},
+        {"separatists", {"cis_", "geo_"}},
+    };
     for (std::string_view faction : playable_factions) {
         const auto pool = roster_for_faction(roster, faction);
-        CHECK(pool.size() == 24);
-        bool saw_non_empty_worn = true;
+        CHECK(pool.size() == stock_bots_per_faction);
+        std::set<std::string> looks;
         for (const BotProfileEntry* b : pool) {
-            CHECK(b->loadouts.size() == size_t(max_character_loadouts));
-            CHECK(b->worn_per_loadout.size() == size_t(max_character_loadouts));
-            for (size_t i = 0; i < b->worn_per_loadout.size(); ++i) {
-                saw_non_empty_worn &= !b->worn_per_loadout[i].empty();
-                CHECK(b->loadouts[i].unified_standard_ammo < 0);
-                CHECK(b->loadouts[i].unified_heavy_ammo < 0);
+            CHECK(b->plans.size() == size_t(max_character_loadouts));
+            const BotLoadouts built = build_bot_loadouts(*b, &catalog);
+            CHECK(built.loadouts.size() == size_t(max_character_loadouts));
+            CHECK(built.worn.size() == size_t(max_character_loadouts));
+            // Its side's bodysuit, the same on every loadout: never plain
+            // clothes (a stormtrooper in a brown tunic) or bare armor.
+            const ItemDef* suit = catalog.find(b->look);
+            CHECK(suit != nullptr && suit->slot == "full_body" && suit->faction == b->faction);
+            looks.insert(b->look);
+            for (size_t i = 0; i < built.worn.size(); ++i) {
+                const std::string& worn = built.worn[i];
+                CHECK(worn == built.worn[0]);
+                CHECK(suit != nullptr && worn == "override:" + suit->model_path);
+                CHECK(built.loadouts[i].name == b->plans[i].name);
+                CHECK(built.loadouts[i].unified_standard_ammo < 0);
+                CHECK(built.loadouts[i].unified_heavy_ammo < 0);
+                // Every weapon there, and its side's.
+                for (size_t slot = 0; slot < 3; ++slot) {
+                    CHECK(weapon_in_slot(built.loadouts[i], int(slot)) != nullptr);
+                    const ItemDef* def = catalog.find(b->plans[i].weapons[slot]);
+                    // One of Battlefront II's (its class, or a mine's models: Bf2Weapon).
+                    CHECK(def != nullptr && (!def->bf2_base.empty() || def->battlefront));
+                    if (def == nullptr) continue;
+                    bool ours = def->faction == b->faction;
+                    for (const std::string& prefix : prefixes.at(b->faction)) {
+                        ours |= def->faction == "neutral" && def->bf2_base.starts_with(prefix);
+                    }
+                    if (!ours) std::printf("  %s (%s): %s isn't its side's\n", b->name.c_str(), b->faction.c_str(), def->id.c_str());
+                    CHECK(ours);
+                }
             }
         }
-        CHECK(saw_non_empty_worn);
+        CHECK(looks.size() >= 4);  // a mix of Battlefront's looks
     }
-    const auto rep = roster_for_faction(roster, "republic");
-    CHECK(!rep.empty() && rep[0]->worn_per_loadout[0].find("rep_inf_") != std::string::npos);
-    const auto cis = roster_for_faction(roster, "separatists");
-    CHECK(!cis.empty() && cis[0]->worn_per_loadout[0].find("cis_inf_") != std::string::npos);
-    // A stormtrooper in plates wears its arms too (docs/notes.md: bare arms).
-    bool plated = false;
-    for (const BotProfileEntry* b : roster_for_faction(roster, "empire")) {
-        const std::string& worn = b->worn_per_loadout[0];
-        if (worn.find("armor/stormtrooper/chest_") != std::string::npos) {
-            plated = true;
-            CHECK(worn.find("armor/stormtrooper/bicep_l_") != std::string::npos &&
-                  worn.find("armor/stormtrooper/bracer_l_") != std::string::npos &&
-                  worn.find("armor/stormtrooper/gloves_") != std::string::npos);
-        }
-    }
-    CHECK(plated);
+    // The same seed, the same bots, built the same.
+    const auto again = build_stock_bot_roster(7);
+    CHECK(again.size() == roster.size() && again.back().name == roster.back().name &&
+          again.back().look == roster.back().look);
+    const BotLoadouts first = build_bot_loadouts(roster.back(), &catalog);
+    const BotLoadouts second = build_bot_loadouts(again.back(), &catalog);
+    CHECK(first.worn == second.worn && first.loadouts[0].gear.size() == second.loadouts[0].gear.size());
+    // With no catalog: named, in its side's soldier's look.
+    const BotLoadouts bare = build_bot_loadouts(roster.front(), nullptr);
+    CHECK(bare.loadouts.size() == size_t(max_character_loadouts) && bare.worn[0].starts_with("override:characters/"));
 }
 
 int main() {

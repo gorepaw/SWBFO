@@ -155,8 +155,8 @@ Overhaul loadouts, queues, factions, currency progression, ammo logistics, and b
 **Stock Bot Character Pool ("Hordes of Naked Men" Fix) & BF2 Character Imports**
 - [x] **Import missing BF2 character/armor/droid assets:** Where SWG lacks assets (Clone Trooper armor phases/legions, CIS battle droids—B1, B2, MagnaGuard variants), import BF2 character and clothing/armor models for use as player cosmetic overrides and bot gear. *(Exported Phase I/II Clones, ARC, Jet, Heavy, Commander, B1, B2, and MagnaGuard via `bf2tool export-character`; non-humanoid Droideka walker rig not yet imported as a player override.)*
 - [x] **Generate Stock Bot Character Roster:** Build a large, varied pool of generated stock characters per faction:
-  - Faction-appropriate names, species distributions (Rebels spanning diverse SWG species; Empire human/imperial uniforms; Republic clones; Separatists using full-body CIS droid overrides), and varied combat strength/gear tiers.
-  - Each stock bot carries **5 complete, clothed, faction-appropriate loadouts** so bot matches never spawn unclothed placeholder soldiers.
+  - **250 unique bots per faction** (`core/src/bot_roster.cpp`), each in one of its side's Battlefront II bodysuits (no heroes; weighted, every look used), named to fit it (TK- and CT- numbers, B1/B2/IG designations, ranks for officers and crews, Wookiee, Bothan, Gungan and Geonosian names), at a gear-quality tier of its own.
+  - Each stock bot carries **5 loadouts with the same look** (its bodysuit as every loadout's cosmetic override): its look's own kit first, then four more of its side's Battlefront II kits (rifle, heavy, sniper, engineer, officer/special and their award variants). Only weapons bots can use: no charged weapons, flamers, melee or gadgets. A battle draws its bots from a random point in each side's roster; their loadouts are built only when drawn.
 
 ### Exit Criteria
 

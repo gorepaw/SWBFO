@@ -473,7 +473,7 @@ double floor_reach(const World& world, const Vec3& p) {
 
 Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config, HubNetwork& network)
     : server_(server), port_(port), world_(world), config_(std::move(config)), network_(network),
-      bot_roster_(build_stock_bot_roster(server.catalog())) {
+      bot_roster_(build_stock_bot_roster()) {
     server_.set_pvp_enabled(false);
     if (config_.cloning_facility) {
         server_.set_cloning_facility(*config_.cloning_facility);
@@ -1246,11 +1246,16 @@ void Hub::start_battle(const QueueKey& key) {
     bot_config.battlefield = b->field.field;
     bot_config.ticket = b->bot_ticket;
     std::array<int, 2> assigned = b->soldiers;
-    std::array<size_t, 2> faction_cursor{0, 0};
     std::array<std::vector<const BotProfileEntry*>, 2> pools{
         roster_for_faction(bot_roster_, b->field.field.teams[0].name),
         roster_for_faction(bot_roster_, b->field.field.teams[1].name),
     };
+    // Each battle from somewhere else in its sides' rosters: not the same
+    // first few bots every time.
+    std::array<size_t, 2> faction_cursor{};
+    for (size_t t = 0; t < pools.size(); ++t) {
+        if (!pools[t].empty()) faction_cursor[t] = size_t(random_() % pools[t].size());
+    }
     std::vector<ClientConfig> bot_configs;
     bot_configs.reserve(size_t(bots));
     for (int i = 0; i < bots; ++i) {
@@ -1281,8 +1286,9 @@ void Hub::start_battle(const QueueKey& key) {
             }
             cfg.name = std::move(chosen_name);
             b->profiles[cfg.name] = PlayerProfile{picked->species, picked->gender, picked->appearance};
-            b->player_loadouts[cfg.name] = picked->loadouts;
-            b->player_worn[cfg.name] = picked->worn_per_loadout;
+            BotLoadouts built = build_bot_loadouts(*picked, server_.catalog());
+            b->player_loadouts[cfg.name] = std::move(built.loadouts);
+            b->player_worn[cfg.name] = std::move(built.worn);
         } else {
             cfg.name = std::format("Bot {}", i + 1);
         }

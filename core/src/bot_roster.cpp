@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <set>
+#include <span>
 
 namespace swbfo::core {
 namespace {
@@ -18,129 +20,406 @@ double rand_unit(uint64_t& state) {
     return double(next_rng(state) >> 11) / double(1ull << 53);
 }
 
-struct LoadoutRecipe {
+size_t rand_index(uint64_t& state, size_t n) {
+    return n == 0 ? 0 : size_t(next_rng(state) % n);
+}
+
+int rand_int(uint64_t& state, int lo, int hi) {  // [lo, hi]
+    return lo + int(next_rng(state) % uint64_t(hi - lo + 1));
+}
+
+// What a kit is for: its armor and shield.
+enum class Role : uint8_t { soldier, heavy, sniper, engineer, officer, special };
+
+// A kit: Battlefront II's weapons for one of its classes, as a bot can use
+// them. A bot fires its primary at whatever range it sees someone and throws
+// its secondary, so no weapon to charge (mortars, bowcasters, arc casters:
+// held down, they never fire), no flamer or melee weapon (in reach only), and
+// no gadget in the secondary (only grenades and mines get used).
+struct Kit {
     const char* name;
     const char* primary;
     const char* sidearm;
     const char* secondary;
-    const char* shield;
-    std::array<const char*, 5> armor;     // helmet, chest, biceps/bracers, leggings, boots
-    std::array<const char*, 5> look;      // its cosmetic override: full_body, helmet, chest, leggings, boots
+    Role role;
+    int weight;               // how often a bot carries it
+    const char* only = nullptr;  // the bodysuits it's for (comma-separated), their own weapons; null: any of its side's
 };
 
-constexpr std::array<const char*, 24> rebel_names{
-    "Kael Solusar", "Tala Vane",   "Corran Jex", "Ryn Talos",   "Bria Venn",  "Dax Ordo",
-    "Nyx Krell",    "Olin Tark",   "Sera Vance", "Garik Vos",   "Maren Korr", "Tycho Bris",
-    "Jek Porkin",   "Lina Faris",  "Shara Bey",  "Keyan Farl",  "Zev Senesc", "Horton Salm",
-    "Nien Numb",    "Verris Tarn", "Kori Daan",  "Bode Talen",  "Arvel Cryn", "Kess Mora",
+enum class Names : uint8_t {
+    rebel, wookiee, bothan,                                              // the Rebellion
+    trooper, scout, enlisted, officer, tie_pilot, dark_trooper, general,  // the Empire
+    clone, arc, commander, naboo, gungan,                                // the Republic
+    b1, b2, magnaguard, geonosian,                                       // the Separatists
 };
 
-constexpr std::array<const char*, 24> empire_names{
-    "TK-421",    "TK-808",    "TK-319",     "TK-614",    "Sgt. Vane",   "Cpl. Krann",
-    "Lt. Darsk", "TK-118",    "TK-904",     "Scout-19",  "TK-552",      "Pvt. Delak",
-    "TK-275",    "Sgt. Krenn","TK-731",     "Cpl. Hesk", "Lt. Brann",   "TK-490",
-    "Scout-44",  "TK-663",    "Trooper Vox","TK-105",    "Sgt. Talor",  "TK-982",
+// A look: one of its side's Battlefront II bodysuits (no heroes), how
+// common among its bots, the kit it carries most (its first loadout, which a
+// bot spawns with half the time and more) and what it's called.
+struct Skin {
+    const char* suit;
+    int weight;
+    const char* signature;
+    Names names;
+    Species species = Species::human;
 };
 
-constexpr std::array<const char*, 24> republic_names{
-    "CT-1104",  "CT-4029", "CT-7567",  "CT-5555",  "CT-2104",  "ARC-318",
-    "Jet-109",  "CT-6116", "Sgt. Kix", "Hvy-712",  "CT-3270",  "CT-8801",
-    "ARC-501",  "CT-4409", "Jet-212",  "CT-9904",  "Cpl. Tup", "CT-782",
-    "Hvy-404",  "CT-6482", "Cmdr-09",  "CT-1988",  "ARC-77",   "CT-5385",
+struct Side {
+    const char* faction;
+    std::span<const Kit> kits;
+    std::span<const Skin> skins;
+    const char* fallback;  // its look with no catalog (or the suit missing from it)
 };
 
-constexpr std::array<const char*, 24> separatist_names{
-    "B1-042",  "B1-218",  "B1-704",  "OOM-19",  "B2-104",  "B2-512",
-    "IG-104",  "OOM-88",  "B1-391",  "B1-655",  "B2-227",  "IG-209",
-    "B1-119",  "B1-840",  "B1-502",  "OOM-33",  "B2-891",  "B1-974",
-    "IG-315",  "B1-067",  "B2-440",  "B1-308",  "OOM-71",  "B1-923",
+// --- The Rebellion ---
+
+constexpr Kit rebel_kits[] = {
+    {"Rebel Soldier", "wp_bf2_all_rifle", "wp_pistol_dl44", "wp_grenade_thermal", Role::soldier, 10},
+    {"Rebel Veteran", "wp_bf2_all_award_rifle", "wp_bf2_all_award_pistol", "wp_grenade_thermal", Role::soldier, 3},
+    {"Rebel Vanguard", "wp_bf2_all_rocket_launcher", "wp_pistol_dl44", "wp_bf2_all_mines", Role::heavy, 6},
+    {"Vanguard Elite", "wp_bf2_all_award_rocket_launcher", "wp_pistol_dl44", "wp_bf2_all_mines", Role::heavy, 2},
+    {"Rebel Marksman", "wp_bf2_all_sniper_rifle", "wp_pistol_dl44", "wp_grenade_thermal", Role::sniper, 6},
+    {"Marksman Elite", "wp_bf2_all_award_sniper_rifle", "wp_bf2_all_award_pistol", "wp_grenade_thermal", Role::sniper,
+     2},
+    {"Rebel Engineer", "wp_bf2_all_shotgun", "wp_pistol_dl44", "wp_bf2_all_mines", Role::engineer, 6},
+    {"Engineer Veteran", "wp_bf2_all_award_shotgun", "wp_pistol_dl44", "wp_bf2_all_mines", Role::engineer, 2},
+    {"Rebel Commando", "wp_bf2_all_rifle", "wp_bf2_all_commando_pistol", "wp_grenade_thermal", Role::officer, 4},
+    {"Wookiee Warrior", "wp_bf2_wok_torpedo_launcher", "wp_pistol_dl44", "wp_bf2_wok_thermal", Role::special, 4,
+     "suit_all_wookiee"},
 };
 
-const std::array<LoadoutRecipe, max_character_loadouts> rebel_recipes{{
-    {"Rebel Rifleman", "wp_rifle_e11", "wp_pistol_dh17", "wp_grenade_c22", "psg_mark1",
-     {"armor_ubese_helmet", "armor_ubese_shirt", "armor_ubese_gloves", "armor_ubese_leggings", "armor_ubese_boots"},
-     {nullptr, nullptr, "cloth_jacket_rebel", "cloth_pants_cargo", "cloth_boots_leather"}},
-    {"Alliance Commando", "wp_carbine_dh17", "wp_pistol_dl44", "wp_grenade_fragmentation", "psg_mark2_energy",
-     {"armor_composite_helmet", "armor_composite_chest", "armor_composite_gloves", "armor_composite_leggings",
-      "armor_composite_boots"},
-     {nullptr, nullptr, "cloth_jacket_rebel", "cloth_pants_cargo", "cloth_boots_leather"}},
-    {"Vanguard Breacher", "wp_rifle_sg82", "wp_melee_vibroblade", "wp_grenade_glop", "psg_mark2_kinetic",
-     {nullptr, "armor_padded_chest", nullptr, "armor_padded_leggings", "armor_padded_boots"},
-     {nullptr, nullptr, "cloth_shirt_tunic", "cloth_pants_cargo", "cloth_boots_leather"}},
-    {"SpecForce Heavy", "wp_heavy_rocket_launcher", "wp_pistol_dh17", "wp_grenade_ion", "psg_mark3_rebel",
-     {"armor_composite_helmet", "armor_padded_chest", nullptr, "armor_padded_leggings", "armor_padded_boots"},
-     {nullptr, nullptr, "armor_composite_chest", "armor_composite_leggings", "armor_composite_boots"}},
-    {"Alliance Marksman", "wp_rifle_laser", "wp_pistol_ion", "wp_grenade_c22", "psg_mark1",
-     {"armor_ubese_helmet", "armor_ubese_shirt", "armor_ubese_bracer_l", "armor_ubese_leggings", "armor_ubese_boots"},
-     {nullptr, nullptr, "cloth_jacket_rebel", "cloth_pants_cargo", "cloth_boots_leather"}},
+constexpr Skin rebel_skins[] = {
+    {"suit_all_soldier", 30, "Rebel Soldier", Names::rebel},
+    {"suit_all_fleet_trooper", 12, "Rebel Soldier", Names::rebel},
+    {"suit_all_vanguard", 12, "Rebel Vanguard", Names::rebel},
+    {"suit_all_engineer", 12, "Rebel Engineer", Names::rebel},
+    {"suit_all_marksman", 12, "Rebel Marksman", Names::rebel},
+    {"suit_all_hoth_trooper", 8, "Rebel Soldier", Names::rebel},
+    {"suit_all_hoth_marksman", 5, "Rebel Marksman", Names::rebel},
+    {"suit_all_pilot", 4, "Rebel Engineer", Names::rebel},
+    {"suit_all_bothan_spy", 3, "Rebel Commando", Names::bothan, Species::bothan},
+    {"suit_all_wookiee", 4, "Wookiee Warrior", Names::wookiee, Species::wookiee},
+};
+
+// --- The Empire ---
+
+constexpr Kit empire_kits[] = {
+    {"Stormtrooper", "wp_rifle_e11", "wp_bf2_imp_pistol", "wp_bf2_imp_thermal", Role::soldier, 10},
+    {"Stormtrooper Veteran", "wp_bf2_imp_award_rifle", "wp_bf2_imp_award_pistol", "wp_bf2_imp_thermal",
+     Role::soldier, 3},
+    {"Shock Trooper", "wp_bf2_imp_rocket_launcher", "wp_bf2_imp_pistol", "wp_bf2_imp_mines", Role::heavy, 6},
+    {"Shock Trooper Elite", "wp_bf2_imp_award_rocket_launcher", "wp_bf2_imp_pistol", "wp_bf2_imp_mines", Role::heavy,
+     2},
+    {"Scout Trooper", "wp_bf2_imp_sniper_rifle", "wp_bf2_imp_pistol", "wp_bf2_imp_thermal", Role::sniper, 6},
+    {"Scout Trooper Elite", "wp_bf2_imp_award_sniper_rifle", "wp_bf2_imp_award_pistol", "wp_bf2_imp_thermal",
+     Role::sniper, 2},
+    {"Imperial Engineer", "wp_bf2_imp_shotgun", "wp_bf2_imp_pistol", "wp_bf2_imp_mines", Role::engineer, 6},
+    {"Engineer Veteran", "wp_bf2_imp_award_shotgun", "wp_bf2_imp_pistol", "wp_bf2_imp_mines", Role::engineer, 2},
+    {"Imperial Officer", "wp_rifle_e11", "wp_bf2_imp_sonic_blaster", "wp_bf2_imp_thermal", Role::officer, 4},
+    {"Storm Commando", "wp_rifle_e11", "wp_bf2_imp_commando_pistol", "wp_bf2_imp_thermal", Role::special, 3},
+};
+
+constexpr Skin empire_skins[] = {
+    {"suit_imp_bf_stormtrooper", 30, "Stormtrooper", Names::trooper},
+    {"suit_imp_stormtrooper", 15, "Stormtrooper", Names::trooper},
+    {"suit_imp_shocktrooper", 12, "Shock Trooper", Names::trooper},
+    {"suit_imp_scout_trooper", 12, "Scout Trooper", Names::scout},
+    {"suit_imp_snowtrooper", 8, "Stormtrooper", Names::trooper},
+    {"suit_imp_gunner", 6, "Imperial Engineer", Names::enlisted},
+    {"suit_imp_officer", 5, "Imperial Officer", Names::officer},
+    {"suit_imp_pilot", 4, "Imperial Engineer", Names::tie_pilot},
+    {"suit_imp_atat_driver", 3, "Imperial Engineer", Names::enlisted},
+    {"suit_imp_atat_commander", 2, "Imperial Officer", Names::general},
+    {"suit_imp_dark_trooper", 3, "Storm Commando", Names::dark_trooper},
+};
+
+// --- The Republic ---
+
+constexpr const char* naboo_suits = "suit_rep_naboo_guard,suit_rep_naboo_guard_blue,suit_rep_gungan";
+
+constexpr Kit republic_kits[] = {
+    {"Clone Trooper", "wp_rifle_dc15", "wp_bf2_rep_pistol", "wp_bf2_rep_thermal", Role::soldier, 10},
+    {"Clone Veteran", "wp_bf2_rep_award_rifle", "wp_bf2_rep_award_pistol", "wp_bf2_rep_thermal", Role::soldier, 3},
+    {"Heavy Trooper", "wp_heavy_rocket_launcher", "wp_bf2_rep_pistol", "wp_bf2_rep_mines", Role::heavy, 6},
+    {"Heavy Trooper Elite", "wp_bf2_rep_award_rocket_launcher", "wp_bf2_rep_pistol", "wp_bf2_rep_mines", Role::heavy,
+     2},
+    {"Clone Sharpshooter", "wp_bf2_rep_sniper_rifle", "wp_bf2_rep_pistol", "wp_bf2_rep_thermal", Role::sniper, 6},
+    {"Sharpshooter Elite", "wp_bf2_rep_award_sniper_rifle", "wp_bf2_rep_award_pistol", "wp_bf2_rep_thermal",
+     Role::sniper, 2},
+    {"Clone Engineer", "wp_bf2_rep_shotgun", "wp_bf2_rep_pistol", "wp_bf2_rep_mines", Role::engineer, 6},
+    {"Engineer Veteran", "wp_bf2_rep_award_shotgun", "wp_bf2_rep_pistol", "wp_bf2_rep_mines", Role::engineer, 2},
+    {"Clone Commander", "wp_bf2_rep_chaingun", "wp_bf2_rep_commando_pistol", "wp_bf2_rep_thermal", Role::officer, 4},
+    {"Jet Trooper", "wp_bf2_rep_emp_launcher", "wp_bf2_rep_commando_pistol", "wp_bf2_rep_thermal", Role::special, 3},
+    {"ARC Trooper", "wp_rifle_dc15", "wp_bf2_rep_commando_pistol", "wp_bf2_rep_thermal", Role::special, 3},
+    {"Naboo Guard", "wp_bf2_gar_rifle", "wp_bf2_gar_pistol", "wp_bf2_gar_thermal", Role::soldier, 6, naboo_suits},
+    {"Naboo Heavy", "wp_bf2_gar_torpedo_launcher", "wp_bf2_gar_targetpistol", "wp_bf2_gar_thermal", Role::heavy, 3,
+     naboo_suits},
+    {"Gungan Warrior", "wp_bf2_gar_rifle", "wp_bf2_gar_pistol", "wp_bf2_gun_booma", Role::soldier, 6,
+     "suit_rep_gungan"},
+    {"Wookiee Warrior", "wp_bf2_wok_torpedo_launcher", "wp_bf2_rep_pistol", "wp_bf2_wok_thermal", Role::special, 4,
+     "suit_rep_kashyyyk_wookiee"},
+};
+
+constexpr Skin republic_skins[] = {
+    {"suit_rep_clone_p2", 25, "Clone Trooper", Names::clone},
+    {"suit_rep_clone_p1", 15, "Clone Trooper", Names::clone},
+    {"suit_rep_heavy_trooper", 10, "Heavy Trooper", Names::clone},
+    {"suit_rep_sharpshooter", 10, "Clone Sharpshooter", Names::clone},
+    {"suit_rep_felucia_trooper", 6, "Clone Trooper", Names::clone},
+    {"suit_rep_jet_trooper", 4, "Jet Trooper", Names::clone},
+    {"suit_rep_ep3_jet_trooper", 4, "Jet Trooper", Names::clone},
+    {"suit_rep_arc_trooper", 4, "ARC Trooper", Names::arc},
+    {"suit_rep_commander", 3, "Clone Commander", Names::commander},
+    {"suit_rep_clone_pilot", 3, "Clone Engineer", Names::clone},
+    {"suit_rep_armored_pilot", 3, "Clone Engineer", Names::clone},
+    {"suit_rep_naboo_guard", 3, "Naboo Guard", Names::naboo},
+    {"suit_rep_naboo_guard_blue", 3, "Naboo Guard", Names::naboo},
+    {"suit_rep_gungan", 2, "Gungan Warrior", Names::gungan},
+    {"suit_rep_kashyyyk_wookiee", 3, "Wookiee Warrior", Names::wookiee, Species::wookiee},
+};
+
+// --- The Separatists ---
+
+constexpr Kit separatist_kits[] = {
+    {"B1 Battle Droid", "wp_carbine_e5", "wp_bf2_cis_pistol", "wp_bf2_cis_thermal", Role::soldier, 10},
+    {"B1 Veteran", "wp_bf2_cis_award_rifle", "wp_bf2_cis_award_pistol", "wp_bf2_cis_thermal", Role::soldier, 3},
+    {"Rocket Droid", "wp_bf2_cis_rocket_launcher", "wp_bf2_cis_pistol", "wp_bf2_cis_mines", Role::heavy, 6},
+    {"Rocket Droid Elite", "wp_bf2_cis_award_rocket_launcher", "wp_bf2_cis_pistol", "wp_bf2_cis_mines", Role::heavy,
+     2},
+    {"Assassin Droid", "wp_bf2_cis_sniper_rifle", "wp_bf2_cis_pistol", "wp_bf2_cis_thermal", Role::sniper, 6},
+    {"Assassin Droid Elite", "wp_bf2_cis_award_sniper_rifle", "wp_bf2_cis_award_pistol", "wp_bf2_cis_thermal",
+     Role::sniper, 2},
+    {"Engineer Droid", "wp_bf2_cis_shotgun", "wp_bf2_cis_pistol", "wp_bf2_cis_mines", Role::engineer, 6},
+    {"Engineer Droid Veteran", "wp_bf2_cis_award_shotgun", "wp_bf2_cis_pistol", "wp_bf2_cis_mines", Role::engineer,
+     2},
+    {"Super Battle Droid", "wp_bf2_cis_wrist_blaster", "wp_bf2_cis_wrist_trishot", "wp_bf2_cis_thermal",
+     Role::special, 8, "suit_cis_sbdroid"},
+    {"Super Battle Droid Elite", "wp_bf2_cis_award_wrist_blaster", "wp_bf2_cis_wrist_trishot", "wp_bf2_cis_thermal",
+     Role::special, 3, "suit_cis_sbdroid"},
+    {"Rocket Super Battle Droid", "wp_bf2_cis_wrist_rocket", "wp_bf2_cis_wrist_trishot", "wp_bf2_cis_mines",
+     Role::heavy, 3, "suit_cis_sbdroid"},
+    {"MagnaGuard", "wp_bf2_cis_bulldog", "wp_bf2_cis_commando_pistol", "wp_bf2_cis_thermal", Role::officer, 6,
+     "suit_cis_magnaguard"},
+    {"Geonosian Warrior", "wp_carbine_e5", "wp_pistol_geonosian", "wp_bf2_cis_thermal", Role::soldier, 6,
+     "suit_cis_geonosian"},
+};
+
+constexpr Skin separatist_skins[] = {
+    {"suit_cis_bdroid", 60, "B1 Battle Droid", Names::b1},
+    {"suit_cis_sbdroid", 25, "Super Battle Droid", Names::b2},
+    {"suit_cis_magnaguard", 8, "MagnaGuard", Names::magnaguard},
+    {"suit_cis_geonosian", 7, "Geonosian Warrior", Names::geonosian},
+};
+
+constexpr std::array<Side, 4> sides{{
+    {"rebellion", rebel_kits, rebel_skins, "override:characters/all_inf_soldier/all_inf_soldier.gltf"},
+    {"empire", empire_kits, empire_skins, "override:characters/imp_inf_stormtrooper/imp_inf_stormtrooper.gltf"},
+    {"republic", republic_kits, republic_skins, "override:characters/rep_inf_ep3trooper/rep_inf_ep3trooper.gltf"},
+    {"separatists", separatist_kits, separatist_skins, "override:characters/cis_inf_bdroid/cis_inf_bdroid.gltf"},
 }};
 
-const std::array<LoadoutRecipe, max_character_loadouts> empire_recipes{{
-    {"Imperial Stormtrooper", "wp_rifle_e11", "wp_pistol_scout_blaster", "wp_grenade_c22", "psg_mark1",
-     {"armor_stormtrooper_helmet", "armor_stormtrooper_chest", "armor_stormtrooper_gloves",
-      "armor_stormtrooper_leggings", "armor_stormtrooper_boots"},
-     {"suit_imp_stormtrooper", nullptr, nullptr, nullptr, nullptr}},
-    {"Imperial Heavy", "wp_rifle_t21", "wp_pistol_d18", "wp_grenade_fragmentation", "psg_mark3_imperial",
-     {"armor_stormtrooper_helmet", "armor_stormtrooper_chest", "armor_stormtrooper_belt",
-      "armor_stormtrooper_leggings", "armor_stormtrooper_boots"},
-     {nullptr, nullptr, nullptr, nullptr, nullptr}},
-    {"Imperial Scout", "wp_rifle_dlt20a", "wp_pistol_scout_blaster", "wp_grenade_glop", "psg_mark2_energy",
-     {"armor_ubese_helmet", "armor_padded_chest", nullptr, "armor_padded_leggings", "armor_padded_boots"},
-     {nullptr, "armor_stormtrooper_helmet", "cloth_shirt_tunic", "armor_stormtrooper_leggings",
-      "armor_stormtrooper_boots"}},
-    {"Imperial Rocket", "wp_heavy_rocket_launcher", "wp_pistol_scout_blaster", "wp_grenade_ion", "psg_mark2_kinetic",
-     {"armor_stormtrooper_helmet", "armor_stormtrooper_chest", "armor_stormtrooper_bracers",
-      "armor_stormtrooper_leggings", "armor_stormtrooper_boots"},
-     {"suit_imp_stormtrooper", nullptr, nullptr, nullptr, nullptr}},
-    {"Storm Commando", "wp_carbine_ee3", "wp_melee_stun_baton", "wp_grenade_c22", "psg_mark3_imperial",
-     {"armor_stormtrooper_helmet", "armor_stormtrooper_chest", "armor_stormtrooper_biceps",
-      "armor_stormtrooper_leggings", "armor_stormtrooper_boots"},
-     {nullptr, nullptr, nullptr, nullptr, nullptr}},
-}};
+// --- Names (all invented) ---
 
-const std::array<LoadoutRecipe, max_character_loadouts> republic_recipes{{
-    {"Clone Trooper", "wp_rifle_laser", "wp_pistol_d18", "wp_grenade_c22", "psg_mark1",
-     {"armor_composite_helmet", "armor_composite_chest", "armor_composite_gloves", "armor_composite_leggings",
-      "armor_composite_boots"},
-     {"suit_rep_clone_p2", nullptr, nullptr, nullptr, nullptr}},
-    {"Phase I Clone", "wp_rifle_e11", "wp_pistol_d18", "wp_grenade_ion", "psg_mark2_energy",
-     {"armor_composite_helmet", "armor_composite_chest", "armor_composite_gloves", "armor_composite_leggings",
-      "armor_composite_boots"},
-     {"suit_rep_clone_p1", nullptr, nullptr, nullptr, nullptr}},
-    {"ARC Trooper", "wp_carbine_ee3", "wp_pistol_ion", "wp_grenade_fragmentation", "psg_mark3_rebel",
-     {"armor_composite_helmet", "armor_composite_chest", "armor_composite_gloves", "armor_composite_leggings",
-      "armor_composite_boots"},
-     {"suit_rep_arc_trooper", nullptr, nullptr, nullptr, nullptr}},
-    {"Clone Heavy", "wp_heavy_rocket_launcher", "wp_pistol_d18", "wp_grenade_ion", "psg_mark2_kinetic",
-     {"armor_composite_helmet", "armor_padded_chest", nullptr, "armor_padded_leggings", "armor_padded_boots"},
-     {"suit_rep_heavy_trooper", nullptr, nullptr, nullptr, nullptr}},
-    {"Jet Trooper", "wp_rifle_sg82", "wp_pistol_ion", "wp_grenade_glop", "psg_mark2_energy",
-     {"armor_ubese_helmet", "armor_padded_chest", nullptr, "armor_padded_leggings", "armor_padded_boots"},
-     {"suit_rep_jet_trooper", nullptr, nullptr, nullptr, nullptr}},
-}};
+constexpr const char* given_names[] = {
+    "Aric",  "Bren",  "Cade",  "Davin", "Eron",  "Fenn",  "Galen", "Hobb",  "Ivo",   "Jaren", "Kael",  "Lorn",
+    "Marek", "Nash",  "Orin",  "Pell",  "Quill", "Rhet",  "Soren", "Tav",   "Ulric", "Varr",  "Wes",   "Yorr",
+    "Zane",  "Adan",  "Brask", "Corin", "Dario", "Edric", "Falk",  "Gared", "Halen", "Jory",  "Kesh",  "Lyle",
+    "Moro",  "Niles", "Oskar", "Pryor", "Ronan", "Silas", "Tobin", "Vance", "Willem", "Xan",  "Yann",  "Dex",
+    "Rook",  "Teague", "Bram", "Cael",  "Darr",  "Emmet", "Garrick", "Hale", "Jon",   "Kip",   "Mace",  "Ned",
+};
 
-const std::array<LoadoutRecipe, max_character_loadouts> separatist_recipes{{
-    {"B1 Assault Droid", "wp_rifle_e11", "wp_pistol_d18", "wp_grenade_c22", "psg_mark1",
-     {nullptr, "armor_padded_chest", nullptr, "armor_padded_leggings", "armor_padded_boots"},
-     {"suit_cis_bdroid", nullptr, nullptr, nullptr, nullptr}},
-    {"Super Battle Droid", "wp_carbine_laser", "wp_pistol_ion", "wp_grenade_fragmentation", "psg_mark2_kinetic",
-     {"armor_composite_helmet", "armor_composite_chest", "armor_composite_gloves", "armor_composite_leggings",
-      "armor_composite_boots"},
-     {"suit_cis_sbdroid", nullptr, nullptr, nullptr, nullptr}},
-    {"B1 Marksman Droid", "wp_rifle_dlt20a", "wp_pistol_d18", "wp_grenade_c22", "psg_mark1",
-     {nullptr, "armor_ubese_shirt", nullptr, "armor_ubese_leggings", "armor_ubese_boots"},
-     {"suit_cis_bdroid", nullptr, nullptr, nullptr, nullptr}},
-    {"Heavy Rocket Droid", "wp_heavy_rocket_launcher", "wp_pistol_ion", "wp_grenade_ion", "psg_mark2_energy",
-     {"armor_composite_helmet", "armor_padded_chest", nullptr, "armor_padded_leggings", "armor_padded_boots"},
-     {"suit_cis_sbdroid", nullptr, nullptr, nullptr, nullptr}},
-    {"MagnaGuard", "wp_melee_vibrolance", "wp_pistol_ion", "wp_grenade_glop", "psg_mark3_imperial",
-     {"armor_stormtrooper_helmet", "armor_stormtrooper_chest", "armor_stormtrooper_gloves",
-      "armor_stormtrooper_leggings", "armor_stormtrooper_boots"},
-     {"suit_cis_magnaguard", nullptr, nullptr, nullptr, nullptr}},
-}};
+constexpr const char* surnames[] = {
+    "Abrin",  "Balor",  "Carrow", "Dorne",  "Elsk",   "Farro",  "Gaskin", "Harlan", "Iver",   "Jessop", "Kavar",
+    "Lusk",   "Morrow", "Nehl",   "Orrin",  "Pask",   "Quarne", "Rusk",   "Selby",  "Tarrow", "Ulvan",  "Vesk",
+    "Wynne",  "Yarrow", "Zorn",   "Ansel",  "Brakke", "Corvin", "Dask",   "Ebbe",   "Fallon", "Grell",  "Hask",
+    "Ivers",  "Jarro",  "Kell",   "Lanner", "Merrin", "Norcross", "Oddo", "Prell",  "Ravik",  "Stavin", "Tolle",
+    "Uhl",    "Varn",   "Wexley", "Brannock", "Cray", "Dunmore", "Esker", "Fennick", "Gorran", "Holt",  "Jensk",
+    "Karst",  "Lomax",  "Marlo",  "Nask",   "Orlan",  "Pyke",   "Rhone",  "Sarne",  "Thrane", "Venner", "Wold",
+};
 
-constexpr std::array<const char*, 5> armor_slot_keys{"helmet", "chest", "gloves", "leggings", "boots"};
-constexpr std::array<const char*, 5> look_slot_keys{"full_body", "helmet", "chest", "leggings", "boots"};
+constexpr const char* wookiee_heads[] = {"Gral", "Rrow", "Kitch", "Lohr", "Shyr", "Tarf", "Wul", "Mahr", "Gorr",
+                                         "Chor", "Hrrn", "Snoor", "Ooroo", "Kerr", "Barr", "Vyrr", "Drahh", "Tyyr"};
+constexpr const char* wookiee_tails[] = {"bacca", "rrak", "yyk", "wook", "arr", "ooa", "raa", "kka", "shyyk", "roo",
+                                         "hhan", "ivv"};
+
+constexpr const char* bothan_given[] = {"Borl", "Koth", "Tavik", "Asra", "Kerl", "Brey", "Feyn", "Melk",
+                                        "Sorn", "Dravel", "Ilt", "Vosk", "Tryn", "Pesh"};
+constexpr const char* bothan_clans[] = {"Var'tel", "Dosh'mar", "Kel'vor", "Ral'eth", "Tor'sa", "Mek'lan",
+                                        "Vey'dra", "Sor'ul", "Bel'kat", "Hor'esk"};
+
+constexpr const char* gungan_given[] = {"Roos", "Bimba", "Dulo", "Mosa", "Tibbo", "Gonga", "Peppa", "Weezo",
+                                        "Neebo", "Sulla", "Moopa", "Kubba", "Lobo", "Fassa"};
+constexpr const char* gungan_family[] = {"Tarpo", "Binko", "Waddo", "Nooba", "Gubbo", "Fimba", "Lompa", "Jibba",
+                                         "Mekka", "Sappa", "Doomba", "Rilla"};
+
+constexpr const char* geonosian_heads[] = {"Tik", "Zhar", "Klik", "Vrex", "Sizz", "Krr", "Dzak", "Xith",
+                                           "Trrk", "Zekk", "Chak", "Vizz"};
+constexpr const char* geonosian_tails[] = {"'ka", "'zix", "nar", "'tik", "ezz", "'vor", "ix", "'chak", "'zz", "uk"};
+
+template <size_t N>
+const char* pick(uint64_t& rng, const char* const (&list)[N]) {
+    return list[rand_index(rng, N)];
+}
+
+std::string make_name(Names style, uint64_t& rng) {
+    switch (style) {
+    case Names::rebel:
+        return std::format("{} {}", pick(rng, given_names), pick(rng, surnames));
+    case Names::wookiee:
+        return std::format("{}{}", pick(rng, wookiee_heads), pick(rng, wookiee_tails));
+    case Names::bothan:
+        return std::format("{} {}", pick(rng, bothan_given), pick(rng, bothan_clans));
+    case Names::trooper:
+        return std::format("TK-{}", rand_int(rng, 100, 9999));
+    case Names::scout:
+        return std::format("Scout-{}", rand_int(rng, 10, 999));
+    case Names::enlisted: {
+        constexpr const char* ranks[] = {"Pvt.", "Cpl.", "Sgt.", "Spc."};
+        return std::format("{} {}", pick(rng, ranks), pick(rng, surnames));
+    }
+    case Names::officer: {
+        constexpr const char* ranks[] = {"Lt.", "Capt.", "Cmdr.", "Maj."};
+        return std::format("{} {}", pick(rng, ranks), pick(rng, surnames));
+    }
+    case Names::tie_pilot:
+        return std::format("DS-{}-{}", rand_int(rng, 1, 99), rand_int(rng, 1, 9));
+    case Names::dark_trooper:
+        return std::format("DT-{}", rand_int(rng, 10, 999));
+    case Names::general: {
+        constexpr const char* ranks[] = {"Col.", "Gen.", "Maj."};
+        return std::format("{} {}", pick(rng, ranks), pick(rng, surnames));
+    }
+    case Names::clone:
+        return std::format("CT-{}", rand_int(rng, 1000, 9999));
+    case Names::arc:
+        return std::format("ARC-{}", rand_int(rng, 10, 9999));
+    case Names::commander:
+        return std::format("CC-{}", rand_int(rng, 1000, 9999));
+    case Names::naboo: {
+        constexpr const char* ranks[] = {"Gd.", "Sgt.", "Lt.", "Capt."};
+        return std::format("{} {}", pick(rng, ranks), pick(rng, surnames));
+    }
+    case Names::gungan:
+        return std::format("{} {}", pick(rng, gungan_given), pick(rng, gungan_family));
+    case Names::b1:
+        return rand_unit(rng) < 0.15 ? std::format("OOM-{}", rand_int(rng, 10, 999))
+                                     : std::format("B1-{:03}", rand_int(rng, 1, 999));
+    case Names::b2:
+        return std::format("B2-{:03}", rand_int(rng, 1, 999));
+    case Names::magnaguard:
+        return std::format("IG-{}", rand_int(rng, 101, 999));
+    case Names::geonosian:
+        return std::format("{}{}", pick(rng, geonosian_heads), pick(rng, geonosian_tails));
+    }
+    return "Bot";
+}
+
+// A name no other bot has (the hub keeps names unique in a battle).
+std::string unique_name(Names style, uint64_t& rng, std::set<std::string>& used) {
+    for (int attempt = 0; attempt < 1000; ++attempt) {
+        std::string name = make_name(style, rng);
+        if (used.insert(name).second) return name;
+    }
+    const std::string base = make_name(style, rng);  // (a style run out of names: numbered)
+    for (int n = 2;; ++n) {
+        std::string name = std::format("{} {}", base, n);
+        if (used.insert(name).second) return name;
+    }
+}
+
+// --- Gear ---
+
+// Its armor by its side and role (under its bodysuit: what it's worth, not
+// how it looks): helmet, chest, gloves, leggings, boots.
+using ArmorSet = std::array<const char*, 5>;
+constexpr ArmorSet stormtrooper_armor{"armor_stormtrooper_helmet", "armor_stormtrooper_chest",
+                                      "armor_stormtrooper_gloves", "armor_stormtrooper_leggings",
+                                      "armor_stormtrooper_boots"};
+constexpr ArmorSet composite_armor{"armor_composite_helmet", "armor_composite_chest", "armor_composite_gloves",
+                                   "armor_composite_leggings", "armor_composite_boots"};
+constexpr ArmorSet padded_armor{"armor_padded_helmet", "armor_padded_chest", "armor_padded_gloves",
+                                "armor_padded_leggings", "armor_padded_boots"};
+constexpr ArmorSet ubese_armor{"armor_ubese_helmet", "armor_ubese_shirt", "armor_ubese_gloves",
+                               "armor_ubese_leggings", "armor_ubese_boots"};
+
+const ArmorSet& armor_for(std::string_view faction, Role role) {
+    if (faction == "empire") return stormtrooper_armor;
+    switch (role) {
+    case Role::heavy:
+    case Role::officer:
+    case Role::special:
+        return composite_armor;
+    case Role::sniper:
+        return ubese_armor;
+    default:
+        return padded_armor;
+    }
+}
+
+const char* shield_for(std::string_view faction, Role role) {
+    switch (role) {
+    case Role::heavy:
+    case Role::engineer:
+        return "psg_mark2_kinetic";
+    case Role::sniper:
+    case Role::special:
+        return "psg_mark2_energy";
+    case Role::officer:
+        return faction == "empire" ? "psg_mark3_imperial" : faction == "rebellion" ? "psg_mark3_rebel" : "psg_mark2_energy";
+    default:
+        return "psg_mark1";
+    }
+}
+
+bool kit_fits(const Kit& kit, std::string_view suit) {
+    if (kit.only == nullptr) return true;
+    std::string_view list = kit.only;
+    while (!list.empty()) {
+        const size_t comma = list.find(',');
+        if (list.substr(0, comma) == suit) return true;
+        if (comma == std::string_view::npos) break;
+        list.remove_prefix(comma + 1);
+    }
+    return false;
+}
+
+// Its five kits: its look's own first, then four more of its side's, drawn by
+// how common each is (a look's own weapons three times as likely), none twice
+// while there are others.
+std::array<const Kit*, max_character_loadouts> choose_kits(const Side& side, const Skin& skin, uint64_t& rng) {
+    std::array<const Kit*, max_character_loadouts> out{};
+    const Kit* signature = &side.kits.front();
+    for (const Kit& kit : side.kits) {
+        if (std::string_view(kit.name) == skin.signature) signature = &kit;
+    }
+    out[0] = signature;
+    std::vector<const Kit*> all;
+    for (const Kit& kit : side.kits) {
+        if (kit_fits(kit, skin.suit)) all.push_back(&kit);
+    }
+    std::vector<const Kit*> left;
+    for (const Kit* kit : all) {
+        if (kit != signature) left.push_back(kit);
+    }
+    const auto weight = [](const Kit* kit) { return double(kit->weight) * (kit->only ? 3.0 : 1.0); };
+    for (size_t s = 1; s < out.size(); ++s) {
+        if (left.empty()) left = all;
+        double total = 0;
+        for (const Kit* kit : left) total += weight(kit);
+        double roll = rand_unit(rng) * total;
+        size_t chosen = left.size() - 1;
+        for (size_t i = 0; i < left.size(); ++i) {
+            roll -= weight(left[i]);
+            if (roll < 0) {
+                chosen = i;
+                break;
+            }
+        }
+        out[s] = left[chosen];
+        left.erase(left.begin() + std::ptrdiff_t(chosen));
+    }
+    return out;
+}
 
 std::string make_appearance(uint64_t& rng) {
     const double h = 0.35 + rand_unit(rng) * 0.40;
@@ -148,176 +427,148 @@ std::string make_appearance(uint64_t& rng) {
     return std::format("{{\"height\":{:.2f},\"muscle\":{:.2f}}}", h, m);
 }
 
-std::string fallback_worn_for(std::string_view faction, size_t slot, Gender gender) {
-    const char g = gender == Gender::female ? 'f' : 'm';
-    if (faction == "republic") {
-        static constexpr std::array<const char*, 5> rep_models{
-            "override:characters/rep_inf_ep3trooper/rep_inf_ep3trooper.gltf",
-            "override:characters/rep_inf_trooper/rep_inf_trooper.gltf",
-            "override:characters/rep_inf_arctrooper/rep_inf_arctrooper.gltf",
-            "override:characters/rep_inf_ep3heavytrooper/rep_inf_ep3heavytrooper.gltf",
-            "override:characters/rep_inf_jettrooper/rep_inf_jettrooper.gltf",
-        };
-        return rep_models[slot % rep_models.size()];
-    }
-    if (faction == "separatists") {
-        static constexpr std::array<const char*, 5> cis_models{
-            "override:characters/cis_inf_bdroid/cis_inf_bdroid.gltf",
-            "override:characters/cis_inf_sbdroid/cis_inf_sbdroid.gltf",
-            "override:characters/cis_inf_bdroid/cis_inf_bdroid.gltf",
-            "override:characters/cis_inf_sbdroid/cis_inf_sbdroid.gltf",
-            "override:characters/cis_inf_magnaguard/cis_inf_magnaguard.gltf",
-        };
-        return cis_models[slot % cis_models.size()];
-    }
-    if (faction == "empire" && (slot == 0 || slot == 3)) {
-        return "override:characters/stormtrooper/stormtrooper.gltf";
-    }
-    if (faction == "empire") {
-        return std::format(
-            "armor/stormtrooper/helmet_{0}.gltf,armor/stormtrooper/chest_{0}.gltf,"
-            "armor/stormtrooper/leggings_{0}.gltf,armor/stormtrooper/boots_{0}.gltf",
-            g);
-    }
-    return std::format("clothing/jacket_rebel_{0}.gltf,clothing/pants_cargo_{0}.gltf,clothing/boots_leather_{0}.gltf", g);
-}
-
-BotProfileEntry build_entry(std::string name, std::string faction, Species species, Gender gender,
-                            const std::array<LoadoutRecipe, max_character_loadouts>& recipes,
-                            const ItemCatalog* catalog, uint64_t& rng) {
+BotProfileEntry plan_bot(std::string name, const Side& side, const Skin& skin, uint64_t& rng) {
     BotProfileEntry out;
     out.name = std::move(name);
-    out.faction = std::move(faction);
-    out.species = species;
-    out.gender = gender;
+    out.faction = side.faction;
+    out.species = skin.species;
+    out.gender = Gender::male;  // (Battlefront's soldiers' models are)
     out.appearance = make_appearance(rng);
+    out.look = skin.suit;
+    // Each bot's gear centers on a grade of its own (mostly Standard and Fine).
+    out.gear_tier = 0.38 + rand_unit(rng) * 0.48;
+    out.gear_seed = next_rng(rng);
+    out.plans.reserve(max_character_loadouts);
+    for (const Kit* kit : choose_kits(side, skin, rng)) {
+        BotLoadoutPlan plan;
+        plan.name = kit->name;
+        plan.weapons = {kit->primary, kit->sidearm, kit->secondary};
+        plan.shield = shield_for(out.faction, kit->role);
+        const ArmorSet& armor = armor_for(out.faction, kit->role);
+        plan.armor.assign(armor.begin(), armor.end());
+        // The arms: Galaxies' chest plates have no sleeves, so the chest's
+        // set's biceps and bracers too (its worth, as a player's set has it;
+        // what the set hasn't got is left out when built).
+        const std::string chest = armor[1];
+        const std::string set = chest.substr(0, chest.rfind('_'));
+        plan.armor.push_back(set + "_biceps");
+        plan.armor.push_back(set + "_bracers");
+        out.plans.push_back(std::move(plan));
+    }
+    return out;
+}
 
-    // Each bot's gear centers on a grade of its own (mostly Standard and Fine),
-    // each piece a little either side.
-    const double base_tier = 0.38 + rand_unit(rng) * 0.48;
-    out.loadouts.reserve(max_character_loadouts);
-    out.worn_per_loadout.reserve(max_character_loadouts);
+const Side& side_of(std::string_view faction) {
+    for (const Side& side : sides) {
+        if (faction == side.faction) return side;
+    }
+    return sides.front();
+}
 
-    for (size_t s = 0; s < max_character_loadouts; ++s) {
-        const LoadoutRecipe& r = recipes[s];
+// How many of a side's bots wear each look: by its weight, at least one each.
+std::vector<size_t> look_counts(std::span<const Skin> skins, size_t total) {
+    double weights = 0;
+    for (const Skin& skin : skins) weights += skin.weight;
+    std::vector<size_t> counts(skins.size(), 1);
+    size_t given = skins.size();
+    std::vector<std::pair<double, size_t>> remainders;
+    for (size_t i = 0; i < skins.size(); ++i) {
+        const double share = double(total - skins.size()) * skins[i].weight / weights;
+        counts[i] += size_t(share);
+        given += size_t(share);
+        remainders.push_back({share - double(size_t(share)), i});
+    }
+    std::sort(remainders.begin(), remainders.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    });
+    for (size_t i = 0; given < total; ++i, ++given) ++counts[remainders[i % remainders.size()].second];
+    return counts;
+}
+
+} // namespace
+
+std::vector<BotProfileEntry> build_stock_bot_roster(uint32_t seed) {
+    uint64_t rng = uint64_t(seed) * 0x9E3779B97F4A7C15ull + 1337;
+    std::vector<BotProfileEntry> roster;
+    roster.reserve(sides.size() * stock_bots_per_faction);
+    std::set<std::string> used;
+    for (const Side& side : sides) {
+        // Its looks, shuffled: a run of the side's bots (as a battle takes
+        // them) is a mix.
+        const auto counts = look_counts(side.skins, stock_bots_per_faction);
+        std::vector<size_t> looks;
+        for (size_t i = 0; i < counts.size(); ++i) looks.insert(looks.end(), counts[i], i);
+        for (size_t i = looks.size(); i > 1; --i) std::swap(looks[i - 1], looks[rand_index(rng, i)]);
+        for (const size_t look : looks) {
+            const Skin& skin = side.skins[look];
+            roster.push_back(plan_bot(unique_name(skin.names, rng, used), side, skin, rng));
+        }
+    }
+    return roster;
+}
+
+BotLoadouts build_bot_loadouts(const BotProfileEntry& bot, const ItemCatalog* catalog) {
+    const Side& side = side_of(bot.faction);
+    BotLoadouts out;
+    out.loadouts.reserve(bot.plans.size());
+    out.worn.reserve(bot.plans.size());
+    uint64_t rng = bot.gear_seed;
+    for (size_t s = 0; s < bot.plans.size(); ++s) {
+        const BotLoadoutPlan& plan = bot.plans[s];
         if (catalog == nullptr) {
             Loadout lo;
-            lo.name = r.name;
+            lo.name = plan.name;
             out.loadouts.push_back(std::move(lo));
-            out.worn_per_loadout.push_back(fallback_worn_for(out.faction, s, gender));
+            out.worn.emplace_back(side.fallback);
             continue;
         }
 
         std::vector<ItemInstance> inv;
         uint64_t next_id = 1;
-        const auto add_item = [&](const char* id) -> uint64_t {
-            if (id == nullptr || catalog->find(id) == nullptr) return 0;
-            const double tier = std::clamp(base_tier + (rand_unit(rng) - 0.5) * 0.14, 0.25, 0.95);
+        // Each piece a little either side of its grade.
+        const auto add_item = [&](const std::string& id) -> std::pair<uint64_t, const ItemDef*> {
+            const ItemDef* def = catalog->find(id);
+            if (def == nullptr) return {0, nullptr};
+            const double tier = std::clamp(bot.gear_tier + (rand_unit(rng) - 0.5) * 0.14, 0.25, 0.95);
             const ItemGrade grade = tier < 0.4   ? ItemGrade::flawed
                                     : tier < 0.6 ? ItemGrade::standard
                                     : tier < 0.8 ? ItemGrade::fine
                                                  : ItemGrade::exceptional;
-            inv.push_back({next_id, 1, id, grade, "", painted_color_json(*catalog->find(id), out.faction), 1});
-            return next_id++;
+            inv.push_back({next_id, 1, id, grade, "", painted_color_json(*def, bot.faction), 1});
+            return {next_id++, def};
         };
 
         CharacterLoadout cl;
         cl.slot_index = int(s);
-        cl.name = r.name;
-        cl.primary_id = add_item(r.primary);
-        cl.sidearm_id = add_item(r.sidearm);
-        cl.secondary_id = add_item(r.secondary);
-        if (const uint64_t sh = add_item(r.shield)) {
-            cl.gear_ids["deflector_shield"] = sh;
+        cl.name = plan.name;
+        cl.primary_id = add_item(plan.weapons[0]).first;
+        cl.sidearm_id = add_item(plan.weapons[1]).first;
+        cl.secondary_id = add_item(plan.weapons[2]).first;
+        if (const uint64_t shield = add_item(plan.shield).first) {
+            cl.gear_ids["deflector_shield"] = shield;
         }
-        // Each piece in its own slot (a recipe's third may be bracers or a
-        // belt: worn as gloves it fitted nowhere and wasn't worn).
-        const auto slot_of = [&](const char* id, const char* fallback) {
-            const ItemDef* def = id ? catalog->find(id) : nullptr;
-            return def && !def->slot.empty() ? def->slot : std::string(fallback);
-        };
-        for (size_t k = 0; k < armor_slot_keys.size(); ++k) {
-            if (const uint64_t id = add_item(r.armor[k])) {
-                cl.gear_ids[slot_of(r.armor[k], armor_slot_keys[k])] = id;
-            }
+        for (const std::string& piece : plan.armor) {
+            const ItemDef* def = catalog->find(piece);
+            if (def == nullptr || def->slot.empty() || cl.gear_ids.contains(def->slot)) continue;
+            if (const uint64_t id = add_item(piece).first) cl.gear_ids[def->slot] = id;
         }
-        // The arms: Galaxies' chest plates have no sleeves, so the chest's
-        // set's biceps, bracers and gloves where the recipe has none (else
-        // a stormtrooper's arms were bare).
-        if (r.armor[1] != nullptr) {
-            const std::string chest = r.armor[1];
-            const std::string set = chest.substr(0, chest.rfind('_'));
-            for (const char* piece : {"biceps", "bracers", "gloves"}) {
-                const std::string id = set + "_" + piece;
-                const ItemDef* def = catalog->find(id);
-                if (def != nullptr && !cl.gear_ids.contains(def->slot)) {
-                    if (const uint64_t added = add_item(id.c_str())) {
-                        cl.gear_ids[def->slot] = added;
-                    }
-                }
-            }
-        }
-        for (size_t k = 0; k < look_slot_keys.size(); ++k) {
-            // Empire mixes full-body stormtrooper suit & modular armor looks across bots.
-            if (out.faction == "empire" && std::string_view(look_slot_keys[k]) == "full_body" &&
-                rand_unit(rng) < 0.45) {
-                continue;
-            }
-            if (const uint64_t id = add_item(r.look[k])) {
-                cl.appearance_ids[look_slot_keys[k]] = id;
-            }
+        // The same look on every loadout: its bodysuit, over everything.
+        if (const uint64_t suit = add_item(bot.look).first) {
+            cl.appearance_ids[std::string(full_body_slot)] = suit;
         }
 
-        Loadout built = catalog->build_loadout(cl, inv, species);
+        Loadout built = catalog->build_loadout(cl, inv, bot.species);
         // Bots never exhaust standard or heavy ammo during BF2 conquest matches.
         built.unified_standard_ammo = -1;
         built.unified_heavy_ammo = -1;
-        std::string worn = resolve_worn_models(*catalog, cl, inv, species, gender);
-        if (worn.empty()) {
-            worn = plain_clothes(*catalog, gender);
-        }
-        if (worn.empty()) {
-            worn = fallback_worn_for(out.faction, s, gender);
+        std::string worn = resolve_worn_models(*catalog, cl, inv, bot.species, bot.gender);
+        if (!worn.starts_with("override:")) {
+            worn = side.fallback;  // (never its armor or plain clothes: its side's soldier)
         }
         out.loadouts.push_back(std::move(built));
-        out.worn_per_loadout.push_back(std::move(worn));
+        out.worn.push_back(std::move(worn));
     }
     return out;
-}
-
-} // namespace
-
-std::vector<BotProfileEntry> build_stock_bot_roster(const ItemCatalog* catalog, uint32_t seed) {
-    uint64_t rng = uint64_t(seed) * 0x9E3779B97F4A7C15ull + 1337;
-    std::vector<BotProfileEntry> roster;
-    roster.reserve(96);
-
-    static constexpr std::array<Species, 9> rebel_species{
-        Species::human, Species::twilek, Species::rodian, Species::zabrak, Species::bothan,
-        Species::trandoshan, Species::wookiee, Species::moncal, Species::sullustan,
-    };
-    for (size_t i = 0; i < rebel_names.size(); ++i) {
-        const Species sp = rebel_species[i % rebel_species.size()];
-        const Gender gen = (i % 3 == 1) ? Gender::female : Gender::male;
-        roster.push_back(build_entry(rebel_names[i], "rebellion", sp, gen, rebel_recipes, catalog, rng));
-    }
-
-    for (size_t i = 0; i < empire_names.size(); ++i) {
-        const Species sp = (i % 6 == 5) ? Species::zabrak : Species::human;
-        const Gender gen = (i % 4 == 2) ? Gender::female : Gender::male;
-        roster.push_back(build_entry(empire_names[i], "empire", sp, gen, empire_recipes, catalog, rng));
-    }
-
-    for (size_t i = 0; i < republic_names.size(); ++i) {
-        roster.push_back(
-            build_entry(republic_names[i], "republic", Species::human, Gender::male, republic_recipes, catalog, rng));
-    }
-
-    for (size_t i = 0; i < separatist_names.size(); ++i) {
-        roster.push_back(build_entry(separatist_names[i], "separatists", Species::human, Gender::male,
-                                     separatist_recipes, catalog, rng));
-    }
-    return roster;
 }
 
 std::vector<const BotProfileEntry*> roster_for_faction(const std::vector<BotProfileEntry>& roster,
