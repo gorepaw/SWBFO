@@ -4,7 +4,7 @@
 //
 //   swbfo_balance run --out <file> [--hub hubs/mos_eisley.ini] [--catalog items/swg_catalog.ini]
 //                 [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]
-//                 [--modes conquest,ctf,1flag,hunt,xl] [--only <text>]... [--threads <n>]
+//                 [--modes conquest,ctf,1flag,hunt] [--only <text>]... [--threads <n>]
 //                 [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]
 //                 [--label <text>] [--flag-trace]
 //   swbfo_balance report <file> [--run <id>]... [--min <n>]
@@ -15,7 +15,7 @@
 // those whose battle id contains the text), the bots the hub's own stock
 // roster (build_stock_bot_roster), drafted as the hub drafts them
 // (draft_battle_bots) with their loadouts built from the item catalog, at
-// Hard, on the hub's team size (or the mode's, XL's). Each battle plays on
+// Hard, on the battlefield's team size (else the hub's). Each battle plays on
 // its own server over in-memory links, on a simulated clock (no waiting), so
 // --threads battles go at once. --matches is how many of each battlefield and
 // mode (default 10), taken in rounds, so a run stopped early (Ctrl+C: the
@@ -89,7 +89,7 @@ std::atomic<bool> stop_requested = false;
 int usage() {
     std::cerr << "usage: swbfo_balance run --out <file> [--hub hubs/mos_eisley.ini] [--catalog items/swg_catalog.ini]\n"
                  "                     [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]\n"
-                 "                     [--modes conquest,ctf,1flag,hunt,xl] [--only <text>]... [--threads <n>]\n"
+                 "                     [--modes conquest,ctf,1flag,hunt] [--only <text>]... [--threads <n>]\n"
                  "                     [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]\n"
                  "                     [--label <text>] [--flag-trace]\n"
                  "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n"

@@ -32,7 +32,7 @@ Where its commands come from, so a new asset is added by recording it, not by re
 | What | Recorded in |
 |---|---|
 | Conquest maps | the battlefield file's `; bf2tool export-map ...` comment line |
-| Other modes (CTF, 1-Flag, Hunt, XL) | [`tools/assets/mode_exports.txt`](assets/mode_exports.txt), read off the mission scripts |
+| Other modes (CTF, 1-Flag, Hunt) | [`tools/assets/mode_exports.txt`](assets/mode_exports.txt), read off the mission scripts |
 | Space maps (Space Assault rules) | worked out from the mission scripts each run by [`tools/assets/space_assault.py`](assets/space_assault.py) |
 | Vehicles and turrets | the battlefield file's `; for <side> <class>, ...` line; the space maps' own spawns |
 | Soldiers' kits | the battlefield files' `Loadout = ../imported_assets/loadouts/<side>_<class>.ini` |
@@ -278,9 +278,6 @@ Battlefront II munged files (`.lvl`) are `ucfb` chunk trees: `lvl_` sub-levels h
   bf2tool export-map "<Battlefront>\GameData\Data\_lvl_pc" kas2 -o <scratch>\kas2 --mode hunt --disable disableme --open ctfbase1 --open ctfbase2 --set woodl.MaxHealth=15000 --set woodr.MaxHealth=15000 --set woodc.MaxHealth=15000 --set gatepanel.MaxHealth=1000 --set gatepanel.MaxHealth=2200 --disable seawalldoor1 --disable vehicleblocker --disable woodl --set woodl.MaxHealth=1800 --disable woodc --set woodc.MaxHealth=1800 --disable woodr --set woodr.MaxHealth=1800 --layer kas2_hunt
   bf2tool export-map "<Battlefront>\GameData\Data\_lvl_pc" nab2 -o <scratch>\nab2 --mode hunt --disable cambar1 --disable cambar2 --disable cambar3 --disable turbar1 --disable turbar2 --disable turbar3 --disable camveh --layer naboo2_hunt --death Waterfall
   bf2tool export-map "<Battlefront>\GameData\Data\_lvl_pc" tat2 -o <scratch>\tat2 --mode hunt --layer tat2_hunt
-  bf2tool export-map "<Battlefront>\GameData\Data\_lvl_pc" geo1 -o <scratch>\geo1 --mode xl --death deathregion --death deathregion2 --death deathregion3 --death deathregion4 --death deathregion5 --open cp1 --open cp2 --open cp3 --open cp4 --open cp6 --open cp7 --open cp8 --layer geo1_xl
-  bf2tool export-map "<Battlefront>\GameData\Data\_lvl_pc" hot1 -o <scratch>\hot1 --mode xl --death fall --disable atat --disable bombbar --team CP3=1 --team CP6=1 --open CP7 --layer hoth_XL --death Death
-  bf2tool export-map "<Battlefront>\GameData\Data\_lvl_pc" kas2 -o <scratch>\kas2 --mode xl --disable disableme --set woodl.MaxHealth=15000 --set woodr.MaxHealth=15000 --set woodc.MaxHealth=15000 --set gatepanel.MaxHealth=1000 --set gatepanel.MaxHealth=2200 --disable seawalldoor1 --disable vehicleblocker --disable woodl --set woodl.MaxHealth=1800 --disable woodc --set woodc.MaxHealth=1800 --disable woodr --set woodr.MaxHealth=1800 --layer kas2_xl
   ```
 
   **Clone Wars battlefields.** Battlefront II's Clone Wars conquest missions (`<map>c_con`) set up the same posts, regions, barriers and doors as the Galactic Civil War ones (`<map>g_con`), so one conquest export serves both; `game/battlefields/<map>_cw.ini` lists the Republic and the Separatists in the order the Clone Wars script numbers them (`SetupTeams`: on Coruscant, Kamino, Naboo, Polis Massa, Utapau and Yavin the Separatists are team 1). The Phase II clones' kits: `export-loadout <_lvl_pc> rep rep_inf_ep3_<class>` for rifleman, rocketeer, sniper, engineer and jettrooper (the officer's is `rep_inf_ep3_officer`).

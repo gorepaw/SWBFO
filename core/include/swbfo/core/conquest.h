@@ -293,11 +293,11 @@ enum class GameMode : uint8_t {
     ctf = 2,            // two flags: carry theirs to your home region
     one_flag = 3,       // one neutral flag: carry it to their capture region
     hunt = 4,           // spawn-only posts, first side to the kill limit wins
-    xl = 5,             // the XL layer, with bigger teams: team deathmatch (Battlefront's ObjectiveTDM)
+    // 5 was XL (Battlefront's bigger-team deathmatch), dropped from the game.
 };
-inline constexpr size_t game_mode_count = 6;
+inline constexpr size_t game_mode_count = 5;
 // Its id in battlefield files and battle ids ("conquest", "assault", "ctf",
-// "1flag", "hunt", "xl"), and its name for people ("Capture the Flag").
+// "1flag", "hunt"), and its name for people ("Capture the Flag").
 std::string_view game_mode_id(GameMode mode);
 std::string_view game_mode_name(GameMode mode);
 std::optional<GameMode> parse_game_mode(std::string_view id);
@@ -339,7 +339,7 @@ struct Battlefield {
     std::vector<FlagCapture> flag_captures;
     int capture_limit = 5;     // flag modes: captures to win (Battlefront's captureLimit)
     int hunt_limit = 50;       // Hunt: kills to win
-    int team_size = 0;         // > 0: soldiers per team this mode wants (XL's), over the hub's
+    int team_size = 0;         // > 0: soldiers per team this mode wants (TeamSize), over the hub's
     // Seconds a flag or Hunt match lasts at most (TimeLimit; the higher
     // score wins then, else a draw); 0: no limit. During it MatchState's
     // time_left counts down.

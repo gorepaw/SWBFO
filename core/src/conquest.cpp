@@ -593,7 +593,6 @@ std::string_view game_mode_id(GameMode mode) {
     case GameMode::ctf: return "ctf";
     case GameMode::one_flag: return "1flag";
     case GameMode::hunt: return "hunt";
-    case GameMode::xl: return "xl";
     }
     return "conquest";
 }
@@ -605,7 +604,6 @@ std::string_view game_mode_name(GameMode mode) {
     case GameMode::ctf: return "Capture the Flag";
     case GameMode::one_flag: return "1-Flag CTF";
     case GameMode::hunt: return "Hunt";
-    case GameMode::xl: return "XL";
     }
     return "Conquest";
 }
@@ -687,6 +685,13 @@ void read_flags(Battlefield& field, const Ini::Section& section, const std::stri
 
 } // namespace
 
+// A number a battlefield file may set per mode: `<key>.<mode id>` (Count.ctf)
+// for that mode, else `<key>` for all of them.
+static double mode_number(const Ini::Section& section, std::string_view key, GameMode mode, double fallback) {
+    const std::string keyed = std::string(key) + "." + std::string(game_mode_id(mode));
+    return section.number(section.get(keyed) ? std::string_view(keyed) : key, fallback);
+}
+
 Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
     const Ini ini = Ini::load(path);
     const std::string where = path.string();
@@ -707,7 +712,7 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         fields >> id >> file;
         const auto parsed = parse_game_mode(id);
         if (!parsed || file.empty() || *parsed == GameMode::conquest || *parsed == GameMode::space_assault) {
-            throw std::runtime_error(where + ": Mode is \"ctf|1flag|hunt|xl <map file>\", got \"" + value + "\"");
+            throw std::runtime_error(where + ": Mode is \"ctf|1flag|hunt <map file>\", got \"" + value + "\"");
         }
         field.modes.push_back(*parsed);
         if (*parsed == mode) {
@@ -764,7 +769,9 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         Natives natives;
         natives.team.name = s->get("Name").value_or("Natives");
         natives.look = s->get("Look").value_or("");
-        natives.count = int(s->number("Count", 0));
+        // How many, in this mode: Battlefront's scripts set each mode's
+        // locals up (or leave them out) on their own.
+        natives.count = int(mode_number(*s, "Count", mode, 0));
         if (const auto friends = s->get("Friends")) {
             std::istringstream fields(*friends);
             for (int number = 0; fields >> number;) {
@@ -782,7 +789,9 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         if (natives.count < 0 || natives.team.loadouts.empty()) {
             throw std::runtime_error(where + ": [natives] needs a Count and a Loadout");
         }
-        field.natives = std::move(natives);
+        if (natives.count > 0) {
+            field.natives = std::move(natives);
+        }
     }
     // A Battlefront map's posts, bounds and terrain, then any of our own.
     if (const auto map = main->get("Map")) {
@@ -1114,15 +1123,18 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         field.flags.clear();
         field.flag_captures.clear();
     }
-    if (mode == GameMode::xl) {
-        field.team_size = std::clamp(int(main->number("XLTeamSize", 32)), 1, 32);
+    // Soldiers per team, as the mode's mission script sets them up (its
+    // SetupTeams units, or a SetUnitCount after them): TeamSize, or
+    // TeamSize.<mode id> for one mode. None: the hub's.
+    if (const double size = mode_number(*main, "TeamSize", mode, 0); size > 0) {
+        field.team_size = std::clamp(int(size), 1, 32);
     }
     if (mode == GameMode::ctf || mode == GameMode::one_flag || mode == GameMode::hunt) {
         field.time_limit = std::max(0.0, main->number("TimeLimit", 1200));
     }
     if (mode != GameMode::conquest && mode != GameMode::space_assault) {
-        // Spawn points only: Battlefront's flag, hunt and XL (team
-        // deathmatch) layers' posts can't be taken.
+        // Spawn points only: Battlefront's flag and hunt layers' posts
+        // can't be taken.
         for (CommandPost& post : field.posts) {
             post.capturable = false;
         }
@@ -1434,9 +1446,7 @@ std::vector<MatchEvent> Conquest::step(double dt, std::span<const Unit> units, s
         }
         // The team holding more posts bleeds the other's reinforcements.
         // (Ours: Battlefront's bleed comes from per-map scripts.)
-        // XL is Battlefront's ObjectiveTDM: only kills cost reinforcements.
-        const bool tdm = battlefield_.mode == GameMode::xl;
-        const int lead = tdm ? 0 : held[0] - held[1];
+        const int lead = held[0] - held[1];
         if (lead != 0) {
             double& tickets = state_.tickets[lead > 0 ? 1 : 0];
             tickets = std::max(0.0, tickets - battlefield_.bleed * std::abs(lead) * dt);
@@ -1448,7 +1458,7 @@ std::vector<MatchEvent> Conquest::step(double dt, std::span<const Unit> units, s
         }
         // Holding every post starts the countdown to victory.
         const int total = int(state_.posts.size());
-        const int dominant = tdm ? -1 : held[0] == total ? 0 : held[1] == total ? 1 : -1;
+        const int dominant = held[0] == total ? 0 : held[1] == total ? 1 : -1;
         if (dominant != state_.dominant) {
             state_.dominant = int8_t(dominant);
             state_.victory_left = battlefield_.victory_time;

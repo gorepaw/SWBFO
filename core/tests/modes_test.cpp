@@ -1,5 +1,5 @@
 // Stage 11: Battlefront II's other game modes (Capture the Flag, 1-Flag CTF,
-// Hunt, XL) on a battlefield's mode layers, battle ids, the wire format of
+// Hunt) on a battlefield's mode layers, battle ids, the wire format of
 // flags and queue modes, and match telemetry with its stores.
 
 #include <cstdlib>
@@ -37,7 +37,8 @@ namespace {
 
 constexpr double dt = 1.0 / 30;
 
-// A battlefield with a conquest map and ctf, 1flag, hunt and xl layers.
+// A battlefield with a conquest map and ctf, 1flag and hunt layers, its team
+// size and natives set per mode.
 std::filesystem::path write_field() {
     const auto dir = std::filesystem::temp_directory_path() / "swbfo_modes_test";
     std::filesystem::remove_all(dir);
@@ -69,15 +70,13 @@ std::filesystem::path write_field() {
         << "[post]\nName = B\nPosition = 110 0\nOwner = 2\n";
     std::ofstream(dir / "maps" / "m_hunt.ini")
         << "[map]\nName = m\n\n[post]\nName = H1\nPosition = -50 0\nOwner = 1\n\n[post]\nName = H2\nPosition = 50 0\nOwner = 2\n";
-    std::ofstream(dir / "maps" / "m_xl.ini")
-        << "[map]\nName = m\n\n[post]\nName = X1\nPosition = -50 0\nOwner = 1\n\n[post]\nName = X2\nPosition = 0 0\n\n"
-        << "[post]\nName = X3\nPosition = 50 0\nOwner = 2\n";
     std::ofstream(dir / "field_cw.ini")
         << "[battlefield]\nName = Plains\nMap = maps/m_conquest.ini\nWarmup = 1\nCaptureLimit = 2\nHuntLimit = 3\n"
-        << "TimeLimit = 60\n"
-        << "Mode = ctf maps/m_ctf.ini\nMode = 1flag maps/m_1flag.ini\nMode = hunt maps/m_hunt.ini\nMode = xl maps/m_xl.ini\n\n"
+        << "TimeLimit = 60\nTeamSize = 28\nTeamSize.hunt = 32\n"
+        << "Mode = ctf maps/m_ctf.ini\nMode = 1flag maps/m_1flag.ini\nMode = hunt maps/m_hunt.ini\n\n"
         << "[team]\nName = Separatists\nLoadout = loadouts/trooper.ini\n\n"
-        << "[team]\nName = Republic\nLoadout = loadouts/trooper.ini\n";
+        << "[team]\nName = Republic\nLoadout = loadouts/trooper.ini\n\n"
+        << "[natives]\nName = Locals\nCount = 7\nCount.1flag = 3\nCount.hunt = 0\nLoadout = loadouts/trooper.ini\n";
     (void)region;
     return dir;
 }
@@ -85,7 +84,7 @@ std::filesystem::path write_field() {
 void test_loading_modes(const std::filesystem::path& dir) {
     const Battlefield conquest = load_battlefield(dir / "field_cw.ini");
     CHECK(conquest.mode == GameMode::conquest && conquest.posts.size() == 3 && conquest.flags.empty());
-    CHECK(conquest.modes.size() == 5 && conquest.modes[0] == GameMode::conquest && conquest.modes[1] == GameMode::ctf);
+    CHECK(conquest.modes.size() == 4 && conquest.modes[0] == GameMode::conquest && conquest.modes[1] == GameMode::ctf);
     CHECK(conquest.teams[0].side == "cis" && conquest.teams[1].side == "rep");
 
     const Battlefield ctf = load_battlefield(dir / "field_cw.ini", GameMode::ctf);
@@ -94,8 +93,13 @@ void test_loading_modes(const std::filesystem::path& dir) {
     CHECK(!ctf.posts[0].capturable && !ctf.posts[1].capturable);  // spawn points only
     CHECK(ctf.capture_limit == 2 && ctf.time_limit == 60);
 
-    const Battlefield xl = load_battlefield(dir / "field_cw.ini", GameMode::xl);
-    CHECK(xl.posts.size() == 3 && !xl.posts[1].capturable && xl.team_size == 32 && xl.posts[0].name == "X1");
+    // Team size and natives, per mode as the mission scripts have them.
+    CHECK(conquest.team_size == 28 && ctf.team_size == 28);
+    CHECK(conquest.natives && conquest.natives->count == 7 && ctf.natives && ctf.natives->count == 7);
+    const Battlefield hunt = load_battlefield(dir / "field_cw.ini", GameMode::hunt);
+    CHECK(hunt.team_size == 32 && !hunt.natives);
+    const Battlefield flag1 = load_battlefield(dir / "field_cw.ini", GameMode::one_flag);
+    CHECK(flag1.team_size == 28 && flag1.natives && flag1.natives->count == 3);
 
     // Ids: the file, and @mode for another mode's.
     CHECK(battlefield_id("field_cw", GameMode::conquest) == "field_cw");
@@ -345,8 +349,7 @@ void test_real_roster() {
             try {
                 const Battlefield field = load_battlefield(bf.path, mode);
                 CHECK(field.mode == mode && !field.posts.empty());
-                if (mode == GameMode::ctf || mode == GameMode::one_flag || mode == GameMode::hunt ||
-                    mode == GameMode::xl) {
+                if (mode == GameMode::ctf || mode == GameMode::one_flag || mode == GameMode::hunt) {
                     // Each side has somewhere to spawn.
                     for (int team = 0; team < 2; ++team) {
                         const bool has = std::any_of(field.posts.begin(), field.posts.end(),
@@ -367,7 +370,7 @@ void test_real_roster() {
     std::printf("roster: GCW %d ground + %d space, CW %d ground + %d space\n", counts[0][0], counts[0][1],
                 counts[1][0], counts[1][1]);
     CHECK(counts[0][0] >= 17 && counts[1][0] >= 16 && counts[0][1] >= 3 && counts[1][1] >= 3);
-    for (const GameMode mode : {GameMode::conquest, GameMode::ctf, GameMode::one_flag, GameMode::hunt, GameMode::xl}) {
+    for (const GameMode mode : {GameMode::conquest, GameMode::ctf, GameMode::one_flag, GameMode::hunt}) {
         CHECK(modes[0].contains(mode) && modes[1].contains(mode));
     }
 }

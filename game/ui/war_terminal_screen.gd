@@ -3,7 +3,7 @@
 # Starport) for its space battles and, once more planets open, interplanetary
 # travel. Either way the player picks the era first (Galactic Civil War or
 # Clone Wars: its two sides, each under its icon, to fight for), and on the
-# ground the game mode (Conquest, Capture the Flag, 1-Flag CTF, Hunt, XL or
+# ground the game mode (Conquest, Capture the Flag, 1-Flag CTF, Hunt or
 # any). While queued: where and when the battle is, and leaving the queue.
 # Keys work too: 1 and 2 pick a side of the era shown, the leave-queue key
 # leaves, Esc or the use key closes it.
@@ -30,7 +30,6 @@ const GROUND_MODES := [
 	["ctf", "Capture the Flag", "Take their flag from their base to yours. 5 captures win."],
 	["1flag", "1-Flag CTF", "One flag in the middle: carry it into their base. 5 captures win."],
 	["hunt", "Hunt", "No posts to take: the first side to the kill limit wins."],
-	["xl", "XL", "Team deathmatch with 32 a side: reinforcements decide it."],
 	["any", "Any Mode", "Whatever the next battlefield offers."],
 ]
 

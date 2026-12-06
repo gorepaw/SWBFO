@@ -300,8 +300,8 @@ godot::PackedStringArray SwbfoClient::get_factions() const {
 
 void SwbfoClient::queue(int64_t team, const godot::String& mode) {
     if (client()) {
-        // Stage 11: the game mode by id ("conquest", "ctf", "1flag", "hunt",
-        // "xl"), or "any".
+        // Stage 11: the game mode by id ("conquest", "ctf", "1flag", "hunt"),
+        // or "any".
         uint8_t wanted = 0;
         const std::string id = mode.utf8().get_data();
         if (id == "any") {

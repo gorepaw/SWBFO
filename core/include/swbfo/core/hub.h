@@ -103,7 +103,7 @@ struct HubConfig {
     // The sides players queue for (2 factions, or 4 covering both GCW and Clone Wars).
     std::vector<std::string> sides;
     std::vector<HubBattlefield> battlefields;  // each battle is on one, at random
-    int team_size = 8;           // soldiers per team; bots fill the places players don't (XL battles: theirs)
+    int team_size = 8;           // soldiers per team; bots fill the places players don't (a battlefield's TeamSize: theirs)
     BotSkill bot_skill;          // theirs (the players' difficulty setting, when they host)
     double queue_time = 10;      // seconds from the first player queueing to the battle starting
     double return_delay = 5;     // seconds after a battle's results before it closes
@@ -264,7 +264,7 @@ private:
         uint64_t bot_ticket = 0;
         std::array<int, 2> soldiers{};  // sent or admitted per team
         std::array<int, 2> players{};   // players (not bots) sent per team
-        int team_size = 8;              // the hub's, or the mode's (XL)
+        int team_size = 8;              // the hub's, or the battlefield's (TeamSize)
         QueueKey key;                   // the queue it was launched for: later players of it join
         double started = 0;             // when it was launched (telemetry)
         double over_since = -1;
