@@ -28,7 +28,43 @@ const KIND_FAR_RADIAL := 3
 const BLOCK := [96.0, 48.0, 16.0, 252.0]
 const REACH := [260.0, 70.0, 32.0, 700.0]
 const NEAR := [0.0, 0.0, 0.0, 105.0]
+# A far card (a distant forest on one card) shows only from NEAR out and
+# from FAR_HEIGHTS times its own height, faded in over FAR_FADE m: Endor's
+# redwoods are 55-125 m wide and twice as tall, and one within a few hundred
+# meters was a dark wall across the view, the gaps between its trees holes
+# in it. (Naboo's, 30 m, show from NEAR; Endor's from 500 m and more.)
+const FAR_FADE := 30.0
+const FAR_HEIGHTS := 2.0
+# The far cards' shader: as the others' material (the texture cut out by its
+# alpha, both sides), each card dithered in by its own distance and height.
+# (A material's object fade can't: in a MultiMesh it measures from the block.)
+const FAR_CARD_SHADER := """
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D albedo_texture : source_color, filter_linear_mipmap;
+uniform float near = 105.0;
+uniform float heights = 2.0;
+uniform float fade_width = 30.0;
+varying float fade;
+void vertex() {
+	// Its root's distance in view space (MODEL_MATRIX and the camera's world
+	// position part ways away from the origin in a double-precision build).
+	float away = length((MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz);
+	float begin = max(near, heights * length(MODEL_MATRIX[1].xyz));
+	fade = clamp((away - begin) / fade_width, 0.0, 1.0);
+}
+void fragment() {
+	vec4 color = texture(albedo_texture, UV);
+	float noise = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+	if (color.a < 0.5 || fade <= noise) {
+		discard;
+	}
+	ALBEDO = color.rgb;
+}
+"""
 const BUILDS_PER_FRAME := 3
+
+static var _far_card_shader: Shader
 
 var _samples := 0
 var _spacing := 4.0
@@ -249,7 +285,7 @@ func _build_block(key: Vector3i) -> Node3D:
 	var node := Node3D.new()
 	node.name = "Flora_%d_%d_%d" % [key.x, key.y, key.z]
 	for mesh_key: String in placed:
-		var mesh: Mesh = _model(mesh_key) if kind <= KIND_NON_COLLIDABLE else _card(mesh_key)
+		var mesh: Mesh = _model(mesh_key) if kind <= KIND_NON_COLLIDABLE else _card(mesh_key, kind)
 		if mesh == null:
 			continue
 		var transforms: Array = placed[mesh_key]
@@ -319,24 +355,40 @@ func _model(file: String) -> Mesh:
 
 
 # A sprite's crossed cards: two quads a meter wide and high (scaled per
-# instance), standing on the ground, its texture cut out by its alpha.
-func _card(file: String) -> Mesh:
-	if _cards.has(file):
-		return _cards[file]
+# instance), standing on the ground, its texture cut out by its alpha (a far
+# card's faded in by its distance).
+func _card(file: String, kind: int) -> Mesh:
+	var cache_key := file + ("#far" if kind == KIND_FAR_RADIAL else "")
+	if _cards.has(cache_key):
+		return _cards[cache_key]
 	var texture: Texture2D = null
 	var image := Image.load_from_file(_dir + "/" + file)
 	if image != null:
 		image.generate_mipmaps()
 		texture = ImageTexture.create_from_image(image)
 	if texture == null:
-		_cards[file] = null
+		_cards[cache_key] = null
 		return null
-	var material := StandardMaterial3D.new()
-	material.albedo_texture = texture
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	material.alpha_scissor_threshold = 0.5
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var material: Material
+	if kind == KIND_FAR_RADIAL:
+		if _far_card_shader == null:
+			_far_card_shader = Shader.new()
+			_far_card_shader.code = FAR_CARD_SHADER
+		var far := ShaderMaterial.new()
+		far.shader = _far_card_shader
+		far.set_shader_parameter("albedo_texture", texture)
+		far.set_shader_parameter("near", NEAR[kind])
+		far.set_shader_parameter("heights", FAR_HEIGHTS)
+		far.set_shader_parameter("fade_width", FAR_FADE)
+		material = far
+	else:
+		var standard := StandardMaterial3D.new()
+		standard.albedo_texture = texture
+		standard.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		standard.alpha_scissor_threshold = 0.5
+		standard.cull_mode = BaseMaterial3D.CULL_DISABLED
+		standard.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		material = standard
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for turn in [0.0, PI * 0.5]:
@@ -349,5 +401,5 @@ func _card(file: String) -> Mesh:
 			surface.add_vertex(corners[i])
 	surface.set_material(material)
 	var mesh := surface.commit()
-	_cards[file] = mesh
+	_cards[cache_key] = mesh
 	return mesh
