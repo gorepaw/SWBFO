@@ -3,6 +3,9 @@
 # 23 (docs/SABACC.md, core/include/swbfo/core/sabacc.h). Neither game's art
 # has cards, so these are drawn here in Battlefront's palette: green table
 # cards, blue plus cards, red minus cards, split flip cards, gold specials.
+# A card's finer copies (its item's grade, docs/SABACC.md) shine: Silvered
+# (Standard) with a silver sweep, Gilded (Fine) gold with glints, Prismatic
+# (Exceptional) in every colour.
 #
 # Two views: at the table (your side deck of 10 from the cards you own, a
 # stake, the house or a player waiting there, a practice hand) and the match
@@ -43,6 +46,10 @@ const RED := Color(0.66, 0.16, 0.14)
 const GOLD := Color(0.72, 0.56, 0.16)
 const BACK := Color(0.13, 0.16, 0.22)
 const STEEL := Color(0.55, 0.6, 0.68)
+# The finer copies' shines (grade 1 Silvered, 2 Gilded; 3 Prismatic is every hue).
+const SILVER := Color(0.86, 0.9, 0.97)
+const GILT := Color(1.0, 0.82, 0.36)
+const SHINE_PERIOD := 2.6   # s between one sweep across a card and the next
 
 var title := "Sabacc Table"
 var state := {}           # SwbfoClient.get_sabacc()
@@ -195,14 +202,16 @@ func _paint_lobby(box: Rect2) -> void:
 		var r := Rect2(Vector2(x + i * (card.x + 6 * u), y), card)
 		if i < deck.size():
 			var def := _def(deck[i])
-			_draw_card(r, str(def.get("card", "")), str(def.get("card_label", "?")), _hover == "out:%d" % i)
+			_draw_card(r, str(def.get("card", "")), str(def.get("card_label", "?")), _hover == "out:%d" % i, false,
+					_grade(def))
 			region(r, "out:%d" % i)
 		else:
 			draw_rect(r, Color(0.08, 0.1, 0.14, 0.9))
 			draw_rect(r, Color(STEEL, 0.4), false, 1.0 * u)
 	y += card.y + 18 * u
 	text("gamefont_small", "Your cards", Vector2(x, y), "Left", TEXT)
-	text("gamefont_tiny", "Quartermasters across the galaxy sell them, each a few.", Vector2(x + 110 * u, y + 4 * u), "Left", DIM)
+	text("gamefont_tiny", "Quartermasters across the galaxy sell them, each a few. Shining ones drop from outlaws and troopers.",
+			Vector2(x + 110 * u, y + 4 * u), "Left", DIM)
 	y += 24 * u
 	var owned := _owned()
 	var spare := owned.duplicate()
@@ -213,14 +222,24 @@ func _paint_lobby(box: Rect2) -> void:
 	if ids.is_empty():
 		text("gamefont_small", "You have no Sabacc cards yet. Ask the dealer about learning the game.",
 				Vector2(x, y + 10 * u), "Left", DIM)
-	var small := Vector2(40, 56) * u
+	# As big as they fit above the stakes (with every finer copy there can be
+	# a hundred kinds).
+	var room := Vector2(box.size.x - 44 * u, box.end.y - 156 * u - y)
+	var fit := 1.0
 	var per_row := 15
+	while fit > 0.45:
+		per_row = maxi(1, floori((room.x + 8 * u) / ((40 * fit + 8) * u)))
+		if ceili(ids.size() / float(per_row)) * (56 * fit + 18) * u <= room.y:
+			break
+		fit -= 0.05
+	var small := Vector2(40, 56) * fit * u
 	for i in ids.size():
 		var id: String = ids[i]
 		var r := Rect2(Vector2(x + (i % per_row) * (small.x + 8 * u), y + (i / per_row) * (small.y + 18 * u)), small)
 		var def := _def(id)
 		var left := int(spare.get(id, 0))
-		_draw_card(r, str(def.get("card", "")), str(def.get("card_label", "?")), _hover == "in:" + id, left <= 0)
+		_draw_card(r, str(def.get("card", "")), str(def.get("card_label", "?")), _hover == "in:" + id, left <= 0,
+				_grade(def))
 		text("gamefont_super_tiny", "x%d" % left, Vector2(r.get_center().x, r.end.y + 2 * u), "Center", DIM if left <= 0 else TEXT)
 		if left > 0 and deck.size() < DECK_SIZE:
 			region(r, "in:" + id)
@@ -255,12 +274,19 @@ func _paint_lobby(box: Rect2) -> void:
 		text("gamefont_tiny", "No one yet.", Vector2(lx, ly + 4 * u), "Left", DIM)
 
 
+# By kind and value, a card's finer copies after it.
 func _card_order(id: String) -> int:
 	var def := _def(id)
 	var spec := str(def.get("card", ""))
 	var kinds := ["plus", "minus", "flip", "tiebreaker", "variable", "double", "flip_2_4", "flip_3_6", "flip_5_7"]
 	var kind := spec.get_slice(" ", 0)
-	return kinds.find(kind) * 10 + int(spec.get_slice(" ", 1)) if " " in spec else kinds.find(kind) * 10
+	var order := kinds.find(kind) * 10 + int(spec.get_slice(" ", 1)) if " " in spec else kinds.find(kind) * 10
+	return order * 4 + _grade(def)
+
+
+# A card item's grade (0 Flawed ... 3 Exceptional): how it shines.
+static func _grade(def: Dictionary) -> int:
+	return clampi(int(def.get("grade", 0)), 0, 3)
 
 
 func _paint_match(box: Rect2) -> void:
@@ -426,11 +452,12 @@ func _draw_card_state(r: Rect2, c: Dictionary, lit: bool, on_board := false) -> 
 	elif on_board and kind in ["table", "plus", "minus"] and counted != 0 and absi(counted) == int(c.get("value", 0)) \
 			and (counted < 0) != (kind == "minus"):
 		label = ("+%d" % counted) if kind != "table" and counted > 0 else str(counted)  # turned over
-	_draw_card(r, kind if kind != "table" else "table", label, lit)
+	_draw_card(r, kind if kind != "table" else "table", label, lit, false, clampi(int(c.get("grade", 0)), 0, 3))
 
 
-# A card's face: its colour by what it is, a steel edge, its label.
-func _draw_card(r: Rect2, spec: String, label: String, lit := false, faded := false) -> void:
+# A card's face: its colour by what it is, a steel edge, its label; a finer
+# copy's shine (`grade` 1-3) over it.
+func _draw_card(r: Rect2, spec: String, label: String, lit := false, faded := false, grade := 0) -> void:
 	var kind := spec.get_slice(" ", 0)
 	var fill := GREEN
 	match kind:
@@ -450,10 +477,83 @@ func _draw_card(r: Rect2, spec: String, label: String, lit := false, faded := fa
 				inner.position + Vector2(0, inner.size.y)]), Color(RED, a))
 	# A sheen across the top.
 	draw_rect(Rect2(r.position + Vector2(3, 3) * u, Vector2(r.size.x - 6 * u, r.size.y * 0.22)), Color(1, 1, 1, 0.1 * a))
+	if grade > 0:
+		_draw_shine(r, grade, a)
 	draw_rect(r, Color(ACCENT, a) if lit else Color(STEEL, 0.9 * a), false, (2.0 if lit else 1.0) * u)
 	var font := "gamefont_medium" if label.length() <= 3 else "gamefont_small"
+	if r.size.x < 36 * u:  # (shrunk to fit a long list)
+		font = "gamefont_small" if label.length() <= 2 else "gamefont_tiny" if label.length() <= 3 else "gamefont_super_tiny"
 	text(font, label, Vector2(r.get_center().x, r.get_center().y - art.line_height(font, u) * 0.5), "Center",
 			Color(1, 1, 1, a))
+
+
+# A finer card's shine: a band of light sweeping corner to corner (each
+# card on its own beat), and an inner edge in its metal. Silvered: a silver
+# sweep. Gilded: a gold one, and glints. Prismatic: every hue, turning.
+func _draw_shine(r: Rect2, grade: int, a: float) -> void:
+	var inner := r.grow(-3 * u)
+	var beat := fposmod(r.position.x * 0.0131 + r.position.y * 0.0071, 1.0)
+	var t := fposmod(_clock / SHINE_PERIOD + beat, 1.0)
+	if grade >= 3:
+		# A faint tint turning through the hues.
+		draw_rect(inner, Color.from_hsv(fposmod(_clock * 0.15 + beat, 1.0), 0.6, 1.0, 0.16 * a))
+	# The sweep: a slanted band from past the left edge to past the right.
+	var w := inner.size.x * (0.22 if grade == 1 else 0.3)
+	var slant := inner.size.y * 0.55
+	var x0 := lerpf(inner.position.x - w - slant, inner.end.x, t)
+	var strips := 4 if grade >= 3 else 1
+	for s in strips:
+		var sx := x0 + w * s / strips
+		var band := PackedVector2Array([Vector2(sx + slant, inner.position.y), Vector2(sx + slant + w / strips, inner.position.y),
+				Vector2(sx + w / strips, inner.end.y), Vector2(sx, inner.end.y)])
+		var col := Color(SILVER, 0.34 * a) if grade == 1 else Color(GILT, 0.38 * a)
+		if grade >= 3:
+			col = Color.from_hsv(fposmod(_clock * 0.4 + float(s) / strips, 1.0), 0.75, 1.0, 0.42 * a)
+		for piece in Geometry2D.intersect_polygons(_rect_points(inner), band):
+			draw_colored_polygon(piece, col)
+	# The inner edge.
+	if grade >= 3:
+		var pts := _rect_points(inner.grow(-1 * u))
+		pts.append(pts[0])
+		var steps := 24
+		for i in steps:
+			var f0 := float(i) / steps
+			var f1 := float(i + 1) / steps
+			draw_line(_along(pts, f0), _along(pts, f1),
+					Color.from_hsv(fposmod(f0 - _clock * 0.35, 1.0), 0.7, 1.0, 0.95 * a), 1.5 * u)
+	else:
+		draw_rect(inner.grow(-1 * u), Color(SILVER if grade == 1 else GILT, 0.85 * a), false, 1.5 * u)
+	# Glints: small four-pointed stars that come and go.
+	if grade >= 2:
+		for k in 3:
+			var phase := fposmod(_clock * 0.7 + beat * 3.0 + k * 0.37, 1.0)
+			var glow := sin(phase * PI)
+			if glow < 0.2:
+				continue
+			var spot := float(k) * 12.9898 + beat * 78.233
+			var p := inner.position + Vector2(fposmod(sin(spot) * 43758.5, 1.0), fposmod(sin(spot * 1.7) * 24634.6, 1.0)) * inner.size
+			var arm := (2.0 + 3.0 * glow) * u
+			var gc := Color(1, 1, 1, glow * a) if grade == 2 else Color.from_hsv(fposmod(phase + k * 0.3, 1.0), 0.4, 1.0, glow * a)
+			draw_line(p - Vector2(arm, 0), p + Vector2(arm, 0), gc, 1.0 * u)
+			draw_line(p - Vector2(0, arm), p + Vector2(0, arm), gc, 1.0 * u)
+
+
+static func _rect_points(r: Rect2) -> PackedVector2Array:
+	return PackedVector2Array([r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)])
+
+
+# The point `f` (0..1) of the way round a closed outline's points.
+static func _along(pts: PackedVector2Array, f: float) -> Vector2:
+	var total := 0.0
+	for i in pts.size() - 1:
+		total += pts[i].distance_to(pts[i + 1])
+	var want := f * total
+	for i in pts.size() - 1:
+		var seg := pts[i].distance_to(pts[i + 1])
+		if want <= seg or i == pts.size() - 2:
+			return pts[i].lerp(pts[i + 1], clampf(want / maxf(seg, 0.001), 0.0, 1.0))
+		want -= seg
+	return pts[0]
 
 
 func _draw_back(r: Rect2) -> void:

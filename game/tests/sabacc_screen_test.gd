@@ -5,6 +5,8 @@
 #    waiting, a practice hand.
 # 2. In a match: both boards and totals, your hand, playing a flip card as
 #    minus, standing; a set's end.
+# 3. The cards' finer copies (Silvered, Gilded, Prismatic: grades 1-3) in
+#    the catalog, and shining at the table and in the match.
 # Pass a path prefix as the first user argument to save screenshots
 # (<prefix>_table.png, <prefix>_match.png).
 extends SceneTree
@@ -18,7 +20,7 @@ var _shot := ""
 var _frames := 0
 
 
-func _card(kind: String, value: int, counted: int, from_hand := false) -> Dictionary:
+func _card(kind: String, value: int, counted: int, from_hand := false, grade := 0) -> Dictionary:
 	var label := str(value)
 	var choices := 1
 	match kind:
@@ -34,7 +36,8 @@ func _card(kind: String, value: int, counted: int, from_hand := false) -> Dictio
 		"variable":
 			label = "1±2"
 			choices = 4
-	return {"kind": kind, "value": value, "counted": counted, "from_hand": from_hand, "label": label, "choices": choices}
+	return {"kind": kind, "value": value, "counted": counted, "from_hand": from_hand, "grade": grade, "label": label,
+			"choices": choices}
 
 
 func _initialize() -> void:
@@ -53,10 +56,12 @@ func _initialize() -> void:
 			ProjectSettings.globalize_path("res://imported_assets/items")) == OK, store.get_last_error())
 	var catalog: Array = store.get_catalog()
 	var cards := catalog.filter(func(d: Dictionary) -> bool: return str(d.get("kind", "")) == "sabacc_card")
-	assert(cards.size() == 27, "expected 27 Sabacc cards, got %d" % cards.size())
+	assert(cards.size() == 27 * 4, "expected 27 Sabacc cards and their 3 finer copies each, got %d" % cards.size())
 	var double: Dictionary = cards.filter(func(d: Dictionary) -> bool: return str(d["id"]) == "sabacc_double")[0]
-	assert(str(double["card"]) == "double" and str(double["card_label"]) == "D")
+	assert(str(double["card"]) == "double" and str(double["card_label"]) == "D" and int(double["grade"]) == 0)
 	assert((double["offers"] as Array).size() == 2 and str(double["offers"][0]["town"]) != "")
+	var prismatic: Dictionary = cards.filter(func(d: Dictionary) -> bool: return str(d["id"]) == "sabacc_double_prismatic")[0]
+	assert(str(prismatic["card"]) == "double" and int(prismatic["grade"]) == 3 and (prismatic["offers"] as Array).is_empty())
 	var client: Object = ClassDB.instantiate("SwbfoClient")
 	var empty: Dictionary = client.get_sabacc()
 	assert(int(empty["game"]) == 0 and str(empty["table"]) == "" and (empty["stakes"] as Array).size() == 4)
@@ -69,20 +74,26 @@ func _initialize() -> void:
 	_screen.catalog = catalog
 	_screen.inventory = []
 	for id in ["sabacc_plus_1", "sabacc_plus_2", "sabacc_plus_3", "sabacc_minus_1", "sabacc_minus_2",
-			"sabacc_minus_3", "sabacc_minus_3", "sabacc_flip_4", "sabacc_double", "sabacc_tiebreaker"]:
+			"sabacc_minus_3", "sabacc_minus_3", "sabacc_flip_4", "sabacc_double", "sabacc_tiebreaker",
+			"sabacc_plus_3_silvered", "sabacc_flip_4_gilded", "sabacc_double_prismatic"]:
 		_screen.inventory.append({"def_id": id, "quantity": 1})
 	_screen.state = {"table": "Sabacc Table", "deck": PackedStringArray(["sabacc_plus_1", "sabacc_plus_2",
-			"sabacc_minus_1", "sabacc_minus_3"]), "seekers": [{"entity": 7, "name": "Mark", "stake": 40}],
+			"sabacc_minus_1", "sabacc_minus_3", "sabacc_plus_3_silvered", "sabacc_flip_4_gilded", "sabacc_double_prismatic"]), "seekers": [{"entity": 7, "name": "Mark", "stake": 40}],
 			"seeking": 0, "note": "", "game": 0, "stakes": [20, 40, 100, 200]}
 	_screen.open_table("Sabacc Table")
 	assert(_asked == [[14, "", 0, 0]], "asked: %s" % [_asked])  # sat down
 	# Building the deck: a card in, a card out.
 	_screen._on_click("in:sabacc_flip_4", Vector2.ZERO)
-	assert(_asked[-1] == [15, "sabacc_plus_1,sabacc_plus_2,sabacc_minus_1,sabacc_minus_3,sabacc_flip_4", 0, 0], "%s" % [_asked[-1]])
+	var shining := "sabacc_plus_3_silvered,sabacc_flip_4_gilded,sabacc_double_prismatic"
+	assert(_asked[-1] == [15, "sabacc_plus_1,sabacc_plus_2,sabacc_minus_1,sabacc_minus_3,%s,sabacc_flip_4" % shining, 0, 0],
+			"%s" % [_asked[-1]])
 	_screen._on_click("out:0", Vector2.ZERO)
-	assert(_asked[-1] == [15, "sabacc_plus_2,sabacc_minus_1,sabacc_minus_3", 0, 0], "%s" % [_asked[-1]])
+	assert(_asked[-1] == [15, "sabacc_plus_2,sabacc_minus_1,sabacc_minus_3," + shining, 0, 0], "%s" % [_asked[-1]])
 	var owned: Dictionary = _screen._owned()
-	assert(int(owned["sabacc_minus_3"]) == 2 and owned.size() == 9)
+	assert(int(owned["sabacc_minus_3"]) == 2 and owned.size() == 12)
+	# A card's finer copies sort after it.
+	assert(_screen._card_order("sabacc_plus_3") < _screen._card_order("sabacc_plus_3_silvered"))
+	assert(_screen._card_order("sabacc_plus_3_silvered") < _screen._card_order("sabacc_plus_4"))
 	# The stake, the house, a player, practice.
 	_screen._on_click("stake:1", Vector2.ZERO)
 	_screen._on_click("house", Vector2.ZERO)
@@ -108,10 +119,10 @@ func _process(_delta: float) -> bool:
 				"game": 3, "house": true, "practice": false, "stake": 100, "opponent": "The House", "you": 0,
 				"turn": 0, "phase": 0, "set_number": 2, "sets_to_win": 3, "set_end": 0, "set_winner": -1,
 				"winner": -1, "played": false,
-				"boards": [[_card("table", 7, 7), _card("table", 5, 5), _card("plus", 4, 4, true)],
+				"boards": [[_card("table", 7, 7), _card("table", 5, 5), _card("plus", 4, 4, true, 1)],
 						[_card("table", 9, 9), _card("table", 12, 12), _card("flip", 3, -3, true), _card("table", 2, 2)]],
 				"totals": [16, 20], "standing": [false, true], "tiebreaker": [false, false], "sets": [1, 0],
-				"hand": [_card("flip", 3, 0, true), _card("minus", 2, 0, true), _card("double", 0, 0, true)],
+				"hand": [_card("flip", 3, 0, true, 2), _card("minus", 2, 0, true), _card("double", 0, 0, true, 3)],
 				"their_hand": 2, "turn_left": 0.0, "payout": 0, "stakes": [20, 40, 100, 200]}
 	if _frames == 5:
 		_screen._on_click("hand:0", Vector2.ZERO)

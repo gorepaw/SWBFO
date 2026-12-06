@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "swbfo/core/client.h"
@@ -360,12 +361,51 @@ void test_corpse_loot_vendor_and_credit_persistence() {
     std::filesystem::remove(db_path);
 }
 
+// Outlaws and troopers drop the Sabacc cards' finer copies: more often and
+// finer the higher they are; creatures (level 0) never.
+void test_sabacc_drops() {
+    ItemCatalog catalog;
+    catalog.load(repo_root() / "game" / "items" / "swg_catalog.ini");
+    CHECK(sabacc_drop_chance(0) == 0.0);
+    CHECK(std::abs(sabacc_drop_chance(1) - 0.02) < 1e-9 && std::abs(sabacc_drop_chance(100) - 0.08) < 1e-9);
+    const auto low = sabacc_drop_finish_odds(1), high = sabacc_drop_finish_odds(100);
+    CHECK(low[2] == 0.0 && sabacc_drop_finish_odds(20)[2] == 0.0 && high[2] > 0.2);
+    CHECK(high[1] > low[1] && high[0] < low[0]);
+    CHECK(std::abs(high[0] + high[1] + high[2] - 1.0) < 1e-9);
+    const auto count = [&](int level, int kills) {
+        std::array<int, 5> by_grade{};
+        int doubles = 0, plus_ones = 0;
+        uint64_t rng = 12345;
+        for (int i = 0; i < kills; ++i) {
+            const auto card = roll_sabacc_drop(catalog, level, rng);
+            if (!card) continue;
+            const ItemDef* def = catalog.find(card->def_id);
+            CHECK(def && def->kind == ItemKind::sabacc_card && def->offers.empty() && def->grade == card->grade);
+            CHECK(card->grade != ItemGrade::flawed);
+            ++by_grade[size_t(card->grade)];
+            doubles += card->def_id.starts_with("sabacc_double_");
+            plus_ones += card->def_id.starts_with("sabacc_plus_1_");
+        }
+        return std::tuple{by_grade, doubles, plus_ones};
+    };
+    const auto [none, d0, p0] = count(0, 5000);
+    CHECK(none[1] + none[2] + none[3] == 0);
+    const auto [lows, d1, p1] = count(5, 100000);
+    const auto [highs, d2, p2] = count(95, 100000);
+    const int low_total = lows[1] + lows[2] + lows[3], high_total = highs[1] + highs[2] + highs[3];
+    CHECK(low_total > 1600 && low_total < 3000);    // ~2.2%
+    CHECK(high_total > 6800 && high_total < 8800);  // ~7.7%
+    CHECK(lows[3] == 0 && highs[3] > lows[3] && highs[2] > 3 * lows[2]);
+    CHECK(p2 > d2);  // the gold cards are rarer
+}
+
 } // namespace
 
 int main() {
     test_catalog_junk_and_supplies();
     test_tatooine_loot_tables();
     test_loot_marks();
+    test_sabacc_drops();
     test_hub_data_names_known_items();
     test_corpse_loot_vendor_and_credit_persistence();
     return swbfo::test::finish("loot_test");

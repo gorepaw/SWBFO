@@ -39,7 +39,7 @@ std::string join_ids(const std::vector<std::string>& ids) {
 }
 
 net::SabaccCardState card_state(const SabaccCard& card, int counted, bool from_hand) {
-    return {uint8_t(card.type), int8_t(card.value), int8_t(counted), from_hand};
+    return {uint8_t(card.type), int8_t(card.value), int8_t(counted), from_hand, card.grade};
 }
 
 bool is_stake(int64_t credits) {
@@ -95,6 +95,7 @@ void GameServer::handle_sabacc_request(Client& client, const net::ServiceRequest
                 return std::nullopt;
             }
             cards.push_back(*card);
+            cards.back().grade = uint8_t(def->grade.value_or(ItemGrade::flawed));
         }
         return cards;
     };

@@ -864,6 +864,10 @@ struct SabaccCardState {
     int8_t value = 0;      // the card's own (table 1-12, side 1-7)
     int8_t counted = 0;    // what it counts for on a board (signed)
     bool from_hand = false;
+    // Its item's grade (0 Flawed ... 3 Exceptional: plain, silver, gold,
+    // rainbow). Sent in from_hand's byte (bit 0, the grade above it), so
+    // a client that doesn't know it still reads from_hand.
+    uint8_t grade = 0;
 
     friend bool operator==(const SabaccCardState&, const SabaccCardState&) = default;
 };

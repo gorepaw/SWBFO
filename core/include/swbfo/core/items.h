@@ -493,6 +493,23 @@ bool is_smith_gear(const ItemDef& def);
 // city's blueprint and what one teaches (of the smiths' gear, the basics and
 // what no crafter makes, like the Katarn).
 bool gear_vendor_sells(const ItemDef& def);
+// A Sabacc card's finer copies (docs/SABACC.md). Each card in the catalog
+// is Flawed (white): those are sold and given. The catalog makes three
+// copies of each, "<id>_silvered" (Standard, green), "<id>_gilded" (Fine,
+// blue) and "<id>_prismatic" (Exceptional, purple), that play the same but
+// shine silver, gold or rainbow at the table. No one sells them: the open
+// world's outlaws and troopers drop them (roll_sabacc_drop, loot.h).
+struct SabaccFinish {
+    ItemGrade grade;
+    std::string_view suffix;  // its id's: "silvered"
+    std::string_view name;    // before the card's name: "Silvered"
+    std::string_view look;    // its description's: "shines silver"
+};
+inline constexpr std::array<SabaccFinish, 3> sabacc_finishes{{
+    {ItemGrade::standard, "silvered", "Silvered", "shines silver"},
+    {ItemGrade::fine, "gilded", "Gilded", "shines gold"},
+    {ItemGrade::exceptional, "prismatic", "Prismatic", "shimmers in every colour"},
+}};
 // The offer a quartermaster of `town` makes for a Sabacc card (its town
 // key, as net::Quartermaster::town has it); null if it doesn't sell it.
 const ItemDef::Offer* find_offer(const ItemDef& def, std::string_view town);

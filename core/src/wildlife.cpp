@@ -1211,6 +1211,12 @@ std::string WorldPopulation::loot_table_for(uint32_t entity) const {
                   : spawns_.creatures[creatures_[index].archetype].loot_table;
 }
 
+int WorldPopulation::bandit_level(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    if (it == by_entity_.end() || !it->second.first) return 0;
+    return std::max(1, spawns_.bandits[bandits_[it->second.second].archetype].level);
+}
+
 KillTags WorldPopulation::kill_tags(uint32_t entity) const {
     if (const auto den = lair_by_entity_.find(entity); den != lair_by_entity_.end()) {
         const LairState& lair = lair_states_[den->second];

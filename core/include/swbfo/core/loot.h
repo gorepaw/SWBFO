@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -43,6 +44,22 @@ struct RolledLoot {
     int64_t credits = 0;
     std::vector<RolledLootItem> items;
 };
+
+// Sabacc cards from the open world (docs/SABACC.md): a humanoid foe's (an
+// outlaw's or trooper's, not a creature's) kill may drop a card's finer
+// copy (sabacc_finishes: Silvered, Gilded, Prismatic), more often and finer
+// the higher its level. ASSUMPTIONs, to tune in play: 2% a kill at level 1
+// to 8% at sabacc_drop_top_level; Gilded 10% of them at level 1 to about
+// 40% at the top, Prismatic none below level 20 to about 27% at the top,
+// the rest Silvered. Which card: any, the dearer ones (the gold cards)
+// rarer, by 1 / sqrt(its CostCredits).
+inline constexpr int sabacc_drop_top_level = 100;
+double sabacc_drop_chance(int level);
+// The odds of each finish (sabacc_finishes' order) for a foe of `level`, summing to 1.
+std::array<double, 3> sabacc_drop_finish_odds(int level);
+// A kill's card, if one drops: one roll for the chance, then two for the
+// finish and the card. Nothing for level 0 (not a humanoid foe).
+std::optional<RolledLootItem> roll_sabacc_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state);
 
 class LootTableSet {
 public:

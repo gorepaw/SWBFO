@@ -231,7 +231,7 @@ public:
     // stake, opponent, you, turn, phase, set_number, sets_to_win, set_end,
     // set_winner, winner, played, boards: [[card], [card]], totals, standing,
     // tiebreaker, sets, hand: [card], their_hand, turn_left, payout, stakes};
-    // a card is {type, kind, value, counted, from_hand, label, choices}.
+    // a card is {type, kind, value, counted, from_hand, grade, label, choices}.
     godot::Dictionary get_sabacc() const;
     // Stage 12: the specialist and companion professions. `action` is a
     // net::SpecialistRequest::Action; see core/include/swbfo/core/net/protocol.h.

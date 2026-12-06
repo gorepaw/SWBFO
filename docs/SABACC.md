@@ -66,13 +66,33 @@ Every card on the board takes one of the nine slots.
 
 `Kind = sabacc_card` items with `Card = plus 3` etc.
 (`game/items/sabacc_cards.ini`, included by the catalog). They go in the
-bank, the bazaar and the inventory's Misc tab like any item. Gear vendors
-never sell them.
+bank, the bazaar and the inventory's own Sabacc tab like any item. Gear
+vendors never sell them.
+
+**Grades (the user's decision, 2026-12-05).** Every card the catalog lists
+is **Flawed** (white): those are the ones sold and given. The catalog makes
+three finer copies of each (`sabacc_finishes`, items.h), which play exactly
+the same and only look finer at the table:
+
+| Copy | Id | Grade | At the table |
+|---|---|---|---|
+| Silvered | `<id>_silvered` | Standard (green) | a silver sweep and edge |
+| Gilded | `<id>_gilded` | Fine (blue) | a gold sweep and edge, glints |
+| Prismatic | `<id>_prismatic` | Exceptional (purple) | every colour, turning |
+
+No one sells them: they're **open-world drops from outlaws and troopers**
+(not creatures), more often and finer the higher the foe
+(`roll_sabacc_drop`, loot.h): 2% of kills at level 1 up to 8% at level
+100; Gilded 10% of those at level 1 to about 40% at the top; Prismatic
+none below level 20, about 27% at the top; the rest Silvered. The gold
+cards drop less than the plain ones (by 1 / sqrt of their price). The
+house plays a copy of your deck, shine and all.
 
 **Where they come from:**
 - **The tutorial:** `sabacc_first_hand` (level 1, Getting Started: `game/hubs/starter/mos_eisley.ini`).
   Vekk Lohran, the dealer by the Lucky Despot's table, has you play a
   practice hand and gives the **starter deck** (+1..+5, -1..-5).
+- **Outlaws and troopers** in the open world: the finer copies only (above).
 - **Reputation vendors, scattered:** each `[sabacc_offer]` makes a city's
   quartermaster (or a guild faction's: Jabba, Swoop Racers, CorSec, RSF)
   sell a few cards at a standing with it. Each card is sold by two or three

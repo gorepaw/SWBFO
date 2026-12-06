@@ -55,8 +55,13 @@ const CATEGORIES := [
 	["deflector_shield", "Shields"],
 	["ammo", "Ammo"],
 	["clothing", "Clothing"],
+	["vehicle", "Mounts"],
+	["sabacc_card", "Sabacc"],
 	["misc", "Junk/Med"],
 ]
+# Always at the top of every list it's in, whatever the sort: the Rescue
+# Beacon everyone carries (the way home when you're stuck).
+const PINNED := ["rescue_beacon"]
 
 var species := "human"
 var gender := "male"
@@ -492,11 +497,14 @@ func _paint_inventory(box: Rect2) -> void:
 	var y := box.position.y + 10 * u
 	var cx := x
 	var row_w := box.size.x - 20 * u
-	var cat_bw := maxf(48.0 * u, (row_w - float(CATEGORIES.size() - 1) * 3.0 * u) / float(CATEGORIES.size()))
-	for cat: Array in CATEGORIES:
-		button(Rect2(cx, y, cat_bw, 24 * u), cat[1], "icat:" + cat[0], _category == cat[0])
-		cx += cat_bw + 3 * u
-	y += 30 * u
+	# The categories in two rows (one doesn't have the room for them all).
+	var per_row := ceili(CATEGORIES.size() / 2.0)
+	var cat_bw := (row_w - float(per_row - 1) * 3.0 * u) / float(per_row)
+	for i in CATEGORIES.size():
+		var cat: Array = CATEGORIES[i]
+		button(Rect2(x + (i % per_row) * (cat_bw + 3 * u), y + (i / per_row) * 24 * u, cat_bw, 22 * u),
+				cat[1], "icat:" + cat[0], _category == cat[0])
+	y += 50 * u
 	cx = x
 	for s_entry: Array in [["name", "Name"], ["kind", "Kind"], ["slot", "Slot"], ["grade", "Grade"]]:
 		var bw := 82.0 * u
@@ -518,7 +526,7 @@ func _paint_inventory(box: Rect2) -> void:
 				and not str(inst.get("custom_name", "")).to_lower().contains(needle):
 			continue
 		if _category == "misc":
-			if k != "junk" and k != "supply" and k != "quest" and k != "sabacc_card":
+			if k != "junk" and k != "supply" and k != "quest":
 				continue
 		elif _category == "clothing":
 			if k != "clothing" and k != "bodysuit":  # (bodysuits with the clothes)
@@ -530,6 +538,9 @@ func _paint_inventory(box: Rect2) -> void:
 	_filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var da: Dictionary = _def_by_id.get(str(a.get("def_id", "")), {})
 		var db: Dictionary = _def_by_id.get(str(b.get("def_id", "")), {})
+		var pa := str(a.get("def_id", "")) in PINNED
+		if pa != (str(b.get("def_id", "")) in PINNED):
+			return pa
 		match _sort_by:
 			"kind": return str(da.get("kind", "")) < str(db.get("kind", ""))
 			"slot": return str(da.get("slot", "")) < str(db.get("slot", ""))

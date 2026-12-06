@@ -1684,7 +1684,7 @@ struct Encoder {
             out.put(cards[i].type);
             out.put(cards[i].value);
             out.put(cards[i].counted);
-            out.put(uint8_t(cards[i].from_hand));
+            out.put(uint8_t(uint8_t(cards[i].from_hand) | (std::min<uint8_t>(cards[i].grade, 7) << 1)));
         }
     }
     void operator()(const SabaccSync& m) {
@@ -2517,7 +2517,9 @@ Message decode(std::span<const uint8_t> packet) {
                 c.type = in.get<uint8_t>();
                 c.value = in.get<int8_t>();
                 c.counted = in.get<int8_t>();
-                c.from_hand = in.get<uint8_t>() != 0;
+                const uint8_t bits = in.get<uint8_t>();
+                c.from_hand = (bits & 1) != 0;
+                c.grade = uint8_t(bits >> 1);
             }
             return cards;
         };

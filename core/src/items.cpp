@@ -1334,6 +1334,28 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             item.offers.push_back({town, *rank, cost});
         }
     }
+    // Sabacc cards are Flawed, and each has its finer copies (sabacc_finishes),
+    // made after the offers so no quartermaster sells them.
+    for (size_t i = 0, cards_end = items_.size(); i < cards_end; ++i) {
+        if (items_[i].kind != ItemKind::sabacc_card || items_[i].grade) continue;
+        items_[i].grade = ItemGrade::flawed;
+        const ItemDef base = items_[i];
+        for (const SabaccFinish& finish : sabacc_finishes) {
+            ItemDef copy = base;
+            copy.id = std::format("{}_{}", base.id, finish.suffix);
+            copy.display_name = std::format("{} {}", finish.name, base.display_name);
+            copy.description = std::format("{}{}{} at the table; it plays like any other.", base.description,
+                                           base.description.empty() ? "Its face " : " Its face ", finish.look);
+            copy.grade = finish.grade;
+            copy.offers.clear();
+            if (index_.contains(copy.id)) {
+                throw std::runtime_error(where + ": " + copy.id + " is a Sabacc card's " + std::string(finish.name) +
+                                         " copy, made by the catalog: no item of its own may take that Id");
+            }
+            index_[copy.id] = items_.size();
+            items_.push_back(std::move(copy));
+        }
+    }
     for (const ItemDef& def : items_) {
         if (!def.hit_effect.empty() && hit_effect(def.hit_effect) == nullptr) {
             throw std::runtime_error(where + ": " + def.id + " has OnHit = " + def.hit_effect + ", no [hit_effect] of that Id");

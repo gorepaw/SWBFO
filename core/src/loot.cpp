@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <sstream>
 #include <stdexcept>
 
@@ -58,6 +59,45 @@ const LootEntry* pick_weighted(const std::vector<LootEntry>& pool, uint64_t& rng
 }
 
 } // namespace
+
+double sabacc_drop_chance(int level) {
+    if (level <= 0) return 0.0;
+    const double t = std::clamp(double(level - 1) / double(sabacc_drop_top_level - 1), 0.0, 1.0);
+    return 0.02 + 0.06 * t;
+}
+
+std::array<double, 3> sabacc_drop_finish_odds(int level) {
+    const double t = std::clamp(double(std::max(level, 1) - 1) / double(sabacc_drop_top_level - 1), 0.0, 1.0);
+    const double gilded = 10.0 + 35.0 * t;
+    const double prismatic = 30.0 * std::max(0.0, t - 0.2) / 0.8;
+    const double silvered = std::max(0.0, 100.0 - gilded - prismatic);
+    const double total = silvered + gilded + prismatic;
+    return {silvered / total, gilded / total, prismatic / total};
+}
+
+std::optional<RolledLootItem> roll_sabacc_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state) {
+    if (level <= 0 || next_unit(rng_state) >= sabacc_drop_chance(level)) return std::nullopt;
+    const std::array<double, 3> odds = sabacc_drop_finish_odds(level);
+    double r = next_unit(rng_state);
+    size_t finish = odds.size() - 1;
+    for (size_t f = 0; f < odds.size(); ++f) {
+        if (r < odds[f]) {
+            finish = f;
+            break;
+        }
+        r -= odds[f];
+    }
+    const ItemGrade grade = sabacc_finishes[finish].grade;
+    std::vector<LootEntry> pool;
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind == ItemKind::sabacc_card && def.grade == grade && def.offers.empty()) {
+            pool.push_back({def.id, 1.0 / std::sqrt(double(std::max<int64_t>(1, def.cost_credits)))});
+        }
+    }
+    const LootEntry* e = pick_weighted(pool, rng_state);
+    if (e == nullptr) return std::nullopt;
+    return RolledLootItem{e->item_id, grade, 0};
+}
 
 void LootTableSet::load(const std::filesystem::path& ini_path) {
     tables_.clear();

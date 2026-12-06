@@ -44,6 +44,9 @@ enum class SabaccCardType : uint8_t {
 struct SabaccCard {
     SabaccCardType type = SabaccCardType::table;
     int value = 0;  // table 1-12; plus/minus/flip 1-7; tiebreaker 1; others 0
+    // A side card's item's grade (ItemGrade: 0 Flawed ... 3 Exceptional, its
+    // sabacc_finishes): only how it looks at the table.
+    uint8_t grade = 0;
 
     friend bool operator==(const SabaccCard&, const SabaccCard&) = default;
 };

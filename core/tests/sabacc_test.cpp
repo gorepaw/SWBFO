@@ -248,19 +248,34 @@ void test_tables() {
     catalog.load(root / "game" / "items" / "swg_catalog.ini");
     ProfessionBook book;
     book.load(root / "game" / "professions" / "professions.ini");
-    // The cards are items: the catalog has them all, sold by a few
-    // quartermasters each (none sells them all), never by gear vendors.
+    // The cards are items: the catalog has them all, Flawed, sold by a few
+    // quartermasters each (none sells them all), never by gear vendors; and
+    // each has a Silvered, Gilded and Prismatic copy that no one sells.
     int cards = 0;
+    std::map<ItemGrade, int> finer;
     std::map<std::string, int> sold_by;
     for (const ItemDef& def : catalog.all()) {
         if (def.kind != ItemKind::sabacc_card) continue;
-        ++cards;
         CHECK(sabacc_card_from_spec(def.sabacc_card).has_value());
-        CHECK(!def.offers.empty() && def.offers.size() <= 3);
         CHECK(!gear_vendor_sells(def));
+        CHECK(def.grade.has_value());
+        if (def.grade != ItemGrade::flawed) {
+            ++finer[*def.grade];
+            CHECK(def.offers.empty());
+            continue;
+        }
+        ++cards;
+        CHECK(!def.offers.empty() && def.offers.size() <= 3);
         for (const ItemDef::Offer& o : def.offers) ++sold_by[o.town];
     }
     CHECK(cards == 27);
+    CHECK(finer[ItemGrade::standard] == 27 && finer[ItemGrade::fine] == 27 && finer[ItemGrade::exceptional] == 27);
+    {
+        const ItemDef* prismatic = catalog.find("sabacc_double_prismatic");
+        CHECK(prismatic != nullptr && prismatic->display_name == "Prismatic Sabacc Card: Double" &&
+              prismatic->sabacc_card == "double" && prismatic->grade == ItemGrade::exceptional);
+        CHECK(catalog.find("sabacc_plus_3_silvered") && catalog.find("sabacc_plus_3_gilded"));
+    }
     for (const auto& [town, count] : sold_by) CHECK(count <= 4);
     CHECK(find_offer(*catalog.find("sabacc_double"), "group:jabba") != nullptr);
     CHECK(find_offer(*catalog.find("sabacc_double"), "theed") == nullptr);
@@ -271,6 +286,9 @@ void test_tables() {
                              "sabacc_minus_1", "sabacc_minus_2", "sabacc_minus_3", "sabacc_minus_4", "sabacc_minus_5"};
     std::string deck;
     for (const char* id : starter) deck += std::string(deck.empty() ? "" : ",") + id;
+    // Mark plays the same cards' Prismatic copies: they shine, and play the same.
+    std::string prismatic_deck;
+    for (const char* id : starter) prismatic_deck += std::string(prismatic_deck.empty() ? "" : ",") + id + "_prismatic";
     {
         SqliteCharacterStore store(db_path);
         net::LoopbackHub links;
@@ -325,6 +343,11 @@ void test_tables() {
         CHECK(a_char != 0 && b_char != 0);
         for (const uint64_t ch : {a_char, b_char}) {
             for (const char* id : starter) store.grant_item({0, ch, id, ItemGrade::standard, "", "{}", 1});
+            if (ch == b_char) {
+                for (const char* id : starter) {
+                    store.grant_item({0, ch, std::string(id) + "_prismatic", ItemGrade::standard, "", "{}", 1});
+                }
+            }
             store.update_economy(ch, 1000, 0, 0, 0);
         }
         GameClient a(a_link, world, ClientConfig{.server = server_ep, .name = "Sharper"});
@@ -346,7 +369,7 @@ void test_tables() {
         run(0.3);
         CHECK(a.sabacc().deck.empty());
         a.service(R::sabacc_deck, deck, 0, 0);
-        b.service(R::sabacc_deck, deck, 0, 0);
+        b.service(R::sabacc_deck, prismatic_deck, 0, 0);
         run(0.3);
         CHECK(a.sabacc().deck.size() == 10 && store.get_extra(a_char, "sabacc_deck") == deck);
 
@@ -379,6 +402,9 @@ void test_tables() {
         CHECK(a.sabacc().game != 0 && a.sabacc().game == b.sabacc().game && !a.sabacc().house);
         CHECK(a.sabacc().opponent == "Mark" && b.sabacc().opponent == "Sharper");
         CHECK(a.player_status().credits == a0 - 40 && b.player_status().credits == b0 - 40);
+        CHECK(a.sabacc().hand.size() == 4 && b.sabacc().hand.size() == 4);
+        for (const net::SabaccCardState& card : a.sabacc().hand) CHECK(card.grade == 0 && card.from_hand);
+        for (const net::SabaccCardState& card : b.sabacc().hand) CHECK(card.grade == 3 && card.from_hand);
         CHECK(until([&] { return a.sabacc().game == 0 && b.sabacc().game == 0; }, 900));
         CHECK(a.player_status().credits + b.player_status().credits == a0 + b0);  // nothing made or lost
 
