@@ -2042,10 +2042,24 @@ godot::Array SwbfoClient::take_shots() {
         const bool riding = client()->predicted().vehicle >= 0;
         for (const core::Shot& shot : client()->take_shots()) {
             const core::WeaponDef* weapon = core::weapon_in_slot(own, shot.weapon);
-            const bool cone = weapon != nullptr && weapon->projectile == core::Projectile::cone;
-            if (weapon == nullptr || (weapon->projectile != core::Projectile::bolt &&
-                                      weapon->projectile != core::Projectile::melee && !cone)) {
-                continue;  // drawn from the server's snapshots
+            if (weapon == nullptr) {
+                continue;
+            }
+            const bool cone = weapon->projectile == core::Projectile::cone;
+            if (weapon->projectile != core::Projectile::bolt && weapon->projectile != core::Projectile::melee && !cone) {
+                // A missile or grenade is drawn from the server's snapshots, but
+                // its soldier throws or fires now, as it's predicted, not a ping later.
+                godot::Dictionary entry;
+                entry["origin"] = to_godot(shot.origin);
+                entry["directions"] = godot::Array();
+                entry["weapon"] = int64_t(shot.weapon);
+                entry["riding"] = riding;
+                entry["projectile"] = weapon->projectile == core::Projectile::missile ? "missile" : "grenade";
+                entry["drawn"] = false;
+                entry["archetype"] = godot::String::utf8(weapon->archetype.c_str());
+                entry["held_model"] = godot::String::utf8(weapon->model.c_str());
+                out.push_back(entry);
+                continue;
             }
             godot::Dictionary entry;
             entry["origin"] = to_godot(shot.origin);

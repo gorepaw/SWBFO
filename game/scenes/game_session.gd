@@ -2097,12 +2097,14 @@ func _update_bolts(delta: float) -> void:
 		# soldier's, hidden in its seat.
 		var riding := bool(shot.get("riding", false))
 		if own_soldier != null and not riding:
-			if int(shot["weapon"]) >= 2:
+			if str(shot.get("projectile", "")) == "grenade" or int(shot["weapon"]) >= 2:
 				own_soldier.throw(str(shot.get("archetype", "")), str(shot.get("held_model", "")))
 			else:
 				own_soldier.fire()
 				_kick(int(shot["weapon"]))
 			offset = own_soldier.muzzle() - origin
+		if not bool(shot.get("drawn", true)):
+			continue  # a missile or grenade: drawn (and heard) from the server's snapshots
 		if str(shot.get("projectile", "")) == "melee":
 			if _audio != null:
 				_audio.play_2d(str(shot.get("fire_sound", "")))
