@@ -2,10 +2,12 @@
 # 1. The roster loads through SwbfoCharacterStore (31 professions; weapon and
 #    armor ones and the rest with their perks, in words; the
 #    level curve and the perk cap), and the planner draws what's known
-#    against the cap, and a trainer's screen its perks and their buttons.
+#    against the cap on its Perks tab, and a trainer's screen its perks and
+#    their buttons.
 # 2. A live Mos Eisley session: the planner opens with the client's
 #    professions.
-# Pass a path as the first user argument to save a screenshot of the planner.
+# Pass a path as the first user argument to save a screenshot of the planner
+# (and of its Perks tab, beside it with "_perks" added).
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -102,11 +104,30 @@ func _process(_delta: float) -> bool:
 	_phase_frames += 1
 	match _phase:
 		"screen":
+			if _phase_frames == 2:  # the trainer has drawn: out of the planner's way for the shot
+				for child in root.get_children():
+					if child is TrainerScreen:
+						child.visible = false
 			if _phase_frames < 4:
 				return false
 			if _shot != "":
 				root.get_texture().get_image().save_png(_shot)
 				print("wrote ", _shot)
+			# The Perks tab, with a pool nearly full: a perk from each of eight
+			# non-combat professions next to the combat ones.
+			for p: Dictionary in _screen.professions.filter(func(p: Dictionary) -> bool:
+					return str(p.get("pool", "")) == "noncombat" and not (p.get("perks", []) as Array).is_empty()).slice(0, 8):
+				_screen.known[str(p["id"])] = [str(p["perks"][0]["id"])]
+			assert(_screen._learned().size() == 13, "known: %s" % [_screen._learned()])
+			_screen._on_click("tab:perks", Vector2.ZERO)
+			_next("perks")
+		"perks":
+			if _phase_frames < 4:
+				return false
+			if _shot != "":
+				var perks_shot := _shot.get_basename() + "_perks." + _shot.get_extension()
+				root.get_texture().get_image().save_png(perks_shot)
+				print("wrote ", perks_shot)
 			_screen.queue_free()
 			for child in root.get_children():
 				if child is TrainerScreen:

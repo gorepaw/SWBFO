@@ -3,7 +3,7 @@
 # earns it more, and what it teaches: its perks (an A or a B at each tier: 5
 # or 1, then 25/45/65/85). What a character knows works in every loadout;
 # they may know at most `cap` perks in each pool, learned and given up at
-# trainers. `professions` are SwbfoCharacterStore.get_professions()'s;
+# trainers; the Perks tab lists what they know against that cap. `professions` are SwbfoCharacterStore.get_professions()'s;
 # `progress` is id -> experience and `known` id -> the perks learned
 # (SwbfoClient.get_professions()).
 extends "res://ui/bf2_screen.gd"
@@ -21,8 +21,10 @@ const TABS := [
 	["crafting", "Crafting", ["crafting"]],
 	["specialist", "Specialists", ["specialist"]],
 	["companion", "Companions", ["companion"]],
+	["perks", "Perks", []],
 ]
-const ROWS := 9
+const ROWS := 11
+const FULL_COLOR := Color(0.95, 0.55, 0.35)
 
 var professions: Array = []
 var progress: Dictionary = {}
@@ -34,12 +36,16 @@ var _tab := "combat"
 var _selected := 0
 var _scroll := 0
 var _detail_scroll := 0
+var _combat_scroll := 0      # the Perks tab's two columns
+var _noncombat_scroll := 0
 
 
 func open_screen() -> void:
 	_selected = 0
 	_scroll = 0
 	_detail_scroll = 0
+	_combat_scroll = 0
+	_noncombat_scroll = 0
 	visible = true
 	queue_redraw()
 
@@ -69,7 +75,8 @@ func _profession(id: String) -> Dictionary:
 	return {}
 
 
-# What a character knows, in order: [{name, profession, pool}].
+# What a character knows, in order: [{name, profession, pool, level,
+# description, waits}].
 func _learned() -> Array:
 	var out: Array = []
 	for p: Dictionary in professions:
@@ -78,7 +85,9 @@ func _learned() -> Array:
 		for perk: Dictionary in p.get("perks", []):
 			if str(perk.get("id", "")) in mine:
 				out.append({"name": str(perk.get("name", "")), "profession": str(p.get("name", id)),
-						"pool": str(p.get("pool", "combat"))})
+						"pool": str(p.get("pool", "combat")), "level": int(perk.get("level", 0)),
+						"description": str(perk.get("description", "")),
+						"waits": str(perk.get("needs", "")) != ""})
 	return out
 
 
@@ -102,7 +111,10 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,
 			MOUSE_BUTTON_WHEEL_DOWN]:
 		var step := -1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1
-		if _region_at(event.position).begins_with("row:") or event.position.x < size.x * 0.4:
+		if _tab == "perks":
+			var column := "_combat_scroll" if event.position.x < size.x * 0.5 else "_noncombat_scroll"
+			set(column, maxi(0, int(get(column)) + step))  # held in range when painted
+		elif _region_at(event.position).begins_with("row:") or event.position.x < size.x * 0.4:
 			_scroll = clampi(_scroll + step, 0, maxi(0, _list().size() - ROWS))
 		else:
 			_detail_scroll = maxi(0, _detail_scroll + step)
@@ -131,11 +143,13 @@ func _paint() -> void:
 		tab_x += w + 6 * u
 	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
 	y += 40 * u
+	if _tab == "perks":
+		_paint_perks(Rect2(x, y, box.size.x - 36 * u, box.end.y - y - 14 * u))
+		return
 
 	var list := _list()
 	_selected = clampi(_selected, 0, maxi(0, list.size() - 1))
-	var known_h := 92.0 * u
-	var list_rect := Rect2(x, y, 260 * u, box.end.y - y - known_h - 26 * u)
+	var list_rect := Rect2(x, y, 260 * u, box.end.y - y - 14 * u)
 	draw_rect(list_rect, Color(0.04, 0.06, 0.09, 0.6))
 	var row_h := (list_rect.size.y - 8 * u) / ROWS
 	var overflow := list.size() > ROWS
@@ -168,7 +182,6 @@ func _paint() -> void:
 	var detail := Rect2(list_rect.end.x + 16 * u, y, box.end.x - list_rect.end.x - 34 * u, list_rect.size.y)
 	if not list.is_empty():
 		_paint_detail(list[_selected], detail)
-	_paint_known(Rect2(x, list_rect.end.y + 12 * u, box.size.x - 36 * u, known_h))
 
 
 func _paint_detail(p: Dictionary, rect: Rect2) -> void:
@@ -233,37 +246,66 @@ func _paint_detail(p: Dictionary, rect: Rect2) -> void:
 		y += line_h
 
 
-# What the character knows, against the cap.
-func _paint_known(rect: Rect2) -> void:
+# The Perks tab: what the character knows, a column for each pool against
+# the cap, and how perks are learned below them.
+func _paint_perks(rect: Rect2) -> void:
+	var learned := _learned()
+	var hint_h := 24.0 * u
+	var gap := 16.0 * u
+	var w := (rect.size.x - gap) * 0.5
+	var h := rect.size.y - hint_h
+	_paint_pool(learned, "combat", Rect2(rect.position, Vector2(w, h)), "_combat_scroll")
+	_paint_pool(learned, "noncombat", Rect2(rect.position.x + w + gap, rect.position.y, w, h), "_noncombat_scroll")
+	var hint := "Learned and given up at trainers; giving up is free, and so is learning again."
+	if learned.is_empty():
+		hint = "Nothing yet: a trainer teaches what your levels have earned. Giving up is free, and so is learning again."
+	text("gamefont_tiny", fit_text("gamefont_tiny", hint, rect.size.x), Vector2(rect.get_center().x, rect.end.y - 16 * u),
+			"Center", DIM)
+
+
+# One pool's column: its count against the cap, then each perk known (its
+# name, profession and level, and what it does), then how many are open.
+func _paint_pool(learned: Array, pool: String, rect: Rect2, property: String) -> void:
 	draw_rect(rect, Color(0.04, 0.06, 0.09, 0.6))
+	var mine := learned.filter(func(l: Dictionary) -> bool: return str(l.get("pool", "combat")) == pool)
 	var x := rect.position.x + 10 * u
 	var y := rect.position.y + 8 * u
-	var learned := _learned()
-	var kx := x
-	for pool: String in ["combat", "noncombat"]:
-		var n := 0
-		for l: Dictionary in learned:
-			if str(l.get("pool", "combat")) == pool:
-				n += 1
-		text("gamefont_small", "%s  %d / %d" % ["Combat" if pool == "combat" else "Non-combat", n, cap],
-				Vector2(kx, y), "Left", ACCENT if n < cap else Color(0.95, 0.55, 0.35))
-		kx += 200 * u
-	text("gamefont_tiny", "Learned and given up at trainers; giving up is free, and so is learning again.",
-			Vector2(rect.end.x - 10 * u, y + 3 * u), "Right", DIM)
-	y += 28 * u
-	if learned.is_empty():
-		text("gamefont_tiny", "Nothing yet: a trainer teaches what your levels have earned.", Vector2(x, y + 6 * u),
-				"Left", DIM)
-		return
-	var columns := 5
-	var w := (rect.size.x - 20 * u) / columns
-	for i in mini(learned.size(), columns * 2):
-		var cell := Vector2(x + (i % columns) * w, y + (i / columns) * 22 * u)
-		var entry: Dictionary = learned[i]
-		text("gamefont_tiny", "%s (%s)" % [entry["name"], entry["profession"]], cell, "Left", TEXT)
-	if learned.size() > columns * 2:
-		text("gamefont_tiny", "+%d more" % (learned.size() - columns * 2), Vector2(rect.end.x - 10 * u, y + 22 * u),
-				"Right", DIM)
+	var width := rect.size.x - 20 * u
+	var full := mine.size() >= cap
+	text("gamefont_small", "%s  %d / %d" % ["Combat" if pool == "combat" else "Non-combat", mine.size(), cap],
+			Vector2(x, y), "Left", FULL_COLOR if full else ACCENT)
+	y += 30 * u
+	var lines: Array = []  # [left, color, right, indent]
+	for entry: Dictionary in mine:
+		var waits: bool = entry["waits"]
+		lines.append([str(entry["name"]) + ("   (not working yet)" if waits else ""), WAIT_COLOR if waits else TEXT,
+				"%s  Lv %d" % [entry["profession"], int(entry["level"])], 0.0])
+		for l in wrap_lines("gamefont_tiny", str(entry["description"]), width - 30 * u):
+			lines.append([l, DIM, "", 14.0 * u])
+		lines.append(["", TEXT, "", 0.0])
+	if full:
+		lines.append(["Full: give one up at a trainer to learn another.", FULL_COLOR, "", 0.0])
+	else:
+		var open := cap - mine.size()
+		lines.append(["%d slot%s open" % [open, "" if open == 1 else "s"], LOCKED_COLOR, "", 0.0])
+	var line_h: float = art.line_height("gamefont_tiny", u) + 2 * u
+	var room := int((rect.end.y - 8 * u - y) / line_h)
+	set(property, clampi(int(get(property)), 0, maxi(0, lines.size() - room)))
+	var first := int(get(property))
+	scrollbar(Rect2(rect.end.x - 10 * u, y, 7 * u, room * line_h), property, room, lines.size())
+	var inner := width - (14.0 * u if lines.size() > room else 0.0)
+	for i in range(first, mini(lines.size(), first + room)):
+		var line: Array = lines[i]
+		var right: String = line[2]
+		var right_w := 0.0
+		if right != "":
+			right = fit_text("gamefont_tiny", right, inner * 0.45)
+			right_w = art.text_width("gamefont_tiny", right, u) + 12 * u
+			text("gamefont_tiny", right, Vector2(x + inner, y), "Right", DIM)
+		var indent: float = line[3]
+		text("gamefont_tiny", fit_text("gamefont_tiny", line[0], inner - indent - right_w), Vector2(x + indent, y),
+				"Left", line[1])
+		y += line_h
 
 
 func _on_click(id: String, _at: Vector2) -> void:
@@ -274,6 +316,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_selected = 0
 		_scroll = 0
 		_detail_scroll = 0
+		_combat_scroll = 0
+		_noncombat_scroll = 0
 	elif id.begins_with("row:"):
 		_selected = int(id.substr(4))
 		_detail_scroll = 0
