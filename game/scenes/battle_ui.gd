@@ -12,6 +12,7 @@ const ScopeOverlay = preload("res://ui/scope_overlay.gd")
 const SpawnScreen = preload("res://ui/spawn_screen.gd")
 const ScoreScreen = preload("res://ui/score_screen.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
+const QuestScreen = preload("res://ui/quest_screen.gd")  # its level colors
 const BattleFlags = preload("res://rendering/battle_flags.gd")  # Stage 11: flag modes
 
 const TARGET_CONE := 0.035
@@ -661,6 +662,12 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 			# health of what you fight (aimed at, or hit in the last few seconds).
 			if str(target["name"]) != "":
 				b["player1.weapon1.target.className"] = str(target["name"])
+				# Its combat level after it, colored against yours (as quests' are).
+				var level := int(target.get("level", 0))
+				if level > 0:
+					var mine := int(client.get_player_status().get("combat_level", 1))
+					b["player1.weapon1.target.className.suffix"] = "  [Lv %d]" % level
+					b["player1.weapon1.target.className.suffixColor"] = QuestScreen.level_color(level, mine)
 			if bool(target["hostile"]) and float(target["max_health"]) > 0.0:
 				b["player1.weapon1.target.healthFraction"] = maxf(0.001,
 						clampf(float(target["health"]) / float(target["max_health"]), 0.0, 1.0))
@@ -968,7 +975,9 @@ func _aim_candidates(client: Object, team: int) -> Array:
 			continue  # (a shop's keeper is named by their shop, below)
 		var kind := int(remote.get("actor_kind", 0))
 		var friend: bool = not person and team >= 0 and client.is_allied(team, int(remote["team"]))
-		out.append({"key": "e%d" % int(remote["id"]), "name": str(remote.get("name", "")),
+		# A creature's, bandit's or lair's combat level, shown by its name (the open world's).
+		var level := int(remote.get("level", 0)) if in_world and kind in [2, 3, 5] else 0
+		out.append({"key": "e%d" % int(remote["id"]), "name": str(remote.get("name", "")), "level": level,
 				"at": (remote["position"] as Vector3) + Vector3.UP * (0.7 if kind == 2 else 1.1),
 				"team": int(remote["team"]), "friend": friend,
 				"hostile": kind >= 2 or (not person and not friend), "peaceful": person and kind < 2,

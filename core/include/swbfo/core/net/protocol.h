@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 82;
+inline constexpr uint16_t protocol_version = 83;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -334,6 +334,7 @@ struct EntityState {
     uint8_t scale = 100;      // percent of its look's size it's drawn at (a Tactical Strain companion: smaller)
     uint8_t species = 0;      // index into core::all_species() (0 = human .. 9 = ithorian)
     uint8_t gender = 0;       // 0 = male, 1 = female
+    uint8_t level = 0;        // an open-world creature's or bandit's combat level, shown by its name; 0: none
     std::string name;         // player name (empty for NPCs)
     std::string appearance;   // player customization JSON (empty for NPCs/bots)
     std::string weapon_model; // active weapon glTF (empty: use team loadout)

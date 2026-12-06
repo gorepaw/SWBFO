@@ -1899,6 +1899,9 @@ void GameServer::step() {
         if (npc.actor_kind >= 2) {
             entity.name = npc.name;
         }
+        if (npc.actor_kind == 2 || npc.actor_kind == 3 || npc.actor_kind == 5) {
+            entity.level = uint8_t(std::clamp(npc.level, 0, 255));  // what you'd fight
+        }
         if (npc.actor_kind == 3) {
             entity.weapon_model = npc.weapon_model;
             entity.anim_set = npc.anim_set;

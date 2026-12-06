@@ -1206,6 +1206,7 @@ struct Encoder {
             out.put(entity.scale);
             out.put(entity.species);
             out.put(entity.gender);
+            out.put(entity.level);
             out.put(entity.static_key);
             out.put(uint8_t(entity.has_static));
             if (entity.has_static) {
@@ -1914,6 +1915,7 @@ Message decode(std::span<const uint8_t> packet) {
             if (entity.gender > 1) {
                 throw PacketError("bad gender");
             }
+            entity.level = in.get<uint8_t>();
             entity.static_key = in.get<uint32_t>();
             entity.has_static = in.get<uint8_t>() != 0;
             if (entity.has_static) {

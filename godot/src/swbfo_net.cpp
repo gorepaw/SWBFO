@@ -103,6 +103,7 @@ void describe(godot::Dictionary& out, const core::net::EntityState& entity) {
     out["scale"] = double(entity.scale) / 100.0;  // its drawn size (a Tactical Strain companion's smaller)
     out["species"] = godot::String::utf8(core::species_def(core::Species(entity.species)).id.c_str());
     out["gender"] = godot::String::utf8(entity.gender == 1 ? "female" : "male");
+    out["level"] = int64_t(entity.level);  // an open-world foe's combat level; 0: none
     out["name"] = godot::String::utf8(entity.name.c_str());
     out["appearance"] = godot::String::utf8(entity.appearance.c_str());
     out["worn"] = godot::String::utf8(entity.worn.c_str());

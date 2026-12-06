@@ -459,11 +459,16 @@ func _model(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: V
 
 func _text(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vector2) -> void:
 	var text := ""
+	var suffix := ""  # (its own color after the text: "<event>.suffix", "<event>.suffixColor")
+	var suffix_color := color
 	var event_text := _prop(node, "EventText")
 	var event_number := _prop(node, "EventNumber")
 	var fixed := _child(node, "Text")
 	if not event_text.is_empty():
-		text = str(bindings.get(str(event_text["text"]), ""))
+		var event := str(event_text["text"])
+		text = str(bindings.get(event, ""))
+		suffix = str(bindings.get(event + ".suffix", ""))
+		suffix_color = Color(bindings.get(event + ".suffixColor", color), color.a)
 	elif not event_number.is_empty():
 		var value: Variant = bindings.get(str(event_number["text"]))
 		if value == null:
@@ -486,6 +491,16 @@ func _text(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Ve
 		scale *= float(text_scale["values"][0])
 	var align := str(_prop(node, "TextAlignment").get("text", "Left"))
 	var shadow := str(_prop(node, "TextStyle").get("text", "")) == "Shadow"
+	if suffix != "":
+		# Laid out as one line, aligned as the whole; drawn in two colors.
+		var width: float = art.text_width(font, text, scale)
+		var whole: float = width + art.text_width(font, suffix, scale)
+		var left := -whole * 0.5 if align == "Center" else (-whole if align == "Right" else 0.0)
+		_add(z, func() -> void:
+			draw_set_transform_matrix(xf)
+			art.draw_text(self, font, text, Vector2(left, 0.0), scale, "Left", color, shadow)
+			art.draw_text(self, font, suffix, Vector2(left + width, 0.0), scale, "Left", suffix_color, shadow))
+		return
 	_add(z, func() -> void:
 		draw_set_transform_matrix(xf)
 		art.draw_text(self, font, text, Vector2.ZERO, scale, align, color, shadow))
