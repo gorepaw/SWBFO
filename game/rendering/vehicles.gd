@@ -540,23 +540,40 @@ func riding(entity: int) -> Dictionary:
 	return {}
 
 
-# World position for a turret operator so their model stays visible at the gun.
+# World position for a turret operator so their model stays visible at the gun:
+# its gunner's hardpoint, else its class's RiderSeat (the exporter's copy of
+# hp_active), in the drum behind the gun. A skinned turret's hardpoints are
+# its skeleton's bones, not nodes: Mos Eisley's minigun turrets put their
+# gunner outside the wall, 1.2 m back, while they were only looked for as nodes.
 func turret_gunner_pos(entity: int, fallback_pos: Vector3, fallback_yaw: float) -> Vector3:
 	for entry: Dictionary in _nodes.values():
 		var v: Dictionary = entry.get("state", {})
 		if int(v.get("driver", 0)) == entity:
 			var node: Node3D = entry["node"]
-			var main_gunner := node.find_child("hp_main_gunner", true, false) as Node3D
-			if main_gunner != null:
-				return main_gunner.global_position
-			for hp_name: String in ["hp_active", "hp_active_01"]:
-				var hp := node.find_child(hp_name, true, false) as Node3D
+			for hp_name: String in ["hp_main_gunner", "hp_active", "hp_active_01"]:
+				var hp: Variant = _hardpoint_position(node, hp_name)
 				if hp != null:
-					var p := hp.global_position
+					var p: Vector3 = hp
 					p.y = maxf(node.global_position.y, p.y)
 					return p
+			var seat: Variant = class_of(int(entry["class"])).get("rider_seat")
+			if seat is Vector3:
+				return node.global_transform * (seat as Vector3)
 			return to_world(node.position, node.rotation.y - PI, Vector3(0.0, 0.0, -1.2))
 	return to_world(fallback_pos, fallback_yaw, Vector3(0.0, 0.0, -1.2))
+
+
+# Where a model's hardpoint is in the world (a plain node, or a bone of a
+# skinned model's skeleton), or null if it has none by that name.
+func _hardpoint_position(root: Node3D, hp_name: String) -> Variant:
+	var found := root.find_child(hp_name, true, false) as Node3D
+	if found != null:
+		return found.global_position
+	for skeleton: Skeleton3D in root.find_children("*", "Skeleton3D", true, false):
+		var bone := skeleton.find_bone(hp_name)
+		if bone >= 0:
+			return skeleton.global_transform * skeleton.get_bone_global_pose(bone).origin
+	return null
 
 
 # The seat a soldier of `team` would get in the nearest vehicle within reach
