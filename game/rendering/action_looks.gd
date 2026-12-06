@@ -23,7 +23,7 @@ var actions := {}            # the last update's: entity -> its FieldAction (get
 var _looks := {}             # action id -> {"animation", "effect", "at"}
 var _cefs := {}              # effect -> its .cef.json, parsed ({}: not exported)
 var _seen := {}              # entity -> "<action>:<serial>" played last
-var _playing: Array = []     # {"node", "entity", "key", "follow", "stop", "free"}
+var _playing: Array = []     # {"node", "entity", "key", "follow", "lift", "stop", "free"}
 var _root: Node3D
 var _clock := 0.0
 
@@ -100,11 +100,11 @@ func update(field_actions: Dictionary, positions: Dictionary, camera_pos: Vector
 			p["free"] = maxf(float(p["free"]), float(p["stop"]) + float(p["linger"]))
 		var follow := int(p["follow"])
 		if follow != 0 and positions.has(follow):
-			node.global_position = (positions[follow] as Vector3) + Vector3.UP * BODY_HEIGHT
+			node.global_position = (positions[follow] as Vector3) + Vector3.UP * float(p["lift"])
 		if _clock >= float(p["stop"]):
 			for child: Node in node.get_children():
-				if child is CPUParticles3D:
-					(child as CPUParticles3D).emitting = false
+				if SwgParticles.is_emitter(child):
+					child.set("emitting", false)
 		if _clock >= float(p["free"]):
 			node.queue_free()
 			_playing.remove_at(i)
@@ -116,10 +116,13 @@ func _play(entity: int, a: Dictionary, key: String, positions: Dictionary, camer
 	var effect := str(look.get("effect", ""))
 	if effect == "":
 		return
-	# Where: on its user, on whom it's aimed at, or where.
+	# Where: on its user (at their feet), on whom it's aimed at, or where.
 	var follow := entity
+	var lift := BODY_HEIGHT
 	var at: Vector3 = a.get("position", Vector3.ZERO)
 	match str(look.get("at", "self")):
+		"feet":
+			lift = 0.0
 		"target":
 			var target := int(a.get("target", 0))
 			follow = target if positions.has(target) else 0
@@ -128,7 +131,7 @@ func _play(entity: int, a: Dictionary, key: String, positions: Dictionary, camer
 	if follow != 0:
 		if not positions.has(follow):
 			return
-		at = (positions[follow] as Vector3) + Vector3.UP * BODY_HEIGHT
+		at = (positions[follow] as Vector3) + Vector3.UP * lift
 	if at.distance_to(camera_pos) > REACH:
 		return
 	var cef := _cef(effect)
@@ -143,17 +146,16 @@ func _play(entity: int, a: Dictionary, key: String, positions: Dictionary, camer
 			continue
 		var linger := 0.0
 		for child: Node in node.get_children():
-			if child is CPUParticles3D:
-				var particles := child as CPUParticles3D
-				particles.preprocess = 0.0  # (begun now, not already running)
-				linger = maxf(linger, particles.lifetime)
+			if SwgParticles.is_emitter(child):
+				child.set("preprocess", 0.0)  # (begun now, not already running)
+				linger = maxf(linger, float(child.get("lifetime")))
 		_root.add_child(node)
 		node.global_position = at
 		for child: Node in node.get_children():
-			if child is CPUParticles3D:
-				(child as CPUParticles3D).restart()
+			if SwgParticles.is_emitter(child):
+				child.call("restart")
 		var duration := float(part.get("duration", 2.0))
-		_playing.append({"node": node, "entity": entity, "key": key, "follow": follow,
+		_playing.append({"node": node, "entity": entity, "key": key, "follow": follow, "lift": lift,
 				"stop": _clock + duration, "free": _clock + duration + linger + 0.2, "linger": linger + 0.2})
 
 

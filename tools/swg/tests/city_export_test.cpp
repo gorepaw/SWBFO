@@ -532,9 +532,10 @@ void test_room_terrain_holes() {
 }
 
 // A particle effect: a fire's emitter, its waveforms in their places (the
-// 7th its radius, 9th spread, 10th rate, 11th speed, 15th lifetime, 16th
-// gravity), its particle's colors, alpha, speed and size over its life, and
-// a 4 x 4 sprite sheet at 16 frames a second.
+// 7th its radius, 8th shape size, 9th spread, 10th rate, 11th speed, 15th
+// lifetime, 16th gravity), its particle's colors, alpha, speed and size over
+// its life, an effect each particle carries (PATT), and a 4 x 4 sprite
+// sheet at 16 frames a second.
 void test_particle_effect() {
     const auto wave = [](std::vector<std::array<float, 4>> points) {
         Bytes data(12, 0);
@@ -549,7 +550,9 @@ void test_particle_effect() {
     const auto constant = [&](float value) { return wave({{0, value, 0, 0}, {1, value, 0, 0}}); };
     std::vector<Bytes> emitter{form("PTIM", {chunk("0001", Bytes(24, 0))})};
     for (int i = 1; i <= 16; ++i) {
-        if (i == 9) {
+        if (i == 8) {
+            emitter.push_back(wave({{0, 0, 7, 0}, {1, 0, 7, 0}}));
+        } else if (i == 9) {
             emitter.push_back(wave({{0, 0, 45, 0}, {1, 0, 45, 0}}));
         } else if (i == 15) {
             emitter.push_back(wave({{0, 1, 0, 0.5f}, {1, 1, 0, 0.5f}}));
@@ -579,7 +582,8 @@ void test_particle_effect() {
     texture.push_back(1);
     emitter.push_back(form(
         "PTQD", {form("PTCL", {form("0002", {chunk("0000", text("fire")), form("CLRR", {chunk("0001", colors)}),
-                                             wave({{0, 0, 0, 0}, {0.5f, 1, 0, 0}, {1, 0, 0, 0}}), constant(1)})}),
+                                             wave({{0, 0, 0, 0}, {0.5f, 1, 0, 0}, {1, 0, 0, 0}}), constant(1),
+                                             form("PATT", {form("0001", {chunk("0000", text("Appearance\\pt_ash.prt"))})})})}),
                  form("0001", {constant(0), constant(0.6f), constant(0.3f), form("PTEX", {chunk("0000", texture)})})}));
     const Bytes effect =
         form("PEFT", {form("0001", {form("PTIM", {chunk("0001", Bytes(24, 0))}), chunk("0000", {1, 0, 0, 0}),
@@ -598,6 +602,8 @@ void test_particle_effect() {
     CHECK(e.color.size() == 2 && e.color[1][1] == 0.2f && e.alpha.points.size() == 3 && e.alpha.points[1].value == 1);
     CHECK(e.speed_scale.mean() == 1 && std::abs(e.size.mean() - 0.6f) < 1e-6f);
     CHECK(e.shader == "shader/fire.sht" && e.frames == 16 && e.grid == 4 && e.fps == 16);
+    CHECK(e.shape_size.low() == -7 && e.shape_size.high() == 0);
+    CHECK(e.attachments == std::vector<std::string>{"appearance/pt_ash.prt"});
     // An older emitter (0009: an entertainer's dazzle) reads the same, and a
     // mesh particle's (PTMH, a disco ball) is passed over.
     const Bytes older =

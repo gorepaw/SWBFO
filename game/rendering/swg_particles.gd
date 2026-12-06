@@ -5,9 +5,14 @@
 # (below 0, they rise), in its colors and alpha over their life, growing
 # by its size curve, its texture a sprite sheet if it's one, alpha blended
 # or added. A particle's speed over its life is drawn as its average (no
-# curve for it here). Already running when it's made (preprocessed).
+# curve for it here). Already running when it's made (preprocessed). An
+# emitter whose particles carry effects is a carrier node too
+# (swg_particle_carrier.gd; its own particles aren't drawn if they can't be
+# seen): what moves its emitters, stops and restarts them goes by
+# is_emitter.
 extends RefCounted
 
+const Carrier = preload("res://rendering/swg_particle_carrier.gd")
 const MAX_PARTICLES := 400  # per emitter
 
 
@@ -21,8 +26,51 @@ static func load_effect(path: String) -> Node3D:
 	effect.name = path.get_file().get_basename()
 	var dir := path.get_base_dir()
 	for emitter: Dictionary in parsed.get("emitters", []):
+		var attach: Array = emitter.get("attach", [])
+		if not attach.is_empty():
+			effect.add_child(_carrier(emitter, dir))
+			if _unseen(emitter):
+				continue
 		effect.add_child(_emitter(emitter, dir))
 	return effect
+
+
+# One of a loaded effect's emitters (a CPUParticles3D or a carrier): each
+# has emitting, preprocess, lifetime and restart().
+static func is_emitter(node: Node) -> bool:
+	return node is CPUParticles3D or node is Carrier
+
+
+static func _carrier(e: Dictionary, dir: String) -> Node3D:
+	var carrier := Carrier.new()
+	carrier.name = (String(e.get("name", "emitter")) + " carrier").validate_node_name()
+	carrier.rate = float(e.get("rate", 1))
+	var life: Array = e.get("lifetime", [1, 1])
+	carrier.life = Vector2(maxf(0.05, float(life[0])), maxf(0.05, float(life[1])))
+	carrier.shape = float(e.get("shape", 0))
+	var attach := PackedStringArray()
+	var linger := 0.0
+	for file: String in e.get("attach", []):
+		attach.append(dir.path_join(file))
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join(file)))
+		if parsed is Dictionary:
+			for carried: Dictionary in parsed.get("emitters", []):
+				linger = maxf(linger, float((carried.get("lifetime", [1, 1]) as Array)[1]))
+	carrier.attach = attach
+	carrier.lifetime = linger
+	carrier.preprocess = carrier.life.y
+	return carrier
+
+
+# Whether an emitter's particles are never seen (alpha 0 all their life).
+static func _unseen(e: Dictionary) -> bool:
+	var alpha: Array = e.get("alpha", [])
+	if alpha.is_empty():
+		return false
+	for point: Array in alpha:
+		if float(point[1]) > 0.0:
+			return false
+	return true
 
 
 # Spreads an effect's emitters over a disc `radius` across (those that
@@ -96,6 +144,10 @@ static func _material(e: Dictionary, dir: String) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	# Without it a billboard drops the particle's scale: every particle 1 m
+	# across whatever its size curve, and a slot not yet emitted (scale 0,
+	# black) a black square at the effect's origin.
+	material.billboard_keep_scale = true
 	material.vertex_color_use_as_albedo = true
 	material.vertex_color_is_srgb = true
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

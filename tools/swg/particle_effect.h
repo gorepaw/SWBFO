@@ -31,12 +31,14 @@ struct Waveform {
 // living 1 s, its smoke's 23 living 3 s, rising).
 struct ParticleEmitter {
     std::string name;
-    Waveform radius;    // 7th: meters around the emitter they start in
-    Waveform spread;    // 9th: degrees off straight up they set off at
-    Waveform rate;      // 10th: particles a second
-    Waveform speed;     // 11th: meters a second they set off at
-    Waveform lifetime;  // 15th: seconds
-    Waveform gravity;   // 16th: times the world's; below 0, they rise
+    Waveform radius;      // 7th: meters around the emitter they start in
+    Waveform shape_size;  // 8th: meters across the shape they start in (a
+                          // survey's sample: its carriers, 0 to 7 m around)
+    Waveform spread;      // 9th: degrees off straight up they set off at
+    Waveform rate;        // 10th: particles a second
+    Waveform speed;       // 11th: meters a second they set off at
+    Waveform lifetime;    // 15th: seconds
+    Waveform gravity;     // 16th: times the world's; below 0, they rise
     // The particle (PTQD > PTCL 0002, and the quad's 0001), over its life:
     std::vector<std::array<float, 4>> color;  // CLRR: (t, r, g, b)
     Waveform alpha;                            // PTCL's first waveform
@@ -47,6 +49,10 @@ struct ParticleEmitter {
     std::string shader;
     int frames = 1, grid = 1;
     float fps = -1;
+    // Particle effects each particle carries (PTCL's PATT 0001: a .prt),
+    // played where it is while it lives: a survey's sample is invisible
+    // carriers, each with a geyser of dust and rocks.
+    std::vector<std::string> attachments;
 };
 
 // Throws std::runtime_error on malformed data.

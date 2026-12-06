@@ -15,7 +15,9 @@ namespace swbfo::swg {
 //    high] (s), "gravity" (times the world's), "radius" (m), "spread"
 //    (degrees), "color": [[t, r, g, b]...], "alpha", "speed_scale",
 //    "size": [[t, value]...] (over a particle's life), "texture" (PNG),
-//    "frames", "grid", "fps" (a sprite sheet), "blend" ("alpha" or "add")}
+//    "frames", "grid", "fps" (a sprite sheet), "blend" ("alpha" or "add"),
+//    and if its particles carry effects, "attach": [JSON...] (each exported
+//    beside it) and "shape" (m across the shape they start in)}
 // (see ParticleEmitter for what's assumed). Throws std::runtime_error if it
 // can't be read.
 std::string export_particle_effect(TreLibrary& library, const std::string& prt_path,

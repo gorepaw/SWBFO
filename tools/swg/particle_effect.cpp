@@ -82,6 +82,7 @@ std::optional<ParticleEmitter> read_emitter(const IffNode& emitter) {
     }
     ParticleEmitter out;
     out.radius = read_waveform(*waves[6]);
+    out.shape_size = read_waveform(*waves[7]);
     out.spread = read_waveform(*waves[8]);
     out.rate = read_waveform(*waves[9]);
     out.speed = read_waveform(*waves[10]);
@@ -104,6 +105,16 @@ std::optional<ParticleEmitter> read_emitter(const IffNode& emitter) {
         for (uint32_t i = 0; i < count; ++i) {
             const float t = r.f32(), red = r.f32(), green = r.f32(), blue = r.f32();
             out.color.push_back({t, red, green, blue});
+        }
+    }
+    for (const IffNode* attachment : particle.children_with("PATT")) {
+        if (const IffNode* version = attachment->child("0001")) {
+            if (const IffNode* path = version->child("0000"); path != nullptr && !path->form) {
+                const std::string prt = normalize_path(IffReader(path->data).cstring());
+                if (!prt.empty()) {
+                    out.attachments.push_back(prt);
+                }
+            }
         }
     }
     const std::vector<const IffNode*> particle_waves = particle.children_with("WVFM");

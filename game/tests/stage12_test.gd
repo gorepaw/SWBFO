@@ -12,6 +12,7 @@ const BazaarScreen = preload("res://ui/bazaar_screen.gd")
 const FieldEffects = preload("res://rendering/field_effects.gd")
 const SpecialistUI = preload("res://scenes/specialist_ui.gd")
 const ActionLooks = preload("res://rendering/action_looks.gd")
+const CARRIER = preload("res://rendering/swg_particle_carrier.gd")
 # What the server reports besides abilities (net::FieldAction).
 const OTHER_ACTIONS := ["survey_mineral", "survey_chemical", "survey_gas", "survey_water", "forage", "harvest",
 		"salvage_body", "salvage", "salvage_wreck", "craft", "dye"]
@@ -157,6 +158,20 @@ func _process(_delta: float) -> bool:
 			assert(_world.get_child_count() > before and actions.busy(), "no healing effect")
 			var effect: Node3D = _world.get_child(_world.get_child_count() - 1)
 			assert(effect.global_position.distance_to(Vector3(10, 1, 0)) < 0.01, "at %s" % effect.global_position)
+		# A survey under way by 1: from their feet, carriers (not drawn
+		# themselves) each starting a geyser, all stopped when it stops.
+		if FileAccess.file_exists(ActionLooks.DIR + "pt_trailing_survey_mineral_sample_.json"):
+			actions.update({1: {"action": "survey_mineral", "position": Vector3.ZERO, "serial": 2, "ongoing": true}},
+					{1: Vector3(3, 0, 0)}, Vector3.ZERO, null, 0.016)
+			var survey: Node3D = _world.get_child(_world.get_child_count() - 1)
+			assert(survey.global_position.distance_to(Vector3(3, 0, 0)) < 0.01, "survey at %s" % survey.global_position)
+			assert(survey.get_child_count() == 1 and survey.get_child(0) is CARRIER, "survey: %s" % survey.get_children())
+			var carrier: Node3D = survey.get_child(0)
+			carrier._process(1.0)
+			assert(carrier.get_child_count() >= 1 and carrier.get_child(0).get_child(0) is CPUParticles3D, "no geyser")
+			carrier.emitting = false
+			carrier._process(0.016)
+			assert(not (carrier.get_child(0).get_child(0) as CPUParticles3D).emitting, "geyser still going")
 	if _frames < 4:
 		return false
 	_field.update({}, {}, 1, 0.016)
