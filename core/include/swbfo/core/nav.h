@@ -47,7 +47,10 @@ public:
         // Degrees under the steepest slope a soldier walks up that a route
         // may take: bots keep off slopes they'd barely climb.
         double slope_margin = 5;
-        size_t max_expansions = 120000;  // cells a search may visit
+        // Cells a search may visit. Hoth's 1-flag routes, from the main
+        // hangar round the glacier into the second hangar and back, need
+        // about 250000; with fewer a route ends on the glacier over the flag.
+        size_t max_expansions = 300000;
         // Shut in where the grid sees no way on (somewhere a soldier got to
         // that the grid says it can't), a route starts straight out to the
         // nearest place within this far that leads on.

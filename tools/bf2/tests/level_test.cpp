@@ -157,12 +157,23 @@ Bytes terrain() {
                     ++count;
                 }
             }
-            // An off-grid vertex along a cut: ignored.
+            // An off-grid vertex along a cut, between two points there:
+            // ignored.
             for (const float v : {1.0f, 99.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f}) {
                 put(vertices, v);
             }
             compress(0, 0);
             ++count;
+            if (px == 1 && pz == 1) {
+                // Halfway from the point under the hole (grid 12, 11: height
+                // 23) to the hole (12, 12), the terrain at 26.5: a bump the
+                // cut took away, at 30 (its neighbours' mean says 24).
+                for (const float v : {8.0f, 26.5f, 7.0f, 0.0f, 0.0f, 0.0f, 0.0f}) {
+                    put(vertices, v);
+                }
+                compress(0, 0);
+                ++count;
+            }
             const auto buffer = [&](uint32_t stride, const Bytes& data) {
                 Bytes vbuf;
                 put(vbuf, count);
@@ -330,7 +341,7 @@ void test_level() {
     CHECK(t.texture_layers.size() == 2 && t.texture_layers[1] == "mud");
     CHECK(t.heights.size() == 17 * 17 && t.missing == 1);
     CHECK(t.heights[5 * 17 + 3] == 8 && t.heights[16 * 17 + 16] == 32);
-    CHECK(t.heights[12 * 17 + 12] == 24);  // the hole, filled from its neighbours
+    CHECK(std::abs(t.heights[12 * 17 + 12] - 30) < 1e-4);  // the hole, from the vertex along its cut
 
     // Texture layers: slots (trailing empties dropped), tiling, weights per
     // point (a patch's first-listed layer weighs its color alpha, the second

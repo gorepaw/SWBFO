@@ -328,7 +328,15 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         struct Carry {
             int team = -1;
             double start = 0, closest = 1e9;
+            core::Vec3 last{};  // where the flag was carried to
+            double taken_at = 0, harm = 0;  // when; seconds of it in a death or damage region
+            int foes_near = 0;              // enemies within 30 m, last look
         };
+        int lost_in_harm = 0, lost_foes = 0;
+        double lost_seconds = 0;
+        // Where carries ended short (10 m squares: x z), and how many.
+        std::map<std::pair<int, int>, int> lost_at;
+        int dropped_alive = 0;  // carries that ended with the carrier still alive
         std::vector<uint32_t> carriers;
         std::vector<Carry> carries;
         std::vector<std::string> ended_carries;
@@ -342,6 +350,16 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                 if (c.team == team) best = std::min(best, std::hypot(at.x - c.where.center.x, at.z - c.where.center.z));
             }
             return best;
+        };
+        double trace_clock = 0;
+        // Each living soldier: entity, feet, team.
+        const auto trace_players = [&] {
+            std::vector<std::tuple<uint32_t, core::Vec3, int>> out;
+            for (const uint32_t id : server.entities()) {
+                if (!server.alive(id)) continue;
+                if (const auto who = server.describe(id)) out.push_back({id, who->state.position, who->team});
+            }
+            return out;
         };
         const auto trace_flags = [&] {
             const core::Conquest* match = server.match();
@@ -357,6 +375,13 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                     const bool scored = carry.team >= 0 && scores[size_t(carry.team)] > last_scores[size_t(carry.team)];
                     captured += scored;
                     lost += !scored;
+                    if (!scored) {
+                        lost_in_harm += carry.harm > 0;
+                        lost_foes += carry.foes_near;
+                        lost_seconds += trace_clock - carry.taken_at;
+                        dropped_alive += server.alive(carriers[i]);
+                        ++lost_at[{int(std::lround(carry.last.x / 10)) * 10, int(std::lround(carry.last.z / 10)) * 10}];
+                    }
                     ended_carries.push_back(std::format("{:.0f}>{:.0f}{}", carry.start, carry.closest, scored ? "*" : ""));
                 }
                 if (now_carrier != 0 && now_carrier != carriers[i]) {
@@ -364,8 +389,18 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                     const auto who = server.describe(now_carrier);
                     carry.team = who ? who->team : -1;
                     carry.start = carry.closest = to_capture(carry.team, flags[i].position);
+                    carry.taken_at = trace_clock;
+                    carry.harm = 0;
                 }
-                if (now_carrier != 0) carry.closest = std::min(carry.closest, to_capture(carry.team, flags[i].position));
+                if (now_carrier != 0) {
+                    carry.closest = std::min(carry.closest, to_capture(carry.team, flags[i].position));
+                    carry.last = flags[i].position;
+                    if (field.deadly(carry.last, true) || field.damage_rate(carry.last) > 0) carry.harm += 4.0 / 120;
+                    carry.foes_near = 0;
+                    for (const auto& [id, at, team] : trace_players()) {
+                        if (team != carry.team && std::hypot(at.x - carry.last.x, at.z - carry.last.z) < 30) ++carry.foes_near;
+                    }
+                }
                 if (now_carrier == 0) {
                     for (const core::Vec3& at : server.player_positions()) {
                         const double d = std::hypot(at.x - flags[i].position.x, at.z - flags[i].position.z);
@@ -386,7 +421,10 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         bool slow = false;
         for (int ticks = 0; !result && now < shared.max_seconds; ++ticks) {
             server.update(now);
-            if (shared.flag_trace && !field.flags.empty() && ticks % 4 == 0) trace_flags();
+            if (shared.flag_trace && !field.flags.empty() && ticks % 4 == 0) {
+                trace_clock = now;
+                trace_flags();
+            }
             bots.update(now);
             now += step;
             // Once a simulated second: past its wall-clock allowance, it's given up.
@@ -401,10 +439,19 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         if (shared.flag_trace && !field.flags.empty()) {
             std::string runs;
             for (const std::string& r : ended_carries) runs += " " + r;
+            std::vector<std::pair<int, std::pair<int, int>>> spots;
+            for (const auto& [at, n] : lost_at) spots.push_back({n, at});
+            std::sort(spots.begin(), spots.end(), std::greater<>());
+            std::string where;
+            for (size_t k = 0; k < spots.size() && k < 6; ++k) {
+                where += std::format(" {} {}: {}", spots[k].second.first, spots[k].second.second, spots[k].first);
+            }
             out.flag_trace = std::format(
                 "flags taken {}, captured {}, lost {}; nearest to a free flag {:.1f} m ({:+.1f} m up); carries (m to "
-                "go > nearest, * scored):{}",
-                taken, captured, lost, nearest_free, nearest_free_up, runs);
+                "go > nearest, * scored):{}; lost most at (x z: carries):{}; carrier alive at {} of them; in a death "
+                "or damage region at {}; carried {:.1f} s on average, {:.1f} enemies within 30 m at the end",
+                taken, captured, lost, nearest_free, nearest_free_up, runs, where, dropped_alive, lost_in_harm,
+                lost_seconds / std::max(lost, 1), double(lost_foes) / std::max(lost, 1));
         }
         if (!result) {
             // Where it stood when time ran out: who was ahead, and by how much.

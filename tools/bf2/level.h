@@ -36,7 +36,7 @@ struct Terrain {
     int cells = 0;              // per side; 0: the map has none (aboard a ship)
     double unit = 1;            // meters per cell
     std::vector<float> heights; // (cells + 1)^2, rows along +Z, x fastest
-    int missing = 0;            // grid points no patch vertex covered (holes); filled from neighbours
+    int missing = 0;            // grid points no patch vertex covered (taken by cutters); see read_terrain
     // Texture layers by slot ("" for an unused slot before a used one), with
     // their tiling (SCAL; ASSUMPTION: meters per texture repeat).
     std::vector<std::string> texture_layers;

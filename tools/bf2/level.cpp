@@ -1,6 +1,7 @@
 #include "bf2/level.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -101,6 +102,9 @@ Terrain read_terrain(const UcfbNode& tern) {
     terrain.layer_weights.assign(terrain.texture_layers.size(), std::vector<uint8_t>(point_count, 0));
     terrain.light.assign(point_count, {255, 255, 255});
     std::vector<bool> weighted(point_count, false);
+    // Vertices off the grid: where a cutter's plane crosses a cell's edge
+    // (grid units, and height).
+    std::vector<std::array<float, 3>> along_cuts;
     int index = 0;
     for (const UcfbNode& patch : patches->children) {
         if (patch.tag != "PTCH") {
@@ -143,8 +147,10 @@ Terrain read_terrain(const UcfbNode& tern) {
             const float x = read<float>(geometry->data, at) / float(terrain.unit);
             const float y = read<float>(geometry->data, at + 4);
             const float z = read<float>(geometry->data, at + 8) / float(terrain.unit);
-            // Vertices off the grid (along cuts) are skipped.
+            // Vertices off the grid (along cuts): kept to work out the
+            // heights of the grid points the cut took away (below).
             if (std::abs(x - std::round(x)) > 1e-3f || std::abs(z - std::round(z)) > 1e-3f) {
+                along_cuts.push_back({float(px * patch_cells) + x, y, float(pz * patch_cells) + z});
                 continue;
             }
             const int gx = px * patch_cells + int(std::lround(x));
@@ -178,10 +184,69 @@ Terrain read_terrain(const UcfbNode& tern) {
             }
         }
     }
-    // Holes: take the mean of known neighbours (repeating outward).
     for (float& h : terrain.heights) {
         terrain.missing += std::isnan(h) ? 1 : 0;
     }
+    // Grid points inside a cutter: the munger took them away and cut the
+    // cells round them along the cutter's planes, adding a vertex where a
+    // plane crosses a cell's edge, at the terrain's height there. Such a
+    // vertex lies between a point still there and one taken away, so the
+    // taken one's height follows from the two. (Hoth's hangar doorways: the
+    // trench's floor runs on into each, under its cutter; the mean of the
+    // neighbours, the hill over the doorway and the floor, stood a wall 20 m
+    // high across the doorway, the cutter taking only its foot.)
+    {
+        std::vector<double> sum(point_count, 0);
+        std::vector<int> estimates(point_count, 0);
+        const auto at = [&](int x, int z) { return size_t(z) * points + size_t(x); };
+        // A vertex on the edge from grid point a to b (grid units): if one is
+        // there and the other isn't, the other's height. Not from a vertex
+        // right by the known end (a little error there grows by the edge's
+        // length over its distance).
+        const auto edge = [&](const std::array<float, 3>& v, int ax, int az, int bx, int bz) {
+            if (ax < 0 || az < 0 || bx < 0 || bz < 0 || ax >= points || az >= points || bx >= points ||
+                bz >= points) {
+                return;
+            }
+            const float ha = terrain.heights[at(ax, az)], hb = terrain.heights[at(bx, bz)];
+            if (std::isnan(ha) == std::isnan(hb)) {
+                return;
+            }
+            const bool a_known = !std::isnan(ha);
+            const int kx = a_known ? ax : bx, kz = a_known ? az : bz;
+            const int mx = a_known ? bx : ax, mz = a_known ? bz : az;
+            const double length = std::hypot(double(mx - kx), double(mz - kz));
+            const double t = std::hypot(double(v[0]) - kx, double(v[2]) - kz) / length;
+            if (t < 0.1 || t > 1.0001) {
+                return;
+            }
+            const double known = a_known ? ha : hb;
+            sum[at(mx, mz)] += known + (double(v[1]) - known) / t;
+            ++estimates[at(mx, mz)];
+        };
+        for (const auto& v : along_cuts) {
+            const float fx = v[0] - std::floor(v[0]), fz = v[2] - std::floor(v[2]);
+            const int x0 = int(std::floor(v[0])), z0 = int(std::floor(v[2]));
+            const bool on_x = fx < 1e-3f || fx > 1 - 1e-3f, on_z = fz < 1e-3f || fz > 1 - 1e-3f;
+            if (on_z && !on_x) {  // along a row
+                const int z = int(std::lround(v[2]));
+                edge(v, x0, z, x0 + 1, z);
+            } else if (on_x && !on_z) {  // along a column
+                const int x = int(std::lround(v[0]));
+                edge(v, x, z0, x, z0 + 1);
+            } else if (std::abs(fx + fz - 1) < 1e-3f) {  // a cell's diagonal, one way
+                edge(v, x0 + 1, z0, x0, z0 + 1);
+            } else if (std::abs(fx - fz) < 1e-3f) {  // or the other
+                edge(v, x0, z0, x0 + 1, z0 + 1);
+            }
+        }
+        for (size_t point = 0; point < point_count; ++point) {
+            if (estimates[point] > 0) {
+                terrain.heights[point] = float(sum[point] / estimates[point]);
+            }
+        }
+    }
+    // Holes left: take the mean of known neighbours (repeating outward).
     for (int pass = 0; pass < points && terrain.missing > 0; ++pass) {
         std::vector<float> next = terrain.heights;
         for (int z = 0; z < points; ++z) {
