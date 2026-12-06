@@ -701,6 +701,10 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             if (auto instrument = roll_instrument_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_)) {
                 rolled.items.push_back(std::move(*instrument));
             }
+            // A named elite or lair boss may carry rare jewelry (docs/ARMOR.md, Jewelry).
+            if (auto jewel = roll_jewelry_drop(*catalog, population_->boss_level(npc_entity), loot_rng_)) {
+                rolled.items.push_back(std::move(*jewel));
+            }
         }
         if (rolled.credits > 0) {
             server_.award_credits(killer_entity, rolled.credits);

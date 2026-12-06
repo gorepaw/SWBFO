@@ -69,6 +69,15 @@ std::optional<RolledLootItem> roll_sabacc_drop(const ItemCatalog& catalog, int l
 double instrument_drop_chance(int level);
 std::optional<RolledLootItem> roll_instrument_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state);
 
+// Jewelry from bosses (docs/ARMOR.md, Jewelry): a named elite or lair boss
+// (Boss = yes on its type, WorldPopulation::boss_level) may carry a piece of
+// game/items/jewelry_drops.ini's. ASSUMPTIONs, to tune in play: 5% a kill at
+// level 1 to 12% at sabacc_drop_top_level. Which: one whose DropLevel the
+// boss has reached (quest jewelry has none, so never drops), the higher
+// tiers likelier, by DropLevel squared. Nothing for level 0 (not a boss).
+double jewelry_drop_chance(int level);
+std::optional<RolledLootItem> roll_jewelry_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state);
+
 class LootTableSet {
 public:
     void load(const std::filesystem::path& ini_path);

@@ -56,6 +56,9 @@ struct CreatureArchetype {
     double respawn_time = 25;
     int64_t xp_reward = 25;
     std::string loot_table;
+    // Boss = yes: a named elite or lair boss, who may carry rare jewelry
+    // (roll_jewelry_drop, loot.h).
+    bool boss = false;
 };
 
 struct LairSpawn {
@@ -84,6 +87,8 @@ struct BanditArchetype {
     std::string loot_table;
     // Surrenders = yes: beaten, it gives up (GameServer::NpcCombatSpec::surrenders).
     bool surrenders = false;
+    // Boss = yes: a named elite, who may carry rare jewelry (roll_jewelry_drop, loot.h).
+    bool boss = false;
 };
 
 struct CampSpawn {
@@ -151,6 +156,9 @@ public:
     // A humanoid foe's (an outlaw's or trooper's) combat level; 0 for a
     // creature, a lair or anything else (roll_sabacc_drop's).
     int bandit_level(uint32_t entity) const;
+    // A boss's (Boss = yes on its type, creature or humanoid) combat level;
+    // 0 for anyone else (roll_jewelry_drop's).
+    int boss_level(uint32_t entity) const;
     // What a creature or bandit counts as for quests (empty type id: neither).
     KillTags kill_tags(uint32_t entity) const;
 

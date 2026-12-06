@@ -118,6 +118,25 @@ std::optional<RolledLootItem> roll_instrument_drop(const ItemCatalog& catalog, i
     return RolledLootItem{e->item_id, ItemGrade::standard, 0};
 }
 
+double jewelry_drop_chance(int level) {
+    if (level <= 0) return 0.0;
+    const double t = std::clamp(double(level - 1) / double(sabacc_drop_top_level - 1), 0.0, 1.0);
+    return 0.05 + 0.07 * t;
+}
+
+std::optional<RolledLootItem> roll_jewelry_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state) {
+    if (level <= 0 || next_unit(rng_state) >= jewelry_drop_chance(level)) return std::nullopt;
+    std::vector<LootEntry> pool;
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind == ItemKind::jewelry && def.drop_level > 0 && level >= def.drop_level) {
+            pool.push_back({def.id, double(def.drop_level) * double(def.drop_level)});
+        }
+    }
+    const LootEntry* e = pick_weighted(pool, rng_state);
+    if (e == nullptr) return std::nullopt;
+    return RolledLootItem{e->item_id, ItemGrade::standard, 0};
+}
+
 void LootTableSet::load(const std::filesystem::path& ini_path) {
     tables_.clear();
     index_.clear();

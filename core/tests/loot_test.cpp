@@ -434,6 +434,47 @@ void test_instrument_drops() {
     CHECK(high.at("instrument_fizz") > high.at("instrument_nalargon"));
 }
 
+// Jewelry from bosses (docs/ARMOR.md, Jewelry): 5% a boss's kill at level 1
+// to 12% at the top, only the tiers the boss has reached, never the quests'
+// own jewelry, the higher tiers likelier.
+void test_jewelry_drops() {
+    ItemCatalog catalog;
+    catalog.load(repo_root() / "game" / "items" / "swg_catalog.ini");
+    CHECK(jewelry_drop_chance(0) == 0.0);
+    CHECK(std::abs(jewelry_drop_chance(1) - 0.05) < 1e-9 && std::abs(jewelry_drop_chance(100) - 0.12) < 1e-9);
+    const ItemDef* quest = catalog.find("jw_stolen_ring");
+    CHECK(quest && quest->kind == ItemKind::jewelry && quest->drop_level == 0);
+    int dropping = 0;
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind == ItemKind::jewelry && def.drop_level > 0) ++dropping;
+    }
+    CHECK(dropping == 90);  // five tiers, three slots, six attributes
+    const ItemDef* ring = catalog.find("jw_corusca_ring_fortitude");
+    CHECK(ring && ring->slot == "ring" && ring->drop_level == 80 && ring->modifiers.size() == 1);
+    const auto count = [&](int level, int kills) {
+        std::map<std::string, int> got;
+        uint64_t rng = 4242;
+        for (int i = 0; i < kills; ++i) {
+            if (const auto drop = roll_jewelry_drop(catalog, level, rng)) {
+                const ItemDef* def = catalog.find(drop->def_id);
+                CHECK(def && def->kind == ItemKind::jewelry && def->drop_level > 0 && def->drop_level <= level);
+                ++got[drop->def_id];
+            }
+        }
+        return got;
+    };
+    CHECK(count(0, 5000).empty());
+    int low_total = 0;
+    for (const auto& [id, n] : count(10, 20000)) {
+        CHECK(id.starts_with("jw_bronzium_"));  // (the only tier dropping that low)
+        low_total += n;
+    }
+    CHECK(low_total > 950 && low_total < 1300);  // ~5.6%
+    std::map<std::string, int> tier;
+    for (const auto& [id, n] : count(90, 50000)) tier[id.substr(3, id.find('_', 3) - 3)] += n;
+    CHECK(tier["corusca"] > tier["phrik"] && tier["phrik"] > tier["duralloy"] && tier["duralloy"] > tier["chromium"]);
+}
+
 } // namespace
 
 int main() {
@@ -442,6 +483,7 @@ int main() {
     test_loot_marks();
     test_sabacc_drops();
     test_instrument_drops();
+    test_jewelry_drops();
     test_hub_data_names_known_items();
     test_corpse_loot_vendor_and_credit_persistence();
     return swbfo::test::finish("loot_test");

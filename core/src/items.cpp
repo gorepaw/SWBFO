@@ -1161,6 +1161,9 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             def.audience_radius = std::clamp(s.number("AudienceRadius", 0.0), 0.0, 20.0);
             def.inspire_mult = std::clamp(s.number("InspireMult", 1.0), 0.5, 2.0);
             def.tips_mult = std::clamp(s.number("TipsMult", 1.0), 0.5, 3.0);
+        }
+        // What drops from foes: an instrument, or a boss's jewelry.
+        if (def.kind == ItemKind::instrument || def.kind == ItemKind::jewelry) {
             def.drop_level = std::max(0, int(s.number("DropLevel", 0)));
         }
         for (const auto& [k, v] : s.values) {

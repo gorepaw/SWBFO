@@ -106,6 +106,10 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             a.respawn_time = std::max(2.0, s.number("RespawnTime", 25));
             a.xp_reward = std::max<int64_t>(0, int64_t(s.number("Xp", 25)));
             a.loot_table = s.get("LootTable").value_or("");
+            {
+                const std::string yes = s.get("Boss").value_or("no");
+                a.boss = yes == "yes" || yes == "true" || yes == "1";
+            }
             a.lair_health = std::max(0.0, s.number("LairHealth", 0));
             out.creatures.push_back(std::move(a));
         } else if (s.name == "lair") {
@@ -145,6 +149,10 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             {
                 const std::string yes = s.get("Surrenders").value_or("no");
                 b.surrenders = yes == "yes" || yes == "true" || yes == "1";
+            }
+            {
+                const std::string yes = s.get("Boss").value_or("no");
+                b.boss = yes == "yes" || yes == "true" || yes == "1";
             }
             out.bandits.push_back(std::move(b));
         } else if (s.name == "camp") {
@@ -1231,6 +1239,18 @@ int WorldPopulation::bandit_level(uint32_t entity) const {
     const auto it = by_entity_.find(entity);
     if (it == by_entity_.end() || !it->second.first) return 0;
     return std::max(1, spawns_.bandits[bandits_[it->second.second].archetype].level);
+}
+
+int WorldPopulation::boss_level(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    if (it == by_entity_.end()) return 0;
+    const auto [bandit, index] = it->second;
+    if (bandit) {
+        const BanditArchetype& b = spawns_.bandits[bandits_[index].archetype];
+        return b.boss ? std::max(1, b.level) : 0;
+    }
+    const CreatureArchetype& c = spawns_.creatures[creatures_[index].archetype];
+    return c.boss ? std::max(1, c.level) : 0;
 }
 
 KillTags WorldPopulation::kill_tags(uint32_t entity) const {

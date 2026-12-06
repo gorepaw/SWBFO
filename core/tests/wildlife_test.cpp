@@ -77,6 +77,16 @@ void test_load_tatooine_spawns() {
     CHECK(camp("Swoop Gang Hangout") != nullptr && camp("Swoop Gang Hangout")->missions &&
           !camp("Swoop Gang Hangout")->height);
     CHECK(camp("Durr Roddack") != nullptr && !camp("Durr Roddack")->missions);
+    // Named elites are bosses (Boss = yes: rare jewelry); their gangs aren't.
+    const auto bandit = [&](const char* id) -> const BanditArchetype* {
+        for (const BanditArchetype& b : legacy.bandits) {
+            if (b.id == id) return &b;
+        }
+        return nullptr;
+    };
+    CHECK(bandit("durr_roddack") != nullptr && bandit("durr_roddack")->boss);
+    CHECK(bandit("swoop_gang_punk") != nullptr && !bandit("swoop_gang_punk")->boss);
+    for (const BanditArchetype& b : spawns.bandits) CHECK(!b.boss);  // (the open world's gangs)
     // ...and squill on the Squill cave's deepest floor, not on the desert over it.
     bool cave_squill = false;
     for (const LairSpawn& l : legacy.lairs) {

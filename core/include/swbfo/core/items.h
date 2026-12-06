@@ -334,7 +334,8 @@ struct ItemDef {
     // performance: AudienceRadius (m, over a Musician's reach), InspireMult
     // (the Inspiration an audience builds a pulse) and TipsMult. DropLevel:
     // the least level of an outlaw or trooper that may drop it (0: none
-    // does; roll_instrument_drop, loot.h).
+    // does; roll_instrument_drop, loot.h); jewelry's, of a boss
+    // (roll_jewelry_drop).
     std::string perform_clip;
     bool placed = false;
     double audience_radius = 0;
