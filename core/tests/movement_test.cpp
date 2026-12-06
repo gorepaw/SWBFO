@@ -565,6 +565,34 @@ void test_terrain_cuts() {
     }
 }
 
+// A bunker in a cut into a hill, its tunnel running on past the cut under
+// the ground (Hoth's trench bunker into Echo Base): out of the cut into the
+// tunnel is sideways under the ground, not into it, so nothing stops a body
+// or a shot there. The ground over it still stops what comes down through it.
+void test_tunnel_past_a_cut() {
+    Heightfield hill = make_ground([](double, double) { return 5.0; });
+    // The cut: x -46..-40, z 45..55, y -5..6 (the ground at 5 is in it).
+    hill.set_cuts({TerrainCut{{-43, 0, 50}, 7, {{1, 0, 0, 40}, {-1, 0, 0, -46}, {0, 0, 1, -55}, {0, 0, -1, 45},
+                                                 {0, 1, 0, -6}, {0, -1, 0, -5}}}});
+    MapCollision floor;  // the bunker's floor and the tunnel's, on east
+    add_box(floor, {-46, -1, 45}, {-25, 0, 55});
+    World world(hill);
+    world.add_map_collision(floor);
+    MoveInput east;
+    east.forward = 127;
+    east.yaw = float(-std::numbers::pi / 2);
+    MoveState start;
+    start.position = {-43, 0, 50};
+    const MoveState walked = run(start, east, world, 60);
+    CHECK(walked.position.x > -36 && near(walked.position.y, 0));
+    CHECK(!world.walk_blocked({-41, 1, 50}, {-38, 1, 50}));
+    CHECK(!world.raycast({-43, 1, 50}, {-30, 1, 50}));
+    // Back the other way it walked already (under the ground from the start).
+    CHECK(!world.walk_blocked({-38, 1, 50}, {-43, 1, 50}));
+    // From over the hill down into it, beside the cut: the ground.
+    CHECK(world.raycast({-35, 8, 50}, {-35, 2, 50}));
+}
+
 // A building's room under the ground (the Mos Eisley cantina's main room,
 // a meter down): the terrain's taken away over its floor (TerrainHoles), so
 // a body stands on the floor, not the ground over it, and walks out up its
@@ -754,6 +782,7 @@ int main() {
     test_flora_trunks();
     test_overhead_floors();
     test_terrain_cuts();
+    test_tunnel_past_a_cut();
     test_terrain_holes();
     test_seams();
     test_water();

@@ -772,24 +772,40 @@ std::optional<World::RayHit> World::cast(Vec3 a, Vec3 b, uint8_t blocks, bool fr
     };
 
     // Terrain: march in steps of at most a meter, then bisect the crossing.
-    const auto below = [&](double t) {
+    // A point is over the ground, under it, or in a cut's hollow (cut away,
+    // under where the ground would be: a bunker's room). Only over to under
+    // goes through the ground. Hollow to under goes sideways beneath it, as
+    // from a bunker in a cut on into the tunnel past it under the hill:
+    // there the building's own walls stop whoever and whatever.
+    enum class Side { over, under, hollow };
+    const auto side = [&](double t) {
         const Vec3 p = a + d * t;
-        return p.y < terrain_.height_at(p.x, p.z) && !terrain_.cut_at(p.x, p.z);
+        if (p.y >= terrain_.height_at(p.x, p.z)) {
+            return Side::over;
+        }
+        return terrain_.cut_at(p.x, p.z) ? Side::hollow : Side::under;
     };
-    if (!below(0)) {
+    const auto under = [&](double t) { return side(t) == Side::under; };
+    if (Side prev = side(0); prev != Side::under) {
         const int steps = std::max(1, int(std::ceil(d.length())));
         for (int i = 1; i <= steps; ++i) {
             const double t = double(i) / steps;
-            if (below(t)) {
+            const Side now = side(t);
+            if (now == Side::under && prev == Side::over) {
                 double lo = double(i - 1) / steps, hi = t;
                 for (int k = 0; k < 12; ++k) {
                     const double mid = (lo + hi) / 2;
-                    (below(mid) ? hi : lo) = mid;
+                    (under(mid) ? hi : lo) = mid;
                 }
-                const Vec3 at = a + d * hi;
-                consider(hi, terrain_.normal_at(at.x, at.z));
-                break;
+                // Through a hollow between the two (a step over a cut's
+                // edge): sideways in under the ground, not through it.
+                if (side(lo) != Side::hollow) {
+                    const Vec3 at = a + d * hi;
+                    consider(hi, terrain_.normal_at(at.x, at.z));
+                    break;
+                }
             }
+            prev = now;
         }
     }
 
