@@ -1,6 +1,7 @@
 # Stage 12: the specialist kit on the HUD, in Battlefront II's style. Along
 # the bottom, the active loadout's abilities (their keys, their cooldowns);
-# above them the buffs and debuffs on you; to the left your fielded
+# at the top right, by the radar, the buffs and debuffs on you; to the left
+# of the bar your fielded
 # companion; in the middle a channel's progress (taming, sampling). Draws
 # only: SpecialistUI sets what it shows and handles the keys.
 extends "res://ui/bf2_screen.gd"
@@ -14,6 +15,12 @@ const READY := Color(0.55, 0.85, 1.0)
 const COOLING := Color(0.05, 0.06, 0.09, 0.72)
 const BUFF := Color(0.4, 0.85, 0.55)
 const DEBUFF := Color(1.0, 0.4, 0.35)
+# Where the HUD's radar sits (Bf2Hud, by eye at 16:9 and 4:3): its center a
+# share of the screen's width from the left, its edge a share of the height
+# from that; the effects keep left of it, down to EFFECTS_BOTTOM.
+const MAP_CENTER_X := 0.918
+const MAP_EDGE := 0.125
+const EFFECTS_BOTTOM := 0.24
 
 # Set by SpecialistUI before each redraw:
 var slots: Array = []        # [{key, id, name, cooldown, total, where}]; at most six
@@ -59,25 +66,34 @@ func _paint() -> void:
 			draw_rect(Rect2(rect.position.x, rect.position.y + rect.size.y * (1.0 - share), rect.size.x, rect.size.y * share), COOLING)
 			text("gamefont_small", "%d" % ceili(cd), Vector2(rect.get_center().x, rect.position.y + 22 * u), "Center", TEXT)
 		text("gamefont_tiny", str(s.get("key", "")), Vector2(rect.position.x + 4 * u, rect.end.y - 15 * u), "Left", ACCENT, 0.9)
-	# Effects, over the bar.
-	var ex := x0
-	var ey := top - 22 * u
-	for e: Dictionary in effects:
+	# Effects, at the top right: a column of pills right-aligned against the
+	# radar's left (MAP_CENTER_X/MAP_EDGE), down to about where the quest
+	# tracker begins, then a further column to the left. Clear of the team
+	# counts and banners at the top middle, the prompts at the bottom, and
+	# the bar (over it they read as the slots' labels).
+	var col_right := size.x * MAP_CENTER_X - size.y * MAP_EDGE
+	var col_left := col_right
+	var ey := 10 * u
+	# Debuffs first, at the top: the ones to act on.
+	var listed := effects.filter(func(e: Dictionary) -> bool: return bool(e.get("debuff", false))) \
+			+ effects.filter(func(e: Dictionary) -> bool: return not bool(e.get("debuff", false)))
+	for e: Dictionary in listed:
 		# (A medal's bonus lasts the life: no time shown. awards.h award_effect_seconds.)
 		var left := float(e.get("remaining", 0.0))
 		var label := str(e.get("name", "")) if left > 86400.0 else "%s %ds" % [str(e.get("name", "")), ceili(left)]
 		var w: float = art.text_width("gamefont_tiny", label, u * 0.9) + 14 * u
-		var pill := Rect2(ex, ey, w, 18 * u)
+		if ey + 18 * u > size.y * EFFECTS_BOTTOM:
+			col_right = col_left - 6 * u
+			ey = 10 * u
+		var pill := Rect2(col_right - w, ey, w, 18 * u)
+		col_left = minf(col_left, pill.position.x)
 		var tone: Color = DEBUFF if bool(e.get("debuff", false)) else BUFF
 		draw_rect(pill, Color(tone.r * 0.2, tone.g * 0.2, tone.b * 0.2, 0.8))
 		draw_rect(pill, tone, false, 1.0)
 		text("gamefont_tiny", label, Vector2(pill.position.x + 7 * u, ey + 2 * u), "Left", tone, 0.9)
-		ex += w + 6 * u
-		if ex > x0 + maxf(width, 360 * u):
-			ex = x0
-			ey -= 22 * u
+		ey += 22 * u
 	if performing:
-		text("gamefont_small", "Performing", Vector2(size.x * 0.5, ey - 24 * u), "Center", ACCENT)
+		text("gamefont_small", "Performing", Vector2(size.x * 0.5, top - 30 * u), "Center", ACCENT)
 	# A fielded companion, to the left.
 	if not companion.is_empty():
 		var box := Rect2(x0 - 190 * u, top, 176 * u, SLOT * u)
@@ -114,4 +130,4 @@ func _paint() -> void:
 			status += "   %.1fs" % float(channel["left"])
 		text("gamefont_tiny", status, Vector2(size.x * 0.5, bar.end.y + 8 * u), "Center", DIM)
 	if hint != "":
-		text("gamefont_tiny", hint, Vector2(size.x * 0.5, top - 48 * u - (22 * u if effects.size() > 0 else 0.0)), "Center", DIM)
+		text("gamefont_tiny", hint, Vector2(size.x * 0.5, top - 48 * u - (24 * u if performing else 0.0)), "Center", DIM)
