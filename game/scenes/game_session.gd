@@ -2139,15 +2139,16 @@ func _add_terrain(bake: String, meta: Dictionary, use_terrain3d: bool) -> void:
 			streamer.warm_around(focus)
 			_world.add_child(streamer)
 			_terrain_streamer = streamer
-			# Galaxies' ground cover (trees, bushes, grass), where exported.
-			if _settings == null or _settings.ground_cover:
-				var flora := SwgFlora.new()
-				flora.name = "SwgFlora"
-				if flora.setup(bake, streamer.get_terrain()):
-					_world.add_child(flora)
-					_flora = flora
-				else:
-					flora.free()
+			# Galaxies' ground cover (trees, bushes, grass), where exported;
+			# with Ground Cover off, the trees and rocks that stop you only.
+			var flora := SwgFlora.new()
+			flora.name = "SwgFlora"
+			flora.trees_only = _settings != null and not _settings.ground_cover
+			if flora.setup(bake, streamer.get_terrain()):
+				_world.add_child(flora)
+				_flora = flora
+			else:
+				flora.free()
 			return
 	var heights := FileAccess.get_file_as_bytes(bake + ".r32").to_float32_array()
 	var mesh := MeshInstance3D.new()

@@ -19,6 +19,7 @@
 #include "bf2/ucfb.h"
 #include "retarget/retarget.h"
 #include "swg/appearance.h"
+#include "swg/appearance_collision.h"
 #include "swg/building_export.h"
 #include "swg/character_export.h"
 #include "swg/city_export.h"
@@ -37,8 +38,10 @@
 #include "swg/static_mesh.h"
 #include "swg/tre_archive.h"
 #include "swg/tre_scan.h"
+#include "swbfo/core/flora.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/species.h"
+#include "swbfo/core/world.h"
 
 namespace {
 
@@ -1907,15 +1910,45 @@ int cmd_export_flora(const std::vector<std::string>& args) {
         list.push_back(e);
     }
     std::vector<uint8_t> out(size_t(samples) * size_t(samples) * flora_kinds, 255);
-    std::array<size_t, flora_kinds> covered{};
     for (size_t i = 0; i < size_t(samples) * size_t(samples); ++i) {
         for (size_t k = 0; k < flora_kinds; ++k) {
             const int16_t e = grid.flora[k][i];
-            if (e >= 0) {
-                out[i * flora_kinds + k] = uint8_t(local[size_t(e)]);
-                ++covered[k];
+            if (e >= 0) out[i * flora_kinds + k] = uint8_t(local[size_t(e)]);
+        }
+    }
+    // Nothing grows within flora_clearance of a town's buildings and props
+    // (the city export's, if it's been made: export the city first), nor in
+    // their rooms. Looked for on a coarse grid first, then sample by sample
+    // where something's near.
+    const double origin_x = number("origin_x"), origin_z = number("origin_z");
+    constexpr double flora_clearance = 4.0;
+    size_t cleared = 0;
+    if (std::filesystem::exists(swbfo::core::map_collision_path(prefix))) {
+        const auto world = swbfo::core::load_world(prefix);
+        const int step = 8;  // samples a coarse cell
+        const double coarse_reach = step * spacing * 0.75 + flora_clearance;
+        for (int r0 = 0; r0 < samples; r0 += step) {
+            for (int c0 = 0; c0 < samples; c0 += step) {
+                const double mid_x = origin_x + (c0 + step * 0.5) * spacing;
+                const double mid_z = origin_z + (r0 + step * 0.5) * spacing;
+                if (!world->near_structure({-mid_x, 0, mid_z}, coarse_reach)) continue;
+                for (int r = r0; r < std::min(samples, r0 + step); ++r) {
+                    for (int c = c0; c < std::min(samples, c0 + step); ++c) {
+                        uint8_t* at = &out[(size_t(r) * size_t(samples) + size_t(c)) * flora_kinds];
+                        if (std::all_of(at, at + flora_kinds, [](uint8_t v) { return v == 255; })) continue;
+                        const swbfo::core::Vec3 p{-(origin_x + c * spacing), 0, origin_z + r * spacing};
+                        if (world->near_structure(p, flora_clearance)) {
+                            std::fill(at, at + flora_kinds, uint8_t(255));
+                            ++cleared;
+                        }
+                    }
+                }
             }
         }
+    }
+    std::array<size_t, flora_kinds> covered{};
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (out[i] != 255) ++covered[i % flora_kinds];
     }
     std::ofstream flora_file(prefix.string() + ".flora", std::ios::binary);
     flora_file.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size()));
@@ -2020,6 +2053,137 @@ int cmd_export_flora(const std::vector<std::string>& args) {
     }
     json += "\n  ]\n}\n";
     std::ofstream(prefix.string() + ".flora.json", std::ios::binary) << json;
+
+    // The collidable kind (trees, rocks), grown: on a grid of tiles of its
+    // tile size, a tile takes its sample's entry (none on water: floating
+    // families), and grows one of its children (by weight) with the entry's
+    // density for a chance, somewhere in the tile, scaled between the
+    // child's least and most. The randomness is the tile's (a hash of its
+    // coordinates and the kind's seed). ASSUMPTION: Galaxies' own placement
+    // isn't known. Each model's trunk is its collision extent's (the second
+    // extent of its appearance: Galaxies' own), the part below 2 m: its
+    // widest there; without one, nothing to collide with.
+    swbfo::core::FloraTrunks trunks;
+    {
+        std::map<std::string, uint8_t> model_index;  // glTF -> trunks.models
+        AppearanceCollisions collisions(library);
+        size_t solid_models = 0;
+        const auto trunk_model = [&](const std::string& appearance) -> int {
+            const std::string gltf = model_of(appearance);
+            if (gltf.empty()) return -1;
+            if (const auto it = model_index.find(gltf); it != model_index.end()) return it->second;
+            if (trunks.models.size() >= 255) return -1;
+            swbfo::core::FloraTrunks::Model m{.name = gltf};
+            try {
+                const AppearanceCollision c = collisions.load("appearance/" + appearance);
+                float low_r = 0, any_r = 0, top = 0;
+                for (const auto& tri : c.solids) {
+                    for (const Vec3& v : tri) {
+                        const float r = std::hypot(v.x, v.z);
+                        any_r = std::max(any_r, r);
+                        top = std::max(top, v.y);
+                        if (v.y <= 2.0f) low_r = std::max(low_r, r);
+                    }
+                }
+                if (!c.solids.empty()) {
+                    m.radius = std::min(4.0f, low_r > 0 ? low_r : any_r);
+                    m.height = std::max(top, 0.5f);
+                    ++solid_models;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "  collision " << appearance << ": " << e.what() << "\n";
+            }
+            const uint8_t index = uint8_t(trunks.models.size());
+            trunks.models.push_back(m);
+            return model_index[gltf] = index;
+        };
+        struct Child {
+            int model;
+            double weight, min_scale, max_scale;
+        };
+        std::vector<std::vector<Child>> children_of(kind_entries[0].size());
+        for (size_t le = 0; le < kind_entries[0].size(); ++le) {
+            const FloraEntry& entry = terrain.flora_entries[kind_entries[0][le]];
+            const FloraFamily* f = terrain.flora_family(entry.family);
+            if (f == nullptr || f->floats) continue;
+            for (const FloraFamily::Child& c : f->children) {
+                const int m = trunk_model(c.appearance);
+                if (m < 0) continue;
+                children_of[le].push_back({m, std::max(0.0, double(c.weight)), c.scale ? c.min_scale : 1.0,
+                                           c.scale ? c.max_scale : 1.0});
+            }
+        }
+        const FloraPlacement& place = terrain.flora_placement[0];
+        const double tile = std::max(0.5, double(place.tile_size));
+        const double extent = spacing * (samples - 1);
+        trunks.cell = 96;
+        trunks.cell_x0 = int(std::floor(origin_x / trunks.cell));
+        trunks.cell_z0 = int(std::floor(origin_z / trunks.cell));
+        trunks.cells_w = int(std::ceil((origin_x + extent) / trunks.cell)) - trunks.cell_x0;
+        trunks.cells_h = int(std::ceil((origin_z + extent) / trunks.cell)) - trunks.cell_z0;
+        std::vector<std::vector<swbfo::core::FloraTrunks::Instance>> cells(size_t(trunks.cells_w) *
+                                                                            size_t(trunks.cells_h));
+        const uint64_t seed = uint64_t(uint32_t(place.seed));
+        const auto roll = [seed](int64_t tx, int64_t tz, uint64_t n) {
+            uint64_t h = uint64_t(tx) * 0x9E3779B97F4A7C15ull ^ uint64_t(tz) * 0xC2B2AE3D27D4EB4Full ^
+                         seed * 0x165667B19E3779F9ull ^ n * 0xD6E8FEB86659FD93ull;
+            h ^= h >> 30;
+            h *= 0xBF58476D1CE4E5B9ull;
+            h ^= h >> 27;
+            h *= 0x94D049BB133111EBull;
+            h ^= h >> 31;
+            return double(h >> 11) / double(1ull << 53);
+        };
+        const int64_t tx0 = int64_t(std::ceil(origin_x / tile)), tx1 = int64_t(std::floor((origin_x + extent) / tile)) - 1;
+        const int64_t tz0 = int64_t(std::ceil(origin_z / tile)), tz1 = int64_t(std::floor((origin_z + extent) / tile)) - 1;
+        for (int64_t tz = tz0; tz <= tz1; ++tz) {
+            for (int64_t tx = tx0; tx <= tx1; ++tx) {
+                const double cx = (double(tx) + 0.5) * tile, cz = (double(tz) + 0.5) * tile;
+                const int c = int(std::lround((cx - origin_x) / spacing)), r = int(std::lround((cz - origin_z) / spacing));
+                if (c < 0 || r < 0 || c >= samples || r >= samples) continue;
+                const uint8_t le = out[(size_t(r) * size_t(samples) + size_t(c)) * flora_kinds];
+                if (le == 255 || children_of[le].empty()) continue;
+                if (roll(tx, tz, 0) >= terrain.flora_entries[kind_entries[0][le]].density) continue;
+                const std::vector<Child>& kids = children_of[le];
+                double total = 0;
+                for (const Child& k : kids) total += k.weight;
+                double at = roll(tx, tz, 1) * total;
+                const Child* pick = &kids.back();
+                for (const Child& k : kids) {
+                    at -= k.weight;
+                    if (at < 0) {
+                        pick = &k;
+                        break;
+                    }
+                }
+                const double x = cx + (roll(tx, tz, 2) - 0.5) * tile * 0.9;
+                const double z = cz + (roll(tx, tz, 3) - 0.5) * tile * 0.9;
+                const double scale = pick->min_scale + (pick->max_scale - pick->min_scale) * roll(tx, tz, 4);
+                const int i = int(std::floor(x / trunks.cell)) - trunks.cell_x0;
+                const int j = int(std::floor(z / trunks.cell)) - trunks.cell_z0;
+                if (i < 0 || j < 0 || i >= trunks.cells_w || j >= trunks.cells_h) continue;
+                const auto local_of = [&](double v, int cell0) {
+                    return uint16_t(std::clamp(std::lround((v / trunks.cell - cell0) * 65535.0), 0l, 65535l));
+                };
+                cells[size_t(j) * size_t(trunks.cells_w) + size_t(i)].push_back(
+                    {local_of(x, trunks.cell_x0 + i), local_of(z, trunks.cell_z0 + j), uint8_t(pick->model),
+                     uint8_t(std::clamp(std::lround(scale * 64.0), 1l, 255l))});
+            }
+        }
+        trunks.offsets.push_back(0);
+        for (const auto& cell : cells) {
+            trunks.instances.insert(trunks.instances.end(), cell.begin(), cell.end());
+            trunks.offsets.push_back(uint32_t(trunks.instances.size()));
+        }
+        swbfo::core::save_flora_trunks(swbfo::core::flora_trunks_path(prefix), trunks);
+        std::cerr << std::format("  {} trees and rocks ({} models, {} with a trunk), {} samples cleared near "
+                                 "buildings -> {}\n",
+                                 trunks.instances.size(), trunks.models.size(), solid_models, cleared,
+                                 swbfo::core::flora_trunks_path(prefix).string());
+        for (const auto& m : trunks.models) {
+            std::cerr << std::format("    {:44} trunk {:.2f} m, {:.1f} m high\n", m.name, m.radius, m.height);
+        }
+    }
     for (size_t k = 0; k < flora_kinds; ++k) {
         std::cerr << std::format("  {:>14}: {:5.1f}% of the ground, {} entries\n", kind_names[k],
                                  100.0 * double(covered[k]) / double(grid.heights.size()), kind_entries[k].size());

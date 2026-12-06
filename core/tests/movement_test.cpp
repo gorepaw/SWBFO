@@ -397,6 +397,98 @@ MapCollision slab(double near_y, double far_y) {
     return collision;
 }
 
+// Trees and rocks (FloraTrunks): a tree stops bodies and shots at its trunk,
+// a rock lower than a step is walked over, a fern (no trunk) is nothing; the
+// file round-trips and comes in with the bake (add_map_collision_of).
+void test_flora_trunks() {
+    const Heightfield flat = make_ground([](double, double) { return 0.0; });
+    const MoveParams params;
+    FloraTrunks trees;
+    trees.cell = 96;
+    trees.cells_w = trees.cells_h = 1;
+    trees.models = {{"tree.glb", 0.5f, 5.0f}, {"rock.glb", 1.0f, 0.3f}, {"fern.glb", 0.0f, 1.0f}};
+    const auto at = [&](double galaxies_x, double z, uint8_t model) {
+        return FloraTrunks::Instance{uint16_t(std::lround(galaxies_x / trees.cell * 65535)),
+                                     uint16_t(std::lround(z / trees.cell * 65535)), model, 64};
+    };
+    // Game x -10 (a tree), -30 (a rock), -20 (a fern), all at z 50.
+    trees.instances = {at(10, 50, 0), at(30, 50, 1), at(20, 50, 2)};
+    trees.offsets = {0, 3};
+    const double tree_x = -trees.x_of(0, trees.instances[0]);
+    const double tree_z = trees.z_of(0, trees.instances[0]);
+    CHECK(near(tree_x, -10, 0.001) && near(tree_z, 50, 0.001));
+
+    World world(flat);
+    world.set_flora(std::make_shared<const FloraTrunks>(trees));
+    MoveInput east;  // facing +X
+    east.forward = 127;
+    east.yaw = float(-std::numbers::pi / 2);
+    MoveState start;
+    start.position = {-35, 0, tree_z};
+    // Over the rock and through the fern; then stopped by the tree, head on.
+    CHECK(run(start, east, world, 30).position.x > -29);  // past the rock
+    start.position = {tree_x - 4, 0, tree_z};
+    // (Held into it, a body slides round a trunk soon enough: round, it
+    // doesn't snag.)
+    MoveState state = run(start, east, world, 30);
+    CHECK(near(state.position.x, tree_x - 0.5 - params.radius, 0.01) && near(state.position.z, tree_z, 0.01));
+    // At an angle, it slides round.
+    MoveInput northeast = east;
+    northeast.yaw = float(-std::numbers::pi / 4);
+    start.position = {tree_x - 3, 0, tree_z + 2.5};
+    state = run(start, northeast, world, 90);
+    CHECK(state.position.x > tree_x + 1);
+    CHECK(!world.overlaps_walls(state.position, params.radius, params.height, params.step_up));
+
+    CHECK(world.overlaps_walls({tree_x + 0.6, 0, tree_z}, params.radius, params.height, params.step_up));
+    CHECK(!world.overlaps_walls({tree_x + 0.9, 0, tree_z}, params.radius, params.height, params.step_up));
+    CHECK(!world.overlaps_walls({-30, 0, tree_z}, params.radius, params.height, params.step_up));  // the rock
+    CHECK(!world.overlaps_walls({tree_x, 5.5, tree_z}, params.radius, params.height, params.step_up));  // over it
+
+    // Shots stop at the trunk; over it, or over the rock, they don't.
+    const auto hit = world.raycast_hit({tree_x - 5, 1, tree_z}, {tree_x + 5, 1, tree_z});
+    CHECK(hit && near(hit->t, 0.45, 1e-6) && near(hit->normal.x, -1, 1e-6));
+    CHECK(!world.raycast({tree_x - 5, 6, tree_z}, {tree_x + 5, 6, tree_z}));
+    CHECK(!world.raycast({-35, 1, tree_z}, {-25, 1, tree_z}));
+    CHECK(world.raycast({-35, 0.1, tree_z}, {-25, 0.1, tree_z}));  // low, into the rock
+    CHECK(!world.raycast({tree_x, 1, tree_z}, {tree_x + 5, 1, tree_z}));  // out of it
+    CHECK(world.walk_blocked({tree_x - 5, 0.5, tree_z}, {tree_x + 5, 0.5, tree_z}));
+    CHECK(!world.walk_blocked({tree_x - 5, 0.5, tree_z + 1}, {tree_x + 5, 0.5, tree_z + 1}));
+
+    // Bigger trees, thicker trunks.
+    FloraTrunks big = trees;
+    big.instances[0].scale = 128;
+    World big_world(flat);
+    big_world.set_flora(std::make_shared<const FloraTrunks>(big));
+    CHECK(big_world.overlaps_walls({tree_x + 1.2, 0, tree_z}, params.radius, params.height, params.step_up));
+
+    // The file, next to a bake.
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_flora_trunks_test";
+    std::filesystem::create_directories(dir);
+    const auto bake = dir / "planet";
+    save_flora_trunks(flora_trunks_path(bake), trees);
+    const FloraTrunks loaded = load_flora_trunks(flora_trunks_path(bake));
+    CHECK(loaded.cell == trees.cell && loaded.cells_w == 1 && loaded.cells_h == 1 && loaded.offsets == trees.offsets);
+    CHECK(loaded.models.size() == 3 && loaded.models[0].name == "tree.glb" && loaded.models[1].radius == 1.0f &&
+          loaded.models[1].height == 0.3f);
+    CHECK(loaded.instances.size() == 3 && loaded.instances[1].x == trees.instances[1].x &&
+          loaded.instances[2].model == 2);
+    World baked(flat);
+    CHECK(baked.add_map_collision_of(bake) == 0 && baked.flora() != nullptr);
+    CHECK(baked.overlaps_walls({tree_x + 0.6, 0, tree_z}, params.radius, params.height, params.step_up));
+    {
+        std::ofstream(flora_trunks_path(bake), std::ios::binary) << "SWTR";
+    }
+    bool threw = false;
+    try {
+        load_flora_trunks(flora_trunks_path(bake));
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    std::filesystem::remove_all(dir);
+}
+
 void test_overhead_floors() {
     const Heightfield flat = make_ground([](double, double) { return 0.0; });
     MoveInput east;
@@ -651,6 +743,7 @@ int main() {
     test_slopes_and_jumps();
     test_buildings();
     test_map_collision();
+    test_flora_trunks();
     test_overhead_floors();
     test_terrain_cuts();
     test_terrain_holes();

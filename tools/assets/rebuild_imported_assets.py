@@ -264,10 +264,6 @@ def plan(bf2, swg, scratch):
         steps.append(Step("planets", "bake " + slug, [tool("swgtool"), "bake-terrain", swg, prefix, "--trn",
                                                       "terrain/%s.trn" % slug, "--center", "0", "0", "--samples",
                                                       str(PLANET_SAMPLES), "--spacing", str(PLANET_SPACING)]))
-        # Its ground cover on the bake's samples (SwgFlora): <prefix>.flora,
-        # .flora.json and the models and sprites in <prefix>_flora/.
-        steps.append(Step("planets", "flora " + slug, [tool("swgtool"), "export-flora", swg, prefix, "--trn",
-                                                       "terrain/%s.trn" % slug]))
         hub = os.path.join("game", "hubs", p["Hub"])
         hv = first_section(hub, "hub")
         c = (hv.get("Center") or hv["Spawn"]).split()
@@ -297,6 +293,12 @@ def plan(bf2, swg, scratch):
         steps.append(Step("planets", "city " + slug, city))
         steps.append(Step("planets", "people " + slug, [tool("swgtool"), "export-people", swg, prefix, "--hub", hub,
                                                         "--bf2-lvl", ingame]))
+        # Its ground cover on the bake's samples (SwgFlora): <prefix>.flora,
+        # .flora.json, the models and sprites in <prefix>_flora/, and the
+        # trees and rocks the server collides with (<prefix>.trees). After the
+        # city: nothing grows in its buildings.
+        steps.append(Step("planets", "flora " + slug, [tool("swgtool"), "export-flora", swg, prefix, "--trn",
+                                                       "terrain/%s.trn" % slug]))
     steps.append(Step("check", "check", expand="check"))
     return steps
 
@@ -447,10 +449,12 @@ def run(steps, log_dir):
 # swgtool export-vehicles 2: the XP-34 turned to face forward.
 # swgtool export-people 2: creatures' lair dens.
 # swgtool export-species 4: Galaxies' clips for actions (action_looks.ini).
+# swgtool export-flora 2: trees and rocks grown at export (<bake>.trees, which
+# the server collides with), none in or by the city's buildings.
 EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 4, "bf2tool export-effects": 4,
                    "bf2tool export-loadout": 3, "swgtool": 1,
                    "swgtool export-city": 3, "swgtool export-species": 4,
-                   "swgtool export-vehicles": 2, "swgtool export-people": 2}
+                   "swgtool export-vehicles": 2, "swgtool export-people": 2, "swgtool export-flora": 2}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini")]}
 

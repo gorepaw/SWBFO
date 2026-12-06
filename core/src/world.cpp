@@ -479,6 +479,9 @@ size_t World::add_map_collision_of(const std::filesystem::path& bake) {
             add_lift(lift);
         }
     }
+    if (const std::filesystem::path trees = flora_trunks_path(bake); std::filesystem::exists(trees)) {
+        set_flora(std::make_shared<const FloraTrunks>(load_flora_trunks(trees)));
+    }
     const std::filesystem::path path = map_collision_path(bake);
     if (!std::filesystem::exists(path)) {
         return 0;
@@ -486,6 +489,40 @@ size_t World::add_map_collision_of(const std::filesystem::path& bake) {
     const MapCollision collision = load_map_collision(path);
     add_map_collision(collision);
     return collision.triangles.size();
+}
+
+template <class Visit>
+void World::for_trunks(double min_x, double max_x, double min_z, double max_z, Visit&& visit) const {
+    if (!flora_) {
+        return;
+    }
+    const FloraTrunks& f = *flora_;
+    // (In Galaxies x, which is the game's mirrored; a cell further each way,
+    // for trunks standing near its edge.)
+    constexpr double widest = 4.0;
+    const int i0 = std::max(0, int(std::floor((-max_x - widest) / f.cell)) - f.cell_x0);
+    const int i1 = std::min(f.cells_w - 1, int(std::floor((-min_x + widest) / f.cell)) - f.cell_x0);
+    const int j0 = std::max(0, int(std::floor((min_z - widest) / f.cell)) - f.cell_z0);
+    const int j1 = std::min(f.cells_h - 1, int(std::floor((max_z + widest) / f.cell)) - f.cell_z0);
+    for (int j = j0; j <= j1; ++j) {
+        for (int i = i0; i <= i1; ++i) {
+            const size_t c = size_t(j) * size_t(f.cells_w) + size_t(i);
+            for (uint32_t k = f.offsets[c]; k < f.offsets[c + 1]; ++k) {
+                const FloraTrunks::Instance& in = f.instances[k];
+                const FloraTrunks::Model& model = f.models[in.model];
+                if (model.radius <= 0) {
+                    continue;
+                }
+                const double scale = FloraTrunks::scale_of(in);
+                const double r = model.radius * scale;
+                const double x = -f.x_of(i, in), z = f.z_of(j, in);
+                if (x + r < min_x || x - r > max_x || z + r < min_z || z - r > max_z) {
+                    continue;
+                }
+                visit(Trunk{x, z, r, model.height * scale});
+            }
+        }
+    }
 }
 
 template <class Visit>
@@ -766,6 +803,32 @@ std::optional<World::RayHit> World::cast(Vec3 a, Vec3 b, uint8_t blocks, bool fr
 
     const double min_x = std::min(a.x, b.x), max_x = std::max(a.x, b.x);
     const double min_z = std::min(a.z, b.z), max_z = std::max(a.z, b.z);
+    // Trees and rocks: where it first meets a trunk's circle, at a height
+    // the trunk stands to. (Not one it starts inside of: it gets out.)
+    const double flat2 = d.x * d.x + d.z * d.z;
+    if (flat2 > 1e-12) {
+        for_trunks(min_x, max_x, min_z, max_z, [&](const Trunk& tr) {
+            const double fx = a.x - tr.x, fz = a.z - tr.z;
+            const double c = fx * fx + fz * fz - tr.radius * tr.radius;
+            if (c <= 0) {
+                return;
+            }
+            const double half_b = fx * d.x + fz * d.z;
+            const double disc = half_b * half_b - flat2 * c;
+            if (half_b >= 0 || disc < 0) {
+                return;
+            }
+            const double t = (-half_b - std::sqrt(disc)) / flat2;
+            if (t < 0 || t > 1 || (best && t >= best->t)) {
+                return;
+            }
+            const auto [bottom, top] = trunk_span(tr);
+            const double y = a.y + d.y * t;
+            if (y >= bottom && y <= top) {
+                consider(t, {a.x + d.x * t - tr.x, 0, a.z + d.z * t - tr.z});
+            }
+        });
+    }
     for (const Building& building : buildings_) {
         if (max_x < building.min_x || min_x > building.max_x || max_z < building.min_z || min_z > building.max_z) {
             continue;
@@ -959,6 +1022,46 @@ Vec3 World::push_out(Vec3 from, Vec3 position, double radius, double height, dou
             }
             position.x += nx * push;
             position.z += nz * push;
+            const double into = velocity.x * nx + velocity.z * nz;
+            if (into < 0) {
+                velocity.x -= nx * into;
+                velocity.z -= nz * into;
+            }
+            moved = true;
+        });
+        // Trees and rocks: the body's circle pushed off each trunk's it
+        // overlaps, unless it steps over the trunk or stands above it.
+        for_trunks(position.x - radius, position.x + radius, position.z - radius, position.z + radius,
+                   [&](const Trunk& tr) {
+            const double reach = radius + tr.radius;
+            double nx = position.x - tr.x, nz = position.z - tr.z;
+            double distance = std::sqrt(nx * nx + nz * nz);
+            if (distance >= reach) {
+                return;
+            }
+            const auto [bottom, top] = trunk_span(tr);
+            if (top <= position.y + step_up || bottom >= position.y + height) {
+                return;
+            }
+            if (distance < 1e-9) {
+                // Right on its middle: back the way it came.
+                nx = from.x - tr.x;
+                nz = from.z - tr.z;
+                distance = std::sqrt(nx * nx + nz * nz);
+                if (distance < 1e-9) {
+                    nx = 1;
+                    nz = 0;
+                } else {
+                    nx /= distance;
+                    nz /= distance;
+                }
+                distance = 0;
+            } else {
+                nx /= distance;
+                nz /= distance;
+            }
+            position.x += nx * (reach - distance);
+            position.z += nz * (reach - distance);
             const double into = velocity.x * nx + velocity.z * nz;
             if (into < 0) {
                 velocity.x -= nx * into;

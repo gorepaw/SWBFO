@@ -7,6 +7,7 @@ add_library(swbfo_core STATIC
   src/combat.cpp
   src/conquest.cpp
   src/crafting.cpp
+  src/flora.cpp
   src/galaxy.cpp
   src/heightfield.cpp
   src/hub.cpp

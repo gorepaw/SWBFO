@@ -3,6 +3,11 @@
 # cards (far radial), as the planet's terrain file grows them
 # (swgtool export-flora: <bake>.flora, <bake>.flora.json, <bake>_flora/).
 #
+# The collidable kind (trees, rocks) is where swgtool grew it (<bake>.trees,
+# core::FloraTrunks), which the server collides with too: drawn exactly where
+# it stops you. The others (and the collidable kind of an older export
+# without the file) are grown here.
+#
 # Each kind is placed as Galaxies places it, on a grid of tiles of its size:
 # a tile takes the flora its sample has (the layers'), and grows one of its
 # family's children (by weight) with the family's density for a chance,
@@ -37,6 +42,12 @@ var _cards := {}               # texture file -> Mesh (crossed cards)
 var _blocks := {}              # Vector3i(kind, bx, bz) -> Node3D
 var _wanted: Array[Vector3i] = []
 var _last_focus := Vector2(INF, INF)
+# <bake>.trees (core::FloraTrunks), or {}: its bytes, grid and models, and
+# where its offsets and instances begin.
+var _trees := {}
+# Only the trees and rocks that stop you (the trees file's), none of the rest:
+# Ground Cover off still shows what's in the way.
+var trees_only := false
 
 
 # False if the planet has no flora exported (an older export).
@@ -56,7 +67,31 @@ func setup(bake: String, terrain: Object) -> bool:
 	_kinds = meta["kinds"]
 	_dir = bake.get_base_dir() + "/" + str(meta["dir"])
 	_terrain = terrain
+	_trees = _load_trees(bake + ".trees")
 	return true
+
+
+# The file's header and models, its bytes kept for the blocks to read ({}:
+# none, or not one of ours).
+static func _load_trees(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.size() < 32 or bytes.slice(0, 4).get_string_from_ascii() != "SWTR" or bytes.decode_u32(4) != 1:
+		printerr("flora: ", path, " isn't a trees file this reads: export it again (swgtool export-flora)")
+		return {}
+	var trees := {"bytes": bytes, "cell": bytes.decode_float(8), "x0": bytes.decode_s32(12),
+			"z0": bytes.decode_s32(16), "w": bytes.decode_s32(20), "h": bytes.decode_s32(24)}
+	var models: PackedStringArray = []
+	var at := 32
+	for m in bytes.decode_u32(28):
+		var length := bytes[at]
+		models.append(bytes.slice(at + 1, at + 1 + length).get_string_from_utf8())
+		at += 1 + length + 8
+	trees["models"] = models
+	trees["offsets"] = at
+	trees["instances"] = at + (int(trees["w"]) * int(trees["h"]) + 1) * 4
+	return trees
 
 
 func block_count() -> int:
@@ -86,7 +121,9 @@ func _plan(at: Vector2) -> void:
 	for kind in 4:
 		if kind >= _kinds.size() or (_kinds[kind]["entries"] as Array).is_empty():
 			continue
-		var size: float = BLOCK[kind]
+		if trees_only and (kind != KIND_COLLIDABLE or _trees.is_empty()):
+			continue
+		var size: float = _block_size(kind)
 		var reach: float = REACH[kind]
 		var near: float = NEAR[kind]
 		var b0 := Vector2i(floori((at.x - reach) / size), floori((at.y - reach) / size))
@@ -124,17 +161,56 @@ func _entry_at(kind: int, x: float, z: float) -> int:
 	return -1 if value == 255 else value
 
 
+# A kind's blocks' size (m): the trees file's cells for the collidable kind.
+func _block_size(kind: int) -> float:
+	if kind == KIND_COLLIDABLE and not _trees.is_empty():
+		return float(_trees["cell"])
+	return BLOCK[kind]
+
+
+# The trees file's cell (bx, bz): each tree or rock, turned at random (by
+# where it stands), as the file has it.
+func _place_trees(bx: int, bz: int, placed: Dictionary) -> void:
+	var i := bx - int(_trees["x0"])
+	var j := bz - int(_trees["z0"])
+	if i < 0 or j < 0 or i >= int(_trees["w"]) or j >= int(_trees["h"]):
+		return
+	var bytes: PackedByteArray = _trees["bytes"]
+	var cell := float(_trees["cell"])
+	var models: PackedStringArray = _trees["models"]
+	var c := j * int(_trees["w"]) + i
+	var first := bytes.decode_u32(int(_trees["offsets"]) + c * 4)
+	var end := bytes.decode_u32(int(_trees["offsets"]) + c * 4 + 4)
+	var base := int(_trees["instances"])
+	for k in range(first, end):
+		var at := base + k * 6
+		var u := bytes.decode_u16(at)
+		var v := bytes.decode_u16(at + 2)
+		var x := (bx + u / 65535.0) * cell
+		var z := (bz + v / 65535.0) * cell
+		var game := Vector3(-x, 0.0, z)
+		game.y = float(_terrain.height_at(game.x, game.z))
+		var basis := Basis(Vector3.UP, _rand(u, v, 7, 4) * TAU).scaled(Vector3.ONE * (bytes[at + 5] / 64.0))
+		var mesh_key := models[bytes[at + 4]]
+		if not placed.has(mesh_key):
+			placed[mesh_key] = []
+		(placed[mesh_key] as Array).append(Transform3D(basis, game))
+
+
 func _build_block(key: Vector3i) -> Node3D:
 	var kind := key.x
 	var info: Dictionary = _kinds[kind]
 	var entries: Array = info["entries"]
 	var tile := maxf(0.5, float(info["tile_size"]))
-	var size: float = BLOCK[kind]
+	var size: float = _block_size(kind)
 	var lo := Vector2(key.y, key.z) * size
 	var t0 := Vector2i(ceili(lo.x / tile - 0.5), ceili(lo.y / tile - 0.5))
 	var t1 := Vector2i(ceili((lo.x + size) / tile - 0.5) - 1, ceili((lo.y + size) / tile - 0.5) - 1)
 	var seed := int(info.get("seed", 0)) + kind * 7919
 	var placed := {}  # mesh key -> Array[Transform3D]
+	if kind == KIND_COLLIDABLE and not _trees.is_empty():
+		_place_trees(key.y, key.z, placed)
+		t1 = t0 - Vector2i.ONE  # (none grown here)
 	for tz in range(t0.y, t1.y + 1):
 		for tx in range(t0.x, t1.x + 1):
 			var cx := (tx + 0.5) * tile

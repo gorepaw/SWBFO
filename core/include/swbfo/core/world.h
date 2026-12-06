@@ -10,6 +10,7 @@
 #include <span>
 #include <vector>
 
+#include "swbfo/core/flora.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/vec3.h"
 
@@ -111,10 +112,17 @@ public:
     // them out, like walls (except one a character is already deep inside,
     // which it can walk out of). Shots stop at triangles that stop shots.
     void add_map_collision(const MapCollision& collision);
-    // Adds the map collision next to a terrain bake, if there is one, and its
-    // lifts; returns the collision's triangle count (0 if none). Throws on a
-    // malformed file.
+    // Adds the map collision next to a terrain bake, if there is one, its
+    // lifts, and its trees and rocks (set_flora, from <bake>.trees); returns
+    // the collision's triangle count (0 if none). Throws on a malformed file.
     size_t add_map_collision_of(const std::filesystem::path& bake);
+
+    // Galaxies' trees and rocks (FloraTrunks): each an upright cylinder from
+    // the ground (its trunk) that stops characters, vehicles and shots, and
+    // that bots and creatures find their way round (overlaps_walls,
+    // walk_blocked).
+    void set_flora(std::shared_ptr<const FloraTrunks> flora) { flora_ = std::move(flora); }
+    const FloraTrunks* flora() const { return flora_.get(); }
 
     void add_lift(const Lift& lift) { lifts_.push_back(lift); }
     const std::vector<Lift>& lifts() const { return lifts_; }
@@ -242,6 +250,20 @@ private:
     Vec3 push_out(Vec3 from, Vec3 position, double radius, double height, double step_up, Vec3& velocity,
                   bool let_out, uint8_t blocks = blocks_characters) const;
 
+    // A tree's or rock's trunk: where it stands (game x, z), how thick, and
+    // how high from the ground (top_over; ground() is the terrain there).
+    struct Trunk {
+        double x, z, radius, top_over;
+    };
+    // Calls visit(trunk) for those whose circle overlaps the XZ box.
+    template <class Visit>
+    void for_trunks(double min_x, double max_x, double min_z, double max_z, Visit&& visit) const;
+    // A trunk's foot (a little under the terrain there) and top.
+    std::pair<double, double> trunk_span(const Trunk& t) const {
+        const double ground = terrain_.height_at(t.x, t.z);
+        return {ground - 0.5, ground + t.top_over};
+    }
+
     // Calls visit(solid) for the solids in grid cells overlapping the XZ box
     // (a solid in several cells comes up once per cell).
     template <class Visit>
@@ -251,6 +273,7 @@ private:
     void for_solids_along(Vec3 a, Vec3 b, Visit&& visit) const;
 
     const Heightfield& terrain_;
+    std::shared_ptr<const FloraTrunks> flora_;
     std::vector<Building> buildings_;
     std::vector<Solid> solids_;
     // Per destructible: set by the battle's server, read by its bots on
