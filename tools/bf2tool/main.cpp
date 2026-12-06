@@ -59,6 +59,7 @@ constexpr const char* usage = R"(usage:
                      [--turret-mainframe <obj>=<turrets>]... [--kill-turrets <obj>=<turrets>]...
                      [--system <obj>=<team>:<kind>:<points>:<label>]...
   bf2tool export-hud <_lvl_pc dir> -o <out dir>
+  bf2tool export-loadscreens <_lvl_pc dir> -o <out dir>
   bf2tool export-effects <_lvl_pc dir> -o <out dir> [--map <map>]...
   bf2tool export-audio <_lvl_pc dir> -o <out dir>
   bf2tool export-character <_lvl_pc dir> <side> <model_or_class> -o <out dir> [--name <out_name>]
@@ -3147,6 +3148,80 @@ int cmd_export_hud(const std::vector<std::string>& args) {
     return 0;
 }
 
+// Writes Battlefront II's loading screens: every texture of _lvl_pc/load/*.lvl
+// as PNG (textures/): each map's backdrops (tat2.lvl: mos_1 ... mos_4),
+// load.lvl's tip box and "loading" art, common.lvl's default backdrop; and
+// loadscreens.json: which backdrops each load file holds ("maps", by file
+// stem) and load.lvl's load display config ("layout", the HUD layouts'
+// encoding).
+int cmd_export_loadscreens(const std::vector<std::string>& args) {
+    if (args.empty()) {
+        std::cerr << usage;
+        return 2;
+    }
+    const std::filesystem::path load_dir = std::filesystem::path(args[0]) / "load";
+    const std::filesystem::path out_dir = option(args, "-o");
+    if (out_dir.empty()) {
+        std::cerr << usage;
+        return 2;
+    }
+    const std::filesystem::path texture_dir = out_dir / "textures";
+    std::filesystem::create_directories(texture_dir);
+
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator(load_dir)) {
+        if (entry.is_regular_file() && lowercase(entry.path().extension().string()) == ".lvl") {
+            files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+
+    std::vector<std::pair<std::string, std::vector<std::string>>> maps;
+    std::vector<HudNode> layout;
+    size_t written = 0;
+    for (const std::filesystem::path& file : files) {
+        const std::vector<uint8_t> bytes = read_file(file);
+        if (bytes.size() < 16) {
+            continue;  // shell.lvl: empty
+        }
+        const UcfbNode root = parse_ucfb(bytes);
+        std::vector<std::string> names;
+        visit_ucfb(root, [&](const UcfbNode& node, int) {
+            if (node.tag == "tex_") {
+                const std::string name = lowercase(node.name());
+                if (const auto image = read_texture(node)) {
+                    swg::write_png(texture_dir / (name + ".png"), *image);
+                    names.push_back(name);
+                    ++written;
+                }
+            } else if (node.tag == "load" && layout.empty()) {
+                layout = read_config_tree(node);
+            }
+        });
+        if (!names.empty()) {
+            maps.emplace_back(lowercase(file.stem().string()), std::move(names));
+        }
+    }
+
+    std::ofstream out(out_dir / "loadscreens.json");
+    out << "{\n\"maps\": {";
+    for (size_t i = 0; i < maps.size(); ++i) {
+        out << (i ? ",\n  " : "\n  ") << json_string(maps[i].first) << ": [";
+        for (size_t j = 0; j < maps[i].second.size(); ++j) {
+            out << (j ? ", " : "") << json_string(maps[i].second[j]);
+        }
+        out << "]";
+    }
+    out << "\n},\n\"layout\": [\n";
+    for (size_t i = 0; i < layout.size(); ++i) {
+        write_hud_node(out, layout[i], 1);
+        out << (i + 1 < layout.size() ? ",\n" : "\n");
+    }
+    out << "]\n}\n";
+    std::cout << maps.size() << " load files, " << written << " textures, " << layout.size() << " layout records\n";
+    return 0;
+}
+
 // Writes Battlefront II's projectile & weapon effects (<name>.json), their
 // particle and laser textures (textures/), and shared ordnance & muzzle flash
 // models (models/) from ingame.lvl and side/*.lvl.
@@ -3987,6 +4062,9 @@ int main(int argc, char** argv) {
         }
         if (command == "export-hud") {
             return cmd_export_hud(args);
+        }
+        if (command == "export-loadscreens") {
+            return cmd_export_loadscreens(args);
         }
         if (command == "export-effects") {
             return cmd_export_effects(args);

@@ -427,11 +427,12 @@ func step_frame(delta: float) -> void:
 		if _loading_screen != null and _bot == "" and not DisplayServer.get_name().to_lower().contains("headless"):
 			var bf: Dictionary = _client.get_battlefield()
 			if not bf.is_empty():
-				_loading_screen.show_loading(str(bf.get("name", "BATTLEFIELD")), "Deploying to battle...", "hud_flag_icon")
+				_loading_screen.show_loading(str(bf.get("name", "BATTLEFIELD")), "Deploying to battle...", "hud_flag_icon",
+						"", str(bf.get("name", "")), true)
 			else:
 				# Back from a battle, or off a starship (Stage 13): the planet's name.
 				var planet := _game_path(_client.get_bake()).get_file().get_slice("_", 0).capitalize()
-				_loading_screen.show_loading(planet.to_upper(), "Arriving on %s..." % planet, "hud_flag_icon")
+				_loading_screen.show_loading(planet.to_upper(), "Arriving on %s..." % planet, "hud_flag_icon", "", planet)
 			_loading_phase = 1
 			return
 		_arrive()

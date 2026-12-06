@@ -7,7 +7,7 @@
 Run from the repository root after building the tools (cmake --build build\\msvc
 --config Release --target swgtool bf2tool). Phases, in order (all by default):
 
-  bf2       Battlefront II's HUD, audio, effects, the soldiers' kits (loadouts and
+  bf2       Battlefront II's HUD, loading screens, audio, effects, the soldiers' kits (loadouts and
             their weapons, items/) and the character models, the bodysuits (characters/)
   maps      every conquest map, every other mode's layer (tools/assets/mode_exports.txt),
             and the space maps with their Space Assault rules (space_assault.py)
@@ -129,6 +129,8 @@ def plan(bf2, swg, scratch):
 
     # bf2
     steps.append(Step("bf2", "hud", [tool("bf2tool"), "export-hud", bf2, "-o", os.path.join(OUT, "hud")]))
+    steps.append(Step("bf2", "loadscreens", [tool("bf2tool"), "export-loadscreens", bf2,
+                                              "-o", os.path.join(OUT, "loadscreens")]))
     steps.append(Step("bf2", "audio", [tool("bf2tool"), "export-audio", bf2, "-o", os.path.join(OUT, "audio")]))
     eff = [tool("bf2tool"), "export-effects", bf2, "-o", os.path.join(OUT, "effects")]
     for m in EFFECT_MAPS:

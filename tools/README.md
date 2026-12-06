@@ -192,6 +192,7 @@ bf2tool export-map <_lvl_pc dir> <map> -o <out dir> [--mode conquest|assault|ctf
                    [--drop-boundary <path>]... [--set <object>.<property>=<value>]...
                    [--flag <object>=<0|1|2>]... [--flag-capture <region>=<1|2>]...
 bf2tool export-hud <_lvl_pc dir> -o <out dir>
+bf2tool export-loadscreens <_lvl_pc dir> -o <out dir>
 bf2tool export-effects <_lvl_pc dir> -o <out dir> [--map <map>]...
 bf2tool export-audio <_lvl_pc dir> -o <out dir>
 ```
@@ -312,6 +313,12 @@ Battlefront II munged files (`.lvl`) are `ucfb` chunk trees: `lvl_` sub-levels h
 
   ```powershell
   bf2tool export-hud "<Battlefront>\GameData\Data\_lvl_pc" -o game\imported_assets\hud
+  ```
+
+- **export-loadscreens**: write Battlefront II's loading screens (`game/ui/loading_screen.gd` draws them). Every texture of `_lvl_pc\load\*.lvl` goes to `textures/` as PNG: each map's backdrops (`tat2.lvl`: `mos_1` ... `mos_4`; 16:9 art squeezed into a 1024 x 1024 texture's middle three quarters), `load.lvl`'s tip box (`loadtipsbox_pieces`, 12 x 12 pieces) and blinking `loading` light, `common.lvl`'s title backdrop (`loadscreen`). `loadscreens.json` lists each load file's backdrops (`maps`, by file stem) and holds `load.lvl`'s `load` config (`layout`, the HUD layouts' encoding): its `Map` records name each map's load file (`spa1` ... `spa9` all `load\spa`). The tips are core.lvl's strings (`level.common.tips.1` ... `54`, in `hud.json`). Game data from your install: write it to `game/imported_assets/loadscreens/`:
+
+  ```powershell
+  bf2tool export-loadscreens "<Battlefront>\GameData\Data\_lvl_pc" -o game\imported_assets\loadscreens
   ```
 
   How the HUD is read (`bf2/hud.h`): a `hud_` chunk in `ingame.lvl` is a tree of config records, as world effects are: keywords are hashes of their names, recovered by hashing candidate words (`Group`, `BarBitmap`, `BitmapRect`, `TextFont`, `FadeInTime`, ...; a few remain unknown). A record's values are floats or strings, a string's value being its offset to a block of NUL-terminated strings after the values: `Rect(0.088, 0.111, "Center", "Center", "Viewport")`. Fonts (`font` in `core.lvl`): `HEAD` gives the glyph count and line height, `FBOD` 24 bytes a glyph (character, page, advance, x offset, width, top and bottom rows, then u0 u1 v0 v1), `FTEX` the pages. Strings (`Locl`, one per language): entries of a key hash (FNV-1a of the dotted key, e.g. `common.victoryin`), a size and UTF-16 text.
