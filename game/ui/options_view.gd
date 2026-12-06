@@ -100,8 +100,10 @@ static func _slider(s: Control, at: Vector2, label: String, id: String, fraction
 	s.draw_rect(track, Color(0.02, 0.03, 0.06, 0.9))
 	var bar: Texture2D = s.art.texture("slider_bg")
 	if bar != null:
+		# Only the bar's opaque middle band (its sides are clear), so the fill
+		# runs right up to the knob.
 		s.draw_texture_rect_region(bar, Rect2(track.position, Vector2(track.size.x * fill, track.size.y)),
-				Rect2(0, 0, bar.get_width(), bar.get_height()), Color(0.75, 0.85, 1.0))
+				Rect2(bar.get_width() * 0.375, 0, bar.get_width() * 0.25, bar.get_height()), Color(0.75, 0.85, 1.0))
 	s.draw_rect(track, Color(0.55, 0.6, 0.7), false, maxf(1.0, u))
 	var knob := Vector2(track.position.x + fill * track.size.x, track.get_center().y)
 	s.draw_rect(Rect2(knob - Vector2(7, 11) * u, Vector2(14, 22) * u), Color(0.05, 0.05, 0.08))

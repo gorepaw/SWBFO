@@ -331,8 +331,10 @@ func _paint_range_slider(at: Vector2) -> void:
 	draw_rect(track, Color(0.02, 0.03, 0.06, 0.9))
 	var bar: Texture2D = art.texture("slider_bg")
 	if bar != null:
+		# Only the bar's opaque middle band (its sides are clear), so the fill
+		# runs right up to the knob.
 		draw_texture_rect_region(bar, Rect2(track.position, Vector2(track.size.x * fill, track.size.y)),
-				Rect2(0, 0, bar.get_width(), bar.get_height()), Color(0.75, 0.85, 1.0))
+				Rect2(bar.get_width() * 0.375, 0, bar.get_width() * 0.25, bar.get_height()), Color(0.75, 0.85, 1.0))
 	draw_rect(track, Color(0.55, 0.6, 0.7), false, maxf(1.0, u))
 	var knob := Vector2(track.position.x + fill * track.size.x, track.get_center().y)
 	draw_rect(Rect2(knob - Vector2(6, 10) * u, Vector2(12, 20) * u), Color(0.05, 0.05, 0.08))
