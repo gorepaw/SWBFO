@@ -12,14 +12,16 @@ uniform vec3 hueb_color : source_color = vec3(1.0);
 uniform bool two_colors = false;
 uniform float roughness = 1.0;
 uniform float metallic = 0.0;
+// Rain on them (Lighting: 0 dry, 1 soaked): darker cloth, a wet sheen.
+global uniform float wetness;
 // (Worn things aren't stood off the skin: what they cover isn't drawn, by
 // Galaxies' occlusion zones: SwgOcclusion, swgtool's export.)
 
 void fragment() {
 	vec4 texel = texture(albedo_texture, UV);
 	vec3 hue = two_colors ? mix(main_color, hueb_color, texel.a) : main_color;
-	ALBEDO = texel.rgb * hue;
-	ROUGHNESS = roughness;
+	ALBEDO = texel.rgb * hue * (1.0 - 0.22 * wetness);
+	ROUGHNESS = mix(roughness, roughness * 0.45, wetness);
 	METALLIC = metallic;
 #if defined(PERSON_ALPHA)
 	ALPHA = texel.a;

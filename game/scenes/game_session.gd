@@ -14,6 +14,7 @@ const SwgBuilding = preload("res://rendering/swg_building.gd")
 const ChatPanel = preload("res://ui/chat_panel.gd")
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const Weather = preload("res://rendering/weather.gd")  # Stage 11: rain, sand, snow, ash, mist
+const Lighting = preload("res://rendering/lighting.gd")  # shadows, occlusion, haze (docs/LIGHTING.md)
 const SwgCity = preload("res://rendering/swg_city.gd")
 const SwgWater = preload("res://rendering/swg_water.gd")
 const NATIVES_TEAM := 2  # a battlefield's natives (core::natives_team)
@@ -164,6 +165,7 @@ var _buildings: Array = []
 var _terrain3d := false
 var _doors: Array[Node3D] = []
 var _buildings_with_rooms: Array[Node3D] = []  # (their outsides hidden while the camera's in a room)
+var _indoors := false  # the camera in one of their rooms (no weather in its air)
 var _people := {}
 var _people_colors := {}
 var _shot_delay := 0
@@ -509,8 +511,8 @@ func step_frame(delta: float) -> void:
 				if bool(remote["alive"]):
 					people.append(remote["position"])
 			SwgCity.update_doors(_doors, people, delta)
-		if not _buildings_with_rooms.is_empty():
-			SwgBuilding.update_exteriors(_buildings_with_rooms, _camera.global_position)
+		_indoors = not _buildings_with_rooms.is_empty() \
+				and SwgBuilding.update_exteriors(_buildings_with_rooms, _camera.global_position)
 
 	_battle_ui.hub_markers = _hub_ui.radar_markers(_client) if _hub_ui != null else []
 	_battle_ui.hub_ui_ref = _hub_ui
@@ -546,6 +548,7 @@ func step_frame(delta: float) -> void:
 	if _sky_dome != null:
 		_sky_dome.global_position = _camera.global_position
 	_weather.update(_camera.global_position, delta)
+	Lighting.update(delta, _indoors)  # (the time of day, the wet ground)
 	if _terrain_streamer != null:
 		var focus := _camera.global_position
 		if _client != null and _client.is_spawned():
@@ -2214,7 +2217,8 @@ func _add_terrain(bake: String, meta: Dictionary, use_terrain3d: bool) -> void:
 # A planet's sky and haze where it isn't Tatooine's: hubs/<bake name>_look.ini
 # ([look]: the sky shader's colors, zenith_color, mid_sky_color,
 # horizon_color, ground_color, sun_a_color and sun_b_color, black for a
-# planet with one sun; fog; sun: its light), each "r g b" (0..1).
+# planet with one sun; fog; sun: its light), each "r g b" (0..1); and haze,
+# how thick its air is (1: Lighting.SWG_HAZE).
 func _planet_look(planet: String) -> Dictionary:
 	var look := {}
 	var file := ConfigFile.new()
@@ -2224,6 +2228,8 @@ func _planet_look(planet: String) -> Dictionary:
 		var rgb := str(file.get_value("look", key)).split(" ", false)
 		if rgb.size() >= 3:
 			look[key] = Color(float(rgb[0]), float(rgb[1]), float(rgb[2]))
+		elif rgb.size() == 1:
+			look[key] = float(rgb[0])
 	return look
 
 
@@ -2283,6 +2289,7 @@ func _build_world(bake: String) -> bool:
 		_sky_dome = Bf2Map.setup_environment(_world, bake, meta as Dictionary, environment, sun)
 		Bf2Map.add_water(_world, bake, meta as Dictionary, sun)
 		Bf2Map.add_fog_cloud(_world, bake, meta as Dictionary)
+		Lighting.setup_bf2(environment, sun)
 	else:
 		var sky_mat := ShaderMaterial.new()
 		sky_mat.shader = TATOOINE_SKY
@@ -2292,14 +2299,7 @@ func _build_world(bake: String) -> bool:
 		environment.background_mode = Environment.BG_SKY
 		environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 		environment.ambient_light_sky_contribution = 0.75
-		environment.fog_enabled = true
-		environment.fog_mode = Environment.FOG_MODE_DEPTH
-		environment.fog_depth_begin = 220.0
-		environment.fog_depth_end = 10500.0
-		environment.fog_depth_curve = 1.4
 		environment.fog_light_color = Color(0.86, 0.77, 0.63)
-		environment.fog_aerial_perspective = 0.65
-		environment.fog_sky_affect = 0.35
 		sun.rotation_degrees = Vector3(-34, -42, 0)
 		sun.light_color = Color(1.0, 0.95, 0.86)
 		sun.light_energy = 1.45
@@ -2311,6 +2311,8 @@ func _build_world(bake: String) -> bool:
 			environment.fog_light_color = look["fog"]
 		if look.has("sun"):
 			sun.light_color = look["sun"]
+		# Its haze and, under two suns, the second one's light.
+		Lighting.setup_swg(environment, sun, look, _world, bake.get_file(), sky_mat)
 		# Its lakes, rivers and sea (Naboo's), if its terrain has any.
 		SwgWater.add_water(_world, bake, sun, environment.fog_light_color)
 	# The planet's weather (Kamino's storm, Hoth's snow...): looks and sound only.

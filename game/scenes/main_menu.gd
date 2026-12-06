@@ -6,6 +6,7 @@ extends Node3D
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const Bf2Screen = preload("res://ui/bf2_screen.gd")
 const Settings = preload("res://ui/settings.gd")
+const Lighting = preload("res://rendering/lighting.gd")
 const SettingsScreen = preload("res://ui/settings_screen.gd")
 const LoadCharacterScreen = preload("res://ui/load_character_screen.gd")
 const CharacterCreatorScreen = preload("res://ui/character_creator_screen.gd")
@@ -179,6 +180,7 @@ func _setup_3d() -> void:
 	sun.rotation_degrees = Vector3(-42.0, -35.0, 0.0)
 	sun.light_energy = 1.4
 	add_child(sun)
+	Lighting.setup_menu(env, sun)  # (its shadows and occlusion, as in the game)
 
 	_camera = Camera3D.new()
 	_camera.fov = 55.0

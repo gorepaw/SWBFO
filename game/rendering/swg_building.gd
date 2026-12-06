@@ -95,7 +95,9 @@ static func with_rooms(parent: Node) -> Array[Node3D]:
 # is in one of its rooms. The rest of the outside (its stairs, patio, the dome
 # by the door: what's not around a room) stays, split off the first time
 # someone goes in (docs/notes.md: from inside the combat hall they vanished).
-static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> void:
+# Returns whether the camera's in a room (Lighting: no weather in its air).
+static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> bool:
+	var in_any := false
 	for building in buildings:
 		if not is_instance_valid(building):
 			continue
@@ -120,6 +122,8 @@ static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> void:
 			_split_exterior(building, exterior as MeshInstance3D)
 		if exterior != null and exterior.visible == inside:
 			exterior.visible = not inside
+		in_any = in_any or inside
+	return in_any
 
 
 const SPLIT := "swg_exterior_split"  # its outside's shell and surroundings are apart

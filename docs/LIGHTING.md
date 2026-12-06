@@ -1,0 +1,172 @@
+# Lighting, fog and weather: the enhancement plan
+
+Status: all four phases implemented (2026-12-05). The tonemapper is AgX,
+chosen by the user on comparison screenshots (see Phase 3).
+
+## Where it stands (before)
+
+- **Renderer.** Godot 4.7.2 Forward+, with no rendering settings in
+  `project.godot`: the default directional shadow atlas (4096), the lowest
+  soft-shadow filter, no MSAA, SSAO, SSIL or volumetric fog, and the Linear
+  tonemapper.
+- **One sun, set up in four places.** `game_session.gd _build_world`,
+  `main_menu.gd _setup_3d`, `Bf2Map.setup_environment` and the tools each build
+  their own `Environment` and `DirectionalLight3D`. The session's sun casts
+  shadows with every default: shadows end at 100 m, with a hard edge between
+  cascades.
+- **Galaxies' open world** (Tatooine, Naboo, Corellia, ... and their towns): a
+  sky shader (`tatooine_sky.gdshader`) with per-planet colors
+  (`hubs/<planet>_look.ini`), ambient light from the sky at 0.75, and depth fog
+  from 220 m to 10.5 km on a 1.4 curve. That fog is so weak the far hills look
+  pasted on. The second sun of a two-sun planet is painted in the sky but casts
+  no light.
+- **Interiors**: `swg_cell.gdshader` is unshaded and lights each cell with its
+  own Galaxies lights, worked out in sRGB as the original did. Characters
+  inside are lit by Godot lights taken from the building export.
+- **Battlefront II maps**: the terrain is unshaded, with the map's baked light
+  map (Endor's sunlit variant adds Godot's sun). Fog comes from the map's
+  FogRange or near-scene range, and the sky is a dome of unshaded meshes. Only
+  characters, vehicles and props take Godot's lights.
+- **Weather** (`weather.gd`): particles in a 46 m box round the camera, a
+  stronger exponential fog, a dimmer sun, and lightning that flickers the
+  *sun* (so a strike lights the scene from the sun's side and moves its
+  shadows) along with the ambient light.
+
+What the before shots show: flat, evenly lit buildings and foliage. Nothing
+darkens where walls meet the ground or under trees, and shadows stop a short
+way off. Distant terrain is as saturated as the foreground, and the haze
+doesn't respond to the sun at all.
+
+## Constraints
+
+- **Faithful looks stay faithful.** Battlefront's baked light maps and
+  Galaxies' cell lighting are unshaded content with their colors already
+  worked out. Anything that changes every pixel (a filmic or AgX tonemapper,
+  color grading) changes those too. So every gain here comes from effects
+  that only touch lit materials (shadows, SSAO, SSIL, wetness), or from the
+  air and the sky. The tonemapper was the one exception, and the user
+  chose AgX after comparing a tonemapped set with Linear.
+- **Performance.** A Low / Medium / High *Lighting* setting (Settings, under
+  View), so slow machines keep today's cost. Low is about what we draw now.
+- **One place.** Every lighting value lives in `rendering/lighting.gd`. The
+  session and the menu call it and stop building lights themselves, and the
+  weather calls it for its volumetrics.
+- **Looks only.** Nothing here touches play, the server or the core.
+
+## Phase 1: the lighting module and the open world (implemented)
+
+1. **`rendering/lighting.gd`**: quality tiers, the sun, the environment and
+   the atmosphere, in one file. `Lighting.set_quality()` applies the global
+   renderer settings: the soft-shadow filter, SSAO, SSIL and the volumetric
+   fog's resolution. It also re-tunes the current world's environment and
+   sun live, so a change in the options menu shows at once.
+2. **Sun shadows** (all worlds):
+   | | Low | Medium | High |
+   |---|---|---|---|
+   | reach | 120 m | 220 m | 320 m |
+   | cascades | 2 | 4 | 4, blended |
+   | filter | very low | low | medium |
+   | penumbra (`light_angular_distance`) | 0 | 0 | 0.5° (the sun's own size: soft, contact-hardening) |
+   Split distances are tightened toward the camera so the near cascade stays
+   sharp across the longer reach.
+3. **Ambient occlusion** (SSAO, Medium and High): contact darkening where
+   walls meet the ground, under trees and eaves, and round characters'
+   feet. It only affects lit materials, so the baked and cell-lit content is
+   untouched. On Battlefront maps it is weaker, because their props already
+   carry some baked occlusion.
+4. **Indirect light** (SSIL, High, Galaxies' open world): sunlit sandstone
+   and grass bounce their color into the shade nearby.
+5. **Galaxies' haze**: the depth fog becomes exponential fog (density per
+   planet, `haze` in `_look.ini`). Aerial perspective takes the fog's color
+   from the sky, and sun scatter warms the haze toward the sun. Far hills
+   fade into the horizon instead of ending against it.
+6. **The second sun**: on a two-sun planet (Tatooine), a weak, warm,
+   shadowless second light from where the sky shader draws Tatoo II
+   (`sky_mode` light-only, so the sky's first light stays Tatoo I).
+7. **The main menu** uses the same module, so its backdrop matches the game.
+
+## Phase 2: fog and weather (implemented)
+
+1. **Volumetric storm haze** (Medium and High, weather planets): Kamino's
+   rain, Hoth's and Mygeeto's snow, Mustafar's ash and Felucia's pollen get
+   volumetric fog in their weather's color. It is lit by the sun, shadowed
+   by what stands in it, and scatters forward, so there are light shafts
+   when looking toward the sun. When it is on, the flat exponential fog
+   thins to match, so the total haze stays about the same.
+2. **Ground mist**: a fog volume, densest at the ground and thinning
+   upward, that follows the camera at ground height. It is used for
+   Felucia's and Kamino's low murk and for blowing snow on Hoth.
+3. **Mustafar's glow**: its haze emits a dim lava red from below, so the
+   smoke looks lit by the lava.
+4. **Lightning from the sky**: a strike is its own light, shadowless and
+   blue-white, from a random bearing high in the sky. It lights the
+   volumetric haze and the fog as well as the ground and the ambient light.
+   The sun no longer flickers, so shadows don't jump.
+5. **Rolling fog**: in a storm, the gusting wind that already drives the
+   wind sound also swells and thins the fog's density, slowly.
+6. On Low, the weather looks as it does today (particles and flat fog).
+
+## Phase 3: weather on Galaxies, wet surfaces, interiors (implemented)
+
+- **Tonemapper: AgX** (decided 2026-12-05 on a Linear vs AgX screenshot
+  set), always on, at an exposure that keeps a sunlit scene's mean
+  brightness within 1% of Linear's (1.1). `SWBFO_TONEMAP=linear` (or
+  `filmic`, exposure 0.6) switches it for comparisons; `SWBFO_EXPOSURE`
+  overrides the exposure.
+
+- **Weather on Galaxies' planets**: spells of weather that come and go, 18
+  real minutes each and easing over 3, from the wall clock and a hash of
+  the planet. Every player on a planet sees the same weather, with nothing
+  sent over the network. Naboo, Rori (with lightning) and Corellia have
+  rain; Talus, Endor and Yavin 4 have forest mist; Lok, Dathomir (red) and
+  Dantooine have dust. Each planet has its own chance of weather (20-40% of
+  the time). Tatooine has none, as before. Strength scales the particles,
+  the sound, the fog, the volumetric haze, the mist, the sun's dimming and
+  the sky's **overcast** (`tatooine_sky.gdshader` greys over). Battlefront
+  maps' weather is always on at full strength, as before.
+- **Wet surfaces**: rain soaks the ground over about a minute and it dries
+  over about three. Galaxies' terrain and characters read a global shader
+  parameter, `wetness` (`project.godot [shader_globals]`): darker and
+  shinier. The world's own lit, opaque materials (buildings, platforms)
+  darken and lose roughness with it, and are restored when the weather
+  goes.
+- **Terrain specular**: Galaxies' ground roughness drops from 0.95 to 0.88,
+  so it catches the sky at grazing angles.
+- **Interiors**: in a building's room (`SwgBuilding.update_exteriors` now
+  reports it), the weather's fog, haze, mist and particles go, and its
+  sound drops to a muffled level. The rooms keep their own lights.
+
+## Phase 4: day and night (implemented, looks only)
+
+- **The clock**: on Galaxies' planets the time of day comes from the wall
+  clock (UTC). A day lasts 90 real minutes, with 05:00-19:00 taking 75% of
+  that, so most play is in daylight. Each planet is offset by a hash of its
+  name. Nothing is sent and nothing in play depends on it. Battlefront maps
+  keep their own baked time of day.
+- **The sun** rises at 06:00 and sets at 18:00, reaching 48 degrees at noon
+  and turning 15 degrees an hour. At 15:00 it stands exactly where the old
+  fixed sun did. It warms toward dusk, and its light fades out at the
+  horizon. Tatooine's second sun follows it.
+- **The sky**: a warm dusk glow along the horizon, strongest toward the sun;
+  a dark night gradient; stars.
+- **Night**: a moon (a dim blue light from high over the far side, which
+  casts shadows only once the sun is down), a cool night ambient light, a
+  darkened fog.
+- **Street lamps**: every outdoor `*streetlamp*` model in a town gets a warm,
+  shadowless light and a soft glow at its head. They are lit as the
+  daylight falls below 40% (`Lighting.LAMP_GROUP`), and are only drawn
+  within about 100 m.
+- **Holding the time and weather** (screenshots, tests): `SWBFO_TIME=<hour>`
+  and `SWBFO_WEATHER=<0..1>` in the environment. `SWBFO_TIME=15
+  SWBFO_WEATHER=0` reproduces the old sun and a clear sky.
+
+## How it is verified
+
+The screenshot suite in `E:/shots_2026_12` (Theed, Keren, Naboo's
+countryside, a Kamino battle, ...) is the before set. The same suite, run
+after this change with the same cameras and the default (High) quality, is
+the after set, in `E:/shots_2026_12_after` under the same file names, with
+`SWBFO_TIME=15 SWBFO_WEATHER=0` so the sun and sky match. A few extra shots
+of the same spots at dusk, at night and in rain show the new phases.
+`game/tests/lighting_smoke.gd` renders the sky and a test scene at several
+hours and weathers without a world.

@@ -7,6 +7,7 @@ extends RefCounted
 
 const Bf2Screen = preload("res://ui/bf2_screen.gd")
 const Settings = preload("res://ui/settings.gd")
+const Lighting = preload("res://rendering/lighting.gd")
 const ROW := 34.0   # units, a keybind row
 
 
@@ -36,6 +37,10 @@ static func paint_settings(s: Control, box: Rect2, settings: Settings) -> void:
 			"%d" % roundi(settings.field_of_view))
 	y += 36 * u
 	_toggle(s, Vector2(x, y), "First Person", "first_person", settings.first_person)
+	y += 36 * u
+	# Low, Medium or High: three stops along the slider.
+	_slider(s, Vector2(x, y), "Lighting", "lighting", settings.lighting_quality / 2.0,
+			Lighting.quality_name(settings.lighting_quality))
 	# The right column: display and audio.
 	x = box.position.x + 410 * u
 	y = box.position.y + 100 * u
@@ -144,6 +149,11 @@ static func drag(s: Control, id: String, at: Vector2, settings: Settings) -> voi
 	match id.substr(7):
 		"sensitivity": settings.mouse_sensitivity = snappedf(0.2 + fraction * 2.8, 0.1)
 		"fov": settings.field_of_view = roundf(50.0 + fraction * 50.0)
+		"lighting":
+			var quality := roundi(fraction * 2.0)
+			if quality != settings.lighting_quality:
+				settings.lighting_quality = quality
+				settings.apply()
 		"master_volume":
 			settings.master_volume = snappedf(fraction, 0.05)
 			settings.apply()

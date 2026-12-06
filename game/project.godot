@@ -17,3 +17,10 @@ config/features=PackedStringArray("4.7", "Double Precision")
 [physics]
 
 3d/physics_engine="Jolt Physics"
+
+[shader_globals]
+
+wetness={
+"type": "float",
+"value": 0.0
+}

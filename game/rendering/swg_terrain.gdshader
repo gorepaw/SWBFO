@@ -6,6 +6,9 @@ shader_type spatial;
 
 const int MAX_FAMILIES = 32;
 
+// Rain on it (Lighting: 0 dry, 1 soaked): darker, and catching the sky.
+global uniform float wetness;
+
 uniform sampler2D family_map : filter_nearest, repeat_disable;  // R: family index / 255 (255: none)
 uniform sampler2DArray family_textures : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float family_size[MAX_FAMILIES];  // meters per texture repeat
@@ -100,6 +103,7 @@ void fragment() {
 	vec2 f = fract(grid);
 	vec3 bottom = mix(family_color(base, macro_blend), family_color(base + ivec2(1, 0), macro_blend), f.x);
 	vec3 top = mix(family_color(base + ivec2(0, 1), macro_blend), family_color(base + ivec2(1, 1), macro_blend), f.x);
-	ALBEDO = mix(bottom, top, f.y);
-	ROUGHNESS = 0.95;
+	ALBEDO = mix(bottom, top, f.y) * (1.0 - 0.32 * wetness);
+	// A little sheen at grazing angles (0.95 was chalky), more when wet.
+	ROUGHNESS = mix(0.88, 0.38, wetness);
 }

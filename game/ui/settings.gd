@@ -7,6 +7,7 @@
 extends RefCounted
 
 const PATH := "user://settings.cfg"
+const Lighting = preload("res://rendering/lighting.gd")
 
 # Actions in the order the options screen lists them: name, label, default
 # (a physical key, or a mouse button as "mouse:<button>").
@@ -63,6 +64,7 @@ var first_person := false
 var fullscreen := false
 var vsync := true
 var ground_cover := true     # Galaxies' bushes and grass (SwgFlora); off on a slow machine (trees that stop you stay)
+var lighting_quality := 2    # Lighting.LOW, MEDIUM, HIGH: shadows' reach, occlusion, volumetric haze
 var master_volume := 0.8
 var sfx_volume := 1.0
 var music_volume := 0.65
@@ -90,6 +92,7 @@ func load_file() -> void:
 		fullscreen = bool(file.get_value("display", "fullscreen", fullscreen))
 		vsync = bool(file.get_value("display", "vsync", vsync))
 		ground_cover = bool(file.get_value("display", "ground_cover", ground_cover))
+		lighting_quality = clampi(int(file.get_value("display", "lighting_quality", lighting_quality)), 0, 2)
 		master_volume = clampf(float(file.get_value("audio", "master", master_volume)), 0.0, 1.0)
 		sfx_volume = clampf(float(file.get_value("audio", "sfx", sfx_volume)), 0.0, 1.0)
 		music_volume = clampf(float(file.get_value("audio", "music", music_volume)), 0.0, 1.0)
@@ -113,6 +116,7 @@ func save_file() -> void:
 	file.set_value("display", "fullscreen", fullscreen)
 	file.set_value("display", "vsync", vsync)
 	file.set_value("display", "ground_cover", ground_cover)
+	file.set_value("display", "lighting_quality", lighting_quality)
 	file.set_value("audio", "master", master_volume)
 	file.set_value("audio", "sfx", sfx_volume)
 	file.set_value("audio", "music", music_volume)
@@ -137,6 +141,7 @@ func apply() -> void:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen
 				else DisplayServer.WINDOW_MODE_WINDOWED)
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED)
+	Lighting.set_quality(lighting_quality)
 	for pair: Array in [["Master", master_volume], ["SFX", sfx_volume], ["Music", music_volume], ["Voice", voice_volume]]:
 		var idx := AudioServer.get_bus_index(pair[0])
 		if idx >= 0:

@@ -13,6 +13,7 @@ extends RefCounted
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const SwgParticles = preload("res://rendering/swg_particles.gd")
 const CantinaLights = preload("res://rendering/cantina_lights.gd")
+const Lighting = preload("res://rendering/lighting.gd")
 
 
 static func has_city(prefix: String) -> bool:
@@ -99,6 +100,8 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 					footprints.append(footprint)
 			if not object.get("building", false):
 				_add_prop(props, node, bounds[model])
+			if model.get_file().contains("streetlamp") and int(object.get("inside", -1)) < 0:
+				_hang_lamp_light(node, bounds[model])
 		if object.get("creature", false):
 			_breathe(node, placed.size())
 		var inside := int(object.get("inside", -1))
@@ -113,6 +116,66 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 			(template as Node).free()
 	print("placed ", count, " objects (", models.size(), " models) from ", path.get_file())
 	return count
+
+
+# A street lamp's light and the glow round its head: off until dusk
+# (Lighting turns the group on as the daylight goes), warm, shadowless,
+# and only drawn near.
+const LAMP_COLOR := Color(1.0, 0.8, 0.52)
+const LAMP_ENERGY := 1.8
+static var _lamp_glow: Material
+
+
+static func _hang_lamp_light(lamp: Node3D, box: AABB) -> void:
+	if box.size.y < 1.5:
+		return
+	var light := OmniLight3D.new()
+	light.name = "LampLight"
+	light.position = Vector3(box.get_center().x, box.end.y - minf(0.5, box.size.y * 0.1), box.get_center().z)
+	light.light_color = LAMP_COLOR
+	light.omni_range = clampf(box.size.y * 2.2, 7.0, 14.0)
+	light.set_meta("energy", LAMP_ENERGY)
+	light.light_energy = 0.0
+	light.shadow_enabled = false
+	light.distance_fade_enabled = true
+	light.distance_fade_begin = 80.0
+	light.distance_fade_length = 25.0
+	light.visible = false
+	light.add_to_group(Lighting.LAMP_GROUP)
+	var glow := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.1, 1.1)
+	quad.material = _glow_material()
+	glow.mesh = quad
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	glow.visibility_range_end = 220.0
+	light.add_child(glow)
+	lamp.add_child(light)
+
+
+static func _glow_material() -> Material:
+	if _lamp_glow == null:
+		var gradient := Gradient.new()
+		gradient.set_color(0, Color(1.0, 0.88, 0.66, 1.0))
+		gradient.set_color(1, Color(1.0, 0.7, 0.4, 0.0))
+		var texture := GradientTexture2D.new()
+		texture.gradient = gradient
+		texture.fill = GradientTexture2D.FILL_RADIAL
+		texture.fill_from = Vector2(0.5, 0.5)
+		texture.fill_to = Vector2(0.5, 0.0)
+		texture.width = 64
+		texture.height = 64
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		material.albedo_texture = texture
+		material.albedo_color = Color(1.4, 1.2, 1.0)
+		material.no_depth_test = false
+		material.disable_receive_shadows = true
+		_lamp_glow = material
+	return _lamp_glow
 
 
 # Galaxies' shuttleports stood empty in its world snapshot: the shuttle was

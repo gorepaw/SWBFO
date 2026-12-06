@@ -4,26 +4,86 @@
 # storm (its rain streaks, splashing on the ground in its rain-splash effect,
 # a darker sky, lightning and thunder), Hoth's snow, Mygeeto's silt,
 # Mustafar's embers, Felucia's pollen, each in its own texture, color, pace
-# and wind. Dagobah and Geonosis have none (Battlefront's don't). Particles
+# and wind. Dagobah and Geonosis have none (Battlefront's don't). Galaxies'
+# planets have spells of weather that come and go (Naboo's and Rori's rain,
+# Endor's and Yavin 4's forest mist, Lok's and Dathomir's dust), the same
+# for every player on the planet: the spells follow the wall clock. Particles
 # fall in a box that follows the camera; the ambience (rain hiss, wind,
-# thunder) is made here from noise. Looks only: it changes nothing in play.
+# thunder) is made here from noise. The air, the sky and the wet ground are
+# Lighting's. Looks only: it changes nothing in play. SWBFO_WEATHER (0..1)
+# holds a Galaxies planet's weather that strong (screenshots).
 extends RefCounted
 
-# Per planet code (a Battlefront map's first three letters, or "swg_tat"
-# for Galaxies' Tatooine): the kind of weather and how it looks.
+# Per planet code (a Battlefront map's first three letters, or "swg_" and
+# a Galaxies planet's bake): the kind of weather and how it looks. Its haze
+# (Lighting.set_weather_haze, at Medium and High lighting): "haze", the
+# volumetric fog's density, lit by the sun and shadowed; "mist", a ground
+# mist's (0: none); "glow", light the haze gives off; "roll", how much the
+# gusts swell and thin the fog (0: steady); "overcast", how grey it makes
+# a Galaxies sky (0..1); "wets", whether it wets the ground. A Galaxies
+# planet's "chance": the share of the time it's there (by spells); a
+# Battlefront map's is always there. "tint": its particles' color, where
+# not the kind's own.
 const PROFILES := {
 	"kam": {"kind": "rain", "amount": 9000, "fall": 22.0, "wind": Vector3(2.5, 0, 1.0), "fog": 0.0035,
-			"fog_color": Color(0.42, 0.47, 0.55), "dim": 0.62, "lightning": true, "hiss": 0.55},
+			"fog_color": Color(0.42, 0.47, 0.55), "dim": 0.62, "lightning": true, "hiss": 0.55,
+			"haze": 0.0028, "mist": 0.02, "roll": 0.5, "wets": true},
 	"fel": {"kind": "mist", "amount": 900, "fall": -0.15, "wind": Vector3(0.3, 0, 0.1), "fog": 0.006,
-			"fog_color": Color(0.55, 0.62, 0.5), "dim": 0.95, "lightning": false, "hiss": 0.0},
+			"fog_color": Color(0.55, 0.62, 0.5), "dim": 0.95, "lightning": false, "hiss": 0.0,
+			"haze": 0.0045, "mist": 0.03, "roll": 0.2},
 	# Tatooine ("tat", "swg_tat") has no weather: the blowing sand was cut.
 	"hot": {"kind": "snow", "amount": 4500, "fall": 2.2, "wind": Vector3(6.0, 0, 2.5), "fog": 0.0026,
-			"fog_color": Color(0.82, 0.86, 0.92), "dim": 0.95, "lightning": false, "hiss": 0.3},
+			"fog_color": Color(0.82, 0.86, 0.92), "dim": 0.95, "lightning": false, "hiss": 0.3,
+			"haze": 0.002, "mist": 0.02, "roll": 0.5},
 	"myg": {"kind": "snow", "amount": 1800, "fall": 1.6, "wind": Vector3(2.0, 0, 1.0), "fog": 0.0012,
-			"fog_color": Color(0.7, 0.76, 0.85), "dim": 0.95, "lightning": false, "hiss": 0.12},
+			"fog_color": Color(0.7, 0.76, 0.85), "dim": 0.95, "lightning": false, "hiss": 0.12,
+			"haze": 0.001, "mist": 0.0, "roll": 0.3},
+	# Mustafar's smoke lit red from below by its lava.
 	"mus": {"kind": "ash", "amount": 2400, "fall": 0.5, "wind": Vector3(1.0, 0, 0.5), "fog": 0.0018,
-			"fog_color": Color(0.45, 0.25, 0.18), "dim": 0.9, "lightning": false, "hiss": 0.08},
+			"fog_color": Color(0.45, 0.25, 0.18), "dim": 0.9, "lightning": false, "hiss": 0.08,
+			"haze": 0.0014, "mist": 0.015, "glow": Color(0.32, 0.07, 0.02), "roll": 0.2},
+	# Galaxies' planets (Tatooine: none, its blowing sand cut as Battlefront's).
+	"swg_naboo": {"kind": "rain", "amount": 5000, "fall": 18.0, "wind": Vector3(1.5, 0, 0.6), "fog": 0.0016,
+			"fog_color": Color(0.52, 0.57, 0.63), "dim": 0.7, "lightning": false, "hiss": 0.4,
+			"haze": 0.0012, "mist": 0.0, "roll": 0.3, "chance": 0.3, "overcast": 0.85, "wets": true},
+	"swg_rori": {"kind": "rain", "amount": 7000, "fall": 20.0, "wind": Vector3(2.0, 0, 1.0), "fog": 0.002,
+			"fog_color": Color(0.45, 0.5, 0.52), "dim": 0.62, "lightning": true, "hiss": 0.5,
+			"haze": 0.0016, "mist": 0.015, "roll": 0.4, "chance": 0.4, "overcast": 0.95, "wets": true},
+	"swg_corellia": {"kind": "rain", "amount": 3500, "fall": 16.0, "wind": Vector3(1.0, 0, 0.5), "fog": 0.0012,
+			"fog_color": Color(0.6, 0.64, 0.68), "dim": 0.75, "lightning": false, "hiss": 0.3,
+			"haze": 0.0008, "mist": 0.0, "roll": 0.2, "chance": 0.2, "overcast": 0.7, "wets": true},
+	"swg_talus": {"kind": "mist", "amount": 700, "fall": -0.1, "wind": Vector3(0.4, 0, 0.2), "fog": 0.003,
+			"fog_color": Color(0.62, 0.66, 0.6), "dim": 0.85, "lightning": false, "hiss": 0.0,
+			"haze": 0.0025, "mist": 0.025, "roll": 0.2, "chance": 0.35, "overcast": 0.5},
+	"swg_endor": {"kind": "mist", "amount": 900, "fall": -0.1, "wind": Vector3(0.3, 0, 0.1), "fog": 0.0035,
+			"fog_color": Color(0.55, 0.62, 0.55), "dim": 0.85, "lightning": false, "hiss": 0.0,
+			"haze": 0.003, "mist": 0.03, "roll": 0.2, "chance": 0.4, "overcast": 0.45},
+	"swg_yavin4": {"kind": "mist", "amount": 900, "fall": -0.1, "wind": Vector3(0.3, 0, 0.1), "fog": 0.003,
+			"fog_color": Color(0.6, 0.66, 0.58), "dim": 0.88, "lightning": false, "hiss": 0.0,
+			"haze": 0.0025, "mist": 0.03, "roll": 0.2, "chance": 0.4, "overcast": 0.4},
+	"swg_dathomir": {"kind": "sand", "amount": 1500, "fall": 0.4, "wind": Vector3(5.0, 0, 2.0), "fog": 0.0025,
+			"fog_color": Color(0.6, 0.32, 0.25), "dim": 0.8, "lightning": false, "hiss": 0.25,
+			"haze": 0.0018, "mist": 0.0, "roll": 0.5, "chance": 0.35, "overcast": 0.55,
+			"tint": Color(0.7, 0.36, 0.28, 0.5)},
+	"swg_lok": {"kind": "sand", "amount": 2500, "fall": 0.6, "wind": Vector3(8.0, 0, 3.0), "fog": 0.003,
+			"fog_color": Color(0.72, 0.6, 0.45), "dim": 0.8, "lightning": false, "hiss": 0.35,
+			"haze": 0.002, "mist": 0.0, "roll": 0.6, "chance": 0.3, "overcast": 0.5},
+	"swg_dantooine": {"kind": "sand", "amount": 1200, "fall": 0.3, "wind": Vector3(4.0, 0, 1.5), "fog": 0.0012,
+			"fog_color": Color(0.78, 0.76, 0.62), "dim": 0.92, "lightning": false, "hiss": 0.2,
+			"haze": 0.0008, "mist": 0.0, "roll": 0.3, "chance": 0.2, "overcast": 0.25,
+			"tint": Color(0.86, 0.82, 0.6, 0.45)},
 }
+const Lighting = preload("res://rendering/lighting.gd")
+# A Galaxies planet's spells: SPELL_MINUTES each, weather or none, turning
+# from one to the next over TURN_MINUTES; a spell's weather is from 0.55 to
+# full strength.
+const SPELL_MINUTES := 18.0
+const TURN_MINUTES := 3.0
+# Lightning only in a storm this strong.
+const STORM := 0.6
+# The world's own lit materials when wet: this much darker, this much smoother.
+const WET_DARKEN := 0.2
+const WET_SMOOTH := 0.45
 
 const BOX := Vector3(46, 26, 46)  # m: where particles live, centered on the camera
 var _box := BOX  # (a Battlefront map's: as far round the camera as its Range)
@@ -38,8 +98,16 @@ var _root: Node3D
 var _particles: Array[GPUParticles3D] = []
 var _profile := {}
 var _sun: DirectionalLight3D
-var _sun_energy := 1.0
 var _environment: Environment
+var _ambient_energy := 1.0             # the environment's own, the lightning brightening it
+var _flash_light: DirectionalLight3D  # a strike's light, from where in the sky it struck
+var _rolling := 0.0                    # how much the gusts swell the fog (the profile's "roll")
+var _planet := ""
+var _strength := 1.0                   # how strong it is now (0..1)
+var _held := -1.0                      # SWBFO_WEATHER's strength (>= 0), or the spells'
+var _spell_wait := 0.0
+var _wet_materials := {}               # the world's lit materials -> [their dry albedo, roughness]
+var _wet_shown := 0.0
 var _flash := 0.0
 var _next_flash := 8.0
 var _thunder_in := -1.0
@@ -51,13 +119,30 @@ var _gust := 0.0
 var _rng := RandomNumberGenerator.new()
 
 
-# The planet code of a bake: a Battlefront map's ("kam1" -> "kam"), or
-# Galaxies' Tatooine.
+# The planet code of a bake: a Battlefront map's ("kam1" -> "kam"), or a
+# Galaxies planet's ("naboo" -> "swg_naboo").
 static func planet_of(bake: String, is_bf2: bool) -> String:
 	var name := bake.get_file().to_lower()
 	if is_bf2:
 		return name.substr(0, 3)
-	return "swg_tat" if name.contains("tatooine") or name.contains("tat") else ""
+	return "swg_" + name
+
+
+# How strong a Galaxies planet's weather is at a time (Unix seconds): its
+# spell's, eased in from the spell before. The same on every machine.
+static func strength_at(planet: String, chance: float, unix_seconds: float) -> float:
+	var minutes := unix_seconds / 60.0
+	var spell := floori(minutes / SPELL_MINUTES)
+	var into := minutes - spell * SPELL_MINUTES
+	return lerpf(_spell_strength(planet, spell - 1, chance), _spell_strength(planet, spell, chance),
+			smoothstep(0.0, TURN_MINUTES, into))
+
+
+static func _spell_strength(planet: String, spell: int, chance: float) -> float:
+	var h := absi(("%s:%d" % [planet, spell]).hash())
+	if float(h % 10000) / 10000.0 >= chance:
+		return 0.0
+	return 0.55 + 0.45 * float((h / 10000) % 1000) / 1000.0
 
 
 static func has_weather(planet: String) -> bool:
@@ -82,15 +167,42 @@ func setup(parent: Node3D, planet: String, environment: Environment, sun: Direct
 	parent.add_child(_root)
 	if headless:
 		return  # no particles or sound to see or hear
-	# The sky: overcast, closer fog.
+	# The sky: overcast, closer fog (a Battlefront map's depth fog keeps its
+	# density at 1: not one to keep), and the haze in it.
 	if _environment != null and float(_profile["fog"]) > 0.0:
 		_environment.fog_enabled = true
+		var before := _environment.fog_density if _environment.fog_mode == Environment.FOG_MODE_EXPONENTIAL else 0.0
 		_environment.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-		_environment.fog_density = maxf(_environment.fog_density, float(_profile["fog"]))
+		_environment.fog_density = maxf(before, float(_profile["fog"]))
 		_environment.fog_light_color = _profile["fog_color"]
-	if _sun != null:
+		Lighting.set_weather_haze(_environment.fog_density, _profile["fog_color"], float(_profile.get("haze", 0.0)),
+				float(_profile.get("mist", 0.0)), _profile.get("glow", Color(0, 0, 0)), _root,
+				float(_profile["dim"]), float(_profile.get("overcast", 0.0)), bool(_profile.get("wets", false)))
+		_rolling = float(_profile.get("roll", 0.0))
+	if _environment != null:
+		_ambient_energy = _environment.ambient_light_energy
+	# (A Galaxies sun follows the clock: Lighting dims it with the weather.)
+	if _sun != null and not Lighting.runs_clock():
 		_sun.light_energy *= float(_profile["dim"])
-		_sun_energy = _sun.light_energy
+	_planet = planet
+	var held := OS.get_environment("SWBFO_WEATHER")
+	_held = clampf(float(held), 0.0, 1.0) if held.is_valid_float() else -1.0
+	_strength = _strength_now()
+	_spell_wait = 0.0
+	Lighting.set_weather_strength(_strength)
+	if bool(_profile.get("wets", false)):
+		_gather_wet_materials(parent)
+	# A strike's own light: from a bearing high in the sky, blue-white,
+	# shadowless, and bright in the haze (the sun stays where it is).
+	if bool(_profile.get("lightning", false)):
+		_flash_light = DirectionalLight3D.new()
+		_flash_light.name = "Lightning"
+		_flash_light.light_color = Color(0.78, 0.84, 1.0)
+		_flash_light.shadow_enabled = false
+		_flash_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+		_flash_light.light_volumetric_fog_energy = 2.5
+		_flash_light.visible = false
+		_root.add_child(_flash_light)
 	_add_particles()
 	if audio_parent != null and float(_profile["hiss"]) > 0.0:
 		_add_ambience(audio_parent)
@@ -143,6 +255,51 @@ func clear() -> void:
 	_playback = null
 	_particles.clear()
 	_profile = {}
+	_flash_light = null  # (freed with the root)
+	_rolling = 0.0
+	_planet = ""
+	_strength = 1.0
+	_set_wet_materials(0.0)  # (dry, should any outlive their world in a cache)
+	_wet_materials.clear()
+
+
+# How strong the weather is now: held, a Battlefront map's always full, or
+# a Galaxies planet's spells.
+func _strength_now() -> float:
+	if _held >= 0.0:
+		return _held
+	if not _profile.has("chance"):
+		return 1.0
+	return strength_at(_planet, float(_profile["chance"]), Time.get_unix_time_from_system())
+
+
+# The world's own lit, opaque materials (Galaxies' buildings and props,
+# Battlefront's platforms), to darken and smooth as the ground gets wet.
+# Its ground and people are shaders reading Lighting's "wetness".
+func _gather_wet_materials(world: Node) -> void:
+	for node: Node in world.find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		if mesh.mesh == null:
+			continue
+		for surface in mesh.mesh.get_surface_count():
+			var material := mesh.get_active_material(surface) as BaseMaterial3D
+			if material == null or _wet_materials.has(material) \
+					or material.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED \
+					or material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+				continue
+			_wet_materials[material] = [material.albedo_color, material.roughness]
+
+
+func _set_wet_materials(wet: float) -> void:
+	_wet_shown = wet
+	for material: BaseMaterial3D in _wet_materials:
+		if not is_instance_valid(material):
+			continue
+		var dry: Array = _wet_materials[material]
+		var albedo: Color = dry[0]
+		material.albedo_color = Color(albedo.r * (1.0 - WET_DARKEN * wet), albedo.g * (1.0 - WET_DARKEN * wet),
+				albedo.b * (1.0 - WET_DARKEN * wet), albedo.a)
+		material.roughness = float(dry[1]) * (1.0 - WET_SMOOTH * wet)
 
 
 func _add_particles() -> void:
@@ -233,6 +390,8 @@ func _particle_mesh(kind: String) -> Mesh:
 		_:  # mist: big soft motes
 			quad.size = Vector2(2.5, 2.5)
 			material.albedo_color = Color(0.85, 0.9, 0.85, 0.06)
+	if _profile.has("tint"):
+		material.albedo_color = _profile["tint"]
 	quad.material = material
 	return quad
 
@@ -250,30 +409,65 @@ func _add_ambience(parent: Node) -> void:
 	_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
 
 
-# Each frame: the particles follow the camera; lightning and the ambience.
+# Each frame: how strong it is (its spell's), the particles following the
+# camera (none in a room), lightning, the wet world, and the ambience.
 func update(camera_position: Vector3, delta: float) -> void:
 	if _root == null or _profile.is_empty():
 		return
+	_spell_wait -= delta
+	if _spell_wait <= 0.0:
+		_spell_wait = 1.0
+		_strength = _strength_now()
+	var indoors := Lighting.indoors()
 	for particles in _particles:
 		particles.global_position = camera_position + Vector3.UP * (_box.y * 0.25)
-	if bool(_profile.get("lightning", false)) and _sun != null:
+		particles.amount_ratio = _strength
+		particles.emitting = _strength > 0.01
+		particles.visible = not indoors
+	if _player != null:
+		var loud := float(_profile["hiss"]) * _strength * (0.35 if indoors else 1.0)
+		_player.volume_db = linear_to_db(maxf(loud, 0.0001))
+	if absf(Lighting.wetness() - _wet_shown) > 0.02:
+		_set_wet_materials(Lighting.wetness())
+	if _flash_light != null:
 		_next_flash -= delta
-		if _next_flash <= 0.0:
+		if _next_flash <= 0.0 and _strength < STORM:
+			_next_flash = 4.0  # (no storm now: look again in a while)
+		elif _next_flash <= 0.0:
 			_flash = 1.0
 			_next_flash = _rng.randf_range(7.0, 20.0)
 			_thunder_in = _rng.randf_range(0.4, 2.5)  # the strike's distance
+			var bearing := _rng.randf() * TAU
+			var height := deg_to_rad(_rng.randf_range(40.0, 75.0))
+			var toward := Vector3(cos(bearing) * cos(height), sin(height), sin(bearing) * cos(height))
+			_flash_light.basis = Basis.looking_at(-toward, Vector3.UP)
 		_flash = maxf(0.0, _flash - delta * 5.0)
 		var flicker := _flash * (0.6 + 0.4 * sin(_flash * 40.0))
-		_sun.light_energy = _sun_energy + flicker * 3.0
+		_flash_light.visible = flicker > 0.005
+		_flash_light.light_energy = flicker * 3.5
 		if _environment != null:
-			_environment.ambient_light_energy = 1.0 + flicker * 1.5
+			_environment.ambient_light_energy = _ambient_energy + flicker * 1.5
+			_environment.fog_light_energy = 1.0 + flicker * 1.2
 		if _thunder_in >= 0.0:
 			_thunder_in -= delta
 			if _thunder_in < 0.0:
 				_rumble = 1.0
 	_gust = 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.0004) * sin(Time.get_ticks_msec() * 0.00013)
+	# Rolling fog: the gusts swell and thin it, slowly.
+	Lighting.set_weather_strength(_strength, 1.0 + _rolling * (_gust - 0.6))
+	if Lighting.has_mist():
+		Lighting.move_mist(camera_position, _ground_under(camera_position))
 	_splash(camera_position, delta)
 	_fill_audio()
+
+
+# The ground under the camera (its eye's height under it if unknown).
+func _ground_under(at: Vector3) -> float:
+	var client: Object = _host.get("_client") if _host != null and is_instance_valid(_host) else null
+	if client == null:
+		return at.y - 1.7
+	var ground := float(client.get_ground_height(at.x, at.z, at.y + 2.0))
+	return ground if ground > -1e6 else at.y - 1.7
 
 
 # The rain's splashes (its map's ground effect: Kamino's com_sfx_rainsplash)
