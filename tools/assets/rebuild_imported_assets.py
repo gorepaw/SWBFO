@@ -457,8 +457,10 @@ def run(steps, log_dir):
 # swgtool export-species 5: Galaxies' emotes' clips (--emotes: the socials').
 # swgtool export-flora 2: trees and rocks grown at export (<bake>.trees, which
 # the server collides with), none in or by the city's buildings.
+# bf2tool export-character 3: droids' runs and idles get the human bank's legs
+# where their own clips leave them out (they hopped along, legs still).
 EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 4, "bf2tool export-effects": 4,
-                   "bf2tool export-loadout": 3, "swgtool": 1,
+                   "bf2tool export-loadout": 3, "bf2tool export-character": 3, "swgtool": 1,
                    "swgtool export-city": 3, "swgtool export-species": 5,
                    "swgtool export-vehicles": 2, "swgtool export-people": 2, "swgtool export-flora": 2}
 # Repo files a command reads without naming them.

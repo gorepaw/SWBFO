@@ -3951,6 +3951,40 @@ int cmd_export_character(const std::vector<std::string>& args) {
         "human_ride",
     };
 
+    // A bank's clip for one of the suffixes, or nullptr.
+    const auto bank_clip = [](const LoadedBank& bank, const std::vector<std::string>& suffixes) -> const Animation* {
+        for (const std::string& sv : suffixes) {
+            const uint32_t h = name_hash(bank.prefix + "_" + sv);
+            for (const Animation& anim : bank.anims) {
+                if (anim.name_hash == h) {
+                    return &anim;
+                }
+            }
+        }
+        return nullptr;
+    };
+    // `from`'s track stretched to `frames` frames (one cycle onto one cycle).
+    const auto resampled = [](const AnimationTrack& from, uint32_t from_frames, uint32_t frames) {
+        AnimationTrack out{from.bone_hash, {}, {}};
+        if (from.rotations.empty() || from_frames == 0) {
+            return out;
+        }
+        for (uint32_t f = 0; f < frames; ++f) {
+            const float at = frames < 2 ? 0.0f : float(f) * float(from_frames - 1) / float(frames - 1);
+            const uint32_t a = std::min(uint32_t(at), from_frames - 1);
+            const uint32_t b = std::min(a + 1, from_frames - 1);
+            const float s = at - float(a);
+            const Quat& p = from.rotations[a];
+            Quat q = from.rotations[b];
+            if (p.w * q.w + p.x * q.x + p.y * q.y + p.z * q.z < 0) {
+                q = {-q.w, -q.x, -q.y, -q.z};
+            }
+            Quat r{p.w + (q.w - p.w) * s, p.x + (q.x - p.x) * s, p.y + (q.y - p.y) * s, p.z + (q.z - p.z) * s};
+            const float len = std::sqrt(r.w * r.w + r.x * r.x + r.y * r.y + r.z * r.z);
+            out.rotations.push_back(len > 0 ? Quat{r.w / len, r.x / len, r.y / len, r.z / len} : p);
+        }
+        return out;
+    };
     const auto find_clip = [&](const std::string& target_clip) -> std::optional<ModelClip> {
         const std::string suffix = target_clip.rfind("human_", 0) == 0 ? target_clip.substr(6) : target_clip;
         std::vector<std::string> suffix_variants = {suffix};
@@ -3961,21 +3995,33 @@ int cmd_export_character(const std::vector<std::string>& args) {
             suffix_variants.push_back("rifle_stand_idle_emote");
             suffix_variants.push_back("rifle_stand_idle");
         }
-        for (const LoadedBank& bank : banks) {
-            for (const std::string& sv : suffix_variants) {
-                const uint32_t h = name_hash(bank.prefix + "_" + sv);
-                for (const Animation& anim : bank.anims) {
-                    if (anim.name_hash == h) {
-                        Animation copy = anim;
-                        if (!bank.native && anim_prefix != "human") {
-                            for (AnimationTrack& t : copy.tracks) {
-                                t.translations.clear();
-                            }
-                        }
-                        return ModelClip{target_clip, std::move(copy)};
+        for (size_t i = 0; i < banks.size(); ++i) {
+            const Animation* anim = bank_clip(banks[i], suffix_variants);
+            if (anim == nullptr) {
+                continue;
+            }
+            Animation copy = *anim;
+            if (!banks[i].native && anim_prefix != "human") {
+                for (AnimationTrack& t : copy.tracks) {
+                    t.translations.clear();
+                }
+            }
+            // A droid's clip moves only the bones it changes (its runs and
+            // idles have no legs); the game takes the rest from the banks
+            // after it (bdroid, then human), as theirs: without them a droid
+            // hopped along on its hips' bob, its legs still.
+            for (size_t j = i + 1; j < banks.size() && anim_prefix != "human"; ++j) {
+                const Animation* below = bank_clip(banks[j], suffix_variants);
+                if (below == nullptr) {
+                    continue;
+                }
+                for (const AnimationTrack& track : below->tracks) {
+                    if (copy.track(track.bone_hash) == nullptr) {
+                        copy.tracks.push_back(resampled(track, below->frame_count, copy.frame_count));
                     }
                 }
             }
+            return ModelClip{target_clip, std::move(copy)};
         }
         return std::nullopt;
     };
