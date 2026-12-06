@@ -2613,9 +2613,18 @@ int cmd_export_map(const std::vector<std::string>& args) {
         ini << std::format("Flag = {} {:.2f} {:.2f} {:.2f}\n", owner, it->position[0], it->position[1], it->position[2]);
     }
     for (const auto& [name, team] : flag_captures) {
-        const auto it = std::find_if(level.regions.begin(), level.regions.end(), [&](const WorldItem& region) {
-            return included(region) && (lowercase(region.name) == name || lowercase(region.get("Name")) == name);
+        // The region's own name first, its Name property only if none has
+        // it: the two needn't agree. Kashyyyk's CTF homes have their Names
+        // crossed (flag1_home, around flag 1, is Name flag2_home, and the
+        // other way round); matching either sent both captures to flag 2's.
+        auto it = std::find_if(level.regions.begin(), level.regions.end(), [&](const WorldItem& region) {
+            return included(region) && lowercase(region.name) == name;
         });
+        if (it == level.regions.end()) {
+            it = std::find_if(level.regions.begin(), level.regions.end(), [&](const WorldItem& region) {
+                return included(region) && lowercase(region.get("Name")) == name;
+            });
+        }
         if (it == level.regions.end()) {
             throw std::runtime_error("no capture region " + name + " in the " + mode + " layers");
         }
