@@ -111,7 +111,7 @@ void reset_loadout(MoveState& state, const Loadout& loadout, const CharacterStat
     state.still = 0;
     state.slide = 0;
     state.rolls = 0;
-    state.combat.weapon = uint8_t(weapon_in_slot(loadout, primary_slot) ? primary_slot : sidearm_slot);
+    state.combat.weapon = uint8_t(preferred_hand_slot(loadout));
     // (A stack carried may be bigger than the standard: ammo_capacity lets it
     // grow so; it's never cut back here, which would lose rounds.)
     int pools[3] = {-1, loadout.unified_standard_ammo, loadout.unified_heavy_ammo};

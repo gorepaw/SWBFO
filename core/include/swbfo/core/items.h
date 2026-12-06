@@ -131,6 +131,10 @@ const WeaponArchetypeInfo& weapon_archetype_info(WeaponArchetype a);
 // exactly, so the game balances on Battlefront's with or without the import),
 // or our own where Battlefront has none.
 WeaponDef default_archetype_weapon(WeaponArchetype a);
+// Bare fists: what an empty primary or sidearm slot holds (build_loadout).
+// One-handed melee (it levels Melee, as Teras Kasi is part of it), lighter
+// than a knuckler; nothing in the hands (model "none").
+WeaponDef unarmed_weapon();
 
 // An item weapon of these runs on heat, its clip turned into heat
 // (resolve_weapon): every gun but the heavy weapons and tactical items

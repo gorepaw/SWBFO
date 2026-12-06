@@ -349,6 +349,14 @@ const WeaponDef* weapon_in_slot(const Loadout& loadout, int slot) {
     return &*loadout.weapons[size_t(slot)];
 }
 
+int preferred_hand_slot(const Loadout& loadout) {
+    const WeaponDef* primary = weapon_in_slot(loadout, primary_slot);
+    const WeaponDef* sidearm = weapon_in_slot(loadout, sidearm_slot);
+    const bool sidearm_first =
+        sidearm != nullptr && (primary == nullptr || (is_unarmed(*primary) && !is_unarmed(*sidearm)));
+    return sidearm_first ? sidearm_slot : primary_slot;
+}
+
 namespace {
 
 // Each statistic plus all additions, times all multipliers; then clamped.

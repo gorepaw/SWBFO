@@ -556,6 +556,15 @@ struct Loadout {
 // The weapon in a slot, if the loadout has one.
 const WeaponDef* weapon_in_slot(const Loadout& loadout, int slot);
 
+// Bare fists (items.h unarmed_weapon): what an empty primary or sidearm slot
+// holds. A real weapon is drawn first and routes the profession.
+inline constexpr std::string_view unarmed_weapon_name = "swg_unarmed";
+inline bool is_unarmed(const WeaponDef& w) { return w.name == unarmed_weapon_name; }
+// The hand slot to hold: the primary, unless it's empty (or only fists) and
+// the sidearm is a real weapon. What a character draws on spawning, and what
+// bots hold.
+int preferred_hand_slot(const Loadout& loadout);
+
 // The base statistics with every weapon's and gear's modifiers applied:
 // each statistic plus all additions, times all multipliers.
 CharacterStats stats_for(const Loadout& loadout, const CharacterStats& base = {});

@@ -583,14 +583,17 @@ TrainResult forget(const ProfessionBook& book, std::vector<ProfessionProgress>& 
 
 std::vector<std::string> routed_professions(const ProfessionBook& book, const Loadout& loadout) {
     std::vector<std::string> out;
-    for (const int slot : {primary_slot, sidearm_slot}) {
-        if (const WeaponDef* w = weapon_in_slot(loadout, slot)) {
-            if (const ProfessionDef* def = book.for_archetype(w->archetype)) {
-                out.push_back(def->id);
-                break;
-            }
+    // A real weapon first (primary, then sidearm); fists only with none.
+    const ProfessionDef* weapon_def = nullptr;
+    for (const bool fists : {false, true}) {
+        for (const int slot : {primary_slot, sidearm_slot}) {
+            const WeaponDef* w = weapon_in_slot(loadout, slot);
+            if (w == nullptr || is_unarmed(*w) != fists) continue;
+            if ((weapon_def = book.for_archetype(w->archetype)) != nullptr) break;
         }
+        if (weapon_def != nullptr) break;
     }
+    if (weapon_def != nullptr) out.push_back(weapon_def->id);
     if (const ProfessionDef* def = book.for_armor(loadout.armor_class.empty() ? "none" : loadout.armor_class)) {
         out.push_back(def->id);
     }

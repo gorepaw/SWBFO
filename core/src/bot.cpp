@@ -554,6 +554,7 @@ MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, cons
                                    Vec3 target_vel, const World& world, const NavGrid* nav,
                                    const BotSkill& skill, double now, uint64_t& rng) {
     MoveInput input;
+    input.weapon = uint8_t(preferred_hand_slot(loadout));  // a real weapon over fists
     if (target_id_in != target_id) {
         target_id = target_id_in;
         target_since = now;
@@ -1202,7 +1203,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
             }
         }
     }
-    controls.weapon = 0;
+    controls.weapon = uint8_t(preferred_hand_slot(loadout));  // a real weapon over fists
     controls.use = use || now < use_until_;
     client.set_input(controls);
 }

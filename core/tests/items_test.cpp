@@ -295,6 +295,22 @@ int main() {
     CharacterLoadout bare;
     bare.primary_id = 1;
     CHECK(!ammo_cat.build_loadout(bare, ainv, Species::human).weapons[primary_slot]->hit_effect);
+    // An empty primary or sidearm slot: fists, nothing in the hands; a real
+    // weapon is held over them.
+    {
+        const Loadout fists = ammo_cat.build_loadout(CharacterLoadout{}, ainv, Species::human);
+        CHECK(fists.weapons[primary_slot] && fists.weapons[sidearm_slot] && is_unarmed(*fists.weapons[sidearm_slot]));
+        CHECK(fists.weapons[primary_slot]->projectile == Projectile::melee);
+        CHECK(fists.weapons[primary_slot]->model == "none");
+        CHECK(fists.weapons[primary_slot]->archetype == "melee");
+        CHECK(preferred_hand_slot(fists) == primary_slot);
+        const Loadout rifle = ammo_cat.build_loadout(bare, ainv, Species::human);
+        CHECK(!is_unarmed(*rifle.weapons[primary_slot]) && is_unarmed(*rifle.weapons[sidearm_slot]));
+        CHECK(preferred_hand_slot(rifle) == primary_slot);
+        Loadout pistol = fists;
+        pistol.weapons[sidearm_slot] = ammo_cat.resolve_weapon(*ammo_cat.find("r1"));
+        CHECK(preferred_hand_slot(pistol) == sidearm_slot);
+    }
 
     // A weapon's handling keys, over the archetype's.
     const WeaponDef base = ammo_cat.resolve_weapon(*ammo_cat.find("r1"));

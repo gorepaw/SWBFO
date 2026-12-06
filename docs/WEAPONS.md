@@ -18,6 +18,8 @@ Melee goes by size, the same way shotguns do: knives, batons, one-handed swords 
 
 Melee is held and swung on Galaxies' own melee animations (`swgtool export-species` adds them to every species; `game/rendering/soldier.gd` plays them), by the folder of the item's Galaxies template: `sword`, `knife` and `baton` use the one-handed sword set, `2h_sword` and `axe` the two-handed one, `polearm` the polearm one, and `special` (the knucklers) the unarmed one. Each has its ready stance, four swings taken in turn (sped up from Galaxies' 1-2 s clips) and a held block. The model is held as Galaxies modeled it, undoing the quarter turn `ModelForward` gives it for Battlefront's holds. With a melee weapon out the camera goes to third person, as Battlefront's melee heroes are: Galaxies' stances hold the weapon low and to the side, out of a first-person view. A weapon whose template isn't a Galaxies melee one (or a body exported before these clips) falls back to the pistol hold with a swung arm.
 
+An empty primary or sidearm slot holds fists (`unarmed_weapon`): one-handed melee with nothing in the hands (model `none`), on the unarmed set, a knuckler's quick punches but weaker and shorter. They level Melee like any melee weapon. A real weapon comes first: it's what a character draws on spawning, what bots hold, and what a changed loadout switches to (`preferred_hand_slot`; the client's `_refresh_weapons`), and it routes the combat profession; fists route Melee only with no real weapon.
+
 Any weapon can be stowed (Stow / Draw Weapon, default B): stowed, a character moves on Galaxies' empty-handed clips and can't fire, throw, reload or block until it draws again (the key, or picking a weapon). Others see it stowed (`MoveState::stowed`).
 
 ## The models

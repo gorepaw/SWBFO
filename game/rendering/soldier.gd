@@ -1209,6 +1209,9 @@ static var _melee_models := {}
 static func melee_kind_of(path: String) -> Array:
 	if _melee_models.is_empty():
 		_melee_models[""] = ["", 0]
+		# Nothing in the hands (core unarmed_weapon): fists, when it's swung
+		# (the wrist weapons' "none" isn't melee, so this goes unused for them).
+		_melee_models["none"] = ["unarmed", 0]
 		var file := FileAccess.open("res://items/swg_catalog.ini", FileAccess.READ)
 		if file != null:
 			var item := {}

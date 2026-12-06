@@ -428,6 +428,22 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
     return w;
 }
 
+WeaponDef unarmed_weapon() {
+    // A knuckler's quick punches (its RateMult), but weaker, shorter and
+    // harder on no shield: ~150 damage a second to a knuckler's ~210.
+    WeaponDef w = default_archetype_weapon(WeaponArchetype::melee);
+    w.name = unarmed_weapon_name;
+    w.model = "none";
+    w.archetype = weapon_archetype_info(WeaponArchetype::melee).id;
+    w.shot_delay = 0.4;
+    w.damage = 60;
+    w.melee_range = 2.0;
+    w.melee_lunge = 4.5;
+    w.melee_stagger = 0.25;
+    w.shield_disrupt = 1.0;
+    return w;
+}
+
 namespace {
 
 StatModifier parse_catalog_modifier(const std::string& text, const std::string& where) {
@@ -1877,9 +1893,9 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
         out.gear.push_back(Gear{"marks", "", {{Stat::max_health, 0, 1.0 + 0.1 * marked_weight}}});
     }
 
-    if (!out.weapons[primary_slot] && !out.weapons[sidearm_slot]) {
-        out.weapons[primary_slot] = WeaponDef{};
-        out.weapons[primary_slot]->ammo_class = AmmoClass::standard;
+    // An empty primary or sidearm slot: fists.
+    for (const size_t s : {size_t(primary_slot), size_t(sidearm_slot)}) {
+        if (!out.weapons[s]) out.weapons[s] = unarmed_weapon();
     }
 
     // Ammo stacks (standard & heavy): an effect or sidegrade ammo is spent

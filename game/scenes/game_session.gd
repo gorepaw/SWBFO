@@ -56,6 +56,7 @@ const CROUCH_CAMERA_DROP := 0.5
 const CROUCH_CAMERA_RATE := 6.0
 const ZOOM_RATE := 12.0
 const AIM_DISTANCE := 40.0
+const UNARMED_WEAPON := "swg_unarmed"  # core unarmed_weapon_name: fists, in an empty hand slot
 const MELEE_HIT_DIR := "res://imported_assets/audio/swg"
 # What a melee weapon's name or model says -> its hit sound (else a blade's).
 const MELEE_HIT_SOUNDS := [
@@ -112,6 +113,7 @@ var _look := Vector2.INF
 var _route_index := -1
 var _hit_flash_unused := 0.0
 var _weapons: Array = []
+var _weapons_key := ""  # the held weapons' names, to see a loadout change (_refresh_weapons)
 var _weapon := 0
 var _stowed := false  # its weapon put away (the Stow / Draw key): can't fire until drawn again
 var _battlefield: Dictionary = {}
@@ -323,7 +325,7 @@ func start_session(config: Dictionary) -> bool:
 	# Outside a match, the world's vehicles (Galaxies' personal ones), as the server has them.
 	if DirAccess.dir_exists_absolute(_os_path("vehicles")):
 		_client.set_world_vehicles(_os_path("vehicles"))
-	_weapons = _client.get_weapons()
+	_refresh_weapons()
 	var player_name := str(_config.get("name", "player"))
 	# Accounts (docs/BACKEND.md): a server started with --auth wants a join token.
 	if str(_config.get("join_token", "")) != "":
@@ -471,7 +473,7 @@ func step_frame(delta: float) -> void:
 			var at: Vector3 = own["position"]
 			print("spawned as character %d at Galaxies (%.2f, %.2f, %.2f)" % [
 					_client.get_character_id(), -at.x, at.y, at.z])
-		_weapons = _client.get_weapons()
+		_refresh_weapons()
 		_pose(_own, own, _client.get_entity_id())
 		_update_remotes(int(own["team"]))
 		var shown := {_client.get_entity_id(): {"position": own["position"], "yaw": float(own["yaw"]),
@@ -823,6 +825,27 @@ func _draw_weapon() -> void:
 	if _stowed:
 		_stowed = false
 		_play_stow_sound()
+
+
+# The held weapons, as the server has them; when they change (a loadout
+# equipped or changed), the hand held only fists (core unarmed_weapon: an
+# empty slot) or nothing moves to a real weapon in the other hand slot.
+func _refresh_weapons() -> void:
+	_weapons = _client.get_weapons()
+	var names := []
+	for w: Dictionary in _weapons:
+		names.append(str(w.get("name", "")))
+	var key := ",".join(names)
+	if key == _weapons_key:
+		return
+	_weapons_key = key
+	var real := func(slot: int) -> bool:
+		return slot < names.size() and names[slot] != "" and names[slot] != UNARMED_WEAPON
+	if not real.call(_weapon):
+		for slot in [0, 1]:
+			if real.call(slot):
+				_weapon = slot
+				break
 
 
 func _play_stow_sound() -> void:
@@ -2006,7 +2029,8 @@ func _melee_hit_sound(attacker: int) -> String:
 			var anim := str(remote.get("anim_set", ""))
 			if not anim.begins_with("melee"):
 				return ""
-			held = (str(remote.get("weapon_model", "")) + " " + anim).to_lower()
+			var model := str(remote.get("weapon_model", ""))
+			held = (("unarmed" if model == "none" else model) + " " + anim).to_lower()
 			break
 		if not found:
 			return ""
