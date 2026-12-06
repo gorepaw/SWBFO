@@ -1,7 +1,7 @@
-"""Release one commit everywhere at once: game server, stable and portable (docs/DISTRIBUTION.md).
+"""Release one commit everywhere at once: game server and stable (and portable, asked for) (docs/DISTRIBUTION.md).
 
   python -I tools/release/release.py --host <server> [--ref HEAD] [--version <v>]
-                                     [--no-server] [--server-assets] [--portable-zip]
+                                     [--no-server] [--server-assets] [--portable [--portable-zip]]
 
 Clients and server speak one protocol version and drop each other's packets on
 any other, so they ship from the same commit, together:
@@ -9,16 +9,20 @@ any other, so they ship from the same commit, together:
   1. the release worktree (E:\\swbfo_build\\wt_release) checks out the commit and
      its build dir (E:\\swbfo_build\\release_wt) builds the Release binaries;
      never the shared working tree, whose uncommitted changes aren't released
-  2. stage.py stages the player build and the portable build (its
-     imported_assets refreshed from game/imported_assets, without the editor's
-     .import files)
+  2. stage.py stages the player build, and with --portable the portable
+     build (its imported_assets refreshed from game/imported_assets, without
+     the editor's .import files)
   3. deploy_server.py deploys the commit to the game server (it rolls back on
      its own if the new server doesn't come up); if that fails, nothing is
      published
-  4. publish.py publishes `stable` and `portable`: launchers (portable copies
-     too) update on their next start, fetching only the files that changed
+  4. publish.py publishes `stable` (and with --portable, `portable`):
+     launchers update on their next start, fetching only the files that changed
 
---portable-zip also writes SWBFO-portable-full.zip (~4 GB, the whole build
+Portable is published only when it's asked for (--portable): it's the
+owner's own copy, several GB of blobs against the storage budget, and a
+portable copy left on an older protocol just can't join until it is.
+
+--portable-zip (with --portable) also writes SWBFO-portable-full.zip (~4 GB, the whole build
 ready to unzip and play): only needed to set up a NEW portable copy, since an
 existing one updates itself through the portable channel.
 
@@ -103,7 +107,7 @@ def publish_token():
     return token
 
 
-def stage_both(commit):
+def stage_all(commit, portable):
     junction = os.path.join(WORKTREE, "game", "imported_assets")
     for rel in DEBUG_DLLS:
         shutil.copy2(os.path.join(ROOT, rel), os.path.join(WORKTREE, rel))
@@ -116,6 +120,8 @@ def stage_both(commit):
     try:
         stage = [sys.executable, "-I", os.path.join("tools", "release", "stage.py"), "--build", BUILD]
         run(stage + ["--out", os.path.join(STAGES, "player")], cwd=WORKTREE)
+        if not portable:
+            return
         # The portable stage keeps its imported_assets across stagings; bring it
         # up to date first (robocopy copies only what changed; < 8 is success).
         assets = os.path.join(STAGES, "portable", "game", "imported_assets")
@@ -128,7 +134,7 @@ def stage_both(commit):
     finally:
         if os.path.lexists(junction):
             subprocess.run(["cmd", "/c", "rmdir", junction])
-    for d in ("player", "portable"):
+    for d in ("player", "portable") if portable else ("player",):
         with open(os.path.join(STAGES, d, "game", "release_commit.txt"), "w", encoding="utf-8") as f:
             f.write(commit + "\n")
 
@@ -140,9 +146,13 @@ def main():
     ap.add_argument("--host", default=os.environ.get("SWBFO_SERVER_HOST"), help="the game server's address")
     ap.add_argument("--no-server", action="store_true", help="publish the clients only")
     ap.add_argument("--server-assets", action="store_true", help="also upload the server's game data")
+    ap.add_argument("--portable", action="store_true",
+                    help="also stage and publish the portable channel (only when the owner asks for it)")
     ap.add_argument("--portable-zip", action="store_true",
-                    help="also write SWBFO-portable-full.zip (for a new portable copy; existing ones self-update)")
+                    help="with --portable, also write SWBFO-portable-full.zip (for a new portable copy)")
     args = ap.parse_args()
+    if args.portable_zip and not args.portable:
+        sys.exit("--portable-zip publishes portable: give --portable too")
     if not args.no_server and not args.host:
         sys.exit("no host: --host or SWBFO_SERVER_HOST (or --no-server)")
 
@@ -158,7 +168,7 @@ def main():
         sys.exit("the release worktree %s has changes; clean it first" % WORKTREE)
     run(["git", "-C", WORKTREE, "checkout", "-q", "--detach", commit])
     run(["cmake", "--build", BUILD, "--config", "Release", "--target", *TARGETS])
-    stage_both(commit)
+    stage_all(commit, args.portable)
 
     if not args.no_server:
         deploy = [sys.executable, "-I", os.path.join(HERE, "deploy_server.py"), "--host", args.host, "--ref", commit]
@@ -170,10 +180,12 @@ def main():
     publish = [sys.executable, "-I", os.path.join(HERE, "publish.py"), "--version", version,
                "--sign-tool", os.path.join(BUILD, "launcher", "Release", "swbfo_sign.exe")]
     run(publish + ["--stage", os.path.join(STAGES, "player"), "--channel", "stable"], env=env)
-    run(publish + ["--stage", os.path.join(STAGES, "portable"), "--channel", "portable"]
-        + (["--full-zip"] if args.portable_zip else []), env=env)
-    print("released %s as %s (protocol %s): server%s, stable, portable" %
-          (commit, version, proto, " skipped" if args.no_server else " deployed"))
+    if args.portable:
+        run(publish + ["--stage", os.path.join(STAGES, "portable"), "--channel", "portable"]
+            + (["--full-zip"] if args.portable_zip else []), env=env)
+    print("released %s as %s (protocol %s): server%s, stable%s" %
+          (commit, version, proto, " skipped" if args.no_server else " deployed",
+           ", portable" if args.portable else " (portable not published: --portable)"))
     if args.portable_zip:
         print("portable zip: %s" % os.path.join(STAGES, "SWBFO-portable-full.zip"))
     print("if the launcher changed: copy SWBFO-Setup.exe to web/site/download/ and deploy web/api")

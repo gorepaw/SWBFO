@@ -148,13 +148,13 @@ channels/<channel>/<version>.json(.sig)    kept for rollback
 
 #### Releasing
 
-Clients and the game server drop each other's packets on a protocol mismatch, so a release ships all three from one commit:
+Clients and the game server drop each other's packets on a protocol mismatch, so a release ships them from one commit:
 
 ```powershell
-python -I tools\release\release.py --host <server> [--ref <commit>]     # --no-server: clients only
+python -I tools\release\release.py --host <server> [--ref <commit>]     # --no-server: clients only; --portable: portable too
 ```
 
-It builds the commit in the release worktree, stages both builds, deploys the server (which rolls back by itself if it fails, and then nothing is published), and publishes `stable` and `portable` with the next version number. With `--portable-zip` it also writes `SWBFO-portable-full.zip` (off by default: existing portable copies update through the channel, so the ~4 GB zip is only for setting up a new copy). It holds the whole build, assets, `state/installed.json` and `portable.token`: unzipped, it plays and updates with no setup, and a fresh copy costs the Worker no requests (one from the channel is ~35k). Keep it private; if it leaks, rotate `PORTABLE_TOKEN`.
+It builds the commit in the release worktree, stages the player build, deploys the server (which rolls back by itself if it fails, and then nothing is published), and publishes `stable` with the next version number. `portable` is staged and published only with `--portable`, when its owner asks for it: it's several GB of blobs against the storage budget, and a copy left on an older protocol simply can't join until it's published. With `--portable --portable-zip` it also writes `SWBFO-portable-full.zip` (off by default: existing portable copies update through the channel, so the ~4 GB zip is only for setting up a new copy). It holds the whole build, assets, `state/installed.json` and `portable.token`: unzipped, it plays and updates with no setup, and a fresh copy costs the Worker no requests (one from the channel is ~35k). Keep it private; if it leaks, rotate `PORTABLE_TOKEN`.
 
 The steps it runs, by hand:
 

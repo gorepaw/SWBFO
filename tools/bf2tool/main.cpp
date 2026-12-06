@@ -4063,7 +4063,7 @@ int cmd_export_character(const std::vector<std::string>& args) {
     const std::string out_name = opt_name.empty() ? target : lowercase(opt_name);
     std::set<std::string> textures_written;
     const ModelExport written = export_model(library, model_name, out_dir, out_dir, textures_written, clips,
-                                             bone_rename, out_name, override_texture);
+                                             bone_rename, out_name, override_texture, /*mirror=*/false);
     std::cout << std::format("exported {} -> {}/{}.gltf ({} segments, {} clips, {} textures)\n", model_name,
                              out_dir.string(), out_name, written.segments, clips.size(), textures_written.size());
     return 0;

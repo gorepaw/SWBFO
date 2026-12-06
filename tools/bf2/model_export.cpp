@@ -272,7 +272,7 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips,
                          const std::map<std::string, std::string>& bone_rename,
-                         std::string_view out_name, std::string_view override_texture) {
+                         std::string_view out_name, std::string_view override_texture, bool mirror) {
     const UcfbNode* modl = library.model(name);
     if (modl == nullptr) {
         throw std::runtime_error("no model " + std::string(name));
@@ -296,13 +296,13 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
     // With clips, a mesh per bone (segments left in their bone's space);
     // without, one mesh (index 0 here) in model space.
     const bool animated = !clips.empty() && !skeleton.bones.empty();
-    // A body with its clips isn't mirrored: Battlefront's characters and
-    // their animations already have the right hand at -x facing +z, as a
-    // Galaxies body has once it's mirrored into game space (retarget.cpp's
-    // bf2_to_swg). Mirrored like the rest, every Battlefront body came out
-    // a mirror image: its rifle in its left hand, at the left of the view
-    // from its eyes.
-    const bool mirror = !animated;
+    // A body isn't mirrored (mirror false, export-character): Battlefront's
+    // characters and their animations already have the right hand at -x
+    // facing +z, as a Galaxies body has once it's mirrored into game space
+    // (retarget.cpp's bf2_to_swg). Mirrored like the rest, every Battlefront
+    // body came out a mirror image: its rifle in its left hand, at the left
+    // of the view from its eyes. (A door's or a vehicle's clips don't make it
+    // a body: it stays mirrored with the map it stands in.)
     const float side = mirror ? -1.0f : 1.0f;
     const auto in_space = [&](const auto& value) { return mirror ? to_gltf(value) : value; };
     std::map<std::string, swg::Gltf::Mesh> bone_meshes;  // bone -> its segments
