@@ -30,6 +30,10 @@ The rest of what Galaxies cut for them is in too (2026-12-06): 112 pieces, every
 
 **The one exception: bodysuits.** A bodysuit (`Kind = bodysuit`) is a whole-body model, one of Battlefront II's soldiers, that can't be split into pieces. It's a look only: it goes only in the Cosmetic Override's Bodysuit slot, and shows in place of everything else, gear and override alike. It has no statistics, so what a loadout plays like is always its pieces. No other item is look-only: a new look is a piece of equipment.
 
+### Jewelry
+
+Jewelry (`Kind = jewelry`, 2026-12-06) has four gear slots: a neck, a wrist and two rings (`Slot = neck`, `wrist` or `ring`). It's the user's choice for the Legacy's quest jewelry. It isn't drawn, so the Cosmetic Override has no jewelry slots, and it's equipment like the rest. Its `Modifier` lines are sidegrades, never raw damage or health: mitigation, energy, roll cost, stagger resistance, ability cooldown and effect resistance, from Galaxies' attributes at the fixed rates `game/items/legacy_rewards.ini` lists (to tune in play). So far it comes only from quests (the Legacy's seven pieces). There's no jewelry crafting, which leaves the best armor and weapons mostly crafted.
+
 ## The sets
 
 Galaxies has 285 armor templates but 234 models: crafted, quest, "reinforced" and "insulated" variants reuse a base model. They make **26 sets** (and two fragments, below), most with 9 or 10 pieces. ✅ marks the sets in our catalog: every light, medium and heavy set, one item for each model (a pair of biceps or bracers is one item), 150 pieces in all. Their item ids are `armor_<set>_<slot>` (`armor_katarn_helmet`, `armor_marauder_raider_belt`); a set's second chest is `armor_ubese_jacket` or `armor_marine_chest_rebel` (from the Alliance quartermaster).

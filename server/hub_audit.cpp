@@ -13,7 +13,18 @@
 //
 // --map <x> <z> <r> draws, instead, the ground r m around Galaxies x z, a
 // character a meter: '.' reached from the town's center, 'x' walkable but
-// not reached (shut in), ' ' not walkable; its people as the letters listed.
+// not reached (shut in), ' ' not walkable, '~' deep water (a swim floor);
+// its people as the letters listed.
+//
+// --quests checks, instead, what the planet's quests and spawns place out
+// in the country (the Legacy's "still to check in game"): each use step's
+// objects, each go_to step's spot, each camp and lair. Each must stand on
+// walkable ground (a floor, if it has a height; not deep water) and be
+// walked to from somewhere about 40 m round it, so nothing waits inside rock,
+// a solid model, up a cliff or under a lake. Reported: WATER, NO GROUND
+// (nothing walkable within its reach), SHUT IN (walkable, but nothing round
+// it leads there). In a placed building's rooms that's worth a look, not
+// proof: a room behind its doors reads as shut in.
 // Exit code 0 if everything is reachable, 1 if not, 2 on bad arguments.
 
 #include <cmath>
@@ -23,10 +34,14 @@
 #include <string>
 #include <vector>
 
+#include <numbers>
+
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/galaxy.h"
 #include "swbfo/core/hub.h"
 #include "swbfo/core/nav.h"
+#include "swbfo/core/quest.h"
+#include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
 
 namespace {
@@ -35,7 +50,7 @@ namespace core = swbfo::core;
 
 int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
-                 "                       [--map <x> <z> <r>]\n";
+                 "                       [--map <x> <z> <r>] [--quests]\n";
     return 2;
 }
 
@@ -62,6 +77,7 @@ int main(int argc, char** argv) {
     std::string only, only_town;
     double reach = 1.2;
     bool map = false;
+    bool quests = false;
     double map_x = 0, map_z = 0, map_r = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -78,6 +94,8 @@ int main(int argc, char** argv) {
             map_r = std::atof(argv[++i]);
         } else if (arg == "--reach" && i + 1 < argc) {
             reach = std::atof(argv[++i]);
+        } else if (arg == "--quests") {
+            quests = true;
         } else {
             return usage();
         }
@@ -134,6 +152,9 @@ int main(int argc, char** argv) {
                             const bool got = !path.empty() && std::hypot(path.back().x - at.x, path.back().z - at.z) < 0.4;
                             c = got ? '.' : 'x';
                         }
+                        if (c == ' ' || c == '.' || c == 'x') {
+                            if (world->swim_floor_at(at.x, at.z)) c = '~';
+                        }
                         line += c;
                     }
                     std::cout << line << '\n';
@@ -142,6 +163,94 @@ int main(int argc, char** argv) {
                 for (const auto& [letter, p] : marks) {
                     std::cout << std::format("  {} {} at {:.0f} {:.0f}\n", letter, p->name, -p->position.x, p->position.z);
                 }
+                continue;
+            }
+            if (quests) {
+                // Out in the country: stood on, and walked to from round it.
+                const std::string slug = core::normalize_planet(hub.planet.empty() ? planet.name : hub.planet);
+                int checked = 0;
+                const auto check_spot = [&](const std::string& what, core::Vec3 at, bool has_height, double spot_reach) {
+                    ++checked;
+                    core::Vec3 feet = has_height ? at : core::Vec3{at.x, 0, at.z};
+                    feet = on_ground(*world, feet);
+                    const auto say = [&](const std::string& why) {
+                        ++unreachable;
+                        std::cout << std::format("  {} {} at {:.0f} {:.0f}{}\n", why, what, -at.x, at.z,
+                                                 has_height ? std::format(" (height {:.1f})", at.y) : "");
+                    };
+                    if (!has_height && world->swim_floor_at(feet.x, feet.z)) {
+                        say("WATER");
+                        return;
+                    }
+                    // Its own spot, else the nearest walkable one in reach.
+                    core::Vec3 target = feet;
+                    if (!grid.walkable(target)) {
+                        bool found = false;
+                        for (double r = 1; r <= spot_reach && !found; r += 1) {
+                            for (int k = 0; k < 16 && !found; ++k) {
+                                const double a = k * std::numbers::pi / 8;
+                                const core::Vec3 p = on_ground(
+                                    *world, {feet.x + std::cos(a) * r, has_height ? at.y : 0.0, feet.z + std::sin(a) * r});
+                                if (grid.walkable(p)) {
+                                    target = p;
+                                    found = true;
+                                }
+                            }
+                        }
+                        if (!found) {
+                            say("NO GROUND");
+                            return;
+                        }
+                    }
+                    // Walked to from round it (the first walkable starts on
+                    // rings 40, 60 and 25 m out, a few each): to within its
+                    // reach (a use step's radius, a camp's or lair's spread),
+                    // on its floor if it has a height.
+                    int tried = 0;
+                    for (const double ring : {40.0, 60.0, 25.0}) {
+                        for (int k = 0; k < 12 && tried < 6; ++k) {
+                            const double a = k * std::numbers::pi / 6;
+                            const core::Vec3 from = on_ground(
+                                *world, {target.x + std::cos(a) * ring, 0.0, target.z + std::sin(a) * ring});
+                            if (!grid.walkable(from) || world->swim_floor_at(from.x, from.z)) continue;
+                            ++tried;
+                            const std::vector<core::Vec3> path = grid.find_path(from, target);
+                            if (!path.empty() &&
+                                std::hypot(path.back().x - feet.x, path.back().z - feet.z) <= std::max(spot_reach, 1.5) &&
+                                (!has_height || std::abs(path.back().y - target.y) <= 2.5)) {
+                                return;
+                            }
+                        }
+                    }
+                    say(tried == 0 ? "NO WAY IN (nothing walkable round it)" : "SHUT IN");
+                };
+                for (const core::QuestDef& def : hub.quests.quests()) {
+                    for (size_t s = 0; s < def.steps.size(); ++s) {
+                        const core::QuestStep& step = def.steps[s];
+                        if (!step.planet.empty() && step.planet != slug) continue;
+                        if (step.planet.empty() && !def.planet.empty() && def.planet != slug) continue;
+                        const std::string where = std::format("{} step {}", def.id, s + 1);
+                        if (step.kind == core::QuestStepKind::use) {
+                            for (size_t i = 0; i < step.spots.size(); ++i) {
+                                check_spot(std::format("{} ({})", where, core::QuestBook::object_name(step, int(i))),
+                                           step.spots[i], step.spot_heights, std::max(step.radius, 2.0));
+                            }
+                        } else if (step.kind == core::QuestStepKind::go_to && step.where) {
+                            check_spot(where + " (go to)", *step.where, false, std::min(step.radius, 20.0));
+                        }
+                    }
+                }
+                if (hub.spawns) {
+                    for (const core::CampSpawn& camp : hub.spawns->camps) {
+                        const core::Vec3 at{camp.position.x, camp.height.value_or(0.0), camp.position.z};
+                        check_spot("camp " + camp.name, at, camp.height.has_value(), std::min(camp.radius, 15.0));
+                    }
+                    for (const core::LairSpawn& lair : hub.spawns->lairs) {
+                        const core::Vec3 at{lair.position.x, lair.height.value_or(0.0), lair.position.z};
+                        check_spot("lair of " + lair.type_id, at, lair.height.has_value(), std::min(lair.radius, 15.0));
+                    }
+                }
+                std::cout << std::format("  {} spots checked\n", checked);
                 continue;
             }
             const auto check = [&](const std::string& what, core::Vec3 at) {
