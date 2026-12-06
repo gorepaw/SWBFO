@@ -23,9 +23,12 @@ Vec3 Heightfield::point(int column, int row) const {
 }
 
 Heightfield::Triangle Heightfield::triangle_at(double x, double z) const {
-    // Grid coordinates; game x runs opposite to the columns.
-    const double gc = std::clamp((-x - origin_x_) / spacing_, 0.0, double(samples_ - 1));
-    const double gr = std::clamp((z - origin_z_) / spacing_, 0.0, double(samples_ - 1));
+    // Grid coordinates; game x runs opposite to the columns. A NaN (a bug
+    // elsewhere) comes out as the grid's first cell: std::clamp passes it
+    // on, and int(NaN) indexed far outside the samples.
+    const auto on_grid = [&](double g) { return g > 0 ? std::min(g, double(samples_ - 1)) : 0.0; };
+    const double gc = on_grid((-x - origin_x_) / spacing_);
+    const double gr = on_grid((z - origin_z_) / spacing_);
     const int column = std::min(int(gc), samples_ - 2);
     const int row = std::min(int(gr), samples_ - 2);
     const Vec3 a = point(column, row);

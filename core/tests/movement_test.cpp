@@ -1,7 +1,9 @@
 // Heightfield sampling and character movement on synthetic terrain.
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <numbers>
 
 #include "swbfo/core/heightfield.h"
@@ -57,6 +59,12 @@ void test_heightfield() {
     CHECK(near(bump.height_at(-10.5, 10.5), 0.5));
     const Vec3 inside = bump.clamp({5, 0, 150});
     CHECK(inside.x == 0 && inside.z == 100);
+    // A point that isn't one (NaN, from a bug elsewhere) reads the grid's
+    // first cell, not memory far outside it.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK(std::isfinite(ramp.normal_at(nan, nan).y));
+    (void)ramp.height_at(nan, 10);
+    CHECK(near(ramp.height_at(-1e300, 10), ramp.height_at(-100, 10)));  // far off: the edge, as before
 }
 
 void test_running() {

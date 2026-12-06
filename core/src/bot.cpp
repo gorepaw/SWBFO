@@ -1313,10 +1313,13 @@ void Bot::ride(GameClient& client, const World& world, double now) {
     bool leave = false;
 
     // Whom to shoot: the nearest enemy in range and in sight (drivers too:
-    // their vehicles take the hits).
+    // their vehicles take the hits). `target` points into `remotes`, which
+    // is a copy: it must outlive the loop (it was a temporary, gone when the
+    // loop ended, and its target read freed memory: swbfo_balance crashed).
     const GameClient::Remote* target = nullptr;
     double target_distance = std::max(skill_.fire_range, weapon.bolt_speed * weapon.bolt_life);
-    for (const GameClient::Remote& other : client.remotes()) {
+    const std::vector<GameClient::Remote> remotes = client.remotes();
+    for (const GameClient::Remote& other : remotes) {
         if (field.allied(self.team, other.team) || !other.alive()) continue;
         const double distance = (other.state.position - at).length();
         if (distance < target_distance && !world.raycast(eye, other.state.position + Vec3{0, 1.2, 0})) {
