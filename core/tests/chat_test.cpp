@@ -49,6 +49,12 @@ void test_channel() {
     chat.update(200 + chat_offline_grace);
     CHECK(chat.since(before).size() == 1 && chat.since(before)[0].text == "Lando has gone offline." &&
           !chat.online("Lando"));
+    // The system's line to everyone (a restart's warning).
+    chat.arrive("Kyle");
+    CHECK(chat.online_count() == 1);
+    const uint32_t warned = chat.announce("Server restarting in 10 seconds.");
+    CHECK(warned == chat.latest() && chat.announce("") == 0);
+    CHECK(texts(chat.since_for("Kyle", warned - 1)) == std::vector<std::string>{"* Server restarting in 10 seconds."});
     for (int i = 0; i < int(chat_kept) + 40; ++i) chat.say("Kyle", "spam");
     CHECK(chat.since(0).size() == chat_kept && chat.since(0, 5).size() == 5 &&
           chat.since(0, 5).back().id == chat.latest());

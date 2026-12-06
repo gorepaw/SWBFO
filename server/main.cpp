@@ -35,6 +35,9 @@
 // --auth <public key hex> --server-id <id> admits only players with a join
 // token the accounts API signed for that server id (docs/BACKEND.md); their
 // characters belong to their accounts.
+// Ctrl+C or SIGTERM (systemd's stop, a deploy's restart) warns everyone in
+// global chat and stops --shutdown-warning seconds later (default 10; 0 stops
+// at once, as does a second Ctrl+C, or no one being online).
 // Run from the game folder: its professions/, crafting/ and vehicles/ load as a
 // hosting client loads them (professions/specialists.ini too).
 // Each finished battle's telemetry (map, mode, era, sides, winner, tickets,
@@ -101,14 +104,21 @@
 
 namespace {
 
-std::atomic<bool> stop_requested = false;
+// Ctrl+C / SIGTERM received: the first warns everyone and stops shortly; a
+// second stops now.
+std::atomic<int> stop_signals = 0;
+
+void on_stop_signal(int sig) {
+    std::signal(sig, on_stop_signal);  // Windows resets the handler after each signal
+    stop_signals.fetch_add(1);
+}
 
 int usage() {
     std::cerr << "usage: swbfo_server [--bake <prefix>] [--db <file>] [--port 7777] [--spawn <swg_x> <swg_z>] "
                  "[--seconds <n>] [--building <file.collision> <swg_x> <swg_y> <swg_z> <yaw_degrees>]... "
                  "[--loadout <file.ini>] [--battlefield <file.ini>] [--bots <n>] "
                  "[--hub <file.ini>] [--galaxy <galaxy.ini>] [--ports <first>-<last>] "
-                 "[--auth <public key hex> --server-id <id>]\n"
+                 "[--auth <public key hex> --server-id <id>] [--shutdown-warning <seconds>]\n"
                  "       swbfo_server --telemetry <db file> [--last <n>]\n"
                  "       swbfo_server --remove-accounts <db file> <id file>\n"
                  "       swbfo_server --bugs <db file> [--last <n>] [--clear]\n";
@@ -234,6 +244,7 @@ int main(int argc, char** argv) {
     std::string server_id;                          // --server-id
     bool has_spawn = false;
     double spawn_x = 0, spawn_z = 0, run_for = 0;
+    double shutdown_warning = 10;  // --shutdown-warning
     struct BuildingArg {
         std::string path;
         double x, y, z, yaw;
@@ -289,6 +300,8 @@ int main(int argc, char** argv) {
             i += 5;
         } else if (arg == "--seconds" && i + 1 < argc) {
             run_for = std::atof(argv[++i]);
+        } else if (arg == "--shutdown-warning" && i + 1 < argc) {
+            shutdown_warning = std::max(0.0, std::atof(argv[++i]));
         } else {
             return usage();
         }
@@ -439,8 +452,11 @@ int main(int argc, char** argv) {
                                  swbfo::core::version(), link.port(), config.tick_rate, -config.spawn.x, config.spawn.z,
                                  db.empty() ? std::string("not saving") : "saving to " + db)
                   << std::flush;
-        std::signal(SIGINT, [](int) { stop_requested = true; });
-        std::signal(SIGTERM, [](int) { stop_requested = true; });
+        std::signal(SIGINT, on_stop_signal);
+        std::signal(SIGTERM, on_stop_signal);
+#ifdef SIGBREAK
+        std::signal(SIGBREAK, on_stop_signal);  // Ctrl+Break (Windows)
+#endif
 #ifdef _WIN32
         timeBeginPeriod(1);  // 1 ms sleeps instead of the default ~16 ms
 #endif
@@ -456,10 +472,37 @@ int main(int argc, char** argv) {
         };
         double next_status = 10;
         double next_slow_report = 0;
+        // Stopping, warned: when, and the seconds-left marks still to announce
+        // (the last, 0, says it's happening; a moment more sends that line).
+        double stop_at = -1;
+        std::vector<double> marks;
+        swbfo::core::ChatChannel& chat = *server.chat_channel();  // every planet's and battle's
         for (;;) {
             const double now = seconds_since(start);
-            if (stop_requested || (run_for > 0 && now >= run_for)) {
+            const int signals = stop_signals.load();
+            if (signals > 1 || (run_for > 0 && now >= run_for) || (stop_at >= 0 && now >= stop_at + 0.5)) {
                 break;
+            }
+            if (signals == 1 && stop_at < 0) {
+                if (shutdown_warning <= 0 || chat.online_count() == 0) {
+                    break;
+                }
+                stop_at = now + shutdown_warning;
+                marks = {shutdown_warning};
+                for (const double mark : {30.0, 10.0, 5.0}) {
+                    if (mark < shutdown_warning) marks.push_back(mark);
+                }
+                marks.push_back(0);
+                server.log(std::format("stopping in {:.0f} s: warning {} player(s) in chat (stop again to stop now)",
+                                       shutdown_warning, chat.online_count()));
+            }
+            while (!marks.empty() && stop_at - now <= marks.front()) {
+                const double left = marks.front();
+                marks.erase(marks.begin());
+                chat.announce(left > 0 ? std::format("Server restarting in {:.0f} seconds. Your character will be "
+                                                     "saved.",
+                                                     left)
+                                       : std::string("Server restarting now. Reconnect in a minute or two."));
             }
             server.update(now);
             bots.update(now);

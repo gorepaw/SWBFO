@@ -174,6 +174,11 @@ int main(int argc, char** argv) {
                                          now_client.entity_id(), now_client.character_id(), now_client.tick_rate());
                 reported = true;
             }
+            for (const core::ChatLine& line : now_client.take_chat()) {
+                if (line.from.empty() && line.kind == core::ChatKind::global) {  // the system's (a restart's warning)
+                    std::cout << std::format("[{:6.2f}] chat: * {}\n", elapsed(), line.text);
+                }
+            }
             if (queue_team >= 0 && status == core::GameClient::Status::connected) {
                 if (generation == 0 && now_client.spawned() && !queued) {
                     now_client.queue(queue_team);  // the client asks until the server's status shows it

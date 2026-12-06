@@ -106,6 +106,11 @@ uint32_t ChatChannel::notice(const std::string& to, const std::string& text) {
     return post({.text = text.substr(0, 255), .kind = ChatKind::notice}, {to});
 }
 
+uint32_t ChatChannel::announce(const std::string& text) {
+    if (text.empty()) return 0;
+    return post({.text = text.substr(0, 255)});
+}
+
 void ChatChannel::arrive(const std::string& name) {
     if (name.empty()) return;
     const bool was = online(name);

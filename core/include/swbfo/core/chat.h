@@ -76,6 +76,9 @@ public:
     std::string reply_to(const std::string& name) const;
     // A line from the system to `to` alone (not cleaned; cut to 255 bytes).
     uint32_t notice(const std::string& to, const std::string& text);
+    // A line from the system to everyone (a restart's warning; not cleaned;
+    // cut to 255 bytes). Its id, or 0 if empty.
+    uint32_t announce(const std::string& text);
     // On one of the servers now; says they came online if they weren't.
     void arrive(const std::string& name);
     // Off one of the servers (left, timed out, moved on) at `now`.
@@ -90,6 +93,8 @@ public:
     // The same, of the lines `viewer` is sent (everyone's, and theirs).
     std::vector<ChatLine> since_for(const std::string& viewer, uint32_t id, size_t most = chat_kept) const;
     bool online(const std::string& name) const;
+    // Players on one of the servers now (in a battle too).
+    size_t online_count() const { return on_.size(); }
     // The online player `name` is (any case): their name as written, or "".
     std::string online_name(const std::string& name) const;
 
