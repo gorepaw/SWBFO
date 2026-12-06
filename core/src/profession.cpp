@@ -167,6 +167,10 @@ void ProfessionBook::parse(const Ini& ini, const std::string& where) {
             if (xp_pace_ <= 0) {
                 throw std::runtime_error(where + ": [curve] Pace must be more than 0");
             }
+            battle_pace_ = s.number("BattlePace", battle_pace_);
+            if (battle_pace_ < 0) {
+                throw std::runtime_error(where + ": [curve] BattlePace can't be less than 0");
+            }
             if (curve_base_ <= 0 || curve_per_level_ < 0) {
                 throw std::runtime_error(where + ": [curve] needs Base > 0 and PerLevel >= 0");
             }

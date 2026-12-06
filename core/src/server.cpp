@@ -17,9 +17,11 @@ namespace swbfo::core {
 namespace {
 
 // Professions: a point of armor experience for each 10 damage taken
-// (ASSUMPTION), and 25 for a weapon's kill of a soldier in a match (as a
-// battle's reward counts a kill).
+// (ASSUMPTION), each 20 in a match (dying a dozen times a battle out-earned
+// every kill: 2026-12-06), and 25 for a weapon's kill of a soldier in a
+// match (as a battle's reward counts a kill).
 constexpr double armor_damage_per_xp = 10;
+constexpr double battle_armor_damage_per_xp = 20;
 constexpr int64_t match_kill_profession_xp = 25;
 // A Tactician's gadget that kills nothing (a dispenser, a repair tool, a
 // stealth field): this much experience a use, at most once this often.
@@ -3766,16 +3768,23 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
     if (hit.disrupt_seconds > 0) {
         victim.shield_disrupt_timer = std::max(victim.shield_disrupt_timer, hit.disrupt_seconds);
     }
+    // What went past the health left (a rocket's into a soldier at 20) wasn't taken.
+    const double overkill = std::max(0.0, hit.health_damage - victim.health);
     victim.health = std::max(0.0, victim.health - hit.health_damage);
     events_.push_back({net::CombatEvent::hit, attacker, victim.entity, float(amount)});
     if (attacker != 0 && attacker != victim.entity) {
         // Shared among the armor professions by the pieces worn (two light
-        // pieces of five: two fifths to Light Armor).
+        // pieces of five: two fifths to Light Armor). The hit before the
+        // armor's mitigation, so heavy armor levels as fast as none; less any
+        // overkill. A battle's soldier is hit far more than anyone out in the
+        // world: it takes twice the damage there for a point.
+        const double taken = raw * std::max(0.0, 1.0 - overkill / amount);
+        const double per_xp = conquest_ ? battle_armor_damage_per_xp : armor_damage_per_xp;
         const auto shares = config_.professions ? armor_xp_shares(*config_.professions, loadout_of(victim))
                                                 : std::vector<std::pair<std::string, double>>{};
         for (const auto& [armor, share] : shares) {
             double& part = victim.armor_xp[armor];
-            part += raw / armor_damage_per_xp * share;
+            part += taken / per_xp * share;
             if (part >= 1) {
                 const auto points = int64_t(part);
                 part -= double(points);

@@ -29,14 +29,17 @@ std::string GameServer::credit_profession(const Client& client) const {
     return held_profession(client);
 }
 
-void GameServer::earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced) {
+void GameServer::earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced, bool battle) {
     const ProfessionBook* book = config_.professions;
     const ProfessionDef* def = book ? book->find(id) : nullptr;
     if (def == nullptr || !def->available || xp <= 0) {
         return;
     }
-    // A Studious Inspiration, and the profession's own xp perks.
-    xp = int64_t(std::llround(double(xp) * std::max(0.0, client.stats.xp_gain) *
+    // A Studious Inspiration, and the profession's own xp perks. A battle's
+    // had its Studious in the match (the hub's routed share, at the reward):
+    // not twice. Its perks only here (a match doesn't load professions).
+    const double gain = battle ? 1.0 : std::max(0.0, client.stats.xp_gain);
+    xp = int64_t(std::llround(double(xp) * gain *
                               (1.0 + std::max(0.0, perk_bonus(*book, client.professions, id, "xp")))));
     if (store_ == nullptr || client.character == 0) {
         // A match: the hub saves it with the battle's rewards.
@@ -44,7 +47,7 @@ void GameServer::earn_profession_xp(Client& client, const std::string& id, int64
         return;
     }
     if (paced) {
-        xp = int64_t(std::llround(double(xp) * book->xp_pace()));
+        xp = int64_t(std::llround(double(xp) * (battle ? book->battle_pace() : book->xp_pace())));
     }
     if (!licensed(*book, client.professions, id)) {
         return;  // only a licence holder levels it (docs/PERKS.md)
@@ -67,7 +70,7 @@ void GameServer::earn_profession_xp(Client& client, const std::string& id, int64
     save_professions(client);
 }
 
-void GameServer::route_xp(Client& client, int64_t xp, bool paced) {
+void GameServer::route_xp(Client& client, int64_t xp, bool paced, bool battle) {
     if (config_.professions == nullptr || xp <= 0) {
         return;
     }
@@ -77,7 +80,7 @@ void GameServer::route_xp(Client& client, int64_t xp, bool paced) {
     }
     const int64_t share = std::max<int64_t>(1, xp / int64_t(ids.size()));
     for (const std::string& id : ids) {
-        earn_profession_xp(client, id, share, paced);
+        earn_profession_xp(client, id, share, paced, battle);
     }
 }
 
@@ -129,7 +132,7 @@ void GameServer::send_profession_sync(Client& client) {
 }
 
 void GameServer::award_profession_xp(const std::string& name, const std::map<std::string, int64_t>& earned,
-                                     int64_t routed) {
+                                     int64_t routed, bool battle) {
     const ProfessionBook* book = config_.professions;
     if (book == nullptr || store_ == nullptr || (earned.empty() && routed <= 0)) {
         return;
@@ -137,9 +140,9 @@ void GameServer::award_profession_xp(const std::string& name, const std::map<std
     for (Client& client : clients_) {
         if (client.name == name && client.character != 0) {
             for (const auto& [id, xp] : earned) {
-                earn_profession_xp(client, id, xp);
+                earn_profession_xp(client, id, xp, true, battle);
             }
-            route_xp(client, routed);
+            route_xp(client, routed, true, battle);
             save_professions(client);
             return;
         }
@@ -151,7 +154,8 @@ void GameServer::award_profession_xp(const std::string& name, const std::map<std
             return;
         }
         std::vector<ProfessionProgress> progress = store_->list_professions(saved->id);
-        const auto paced = [&](int64_t xp) { return int64_t(std::llround(double(xp) * book->xp_pace())); };
+        const double pace = battle ? book->battle_pace() : book->xp_pace();
+        const auto paced = [&](int64_t xp) { return int64_t(std::llround(double(xp) * pace)); };
         for (const auto& [id, xp] : earned) {
             if (const ProfessionDef* def = book->find(id); def && def->available && xp > 0) {
                 add_profession_xp(progress, id, paced(xp));

@@ -139,6 +139,9 @@ public:
     // lengthened for the Legacy's levels to match ours (docs/LEGACY.md), and
     // battles, missions and crafting keep the pace they had.
     double xp_pace() const { return xp_pace_; }
+    // A battle's experience instead ([curve] BattlePace; Pace if none): its
+    // kills, captures, hits taken and result.
+    double battle_pace() const { return battle_pace_ > 0 ? battle_pace_ : xp_pace_; }
     int level_for(int64_t xp) const;
 
 private:
@@ -146,6 +149,7 @@ private:
     int64_t curve_base_ = 100;     // level 1 to 2
     int64_t curve_per_level_ = 15;  // more for each level after
     double xp_pace_ = 1;            // [curve] Pace (xp_pace)
+    double battle_pace_ = 0;        // [curve] BattlePace (battle_pace); 0: Pace
 };
 
 int64_t profession_xp(std::span<const ProfessionProgress> progress, std::string_view id);

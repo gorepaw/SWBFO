@@ -18,6 +18,7 @@
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/specialist.h"
 #include "swbfo/core/sqlite_store.h"
 #include "swbfo/core/world.h"
 #include "test.h"
@@ -136,6 +137,7 @@ void test_roster() {
     CHECK(book.level_for(661319) == 99);
     CHECK(book.level_for(661320) == 100);
     CHECK(book.xp_pace() == 8);
+    CHECK(book.battle_pace() == 5);  // a battle's: slower (2026-12-06)
     CHECK(book.level_for(10'000'000) == 100);
     CHECK(book.xp_to_next(100) == 0);
 
@@ -1529,6 +1531,8 @@ void test_server_professions() {
     catalog.load(root / "game" / "items" / "swg_catalog.ini");
     ProfessionBook book;
     book.load(root / "game" / "professions" / "professions.ini");
+    SpecialistBook specialists;
+    specialists.load(root / "game" / "professions" / "specialists.ini");
     Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
     World world{ground};
     {
@@ -1540,6 +1544,7 @@ void test_server_professions() {
         ServerConfig config;
         config.catalog = &catalog;
         config.professions = &book;
+        config.specialists = &specialists;
         config.pvp_enabled = false;
         config.spawn = {0, 0, 0};
         GameServer server(srv_link, world, config, &store);
@@ -1661,6 +1666,33 @@ void test_server_professions() {
         CHECK(mine && profession_xp(*mine, "pistols") == 320);     // 40, paced
         CHECK(mine && profession_xp(*mine, "carbines") == 4670);  // (+ 400, paced, for Carbines 5) + 60's half, paced
         CHECK(mine && profession_xp(*mine, "unarmored") == 251);  // the world's hits (11) + 240
+        // A battle's, at its BattlePace: 40 x 5.
+        server.award_profession_xp("Trainee", {{"pistols", 40}}, 0, true);
+        run(0.2);
+        CHECK(mine && profession_xp(*mine, "pistols") == 520);
+        // Studious (10% more) back from the battle: the match applied it to
+        // what it sends, so the hub doesn't again; elsewhere it does.
+        server.apply_match_inspiration("Trainee", "insp_studious 3600 1.000");
+        run(0.3);
+        server.award_profession_xp("Trainee", {{"pistols", 40}}, 0, true);
+        run(0.2);
+        CHECK(mine && profession_xp(*mine, "pistols") == 720);  // 40 x 5, not x 1.1
+        server.award_profession_xp("Trainee", {{"pistols", 40}}, 0);
+        run(0.2);
+        CHECK(mine && profession_xp(*mine, "pistols") == 1072);  // 40 x 1.1 = 44, x 8
+        server.apply_match_inspiration("Trainee", "");
+        run(0.3);
+
+        // A killing blow counts only the health it took, not its overkill.
+        {
+            const double health = server.health_of(me);
+            CHECK(health > 0);
+            server.npc_melee(rat, me, 5000, DamageType::melee);
+            run(0.2);
+            CHECK(!server.alive(me));
+            const int64_t gained = mine ? profession_xp(*mine, "unarmored") - 251 : -1;
+            CHECK(gained >= int64_t(health / 10) - 1 && gained <= int64_t(health / 10) * 2 + 1);  // not 500
+        }
         client.disconnect();
         run(0.1);
     }
@@ -1672,8 +1704,7 @@ void test_server_professions() {
         CHECK(profession_xp(progress, "carbines") == 4670);
         CHECK(saved && store.get_extra(saved->id, "perks:carbines") == "carbines_burst_control");
         CHECK(saved && store.get_extra(saved->id, "paid_perks:carbines") == "carbines_burst_control");
-        CHECK(profession_xp(progress, "unarmored") == 251);
-        CHECK(profession_xp(progress, "pistols") == 320);
+        CHECK(profession_xp(progress, "pistols") == 1072);
 
         // Rewarded while away (on a battle's server): saved for when they're back.
         net::LoopbackHub links;
@@ -1687,7 +1718,11 @@ void test_server_professions() {
         CHECK(profession_xp(later, "carbines") == 4990);  // + (25 + 15) x 8: paced away too
         CHECK(profession_xp(later, "bounty_hunter") == 792);  // 99 x 8 (in the game since Stage 12)
         CHECK(profession_xp(later, "rifles") == 0);
-        CHECK(profession_xp(later, "unarmored") == 371);
+        CHECK(profession_xp(later, "unarmored") >= 371);  // (+ the killing blow's above)
+        // A battle's while away: at its BattlePace too (10 x 5).
+        server.award_profession_xp("Trainee", {{"carbines", 10}}, 0, true);
+        CHECK(profession_xp(saved ? store.list_professions(saved->id) : std::vector<ProfessionProgress>{}, "carbines") ==
+              5040);
     }
     std::filesystem::remove(db_path);
 }

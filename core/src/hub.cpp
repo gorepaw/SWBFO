@@ -1250,7 +1250,7 @@ void Hub::start_battle(const QueueKey& key) {
         const std::string fought_faction =
             (player.team == 0 || player.team == 1) ? b->field.field.teams[size_t(player.team)].name : std::string();
         server_.award_battle_rewards(player.name, fought_faction, reward);
-        server_.award_profession_xp(player.name, player.profession_xp, reward.xp);
+        server_.award_profession_xp(player.name, player.profession_xp, reward.xp, true);
         server_.apply_match_ammo_consumption(player.name, player.remaining_std_ammo, player.remaining_hvy_ammo);
         server_.apply_match_inspiration(player.name, player.inspiration);
         // Their career (Statistics): the battle's figures and medals.
