@@ -126,18 +126,17 @@ func _paint() -> void:
 
 	var x := box.position.x + 18 * u
 	var y := box.position.y + 14 * u
-	var subtitle := "Junk Dealer — Buys Salvage & Hides"
+	var subtitle := "Junk Dealer | Buys Salvage & Hides"
 	if vendor_kind == "garage":
-		subtitle = "Garage — Vehicles for Credits"
+		subtitle = "Garage | Vehicles for Credits"
 	elif vendor_kind != "junk_dealer":
-		subtitle = "Mos Eisley Outfitter — Credits"
+		subtitle = "Mos Eisley Outfitter | Credits"
 	text("gamefont_medium", subtitle, Vector2(x, y), "Left", TEXT)
 	text("gamefont_medium", "%d Credits" % credits, Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
 
 	y += 32 * u
 	if _sells_gear():
 		_mode = "buy"
-		text("gamefont_small", "Junk dealers buy salvage and hides", Vector2(x, y + 6 * u), "Left", DIM)
 	else:
 		var junk := _junk_summary()
 		button(Rect2(x, y, 220 * u, 28 * u),

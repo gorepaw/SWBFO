@@ -106,6 +106,7 @@ var _meshes := {}
 var _health_rect := Rect2()  # where the health bar is drawn (all of it), this frame; the shield's goes above
 var _energy_rect := Rect2()  # ... and the stamina (energy) bar
 var _panels := {}  # weapon panel ("player1weapon1") -> its backdrop's screen rect, where its held weapon goes
+var _discs := {}  # weapon panel -> its infinite-ammo disc's element (what its count centers on)
 var _draws: Array = []    # collected each redraw: [{z, order, call}]
 
 
@@ -118,6 +119,7 @@ func load_layout(dir: String, layout := "1playerhud") -> bool:
 	if not data["layouts"].has(layout):
 		return false
 	_layout = data["layouts"][layout].duplicate()
+	_discs.clear()
 	# Elements the single-player layout lacks, taken from the per-player
 	# group of the two-player one: the command post capture ring (on the
 	# right, while you're in a post's range).
@@ -524,9 +526,49 @@ func _text(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Ve
 			art.draw_text(self, font, text, Vector2(left, 0.0), scale, "Left", color, shadow)
 			art.draw_text(self, font, suffix, Vector2(left + width, 0.0), scale, "Left", suffix_color, shadow))
 		return
+	var name := str(node.get("text", ""))
+	if name.ends_with("ammo"):
+		# A weapon panel's count: centered over where its infinite-ammo disc
+		# sits (flush with the panel's left), so a count and the disc line up
+		# panel to panel; a wide one ("30/200") kept clear of the rounded end.
+		# (Looked up when drawn: the backdrop comes later in the layout.)
+		var key := name.trim_suffix("ammo")
+		var parent := xf * _local(node, false, screen).affine_inverse()
+		_add(z, func() -> void:
+			var at := Vector2.ZERO
+			var draw_align := align
+			var panel: Rect2 = _panels.get(key, Rect2())
+			var center := _ammo_disc_center(key, parent, panel, screen)
+			if not is_nan(center) and absf(xf.x.x) > 0.0:
+				var width: float = art.text_width(font, text, scale) * absf(xf.x.x)
+				var left := maxf(center - width * 0.5, panel.position.x + panel.size.y * 0.15)
+				at.x = (left - xf.origin.x) / xf.x.x
+				draw_align = "Left"
+			draw_set_transform_matrix(xf)
+			art.draw_text(self, font, text, at, scale, draw_align, color, shadow))
+		return
 	_add(z, func() -> void:
 		draw_set_transform_matrix(xf)
 		art.draw_text(self, font, text, Vector2.ZERO, scale, align, color, shadow))
+
+
+# The screen x of the middle of a weapon panel's infinite-ammo disc (drawn
+# or not), placed as _model places it; NAN without the panel or the disc.
+func _ammo_disc_center(key: String, parent: Transform2D, panel: Rect2, screen: Vector2) -> float:
+	if panel.size.x <= 0.0:
+		return NAN
+	if not _discs.has(key):
+		_discs[key] = _find(_layout, key + "ammoInfinite")
+	var disc: Dictionary = _discs[key]
+	if disc.is_empty():
+		return NAN
+	var model: Dictionary = _mesh(str(_prop(disc, "Mesh").get("text", "")))
+	if model.is_empty():
+		return NAN
+	var unit := MESH_UNIT * screen.y
+	var base := parent * _local(disc, false, screen) * Transform2D(0.0, Vector2(unit, unit), 0.0, Vector2.ZERO)
+	var box: AABB = (model["mesh"] as ArrayMesh).get_aabb()
+	return panel.position.x + absf(base.basis_xform(Vector2(box.size.x, 0.0)).x) * 0.5
 
 
 # Battlefront's arcs of segments around the reticle (clip, heat, refire):
@@ -628,11 +670,22 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 	_add(z, func() -> void:
 		draw_set_transform_matrix(xf)
 		draw_polygon(points, PackedColorArray([map_color]), uvs, texture))
-	# The buildings round you, as darker blocks over the ground (cut to the disc).
-	var blocks: Array[PackedVector2Array] = []
+	# The buildings round you, as darker blocks over the ground (cut to the
+	# disc): all of them one list of triangles (a town's are hundreds, and
+	# each drawn as a polygon of its own was cut into triangles anew every
+	# frame). An outline is convex (a footprint's rectangle, and what the
+	# disc leaves of one), so it's a fan from its first corner. Those wholly
+	# on the disc are kept as they stand in the world (_sort_blocks) and
+	# drawn through the map's turn; only those at its rim are gone through
+	# each frame.
+	if not is_same(map_structures, _blocks_of) or map_range != _blocks_range \
+			or player.distance_squared_to(_blocks_at) > BLOCK_SLACK * BLOCK_SLACK * 0.6:
+		_sort_blocks(player)
+	var block_points := PackedVector2Array()
+	var block_indices := PackedInt32Array()
 	var turn := Transform2D(yaw, Vector2.ZERO).scaled(Vector2(meters, meters))
 	var reach := map_range * 1.15 + 30.0  # m: (its far corner may reach in)
-	for outline: PackedVector2Array in map_structures:
+	for outline: PackedVector2Array in _blocks_rim:
 		if (outline[0] - player).length_squared() > reach * reach:
 			continue
 		var on_map := PackedVector2Array()
@@ -642,16 +695,22 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 			on_map.append(q)
 			inside = inside and q.length() < radius
 		if inside:
-			blocks.append(on_map)  # (only those on the rim are cut)
+			_add_fan(block_points, block_indices, on_map)  # (only those on the rim are cut)
 		else:
 			for piece in Geometry2D.intersect_polygons(on_map, points):
-				blocks.append(piece)
-	if not blocks.is_empty():
-		var block_color := Color(0.16, 0.13, 0.1, 0.7 * color.a)
+				_add_fan(block_points, block_indices, piece)
+	if not block_indices.is_empty() or not _blocks_inside_indices.is_empty():
+		var block_colors := PackedColorArray([Color(0.16, 0.13, 0.1, 0.7 * color.a)])
+		var inside_points := _blocks_inside_points
+		var inside_indices := _blocks_inside_indices
+		var world_to_map := xf * Transform2D(turn.x, turn.y, -turn.basis_xform(player))
 		_add(z - 0.5, func() -> void:
-			draw_set_transform_matrix(xf)
-			for block in blocks:
-				draw_colored_polygon(block, block_color))
+			if not inside_indices.is_empty():
+				draw_set_transform_matrix(world_to_map)
+				RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), inside_indices, inside_points, block_colors)
+			if not block_indices.is_empty():
+				draw_set_transform_matrix(xf)
+				RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), block_indices, block_points, block_colors))
 	var backdrop := _child(node, "BackdropSmall")
 	var mask := _texture(str(_prop(backdrop, "Mask").get("text", "map_mask")))
 	if mask != null:
@@ -683,6 +742,7 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 			draw_texture_rect(you, Rect2(-Vector2(you_size, you_size) * 0.5, Vector2(you_size, you_size)), false,
 					Color(1.0, 0.92, 0.45)))
 	var post_icon := _texture(POST_ICON)
+	var dots: Array = []  # the markers drawn as dots, in their order: [at, size, color, a post's]
 	for marker: Dictionary in map_markers:
 		var at: Vector2 = to_map.call(marker["position"])
 		if at.length() > radius * 0.95:
@@ -705,15 +765,29 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 				draw_texture_rect(icon, Rect2(at - Vector2(icon_size, icon_size) * 0.5, Vector2(icon_size, icon_size)),
 						false, marker_color))
 			continue
+		dots.append([at, dot_size, marker_color, big and post_icon != null])
+	if not dots.is_empty():
+		# (One entry for them all: a town's radar has a hundred. A dot is the
+		# disc's picture, tinted: drawn as a circle it was a polygon built
+		# anew, twice a dot, every frame.)
+		var disc := _dot()
+		var grow := DOT_PIXELS * 0.5 / (DOT_PIXELS * 0.5 - 1.0)  # (the picture's edge is a pixel in)
 		_add(z - 2, func() -> void:
 			draw_set_transform_matrix(xf)
-			if big and post_icon != null:
-				# Battlefront's command post icon, in the owner's color.
-				draw_texture_rect(post_icon, Rect2(at - Vector2(dot_size, dot_size) * 0.5, Vector2(dot_size, dot_size)),
-						false, marker_color)
-			else:
-				draw_circle(at, dot_size * 0.5 + 1.0, Color(0, 0, 0, 0.6 * marker_color.a))
-				draw_circle(at, dot_size * 0.5, marker_color))
+			for dot: Array in dots:
+				var at: Vector2 = dot[0]
+				var dot_size: float = dot[1]
+				var marker_color: Color = dot[2]
+				if dot[3]:
+					# Battlefront's command post icon, in the owner's color.
+					draw_texture_rect(post_icon, Rect2(at - Vector2(dot_size, dot_size) * 0.5, Vector2(dot_size, dot_size)),
+							false, marker_color)
+				else:
+					var half := dot_size * 0.5 * grow
+					var back := (dot_size * 0.5 + 1.0) * grow
+					draw_texture_rect(disc, Rect2(at.x - back, at.y - back, back * 2.0, back * 2.0), false,
+							Color(0, 0, 0, 0.6 * marker_color.a))
+					draw_texture_rect(disc, Rect2(at.x - half, at.y - half, half * 2.0, half * 2.0), false, marker_color))
 	var north := _texture("hud_map_northpointer")
 	if north != null:
 		var direction := Vector2(0, -1).rotated(yaw)
@@ -723,6 +797,74 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 			draw_set_transform_matrix(north_at)
 			draw_texture_rect(north, Rect2(-Vector2(north_size, north_size) * 0.5, Vector2(north_size, north_size)),
 					false, Color.WHITE))
+
+
+# A marker's dot: a white disc with a soft edge, DOT_PIXELS across (its edge
+# a pixel in), made once and tinted where it's drawn.
+const DOT_PIXELS := 16
+static var _dot_texture: ImageTexture
+
+
+static func _dot() -> Texture2D:
+	if _dot_texture == null:
+		var image := Image.create(DOT_PIXELS, DOT_PIXELS, false, Image.FORMAT_RGBA8)
+		var middle := DOT_PIXELS * 0.5
+		for y in DOT_PIXELS:
+			for x in DOT_PIXELS:
+				var from_middle := Vector2(x + 0.5 - middle, y + 0.5 - middle).length()
+				image.set_pixel(x, y, Color(1, 1, 1, clampf(middle - 0.5 - from_middle, 0.0, 1.0)))
+		_dot_texture = ImageTexture.create_from_image(image)
+	return _dot_texture
+
+
+# The radar's structures, sorted for where the player stands: those wholly on
+# its disc from anywhere within BLOCK_SLACK m of there (their triangles, in
+# the world's x z), and those that may cross its rim, which _map cuts to it
+# each frame. Sorted again when the player has moved most of the slack, the
+# structures are others or the radar's range is.
+const BLOCK_SLACK := 3.0
+var _blocks_of: Array = []
+var _blocks_at := Vector2(INF, INF)
+var _blocks_range := 0.0
+var _blocks_inside_points := PackedVector2Array()
+var _blocks_inside_indices := PackedInt32Array()
+var _blocks_rim: Array[PackedVector2Array] = []
+
+
+func _sort_blocks(player: Vector2) -> void:
+	_blocks_of = map_structures
+	_blocks_at = player
+	_blocks_range = map_range
+	_blocks_inside_points = PackedVector2Array()
+	_blocks_inside_indices = PackedInt32Array()
+	_blocks_rim = []
+	for outline: PackedVector2Array in map_structures:
+		if outline.is_empty():
+			continue
+		var center := Vector2.ZERO
+		var farthest := 0.0
+		for corner in outline:
+			center += corner / outline.size()
+			farthest = maxf(farthest, corner.distance_to(player))
+		if farthest < map_range - BLOCK_SLACK:
+			_add_fan(_blocks_inside_points, _blocks_inside_indices, outline)
+			continue
+		var across := 0.0
+		for corner in outline:
+			across = maxf(across, corner.distance_to(center))
+		if center.distance_to(player) - across <= map_range + BLOCK_SLACK:
+			_blocks_rim.append(outline)  # (the rest can't reach the disc)
+
+
+# A convex outline's triangles (a fan from its first corner), added to a list
+# of them (points, and indices into them).
+static func _add_fan(points: PackedVector2Array, indices: PackedInt32Array, outline: PackedVector2Array) -> void:
+	var first := points.size()
+	points.append_array(outline)
+	for i in range(1, outline.size() - 1):
+		indices.append(first)
+		indices.append(first + i)
+		indices.append(first + i + 1)
 
 
 # --- drawing helpers ----------------------------------------------------------
@@ -749,11 +891,30 @@ func _rect(node: Dictionary, keyword: String, screen: Vector2) -> Rect2:
 
 # --- data -------------------------------------------------------------------
 
+# An element's property by its keyword (the first of that keyword among its
+# children that has none of its own), {} if it has none. Looked up from a
+# table of them kept on the element: the whole layout is gone through every
+# frame, a dozen of these an element.
+const PROPS := "(props)"
+const NO_PROP := {}
+
+
 func _prop(node: Dictionary, keyword: String) -> Dictionary:
-	for child: Dictionary in node.get("children", []):
-		if child["keyword"] == keyword and not child.has("children"):
-			return child
-	return {}
+	var props: Variant = node.get(PROPS)
+	if props == null:
+		if node.is_empty():
+			return NO_PROP
+		if node.is_read_only():  # (nowhere to keep the table)
+			for child: Dictionary in node.get("children", []):
+				if child["keyword"] == keyword and not child.has("children"):
+					return child
+			return NO_PROP
+		props = {}
+		for child: Dictionary in node.get("children", []):
+			if not child.has("children") and not props.has(child["keyword"]):
+				props[child["keyword"]] = child
+		node[PROPS] = props
+	return props.get(keyword, NO_PROP)
 
 
 # An element anywhere in a tree, by name.

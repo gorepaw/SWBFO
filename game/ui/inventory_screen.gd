@@ -231,7 +231,20 @@ func refresh_data() -> void:
 		queue_redraw()
 
 
+# The catalog's definitions by id and the species' hidden slots: built again
+# only for another catalog or species (it's asked every frame, with new
+# data, and the catalog is thousands of items).
+var _lookup_catalog: Array = []
+var _lookup_size := -1
+var _lookup_species := "?"
+
+
 func _rebuild_lookup() -> void:
+	if is_same(catalog, _lookup_catalog) and catalog.size() == _lookup_size and species == _lookup_species:
+		return
+	_lookup_catalog = catalog
+	_lookup_size = catalog.size()
+	_lookup_species = species
 	_def_by_id.clear()
 	for def: Dictionary in catalog:
 		_def_by_id[str(def.get("id", ""))] = def
@@ -426,9 +439,11 @@ func _paint_paperdoll(box: Rect2) -> void:
 	var col_w := 148.0 * u
 	var row_count := (slot_list.size() + 1) / 2
 	var avail_h := (box.end.y - 110 * u) - slots_y
-	var step := minf(46.0 * u, avail_h / float(maxi(1, row_count)))
-	var slot_h := minf(40.0 * u, step - 5.0 * u)
 	var is_app := _paperdoll_mode == "appearance"
+	# Gear slots hold one line (the item, or the slot's name when empty), so
+	# they're shorter; the cosmetic override keeps its two-line slots.
+	var step := minf((46.0 if is_app else 32.0) * u, avail_h / float(maxi(1, row_count)))
+	var slot_h := minf((40.0 if is_app else 27.0) * u, step - 5.0 * u)
 
 	_stage_rect = Rect2(x + col_w + 6 * u, slots_y, box.size.x - col_w * 2 - 32 * u, 280 * u)
 	# The preview renders at its box's own size and shape: drawn into a box
@@ -467,14 +482,26 @@ func _paint_paperdoll(box: Rect2) -> void:
 			hidden = hidden and not (edef.get("species", PackedStringArray()) as PackedStringArray).has(species)
 			eq_name = ItemTooltip.item_name(edef, eq_inst)
 			eq_color = ItemTooltip.name_color(edef, eq_inst)  # its quality's, as in the list
-		# Its two rows centred in the slot (slots shrink when there are many).
-		var pad := maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)
-		text("gamefont_tiny", s_lbl + (" (not shown)" if hidden else ""), Vector2(sx + 6 * u, sy + pad), "Left", DIM)
+		var slot_name := s_lbl + (" (not shown)" if hidden else "")
 		# Within the slot (and clear of its [x]): a long name with a Mk is cut short.
-		text("gamefont_tiny", fit_text("gamefont_tiny", eq_name, col_w - (32.0 if eq_id > 0 else 12.0) * u),
-				Vector2(sx + 6 * u, sy + pad + 15 * u), "Left", eq_color)
+		var name_w := col_w - (32.0 if eq_id > 0 else 12.0) * u
+		if is_app:
+			# Its two rows centred in the slot (slots shrink when there are many).
+			var pad := maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)
+			text("gamefont_tiny", slot_name, Vector2(sx + 6 * u, sy + pad), "Left", DIM)
+			text("gamefont_tiny", fit_text("gamefont_tiny", eq_name, name_w),
+					Vector2(sx + 6 * u, sy + pad + 15 * u), "Left", eq_color)
+		else:
+			# One line, centred: the item when there is one, else the slot's name.
+			var filled := not eq_inst.is_empty()
+			var line := fit_text("gamefont_tiny", eq_name if filled else slot_name, name_w)
+			var line_y: float = sy + (slot_h - art.line_height("gamefont_tiny", u)) * 0.5
+			text("gamefont_tiny", line, Vector2(sx + 6 * u, line_y), "Left", eq_color if filled else DIM)
 		if eq_id > 0:
-			var clear_r := Rect2(r.end.x - 20 * u, sy + pad, 16 * u, 16 * u)
+			var clear_y := sy + maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)  # beside the slot's name
+			if not is_app:
+				clear_y = sy + (slot_h - 16.0 * u) * 0.5  # centred, with the one line
+			var clear_r := Rect2(r.end.x - 20 * u, clear_y, 16 * u, 16 * u)
 			button(clear_r, "x", "unequip:%s:%s" % ["app" if is_app else "gear", s_id])
 
 	# Bottom stats summary
