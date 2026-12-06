@@ -10,14 +10,18 @@
 #include <objbase.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
 
 #include "app.h"
+#include "extract/process.h"
+#include "install.h"
 #include "theme.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -110,25 +114,99 @@ void dark_title_bar(HWND hwnd) {
     DwmSetWindowAttribute(hwnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
 }
 
-// `--preview <screen>`: the launcher's design with sample state (App::preview).
-std::string preview_screen() {
+// The command line after the exe.
+std::vector<std::wstring> command_args() {
     int argc = 0;
     wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    std::string out;
-    for (int i = 1; argv && i + 1 < argc; ++i) {
-        if (std::wstring(argv[i]) == L"--preview") {
-            for (const wchar_t* c = argv[i + 1]; *c; ++c) {
-                out += char(*c < 128 ? *c : '?');
-            }
-        }
+    std::vector<std::wstring> out;
+    for (int i = 1; argv && i < argc; ++i) {
+        out.emplace_back(argv[i]);
     }
     LocalFree(argv);
     return out;
 }
 
+// The value after `name`, or empty.
+std::wstring arg_value(const std::vector<std::wstring>& args, const wchar_t* name) {
+    for (size_t i = 0; i + 1 < args.size(); ++i) {
+        if (args[i] == name) {
+            return args[i + 1];
+        }
+    }
+    return {};
+}
+
+// `--preview <screen>`: the launcher's design with sample state (App::preview).
+std::string preview_screen(const std::vector<std::wstring>& args) {
+    std::string out;
+    for (const wchar_t c : arg_value(args, L"--preview")) {
+        out += char(c < 128 ? c : '?');
+    }
+    return out;
+}
+
+// `--remove-install <dir> --after <pid> [--keep-assets]`: the uninstaller's
+// second half, run from a copy in %TEMP% (App::do_uninstall) once the
+// installed launcher has exited. No window: a message at the end. Then the
+// copy has itself deleted.
+int remove_install_main(const std::vector<std::wstring>& args) {
+    namespace fs = std::filesystem;
+    const fs::path dir = arg_value(args, L"--remove-install");
+    const std::wstring after = arg_value(args, L"--after");
+    if (!after.empty()) {
+        if (HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, DWORD(std::wcstoul(after.c_str(), nullptr, 10)))) {
+            WaitForSingleObject(parent, 30000);
+            CloseHandle(parent);
+        }
+    }
+    std::error_code ec;
+    int code = 0;
+    if (dir.empty() || !fs::exists(dir / "launcher.exe", ec)) {
+        MessageBoxW(nullptr, (L"There's no SWBFO install in " + dir.wstring() + L".").c_str(), L"SWBFO",
+                    MB_ICONERROR);
+        code = 1;
+    } else {
+        const bool keep = std::find(args.begin(), args.end(), L"--keep-assets") != args.end();
+        const std::string err = swbfo::launcher::remove_install(dir, keep);
+        if (err.empty()) {
+            swbfo::launcher::unregister_install(dir);
+            MessageBoxW(nullptr,
+                        keep ? L"SWBFO was uninstalled. The files converted from your games were kept, so installing "
+                               L"it in the same folder again skips that step."
+                             : L"SWBFO was uninstalled.",
+                        L"SWBFO", MB_ICONINFORMATION);
+        } else {
+            MessageBoxW(nullptr,
+                        (L"Couldn't remove all of SWBFO: " + swbfo::extract::widen(err) +
+                         L".\n\nClose the game if it's running, then uninstall it again.")
+                            .c_str(),
+                        L"SWBFO", MB_ICONWARNING);
+            code = 1;
+        }
+    }
+    // This copy, once it has exited.
+    wchar_t self[MAX_PATH * 4] = {};
+    GetModuleFileNameW(nullptr, self, DWORD(std::size(self)));
+    std::wstring cmd = L"cmd.exe /d /c ping -n 3 127.0.0.1 >nul & del /f /q \"" + std::wstring(self) + L"\"";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    return code;
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    const std::vector<std::wstring> args = command_args();
+    if (!arg_value(args, L"--remove-install").empty()) {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        const int code = remove_install_main(args);
+        CoUninitialize();
+        return code;
+    }
     // One launcher per install.
     wchar_t exe_path[MAX_PATH * 4] = {};
     GetModuleFileNameW(nullptr, exe_path, DWORD(std::size(exe_path)));
@@ -140,6 +218,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         // A launcher that just updated itself starts the new one while it exits.
         if (WaitForSingleObject(single, 5000) == WAIT_TIMEOUT) {
+            if (std::find(args.begin(), args.end(), L"--uninstall") != args.end()) {
+                MessageBoxW(nullptr, L"Close the SWBFO launcher (and the game), then uninstall again.", L"SWBFO",
+                            MB_ICONINFORMATION);
+            }
             return 0;
         }
     }
@@ -158,8 +240,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         MessageBoxW(nullptr, L"Couldn't start Direct3D 11.", L"SWBFO", MB_ICONERROR);
         return 1;
     }
-    ShowWindow(hwnd, show);
-    UpdateWindow(hwnd);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -171,13 +251,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     ImGui_ImplDX11_Init(g_device, g_context);
 
     swbfo::launcher::App app{std::filesystem::path(exe_path)};
-    if (const std::string screen = preview_screen(); !screen.empty()) {
+    if (const std::string screen = preview_screen(args); !screen.empty()) {
         app.preview(screen);
     } else {
-        app.start();
+        app.start(args);
     }
 
-    bool running = true;
+    // start() may have handed over to the installed launcher already.
+    bool running = !app.finished();
+    if (running) {
+        ShowWindow(hwnd, show);
+        UpdateWindow(hwnd);
+    }
     while (running) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {

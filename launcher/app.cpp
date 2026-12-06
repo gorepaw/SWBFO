@@ -49,7 +49,7 @@ std::string megabytes(uint64_t bytes) {
     return std::format("{:.0f} MB", double(bytes) / (1024.0 * 1024.0));
 }
 
-std::optional<fs::path> pick_folder() {
+std::optional<fs::path> pick_folder(const wchar_t* title) {
     IFileOpenDialog* dialog = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
         return std::nullopt;
@@ -57,7 +57,7 @@ std::optional<fs::path> pick_folder() {
     DWORD opts = 0;
     dialog->GetOptions(&opts);
     dialog->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    dialog->SetTitle(L"Choose a Battlefront II or Galaxies folder");
+    dialog->SetTitle(title);
     std::optional<fs::path> out;
     if (SUCCEEDED(dialog->Show(GetActiveWindow()))) {
         IShellItem* item = nullptr;
@@ -78,11 +78,64 @@ void wrapped(const std::string& text) {
     ImGui::TextWrapped("%s", text.c_str());
 }
 
+// Without a \\?\ prefix: CreateProcess and the shell are stricter about
+// paths than std::filesystem.
+std::wstring plain(const fs::path& p) {
+    std::wstring w = p.wstring();
+    if (w.starts_with(LR"(\\?\)") && !w.starts_with(LR"(\\?\UNC\)")) {
+        w.erase(0, 4);
+    }
+    return w;
+}
+
+// A path as one command-line argument, quoted (a trailing backslash doubled,
+// or it would escape the closing quote).
+std::wstring quoted(const fs::path& p) {
+    std::wstring w = plain(p);
+    if (!w.empty() && w.back() == L'\\') {
+        w += L'\\';
+    }
+    return L"\"" + w + L"\"";
+}
+
+// Starts `exe` with `args`, not waiting. Returns a Windows error, or 0.
+DWORD start_detached(const fs::path& exe, const std::wstring& args, const fs::path& cwd) {
+    const std::wstring path = plain(exe), dir = plain(cwd);
+    std::wstring cmd = L"\"" + path + L"\"" + (args.empty() ? L"" : L" " + args);
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(path.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        dir.empty() ? nullptr : dir.c_str(), &si, &pi)) {
+        return GetLastError();
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 0;
+}
+
+std::string lower_ascii(std::string s) {
+    for (auto& c : s) {
+        c = char(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+std::string gigabytes(uint64_t bytes) {
+    return std::format("{:.1f} GB", double(bytes) / 1e9);
+}
+
+// Room the game needs on a new drive: the game files and what extraction makes.
+constexpr uint64_t install_room = uint64_t(6) << 30;
+
 } // namespace
 
 Config load_config(const fs::path& file) {
+    return parse_config(read_text(file));
+}
+
+Config parse_config(const std::string& text) {
     Config c;
-    std::ifstream in(file, std::ios::binary);
+    std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
         line = trim(line);
@@ -182,20 +235,204 @@ void App::run_async(std::function<void()> work) {
     });
 }
 
-void App::start() {
+void App::start(const std::vector<std::wstring>& args) {
+    const auto has = [&](const wchar_t* name) { return std::find(args.begin(), args.end(), name) != args.end(); };
+    std::optional<fs::path> cleanup;
+    for (size_t i = 0; i + 1 < args.size(); ++i) {
+        if (args[i] == L"--cleanup") {
+            cleanup = fs::path(args[i + 1]);
+        }
+    }
     std::error_code ec;
     fs::remove(dir_ / "launcher.old.exe", ec);
-    config_ = load_config(dir_ / "launcher.cfg");
     portable_ = fs::exists(dir_ / "portable.flag", ec);
+    overlay_ = read_overlay(exe_);
+    const bool has_cfg = fs::exists(dir_ / "launcher.cfg", ec);
+    config_ = !has_cfg && overlay_ ? parse_config(overlay_->cfg) : load_config(dir_ / "launcher.cfg");
     token_ = trim(read_text(dir_ / "portable.token"));
     signed_in_ = load_sign_in(dir_);
-    run_async([this] {
-        if (!config_.url.empty()) {
-            do_update();
-        } else {
-            route();
+
+    if (!portable_ && has(L"--uninstall")) {
+        assets_bytes_ = folder_bytes(dir_ / "game" / "imported_assets");
+        screen_ = Screen::uninstall;
+        return;
+    }
+    // Not installed yet: SWBFO-Setup.exe, or a folder set up the old way
+    // (the bootstrap zip). The portable build stays in its own folder, and a
+    // bare launcher.exe (a developer's build) runs where it is.
+    if (!portable_ && (overlay_ || has_cfg)) {
+        const auto registered = registered_install();
+        if (!registered || !same_folder(*registered, dir_)) {
+            if (registered && fs::exists(*registered / "launcher.exe", ec)) {
+                registered_ = registered;
+                if (!has_cfg) {
+                    // Setup run again: the game is installed, so open it.
+                    if (start_detached(*registered / "launcher.exe", L"", *registered) == 0) {
+                        quit_ = true;
+                        return;
+                    }
+                }
+            }
+            moving_ = has_cfg;
+            set_install_target(default_install_dir());
+            screen_ = Screen::install;
+            return;
         }
+    }
+    run_async([this, cleanup] {
+        if (cleanup) {
+            clean_old(*cleanup);
+        }
+        run_launcher();
     });
+}
+
+void App::run_launcher() {
+    if (!config_.url.empty()) {
+        do_update();
+    } else {
+        route();
+    }
+}
+
+void App::set_install_target(const fs::path& dir) {
+    std::error_code ec;
+    install_to_ = dir;
+    target_busy_ = !same_folder(dir, dir_) && moving_ && holds_install(dir);
+    // Free space on the nearest folder that exists.
+    fs::path probe = dir;
+    while (!probe.empty() && !fs::exists(probe, ec) && probe.has_relative_path()) {
+        probe = probe.parent_path();
+    }
+    const fs::space_info space = fs::space(probe, ec);
+    target_free_ = ec ? std::nullopt : std::optional<uint64_t>(space.available);
+    same_drive_ = lower_ascii(path_utf8(fs::absolute(dir, ec).root_name())) ==
+                  lower_ascii(path_utf8(fs::absolute(dir_, ec).root_name()));
+}
+
+void App::choose_install_folder() {
+    if (const auto folder = pick_folder(L"Choose where to install SWBFO")) {
+        std::lock_guard lock(mutex_);
+        error_.clear();
+        set_install_target(install_target(*folder));
+    }
+}
+
+void App::do_install() {
+    fs::path to;
+    bool desktop = true;
+    {
+        std::lock_guard lock(mutex_);
+        to = install_to_;
+        desktop = desktop_shortcut_;
+        error_.clear();
+        status_ = moving_ ? "Moving the game..." : "Installing...";
+    }
+    screen_ = Screen::installing;
+    done_ = 0;
+    total_ = 0;
+    const auto fail = [&](const std::string& why) {
+        std::lock_guard lock(mutex_);
+        error_ = why;
+        screen_ = Screen::install;
+    };
+    std::error_code ec;
+    fs::create_directories(to, ec);
+    if (ec) {
+        fail("Couldn't make " + path_utf8(to) + " (" + ec.message() + "). Choose another folder.");
+        return;
+    }
+    // The launcher and the shortcuts first: if the folder can't be written,
+    // nothing has moved yet.
+    if (const std::string err = copy_launcher(exe_, to / "launcher.exe"); !err.empty()) {
+        fail("Couldn't install to " + path_utf8(to) + ": " + err + ". Choose another folder.");
+        return;
+    }
+    try {
+        register_install(to, desktop, install_bytes(to));
+    } catch (const std::exception& e) {
+        fail(std::string("Couldn't finish installing: ") + e.what());
+        return;
+    }
+    if (moving_) {
+        const std::string err = move_install(dir_, to, [this](uint64_t done, uint64_t total, const std::string& name) {
+            done_ = done >> 20;
+            total_ = total >> 20;
+            std::lock_guard lock(mutex_);
+            status_ = "Copying to the new drive: " + name;
+        });
+        if (!err.empty()) {
+            unregister_install(to);
+            fs::remove(to / "launcher.exe", ec);
+            fs::remove(to, ec);  // if empty
+            fail("Couldn't move the game to " + path_utf8(to) + ": " + err + ".");
+            return;
+        }
+        update_registration(to, {}, install_bytes(to));
+    } else if (overlay_) {
+        std::ofstream out(to / "launcher.cfg", std::ios::binary | std::ios::trunc);
+        out << overlay_->cfg;
+    }
+    const std::wstring args = moving_ ? L"--cleanup " + quoted(dir_) : L"";
+    if (const DWORD err = start_detached(to / "launcher.exe", args, to); err != 0) {
+        std::lock_guard lock(mutex_);
+        error_ = std::format("Installed, but couldn't start {} (error {}). Start SWBFO from the desktop or the Start "
+                             "menu.", path_utf8(to / "launcher.exe"), err);
+        screen_ = Screen::failed;
+        return;
+    }
+    quit_ = true;
+}
+
+void App::keep_here() {
+    {
+        std::lock_guard lock(mutex_);
+        error_.clear();
+        status_ = "Adding the shortcuts...";
+    }
+    screen_ = Screen::updating;
+    register_install(dir_, desktop_shortcut_, install_bytes(dir_));
+    run_launcher();
+}
+
+// After a move: the old folder's launcher (copied, as it was running), and
+// the folder itself once that leaves it empty.
+void App::clean_old(const fs::path& old_dir) {
+    std::error_code ec;
+    if (same_folder(old_dir, dir_) || holds_install(old_dir)) {
+        return;
+    }
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        fs::remove(old_dir / "launcher.old.exe", ec);
+        fs::remove(old_dir / "launcher.exe", ec);
+        if (!fs::exists(old_dir / "launcher.exe", ec)) {
+            break;
+        }
+        Sleep(250);  // it's still exiting
+    }
+    fs::remove(old_dir, ec);  // only if empty
+}
+
+// The uninstaller can't delete the exe it runs from: a copy in %TEMP% does
+// the removing once this one has exited (main.cpp, --remove-install).
+void App::do_uninstall() {
+    wchar_t temp[MAX_PATH + 1] = {};
+    GetTempPathW(DWORD(std::size(temp)), temp);
+    const fs::path helper = fs::path(temp) / std::format(L"swbfo-uninstall-{}.exe", GetCurrentProcessId());
+    std::lock_guard lock(mutex_);
+    if (const std::string err = copy_launcher(exe_, helper); !err.empty()) {
+        error_ = "Couldn't start uninstalling: " + err;
+        return;
+    }
+    std::wstring args = L"--remove-install " + quoted(dir_) + L" --after " + std::to_wstring(GetCurrentProcessId());
+    if (keep_assets_) {
+        args += L" --keep-assets";
+    }
+    if (const DWORD err = start_detached(helper, args, fs::path(temp)); err != 0) {
+        error_ = std::format("Couldn't start uninstalling (error {}).", err);
+        return;
+    }
+    quit_ = true;
 }
 
 bool App::game_installed() const {
@@ -227,6 +464,7 @@ void App::do_update() {
         std::lock_guard lock(mutex_);
         version_ = fetched.manifest.version;
     }
+    update_registration(dir_, fetched.manifest.version);
     const auto installed = installed_manifest(dir_);
     const UpdatePlan plan = plan_update(fetched.manifest, installed, dir_, "launcher.exe");
     if (fetched.manifest.min_launcher > launcher_build && !plan.replaces_launcher) {
@@ -243,6 +481,7 @@ void App::do_update() {
         if (!err.empty()) {
             throw std::runtime_error("The update didn't finish: " + err + ". Start the launcher again to resume.");
         }
+        update_registration(dir_, {}, install_bytes(dir_));
         if (plan.replaces_launcher) {
             // The new launcher carries on.
             STARTUPINFOW si{sizeof(si)};
@@ -331,7 +570,7 @@ void App::do_search(bool full) {
 }
 
 void App::add_folder() {
-    const auto folder = pick_folder();
+    const auto folder = pick_folder(L"Choose a Battlefront II or Galaxies folder");
     if (!folder) {
         return;
     }
@@ -561,6 +800,7 @@ void App::do_extract(const Setup& setup) {
         screen_ = Screen::failed;
     } else {
         screen_ = Screen::ready;
+        update_registration(dir_, version_, install_bytes(dir_));
     }
 }
 
@@ -714,6 +954,9 @@ bool App::frame() {
     const float height = std::clamp(ImGui::GetContentRegionAvail().y - 110 * s, 200 * s, 600 * s);
     th::begin_panel("##screen", ImVec2(width, height));
     switch (screen_.load()) {
+    case Screen::install: draw_install(); break;
+    case Screen::installing: draw_installing(); break;
+    case Screen::uninstall: draw_uninstall(); break;
     case Screen::updating: draw_updating(); break;
     case Screen::welcome: draw_welcome(); break;
     case Screen::searching: draw_searching(); break;
@@ -729,6 +972,136 @@ bool App::frame() {
                   ImGui::GetColorU32(th::faint), fine);
     ImGui::End();
     return !quit_;
+}
+
+void App::draw_install() {
+    std::lock_guard lock(mutex_);
+    const float s = theme::scale();
+    theme::kicker(moving_ ? "Install" : "Welcome");
+    theme::heading(registered_ ? "SWBFO is already installed" : "Install SWBFO on this computer", true);
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::dim);
+    if (registered_) {
+        wrapped("It's installed in " + path_utf8(*registered_) + ". This is another copy, in " + path_utf8(dir_) +
+                ": open the installed one, or keep this copy where it is to use it instead.");
+    } else if (moving_) {
+        wrapped("The game is set up in " + path_utf8(dir_) + ". Installing moves it into its own folder and adds "
+                "SWBFO to the Start menu, the desktop and Windows' list of installed apps. Nothing is downloaded or "
+                "extracted again.");
+    } else {
+        wrapped("SWBFO installs for you alone (no administrator needed) and goes in the Start menu, on the desktop "
+                "and in Windows' list of installed apps, where you can uninstall it. The game needs about 6 GB once "
+                "the launcher has converted your Battlefront II and Galaxies files.");
+    }
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    theme::field_label("Install to");
+    {
+        std::string where = path_utf8(install_to_);
+        ImGui::PushItemWidth(-FLT_MIN);
+        ImGui::InputText("##where", where.data(), where.size() + 1, ImGuiInputTextFlags_ReadOnly);
+        ImGui::PopItemWidth();
+    }
+    const bool moving_here = moving_ && same_folder(install_to_, dir_);
+    const bool room = !target_free_ || (moving_ && same_drive_) || *target_free_ >= install_room;
+    if (target_busy_) {
+        ImGui::TextColored(theme::red, "SWBFO is already installed there. Choose another folder.");
+    } else if (moving_here) {
+        ImGui::TextDisabled("That's where it is now: it stays there.");
+    } else if (!room) {
+        ImGui::TextColored(theme::warn, "Only %s free on %s: the game needs about %s. Choose another drive.",
+                           gigabytes(*target_free_).c_str(), path_utf8(install_to_.root_name()).c_str(),
+                           gigabytes(install_room).c_str());
+    } else if (target_free_) {
+        ImGui::TextDisabled("%s free on %s", gigabytes(*target_free_).c_str(),
+                            path_utf8(install_to_.root_name()).c_str());
+    }
+    ImGui::Spacing();
+    ImGui::Checkbox("Put a shortcut on the desktop", &desktop_shortcut_);
+    if (!error_.empty()) {
+        ImGui::Spacing();
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(theme::red, "%s", error_.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    if (theme::button("Install", true, !target_busy_ && room && !busy_)) {
+        if (moving_here) {
+            run_async([this] { keep_here(); });
+        } else {
+            run_async([this] { do_install(); });
+        }
+    }
+    ImGui::SameLine();
+    if (theme::button("Change folder...")) {
+        mutex_.unlock();
+        choose_install_folder();
+        mutex_.lock();
+    }
+    if (moving_ && !moving_here) {
+        ImGui::SameLine();
+        if (theme::button("Keep it where it is")) {
+            run_async([this] { keep_here(); });
+        }
+    }
+    if (registered_) {
+        ImGui::SameLine();
+        if (theme::button("Open the installed one")) {
+            if (start_detached(*registered_ / "launcher.exe", L"", *registered_) == 0) {
+                quit_ = true;
+            }
+        }
+    }
+}
+
+void App::draw_installing() {
+    std::lock_guard lock(mutex_);
+    theme::kicker("Install");
+    theme::heading(moving_ ? "Moving the game" : "Installing", true);
+    ImGui::Spacing();
+    wrapped(status_);
+    if (total_ > 0) {
+        ImGui::Spacing();
+        theme::progress(float(double(done_) / double(total_)),
+                        std::format("{} of {}", megabytes(done_ << 20), megabytes(total_ << 20)).c_str());
+    }
+}
+
+void App::draw_uninstall() {
+    std::lock_guard lock(mutex_);
+    const float s = theme::scale();
+    theme::kicker("Uninstall");
+    theme::heading("Remove SWBFO from this computer", true);
+    ImGui::Spacing();
+    wrapped("This deletes the game from " + path_utf8(dir_) + ", its shortcuts and its entry in Windows' installed "
+            "apps.");
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, theme::dim);
+    wrapped("Your Battlefront II and Galaxies installs aren't touched, and your account lives on swbfo.com, so "
+            "nothing on it is lost.");
+    ImGui::PopStyleColor();
+    if (assets_bytes_ > 0) {
+        ImGui::Dummy(ImVec2(0, 6 * s));
+        const std::string keep = "Keep the files converted from your games (" + gigabytes(assets_bytes_) +
+                                 "), so installing here again skips that step";
+        ImGui::Checkbox(keep.c_str(), &keep_assets_);
+    }
+    if (!error_.empty()) {
+        ImGui::Spacing();
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(theme::red, "%s", error_.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::Dummy(ImVec2(0, 10 * s));
+    if (theme::button("Uninstall", true)) {
+        mutex_.unlock();
+        do_uninstall();
+        mutex_.lock();
+    }
+    ImGui::SameLine();
+    if (theme::button("Cancel")) {
+        quit_ = true;
+    }
 }
 
 void App::draw_updating() {
@@ -1127,7 +1500,23 @@ void App::preview(const std::string& screen) {
     total_ = 196;
     update_bytes_ = 106u << 20;
     update_progress_.bytes = 41u << 20;
-    if (screen == "updating") {
+    install_to_ = "C:\\Users\\you\\AppData\\Local\\Programs\\SWBFO";
+    target_free_ = uint64_t(212) << 30;
+    assets_bytes_ = uint64_t(5300) << 20;
+    if (screen == "install" || screen == "install-move") {
+        moving_ = screen == "install-move";
+        dir_ = "C:\\Users\\you\\Downloads\\SWBFO";
+        screen_ = Screen::install;
+    } else if (screen == "installing") {
+        moving_ = true;
+        status_ = "Copying to the new drive: terrain_tatooine.res";
+        done_ = 2100;
+        total_ = 5300;
+        screen_ = Screen::installing;
+    } else if (screen == "uninstall") {
+        dir_ = install_to_;
+        screen_ = Screen::uninstall;
+    } else if (screen == "updating") {
         status_ = "Downloading version 2026.11.28.5...";
         screen_ = Screen::updating;
     } else if (screen == "welcome") {

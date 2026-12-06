@@ -3,6 +3,9 @@
 // Asks Windows for no elevation: the launcher installs per user.
 1 24 "launcher.manifest"
 
+// The window's, the exe's and the shortcuts' icon: the site's mark (tools/release/make_icon.py).
+1 ICON "swbfo.ico"
+
 // Michroma (SIL Open Font License, fonts/OFL-michroma.txt): titles, labels, buttons (theme.cpp).
 2 RCDATA "fonts/Michroma-Regular.ttf"
 

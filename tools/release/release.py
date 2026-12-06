@@ -81,8 +81,14 @@ def update_url():
     url = os.environ.get("SWBFO_UPDATE_URL", "")
     if url:
         return url
-    with zipfile.ZipFile(os.path.join(STAGES, "SWBFO-stable.zip")) as z:
-        cfg = z.read("SWBFO/launcher.cfg").decode()
+    setup = os.path.join(STAGES, "SWBFO-Setup.exe")
+    if os.path.exists(setup):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from publish import setup_cfg
+        cfg = setup_cfg(setup) or ""
+    else:  # before the setup exe: the old bootstrap zip
+        with zipfile.ZipFile(os.path.join(STAGES, "SWBFO-stable.zip")) as z:
+            cfg = z.read("SWBFO/launcher.cfg").decode()
     m = re.search(r"^url\s*=\s*(\S+)", cfg, re.M)
     if not m:
         sys.exit("no update URL: set SWBFO_UPDATE_URL")
@@ -170,7 +176,7 @@ def main():
           (commit, version, proto, " skipped" if args.no_server else " deployed"))
     if args.portable_zip:
         print("portable zip: %s" % os.path.join(STAGES, "SWBFO-portable-full.zip"))
-    print("if the launcher changed: copy SWBFO-stable.zip to web/site/download/ and deploy web/api")
+    print("if the launcher changed: copy SWBFO-Setup.exe to web/site/download/ and deploy web/api")
 
 
 if __name__ == "__main__":

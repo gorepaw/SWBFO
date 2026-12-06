@@ -12,7 +12,7 @@ The backend (accounts, website, hosted servers) is sketched in [Backend](#backen
 | Contains | Launcher, game, extractor tools, extraction recipe | All of that **plus** `imported_assets` |
 | Assets | Extracted on the player's machine from their own installs | Bundled (from the developer's own extraction) |
 | Update channel | `stable` (public) | `portable` (private, needs a personal token) |
-| First run | Find installs → extract (~10 min, ~5 GB) → play | Copy `launcher.exe` + token file to a machine → it downloads everything → play |
+| First run | Run `SWBFO-Setup.exe` → install → find installs → extract (~10 min, ~5 GB) → play | Copy `launcher.exe` + token file to a machine → it downloads everything → play |
 
 The portable build contains game assets, so it is **never** public: it lives in a private R2 bucket behind a Worker that checks a token only the developer holds. Testers use the player build. The README's promise ("no game assets are included... never will") stays true for everything the project distributes.
 
@@ -31,7 +31,7 @@ launcher.exe ──finds──▶ BF2 _lvl_pc, SWG archives/discs
 ### Install layout
 
 ```
-<install dir>/                    default %LOCALAPPDATA%\SWBFO (no admin; player can pick another drive)
+<install dir>/                    default %LOCALAPPDATA%\Programs\SWBFO (no admin; player can pick another drive)
   launcher.exe
   launcher.cfg                    channel, update URL; portable.flag / portable.token in the portable build
   game/                           the project as loose files, like the repo's game/: project.godot, scripts,
@@ -41,6 +41,18 @@ launcher.exe ──finds──▶ BF2 _lvl_pc, SWG archives/discs
   tools/  bf2tool.exe  swgtool.exe  recipe.json  swg-total-experience-2005.tsv
   state/                          extraction state, verified-source cache, logs, update staging
 ```
+
+### Installing
+
+Players download one file, `SWBFO-Setup.exe`: `launcher.exe` with its `launcher.cfg` appended (`<cfg><u32 LE length>SWBFOCFG`, written by `publish.py`, read by [`launcher/install.cpp`](../launcher/install.cpp)). Run from anywhere, the launcher decides what it is ([`App::start`](../launcher/app.cpp)):
+
+- **Its folder is the installed one** (Windows' installed-apps entry, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\SWBFO`, names it): it runs as always.
+- **Setup, not installed yet**: the install screen. The player keeps the default folder or picks another (a non-empty folder gets a `SWBFO` folder inside it), and chooses whether to have a desktop shortcut. The launcher copies itself there without the overlay, so its hash matches the manifest's, writes `launcher.cfg`, adds the Start menu and desktop shortcuts and the installed-apps entry, starts the installed copy and exits. Everything is per user: no administrator, no UAC prompt.
+- **Setup, already installed**: it starts the installed launcher and exits, with no window.
+- **A folder set up the old way** (the bootstrap zip, unzipped; `launcher.cfg` beside the exe, not registered): the same screen, but **Install** moves the folder's install entries (`launcher.cfg`, `game`, `tools`, `state` and the top level of `state/installed.json`'s files, never anything else in the folder) into the new folder. On one drive that's a rename per entry, undone if one fails; across drives everything is copied with a progress bar and the originals removed only once it's all there. The running exe is copied, and the new launcher (`--cleanup <old dir>`) deletes it and the old folder if that leaves it empty. **Keep it where it is** registers the folder in place instead. The extracted assets move along, so nothing is extracted again.
+- **The portable build** and a bare `launcher.exe` (a developer's build, no cfg) never install: they run where they are.
+
+The installed-apps entry carries the version (refreshed after each update) and the install's size (after updates and extraction). Its uninstall command is `launcher.exe --uninstall`: a screen that can keep the converted assets (`game/imported_assets` and `state/` without the sign-in) for a later reinstall in the same folder. The launcher can't delete the exe it runs from, so it copies itself to `%TEMP%` and exits; the copy (`--remove-install <dir> --after <pid>`) waits for it, removes the install's entries (the launcher last, so a failure leaves a working uninstall entry), the shortcuts that point into it and the entry, says so in a message box, and has `cmd` delete it a moment later.
 
 The launcher starts `game\SWBFO.exe`. Release templates ignore `--path` (they're built without path overrides) and always start in their own folder, so the exe sits next to `project.godot`. The install dir mirrors the repo root, so the recipe's `game\...` paths work as they are when it runs from there. Updates only touch files a manifest lists, so `imported_assets/` and the local `world.sqlite` survive them (the database moves to `user://` later).
 
@@ -128,10 +140,11 @@ channels/<channel>/<version>.json(.sig)    kept for rollback
 - **Signing.** The launcher embeds an Ed25519 public key ([`launcher/release_key.h`](../launcher/release_key.h), [Monocypher](https://monocypher.org), CC0/BSD) and refuses any manifest that doesn't verify, so a compromised bucket, Worker or token can't push code. `swbfo_sign keygen` made the key; the secret is in `%USERPROFILE%\.swbfo\release_ed25519.key`, outside the repo. **Back it up**: losing it means shipping a new launcher by hand to every player.
 - **Downloads** use WinHTTP, eight at a time. Hashing uses BCrypt's SHA-256. A file is downloaded only if its hash differs from what's installed (`state/installed.json`, the last applied manifest). Downloads go to `state/staging/`, are verified, then copied into place; files the new manifest drops are deleted. Files no manifest ever listed (extracted assets, saves) are never touched.
 - **Launcher self-update.** The running exe renames itself to `launcher.old.exe` (Windows allows renaming a running exe), the new file moves into place, and the new launcher starts and carries on. `min_launcher` makes an older launcher stop instead of installing what it can't handle.
-- **Publishing**: `tools/release/publish.py --stage <dir> --channel stable|portable --version <v>`. It hashes the staged files, asks the Worker which blobs exist, uploads the missing ones, signs the manifest with `swbfo_sign`, and uploads it last (the launcher retries once if it catches the manifest and signature mid-change). `portable` adds `game/imported_assets/`. It also writes the channel's bootstrap zip: `launcher.exe` + `launcher.cfg` (+ `portable.flag`).
+- **Publishing**: `tools/release/publish.py --stage <dir> --channel stable|portable --version <v>`. It hashes the staged files, asks the Worker which blobs exist, uploads the missing ones, signs the manifest with `swbfo_sign`, and uploads it last (the launcher retries once if it catches the manifest and signature mid-change). `portable` adds `game/imported_assets/`. It also writes what players download, next to the stage folder: `SWBFO-Setup.exe` for `stable` ([Installing](#installing)), the bootstrap zip (`launcher.exe` + `launcher.cfg` + `portable.flag`) for `portable`. After a release that changed the launcher, copy `SWBFO-Setup.exe` to `web/site/download/` and deploy `web/api`.
 - **Testing without Cloudflare**: [`tools/release/local_server.py`](../tools/release/local_server.py) serves the same routes from a folder.
 - **Request budget.** Every file is one request. A player install is about 560, but a portable install is about 33,600, against the Workers free plan's 100,000 requests a day (uploads count too). If that starts to bind, bundle small asset files per folder, or move to Workers Paid ($5 a month).
-- **Code signing** (later): unsigned exes get a SmartScreen "Windows protected your PC" prompt. Azure Trusted Signing (about $10 a month) removes it, once there are players.
+- **The icon** ([`launcher/swbfo.ico`](../launcher/swbfo.ico), the window's, the exe's and the shortcuts') is the site's mark, drawn by [`tools/release/make_icon.py`](../tools/release/make_icon.py).
+- **Code signing** (later): unsigned exes get a SmartScreen "Windows protected your PC" prompt (the site tells players to choose More info, then Run anyway). Azure Trusted Signing (about $10 a month) removes it, once there are players.
 
 #### Releasing
 

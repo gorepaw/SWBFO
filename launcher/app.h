@@ -11,6 +11,7 @@
 
 #include "extract/discovery.h"
 #include "account.h"
+#include "install.h"
 #include "update.h"
 
 namespace swbfo::launcher {
@@ -23,6 +24,7 @@ struct Config {
     std::string server = "galaxy-1";            // the game server to join (an id the API lists)
 };
 Config load_config(const std::filesystem::path& file);
+Config parse_config(const std::string& text);
 
 // The game folders the player chose (state/setup.json), kept so updates can
 // extract new assets without asking again.
@@ -38,14 +40,20 @@ public:
     explicit App(std::filesystem::path launcher_exe);
     ~App();
 
-    void start();
+    // `args`: the command line after the exe (--uninstall, --cleanup <dir>, ...).
+    void start(const std::vector<std::wstring>& args = {});
     // Sample state for one screen, to look at the design: nothing runs.
     void preview(const std::string& screen);
     // Draws the current screen (inside an ImGui frame). Returns false to quit.
     bool frame();
+    // Done before the first frame (start() handed over to another launcher).
+    bool finished() const { return quit_; }
 
 private:
-    enum class Screen { updating, welcome, searching, sources, verifying, extracting, ready, failed };
+    enum class Screen {
+        install, installing, uninstall,
+        updating, welcome, searching, sources, verifying, extracting, ready, failed
+    };
 
     struct Candidate {
         extract::FoundSource source;
@@ -53,6 +61,10 @@ private:
     };
 
     // Worker-thread steps (blocking).
+    void run_launcher();  // updates, then route()
+    void do_install();
+    void keep_here();     // registers the install where it is, then run_launcher()
+    void clean_old(const std::filesystem::path& old_dir);
     void do_update();
     void route();  // after updates: setup, extraction or ready
     void do_search(bool full);
@@ -68,7 +80,13 @@ private:
     void play(const std::wstring& args = {});
     void do_sign_in(std::string email, std::string password);
     void do_play_online();
+    void choose_install_folder();
+    void set_install_target(const std::filesystem::path& dir);
+    void do_uninstall();
 
+    void draw_install();
+    void draw_installing();
+    void draw_uninstall();
     void draw_updating();
     void draw_welcome();
     void draw_searching();
@@ -84,6 +102,19 @@ private:
     bool portable_ = false;
     bool preview_ = false;
     std::string token_;
+    std::optional<Overlay> overlay_;  // run as SWBFO-Setup.exe
+
+    // Installing (guarded by mutex_).
+    std::filesystem::path install_to_;
+    bool moving_ = false;          // an install set up here the old way moves along
+    bool target_busy_ = false;     // install_to_ already holds another install
+    std::optional<uint64_t> target_free_;
+    bool same_drive_ = false;      // install_to_ is on this folder's drive
+    bool desktop_shortcut_ = true;
+    std::optional<std::filesystem::path> registered_;  // the installed copy, if elsewhere
+    // Uninstalling.
+    bool keep_assets_ = false;
+    uint64_t assets_bytes_ = 0;
 
     std::atomic<Screen> screen_{Screen::updating};
     std::thread worker_;

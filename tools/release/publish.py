@@ -12,10 +12,12 @@ portable  the developer's portable build: the same plus game/imported_assets.
 Every file becomes a blob named by its SHA-256 (uploaded once, ever); the
 channel's manifest lists path, hash and size, is signed with the release key
 (swbfo_sign), and goes up last, so a half-finished publish is never live. Also
-writes the channel's bootstrap zip (launcher.exe + launcher.cfg [+ portable.flag])
-next to the stage folder: unzip it anywhere and run launcher.exe. The portable
-token is never in it: copy portable.token next to the launcher by hand.
+writes, next to the stage folder, what players download: for stable,
+SWBFO-Setup.exe (launcher.exe with its launcher.cfg appended: run, it installs
+itself; launcher/install.h), for portable the bootstrap zip (launcher.exe +
+launcher.cfg + portable.flag; the portable token is never in it).
 """
+import struct
 import argparse
 import concurrent.futures
 import hashlib
@@ -111,9 +113,39 @@ class Server:
             r.read()
 
 
+def launcher_cfg(channel, url, area):
+    return "# SWBFO launcher\nchannel = %s\nurl = %s/%s\n" % (channel, url.rstrip("/"), area)
+
+
+def setup_exe(stage, channel, url, area):
+    """launcher.exe + cfg + u32 LE length + b"SWBFOCFG" (launcher/install.h, read_overlay)."""
+    out = os.path.join(os.path.dirname(os.path.abspath(stage)), "SWBFO-Setup.exe")
+    cfg = launcher_cfg(channel, url, area).encode()
+    with open(os.path.join(stage, "launcher.exe"), "rb") as f:
+        exe = f.read()
+    with open(out + ".tmp", "wb") as f:
+        f.write(exe + cfg + struct.pack("<I", len(cfg)) + b"SWBFOCFG")
+    os.replace(out + ".tmp", out)
+    return out
+
+
+def setup_cfg(path):
+    """The launcher.cfg inside a SWBFO-Setup.exe, or None."""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        f.seek(size - 12)
+        tail = f.read(12)
+        if tail[4:] != b"SWBFOCFG":
+            return None
+        n = struct.unpack("<I", tail[:4])[0]
+        f.seek(size - 12 - n)
+        return f.read(n).decode()
+
+
 def bootstrap_zip(stage, channel, url, area):
     out = os.path.join(os.path.dirname(os.path.abspath(stage)), "SWBFO-%s.zip" % channel)
-    cfg = "# SWBFO launcher\nchannel = %s\nurl = %s/%s\n" % (channel, url.rstrip("/"), area)
+    cfg = launcher_cfg(channel, url, area)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(os.path.join(stage, "launcher.exe"), "SWBFO/launcher.exe")
         z.writestr("SWBFO/launcher.cfg", cfg)
@@ -138,7 +170,7 @@ def full_zip(stage, channel, url, area, rels, body):
     with open(token_file, encoding="utf-8") as f:
         token = f.read().strip()
     out = os.path.join(os.path.dirname(os.path.abspath(stage)), "SWBFO-%s-full.zip" % channel)
-    cfg = "# SWBFO launcher\nchannel = %s\nurl = %s/%s\n" % (channel, url.rstrip("/"), area)
+    cfg = launcher_cfg(channel, url, area)
     print("writing %s ..." % out, flush=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
         for rel in rels:
@@ -245,7 +277,10 @@ def main():
     server.put_bytes(ch + "latest.json.sig", sig)
     server.put_bytes(ch + "latest.json", body)
     print("published %s %s" % (args.channel, args.version))
-    print("bootstrap:", bootstrap_zip(stage, args.channel, args.url, AREAS[args.channel]))
+    if args.channel == "stable":
+        print("setup:", setup_exe(stage, args.channel, args.url, AREAS[args.channel]))
+    else:
+        print("bootstrap:", bootstrap_zip(stage, args.channel, args.url, AREAS[args.channel]))
     if args.full_zip:
         print("full:", full_zip(stage, args.channel, args.url, AREAS[args.channel], rels, body))
 

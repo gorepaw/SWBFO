@@ -131,7 +131,7 @@ Protocol change: `Hello` gains `join_token` and `character_id` (a character chos
 3. **Packed snapshots.** Done: about 18 KB/s per player instead of 270.
 4. **Accounts.** Done (2026-11-28): `web/api` on swbfo.com/api (D1 `swbfo-accounts`, email from noreply@swbfo.com, Turnstile, rate limits, the usage guard); join tokens (`core/auth.h`, protocol 65); the hosted server runs with `--auth`; the launcher signs in and plays online; deleted accounts' characters are removed nightly (`swbfo-account-cleanup`). Checked end to end against the live services: a token from the API joins the VPS, none or a reused one is refused, and a deleted account's character goes. Still to do: admin TOTP, bans pushed to the server, a character picker by account.
 5. **Postgres.** `PostgresCharacterStore`, migrations, leases; the same persistence tests against both stores.
-6. **Website.** Done: `web/site`, served by the API Worker as static assets on swbfo.com: home, download (the bootstrap zip, copied in at release), account pages, reset, privacy. Still to do: patch notes, server status.
+6. **Website.** Done: `web/site`, served by the API Worker as static assets on swbfo.com: home, download (`SWBFO-Setup.exe`, copied in at release), account pages, reset, privacy. Still to do: patch notes, server status.
 7. **VPS.** Done: ordered, hardened, systemd units, backups and a first restore drill, the deploy script, the UDP handshake challenge. Still to do: monitoring (heartbeats, alerts), battle servers in their own processes (their bots already have threads of their own), a full restore drill.
 8. **Open alpha.** Open sign-in with a low player cap; watch the perf line, bandwidth and the database; fix; raise the cap.
 
