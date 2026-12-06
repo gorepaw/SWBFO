@@ -1140,12 +1140,23 @@ func _hold_body_still() -> void:
 # hardpoint is already where the gunner stands, so a bot posed a metre off
 # its dish; Galaxies bodies' copies of the poses have no dummyroot and sat
 # right. Held at its rest, it sits where they do.
+#
+# Their hips ("root") are moved too, back along the vehicle: the BARC pose's
+# 0.80 m, the speeder bike's 0.20 m. Galaxies bodies' copies keep only the
+# hips' lift (tools/retarget), and every RiderSeat is set where they sit, so a
+# Battlefront body rode most of a metre behind its seat (behind the X-34's
+# cockpit). Its hips keep the pose's lift, over the rest of the ground plan.
 func _hold_dummyroot() -> void:
 	if _skeleton == null:
 		return
 	var bone := _skeleton.find_bone("dummyroot")
 	if bone >= 0:
 		_skeleton.set_bone_pose_position(bone, _skeleton.get_bone_rest(bone).origin)
+	var hips := _skeleton.find_bone("root") if _battlefront_body else -1
+	if hips >= 0:
+		var rest := _skeleton.get_bone_rest(hips).origin
+		var posed := _skeleton.get_bone_pose_position(hips)
+		_skeleton.set_bone_pose_position(hips, Vector3(rest.x, posed.y, rest.z))
 
 
 # The ride pose's lift of the hips to the seat is in the model's own size,
