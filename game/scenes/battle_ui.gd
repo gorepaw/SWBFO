@@ -185,6 +185,11 @@ func has_bf2_hud() -> bool:
 	return _bf2_hud != null
 
 
+# The results or the spawn screen is up: nothing of the HUD's under it (the ability bar).
+func is_screen_up() -> bool:
+	return (_score_screen != null and _score_screen.visible) or (_spawn_screen != null and _spawn_screen.visible)
+
+
 func art() -> RefCounted:
 	return _bf2_hud.art if _bf2_hud != null else null
 

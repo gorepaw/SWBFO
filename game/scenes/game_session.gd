@@ -537,7 +537,7 @@ func step_frame(delta: float) -> void:
 			_battle_ui.add_feed_line(line)
 	if _specialist_ui != null:
 		_specialist_ui.covered = (_hub_ui != null and _hub_ui.is_any_screen_open()) \
-				or (_pause_menu != null and _pause_menu.visible)
+				or (_pause_menu != null and _pause_menu.visible) or _battle_ui.is_screen_up()
 		_specialist_ui.update(_client, _camera, _catalog, delta)
 	if _action_looks != null and _client != null:
 		var actions: Variant = _client.get_field().get("actions", {}) if _client.is_spawned() else {}
