@@ -108,22 +108,41 @@ func feedback_text(font: String, value: String, at: Vector2, align := "Center", 
 		width = minf(width, 2.0 * minf(at.x, size.x - at.x) - 16.0 * u)
 	else:
 		width = minf(width, size.x - at.x - 16.0 * u)
+	var lines := wrap_lines(font, value, width)
+	var lh: float = art.line_height(font, u) + 2.0 * u
+	var y := at.y - (lines.size() - 1) * lh
+	for l in lines:
+		text(font, l, Vector2(at.x, y), align, color)
+		y += lh
+
+
+# `value` in lines at most `width` pixels wide in `font` (a word longer than
+# that on a line of its own).
+func wrap_lines(font: String, value: String, width: float, scale := 1.0) -> PackedStringArray:
 	var lines := PackedStringArray()
 	var line := ""
 	for word in value.split(" ", false):
 		var candidate := word if line == "" else line + " " + word
-		if line != "" and art.text_width(font, candidate, u) > width:
+		if line != "" and art.text_width(font, candidate, u * scale) > width:
 			lines.append(line)
 			line = word
 		else:
 			line = candidate
 	if line != "":
 		lines.append(line)
-	var lh: float = art.line_height(font, u) + 2.0 * u
-	var y := at.y - (lines.size() - 1) * lh
-	for l in lines:
-		text(font, l, Vector2(at.x, y), align, color)
+	return lines
+
+
+# `value` wrapped to `width` pixels from `at` down; returns the y below its
+# last line.
+func wrapped_text(font: String, value: String, at: Vector2, width: float, color := TEXT,
+		gap := 2.0) -> float:
+	var lh: float = art.line_height(font, u) + gap * u
+	var y := at.y
+	for l in wrap_lines(font, value, width):
+		text(font, l, Vector2(at.x, y), "Left", color)
 		y += lh
+	return y
 
 
 # `value`, cut short with ".." if it's wider than `max_width` pixels.

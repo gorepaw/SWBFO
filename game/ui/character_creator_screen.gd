@@ -438,13 +438,13 @@ func _paint_traits(x: float, y: float, w: float, sp: Dictionary) -> void:
 	var hidden: PackedStringArray = sp.get("hidden_slots", PackedStringArray())
 	var gear_text := "Wears all armor" if hidden.is_empty() \
 			else "Wears all armor; not shown: " + ", ".join(hidden)
-	text("gamefont_small", gear_text, Vector2(x, y + 60 * u), "Left",
+	# Wrapped to the panel: a species hiding several slots ran off its edge.
+	var ty := wrapped_text("gamefont_small", gear_text, Vector2(x, y + 60 * u), w,
 			ACCENT if not hidden.is_empty() else DIM)
+	ty += 14 * u
 	var summary := str(sp.get("traits", ""))
-	var parts := summary.split("; ")
-	for i in parts.size():
-		text("gamefont_small", "• " + parts[i], Vector2(x, y + (96 + i * 26) * u), "Left", TEXT)
-	var _unused := w
+	for part in summary.split("; ", false):
+		ty = wrapped_text("gamefont_small", "• " + part, Vector2(x, ty), w, TEXT) + 8 * u
 
 
 func _on_click(id: String, at: Vector2) -> void:
