@@ -27,6 +27,8 @@ const MIN_SIZE := 0.3          # m
 const MAX_SIZE := 1.4
 const STACK_GAP := 1.15        # icons at one spot, one over the next: this many of their widths apart
 const RAYS_PER_FRAME := 8
+const RAY_SCAN := 96           # icons a frame looked through at most for ones in view to send those rays to
+const VIEW_MARGIN := 0.2       # radians past the view's corner an icon is still kept up (its own width, and a turn's)
 const BLOCK_SLACK := 2.5       # m: a hit this near the icon is what it stands over, not in the way
 const BLOCK_OVER := 1.2        # m over the icon the second line goes
 const FADE := 8.0              # per second, seen <-> blocked
@@ -46,6 +48,9 @@ var _tags := {}       # id -> {pivot, materials, side, friend, alive, seen, bloc
 var _order: Array = []
 var _next := 0
 var _time := 0.0
+# m past which an icon isn't drawn (0: at any distance, a battlefield's): the
+# world's, from where one is a pixel or so across.
+var max_distance := 0.0
 
 
 func _init(map_dir: String, spec: Dictionary) -> void:
@@ -110,15 +115,34 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 	if _order.is_empty():
 		_next = 0
 	var eye := camera.global_position
+	# What the camera can't see isn't looked at: not out of its view (and a
+	# margin: an icon has a width), nor too far to be a pixel (max_distance).
+	# A planet's hundreds of icons stand in every direction, most of them
+	# kilometers off in its other towns.
+	var ahead := -camera.global_basis.z
+	var view := camera.get_viewport().get_visible_rect().size if camera.is_inside_tree() else Vector2(16, 9)
+	var aspect := view.x / maxf(1.0, view.y)
+	var cos_view := cos(minf(PI, atan(tan(deg_to_rad(camera.fov) * 0.5) * sqrt(1.0 + aspect * aspect)) + VIEW_MARGIN))
+	var far := max_distance * max_distance if max_distance > 0.0 else INF
 	# A few rays a frame: is the map between the camera and the hologram?
 	# (More a frame when there are many: a city's hundreds of icons each
-	# looked at about twice a second.)
-	for i in mini(maxi(RAYS_PER_FRAME, _order.size() / 30), _order.size()):
+	# looked at about twice a second.) Only for those in view.
+	var rays := mini(maxi(RAYS_PER_FRAME, _order.size() / 30), _order.size())
+	for i in mini(_order.size(), RAY_SCAN):
+		if rays <= 0:
+			break
 		_next = (_next + 1) % _order.size()
 		var tag: Dictionary = _tags[_order[_next]]
 		var pivot: Node3D = tag["pivot"]
-		if pivot.is_inside_tree():
-			tag["blocked"] = _blocked(raycast, eye, pivot.global_position)
+		if not pivot.is_inside_tree():
+			continue
+		var at := pivot.global_position
+		var to := at - eye
+		var distance_squared := to.length_squared()
+		if distance_squared > far or (distance_squared > 1.0 and to.dot(ahead) < sqrt(distance_squared) * cos_view):
+			continue
+		tag["blocked"] = _blocked(raycast, eye, at)
+		rays -= 1
 	var flicker := 0.85 + 0.15 * sin(_time * 23.0) * sin(_time * 7.0)
 	for id: int in _tags:
 		var tag: Dictionary = _tags[id]
@@ -127,6 +151,13 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		pivot.visible = bool(tag["alive"]) and parent != null and parent.visible
 		if not pivot.visible:
 			continue
+		var from_eye := pivot.global_position - eye
+		var away_squared := from_eye.length_squared()
+		if away_squared > far:
+			pivot.visible = false
+			continue
+		if away_squared > 1.0 and from_eye.dot(ahead) < sqrt(away_squared) * cos_view:
+			continue  # out of view: as it was (it's looked at again the frame it comes in)
 		tag["seen"] = move_toward(float(tag["seen"]), 0.0 if tag["blocked"] else 1.0, FADE * delta)
 		var seen := float(tag["seen"])
 		var color: Color

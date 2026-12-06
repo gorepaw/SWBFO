@@ -6,6 +6,7 @@ class_name HubUI
 extends Node
 
 const Settings = preload("res://ui/settings.gd")
+const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const WarTerminalScreen = preload("res://ui/war_terminal_screen.gd")
 const QuartermasterScreen = preload("res://ui/quartermaster_screen.gd")
 const InventoryScreen = preload("res://ui/inventory_screen.gd")
@@ -122,6 +123,7 @@ var _holograms: TeamTags      # holograms over the world's people and places (nu
 var model_top: Callable
 var _inv_client: Object  # the client the inventory last opened for (its vault page syncs from it)
 var _trainer_client: Object  # ...and the trainer screen (its Quests button opens the offers)
+var _trainer_entity := -1    # the trainer's person (-1: none): the Quests button talks to them again
 var _holograms_looked := false
 var _holo_anchors := {}       # place key -> Node3D standing where it is
 var _over_roofs := {}         # place key -> its hologram's height over a building's roof (cloning)
@@ -495,6 +497,7 @@ func try_open_terminal(client: Object) -> bool:
 					_trainer_screen.trainer_name = _trained_by
 					_trainer_screen.professions = _professions_of(str(service.get("detail", "")))
 					_trainer_client = client
+					_trainer_entity = int(person["entity"]) if not person.is_empty() else -1
 					var gives := not person.is_empty() and (bool(person.get("giver", false)) \
 							or _giver_state(client.get_quests(), _trained_by) != GIVER_DONE)
 					_trainer_screen.quests = "Quests" if gives else ""
@@ -674,9 +677,13 @@ func _professions_of(ids: String) -> Array:
 
 
 # The trainer screen's Quests button: the trainer's quests, as talking to a
-# giver who isn't a trainer opens them.
+# giver who isn't a trainer opens them. It talks to them again: the press
+# that opened the trainer screen was answered while it was open, and the
+# offers wait for a new answer (else "Asking..." for ever).
 func _open_trainer_quests() -> void:
 	if _trainer_client != null and _quest_screen != null:
+		if _trainer_entity >= 0:
+			_trainer_client.talk_to(_trainer_entity)
 		_await_offers(_trainer_client, _trained_by)
 		_offers_from_person = true
 
@@ -764,31 +771,39 @@ func toggle_map(client: Object) -> bool:
 
 # The hub's places for the map: shops (vendors, quartermasters), quest
 # givers (bright when they've work for you) and terminals (missions, the war
-# terminal), and workbenches.
-func map_places(client: Object) -> Array:
+# terminal), and workbenches. With a `reach`, only those within it (m) of
+# `near` (game x z); without `quests_too`, no quest givers or mission
+# terminals (the radar lists its own).
+func map_places(client: Object, near := Vector2.ZERO, reach := 0.0, quests_too := true) -> Array:
 	var out: Array = []
-	for v: Dictionary in client.get_vendors():
-		if str(v["kind"]) == "travel_offworld":
-			continue  # another planet's starport (Stage 13)
+	var far := func(at: Vector3) -> bool:
+		return reach > 0.0 and Vector2(at.x, at.z).distance_squared_to(near) > reach * reach
+	for v: Dictionary in ClientLists.of(client, &"get_vendors"):
+		if str(v["kind"]) == "travel_offworld" or far.call(v["position"]):
+			continue  # another planet's starport (Stage 13), or out of reach
 		if is_shop(str(v["kind"])):
 			out.append({"position": v["position"], "name": str(v["name"]), "kind": "shop", "color": WorldMapScreen.SHOP})
 		else:
 			out.append({"position": v["position"], "name": str(v["name"]), "kind": "service", "color": WorldMapScreen.TERMINAL})
-	for q: Dictionary in client.get_quartermasters():
-		out.append({"position": q["position"], "name": str(q["name"]), "kind": "shop", "color": WorldMapScreen.SHOP})
-	var quests: Dictionary = client.get_quests()
-	for npc: Dictionary in client.get_quest_npcs():
-		if bool(npc.get("giver", false)):
+	for q: Dictionary in ClientLists.of(client, &"get_quartermasters"):
+		if not far.call(q["position"]):
+			out.append({"position": q["position"], "name": str(q["name"]), "kind": "shop", "color": WorldMapScreen.SHOP})
+	var quests: Dictionary = client.get_quests() if quests_too else {}
+	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs") if quests_too else []:
+		if bool(npc.get("giver", false)) and not far.call(npc["position"]):
 			var state := _giver_state(quests, str(npc["name"]))
 			if state != GIVER_DONE:
 				var c := _giver_color(quests, str(npc["name"]), state, WorldMapScreen.QUEST)
 				out.append({"position": npc["position"], "name": str(npc["name"]), "kind": "quest", "color": c})
-	for wb: Dictionary in client.get_workbenches():
-		out.append({"position": wb["position"], "name": str(wb["name"]), "kind": "craft", "color": WorldMapScreen.CRAFT})
-	for r: Dictionary in client.get_recruiters():
-		out.append({"position": r["position"], "name": str(r["name"]), "kind": "battle", "color": WorldMapScreen.BATTLE})
-	for t: Dictionary in client.get_mission_terminals():
-		out.append({"position": t["position"], "name": str(t["name"]), "kind": "terminal", "color": _mission_terminal_color(str(t.get("kind", "general")))})
+	for wb: Dictionary in ClientLists.of(client, &"get_workbenches"):
+		if not far.call(wb["position"]):
+			out.append({"position": wb["position"], "name": str(wb["name"]), "kind": "craft", "color": WorldMapScreen.CRAFT})
+	for r: Dictionary in ClientLists.of(client, &"get_recruiters"):
+		if not far.call(r["position"]):
+			out.append({"position": r["position"], "name": str(r["name"]), "kind": "battle", "color": WorldMapScreen.BATTLE})
+	for t: Dictionary in ClientLists.of(client, &"get_mission_terminals") if quests_too else []:
+		if not far.call(t["position"]):
+			out.append({"position": t["position"], "name": str(t["name"]), "kind": "terminal", "color": _mission_terminal_color(str(t.get("kind", "general")))})
 	return out
 
 
@@ -919,6 +934,13 @@ func clear_recruiters() -> void:
 		if r is Node and is_instance_valid(r):
 			(r as Node).queue_free()
 	_target_nodes.clear()
+	# (Another world's places: what was near, on the radar and wearing a
+	# hologram is looked through again at once.)
+	_near.clear()
+	_near_until = 0
+	_radar = []
+	_radar_until = 0
+	_holo_wait = 0.0
 
 
 func on_world_arrived() -> void:
@@ -1007,13 +1029,45 @@ static func _same_spot(a: Dictionary, b: Dictionary) -> bool:
 	return Vector2(pa.x - pb.x, pa.z - pb.z).length() < 1.5
 
 
+# What of one of the client's lists of places stands near enough to be in
+# reach (a planet's has every town's, hundreds; what's used is a few meters
+# off): within NEAR_REACH m of us and its own radius, picked again once we've
+# moved NEAR_MOVE m or NEAR_SECONDS have gone by. Read, not changed.
+const NEAR_REACH := 60.0
+const NEAR_MOVE := 10.0
+const NEAR_SECONDS := 0.5
+var _near := {}              # the getter's name -> its list's entries near _near_at
+var _near_at := Vector3.INF
+var _near_until := 0         # ms (Time.get_ticks_msec)
+
+
+func _near_list(client: Object, getter: StringName) -> Array:
+	var own: Vector3 = client.get_presented()["position"]
+	var now := Time.get_ticks_msec()
+	if now >= _near_until or own.distance_squared_to(_near_at) > NEAR_MOVE * NEAR_MOVE:
+		_near.clear()
+		_near_at = own
+		_near_until = now + int(NEAR_SECONDS * 1000.0)
+	var near: Variant = _near.get(getter)
+	if near == null:
+		var found: Array = []
+		for entry: Dictionary in ClientLists.of(client, getter):
+			var at: Vector3 = entry["position"]
+			var reach := NEAR_REACH + float(entry.get("radius", 0.0))
+			if Vector2(at.x - _near_at.x, at.z - _near_at.z).length_squared() <= reach * reach:
+				found.append(entry)
+		_near[getter] = found
+		near = found
+	return near
+
+
 func at_recruiter(client: Object) -> Dictionary:
 	if client == null or not client.is_spawned():
 		return {}
 	var position: Vector3 = client.get_presented()["position"]
 	var best := {}
 	var best_cost := INF
-	for recruiter: Dictionary in client.get_recruiters():
+	for recruiter: Dictionary in _near_list(client, &"get_recruiters"):
 		var at: Vector3 = recruiter["position"]
 		if Vector2(position.x - at.x, position.z - at.z).length() <= float(recruiter["radius"]):
 			var cost := _aim_cost(client, at)
@@ -1029,7 +1083,7 @@ func at_quartermaster(client: Object) -> Dictionary:
 	var position: Vector3 = client.get_presented()["position"]
 	var best := {}
 	var best_cost := INF
-	for qm: Dictionary in client.get_quartermasters():
+	for qm: Dictionary in _near_list(client, &"get_quartermasters"):
 		var at: Vector3 = qm["position"]
 		if Vector2(position.x - at.x, position.z - at.z).length() <= float(qm["radius"]):
 			var cost := _aim_cost(client, at)
@@ -1045,7 +1099,7 @@ func at_vendor(client: Object) -> Dictionary:
 	var position: Vector3 = client.get_presented()["position"]
 	var best: Dictionary = {}
 	var best_d := INF
-	for v: Dictionary in client.get_vendors():
+	for v: Dictionary in _near_list(client, &"get_vendors"):
 		if not is_shop(str(v["kind"])):
 			continue
 		var at: Vector3 = v["position"]
@@ -1069,7 +1123,7 @@ func at_service(client: Object) -> Dictionary:
 	var position: Vector3 = client.get_presented()["position"]
 	var best: Dictionary = {}
 	var best_d := INF
-	for v: Dictionary in client.get_vendors():
+	for v: Dictionary in _near_list(client, &"get_vendors"):
 		if is_shop(str(v["kind"])) or str(v["kind"]) == "travel_offworld":
 			continue  # (another planet's starport: not here)
 		var at: Vector3 = v["position"]
@@ -1086,7 +1140,7 @@ func at_workbench(client: Object) -> Dictionary:
 	var position: Vector3 = client.get_presented()["position"]
 	var best: Dictionary = {}
 	var best_d := INF
-	for wb: Dictionary in client.get_workbenches():
+	for wb: Dictionary in _near_list(client, &"get_workbenches"):
 		var at: Vector3 = wb["position"]
 		var d := Vector2(position.x - at.x, position.z - at.z).length()
 		if d <= float(wb["radius"]) and _aim_cost(client, at) < best_d:  # the one aimed at, where stations stand together
@@ -1102,7 +1156,7 @@ func at_quest_npc(client: Object) -> Dictionary:
 	var position: Vector3 = client.get_presented()["position"]
 	var best := {}
 	var best_cost := INF
-	for npc: Dictionary in client.get_quest_npcs():
+	for npc: Dictionary in _near_list(client, &"get_quest_npcs"):
 		var at: Vector3 = npc["position"]
 		var d := Vector2(position.x - at.x, position.z - at.z).length()
 		if d <= TALK_REACH and _aim_cost(client, at) < best_cost:
@@ -1144,7 +1198,7 @@ func at_apply_target(client: Object) -> Dictionary:
 	if client == null or not client.is_spawned():
 		return {}
 	var own: Vector3 = client.get_presented()["position"]
-	var remotes: Array = client.get_remotes()
+	var remotes: Array = ClientLists.of(client, &"get_remotes")
 	var best := {}
 	var best_d := INF  # (the least aim cost, in talking reach)
 	for q: Dictionary in client.get_quests().get("active", []):
@@ -1155,7 +1209,7 @@ func at_apply_target(client: Object) -> Dictionary:
 		var names: PackedStringArray = q.get("targets", PackedStringArray())
 		var candidates: Array = []  # [entity, name, position]
 		if person != "":
-			for npc: Dictionary in client.get_quest_npcs():
+			for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
 				if str(npc["name"]) != person:
 					continue
 				var at: Vector3 = npc["position"]
@@ -1209,7 +1263,7 @@ func at_mission_terminal(client: Object) -> Dictionary:
 	var position: Vector3 = client.get_presented()["position"]
 	var best := {}
 	var best_cost := INF
-	for t: Dictionary in client.get_mission_terminals():
+	for t: Dictionary in _near_list(client, &"get_mission_terminals"):
 		var at: Vector3 = t["position"]
 		if Vector2(position.x - at.x, position.z - at.z).length() <= float(t["radius"]):
 			var cost := _aim_cost(client, at)
@@ -1293,10 +1347,35 @@ func tracked_quest(client: Object) -> Dictionary:
 # What the radar shows for quests: the tracked step's place (on the rim when
 # it's further than the radar reaches), the other quests' dimmer, and the
 # quest givers, mission terminals and the map's other places near by.
+#
+# Only what's within RADAR_REACH of us (the radar's own reach and a margin:
+# it draws nothing further but the waypoints, and a planet has hundreds of
+# places), listed again once we've moved RADAR_MOVE m or RADAR_SECONDS have
+# gone by, not every frame. Read, not changed.
+const RADAR_REACH := 320.0   # m (BattleUI.HUB_MAP_RANGE is 250)
+const RADAR_MOVE := 15.0
+const RADAR_SECONDS := 0.25
+var _radar: Array = []
+var _radar_at := Vector3.INF
+var _radar_until := 0        # ms (Time.get_ticks_msec)
+
+
 func radar_markers(client: Object) -> Array:
+	if client == null or not client.is_spawned() or ClientLists.of(client, &"get_recruiters").is_empty():
+		return []
+	var own: Vector3 = client.get_presented()["position"]
+	var now := Time.get_ticks_msec()
+	if now < _radar_until and own.distance_squared_to(_radar_at) <= RADAR_MOVE * RADAR_MOVE:
+		return _radar
+	_radar_at = own
+	_radar_until = now + int(RADAR_SECONDS * 1000.0)
+	_radar = _radar_markers_near(client, Vector2(own.x, own.z))
+	return _radar
+
+
+func _radar_markers_near(client: Object, own: Vector2) -> Array:
 	var out: Array = []
-	if client == null or not client.is_spawned() or client.get_recruiters().is_empty():
-		return out
+	var reach := RADAR_REACH * RADAR_REACH
 	for q: Dictionary in client.get_quests().get("active", []):
 		if not q.has("waypoint"):
 			continue
@@ -1305,21 +1384,22 @@ func radar_markers(client: Object) -> Array:
 		out.append({"position": Vector2(at.x, at.z), "kind": "waypoint", "icon": "hud_objective_icon",
 				"color": Color(GIVER_COLOR, 1.0 if tracked else 0.45)})
 	var quests: Dictionary = client.get_quests()
-	for npc: Dictionary in client.get_quest_npcs():
-		if bool(npc.get("giver", false)):
-			var state := _giver_state(quests, str(npc["name"]))
-			if state != GIVER_DONE:
-				var at: Vector3 = npc["position"]
-				var c := _giver_color(quests, str(npc["name"]), state, GIVER_COLOR)
-				out.append({"position": Vector2(at.x, at.z), "kind": "giver", "color": c})
-	for t: Dictionary in client.get_mission_terminals():
+	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
+		var at: Vector3 = npc["position"]
+		if not bool(npc.get("giver", false)) or Vector2(at.x, at.z).distance_squared_to(own) > reach:
+			continue
+		var state := _giver_state(quests, str(npc["name"]))
+		if state != GIVER_DONE:
+			var c := _giver_color(quests, str(npc["name"]), state, GIVER_COLOR)
+			out.append({"position": Vector2(at.x, at.z), "kind": "giver", "color": c})
+	for t: Dictionary in ClientLists.of(client, &"get_mission_terminals"):
 		var at: Vector3 = t["position"]
+		if Vector2(at.x, at.z).distance_squared_to(own) > reach:
+			continue
 		out.append({"position": Vector2(at.x, at.z), "kind": "terminal", "color": _mission_terminal_color(str(t.get("kind", "general")))})
 	# The rest of the map's places (shops, services, workbenches, battle
 	# terminals), in the map's colors, so the radar shows every dot it does.
-	for place: Dictionary in map_places(client):
-		if str(place["kind"]) in ["quest", "terminal"]:
-			continue  # the givers and mission terminals, above
+	for place: Dictionary in map_places(client, own, RADAR_REACH, false):
 		var at: Vector3 = place["position"]
 		out.append({"position": Vector2(at.x, at.z), "kind": str(place["kind"]), "color": place["color"]})
 	return out
@@ -1450,12 +1530,12 @@ func _update_objective_markers(client: Object) -> void:
 	for m: Dictionary in client.get_field().get("marks", []):
 		field_marked[int(m["entity"])] = true
 	var seen := {}
-	for npc: Dictionary in client.get_quest_npcs():
+	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
 		if people.has(str(npc["name"])):
 			var key := "n%d" % int(npc["entity"])
 			seen[key] = true
 			_place_marker(key, full, 0.0012, GIVER_COLOR, (npc["position"] as Vector3) + Vector3.UP * (HOLO_HEIGHT + 0.85))
-	for r: Dictionary in client.get_remotes():
+	for r: Dictionary in ClientLists.of(client, &"get_remotes"):
 		var kind := int(r.get("actor_kind", 0))
 		if kind < 2 or not bool(r["alive"]) or (r["position"] as Vector3).distance_to(own) > MARKER_RANGE:
 			continue
@@ -1474,7 +1554,7 @@ func _update_objective_markers(client: Object) -> void:
 			_place_marker(key, full, 0.0009, RED_CHEVRON if fights else GIVER_COLOR, at + Vector3.UP * height)
 		else:
 			_place_marker(key, _single_chevron, 0.0012, RED_CHEVRON if fights else WHITE_CHEVRON, at + Vector3.UP * height)
-	for t: Dictionary in client.get_mission_terminals():
+	for t: Dictionary in ClientLists.of(client, &"get_mission_terminals"):
 		var at: Vector3 = t["position"]
 		if at.distance_to(own) <= MARKER_RANGE:
 			var key := "mt%d" % int(t["index"])
@@ -1705,6 +1785,7 @@ func _world_holograms() -> TeamTags:
 					"chest": "gen:chest", "star": "gen:star", "cross": "gen:cross", "clone": "gen:clone",
 					"wrench": "gen:wrench", "shuttle": "gen:shuttle", "fighter": "gen:fighter", "news": "gen:news"}})
 			if tags.available():
+				tags.max_distance = HOLO_MAX_DISTANCE
 				_holograms = tags
 			break
 	return _holograms
@@ -1743,13 +1824,35 @@ func forget_hologram(id: int) -> void:
 # crafting. A quest giver with work waiting for you later is grey; with none
 # left, they wear none. Then all the world's holograms turned, sized and
 # faded for the camera.
+#
+# Which places wear which (a planet's hundreds of them) is gone through
+# every HOLO_REFRESH s, not every frame: a place stays where it is, and a
+# giver's state changing shows a moment later. Turning, sizing and fading
+# them for the camera is each frame's.
+const HOLO_REFRESH := 0.25
+# m past which none is drawn: a place's, 3.5 m across at its largest, is a
+# pixel or so wide by then (another town's, kilometers off, were dots).
+const HOLO_MAX_DISTANCE := 2500.0
+var _holo_wait := 0.0
+
+
 func _update_place_holograms(client: Object, delta: float) -> void:
 	if _world_holograms() == null or _world_root == null:
 		return
+	_holo_wait -= delta
+	if _holo_wait <= 0.0:
+		_holo_wait = HOLO_REFRESH
+		_place_holograms(client)
+	var camera := _world_root.get_viewport().get_camera_3d()
+	if camera != null:
+		_holograms.update(camera, delta, client.raycast)
+
+
+func _place_holograms(client: Object) -> void:
 	var looks: PackedStringArray = client.get_looks()
 	var by_name := {}
 	var by_entity := {}
-	for r: Dictionary in client.get_remotes():
+	for r: Dictionary in ClientLists.of(client, &"get_remotes"):
 		var look := int(r.get("look", 0))
 		if look > 0 and look <= looks.size():
 			by_name[str(r["name"])] = looks[look - 1]
@@ -1760,12 +1863,14 @@ func _update_place_holograms(client: Object, delta: float) -> void:
 	var eye_camera := _world_root.get_viewport().get_camera_3d()
 	var eye: Vector3 = eye_camera.global_position if eye_camera != null else Vector3.ZERO
 	var indoors := eye_camera != null and float(client.raycast(eye, eye + Vector3.UP * 30.0)) >= 0.0
-	var vendors: Array = client.get_vendors()
+	# (None past where they're drawn: most of a planet's are in its other towns.)
+	var far := HOLO_MAX_DISTANCE * HOLO_MAX_DISTANCE if eye_camera != null else INF
+	var vendors: Array = ClientLists.of(client, &"get_vendors")
 	for vi in vendors.size():
 		var v: Dictionary = vendors[vi]
 		var kind := str(v.get("kind", ""))
-		if kind == "travel_offworld":
-			continue  # another planet's starport (Stage 13)
+		if kind == "travel_offworld" or (v["position"] as Vector3).distance_squared_to(eye) > far:
+			continue  # another planet's starport (Stage 13), or too far to see
 		if not is_shop(kind):
 			# A service point: a star (trainers, gambling, data_terminal), a holoprojector (newsnet), coins (the bank, bazaar),
 			# a shuttle (travel), a cross (clinics) or a ringed one, larger (cloning), in the terminals' blue.
@@ -1795,9 +1900,11 @@ func _update_place_holograms(client: Object, delta: float) -> void:
 		var side := side_of_template(str(by_name.get(str(v["name"]), "")))
 		var plain := "coins" if kind == "junk_dealer" else "chest"
 		_place_hologram("vendor:%d" % vi, v["position"], side if side != "neutral" else plain, SHOP_COLOR, seen)
-	var qms: Array = client.get_quartermasters()
+	var qms: Array = ClientLists.of(client, &"get_quartermasters")
 	for qi in qms.size():
 		var q: Dictionary = qms[qi]
+		if (q["position"] as Vector3).distance_squared_to(eye) > far:
+			continue
 		var faction := str(q.get("faction", ""))
 		var sym := "chest"
 		match faction:
@@ -1808,18 +1915,22 @@ func _update_place_holograms(client: Object, delta: float) -> void:
 		_place_hologram("qm:%d" % qi, q["position"], sym, SHOP_COLOR, seen)
 	for ri in _bare_recruiters.size():
 		var r: Dictionary = _bare_recruiters[ri]
+		if (r["position"] as Vector3).distance_squared_to(eye) > far:
+			continue
 		var rkey := "recruiter:%d" % ri
 		_place_hologram(rkey, r["position"], "fighter" if str(r.get("kind", "")) == "space" else "neutral",
 				TERMINAL_COLOR, seen, _height_over_prop(rkey, r["position"], HOLO_OVER_PROP, BARE_TERMINAL_HOLO_HEIGHT))
-	var wbs: Array = client.get_workbenches()
+	var wbs: Array = ClientLists.of(client, &"get_workbenches")
 	for wbi in wbs.size():
 		var wb: Dictionary = wbs[wbi]
+		if (wb["position"] as Vector3).distance_squared_to(eye) > far:
+			continue
 		var wkey := "workbench:%d" % wbi
 		_place_hologram(wkey, wb["position"], "wrench", CRAFT_COLOR, seen,
 				_height_over_prop(wkey, wb["position"], HOLO_OVER_PROP, STATION_HOLO_HEIGHT))
 	var quests: Dictionary = client.get_quests()
-	for npc: Dictionary in client.get_quest_npcs():
-		if bool(npc.get("giver", false)):
+	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
+		if bool(npc.get("giver", false)) and (npc["position"] as Vector3).distance_squared_to(eye) <= far:
 			var state := _giver_state(quests, str(npc["name"]))
 			if state == GIVER_DONE:
 				continue
@@ -1833,9 +1944,6 @@ func _update_place_holograms(client: Object, delta: float) -> void:
 			_holograms.forget(key.hash())
 			(_holo_anchors[key] as Node).queue_free()
 			_holo_anchors.erase(key)
-	var camera := _world_root.get_viewport().get_camera_3d()
-	if camera != null:
-		_holograms.update(camera, delta, client.raycast)
 
 
 # Whether a quest giver has a turn-in ready (GIVER_TURNIN), work for you now
@@ -1854,16 +1962,15 @@ func _giver_state(quests: Dictionary, giver: String) -> int:
 
 
 # A giver's marker color for its state: a turn-in's orange; work for you in
-# `ready` (a Getting Started giver's in its line's cyan); work later grey (a
-# Getting Started giver's a greyed cyan).
+# `ready` (a Getting Started giver's in its line's cyan); work later grey,
+# the same grey for every giver.
 func _giver_color(quests: Dictionary, giver: String, state: int, ready: Color) -> Color:
 	if state == GIVER_TURNIN:
 		return GIVER_TURNIN_COLOR
+	if state != GIVER_READY:
+		return GIVER_WAITING_COLOR
 	var line := str((quests.get("giver_lines", {}) as Dictionary).get(giver, ""))
-	if line == "starter":
-		var tint := QuestLines.tint_of(line)
-		return tint if state == GIVER_READY else GIVER_WAITING_COLOR.lerp(tint, 0.45)
-	return ready if state == GIVER_READY else GIVER_WAITING_COLOR
+	return QuestLines.tint_of(line) if line == "starter" else ready
 
 
 # A hologram's height over `at` to stand `margin` m over the top of the
@@ -2266,7 +2373,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 			_feed_hud.visible = false
 		return
 	add_recruiters(client, world)
-	var in_hub: bool = client.is_spawned() and not client.get_recruiters().is_empty() and client.get_match().is_empty()
+	var in_hub: bool = client.is_spawned() and not ClientLists.of(client, &"get_recruiters").is_empty() and client.get_match().is_empty()
 	if in_hub:
 		_update_targets(client, delta)
 		_update_corpse_markers(client)
@@ -2319,7 +2426,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	_sync_screen_data(client)
 
 	if _hub_hud == null or _terminal_screen == null:
-		if not client.get_recruiters().is_empty() and client.get_match().is_empty():
+		if not ClientLists.of(client, &"get_recruiters").is_empty() and client.get_match().is_empty():
 			_update_hub_text_hud(client, center_label, match_label)
 		return
 

@@ -345,8 +345,17 @@ static func doors_in(parent: Node) -> Array[Node3D]:
 	return doors
 
 
+# Shuts a door at once (one nobody's near enough to see move).
+static func shut_door(node: Node3D) -> void:
+	var door: Dictionary = node.get_meta("door")
+	if float(door["open"]) != 0.0:
+		door["open"] = 0.0
+		node.position = door["closed"]
+
+
 # Opens the doors someone is near (within a door's radius, a storey up or
-# down at most) and closes the rest, at their styles' speeds.
+# down at most) and closes the rest, at their styles' speeds. (The session
+# gives it only the doors near the player: a planet has hundreds.)
 static func update_doors(doors: Array[Node3D], people: Array[Vector3], delta: float) -> void:
 	for node in doors:
 		var door: Dictionary = node.get_meta("door")

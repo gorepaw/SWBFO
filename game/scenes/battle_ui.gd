@@ -6,6 +6,7 @@ extends Node
 
 const CENTER_FONT := "gamefont_large"  # the middle of the screen's messages ("Eliminated")
 const Bf2Hud = preload("res://ui/bf2_hud.gd")
+const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const ScopeOverlay = preload("res://ui/scope_overlay.gd")
@@ -228,6 +229,7 @@ func clear_posts() -> void:
 
 func on_world_arrived(battlefield: Dictionary) -> void:
 	clear_posts()
+	_places_until = 0  # (another world's places)
 	_battlefield = battlefield
 	_prev_post_owners.clear()
 	_prev_phase = ""
@@ -652,7 +654,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 		else:
 			_tactical_left = 0.0
 			_bf2_hud.tactical_recharge = -1.0
-		var candidates := _aim_candidates(client, team)
+		var candidates := _aim_candidates(client, team, camera)
 		var target := _aimed_at(client, camera, candidates)
 		_aimed = target
 		if target.is_empty() and _shot_time > 0.0:
@@ -933,7 +935,7 @@ func _update_minimap(client: Object, team: int, game: Dictionary) -> void:
 		var at := droid.global_position
 		_bf2_hud.map_markers.append({"position": Vector2(at.x, at.z), "kind": "droid", "color": Color.WHITE,
 				"icon": str((droid.get_meta("powerup") as Dictionary).get("map_texture", ""))})
-	for remote: Dictionary in client.get_remotes():
+	for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
 		if not bool(remote["alive"]):
 			continue
 		var friend: bool = team >= 0 and client.is_allied(team, int(remote["team"]))
@@ -975,16 +977,25 @@ func aimed_entity() -> int:
 # hostile, health, max_health}. Soldiers and players always; in the world
 # also its people (citizens, creatures, bandits), the practice targets, and
 # the workbenches and terminals.
-func _aim_candidates(client: Object, team: int) -> Array:
+#
+# Only those the reticle could be on (_can_aim: as _aimed_at will take them),
+# and who we last hit, wherever they've got to: a planet's every person and
+# place was listed here each frame, to be thrown out there.
+func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 	var out: Array = []
 	var in_world: bool = client.get_match().is_empty()
-	for remote: Dictionary in client.get_remotes():
+	var from := camera.global_position
+	var forward := -camera.global_basis.z
+	for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
 		if not bool(remote["alive"]):
 			continue
 		var person := int(remote.get("look", 0)) > 0
 		if person and (not in_world or str(remote.get("name", "")) == ""):
 			continue  # (a shop's keeper is named by their shop, below)
 		var kind := int(remote.get("actor_kind", 0))
+		if not _can_aim(from, forward, (remote["position"] as Vector3) + Vector3.UP * (0.7 if kind == 2 else 1.1), in_world) \
+				and not (_shot_time > 0.0 and _shot_target == "e%d" % int(remote["id"])):
+			continue
 		var friend: bool = not person and team >= 0 and client.is_allied(team, int(remote["team"]))
 		# A creature's, bandit's or lair's combat level, shown by its name (the open world's).
 		var level := int(remote.get("level", 0)) if in_world and kind in [2, 3, 5] else 0
@@ -1035,16 +1046,58 @@ func _aim_candidates(client: Object, team: int) -> Array:
 					"name": str(t["name"]) + ("  -  %d DPS" % roundi(dps) if dps > 0.5 else ""),
 					"at": (t["position"] as Vector3) + Vector3.UP * 1.0, "team": -1, "friend": false, "hostile": true,
 					"health": float(t["health"]), "max_health": float(t["max_health"])})
-		var givers: Array = client.get_quest_npcs().filter(func(npc: Dictionary) -> bool: return bool(npc.get("giver", false)))
-		for group: Array in [client.get_vendors(), client.get_quartermasters(), givers, client.get_workbenches(),
-				client.get_recruiters(), client.get_mission_terminals()]:
-			for place: Dictionary in group:
-				if str(place.get("kind", "")) == "travel_offworld":
-					continue  # another planet's starport (Stage 13)
-				out.append({"key": "p" + str(place["name"]) + str(place["position"]), "name": str(place["name"]),
-						"at": (place["position"] as Vector3) + Vector3.UP * 1.0, "team": -1, "friend": false,
+		for place: Dictionary in _places_in_range(client, from):
+			if _can_aim(from, forward, place["at"], true):
+				out.append({"key": place["key"], "name": place["name"], "at": place["at"], "team": -1, "friend": false,
 						"hostile": false, "health": 0.0, "max_health": 0.0})
 	return out
+
+
+# The world's places the reticle can name (shops, quartermasters, quest
+# givers, workbenches, terminals: {key, name, at}): of a planet's hundreds,
+# those within its range of `from` and PLACES_MOVE m more, picked again once
+# the camera has moved that far or PLACES_SECONDS have gone by.
+const PLACES_MOVE := 20.0
+const PLACES_SECONDS := 1.0
+var _places: Array = []
+var _places_at := Vector3.INF
+var _places_until := 0  # ms (Time.get_ticks_msec)
+
+
+func _places_in_range(client: Object, from: Vector3) -> Array:
+	var now := Time.get_ticks_msec()
+	if now < _places_until and from.distance_squared_to(_places_at) <= PLACES_MOVE * PLACES_MOVE:
+		return _places
+	_places = []
+	_places_at = from
+	_places_until = now + int(PLACES_SECONDS * 1000.0)
+	var reach := (TARGET_RANGE + PLACES_MOVE + 1.0) * (TARGET_RANGE + PLACES_MOVE + 1.0)
+	for getter: StringName in [&"get_vendors", &"get_quartermasters", &"get_quest_npcs", &"get_workbenches",
+			&"get_recruiters", &"get_mission_terminals"]:
+		for place: Dictionary in ClientLists.of(client, getter):
+			var at := (place["position"] as Vector3) + Vector3.UP * 1.0
+			if at.distance_squared_to(from) > reach:
+				continue
+			if getter == &"get_quest_npcs" and not bool(place.get("giver", false)):
+				continue  # (of the quests' people, their givers)
+			if str(place.get("kind", "")) == "travel_offworld":
+				continue  # another planet's starport (Stage 13)
+			_places.append({"key": "p" + str(place["name"]) + str(place["position"]), "name": str(place["name"]), "at": at})
+	return _places
+
+
+# Whether _aimed_at could take something at `at` with no range or margin of
+# its own (a person, a place): in TARGET_RANGE of the camera, and, in the
+# world, not so far off the reticle that nothing lets it in (there the widest
+# cone is a candidate's at half a meter, 1.2 radians, and one is taken within
+# its own cone, 0.6 / its distance, of the best so far; in a match a
+# vehicle's margin opens it all the way round).
+func _can_aim(from: Vector3, forward: Vector3, at: Vector3, in_world: bool) -> bool:
+	var to := at - from
+	var distance := to.length()
+	if distance > TARGET_RANGE or distance < 0.5:
+		return false
+	return not in_world or forward.angle_to(to) < 1.2 + 0.6 / distance
 
 
 # The candidate nearest the reticle, within its cone (wider up close), and
@@ -1563,7 +1616,7 @@ func _message_color(event: Dictionary, client: Object) -> Color:
 		if attacker == client.get_entity_id():
 			scorer = own_team
 		else:
-			for remote: Dictionary in client.get_remotes():
+			for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
 				if int(remote["id"]) == attacker:
 					scorer = int(remote["team"])
 	else:

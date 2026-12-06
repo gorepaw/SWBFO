@@ -8,6 +8,7 @@ const TerrainTool = preload("res://tools/render_terrain.gd")
 const CHUNK_CELLS := 128
 const HYSTERESIS := 64.0
 const UNLOAD_DISTANCE := 14500.0
+const RECHECK_DISTANCE := 8.0  # m the focus moves before the chunks are looked through again (well inside HYSTERESIS)
 
 # Each LOD: [max_distance, step, skirt_depth]
 const LOD_LEVELS := [
@@ -26,6 +27,7 @@ var _origin := Vector2.ZERO
 var _grid_chunks := 0
 var _chunks := {}  # Vector2i -> {"node": MeshInstance3D, "lod": int, "center": Vector2}
 var _last_focus := Vector2(INF, INF)
+var _settled := false  # nothing left to build for where the focus last was
 
 
 func setup(bake_prefix: String, meta: Dictionary) -> bool:
@@ -82,9 +84,11 @@ func update_focus(focus: Vector3, max_builds := 8) -> void:
 	if _terrain == null:
 		return
 	var focus_xz := Vector2(focus.x, focus.z)
-	if _last_focus.x != INF and focus_xz.distance_to(_last_focus) < 8.0 and _chunks.size() > 0:
-		# Still allow queued chunks to stream in when standing still
-		pass
+	# Every chunk is as its distance wants it, and the focus hasn't moved to
+	# speak of: nothing to look through (a planet is a thousand chunks, and
+	# this is asked every frame). Chunks still queued stream in standing still.
+	if _settled and _last_focus.x != INF and focus_xz.distance_to(_last_focus) < RECHECK_DISTANCE:
+		return
 	_last_focus = focus_xz
 
 	var to_unload: Array[Vector2i] = []
@@ -110,6 +114,7 @@ func update_focus(focus: Vector3, max_builds := 8) -> void:
 			if want_lod >= 0 and want_lod != cur_lod:
 				pending.append({"key": key, "lod": want_lod, "center": center, "dist": dist})
 
+	_settled = pending.size() <= max_builds  # (what's left is built below)
 	if pending.is_empty():
 		return
 	pending.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["dist"]) < float(b["dist"]))

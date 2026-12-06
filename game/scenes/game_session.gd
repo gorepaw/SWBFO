@@ -20,6 +20,7 @@ const Weather = preload("res://rendering/weather.gd")  # Stage 11: rain, sand, s
 const Lighting = preload("res://rendering/lighting.gd")  # shadows, occlusion, haze (docs/LIGHTING.md)
 const SwgCity = preload("res://rendering/swg_city.gd")
 const SwgWater = preload("res://rendering/swg_water.gd")
+const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const NATIVES_TEAM := 2  # a battlefield's natives (core::natives_team)
 const Soldier = preload("res://rendering/soldier.gd")
 const PlayerAppearance = preload("res://rendering/player_appearance.gd")
@@ -171,6 +172,18 @@ var _buildings: Array = []
 var _terrain3d := false
 var _doors: Array[Node3D] = []
 var _buildings_with_rooms: Array[Node3D] = []  # (their outsides hidden while the camera's in a room)
+# A planet's every town is placed at once (hundreds of doors, a hundred and
+# more buildings with rooms): each frame looks only at those near us, picked
+# again every NEAR_REFRESH s from where they all stand.
+const NEAR_REFRESH := 0.25
+const DOOR_REACH := 90.0     # m from us a door still opens for whoever's at it
+const ROOMS_MARGIN := 40.0   # m past a building's rooms' reach it's looked at from
+var _door_spots := PackedVector3Array()   # where each of _doors stands, closed
+var _room_spots := PackedVector3Array()   # where each of _buildings_with_rooms stands
+var _room_reaches := PackedFloat32Array() # and how far its rooms reach from there
+var _near_doors: Array[Node3D] = []
+var _near_rooms: Array[Node3D] = []
+var _near_wait := 0.0
 var _indoors := false  # the camera in one of their rooms (no weather in its air)
 var _people := {}
 var _people_colors := {}
@@ -431,6 +444,7 @@ func step_frame(delta: float) -> void:
 	if _bot != "conquest":
 		_client.set_input(_controls())
 	_client.update()
+	ClientLists.next_step()
 	if _client.get_generation() != _generation:
 		_generation = _client.get_generation()
 		_last_own_position = Vector3.INF  # another world: not a jump in this one
@@ -479,7 +493,7 @@ func step_frame(delta: float) -> void:
 		var shown := {_client.get_entity_id(): {"position": own["position"], "yaw": float(own["yaw"]),
 				"pitch": float(own.get("pitch", 0.0)), "roll": float(own.get("roll", 0.0)),
 				"aim_yaw": float(own.get("roll_yaw", 0.0))}}
-		for remote: Dictionary in _client.get_remotes():
+		for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 			shown[int(remote["id"])] = {"position": remote["position"], "yaw": float(remote["yaw"]),
 					"pitch": float(remote.get("pitch", 0.0)), "roll": float(remote.get("roll", 0.0)),
 					"aim_yaw": float(remote.get("roll_yaw", 0.0))}
@@ -516,14 +530,19 @@ func step_frame(delta: float) -> void:
 		_update_events()
 		_update_own_audio(own, game)
 		_battle_ui.update_match_audio(game, own)
-		if not _doors.is_empty():
-			var people: Array[Vector3] = [own["position"]]
-			for remote: Dictionary in _client.get_remotes():
-				if bool(remote["alive"]):
+		_near_wait -= delta
+		if _near_wait <= 0.0:
+			_near_wait = NEAR_REFRESH
+			_pick_near(own_position)
+		if not _near_doors.is_empty():
+			var people: Array[Vector3] = [own_position]
+			var reach := (DOOR_REACH + 15.0) * (DOOR_REACH + 15.0)
+			for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
+				if bool(remote["alive"]) and (remote["position"] as Vector3).distance_squared_to(own_position) <= reach:
 					people.append(remote["position"])
-			SwgCity.update_doors(_doors, people, delta)
-		_indoors = not _buildings_with_rooms.is_empty() \
-				and SwgBuilding.update_exteriors(_buildings_with_rooms, _camera.global_position)
+			SwgCity.update_doors(_near_doors, people, delta)
+		_indoors = not _near_rooms.is_empty() \
+				and SwgBuilding.update_exteriors(_near_rooms, _camera.global_position)
 
 	_battle_ui.hub_markers = _hub_ui.radar_markers(_client) if _hub_ui != null else []
 	_battle_ui.hub_ui_ref = _hub_ui
@@ -1314,7 +1333,7 @@ func _ensure_character_appearance(character: Dictionary, state: Dictionary, is_o
 
 func _update_remotes(own_team: int) -> void:
 	var seen := {}
-	for remote: Dictionary in _client.get_remotes():
+	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		var id: int = remote["id"]
 		seen[id] = true
 		if int(remote.get("look", 0)) > 0:
@@ -1620,7 +1639,7 @@ func _with_action(state: Dictionary, entity_id: int) -> Dictionary:
 # Every character's feet (yours, everyone sent): entity -> position.
 func _entity_positions() -> Dictionary:
 	var out := {}
-	for r: Dictionary in _client.get_remotes():
+	for r: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		out[int(r["id"])] = r["position"]
 	if _client.is_spawned():
 		out[_client.get_entity_id()] = _client.get_presented()["position"]
@@ -2279,6 +2298,34 @@ func _add_terrain(bake: String, meta: Dictionary, use_terrain3d: bool) -> void:
 	_world.add_child(mesh)
 
 
+# The doors near enough to open for someone we could see (us at `at`), and the
+# buildings whose rooms the camera could be in: the only ones each frame looks
+# at. A door left behind shuts; a building left behind is drawn whole again.
+func _pick_near(at: Vector3) -> void:
+	var doors: Array[Node3D] = []
+	var reach := DOOR_REACH * DOOR_REACH
+	for i in _door_spots.size():
+		if _door_spots[i].distance_squared_to(at) <= reach and is_instance_valid(_doors[i]):
+			doors.append(_doors[i])
+	for door in _near_doors:
+		if is_instance_valid(door) and not doors.has(door):
+			SwgCity.shut_door(door)
+	_near_doors = doors
+	var eye := _camera.global_position if _camera != null else at
+	var rooms: Array[Node3D] = []
+	for i in _room_spots.size():
+		var far := _room_reaches[i] + ROOMS_MARGIN
+		if _room_spots[i].distance_squared_to(eye) <= far * far and is_instance_valid(_buildings_with_rooms[i]):
+			rooms.append(_buildings_with_rooms[i])
+	var left: Array[Node3D] = []
+	for building in _near_rooms:
+		if is_instance_valid(building) and not rooms.has(building):
+			left.append(building)
+	if not left.is_empty():
+		SwgBuilding.update_exteriors(left, Vector3(1e12, 1e12, 1e12))  # (from nowhere near: outside)
+	_near_rooms = rooms
+
+
 # A planet's sky and haze where it isn't Tatooine's: hubs/<bake name>_look.ini
 # ([look]: the sky shader's colors, zenith_color, mid_sky_color,
 # horizon_color, ground_color, sun_a_color and sun_b_color, black for a
@@ -2329,6 +2376,17 @@ func _build_world(bake: String) -> bool:
 			if not _add_building(building[0], building[1], building[2]):
 				return false
 	_buildings_with_rooms = SwgBuilding.with_rooms(_world)
+	_door_spots = PackedVector3Array()
+	for door in _doors:
+		_door_spots.append(door.position)
+	_room_spots = PackedVector3Array()
+	_room_reaches = PackedFloat32Array()
+	for building in _buildings_with_rooms:
+		_room_spots.append(building.position)
+		_room_reaches.append(float(building.get_meta(SwgBuilding.ROOMS_REACH, 1e9)))
+	_near_doors = []
+	_near_rooms = []
+	_near_wait = 0.0
 	if _battle_ui != null:  # (the first world's are passed on when it's made)
 		_battle_ui.set_structures(_world.get_meta(SwgCity.FOOTPRINTS, []))
 

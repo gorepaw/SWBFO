@@ -17,6 +17,7 @@ class_name SpecialistUI
 extends Node
 
 const AbilityBar = preload("res://ui/ability_bar.gd")
+const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const DatapadScreen = preload("res://ui/datapad_screen.gd")
 const BazaarScreen = preload("res://ui/bazaar_screen.gd")
 const FieldEffectsScript = preload("res://rendering/field_effects.gd")
@@ -226,7 +227,7 @@ func _positions(client: Object) -> Dictionary:
 		out[client.get_entity_id()] = own["position"]
 	var looks: PackedStringArray = client.get_looks()
 	var heights := {}
-	for r: Dictionary in client.get_remotes():
+	for r: Dictionary in ClientLists.of(client, &"get_remotes"):
 		out[int(r["id"])] = r["position"]
 		# Companions' tags sit over their heads: a bantha's 2.8 m, an R2's 1 m.
 		var look := int(r.get("look", 0))
@@ -299,7 +300,7 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 	var companion := {}
 	var pet := int(_spec.get("companion_entity", 0))
 	if pet != 0:
-		for r: Dictionary in client.get_remotes():
+		for r: Dictionary in ClientLists.of(client, &"get_remotes"):
 			if int(r["id"]) == pet:
 				var name := ""
 				for c: Dictionary in _spec.get("companions", []):
