@@ -547,7 +547,7 @@ CraftingBook::SalvageResult CraftingBook::salvage_yield(const ItemDef& def, int 
     if (chosen != nullptr) {
         res.materials.push_back({chosen->id, qty});
     }
-    res.xp = def.kind == ItemKind::junk ? 18 : 35;
+    res.xp = def.kind == ItemKind::junk ? 5 : 9;
     return res;
 }
 
