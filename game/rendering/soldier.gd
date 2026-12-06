@@ -898,6 +898,7 @@ func pose(state: Dictionary, delta: float) -> void:
 	if ride != _ride_clip:
 		_set_ride(ride)
 	if _ride_clip != &"":
+		_hold_dummyroot()
 		_seat_hips()
 		return
 	var rolling := float(state.get("roll", 0.0)) > 0.0
@@ -1091,6 +1092,20 @@ func _set_ride(clip: StringName) -> void:
 		if _tree != null:
 			_tree.active = true
 	_ride_clip = &""
+
+
+# A Battlefront body's own ride poses (a bot's soldier suit: the "override:"
+# bodies) also move its dummyroot, the whole body, from where the game put
+# it on the vehicle: Hoth's dish cannon's 1.34 m, the minigun's 0.87 m. The
+# hardpoint is already where the gunner stands, so a bot posed a metre off
+# its dish; Galaxies bodies' copies of the poses have no dummyroot and sat
+# right. Held at its rest, it sits where they do.
+func _hold_dummyroot() -> void:
+	if _skeleton == null:
+		return
+	var bone := _skeleton.find_bone("dummyroot")
+	if bone >= 0:
+		_skeleton.set_bone_pose_position(bone, _skeleton.get_bone_rest(bone).origin)
 
 
 # The ride pose's lift of the hips to the seat is in the model's own size,
