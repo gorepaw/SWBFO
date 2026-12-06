@@ -131,7 +131,28 @@ struct QuestReward {
     // RSF's badges; never lowers one).
     std::vector<std::pair<std::string, int64_t>> reputation;
     std::vector<std::pair<std::string, std::string>> ranks;
+    // A buff on completion (Buff =, repeated: "max_health * 1.05"; for
+    // BuffMinutes; called BuffName): Flowers for Shmi's Grace of Shmi.
+    std::vector<std::string> buff;
+    double buff_minutes = 0;
+    std::string buff_name;
 };
+
+// A standing a quest needs (Standing = <who> <tier or amount>, or one of
+// RequiresAny's): `key` as the character's standings name it (a playable
+// faction's "rebellion", a guild's "group:jabba", a town's "town:theed"),
+// at least `amount`.
+struct QuestStanding {
+    std::string key;
+    int64_t amount = 0;
+    friend bool operator==(const QuestStanding&, const QuestStanding&) = default;
+};
+// "jabba honored", "rebel 3000", "town:theed friendly" -> a QuestStanding;
+// nullopt if it isn't one.
+std::optional<QuestStanding> parse_quest_standing(std::string_view text);
+
+// A character's standings, as CharacterStore::list_reputation keeps them.
+using QuestStandings = std::map<std::string, int64_t>;
 
 inline constexpr int max_reward_choices = 8;
 
@@ -143,6 +164,13 @@ struct QuestDef {
     std::string done_text;  // shown on completion: a comm (a quest's), or with the notice (a mission's)
     std::string done_from;  // who says it (DoneFrom; else the last step's CommFrom, else the giver)
     std::vector<std::string> prerequisites;  // quests that must be completed first
+    // Standings it needs, all of them (Standing =, repeated).
+    std::vector<QuestStanding> standing;
+    // Alternatives, one of which must be met (RequiresAny = a, b): a quest
+    // completed, or a standing ("jabba honored"). Tracking the Head's: the
+    // theme park, or a pilot's Jabba standing.
+    std::vector<std::string> any_quests;
+    std::vector<QuestStanding> any_standing;
     // Quests it rules out, and that rule it out (both ways): once one of them
     // is taken or done, this one isn't offered (a choice between branches).
     std::vector<std::string> excludes;
@@ -261,27 +289,41 @@ public:
     // Names of the people who give quests here (local quests').
     std::vector<std::string> givers() const;
     // What `giver` offers a character with this journal now.
-    std::vector<const QuestDef*> offered_by(std::string_view giver, const std::vector<QuestProgress>& journal) const;
+    std::vector<const QuestDef*> offered_by(std::string_view giver, const std::vector<QuestProgress>& journal,
+                                            const QuestStandings* standings = nullptr) const;
     // Why `giver` offers nothing now, for the player: the quest of theirs
     // they're already on, the quest to finish first (and whose it is), a
     // full journal, or that there's no more; "" when they do offer something.
-    std::string why_none(std::string_view giver, const std::vector<QuestProgress>& journal) const;
+    std::string why_none(std::string_view giver, const std::vector<QuestProgress>& journal,
+                         const QuestStandings* standings = nullptr) const;
     // What a mission terminal offers now: up to `count` destroy missions
     // between 300 m and 3 km out (from `from`, the terminal; else the hub's
     // origin), a different set every 10 minutes (`now` in seconds), never
     // one the character already has.
     std::vector<const QuestDef*> missions(double now, const std::vector<QuestProgress>& journal, size_t count = 6,
                                           const Vec3* from = nullptr) const;
-    bool can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal) const;
+    // `standings`: the character's, for quests that need one (none: every
+    // standing 0).
+    bool can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal,
+                    const QuestStandings* standings = nullptr) const;
     // Whether this journal could take it but for room: not taken, its
-    // prerequisites done, no quest taken ruling it out.
-    bool open_to(const QuestDef& def, const std::vector<QuestProgress>& journal) const;
+    // prerequisites done and standings met, no quest taken ruling it out.
+    bool open_to(const QuestDef& def, const std::vector<QuestProgress>& journal,
+                 const QuestStandings* standings = nullptr) const;
+    // Whether its prerequisites, standings and alternatives (RequiresAny) are met.
+    bool requirements_met(const QuestDef& def, const std::vector<QuestProgress>& journal,
+                          const QuestStandings* standings) const;
+    // What standings are called, for why_none ("group:jabba" -> "Jabba the
+    // Hutt"); a key without a name is said as it is.
+    void set_standing_names(std::map<std::string, std::string> names) { standing_names_ = std::move(names); }
     // Whether `giver` has a quest this journal hasn't finished (not yet open to
     // them, or under way): the giver isn't done with them.
-    bool has_work_left(std::string_view giver, const std::vector<QuestProgress>& journal) const;
+    bool has_work_left(std::string_view giver, const std::vector<QuestProgress>& journal,
+                       const QuestStandings* standings = nullptr) const;
     // The questline of the work `giver` has left for this journal (as
     // has_work_left: the first such quest's line); "" if none or no line.
-    std::string giver_line(std::string_view giver, const std::vector<QuestProgress>& journal) const;
+    std::string giver_line(std::string_view giver, const std::vector<QuestProgress>& journal,
+                           const QuestStandings* standings = nullptr) const;
     // The names creatures and bandits go by that a kill target stands for (a
     // type id, a gang, "creature", "bandit" or "any"), for marking them.
     std::vector<std::string> target_names(std::string_view target) const;
@@ -358,6 +400,7 @@ private:
     const WorldSpawns* spawns_ = nullptr;
     Vec3 origin_;
     std::vector<std::pair<std::string, Vec3>> towns_;  // Stage 13
+    std::map<std::string, std::string> standing_names_;
     mutable std::map<std::string, QuestDef, std::less<>> missions_;  // built on demand
 };
 

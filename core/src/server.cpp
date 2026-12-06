@@ -6,6 +6,7 @@
 #include <cmath>
 #include <format>
 #include <numbers>
+#include <set>
 #include <sstream>
 
 #include "swbfo/core/net/bytes.h"
@@ -1064,8 +1065,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             keep_weapon(clean.primary_id, "primary");
             keep_weapon(clean.sidearm_id, "sidearm");
             keep_weapon(clean.secondary_id, "secondary");
+            std::set<uint64_t> worn;  // (one ring can't be on both hands)
             for (auto it = clean.gear_ids.begin(); it != clean.gear_ids.end();) {
-                if (!owns(it->second) || !fits(it->second, it->first, false)) {
+                if (!owns(it->second) || !fits(it->second, it->first, false) || !worn.insert(it->second).second) {
                     it = clean.gear_ids.erase(it);
                 } else {
                     ++it;
@@ -1357,7 +1359,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                         client->last_sync_tick = 0;
                         notify(client->entity, std::format("Used {} (+{} HP{})", def->display_name,
                                                            int(std::round(client->health - before)),
-                                                           is_meal(*def) ? ", Well Fed" : ""));
+                                                           !is_meal(*def)        ? std::string()
+                                                           : def->buff_id.empty() ? std::string(", Well Fed")
+                                                                                  : ", " + def->display_name));
                         quest_event(*client, "eat", def->id + (is_meal(*def) ? ",meal" : ""));
                     }
                 }

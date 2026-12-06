@@ -27,7 +27,40 @@ bool same_name(std::string_view a, std::string_view b) {
            });
 }
 
+// A playable faction's name for its standing ("rebellion" -> "Rebel
+// Alliance"); "" if it isn't one.
+std::string faction_standing_name(std::string_view id) {
+    const std::string faction = normalize_faction(id);
+    if (faction == "rebellion") return "Rebel Alliance";
+    if (faction == "empire") return "Galactic Empire";
+    if (faction == "republic") return "Republic";
+    if (faction == "separatists") return "Separatists";
+    return {};
+}
+
 } // namespace
+
+std::vector<std::string> GameServer::reward_standing_lines(const QuestReward& reward) const {
+    std::vector<std::string> out;
+    for (const auto& [id, amount] : reward.reputation) {
+        std::string name = faction_standing_name(id);
+        if (name.empty()) {
+            const ReputationGroup* group = config_.catalog ? config_.catalog->group(id) : nullptr;
+            name = group ? group->name : id;
+        }
+        out.push_back(std::format("+{} {} standing", amount, name));
+    }
+    for (const auto& [id, rank] : reward.ranks) {
+        const ReputationGroup* group = config_.catalog ? config_.catalog->group(id) : nullptr;
+        out.push_back(std::format("Rank: {} ({})", rank, group ? group->name : id));
+    }
+    if (!reward.buff.empty()) {
+        const int minutes = int(std::lround(reward.buff_minutes));
+        out.push_back(minutes >= 60 && minutes % 60 == 0 ? std::format("{} ({} h)", reward.buff_name, minutes / 60)
+                                                         : std::format("{} ({} min)", reward.buff_name, minutes));
+    }
+    return out;
+}
 
 void GameServer::set_quests(const QuestBook* book, std::vector<net::QuestNpc> npcs,
                             std::vector<net::MissionTerminal> terminals) {
@@ -160,7 +193,30 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             route_xp(client, def->reward.experience, def->mission);  // (a quest isn't paced; a mission is)
             client.faction_points += int64_t(std::llround(double(def->reward.faction_points) * client.stats.faction_gain));
             save_economy(client);
-            grant_group_rewards(client, def->reward);
+            {
+                // Standing with a playable faction (the Legacy's Rebel and
+                // Imperial faction points) here; guild factions' and ranks there.
+                QuestReward groups = def->reward;
+                std::erase_if(groups.reputation, [&](const auto& entry) {
+                    const std::string name = faction_standing_name(entry.first);
+                    if (name.empty()) return false;
+                    earn_reputation(client, normalize_faction(entry.first), name, entry.second);
+                    return true;
+                });
+                grant_group_rewards(client, groups);
+            }
+            if (!def->reward.buff.empty()) {
+                // A quest's blessing (Flowers for Shmi's Grace of Shmi).
+                TimedEffect blessing;
+                blessing.id = "quest:" + def->id;
+                blessing.name = def->reward.buff_name;
+                blessing.remaining = blessing.duration = def->reward.buff_minutes * 60.0;
+                for (const std::string& text : def->reward.buff) {
+                    blessing.modifiers.push_back(parse_stat_modifier(text, def->id));
+                }
+                give_effect(client, std::move(blessing));
+                notes.push_back("You feel " + def->reward.buff_name);
+            }
             // City reputation: with the giver's town (a mission's: its target's).
             {
                 std::optional<Vec3> from;
@@ -229,8 +285,8 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                     continue;
                 }
                 // A Next for the other side (or already taken) passes quietly.
-                if (!quest_book_->open_to(*next, client.quests)) continue;
-                if (!quest_book_->can_accept(*next, client.quests)) {
+                if (!quest_book_->open_to(*next, client.quests, &client.reputation)) continue;
+                if (!quest_book_->can_accept(*next, client.quests, &client.reputation)) {
                     notify(client.entity, std::format("Make room in your journal to take on {}", next->title));
                     continue;
                 }
@@ -382,6 +438,13 @@ bool GameServer::quest_battle(const std::string& name, bool space, bool won) {
             if (quest_book_ != nullptr && !client.quests.empty()) {
                 apply_quests(client, quest_book_->on_battle(client.quests, space, won));
             }
+            if (space && !space_standing_group_.empty() && config_.catalog != nullptr) {
+                // A pilot's work for the planet's power (Tatooine's: Jabba's).
+                if (const ReputationGroup* group = config_.catalog->group(space_standing_group_)) {
+                    earn_reputation(client, group_reputation_key(group->id), group->name,
+                                    won ? space_standing_win_ : space_standing_loss_);
+                }
+            }
             return true;
         }
     }
@@ -491,13 +554,14 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         apply_quests(client, std::move(talk_fx));
         if (npc->giver) {
             client.offers.clear();
-            for (const QuestDef* def : quest_book_->offered_by(npc->name, client.quests)) {
+            for (const QuestDef* def : quest_book_->offered_by(npc->name, client.quests, &client.reputation)) {
                 client.offers.push_back(def->id);
             }
             client.offer_source = npc->name;
             client.offer_note = client.offers.empty()
                                     ? (completed_here ? std::string("__completed__")
-                                                      : quest_book_->why_none(npc->name, client.quests))
+                                                      : quest_book_->why_none(npc->name, client.quests,
+                                                                              &client.reputation))
                                     : "";
             ++client.offer_serial;
             ++client.quest_rev;
@@ -534,7 +598,7 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
             break;
         }
         const QuestDef* def = quest_book_->find(request.quest_id);
-        if (def == nullptr || !quest_book_->can_accept(*def, client.quests)) {
+        if (def == nullptr || !quest_book_->can_accept(*def, client.quests, &client.reputation)) {
             notify(client.entity, def && def->mission ? std::format("You can take at most {} missions at a time",
                                                                     max_active_missions)
                                                       : "You can't take that quest now");
@@ -687,6 +751,7 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
     info.faction_points = def.reward.faction_points;
     info.items = def.reward.items;
     info.choices = def.reward.choices;
+    info.standing = reward_standing_lines(def.reward);
     const size_t current = progress ? size_t(std::clamp(progress->step, 0, int(def.steps.size()) - 1)) : 0;
     const size_t shown = progress ? current + 1 : def.steps.size();
     for (size_t i = 0; i < shown && i < def.steps.size(); ++i) {
@@ -848,7 +913,7 @@ void GameServer::send_quest_sync(Client& client) {
         const int level = combat_level_of(client);
         for (const std::string& giver : quest_book_->givers()) {
             // Work worth doing now; work that's too easy for you is as good as none for now.
-            const auto offered = quest_book_->offered_by(giver, client.quests);
+            const auto offered = quest_book_->offered_by(giver, client.quests, &client.reputation);
             const bool worth = std::any_of(offered.begin(), offered.end(), [&](const QuestDef* def) {
                 return def->level + quest_trivial_gap > level;
             });

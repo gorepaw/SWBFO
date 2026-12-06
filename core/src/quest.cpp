@@ -10,6 +10,8 @@
 #include <stdexcept>
 
 #include "swbfo/core/ini.h"
+#include "swbfo/core/items.h"
+#include "swbfo/core/loadout.h"
 #include "swbfo/core/wildlife.h"
 
 namespace swbfo::core {
@@ -185,6 +187,34 @@ std::string normalize_planet(std::string_view name) {
     return out;
 }
 
+std::optional<QuestStanding> parse_quest_standing(std::string_view text) {
+    std::istringstream in{std::string(text)};
+    std::string who, level, extra;
+    if (!(in >> who >> level) || (in >> extra)) return std::nullopt;
+    QuestStanding out;
+    const std::string faction = normalize_faction(who);
+    if (std::find(playable_factions.begin(), playable_factions.end(), faction) != playable_factions.end()) {
+        out.key = faction;
+    } else if (who.find(':') != std::string::npos) {
+        out.key = who;
+    } else {
+        out.key = group_reputation_key(who);
+    }
+    for (char& c : out.key) c = char(std::tolower(uint8_t(c)));
+    if (const auto tier = reputation_tier_from_name(level)) {
+        out.amount = reputation_threshold(*tier);
+        return out;
+    }
+    try {
+        size_t used = 0;
+        out.amount = std::stoll(level, &used);
+        if (used != level.size()) return std::nullopt;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+    return out;
+}
+
 void QuestBook::set_planet(std::string_view planet) {
     planet_ = normalize_planet(planet);
 }
@@ -233,6 +263,27 @@ void QuestBook::load(const std::filesystem::path& path) {
             for (const auto& [key, value] : s.values) {
                 if (same_ci(key, "Requires")) {
                     for (std::string& id : split_list(value)) def.prerequisites.push_back(std::move(id));
+                } else if (same_ci(key, "Standing")) {
+                    const auto standing = parse_quest_standing(value);
+                    if (!standing) {
+                        throw std::runtime_error(where + ": " + def.id + ": bad Standing '" + value +
+                                                 "' (who and a tier or amount: jabba honored)");
+                    }
+                    def.standing.push_back(*standing);
+                } else if (same_ci(key, "RequiresAny")) {
+                    // Quest ids, or standings ("jabba honored": they have a space).
+                    for (std::string& alt : split_list(value)) {
+                        if (alt.find(' ') == std::string::npos) {
+                            def.any_quests.push_back(std::move(alt));
+                        } else if (const auto standing = parse_quest_standing(alt)) {
+                            def.any_standing.push_back(*standing);
+                        } else {
+                            throw std::runtime_error(where + ": " + def.id + ": bad RequiresAny standing '" + alt + "'");
+                        }
+                    }
+                } else if (same_ci(key, "Buff")) {
+                    parse_stat_modifier(trim(value), where + ": " + def.id);  // (throws if it isn't one)
+                    def.reward.buff.push_back(trim(value));
                 } else if (same_ci(key, "Excludes")) {
                     for (std::string& id : split_list(value)) def.excludes.push_back(std::move(id));
                 } else if (same_ci(key, "Next")) {
@@ -270,6 +321,11 @@ void QuestBook::load(const std::filesystem::path& path) {
             def.reward.credits = int64_t(s.number("Credits", 0));
             def.reward.experience = int64_t(s.number("Xp", 0));
             def.reward.faction_points = int64_t(s.number("FactionPoints", 0));
+            def.reward.buff_minutes = std::max(0.0, s.number("BuffMinutes", 0));
+            def.reward.buff_name = s.get("BuffName").value_or(def.title);
+            if (!def.reward.buff.empty() && def.reward.buff_minutes <= 0) {
+                throw std::runtime_error(where + ": " + def.id + ": a Buff needs BuffMinutes");
+            }
             add(std::move(def));
             current = &quests_.back();
         } else if (s.name == "step") {
@@ -572,19 +628,45 @@ bool QuestBook::ruled_out(const QuestDef& def, const std::vector<QuestProgress>&
     return false;
 }
 
-bool QuestBook::open_to(const QuestDef& def, const std::vector<QuestProgress>& journal) const {
+namespace {
+
+bool standing_met(const QuestStanding& need, const QuestStandings* standings) {
+    int64_t held = 0;
+    if (standings != nullptr) {
+        if (const auto it = standings->find(need.key); it != standings->end()) held = it->second;
+    }
+    return held >= need.amount;
+}
+
+}  // namespace
+
+bool QuestBook::requirements_met(const QuestDef& def, const std::vector<QuestProgress>& journal,
+                                 const QuestStandings* standings) const {
+    const auto done = [&](const std::string& id) {
+        const QuestProgress* p = find_progress(journal, id);
+        return p != nullptr && p->done;
+    };
+    if (!std::all_of(def.prerequisites.begin(), def.prerequisites.end(), done)) return false;
+    for (const QuestStanding& need : def.standing) {
+        if (!standing_met(need, standings)) return false;
+    }
+    if (def.any_quests.empty() && def.any_standing.empty()) return true;
+    return std::any_of(def.any_quests.begin(), def.any_quests.end(), done) ||
+           std::any_of(def.any_standing.begin(), def.any_standing.end(),
+                       [&](const QuestStanding& need) { return standing_met(need, standings); });
+}
+
+bool QuestBook::open_to(const QuestDef& def, const std::vector<QuestProgress>& journal,
+                        const QuestStandings* standings) const {
     if (const QuestProgress* p = find_progress(journal, def.id); p != nullptr && (!p->done || !def.repeatable)) {
         return false;
     }
-    for (const std::string& required : def.prerequisites) {
-        const QuestProgress* p = find_progress(journal, required);
-        if (p == nullptr || !p->done) return false;
-    }
-    return !ruled_out(def, journal);
+    return requirements_met(def, journal, standings) && !ruled_out(def, journal);
 }
 
-bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal) const {
-    if (!open_to(def, journal)) return false;
+bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal,
+                           const QuestStandings* standings) const {
+    if (!open_to(def, journal, standings)) return false;
     // Getting Started quests have a pool of their own: they never fill the
     // journal against the rest, nor the rest against them.
     int active = 0, missions = 0, starter = 0;
@@ -602,7 +684,8 @@ bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>
     return active < max_active_quests && (!def.mission || missions < max_active_missions);
 }
 
-bool QuestBook::has_work_left(std::string_view giver, const std::vector<QuestProgress>& journal) const {
+bool QuestBook::has_work_left(std::string_view giver, const std::vector<QuestProgress>& journal,
+                              const QuestStandings* /*standings*/) const {
     for (const QuestDef& def : quests_) {
         if (!local(def) || !same_ci(def.giver, giver)) continue;
         const QuestProgress* p = find_progress(journal, def.id);
@@ -612,7 +695,8 @@ bool QuestBook::has_work_left(std::string_view giver, const std::vector<QuestPro
     return false;
 }
 
-std::string QuestBook::giver_line(std::string_view giver, const std::vector<QuestProgress>& journal) const {
+std::string QuestBook::giver_line(std::string_view giver, const std::vector<QuestProgress>& journal,
+                                  const QuestStandings* /*standings*/) const {
     for (const QuestDef& def : quests_) {
         if (!local(def) || !same_ci(def.giver, giver)) continue;
         const QuestProgress* p = find_progress(journal, def.id);
@@ -685,8 +769,9 @@ std::optional<Vec3> QuestBook::nearest_of(std::string_view target, Vec3 from) co
     return best;
 }
 
-std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestProgress>& journal) const {
-    if (!offered_by(giver, journal).empty()) return "";
+std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestProgress>& journal,
+                                const QuestStandings* standings) const {
+    if (!offered_by(giver, journal, standings).empty()) return "";
     const std::string name(giver);
     for (const QuestDef& def : quests_) {
         const QuestProgress* p = find_progress(journal, def.id);
@@ -708,6 +793,32 @@ std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestP
                        ? std::format("{} has work for you after {}.", name, first->title)
                        : std::format("{} has work for you after {} ({}).", name, first->title, first->giver);
         }
+        // A standing short (or none of the alternatives met).
+        const auto said = [&](const QuestStanding& need) {
+            const auto it = standing_names_.find(need.key);
+            const std::string who = it != standing_names_.end() ? it->second : need.key;
+            const RepTier tier = reputation_tier(need.amount);
+            return reputation_threshold(tier) == need.amount
+                       ? std::format("{} standing with {}", reputation_tier_name(tier), who)
+                       : std::format("{} standing with {}", need.amount, who);
+        };
+        for (const QuestStanding& need : def.standing) {
+            if (!standing_met(need, standings)) {
+                return std::format("{} has work for you once you have {}.", name, said(need));
+            }
+        }
+        if (!requirements_met(def, journal, standings)) {
+            std::vector<std::string> alts;
+            for (const std::string& id : def.any_quests) {
+                if (const QuestDef* q = find(id)) alts.push_back(q->title);
+            }
+            for (const QuestStanding& need : def.any_standing) alts.push_back(said(need));
+            std::string list;
+            for (size_t i = 0; i < alts.size(); ++i) {
+                list += (i == 0 ? "" : i + 1 == alts.size() ? " or " : ", ") + alts[i];
+            }
+            if (!list.empty()) return std::format("{} has work for you after {}.", name, list);
+        }
     }
     int active = 0, starter = 0;
     for (const QuestProgress& p : journal) {
@@ -717,7 +828,7 @@ std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestP
     }
     bool offers_starter = false, offers_other = false;
     for (const QuestDef& def : quests_) {
-        if (!local(def) || !same_ci(def.giver, giver) || !open_to(def, journal)) continue;
+        if (!local(def) || !same_ci(def.giver, giver) || !open_to(def, journal, standings)) continue;
         (def.line == "starter" ? offers_starter : offers_other) = true;
     }
     if (offers_starter && starter >= max_active_starter) {
@@ -729,11 +840,11 @@ std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestP
     return std::format("{} has no more work for you.", name);
 }
 
-std::vector<const QuestDef*> QuestBook::offered_by(std::string_view giver,
-                                                   const std::vector<QuestProgress>& journal) const {
+std::vector<const QuestDef*> QuestBook::offered_by(std::string_view giver, const std::vector<QuestProgress>& journal,
+                                                   const QuestStandings* standings) const {
     std::vector<const QuestDef*> out;
     for (const QuestDef& def : quests_) {
-        if (local(def) && same_ci(def.giver, giver) && can_accept(def, journal)) {
+        if (local(def) && same_ci(def.giver, giver) && can_accept(def, journal, standings)) {
             out.push_back(&def);
         }
     }

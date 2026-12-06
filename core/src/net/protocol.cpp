@@ -124,6 +124,10 @@ void put_quest(ByteWriter& out, const QuestInfo& q) {
     out.put_string(q.apply_item);
     out.put_string(q.bounty_target);
     out.put_string(q.line);
+    out.put(uint8_t(std::min<size_t>(q.standing.size(), 8)));
+    for (size_t i = 0; i < q.standing.size() && i < 8; ++i) {
+        out.put_string(q.standing[i]);
+    }
 }
 
 QuestInfo get_quest(ByteReader& in) {
@@ -191,6 +195,11 @@ QuestInfo get_quest(ByteReader& in) {
     q.apply_item = in.get_string();
     q.bounty_target = in.get_string();
     q.line = in.get_string();
+    const size_t standing = in.get<uint8_t>();
+    if (standing > 8) throw PacketError("too many quest standing lines");
+    for (size_t i = 0; i < standing; ++i) {
+        q.standing.push_back(in.get_string());
+    }
     return q;
 }
 

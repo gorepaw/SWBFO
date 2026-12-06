@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 85;
+inline constexpr uint16_t protocol_version = 86;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -183,6 +183,9 @@ struct QuestInfo {
     std::string bounty_target;
     // The questline it's part of (QuestDef::line): "legacy", "starter" or "".
     std::string line;
+    // Its reward's standing, ranks and blessing, as said ("+1000 Jabba the
+    // Hutt standing", "Rank: Sergeant (Royal Security Forces)").
+    std::vector<std::string> standing;
 
     friend bool operator==(const QuestInfo&, const QuestInfo&) = default;
 };

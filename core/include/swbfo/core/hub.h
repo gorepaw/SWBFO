@@ -89,6 +89,11 @@ struct HubConfig {
     // Its planet's terrain bake's name (e.g. "naboo"): players coming back
     // from a battle are sent to this planet's world (Stage 13). Empty: the home one.
     std::string planet;
+    // SpaceStanding = <group> <win> <loss>: standing each space battle fought
+    // to its end from here earns (Tatooine's: Jabba's, the Legacy's pilot
+    // route to Tracking the Head). Empty group: none.
+    std::string space_standing_group;
+    int64_t space_standing_win = 0, space_standing_loss = 0;
     std::optional<Vec3> spawn;
     std::optional<Vec3> cloning_facility;
     std::vector<net::Recruiter> recruiters;

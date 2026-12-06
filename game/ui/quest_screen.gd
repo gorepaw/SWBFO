@@ -505,6 +505,8 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 		reward.append("%d Faction Points" % int(quest["faction_points"]))
 	for item in quest.get("items", []):
 		reward.append(_item_name(str(item)))
+	for line in quest.get("standing", PackedStringArray()):
+		reward.append(str(line))  # standing, ranks, a blessing
 	var choices: Array = Array(quest.get("choices", PackedStringArray()))
 	var choosing := mode == "log" and bool(quest.get("choosing", false))
 	if not reward.is_empty() or choices.is_empty():

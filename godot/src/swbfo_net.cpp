@@ -724,6 +724,9 @@ godot::Dictionary quest_dictionary(const core::net::QuestInfo& q, double age = 0
     out["course"] = course;
     out["apply_item"] = godot::String::utf8(q.apply_item.c_str());
     if (!q.bounty_target.empty()) out["bounty_target"] = godot::String::utf8(q.bounty_target.c_str());
+    godot::PackedStringArray standing;
+    for (const std::string& line : q.standing) standing.push_back(godot::String::utf8(line.c_str()));
+    out["standing"] = standing;
     return out;
 }
 

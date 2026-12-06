@@ -455,8 +455,8 @@ TimedEffect meal_effect(const ItemDef& def, const ItemInstance& inst) {
         return f > 0.0 ? f : 1.0;
     };
     TimedEffect e;
-    e.id = std::string(meal_effect_id);
-    e.name = "Well Fed: " + def.display_name;
+    e.id = def.buff_id.empty() ? std::string(meal_effect_id) : "buff:" + def.buff_id;
+    e.name = def.buff_id.empty() ? "Well Fed: " + def.display_name : def.display_name;
     e.remaining = e.duration = def.buff_minutes * 60.0 * food_grade_duration(inst.grade) * factor("simmer");
     const double stronger = inst.grade >= ItemGrade::exceptional ? factor("signature") : 1.0;
     for (StatModifier m : def.buff) {

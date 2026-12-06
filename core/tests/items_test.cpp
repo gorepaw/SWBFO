@@ -1,6 +1,7 @@
 #include "swbfo/core/items.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/persistence.h"
+#include "swbfo/core/specialist.h"
 
 #include <filesystem>
 #include <fstream>
@@ -561,6 +562,35 @@ int main() {
             const ItemDef* b1 = real.find("suit_cis_bdroid");
             CHECK(b1 && b1->kind == ItemKind::bodysuit && item_fits_slot(*b1, "full_body", true) &&
                   !item_fits_slot(*b1, "full_body", false) && !item_fits_slot(*helm, "full_body", true));
+            // Jewelry: the gear's neck, wrist and two ring slots (a ring in
+            // either), never the override; its modifiers count as worn.
+            const ItemDef* ring = real.find("jw_corsec_guard_ring");
+            const ItemDef* crest = real.find("jw_theed_crest");
+            const ItemDef* bracelet = real.find("jw_ornate_bracelet");
+            CHECK(ring && ring->kind == ItemKind::jewelry && item_fits_slot(*ring, "ring1", false) &&
+                  item_fits_slot(*ring, "ring2", false) && !item_fits_slot(*ring, "ring1", true) &&
+                  !item_fits_slot(*ring, "neck", false));
+            CHECK(crest && item_fits_slot(*crest, "neck", false) && !item_fits_slot(*crest, "wrist", false));
+            CHECK(bracelet && item_fits_slot(*bracelet, "wrist", false));
+            {
+                std::vector<ItemInstance> worn{{1, 1, "jw_corsec_guard_ring"}, {2, 1, "jw_stolen_ring"},
+                                               {3, 1, "jw_ornate_bracelet"}};
+                CharacterLoadout jewel_lo;
+                jewel_lo.gear_ids = {{"ring1", 1}, {"ring2", 2}, {"wrist", 3}};
+                const CharacterStats js = stats_for(real.build_loadout(jewel_lo, worn, Species::human), Species::human);
+                CHECK(near(js.mitigation, 0.0135 + 0.006 + 0.0225) && near(js.stagger_resist, 0.09) &&
+                      near(js.effect_resistance, 0.045));
+                CHECK(real.build_loadout(jewel_lo, worn, Species::human).armor_class == "none");  // (not armor)
+            }
+            // A stim's buff has its own slot; a meal's is Well Fed.
+            const ItemDef* scope = real.find("q_multi_scope");
+            const ItemDef* pie = real.find("q_angelas_meat_pie");
+            CHECK(scope && pie && is_meal(*scope) && scope->buff_id == "scope" && pie->buff_id.empty());
+            if (scope && pie) {
+                CHECK(meal_effect(*scope, ItemInstance{1, 1, scope->id}).id == "buff:scope" &&
+                      meal_effect(*scope, ItemInstance{1, 1, scope->id}).name == "Multi-Scope");
+                CHECK(meal_effect(*pie, ItemInstance{1, 1, pie->id}).id == meal_effect_id);
+            }
             // Every one of Battlefront's character models is a bodysuit, each
             // its faction quartermaster's for Faction Points; a native's
             // (neutral) its town's quartermaster's, for credits ([offer]).

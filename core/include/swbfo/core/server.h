@@ -250,6 +250,13 @@ public:
     // clients as they join. Characters' journals are saved with them.
     void set_quests(const QuestBook* book, std::vector<net::QuestNpc> npcs,
                     std::vector<net::MissionTerminal> terminals);
+    // Standing with a guild faction each space battle fought from here earns
+    // (HubConfig::space_standing_group; empty: none).
+    void set_space_standing(std::string group, int64_t win, int64_t loss) {
+        space_standing_group_ = std::move(group);
+        space_standing_win_ = win;
+        space_standing_loss_ = loss;
+    }
     // A player killed a creature or bandit at `at`: advances their quests.
     void quest_kill(uint32_t killer, const KillTags& tags, Vec3 at);
     // A connected player's quest journal; nullptr if not connected.
@@ -989,6 +996,8 @@ private:
     void earn_reputation(Client& client, const std::string& key, const std::string& name, int64_t amount);
     // A quest's guild faction rewards (QuestReward::reputation, ranks).
     void grant_group_rewards(Client& client, const QuestReward& reward);
+    // A quest reward's standing, ranks and blessing as the offer says them.
+    std::vector<std::string> reward_standing_lines(const QuestReward& reward) const;
     // A city quartermaster's sale: one of its town's blueprints, for credits
     // at the standing it needs.
     void buy_city_blueprint(Client& client, const net::Quartermaster& qm, const ItemDef& def);
@@ -1256,6 +1265,8 @@ private:
     std::vector<net::Quartermaster> quartermasters_;
     std::vector<net::Vendor> vendors_;
     const QuestBook* quest_book_ = nullptr;
+    std::string space_standing_group_;
+    int64_t space_standing_win_ = 0, space_standing_loss_ = 0;
     std::vector<net::QuestNpc> quest_npcs_;
     std::vector<net::MissionTerminal> mission_terminals_;
     std::vector<net::Workbench> workbenches_;

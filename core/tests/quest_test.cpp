@@ -20,6 +20,7 @@
 #include "swbfo/core/profession.h"
 #include "swbfo/core/quest.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/specialist.h"
 #include "swbfo/core/sqlite_store.h"
 #include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
@@ -401,11 +402,12 @@ void test_tatooine_quests() {
     CHECK(ground != nullptr && ground->grants == std::vector<std::string>{"quest_legacy_runaway_datadisc"} &&
           ground->steps[0].kind == QuestStepKind::apply && ground->steps[0].on == "runaway_droid" &&
           ground->steps[0].defeats && catalog.find("quest_legacy_runaway_datadisc") != nullptr);
-    // EV-9D9: the head needs Jabba's trust; Runaways' space battle can be
-    // skipped for its ground version, and both hand the droid to Watto.
+    // EV-9D9: the head needs Jabba's trust (his theme park, or a pilot's
+    // Honored standing); Runaways' space battle can be skipped for its
+    // ground version, and both hand the droid to Watto.
     const QuestDef* head = hub.quests.find("legacy_2_tracking_the_head");
-    CHECK(head != nullptr && std::find(head->prerequisites.begin(), head->prerequisites.end(), "jabba_7_jabba") !=
-                                 head->prerequisites.end());
+    CHECK(head != nullptr && head->any_quests == std::vector<std::string>{"jabba_7_jabba"} &&
+          (head->any_standing == std::vector<QuestStanding>{{"group:jabba", 9000}}));
     const QuestDef* space = hub.quests.find("legacy_2_runaways_space");
     CHECK(space != nullptr && space->steps[0].kind == QuestStepKind::battle &&
           space->steps[0].skip_to == "legacy_2_runaways_ground");
@@ -1585,7 +1587,8 @@ void test_group_rewards() {
         book.load(root / "game" / "hubs" / "legacy" / "quests" / file);
         for (const QuestDef& def : book.quests()) {
             for (const auto& [id, amount] : def.reward.reputation) {
-                CHECK(catalog.group(id) != nullptr && amount > 0);
+                const std::string faction = normalize_faction(id);  // (or a playable faction's)
+                CHECK((catalog.group(id) != nullptr || faction == "rebellion" || faction == "empire") && amount > 0);
             }
             for (const auto& [id, rank] : def.reward.ranks) {
                 const ReputationGroup* g = catalog.group(id);
@@ -1633,12 +1636,82 @@ void test_group_rewards() {
 
 // Through a server, with a store: a quest's guild faction standing and rank
 // (never lowered), and a guild faction's quartermaster selling for it.
+// Quests that need a standing (Standing =), or one of several things
+// (RequiresAny =: Tracking the Head's theme park or a pilot's Jabba standing),
+// and a quest's blessing (Buff =).
+void test_standing_requirements() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_standing_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto load = [&](const std::string& text) {
+        std::ofstream(dir / "q.ini") << text;
+        QuestBook book;
+        book.load(dir / "q.ini");
+        return book;
+    };
+    const auto standing = parse_quest_standing("jabba honored");
+    CHECK(standing && standing->key == "group:jabba" && standing->amount == 9000);
+    const auto rebel = parse_quest_standing("rebel 1500");
+    CHECK(rebel && rebel->key == "rebellion" && rebel->amount == 1500);
+    CHECK(parse_quest_standing("town:theed friendly") && parse_quest_standing("town:theed friendly")->amount == 3000);
+    CHECK(!parse_quest_standing("jabba") && !parse_quest_standing("jabba lots") && !parse_quest_standing("a b c"));
+
+    QuestBook book = load(
+        "[quest]\nId = park\nTitle = Theme Park\nGiver = Jabba\n[step]\nKind = talk_to\nNpc = Jabba\n"
+        "[quest]\nId = head\nTitle = Tracking the Head\nGiver = Jabba\nRequiresAny = park, jabba honored\n"
+        "[step]\nKind = talk_to\nNpc = Jabba\n"
+        "[quest]\nId = imperial\nTitle = For the Empire\nGiver = Vox\nStanding = empire friendly\n"
+        "Reputation = empire 500\nBuff = max_health * 1.05\nBuff = max_energy * 1.05\nBuffMinutes = 60\n"
+        "BuffName = The Grace of Shmi\n[step]\nKind = talk_to\nNpc = Vox\n");
+    const QuestDef* head = book.find("head");
+    const QuestDef* imperial = book.find("imperial");
+    CHECK(head && head->any_quests == std::vector<std::string>{"park"} && head->any_standing.size() == 1);
+    CHECK(imperial && imperial->standing.size() == 1 && imperial->reward.buff.size() == 2 &&
+          imperial->reward.buff_minutes == 60 && imperial->reward.buff_name == "The Grace of Shmi");
+    if (!head || !imperial) return;
+    book.set_standing_names({{"group:jabba", "Jabba the Hutt"}, {"empire", "the Galactic Empire"}});
+    std::vector<QuestProgress> journal;
+    QuestStandings standings;
+    CHECK(book.offered_by("Jabba", journal, &standings).size() == 1);  // the park only
+    CHECK(!book.can_accept(*head, journal, &standings) && !book.can_accept(*imperial, journal, &standings));
+    CHECK(book.why_none("Vox", journal, &standings) ==
+          "Vox has work for you once you have Friendly standing with the Galactic Empire.");
+    standings["group:jabba"] = 9000;  // a pilot's way in
+    CHECK(book.can_accept(*head, journal, &standings));
+    standings.clear();
+    journal.push_back({"park", 1, 0, true});  // the theme park's way
+    CHECK(book.can_accept(*head, journal, &standings));
+    CHECK(book.can_accept(*head, journal));  // (no standings: the park still counts)
+    journal.clear();
+    CHECK(book.why_none("Jabba", {{"park", 0, 0, false}}, &standings).find("already doing") != std::string::npos);
+    standings["empire"] = 3000;
+    CHECK(book.can_accept(*imperial, journal, &standings));
+
+    bool threw = false;
+    try {
+        load("[quest]\nId = x\nStanding = jabba\n[step]\nKind = talk_to\nNpc = A\n");
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    threw = false;
+    try {
+        load("[quest]\nId = x\nBuff = max_health * 1.1\n[step]\nKind = talk_to\nNpc = A\n");  // no BuffMinutes
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    std::filesystem::remove_all(dir);
+}
+
 void test_server_groups() {
     const auto root = repo_root();
     const auto db_path = std::filesystem::temp_directory_path() / "swbfo_group_test.sqlite";
     std::filesystem::remove(db_path);
     ItemCatalog catalog;
     catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    SpecialistBook specialists;  // (effects reach the client with the specialist sync)
+    specialists.load(root / "game" / "professions" / "specialists.ini");
     Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
     World world{ground};
     QuestBook book;
@@ -1659,6 +1732,17 @@ void test_server_groups() {
     };
     quest("errand", {{"jabba", 3500}}, {{"rsf", "Corporal"}});
     quest("lesser", {{"rsf", 100}}, {{"rsf", "Private"}});
+    quest("rebel", {{"rebel", 600}}, {});  // a playable faction's standing
+    {
+        QuestDef blessed = *book.find("rebel");
+        blessed.id = "blessed";
+        blessed.reward.reputation.clear();
+        blessed.reward.buff = {"max_health * 1.05"};
+        blessed.reward.buff_minutes = 60;
+        blessed.reward.buff_name = "The Grace of Shmi";
+        blessed.standing = {QuestStanding{"group:jabba", 3000}};  // after the errand's 3500
+        book.add(blessed);
+    }
     {
         SqliteCharacterStore store(db_path);
         net::LoopbackHub links;
@@ -1667,6 +1751,7 @@ void test_server_groups() {
         net::LoopbackLink cli_link{links, client_ep};
         ServerConfig config;
         config.catalog = &catalog;
+        config.specialists = &specialists;
         config.pvp_enabled = false;
         config.spawn = {0, 0, 0};
         GameServer server(srv_link, world, config, &store);
@@ -1687,7 +1772,23 @@ void test_server_groups() {
             return it == client.reputation().end() ? int64_t(0) : it->second;
         };
         run(0.5);
-        for (const char* id : {"errand", "lesser"}) {
+        client.request_spawn(0, 0);  // (a blessing takes on the living)
+        run(0.5);
+        client.talk_to(bib);
+        run(0.3);
+        {
+            // The offer says the standing and rank, and the blessed quest waits on Jabba's standing.
+            bool said = false, blessed_offered = false;
+            for (const net::QuestInfo& offer : client.quests().offers) {
+                if (offer.id == "errand") {
+                    said = offer.standing == std::vector<std::string>{"+3500 Jabba the Hutt standing",
+                                                                      "Rank: Corporal (Royal Security Forces)"};
+                }
+                blessed_offered = blessed_offered || offer.id == "blessed";
+            }
+            CHECK(said && !blessed_offered);
+        }
+        for (const char* id : {"errand", "lesser", "rebel", "blessed"}) {
             client.talk_to(bib);
             run(0.3);
             client.accept_quest(id);
@@ -1695,7 +1796,17 @@ void test_server_groups() {
             client.talk_to(bib);  // done
             run(0.5);
         }
-        CHECK(rep("group:jabba") == 3500 && rep("group:rsf") == 100);
+        CHECK(rep("group:jabba") == 3500 && rep("group:rsf") == 100 && rep("rebellion") == 600);
+        {
+            const std::vector<QuestProgress>* journal = server.quests_of(client.entity_id());
+            CHECK(journal && std::any_of(journal->begin(), journal->end(), [](const QuestProgress& p) {
+                      return p.id == "blessed" && p.done;
+                  }));
+            const auto& effects = client.specialist().effects;
+            CHECK(std::any_of(effects.begin(), effects.end(), [](const net::EffectStatus& e) {
+                      return e.name == "The Grace of Shmi" && e.remaining > 3500;
+                  }));
+        }
         CHECK(rep("rank:rsf") == 3);  // Corporal, not lowered to Private
         client.buy_item("bp_armor_bounty_hunter", false);  // needs Honored
         run(0.3);
@@ -2363,6 +2474,7 @@ int main() {
     test_ambush_steps();
     test_server_ambush();
     test_group_rewards();
+    test_standing_requirements();
     test_server_groups();
     test_questlines();
     return swbfo::test::finish("quest_test");

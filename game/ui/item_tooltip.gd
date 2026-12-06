@@ -43,6 +43,8 @@ static func armor_class_label(armor_class: String) -> String:
 static func slot_label(slot: String) -> String:
 	if slot == "secondary":
 		return "Tactical"
+	if slot == "ring" or slot == "ring1" or slot == "ring2":
+		return "Ring"
 	return slot.replace("_", " ").capitalize()
 
 const Bf2Screen = preload("res://ui/bf2_screen.gd")

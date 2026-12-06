@@ -18,7 +18,8 @@ namespace swbfo::core {
 // (a Battlefront II clone or droid), worn only in the cosmetic override.
 enum class ItemKind : uint8_t {
     weapon, armor, deflector_shield, clothing, junk, supply, quest, enhancement, vehicle, ammo, bodysuit,
-    sabacc_card  // a side-deck card for the casinos' Sabacc tables (sabacc.h): its Card says which
+    sabacc_card,  // a side-deck card for the casinos' Sabacc tables (sabacc.h): its Card says which
+    jewelry       // a necklace, bracelet or ring (Slot = neck, wrist or ring): its Modifier lines, in the gear only
 };
 
 // Item grades (docs/DESIGN.md, Grades): an owned weapon's, armor piece's or
@@ -302,6 +303,10 @@ struct ItemDef {
     // food_grade_duration). One meal's at a time (meal_effect_id).
     std::vector<StatModifier> buff;
     double buff_minutes = 0;
+    // BuffId: a stim's (a quest reward's Multi-Scope, binoculars): its buff
+    // has a slot of its own ("buff:<id>", named for the item), so it neither
+    // replaces a meal's Well Fed nor is replaced by one. Empty: a meal.
+    std::string buff_id;
 
     // A structure kit's (an Architect's; Kind = supply): used, it places a
     // structure where you stand (`Structure`: rest, barricade or camp, a
@@ -323,6 +328,10 @@ inline constexpr std::array<std::string_view, 8> worn_slots{"helmet", "chest",  
                                                             "gloves", "belt",   "leggings", "boots"};
 inline constexpr std::string_view full_body_slot = "full_body";
 bool is_worn_slot(std::string_view slot);  // one of worn_slots
+// Jewelry's gear slots: a necklace (Slot = neck), a bracelet (wrist) and two
+// rings (Slot = ring goes in either). Jewelry isn't drawn on the body, so
+// it has no place in the cosmetic override.
+inline constexpr std::array<std::string_view, 4> jewelry_slots{"neck", "wrist", "ring1", "ring2"};
 
 // A full kit's statistics for an armor class (docs/ARMOR.md, Balance): every
 // set of the class has the same, and each piece its slot's share. Clothing

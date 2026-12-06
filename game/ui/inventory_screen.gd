@@ -30,6 +30,10 @@ const GEAR_SLOTS := [
 	["ammo_standard", "Std Ammo"],
 	["ammo_heavy", "Heavy Ammo"],
 	["mount", "Mount / Speeder"],
+	["neck", "Neck"],
+	["wrist", "Wrist"],
+	["ring1", "Ring"],
+	["ring2", "Ring"],
 ]
 
 # The cosmetic override: the same worn slots, shown over the gear. Any armor
@@ -56,6 +60,7 @@ const CATEGORIES := [
 	["ammo", "Ammo"],
 	["clothing", "Clothing"],
 	["vehicle", "Mounts"],
+	["jewelry", "Jewelry"],
 	["sabacc_card", "Sabacc"],
 	["misc", "Junk/Med"],
 ]
@@ -672,6 +677,8 @@ func _is_compatible(def: Dictionary, slot: String, is_app: bool) -> bool:
 		return dslot == slot
 	if kind == "vehicle":
 		return slot == "mount"
+	if kind == "jewelry":  # (gear only: jewelry isn't drawn)
+		return dslot == slot or (dslot == "ring" and (slot == "ring1" or slot == "ring2"))
 	return false
 
 
@@ -681,6 +688,13 @@ func _try_equip_into(inst: Dictionary, slot: String, is_app: bool) -> void:
 		return
 	var lo := _current_loadout().duplicate(true)
 	var iid := int(inst.get("id", 0))
+	if str(def.get("kind", "")) == "jewelry" and str(def.get("slot", "")) == "ring":
+		# A ring moved to the other hand leaves the first.
+		var worn: Dictionary = (lo.get("gear_ids", {}) as Dictionary).duplicate()
+		for hand in ["ring1", "ring2"]:
+			if hand != slot and int(worn.get(hand, 0)) == iid:
+				worn.erase(hand)
+		lo["gear_ids"] = worn
 	if is_app:
 		var app: Dictionary = (lo.get("appearance_ids", {}) as Dictionary).duplicate()
 		app[slot] = iid
@@ -710,6 +724,17 @@ func _quick_equip(inst: Dictionary) -> void:
 	if kind == "vehicle":
 		_paperdoll_mode = "gear"
 		_try_equip_into(inst, "mount", false)
+		return
+	if kind == "jewelry":
+		_paperdoll_mode = "gear"
+		if slot == "ring":
+			# The first free hand (else the first), and not both with one ring.
+			var gear: Dictionary = _current_loadout().get("gear_ids", {})
+			var iid := int(inst.get("id", 0))
+			if int(gear.get("ring1", 0)) == iid or int(gear.get("ring2", 0)) == iid:
+				return
+			slot = "ring2" if int(gear.get("ring1", 0)) > 0 and int(gear.get("ring2", 0)) == 0 else "ring1"
+		_try_equip_into(inst, slot, false)
 		return
 	if kind == "junk" or kind == "quest" or kind == "sabacc_card":
 		return

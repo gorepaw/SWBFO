@@ -168,6 +168,12 @@ HubConfig load_hub(const std::filesystem::path& path) {
     }
     HubConfig hub;
     hub.name = main->get("Name").value_or(path.stem().string());
+    if (const auto standing = main->get("SpaceStanding")) {
+        std::istringstream fields(*standing);
+        if (!(fields >> hub.space_standing_group >> hub.space_standing_win >> hub.space_standing_loss)) {
+            throw std::runtime_error(where + ": SpaceStanding needs a group, a win's and a loss's standing");
+        }
+    }
     if (const auto spawn = main->get("Spawn")) {
         std::istringstream fields(*spawn);
         double x = 0, z = 0;
@@ -628,6 +634,17 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     server_.set_crafting(&config_.crafting, config_.workbenches);
     // Quests know which planet they're on (tagged ones: the Legacy's).
     config_.quests.set_planet(config_.planet);
+    {
+        // What the standings quests need are called.
+        std::map<std::string, std::string> names{{"rebellion", "the Rebel Alliance"},
+                                                 {"empire", "the Galactic Empire"},
+                                                 {"republic", "the Republic"},
+                                                 {"separatists", "the Separatists"}};
+        if (const ItemCatalog* catalog = server_.catalog()) {
+            for (const ReputationGroup& group : catalog->groups()) names[group_reputation_key(group.id)] = group.name;
+        }
+        config_.quests.set_standing_names(std::move(names));
+    }
     if (config_.spawns && !config_.planet.empty()) {
         config_.quests.fit_lairs(*config_.spawns);
     }
@@ -814,6 +831,8 @@ void Hub::add_people() {
         say(std::format("{} quest(s), {} quest people, {} mission terminal(s)", config_.quests.quests().size(),
                         quest_npcs.size(), config_.mission_terminals.size()));
         server_.set_quests(&config_.quests, std::move(quest_npcs), config_.mission_terminals);
+        server_.set_space_standing(config_.space_standing_group, config_.space_standing_win,
+                                   config_.space_standing_loss);
     }
     if (config_.spawns) {
         std::map<std::string, uint8_t> look_map;

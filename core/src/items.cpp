@@ -619,6 +619,7 @@ std::optional<ItemKind> item_kind_from_name(std::string_view name) {
     if (name == "ammo") return ItemKind::ammo;
     if (name == "bodysuit") return ItemKind::bodysuit;
     if (name == "sabacc_card") return ItemKind::sabacc_card;
+    if (name == "jewelry") return ItemKind::jewelry;
     return std::nullopt;
 }
 
@@ -636,6 +637,7 @@ std::string_view item_kind_name(ItemKind k) {
     case ItemKind::ammo: return "ammo";
     case ItemKind::bodysuit: return "bodysuit";
     case ItemKind::sabacc_card: return "sabacc_card";
+    case ItemKind::jewelry: return "jewelry";
     }
     return "weapon";
 }
@@ -1002,6 +1004,8 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             } else if ((def.kind == ItemKind::armor || def.kind == ItemKind::clothing) && !is_worn_slot(def.slot)) {
                 throw std::runtime_error(where + " (" + def.id + "): Slot " + def.slot +
                                          " isn't a worn slot (a whole-body look is a bodysuit)");
+            } else if (def.kind == ItemKind::jewelry && def.slot != "neck" && def.slot != "wrist" && def.slot != "ring") {
+                throw std::runtime_error(where + " (" + def.id + "): jewelry's Slot is neck, wrist or ring");
             }
         }
 
@@ -1111,6 +1115,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             if (k == "Buff") def.buff.push_back(parse_catalog_modifier(v, where + " (" + def.id + ")"));
         }
         def.buff_minutes = s.number("BuffMinutes", 0.0);
+        def.buff_id = s.get("BuffId").value_or("");
         def.structure = s.get("Structure").value_or("");
         def.structure_radius = s.number("StructureRadius", 0.0);
         def.structure_minutes = s.number("StructureMinutes", 0.0);
@@ -1622,6 +1627,8 @@ bool item_fits_slot(const ItemDef& def, std::string_view slot, bool appearance) 
     case ItemKind::ammo: return !appearance && def.slot == slot;
     case ItemKind::vehicle: return !appearance && slot == "mount";
     case ItemKind::bodysuit: return appearance && slot == full_body_slot;
+    case ItemKind::jewelry:
+        return !appearance && (def.slot == slot || (def.slot == "ring" && (slot == "ring1" || slot == "ring2")));
     default: return false;
     }
 }
@@ -1843,6 +1850,10 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
                 if (def->kind == ItemKind::armor || def->kind == ItemKind::deflector_shield) {
                     out.gear.push_back(resolve_gear(tuned(*def, *inst), inst->grade, inst->mark));
                     marked_weight += defense_mark_weight(slot) * clamp_mark(inst->mark);
+                }
+                // Jewelry: its modifiers, as they are (no grade or Mk).
+                if (def->kind == ItemKind::jewelry && !def->modifiers.empty()) {
+                    out.gear.push_back(Gear{def->id, slot, def->modifiers});
                 }
                 // Clothing is worn too: it counts toward being unarmored.
                 if (def->kind == ItemKind::armor) {
