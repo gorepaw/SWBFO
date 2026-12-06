@@ -122,9 +122,15 @@ started_ok() {
   done
   return 1
 }
+# "UDP port" comes before the first pass, which populates every planet and
+# answers no one until it ends: 15 s on a cold start (fresh game data), so a
+# single 5 s join failed a good release. Try again for about 40 s.
 probe_ok() {
-  /opt/swbfo/current/bin/swbfo_probe 127.0.0.1:7777 --bake /opt/swbfo/assets/imported_assets/terrain/tatooine \
-    --name deploy-probe --seconds 5
+  for _ in $(seq 1 8); do
+    /opt/swbfo/current/bin/swbfo_probe 127.0.0.1:7777 --bake /opt/swbfo/assets/imported_assets/terrain/tatooine \
+      --name deploy-probe --seconds 5 && return 0
+  done
+  return 1
 }
 if started_ok && probe_ok; then
   say "live: $COMMIT"
