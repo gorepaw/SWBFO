@@ -127,9 +127,32 @@ func load_layout(dir: String, layout := "1playerhud") -> bool:
 			_layout.append(found)
 	for node: Dictionary in data["layouts"].get("hudtransforms", []):
 		_collect_tables(node)
+	_center_team_counts()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return true
+
+
+# The team counts over the team icons at the top: Battlefront set each
+# count's group off its icon's (the friendly side's to the right, the
+# enemy's to the left), so neither sat over its icon, and the enemy's a
+# little higher. Each moved across to its icon's center and to the friendly
+# count's height (a nudge, unless one is already set for it).
+func _center_team_counts() -> void:
+	for count in ["reinforcements", "points"]:
+		var level := _find(_layout, "player1teams_team1%sgroup" % count)
+		if level.is_empty():
+			continue
+		var level_y := float(_prop(level, "Position").get("values", [0.0, 0.0])[1])
+		for team in ["team1", "team2"]:
+			var icon := _find(_layout, "player1teams_%sicongroup" % team)
+			var name := "player1teams_%s%sgroup" % [team, count]
+			var group := _find(_layout, name)
+			if icon.is_empty() or group.is_empty() or nudges.has(name):
+				continue
+			var at: Array = _prop(group, "Position").get("values", [0.0, 0.0])
+			var icon_x := float(_prop(icon, "Position").get("values", [0.0])[0])
+			nudges[name] = Vector2(icon_x - float(at[0]), level_y - float(at[1]))
 
 
 # Events derived from others by the layouts' color tables (e.g. the health
