@@ -82,6 +82,8 @@ struct BanditArchetype {
     double respawn_time = 30;
     int64_t xp_reward = 45;
     std::string loot_table;
+    // Surrenders = yes: beaten, it gives up (GameServer::NpcCombatSpec::surrenders).
+    bool surrenders = false;
 };
 
 struct CampSpawn {
@@ -177,7 +179,10 @@ public:
     // type (its id), 15 to 22 m from `center`, already after `target` (a
     // player). Like a mark's, their dead stay dead (retire_mark takes the
     // rest). Their entities; empty if the type is neither.
-    std::vector<uint32_t> spawn_ambush(const std::string& type_id, int count, Vec3 center, uint32_t target);
+    std::vector<uint32_t> spawn_ambush(const std::string& type_id, int count, Vec3 center, uint32_t target,
+                                       bool on_spot = false);
+    // Whether it gives up when beaten (BanditArchetype::surrenders).
+    bool surrenders(uint32_t entity) const;
     // Takes a mark's outlaws or a quarry (spawn_mark's, spawn_quarry's
     // entities) out of the world for good.
     void retire_mark(const std::vector<uint32_t>& entities);

@@ -88,11 +88,25 @@ struct QuestStep {
     bool spot_heights = false;
     std::string look;
     std::string gives;
+    // Different objects in one use step, done in any order (the Legacy's
+    // Shock Rods: a foot bone, a bag, the Sarlacc): each spot's own name and
+    // look (Object and Template repeated, one per Position; empty: `target`,
+    // `look`), and what using it takes (Needs = <object> <item> <count>:
+    // the Sarlacc eats five eopie livers; empty item: nothing). A use step's
+    // DropFrom gives the items its objects need while one still needs them.
+    std::vector<std::string> spot_names, spot_looks;
+    std::vector<std::pair<std::string, int>> spot_needs;
     // A battle step's: only a victory counts (Win), and the quest skipping it
     // swaps this one for (SkipTo: the Legacy's ground version of a space
     // leg; empty: skipping just passes the step).
     bool win = false;
     std::string skip_to;
+    // A talk_to step's person turns on the player once talked to (Turns: a
+    // bandit or creature type, the Legacy's Lucien and Balfur): they're
+    // hidden from that player and one of that type springs up where they
+    // stood (the next step: beat it). Talked to again later, while that step
+    // waits, they turn again.
+    std::string turns;
     // Against the clock (Legacy phase 1e). Time: seconds from the step's
     // start (a race's: from its first checkpoint) to finish it in. Timed:
     // the step carries on the countdown of the one before (a timer over
@@ -338,7 +352,8 @@ public:
     // `held(item)` counts the items of a def the character carries; `roll()`
     // gives a uniform number in [0, 1).
     QuestEffects on_kill(std::vector<QuestProgress>& journal, const KillTags& tags, Vec3 at,
-                         const std::function<double()>& roll) const;
+                         const std::function<double()>& roll,
+                         const std::function<int(std::string_view)>& held = {}) const;
     // Being at `at` (go_to steps, race checkpoints); `from`, if given, is
     // where the player was at the last check: a race checkpoint counts if
     // the way between passed it (a fast swoop doesn't skip one).
@@ -360,7 +375,14 @@ public:
                               const std::function<int(const std::string&)>& held) const;
     // Uses object `index` of quest `id`'s current step (a use step), from
     // `at`: within the step's reach, each object once.
-    QuestEffects on_use(std::vector<QuestProgress>& journal, std::string_view id, int index, Vec3 at) const;
+    // `held` as on_kill's: an object that Needs items takes them (none
+    // given: the caller checked).
+    QuestEffects on_use(std::vector<QuestProgress>& journal, std::string_view id, int index, Vec3 at,
+                        const std::function<int(std::string_view)>& held = {}) const;
+    // A use step's object's name, look and needs (QuestStep::spot_*).
+    static const std::string& object_name(const QuestStep& step, int index);
+    static const std::string& object_look(const QuestStep& step, int index);
+    static std::pair<std::string, int> object_needs(const QuestStep& step, int index);
     // Uses quest `id`'s current step's item (an apply step) on the hub person
     // `npc`, or on a creature or bandit (`tags`, standing at `at`). The
     // caller checks the item is carried, and that it's in reach.

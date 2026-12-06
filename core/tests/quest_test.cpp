@@ -728,6 +728,44 @@ void test_use_steps() {
     CHECK(fails("Object = Panel\n"));                                   // no Position
     CHECK(fails("Position = 1 2\n"));                                   // no Object
     CHECK(fails("Object = Panel\nPosition = 1 2\nPosition = 1 2 3\n"));  // a height on only one
+
+    // Different objects in any order (the Legacy's Shock Rods): the third
+    // needs five livers, which eopies drop while it still wants them.
+    QuestBook rods = load(
+        "[quest]\nId = rods\nTitle = Rods\nPlanet = tatooine\n[step]\nKind = use\nText = Gather\n"
+        "Object = Bone\nTemplate = bone.iff\nPosition = 10 0\nObject = Bag\nTemplate = bag.iff\nPosition = 20 0\n"
+        "Object = Pit\nTemplate = pit.iff\nPosition = 30 0\nNeeds = 3 liver 5\nDropFrom = eopie\nDropChance = 0.5\n"
+        "[step]\nKind = go_to\nPosition = 0 0\n");
+    rods.set_planet("tatooine");
+    const QuestDef* rod = rods.find("rods");
+    CHECK(rod != nullptr && rod->steps[0].count == 3 && QuestBook::object_name(rod->steps[0], 1) == "Bag" &&
+          QuestBook::object_look(rod->steps[0], 2) == "pit.iff" &&
+          (QuestBook::object_needs(rod->steps[0], 2) == std::pair<std::string, int>{"liver", 5}) &&
+          QuestBook::object_needs(rod->steps[0], 0).first.empty());
+    if (rod != nullptr) {
+        std::vector<QuestProgress> gather;
+        rods.accept(gather, *rod);
+        int livers = 0;
+        const auto held = [&](std::string_view item) { return item == "liver" ? livers : 0; };
+        const auto drop = [&](double roll) {
+            return rods.on_kill(gather, KillTags{"eopie"}, {0, 0, 500}, [roll] { return roll; }, held).grant;
+        };
+        CHECK(drop(0.4) == std::vector<std::string>{"liver"});
+        CHECK(drop(0.6).empty());                                    // the chance
+        CHECK(!rods.on_use(gather, "rods", 2, {-30, 0, 0}, held).changed);  // the pit wants its livers
+        CHECK(rods.on_use(gather, "rods", 1, {-20, 0, 0}, held).changed);   // the bag first
+        livers = 5;
+        CHECK(drop(0.1).empty());                                    // enough: no more drops
+        const QuestEffects fed = rods.on_use(gather, "rods", 2, {-30, 0, 0}, held);
+        CHECK(fed.changed && fed.take == (std::vector<std::pair<std::string, int>>{{"liver", 5}}) &&
+              gather[0].step == 0);
+        livers = 0;
+        CHECK(drop(0.1).empty());  // fed: none wanted
+        CHECK(rods.on_use(gather, "rods", 0, {-10, 0, 0}, held).changed && gather[0].step == 1);
+    }
+    CHECK(fails("Object = A\nObject = B\nPosition = 1 2\nPosition = 3 4\nPosition = 5 6\n"));  // 2 names, 3 spots
+    CHECK(fails("Object = A\nPosition = 1 2\nNeeds = 2 liver 5\n"));                         // no object 2
+    CHECK(fails("Object = A\nPosition = 1 2\nDropFrom = eopie\n"));                          // drops for nothing
     std::filesystem::remove_all(dir);
 }
 
@@ -1516,7 +1554,7 @@ void test_server_ambush() {
     std::vector<std::vector<uint32_t>> waves;
     std::vector<uint32_t> retired;
     uint32_t target = 0;
-    server.on_spawn_ambush = [&](const std::string& type, int count, Vec3 at, uint32_t player) {
+    server.on_spawn_ambush = [&](const std::string& type, int count, Vec3 at, uint32_t player, bool) {
         GameServer::NpcCombatSpec spec;
         spec.actor_kind = 2;
         std::vector<uint32_t> out;
@@ -1562,6 +1600,107 @@ void test_server_ambush() {
     client.disconnect();
     run(0.2);
     CHECK(retired.size() == 6);
+}
+
+// A person who turns on the player once talked to (the Legacy's Lucien:
+// QuestStep::turns), and a foe who gives up instead of dying (Balfur, Ponda
+// Baba: NpcCombatSpec::surrenders).
+void test_server_turns() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    {
+        QuestDef def;
+        def.id = "bountied";
+        def.title = "Bountied!";
+        def.giver = "Vourk";
+        QuestStep talk;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = "Lucien";
+        talk.turns = "lucien";
+        QuestStep kill;
+        kill.kind = QuestStepKind::kill;
+        kill.target = "lucien";
+        def.steps = {talk, kill};
+        book.add(def);
+    }
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, nullptr);
+    server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+    const uint32_t vourk = server.add_npc("Vourk", {3, 0, 0}, 0, 1);
+    const uint32_t lucien = server.add_npc("Lucien", {-3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{vourk, "Vourk", {3, 0, 0}, true}, {lucien, "Lucien", {-3, 0, 0}, false}}, {});
+    std::vector<uint32_t> spawned;
+    std::vector<Vec3> spots;
+    bool on_spot = false;
+    server.on_spawn_ambush = [&](const std::string& type, int count, Vec3 at, uint32_t, bool spot) {
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 3;
+        spec.surrenders = true;
+        std::vector<uint32_t> out;
+        for (int i = 0; i < count; ++i) out.push_back(server.add_combat_npc(type, at, 0, 0, spec));
+        spawned.insert(spawned.end(), out.begin(), out.end());
+        spots.push_back(at);
+        on_spot = spot;
+        return out;
+    };
+    server.on_retire_mark = [&](const std::vector<uint32_t>& gone) {
+        for (const uint32_t e : gone) server.remove_npc(e);
+    };
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Hunter"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto sees = [&](uint32_t entity) {
+        const auto all = client.remotes();
+        return std::any_of(all.begin(), all.end(), [&](const auto& r) { return r.id == entity; });
+    };
+    run(0.5);
+    CHECK(sees(lucien));
+    client.talk_to(vourk);
+    run(0.3);
+    client.accept_quest("bountied");
+    run(0.3);
+    client.talk_to(lucien);
+    run(0.5);
+    CHECK(spawned.size() == 1 && on_spot && spots[0].x == -3);  // where he stood
+    CHECK(client.player_status().notice.find("Lucien turns on you!") != std::string::npos);
+    CHECK(!sees(lucien) && sees(spawned[0]));  // the person gone, the foe in his place
+    client.talk_to(lucien);  // (not there to talk to)
+    run(0.3);
+    CHECK(spawned.size() == 1);
+    // Got away from him: the fight lapses, he's back, and turns again.
+    server.remove_npc(spawned[0]);
+    run(70);
+    CHECK(sees(lucien));
+    client.talk_to(lucien);
+    run(0.5);
+    CHECK(spawned.size() == 2 && !sees(lucien));
+    // Beaten, he gives up: down, kneeling, and he counts.
+    server.npc_melee(0, spawned[1], 1e6, DamageType::laser);
+    run(0.3);
+    const auto info = server.npc_info(spawned[1]);
+    CHECK(info && info->life == Life::dead);
+    const auto all = client.remotes();
+    const auto shown = std::find_if(all.begin(), all.end(), [&](const auto& r) { return r.id == spawned[1]; });
+    CHECK(shown != all.end() && shown->pose == GameServer::surrendered_pose);
+    server.quest_kill(client.entity_id(), KillTags{"lucien"}, spots[1]);
+    run(0.3);
+    CHECK(client.quests().completed.size() == 1);
 }
 
 // Guild factions (Legacy phase 1e): the catalog's [group]s, quests'
@@ -2182,8 +2321,9 @@ void test_rori_quests() {
 }
 
 // Lok's quest (Nym's Stronghold's hub): Part 18's Bounty by Proxy, the
-// Legacy's last. Balfur's hired guns are an ambush on the last kill step,
-// and more of them stand by his speeder, so it can always be finished.
+// Legacy's last. Paying up, Balfur turns on you (Turns) with two of his
+// guns (an ambush) and gives up when beaten (Surrenders); talked to again
+// after a lapsed fight he turns again, so it can always be finished.
 void test_lok_quests() {
     const auto root = repo_root();
     ItemCatalog catalog;
@@ -2194,10 +2334,13 @@ void test_lok_quests() {
     CHECK(proxy != nullptr && proxy->planet == "lok" && proxy->next.empty());
     CHECK(proxy->reward.choices.size() == 6 && proxy->reward.credits == 2567);
     const QuestStep& last = proxy->steps.back();
-    CHECK(last.kind == QuestStepKind::kill && last.ambush.type == last.target);
-    CHECK(std::any_of(hub.spawns->camps.begin(), hub.spawns->camps.end(), [&](const CampSpawn& camp) {
-        return std::find(camp.members.begin(), camp.members.end(), last.target) != camp.members.end();
-    }));
+    const QuestStep& pay = proxy->steps[proxy->steps.size() - 2];
+    CHECK(pay.kind == QuestStepKind::talk_to && pay.npc == "Balfur Jhcor" && pay.turns == "balfur_jhcor");
+    CHECK(last.kind == QuestStepKind::kill && last.target == "balfur_jhcor" && last.ambush.type == "balfur_gun");
+    const auto balfur = std::find_if(hub.spawns->bandits.begin(), hub.spawns->bandits.end(),
+                                     [](const BanditArchetype& b) { return b.id == "balfur_jhcor"; });
+    CHECK(balfur != hub.spawns->bandits.end() && balfur->surrenders);
+    CHECK(std::any_of(hub.people.begin(), hub.people.end(), [](const auto& p) { return p.name == "Balfur Jhcor"; }));
 }
 
 // Talus's quests (Dearic's hub loads the planet's towns and every Legacy
@@ -2473,6 +2616,7 @@ int main() {
     test_server_apply();
     test_ambush_steps();
     test_server_ambush();
+    test_server_turns();
     test_group_rewards();
     test_standing_requirements();
     test_server_groups();

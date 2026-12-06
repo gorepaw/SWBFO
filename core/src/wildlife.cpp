@@ -139,6 +139,10 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             b.respawn_time = std::max(2.0, s.number("RespawnTime", 30));
             b.xp_reward = std::max<int64_t>(0, int64_t(s.number("Xp", 45)));
             b.loot_table = s.get("LootTable").value_or("");
+            {
+                const std::string yes = s.get("Surrenders").value_or("no");
+                b.surrenders = yes == "yes" || yes == "true" || yes == "1";
+            }
             out.bandits.push_back(std::move(b));
         } else if (s.name == "camp") {
             CampSpawn c;
@@ -320,6 +324,7 @@ void WorldPopulation::spawn_all() {
             spec.actor_kind = 3;
             spec.max_health = arch->health;
             spec.level = arch->level;
+            spec.surrenders = arch->surrenders;
             spec.hit_radius = 0.45;
             spec.hit_height = 1.8;
             spec.walk_speed = 4.2;
@@ -1085,12 +1090,13 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
 }
 
 std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, int count, Vec3 center,
-                                                    uint32_t target) {
+                                                    uint32_t target, bool on_spot) {
     std::vector<uint32_t> out;
     count = std::clamp(count, 1, 30);
     center = world_.clamp(center);
     // Each from a different side, out of the open ground round the player.
     const auto around = [&] {
+        if (on_spot) return random_point_around(center, 0.5);
         const double angle = random_unit() * 2.0 * std::numbers::pi;
         const double distance = 15.0 + random_unit() * 7.0;
         Vec3 at = world_.clamp({center.x + std::cos(angle) * distance, center.y, center.z + std::sin(angle) * distance});
@@ -1137,6 +1143,7 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
             spec.actor_kind = 3;
             spec.max_health = arch->health;
             spec.level = arch->level;
+            spec.surrenders = arch->surrenders;
             spec.hit_radius = 0.45;
             spec.hit_height = 1.8;
             spec.walk_speed = 4.2;
@@ -1201,6 +1208,11 @@ int64_t WorldPopulation::xp_for(uint32_t entity) const {
     const auto [bandit, index] = it->second;
     return bandit ? spawns_.bandits[bandits_[index].archetype].xp_reward
                   : spawns_.creatures[creatures_[index].archetype].xp_reward;
+}
+
+bool WorldPopulation::surrenders(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    return it != by_entity_.end() && it->second.first && spawns_.bandits[bandits_[it->second.second].archetype].surrenders;
 }
 
 std::string WorldPopulation::loot_table_for(uint32_t entity) const {

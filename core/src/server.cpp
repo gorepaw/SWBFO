@@ -497,6 +497,7 @@ uint32_t GameServer::add_combat_npc(const std::string& name, Vec3 position, doub
     npc.loadout = spec.loadout;
     npc.weapon_model = spec.weapon_model;
     npc.anim_set = spec.anim_set;
+    npc.surrenders = spec.surrenders;
     npc.state.position = world_.clamp(position);
     npc.state.position.y = world_.support_at(npc.state.position.x, npc.state.position.z,
                                              position.y + lift, params.step_up).height;
@@ -2028,6 +2029,10 @@ void GameServer::step() {
             const auto add = [&](const Described& e) {
                 if (e.full.id != client.entity && hidden_from(client.entity, e.full.id)) {
                     return;  // cloaked or smoked from this client (Stage 12)
+                }
+                if (std::find(client.hidden_npcs.begin(), client.hidden_npcs.end(), e.full.id) !=
+                    client.hidden_npcs.end()) {
+                    return;  // a quest person who turned on this player (QuestStep::turns)
                 }
                 auto [it, fresh] = client.sent_static.try_emplace(e.full.id);
                 Client::SentStatic& sent = it->second;
@@ -3703,7 +3708,7 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
     events_.push_back({net::CombatEvent::hit, attacker, npc.entity, float(amount)});
     if (npc.health <= 0) {
         npc.life = Life::dead;
-        npc.pose = 0;
+        npc.pose = npc.surrenders ? surrendered_pose : 0;  // (kneeling, not fallen)
         npc.input = MoveInput{};
         npc.state.velocity = {};
         events_.push_back({net::CombatEvent::kill, attacker, npc.entity, 0});

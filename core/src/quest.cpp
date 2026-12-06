@@ -354,6 +354,10 @@ void QuestBook::load(const std::filesystem::path& path) {
             }
             step.comm_from = s.get("CommFrom").value_or("");
             step.comm = s.get("Comm").value_or("");
+            step.turns = s.get("Turns").value_or("");
+            if (!step.turns.empty() && step.kind != QuestStepKind::talk_to) {
+                throw std::runtime_error(where + ": " + current->id + ": only a talk_to step Turns");
+            }
             Vec3 point;
             double radius = 0;
             if (const auto position = s.get("Position"); position && galaxies_point(*position, point)) {
@@ -382,7 +386,11 @@ void QuestBook::load(const std::filesystem::path& path) {
                 step.look = s.get("Template").value_or("");
                 step.gives = s.get("Gives").value_or("");
                 int heights = 0;
+                std::vector<std::string> needs;
                 for (const auto& [key, value] : s.values) {
+                    if (same_ci(key, "Object")) step.spot_names.push_back(value);
+                    if (same_ci(key, "Template")) step.spot_looks.push_back(value);
+                    if (same_ci(key, "Needs")) needs.push_back(value);
                     if (!same_ci(key, "Position")) continue;
                     std::istringstream in(value);
                     double x = 0, z = 0, y = 0;
@@ -395,6 +403,24 @@ void QuestBook::load(const std::filesystem::path& path) {
                 need(!step.target.empty(), "an Object");
                 need(!step.spots.empty() && int(step.spots.size()) <= max_quest_objects, "1 to 16 Positions");
                 need(heights == 0 || heights == int(step.spots.size()), "a height on every Position or on none");
+                // One Object (Template) for all, or one per Position.
+                if (step.spot_names.size() <= 1) step.spot_names.clear();
+                if (step.spot_looks.size() <= 1) step.spot_looks.clear();
+                need(step.spot_names.empty() || step.spot_names.size() == step.spots.size(),
+                     "one Object, or one per Position");
+                need(step.spot_looks.empty() || step.spot_looks.size() == step.spots.size(),
+                     "one Template, or one per Position");
+                for (const std::string& value : needs) {
+                    std::istringstream in(value);
+                    int object = 0, count = 0;
+                    std::string item;
+                    need(bool(in >> object >> item >> count) && object >= 1 && object <= int(step.spots.size()) &&
+                             count >= 1,
+                         "Needs = <object number> <item> <count>");
+                    step.spot_needs.resize(step.spots.size());
+                    step.spot_needs[size_t(object - 1)] = {item, count};
+                }
+                need(step.drop_from.empty() || !step.spot_needs.empty(), "Needs for its DropFrom to give");
                 step.spot_heights = heights > 0;
                 step.where = step.spots.front();
                 step.radius = s.number("Radius", 3);
@@ -962,8 +988,22 @@ void tidy(std::vector<QuestProgress>& journal, const QuestBook& book) {
 
 } // namespace
 
+const std::string& QuestBook::object_name(const QuestStep& step, int index) {
+    return index >= 0 && size_t(index) < step.spot_names.size() ? step.spot_names[size_t(index)] : step.target;
+}
+
+const std::string& QuestBook::object_look(const QuestStep& step, int index) {
+    return index >= 0 && size_t(index) < step.spot_looks.size() ? step.spot_looks[size_t(index)] : step.look;
+}
+
+std::pair<std::string, int> QuestBook::object_needs(const QuestStep& step, int index) {
+    if (index < 0 || size_t(index) >= step.spot_needs.size()) return {};
+    return step.spot_needs[size_t(index)];
+}
+
 QuestEffects QuestBook::on_kill(std::vector<QuestProgress>& journal, const KillTags& tags, Vec3 at,
-                                const std::function<double()>& roll) const {
+                                const std::function<double()>& roll,
+                                const std::function<int(std::string_view)>& held) const {
     QuestEffects effects;
     for (QuestProgress& p : journal) {
         const QuestDef* def = p.done ? nullptr : find(p.id);
@@ -981,6 +1021,15 @@ QuestEffects QuestBook::on_kill(std::vector<QuestProgress>& journal, const KillT
         } else if (step.kind == QuestStepKind::collect && target_matches(step.drop_from, tags) && inside(step, at) &&
                    roll && roll() < step.drop_chance) {
             effects.grant.push_back(step.target);
+        } else if (step.kind == QuestStepKind::use && target_matches(step.drop_from, tags)) {
+            // The first object not used yet still short of what it needs.
+            for (size_t i = 0; i < step.spot_needs.size(); ++i) {
+                const auto& [item, count] = step.spot_needs[i];
+                if (item.empty() || object_used(p.count, int(i))) continue;
+                if (held && held(item) >= count) continue;
+                if (roll && roll() < step.drop_chance) effects.grant.push_back(item);
+                break;
+            }
         }
     }
     tidy(journal, *this);
@@ -1175,7 +1224,8 @@ QuestEffects QuestBook::on_inventory(std::vector<QuestProgress>& journal,
     return effects;
 }
 
-QuestEffects QuestBook::on_use(std::vector<QuestProgress>& journal, std::string_view id, int index, Vec3 at) const {
+QuestEffects QuestBook::on_use(std::vector<QuestProgress>& journal, std::string_view id, int index, Vec3 at,
+                               const std::function<int(std::string_view)>& held) const {
     QuestEffects effects;
     for (QuestProgress& p : journal) {
         if (p.done || p.id != id) continue;
@@ -1194,6 +1244,11 @@ QuestEffects QuestBook::on_use(std::vector<QuestProgress>& journal, std::string_
             (step.spot_heights && (at.y > spot.y + 3 || at.y < spot.y - 10))) {
             break;
         }
+        const auto [needs, needed] = object_needs(step, index);
+        if (!needs.empty()) {
+            if (held && held(needs) < needed) break;
+            effects.take.emplace_back(needs, needed);
+        }
         p.count |= int(1u << index);
         effects.changed = true;
         if (!step.gives.empty()) effects.grant.push_back(step.gives);
@@ -1202,7 +1257,10 @@ QuestEffects QuestBook::on_use(std::vector<QuestProgress>& journal, std::string_
             advance(p, *def, effects);
         } else {
             const std::string& text = step.text.empty() ? step.target : step.text;
-            effects.notes.push_back({def->id, std::format("{}: {}/{}", text, used, step.count)});
+            effects.notes.push_back({def->id, step.spot_names.empty()
+                                                  ? std::format("{}: {}/{}", text, used, step.count)
+                                                  : std::format("{}: {} ({}/{})", text, object_name(step, index),
+                                                                used, step.count)});
         }
         break;
     }

@@ -688,10 +688,12 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         if (xp > 0) {
             server_.award_xp(killer_entity, xp, false);  // (the open world's kills aren't paced)
         }
-        const std::string table_id = population_->loot_table_for(npc_entity);
+        // One who gives up (Surrenders) has nothing to loot.
+        const bool gave_up = population_->surrenders(npc_entity);
+        const std::string table_id = gave_up ? std::string() : population_->loot_table_for(npc_entity);
         RolledLoot rolled = table_id.empty() ? RolledLoot{} : config_.loot_tables.roll(table_id, loot_rng_);
         // An outlaw or trooper may carry a fine Sabacc card (docs/SABACC.md).
-        if (const ItemCatalog* catalog = server_.catalog()) {
+        if (const ItemCatalog* catalog = gave_up ? nullptr : server_.catalog()) {
             if (auto card = roll_sabacc_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_)) {
                 rolled.items.push_back(std::move(*card));
             }
@@ -710,7 +712,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             server_.set_corpse_loot(npc_entity, killer_entity, info->name, info->state.position, std::move(entries));
         }
         if (info) {
-            std::string msg = std::format("Defeated {}", info->name);
+            std::string msg = gave_up ? std::format("{} gives up", info->name) : std::format("Defeated {}", info->name);
             if (xp > 0 && rolled.credits > 0) {
                 msg += std::format(" (+{} XP, +{} Cr)", xp, rolled.credits);
             } else if (xp > 0) {
@@ -857,8 +859,8 @@ void Hub::add_people() {
             return population_->spawn_quarry(name, at, tier);
         };
         // A quest's ambush.
-        server_.on_spawn_ambush = [this](const std::string& type, int count, Vec3 at, uint32_t target) {
-            return population_->spawn_ambush(type, count, at, target);
+        server_.on_spawn_ambush = [this](const std::string& type, int count, Vec3 at, uint32_t target, bool on_spot) {
+            return population_->spawn_ambush(type, count, at, target, on_spot);
         };
     }
 }

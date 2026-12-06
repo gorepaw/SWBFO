@@ -341,7 +341,13 @@ public:
         Loadout loadout;
         std::string weapon_model;
         std::string anim_set;
+        // Beaten, it gives up instead of dying (the Legacy's Balfur Jhcor,
+        // Ponda Baba): down as the dead are, but kneeling (surrendered_pose),
+        // with nothing to loot.
+        bool surrenders = false;
     };
+    // A combat NPC's pose once it has given up (NpcCombatSpec::surrenders).
+    static constexpr uint8_t surrendered_pose = 3;
     struct NpcInfo {
         uint32_t entity = 0;
         std::string name;
@@ -466,9 +472,10 @@ public:
     // knows): for using a quest's item on one. Empty type: not one.
     std::function<KillTags(uint32_t npc_entity)> kill_tags_of;
     // Springs a quest's ambush (the hub's population: WorldPopulation::
-    // spawn_ambush): `count` of creature or bandit type `type` round `at`,
-    // after player `target`. Their entities. on_retire_mark takes them back.
-    std::function<std::vector<uint32_t>(const std::string& type, int count, Vec3 at, uint32_t target)>
+    // spawn_ambush): `count` of creature or bandit type `type` round `at`
+    // (`on_spot`: at it, a person turning on the player), after player
+    // `target`. Their entities. on_retire_mark takes them back.
+    std::function<std::vector<uint32_t>(const std::string& type, int count, Vec3 at, uint32_t target, bool on_spot)>
         on_spawn_ambush;
     // Decides who may join, given the team they ask for (-1: any;
     // natives_team: a native, a bot): their team (-1: the smaller one), or
@@ -536,6 +543,9 @@ private:
         double started = 0;
         double cleared_at = -1;
         std::vector<uint32_t> entities;
+        // A quest person who turned into this (QuestStep::turns): hidden
+        // from the player while it lasts.
+        uint32_t hidden_npc = 0;
     };
 
     struct Client {
@@ -607,6 +617,7 @@ private:
         // step ("id#step"): each counts once.
         std::map<std::string, std::set<uint32_t>> quest_applied;
         std::vector<AmbushRun> ambushes;  // quest ambushes sprung on this player
+        std::vector<uint32_t> hidden_npcs;  // quest people who turned on this player (AmbushRun::hidden_npc)
         std::vector<std::string> offers;   // quest ids the last giver or terminal offered
         std::string offer_source;
         std::string offer_note;  // the last giver offered nothing: why
@@ -706,6 +717,9 @@ private:
     // taken back (cleared, expired, the player gone).
     void spring_ambush(Client& client, const std::string& quest_id, const QuestAmbush& ambush);
     void update_ambushes(Client& client);
+    // A quest person turns on the player (QuestStep::turns): hidden from
+    // them, and one of `type` where they stood.
+    void turn_on(Client& client, const std::string& quest_id, const net::QuestNpc& npc, const std::string& type);
     void retire_ambushes(const Client& client);
     // How a player in this match has done so far, for the hub (MatchResult).
     PlayerResult player_result(const Client& client);
@@ -781,6 +795,7 @@ private:
         uint32_t last_attacker = 0;
         uint32_t last_damaged_tick = 0;
         bool hidden = false;
+        bool surrenders = false;  // NpcCombatSpec::surrenders
     };
     struct Bolt {
         uint32_t id = 0;

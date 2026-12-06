@@ -328,7 +328,7 @@ struct EntityState {
     uint16_t deaths = 0;
     uint16_t captures = 0;    // command posts taken or neutralized while in them
     uint8_t look = 0;         // 0: a player; else the server's looks[look - 1] (a hub's people)
-    uint8_t pose = 0;         // 0: on their feet; 1: sitting; 2: attacking
+    uint8_t pose = 0;         // 0: on their feet; 1: sitting; 2: attacking; 3: gave up (down, kneeling)
     uint8_t actor_kind = 0;   // 0: player/match bot; 1: hub citizen; 2: wild creature; 3: bandit;
                               // 4: companion; 5: a creature lair's den (still, destructible)
     bool passive = false;     // a creature that leaves you be unless you hit it

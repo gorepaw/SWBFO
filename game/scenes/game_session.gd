@@ -9,6 +9,8 @@ const Terrain3DBake = preload("res://tools/terrain3d_bake.gd")
 const SwgTerrainStreamer = preload("res://rendering/swg_terrain_streamer.gd")
 const SwgFlora = preload("res://rendering/swg_flora.gd")
 const ActionLooks = preload("res://rendering/action_looks.gd")
+# A combat NPC that gave up (GameServer::surrendered_pose).
+const SURRENDERED_POSE := 3
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const ChatPanel = preload("res://ui/chat_panel.gd")
@@ -1433,6 +1435,17 @@ func _update_person(id: int, state: Dictionary) -> void:
 		return
 	if person.has("soldier"):
 		var soldier := person["soldier"] as Soldier
+		if int(state.get("pose", 0)) == SURRENDERED_POSE:
+			# Beaten, it gave up (a quest's Surrenders = yes): down as the dead
+			# are to the server, but kneeling, its weapon thrown away.
+			var kneeling := state.duplicate()
+			kneeling["alive"] = true
+			kneeling["life"] = "alive"
+			kneeling["crouched"] = true
+			kneeling["velocity"] = Vector3.ZERO
+			soldier.set_weapon("")
+			soldier.pose(kneeling, _delta)
+			return
 		soldier.set_weapon(str(state.get("weapon_model", "")))
 		soldier.set_anim_set(str(state.get("anim_set", "rifle")))
 		soldier.pose(state, _delta)

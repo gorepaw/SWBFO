@@ -374,7 +374,10 @@ void GameServer::save_journal(Client& client) {
 void GameServer::quest_kill(uint32_t killer, const KillTags& tags, Vec3 at) {
     Client* client = find(killer);
     if (client == nullptr || quest_book_ == nullptr || client->quests.empty()) return;
-    apply_quests(*client, quest_book_->on_kill(client->quests, tags, at, [this] { return random_unit(); }));
+    apply_quests(*client, quest_book_->on_kill(client->quests, tags, at, [this] { return random_unit(); },
+                                               [&](std::string_view item) {
+                                                   return held_count(*client, std::string(item));
+                                               }));
 }
 
 void GameServer::loadout_quest_events(Client& client, const CharacterLoadout& saved) {
@@ -498,12 +501,32 @@ void GameServer::spring_ambush(Client& client, const std::string& quest_id, cons
     run.waves_left = ambush.waves - 1;
     run.at = client.state.position;
     run.started = perk_clock();
-    run.entities = on_spawn_ambush(ambush.type, ambush.count, run.at, client.entity);
+    run.entities = on_spawn_ambush(ambush.type, ambush.count, run.at, client.entity, false);
     if (run.entities.empty()) {
         say(std::format("{}: no creature or bandit type {} to ambush with", quest_id, ambush.type));
         return;
     }
     notify(client.entity, ambush.waves > 1 ? std::format("Ambush! ({} waves)", ambush.waves) : "Ambush!");
+    client.ambushes.push_back(std::move(run));
+}
+
+void GameServer::turn_on(Client& client, const std::string& quest_id, const net::QuestNpc& npc,
+                         const std::string& type) {
+    if (!on_spawn_ambush || client.life != Life::alive) return;
+    const MoveState* where = state_of(npc.entity);
+    AmbushRun run;
+    run.quest_id = quest_id;
+    run.ambush = {type, 1, 1};
+    run.at = where ? where->position : npc.position;
+    run.started = perk_clock();
+    run.entities = on_spawn_ambush(type, 1, run.at, client.entity, true);
+    if (run.entities.empty()) {
+        say(std::format("{}: no creature or bandit type {} for {} to turn into", quest_id, type, npc.name));
+        return;
+    }
+    run.hidden_npc = npc.entity;
+    client.hidden_npcs.push_back(npc.entity);
+    notify(client.entity, npc.name + " turns on you!");
     client.ambushes.push_back(std::move(run));
 }
 
@@ -519,7 +542,8 @@ void GameServer::update_ambushes(Client& client) {
             // The next wave, round where the player is now.
             --run.waves_left;
             std::vector<uint32_t> more = on_spawn_ambush ? on_spawn_ambush(run.ambush.type, run.ambush.count,
-                                                                            client.state.position, client.entity)
+                                                                            client.state.position, client.entity,
+                                                                            false)
                                                          : std::vector<uint32_t>{};
             run.entities.insert(run.entities.end(), more.begin(), more.end());
             notify(client.entity, run.waves_left > 0 ? std::format("Another wave! ({} more after it)", run.waves_left)
@@ -530,6 +554,7 @@ void GameServer::update_ambushes(Client& client) {
         const bool done = (run.cleared_at >= 0 && now - run.cleared_at > ambush_corpses) ||
                           now - run.started > ambush_lasts || left_behind;
         if (done && on_retire_mark) on_retire_mark(run.entities);
+        if (done && run.hidden_npc != 0) std::erase(client.hidden_npcs, run.hidden_npc);
         return done;
     });
 }
@@ -547,11 +572,44 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         const auto npc = std::find_if(quest_npcs_.begin(), quest_npcs_.end(),
                                       [&](const net::QuestNpc& n) { return n.entity == request.target; });
         if (npc == quest_npcs_.end() || client.life != Life::alive) return;
+        if (std::find(client.hidden_npcs.begin(), client.hidden_npcs.end(), npc->entity) !=
+            client.hidden_npcs.end()) {
+            return;  // turned on this player: not there to talk to
+        }
         const MoveState* where = state_of(npc->entity);
         if (flat_distance(where ? where->position : npc->position, client.state.position) > talk_reach) return;
+        // Someone who turns on the player (QuestStep::turns): when the talk
+        // finishes their step, or again while the fight after it waits.
+        std::vector<std::pair<std::string, std::string>> turning;  // (quest id, type)
+        const auto turns_here = [&](const QuestDef& def, int step) -> const std::string* {
+            if (step < 0 || step >= int(def.steps.size())) return nullptr;
+            const QuestStep& s = def.steps[size_t(step)];
+            return s.kind == QuestStepKind::talk_to && !s.turns.empty() && same_name(s.npc, npc->name) ? &s.turns
+                                                                                                         : nullptr;
+        };
+        std::vector<std::pair<std::string, int>> before;
+        for (const QuestProgress& p : client.quests) {
+            if (p.done) continue;
+            const QuestDef* def = quest_book_->find(p.id);
+            if (def == nullptr) continue;
+            before.emplace_back(p.id, p.step);
+            const bool fighting = std::any_of(client.ambushes.begin(), client.ambushes.end(),
+                                              [&](const AmbushRun& run) { return run.hidden_npc == npc->entity; });
+            if (const std::string* type = turns_here(*def, p.step - 1); type && !fighting) {
+                turning.emplace_back(p.id, *type);  // turned before, and got away: again
+            }
+        }
         QuestEffects talk_fx = quest_book_->on_talk(client.quests, npc->name, held);
         const bool completed_here = !talk_fx.completed.empty();
+        for (const auto& [id, step] : before) {
+            const auto p = std::find_if(client.quests.begin(), client.quests.end(),
+                                        [&](const QuestProgress& q) { return q.id == id; });
+            if (p == client.quests.end() || p->step == step) continue;
+            if (const std::string* type = turns_here(*quest_book_->find(id), step)) turning.emplace_back(id, *type);
+        }
         apply_quests(client, std::move(talk_fx));
+        for (const auto& [id, type] : turning) turn_on(client, id, *npc, type);
+        if (!turning.empty()) break;
         if (npc->giver) {
             client.offers.clear();
             for (const QuestDef* def : quest_book_->offered_by(npc->name, client.quests, &client.reputation)) {
@@ -650,8 +708,23 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
             use_job_object(client, *job, int(request.target));
             break;
         }
+        // An object that needs items (the Sarlacc's livers): say so.
+        for (const QuestProgress& p : client.quests) {
+            if (p.done || p.id != request.quest_id) continue;
+            const QuestDef* def = quest_book_->find(p.id);
+            if (def == nullptr || p.step >= int(def->steps.size())) break;
+            const auto [item, count] = QuestBook::object_needs(def->steps[size_t(p.step)], int(request.target));
+            if (!item.empty() && held_count(client, item) < count) {
+                notify(client.entity, count > 1 ? std::format("You need {} x{}", item_name(item), count)
+                                                : "You need the " + item_name(item));
+                return;
+            }
+            break;
+        }
         apply_quests(client, quest_book_->on_use(client.quests, request.quest_id, int(request.target),
-                                                 client.state.position));
+                                                 client.state.position, [&](std::string_view item) {
+                                                     return held_count(client, std::string(item));
+                                                 }));
         break;
     }
     case net::QuestRequest::apply: {
@@ -827,7 +900,8 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
         for (size_t i = 0; i < step.spots.size(); ++i) {
             if (QuestBook::object_used(progress->count, int(i))) continue;
             const Vec3 spot = step.spots[i];
-            info.objects.push_back({uint8_t(i), step.target, step.look,
+            info.objects.push_back({uint8_t(i), QuestBook::object_name(step, int(i)),
+                                    QuestBook::object_look(step, int(i)),
                                     step.spot_heights ? spot : Vec3{spot.x, 0, spot.z}, step.spot_heights,
                                     float(step.radius)});
             if (const double d = flat_distance(spot, client.state.position); d < nearest) {
@@ -862,8 +936,11 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
                               : step.kind == QuestStepKind::apply ? step.on
                               : step.kind == QuestStepKind::collect
                                   ? (!step.drop_from.empty() ? step.drop_from : step.track)
-                                  : std::string();
-    if (!prey.empty() && quest_book_ != nullptr) {
+                              : step.kind == QuestStepKind::use ? step.drop_from
+                                                                : std::string();
+    if (!prey.empty() && quest_book_ != nullptr && step.kind == QuestStepKind::use) {
+        info.targets = quest_book_->target_names(prey);  // (the waypoint stays the nearest object)
+    } else if (!prey.empty() && quest_book_ != nullptr) {
         info.targets = quest_book_->target_names(prey);
         if (step.where) {
             info.area_radius = float(step.radius);
