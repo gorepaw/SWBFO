@@ -614,7 +614,7 @@ MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, cons
         if (nav) {
             const bool moved = path.empty() || horizontal_distance(destination, path_goal) > 2.0;
             if ((moved || now >= replan_at) && now >= earliest_plan) {
-                path = nav->find_path(me.position, destination);
+                path = nav->find_path(me.position, destination, route_budget);
                 corner = 0;
                 path_goal = destination;
                 replan_at = now + 3.0;

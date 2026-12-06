@@ -124,6 +124,15 @@ void test_around_a_wall() {
     // A soldier walking it gets there (running straight, it would stop at the wall).
     const Vec3 end = walk(world, path, from, 20);
     CHECK(std::hypot(end.x - to.x, end.z - to.z) < 0.5);
+
+    // A route that may look at only so much (a town's walker's, in the
+    // server's loop): with enough, the same route; with too little to see
+    // round the wall, as near as it found, on this side of it.
+    const auto enough = grid.find_path(from, to, 100000);
+    CHECK(enough.size() == path.size() && near(length(enough, from), length(path, from)));
+    const auto little = grid.find_path(from, to, 300);
+    CHECK(!little.empty() && sound(grid, little, from));
+    CHECK(little.back().x > -49.5 && std::hypot(little.back().x - to.x, little.back().z - to.z) < 30);
 }
 
 void test_rocks_and_logs() {

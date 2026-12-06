@@ -32,6 +32,9 @@ constexpr double tactician_use_every = 5.0;
 constexpr size_t max_sent_snapshots = 32;
 // A bot's inputs waiting at most (the oldest go): a tenth of a second's.
 constexpr size_t bot_max_waiting = 3;
+// Ticks in a row a bot is moved on as it was going, with no input of its
+// own: a second's. After that it stands still until one comes.
+constexpr uint32_t bot_max_silent = 30;
 
 // Whether a blow or a bolt going `way` takes a target facing `yaw` from
 // behind (within 60 degrees of its back: a perk's, Flanker).
@@ -1668,30 +1671,38 @@ void GameServer::step() {
     const double dt = 1 / config_.tick_rate;
     for (Client& client : clients_) {
         if (client.bot) {
-            // Late inputs, once it was moved on without them: the oldest go.
-            while (client.bot_owed > 0 && client.queue.size() > 1) {
-                client.last_input = client.queue.front().sequence;
-                client.queue.pop_front();
-                --client.bot_owed;
-            }
             // One a tick, and never many waiting (this server catching up
-            // after a slow pass of its loop, theirs having gone on): played
+            // after a slow pass of its loop, theirs having gone on; or its
+            // late ones, come at once after a slow pass of theirs): played
             // three to a tick as a player's are, every bot darted ahead.
+            // Those that may wait are what keeps one at hand when the next
+            // comes a little late.
             while (client.queue.size() > bot_max_waiting) {
                 client.last_input = client.queue.front().sequence;
                 client.queue.pop_front();
+                ++perf_.bot_dropped;
             }
-            if (client.queue.empty() && client.life == Life::alive && client.bot_owed < 30) {
+            if (!client.queue.empty()) {
+                client.bot_silent = 0;
+            } else if (client.life == Life::alive) {
                 // None this tick: on as it was going. Its shots and jumps
                 // stay its own; crouch and use, which act on a press, stay
                 // held as they were: let go here, a press its late input
                 // still held came again (into a turret, and straight out).
+                // Every tick it's alive it's moved, with an input of its
+                // own or without (left out of a tick, it hung where it was,
+                // still at a run, and went on from there a moment later).
                 MoveInput carry = client.bot_last;
                 carry.buttons &=
                     uint8_t(MoveInput::sprint | MoveInput::block | MoveInput::crouch | MoveInput::use);
+                if (++client.bot_silent > bot_max_silent) {
+                    carry = held_still(carry);  // not a word for a second: it stops there
+                    ++perf_.bot_stood;
+                } else {
+                    ++perf_.bot_carried;
+                }
                 carry.sequence = client.last_input;
                 client.queue.push_back(carry);
-                ++client.bot_owed;
             }
         }
         const size_t per_tick = client.bot ? 1 : config_.max_inputs_per_tick;

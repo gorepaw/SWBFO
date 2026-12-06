@@ -60,6 +60,12 @@ struct CombatBrain {
     Vec3 path_goal;
     double replan_at = 0;
     double earliest_plan = 0;
+    // Each of its routes' searches looks at no more than this many surfaces
+    // (NavGrid::find_path's `most`; 0: all it takes). A hub's creatures and
+    // bandits, steered in the server's loop: a route to someone the grid has
+    // no quick way to (on a roof, indoors) took a quarter second of it,
+    // every few seconds, for each of them.
+    size_t route_budget = 0;
 
     void reset();
     MoveInput step_combat(const MoveState& me, double health_frac, const Loadout& loadout,

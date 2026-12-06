@@ -71,8 +71,12 @@ public:
     // nearest its height): the corners to walk to, in order, on the ground
     // (straight lines between them are walkable), ending at `to`, or at the
     // nearest place to it that can be reached. Empty if `from` has nowhere
-    // to go.
-    std::vector<Vec3> find_path(Vec3 from, Vec3 to) const;
+    // to go. With `most`, none of its searches looks at more than that many
+    // surfaces (0: Settings::max_expansions), and a route it can't find in
+    // them ends at the nearest place to `to` it saw: for whoever needn't get
+    // there (a town's walker, a creature after someone), in a loop that
+    // can't wait a quarter second for the answer.
+    std::vector<Vec3> find_path(Vec3 from, Vec3 to, size_t most = 0) const;
     // Whether a soldier with feet at a can walk straight to b (and end up at
     // its height) without leaving the walkable surfaces or entering a
     // barrier.
@@ -141,8 +145,8 @@ private:
     // `except` saw (0: any).
     std::vector<Node> ways_from(Vec3 p, double reach, uint32_t except) const;
     // find_path; with `shut_in`, only whether its first search saw all it
-    // could reach without getting there (marking all that a pocket), in at
-    // most `most` surfaces (0: Settings::max_expansions).
+    // could reach without getting there (marking all that a pocket). Each
+    // search in at most `most` surfaces (0: Settings::max_expansions).
     std::vector<Vec3> route(Vec3 from, Vec3 to, bool* shut_in, size_t most = 0) const;
 
     const World& world_;

@@ -736,6 +736,12 @@ namespace {
 constexpr int8_t walking = 25;        // of 127: about 1.4 m/s, a walk
 constexpr double arrived = 0.6;       // meters from a corner
 constexpr double stuck_after = 4;     // seconds without getting anywhere
+// Surfaces a walker's route may look at (NavGrid::find_path's `most`). Across
+// Mos Eisley, 150 m, takes about 13000; a spot the streets have no quick way
+// to took all 300000 a search may, 140-550 ms of the loop every planet and
+// battle shares, a few times a minute with anyone in town. Without a way in
+// that many, a walker goes as near as it found, and on from there.
+constexpr size_t walker_route_budget = 20000;
 
 double yaw_to(Vec3 d) {
     return std::atan2(-d.x, -d.z);  // 0 faces -Z, positive turns left
@@ -937,7 +943,8 @@ void Hub::walk_people() {
                 goal = walker.route[walker.route_index % walker.route.size()];
                 ++walker.route_index;
             }
-            walker.path = goal ? streets_->find_path(state->position, *goal) : std::vector<Vec3>{};
+            walker.path = goal ? streets_->find_path(state->position, *goal, walker_route_budget)
+                               : std::vector<Vec3>{};
             walker.next = 0;
             walker.checked = state->position;
             walker.checked_at = now_;
@@ -1574,6 +1581,9 @@ void Hub::update(double now) {
                             threaded ? "(own thread) per second:" : "per pass:", 1000 * bots.thinking * per,
                             1000 * bots.clients * per, 1000 * battle->worst_pass, 1000 * bots.worst,
                             1000 * bots.worst_bot));
+            const ServerPerf inputs = battle->server->take_perf(now);
+            say(std::format("battle {} bots' inputs: {} carried, {} stood, {} dropped", battle->id,
+                            inputs.bot_carried, inputs.bot_stood, inputs.bot_dropped));
             battle->server_seconds = battle->worst_pass = 0;
             battle->passes = 0;
             battle->perf_tick = tick;

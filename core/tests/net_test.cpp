@@ -403,6 +403,42 @@ void test_bot_inputs() {
     send(127, 0, 6);
     tick(6);
     CHECK(near(horizontal_distance(server.state_of(bot)->position, stalled), 6 * step, 0.01));
+
+    // The bots' thread busy two seconds (their first routes, at a battle's
+    // start), not a word from it: for a second it's moved on as it was
+    // going, then it stands.
+    send(127, 0);
+    tick();
+    Vec3 from = server.state_of(bot)->position;
+    for (int i = 0; i < 25; ++i) {
+        tick();
+    }
+    CHECK(near(horizontal_distance(server.state_of(bot)->position, from), 25 * step, 0.01));
+    for (int i = 0; i < 35; ++i) {
+        tick();
+    }
+    from = server.state_of(bot)->position;
+    tick();
+    CHECK(horizontal_distance(server.state_of(bot)->position, from) < 0.001);
+    // Its inputs again, and up to speed; then their thread busy a tenth of a
+    // second more (a route), its late inputs coming all at once after: it
+    // walks on through that, every tick. (Each silent tick was once a tick
+    // owed back; its client skips the ticks of a stall as long as the first
+    // and never pays, and with that much owed a bot was left out of the
+    // ticks it had no input for: hung where it was, at a run, then on. All
+    // a battle long, for each of them.)
+    for (int i = 0; i < 30; ++i) {
+        send(127, 0);
+        tick();
+    }
+    for (int i = 0; i < 8; ++i) {
+        from = server.state_of(bot)->position;
+        if (i == 3 || i == 7) {
+            send(127, 0, 4);  // the three it missed, and this tick's
+        }
+        tick();
+        CHECK(near(horizontal_distance(server.state_of(bot)->position, from), step, 0.01));
+    }
 }
 
 void test_species_persistence_and_replication() {

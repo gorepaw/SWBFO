@@ -130,7 +130,11 @@ struct ServerPerf {
     size_t largest_snapshot = 0;  // bytes
     uint64_t entities_sent = 0;   // entities in snapshots, summed
     uint64_t static_sent = 0;     // of which with their strings
-    double window = 0;            // seconds the window covers (set by take_perf)
+    // The hub's bots (bot_ticket), summed over them and ticks: moved on
+    // without an input of their own, stood still (silent too long), and
+    // inputs of theirs dropped.
+    uint64_t bot_carried = 0, bot_stood = 0, bot_dropped = 0;
+    double window = 0;           // seconds the window covers (set by take_perf)
 };
 
 struct PlayerResult {
@@ -485,10 +489,11 @@ public:
     std::function<std::optional<int>(const std::string& name, uint64_t ticket, int team)> admit;
     // The ticket the hub's in-process bots join with (0: none). Their inputs
     // come in bursts when their thread is slow (one long route holds up all
-    // of them): a bot with none waiting moves on its last one, and as many
-    // of its late ones are dropped when they come (Client::bot_owed). A bot's
-    // are played one a tick (a player's catch up), the oldest of more than a
-    // few waiting dropped.
+    // of them): a bot's are played one a tick (a player's catch up), every
+    // tick it's alive. With none waiting it moves on its last one (for a
+    // second at most, then stands); a few may wait, so one is at hand when
+    // the next comes a little late, and the oldest of more than that are
+    // dropped (ServerPerf counts these).
     uint64_t bot_ticket = 0;
     // Whether a player who joined is one of the chat's (online on it, saying
     // things): unset, everyone who joined with an account (or anyone, with
@@ -632,7 +637,7 @@ private:
         uint32_t notice_tick = UINT32_MAX;  // when the notice was last set
         bool use_held = false;              // the use button, last input
         bool bot = false;                   // the hub's in-process bot (bot_ticket)
-        uint32_t bot_owed = 0;              // ticks it was moved on without an input of its own
+        uint32_t bot_silent = 0;            // ticks in a row it was moved on without an input of its own
         MoveInput bot_last;                 // its last input
         std::vector<ProfessionProgress> professions;
         uint32_t profession_rev = 0;

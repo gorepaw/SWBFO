@@ -69,6 +69,9 @@ constexpr double wander_sight_height = 1.0;
 // Moving and not this far on in this long: stuck (a wall in the way).
 constexpr double stuck_distance = 0.5;
 constexpr double stuck_seconds = 2.0;
+// Surfaces a fighting mob's route may look at (CombatBrain::route_budget):
+// whoever it's after is within its leash, a few thousand away at most.
+constexpr size_t mob_route_budget = 20000;
 
 } // namespace
 
@@ -929,6 +932,7 @@ void WorldPopulation::update_bandits(double now) {
                 skill.fire_range = std::max(skill.fire_range,
                                             std::min(120.0, (target_st->position - pos).length() + 5.0));
             }
+            mob.brain.route_budget = mob_route_budget;
             input = mob.brain.step_combat(info->state, info->health / std::max(1.0, info->max_health), mob.loadout,
                                           stats, mob.target, target_st->position, target_st->velocity, world_, nav_,
                                           skill, now, rng_);

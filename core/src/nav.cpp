@@ -564,8 +564,8 @@ bool NavGrid::leads_back(Vec3 from, Vec3 landing, size_t most) const {
     return !shut_in;
 }
 
-std::vector<Vec3> NavGrid::find_path(Vec3 from, Vec3 to) const {
-    return route(from, to, nullptr);
+std::vector<Vec3> NavGrid::find_path(Vec3 from, Vec3 to, size_t most) const {
+    return route(from, to, nullptr, most);
 }
 
 std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most) const {
@@ -745,7 +745,8 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most)
         return result;
     };
 
-    Search found = search(start, to_goal, false, most > 0 ? most : settings_.max_expansions);
+    const size_t limit = most > 0 ? most : settings_.max_expansions;
+    Search found = search(start, to_goal, false, limit);
     if (shut_in != nullptr) {
         // All it saw, closed under walking on, without the goal: a pocket
         // (any way out of it leads into it).
@@ -780,7 +781,7 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most)
                 continue;
             }
             seen.push_back(oc);
-            const Search way = search(node, to_goal, false, settings_.max_expansions);
+            const Search way = search(node, to_goal, false, limit);
             if (way.reached || way.left < found.left) {
                 found = way;
             }
@@ -860,7 +861,7 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most)
     if (!found.reached && !found.exhausted && goal_walkable && !pocketed) {
         const Node origin = found.origin;
         const Target back_to{origin, cell_of(origin), double(height(origin))};
-        if (search(goal, back_to, true, settings_.max_expansions).reached) {
+        if (search(goal, back_to, true, limit).reached) {
             reached = true;
             points.assign(1, from);
             for (Node n = origin; n >= 0; n = tile_of(n).parent[slot(n)]) {
