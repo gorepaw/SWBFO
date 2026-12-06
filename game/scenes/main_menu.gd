@@ -15,6 +15,7 @@ const TerrainTool = preload("res://tools/render_terrain.gd")
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const GameSession = preload("res://scenes/game_session.gd")
+const DISCORD_URL := "https://discord.gg/8amYCakcZR"
 const LoadingScreen = preload("res://ui/loading_screen.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
 # The backdrop: Mos Eisley itself (its buildings, round its middle), with
@@ -300,6 +301,8 @@ func _on_menu_action(action: String) -> void:
 			_show_mode("settings")
 		"join":
 			_show_mode("join")
+		"discord":
+			OS.shell_open(DISCORD_URL)
 		"quit":
 			get_tree().quit(0)
 
@@ -432,7 +435,7 @@ class MainMenuOverlay extends Bf2Screen:
 	var status_text := ""
 
 	func _paint() -> void:
-		var box := centered(360, 390)
+		var box := centered(360, 440)
 		frame(box)
 		text("gamefont_large", "SWBFO", Vector2(box.get_center().x, box.position.y + 22 * u),
 				"Center", ACCENT)
@@ -445,7 +448,8 @@ class MainMenuOverlay extends Bf2Screen:
 		button(Rect2(x, y + 50 * u, w, 38 * u), "Load Character", "load")
 		button(Rect2(x, y + 100 * u, w, 38 * u), "Join Server", "join")
 		button(Rect2(x, y + 150 * u, w, 38 * u), "Settings", "settings")
-		button(Rect2(x, y + 200 * u, w, 38 * u), art.localize("common.quit"), "quit", false, true)
+		button(Rect2(x, y + 200 * u, w, 38 * u), "Discord", "discord")
+		button(Rect2(x, y + 250 * u, w, 38 * u), art.localize("common.quit"), "quit", false, true)
 		if status_text != "":
 			text("gamefont_small", status_text, Vector2(box.get_center().x, box.end.y - 28 * u),
 					"Center", Color(1.0, 0.35, 0.3))

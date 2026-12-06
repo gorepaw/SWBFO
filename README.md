@@ -6,6 +6,8 @@ Built on Godot 4 (custom double-precision build) with gameplay in C++.
 
 **Status:** Planning. No playable code yet.
 
+**Community:** [Discord](https://discord.gg/8amYCakcZR)
+
 ## No game assets are included
 
 This repository contains **no** assets from Star Wars Battlefront II or Star Wars Galaxies, and never will. The project will ship an extractor that reads assets from **your own legally owned installs** of those games. Pull requests containing extracted or original game assets will be rejected.

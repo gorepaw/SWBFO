@@ -1428,6 +1428,10 @@ void App::draw_ready() {
         fs::create_directories(logs);
         ShellExecuteW(nullptr, L"open", logs.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
+    ImGui::Spacing();
+    if (theme::link("Join the SWBFO Discord")) {
+        ShellExecuteW(nullptr, L"open", L"https://discord.gg/8amYCakcZR", nullptr, nullptr, SW_SHOWNORMAL);
+    }
     ImGui::EndTable();
 }
 
