@@ -155,8 +155,8 @@ func fit_text(font: String, value: String, max_width: float, scale := 1.0) -> St
 	return cut.strip_edges() + ".."
 
 
-func frame(rect: Rect2, style := "border_3_pieces", tint := Color.WHITE) -> void:
-	art.draw_frame(self, rect, style, tint)
+func frame(rect: Rect2, style := "border_3_pieces", tint := Color.WHITE, margin := 18.0) -> void:
+	art.draw_frame(self, rect, style, tint, margin)
 
 
 # A centered rectangle `w` x `h` units, offset by `offset` units.

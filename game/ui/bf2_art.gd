@@ -167,9 +167,10 @@ func draw_text(canvas: CanvasItem, font_name: String, text: String, at: Vector2,
 
 # A panel: Battlefront's metal border around a dark fill (border_3_pieces,
 # 9-sliced), or another bordered texture ("border_3a_pieces" is maroon,
-# "border_popup" black).
-func draw_frame(canvas: CanvasItem, rect: Rect2, style := "border_3_pieces", tint := Color.WHITE) -> void:
-	var box := _style(style, 18)
+# "border_popup" black). `margin` is the slice width in texture pixels
+# (6 for "listbox_hilight", the thin red outline around a selected row).
+func draw_frame(canvas: CanvasItem, rect: Rect2, style := "border_3_pieces", tint := Color.WHITE, margin := 18.0) -> void:
+	var box := _style(style, margin)
 	if box != null:
 		box.modulate_color = tint
 		canvas.draw_style_box(box, rect)
@@ -247,10 +248,11 @@ func draw_icon(canvas: CanvasItem, name: String, rect: Rect2, tint := Color.WHIT
 
 
 func _style(name: String, margin: float) -> StyleBoxTexture:
-	if not _styles.has(name):
+	var key := "%s@%s" % [name, margin]
+	if not _styles.has(key):
 		var t := texture(name)
 		if t == null:
-			_styles[name] = null
+			_styles[key] = null
 		else:
 			var box := StyleBoxTexture.new()
 			box.texture = t
@@ -258,8 +260,8 @@ func _style(name: String, margin: float) -> StyleBoxTexture:
 			box.texture_margin_right = margin
 			box.texture_margin_top = margin
 			box.texture_margin_bottom = margin
-			_styles[name] = box
-	return _styles[name]
+			_styles[key] = box
+	return _styles[key]
 
 
 func _load_font(font: Dictionary) -> Dictionary:

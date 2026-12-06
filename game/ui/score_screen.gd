@@ -64,8 +64,10 @@ func _paint_side(box: Rect2, side: Dictionary) -> void:
 		if y + row > box.end.y - 8 * u:
 			break
 		if p.get("you", false):
-			art.draw_icon(self, "listbox_hilight", Rect2(Vector2(box.position.x + 8 * u, y - 2 * u),
-					Vector2(box.size.x - 16 * u, row)), Color(1, 1, 1, 0.9))
+			# Nine-sliced, so the thin outline frames the whole row; stretched
+			# whole, its sides came out thick and over the name and captures.
+			frame(Rect2(Vector2(box.position.x + 6 * u, y - 3 * u), Vector2(box.size.x - 12 * u, row + 2 * u)),
+					"listbox_hilight", Color(1, 1, 1, 0.9), 6.0)
 		var color := ACCENT if p.get("you", false) else TEXT
 		text("gamefont_small", str(p["name"]), Vector2(x, y), "Left", color)
 		for c in 3:
