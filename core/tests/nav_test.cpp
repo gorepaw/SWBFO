@@ -1,10 +1,13 @@
 // Bots' walkable grid (NavGrid): routes around walls and barriers, on
 // synthetic ground, and a soldier actually walking them.
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <numbers>
+#include <stdexcept>
+#include <thread>
 
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/heightfield.h"
@@ -655,8 +658,89 @@ void test_tatooine_real_bake_if_present() {
 
 } // namespace
 
+// A grid that builds apart (the one a battle's bots think with, on a few
+// threads): it works nothing out itself; its tiles, its routes and what's
+// known of a drop come from a RoutePlanner's threads.
+void test_apart() {
+    const Heightfield ground = flat();
+    MapCollision wall;
+    add_box(wall, {-50.5, 0, 20}, {-49.5, 3, 80});
+    World world(ground);
+    world.add_map_collision(wall);
+    const Battlefield field = open_field();
+    const NavGrid plain(world, field);
+    const NavGrid shared(world, field);
+    shared.build_apart();
+    RoutePlanner planner(world, field, 2);
+    const Vec3 from{-30, 0, 50}, to{-70, 0, 50}, beside{-30, 0, 62};
+    const auto pause = [] { std::this_thread::sleep_for(std::chrono::milliseconds(5)); };
+
+    // Nothing of the ground yet: nothing walkable, no line clear, no routes.
+    CHECK(shared.tiles_built() == 0 && !shared.walkable(from) && !shared.clear_line(from, beside));
+    bool threw = false;
+    try {
+        shared.find_path(from, to);
+    } catch (const std::logic_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    // Asked of it, a line's tiles are wanted (all of them at once), worked
+    // out by the planner and installed: then it answers as a grid of its own.
+    const auto ask = [&](Vec3 a, Vec3 b) {
+        bool clear = false;
+        for (int i = 0; i < 1000; ++i) {
+            clear = shared.clear_line(a, b);
+            const std::vector<size_t> wanted = shared.take_wanted();
+            planner.want_tiles(wanted);
+            bool came = false;
+            for (int wait = 0; wait < 400 && !wanted.empty() && !came; ++wait) {
+                for (NavGrid::Built& tile : planner.take_tiles()) {
+                    shared.install(std::move(tile));
+                    came = true;
+                }
+                if (!came) pause();
+            }
+            if (wanted.empty()) break;
+        }
+        return clear;
+    };
+    CHECK(ask(from, beside) && plain.clear_line(from, beside));
+    CHECK(!ask(from, to) && !plain.clear_line(from, to));
+    CHECK(shared.tiles_built() > 0 && shared.tiles_built() < 64);
+    CHECK(shared.walkable(from) && !shared.walkable({-50, 0, 50}));
+    // Forgotten (something destroyed): wanted again.
+    shared.forget(-1e9, 1e9, -1e9, 1e9);
+    planner.forget();
+    CHECK(!shared.walkable(from));
+    CHECK(ask(from, beside) && shared.walkable(from));
+
+    // A route: asked for, taken when it's worked out (once), the same as
+    // the grid's own.
+    const auto path = plain.find_path(from, to);
+    const uint64_t ticket = planner.ask(from, to);
+    std::optional<std::vector<Vec3>> planned;
+    for (int i = 0; i < 2000 && !planned; ++i) {
+        planned = planner.take(ticket);
+        if (!planned) pause();
+    }
+    CHECK(planned && planned->size() == path.size() && near(length(*planned, from), length(path, from)));
+    CHECK(!planner.take(ticket));
+    // One no longer wanted never comes.
+    const uint64_t dropped = planner.ask(to, from);
+    planner.cancel(dropped);
+    for (int i = 0; i < 40; ++i) pause();
+    CHECK(!planner.take(dropped));
+    const RoutePlanner::Perf perf = planner.take_perf();
+    CHECK(perf.routes >= 1 && perf.tiles > 0);
+    // A drop: yes until it's known (and on flat ground, yes then too).
+    CHECK(planner.leads_back(from, beside));
+    for (int i = 0; i < 40; ++i) pause();
+    CHECK(planner.leads_back(from, beside) && planner.take_perf().drops == 1);
+}
+
 int main() {
     test_open_ground();
+    test_apart();
     test_around_a_wall();
     test_rocks_and_logs();
     test_barriers();

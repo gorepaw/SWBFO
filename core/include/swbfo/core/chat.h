@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -54,8 +55,8 @@ enum class WhisperResult : uint8_t { sent, empty, offline, self };
 // player is online while on any of them; leaving one for another isn't
 // going offline. Lines may be for some alone (said aloud near them, a
 // whisper, a notice): each carries its audience, and a player is sent the
-// lines that are everyone's or theirs. Not thread-safe: the process's
-// servers update on one thread.
+// lines that are everyone's or theirs. Its servers may be on threads of
+// their own (a battle's is): each call is one at a time.
 class ChatChannel {
 public:
     // A player's line for everyone (cleaned: control characters out,
@@ -86,7 +87,10 @@ public:
     // Says who went offline: off every server for chat_offline_grace.
     void update(double now);
 
-    uint32_t latest() const { return next_id_ - 1; }
+    uint32_t latest() const {
+        std::lock_guard lock(mutex_);
+        return next_id_ - 1;
+    }
     // The lines after `id` the channel still keeps, oldest first, at most
     // `most`: every one (whoever it's for).
     std::vector<ChatLine> since(uint32_t id, size_t most = chat_kept) const;
@@ -94,7 +98,10 @@ public:
     std::vector<ChatLine> since_for(const std::string& viewer, uint32_t id, size_t most = chat_kept) const;
     bool online(const std::string& name) const;
     // Players on one of the servers now (in a battle too).
-    size_t online_count() const { return on_.size(); }
+    size_t online_count() const {
+        std::lock_guard lock(mutex_);
+        return on_.size();
+    }
     // The online player `name` is (any case): their name as written, or "".
     std::string online_name(const std::string& name) const;
 
@@ -105,6 +112,7 @@ private:
     };
     uint32_t post(ChatLine line, std::vector<std::string> audience = {});
 
+    mutable std::recursive_mutex mutex_;  // (some of its calls make others)
     std::deque<Kept> lines_;
     uint32_t next_id_ = 1;
     std::map<std::string, int> on_;           // name -> servers they're on

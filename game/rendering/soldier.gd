@@ -236,6 +236,10 @@ const SWAY_LIMIT := 0.05
 const STEP_SNAP := 0.06          # m: a height change in one frame this big is a step
 const STEP_SETTLE := 12.0        # per second, a step smoothed out
 const VIEW_OFFSET := Vector3(-0.015, -0.045, 0.0)  # m the arms sit lower and to the right in first person
+# ... and a Battlefront body's (a bodysuit's) lower again, and nearer: its
+# clips hold the rifle 6 cm closer under the eyes than a Galaxies body's
+# copies of them do, where it and the forearm filled the lower view.
+const VIEW_OFFSET_BATTLEFRONT := Vector3(0.0, -0.06, -0.04)
 const DIP_SPEED := 5.0           # per second, the gun dipping for a first-person reload or throw
 const DIP_TURN := Vector2(deg_to_rad(16), deg_to_rad(10))  # its muzzle down, and rolled
 const DIP_DROP := 0.05           # m it drops
@@ -545,6 +549,7 @@ func _init(scene: Node3D) -> void:
 		_aimer = Aimer.new()
 		_aimer.setup(skeleton)
 		skeleton.add_child(_aimer)
+	_hold_body_still()
 	if _player == null or not _player.has_animation(SHOOT):
 		return  # an older export without the firing clips: run and idle only
 	_can_swim = _player.has_animation(SWIM) and _player.has_animation(TREAD)
@@ -1071,7 +1076,8 @@ func _first_person_motion(state: Dictionary, speed: float, delta: float) -> void
 		return
 	_aimer.step = _step
 	# The chest's frame: +Z forward, +Y up, +X the soldier's left.
-	var offset := VIEW_OFFSET + Vector3(BOB.x * sin(_bob_phase) * run,
+	var body_offset := VIEW_OFFSET_BATTLEFRONT if _battlefront_body else Vector3.ZERO
+	var offset := VIEW_OFFSET + body_offset + Vector3(BOB.x * sin(_bob_phase) * run,
 			BOB.y * sin(2.0 * _bob_phase) * run - DIP_DROP * dip, -KICK_BACK * _kick)
 	var turn := Basis(Vector3.UP, _sway) * Basis(Vector3.RIGHT, -KICK_UP * _kick)
 	# The dip turns the gun about the hands, not the eyes.
@@ -1104,6 +1110,28 @@ func _set_ride(clip: StringName) -> void:
 		if _tree != null:
 			_tree.active = true
 	_ride_clip = &""
+
+
+# A Battlefront body (a bot's soldier suit, or a player's: the "override:"
+# bodies) keeps Battlefront's whole-body bone, "dummyroot", and its run and
+# walk clips carry that bone along with the stride: 4 m forward over a run
+# cycle, then back where it began as the clip loops. Battlefront read a
+# soldier's speed off it and drew the body where the game had it; played as
+# written, everyone in such a body slid metres ahead of where they were and
+# snapped back, every stride (every bot of a battle; and from its own eyes,
+# the camera in its head with it). The game says where a body is: no clip
+# moves that bone. (Galaxies bodies' copies of the clips haven't one.)
+func _hold_body_still() -> void:
+	if _player == null or _skeleton == null or _skeleton.find_bone("dummyroot") < 0:
+		return
+	_battlefront_body = true
+	for clip_name: StringName in _player.get_animation_list():
+		var clip := _player.get_animation(clip_name)
+		for track in range(clip.get_track_count() - 1, -1, -1):
+			var path := clip.track_get_path(track)
+			var whole_body := path.get_subname_count() > 0 and str(path.get_subname(0)) == "dummyroot"
+			if whole_body and clip.track_get_type(track) == Animation.TYPE_POSITION_3D:
+				clip.remove_track(track)
 
 
 # A Battlefront body's own ride poses (a bot's soldier suit: the "override:"
@@ -1239,6 +1267,7 @@ func eye() -> Vector3:
 # muzzle point.
 static var _weapon_models := {}  # model path -> template (null: none there)
 var _bare := false  # its weapon has no model (Model = none): its hands are empty
+var _battlefront_body := false  # one of Battlefront's own bodies (a bodysuit), not a Galaxies species'
 var _weapon_path := "<baked>"    # what it holds: "" or "<baked>" the model's own (the E-11 it was exported with)
 var _weapon: Node3D              # the weapon it holds in place of that, if any
 

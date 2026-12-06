@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "swbfo/core/world.h"
+#include "swbfo/core/bot_seat.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/movement.h"
@@ -24,7 +25,11 @@ namespace swbfo::core {
 struct ClientConfig {
     net::Endpoint server;
     std::string name = "player";
-    double interpolation_delay = 0.1;  // seconds other players are shown in the past
+    // Seconds other players are shown in the past: four and a half
+    // snapshots at 30 a second, so two lost or late in a row still leave one
+    // either side of the moment shown (at 0.1 s, three: a second one lost
+    // and everyone ran on straight, then was pulled back).
+    double interpolation_delay = 0.15;
     double hello_interval = 0.25;
     double timeout = 5;                // seconds without packets before giving up
     double smoothing = 10;             // 1/s: how fast a correction's visible jump fades
@@ -91,6 +96,13 @@ public:
     // Receives packets, runs due ticks and sends inputs. `now` is in seconds.
     void update(double now);
     void disconnect();
+    // A bot in the server's own process sits down (BotSeat; once connected):
+    // from then on update() takes the server's snapshots from the seat, and
+    // set_input() leaves its controls there for the server's next tick. No
+    // inputs are sent and nothing is predicted: its character is where the
+    // server last had it (predicted() and presented() say that).
+    void sit(std::shared_ptr<BotSeat> seat);
+    bool seated() const { return seat_ != nullptr; }
 
     Status status() const { return status_; }
     const ClientConfig& config() const { return config_; }
@@ -271,6 +283,8 @@ private:
 
     void receive(double now);
     void handle(const net::Datagram& datagram, double now);
+    // A snapshot, off the network or out of the seat: the world as of it.
+    void take_snapshot(const net::Snapshot& shot, double now);
     void reconcile(uint32_t last_input, const net::EntityState& server, double now);
     void tick(double now);
     void advance_clocks(double now);
@@ -278,6 +292,7 @@ private:
     net::Link& link_;
     const World& world_;
     ClientConfig config_;
+    std::shared_ptr<BotSeat> seat_;  // a bot's, in the server's process (sit)
     Status status_ = Status::connecting;
     bool spawned_ = false;
     uint32_t entity_ = 0;

@@ -319,6 +319,20 @@ void GameClient::set_input(const Controls& c) {
     next_input_.weapon = uint8_t(std::clamp(c.weapon, 0, hand_slots - 1));
     next_input_.aiming = c.aim;
     next_input_.stowed = c.stowed;
+    if (seat_) {
+        // There for the server's next tick, aimed at the world as shown now.
+        MoveInput input = next_input_;
+        input.view_tick = render_tick_;
+        std::lock_guard lock(seat_->mutex);
+        seat_->input = input;
+        ++seat_->input_serial;
+    }
+}
+
+void GameClient::sit(std::shared_ptr<BotSeat> seat) {
+    seat_ = std::move(seat);
+    pending_.clear();
+    correction_ = {};
 }
 
 std::vector<net::BoltState> GameClient::bolts(double now) const {
@@ -352,6 +366,18 @@ void GameClient::update(double now) {
         last_heard_ = now;
     }
     receive(now);  // also lets a delayed link deliver a Goodbye after disconnect()
+    if (seat_ && status_ == Status::connected) {
+        // The snapshots the server left in the seat since.
+        std::deque<std::shared_ptr<const net::Snapshot>> shown;
+        {
+            std::lock_guard lock(seat_->mutex);
+            shown.swap(seat_->snapshots);
+        }
+        for (const auto& shot : shown) {
+            last_heard_ = now;
+            take_snapshot(*shot, now);
+        }
+    }
     if (status_ == Status::timed_out || status_ == Status::disconnected || status_ == Status::refused ||
         status_ == Status::transferring) {
         return;
@@ -383,7 +409,7 @@ void GameClient::update(double now) {
             ++queue_attempts_;
         }
     }
-    if (spawned_) {
+    if (spawned_ && !seat_) {  // (seated: the server moves it, with the controls in the seat)
         const double dt = 1 / tick_rate_;
         if (now - next_tick_time_ > 0.25) {
             next_tick_time_ = now;  // stalled: skip ahead instead of sending a burst
@@ -573,8 +599,14 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         }
         return;
     }
-    const auto* snapshot = std::get_if<net::Snapshot>(&message);
-    if (snapshot == nullptr || status_ != Status::connected || snapshot->server_tick <= latest_tick_) {
+    if (const auto* snapshot = std::get_if<net::Snapshot>(&message)) {
+        take_snapshot(*snapshot, now);
+    }
+}
+
+void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
+    const net::Snapshot* snapshot = &shot;
+    if (status_ != Status::connected || snapshot->server_tick <= latest_tick_) {
         return;  // snapshots can arrive late or out of order: only the newest counts
     }
     ++stats_.snapshots;
@@ -688,6 +720,16 @@ void GameClient::reconcile(uint32_t last_input, const net::EntityState& server, 
         spawned_ = true;
         current_ = previous_ = server_state;
         next_tick_time_ = now;
+        return;
+    }
+    if (seat_) {
+        // Nothing predicted: where the server has it.
+        if (server.spawn_count != spawn_count) {
+            spawn_request_.reset();
+        }
+        pending_.clear();
+        correction_ = {};
+        previous_ = current_ = server_state;
         return;
     }
     // Drop acknowledged inputs, checking the prediction for the newest one.

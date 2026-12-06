@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <numbers>
 #include <queue>
+#include <stdexcept>
 #include <unordered_map>
 #include <utility>
 
@@ -107,6 +109,80 @@ void NavGrid::forget(double min_x, double max_x, double min_z, double max_z) con
     }
     climbs_.clear();
     leads_back_.clear();
+    if (apart_) {
+        // Asked for again, as they're wanted.
+        std::lock_guard lock(apart_mutex_);
+        std::fill(asked_.begin(), asked_.end(), uint8_t(0));
+        wanted_.clear();
+    }
+}
+
+void NavGrid::build_apart() const {
+    apart_ = true;
+    asked_.assign(tiles_.size(), 0);
+}
+
+void NavGrid::want_tile(size_t index) const {
+    std::lock_guard lock(apart_mutex_);
+    if (!asked_[index]) {
+        asked_[index] = 1;
+        wanted_.push_back(index);
+    }
+}
+
+std::vector<size_t> NavGrid::take_wanted() const {
+    std::lock_guard lock(apart_mutex_);
+    return std::exchange(wanted_, {});
+}
+
+void NavGrid::want(double min_x, double max_x, double min_z, double max_z) const {
+    if (!apart_) {
+        return;
+    }
+    const Cell low = cell_at({min_x, 0, min_z});
+    const Cell high = cell_at({max_x, 0, max_z});
+    for (int tz = std::max(0, low.z >> tile_bits); tz <= std::min(tiles_z_ - 1, high.z >> tile_bits); ++tz) {
+        for (int tx = std::max(0, low.x >> tile_bits); tx <= std::min(tiles_x_ - 1, high.x >> tile_bits); ++tx) {
+            const size_t index = size_t(tz) * size_t(tiles_x_) + size_t(tx);
+            if (!tiles_[index]) {
+                want_tile(index);
+            }
+        }
+    }
+}
+
+NavGrid::Built NavGrid::built_tile(size_t index) const {
+    Built built;
+    built.index = index;
+    if (index >= tiles_.size() || apart_) {
+        return built;
+    }
+    const int tx = int(index % size_t(tiles_x_)), tz = int(index / size_t(tiles_x_));
+    const Tile& from = tile(tx << tile_bits, tz << tile_bits);
+    // The ground, without what this grid's searches left on it.
+    auto copy = std::make_shared<Tile>();
+    copy->first = from.first;
+    copy->height = from.height;
+    copy->flags = from.flags;
+    copy->cell = from.cell;
+    for (uint8_t& f : copy->flags) {
+        f &= uint8_t(~pocket_bit);
+    }
+    built.tile = std::move(copy);
+    return built;
+}
+
+void NavGrid::install(Built built) const {
+    if (!built.tile || built.index >= tiles_.size()) {
+        return;
+    }
+    auto& slot = tiles_[built.index];
+    if (slot) {
+        return;  // it has it
+    }
+    slot = std::make_unique<Tile>(std::move(*built.tile));
+    built_indices_.push_back(built.index);
+    ++built_;
 }
 
 NavGrid::Cell NavGrid::cell_at(Vec3 p) const {
@@ -121,6 +197,12 @@ NavGrid::Tile& NavGrid::tile(int x, int z) const {
     const int tx = x >> tile_bits, tz = z >> tile_bits;
     const size_t idx = size_t(tz) * size_t(tiles_x_) + size_t(tx);
     auto& slot = tiles_[idx];
+    if (!slot && apart_) {
+        // Worked out apart: no ground here until it's handed over.
+        want_tile(idx);
+        static Tile none;
+        return none;
+    }
     if (!slot) {
         slot = std::make_unique<Tile>();
         build(*slot, tx, tz);
@@ -356,8 +438,14 @@ bool NavGrid::walks_up(Cell source, double from, int x, int z, double to_height)
     const uint64_t key = (uint64_t(uint16_t(source.x)) << 48) | (uint64_t(uint16_t(source.z)) << 32) |
                          (uint64_t((x - source.x + 1) * 3 + (z - source.z + 1)) << 28) |
                          uint64_t(uint32_t(std::lround((from + 4096) * 16)) & 0x0fffffff);
-    if (const auto known = climbs_.find(key); known != climbs_.end()) {
-        return known->second;
+    {
+        std::unique_lock lock(apart_mutex_, std::defer_lock);
+        if (apart_) {
+            lock.lock();  // (read from several threads)
+        }
+        if (const auto known = climbs_.find(key); known != climbs_.end()) {
+            return known->second;
+        }
     }
     Vec3 start = center(source.x, source.z), end = center(x, z);
     start.y = from;
@@ -375,6 +463,10 @@ bool NavGrid::walks_up(Cell source, double from, int x, int z, double to_height)
         state = simulate_move(state, input, world_, move_, 1.0 / 30);
         made_it = std::hypot(end.x - state.position.x, end.z - state.position.z) < 0.25 &&
                   std::abs(state.position.y - to_height) < 0.3;
+    }
+    std::unique_lock lock(apart_mutex_, std::defer_lock);
+    if (apart_) {
+        lock.lock();
     }
     climbs_.emplace(key, made_it);
     return made_it;
@@ -446,6 +538,30 @@ NavGrid::Node NavGrid::nearest_walkable(Vec3 p, double reach) const {
 }
 
 bool NavGrid::clear_line(Vec3 a, Vec3 b) const {
+    if (apart_) {
+        // Every tile along it that it hasn't, wanted at once (not the first
+        // only, each time it's asked): not clear until they're here.
+        const double length = std::hypot(b.x - a.x, b.z - a.z);
+        const int steps = std::max(1, int(std::ceil(length / (settings_.cell * 0.5))));
+        bool missing = false;
+        size_t last = tiles_.size();
+        for (int i = 0; i <= steps; ++i) {
+            const double t = double(i) / steps;
+            const Cell c = cell_at({a.x + (b.x - a.x) * t, 0, a.z + (b.z - a.z) * t});
+            if (!inside(c.x, c.z)) {
+                continue;
+            }
+            const size_t index = size_t(c.z >> tile_bits) * size_t(tiles_x_) + size_t(c.x >> tile_bits);
+            if (index != last && !tiles_[index]) {
+                want_tile(index);
+                missing = true;
+            }
+            last = index;
+        }
+        if (missing) {
+            return false;
+        }
+    }
     // From the surface a is on: not one far below (a stands on a ledge's
     // lip, past its cell's middle, or is in the air).
     Node previous = under(a);
@@ -527,6 +643,9 @@ std::vector<NavGrid::Node> NavGrid::ways_from(Vec3 p, double reach, uint32_t exc
 }
 
 bool NavGrid::leads_back(Vec3 from, Vec3 landing, size_t most) const {
+    if (apart_) {
+        throw std::logic_error("NavGrid: no searches on a grid that builds apart");
+    }
     const Node up = under(from), down = under(landing);
     if (up < 0 || down < 0 || (flags(up) & pocket_bit)) {
         return true;  // nothing to go by; or in a pocket already: anywhere in it
@@ -569,6 +688,9 @@ std::vector<Vec3> NavGrid::find_path(Vec3 from, Vec3 to, size_t most) const {
 }
 
 std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most) const {
+    if (apart_) {
+        throw std::logic_error("NavGrid: no searches on a grid that builds apart");
+    }
     // Where it stands on the grid: the surface under it, or, off the grid
     // (pushed under a root, say), the nearest it can walk straight onto.
     Node start = under(from);
@@ -895,6 +1017,219 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most)
         }
     }
     return path;
+}
+
+RoutePlanner::RoutePlanner(const World& world, const Battlefield& field, int threads) : world_(world), field_(field) {
+    const size_t count = size_t(std::max(1, threads));
+    threads_.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        threads_.emplace_back([this, i] { work(i); });
+    }
+}
+
+RoutePlanner::~RoutePlanner() {
+    {
+        std::lock_guard lock(mutex_);
+        stop_ = true;
+    }
+    wake_.notify_all();
+    for (std::thread& thread : threads_) {
+        thread.join();
+    }
+}
+
+uint64_t RoutePlanner::ask(Vec3 from, Vec3 to) {
+    uint64_t ticket = 0;
+    {
+        std::lock_guard lock(mutex_);
+        ticket = next_ticket_++;
+        waiting_.push_back({ticket, from, to, std::chrono::steady_clock::now()});
+    }
+    wake_.notify_one();
+    return ticket;
+}
+
+std::optional<std::vector<Vec3>> RoutePlanner::take(uint64_t ticket) {
+    std::lock_guard lock(mutex_);
+    const auto it = done_.find(ticket);
+    if (it == done_.end()) {
+        return std::nullopt;
+    }
+    std::vector<Vec3> path = std::move(it->second);
+    done_.erase(it);
+    return path;
+}
+
+void RoutePlanner::cancel(uint64_t ticket) {
+    std::lock_guard lock(mutex_);
+    std::erase_if(waiting_, [&](const Request& r) { return r.ticket == ticket; });
+    done_.erase(ticket);
+    if (working_.contains(ticket)) {
+        cancelled_.insert(ticket);
+    }
+}
+
+void RoutePlanner::forget() {
+    std::lock_guard lock(mutex_);
+    ++forgets_;
+    tiles_wanted_.clear();
+    tiles_done_.clear();
+    drops_wanted_.clear();
+    drops_.clear();
+    pockets_.clear();
+}
+
+bool RoutePlanner::leads_back(Vec3 from, Vec3 landing) {
+    const auto square = [](Vec3 p) {
+        const auto part = [](double v) { return uint64_t(uint32_t(int(std::floor(v)) + (1 << 20)) & 0x1fffff); };
+        return (part(p.x / 2) << 42) | (part(p.z / 2) << 21) | part(p.y);
+    };
+    const Drop key{square(from), square(landing)};
+    bool meanwhile = true;
+    {
+        std::lock_guard lock(mutex_);
+        if (drops_.size() > 200000) {
+            drops_.clear();  // (a long battle's: asked again as they come up)
+        }
+        const auto [known, added] = drops_.try_emplace(key, int8_t(-1));
+        if (known->second >= 0) {
+            return known->second != 0;
+        }
+        meanwhile = !pockets_.contains(key.landing);
+        if (!added) {
+            return meanwhile;
+        }
+        drops_wanted_.push_back({key, from, landing});
+    }
+    wake_.notify_one();
+    return meanwhile;
+}
+
+void RoutePlanner::want_tiles(std::vector<size_t> tiles) {
+    if (tiles.empty()) {
+        return;
+    }
+    {
+        std::lock_guard lock(mutex_);
+        tiles_wanted_.insert(tiles_wanted_.end(), tiles.begin(), tiles.end());
+    }
+    wake_.notify_all();
+}
+
+std::vector<NavGrid::Built> RoutePlanner::take_tiles() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(tiles_done_, {});
+}
+
+RoutePlanner::Perf RoutePlanner::take_perf() {
+    std::lock_guard lock(mutex_);
+    return std::exchange(perf_, {});
+}
+
+void RoutePlanner::work(size_t) {
+    // Its own grid, worked out where its searches go.
+    NavGrid grid(world_, field_);
+    uint32_t forgotten = 0;
+    bool tiles_turn = true;  // tiles and routes in turn, when both wait
+    for (;;) {
+        Request request;
+        std::vector<size_t> tiles;
+        std::optional<DropAsked> drop;
+        uint32_t forgets = 0;
+        {
+            std::unique_lock lock(mutex_);
+            wake_.wait(lock, [&] {
+                return stop_ || !waiting_.empty() || !tiles_wanted_.empty() || !drops_wanted_.empty();
+            });
+            if (stop_) {
+                return;
+            }
+            if (!drops_wanted_.empty()) {
+                // First: a bot's at the edge.
+                drop = drops_wanted_.front();
+                drops_wanted_.pop_front();
+            } else if (!tiles_wanted_.empty() && (tiles_turn || waiting_.empty())) {
+                // A few at a time (most only copied: a search went there).
+                for (int i = 0; i < 8 && !tiles_wanted_.empty(); ++i) {
+                    tiles.push_back(tiles_wanted_.front());
+                    tiles_wanted_.pop_front();
+                }
+            } else {
+                request = waiting_.front();
+                waiting_.pop_front();
+                working_.insert(request.ticket);
+            }
+            if (!drop) {
+                tiles_turn = tiles.empty();
+            }
+            forgets = forgets_;
+        }
+        if (forgets != forgotten) {
+            forgotten = forgets;
+            grid.forget(-1e9, 1e9, -1e9, 1e9);
+        }
+        if (drop) {
+            const auto began = std::chrono::steady_clock::now();
+            bool back = true;
+            try {
+                back = grid.leads_back(drop->from, drop->landing);
+            } catch (const std::exception&) {
+                // Nothing to go by: as with no grid.
+            }
+            const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+            std::lock_guard lock(mutex_);
+            ++perf_.drops;
+            perf_.drop_seconds += took;
+            if (forgets_ == forgets) {
+                drops_[drop->key] = back ? 1 : 0;
+                if (!back) {
+                    pockets_.insert(drop->key.landing);
+                }
+            }
+            continue;
+        }
+        if (!tiles.empty()) {
+            const auto began = std::chrono::steady_clock::now();
+            std::vector<NavGrid::Built> built;
+            built.reserve(tiles.size());
+            for (const size_t index : tiles) {
+                try {
+                    built.push_back(grid.built_tile(index));
+                } catch (const std::exception&) {
+                    // Not this one, then: nothing walkable there for them.
+                }
+            }
+            const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+            std::lock_guard lock(mutex_);
+            perf_.tiles += built.size();
+            perf_.tile_seconds += took;
+            if (forgets_ == forgets) {  // (else: of the ground as it was)
+                for (NavGrid::Built& tile : built) {
+                    tiles_done_.push_back(std::move(tile));
+                }
+            }
+            continue;
+        }
+        const auto began = std::chrono::steady_clock::now();
+        std::vector<Vec3> path;
+        try {
+            path = grid.find_path(request.from, request.to);
+        } catch (const std::exception&) {
+            // No route, then: the bot goes straight (as with no grid).
+        }
+        const auto ended = std::chrono::steady_clock::now();
+        const double took = std::chrono::duration<double>(ended - began).count();
+        std::lock_guard lock(mutex_);
+        working_.erase(request.ticket);
+        ++perf_.routes;
+        perf_.seconds += took;
+        perf_.worst = std::max(perf_.worst, took);
+        perf_.worst_wait =
+            std::max(perf_.worst_wait, std::chrono::duration<double>(ended - request.asked).count());
+        if (cancelled_.erase(request.ticket) == 0) {
+            done_[request.ticket] = std::move(path);
+        }
+    }
 }
 
 } // namespace swbfo::core

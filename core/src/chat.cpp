@@ -67,6 +67,7 @@ uint32_t ChatChannel::post(ChatLine line, std::vector<std::string> audience) {
 }
 
 uint32_t ChatChannel::say(const std::string& from, const std::string& text) {
+    std::lock_guard lock(mutex_);
     const std::string line = clean(text, chat_max_length);
     if (line.empty() || from.empty()) return 0;
     return post({.from = from, .text = line});
@@ -74,6 +75,7 @@ uint32_t ChatChannel::say(const std::string& from, const std::string& text) {
 
 uint32_t ChatChannel::local(ChatKind kind, const std::string& from, uint32_t entity, const std::string& text,
                             std::vector<std::string> audience) {
+    std::lock_guard lock(mutex_);
     std::string line = clean(text, kind == ChatKind::emote ? chat_max_length + 48 : chat_max_length);
     if (line.empty() || from.empty() || audience.empty()) return 0;
     if (kind == ChatKind::yell) {
@@ -85,6 +87,7 @@ uint32_t ChatChannel::local(ChatKind kind, const std::string& from, uint32_t ent
 }
 
 WhisperResult ChatChannel::whisper(const std::string& from, const std::string& to, const std::string& text) {
+    std::lock_guard lock(mutex_);
     const std::string line = clean(text, chat_max_length);
     if (line.empty() || from.empty()) return WhisperResult::empty;
     const std::string them = online_name(to);
@@ -97,21 +100,25 @@ WhisperResult ChatChannel::whisper(const std::string& from, const std::string& t
 }
 
 std::string ChatChannel::reply_to(const std::string& name) const {
+    std::lock_guard lock(mutex_);
     const auto it = replies_.find(name);
     return it == replies_.end() ? std::string() : it->second;
 }
 
 uint32_t ChatChannel::notice(const std::string& to, const std::string& text) {
+    std::lock_guard lock(mutex_);
     if (to.empty() || text.empty()) return 0;
     return post({.text = text.substr(0, 255), .kind = ChatKind::notice}, {to});
 }
 
 uint32_t ChatChannel::announce(const std::string& text) {
+    std::lock_guard lock(mutex_);
     if (text.empty()) return 0;
     return post({.text = text.substr(0, 255)});
 }
 
 void ChatChannel::arrive(const std::string& name) {
+    std::lock_guard lock(mutex_);
     if (name.empty()) return;
     const bool was = online(name);
     ++on_[name];
@@ -120,6 +127,7 @@ void ChatChannel::arrive(const std::string& name) {
 }
 
 void ChatChannel::depart(const std::string& name, double now) {
+    std::lock_guard lock(mutex_);
     const auto it = on_.find(name);
     if (it == on_.end()) return;
     if (--it->second <= 0) {
@@ -129,6 +137,7 @@ void ChatChannel::depart(const std::string& name, double now) {
 }
 
 void ChatChannel::update(double now) {
+    std::lock_guard lock(mutex_);
     for (auto it = leaving_.begin(); it != leaving_.end();) {
         if (now - it->second >= chat_offline_grace) {
             post({.text = std::format("{} has gone offline.", it->first)});
@@ -141,6 +150,7 @@ void ChatChannel::update(double now) {
 }
 
 std::vector<ChatLine> ChatChannel::since(uint32_t id, size_t most) const {
+    std::lock_guard lock(mutex_);
     std::vector<ChatLine> out;
     for (const Kept& kept : lines_) {
         if (kept.line.id > id) out.push_back(kept.line);
@@ -150,6 +160,7 @@ std::vector<ChatLine> ChatChannel::since(uint32_t id, size_t most) const {
 }
 
 std::vector<ChatLine> ChatChannel::since_for(const std::string& viewer, uint32_t id, size_t most) const {
+    std::lock_guard lock(mutex_);
     std::vector<ChatLine> out;
     for (const Kept& kept : lines_) {
         if (kept.line.id <= id) continue;
@@ -164,10 +175,12 @@ std::vector<ChatLine> ChatChannel::since_for(const std::string& viewer, uint32_t
 }
 
 bool ChatChannel::online(const std::string& name) const {
+    std::lock_guard lock(mutex_);
     return on_.contains(name) || leaving_.contains(name);
 }
 
 std::string ChatChannel::online_name(const std::string& name) const {
+    std::lock_guard lock(mutex_);
     if (name.empty()) return {};
     if (online(name)) return name;
     for (const auto& [on, servers] : on_) {

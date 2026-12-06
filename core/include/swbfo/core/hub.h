@@ -292,7 +292,33 @@ private:
                 bots_thread.join();
             }
         }
-        ~Battle() { stop_bots(); }
+        // Its server on a thread of its own too (independent links): in the
+        // hub's loop, every planet's slow pass (a town streaming in, another
+        // battle's start) stopped its ticks, and its own ticks (a full
+        // battle's, milliseconds each) held the planets up. `server_mutex`
+        // is held by whoever uses `server`, or what its callbacks read here
+        // (tickets, profiles, the loadouts, soldiers): that thread for a
+        // pass, the hub's as it looks in. What a callback has for the hub
+        // itself (a reward, a line for the log) waits in `later` for the
+        // hub's thread.
+        bool apart = false;
+        std::thread server_thread;
+        std::atomic<bool> server_stop{false};
+        mutable std::recursive_mutex server_mutex;
+        std::vector<std::function<void()>> later;
+        std::string server_error;
+        bool failed = false;   // its server stopped (server_error): closed
+        double looked_at = 0;  // when the hub's loop last looked in
+        void stop_server() {
+            server_stop = true;
+            if (server_thread.joinable()) {
+                server_thread.join();
+            }
+        }
+        ~Battle() {
+            stop_bots();
+            stop_server();
+        }
     };
     // The next battle's battlefield, and its world loading.
     struct Next {

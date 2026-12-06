@@ -1460,6 +1460,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     joined.endpoint = from;
     joined.name = name;
     joined.bot = bot_ticket != 0 && ticket == bot_ticket && from.address == 0x7F000001;
+    joined.bot_ticketed = bot_ticket != 0 && ticket == bot_ticket;
     joined.account = account;
     joined.entity = next_entity_++;
 
@@ -1671,8 +1672,44 @@ void GameServer::save(std::span<const Client> clients) {
 void GameServer::step() {
     const auto tick_started = std::chrono::steady_clock::now();
     const double dt = 1 / config_.tick_rate;
+    const bool seats_taken = bot_seats != nullptr && !bot_seats->empty();
     for (Client& client : clients_) {
-        if (client.bot) {
+        if (!client.seat && client.bot_ticketed && seats_taken) {
+            client.seat = bot_seats->find(client.entity);
+            client.bot = client.bot || client.seat != nullptr;
+        }
+        if (client.seat) {
+            // In its seat: the controls it holds there now. Fresh (it has
+            // thought since the last tick), they're its input; else it goes
+            // on as it was going, as below.
+            MoveInput held;
+            uint32_t serial = 0;
+            {
+                std::lock_guard lock(client.seat->mutex);
+                held = client.seat->input;
+                serial = client.seat->input_serial;
+            }
+            client.queue.clear();
+            const bool fresh = serial != client.seat_serial;
+            client.seat_serial = serial;
+            if (fresh) {
+                client.last_heard = now_;
+                client.bot_silent = 0;
+            } else if (client.life == Life::alive) {
+                held = client.bot_last;
+                held.buttons &= uint8_t(MoveInput::sprint | MoveInput::block | MoveInput::crouch | MoveInput::use);
+                if (++client.bot_silent > bot_max_silent) {
+                    held = held_still(held);
+                    ++perf_.bot_stood;
+                } else {
+                    ++perf_.bot_carried;
+                }
+            }
+            if (fresh || client.life == Life::alive) {
+                held.sequence = client.last_input + 1;
+                client.queue.push_back(held);
+            }
+        } else if (client.bot) {
             // One a tick, and never many waiting (this server catching up
             // after a slow pass of its loop, theirs having gone on; or its
             // late ones, come at once after a slow pass of theirs): played
@@ -2124,7 +2161,15 @@ void GameServer::step() {
         client_snapshot.last_input = client.last_input;
         client_snapshot.field = field_state_for(client.entity);
         client_snapshot.you = client.status;
-        {
+        if (client.seat) {
+            // A bot in its seat: as built, not encoded, packed and sent.
+            auto shown = std::make_shared<const net::Snapshot>(std::move(client_snapshot));
+            std::lock_guard lock(client.seat->mutex);
+            client.seat->snapshots.push_back(std::move(shown));
+            while (client.seat->snapshots.size() > BotSeat::max_waiting) {
+                client.seat->snapshots.pop_front();
+            }
+        } else {
             const uint32_t snapshot_tick = client_snapshot.server_tick;
             std::vector<uint8_t> bytes = net::encode(net::Message{std::move(client_snapshot)});
             // Packed against the newest snapshot the client holds, if it's one
@@ -2180,6 +2225,9 @@ void GameServer::step() {
         if (client.transfer) {
             send(client.endpoint, *client.transfer);
         }
+    }
+    if (bot_seats) {
+        bot_seats->publish(tick_);  // the seated bots' turn to think
     }
     // Transferred clients that never said goodbye.
     std::erase_if(clients_, [&](const Client& client) {

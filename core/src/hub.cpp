@@ -1003,6 +1003,16 @@ Hub::~Hub() {
     for (auto& battle : battles_) {
         battle->stop_bots();
         battle->bots->disconnect();
+        battle->stop_server();
+        // What its server left for this thread (a reward for a battle that
+        // ended as the server shut down).
+        for (const auto& work : battle->later) {
+            try {
+                work();
+            } catch (const std::exception&) {
+            }
+        }
+        battle->later.clear();
     }
 }
 
@@ -1071,6 +1081,7 @@ void Hub::queue(uint32_t entity, int team, uint8_t mode, uint8_t terminal) {
 }
 
 bool Hub::has_room(const Battle& battle, int side) const {
+    std::lock_guard server_lock(battle.server_mutex);
     const MatchState& match = battle.server->match()->state();
     int team = -1;
     if (battle.field.sides[0] == side) team = battle.field.teams[0];
@@ -1081,6 +1092,7 @@ bool Hub::has_room(const Battle& battle, int side) const {
 }
 
 bool Hub::players_connected(const Battle& battle) const {
+    std::lock_guard server_lock(battle.server_mutex);
     for (const uint32_t entity : battle.server->entities()) {
         const std::string name = battle.server->name_of(entity);
         for (const auto& [ticket, player] : battle.tickets) {
@@ -1093,6 +1105,12 @@ bool Hub::players_connected(const Battle& battle) const {
 }
 
 void Hub::send(Battle& battle, const Queued& player, Battle* from) {
+    // (Only this thread holds two battles' at once.)
+    std::lock_guard server_lock(battle.server_mutex);
+    std::unique_lock<std::recursive_mutex> from_lock;
+    if (from != nullptr) {
+        from_lock = std::unique_lock(from->server_mutex);
+    }
     uint64_t ticket = 0;
     while (ticket == 0 || ticket == battle.bot_ticket || battle.tickets.contains(ticket)) {
         ticket = random_();
@@ -1246,6 +1264,19 @@ void Hub::start_battle(const QueueKey& key) {
     b->link = network_.open_server(b->port);
     b->bot_ticket = random_() | 1;
     b->last_player = now_;
+    b->looked_at = now_;
+    // Its server on a thread of its own: what its callbacks have for the
+    // hub (its log, its store, the characters) is done by the hub's thread,
+    // the next time its loop looks in (Battle::later; the callbacks run with
+    // server_mutex held). In the hub's loop: there and then.
+    b->apart = network_.independent_links();
+    const auto later = [b](std::function<void()> work) {
+        if (b->apart) {
+            b->later.push_back(std::move(work));
+        } else {
+            work();
+        }
+    };
     ServerConfig config;
     config.battlefield = b->field.field;
     config.single_match = true;
@@ -1258,7 +1289,9 @@ void Hub::start_battle(const QueueKey& key) {
     config.chat = server_.chat_channel();  // the hub's chat in its battles too
     config.socials = server_.socials();    // and its emotes
     b->server = std::make_unique<GameServer>(*b->link, world, config);
-    b->server->log = [this, id = b->id](const std::string& line) { say(std::format("battle {}: {}", id, line)); };
+    b->server->log = [this, id = b->id, later](const std::string& line) {
+        later([this, id, line] { say(std::format("battle {}: {}", id, line)); });
+    };
     b->server->on_join = [b](uint32_t entity, const std::string& name) {
         if (const auto it = b->profiles.find(name); it != b->profiles.end()) {
             b->server->set_player_profile(entity, it->second);
@@ -1275,6 +1308,9 @@ void Hub::start_battle(const QueueKey& key) {
     };
     // Players with their ticket, on their side; bots wherever there's room.
     b->server->bot_ticket = b->bot_ticket;
+    // ... each in a seat at it (BotSeat): shown its snapshots as built, and
+    // moved with the controls it holds, every tick.
+    b->server->bot_seats = std::make_shared<BotSeats>();
     b->server->admit = [b](const std::string& name, uint64_t ticket, int asked) -> std::optional<int> {
         if (ticket == b->bot_ticket && asked == natives_team) {
             return natives_team;  // a native: not a side's soldier
@@ -1291,12 +1327,12 @@ void Hub::start_battle(const QueueKey& key) {
         return std::nullopt;
     };
     // Leave Match (the pause menu): back here at once, the match going on without them.
-    b->server->on_leave_match = [this, b](uint32_t entity) {
+    b->server->on_leave_match = [this, b, later](uint32_t entity) {
         const std::string name = b->server->name_of(entity);
         if (std::any_of(b->tickets.begin(), b->tickets.end(),
                         [&](const auto& t) { return t.second.first == name; })) {
             b->server->transfer(entity, net::Transfer{0, port_, 0, "", config_.planet});
-            say(std::format("{} left battle {}", name, b->id));
+            later([this, name, id = b->id] { say(std::format("{} left battle {}", name, id)); });
         }
     };
     // A player's rewards for a battle (at its end, or leaving early, when
@@ -1336,21 +1372,36 @@ void Hub::start_battle(const QueueKey& key) {
     };
     // Leaving before the end (Leave Match, quitting): the ammo spent is spent,
     // and the kills and captures (and the professions' xp) are kept.
-    b->server->on_left_match = [reward_player, sent_here](const PlayerResult& player) {
-        if (sent_here(player.name)) {
-            reward_player(player, compute_left_battle_reward(player.kills, player.captures), "Left the battle");
-        }
+    b->server->on_left_match = [reward_player, sent_here, later](const PlayerResult& player) {
+        later([reward_player, sent_here, player] {
+            if (sent_here(player.name)) {
+                reward_player(player, compute_left_battle_reward(player.kills, player.captures), "Left the battle");
+            }
+        });
     };
     // A battle keeps nothing: its players' bug reports go in the hub's store,
     // marked as this server's.
-    b->server->on_bug_report = [this](const BugReport& report) -> int64_t {
+    b->server->on_bug_report = [this, b, later](const BugReport& report) -> int64_t {
         CharacterStore* store = server_.store();
         if (store == nullptr) return -1;  // nowhere to keep it: the log is its record
         BugReport stamped = report;
         stamped.server = server_.config().server_id.empty() ? "local" : server_.config().server_id;
-        return store->record_bug(stamped);
+        if (!b->apart) {
+            return store->record_bug(stamped);
+        }
+        // Kept as the hub's loop comes round (the store is its thread's).
+        later([this, store, stamped, id = b->id] {
+            try {
+                say(std::format("battle {}: its bug report from {} is number {}", id, stamped.reporter,
+                                store->record_bug(stamped)));
+            } catch (const std::exception& error) {
+                say(std::format("battle {}: can't record {}'s bug report: {}", id, stamped.reporter, error.what()));
+            }
+        });
+        return -1;
     };
-    b->server->on_match_ended = [this, b, reward_player, sent_here](const MatchResult& result) {
+    b->server->on_match_ended = [this, b, reward_player, sent_here, later](const MatchResult& ended) {
+      later([this, b, reward_player, sent_here, result = ended] {
         last_result_ = result;
         record_telemetry(*b, result);
         for (const PlayerResult& player : result.players) {
@@ -1368,12 +1419,14 @@ void Hub::start_battle(const QueueKey& key) {
                                                 player.captures),
                           outcome);
         }
+      });
     };
 
     // The players of a battle of this queue that's over first (they keep
     // playing), then the queue, up to the team size per side.
     for (const auto& old : battles_) {
         if (old->key != key) continue;
+        std::lock_guard old_lock(old->server_mutex);
         for (const Queued& player : old->carry) {
             if (has_room(*b, player.team)) {
                 send(*b, player, old.get());
@@ -1414,15 +1467,24 @@ void Hub::start_battle(const QueueKey& key) {
     }
     b->bots = std::make_unique<BotPlayers>(bot_configs, world, bot_config, [this] { return network_.open_client(); },
                                            config_.bot_skill);
+    b->bots->set_seats(b->server->bot_seats);
     if (network_.independent_links()) {
-        // Their own clock from the hub's now, as the loop would have given them.
-        // 120 updates a second: more than a player's game at its frame rate
-        // (the loop gave them hundreds, mostly to think the same again).
-        b->bots_thread = std::thread([b, began = now_] {
+        // On threads of their own. Their routes apart from their thinking
+        // (one long search held every bot up: all of them running on blind,
+        // then pulled round, most ten-second stretches of a battle), and
+        // the thinking of a full battle's sixty-odd dealt out among a few.
+        const int count = int(b->bots->size());
+        b->bots->plan_routes_apart(count > 24 ? 2 : 1);
+        b->bots->think_on(std::clamp((count + 19) / 20, 1, 4));
+        // Their own clock from the hub's now, as the loop would have given
+        // them. They think once for each tick the server shows them (it
+        // reads their controls once a tick), woken as it does; until they
+        // sit (joining), 120 times a second.
+        b->bots_thread = std::thread([b, began = now_, seats = b->server->bot_seats] {
             using clock = std::chrono::steady_clock;
             constexpr auto period = std::chrono::microseconds(8333);
             const auto start = clock::now();
-            auto next = start;
+            uint32_t seen = 0;
             while (!b->bots_stop) {
                 {
                     std::lock_guard lock(b->bots_mutex);
@@ -1434,8 +1496,31 @@ void Hub::start_battle(const QueueKey& key) {
                         return;
                     }
                 }
-                next = std::max(next + period, clock::now() - period);  // after a slow one, no rush to catch up
-                std::this_thread::sleep_until(next);
+                seen = seats->wait(seen, period);
+            }
+        });
+        // Its server's passes, as the hub's loop made them: about a
+        // thousand a second, a tick when one's due.
+        b->server_thread = std::thread([b, began = now_] {
+            using clock = std::chrono::steady_clock;
+            const auto start = clock::now();
+            while (!b->server_stop) {
+                {
+                    std::lock_guard lock(b->server_mutex);
+                    const auto pass_start = clock::now();
+                    try {
+                        b->server->update(began + std::chrono::duration<double>(pass_start - start).count());
+                    } catch (const std::exception& error) {
+                        b->server_error = error.what();  // the hub says so, and closes it
+                        b->server_stop = true;
+                        return;
+                    }
+                    const double took = std::chrono::duration<double>(clock::now() - pass_start).count();
+                    b->server_seconds += took;
+                    b->worst_pass = std::max(b->worst_pass, took);
+                    ++b->passes;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         });
     }
@@ -1551,18 +1636,39 @@ void Hub::update(double now) {
     }
 
     for (auto& battle : battles_) {
+        // Its server on a thread of its own: looked in on between its
+        // passes. In one now (a tick), this loop doesn't wait for it: the
+        // next pass will do, a quarter second on at most.
+        const bool apart = battle->server_thread.joinable();
+        std::unique_lock server_lock(battle->server_mutex, std::defer_lock);
+        if (!server_lock.try_lock()) {
+            if (now - battle->looked_at < 0.25) {
+                continue;
+            }
+            server_lock.lock();
+        }
+        battle->looked_at = now;
         const auto pass_start = std::chrono::steady_clock::now();
-        battle->server->update(now);
+        if (!apart) {
+            battle->server->update(now);
+        }
         const auto server_done = std::chrono::steady_clock::now();
         const bool threaded = battle->bots_thread.joinable();
         if (!threaded) {
             battle->bots->update(now);
         }
-        const double server_seconds = std::chrono::duration<double>(server_done - pass_start).count();
-        battle->server_seconds += server_seconds;
-        battle->worst_pass = std::max(
-            battle->worst_pass, std::chrono::duration<double>(std::chrono::steady_clock::now() - pass_start).count());
-        ++battle->passes;
+        if (!apart) {
+            battle->server_seconds += std::chrono::duration<double>(server_done - pass_start).count();
+            battle->worst_pass = std::max(
+                battle->worst_pass,
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - pass_start).count());
+            ++battle->passes;
+        }
+        if (apart && battle->server_stop && !battle->server_error.empty()) {
+            say(std::format("battle {}: its server stopped: {}", battle->id, battle->server_error));
+            battle->server_error.clear();
+            battle->failed = true;  // closed below
+        }
         if (threaded && battle->bots_stop) {
             std::lock_guard lock(battle->bots_mutex);
             if (!battle->bots_error.empty()) {
@@ -1586,9 +1692,17 @@ void Hub::update(double now) {
                             "thinking, {:.2f} ms clients; worst pass {:.0f} ms, bots' worst update {:.0f} ms (one bot's {:.0f} ms)",
                             battle->id, tick - battle->perf_tick, now - battle->perf_since,
                             1000 * battle->server_seconds / std::max(1, battle->passes),
-                            threaded ? "(own thread) per second:" : "per pass:", 1000 * bots.thinking * per,
+                            threaded ? "(own threads) per second:" : "per pass:", 1000 * bots.thinking * per,
                             1000 * bots.clients * per, 1000 * battle->worst_pass, 1000 * bots.worst,
                             1000 * bots.worst_bot));
+            if (bots.routes > 0 || bots.tiles > 0 || bots.drops > 0) {
+                say(std::format("battle {} bots' routes (apart): {} in {:.0f} ms, the longest {:.0f} ms, the longest "
+                                "wait for one {:.0f} ms; {} tiles of the ground in {:.0f} ms; {} drops looked into "
+                                "in {:.0f} ms",
+                                battle->id, bots.routes, 1000 * bots.route_seconds, 1000 * bots.worst_route,
+                                1000 * bots.worst_route_wait, bots.tiles, 1000 * bots.tile_seconds, bots.drops,
+                                1000 * bots.drop_seconds));
+            }
             const ServerPerf inputs = battle->server->take_perf(now);
             say(std::format("battle {} bots' inputs: {} carried, {} stood, {} dropped", battle->id,
                             inputs.bot_carried, inputs.bot_stood, inputs.bot_dropped));
@@ -1622,16 +1736,31 @@ void Hub::update(double now) {
             }
             say(std::format("battle {} is over: {} player(s) on to the next", battle->id, battle->carry.size()));
         }
+        // What its server's callbacks left for this thread (rewards, its
+        // log's lines), its server free to go on meanwhile.
+        std::vector<std::function<void()>> later;
+        std::swap(later, battle->later);
+        server_lock.unlock();
+        for (const auto& work : later) {
+            work();
+        }
     }
     carry_on(now);
     std::erase_if(battles_, [&](const std::unique_ptr<Battle>& battle) {
         const bool done = battle->over_since >= 0 && now - battle->over_since >= config_.return_delay &&
                           battle->carry.empty();
-        const bool abandoned = now - battle->last_player > 30;
+        const bool abandoned = battle->failed || now - battle->last_player > 30;
         if (done || abandoned) {
-            say(std::format("battle {} closed{}", battle->id, abandoned && !done ? " (no players left)" : ""));
+            say(std::format("battle {} closed{}", battle->id,
+                            battle->failed ? " (its server stopped)" : abandoned && !done ? " (no players left)" : ""));
             battle->stop_bots();
             battle->bots->disconnect();
+            battle->stop_server();
+            // (What its last pass left for this thread.)
+            for (const auto& work : battle->later) {
+                work();
+            }
+            battle->later.clear();
         }
         return done || abandoned;
     });
@@ -1649,6 +1778,8 @@ bool Hub::awaited(const QueueKey& key) const {
 void Hub::carry_on(double now) {
     std::vector<QueueKey> starting;
     for (const auto& battle : battles_) {
+        if (battle->carry.empty()) continue;
+        std::lock_guard server_lock(battle->server_mutex);
         std::erase_if(battle->carry, [&](const Queued& c) { return battle->server->name_of(c.entity) != c.name; });
         if (battle->carry.empty()) continue;
         std::vector<Queued> carried;

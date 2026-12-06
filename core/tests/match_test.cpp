@@ -6,6 +6,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <numbers>
 
@@ -838,6 +839,62 @@ void test_destructibles() {
     bots.disconnect();
 }
 
+// Bots in seats at their server (GameServer::bot_seats, both in one
+// process: a hub's battles): each is shown the server's snapshots as built
+// and moved by the controls it holds there, one a tick. They play as bots
+// over links do; and while they don't think (their thread held up), each
+// goes on as it was going: carried, none of its inputs late or dropped.
+void test_bots_in_seats() {
+    const Battlefield battlefield = three_posts();
+    Field field(battlefield);
+    field.server->bot_ticket = 77;
+    field.server->bot_seats = std::make_shared<BotSeats>();
+    uint32_t next_port = 50;
+    ClientConfig base{.server = {1, 1}};
+    base.battlefield = battlefield;
+    base.ticket = 77;
+    BotPlayers bots(4, field.world, base, [&] {
+        return std::make_unique<net::LoopbackLink>(field.hub, net::Endpoint{next_port++, 1});
+    });
+    bots.set_seats(field.server->bot_seats);
+    bots.set_simulated_clock(true);
+    GameClient& watcher = field.join("watcher");
+    std::map<uint32_t, Vec3> first;
+    std::map<uint32_t, double> went;
+    field.run(20, [&] {
+        bots.update(field.now);
+        for (const GameClient::Remote& remote : watcher.remotes()) {
+            if (!remote.alive()) continue;
+            const Vec3 at = remote.state.position;
+            const auto [seen, added] = first.try_emplace(remote.id, at);
+            went[remote.id] = std::max(went[remote.id], std::hypot(at.x - seen->second.x, at.z - seen->second.z));
+        }
+    });
+    int walked = 0;
+    for (const auto& [id, far] : went) {
+        walked += far > 5 ? 1 : 0;
+    }
+    ServerPerf perf = field.server->take_perf(field.now);
+    std::printf("bots in seats: %zu seen, %d walked off; %llu ticks carried, %llu stood, %llu dropped\n", went.size(),
+                walked, static_cast<unsigned long long>(perf.bot_carried),
+                static_cast<unsigned long long>(perf.bot_stood), static_cast<unsigned long long>(perf.bot_dropped));
+    CHECK(!field.server->bot_seats->empty());
+    CHECK(went.size() == 4 && walked >= 3);
+    CHECK(perf.bot_dropped == 0 && perf.bot_stood == 0);
+    // Their thread held up a fifth of a second: the server goes on with
+    // what each last chose.
+    field.run(0.2);
+    perf = field.server->take_perf(field.now);
+    CHECK(perf.bot_carried > 0 && perf.bot_dropped == 0);
+    // Thinking again, nothing's carried.
+    field.run(1, [&] { bots.update(field.now); });
+    field.server->take_perf(field.now);
+    field.run(2, [&] { bots.update(field.now); });
+    perf = field.server->take_perf(field.now);
+    CHECK(perf.bot_carried == 0 && perf.bot_dropped == 0);
+    bots.disconnect();
+}
+
 // Stage 11: bots play Capture the Flag: they go for the other side's flag,
 // carry it home and score, and send their own home when it's dropped.
 // `awkward`: as some Battlefront maps have them, the flags placed 3 m up
@@ -1059,6 +1116,7 @@ int main() {
     test_dropped_pickups();
     test_spawn_under_floor();
     test_bots_play_a_match();
+    test_bots_in_seats();
     test_bots_play_ctf(false);
     test_bots_play_ctf(true);
     test_bot_places_mines();

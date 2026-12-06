@@ -286,6 +286,9 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         config.professions = shared.professions;
         config.specialists = shared.specialists;
         core::GameServer server(server_link, *world, config);
+        // Its bots in seats at it, as a hub's battle has them (BotSeat).
+        server.bot_ticket = bot_ticket;
+        server.bot_seats = std::make_shared<core::BotSeats>();
 
         core::ClientConfig base;
         base.server = core::net::Endpoint{1, server_port};
@@ -321,6 +324,7 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             [&] { return std::make_unique<core::net::LoopbackLink>(network, core::net::Endpoint{2, next_port++}); },
             core::BotSkill::preset("hard"));
         bots.set_simulated_clock(true);  // the clock waits for them: nothing to catch up on
+        bots.set_seats(server.bot_seats);
 
         // --flag-trace: each carry, from the flag taken to its capture or
         // its carrier's fall: how far it had to go to where it scores, and

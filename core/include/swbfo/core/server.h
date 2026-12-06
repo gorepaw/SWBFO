@@ -16,6 +16,7 @@
 
 #include "swbfo/core/auth.h"
 #include "swbfo/core/awards.h"
+#include "swbfo/core/bot_seat.h"
 #include "swbfo/core/chat.h"
 #include "swbfo/core/socials.h"
 #include "swbfo/core/combat.h"
@@ -495,6 +496,13 @@ public:
     // the next comes a little late, and the oldest of more than that are
     // dropped (ServerPerf counts these).
     uint64_t bot_ticket = 0;
+    // Seats for those bots (BotSeat; none: they play over their links
+    // alone, as above). One that sat down is sent no snapshots: each tick's
+    // is put in its seat as built, and each tick it's moved with the
+    // controls it holds there then (or on as it was going, while it hasn't
+    // thought since the tick before: counted as carried, and stood). None
+    // of its inputs waits, comes late or is dropped.
+    std::shared_ptr<BotSeats> bot_seats;
     // Whether a player who joined is one of the chat's (online on it, saying
     // things): unset, everyone who joined with an account (or anyone, with
     // no accounts: a solo game, a test); a battle's, its ticketed players
@@ -637,6 +645,9 @@ private:
         uint32_t notice_tick = UINT32_MAX;  // when the notice was last set
         bool use_held = false;              // the use button, last input
         bool bot = false;                   // the hub's in-process bot (bot_ticket)
+        bool bot_ticketed = false;          // joined with bot_ticket (from anywhere): may take a seat
+        std::shared_ptr<BotSeat> seat;      // its seat, once it sat down (bot_seats)
+        uint32_t seat_serial = 0;           // the seat's input_serial as of the last tick
         uint32_t bot_silent = 0;            // ticks in a row it was moved on without an input of its own
         MoveInput bot_last;                 // its last input
         std::vector<ProfessionProgress> professions;

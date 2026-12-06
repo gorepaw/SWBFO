@@ -3,11 +3,16 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <format>
 #include <limits>
+#include <mutex>
 #include <numbers>
+#include <stdexcept>
+#include <thread>
 #include <utility>
 
+#include "swbfo/core/bot_seat.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/vehicle.h"
 #include "swbfo/core/world.h"
@@ -51,8 +56,8 @@ double wrap_angle(double a) {
 // edge: soldiers come to no harm (off a Kashyyyk platform, into a dip on
 // Endor's forest floor); unless there's no way back from it (off a Kamino
 // walkway onto the pod roofs under it, which lead nowhere).
-bool over_edge(const World& world, const Battlefield* field, const NavGrid* nav, Vec3 feet, Vec3 move,
-               double step_up, double reach = 1.5) {
+bool over_edge(const World& world, const Battlefield* field, const NavGrid* nav, RoutePlanner* planner, Vec3 feet,
+               Vec3 move, double step_up, double reach = 1.5) {
     const double length = std::hypot(move.x, move.z);
     if (length < 1e-6) {
         return false;
@@ -68,8 +73,11 @@ bool over_edge(const World& world, const Battlefield* field, const NavGrid* nav,
             return true;
         }
         // Lower than a slope down goes: a drop.
+        // (With a planner: looked into apart, the grid working nothing out
+        // as a bot thinks.)
         if (nav != nullptr && ground < feet.y - step_up - climb * along &&
-            !nav->leads_back(feet, {p.x, ground, p.z})) {
+            !(planner != nullptr ? planner->leads_back(feet, {p.x, ground, p.z})
+                                 : nav->leads_back(feet, {p.x, ground, p.z}))) {
             return true;
         }
         // From the ground up (a pit's floor deadly at once), under a body's
@@ -388,19 +396,27 @@ Vec3 Bot::steer(Vec3 position, Vec3 destination, double now) {
         return destination;
     }
     const bool moved = path_.empty() || horizontal_distance(destination, path_goal_) > 2;
-    if ((moved || now >= replan_at_) && now >= earliest_plan_) {
-        path_ = navigation_->find_path(position, destination);
-        // Its spot in the post out of reach (on a ledge, behind a wall): the
-        // post's console (or middle) next time, not standing at the nearest
-        // place for good.
-        if (path_.empty() || horizontal_distance(path_.back(), destination) > 3) {
-            offset_ = home_;
+    if ((moved || now >= replan_at_) && now >= earliest_plan_ && route_asked_ == 0) {
+        if (planner_) {
+            // Worked out apart: asked for from here, and on as it was going
+            // until the answer comes (a long search held every bot of the
+            // battle up, all of them running on blind).
+            route_asked_ = planner_->ask(position, destination);
+            route_from_ = position;
+            route_goal_ = destination;
+        } else {
+            follow(navigation_->find_path(position, destination), position, destination, now);
         }
-        corner_ = 0;
-        path_goal_ = destination;
-        path_from_ = position;
-        replan_at_ = now + 4 + random() * 2;
-        earliest_plan_ = now + 0.5;
+    }
+    if (route_asked_ != 0) {
+        if (auto path = planner_->take(route_asked_)) {
+            route_asked_ = 0;
+            follow(std::move(*path), route_from_, route_goal_, now);
+            next_look_ = now;  // it has walked on since: past the first corner, perhaps
+        } else if (path_.empty()) {
+            pace_ = 1;
+            return position;  // no route yet (its first): here until it has one
+        }
     }
     // On past corners it has reached (at their height: a corner at the foot
     // of a drop isn't reached from the top), or can cut to the one after.
@@ -472,6 +488,37 @@ Vec3 Bot::steer(Vec3 position, Vec3 destination, double now) {
     }
     return corner_ + 1 == path_.size() && horizontal_distance(path_.back(), destination) < 0.5 ? destination
                                                                                                  : path_[corner_];
+}
+
+void Bot::follow(std::vector<Vec3> path, Vec3 from, Vec3 destination, double now) {
+    path_ = std::move(path);
+    // Its spot in the post out of reach (on a ledge, behind a wall): the
+    // post's console (or middle) next time, not standing at the nearest
+    // place for good.
+    if (path_.empty() || horizontal_distance(path_.back(), destination) > 3) {
+        offset_ = home_;
+    }
+    corner_ = 0;
+    path_goal_ = destination;
+    path_from_ = from;
+    replan_at_ = now + 4 + random() * 2;
+    earliest_plan_ = now + 0.5;
+}
+
+void Bot::drop_route() {
+    path_.clear();
+    if (route_asked_ != 0 && planner_) {
+        planner_->cancel(route_asked_);
+    }
+    route_asked_ = 0;
+}
+
+void Bot::set_route_planner(std::shared_ptr<RoutePlanner> planner) {
+    if (route_asked_ != 0 && planner_) {
+        planner_->cancel(route_asked_);
+    }
+    route_asked_ = 0;
+    planner_ = std::move(planner);
 }
 
 // Hurt below this (of full health), a bot looks for a health droid or pickup;
@@ -817,7 +864,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         slow_since_ = -1;  // a new life isn't stuck
         unstick_until_ = 0;
         target_ = 0;
-        path_.clear();
+        drop_route();
         vehicle_ = 0;
         stuck_since_ = undriven_since_ = -1;
         client.set_input(controls);
@@ -1147,9 +1194,11 @@ void Bot::update(GameClient& client, const World& world, double now) {
     const double speed = std::hypot(me.velocity.x, me.velocity.z);
     const double stopping = 1.5 + 0.2 * speed;
     const NavGrid* nav = in_match ? navigation_.get() : nullptr;
-    if (over_edge(world, field, nav, me.position, move, step_up, stopping)) {
+    RoutePlanner* const planner = planner_.get();
+    if (over_edge(world, field, nav, planner, me.position, move, step_up, stopping)) {
         strafe_ = -strafe_;
-        move = over_edge(world, field, nav, me.position, route_move, step_up, std::min(stopping, route_reach + 0.3))
+        move = over_edge(world, field, nav, planner, me.position, route_move, step_up,
+                         std::min(stopping, route_reach + 0.3))
                    ? Vec3{}
                    : route_move;
         if (move.length() == 0) {
@@ -1175,9 +1224,9 @@ void Bot::update(GameClient& client, const World& world, double now) {
         const double s = std::sin(controls.yaw), c = std::cos(controls.yaw);
         const Vec3 aside = move + Vec3{c, 0, -s} * strafe_;
         constexpr double leap = 3;  // m a jump carries it
-        if (!over_edge(world, field, nav, me.position, move, step_up, leap)) {
+        if (!over_edge(world, field, nav, planner, me.position, move, step_up, leap)) {
             controls.jump = true;
-            if (!over_edge(world, field, nav, me.position, aside, step_up, leap)) {
+            if (!over_edge(world, field, nav, planner, me.position, aside, step_up, leap)) {
                 move = aside;
             }
         }
@@ -1561,16 +1610,23 @@ BotPlayers::BotPlayers(int count, const World& world, const ClientConfig& base, 
           return cfgs;
       }(), world, base, std::move(open_link), skill) {}
 
+// A bot sees the others a tenth of a second back, as it always has (its aim
+// leads them by that): in the server's process, none of its snapshots is
+// late or lost, so it needs none of the players' longer buffer.
+constexpr double bot_interpolation_delay = 0.1;
+
 BotPlayers::BotPlayers(std::span<const ClientConfig> custom_bots, const World& world, const ClientConfig& base,
                        LinkFactory open_link, BotSkill skill)
-    : world_(world) {
+    : world_(world), field_(base.battlefield) {
     if (base.battlefield) {
         navigation_ = std::make_shared<NavGrid>(world, *base.battlefield);
         destructibles_ = base.battlefield->destructibles;
         destroyed_.assign(destructibles_.size(), 0);
     }
+    grids_.push_back(navigation_);
     for (size_t i = 0; i < custom_bots.size(); ++i) {
         ClientConfig config = custom_bots[i];
+        config.interpolation_delay = bot_interpolation_delay;
         auto link = open_link ? open_link() : std::make_unique<net::UdpLink>();
         players_.push_back(std::make_unique<Player>(std::move(link), world, std::move(config), uint64_t(i + 1)));
         players_.back()->bot.set_navigation(navigation_);
@@ -1582,6 +1638,7 @@ BotPlayers::BotPlayers(std::span<const ClientConfig> custom_bots, const World& w
         ClientConfig config = base;
         config.name = std::format("{} {}", base.battlefield->natives->team.name, i + 1);
         config.team = natives_team;
+        config.interpolation_delay = bot_interpolation_delay;
         auto link = open_link ? open_link() : std::make_unique<net::UdpLink>();
         players_.push_back(std::make_unique<Player>(std::move(link), world, std::move(config),
                                                     uint64_t(custom_bots.size() + size_t(i) + 1)));
@@ -1596,6 +1653,167 @@ void BotPlayers::set_skill(BotSkill skill) {
     }
 }
 
+// The thinking threads' meeting place: update() starts a round and thinks
+// its own group through; each thread thinks its group through and says so.
+struct BotPlayers::Thinkers {
+    std::mutex mutex;
+    std::condition_variable go, done;
+    uint64_t round = 0;
+    size_t running = 0;  // threads still at this round
+    double now = 0;
+    bool stop = false;
+    std::vector<Perf> perf;  // each group's, of this round
+    std::string error;       // what a thread's bots threw, if they did
+    std::vector<std::thread> threads;
+
+    ~Thinkers() {
+        {
+            std::lock_guard lock(mutex);
+            stop = true;
+        }
+        go.notify_all();
+        for (std::thread& thread : threads) {
+            thread.join();
+        }
+    }
+};
+
+BotPlayers::~BotPlayers() {
+    thinkers_.reset();  // its threads are in the players
+}
+
+void BotPlayers::plan_routes_apart(int threads) {
+    if (!field_ || simulated_clock_ || planner_) {
+        return;
+    }
+    planner_ = std::make_shared<RoutePlanner>(world_, *field_, threads);
+    // One grid for all their thinking, its tiles from the planner: around
+    // the posts first, where they'll look as soon as they've spawned.
+    navigation_->build_apart();
+    for (const CommandPost& post : field_->posts) {
+        navigation_->want(post.position.x - post.radius, post.position.x + post.radius,
+                          post.position.z - post.radius, post.position.z + post.radius);
+    }
+    grids_.resize(1);
+    for (auto& player : players_) {
+        player->bot.set_navigation(navigation_);
+        player->bot.set_route_planner(planner_);
+    }
+}
+
+void BotPlayers::think_on(int threads) {
+    const size_t count = std::min(size_t(std::max(1, threads)), std::max<size_t>(1, players_.size()));
+    if (count <= 1 || thinkers_) {
+        return;
+    }
+    const bool one_grid = navigation_ && navigation_->builds_apart();
+    while (!one_grid && grids_.size() < count) {
+        grids_.push_back(field_ ? std::make_shared<NavGrid>(world_, *field_) : nullptr);
+    }
+    for (size_t i = 0; i < players_.size(); ++i) {
+        players_[i]->group = i % count;
+        players_[i]->bot.set_navigation(grids_[one_grid ? 0 : players_[i]->group]);
+    }
+    thinkers_ = std::make_shared<Thinkers>();
+    Thinkers* shared = thinkers_.get();
+    shared->perf.resize(count);
+    for (size_t group = 1; group < count; ++group) {
+        shared->threads.emplace_back([this, shared, group] {
+            uint64_t seen = 0;
+            for (;;) {
+                double now = 0;
+                {
+                    std::unique_lock lock(shared->mutex);
+                    shared->go.wait(lock, [&] { return shared->stop || shared->round != seen; });
+                    if (shared->stop) {
+                        return;
+                    }
+                    seen = shared->round;
+                    now = shared->now;
+                }
+                Perf perf;
+                std::string error;
+                try {
+                    update_group(group, now, perf);
+                } catch (const std::exception& e) {
+                    error = e.what();
+                }
+                std::lock_guard lock(shared->mutex);
+                shared->perf[group] = perf;
+                if (!error.empty()) {
+                    shared->error = error;
+                }
+                if (--shared->running == 0) {
+                    shared->done.notify_all();
+                }
+            }
+        });
+    }
+}
+
+void BotPlayers::update_player(Player& player, double now, Perf& perf) {
+    using clock = std::chrono::steady_clock;
+    GameClient& client = player.client;
+    if (!player.seated && seats_ && client.status() == GameClient::Status::connected && client.entity_id() != 0) {
+        client.sit(seats_->take(client.entity_id()));
+        player.seated = true;
+    }
+    const auto start = clock::now();
+    double thinking = 0;
+    if (player.seated) {
+        // What the server has shown it since, then (once for each tick
+        // shown) what it does about it: there for the server's next tick.
+        client.update(now);
+        if (client.latest_tick() != player.thought_tick) {
+            player.thought_tick = client.latest_tick();
+            const auto began = clock::now();
+            player.bot.update(client, world_, now);
+            thinking = std::chrono::duration<double>(clock::now() - began).count();
+            ++perf.thinks;
+        }
+    } else {
+        player.bot.update(client, world_, now);
+        thinking = std::chrono::duration<double>(clock::now() - start).count();
+        ++perf.thinks;
+        client.update(now);
+    }
+    perf.thinking += thinking;
+    perf.worst_bot = std::max(perf.worst_bot, thinking);
+    perf.clients += std::chrono::duration<double>(clock::now() - start).count() - thinking;
+}
+
+void BotPlayers::update_group(size_t group, double now, Perf& perf) {
+    using clock = std::chrono::steady_clock;
+    const auto began = clock::now();
+    auto heard = began;
+    const auto tick_interval = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(
+        1.0 / std::max(1.0, players_.empty() ? 30.0 : players_.front()->client.tick_rate())));
+    for (auto& player : players_) {
+        if (player->group != group) {
+            continue;
+        }
+        update_player(*player, now, perf);
+        // Bots not in a seat (joined over the network alone): a slow pass
+        // (a long route worked out as one of them thinks, 200-250 ms every
+        // few seconds on the live server) mustn't leave them silent: every
+        // tick of it, they all hear from the server and send, at the time
+        // it is by then, each its last chosen input. Once a second (as it
+        // was), they went quiet a quarter second, then sent a burst the
+        // server played three to a tick: every bot stopping and darting on,
+        // which players saw as rubberbanding; past 5 s silent the server
+        // dropped them all.
+        if (!simulated_clock_ && !thinkers_ && clock::now() - heard > tick_interval) {
+            heard = clock::now();
+            const double at = now + std::chrono::duration<double>(heard - began).count();
+            for (auto& other : players_) {
+                if (!other->seated) {
+                    other->client.update(at);
+                }
+            }
+        }
+    }
+}
+
 void BotPlayers::update(double now) {
     // Routes past what's been destroyed (or stands again), worked out anew:
     // all of them, since what its destruction moves (a gate, a bridge) may
@@ -1604,51 +1822,88 @@ void BotPlayers::update(double now) {
         const uint8_t gone = world_.destroyed(i) ? 1 : 0;
         if (gone != destroyed_[i]) {
             destroyed_[i] = gone;
-            navigation_->forget(-1e9, 1e9, -1e9, 1e9);
-        }
-    }
-    using clock = std::chrono::steady_clock;
-    const auto began = clock::now();
-    double thinking = 0;
-    auto heard = began;
-    const auto tick_interval = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(
-        1.0 / std::max(1.0, players_.empty() ? 30.0 : players_.front()->client.tick_rate())));
-    for (auto& player : players_) {
-        const auto start = clock::now();
-        player->bot.update(player->client, world_, now);
-        const double one = std::chrono::duration<double>(clock::now() - start).count();
-        thinking += one;
-        perf_.worst_bot = std::max(perf_.worst_bot, one);
-        player->client.update(now);
-        // A slow pass (their first routes over a big map take seconds, all
-        // of them at once at a battle's start; a long route mid-battle,
-        // 200-250 ms, every few seconds on the live server) mustn't leave
-        // them silent: every tick of it, they all hear from the server and
-        // send, at the time it is by then, each its last chosen input. Once
-        // a second (as it was), they went quiet a quarter second, then sent
-        // a burst the server played three to a tick: every bot stopping
-        // and darting on, which players saw as rubberbanding; past 5 s
-        // silent the server dropped them all.
-        if (!simulated_clock_ && clock::now() - heard > tick_interval) {
-            heard = clock::now();
-            const double at = now + std::chrono::duration<double>(heard - began).count();
-            for (auto& other : players_) {
-                other->client.update(at);
+            for (const auto& grid : grids_) {
+                if (grid) {
+                    grid->forget(-1e9, 1e9, -1e9, 1e9);
+                }
+            }
+            if (planner_) {
+                planner_->forget();
             }
         }
     }
-    const double total = std::chrono::duration<double>(clock::now() - began).count();
-    perf_.thinking += thinking;
-    perf_.clients += total - thinking;
-    perf_.worst = std::max(perf_.worst, total);
+    // The ground worked out for their grid since, and what they asked of it
+    // that it hadn't (between their thinking: no one reads it now).
+    if (planner_ && navigation_ && navigation_->builds_apart()) {
+        for (NavGrid::Built& tile : planner_->take_tiles()) {
+            navigation_->install(std::move(tile));
+        }
+        planner_->want_tiles(navigation_->take_wanted());
+    }
+    using clock = std::chrono::steady_clock;
+    const auto began = clock::now();
+    const auto add = [&](const Perf& one) {
+        perf_.thinking += one.thinking;
+        perf_.clients += one.clients;
+        perf_.worst_bot = std::max(perf_.worst_bot, one.worst_bot);
+        perf_.thinks += one.thinks;
+    };
+    if (thinkers_) {
+        Thinkers& shared = *thinkers_;
+        {
+            std::lock_guard lock(shared.mutex);
+            ++shared.round;
+            shared.now = now;
+            shared.running = shared.threads.size();
+        }
+        shared.go.notify_all();
+        Perf own;
+        std::string error;
+        try {
+            update_group(0, now, own);
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        std::unique_lock lock(shared.mutex);
+        shared.done.wait(lock, [&] { return shared.running == 0; });
+        add(own);
+        for (size_t group = 1; group < shared.perf.size(); ++group) {
+            add(std::exchange(shared.perf[group], {}));
+        }
+        if (error.empty()) {
+            error = std::exchange(shared.error, {});
+        }
+        if (!error.empty()) {
+            throw std::runtime_error(error);
+        }
+    } else {
+        Perf own;
+        update_group(0, now, own);
+        add(own);
+    }
+    perf_.worst = std::max(perf_.worst, std::chrono::duration<double>(clock::now() - began).count());
 }
 
 BotPlayers::Perf BotPlayers::take_perf() {
+    if (planner_) {
+        const RoutePlanner::Perf routes = planner_->take_perf();
+        perf_.routes = routes.routes;
+        perf_.route_seconds = routes.seconds;
+        perf_.worst_route = routes.worst;
+        perf_.worst_route_wait = routes.worst_wait;
+        perf_.tiles = routes.tiles;
+        perf_.tile_seconds = routes.tile_seconds;
+        perf_.drops = routes.drops;
+        perf_.drop_seconds = routes.drop_seconds;
+    }
     return std::exchange(perf_, {});
 }
 
 void BotPlayers::disconnect() {
     for (auto& player : players_) {
+        if (player->seated && seats_) {
+            seats_->leave(player->client.entity_id());
+        }
         player->client.disconnect();
     }
 }
@@ -1661,6 +1916,10 @@ bool BotPlayers::retire(int team) {
         if (!(*it)->client.alive()) break;  // waiting to spawn: nobody sees it go
     }
     if (chosen == players_.end()) return false;
+    (*chosen)->bot.drop_route();
+    if ((*chosen)->seated && seats_) {
+        seats_->leave((*chosen)->client.entity_id());
+    }
     (*chosen)->client.disconnect();
     players_.erase(chosen);
     return true;

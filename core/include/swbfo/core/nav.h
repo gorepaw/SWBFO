@@ -1,9 +1,16 @@
 #pragma once
 
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "swbfo/core/conquest.h"
@@ -36,8 +43,10 @@ class World;
 //
 // The grid is worked out lazily, in tiles, where searches go, so a big map
 // costs only where bots walk. Searches share the grid's scratch space: use
-// one NavGrid from one thread.
+// one NavGrid from one thread (but see build_apart).
 class NavGrid {
+    struct Tile;
+
 public:
     struct Settings {
         double cell = 0.5;               // m
@@ -100,8 +109,29 @@ public:
     // Tiles worked out so far.
     size_t tiles_built() const { return built_; }
 
+    // From now on it works nothing out itself, and may be read from several
+    // threads at once (a battle's bots, thinking on a few): where it hasn't
+    // the ground yet nothing's walkable and no line is clear, and the tile
+    // is wanted (take_wanted) from whoever works them out (RoutePlanner, on
+    // a grid of its own: built_tile there, install here). No routes from it:
+    // find_path and leads_back throw. forget, install and this: only while
+    // no other thread reads it.
+    void build_apart() const;
+    bool builds_apart() const { return apart_; }
+    // The tiles asked of it since the last call that it hasn't (each once).
+    std::vector<size_t> take_wanted() const;
+    // Wants the tiles over an area (x, z) it hasn't, ahead of anyone asking.
+    void want(double min_x, double max_x, double min_z, double max_z) const;
+    // A tile of this grid's (worked out now, if it wasn't) for another grid
+    // of the same battlefield, and that grid taking it.
+    struct Built {
+        size_t index = 0;
+        std::shared_ptr<Tile> tile;
+    };
+    Built built_tile(size_t index) const;
+    void install(Built built) const;
+
 private:
-    struct Tile;
     struct Cell {
         int x, z;
     };
@@ -122,6 +152,7 @@ private:
     Cell cell_at(Vec3 p) const;
     Vec3 center(int x, int z) const;
     Tile& tile(int x, int z) const;  // the tile holding cell (x, z), worked out if it isn't yet
+    void want_tile(size_t index) const;
     Tile& tile_of(Node node) const;
     void build(Tile& tile, int tile_x, int tile_z) const;
     float height(Node node) const;
@@ -164,6 +195,104 @@ private:
     mutable std::unordered_map<uint64_t, bool> leads_back_;  // landings found to lead back, by 2 m square and height
     mutable size_t built_ = 0;
     mutable uint32_t search_ = 0;
+    // build_apart: what its readers share besides the tiles.
+    mutable bool apart_ = false;
+    mutable std::mutex apart_mutex_;       // wanted_, asked_, and climbs_ then
+    mutable std::vector<size_t> wanted_;
+    mutable std::vector<uint8_t> asked_;   // per tile: wanted already
+};
+
+// Routes worked out off the thread that asks for them: a battle's bots ask
+// here and walk on (their old route, or stand) until the answer comes, so
+// one long search (a quarter second across a big map, over a second at
+// times) holds up no one's thinking. Each worker thread has a grid of its
+// own (NavGrid is one thread's), worked out where its searches go. The
+// ground itself too, for the grid the bots think with (NavGrid::build_apart):
+// the tiles it wants, mostly worked out already by the searches.
+class RoutePlanner {
+public:
+    // `world` must outlive the planner. `threads`: workers (at least one).
+    RoutePlanner(const World& world, const Battlefield& field, int threads = 1);
+    ~RoutePlanner();
+    RoutePlanner(const RoutePlanner&) = delete;
+    RoutePlanner& operator=(const RoutePlanner&) = delete;
+
+    // Asks for NavGrid::find_path(from, to): the number to take() it by.
+    uint64_t ask(Vec3 from, Vec3 to);
+    // The route asked for as `ticket`, once it's worked out (handed over
+    // once: forgotten then); nothing while it isn't.
+    std::optional<std::vector<Vec3>> take(uint64_t ticket);
+    // A route no longer wanted (asked for, worked out or not).
+    void cancel(uint64_t ticket);
+    // Something was destroyed, or stands again: every grid forgets what it
+    // worked out (NavGrid::forget) before its next route, and the tiles
+    // wanted or waiting to be taken are dropped (asked for again).
+    void forget();
+    // Tiles a grid that builds apart wants (NavGrid::take_wanted), and those
+    // ready for it since the last call (NavGrid::install).
+    void want_tiles(std::vector<size_t> tiles);
+    std::vector<NavGrid::Built> take_tiles();
+    // Whether a soldier at `from` who drops to `landing` can walk back
+    // (NavGrid::leads_back), as far as is known: looked into here from the
+    // first time it's asked, and until it's found out, yes (most drops
+    // do; the search for the way back round a cliff is the long one),
+    // unless that landing was found to lead nowhere from somewhere else.
+    bool leads_back(Vec3 from, Vec3 landing);
+
+    // What its routes cost since the last call.
+    struct Perf {
+        uint64_t routes = 0;
+        double seconds = 0;      // working them out, summed
+        double worst = 0;        // the longest one
+        double worst_wait = 0;   // the longest from asked to worked out
+        uint64_t tiles = 0;      // tiles handed over
+        double tile_seconds = 0;
+        uint64_t drops = 0;      // drops looked into (leads_back)
+        double drop_seconds = 0;
+    };
+    Perf take_perf();
+
+private:
+    struct Request {
+        uint64_t ticket = 0;
+        Vec3 from, to;
+        std::chrono::steady_clock::time_point asked;
+    };
+    void work(size_t worker);
+
+    const World& world_;
+    Battlefield field_;
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::deque<Request> waiting_;
+    std::unordered_map<uint64_t, std::vector<Vec3>> done_;
+    std::unordered_set<uint64_t> working_;    // being worked out now
+    std::unordered_set<uint64_t> cancelled_;  // of those: not wanted when done
+    std::deque<size_t> tiles_wanted_;
+    std::vector<NavGrid::Built> tiles_done_;
+    // Drops (leads_back), by the 2 m squares (and meter of height) of where
+    // it's from and where it lands.
+    struct Drop {
+        uint64_t from = 0, landing = 0;
+        bool operator==(const Drop&) const = default;
+    };
+    struct DropHash {
+        size_t operator()(const Drop& d) const {
+            return std::hash<uint64_t>()(d.from * 0x9E3779B97F4A7C15ull ^ d.landing);
+        }
+    };
+    struct DropAsked {
+        Drop key;
+        Vec3 from, landing;
+    };
+    std::deque<DropAsked> drops_wanted_;
+    std::unordered_map<Drop, int8_t, DropHash> drops_;  // -1: not known yet; 0: no way back; 1: leads back
+    std::unordered_set<uint64_t> pockets_;              // landings found to lead nowhere
+    uint64_t next_ticket_ = 1;
+    uint32_t forgets_ = 0;  // how many times forget() was called
+    Perf perf_;
+    bool stop_ = false;
+    std::vector<std::thread> threads_;
 };
 
 } // namespace swbfo::core

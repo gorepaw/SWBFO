@@ -472,8 +472,10 @@ def run(steps, log_dir):
 # the server collides with), none in or by the city's buildings.
 # bf2tool export-character 3: droids' runs and idles get the human bank's legs
 # where their own clips leave them out (they hopped along, legs still).
+# bf2tool export-character 4: bodies not mirrored (they held their rifles
+# left-handed: at the left of the view from their eyes).
 EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 4, "bf2tool export-effects": 4,
-                   "bf2tool export-loadout": 3, "bf2tool export-character": 3, "swgtool": 1,
+                   "bf2tool export-loadout": 3, "bf2tool export-character": 4, "swgtool": 1,
                    "swgtool export-city": 4, "swgtool export-species": 7,
                    "swgtool export-vehicles": 2, "swgtool export-people": 2, "swgtool export-flora": 2}
 # Repo files a command reads without naming them.

@@ -14,7 +14,9 @@
 
 namespace swbfo::core {
 
+class BotSeats;
 class NavGrid;
+class RoutePlanner;
 class World;
 
 struct BotSkill {
@@ -124,6 +126,13 @@ public:
     // The walkable grid of the battlefield it plays on (shared between bots;
     // null: run straight).
     void set_navigation(std::shared_ptr<const NavGrid> navigation) { navigation_ = std::move(navigation); }
+    // Its routes worked out apart (RoutePlanner: on threads of their own),
+    // not as it thinks: it asks, and walks on along its old route (or
+    // stands, with none) until the answer comes. None: worked out as it
+    // thinks, on its grid, however long that takes.
+    void set_route_planner(std::shared_ptr<RoutePlanner> planner);
+    // Its route forgotten (a new life; leaving), and the one asked for not wanted.
+    void drop_route();
     // The route it's following (corners on the ground), and the next corner.
     const std::vector<Vec3>& path() const { return path_; }
     size_t next_corner() const { return corner_; }
@@ -156,6 +165,8 @@ private:
     // route (planned again when the destination moves, when it's stuck, and
     // now and then), or the destination itself without a grid. Sets pace_.
     Vec3 steer(Vec3 position, Vec3 destination, double now);
+    // Takes a route to `destination` planned from `from` as the one it follows.
+    void follow(std::vector<Vec3> path, Vec3 from, Vec3 destination, double now);
 
     uint64_t rng_;
     BotSkill skill_;
@@ -204,6 +215,10 @@ private:
     bool rejoin_ = false;      // off its leg, its own way to the corner not clear: back onto the leg
     double replan_at_ = 0;     // plans again then (sooner if the destination moves)
     double earliest_plan_ = 0;  // but not before then
+    std::shared_ptr<RoutePlanner> planner_;  // works its routes out apart, if set
+    uint64_t route_asked_ = 0;  // the route it's waiting for (RoutePlanner's ticket), or 0
+    Vec3 route_from_;           // ... asked for from here
+    Vec3 route_goal_;           // ... to here
     double next_look_ = 0;     // checks then whether the corner after next is in a straight line
     double pace_ = 1;          // of full speed: slower coming to a drop (drop_pace)
     uint32_t vehicle_ = 0;        // the vehicle it's going to get into, or 0
@@ -230,6 +245,9 @@ public:
                BotSkill skill = {});
     BotPlayers(std::span<const ClientConfig> custom_bots, const World& world, const ClientConfig& base,
                LinkFactory open_link = {}, BotSkill skill = {});
+    ~BotPlayers();
+    BotPlayers(const BotPlayers&) = delete;
+    BotPlayers& operator=(const BotPlayers&) = delete;
     // Every bot's skill, from now on.
     void set_skill(BotSkill skill);
     // On a simulated clock (swbfo_balance's: the server and the bots both
@@ -238,6 +256,28 @@ public:
     // of the server's, silent until it caught up (Kamino's first routes: 15 s
     // and the server dropped them all).
     void set_simulated_clock(bool simulated) { simulated_clock_ = simulated; }
+    // The seats of the server they play on (its GameServer::bot_seats; both
+    // in this process): once welcomed, each bot sits down (BotSeat), reads
+    // the server's snapshots there as the server built them, and leaves its
+    // controls there for the server's next tick, thinking once for each
+    // tick it's shown. Its link still carries the rest (joining, spawning,
+    // its inventory, leaving).
+    void set_seats(std::shared_ptr<BotSeats> seats) { seats_ = std::move(seats); }
+    const std::shared_ptr<BotSeats>& seats() const { return seats_; }
+    // Their routes worked out apart, on `threads` threads (RoutePlanner):
+    // a long one holds no one up. And the ground they think with (which
+    // lines are clear, where there's cover): its tiles come from there too
+    // (NavGrid::build_apart), none worked out as a bot thinks. For bots on
+    // a thread of their own, on a real clock (worked out as they think, a
+    // battle plays the same again from its seed: the balance simulator's,
+    // the tests').
+    void plan_routes_apart(int threads = 1);
+    // Thinking on `threads` threads (a battle of sixty-odd bots is more
+    // than one keeps up with): the bots are dealt out among them, sharing
+    // the grid that builds apart (without plan_routes_apart: each thread's
+    // with a grid of their own). Their links must stand alone
+    // (HubNetwork::independent_links). Call before the first update.
+    void think_on(int threads);
     void update(double now);
     void disconnect();
     // A player taking a bot's place (a battle of their queue already going):
@@ -248,10 +288,23 @@ public:
     // Seconds spent in update() since the last call: thinking (routes
     // included) and the bots' clients (prediction, packets).
     struct Perf {
-        double thinking = 0;
+        double thinking = 0;   // summed over its threads
         double clients = 0;
         double worst = 0;  // the longest update()
-        double worst_bot = 0;  // the longest one bot's thinking (a route) in it
+        double worst_bot = 0;  // the longest one bot's thinking in it
+        uint64_t thinks = 0;   // times a bot thought
+        // Routes worked out apart (plan_routes_apart): how many, the seconds
+        // they took, the longest, and the longest a bot waited for its own.
+        uint64_t routes = 0;
+        double route_seconds = 0;
+        double worst_route = 0;
+        double worst_route_wait = 0;
+        // ... and the tiles of the ground handed to their grid.
+        uint64_t tiles = 0;
+        double tile_seconds = 0;
+        // ... and the drops looked into for them (RoutePlanner::leads_back).
+        uint64_t drops = 0;
+        double drop_seconds = 0;
     };
     Perf take_perf();
 
@@ -261,10 +314,26 @@ private:
         std::unique_ptr<net::Link> link;
         GameClient client;
         Bot bot;
+        size_t group = 0;           // the thinking thread it's dealt to (think_on)
+        bool seated = false;        // in its seat at the server (set_seats)
+        uint32_t thought_tick = 0;  // seated: the server tick it last thought about
         Player(std::unique_ptr<net::Link> l, const World& world, ClientConfig config, uint64_t seed)
             : link(std::move(l)), client(*link, world, std::move(config)), bot(seed) {}
     };
+    // One bot's part of update(): its thinking and its client. Adds what it
+    // cost to `perf`.
+    void update_player(Player& player, double now, Perf& perf);
+    // Every bot of thinking thread `group`, in turn.
+    void update_group(size_t group, double now, Perf& perf);
+    // The thinking threads (think_on): each waits to be told to run its
+    // group through update_group, and says when it has.
+    struct Thinkers;
+    std::shared_ptr<Thinkers> thinkers_;
     const World& world_;
+    std::optional<Battlefield> field_;           // the battlefield's (for grids of the thinking threads')
+    std::shared_ptr<BotSeats> seats_;
+    std::shared_ptr<RoutePlanner> planner_;
+    std::vector<std::shared_ptr<const NavGrid>> grids_;  // each thinking thread's (the first: navigation_)
     std::shared_ptr<const NavGrid> navigation_;  // the battlefield's, shared by the bots
     std::vector<Destructible> destructibles_;    // the battlefield's
     std::vector<uint8_t> destroyed_;             // as last seen, to forget routes past them when it changes
