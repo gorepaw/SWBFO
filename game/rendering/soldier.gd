@@ -1249,14 +1249,20 @@ func _show_weapon(path: String) -> void:
 				if document.append_from_file(ProjectSettings.globalize_path(full), state) == OK:
 					_weapon_models[full] = document.generate_scene(state)
 		template = _weapon_models[full]
-	if template == null or baked == null:
+	# Where it goes: where the model's own was, or (a body exported
+	# empty-handed: most of Battlefront's) the right hand's hold point.
+	var hold: Node3D = null
+	if template != null:
+		hold = baked.get_parent() as Node3D if baked != null else _hold_point()
+	if template == null or hold == null:
 		if baked != null:
 			baked.visible = not _bare
 		_muzzle = null if _bare else model.find_child("hp_muzzle", true, false) as Node3D
 	else:
-		baked.visible = false
+		if baked != null:
+			baked.visible = false
 		_weapon = template.duplicate() as Node3D
-		baked.get_parent().add_child(_weapon)
+		hold.add_child(_weapon)
 		_muzzle = _weapon.find_child("hp_muzzle", true, false) as Node3D
 	_restyle()
 	_set_grip()
@@ -1320,6 +1326,23 @@ func _baked_weapon() -> Node3D:
 			for child: Node in attachment.get_children():
 				if child is MeshInstance3D and str(child.name).begins_with("wp_"):
 					return child as Node3D
+	return null
+
+
+# The right hand's hold point: its attachment (the import makes one only
+# where something hangs on the bone), or one made on the skeleton's hold_r;
+# null if the skeleton has none.
+func _hold_point() -> Node3D:
+	for attachment: Node in model.find_children("*", "BoneAttachment3D", true, false):
+		if (attachment as BoneAttachment3D).bone_name == "hold_r":
+			return attachment as Node3D
+	for skeleton: Node in model.find_children("*", "Skeleton3D", true, false):
+		if (skeleton as Skeleton3D).find_bone("hold_r") >= 0:
+			var attachment := BoneAttachment3D.new()
+			attachment.name = "hold_r"
+			attachment.bone_name = "hold_r"
+			skeleton.add_child(attachment)
+			return attachment
 	return null
 
 
