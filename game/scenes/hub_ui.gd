@@ -2486,6 +2486,13 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	_hub_hud.queue_redraw()
 	# Under the comm window where it's shown; at its place when it isn't.
 	_feed_hud.comm = _hub_hud.comm if _hub_hud.visible else {}
+	# What's in the middle (the queue, a notice, a level-up banner), which it
+	# doesn't draw but keeps its width short of: without them its notices ran
+	# 340 wide into the banner.
+	_feed_hud.queue = _hub_hud.queue if _hub_hud.visible else {}
+	_feed_hud.notice = _hub_hud.notice if _hub_hud.visible else ""
+	_feed_hud.notice_alpha = _hub_hud.notice_alpha
+	_feed_hud.level_up = _hub_hud.level_up if _hub_hud.visible else {}
 	_feed_hud.queue_redraw()
 
 
