@@ -2010,9 +2010,14 @@ std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoado
 
     std::map<std::string, Worn> shown = gear;
     for (const auto& [slot, worn] : look) shown[slot] = worn;
+    // Whether the body shows a piece: any where it shows the slot; one cut for
+    // this species (a Wookiee's own shirt) anywhere.
+    const auto body_shows = [&](const ItemDef& def, const std::string& slot) {
+        return species_shows_slot(species, slot) || (!def.species.empty() && species_can_use(def, species));
+    };
     std::set<std::string> covered;  // under a robe or a dress
     for (const auto& [slot, worn] : shown) {
-        if (species_shows_slot(species, slot)) covered.insert(worn.def->covers.begin(), worn.def->covers.end());
+        if (body_shows(*worn.def, slot)) covered.insert(worn.def->covers.begin(), worn.def->covers.end());
     }
     std::string out;
     for (const auto& [slot, worn] : shown) {
@@ -2030,7 +2035,7 @@ std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoado
             paint += (paint.empty() ? "" : "&") + dye;  // (its values after the paint's: they win)
         }
         // A body that doesn't show the piece: its species' own of its class.
-        if (!species_shows_slot(species, slot)) {
+        if (!body_shows(*def, slot)) {
             const SpeciesArmorLook* own =
                 def->kind == ItemKind::armor ? catalog.species_look(species, def->armor_class, slot) : nullptr;
             path = own ? own->model_path : "";
@@ -2054,11 +2059,20 @@ const SpeciesArmorLook* ItemCatalog::species_look(Species species, std::string_v
     return nullptr;
 }
 
-std::string plain_clothes(const ItemCatalog& catalog, Gender gender) {
+std::vector<std::string_view> starter_clothes(Species species) {
+    switch (species) {
+    case Species::wookiee: return {"cloth_shirt_wke_s01", "cloth_skirt_wke_s01"};
+    case Species::ithorian: return {"cloth_shirt_ith_s01", "cloth_pants_ith_s01"};
+    default: return {"cloth_shirt_tunic", "cloth_pants_cargo", "cloth_boots_leather"};
+    }
+}
+
+std::string plain_clothes(const ItemCatalog& catalog, Species species, Gender gender) {
     std::string out;
-    for (const char* id : {"cloth_shirt_tunic", "cloth_pants_cargo", "cloth_boots_leather"}) {
+    for (const std::string_view id : starter_clothes(species)) {
         const ItemDef* def = catalog.find(id);
         if (def == nullptr || def->model_path.empty()) continue;
+        if (!species_shows_slot(species, def->slot) && def->species.empty()) continue;
         if (!out.empty()) out += ',';
         out += substitute_gender(def->model_path, gender);
     }

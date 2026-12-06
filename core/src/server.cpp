@@ -801,7 +801,7 @@ net::EntityState GameServer::describe(const Client& c) const {
             out.worn = c.worn_per_loadout[c.loadout];
         }
     } else if (config_.catalog != nullptr) {
-        out.worn = plain_clothes(*config_.catalog, c.gender);  // a bot's, or a guest's: plain clothes
+        out.worn = plain_clothes(*config_.catalog, c.species, c.gender);  // a bot's, or a guest's: plain clothes
     }
     return out;
 }

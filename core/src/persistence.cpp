@@ -204,17 +204,17 @@ void ensure_starter_kit(CharacterStore& store, PersistentId char_id) {
     if (!ch) {
         return;
     }
-    const auto grant = [&](const char* def_id) {
-        return store.grant_item({0, char_id, def_id, ItemGrade::standard, "", "{}"});
+    const auto grant = [&](std::string_view def_id) {
+        return store.grant_item({0, char_id, std::string(def_id), ItemGrade::standard, "", "{}"});
     };
     const auto primary = grant("wp_rifle_e11");
     const auto sidearm = grant("wp_pistol_dh17");
     const auto grenade = grant("wp_grenade_c22");
     const auto psg = grant("psg_mark1");
-    grant("cloth_jacket_rebel");
-    const auto shirt = grant("cloth_shirt_tunic");
-    const auto pants = grant("cloth_pants_cargo");
-    const auto boots = grant("cloth_boots_leather");
+    const Species species = species_from_name(ch->species).value_or(Species::human);
+    if (species != Species::wookiee && species != Species::ithorian) {
+        grant("cloth_jacket_rebel");  // (a spare: their bodies don't show it)
+    }
 
     CharacterLoadout lo;
     lo.slot_index = 0;
@@ -223,9 +223,12 @@ void ensure_starter_kit(CharacterStore& store, PersistentId char_id) {
     lo.sidearm_id = sidearm.id;
     lo.secondary_id = grenade.id;
     lo.gear_ids["deflector_shield"] = psg.id;
-    lo.gear_ids["chest"] = shirt.id;  // clothes are worn like armor: unarmored
-    lo.gear_ids["leggings"] = pants.id;
-    lo.gear_ids["boots"] = boots.id;
+    // Clothes are worn like armor: unarmored. Their species' own, if any.
+    static constexpr const char* clothes_slots[] = {"chest", "leggings", "boots"};
+    const std::vector<std::string_view> clothes = starter_clothes(species);
+    for (size_t i = 0; i < clothes.size() && i < std::size(clothes_slots); ++i) {
+        lo.gear_ids[clothes_slots[i]] = grant(clothes[i]).id;
+    }
     store.save_loadout(char_id, lo);
     if (ch->credits == 0 && ch->faction_points == 0 && ch->experience == 0) {
         store.update_economy(char_id, 500, 100, 0, 0);

@@ -2388,7 +2388,8 @@ int cmd_export_items(const std::vector<std::string>& args) {
 
     // Worn things: every catalog armor or clothing item naming its Galaxies
     // objects (Template, comma-separated, one for each model its Model lists:
-    // biceps and bracers name both sides), fitted to the human body; and
+    // biceps and bracers name both sides), fitted to the human body (a
+    // species' own clothing, Species = wookiee, to its body's); and
     // every [species_armor] piece, fitted to its species' (a Wookiee's, an
     // Ithorian's). Each exported for both genders to its Model path ({g}: m
     // or f). Galaxies names one gender's model; the other is the same name,
@@ -2414,17 +2415,22 @@ int cmd_export_items(const std::vector<std::string>& args) {
         std::string body;        // the body's appearance prefix: hum, wke, ith
     };
     std::vector<WornJob> jobs;
+    const auto body_of = [](swbfo::core::Species species) -> std::string {
+        return species == swbfo::core::Species::wookiee    ? "wke"
+               : species == swbfo::core::Species::ithorian ? "ith"
+                                                           : "hum";
+    };
     for (const swbfo::core::ItemDef& item : catalog.all()) {
         if (!item.swg_template.empty() &&
             (item.kind == swbfo::core::ItemKind::armor || item.kind == swbfo::core::ItemKind::clothing)) {
-            jobs.push_back({item.id, item.swg_template, item.model_path, "hum"});
+            // A species' own clothing (a Wookiee's shirt) on its body.
+            jobs.push_back({item.id, item.swg_template, item.model_path,
+                            item.species.size() == 1 ? body_of(item.species.front()) : "hum"});
         }
     }
     for (const swbfo::core::SpeciesArmorLook& look : catalog.species_looks()) {
         if (look.swg_template.empty()) continue;
-        const std::string body = look.species == swbfo::core::Species::wookiee    ? "wke"
-                                 : look.species == swbfo::core::Species::ithorian ? "ith"
-                                                                                : "hum";
+        const std::string body = body_of(look.species);
         jobs.push_back({std::filesystem::path(split(look.model_path).front()).parent_path().filename().string(),
                         look.swg_template, look.model_path, body});
     }

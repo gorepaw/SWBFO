@@ -374,6 +374,7 @@ void test_blueprints() {
         for (const std::string& id : blueprint_teaches(def)) ++taught_by[id];
     }
     std::map<std::string, int> basics_in;  // crafting group -> its basics (an armor set's pieces count once)
+    int species_clothing = 0;
     std::set<std::string> basic_sets;
     for (const SchematicDef& s : real.schematics()) {
         const ItemDef* out = catalog.find(s.output_item);
@@ -383,6 +384,21 @@ void test_blueprints() {
             CHECK(s.required_level == 1);
         }
         const bool smith = s.profession == "weaponsmith" || s.profession == "armorsmith";
+        // A Wookiee's or an Ithorian's own clothing is a Tailor's blueprint,
+        // but for their starter clothes, which any Tailor makes (and gear
+        // vendors sell).
+        if (out != nullptr && out->kind == ItemKind::clothing && !out->species.empty()) {
+            const std::vector<std::string_view> kit = starter_clothes(out->species.front());
+            const bool starter = std::find(kit.begin(), kit.end(), out->id) != kit.end();
+            CHECK(s.profession == "tailor" && s.blueprint == !starter && out->blueprint_taught == !starter);
+            CHECK(gear_vendor_sells(*out) == starter);
+            if (s.blueprint && taught_by[s.id] != 1) {
+                std::printf("%s is taught by %d blueprints\n", s.id.c_str(), taught_by[s.id]);
+            }
+            CHECK(!s.blueprint || taught_by[s.id] == 1);
+            ++species_clothing;
+            continue;
+        }
         if (out == nullptr || !smith || !is_smith_gear(*out)) {
             CHECK(!s.blueprint);
             continue;
@@ -404,6 +420,12 @@ void test_blueprints() {
                               "Medium Armor", "Heavy Armor", "Deflector Shields"}) {
         if (basics_in[group] != 1) std::printf("%s has %d basics\n", group, basics_in[group]);
         CHECK(basics_in[group] == 1);
+    }
+    CHECK(species_clothing == 116);  // (4 starter pieces and 112 from blueprints)
+    if (const ItemDef* robe = catalog.find("bp_wookiee_life_day_robe")) {
+        CHECK(robe->town == "dathomir_trade_outpost" && blueprint_teaches(*robe).size() == 1);
+    } else {
+        CHECK(false);
     }
     // What no crafter makes stays a gear vendor's (the Katarn: docs/ARMOR.md, Paint).
     const ItemDef* katarn = catalog.find("armor_katarn_chest");

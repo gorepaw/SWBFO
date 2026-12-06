@@ -230,7 +230,26 @@ A module that doesn't fit the schematic's output is refused, not wasted.
 The Tailor has 152 pieces of Galaxies' clothing to make, in addition to the original four:
 
 - **What's included:** every shirt, jacket, vest, apron, pair of trousers or skirt, robe, pair of boots or shoes, pair of gloves, belt, bandolier and hat whose model both genders have.
-- **What's left out:** quest, faction, Jedi and species pieces, and female-only models (gowns and most skirts).
+- **What's left out:** quest, faction, Jedi and species pieces, and female-only models (gowns and most skirts). The exception is Wookiee and Ithorian clothing ([ARMOR.md](ARMOR.md), Species clothing), which only its species can wear. Any Tailor makes their starter clothes. The other 112 pieces are blueprints (their own `[family]` sections in `schematics.ini`, with `Blueprint = yes`, placed before the open ones), sold by these city quartermasters:
+
+| Blueprint | Pieces | Town | Standing |
+|---|---|---|---|
+| Wookiee Waist Wraps | 3 | Dathomir Trade Outpost | Friendly |
+| Wookiee Shirts | 3 | Dathomir Trade Outpost | Honored |
+| Wookiee Life Day Robe | 1 | Dathomir Trade Outpost | Revered |
+| Wookiee Gloves | 4 | Dearic | Friendly |
+| Wookiee Hoods (and the Traveller's Helm) | 4 | Endor Smuggler Outpost | Honored |
+| Ithorian Belts & Bandoliers | 24 | Mos Eisley | Friendly |
+| Ithorian Shirts | 13 | Keren | Friendly |
+| Ithorian Chef's Whites | 3 | Theed | Friendly |
+| Ithorian Jackets & Vests | 17 | Moenia | Honored |
+| Ithorian Skirts | 3 | Lake Retreat | Friendly |
+| Ithorian Robes & Dresses | 5 | Lake Retreat | Honored |
+| Ithorian Trousers | 20 | Dantooine Agro Outpost | Friendly |
+| Ithorian Hats & Gloves | 6 | Dantooine Agro Outpost | Friendly |
+| Ithorian Bodysuits | 6 | Coronet | Honored |
+
+Wookiee goods sell where the smugglers bring them (Dathomir's Trade Outpost already had their weapons), the hoods in Endor's forest, and the gloves at Dearic, whose Rebels count a Wookiee among them. Ithorians are gardeners and farmers, so most of theirs sell on green Naboo and at Dantooine's Agro Outpost. Their belts sell at Mos Eisley, a nod to Momaw Nadon's garden, and their sport and technical suits at Coronet. ASSUMPTION: the towns and standings are a starting point, to tune in play.
 - **Selling:** none of them is sold at a vendor (`CostCredits = 0`), so only Tailors make them.
 - **Robes:** Galaxies' robes and cloaks are worn over trousers, like a coat. Its long robes on the dress pattern take the trousers' slots, so they cover the legs (`Covers = leggings`): what's worn on the legs isn't drawn under one. Its stats still count, so a robe in the cosmetic override can go over armor.
 

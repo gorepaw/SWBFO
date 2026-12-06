@@ -45,10 +45,16 @@ var _error_msg := ""
 var _camera_face := false
 var _turntable_dragging := false
 var _clothed := true                 # the plain clothes a new character starts in, on the stage
-var _clothes: Dictionary = {}        # covered slot -> model path ("{g}" for the gender)
+var _clothes: Dictionary = {}        # item id -> model path ("{g}" for the gender)
 
-# What a new character starts in (core: plain_clothes): the slot each covers.
+# What a new character starts in (core: starter_clothes): the slot each covers.
 const PLAIN_CLOTHES := {"cloth_shirt_tunic": "chest", "cloth_pants_cargo": "leggings", "cloth_boots_leather": "boots"}
+# A Wookiee's and an Ithorian's own instead: cut for their bodies, they show
+# where the rest doesn't.
+const SPECIES_CLOTHES := {
+	"wookiee": {"cloth_shirt_wke_s01": "chest", "cloth_skirt_wke_s01": "leggings"},
+	"ithorian": {"cloth_shirt_ith_s01": "chest", "cloth_pants_ith_s01": "leggings"},
+}
 const SWATCH_LIMIT := 32             # palette entries offered (and randomized over)
 
 
@@ -84,18 +90,25 @@ func _load_clothes() -> void:
 		catalog = _store.get_catalog()
 	for def: Dictionary in catalog:
 		var id := str(def.get("id", ""))
-		if PLAIN_CLOTHES.has(id) and str(def.get("model", "")) != "":
-			_clothes[PLAIN_CLOTHES[id]] = str(def["model"])
+		var starter := PLAIN_CLOTHES.has(id)
+		for sp: String in SPECIES_CLOTHES:
+			starter = starter or (SPECIES_CLOTHES[sp] as Dictionary).has(id)
+		if starter and str(def.get("model", "")) != "":
+			_clothes[id] = str(def["model"])
 
 
-# The plain clothes this species can wear (none in a slot it can't).
+# The clothes this species starts in, as shown (none in a slot it doesn't
+# show, but its own clothes anywhere).
 func _wearable_clothes() -> Array:
+	var sp := str(_current_species().get("id", ""))
+	var own := SPECIES_CLOTHES.has(sp)
+	var worn: Dictionary = SPECIES_CLOTHES[sp] if own else PLAIN_CLOTHES
 	var hidden: PackedStringArray = _current_species().get("hidden_slots", PackedStringArray())
 	var g := "f" if _gender == "female" else "m"
 	var out: Array = []
-	for slot: String in _clothes:
-		if not hidden.has(slot):
-			out.append(str(_clothes[slot]).replace("{g}", g))
+	for id: String in worn:
+		if _clothes.has(id) and (own or not hidden.has(str(worn[id]))):
+			out.append(str(_clothes[id]).replace("{g}", g))
 	return out
 
 

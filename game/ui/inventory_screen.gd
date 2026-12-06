@@ -461,6 +461,8 @@ func _paint_paperdoll(box: Rect2) -> void:
 		var eq_color := DIM
 		if not eq_inst.is_empty():
 			var edef: Dictionary = _def_by_id.get(str(eq_inst.get("def_id", "")), {})
+			# (Clothing cut for this species shows where the rest doesn't.)
+			hidden = hidden and not (edef.get("species", PackedStringArray()) as PackedStringArray).has(species)
 			eq_name = ItemTooltip.item_name(edef, eq_inst)
 			eq_color = ItemTooltip.name_color(edef, eq_inst)  # its quality's, as in the list
 		# Its two rows centred in the slot (slots shrink when there are many).

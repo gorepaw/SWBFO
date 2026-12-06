@@ -197,6 +197,22 @@ int main() {
           bob_los[0].gear_ids.count("boots") == 1 && bob_los[0].appearance_ids.empty());
     const auto bob_after = *store.find(bob.id);
     CHECK(bob_after.credits == 500 && bob_after.faction_points == 100);
+    // A Wookiee starts in its own clothes: no jacket or boots its body hides.
+    const auto chewie = store.create_character({0, "Chewie", {0, 0, 0}, 0, "wookiee", "male"});
+    ensure_starter_kit(store, chewie.id);
+    const auto chewie_items = store.list_items(chewie.id);
+    const auto chewie_los = store.list_loadouts(chewie.id);
+    CHECK(chewie_items.size() == 6 && chewie_los.size() == 1);
+    const auto worn_def = [&](const std::string& slot) {
+        const uint64_t id =
+            chewie_los.empty() || !chewie_los[0].gear_ids.contains(slot) ? 0 : chewie_los[0].gear_ids.at(slot);
+        for (const ItemInstance& i : chewie_items) {
+            if (i.id == id) return i.def_id;
+        }
+        return std::string();
+    };
+    CHECK(worn_def("chest") == "cloth_shirt_wke_s01" && worn_def("leggings") == "cloth_skirt_wke_s01" &&
+          worn_def("boots").empty());
 
     // Reward calculation: always Gear-Matters rules (+15% FP & Credits).
     const BattleReward gear_win = compute_battle_reward(true, false, 4, 2);
@@ -214,7 +230,8 @@ int main() {
             << "[item]\nId = cloth_jacket_rebel\nKind = clothing\nSlot = chest\nModel = clothing/jacket_rebel_{g}.gltf\n"
             << "[item]\nId = speeder_test\nKind = vehicle\nVehicle = swg_speeder_bike\nSlot = mount\nModel = swg_vehicles/speeder/speeder.gltf\n"
             << "[item]\nId = helm\nKind = armor\nSlot = helmet\nModel = armor/h_{g}.gltf\n"
-            << "[item]\nId = suit\nKind = bodysuit\nModel = characters/suit/suit.gltf\n";
+            << "[item]\nId = suit\nKind = bodysuit\nModel = characters/suit/suit.gltf\n"
+            << "[item]\nId = wke_shirt\nKind = clothing\nSlot = chest\nSpecies = wookiee\nModel = clothing/wke_{g}.gltf\n";
     }
     ItemCatalog worn_cat;
     worn_cat.load(worn_ini);
@@ -223,12 +240,20 @@ int main() {
                                    {2, 1, "cloth_jacket_rebel", ItemGrade::standard, "", "{}"},
                                    {3, 1, "speeder_test", ItemGrade::standard, "", "{}"},
                                    {4, 1, "helm", ItemGrade::standard, "", "{}"},
-                                   {5, 1, "suit", ItemGrade::standard, "", "{}"}};
+                                   {5, 1, "suit", ItemGrade::standard, "", "{}"},
+                                   {6, 1, "wke_shirt", ItemGrade::standard, "", "{}"}};
     CharacterLoadout wcl;
     wcl.gear_ids["chest"] = 1;
     wcl.gear_ids["mount"] = 3;  // a mount isn't worn: it's summoned
     CHECK(resolve_worn_models(worn_cat, wcl, winv, Species::human, Gender::female) == "armor/stormtrooper/chest_f.gltf");
     CHECK(resolve_worn_models(worn_cat, wcl, winv, Species::wookiee, Gender::male).empty());
+    {
+        // Clothing cut for a Wookiee shows on one, where the rest doesn't.
+        CharacterLoadout own = wcl;
+        own.gear_ids["chest"] = 6;
+        CHECK(resolve_worn_models(worn_cat, own, winv, Species::wookiee, Gender::female) == "clothing/wke_f.gltf");
+        CHECK(resolve_worn_models(worn_cat, own, winv, Species::ithorian, Gender::female).empty());
+    }
     wcl.appearance_ids["chest"] = 2;
     CHECK(resolve_worn_models(worn_cat, wcl, winv, Species::human, Gender::male) == "clothing/jacket_rebel_m.gltf");
     wcl.appearance_ids["boots"] = 4;  // only where it fits
@@ -410,6 +435,28 @@ int main() {
                         score, sidegrade_budget(def), ok ? "" : "  OVER/UNDER");
             CHECK(ok);
         }
+
+        // Every species' starter clothes are in the catalog: clothing it may
+        // wear, in the order the kit puts on (chest, leggings, boots); a
+        // Wookiee's and an Ithorian's their own, which their bodies show.
+        const std::array<std::string_view, 3> kit_slots{"chest", "leggings", "boots"};
+        for (size_t si = 0; si < species_count; ++si) {
+            const Species sp = Species(si);
+            const std::vector<std::string_view> clothes = starter_clothes(sp);
+            CHECK(clothes.size() == 2 || clothes.size() == 3);
+            for (size_t i = 0; i < clothes.size(); ++i) {
+                const ItemDef* def = real.find(clothes[i]);
+                CHECK(def != nullptr && def->kind == ItemKind::clothing && species_can_use(*def, sp) &&
+                      def->slot == kit_slots[i] && def->cost_credits > 0);
+                if (sp == Species::wookiee || sp == Species::ithorian) {
+                    CHECK(def != nullptr && def->species == std::vector{sp});
+                }
+            }
+        }
+        CHECK(plain_clothes(real, Species::wookiee, Gender::female) ==
+              "clothing/wke_shirt_s01_f.gltf,clothing/wke_skirt_s01_f.gltf");
+        CHECK(plain_clothes(real, Species::trandoshan, Gender::male) ==
+              "clothing/shirt_tunic_m.gltf,clothing/pants_cargo_m.gltf");  // (its boots don't show)
 
         // Battlefront II's weapons (docs/WEAPONS.md): every gadget is one of
         // Battlefront's, and with the imported classes at hand (an install's

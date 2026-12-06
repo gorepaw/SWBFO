@@ -580,15 +580,22 @@ private:
 // what its cosmetic override has there instead, if anything; or the
 // override's bodysuit, in place of all of them. In a slot this species
 // doesn't show, its own piece of the worn piece's armor class
-// (species_look), if it has one; else nothing. A painted piece's models carry
+// (species_look), if it has one; else nothing; but a piece cut for this
+// species (its own clothing) shows wherever it's worn. A painted piece's models carry
 // its paint as a query ("armor/katarn/chest_m.gltf?index_color_1=1&..."): its
 // own scheme, else its "neutral" one; then its dye, if it's dyed. What a shown
 // robe covers (its legs) isn't drawn.
 std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoadout& cl,
                                 std::span<const ItemInstance> inventory, Species species, Gender gender);
 
-// Plain clothes (a tunic, pants and boots): what a soldier with no wardrobe of
-// its own, a match bot, wears. Empty if the catalog has none of them.
-std::string plain_clothes(const ItemCatalog& catalog, Gender gender);
+// What a new character of a species starts in (ensure_starter_kit): item ids
+// of a chest, leggings and boots piece. A tunic, pants and boots; a Wookiee's
+// or an Ithorian's own shirt and trousers instead (no boots: their feet show).
+std::vector<std::string_view> starter_clothes(Species species);
+
+// Plain clothes (starter_clothes): what a soldier with no wardrobe of its own,
+// a guest, wears; only what this species' body shows. Empty if the catalog has
+// none of them.
+std::string plain_clothes(const ItemCatalog& catalog, Species species, Gender gender);
 
 } // namespace swbfo::core
