@@ -13,15 +13,19 @@ var _selected := 0
 var _confirm_delete := false
 var _scroll := 0
 var _delete_name: LineEdit  # the selected character's name, typed to delete it
+var _caret := 0.0
 
 const ROWS := 7
 
 
 func _ready() -> void:
+	# A LineEdit for the keys (and the clipboard), unseen; the field and what's
+	# typed are drawn in Battlefront's font in _paint, as the chat line is.
 	_delete_name = LineEdit.new()
 	_delete_name.visible = false
+	_delete_name.modulate = Color(1, 1, 1, 0)
+	_delete_name.context_menu_enabled = false
 	_delete_name.max_length = 40
-	_delete_name.placeholder_text = "Type the character's name"
 	_delete_name.text_changed.connect(func(_t: String) -> void: queue_redraw())
 	_delete_name.text_submitted.connect(func(_t: String) -> void: _on_click("delete", Vector2.ZERO))
 	_delete_name.gui_input.connect(func(event: InputEvent) -> void:
@@ -29,6 +33,15 @@ func _ready() -> void:
 			_cancel_delete()
 			_delete_name.accept_event())
 	add_child(_delete_name)
+	set_process(false)
+
+
+# Blinks the caret while the name is being typed.
+func _process(delta: float) -> void:
+	var was := fmod(_caret, 1.0) < 0.6
+	_caret += delta
+	if (fmod(_caret, 1.0) < 0.6) != was:
+		queue_redraw()
 
 
 func open(store: Object) -> void:
@@ -83,20 +96,46 @@ func _paint() -> void:
 
 	var by := box.end.y - 56 * u
 	var has_sel := _selected >= 0 and _selected < _characters.size()
+	button(Rect2(Vector2(box.position.x + 28 * u, by), Vector2(160, 34) * u), "Enter World", "enter", false, false, has_sel)
 	if _confirm_delete and has_sel:
 		# Deleting can't be undone: the name, typed out, unlocks it.
-		var doomed := str(_characters[_selected]["name"])
 		var matches := _typed_matches()
-		text("gamefont_small", "Type \"%s\" to delete it for good:" % doomed,
-				Vector2(box.position.x + 28 * u, by - 30 * u), "Left", Color(1.0, 0.55, 0.4))
+		# The prompt, then the field in the room left after it (the name cut
+		# short if a long one would leave the field too narrow).
+		var left := box.position.x + 28 * u
+		var right := box.end.x - 28 * u
+		var min_field := 170.0 * u
+		var bare := art.text_width("gamefont_small", "Type \"\" to delete it for good:", u) as float
+		var doomed := fit_text("gamefont_small", str(_characters[_selected]["name"]),
+				right - left - min_field - 10 * u - bare)
+		var prompt := "Type \"%s\" to delete it for good:" % doomed
+		var field := Rect2(left + art.text_width("gamefont_small", prompt, u) + 10 * u, by - 36 * u, 0, 26 * u)
+		field.size.x = right - field.position.x
+		var lh := art.line_height("gamefont_small", u) as float
+		var text_y := field.position.y + (field.size.y - lh) * 0.5
+		text("gamefont_small", prompt, Vector2(left, text_y), "Left", Color(1.0, 0.55, 0.4))
+		draw_rect(field, Color(0.03, 0.04, 0.08, 0.85))
+		draw_rect(field, Color(0.3, 0.36, 0.5, 0.8) if not _delete_name.has_focus() else Color(0.55, 0.65, 0.85, 0.9),
+				false, maxf(1.0, u))
+		var room := field.size.x - 16 * u
+		var typed := _delete_name.text
+		var caret := "_" if _delete_name.has_focus() and fmod(_caret, 1.0) < 0.6 else ""
+		while typed != "" and art.text_width("gamefont_small", typed + "_", u) > room:
+			typed = typed.substr(1)
+		if typed == "" and caret == "" and not _delete_name.has_focus():
+			text("gamefont_small", "Character's name", Vector2(field.position.x + 8 * u, text_y), "Left", DIM)
+		else:
+			text("gamefont_small", typed + caret, Vector2(field.position.x + 8 * u, text_y), "Left",
+					ACCENT if matches else TEXT)
 		_delete_name.visible = true
-		_delete_name.position = Vector2(box.position.x + 290 * u, by - 34 * u)
-		_delete_name.size = Vector2(box.size.x - 318 * u, 26 * u)
-		_delete_name.add_theme_font_size_override("font_size", roundi(14 * u))
+		_delete_name.position = field.position
+		_delete_name.size = field.size
+		set_process(true)
 		button(Rect2(Vector2(box.position.x + 200 * u, by), Vector2(140, 34) * u),
 				"Delete Forever" if matches else "Cancel Delete", "delete", matches, true, true)
 	else:
 		_delete_name.visible = false
+		set_process(false)
 		button(Rect2(Vector2(box.position.x + 200 * u, by), Vector2(140, 34) * u), "Delete", "delete", false, true, has_sel)
 	button(Rect2(Vector2(box.position.x + 352 * u, by), Vector2(140, 34) * u), "New Character", "new")
 	button(Rect2(Vector2(box.end.x - 148 * u, by), Vector2(120, 34) * u), art.localize("common.back"), "back")
