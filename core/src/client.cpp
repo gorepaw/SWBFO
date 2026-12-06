@@ -112,9 +112,10 @@ void GameClient::sell_all_junk() {
     }
 }
 
-void GameClient::send_chat(const std::string& text) {
+void GameClient::send_chat(const std::string& text, uint32_t target) {
     if (status_ == Status::connected && !text.empty()) {
-        link_.send(config_.server, net::encode(net::ChatSend{text.substr(0, chat_max_length + 8)}));
+        // (Room past the line for a command and a name: "/whisper Name ".)
+        link_.send(config_.server, net::encode(net::ChatSend{text.substr(0, chat_max_length + 48), target}));
     }
 }
 

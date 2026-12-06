@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 83;
+inline constexpr uint16_t protocol_version = 84;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -925,9 +925,13 @@ struct SabaccAck {
 // snapshot of tick `baseline` as the preset dictionary: one the client said it
 // holds (InputBatch::snapshot_ack), or 0 for none. Unchanged state costs a few
 // bytes instead of its full size.
-// Client -> server: a line said in the server's chat (ChatChannel).
+// Client -> server: a line typed into the chat (ChatChannel): plain text for
+// everyone, or a command (parse_chat_command: /say, /yell, /whisper, an
+// emote...). `target`: the entity the player aims at (0: none), whom an
+// emote typed without a name is done to.
 struct ChatSend {
     std::string text;
+    uint32_t target = 0;
 };
 
 // Server -> client: the chat's lines after the last the client acknowledged

@@ -1,6 +1,7 @@
 #include "swbfo/core/server.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -916,12 +917,14 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             }
             if (client != nullptr && !client->name.empty() &&
                 (chat_member ? chat_member(client->name) : !config_.auth_key || client->account != 0)) {
-                // On the chat: the last few lines said, and (first on any of
-                // the process's servers) that they came online.
+                // On the chat: the last few lines said (of those they may
+                // read), and (first on any of the process's servers) that
+                // they came online.
+                const std::vector<ChatLine> recent = chat_->since_for(client->name, 0, 8);
                 const uint32_t latest = chat_->latest();
                 chat_->arrive(client->name);
                 client->chat_present = true;
-                client->chat_acked = latest > 8 ? latest - 8 : 0;
+                client->chat_acked = recent.empty() ? latest : recent.front().id - 1;
                 client->chat_sent = client->chat_acked;
             }
         }
@@ -1353,7 +1356,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             }
         }
     } else if (const auto* chat = std::get_if<net::ChatSend>(&message)) {
-        handle_chat(*client, chat->text, now);
+        handle_chat(*client, chat->text, chat->target, now);
     } else if (const auto* bug = std::get_if<net::BugReportSend>(&message)) {
         handle_bug_report(*client, *bug, now);
     } else if (const auto* chat_ack = std::get_if<net::ChatAck>(&message)) {
@@ -3980,29 +3983,213 @@ CombatState GameServer::soldier_combat(const Client& client) {
     return client.state.combat;
 }
 
-// A player's line on the chat: as many at once as their allowance has (it
-// refills), else a notice to slow down.
-void GameServer::handle_chat(Client& client, const std::string& text, double now) {
+// A line typed into the chat (parse_chat_command): said to everyone, aloud
+// to those near, whispered, an emote; or a command answered with notices.
+// What's said: as many at once as the player's allowance has (it refills),
+// else a notice to slow down.
+void GameServer::handle_chat(Client& client, const std::string& text, uint32_t target, double now) {
     if (!client.chat_present) return;
+    const ChatCommand command = parse_chat_command(text);
+    using K = ChatCommand::Kind;
+    const auto tell = [&](const std::string& line) { chat_->notice(client.name, line); };
+    const Social* social = nullptr;
+    switch (command.kind) {
+    case K::help:
+        tell("Chat: what you type goes to everyone. Commands:");
+        tell(std::format("/say (/s) <text>: those near you hear it ({:.0f} m), over your head. "
+                         "/yell (/y) <text>: in capitals, farther ({:.0f} m).",
+                         chat_say_range, chat_yell_range));
+        tell("/whisper (/w, /tell) <name> <text>: to one player, wherever they are. "
+             "/reply (/r) <text>: to whoever whispered you last.");
+        tell("/me <text>: what you do (\"/me waves\"). /emotes [start]: the emotes, as /bow, "
+             "or /wave <name> (or aim at someone).");
+        return;
+    case K::emotes: {
+        if (!config_.socials || config_.socials->empty()) {
+            tell("No emotes here (the Galaxies export hasn't been run).");
+            return;
+        }
+        std::string start = command.text;
+        for (char& c : start) c = char(std::tolower(static_cast<unsigned char>(c)));
+        std::string line;
+        size_t shown = 0;
+        for (const std::string& name : config_.socials->names()) {
+            if (!name.starts_with(start)) continue;
+            if (!line.empty() && line.size() + name.size() + 3 > chat_max_length) {
+                tell(line);
+                line.clear();
+            }
+            line += (line.empty() ? "/" : ", /") + name;
+            ++shown;
+        }
+        if (!line.empty()) tell(line);
+        tell(shown == 0 ? std::format("No emotes start with \"{}\".", start)
+                        : std::format("{} emote{}. Do one alone, at someone you aim at, or at a name: /bow <name>.",
+                                      shown, shown == 1 ? "" : "s"));
+        return;
+    }
+    case K::social:
+        social = config_.socials ? config_.socials->find(command.name) : nullptr;
+        if (social == nullptr) {
+            tell(std::format("No command or emote /{}. /help lists the commands.", command.name));
+            return;
+        }
+        break;
+    default:
+        break;
+    }
     client.chat_allowance = std::min(chat_burst, client.chat_allowance + (now - client.chat_said_at) / chat_refill);
     client.chat_said_at = now;
     if (client.chat_allowance < 1) {
         notify(client.entity, "Chat: slow down a moment");
         return;
     }
-    if (chat_->say(client.name, text) != 0) {
+    bool said = false;
+    switch (command.kind) {
+    case K::global:
+        said = chat_->say(client.name, command.text) != 0;
+        break;
+    case K::say:
+    case K::yell: {
+        const bool yell = command.kind == K::yell;
+        if (command.text.empty()) {
+            tell(yell ? "Yell what? /yell <text>" : "Say what? /say <text>");
+            return;
+        }
+        said = chat_->local(yell ? ChatKind::yell : ChatKind::say, client.name, client.entity, command.text,
+                            chat_near(client, yell ? chat_yell_range : chat_say_range)) != 0;
+        break;
+    }
+    case K::emote:
+        if (command.text.empty()) {
+            tell("Do what? /me <text> (\"/me waves\"), or an emote: /emotes lists them.");
+            return;
+        }
+        said = chat_->local(ChatKind::emote, client.name, client.entity, client.name + " " + command.text,
+                            chat_near(client, chat_say_range)) != 0;
+        break;
+    case K::whisper:
+    case K::reply: {
+        const std::string to = command.kind == K::whisper ? command.name : chat_->reply_to(client.name);
+        if (to.empty()) {
+            tell(command.kind == K::whisper ? "Whisper to whom? /whisper <name> <text>"
+                                            : "No one has whispered you yet.");
+            return;
+        }
+        switch (chat_->whisper(client.name, to, command.text)) {
+        case WhisperResult::sent: said = true; break;
+        case WhisperResult::empty: tell(std::format("Whisper what to {}?", to)); break;
+        case WhisperResult::offline: tell(std::format("{} is not online.", to)); break;
+        case WhisperResult::self: tell("You can't whisper to yourself."); break;
+        }
+        break;
+    }
+    case K::social:
+        do_social(client, *social, command.text, target);
+        said = true;
+        break;
+    default:
+        break;
+    }
+    if (said) {
         client.chat_allowance -= 1;
     }
 }
 
-void GameServer::send_chat_sync(Client& client) {
-    net::ChatSync sync;
-    sync.lines = chat_->since(client.chat_acked, 32);
-    if (sync.lines.empty()) {
-        client.chat_acked = chat_->latest();  // (older than the channel keeps)
+std::vector<std::string> GameServer::chat_near(const Client& client, double range) const {
+    std::vector<std::string> out;
+    for (const Client& other : clients_) {
+        if (other.chat_present && (other.state.position - client.state.position).length() <= range) {
+            out.push_back(other.name);
+        }
+    }
+    return out;
+}
+
+// An emote (Galaxies' social): done alone, to oneself, or to someone near:
+// named (a player, any case, or a named NPC), else whom the player aims at.
+// Each reads their own line: the one doing it, whom it's done to (a
+// player), and everyone else near.
+void GameServer::do_social(Client& client, const Social& social, const std::string& named, uint32_t target) {
+    const auto same = [](std::string_view a, std::string_view b) {
+        return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+                   return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+               });
+    };
+    const auto pronouns = [](Gender g) {
+        return g == Gender::female ? SocialPerson::Pronouns::she : SocialPerson::Pronouns::he;
+    };
+    const auto near = [&](Vec3 at) { return (at - client.state.position).length() <= chat_say_range; };
+    const SocialPerson actor{client.name, pronouns(client.gender)};
+    std::optional<SocialPerson> whom;
+    const Client* whom_player = nullptr;
+    const auto aim_at_npc = [&](const Npc& npc) {
+        whom = SocialPerson{npc.name, npc.actor_kind == 2 ? SocialPerson::Pronouns::it : SocialPerson::Pronouns::they};
+    };
+    if (!named.empty()) {
+        if (same(named, client.name) || same(named, "self") || same(named, "me")) {
+            whom = actor;
+        }
+        for (const Client& other : clients_) {
+            if (!whom && &other != &client && same(named, other.name) && near(other.state.position)) {
+                whom = SocialPerson{other.name, pronouns(other.gender)};
+                whom_player = &other;
+            }
+        }
+        if (!whom) {
+            const Npc* nearest = nullptr;
+            double best = chat_say_range;
+            for (const Npc& npc : npcs_) {
+                const double d = (npc.state.position - client.state.position).length();
+                if (!npc.hidden && npc.life == Life::alive && d <= best && same(named, npc.name)) {
+                    nearest = &npc;
+                    best = d;
+                }
+            }
+            if (nearest != nullptr) aim_at_npc(*nearest);
+        }
+        if (!whom) {
+            chat_->notice(client.name, std::format("No one called \"{}\" is near enough.", named));
+            return;
+        }
+    } else if (target != 0 && target != client.entity) {
+        if (const Client* other = find(target); other != nullptr && near(other->state.position)) {
+            whom = SocialPerson{other->name, pronouns(other->gender)};
+            whom_player = other;
+        } else if (const Npc* npc = find_npc(target);
+                   npc != nullptr && !npc->name.empty() && !npc->hidden && near(npc->state.position)) {
+            aim_at_npc(*npc);
+        }
+    }
+    const SocialLines lines = social_lines(social, actor, whom ? &*whom : nullptr);
+    if (lines.you.empty()) {
+        chat_->notice(client.name, whom ? std::format("/{} can't be done to someone.", social.name)
+                                        : std::format("/{} needs someone: aim at them, or /{} <name>.", social.name,
+                                                      social.name));
         return;
     }
-    client.chat_sent = sync.lines.back().id;
+    std::vector<std::string> others = chat_near(client, chat_say_range);
+    std::erase_if(others, [&](const std::string& name) {
+        return name == client.name || (whom_player != nullptr && name == whom_player->name);
+    });
+    chat_->local(ChatKind::emote, client.name, client.entity, lines.you, {client.name});
+    if (whom_player != nullptr && whom_player->chat_present) {
+        chat_->local(ChatKind::emote, client.name, client.entity, lines.them, {whom_player->name});
+    }
+    chat_->local(ChatKind::emote, client.name, client.entity, lines.others, std::move(others));
+}
+
+void GameServer::send_chat_sync(Client& client) {
+    net::ChatSync sync;
+    sync.lines = chat_->since_for(client.name, client.chat_acked, 32);
+    if (sync.lines.empty()) {
+        client.chat_acked = chat_->latest();  // (none of the rest is theirs, or older than the channel keeps)
+        return;
+    }
+    // Everything up to the channel's latest is sent: those after the last
+    // line here aren't theirs (unless 32 didn't fit them all; then it's
+    // sent again from what they acknowledge).
+    client.chat_sent = sync.lines.size() < 32 ? chat_->latest() : sync.lines.back().id;
     client.chat_sync_tick = std::max<uint32_t>(1, tick_);
     send(client.endpoint, sync);
 }

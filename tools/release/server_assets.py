@@ -1,6 +1,6 @@
 """Pack the part of imported_assets the game server reads into a tar, for
 deploy_server.py --assets: heightfields, collision, lifts, water, terrain holes, town
-and battlefield data, items, loadouts, vehicles. No textures, meshes, shaders or
+and battlefield data, items, loadouts, vehicles, the chat's emotes. No textures, meshes, shaders or
 audio: about 0.9 GB of the 5 GB. (Checked with strace: the galaxy server opens
 nothing else under imported_assets.)
 
@@ -10,7 +10,7 @@ import os
 import sys
 import tarfile
 
-FOLDERS = ("terrain", "maps", "vehicles", "loadouts", "items")
+FOLDERS = ("terrain", "maps", "vehicles", "loadouts", "items", "chat")
 CLIENT_ONLY = (".png", ".shaders", ".bin", ".gltf", ".glb", ".wav", ".ogg", ".mp3")
 
 

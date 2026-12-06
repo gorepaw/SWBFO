@@ -17,6 +17,7 @@ add_library(swbfo_swg STATIC
   swg/sha256.cpp
   swg/skeleton.cpp
   swg/skinned_mesh.cpp
+  swg/string_table.cpp
   swg/texture_renderer.cpp
   swg/particle_effect.cpp
   swg/particle_export.cpp
@@ -34,7 +35,7 @@ add_executable(swgtool swgtool/main.cpp)
 target_link_libraries(swgtool PRIVATE swbfo_swg)
 swbfo_target_warnings(swgtool)
 
-foreach(test blend_shape_test city_export_test iff_test keyframe_animation_test image_test manifest_test portal_layout_test sha256_test skeleton_test terrain_test tre_archive_test)
+foreach(test blend_shape_test city_export_test iff_test keyframe_animation_test image_test manifest_test portal_layout_test sha256_test skeleton_test string_table_test terrain_test tre_archive_test)
   add_executable(${test} swg/tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE swbfo_swg swbfo::zlib)
   swbfo_target_warnings(${test})

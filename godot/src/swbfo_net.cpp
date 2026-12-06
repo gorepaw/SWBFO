@@ -632,9 +632,9 @@ void SwbfoClient::use_item(int64_t item_id) {
     }
 }
 
-void SwbfoClient::send_chat(const godot::String& text) {
+void SwbfoClient::send_chat(const godot::String& text, int64_t target) {
     if (client()) {
-        client()->send_chat(text.utf8().get_data());
+        client()->send_chat(text.utf8().get_data(), uint32_t(std::max<int64_t>(0, target)));
     }
 }
 
@@ -650,6 +650,10 @@ godot::Array SwbfoClient::take_chat() {
             entry["id"] = int64_t(line.id);
             entry["from"] = godot::String::utf8(line.from.c_str());
             entry["text"] = godot::String::utf8(line.text.c_str());
+            static constexpr const char* kinds[] = {"global", "say", "yell", "emote", "whisper_in", "whisper_out",
+                                                    "notice"};
+            entry["kind"] = kinds[std::min<size_t>(size_t(line.kind), std::size(kinds) - 1)];
+            entry["entity"] = int64_t(line.entity);
             out.push_back(entry);
         }
     }
@@ -2501,7 +2505,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("take_explosions"), &SwbfoClient::take_explosions);
     ClassDB::bind_method(D_METHOD("take_impacts"), &SwbfoClient::take_impacts);
     ClassDB::bind_method(D_METHOD("take_chat"), &SwbfoClient::take_chat);
-    ClassDB::bind_method(D_METHOD("send_chat", "text"), &SwbfoClient::send_chat);
+    ClassDB::bind_method(D_METHOD("send_chat", "text", "target"), &SwbfoClient::send_chat, DEFVAL(0));
     ClassDB::bind_method(D_METHOD("send_bug_report", "text", "context"), &SwbfoClient::send_bug_report);
     ClassDB::bind_method(D_METHOD("get_pickups"), &SwbfoClient::get_pickups);
     ClassDB::bind_method(D_METHOD("get_secondary"), &SwbfoClient::get_secondary);

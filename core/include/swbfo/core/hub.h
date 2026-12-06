@@ -117,6 +117,9 @@ struct HubConfig {
     std::vector<net::MissionTerminal> mission_terminals;
     CraftingBook crafting;
     std::vector<net::Workbench> workbenches;
+    // Galaxies' emotes (Socials = the export's file; by default
+    // ../imported_assets/chat/socials.tsv from the hub file): the server's.
+    std::shared_ptr<const Socials> socials;
 };
 
 // Reads a hub file (see game/hubs/): its war terminals (Galaxies x z), the

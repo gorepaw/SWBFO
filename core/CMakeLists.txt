@@ -29,6 +29,7 @@ add_library(swbfo_core STATIC
   src/sabacc.cpp
   src/server.cpp
   src/chat.cpp
+  src/socials.cpp
   src/server_crafting.cpp
   src/server_professions.cpp
   src/server_services.cpp

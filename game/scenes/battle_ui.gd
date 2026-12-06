@@ -960,6 +960,12 @@ static func _ray_box(origin: Vector3, dir: Vector3, center: Vector3, half: Vecto
 	return maxf(t_near, 0.0)
 
 
+# The entity the reticle's on (a character: player, NPC, creature), else 0.
+func aimed_entity() -> int:
+	var key := str(_aimed.get("key", ""))
+	return int(key.substr(1)) if key.begins_with("e") else 0
+
+
 # What the reticle can name: {key, name, at (where to aim), team, friend,
 # hostile, health, max_health}. Soldiers and players always; in the world
 # also its people (citizens, creatures, bandits), the practice targets, and

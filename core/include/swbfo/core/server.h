@@ -16,6 +16,7 @@
 
 #include "swbfo/core/auth.h"
 #include "swbfo/core/chat.h"
+#include "swbfo/core/socials.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/crafting.h"
@@ -109,6 +110,8 @@ struct ServerConfig {
     // The chat every server in the process shares (its planets', their
     // battles'); none: the server has its own.
     std::shared_ptr<ChatChannel> chat;
+    // Galaxies' emotes its players may do (/bow, /wave...); none: no emotes.
+    std::shared_ptr<const Socials> socials;
 };
 
 inline constexpr int hostile_npc_team = 100;
@@ -394,6 +397,9 @@ public:
     const SpecialistBook* specialist_book() const { return config_.specialists; }
     // The chat this server's players say things on (shared, or its own).
     const std::shared_ptr<ChatChannel>& chat_channel() const { return chat_; }
+    // Its emotes (a hub's, given once its file's read).
+    const std::shared_ptr<const Socials>& socials() const { return config_.socials; }
+    void set_socials(std::shared_ptr<const Socials> socials) { config_.socials = std::move(socials); }
     const SpecialistState* specialist_state(uint32_t entity) const;
     std::optional<ActiveCompanion> companion_of(uint32_t owner) const;
     size_t deployable_count() const { return deployables_.size(); }
@@ -1168,7 +1174,10 @@ private:
     const World& world_;
     ServerConfig config_;
     std::shared_ptr<ChatChannel> chat_;
-    void handle_chat(Client& client, const std::string& text, double now);
+    void handle_chat(Client& client, const std::string& text, uint32_t target, double now);
+    // The chat's players on this server within `range` of `client` (them too), by name.
+    std::vector<std::string> chat_near(const Client& client, double range) const;
+    void do_social(Client& client, const Social& social, const std::string& named, uint32_t target);
     void handle_bug_report(Client& client, const net::BugReportSend& report, double now);
     void send_chat_sync(Client& client);
     void chat_depart(Client& client, double now);

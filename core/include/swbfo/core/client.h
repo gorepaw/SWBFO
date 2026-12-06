@@ -159,8 +159,9 @@ public:
     void sell_item(uint64_t item_id);
     void sell_all_junk();
     void use_item(uint64_t item_id);
-    // Says a line on the server's chat.
-    void send_chat(const std::string& text);
+    // Types a line into the server's chat (plain, or a command: /say,
+    // /whisper...); `target` the entity aimed at (an emote's, typed without a name).
+    void send_chat(const std::string& text, uint32_t target = 0);
     // Sends a bug report (net::BugReportSend): each part cut to 2048 bytes;
     // false when not connected (nothing sent). The server answers with a notice.
     bool send_bug_report(const std::string& text, const std::string& context);

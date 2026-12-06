@@ -248,6 +248,9 @@ def plan(bf2, swg, scratch):
     steps.append(Step("swg", "swg ui", [tool("swgtool"), "extract-list", swg,
                                         os.path.join("game", "ui", "swg_ui_files.txt"),
                                         os.path.join(OUT, "ui", "swg")]))
+    # Galaxies' emotes (/bow, /wave...), the chat's: core/socials.h.
+    steps.append(Step("swg", "socials", [tool("swgtool"), "export-socials", swg,
+                                         os.path.join(OUT, "chat", "socials.tsv")]))
 
     # planets
     planets, cur = [], None
@@ -383,7 +386,7 @@ def required_paths():
     for p in ["characters/stormtrooper/stormtrooper.gltf", "audio/sounds.json", "hud/hud.json",
               "vehicles/imp_fly_tiefighter_sc/imp_fly_tiefighter.gltf",
               "vehicles/all_fly_xwing_sc/all_fly_xwing.gltf", "terrain/tatooine_mos_eisley.objects.json",
-              "ui/swg/ui_gambling.dds"]:
+              "ui/swg/ui_gambling.dds", "chat/socials.tsv"]:
         need(os.path.join(OUT, p), "game code")
     for sp in ["human", "zabrak", "twilek", "rodian", "moncal", "trandoshan", "wookiee", "ithorian", "bothan",
                "sullustan"]:

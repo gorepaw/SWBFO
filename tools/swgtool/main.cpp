@@ -36,6 +36,7 @@
 #include "swg/portal_layout.h"
 #include "swg/skinned_mesh.h"
 #include "swg/static_mesh.h"
+#include "swg/string_table.h"
 #include "swg/tre_archive.h"
 #include "swg/tre_scan.h"
 #include "swbfo/core/flora.h"
@@ -63,6 +64,7 @@ constexpr const char* usage = R"(usage:
 manifest and source folders (lines "manifest <tsv>", "source <dir>"): then only
 files byte-identical to the reference's are read.
   swgtool datatable <dir> <path.iff> [--match <text>]
+  swgtool export-socials <dir> <out.tsv>
   swgtool export-character <dir> <out_dir> (--name <name> --sat <path.sat>... | --template <object/mobile/...iff>)
                            [--weapon <path.lod>]
                            [--bf2-lvl <ingame.lvl> --bf2-bank <bank>... --anim <name>...] [--swg-anim <path.ans>...]
@@ -1146,6 +1148,59 @@ int cmd_datatable(const std::vector<std::string>& args) {
         }
     }
     return 0;
+}
+
+// Galaxies' socials (its emotes: string/en/socials.stf) as the game reads
+// them (core/socials.h): a line each, tab-separated: the name, its three
+// animations (alone, to oneself, to someone), then its lines: alone (you,
+// others), to oneself (you, others), to someone (you, others, them). In
+// each social's string, lines 1-3 are the animations and 5, 8, 11, 14, 17,
+// 26, 35 those lines ("~": none); the rest are left empty in every one.
+int cmd_export_socials(const std::vector<std::string>& args) {
+    if (args.size() < 2) {
+        std::cerr << usage;
+        return 2;
+    }
+    TreLibrary library(args[0]);
+    const StringTable table = parse_string_table(library.read("string/en/socials.stf"));
+    const std::filesystem::path out_path = args[1];
+    if (out_path.has_parent_path()) std::filesystem::create_directories(out_path.parent_path());
+    std::ofstream out(out_path, std::ios::binary);
+    if (!out) {
+        std::cerr << "cannot write " << out_path.string() << "\n";
+        return 1;
+    }
+    out << "# Galaxies' socials (swgtool export-socials, string/en/socials.stf): name, animations "
+           "(alone, self, target), alone (you, others), self (you, others), target (you, others, them)\n";
+    constexpr size_t columns[] = {1, 2, 3, 5, 8, 11, 14, 17, 26, 35};
+    size_t written = 0;
+    for (const auto& [name, text] : table) {
+        std::vector<std::string> lines;
+        size_t start = 0;
+        while (start <= text.size()) {
+            const size_t nl = text.find('\n', start);
+            lines.push_back(text.substr(start, nl == std::string::npos ? std::string::npos : nl - start));
+            if (nl == std::string::npos) break;
+            start = nl + 1;
+        }
+        if (lines.size() < 36 || name.empty() || name.find_first_of(" \t") != std::string::npos) continue;
+        std::string row = name;
+        for (const size_t c : columns) {
+            std::string cell = lines[c];
+            for (char& ch : cell) {
+                if (ch == '\t' || ch == '\r') ch = ' ';
+            }
+            const size_t first = cell.find_first_not_of(' ');
+            const size_t last = cell.find_last_not_of(' ');
+            cell = first == std::string::npos ? std::string() : cell.substr(first, last - first + 1);
+            if (cell == "~") cell.clear();
+            row += "\t" + cell;
+        }
+        out << row << "\n";
+        ++written;
+    }
+    std::cerr << std::format("{} socials -> {}\n", written, out_path.string());
+    return written > 0 ? 0 : 1;
 }
 
 int cmd_export_city(const std::vector<std::string>& args) {
@@ -2471,6 +2526,9 @@ int main(int argc, char** argv) {
         }
         if (command == "datatable") {
             return cmd_datatable(args);
+        }
+        if (command == "export-socials") {
+            return cmd_export_socials(args);
         }
         if (command == "extract") {
             return cmd_extract(args);

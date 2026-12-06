@@ -12,6 +12,7 @@ const ActionLooks = preload("res://rendering/action_looks.gd")
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const ChatPanel = preload("res://ui/chat_panel.gd")
+const ChatBubbles = preload("res://ui/chat_bubbles.gd")
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const Weather = preload("res://rendering/weather.gd")  # Stage 11: rain, sand, snow, ash, mist
 const Lighting = preload("res://rendering/lighting.gd")  # shadows, occlusion, haze (docs/LIGHTING.md)
@@ -148,6 +149,7 @@ var _from_hub := false  # the session began in the world (a hub), so a match it'
 var _hub_ui: HubUI
 var _specialist_ui: SpecialistUIScript  # Stage 12: ability bar, datapad, bazaar, field effects
 var _chat: ChatPanel  # the server's chat, bottom right (Enter to talk)
+var _chat_bubbles: ChatBubbles  # what's said aloud (/say, /yell), over the speakers' heads
 var _battle_ui: BattleUI
 var _catalog_store: Object
 var _catalog: Array = []
@@ -383,8 +385,12 @@ func step_frame(delta: float) -> void:
 	_elapsed += delta
 	_delta = delta
 	if _chat != null and _client != null:
-		_chat.add(_client.take_chat())
+		var said: Array = _client.take_chat()
+		_chat.add(said)
 		_chat.tick(delta)
+		if _chat_bubbles != null:
+			_chat_bubbles.add(said)
+			_chat_bubbles.tick(delta, _camera, _bubble_anchors())
 		# Gambling: the table moves left and the chat docks, full height, at
 		# the right (as wide as the room left: the tables are 780-820 across).
 		var gambling := _hub_ui != null and _hub_ui.is_gambling_open()
@@ -1582,6 +1588,24 @@ func _entity_positions() -> Dictionary:
 	return out
 
 
+# Over the heads of those with a chat bubble up: entity -> where it points
+# (over its drawn model's top, else a person's height).
+func _bubble_anchors() -> Dictionary:
+	var out := {}
+	if _chat_bubbles == null or _client == null:
+		return out
+	var speakers := _chat_bubbles.speakers()
+	if speakers.is_empty():
+		return out
+	var feet := _entity_positions()
+	for entity: int in speakers:
+		if not feet.has(entity):
+			continue
+		var top := float((_remotes.get(entity, {}) as Dictionary).get("top", 0.0))
+		out[entity] = (feet[entity] as Vector3) + Vector3.UP * ((top if top > 0.3 else 1.85) + 0.35)
+	return out
+
+
 # Whether you're performing (the field's performers have you).
 func _own_performing() -> bool:
 	var performers: Variant = _client.get_field().get("performers", {})
@@ -2373,11 +2397,14 @@ func _setup_scene() -> void:
 	add_child(_specialist_ui)
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)
 	_action_looks = ActionLooks.new(self)
+	_chat_bubbles = ChatBubbles.new(_battle_ui.art())
+	layer.add_child(_chat_bubbles)
 	_chat = ChatPanel.new(_battle_ui.art())
 	layer.add_child(_chat)
 	_chat.said.connect(func(line: String) -> void:
 		if _client != null:
-			_client.send_chat(line))
+			# Whom the reticle's on: an emote typed without a name is done to them.
+			_client.send_chat(line, _battle_ui.aimed_entity() if _battle_ui != null else 0))
 	_chat.closed.connect(func() -> void:
 		if _bot == "" and (_pause_menu == null or not _pause_menu.visible) \
 				and (_hub_ui == null or not _hub_ui.is_terminal_open()):

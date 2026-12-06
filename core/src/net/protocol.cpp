@@ -1663,6 +1663,7 @@ struct Encoder {
     void operator()(const ChatSend& m) {
         out.put(uint8_t(Type::chat_send));
         out.put_string(m.text.substr(0, 255));
+        out.put(m.target);
     }
     void operator()(const ChatSync& m) {
         out.put(uint8_t(Type::chat_sync));
@@ -1672,6 +1673,8 @@ struct Encoder {
             out.put(m.lines[i].id);
             out.put_string(m.lines[i].from);
             out.put_string(m.lines[i].text);
+            out.put(uint8_t(m.lines[i].kind));
+            out.put(m.lines[i].entity);
         }
     }
     void operator()(const ChatAck& m) {
@@ -2489,9 +2492,13 @@ Message decode(std::span<const uint8_t> packet) {
         message = std::move(m);
         break;
     }
-    case Type::chat_send:
-        message = ChatSend{in.get_string()};
+    case Type::chat_send: {
+        ChatSend m;
+        m.text = in.get_string();
+        m.target = in.get<uint32_t>();
+        message = std::move(m);
         break;
+    }
     case Type::chat_sync: {
         ChatSync m;
         const size_t n = in.get<uint8_t>();
@@ -2500,6 +2507,10 @@ Message decode(std::span<const uint8_t> packet) {
             line.id = in.get<uint32_t>();
             line.from = in.get_string();
             line.text = in.get_string();
+            const uint8_t kind = in.get<uint8_t>();
+            if (kind > uint8_t(ChatKind::notice)) throw PacketError("bad chat kind");
+            line.kind = ChatKind(kind);
+            line.entity = in.get<uint32_t>();
             m.lines.push_back(std::move(line));
         }
         message = std::move(m);

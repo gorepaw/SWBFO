@@ -475,6 +475,8 @@ HubConfig load_hub(const std::filesystem::path& path) {
     if (const auto loot = main->get("LootTables")) {
         hub.loot_tables.load(path.parent_path() / *loot);
     }
+    hub.socials = shared_socials(path.parent_path() /
+                                 main->get("Socials").value_or("../imported_assets/chat/socials.tsv"));
     if (const auto res = main->get("Resources")) {
         hub.crafting.load_resources(path.parent_path() / *res);
     }
@@ -531,6 +533,9 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     : server_(server), port_(port), world_(world), config_(std::move(config)), network_(network),
       bot_roster_(build_stock_bot_roster()) {
     server_.set_pvp_enabled(false);
+    if (config_.socials) {
+        server_.set_socials(config_.socials);
+    }
     if (config_.cloning_facility) {
         server_.set_cloning_facility(*config_.cloning_facility);
     }
@@ -1192,6 +1197,7 @@ void Hub::start_battle(const QueueKey& key) {
     config.professions = server_.profession_book();
     config.specialists = server_.specialist_book();  // Stage 12: abilities and companions in battle
     config.chat = server_.chat_channel();  // the hub's chat in its battles too
+    config.socials = server_.socials();    // and its emotes
     b->server = std::make_unique<GameServer>(*b->link, world, config);
     b->server->log = [this, id = b->id](const std::string& line) { say(std::format("battle {}: {}", id, line)); };
     b->server->on_join = [b](uint32_t entity, const std::string& name) {

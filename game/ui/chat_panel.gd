@@ -1,9 +1,12 @@
 # The server's chat (core ChatChannel: one channel for every planet and
 # battle): its latest lines at the bottom right, in Battlefront's frame and
 # fonts, each fading a while after it's said; the system's (who came online
-# or went offline) in the accent color. Enter opens it to type (the line
-# under them), Enter sends, Escape puts it away. The game feeds it lines
-# (add) and time (tick), and sends what it says (said).
+# or went offline, a command's answer) in the accent color. Lines said near
+# (/say, /yell), emotes and whispers each in their own color. Enter opens it
+# to type (the line under them, labeled with where it goes: everyone, near,
+# a whisper...), Enter sends, Escape puts it away. The game feeds it lines
+# (add) and time (tick), and sends what's typed (said; the server reads the
+# commands: core parse_chat_command).
 extends "res://ui/bf2_screen.gd"
 
 signal said(text: String)
@@ -16,8 +19,12 @@ const LINGER := 12.0        # s a line shows once said (not typing), then fades
 const FADE := 2.0
 const WIDTH := 330.0        # units across
 const NAME_COLOR := Color(0.55, 0.85, 1.0)
+const SAY_COLOR := Color(1.0, 1.0, 1.0)
+const YELL_COLOR := Color(1.0, 0.66, 0.32)
+const EMOTE_COLOR := Color(0.72, 0.9, 0.62)
+const WHISPER_COLOR := Color(0.95, 0.62, 0.92)
 
-var _lines: Array = []  # {from, text, age}
+var _lines: Array = []  # {from, text, kind, age}
 # Docked (beside a gambling table): the right side's whole height, every
 # line that fits, none fading; `dock_width` units across.
 var docked := false:
@@ -38,7 +45,7 @@ func _init(shared_art: RefCounted = null) -> void:
 	# What's typed: a LineEdit for the keys (and the clipboard), unseen; the
 	# line is drawn in Battlefront's font below.
 	_edit = LineEdit.new()
-	_edit.max_length = 200
+	_edit.max_length = 248  # a line and room for a command and a name ("/whisper Name ")
 	_edit.visible = false
 	_edit.modulate = Color(1, 1, 1, 0)
 	_edit.size = Vector2(4, 4)
@@ -73,10 +80,11 @@ func close() -> void:
 	closed.emit()
 
 
-# Lines from the client (SwbfoClient.take_chat: {id, from, text}).
+# Lines from the client (SwbfoClient.take_chat: {id, from, text, kind, entity}).
 func add(lines: Array) -> void:
 	for line: Dictionary in lines:
-		_lines.append({"from": str(line.get("from", "")), "text": str(line.get("text", "")), "age": 0.0})
+		_lines.append({"from": str(line.get("from", "")), "text": str(line.get("text", "")),
+				"kind": str(line.get("kind", "global")), "age": 0.0})
 	while _lines.size() > KEEP:
 		_lines.pop_front()
 	if not lines.is_empty():
@@ -132,12 +140,13 @@ func _paint() -> void:
 	for line: Dictionary in shown:
 		var alpha := _alpha(line)
 		box_alpha = maxf(box_alpha, alpha)
-		var from := str(line["from"])
-		var full := (from + ": " if from != "" else "") + str(line["text"])
+		var styled := line_style(line)
+		var prefix := str(styled[0])
+		var full := (prefix + " " if prefix != "" else "") + str(line["text"])
 		var wrapped := _wrap(full, inner)
 		for k in wrapped.size():
-			rows.append({"text": wrapped[k], "name": from + ":" if k == 0 and from != "" else "",
-					"color": TEXT if from != "" else ACCENT, "alpha": alpha})
+			rows.append({"text": wrapped[k], "name": prefix if k == 0 else "",
+					"color": styled[1], "alpha": alpha})
 	var input_h := (lh + 10 * u) if _open else 0.0
 	if docked:
 		box_alpha = 1.0
@@ -168,8 +177,8 @@ func _paint() -> void:
 	if _open:
 		var sep := box.end.y - input_h - 2 * u
 		draw_line(Vector2(box.position.x + 8 * u, sep), Vector2(box.end.x - 8 * u, sep), Color(DIM, 0.6), maxf(1.0, u))
-		var typed := _edit.text
-		var label := "Say: "
+		var typed := input_shown(_edit.text)
+		var label := input_label(_edit.text) + " "
 		var room: float = inner - art.text_width("gamefont_tiny", label + "_", u)
 		while typed != "" and art.text_width("gamefont_tiny", typed, u) > room:
 			typed = typed.substr(1)  # the end of a long line, where the caret is
@@ -177,6 +186,63 @@ func _paint() -> void:
 		text("gamefont_tiny", label, Vector2(x, sep + 6 * u), "Left", ACCENT)
 		text("gamefont_tiny", typed + caret, Vector2(x + art.text_width("gamefont_tiny", label, u), sep + 6 * u),
 				"Left", TEXT)
+
+
+# A line's speaker as shown before it ("" none: the system's, an emote's
+# whole line), and its text's color: [prefix, color].
+static func line_style(line: Dictionary) -> Array:
+	var from := str(line.get("from", ""))
+	match str(line.get("kind", "global")):
+		"say":
+			return [from + " says:", SAY_COLOR]
+		"yell":
+			return [from + " yells:", YELL_COLOR]
+		"emote":
+			return ["", EMOTE_COLOR]
+		"whisper_in":
+			return [from + " whispers:", WHISPER_COLOR]
+		"whisper_out":
+			return ["To " + from + ":", WHISPER_COLOR]
+		"notice":
+			return ["", ACCENT]
+	return [from + ":", TEXT] if from != "" else ["", ACCENT]
+
+
+# Where what's typed goes, by its command (core parse_chat_command's).
+static func input_label(typed: String) -> String:
+	var t := typed.strip_edges(true, false)
+	if not t.begins_with("/"):
+		return "All:"
+	var words := t.substr(1).split(" ", false)
+	var command := words[0].to_lower() if words.size() > 0 else ""
+	match command:
+		"say", "s":
+			return "Say:"
+		"yell", "y", "shout":
+			return "Yell:"
+		"reply", "r":
+			return "Reply:"
+		"me", "em", "emote":
+			return "Emote:"
+		"whisper", "w", "tell", "t":
+			return "To %s:" % words[1] if words.size() > 1 else "Whisper:"
+	return "Command:"
+
+
+# What's typed as shown after its label: the line, the command (and a
+# whisper's name) the label already says left out.
+static func input_shown(typed: String) -> String:
+	var label := input_label(typed)
+	if label == "All:" or label == "Command:":
+		return typed
+	var t := typed.strip_edges(true, false)
+	var skip := 2 if label.begins_with("To ") else 1  # (the command, and the name)
+	for i in skip:
+		var space := t.find(" ")
+		if space < 0:
+			return ""
+		t = t.substr(space + 1).strip_edges(true, false)
+	return t
 
 
 func _wrap(value: String, width: float) -> PackedStringArray:

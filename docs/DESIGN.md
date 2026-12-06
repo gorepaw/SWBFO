@@ -110,6 +110,14 @@ Galaxies has hundreds of weapons and dozens of armor sets. Battlefront has about
 - Day/night cycle, weather, creatures, NPC settlements.
 - Battlefront props, vehicles, and structures appear across the planets as battle sites and landmarks where they make sense.
 
+## Chat
+
+- **One chat for the whole galaxy.** Every planet and its battles share it (`core/include/swbfo/core/chat.h`). Plain text goes to everyone, and that stays the default.
+- **Spatial chat, as in Galaxies.** `/say` (`/s`) reaches players within 50 m and `/yell` (`/y`, `/shout`) within 100 m, in capitals. These are Galaxies' own ranges (`chat/spatial_chat_types.iff`). Both appear in the chat window and as a bubble over the speaker's head for a few seconds.
+- **Whispers.** `/whisper` (`/w`, `/tell`) `<name> <text>` goes to one player on any planet. `/reply` (`/r`) answers whoever whispered you last.
+- **Emotes.** `/me <text>` describes an action. All 382 of Galaxies' socials work as commands (`/bow`, `/wave`, `/cheer`…). Each can be done alone, at yourself, at a name, or at whoever is under the reticle, and every viewer reads their own line: "You bow to Leia.", "Han bows to you.", "Han bows to Leia." The text comes from Galaxies' `string/en/socials.stf` through `swgtool export-socials`, so it is never in the repo. `/emotes [start]` lists them and `/help` lists the commands.
+- Not yet: the socials' Galaxies animations (`all_b_emt_*`). Each social already names its animations in the export.
+
 ## Open questions
 
 - Space: Battlefront II's space battles are planned as queued battles ([Roadmap](ROADMAP.md) Stage 8). Open-world space flight is out of scope.

@@ -1,5 +1,9 @@
 #include "swbfo/core/chat.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <initializer_list>
+#include <utility>
 #include <format>
 
 namespace swbfo::core {
@@ -28,10 +32,36 @@ std::string clean(const std::string& text, size_t most) {
     return out;
 }
 
+char lower(char c) {
+    return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+}
+
+bool same_name(std::string_view a, std::string_view b) {
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return lower(x) == lower(y); });
+}
+
+std::string_view trimmed(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
+        s.remove_suffix(1);
+    }
+    return s;
+}
+
+// The first word of `s`, and what's after it (trimmed).
+std::pair<std::string_view, std::string_view> first_word(std::string_view s) {
+    s = trimmed(s);
+    const size_t space = s.find_first_of(" \t");
+    if (space == std::string_view::npos) return {s, {}};
+    return {s.substr(0, space), trimmed(s.substr(space + 1))};
+}
+
 } // namespace
 
-uint32_t ChatChannel::post(const std::string& from, const std::string& text) {
-    lines_.push_back({next_id_, from, text});
+uint32_t ChatChannel::post(ChatLine line, std::vector<std::string> audience) {
+    line.id = next_id_;
+    lines_.push_back({std::move(line), std::move(audience)});
     while (lines_.size() > chat_kept) lines_.pop_front();
     return next_id_++;
 }
@@ -39,7 +69,41 @@ uint32_t ChatChannel::post(const std::string& from, const std::string& text) {
 uint32_t ChatChannel::say(const std::string& from, const std::string& text) {
     const std::string line = clean(text, chat_max_length);
     if (line.empty() || from.empty()) return 0;
-    return post(from, line);
+    return post({.from = from, .text = line});
+}
+
+uint32_t ChatChannel::local(ChatKind kind, const std::string& from, uint32_t entity, const std::string& text,
+                            std::vector<std::string> audience) {
+    std::string line = clean(text, kind == ChatKind::emote ? chat_max_length + 48 : chat_max_length);
+    if (line.empty() || from.empty() || audience.empty()) return 0;
+    if (kind == ChatKind::yell) {
+        for (char& c : line) {
+            if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+        }
+    }
+    return post({.from = from, .text = line, .kind = kind, .entity = entity}, std::move(audience));
+}
+
+WhisperResult ChatChannel::whisper(const std::string& from, const std::string& to, const std::string& text) {
+    const std::string line = clean(text, chat_max_length);
+    if (line.empty() || from.empty()) return WhisperResult::empty;
+    const std::string them = online_name(to);
+    if (them.empty()) return WhisperResult::offline;
+    if (them == from) return WhisperResult::self;
+    post({.from = them, .text = line, .kind = ChatKind::whisper_out}, {from});
+    post({.from = from, .text = line, .kind = ChatKind::whisper_in}, {them});
+    replies_[them] = from;
+    return WhisperResult::sent;
+}
+
+std::string ChatChannel::reply_to(const std::string& name) const {
+    const auto it = replies_.find(name);
+    return it == replies_.end() ? std::string() : it->second;
+}
+
+uint32_t ChatChannel::notice(const std::string& to, const std::string& text) {
+    if (to.empty() || text.empty()) return 0;
+    return post({.text = text.substr(0, 255), .kind = ChatKind::notice}, {to});
 }
 
 void ChatChannel::arrive(const std::string& name) {
@@ -47,7 +111,7 @@ void ChatChannel::arrive(const std::string& name) {
     const bool was = online(name);
     ++on_[name];
     leaving_.erase(name);
-    if (!was) post("", std::format("{} has come online.", name));
+    if (!was) post({.text = std::format("{} has come online.", name)});
 }
 
 void ChatChannel::depart(const std::string& name, double now) {
@@ -62,7 +126,8 @@ void ChatChannel::depart(const std::string& name, double now) {
 void ChatChannel::update(double now) {
     for (auto it = leaving_.begin(); it != leaving_.end();) {
         if (now - it->second >= chat_offline_grace) {
-            post("", std::format("{} has gone offline.", it->first));
+            post({.text = std::format("{} has gone offline.", it->first)});
+            replies_.erase(it->first);
             it = leaving_.erase(it);
         } else {
             ++it;
@@ -72,8 +137,22 @@ void ChatChannel::update(double now) {
 
 std::vector<ChatLine> ChatChannel::since(uint32_t id, size_t most) const {
     std::vector<ChatLine> out;
-    for (const ChatLine& line : lines_) {
-        if (line.id > id) out.push_back(line);
+    for (const Kept& kept : lines_) {
+        if (kept.line.id > id) out.push_back(kept.line);
+    }
+    if (out.size() > most) out.erase(out.begin(), out.end() - std::ptrdiff_t(most));
+    return out;
+}
+
+std::vector<ChatLine> ChatChannel::since_for(const std::string& viewer, uint32_t id, size_t most) const {
+    std::vector<ChatLine> out;
+    for (const Kept& kept : lines_) {
+        if (kept.line.id <= id) continue;
+        if (!kept.audience.empty() &&
+            std::find(kept.audience.begin(), kept.audience.end(), viewer) == kept.audience.end()) {
+            continue;
+        }
+        out.push_back(kept.line);
     }
     if (out.size() > most) out.erase(out.begin(), out.end() - std::ptrdiff_t(most));
     return out;
@@ -81,6 +160,41 @@ std::vector<ChatLine> ChatChannel::since(uint32_t id, size_t most) const {
 
 bool ChatChannel::online(const std::string& name) const {
     return on_.contains(name) || leaving_.contains(name);
+}
+
+std::string ChatChannel::online_name(const std::string& name) const {
+    if (name.empty()) return {};
+    if (online(name)) return name;
+    for (const auto& [on, servers] : on_) {
+        if (same_name(on, name)) return on;
+    }
+    for (const auto& [on, when] : leaving_) {
+        if (same_name(on, name)) return on;
+    }
+    return {};
+}
+
+ChatCommand parse_chat_command(std::string_view line) {
+    line = trimmed(line);
+    if (!line.starts_with('/')) return {.text = std::string(line)};
+    auto [word, rest] = first_word(line.substr(1));
+    std::string command(word);
+    for (char& c : command) c = lower(c);
+    using K = ChatCommand::Kind;
+    const auto is = [&](std::initializer_list<std::string_view> names) {
+        return std::find(names.begin(), names.end(), command) != names.end();
+    };
+    if (is({"say", "s"})) return {K::say, {}, std::string(rest)};
+    if (is({"yell", "y", "shout"})) return {K::yell, {}, std::string(rest)};
+    if (is({"me", "em", "emote"})) return {K::emote, {}, std::string(rest)};
+    if (is({"reply", "r"})) return {K::reply, {}, std::string(rest)};
+    if (is({"help", "?"})) return {K::help, {}, {}};
+    if (is({"emotes", "socials"})) return {K::emotes, {}, std::string(rest)};
+    if (is({"whisper", "w", "tell", "t"})) {
+        const auto [to, text] = first_word(rest);
+        return {K::whisper, std::string(to), std::string(text)};
+    }
+    return {K::social, command, std::string(rest)};
 }
 
 } // namespace swbfo::core

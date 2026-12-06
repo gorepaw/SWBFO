@@ -112,10 +112,13 @@ public:
     // Bolt impacts since the last call (for sparks and scorch marks):
     // [{position, normal, hit_character, effect, color}].
     godot::Array take_impacts();
-    // The server's chat: lines arrived since the last call ({id, from, text};
-    // from "" is the system's), and saying one.
+    // The server's chat: lines arrived since the last call ({id, from, text,
+    // kind, entity}; kind core::ChatKind's name: "global" (from "" is the
+    // system's), "say", "yell", "emote", "whisper_in", "whisper_out",
+    // "notice"; entity: who said it aloud, else 0), and typing one
+    // (`target`: the entity aimed at, 0 none).
     godot::Array take_chat();
-    void send_chat(const godot::String& text);
+    void send_chat(const godot::String& text, int64_t target = 0);
     // A bug report (the pause menu's): false when not connected.
     bool send_bug_report(const godot::String& text, const godot::String& context);
     // Dropped health, ammo, dual and energy canisters on the ground:
