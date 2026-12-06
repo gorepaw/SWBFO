@@ -123,8 +123,9 @@ public:
     size_t next_corner() const { return corner_; }
     // Stage 11: in a flag mode, where the flags send it (carrying one: its
     // side's capture region; else the flag to take, or its own lying
-    // dropped); nothing for a defender with nothing to do, or other modes.
-    std::optional<Vec3> flag_objective(const GameClient& client) const;
+    // dropped, or its spot by a teammate's carry, when `escort` says so);
+    // nothing for a defender with nothing to do, or other modes.
+    std::optional<Vec3> flag_objective(const GameClient& client, bool* escort = nullptr) const;
 
 private:
     double random();  // 0..1
@@ -181,6 +182,7 @@ private:
     double flag_role_ = 0;      // Stage 11: under 0.7 it goes for flags; else it holds the posts
     bool chasing_flag_ = false;  // this tick its destination is a flag's
     bool carrying_flag_ = false; // ... and it has one, so where it scores
+    bool escorting_ = false;     // ... or it's its spot by a teammate carrying one
     double slow_since_ = -1;  // moving too slowly since
     double unstick_until_ = 0;
     double next_grenade_ = 0;

@@ -330,9 +330,9 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             double start = 0, closest = 1e9;
             core::Vec3 last{};  // where the flag was carried to
             double taken_at = 0, harm = 0;  // when; seconds of it in a death or damage region
-            int foes_near = 0;              // enemies within 30 m, last look
+            int foes_near = 0, friends_near = 0;  // enemies within 30 m, teammates within 15 m, last look
         };
-        int lost_in_harm = 0, lost_foes = 0;
+        int lost_in_harm = 0, lost_foes = 0, lost_friends = 0;
         double lost_seconds = 0;
         // Where carries ended short (10 m squares: x z), and how many.
         std::map<std::pair<int, int>, int> lost_at;
@@ -378,6 +378,7 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                     if (!scored) {
                         lost_in_harm += carry.harm > 0;
                         lost_foes += carry.foes_near;
+                        lost_friends += carry.friends_near;
                         lost_seconds += trace_clock - carry.taken_at;
                         dropped_alive += server.alive(carriers[i]);
                         ++lost_at[{int(std::lround(carry.last.x / 10)) * 10, int(std::lround(carry.last.z / 10)) * 10}];
@@ -396,9 +397,11 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                     carry.closest = std::min(carry.closest, to_capture(carry.team, flags[i].position));
                     carry.last = flags[i].position;
                     if (field.deadly(carry.last, true) || field.damage_rate(carry.last) > 0) carry.harm += 4.0 / 120;
-                    carry.foes_near = 0;
+                    carry.foes_near = carry.friends_near = 0;
                     for (const auto& [id, at, team] : trace_players()) {
-                        if (team != carry.team && std::hypot(at.x - carry.last.x, at.z - carry.last.z) < 30) ++carry.foes_near;
+                        const double d = std::hypot(at.x - carry.last.x, at.z - carry.last.z);
+                        if (team != carry.team && d < 30) ++carry.foes_near;
+                        if (team == carry.team && id != now_carrier && d < 15) ++carry.friends_near;
                     }
                 }
                 if (now_carrier == 0) {
@@ -449,9 +452,11 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             out.flag_trace = std::format(
                 "flags taken {}, captured {}, lost {}; nearest to a free flag {:.1f} m ({:+.1f} m up); carries (m to "
                 "go > nearest, * scored):{}; lost most at (x z: carries):{}; carrier alive at {} of them; in a death "
-                "or damage region at {}; carried {:.1f} s on average, {:.1f} enemies within 30 m at the end",
+                "or damage region at {}; carried {:.1f} s on average, {:.1f} enemies within 30 m and {:.1f} "
+                "teammates within 15 m at the end",
                 taken, captured, lost, nearest_free, nearest_free_up, runs, where, dropped_alive, lost_in_harm,
-                lost_seconds / std::max(lost, 1), double(lost_foes) / std::max(lost, 1));
+                lost_seconds / std::max(lost, 1), double(lost_foes) / std::max(lost, 1),
+                double(lost_friends) / std::max(lost, 1));
         }
         if (!result) {
             // Where it stood when time ran out: who was ahead, and by how much.
