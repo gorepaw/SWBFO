@@ -5,7 +5,7 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "dev": "wrangler dev",
-    "test": "node --test test/guard.test.mjs"
+    "test": "node --test test/guard.test.mjs test/prune.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.169.0"

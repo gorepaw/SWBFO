@@ -18,6 +18,22 @@ import socketserver
 import urllib.parse
 
 KEY = re.compile(r"^(channels/[a-z0-9_-]{1,32}/[A-Za-z0-9._-]{1,64}|blobs/[0-9a-f]{2}/[0-9a-f]{64})$")
+BLOB_KEY = re.compile(r"^blobs/([0-9a-f]{2})/(\1[0-9a-f]{62})$")
+OLD_MANIFEST_KEY = re.compile(r"^channels/([a-z0-9_-]{1,32})/(?!latest\.)([A-Za-z0-9._-]{1,59})\.json(\.sig)?$")
+
+
+def live_files(area_dir):
+    """What the live manifests (channels/*/latest.json) hold: blob hashes, and their versioned copies' keys."""
+    hashes, manifests = set(), set()
+    channels = os.path.join(area_dir, "channels")
+    for ch in os.listdir(channels) if os.path.isdir(channels) else []:
+        p = os.path.join(channels, ch, "latest.json")
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8") as f:
+                m = json.load(f)
+            hashes |= {x["sha256"] for x in m.get("files", [])}
+            manifests |= {"channels/%s/%s.json" % (ch, m["version"]), "channels/%s/%s.json.sig" % (ch, m["version"])}
+    return hashes, manifests
 
 
 def make_handler(root, publish_token, portable_token):
@@ -63,11 +79,20 @@ def make_handler(root, publish_token, portable_token):
             if key == "list":
                 if not hmac.compare_digest(self._token(), publish_token):
                     return self._send(401, b"unauthorized\n")
-                keys = []
-                blobs = os.path.join(root, area, "blobs")
-                for d, _, fs in os.walk(blobs):
-                    keys += ["blobs/%s/%s" % (os.path.basename(d), f) for f in fs]
-                return self._send(200, json.dumps({"keys": keys, "cursor": None}).encode(), "application/json")
+                prefix = query.get("prefix", ["blobs/"])[0]
+                if prefix not in ("blobs/", "channels/"):
+                    return self._send(400, b"bad request\n")
+                keys, sizes = [], []
+                top = os.path.join(root, area)
+                for d, _, fs in os.walk(os.path.join(top, prefix.rstrip("/"))):
+                    for f in sorted(fs):
+                        if f.endswith(".tmp"):
+                            continue
+                        p = os.path.join(d, f)
+                        keys.append(os.path.relpath(p, top).replace(os.sep, "/"))
+                        sizes.append(os.path.getsize(p))
+                return self._send(200, json.dumps({"keys": keys, "sizes": sizes, "cursor": None}).encode(),
+                                  "application/json")
             if not KEY.match(key):
                 return self._send(404, b"not found\n")
             if not self._authorized(area):
@@ -94,6 +119,31 @@ def make_handler(root, publish_token, portable_token):
                 f.write(data)
             os.replace(path + ".tmp", path)
             self._send(201, b"stored\n")
+
+        def do_POST(self):
+            # /<area>/prune {"keys": [...]}: as the Worker's, refusing the
+            # whole request if any blob is in a live manifest.
+            area, key, _ = self._route()
+            if area not in ("public", "private") or key != "prune":
+                return self._send(404, b"not found\n")
+            if not hmac.compare_digest(self._token(), publish_token):
+                return self._send(401, b"unauthorized\n")
+            try:
+                keys = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))["keys"]
+            except (ValueError, KeyError, TypeError):
+                return self._send(400, b"bad request\n")
+            if not isinstance(keys, list) or len(keys) > 1000 or \
+                    not all(isinstance(k, str) and (BLOB_KEY.match(k) or OLD_MANIFEST_KEY.match(k)) for k in keys):
+                return self._send(400, b"bad request: up to 1000 blob or old manifest keys\n")
+            hashes, manifests = live_files(os.path.join(root, area))
+            used = [k for k in keys if (k[-64:] in hashes if BLOB_KEY.match(k) else k in manifests)]
+            if used:
+                return self._send(409, ("refused: %d of them are live\n" % len(used)).encode())
+            for k in keys:
+                p = os.path.join(root, area, *k.split("/"))
+                if os.path.isfile(p):
+                    os.remove(p)
+            self._send(200, json.dumps({"deleted": len(keys)}).encode(), "application/json")
 
         def log_message(self, fmt, *args):
             pass

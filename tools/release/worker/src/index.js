@@ -5,9 +5,19 @@
 //   GET|HEAD /public/<key>     the player build's channel: anyone
 //   GET|HEAD /private/<key>    the portable build's (it holds game assets): PORTABLE_TOKEN
 //   PUT      /<area>/<key>     upload: PUBLISH_TOKEN
-//   GET      /<area>/list?cursor=...   blob keys, 1000 at a time: PUBLISH_TOKEN
+//   GET      /<area>/list?cursor=...&prefix=blobs/|channels/
+//                              keys and sizes, 1000 at a time: PUBLISH_TOKEN
+//   POST     /<area>/prune     {"keys": [...]}, up to 1000 blobs or old releases' manifests
+//                              (channels/<channel>/<version>.json[.sig]): deletes them: PUBLISH_TOKEN
 //
 // <key> is channels/<channel>/<file> or blobs/<2 hex>/<64 hex>; nothing else.
+//
+// Prune is how a publish drops the blobs no release uses any more (old
+// releases', and their manifests: the launcher only reads latest.json), so
+// the buckets stay within the storage budget. It refuses the whole request if
+// any of its blobs is in a channel's live manifest (channels/*/latest.json in
+// that bucket), or names a latest.json or the live release's own versioned
+// copy: whatever the publisher sends, a live release keeps every file.
 //
 // The game server's database backups (docs/BACKEND.md), in their own bucket:
 //
@@ -27,6 +37,9 @@
 import { check, current } from "./guard.js";
 
 const KEY = /^(channels\/[a-z0-9_-]{1,32}\/[A-Za-z0-9._-]{1,64}|blobs\/[0-9a-f]{2}\/[0-9a-f]{64})$/;
+const BLOB_KEY = /^blobs\/([0-9a-f]{2})\/(\1[0-9a-f]{62})$/;
+const OLD_MANIFEST_KEY = /^channels\/([a-z0-9_-]{1,32})\/(?!latest\.)([A-Za-z0-9._-]{1,59})\.json(\.sig)?$/;
+const PRUNE_MOST = 1000;
 const BACKUP_KEY = /^(daily|weekly)\/[A-Za-z0-9._-]{1,96}$/;
 
 async function backups(request, env, url, key) {
@@ -78,6 +91,53 @@ function tokenIs(presented, secret) {
   return crypto.subtle.timingSafeEqual(a, b);
 }
 
+// What the channels' live manifests in this bucket hold: every blob hash
+// they name, and their own versioned copies' keys.
+async function liveFiles(bucket) {
+  const hashes = new Set();
+  const manifests = new Set();
+  let cursor;
+  do {
+    const listed = await bucket.list({ prefix: "channels/", cursor, limit: 1000 });
+    for (const o of listed.objects) {
+      if (!o.key.endsWith("/latest.json")) continue;
+      const object = await bucket.get(o.key);
+      if (!object) continue;
+      const manifest = await object.json();
+      for (const f of manifest.files || []) hashes.add(f.sha256);
+      const dir = o.key.slice(0, -"latest.json".length);
+      manifests.add(`${dir}${manifest.version}.json`).add(`${dir}${manifest.version}.json.sig`);
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
+  return { hashes, manifests };
+}
+
+async function prune(request, env, bucket) {
+  // Deleting is free (guard.js's FREE), and frees storage: allowed with the
+  // storage budget spent. Reading the live manifests isn't: those budgets,
+  // and a fresh verdict, are needed.
+  const guard = await current(env);
+  if (!guard.checked || !guard.reads_open || guard.usage.class_a >= guard.budgets.class_a) {
+    return text(503, guard.reason || "a usage budget is spent until the next billing month");
+  }
+  let keys;
+  try {
+    keys = (await request.json()).keys;
+  } catch {
+    return text(400, "bad request");
+  }
+  const prunable = (k) => typeof k === "string" && (BLOB_KEY.test(k) || OLD_MANIFEST_KEY.test(k));
+  if (!Array.isArray(keys) || keys.length > PRUNE_MOST || !keys.every(prunable)) {
+    return text(400, `bad request: up to ${PRUNE_MOST} blob or old manifest keys`);
+  }
+  const live = await liveFiles(bucket);
+  const used = keys.filter((k) => (BLOB_KEY.test(k) ? live.hashes.has(k.slice(-64)) : live.manifests.has(k)));
+  if (used.length) return text(409, `refused: ${used.length} of them are live (${used[0]})`);
+  if (keys.length) await bucket.delete(keys);
+  return Response.json({ deleted: keys.length });
+}
+
 function text(status, body) {
   return new Response(body + "\n", { status, headers: { "Content-Type": "text/plain" } });
 }
@@ -106,11 +166,18 @@ export default {
       if (!publisher) return text(401, "unauthorized");
       const guard = await current(env);
       if (!guard.writes_open) return text(503, guard.reason); // listing is a Class A operation
-      const listed = await bucket.list({ prefix: "blobs/", cursor: url.searchParams.get("cursor") || undefined, limit: 1000 });
+      const prefix = url.searchParams.get("prefix") || "blobs/";
+      if (prefix !== "blobs/" && prefix !== "channels/") return text(400, "bad request");
+      const listed = await bucket.list({ prefix, cursor: url.searchParams.get("cursor") || undefined, limit: 1000 });
       return Response.json({
         keys: listed.objects.map((o) => o.key),
+        sizes: listed.objects.map((o) => o.size),
         cursor: listed.truncated ? listed.cursor : null,
       });
+    }
+    if (request.method === "POST" && key === "prune") {
+      if (!publisher) return text(401, "unauthorized");
+      return prune(request, env, bucket);
     }
     if (!KEY.test(key)) return text(404, "not found");
 

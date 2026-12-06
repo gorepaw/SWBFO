@@ -11,7 +11,17 @@ portable  the developer's portable build: the same plus game/imported_assets.
 
 Every file becomes a blob named by its SHA-256 (uploaded once, ever); the
 channel's manifest lists path, hash and size, is signed with the release key
-(swbfo_sign), and goes up last, so a half-finished publish is never live. Also
+(swbfo_sign), and goes up last, so a half-finished publish is never live.
+
+Before uploading, the blobs neither the live release nor this one uses (older
+releases'), and older releases' versioned manifests, are deleted (the Worker's
+/prune, which itself refuses anything live), so a channel's bucket holds about one release plus the
+changes of the next and stays within the storage budget: the portable build
+can go out with every release. The live release keeps all its files while
+this one uploads, and after it (a copy partway through updating to it still
+finds them) until the next publish. --keep-old skips the deleting.
+
+Also
 writes, next to the stage folder, what players download: for stable,
 SWBFO-Setup.exe (launcher.exe with its launcher.cfg appended: run, it installs
 itself; launcher/install.h), for portable the bootstrap zip (launcher.exe +
@@ -34,6 +44,7 @@ DEFAULT_URL = os.environ.get("SWBFO_UPDATE_URL", "")
 DEFAULT_KEY = os.path.join(os.path.expanduser("~"), ".swbfo", "release_ed25519.key")
 DEFAULT_SIGN = r"E:\swbfo_build\release\launcher\Release\swbfo_sign.exe"
 AREAS = {"stable": "public", "portable": "private"}
+BUCKETS = {"public": "swbfo-public", "private": "swbfo-private"}  # tools/release/worker/wrangler.jsonc
 
 # Never published: per-install state, local databases, the bootstrap-only files.
 SKIP_TOP = {"state", "launcher.cfg", "portable.flag", "portable.token", "launcher.old.exe"}
@@ -86,15 +97,42 @@ class Server:
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r)
 
-    def existing_blobs(self):
-        keys, cursor = set(), None
+    def listing(self, prefix="blobs/"):
+        """{key: size} under prefix (blobs/ or channels/); sizes None from a Worker too old to give them."""
+        out, cursor = {}, None
         while True:
-            with self._req("GET", "list" + ("?cursor=" + urllib.request.quote(cursor) if cursor else "")) as r:
+            query = "?prefix=" + prefix + ("&cursor=" + urllib.request.quote(cursor) if cursor else "")
+            with self._req("GET", "list" + query) as r:
                 page = json.load(r)
-            keys |= {k.rsplit("/", 1)[-1] for k in page["keys"]}
+            sizes = page.get("sizes") or [None] * len(page["keys"])
+            out.update(zip(page["keys"], sizes))
             cursor = page.get("cursor")
             if not cursor:
-                return keys
+                return out
+
+    def existing_blobs(self):
+        return {k.rsplit("/", 1)[-1] for k in self.listing()}
+
+    def live_manifest(self, channel):
+        """The channel's live manifest, or None if it has never been published."""
+        try:
+            with self._req("GET", "channels/%s/latest.json" % channel) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+
+    def prune(self, keys):
+        """Deletes blobs (the Worker refuses any a live manifest names), 1000 a request."""
+        for i in range(0, len(keys), 1000):
+            data = json.dumps({"keys": keys[i:i + 1000]}).encode()
+            req = urllib.request.Request(self.base + "/prune", data=data, method="POST")
+            req.add_header("Authorization", "Bearer " + self.token)
+            req.add_header("User-Agent", "swbfo-publish/1")
+            req.add_header("Content-Type", "application/json")
+            with urllib.request.urlopen(req, timeout=300) as r:
+                r.read()
 
     def put_file(self, key, path):
         size = os.path.getsize(path)
@@ -193,6 +231,8 @@ def main():
     ap.add_argument("--min-launcher", type=int, default=1)
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--dry-run", action="store_true", help="hash and list, upload nothing")
+    ap.add_argument("--keep-old", action="store_true",
+                    help="don't delete the blobs neither the live release nor this one uses")
     ap.add_argument("--full-zip", action="store_true",
                     help="also write SWBFO-<channel>-full.zip: the whole build, ready to play (portable only)")
     args = ap.parse_args()
@@ -235,23 +275,56 @@ def main():
         print("dry run: manifest and signature in", out_dir)
         return
 
-    server = Server(args.url, AREAS[args.channel], token)
+    area = AREAS[args.channel]
+    server = Server(args.url, area, token)
     # The usage guard: never publish what would cross a budget (R2's free
     # allowance is the hard limit: an outage beats an excess charge). Its
     # numbers lag by up to ~10 minutes, so this publish's own size is added.
     guard = server.guard()
     if not guard.get("writes_open"):
         sys.exit("the usage guard has closed uploads: %s" % guard.get("reason") or "unknown")
-    have = server.existing_blobs()
+    stored = server.listing()  # blob key -> size
     by_hash = {}
     for f in files:
         by_hash.setdefault(f["sha256"], f["path"])
+    sized = all(s is not None for s in stored.values())
+
+    # Old releases' blobs out first: what neither the live manifest nor this
+    # one names.
+    if not args.keep_old and sized:
+        live = server.live_manifest(args.channel)
+        keep = set(by_hash) | ({f["sha256"] for f in live["files"]} if live else set())
+        old = sorted(k for k in stored if k.rsplit("/", 1)[-1] not in keep)
+        # Their manifests too (the launcher reads only latest.json): all but
+        # the live release's and this one's.
+        ch = "channels/%s/" % args.channel
+        versions = {args.version} | ({live["version"]} if live else set())
+        kept_names = {"latest.json", "latest.json.sig"} | {v + e for v in versions for e in (".json", ".json.sig")}
+        old_manifests = sorted(k for k in server.listing("channels/")
+                               if k.startswith(ch) and k[len(ch):] not in kept_names)
+        if old or old_manifests:
+            print("deleting %d blobs (%.2f GB) neither the live %s %s nor this release uses, and %d old manifests"
+                  % (len(old), sum(stored[k] for k in old) / 1e9, args.channel, live["version"] if live else "-",
+                     len(old_manifests)), flush=True)
+            server.prune(old + old_manifests)
+            for k in old:
+                del stored[k]
+    elif not sized:
+        print("(the update server doesn't give blob sizes: not deleting old blobs; deploy tools/release/worker)")
+
+    have = {k.rsplit("/", 1)[-1] for k in stored}
     missing = [(h, p) for h, p in by_hash.items() if h not in have]
     size = sum(os.path.getsize(os.path.join(stage, p)) for _, p in missing)
     usage, budgets = guard["usage"], guard["budgets"]
-    if usage["storage_bytes"] + size >= budgets["storage_bytes"]:
-        sys.exit("refusing: R2 storage would reach %.2f GB, over its %.2f GB budget (delete old releases first)"
-                 % ((usage["storage_bytes"] + size) / 1e9, budgets["storage_bytes"] / 1e9))
+    storage = usage["storage_bytes"]
+    if sized:
+        # This bucket as it is now (the guard's figure lags, and predates
+        # what was just deleted), the account's other buckets as measured.
+        here = sum(stored.values()) + sum(s or 0 for s in server.listing("channels/").values())
+        storage = max(0, storage - guard.get("usage", {}).get("buckets", {}).get(BUCKETS[area], 0)) + here
+    if storage + size >= budgets["storage_bytes"]:
+        sys.exit("refusing: R2 storage would reach %.2f GB, over its %.2f GB budget"
+                 % ((storage + size) / 1e9, budgets["storage_bytes"] / 1e9))
     if usage["class_a"] + len(missing) + 10 >= budgets["class_a"]:
         sys.exit("refusing: %d uploads would cross this month's R2 write budget (%d of %d used)"
                  % (len(missing), usage["class_a"], budgets["class_a"]))
