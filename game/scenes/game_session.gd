@@ -1723,20 +1723,17 @@ func _camera_pivot(target: Vector3) -> Vector3:
 	return target + Vector3.UP * (CAMERA_HEIGHT * 0.8 - CROUCH_CAMERA_DROP * _crouch_view)
 
 
-# Getting on a Galaxies vehicle or mount (a speeder bike, a dewback: "swg_"
-# classes, the open world's), into a starfighter's pilot seat, or onto a
-# turret, from first person goes to third, to see it ridden (a starfighter
-# flown from behind, as Battlefront's are; a turret from over its top, as
-# its eye point sat inside Hoth's dish); getting off goes back. A view
-# chosen while riding stays.
+# Getting on any vehicle or mount, in any seat (a Galaxies speeder bike or
+# dewback, a Battlefront tank, starfighter or turret), from first person
+# goes to third, to see it ridden (a starfighter flown from behind, as
+# Battlefront's are; a turret from over its top, as its eye point sat inside
+# Hoth's dish); getting off goes back. A view chosen while riding (the view
+# key: a cockpit's) stays.
 func _update_ride_view(driving: int) -> void:
 	if driving == _ride_vehicle:
 		return
 	if driving >= 0 and _ride_vehicle < 0:
-		var cls := _vehicles.class_of(driving)
-		var piloting := str(cls.get("kind", "")) == "flyer" and int(_client.get_presented().get("seat", 0)) == 0
-		var turret := str(cls.get("kind", "")) == "turret"
-		if _first_person and (str(cls.get("name", "")).begins_with("swg_") or piloting or turret):
+		if _first_person:
 			_first_person = false
 			_view_after_ride = true
 	elif driving < 0 and _view_after_ride:
