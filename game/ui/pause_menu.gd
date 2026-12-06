@@ -149,7 +149,14 @@ func _paint_bug() -> void:
 			Vector2(box.get_center().x, box.position.y + 58 * u), "Center", DIM)
 	_bug_edit.position = box.position + Vector2(24, 84) * u
 	_bug_edit.size = Vector2(box.size.x - 48 * u, 220 * u)
-	_bug_edit.add_theme_font_size_override("font_size", roundi(14 * u))
+	# Typed (and its placeholder) in Battlefront's own font, like the rest of the page.
+	var bug_font: Font = art.godot_font("gamefont_small") if art != null else null
+	if bug_font != null:
+		if not _bug_edit.has_theme_font_override("font"):
+			_bug_edit.add_theme_font_override("font", bug_font)
+		_bug_edit.add_theme_font_size_override("font_size", roundi(art.line_height("gamefont_small", u)))
+	else:
+		_bug_edit.add_theme_font_size_override("font_size", roundi(14 * u))
 	text("gamefont_tiny", "%d / %d" % [_bug_edit.text.length(), BUG_MAX_CHARS],
 			Vector2(box.end.x - 24 * u, box.position.y + 310 * u), "Right", DIM)
 	if _bug_feedback != "":
