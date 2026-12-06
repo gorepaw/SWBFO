@@ -42,6 +42,16 @@ GameServer::GameServer(net::Link& link, const World& world, ServerConfig config,
     : link_(link), world_(world), config_(std::move(config)), store_(config_.battlefield ? nullptr : store) {
     chat_ = config_.chat ? config_.chat : std::make_shared<ChatChannel>();
     if (config_.battlefield) {
+        // A flag stands on what's under it, as Battlefront's falls there: a
+        // map places some a few metres up (Kamino's, Mustafar's, Mygeeto's),
+        // out of a soldier's reach (Conquest's pickup: within 2.5 m up or
+        // down). Within 10 m down: further is a hole, not a placing.
+        for (Flag& flag : config_.battlefield->flags) {
+            const double ground = world_.ground_at(flag.home.x, flag.home.z, flag.home.y, 0.5).height;
+            if (ground < flag.home.y && flag.home.y - ground <= 10) {
+                flag.home.y = ground;
+            }
+        }
         conquest_.emplace(*config_.battlefield, !config_.single_match);
     }
     add_companion_looks();  // Stage 12

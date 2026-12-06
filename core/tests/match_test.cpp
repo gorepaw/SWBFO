@@ -840,18 +840,22 @@ void test_destructibles() {
 
 // Stage 11: bots play Capture the Flag: they go for the other side's flag,
 // carry it home and score, and send their own home when it's dropped.
-void test_bots_play_ctf() {
+// `awkward`: as some Battlefront maps have them, the flags placed 3 m up
+// (the server drops them to the floor) and the capture regions slabs 0.2 m
+// thin (Polis Massa's), which a carrier walking in touches.
+void test_bots_play_ctf(bool awkward) {
     Battlefield battlefield = three_posts();
     battlefield.mode = GameMode::ctf;
     for (CommandPost& post : battlefield.posts) {
         post.capturable = false;
     }
     battlefield.posts.erase(battlefield.posts.begin() + 1);  // spawn only at the bases
-    battlefield.flags = {{.owner = 0, .home = {-55, 0, 0}}, {.owner = 1, .home = {55, 0, 0}}};
+    const double up = awkward ? 3 : 0;
+    battlefield.flags = {{.owner = 0, .home = {-55, up, 0}}, {.owner = 1, .home = {55, up, 0}}};
     DeathRegion west_home;
     west_home.shape = DeathRegion::Shape::cylinder;
     west_home.center = {-55, 0, 0};
-    west_home.size = {4, 3, 4};
+    west_home.size = awkward ? Vec3{0.1, 3, 4} : Vec3{4, 3, 4};
     DeathRegion east_home = west_home;
     east_home.center = {55, 0, 0};
     battlefield.flag_captures = {{0, west_home}, {1, east_home}};
@@ -888,8 +892,8 @@ void test_bots_play_ctf() {
         });
     }
     const MatchState& state = field.server->match()->state();
-    std::printf("ctf bots: %d flags taken, %d captured, score %.0f - %.0f in %.0f s (closest to a flag %.1f m)\n",
-                taken, captured, state.scores[0], state.scores[1], field.now, closest);
+    std::printf("ctf bots%s: %d flags taken, %d captured, score %.0f - %.0f in %.0f s (closest to a flag %.1f m)\n",
+                awkward ? " (flags up high, slab homes)" : "", taken, captured, state.scores[0], state.scores[1], field.now, closest);
     if (taken == 0) {
         const GameClient& c = *field.clients[0];
         std::printf("  phase %d, client flags %zu, field flags %zu, alive %d team %d at %.1f %.1f, objective %s\n",
@@ -1055,7 +1059,8 @@ int main() {
     test_dropped_pickups();
     test_spawn_under_floor();
     test_bots_play_a_match();
-    test_bots_play_ctf();
+    test_bots_play_ctf(false);
+    test_bots_play_ctf(true);
     test_bot_places_mines();
     return swbfo::test::finish("match_test");
 }

@@ -194,6 +194,22 @@ void test_one_flag_and_return(const std::filesystem::path& dir) {
     CHECK(match.state().scores[0] == 1);
 }
 
+// A capture region a body reaches into: a cylinder scaled on each axis (an
+// ellipse across), widened by the body's radius; feet, middle or head in it.
+void test_capture_region_reach() {
+    DeathRegion slab;  // Polis Massa's: 0.1 m one way, 3 the other
+    slab.shape = DeathRegion::Shape::cylinder;
+    slab.size = {0.1, 3, 3};
+    CHECK(slab.touches({0.3, 0, 0}, 0.3, 1.8) && !slab.contains({0.3, 0, 0}));
+    CHECK(!slab.touches({0.5, 0, 0}, 0.3, 1.8));
+    CHECK(slab.touches({0, 0, 3.2}, 0.3, 1.8) && !slab.touches({0, 0, 3.4}, 0.3, 1.8));
+    CHECK(slab.touches({0, -4, 0}, 0.3, 1.8));   // its head in it
+    CHECK(!slab.touches({0, 3.5, 0}, 0.3, 1.8)); // over it
+    DeathRegion box;
+    box.size = {1, 1, 1};
+    CHECK(box.touches({1.2, 0, 0}, 0.3, 1.8) && !box.touches({1.4, 0, 0}, 0.3, 1.8));
+}
+
 void test_hunt_and_time_limit(const std::filesystem::path& dir) {
     Conquest match(load_battlefield(dir / "field_cw.ini", GameMode::hunt));
     go_live(match);
@@ -559,6 +575,7 @@ int main() {
     test_loading_modes(dir);
     test_ctf_rules(dir);
     test_one_flag_and_return(dir);
+    test_capture_region_reach();
     test_hunt_and_time_limit(dir);
     test_wire();
     test_telemetry();

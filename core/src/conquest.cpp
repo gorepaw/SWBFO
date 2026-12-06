@@ -297,6 +297,32 @@ bool DeathRegion::contains(Vec3 point) const {
     return std::abs(x) <= size.x && std::abs(y) <= size.y && std::abs(z) <= size.z;
 }
 
+bool DeathRegion::touches(Vec3 feet, double radius, double height) const {
+    // Its feet, middle and head, each widened by the body's radius across.
+    for (const double up : {0.0, height * 0.5, height}) {
+        const Vec3 d = feet + Vec3{0, up, 0} - center;
+        const double x = basis[0] * d.x + basis[3] * d.y + basis[6] * d.z;
+        const double y = basis[1] * d.x + basis[4] * d.y + basis[7] * d.z;
+        const double z = basis[2] * d.x + basis[5] * d.y + basis[8] * d.z;
+        bool in = false;
+        switch (shape) {
+        case Shape::sphere:
+            in = std::sqrt(x * x + y * y + z * z) <= size.x + radius;
+            break;
+        case Shape::cylinder: {
+            const double ax = std::abs(size.x) + radius, az = std::abs(size.z) + radius;
+            in = (x * x) / (ax * ax) + (z * z) / (az * az) <= 1 && std::abs(y) <= size.y;
+            break;
+        }
+        case Shape::box:
+            in = std::abs(x) <= size.x + radius && std::abs(y) <= size.y && std::abs(z) <= size.z + radius;
+            break;
+        }
+        if (in) return true;
+    }
+    return false;
+}
+
 Vec3 Destructible::nearest(Vec3 point) const {
     return {std::clamp(point.x, center.x - half_size.x, center.x + half_size.x),
             std::clamp(point.y, center.y - half_size.y, center.y + half_size.y),
@@ -1478,9 +1504,9 @@ void Conquest::move_flags(double dt, std::span<const Unit> units, std::vector<Ma
                 continue;
             }
             flag.position = it->position;
-            const Vec3 chest{it->position.x, it->position.y + 1.0, it->position.z};
             for (const FlagCapture& capture : battlefield_.flag_captures) {
-                if (capture.team == it->team && (capture.where.contains(it->position) || capture.where.contains(chest))) {
+                if (capture.team == it->team &&
+                    capture.where.touches(it->position, flag_carrier_radius, flag_carrier_height)) {
                     state_.scores[size_t(it->team)] += 1;
                     events.push_back({MatchEvent::flag_captured, it->team, int(i), it->id});
                     send_home(i);

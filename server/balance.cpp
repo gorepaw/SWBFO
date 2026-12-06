@@ -6,8 +6,9 @@
 //                 [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]
 //                 [--modes conquest,ctf,1flag,hunt,xl] [--only <text>]... [--threads <n>]
 //                 [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]
-//                 [--label <text>]
+//                 [--label <text>] [--flag-trace]
 //   swbfo_balance report <file> [--run <id>]... [--min <n>]
+//   swbfo_balance flags [--hub hubs/mos_eisley.ini]
 //
 // Run from the game folder, as the server is: its battles are the hub's
 // (--hub: every battlefield it queues, in every mode each offers; --only keeps
@@ -22,13 +23,19 @@
 // going after --max-minutes of play (default 60) is recorded as timed out
 // (with the score then); one that took more than --max-wall-minutes of real
 // time (default 30) to play, as slow: a battle the bots struggle to think
-// through, which a live hub would feel too.
+// through, which a live hub would feel too. --flag-trace logs, under each flag
+// battle, every carry: how far its carrier had to go and how near it came.
 //
 // `report` sums up the runs in a file (all of them, or --run's): each era's
 // sides on the ground and in space, with a 95% interval on the win rate,
 // then by mode and by map (those with at least --min battles, default 5),
 // K/D by side, the bots' looks and weapons by side, and whether their gear's
 // quality decided anything.
+//
+// `flags` checks the hub's flag maps before battles are fought on them: that
+// every flag can be taken and every capture region reached, by the server's
+// own rules (a flag left out of reach, or a region no one stands in, makes
+// a mode of draws).
 
 #include <algorithm>
 #include <array>
@@ -65,6 +72,7 @@
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/hub.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/server.h"
@@ -83,8 +91,9 @@ int usage() {
                  "                     [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]\n"
                  "                     [--modes conquest,ctf,1flag,hunt,xl] [--only <text>]... [--threads <n>]\n"
                  "                     [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]\n"
-                 "                     [--label <text>]\n"
-                 "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n";
+                 "                     [--label <text>] [--flag-trace]\n"
+                 "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n"
+                 "       swbfo_balance flags [--hub hubs/mos_eisley.ini]\n";
     return 2;
 }
 
@@ -207,6 +216,7 @@ struct Outcome {
     std::string error;
     uint64_t seed = 0;
     std::vector<Participant> participants;
+    std::string flag_trace;  // --flag-trace's line
 };
 
 struct Job {
@@ -225,6 +235,7 @@ struct Shared {
     bool team_size_forced = false;
     double max_seconds = 3600;
     double max_wall_seconds = 1800;
+    bool flag_trace = false;  // --flag-trace: what became of each flag run, on the log
 };
 
 // Its worlds, by bake: one per worker, since a battle's server marks what's
@@ -309,6 +320,65 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             configs, *world, base,
             [&] { return std::make_unique<core::net::LoopbackLink>(network, core::net::Endpoint{2, next_port++}); },
             core::BotSkill::preset("hard"));
+        bots.set_simulated_clock(true);  // the clock waits for them: nothing to catch up on
+
+        // --flag-trace: each carry, from the flag taken to its capture or
+        // its carrier's fall: how far it had to go to where it scores, and
+        // how near it came.
+        struct Carry {
+            int team = -1;
+            double start = 0, closest = 1e9;
+        };
+        std::vector<uint32_t> carriers;
+        std::vector<Carry> carries;
+        std::vector<std::string> ended_carries;
+        int taken = 0, captured = 0, lost = 0;
+        // How near anyone came to a flag lying free: across, and up or down then.
+        double nearest_free = 1e9, nearest_free_up = 0;
+        std::array<double, 2> last_scores{};
+        const auto to_capture = [&](int team, core::Vec3 at) {
+            double best = 1e9;
+            for (const core::FlagCapture& c : field.flag_captures) {
+                if (c.team == team) best = std::min(best, std::hypot(at.x - c.where.center.x, at.z - c.where.center.z));
+            }
+            return best;
+        };
+        const auto trace_flags = [&] {
+            const core::Conquest* match = server.match();
+            if (match == nullptr) return;
+            const auto& flags = match->state().flags;
+            carriers.resize(flags.size());
+            carries.resize(flags.size());
+            const auto scores = match->state().scores;
+            for (size_t i = 0; i < flags.size(); ++i) {
+                const uint32_t now_carrier = flags[i].carrier;
+                Carry& carry = carries[i];
+                if (carriers[i] != 0 && now_carrier != carriers[i]) {
+                    const bool scored = carry.team >= 0 && scores[size_t(carry.team)] > last_scores[size_t(carry.team)];
+                    captured += scored;
+                    lost += !scored;
+                    ended_carries.push_back(std::format("{:.0f}>{:.0f}{}", carry.start, carry.closest, scored ? "*" : ""));
+                }
+                if (now_carrier != 0 && now_carrier != carriers[i]) {
+                    ++taken;
+                    const auto who = server.describe(now_carrier);
+                    carry.team = who ? who->team : -1;
+                    carry.start = carry.closest = to_capture(carry.team, flags[i].position);
+                }
+                if (now_carrier != 0) carry.closest = std::min(carry.closest, to_capture(carry.team, flags[i].position));
+                if (now_carrier == 0) {
+                    for (const core::Vec3& at : server.player_positions()) {
+                        const double d = std::hypot(at.x - flags[i].position.x, at.z - flags[i].position.z);
+                        if (d < nearest_free) {
+                            nearest_free = d;
+                            nearest_free_up = at.y - flags[i].position.y;
+                        }
+                    }
+                }
+                carriers[i] = now_carrier;
+            }
+            last_scores = scores;
+        };
 
         // The hub's bots think 120 times a second; its server ticks at its own rate.
         constexpr double step = 1.0 / 120;
@@ -316,6 +386,7 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         bool slow = false;
         for (int ticks = 0; !result && now < shared.max_seconds; ++ticks) {
             server.update(now);
+            if (shared.flag_trace && !field.flags.empty() && ticks % 4 == 0) trace_flags();
             bots.update(now);
             now += step;
             // Once a simulated second: past its wall-clock allowance, it's given up.
@@ -327,6 +398,14 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         }
         bots.disconnect();
         out.sim_seconds = now;
+        if (shared.flag_trace && !field.flags.empty()) {
+            std::string runs;
+            for (const std::string& r : ended_carries) runs += " " + r;
+            out.flag_trace = std::format(
+                "flags taken {}, captured {}, lost {}; nearest to a free flag {:.1f} m ({:+.1f} m up); carries (m to "
+                "go > nearest, * scored):{}",
+                taken, captured, lost, nearest_free, nearest_free_up, runs);
+        }
         if (!result) {
             // Where it stood when time ran out: who was ahead, and by how much.
             out.outcome = slow ? "slow" : "timeout";
@@ -409,6 +488,7 @@ int run_command(int argc, char** argv) {
     std::vector<std::string> only;
     uint64_t seed = uint64_t(std::time(nullptr));
     double max_minutes = 60, max_wall_minutes = 30;
+    bool flag_trace = false;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has = i + 1 < argc;
@@ -423,6 +503,7 @@ int run_command(int argc, char** argv) {
         else if (arg == "--seed" && has) seed = std::strtoull(argv[++i], nullptr, 10);
         else if (arg == "--max-minutes" && has) max_minutes = std::atof(argv[++i]);
         else if (arg == "--max-wall-minutes" && has) max_wall_minutes = std::atof(argv[++i]);
+        else if (arg == "--flag-trace") flag_trace = true;
         else if (arg == "--only" && has) only.push_back(argv[++i]);
         else if (arg == "--ground") space = false;
         else if (arg == "--space") ground = false;
@@ -468,6 +549,7 @@ int run_command(int argc, char** argv) {
         shared.team_size_forced = team_size > 0;
         shared.max_seconds = max_minutes * 60;
         shared.max_wall_seconds = max_wall_minutes * 60;
+        shared.flag_trace = flag_trace;
 
         // Every battlefield and mode wanted, then that many rounds of them.
         std::vector<Job> combos;
@@ -553,7 +635,7 @@ int run_command(int argc, char** argv) {
                 std::cout << std::format("[{}/{}] {} ({} {}): {}; {:.0f} s played in {:.0f} s; {:.0f} min so far\n",
                                          n, jobs.size(), o.map, o.era, o.mode, what, o.sim_seconds, o.wall_seconds,
                                          elapsed / 60)
-                          << std::flush;
+                          << (o.flag_trace.empty() ? "" : "    " + o.flag_trace + "\n") << std::flush;
             }
         };
         std::vector<std::thread> pool;
@@ -841,9 +923,116 @@ int report_command(int argc, char** argv) {
     }
 }
 
-} // namespace
+// `flags [--hub <file>]`: every flag map the hub queues (each map file once),
+// whether a soldier can do what the mode asks, by the server's rules: take
+// each flag where it comes to rest (GameServer drops it onto the floor under
+// it, up to 10 m; Conquest's pickup reaches 2.5 m up or down), and reach
+// each capture region (DeathRegion::touches) standing on the floor under its
+// middle, as far off it as a bot carrying a flag stops (0.1 m). And the
+// bots' routes (NavGrid, as they find them): from each side's spawn posts
+// to each flag, and from the flag to where that side scores.
+int flags_command(int argc, char** argv) {
+    std::string hub_path = "hubs/mos_eisley.ini";
+    for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == "--hub" && i + 1 < argc) hub_path = argv[++i];
+        else return usage();
+    }
+    try {
+        const core::HubConfig hub = core::load_hub(hub_path);
+        WorldCache worlds;
+        std::set<std::string> seen;
+        int bad = 0;
+        for (const core::HubBattlefield& bf : hub.battlefields) {
+            for (const core::GameMode mode : bf.field.modes) {
+                if (mode != core::GameMode::ctf && mode != core::GameMode::one_flag) continue;
+                const core::Battlefield field = core::load_battlefield(bf.path, mode);
+                if (!seen.insert(field.name + "|" + std::string(core::game_mode_id(mode))).second) continue;
+                const auto world = worlds.get(field.terrain);
+                std::cout << std::format("{} ({})\n", field.name, core::game_mode_id(mode));
+                const core::NavGrid nav(*world, field);
+                // Where a route from `from` to `to` ends up: how far short of `to`.
+                const auto short_of = [&](core::Vec3 from, core::Vec3 to) {
+                    const auto path = nav.find_path(from, to);
+                    if (path.empty()) return 1e9;
+                    return std::hypot(path.back().x - to.x, path.back().z - to.z) +
+                           std::max(0.0, std::abs(path.back().y - to.y) - 2.5);
+                };
+                const auto floor_under = [&](core::Vec3 top) {
+                    return world->ground_at(top.x, top.z, top.y, 0.0).height;
+                };
+                for (const core::Flag& flag : field.flags) {
+                    const double ground = world->ground_at(flag.home.x, flag.home.z, flag.home.y, 0.5).height;
+                    const double rests =
+                        ground < flag.home.y && flag.home.y - ground <= 10 ? ground : flag.home.y;
+                    const double under = floor_under(core::Vec3{flag.home.x, rests + 0.5, flag.home.z});
+                    const bool ok = std::abs(under - rests) <= 2.5;
+                    bad += !ok;
+                    std::cout << std::format("  flag {:>2}: at {:.1f} {:.1f} {:.1f}, rests at {:.1f}{}\n", flag.owner,
+                                             flag.home.x, flag.home.y, flag.home.z, rests,
+                                             ok ? "" : "  <- out of reach");
+                    const core::Vec3 at{flag.home.x, rests, flag.home.z};
+                    // Who goes for it (both sides for the neutral one) from their spawns,
+                    // and from it to where they score.
+                    for (int team = 0; team < 2; ++team) {
+                        if (flag.owner == team) continue;
+                        double from_spawn = 1e9;
+                        for (const core::CommandPost& post : field.posts) {
+                            if (post.owner != team) continue;
+                            core::Vec3 spawn = post.spawn_points.empty() ? post.position : post.spawn_points.front();
+                            if (!post.spawn_heights || post.spawn_points.empty()) {
+                                spawn.y = world->ground_at(spawn.x, spawn.z, 1e4, 0.0).height;
+                            }
+                            from_spawn = std::min(from_spawn, short_of(spawn, at));
+                        }
+                        // Home: where the route ends, standing there, reaching into
+                        // the region (its middle can hang metres over the floor).
+                        double home = 1e9;
+                        for (const core::FlagCapture& c : field.flag_captures) {
+                            if (c.team != team) continue;
+                            const auto path = nav.find_path(at, c.where.center);
+                            if (path.empty()) continue;
+                            home = std::min(home, c.where.touches(path.back(), core::flag_carrier_radius,
+                                                                  core::flag_carrier_height)
+                                                      ? 0.0
+                                                      : std::hypot(path.back().x - c.where.center.x,
+                                                                   path.back().z - c.where.center.z));
+                        }
+                        const bool routes = from_spawn <= 3 && home <= 3;
+                        bad += !routes;
+                        std::cout << std::format("    team {}: a route from its spawns ends {:.1f} m short of it, "
+                                                 "from it home {:.1f} m short{}\n",
+                                                 team + 1, from_spawn, home, routes ? "" : "  <- no way");
+                    }
+                }
+                for (const core::FlagCapture& capture : field.flag_captures) {
+                    const core::DeathRegion& r = capture.where;
+                    const double ground = floor_under(r.center + core::Vec3{0, std::abs(r.size.y), 0});
+                    bool ok = true;  // from whichever way it comes
+                    for (const auto& [dx, dz] : {std::pair{0.1, 0.0}, {-0.1, 0.0}, {0.0, 0.1}, {0.0, -0.1}}) {
+                        ok = ok && r.touches(core::Vec3{r.center.x + dx, ground, r.center.z + dz},
+                                             core::flag_carrier_radius, core::flag_carrier_height);
+                    }
+                    bad += !ok;
+                    std::cout << std::format("  capture team {}: at {:.1f} {:.1f} {:.1f}, size {:.2f} {:.2f} {:.2f}, "
+                                             "ground {:.1f}{}\n",
+                                             capture.team + 1, r.center.x, r.center.y, r.center.z, r.size.x, r.size.y,
+                                             r.size.z, ground, ok ? "" : "  <- can't stand in it");
+                }
+            }
+        }
+        std::cout << (bad == 0 ? "every flag and capture region can be reached\n"
+                               : std::format("{} flags or capture regions can't be\n", bad));
+        return bad == 0 ? 0 : 1;
+    } catch (const std::exception& error) {
+        std::cerr << "swbfo_balance: " << error.what() << "\n";
+        return 1;
+    }
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "flags") return flags_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "run") return run_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "report") return report_command(argc, argv);
     return usage();

@@ -180,6 +180,7 @@ private:
     double aim_phase_ = 0;
     double flag_role_ = 0;      // Stage 11: under 0.7 it goes for flags; else it holds the posts
     bool chasing_flag_ = false;  // this tick its destination is a flag's
+    bool carrying_flag_ = false; // ... and it has one, so where it scores
     double slow_since_ = -1;  // moving too slowly since
     double unstick_until_ = 0;
     double next_grenade_ = 0;
@@ -223,6 +224,12 @@ public:
                LinkFactory open_link = {}, BotSkill skill = {});
     // Every bot's skill, from now on.
     void set_skill(BotSkill skill);
+    // On a simulated clock (swbfo_balance's: the server and the bots both
+    // told the time, which waits for them): a slow pass isn't caught up on
+    // with the time it took, which would put the bots' clocks seconds ahead
+    // of the server's, silent until it caught up (Kamino's first routes: 15 s
+    // and the server dropped them all).
+    void set_simulated_clock(bool simulated) { simulated_clock_ = simulated; }
     void update(double now);
     void disconnect();
     // A player taking a bot's place (a battle of their queue already going):
@@ -254,6 +261,7 @@ private:
     std::vector<Destructible> destructibles_;    // the battlefield's
     std::vector<uint8_t> destroyed_;             // as last seen, to forget routes past them when it changes
     std::vector<std::unique_ptr<Player>> players_;
+    bool simulated_clock_ = false;
 };
 
 } // namespace swbfo::core

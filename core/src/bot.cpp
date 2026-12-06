@@ -290,18 +290,46 @@ std::optional<Vec3> Bot::flag_objective(const GameClient& client) const {
             return best;
         }
     }
+    // Whose side a carrier is on (-1: no one carries it, or not one we see).
+    const auto carrier_team = [&](uint32_t carrier) {
+        if (carrier == 0) return -1;
+        for (const GameClient::Remote& other : client.remotes()) {
+            if (other.id == carrier) return field->allied(team, other.team) ? team : other.team;
+        }
+        return -1;
+    };
     std::optional<Vec3> best;
     double best_distance = std::numeric_limits<double>::max();
+    std::optional<Vec3> escort;  // a teammate's carry, to run beside
     for (size_t i = 0; i < match->flags.size(); ++i) {
         const FlagState& flag = match->flags[i];
         const int owner = field->flags[i].owner;
         const double distance = horizontal_distance(at, flag.position);
+        const int carried_by = carrier_team(flag.carrier);
         // Our own flag lying dropped: anyone near goes to send it home.
         if (owner == team && !flag.home && flag.carrier == 0 && (distance < 60 || flag_role_ >= 0.7)) {
             if (distance < best_distance) {
                 best_distance = distance;
                 best = flag.position;
             }
+            continue;
+        }
+        // Ours (or the neutral one) in an enemy's hands: the defenders, and
+        // anyone near, run the carrier down (the shooting does the rest).
+        if ((owner == team || owner < 0) && carried_by >= 0 && carried_by != team &&
+            (distance < 80 || flag_role_ >= 0.7)) {
+            if (distance < best_distance) {
+                best_distance = distance;
+                best = flag.position;
+            }
+            continue;
+        }
+        // A teammate carrying one: the attackers go with it, round it, so it
+        // runs inside its side rather than alone into the other's.
+        if (carried_by == team && flag_role_ < 0.7) {
+            // Each at its own spot 3 m off it, not in its way.
+            const double angle = flag_role_ * 20 * std::numbers::pi;
+            escort = flag.position + Vec3{std::cos(angle), 0, std::sin(angle)} * 3.0;
             continue;
         }
         // Theirs (or the neutral one): the attackers go for it, unless a
@@ -311,7 +339,7 @@ std::optional<Vec3> Bot::flag_objective(const GameClient& client) const {
             best = flag.position;
         }
     }
-    return best;
+    return best ? best : escort;
 }
 
 double drop_pace(Vec3 position, const std::vector<Vec3>& path, size_t corner) {
@@ -799,12 +827,26 @@ void Bot::update(GameClient& client, const World& world, double now) {
             destination->y = post.console->y;
         }
         // Stage 11: in a flag mode the flags come first.
-        chasing_flag_ = false;
+        chasing_flag_ = carrying_flag_ = false;
         if (const auto flag = flag_objective(client)) {
             destination = *flag;
             chasing_flag_ = true;
+            if (const auto& m = client.match()) {
+                carrying_flag_ = std::any_of(m->flags.begin(), m->flags.end(),
+                                             [&](const FlagState& f) { return f.carrier == client.entity_id(); });
+            }
         }
-        choose_powerup(client, now);
+        if (carrying_flag_) {
+            // Carrying a flag it runs for home: no detour for a power-up, a
+            // vehicle (getting in drops the flag), cover or a fallback post.
+            powerup_ = -1;
+            pickup_ = 0;
+            vehicle_ = 0;
+            cover_.reset();
+            retreat_until_ = 0;
+        } else {
+            choose_powerup(client, now);
+        }
         if (powerup_ >= 0 || pickup_ != 0) {
             destination = powerup_spot_;
         }
@@ -867,7 +909,8 @@ void Bot::update(GameClient& client, const World& world, double now) {
         breach_ = -1;
     }
     bool use = false;
-    if (in_match && target == nullptr && powerup_ < 0 && pickup_ == 0) {
+    // (Not after a flag: a soldier in a vehicle can't take one or carry it.)
+    if (in_match && target == nullptr && powerup_ < 0 && pickup_ == 0 && !chasing_flag_) {
         choose_vehicle(client, now);
         for (const net::VehicleState& v : client.vehicles()) {
             if (v.id != vehicle_) continue;
@@ -904,7 +947,8 @@ void Bot::update(GameClient& client, const World& world, double now) {
             cover_.reset();
             next_cover_ = now + 4 + random() * 4;
         }
-        if (!cover_ && target != nullptr && now >= next_cover_ && powerup_ < 0 && (reloading || health < 0.5)) {
+        if (!cover_ && !carrying_flag_ && target != nullptr && now >= next_cover_ && powerup_ < 0 &&
+            (reloading || health < 0.5)) {
             next_cover_ = now + 2;
             if (random() < skill_.cover) {
                 const Vec3 enemy = target->state.position + Vec3{0, eye_height, 0};
@@ -919,7 +963,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         if (cover_) {
             destination = *cover_;
             want_crouch = cover_crouch_ && horizontal_distance(*cover_, me.position) < 1.0;
-        } else if (powerup_ < 0 && health < 0.3 && target != nullptr && retreat_until_ <= now) {
+        } else if (!carrying_flag_ && powerup_ < 0 && health < 0.3 && target != nullptr && retreat_until_ <= now) {
             retreat_until_ = now + 5 + random() * 3;
         }
         if (!cover_ && powerup_ < 0 && now < retreat_until_) {
@@ -955,7 +999,9 @@ void Bot::update(GameClient& client, const World& world, double now) {
             off_height = std::max({0.0, post.low - 0.5 - me.position.y, me.position.y - post.high});
         }
         to_go = horizontal_distance(*destination, me.position) + off_height;
-        const double stop = pickup_ != 0 || cover_ || chasing_flag_ ? 0.4 : 1.5;  // right onto a pickup or a flag, right behind cover
+        // Right onto a pickup or a flag, right behind cover; a flag carried,
+        // into the middle of where it scores (some are slabs 0.2 m thin).
+        const double stop = carrying_flag_ ? 0.1 : pickup_ != 0 || cover_ || chasing_flag_ ? 0.4 : 1.5;
         if (to_go > stop) {
             const Vec3 toward = steer(me.position, *destination, now);
             const Vec3 d{toward.x - me.position.x, 0, toward.z - me.position.z};
@@ -1022,9 +1068,26 @@ void Bot::update(GameClient& client, const World& world, double now) {
             controls.fire = false;
             controls.pitch = grenade_pitch_;
         }
-        // Keep moving toward the objective while sidestepping.
-        const double s = std::sin(controls.yaw), c = std::cos(controls.yaw);
-        move = move * 0.6 + Vec3{c, 0, -s} * (strafe_ * 0.7);
+        if (carrying_flag_ && move.length() > 0) {
+            // A flag carrier runs for home: full pace, no sidestep. Someone
+            // ahead (within 60 degrees of its way) it shoots on the run;
+            // anyone else it turns its back on and sprints (sprinting is
+            // forward only, and a shot ends it).
+            const double run_yaw = yaw_toward(move);
+            const double off = std::remainder(double(controls.yaw) - run_yaw, 2 * std::numbers::pi);
+            if (std::abs(off) > std::numbers::pi / 3) {
+                controls.yaw = float(run_yaw);
+                controls.pitch = 0;
+                controls.fire = false;
+                controls.secondary = false;
+                throw_until_ = 0;
+                controls.sprint = to_go > 5 && me.energy > 20;
+            }
+        } else {
+            // Keep moving toward the objective while sidestepping.
+            const double s = std::sin(controls.yaw), c = std::cos(controls.yaw);
+            move = move * 0.6 + Vec3{c, 0, -s} * (strafe_ * 0.7);
+        }
     } else if (breach_ >= 0) {
         // At its middle, on the projectile's arc.
         const Vec3 d = client.config().battlefield->destructibles[size_t(breach_)].center - eye;
@@ -1036,7 +1099,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         if (move.length() > 0) {
             controls.yaw = yaw_toward(move);
         }
-        controls.sprint = to_go > 25 && pace_ >= 1;
+        controls.sprint = to_go > (carrying_flag_ ? 5 : 25) && pace_ >= 1;
         const WeaponState& clip = me.combat.weapons[me.combat.weapon];
         controls.reload = weapon.rounds_per_clip > 0 && clip.rounds < weapon.rounds_per_clip / 2;
     }
@@ -1532,7 +1595,7 @@ void BotPlayers::update(double now) {
         // a burst the server played three to a tick: every bot stopping
         // and darting on, which players saw as rubberbanding; past 5 s
         // silent the server dropped them all.
-        if (clock::now() - heard > tick_interval) {
+        if (!simulated_clock_ && clock::now() - heard > tick_interval) {
             heard = clock::now();
             const double at = now + std::chrono::duration<double>(heard - began).count();
             for (auto& other : players_) {

@@ -76,6 +76,13 @@ struct DeathRegion {
     bool characters_only = false;  // optional `characters` keyword: only kills on-foot units, not flyers
 
     bool contains(Vec3 point) const;
+    // Whether a body (an upright cylinder of `radius` and `height`, feet at
+    // `feet`) reaches into it. A cylinder here is the unit one scaled on each
+    // axis, as Battlefront scales its regions: an ellipse x by z across, so
+    // a capture region 0.1 m one way and 3 m the other is a slab across a
+    // doorway, which whoever walks through touches. (contains keeps a
+    // cylinder round, radius x, for death regions.)
+    bool touches(Vec3 feet, double radius, double height) const;
     // Whether it's on at `clock` seconds into the battle (its timer's doing).
     bool on_at(double clock) const;
 };
@@ -313,6 +320,10 @@ struct FlagCapture {
 // How near a soldier walks to take a flag (ASSUMPTION: Battlefront's
 // com_item_flag has no radius we know of; one this size feels like its).
 inline constexpr double flag_pickup_radius = 1.5;
+// The carrier's body, as a capture region's reached (DeathRegion::touches):
+// a soldier's (MoveParams' radius; standing height).
+inline constexpr double flag_carrier_radius = 0.3;
+inline constexpr double flag_carrier_height = 1.8;
 // Seconds a dropped flag lies before it goes home on its own (ASSUMPTION:
 // Battlefront's is about this).
 inline constexpr double flag_return_time = 30.0;
