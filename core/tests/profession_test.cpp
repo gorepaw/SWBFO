@@ -1667,7 +1667,7 @@ void test_server_professions() {
         CHECK(mine && profession_xp(*mine, "carbines") == 4670);  // (+ 400, paced, for Carbines 5) + 60's half, paced
         CHECK(mine && profession_xp(*mine, "unarmored") == 251);  // the world's hits (11) + 240
         // A battle's, at its BattlePace: 40 x 2.5.
-        server.award_profession_xp("Trainee", {{"pistols", 40}}, 0, true);
+        CHECK(server.award_profession_xp("Trainee", {{"pistols", 40}}, 0, true) == 100);  // (the match line's figure)
         run(0.2);
         CHECK(mine && profession_xp(*mine, "pistols") == 420);
         // Studious (10% more) back from the battle: the match applied it to
@@ -1720,7 +1720,7 @@ void test_server_professions() {
         CHECK(profession_xp(later, "rifles") == 0);
         CHECK(profession_xp(later, "unarmored") >= 371);  // (+ the killing blow's above)
         // A battle's while away: at its BattlePace too (10 x 2.5).
-        server.award_profession_xp("Trainee", {{"carbines", 10}}, 0, true);
+        CHECK(server.award_profession_xp("Trainee", {{"carbines", 10}}, 0, true) == 25);
         CHECK(profession_xp(saved ? store.list_professions(saved->id) : std::vector<ProfessionProgress>{}, "carbines") ==
               5015);
     }

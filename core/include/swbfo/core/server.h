@@ -285,8 +285,9 @@ public:
     // Professions: experience a player earned in a match (by profession), and
     // `routed` more for the professions their active loadout routes it to
     // (routed_professions); saved, and shown if they're here. `battle`: a
-    // battle's, at the curve's BattlePace (otherwise its Pace).
-    void award_profession_xp(const std::string& name, const std::map<std::string, int64_t>& earned, int64_t routed,
+    // battle's, at the curve's BattlePace (otherwise its Pace). Returns what
+    // went to the professions in all (paced, perks applied, licensed only).
+    int64_t award_profession_xp(const std::string& name, const std::map<std::string, int64_t>& earned, int64_t routed,
                              bool battle = false);
     // A battle's part in a player's career (their Statistics), saved, and
     // shown if they're here.
@@ -934,9 +935,10 @@ private:
     // `paced`: times the curve's Pace, if the hub keeps it (a match's is
     // paced when the hub gets it). Not: the open world's kills, the hits
     // taken there, quests. `battle`: a battle's, at its BattlePace instead.
-    void earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced = true, bool battle = false);
+    // Returns what the profession got (0: none, or a match's, kept for the hub).
+    int64_t earn_profession_xp(Client& client, const std::string& id, int64_t xp, bool paced = true, bool battle = false);
     // Experience for what isn't one profession's: to the active loadout's routed professions.
-    void route_xp(Client& client, int64_t xp, bool paced = true, bool battle = false);
+    int64_t route_xp(Client& client, int64_t xp, bool paced = true, bool battle = false);  // (what they got)
     void save_professions(Client& client);
     void send_profession_sync(Client& client);
     void apply_professions(const Client& client, const CharacterLoadout& cl, Loadout& loadout) const;

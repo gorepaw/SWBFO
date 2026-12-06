@@ -1294,7 +1294,8 @@ void Hub::start_battle(const QueueKey& key) {
         const std::string fought_faction =
             (player.team == 0 || player.team == 1) ? b->field.field.teams[size_t(player.team)].name : std::string();
         server_.award_battle_rewards(player.name, fought_faction, reward);
-        server_.award_profession_xp(player.name, player.profession_xp, reward.xp, true);
+        // What went to their professions (at the BattlePace), for the line.
+        const int64_t profession_xp = server_.award_profession_xp(player.name, player.profession_xp, reward.xp, true);
         server_.apply_match_ammo_consumption(player.name, player.remaining_std_ammo, player.remaining_hvy_ammo);
         server_.apply_match_inspiration(player.name, player.inspiration);
         // Their career (Statistics): the battle's figures and medals.
@@ -1306,11 +1307,11 @@ void Hub::start_battle(const QueueKey& key) {
         const auto count = [](int n, const char* one, const char* many) {
             return std::format("{} {}", n, n == 1 ? one : many);
         };
-        const std::string line = std::format("{} at {}: {}, {}, {} (+{} FP, +{} Cr, +{} XP)", outcome,
+        const std::string line = std::format("{} at {}: {}, {}, {} (+{} FP, +{} Cr, +{} profession XP)", outcome,
                                              b->field.field.name, count(player.kills, "kill", "kills"),
                                              count(player.deaths, "death", "deaths"),
                                              count(player.captures, "capture", "captures"),
-                                             reward.faction_points, reward.credits, reward.xp);
+                                             reward.faction_points, reward.credits, profession_xp);
         if (!server_.notify_player(player.name, line)) {
             notices_[player.name] = line;
         }
