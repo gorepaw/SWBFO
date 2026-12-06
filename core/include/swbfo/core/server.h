@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "swbfo/core/auth.h"
+#include "swbfo/core/awards.h"
 #include "swbfo/core/chat.h"
 #include "swbfo/core/socials.h"
 #include "swbfo/core/combat.h"
@@ -146,7 +147,15 @@ struct PlayerResult {
     // Stage 11 telemetry: the loadout's primary weapon, and kills by weapon.
     std::string primary_weapon;
     std::map<std::string, uint16_t> weapon_kills;
+    // Battlefront II's awards (server_awards.cpp): headshots on enemy
+    // soldiers, enemy vehicles destroyed, points, the most points and kills
+    // in one life, and the medals earned (by medal id).
+    uint16_t headshots = 0, vehicles_destroyed = 0;
+    int points = 0, best_life_points = 0, best_streak = 0;
+    std::map<std::string, uint16_t> medals;
 };
+// A battle's part in a player's career (awards.h).
+CareerMatch career_match(const PlayerResult& player, CareerMatch::Outcome outcome);
 
 struct MatchResult {
     std::string battlefield;  // its name
@@ -270,6 +279,9 @@ public:
     // `routed` more for the professions their active loadout routes it to
     // (routed_professions); saved, and shown if they're here.
     void award_profession_xp(const std::string& name, const std::map<std::string, int64_t>& earned, int64_t routed);
+    // A battle's part in a player's career (their Statistics), saved, and
+    // shown if they're here.
+    void record_career(const std::string& name, const CareerMatch& match);
     const ProfessionBook* profession_book() const { return config_.professions; }
     // Its store, if it saves (Stage 11: hubs record match telemetry there).
     CharacterStore* store() const { return store_; }
@@ -664,6 +676,18 @@ private:
         std::map<uint32_t, SentStatic> sent_static;
         SpecialistState spec;  // Stage 12: kit, effects, datapad (server_specialists.cpp)
         PerkState perks;       // triggered perks' memory (server_perks.cpp)
+        // Battlefront II's awards (server_awards.cpp): this life's medal
+        // progress; in a match, its headshots, vehicles destroyed, points,
+        // bests in one life and medals (PlayerResult's); and the character's
+        // career (the "career" extra, CareerSync).
+        AwardLife award_life;
+        uint16_t headshots = 0, vehicles_destroyed = 0;
+        int points = 0, best_life_points = 0, best_streak = 0;
+        std::map<std::string, uint16_t> medals;
+        Career career;
+        uint32_t career_rev = 0;
+        uint32_t acked_career_rev = 0;
+        uint32_t career_sync_tick = 0;
     };
 
     void report_left_match(const Client& client);
@@ -1144,6 +1168,25 @@ private:
     double sample_quality(Client& client, bool harvested);
     // Times the damage `attacker` deals: a Pilot's Gunnery from a vehicle.
     double gunnery(uint32_t attacker) const;
+    // Battlefront II's awards (server_awards.cpp). In a match: progress
+    // toward a medal (alive only), and the medals it earns given (their
+    // bonuses for the rest of the life); a kill, a hit on a soldier or a
+    // vehicle, a vehicle destroyed, taken from the enemy; a life over; a
+    // match begun. The bonuses: times the damage `attacker` deals to
+    // `victim` (War Hero's, Guardian's), and a vehicle's regeneration.
+    void award_progress(Client& client, AwardCount what, int amount = 1);
+    void grant_medal(Client& client, Medal medal);
+    void award_kill(Client& killer, const Client& victim);
+    void award_hit(Client& shooter, const Client& victim, const WeaponDef& weapon, bool headshot);
+    void award_vehicle_hit(uint32_t shooter, const Vehicle& vehicle, const WeaponDef& weapon);
+    void award_vehicle_destroyed(uint32_t attacker, const Vehicle& vehicle);
+    void award_vehicle_taken(Client& driver, const Vehicle& vehicle);
+    void end_award_life(Client& client);
+    void reset_match_awards(Client& client);
+    double award_damage_factor(uint32_t attacker, const Client* victim) const;
+    void award_vehicle_regen(Vehicle& vehicle, double dt);
+    static bool has_award(const Client& client, Medal medal);
+    void send_career_sync(Client& client);
     // Pilot experience for time riding on the move (vehicles, speeders, mounts).
     void ride_xp(Client& client, double dt);
     void break_cloak(Client& client);

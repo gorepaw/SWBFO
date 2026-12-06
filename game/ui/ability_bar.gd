@@ -63,7 +63,9 @@ func _paint() -> void:
 	var ex := x0
 	var ey := top - 22 * u
 	for e: Dictionary in effects:
-		var label := "%s %ds" % [str(e.get("name", "")), ceili(float(e.get("remaining", 0.0)))]
+		# (A medal's bonus lasts the life: no time shown. awards.h award_effect_seconds.)
+		var left := float(e.get("remaining", 0.0))
+		var label := str(e.get("name", "")) if left > 86400.0 else "%s %ds" % [str(e.get("name", "")), ceili(left)]
 		var w: float = art.text_width("gamefont_tiny", label, u * 0.9) + 14 * u
 		var pill := Rect2(ex, ey, w, 18 * u)
 		var tone: Color = DEBUFF if bool(e.get("debuff", false)) else BUFF

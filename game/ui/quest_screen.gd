@@ -6,7 +6,10 @@
 #   offers a choice of rewards waits here for it: pick one, Claim Reward.
 #   A quest on a battle step can skip it (Skip Battle, confirmed): it passes,
 #   or the quest gives way to its ground version. Its Standing tab: your
-#   standing and rank with each guild faction (Jabba, the RSF, ...).
+#   standing and rank with each guild faction (Jabba, the RSF, ...). Its
+#   Statistics tab: your career, as Battlefront II's career screen shows it
+#   (battles, combat, your character's figures, and the nine Career Medals
+#   with their levels: docs/AWARDS.md).
 #   The Active and Completed lists filter by questline (All, Getting
 #   Started, Legacy, Other), and each quest wears its line's emblem
 #   (quest_lines.gd).
@@ -44,8 +47,13 @@ var player_position := Vector3.ZERO
 var combat_level := 1        # yours: quests' levels are shown against it
 var groups: Array = []       # the guild factions (SwbfoCharacterStore.get_reputation_groups())
 var reputation: Dictionary = {}  # yours (SwbfoClient.get_reputation()): "group:<id>", "rank:<id>"
+var career: Dictionary = {}      # yours (SwbfoClient.get_career()): {stats, medals}
+# Your character's figures, set by the hub UI: combat_level, experience,
+# credits, bank, faction_points, items, professions, profession_xp.
+var character_stats: Dictionary = {}
 
-var _tab := "active"         # log: "active", "completed" or "standing"
+var _tab := "active"         # log: "active", "completed", "standing" or "statistics"
+var _medal := 0              # statistics: the medal described (clicked; hovering shows another)
 var _filter := "all"         # log: the questline shown (QuestLines.FILTERS)
 var _selected := 0
 var _confirm_abandon := ""
@@ -163,6 +171,7 @@ func _paint() -> void:
 		button(Rect2(x + 148 * u, y, 160 * u, 28 * u), "Completed (%d)" % completed.size(), "tab:completed",
 				_tab == "completed")
 		button(Rect2(x + 316 * u, y, 120 * u, 28 * u), "Standing", "tab:standing", _tab == "standing")
+		button(Rect2(x + 444 * u, y, 130 * u, 28 * u), "Statistics", "tab:statistics", _tab == "statistics")
 	else:
 		text("gamefont_medium", "Missions" if offers.any(func(q: Dictionary) -> bool: return bool(q.get("mission", false)))
 				else "Work on offer", Vector2(x, y + 4 * u), "Left", TEXT)
@@ -170,6 +179,9 @@ func _paint() -> void:
 	y += 40 * u
 	if mode == "log" and _tab == "standing":
 		_paint_standing(Rect2(x, y, box.size.x - 36 * u, box.end.y - y - 18 * u))
+		return
+	if mode == "log" and _tab == "statistics":
+		_paint_statistics(Rect2(x, y, box.size.x - 36 * u, box.end.y - y - 18 * u))
 		return
 	if mode == "log":
 		# The questline filters, each line's with its emblem.
@@ -293,6 +305,115 @@ func _paint_standing(rect: Rect2) -> void:
 		y += 10 * u
 		if y > rect.end.y - 40 * u:
 			break
+
+
+# Medal levels' colors (Green, Veteran, Elite, Legendary).
+const LEVEL_COLORS := {"Green": Color(0.6, 0.66, 0.78), "Veteran": Color(0.85, 0.9, 1.0),
+		"Elite": Color(0.45, 0.85, 0.5), "Legendary": Color(1.0, 0.8, 0.35)}
+
+
+# Your career, laid out as Battlefront II's career screen: three columns of
+# figures (battles, combat, your character), then the Career Medals in its
+# two columns (five and four), each with the times earned and its level, and
+# under them what the hovered (or clicked) medal takes and gives.
+func _paint_statistics(rect: Rect2) -> void:
+	draw_rect(rect, Color(0.04, 0.06, 0.09, 0.6))
+	var stats: Dictionary = career.get("stats", {})
+	var n := func(key: String) -> int: return int(stats.get(key, 0))
+	var kills: int = n.call("kills")
+	var deaths: int = n.call("deaths")
+	var matches: int = n.call("matches")
+	var finished: int = n.call("wins") + n.call("losses") + n.call("draws")
+	var favorite := "-"
+	var most := 0
+	for key: String in stats:
+		if key.begins_with("weapon.") and int(stats[key]) > most:
+			most = int(stats[key])
+			favorite = _item_name(key.substr(7))
+	var columns := [
+		["Battles", [["Battles fought", str(matches)], ["Victories", str(n.call("wins"))],
+				["Defeats", str(n.call("losses"))], ["Draws", str(n.call("draws"))],
+				["Left early", str(n.call("left"))],
+				["Win rate", "%d%%" % roundi(100.0 * n.call("wins") / finished) if finished > 0 else "-"],
+				["Captures", str(n.call("captures"))], ["Favorite weapon", favorite]]],
+		["Combat", [["Kills", str(kills)], ["Deaths", str(deaths)],
+				["Kill/Death ratio", "%.2f" % (float(kills) / deaths) if deaths > 0 else str(kills)],
+				["Head shots", str(n.call("headshots"))], ["Vehicles destroyed", str(n.call("vehicles"))],
+				["Battle points", str(n.call("points"))], ["Killing spree", str(n.call("best_streak"))],
+				["Most points in a life", str(n.call("best_points"))]]],
+		["Character", [["Combat level", str(int(character_stats.get("combat_level", 1)))],
+				["Experience", _count(int(character_stats.get("experience", 0)))],
+				["Credits", _count(int(character_stats.get("credits", 0)))],
+				["Bank", _count(int(character_stats.get("bank", 0)))],
+				["Faction points", _count(int(character_stats.get("faction_points", 0)))],
+				["Items owned", str(int(character_stats.get("items", 0)))],
+				["Quests completed", str(completed.size())],
+				["Professions", "%d (%s XP)" % [int(character_stats.get("professions", 0)),
+						_count(int(character_stats.get("profession_xp", 0)))]]]],
+	]
+	var lh: float = art.line_height("gamefont_tiny", u) + 3 * u
+	var col_w := (rect.size.x - 24 * u) / 3.0
+	var top := rect.position.y + 10 * u
+	for c in columns.size():
+		var cx := rect.position.x + 12 * u + c * col_w
+		text("gamefont_small", str(columns[c][0]), Vector2(cx, top), "Left", ACCENT)
+		var ry := top + 24 * u
+		for row: Array in columns[c][1]:
+			text("gamefont_tiny", str(row[0]), Vector2(cx, ry), "Left", DIM)
+			text("gamefont_tiny", _fit(str(row[1]), col_w * 0.45), Vector2(cx + col_w - 16 * u, ry), "Right", TEXT)
+			ry += lh
+	var y := top + 24 * u + 8 * lh + 8 * u
+	draw_rect(Rect2(rect.position.x + 12 * u, y, rect.size.x - 24 * u, maxf(1.0, u)), Color(0.3, 0.36, 0.5, 0.6))
+	y += 10 * u
+	text("gamefont_small", "Career Medals (%d)" % n.call("medals"), Vector2(rect.position.x + 12 * u, y), "Left", ACCENT)
+	y += 26 * u
+	var medals: Array = career.get("medals", [])
+	var half := (rect.size.x - 36 * u) * 0.5
+	var row_h := 22.0 * u
+	var shown := _medal
+	for i in medals.size():
+		var m: Dictionary = medals[i]
+		var col := 0 if i < 5 else 1
+		var row := Rect2(rect.position.x + 12 * u + col * (half + 12 * u), y + (i if i < 5 else i - 5) * row_h,
+				half, row_h - 3 * u)
+		var id := "medal:%d" % i
+		if _hover == id:
+			shown = i
+		draw_rect(row, Color(0.25, 0.32, 0.45, 0.55) if i == _medal else (Color(0.18, 0.22, 0.3, 0.4)
+				if _hover == id else Color(0.1, 0.13, 0.18, 0.4)))
+		region(row, id)
+		var level := str(m.get("level", "Green"))
+		var tone: Color = LEVEL_COLORS.get(level, TEXT)
+		text("gamefont_tiny", str(m.get("name", "")), row.position + Vector2(8, 3) * u, "Left", tone)
+		text("gamefont_tiny", "x%d" % int(m.get("times", 0)), row.position + Vector2(row.size.x * 0.55, 3 * u),
+				"Right", TEXT)
+		text("gamefont_tiny", level, row.position + Vector2(row.size.x - 8 * u, 3 * u), "Right", tone)
+	if medals.is_empty():
+		return
+	# The medal described: what earns it, what it gives, how far to its next level.
+	var m: Dictionary = medals[clampi(shown, 0, medals.size() - 1)]
+	var info_y := y + 5 * row_h + 6 * u
+	var gives := ("Its award, the %s, is sold by your faction's quartermaster." % str(m.get("award", ""))
+			if bool(m.get("weapon", false)) else "")
+	var next := int(m.get("next", 0))
+	var progress := ("Earned %d times: %d more for the next level." % [int(m.get("times", 0)), next - int(m.get("times", 0))]
+			if next > 0 else "Earned %d times: Legendary." % int(m.get("times", 0)))
+	var line := "%s: %s. %s %s" % [str(m.get("name", "")), str(m.get("how", "")), gives, progress]
+	for l in _wrap("gamefont_tiny", line, rect.size.x - 24 * u):
+		if info_y > rect.end.y - lh:
+			break
+		text("gamefont_tiny", l, Vector2(rect.position.x + 12 * u, info_y), "Left", TEXT)
+		info_y += lh
+
+
+# A count with thousands separators (12,500).
+static func _count(value: int) -> String:
+	var digits := str(absi(value))
+	var out := ""
+	while digits.length() > 3:
+		out = "," + digits.right(3) + out
+		digits = digits.left(digits.length() - 3)
+	return ("-" if value < 0 else "") + digits + out
 
 
 # A standing's tier (the seven, as the quartermasters show them), the next
@@ -468,6 +589,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_scroll = 0
 		_confirm_abandon = ""
 		_picked = -1
+	elif id.begins_with("medal:"):
+		_medal = int(id.substr(6))
 	elif id.begins_with("row:"):
 		_selected = int(id.substr(4))
 		_confirm_abandon = ""

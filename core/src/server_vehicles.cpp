@@ -149,6 +149,7 @@ void GameServer::update_vehicles(double dt) {
                     }
                     if (v.dead_for >= 0) continue;
                 }
+                award_vehicle_regen(v, dt);  // a Technician's (Battlefront's Vehicle Regen)
             }
         }
         if (!driven) {
@@ -464,6 +465,7 @@ void GameServer::use_vehicle(Client& client) {
         say(std::format("{} took the {}'s {}", client.name, classes[size_t(best->cls)].label, seat.name));
         return;
     }
+    award_vehicle_taken(client, *best);  // (before it's theirs)
     best->driver = client.entity;
     best->driver_combat = client.state.combat;
     best->team = client.team;
@@ -616,6 +618,7 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     const VehicleClass& cls = classes[size_t(v.cls)];
     say(std::format("a {} was destroyed", cls.label));
     events_.push_back({net::CombatEvent::kill, attacker, v.id, 0});
+    award_vehicle_destroyed(attacker, v);
     v.dead_for = 0;
     if (v.spawn >= 0 && size_t(v.spawn) < spawn_wait_.size()) {
         spawn_wait_[size_t(v.spawn)] = conquest_->battlefield().vehicle_spawns[size_t(v.spawn)].respawn_time;

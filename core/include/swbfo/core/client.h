@@ -175,6 +175,8 @@ public:
     double quests_age() const;
     // Our experience in each profession (ProfessionSync).
     const net::ProfessionSync& professions() const { return professions_; }
+    // Our character's career: battles, kills, medals (CareerSync; awards.h Career).
+    const net::CareerSync& career() const { return career_; }
     // Stage 12: our kit, effects, datapad and bazaar page
     // (SpecialistSync), what specialists have put in the field (each
     // snapshot's), and asking to do something with them.
@@ -317,6 +319,7 @@ private:
     uint32_t last_comm_ = 0;  // the newest comm heard (QuestComm::id, this connection's)
     std::vector<net::QuestComm> new_comms_;
     net::ProfessionSync professions_;
+    net::CareerSync career_;
     net::SpecialistSync specialist_;
     net::FieldState field_;
     net::CraftingSync crafting_;

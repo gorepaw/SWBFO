@@ -11,6 +11,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
+#include "swbfo/core/awards.h"
 #include "swbfo/core/roulette.h"
 #include "swbfo/core/sabacc.h"
 #include "swbfo/core/slots.h"
@@ -757,6 +758,34 @@ godot::Array SwbfoClient::get_mission_terminals() const {
             out.push_back(entry);
         }
     }
+    return out;
+}
+
+godot::Dictionary SwbfoClient::get_career() const {
+    const core::Career career = client() ? client()->career().career : core::Career{};
+    godot::Dictionary stats;
+    for (const auto& [key, value] : career) stats[godot::String::utf8(key.c_str())] = value;
+    godot::Array medals;
+    for (const core::MedalDef& def : core::medal_defs()) {
+        const std::string id(def.id);
+        const auto it = career.find("medal." + id);
+        const int64_t times = it != career.end() ? it->second : 0;
+        const core::MedalLevel level = core::medal_level(times);
+        godot::Dictionary m;
+        m["id"] = godot::String::utf8(id.c_str());
+        m["name"] = godot::String::utf8(std::string(def.name).c_str());
+        m["award"] = godot::String::utf8(std::string(def.award).c_str());
+        m["how"] = godot::String::utf8(std::string(def.how).c_str());
+        m["need"] = int64_t(def.need);
+        m["weapon"] = def.weapon;
+        m["times"] = times;
+        m["level"] = godot::String::utf8(std::string(core::medal_level_name(level)).c_str());
+        m["next"] = size_t(level) < core::medal_level_needs.size() ? core::medal_level_needs[size_t(level)] : int64_t(0);
+        medals.push_back(m);
+    }
+    godot::Dictionary out;
+    out["stats"] = stats;
+    out["medals"] = medals;
     return out;
 }
 
@@ -2459,6 +2488,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_mission_terminals"), &SwbfoClient::get_mission_terminals);
     ClassDB::bind_method(D_METHOD("get_quests"), &SwbfoClient::get_quests);
     ClassDB::bind_method(D_METHOD("get_professions"), &SwbfoClient::get_professions);
+    ClassDB::bind_method(D_METHOD("get_career"), &SwbfoClient::get_career);
     ClassDB::bind_method(D_METHOD("get_bank"), &SwbfoClient::get_bank);
     ClassDB::bind_method(D_METHOD("service", "action", "id", "amount", "item_id"), &SwbfoClient::service);
     ClassDB::bind_method(D_METHOD("get_slot_spin"), &SwbfoClient::get_slot_spin);

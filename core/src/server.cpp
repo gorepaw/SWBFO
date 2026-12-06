@@ -974,6 +974,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         if (ack->revision == client->inventory_rev) {
             client->acked_inventory_rev = ack->revision;
         }
+    } else if (const auto* career_ack = std::get_if<net::CareerAck>(&message)) {
+        if (career_ack->revision == client->career_rev) {
+            client->acked_career_rev = career_ack->revision;
+        }
     } else if (const auto* profession_ack = std::get_if<net::ProfessionAck>(&message)) {
         if (profession_ack->revision == client->profession_rev) {
             client->acked_profession_rev = profession_ack->revision;
@@ -1570,6 +1574,14 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             say(std::format("inventory load error for {}: {}", name, error.what()));
         }
     }
+    if (store_ != nullptr && joined.character != 0) {
+        try {
+            joined.career = decode_career(store_->get_extra(joined.character, "career"));  // (Statistics)
+            joined.career_rev = 1;
+        } catch (const std::exception& error) {
+            say(std::format("career load error for {}: {}", name, error.what()));
+        }
+    }
     // Off a starship from another planet (Stage 13): at its starport.
     if (const auto arrival = arrivals_.find(name); arrival != arrivals_.end()) {
         spawn = world_.clamp(arrival->second);
@@ -2115,6 +2127,10 @@ void GameServer::step() {
             (client.crafting_sync_tick == 0 || tick_ - client.crafting_sync_tick >= 8)) {
             send_crafting_sync(client);
         }
+        if (client.career_rev != client.acked_career_rev &&
+            (client.career_sync_tick == 0 || tick_ - client.career_sync_tick >= 8)) {
+            send_career_sync(client);
+        }
         if (client.sabacc_rev != client.acked_sabacc_rev &&
             (client.sabacc_sync_tick == 0 || tick_ - client.sabacc_sync_tick >= 8)) {
             send_sabacc_sync(client);
@@ -2239,6 +2255,7 @@ void GameServer::run_match() {
             for (Client& client : clients_) {
                 client.kills = client.deaths = client.captures = 0;
                 client.weapon_kills.clear();
+                reset_match_awards(client);
                 client.battle_profession_xp.clear();
                 return_to_waiting(client);
             }
@@ -2276,6 +2293,7 @@ void GameServer::run_match() {
             for (Client& client : clients_) {
                 if (client.team == event.team && client.life == Life::alive && post.contains(client.state.position)) {
                     ++client.captures;
+                    award_progress(client, AwardCount::points, points_per_capture);
                 }
             }
             events_.push_back({event.kind == MatchEvent::captured ? net::CombatEvent::captured
@@ -2300,6 +2318,7 @@ void GameServer::run_match() {
                 ++match_captures_;
                 if (Client* carrier = find(event.entity)) {
                     ++carrier->captures;
+                    award_progress(*carrier, AwardCount::points, points_per_capture);
                 }
             }
             if (event.team >= 0 && event.team < 2) {
@@ -3157,6 +3176,7 @@ void GameServer::advance_bolts() {
         }
         if (hit_vehicle != nullptr) {
             const Vec3 at = from + (to - from) * *nearest;
+            award_vehicle_hit(bolt.owner, *hit_vehicle, def);
             damage_vehicle(*hit_vehicle, bolt_damage(def, def.bolt_life - bolt.life) * def.vehicle_factor, bolt.owner,
                            blasts, def.explosion_damage > 0);
             if (def.explosion_damage > 0 && def.explosion_outer > 0) {
@@ -3191,6 +3211,7 @@ void GameServer::advance_bolts() {
                    def.damage_type, bolt.owner, 0.0, def.shield_factor);
             give_hit_effect(def, bolt.owner, *victim);
             if (shooter != nullptr) {
+                award_hit(*shooter, *victim, def, headshot);
                 perk_hit(*shooter, bolt.weapon,
                          {victim->entity, victim, nullptr, (victim->state.position - shooter->state.position).length(),
                           headshot, victim->life != Life::alive, bolt.aimed});
@@ -3649,7 +3670,7 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
     if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || raw <= 0) {
         return;
     }
-    raw *= gunnery(attacker) * level_factor(attacker, npc.entity);
+    raw *= gunnery(attacker) * level_factor(attacker, npc.entity) * award_damage_factor(attacker, nullptr);
     raw = companion_hit(npc.entity, attacker, raw, type);  // Stage 12
     if (raw <= 0) {
         return;
@@ -3696,7 +3717,7 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
     if (victim.life != Life::alive) {
         return;
     }
-    raw *= gunnery(attacker) * level_factor(attacker, victim.entity);
+    raw *= gunnery(attacker) * level_factor(attacker, victim.entity) * award_damage_factor(attacker, &victim);
     const bool perks = !loadout_of(victim).triggered.empty();
     double amount = mitigated_damage(perks ? active_stats(victim) : victim.stats, raw, type);
     if (amount <= 0) {
@@ -3775,11 +3796,13 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
     perk_life_ended(victim);
     victim.respawn_tick = tick_ + uint32_t(std::lround(config_.respawn_delay * config_.tick_rate));
     ++victim.deaths;
+    end_award_life(victim);  // its medals' progress and bonuses (they go with its effects)
     events_.push_back({net::CombatEvent::kill, attacker, victim.entity, 0});
     specialist_kill(victim.entity, attacker, false);  // Stage 12
     Client* killer = attacker != 0 ? find(attacker) : nullptr;
     if (killer != nullptr && killer != &victim) {
         ++killer->kills;
+        award_kill(*killer, victim);
         if (conquest_ && killer->state.vehicle < 0) {
             if (const WeaponDef* w = weapon_in_slot(loadout_of(*killer), killer->state.combat.weapon)) {
                 ++killer->weapon_kills[w->name];
@@ -3961,6 +3984,12 @@ PlayerResult GameServer::player_result(const Client& client) {
         out.primary_weapon = primary->name;
     }
     out.weapon_kills = client.weapon_kills;
+    out.headshots = client.headshots;
+    out.vehicles_destroyed = client.vehicles_destroyed;
+    out.points = client.points;
+    out.best_life_points = client.best_life_points;
+    out.best_streak = client.best_streak;
+    out.medals = client.medals;
     return out;
 }
 

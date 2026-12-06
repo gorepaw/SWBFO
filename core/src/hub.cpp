@@ -1253,6 +1253,12 @@ void Hub::start_battle(const QueueKey& key) {
         server_.award_profession_xp(player.name, player.profession_xp, reward.xp);
         server_.apply_match_ammo_consumption(player.name, player.remaining_std_ammo, player.remaining_hvy_ammo);
         server_.apply_match_inspiration(player.name, player.inspiration);
+        // Their career (Statistics): the battle's figures and medals.
+        const CareerMatch::Outcome career_outcome = outcome == "Victory"  ? CareerMatch::victory
+                                                    : outcome == "Defeat" ? CareerMatch::defeat
+                                                    : outcome == "Draw"   ? CareerMatch::draw
+                                                                          : CareerMatch::left;
+        server_.record_career(player.name, career_match(player, career_outcome));
         const auto count = [](int n, const char* one, const char* many) {
             return std::format("{} {}", n, n == 1 ? one : many);
         };

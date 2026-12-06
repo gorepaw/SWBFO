@@ -49,6 +49,8 @@ enum class Type : uint8_t {
     sabacc_sync,
     sabacc_ack,
     bug_report,
+    career_sync,
+    career_ack,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -1738,6 +1740,22 @@ struct Encoder {
         out.put_long_string(m.text);
         out.put_long_string(m.context);
     }
+    void operator()(const CareerSync& m) {
+        out.put(uint8_t(Type::career_sync));
+        out.put(m.revision);
+        const size_t count = std::min<size_t>(m.career.size(), 1024);
+        out.put(uint16_t(count));
+        size_t n = 0;
+        for (const auto& [key, value] : m.career) {
+            if (n++ == count) break;
+            out.put_string(key);
+            out.put(value);
+        }
+    }
+    void operator()(const CareerAck& m) {
+        out.put(uint8_t(Type::career_ack));
+        out.put(m.revision);
+    }
     void operator()(const PackedSnapshot& m) {
         out.put(uint8_t(Type::packed_snapshot));
         out.put(m.tick);
@@ -2580,6 +2598,21 @@ Message decode(std::span<const uint8_t> packet) {
     }
     case Type::sabacc_ack:
         message = SabaccAck{in.get<uint32_t>()};
+        break;
+    case Type::career_sync: {
+        CareerSync m;
+        m.revision = in.get<uint32_t>();
+        const size_t count = in.get<uint16_t>();
+        if (count > 1024) throw PacketError("too many career entries");
+        for (size_t i = 0; i < count; ++i) {
+            std::string key = in.get_string();
+            m.career[std::move(key)] = in.get<int64_t>();
+        }
+        message = std::move(m);
+        break;
+    }
+    case Type::career_ack:
+        message = CareerAck{in.get<uint32_t>()};
         break;
     case Type::bug_report: {
         BugReportSend m;

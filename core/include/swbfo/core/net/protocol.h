@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 84;
+inline constexpr uint16_t protocol_version = 85;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -953,6 +953,21 @@ struct BugReportSend {
     std::string context;
 };
 
+// Server -> client, repeated until acknowledged: the character's career
+// (awards.h Career: battles, kills, medals...), for the Quest Log's
+// Statistics tab. Sent by a server that keeps characters (the hub's).
+struct CareerSync {
+    uint32_t revision = 0;
+    std::map<std::string, int64_t> career;
+
+    friend bool operator==(const CareerSync&, const CareerSync&) = default;
+};
+
+// Client -> server: acknowledges CareerSync `revision`.
+struct CareerAck {
+    uint32_t revision = 0;
+};
+
 struct PackedSnapshot {
     uint32_t tick = 0;      // the packed snapshot's server tick
     uint32_t baseline = 0;  // the dictionary's server tick; 0: none
@@ -965,7 +980,7 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              QuestSync, QuestAck, QuestRequest, ProfessionSync, ProfessionAck, CraftingSync,
                              CraftingAck, GatherRequest, CraftRequest, ServiceRequest, SpecialistRequest,
                              SpecialistSync, SpecialistAck, PackedSnapshot, ChatSend, ChatSync, ChatAck, SabaccSync,
-                             SabaccAck, BugReportSend>;
+                             SabaccAck, BugReportSend, CareerSync, CareerAck>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

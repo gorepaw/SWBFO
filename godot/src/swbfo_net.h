@@ -208,6 +208,11 @@ public:
     godot::Dictionary get_quests() const;
     // Our experience in each profession we have any in: [{id, xp}].
     godot::Array get_professions() const;
+    // Our character's career (the Quest Log's Statistics): {"stats": {key:
+    // count} (awards.h Career's keys), "medals": [{id, name, award, how,
+    // need, weapon, times, level, next}] in Battlefront II's order (next: the
+    // times the next level takes; 0 at Legendary)}.
+    godot::Dictionary get_career() const;
     // Outside a match: the world's vehicle classes (game/vehicles/, an OS
     // path), as the server has them; call before start().
     godot::Error set_world_vehicles(const godot::String& dir);

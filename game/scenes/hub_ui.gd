@@ -705,6 +705,7 @@ func toggle_quest_log(client: Object) -> bool:
 		return false
 	close_all_screens()
 	_sync_quests(client)
+	_sync_statistics(client)
 	_quest_screen.open_log()
 	_report_opened(client, "log")
 	return true
@@ -1218,6 +1219,28 @@ func at_mission_terminal(client: Object) -> Dictionary:
 	return best
 
 
+# Your career and character's figures into the quest log's Statistics tab
+# (twice a second at most while it's open: the inventory is counted).
+var _statistics_at := -1000000
+func _sync_statistics(client: Object) -> void:
+	var now := Time.get_ticks_msec()
+	if _quest_screen == null or (_quest_screen.visible and now - _statistics_at < 500):
+		return
+	_statistics_at = now
+	_quest_screen.career = client.get_career()
+	var status: Dictionary = client.get_player_status()
+	var profession_xp := 0
+	var professions: Array = client.get_professions()
+	for p: Dictionary in professions:
+		profession_xp += int(p.get("xp", 0))
+	_quest_screen.character_stats = {
+		"combat_level": int(status.get("combat_level", 1)), "experience": int(status.get("experience", 0)),
+		"credits": int(status.get("credits", 0)), "faction_points": int(status.get("faction_points", 0)),
+		"bank": int(client.get_bank().get("credits", 0)), "items": client.get_inventory().size(),
+		"professions": professions.size(), "profession_xp": profession_xp,
+	}
+
+
 # The quest journal into the quest screen; tracks a quest that's new, or
 # the first when the tracked one is gone.
 func _sync_quests(client: Object) -> Dictionary:
@@ -1240,6 +1263,8 @@ func _sync_quests(client: Object) -> Dictionary:
 		_quest_screen.tracked = _tracked
 		_quest_screen.player_position = client.get_presented()["position"]
 		_quest_screen.combat_level = int(client.get_player_status().get("combat_level", 1))
+		if _quest_screen.visible and _quest_screen.mode == "log":
+			_sync_statistics(client)
 		if _quest_screen.visible and _quest_screen.mode == "offers":
 			if _quest_screen.waiting and int(quests.get("offer_serial", 0)) != _offer_serial:
 				_quest_screen.waiting = false

@@ -509,6 +509,13 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         }
         return;
     }
+    if (const auto* sync = std::get_if<net::CareerSync>(&message)) {
+        if (status_ == Status::connected) {
+            if (sync->revision >= career_.revision) career_ = *sync;
+            link_.send(config_.server, net::encode(net::CareerAck{sync->revision}));
+        }
+        return;
+    }
     if (const auto* sync = std::get_if<net::ProfessionSync>(&message)) {
         if (status_ == Status::connected) {
             if (sync->revision >= professions_.revision) {
