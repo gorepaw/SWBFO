@@ -145,13 +145,17 @@ StaticMesh parse_static_mesh(std::span<const uint8_t> bytes) {
     return mesh;
 }
 
-std::string lod_highest_detail(std::span<const uint8_t> bytes) {
+namespace {
+
+// The mesh a LOD file lists with the highest index (`highest`) or the lowest.
+std::string lod_detail(std::span<const uint8_t> bytes, bool highest) {
     const IffNode root = parse_iff_root(bytes);
     if (root.tag != "DTLA") {
         throw std::runtime_error("not a LOD file (" + root.tag + ")");
     }
     std::string best;
-    int32_t best_index = -1;
+    bool found = false;
+    int32_t best_index = 0;
     for (const IffNode& version : root.children) {
         const IffNode* data = version.child("DATA");
         if (!data) {
@@ -161,7 +165,8 @@ std::string lod_highest_detail(std::span<const uint8_t> bytes) {
         for (const IffNode* chld : data->children_with("CHLD")) {
             IffReader reader(chld->data);
             const int32_t index = reader.i32();
-            if (index > best_index) {
+            if (!found || (highest ? index > best_index : index < best_index)) {
+                found = true;
                 best_index = index;
                 best = reader.cstring();
             }
@@ -171,6 +176,16 @@ std::string lod_highest_detail(std::span<const uint8_t> bytes) {
         throw std::runtime_error("LOD file lists no meshes");
     }
     return best;
+}
+
+} // namespace
+
+std::string lod_highest_detail(std::span<const uint8_t> bytes) {
+    return lod_detail(bytes, true);
+}
+
+std::string lod_lowest_detail(std::span<const uint8_t> bytes) {
+    return lod_detail(bytes, false);
 }
 
 } // namespace swbfo::swg

@@ -526,7 +526,7 @@ std::vector<NavGrid::Node> NavGrid::ways_from(Vec3 p, double reach, uint32_t exc
     return out;
 }
 
-bool NavGrid::leads_back(Vec3 from, Vec3 landing) const {
+bool NavGrid::leads_back(Vec3 from, Vec3 landing, size_t most) const {
     const Node up = under(from), down = under(landing);
     if (up < 0 || down < 0 || (flags(up) & pocket_bit)) {
         return true;  // nothing to go by; or in a pocket already: anywhere in it
@@ -557,8 +557,8 @@ bool NavGrid::leads_back(Vec3 from, Vec3 landing) const {
         return true;  // nothing to go by
     }
     bool shut_in = false;
-    route(landing, back, &shut_in);
-    if (!shut_in) {
+    route(landing, back, &shut_in, most);
+    if (!shut_in && most == 0) {  // (cut short, it may only have looked too little)
         leads_back_.emplace(key, true);
     }
     return !shut_in;
@@ -568,7 +568,7 @@ std::vector<Vec3> NavGrid::find_path(Vec3 from, Vec3 to) const {
     return route(from, to, nullptr);
 }
 
-std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in) const {
+std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in, size_t most) const {
     // Where it stands on the grid: the surface under it, or, off the grid
     // (pushed under a root, say), the nearest it can walk straight onto.
     Node start = under(from);
@@ -745,16 +745,18 @@ std::vector<Vec3> NavGrid::route(Vec3 from, Vec3 to, bool* shut_in) const {
         return result;
     };
 
-    Search found = search(start, to_goal, false, settings_.max_expansions);
+    Search found = search(start, to_goal, false, most > 0 ? most : settings_.max_expansions);
     if (shut_in != nullptr) {
         // All it saw, closed under walking on, without the goal: a pocket
         // (any way out of it leads into it).
         *shut_in = !found.reached && found.exhausted;
-        for (const size_t index : built_indices_) {
-            Tile* t = tiles_[index].get();
-            for (size_t n = 0; t != nullptr && n < t->visit.size(); ++n) {
-                if (t->visit[n] == found.stamp && t->closed[n]) {
-                    t->flags[n] |= pocket_bit;
+        if (*shut_in) {
+            for (const size_t index : built_indices_) {
+                Tile* t = tiles_[index].get();
+                for (size_t n = 0; t != nullptr && n < t->visit.size(); ++n) {
+                    if (t->visit[n] == found.stamp && t->closed[n]) {
+                        t->flags[n] |= pocket_bit;
+                    }
                 }
             }
         }

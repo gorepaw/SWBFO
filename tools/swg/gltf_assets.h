@@ -88,5 +88,8 @@ private:
 // a redirect (APT) to one of those.
 // Throws std::runtime_error for other appearance types.
 StaticMesh load_static_appearance(TreLibrary& library, const std::string& path);
+// The same, but each level of detail list's lowest-detail mesh: an
+// appearance's shape in the fewest triangles (a stand-in for collision).
+StaticMesh load_lowest_detail_appearance(TreLibrary& library, const std::string& path);
 
 } // namespace swbfo::swg

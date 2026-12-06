@@ -35,5 +35,7 @@ StaticMesh parse_static_mesh(std::span<const uint8_t> bytes);
 // Path of the highest-detail mesh in a .lod file (DTLA), relative to the
 // "appearance/" directory as stored (e.g. "mesh/foo_l0.msh").
 std::string lod_highest_detail(std::span<const uint8_t> bytes);
+// And of its lowest-detail mesh (the one drawn from farthest).
+std::string lod_lowest_detail(std::span<const uint8_t> bytes);
 
 } // namespace swbfo::swg

@@ -218,7 +218,7 @@ void append_transformed(StaticMesh&& mesh, const Mat4& transform, StaticMesh& ou
     }
 }
 
-StaticMesh load_appearance(TreLibrary& library, const std::string& path, int depth) {
+StaticMesh load_appearance(TreLibrary& library, const std::string& path, int depth, bool lowest) {
     if (depth > 8) {
         throw std::runtime_error(path + ": appearances nested too deeply");
     }
@@ -231,13 +231,15 @@ StaticMesh load_appearance(TreLibrary& library, const std::string& path, int dep
         // Redirect: FORM APT -> 0000 -> NAME (full path of another appearance).
         for (const IffNode& version : root.children) {
             if (const IffNode* name = version.form ? version.child("NAME") : nullptr) {
-                return load_appearance(library, normalize_path(IffReader(name->data).cstring()), depth + 1);
+                return load_appearance(library, normalize_path(IffReader(name->data).cstring()), depth + 1, lowest);
             }
         }
         throw std::runtime_error(path + ": redirect has no NAME");
     }
     if (root.tag == "DTLA") {
-        return load_appearance(library, "appearance/" + lod_highest_detail(bytes), depth + 1);
+        return load_appearance(library,
+                               "appearance/" + (lowest ? lod_lowest_detail(bytes) : lod_highest_detail(bytes)),
+                               depth + 1, lowest);
     }
     if (root.tag == "CMPA") {
         // Component appearance: PART chunks, each a child appearance path
@@ -256,7 +258,7 @@ StaticMesh load_appearance(TreLibrary& library, const std::string& path, int dep
                         transform.at(row, column) = r.f32();
                     }
                 }
-                append_transformed(load_appearance(library, "appearance/" + child, depth + 1), transform, combined);
+                append_transformed(load_appearance(library, "appearance/" + child, depth + 1, lowest), transform, combined);
             }
         }
         return combined;
@@ -267,7 +269,11 @@ StaticMesh load_appearance(TreLibrary& library, const std::string& path, int dep
 } // namespace
 
 StaticMesh load_static_appearance(TreLibrary& library, const std::string& path) {
-    return load_appearance(library, normalize_path(path), 0);
+    return load_appearance(library, normalize_path(path), 0, false);
+}
+
+StaticMesh load_lowest_detail_appearance(TreLibrary& library, const std::string& path) {
+    return load_appearance(library, normalize_path(path), 0, true);
 }
 
 } // namespace swbfo::swg

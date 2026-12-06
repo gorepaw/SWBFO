@@ -42,6 +42,11 @@ struct Model {
     bool creature = false;  // a skeletal appearance: a person's export, standing idle
     bool particles = false;  // a particle effect (.prt): its description, not a model
     AppearanceCollision collision;  // glTF space
+    // A prop Galaxies gave no collision extent (a harvester's pipes, a junk
+    // pile, a tent): its lowest-detail drawn mesh, as solids facing as drawn.
+    // Collides where it's placed outdoors; furniture in a building's rooms
+    // stays walked through.
+    std::vector<std::array<Vec3, 3>> stand_in;
     std::vector<std::array<Vec3, 3>> rooms;  // a building's rooms' walked floors (every cell but the outside)
     std::vector<std::array<Vec3, 3>> drawn_rooms;  // and their drawn floors
     std::vector<std::array<Vec3, 3>> outside;        // its outside's walked floor
@@ -606,6 +611,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     std::vector<std::vector<std::array<Vec3, 3>>> outsides(areas.size());
     std::vector<std::vector<std::array<Vec3, 3>>> drawn_outsides(areas.size());
     size_t placed_count = 0, furniture = 0, doors = 0;
+    size_t stood_in = 0;  // props placed outdoors colliding as drawn (Model::stand_in)
     // Galaxies' door styles: each one's door, how far it slides and how fast.
     struct DoorStyle {
         std::string appearance;
@@ -686,6 +692,26 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     gltf.scene_nodes = {0};
                     gltf.write(out_dir / (name + ".gltf"));
                     model.collision = collisions.load(source);
+                    if (model.collision.solids.empty()) {
+                        // Nothing to stop anyone (its extent none, or only a
+                        // sphere bounding it): what it looks like, then, up
+                        // to over a body's head (so a tent's canopy or a
+                        // beam overhead isn't a roof a hub puts people on).
+                        // Drawn as Galaxies' collision meshes turn
+                        // (counter-clockwise from outside), so into glTF
+                        // space as they go.
+                        constexpr float overhead = 2.0f;  // m over its foot
+                        for (const StaticMesh::Part& part : load_lowest_detail_appearance(library, source).parts) {
+                            for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+                                const Vec3 a = to_gltf(part.positions[part.indices[i]]);
+                                const Vec3 b = to_gltf(part.positions[part.indices[i + 1]]);
+                                const Vec3 c = to_gltf(part.positions[part.indices[i + 2]]);
+                                if (std::min({a.y, b.y, c.y}) < overhead && length(cross(b - a, c - a)) > 1e-8) {
+                                    model.stand_in.push_back({a, c, b});
+                                }
+                            }
+                        }
+                    }
                 }
                 model.file = out_name + "/" + stem_of(source) + ".gltf";
                 // Signed volume of the solids: positive when they face
@@ -694,10 +720,13 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                 for (const auto& t : model.collision.solids) {
                     volume += dot(t[0], cross(t[1], t[2])) / 6.0;
                 }
-                log << std::format("  {} {}: {} solid ({:.1f} m3), {} floor, {} wall triangles{}\n",
+                log << std::format("  {} {}: {} solid ({:.1f} m3), {} floor, {} wall triangles{}{}\n",
                                    building ? "building" : "model", source, model.collision.solids.size(), volume,
                                    model.collision.floors.size(), model.collision.walls.size(),
-                                   building ? std::format(", {} doors", model.doors.size()) : "");
+                                   building ? std::format(", {} doors", model.doors.size()) : "",
+                                   model.stand_in.empty()
+                                       ? ""
+                                       : std::format(", {} drawn triangles standing in", model.stand_in.size()));
             } catch (const std::exception& error) {
                 log << std::format("  {}: {}\n", source, error.what());
             }
@@ -808,10 +837,15 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                p.basis[7], p.basis[8]);
         ++placed_count;
         placed_looks.insert(look_key(node.template_name));
-        for (const auto* list : {&model.collision.solids, &model.collision.floors, &model.collision.walls}) {
+        static const std::vector<std::array<Vec3, 3>> none;
+        for (const auto* list : {&model.collision.solids, &model.collision.floors, &model.collision.walls,
+                                 inside < 0 ? &model.stand_in : &none}) {
             for (const auto& t : *list) {
                 collision.triangles.push_back({to_core(p.apply(t[0])), to_core(p.apply(t[1])), to_core(p.apply(t[2]))});
             }
+        }
+        if (inside < 0 && !model.stand_in.empty()) {
+            ++stood_in;
         }
         for (const auto& t : model.rooms) {
             rooms[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
@@ -983,9 +1017,9 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     if (!patches.empty()) {
         core::save_terrain_hole_patches(patches, city.bake.string() + ".holes");
     }
-    log << std::format("placed {} objects ({} inside buildings, {} doors, {} models) in {} town(s) in {}; {} collision "
-                       "triangles; {} lifts; terrain holes over the rooms{}\n",
-                       placed_count, furniture, doors, models.size(), areas.size(), out_dir.string(),
+    log << std::format("placed {} objects ({} inside buildings, {} doors, {} models, {} colliding as drawn) in {} "
+                       "town(s) in {}; {} collision triangles; {} lifts; terrain holes over the rooms{}\n",
+                       placed_count, furniture, doors, models.size(), stood_in, areas.size(), out_dir.string(),
                        collision.triangles.size(), lifts.size(),
                        holes_text.empty() ? std::string(": none") : holes_text);
     for (const auto& [why, count] : skipped) {

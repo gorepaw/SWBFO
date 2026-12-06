@@ -317,6 +317,7 @@ private:
     void add_people();
     void walk_people();
     std::optional<Vec3> wander_point(size_t crowd);
+    std::optional<Vec3> ground_point(size_t crowd);
     static bool offers(const HubBattlefield& bf, const QueueKey& key);
     void record_telemetry(const Battle& battle, const MatchResult& result);
     void choose_next(const QueueKey& key);
@@ -345,6 +346,8 @@ private:
     std::string last_battlefield_;
     std::map<std::string, std::weak_ptr<const World>> worlds_;  // battlefield id -> loaded world
     std::unique_ptr<NavGrid> streets_;  // where the hub's people walk
+    // Each crowd's somewhere on its ground that wander_point searches toward.
+    std::vector<std::optional<Vec3>> crowd_streets_;
     std::unique_ptr<WorldPopulation> population_;
     std::vector<Walker> walkers_;
     size_t standing_ = 0;

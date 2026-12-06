@@ -844,12 +844,35 @@ void Hub::add_people() {
     }
 }
 
-// Somewhere in the crowd's area to walk to: on the ground (not a roof),
-// where a soldier could stand.
+// Somewhere in the crowd's area to walk to: on the ground, and on its
+// streets, not shut in a prop (the ground inside a harvester's skirt is open
+// to the grid, but no one gets in: one put there would stand in it).
 std::optional<Vec3> Hub::wander_point(size_t crowd_index) {
     if (crowd_index >= config_.crowds.size()) {
         return std::nullopt;
     }
+    // Shut in: a search from it toward somewhere else on the crowd's ground
+    // (found once) sees all it can reach in a few surfaces. Only small
+    // pockets are looked for, so it's cheap, and a far or unreachable
+    // somewhere else is no matter: the streets lead on past the budget.
+    constexpr size_t pocket_surfaces = 300;  // 75 m2 of the grid's half-meter cells: a prop's, not a room's
+    crowd_streets_.resize(config_.crowds.size());
+    std::optional<Vec3>& toward = crowd_streets_[crowd_index];
+    if (!toward) {
+        toward = ground_point(crowd_index);
+    }
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        const std::optional<Vec3> p = ground_point(crowd_index);
+        if (!p || !toward || streets_->leads_back(*toward, *p, pocket_surfaces)) {
+            return p;
+        }
+    }
+    return std::nullopt;
+}
+
+// Somewhere in the crowd's area on the ground (not a roof), where a soldier
+// could stand.
+std::optional<Vec3> Hub::ground_point(size_t crowd_index) {
     const HubCrowd& crowd = config_.crowds[crowd_index];
     const MoveParams params;
     std::uniform_real_distribution<double> unit(0, 1);

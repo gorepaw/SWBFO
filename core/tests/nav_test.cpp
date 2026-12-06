@@ -511,6 +511,9 @@ void test_pit() {
     CHECK(!grid.leads_back(deck, {-60, 0, 50}));
     CHECK(!grid.leads_back(deck, {-66, 0, 47}));
     CHECK(grid.leads_back({-45, 4, 54.5}, {-45, 0, 57}));
+    // And the ground that way back went over isn't taken for a pocket after.
+    CHECK(grid.leads_back({-45, 4, 54.5}, {-42, 0, 58}));
+    CHECK(grid.leads_back({-45, 4, 54.5}, {-35, 0, 57}));
     CHECK(grid.leads_back(inside, {-60, 0, 48}));
 }
 

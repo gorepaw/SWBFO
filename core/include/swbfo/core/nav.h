@@ -85,7 +85,10 @@ public:
     // Whether a soldier with feet at `from` who drops to `landing` can walk
     // back from there (off a walkway onto Kamino's pod roofs, no way up from
     // them: no). Remembered: a pocket once found is known in all of it.
-    bool leads_back(Vec3 from, Vec3 landing) const;
+    // With `most`, looking at no more than that many surfaces: a pocket is
+    // smaller, so somewhere that leads on past them leads back (cheap where
+    // `from` is far, or out of reach: only small pockets are found).
+    bool leads_back(Vec3 from, Vec3 landing, size_t most = 0) const;
     // Forgets what it worked out over the area (x, z; and a little around
     // it), and every pocket and climb it found anywhere: something there
     // changed (was destroyed, or stands again). Worked out again as needed.
@@ -138,8 +141,9 @@ private:
     // `except` saw (0: any).
     std::vector<Node> ways_from(Vec3 p, double reach, uint32_t except) const;
     // find_path; with `shut_in`, only whether its first search saw all it
-    // could reach without getting there (marking all that a pocket).
-    std::vector<Vec3> route(Vec3 from, Vec3 to, bool* shut_in) const;
+    // could reach without getting there (marking all that a pocket), in at
+    // most `most` surfaces (0: Settings::max_expansions).
+    std::vector<Vec3> route(Vec3 from, Vec3 to, bool* shut_in, size_t most = 0) const;
 
     const World& world_;
     MoveParams move_;
