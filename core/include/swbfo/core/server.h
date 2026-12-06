@@ -613,6 +613,14 @@ private:
         ResourceCategory extract_category = ResourceCategory::mineral;
         bool has_extracted = false;
         Vec3 last_extract_site;         // where the last one finished
+        // What they did last that the characters near them see
+        // (net::FieldAction): its id, what or where at, until when it shows
+        // (one under way shows while it lasts), and a count of them.
+        std::string action;
+        uint32_t action_target = 0;
+        Vec3 action_at;
+        double action_until = -1;
+        uint8_t action_serial = 0;
         int64_t bank_credits = 0;
         std::vector<ItemInstance> bank_items;  // ids are the bank's own
         uint64_t next_bank_id = 1;
@@ -1005,6 +1013,10 @@ private:
     void refresh_abilities(Client& client);
     void refresh_effect_gear(Client& client);
     bool use_ability(Client& client, const AbilityDef& ability, uint32_t target, Vec3 at);
+    // Shows `client` doing `action` (net::FieldAction) to those near them.
+    void show_action(Client& client, std::string action, uint32_t target, Vec3 at);
+    // What `client` is seen doing now, if anything.
+    std::optional<net::FieldAction> field_action(const Client& client) const;
     void finish_channel(Client& client);
     // A wreck mission's salvaging done: its haul, and the mission complete.
     void finish_wreck(Client& client, uint64_t job);

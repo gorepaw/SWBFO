@@ -569,6 +569,10 @@ void apply_slice(Gear& gear, const SliceDef& slice);
 // they play: into matches with the loadout, where a death doesn't end it; in
 // the open world, a death does.
 inline constexpr double performance_radius = 14;
+// How long an action that's over at once (an ability used, an item crafted)
+// shows to those near (net::FieldAction), s, and how near they must be, m.
+inline constexpr double action_show_seconds = 2.0;
+inline constexpr double action_view_radius = 120.0;
 inline constexpr double band_radius = 10;
 inline constexpr double performance_pulse = 5;          // seconds between pulses
 inline constexpr double inspiration_per_second = 12;    // 5 minutes watched: an hour

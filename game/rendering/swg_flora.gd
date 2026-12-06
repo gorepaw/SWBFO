@@ -1,0 +1,277 @@
+# Galaxies' procedural ground cover around the player: trees and rocks
+# (collidable), bushes and ferns (non-collidable), grass (radial) and the far
+# cards (far radial), as the planet's terrain file grows them
+# (swgtool export-flora: <bake>.flora, <bake>.flora.json, <bake>_flora/).
+#
+# Each kind is placed as Galaxies places it, on a grid of tiles of its size:
+# a tile takes the flora its sample has (the layers'), and grows one of its
+# family's children (by weight) with the family's density for a chance,
+# somewhere in the tile, turned and scaled at random. The randomness comes from
+# the tile's coordinates, so every client grows the same planet. ASSUMPTION:
+# Galaxies' own generator and seeds aren't known; the placement is this one.
+# Drawn in blocks of tiles around the player (a MultiMesh per model a block),
+# built a few a frame as the player moves.
+class_name SwgFlora
+extends Node3D
+
+const KIND_COLLIDABLE := 0
+const KIND_NON_COLLIDABLE := 1
+const KIND_RADIAL := 2
+const KIND_FAR_RADIAL := 3
+# Per kind: block size (meters), how far it's drawn (past Galaxies' 128 m for
+# trees: our view reaches further), and a fade at the end.
+const BLOCK := [96.0, 48.0, 16.0, 252.0]
+const REACH := [260.0, 70.0, 32.0, 700.0]
+const NEAR := [0.0, 0.0, 0.0, 105.0]
+const BUILDS_PER_FRAME := 3
+
+var _samples := 0
+var _spacing := 4.0
+var _origin := Vector2.ZERO   # Galaxies x, z of sample (0, 0)
+var _data := PackedByteArray()
+var _kinds: Array = []         # the JSON's kinds
+var _dir := ""
+var _terrain: Object
+var _models := {}              # glTF file -> Mesh (null: failed)
+var _cards := {}               # texture file -> Mesh (crossed cards)
+var _blocks := {}              # Vector3i(kind, bx, bz) -> Node3D
+var _wanted: Array[Vector3i] = []
+var _last_focus := Vector2(INF, INF)
+
+
+# False if the planet has no flora exported (an older export).
+func setup(bake: String, terrain: Object) -> bool:
+	if not bake.is_absolute_path():
+		bake = "res://" + bake  # (the session's are relative to the project)
+	var meta: Variant = JSON.parse_string(FileAccess.get_file_as_string(bake + ".flora.json"))
+	if not meta is Dictionary or terrain == null:
+		return false
+	_data = FileAccess.get_file_as_bytes(bake + ".flora")
+	_samples = int(terrain.get_samples())
+	_spacing = float(terrain.get_spacing())
+	_origin = terrain.get_origin()
+	if _data.size() != _samples * _samples * 4 or int(meta.get("samples", 0)) != _samples:
+		printerr("flora doesn't match the terrain's bake: export it again (swgtool export-flora)")
+		return false
+	_kinds = meta["kinds"]
+	_dir = bake.get_base_dir() + "/" + str(meta["dir"])
+	_terrain = terrain
+	return true
+
+
+func block_count() -> int:
+	return _blocks.size()
+
+
+func update_focus(focus: Vector3) -> void:
+	if _kinds.is_empty():
+		return
+	# Galaxies x is the game's mirrored.
+	var at := Vector2(-focus.x, focus.z)
+	if at.distance_to(_last_focus) > 8.0:
+		_last_focus = at
+		_plan(at)
+	var built := 0
+	while built < BUILDS_PER_FRAME and not _wanted.is_empty():
+		var key: Vector3i = _wanted.pop_back()
+		if not _blocks.has(key):
+			_blocks[key] = _build_block(key)
+			built += 1
+
+
+# Which blocks each kind wants around `at` (nearest built first); the rest go.
+func _plan(at: Vector2) -> void:
+	var keep := {}
+	var wanted: Array = []
+	for kind in 4:
+		if kind >= _kinds.size() or (_kinds[kind]["entries"] as Array).is_empty():
+			continue
+		var size: float = BLOCK[kind]
+		var reach: float = REACH[kind]
+		var near: float = NEAR[kind]
+		var b0 := Vector2i(floori((at.x - reach) / size), floori((at.y - reach) / size))
+		var b1 := Vector2i(floori((at.x + reach) / size), floori((at.y + reach) / size))
+		for bz in range(b0.y, b1.y + 1):
+			for bx in range(b0.x, b1.x + 1):
+				var lo := Vector2(bx, bz) * size
+				var nearest := Vector2(clampf(at.x, lo.x, lo.x + size), clampf(at.y, lo.y, lo.y + size))
+				var farthest := maxf(absf(at.x - (lo.x + size * 0.5)), absf(at.y - (lo.y + size * 0.5))) + size * 0.71
+				if nearest.distance_to(at) > reach or farthest < near:
+					continue
+				var key := Vector3i(kind, bx, bz)
+				keep[key] = true
+				if not _blocks.has(key):
+					wanted.append([nearest.distance_to(at), key])
+	for key: Vector3i in _blocks.keys():
+		if not keep.has(key):
+			var node: Node3D = _blocks[key]
+			if node != null:
+				node.queue_free()
+			_blocks.erase(key)
+	wanted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	_wanted.clear()
+	for w: Array in wanted:
+		_wanted.append(w[1])
+
+
+# The flora entry (an index into the kind's entries) at a Galaxies x, z; -1 none.
+func _entry_at(kind: int, x: float, z: float) -> int:
+	var c := roundi((x - _origin.x) / _spacing)
+	var r := roundi((z - _origin.y) / _spacing)
+	if c < 0 or r < 0 or c >= _samples or r >= _samples:
+		return -1
+	var value := _data[(r * _samples + c) * 4 + kind]
+	return -1 if value == 255 else value
+
+
+func _build_block(key: Vector3i) -> Node3D:
+	var kind := key.x
+	var info: Dictionary = _kinds[kind]
+	var entries: Array = info["entries"]
+	var tile := maxf(0.5, float(info["tile_size"]))
+	var size: float = BLOCK[kind]
+	var lo := Vector2(key.y, key.z) * size
+	var t0 := Vector2i(ceili(lo.x / tile - 0.5), ceili(lo.y / tile - 0.5))
+	var t1 := Vector2i(ceili((lo.x + size) / tile - 0.5) - 1, ceili((lo.y + size) / tile - 0.5) - 1)
+	var seed := int(info.get("seed", 0)) + kind * 7919
+	var placed := {}  # mesh key -> Array[Transform3D]
+	for tz in range(t0.y, t1.y + 1):
+		for tx in range(t0.x, t1.x + 1):
+			var cx := (tx + 0.5) * tile
+			var cz := (tz + 0.5) * tile
+			var e := _entry_at(kind, cx, cz)
+			if e < 0 or e >= entries.size():
+				continue
+			var entry: Dictionary = entries[e]
+			if bool(entry.get("floats", false)):
+				continue  # (on water: its surface's height isn't kept here)
+			if _rand(tx, tz, seed, 0) >= float(entry["density"]):
+				continue
+			var children: Array = entry["children"]
+			if children.is_empty():
+				continue
+			var child: Dictionary = _pick(children, _rand(tx, tz, seed, 1))
+			var x := cx + (_rand(tx, tz, seed, 2) - 0.5) * tile * 0.9
+			var z := cz + (_rand(tx, tz, seed, 3) - 0.5) * tile * 0.9
+			var game := Vector3(-x, 0.0, z)
+			game.y = float(_terrain.height_at(game.x, game.z))
+			var yaw := _rand(tx, tz, seed, 4) * TAU
+			var basis := Basis(Vector3.UP, yaw)
+			var mesh_key := ""
+			if kind <= KIND_NON_COLLIDABLE:
+				mesh_key = str(child["model"])
+				var s := lerpf(float(child["min_scale"]), float(child["max_scale"]), _rand(tx, tz, seed, 5))
+				basis = basis.scaled(Vector3.ONE * s)
+			else:
+				mesh_key = str(child["texture"])
+				var w := lerpf(float(child["min_size"]), float(child["max_size"]), _rand(tx, tz, seed, 5))
+				var h := w * float(child.get("aspect", 1.0))
+				basis = basis.scaled(Vector3(w, h, w))
+			if not placed.has(mesh_key):
+				placed[mesh_key] = []
+			(placed[mesh_key] as Array).append(Transform3D(basis, game))
+	var node := Node3D.new()
+	node.name = "Flora_%d_%d_%d" % [key.x, key.y, key.z]
+	for mesh_key: String in placed:
+		var mesh: Mesh = _model(mesh_key) if kind <= KIND_NON_COLLIDABLE else _card(mesh_key)
+		if mesh == null:
+			continue
+		var transforms: Array = placed[mesh_key]
+		var multi := MultiMesh.new()
+		multi.transform_format = MultiMesh.TRANSFORM_3D
+		multi.mesh = mesh
+		multi.instance_count = transforms.size()
+		for i in transforms.size():
+			multi.set_instance_transform(i, transforms[i])
+		var instance := MultiMeshInstance3D.new()
+		instance.multimesh = multi
+		instance.visibility_range_end = REACH[kind]
+		instance.visibility_range_end_margin = REACH[kind] * 0.1
+		instance.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		if kind >= KIND_RADIAL:
+			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(instance)
+	add_child(node)
+	return node
+
+
+static func _pick(children: Array, roll: float) -> Dictionary:
+	var total := 0.0
+	for c: Dictionary in children:
+		total += maxf(0.0, float(c.get("weight", 1.0)))
+	var at := roll * total
+	for c: Dictionary in children:
+		at -= maxf(0.0, float(c.get("weight", 1.0)))
+		if at < 0.0:
+			return c
+	return children.back()
+
+
+# A tile's n-th random number, in [0, 1): the same on every client.
+static func _rand(tx: int, tz: int, seed: int, n: int) -> float:
+	var h := tx * 73856093 ^ tz * 19349663 ^ seed * 83492791 ^ n * 2654435761
+	h = (h ^ (h >> 15)) * 2246822519
+	h = (h ^ (h >> 13)) * 3266489917
+	h = h ^ (h >> 16)
+	return float(h & 0xFFFFFF) / 16777216.0
+
+
+# A model's mesh: its glTF's (one mesh: swgtool's), leaves drawn both sides.
+func _model(file: String) -> Mesh:
+	if _models.has(file):
+		return _models[file]
+	var mesh: Mesh = null
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(_dir + "/" + file, state) == OK:
+		var scene := document.generate_scene(state)
+		if scene != null:
+			var found := scene.find_children("*", "MeshInstance3D", true, false)
+			if not found.is_empty():
+				mesh = (found[0] as MeshInstance3D).mesh
+				for i in mesh.get_surface_count():
+					var material := mesh.surface_get_material(i)
+					if material is BaseMaterial3D:
+						var both := (material as BaseMaterial3D).duplicate() as BaseMaterial3D
+						both.cull_mode = BaseMaterial3D.CULL_DISABLED
+						mesh.surface_set_material(i, both)
+			scene.free()
+	else:
+		printerr("flora: no model ", _dir, "/", file)
+	_models[file] = mesh
+	return mesh
+
+
+# A sprite's crossed cards: two quads a meter wide and high (scaled per
+# instance), standing on the ground, its texture cut out by its alpha.
+func _card(file: String) -> Mesh:
+	if _cards.has(file):
+		return _cards[file]
+	var texture: Texture2D = null
+	var image := Image.load_from_file(_dir + "/" + file)
+	if image != null:
+		image.generate_mipmaps()
+		texture = ImageTexture.create_from_image(image)
+	if texture == null:
+		_cards[file] = null
+		return null
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = texture
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	material.alpha_scissor_threshold = 0.5
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for turn in [0.0, PI * 0.5]:
+		var across := Vector3(cos(turn), 0, sin(turn)) * 0.5
+		var corners := [-across, across, across + Vector3.UP, -across + Vector3.UP]
+		var uvs := [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
+		for i in [0, 1, 2, 0, 2, 3]:
+			surface.set_normal(Vector3.UP)
+			surface.set_uv(uvs[i])
+			surface.add_vertex(corners[i])
+	surface.set_material(material)
+	var mesh := surface.commit()
+	_cards[file] = mesh
+	return mesh

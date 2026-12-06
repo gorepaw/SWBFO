@@ -254,6 +254,13 @@ var _perform := 0.0          # 0 not .. 1 performing
 var _stowed := false         # its weapon put away (performing, swimming): none in its hands
 var _can_perform := false    # the export has the performing clips
 var _perform_clip: AnimationNodeAnimation
+# An action's Galaxies clip (state "action_clip", "action_serial",
+# "action_ongoing": game/rendering/action_looks.gd's), over everything: once,
+# or again and again while it's under way.
+var _action_clip: AnimationNodeAnimation
+var _action_key := ""         # "<clip>:<serial>" played last
+var _action_ongoing := false
+var _acting := 0.0            # 0 not .. 1 playing an action's clip
 var _rolling := false
 var _ride_clip := &""         # riding: the pose it holds (its first frame)
 var _dip := 0.0              # first person: 0 .. 1 the gun dipped to reload or throw
@@ -667,16 +674,55 @@ func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 # Performing over everything else: the whole body, its loop (dance or music).
 func _with_performing(root: AnimationNodeBlendTree, below: StringName) -> AnimationNodeBlendTree:
 	if not _can_perform:
-		root.connect_node(&"output", 0, below)
-		return root
+		return _with_action(root, below)
 	_perform_clip = AnimationNodeAnimation.new()
 	_perform_clip.animation = DANCE
 	root.add_node(&"perform_clip", _perform_clip)
 	root.add_node(&"performing", AnimationNodeBlend2.new())
 	root.connect_node(&"performing", 0, below)
 	root.connect_node(&"performing", 1, &"perform_clip")
-	root.connect_node(&"output", 0, &"performing")
+	return _with_action(root, &"performing")
+
+
+# An action's clip over that: the whole body, fired once (again while it's
+# under way).
+func _with_action(root: AnimationNodeBlendTree, below: StringName) -> AnimationNodeBlendTree:
+	_action_clip = AnimationNodeAnimation.new()
+	_action_clip.animation = IDLE
+	root.add_node(&"action_clip", _action_clip)
+	var shot := AnimationNodeOneShot.new()
+	shot.fadein_time = 0.2
+	shot.fadeout_time = 0.3
+	root.add_node(&"action", shot)
+	root.connect_node(&"action", 0, below)
+	root.connect_node(&"action", 1, &"action_clip")
+	root.connect_node(&"output", 0, &"action")
 	return root
+
+
+# Fires the action's clip when there's a new one (or it's under way and
+# its last play is over); fades it out when one under way stops.
+func _pose_action(state: Dictionary, delta: float) -> void:
+	var clip := StringName(str(state.get("action_clip", "")))
+	var ongoing := bool(state.get("action_ongoing", false))
+	var active := bool(_tree.get("parameters/action/active"))
+	# (Not your own body seen from its eyes, nor swimming.)
+	if clip != &"" and _player.has_animation(clip) and not first_person and _swim < 0.5:
+		var key := "%s:%d" % [clip, int(state.get("action_serial", 0))]
+		if key != _action_key or (ongoing and not active):
+			_action_key = key
+			_action_clip.animation = clip
+			_tree.set("parameters/action/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+			active = true
+		_action_ongoing = ongoing
+	elif _action_key != "":
+		_action_key = ""
+		if _action_ongoing and active:
+			_tree.set("parameters/action/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+		_action_ongoing = false
+	_acting = move_toward(_acting, 1.0 if active else 0.0, 5.0 * delta)
+	if _acting > 0.0:
+		_leg_yaw = 0.0
 
 
 # A legs' clip node: the rifle's (no Battlefront animation set swaps it), or
@@ -887,6 +933,11 @@ func pose(state: Dictionary, delta: float) -> void:
 		# closed round one.
 		if _aimer != null:
 			_aimer.influence = 1.0 - _perform
+	if _action_clip != null:
+		_pose_action(state, delta)
+		# (Its arms the clip's, as a dance's are.)
+		if _aimer != null:
+			_aimer.influence = (1.0 - _perform) * (1.0 - _acting)
 	if _can_swim:
 		_swim = move_toward(_swim, 1.0 if bool(state.get("swimming", false)) and not first_person else 0.0,
 				SWIM_BLEND * delta)
@@ -902,7 +953,7 @@ func pose(state: Dictionary, delta: float) -> void:
 	if stowed != _wants_stowed:
 		_wants_stowed = stowed
 		_restyle()
-	_stow(_perform > 0.25 or _swim > 0.5 or stowed)
+	_stow(_perform > 0.25 or _swim > 0.5 or stowed or _acting > 0.25)
 
 	# A roll: Battlefront's dive roll in third person; in first person, the
 	# gun dips (the clip would tumble the camera).

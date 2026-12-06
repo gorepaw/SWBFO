@@ -1135,6 +1135,18 @@ godot::Dictionary SwbfoClient::get_field() const {
     godot::Dictionary flair;  // entity -> flags (1 holo flair, 2 inspired)
     for (const auto& [entity, flags] : f.flair) flair[int64_t(entity)] = int64_t(flags);
     out["flair"] = flair;
+    // entity -> {action, target, position, serial, ongoing} (net::FieldAction)
+    godot::Dictionary actions;
+    for (const core::net::FieldAction& a : f.actions) {
+        godot::Dictionary e;
+        e["action"] = godot::String::utf8(a.action.c_str());
+        e["target"] = int64_t(a.target);
+        e["position"] = to_godot(a.position);
+        e["serial"] = int64_t(a.serial);
+        e["ongoing"] = a.ongoing;
+        actions[int64_t(a.entity)] = e;
+    }
+    out["actions"] = actions;
     return out;
 }
 

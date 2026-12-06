@@ -44,6 +44,8 @@ static func paint_settings(s: Control, box: Rect2, settings: Settings) -> void:
 	_toggle(s, Vector2(x, y), "Fullscreen", "fullscreen", settings.fullscreen)
 	y += 36 * u
 	_toggle(s, Vector2(x, y), "Vertical Sync", "vsync", settings.vsync)
+	y += 36 * u
+	_toggle(s, Vector2(x, y), "Ground Cover", "ground_cover", settings.ground_cover)
 	y += 46 * u
 	s.text("gamefont_medium", "Audio", Vector2(x, y), "Left", Bf2Screen.ACCENT)
 	y += 30 * u
@@ -122,6 +124,7 @@ static func click(s: Control, id: String, at: Vector2, settings: Settings) -> bo
 			"first_person": settings.first_person = not settings.first_person
 			"fullscreen": settings.fullscreen = not settings.fullscreen
 			"vsync": settings.vsync = not settings.vsync
+			"ground_cover": settings.ground_cover = not settings.ground_cover  # (from the next world loaded)
 		settings.apply()
 		return true
 	return false

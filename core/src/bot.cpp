@@ -1556,4 +1556,17 @@ void BotPlayers::disconnect() {
     }
 }
 
+bool BotPlayers::retire(int team) {
+    auto chosen = players_.end();
+    for (auto it = players_.begin(); it != players_.end(); ++it) {
+        if ((*it)->client.self().team != team) continue;
+        chosen = it;
+        if (!(*it)->client.alive()) break;  // waiting to spawn: nobody sees it go
+    }
+    if (chosen == players_.end()) return false;
+    (*chosen)->client.disconnect();
+    players_.erase(chosen);
+    return true;
+}
+
 } // namespace swbfo::core

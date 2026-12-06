@@ -214,7 +214,15 @@ struct KillTags {
     std::string type_id;
     std::string gang;
     bool bandit = false;
+    bool lair = false;  // a creature lair's den (type_id: lair_target): only a step naming it (or "lair") counts it
 };
+
+// What a kill step names to destroy a lair of a creature type: "lair:<type id>".
+inline std::string lair_target(std::string_view creature_type) { return "lair:" + std::string(creature_type); }
+
+// Whether a kill step's target ("any", "creature", "bandit", "lair", a type
+// id, a gang, a lair_target) is met by a kill of what `tags` describe.
+bool target_matches(std::string_view target, const KillTags& tags);
 
 inline constexpr int max_active_quests = 12;  // not counting Getting Started's
 inline constexpr int max_active_starter = 5;   // Getting Started quests under way at once

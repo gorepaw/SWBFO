@@ -15,8 +15,9 @@ namespace swbfo::swg {
 // affectors (what it does), applied in file order together with nested
 // sub-layers.
 //
-// Implemented: heights, ground textures (shader families), and roads. Flora,
-// color, environment, and river affectors are parsed but ignored.
+// Implemented: heights, ground textures (shader families), roads, and flora
+// (which family grows where, and how thickly). Color, environment, and river
+// affectors are parsed but ignored.
 
 enum class Feather { linear = 0, ease_in = 1, ease_out = 2, ease_in_out = 3 };
 
@@ -104,6 +105,64 @@ struct TerrainRoad {
     double shader_feather_amount = 0;
 };
 
+// A flora family (FFAM in the flora group): models placed on the ground,
+// each chosen by weight. Byte layout read from the files: id, name, map
+// color (3 bytes), density, floats (on water: Naboo's lily pads), then the
+// children.
+struct FloraFamily {
+    struct Child {
+        std::string appearance;  // under appearance/ (an .apt)
+        float weight = 1;
+        bool sway = false;
+        float displacement = 0;  // how far it sways
+        float period = 0;        // and how fast (seconds a sway)
+        bool align_to_terrain = false;
+        bool scale = false;
+        float min_scale = 1, max_scale = 1;
+    };
+    int32_t id = 0;
+    std::string name;
+    std::array<uint8_t, 3> color{};
+    float density = 1;
+    bool floats = false;
+    std::vector<Child> children;
+};
+
+// A radial family (RFAM in the radial group): flat sprites (grass, far tree
+// cards), each child a shader. ASSUMPTION: a child's two sizes are its
+// width's range, its height kept to its texture's shape.
+struct RadialFamily {
+    struct Child {
+        std::string shader;  // under shader/, without extension
+        float weight = 1;
+        float distance = 0;
+        float min_size = 1, max_size = 1;
+        bool sway = false;
+        float displacement = 0, period = 0;
+        bool align_to_terrain = false;
+        bool plus_shape = false;  // crossed cards rather than one
+    };
+    int32_t id = 0;
+    std::string name;
+    std::array<uint8_t, 3> color{};
+    float density = 1;
+    std::vector<Child> children;
+};
+
+// Flora's four kinds, as the terrain file's header places them: static
+// collidable (trees, rocks), static non-collidable (bushes, ferns), radial
+// (grass, near), far radial (distant cards).
+enum class FloraKind : uint8_t { collidable = 0, non_collidable = 1, radial = 2, far_radial = 3 };
+inline constexpr size_t flora_kinds = 4;
+
+// Where a kind is placed (the header's): a grid of tiles `tile_size` meters
+// across, drawn from `min_distance` to `max_distance` from the viewer.
+struct FloraPlacement {
+    float min_distance = 0, max_distance = 0;
+    float tile_size = 0, tile_border = 0;
+    int32_t seed = 0;
+};
+
 struct TerrainAffector {
     enum class Kind {
         height_constant,
@@ -112,6 +171,7 @@ struct TerrainAffector {
         shader_constant,
         shader_replace,
         road,
+        flora,
     } kind = Kind::height_constant;
     // 0 replace, 1 add, 2 subtract, 3 multiply. Inferred from Tatooine's layer
     // names: op 0 is used to flatten ("START-flat" 195, "Dune_Seas" 0), op 1 to
@@ -134,6 +194,21 @@ struct TerrainAffector {
     double feather_clamp = 1;
 
     TerrainRoad road;
+
+    // Flora (AFSC, AFSN, AFDN, AFDF): a kind's family, or none (remove_all),
+    // at its family's density unless overridden. ASSUMPTION: the latest wins
+    // where the layer's amount is at least half (its feathered edge's middle;
+    // the operation, 0 or 1 in the files, is ignored).
+    // `flora_entry` indexes ProceduralTerrain::flora_entries (-1: remove).
+    FloraKind flora_kind = FloraKind::collidable;
+    int32_t flora_entry = -1;
+};
+
+// A kind's family at a density: what a flora affector sets.
+struct FloraEntry {
+    FloraKind kind = FloraKind::collidable;
+    int32_t family = 0;
+    float density = 1;
 };
 
 struct TerrainLayer {
@@ -173,9 +248,15 @@ struct ProceduralTerrain {
     std::string global_water_shader;
     std::map<int32_t, Fractal> fractals;
     std::vector<ShaderFamily> shader_families;
+    std::vector<FloraFamily> flora_families;
+    std::vector<RadialFamily> radial_families;
+    std::array<FloraPlacement, flora_kinds> flora_placement{};
+    std::vector<FloraEntry> flora_entries;  // every distinct one the affectors set
     std::vector<TerrainLayer> layers;
 
     const ShaderFamily* family(int32_t id) const;
+    const FloraFamily* flora_family(int32_t id) const;
+    const RadialFamily* radial_family(int32_t id) const;
     // Every water table: the global one (as the whole map) and each enabled
     // boundary's in enabled layers, in file order. Where tables overlap,
     // the water is at the highest (Theed's river at 3 m lies inside Naboo's
@@ -193,6 +274,8 @@ struct TerrainGrid {
     int samples = 0;
     std::vector<float> heights;
     std::vector<int32_t> shaders;  // ground texture family id per sample, -1 for none
+    // Per kind, per sample: an index into the terrain's flora_entries, -1 for none.
+    std::array<std::vector<int16_t>, flora_kinds> flora;
 
     size_t index(int column, int row) const { return size_t(row) * size_t(samples) + size_t(column); }
     float at(int column, int row) const { return heights[index(column, row)]; }

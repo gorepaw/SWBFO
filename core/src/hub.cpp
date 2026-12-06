@@ -456,6 +456,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
         }
         for (const CreatureArchetype& c : hub.spawns->creatures) {
             look_of(c.template_path);
+            look_of(c.lair_template);  // its lair's den
         }
         for (const BanditArchetype& b : hub.spawns->bandits) {
             look_of(b.template_path);
@@ -1030,6 +1031,15 @@ void Hub::send(Battle& battle, const Queued& player, Battle* from) {
     battle.tickets[ticket] = {player.name, team};
     ++battle.soldiers[size_t(team)];
     ++battle.players[size_t(team)];
+    // Into a battle going on: they take a bot's place on their side, as many
+    // soldiers a side as it began with (has_room: no more players than that).
+    if (battle.bots != nullptr) {
+        std::lock_guard lock(battle.bots_mutex);
+        if (battle.bots->retire(team)) {
+            --battle.soldiers[size_t(team)];
+            say(std::format("battle {}: {} takes a bot's place", battle.id, player.name));
+        }
+    }
     if (from != nullptr) {
         // Straight on from the battle that's over, as they went into it.
         if (const auto it = from->profiles.find(player.name); it != from->profiles.end()) {

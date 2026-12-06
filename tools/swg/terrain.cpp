@@ -232,6 +232,9 @@ void parse_road(const IffNode& node, TerrainRoad& road) {
     }
 }
 
+// The terrain being parsed: flora affectors add their entries to it.
+thread_local ProceduralTerrain* parsing_terrain = nullptr;
+
 bool parse_affector(const IffNode& node, TerrainAffector& out) {
     if (node.tag == "AROA") {
         out.kind = TerrainAffector::Kind::road;
@@ -239,6 +242,30 @@ bool parse_affector(const IffNode& node, TerrainAffector& out) {
         return true;
     }
     IffReader r(read_parameters(version_of(node)));
+    if (node.tag == "AFSC" || node.tag == "AFSN" || node.tag == "AFDN" || node.tag == "AFDF") {
+        // Family, operation, remove all, density override (flag, density).
+        out.kind = TerrainAffector::Kind::flora;
+        out.flora_kind = node.tag == "AFSC"   ? FloraKind::collidable
+                         : node.tag == "AFSN" ? FloraKind::non_collidable
+                         : node.tag == "AFDN" ? FloraKind::radial
+                                              : FloraKind::far_radial;
+        const int32_t family = r.i32();
+        out.operation = r.i32();
+        const bool remove_all = r.i32() != 0;
+        const bool override_density = r.i32() != 0;
+        const float density = r.f32();
+        out.flora_entry = -1;
+        if (!remove_all && parsing_terrain != nullptr) {
+            FloraEntry entry{out.flora_kind, family, override_density ? density : -1.0f};
+            auto& entries = parsing_terrain->flora_entries;
+            const auto it = std::find_if(entries.begin(), entries.end(), [&](const FloraEntry& e) {
+                return e.kind == entry.kind && e.family == entry.family && e.density == entry.density;
+            });
+            out.flora_entry = int32_t(it - entries.begin());
+            if (it == entries.end()) entries.push_back(entry);
+        }
+        return true;
+    }
     if (node.tag == "ASCN") {
         out.kind = TerrainAffector::Kind::shader_constant;
         out.shader_family = r.i32();
@@ -588,6 +615,14 @@ private:
             apply_road(affector.road, amount);
             return;
         }
+        if (affector.kind == TerrainAffector::Kind::flora) {
+            const size_t k = size_t(affector.flora_kind);
+            if (grid_.flora[k].empty()) return;  // (a trace's grid: no flora kept)
+            for (size_t i = 0; i < amount.size(); ++i) {
+                if (amount[i] >= 0.5f) grid_.flora[k][i] = int16_t(affector.flora_entry);
+            }
+            return;
+        }
         const int n = grid_.samples;
         const Fractal* f = affector.kind == TerrainAffector::Kind::height_fractal ? fractal(affector.fractal_id) : nullptr;
         const double clamp = feather_clamp(affector);
@@ -863,6 +898,20 @@ std::vector<WaterTable> ProceduralTerrain::water_tables() const {
     return out;
 }
 
+const FloraFamily* ProceduralTerrain::flora_family(int32_t id) const {
+    for (const FloraFamily& f : flora_families) {
+        if (f.id == id) return &f;
+    }
+    return nullptr;
+}
+
+const RadialFamily* ProceduralTerrain::radial_family(int32_t id) const {
+    for (const RadialFamily& f : radial_families) {
+        if (f.id == id) return &f;
+    }
+    return nullptr;
+}
+
 const ShaderFamily* ProceduralTerrain::family(int32_t id) const {
     for (const ShaderFamily& f : shader_families) {
         if (f.id == id) {
@@ -903,6 +952,70 @@ ProceduralTerrain parse_procedural_terrain(std::span<const uint8_t> bytes) {
         terrain.global_water_height = r.f32();
         terrain.global_water_shader_size = r.f32();
         terrain.global_water_shader = r.cstring();
+        // ... the environment's cycle time, then each flora kind's placement:
+        // nearest and furthest drawn, tile size, tile border, seed.
+        if (r.remaining() >= 4 + 20 * int(flora_kinds)) {
+            r.f32();
+            for (FloraPlacement& p : terrain.flora_placement) {
+                p.min_distance = r.f32();
+                p.max_distance = r.f32();
+                p.tile_size = r.f32();
+                p.tile_border = r.f32();
+                p.seed = r.i32();
+            }
+        }
+    }
+    if (const IffNode* flora_group = generator.child("FGRP")) {
+        for (const IffNode* ffam : version_of(*flora_group).children_with("FFAM")) {
+            IffReader r(ffam->data);
+            FloraFamily family;
+            family.id = r.i32();
+            family.name = r.cstring();
+            for (uint8_t& c : family.color) c = r.u8();
+            family.density = r.f32();
+            family.floats = r.i32() != 0;
+            const int32_t count = r.i32();
+            for (int32_t i = 0; i < count; ++i) {
+                FloraFamily::Child child;
+                child.appearance = r.cstring();
+                child.weight = r.f32();
+                child.sway = r.i32() != 0;
+                child.displacement = r.f32();
+                child.period = r.f32();
+                child.align_to_terrain = r.i32() != 0;
+                child.scale = r.i32() != 0;
+                child.min_scale = r.f32();
+                child.max_scale = r.f32();
+                family.children.push_back(std::move(child));
+            }
+            terrain.flora_families.push_back(std::move(family));
+        }
+    }
+    if (const IffNode* radial_group = generator.child("RGRP")) {
+        for (const IffNode* rfam : version_of(*radial_group).children_with("RFAM")) {
+            IffReader r(rfam->data);
+            RadialFamily family;
+            family.id = r.i32();
+            family.name = r.cstring();
+            for (uint8_t& c : family.color) c = r.u8();
+            family.density = r.f32();
+            const int32_t count = r.i32();
+            for (int32_t i = 0; i < count; ++i) {
+                RadialFamily::Child child;
+                child.shader = r.cstring();
+                child.weight = r.f32();
+                child.distance = r.f32();
+                child.min_size = r.f32();
+                child.max_size = r.f32();
+                child.sway = r.i32() != 0;
+                child.displacement = r.f32();
+                child.period = r.f32();
+                child.align_to_terrain = r.i32() != 0;
+                child.plus_shape = r.i32() != 0;
+                family.children.push_back(std::move(child));
+            }
+            terrain.radial_families.push_back(std::move(family));
+        }
     }
     if (const IffNode* shader_group = generator.child("SGRP")) {
         // SFAM: id, name, surface properties, map color (3 bytes), shader
@@ -934,8 +1047,26 @@ ProceduralTerrain parse_procedural_terrain(std::span<const uint8_t> bytes) {
             terrain.fractals[r.i32()] = parse_fractal(family->expect("MFRC"));
         }
     }
-    for (const IffNode* layer : generator.expect("LYRS").children_with("LAYR")) {
-        terrain.layers.push_back(parse_layer(*layer));
+    parsing_terrain = &terrain;
+    try {
+        for (const IffNode* layer : generator.expect("LYRS").children_with("LAYR")) {
+            terrain.layers.push_back(parse_layer(*layer));
+        }
+    } catch (...) {
+        parsing_terrain = nullptr;
+        throw;
+    }
+    parsing_terrain = nullptr;
+    // An entry without its own density takes its family's.
+    for (FloraEntry& entry : terrain.flora_entries) {
+        if (entry.density >= 0) continue;
+        if (entry.kind == FloraKind::collidable || entry.kind == FloraKind::non_collidable) {
+            const FloraFamily* f = terrain.flora_family(entry.family);
+            entry.density = f ? f->density : 0;
+        } else {
+            const RadialFamily* f = terrain.radial_family(entry.family);
+            entry.density = f ? f->density : 0;
+        }
     }
     return terrain;
 }
@@ -952,6 +1083,9 @@ TerrainGrid bake_terrain(const ProceduralTerrain& terrain, double center_x, doub
     grid.origin_z = center_z - spacing * (samples - 1) * 0.5;
     grid.heights.assign(size_t(samples) * size_t(samples), 0.0f);
     grid.shaders.assign(size_t(samples) * size_t(samples), -1);
+    for (size_t k = 0; k < flora_kinds; ++k) {
+        grid.flora[k].assign(size_t(samples) * size_t(samples), int16_t(-1));
+    }
     Evaluator(terrain, grid).run();
     return grid;
 }

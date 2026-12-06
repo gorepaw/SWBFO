@@ -7,6 +7,8 @@ extends Node3D
 const TerrainTool = preload("res://tools/render_terrain.gd")
 const Terrain3DBake = preload("res://tools/terrain3d_bake.gd")
 const SwgTerrainStreamer = preload("res://rendering/swg_terrain_streamer.gd")
+const SwgFlora = preload("res://rendering/swg_flora.gd")
+const ActionLooks = preload("res://rendering/action_looks.gd")
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const ChatPanel = preload("res://ui/chat_panel.gd")
@@ -153,6 +155,8 @@ var _show_stats := false
 var _map_meta := {}
 var _world: Node3D
 var _terrain_streamer: SwgTerrainStreamer
+var _flora: SwgFlora  # the planet's ground cover (null: none exported, or it's off)
+var _action_looks: ActionLooks  # what characters near are seen doing: Galaxies' animations and effects
 var _world_bake := ""
 var _start_bake := ""
 var _people_bake := ""   # the Galaxies world drawn last (a planet's, not a battle's): its people's models
@@ -526,6 +530,13 @@ func step_frame(delta: float) -> void:
 		_specialist_ui.covered = (_hub_ui != null and _hub_ui.is_any_screen_open()) \
 				or (_pause_menu != null and _pause_menu.visible)
 		_specialist_ui.update(_client, _camera, _catalog, delta)
+	if _action_looks != null and _client != null:
+		var actions: Variant = _client.get_field().get("actions", {}) if _client.is_spawned() else {}
+		if not actions is Dictionary:
+			actions = {}
+		# (Where everyone is only when something's to be drawn.)
+		var busy := not (actions as Dictionary).is_empty() or _action_looks.busy()
+		_action_looks.update(actions, _entity_positions() if busy else {}, _camera.global_position, _audio, delta)
 
 	if _audio != null:
 		_audio.update(delta, _camera.global_position)
@@ -540,6 +551,8 @@ func step_frame(delta: float) -> void:
 		if _client != null and _client.is_spawned():
 			focus = _client.get_presented()["position"]
 		_terrain_streamer.update_focus(focus)
+		if _flora != null:
+			_flora.update_focus(focus)
 
 	if _pending_shot != "":
 		_shot_delay -= 1
@@ -1341,6 +1354,23 @@ func _update_person(id: int, state: Dictionary) -> void:
 		else:
 			tag.text = "%s [Dead]" % mob_name
 			tag.modulate = Color(0.55, 0.55, 0.55)
+	if actor_kind == 5:
+		# A creature lair's den: it stands still; destroyed, it bursts and
+		# sinks into the ground (the server takes it away a moment later).
+		var den: Node3D = person["model"]
+		den.position = state["position"]
+		den.rotation.y = float(state["yaw"]) + PI
+		var standing := bool(state.get("alive", true)) and str(state.get("life", "alive")) == "alive"
+		if standing:
+			person["fell"] = -1.0
+		else:
+			if float(person.get("fell", -1.0)) < 0.0:
+				person["fell"] = 0.0
+				if _effects != null:
+					_effects.spawn_explosion(state["position"], Vector3.UP, 2.5, "", Color(1.0, 0.6, 0.3), 8.0)
+			person["fell"] = float(person["fell"]) + _delta
+			den.position.y -= minf(2.0, float(person["fell"]) * 0.8)
+		return
 	if person.has("soldier"):
 		var soldier := person["soldier"] as Soldier
 		soldier.set_weapon(str(state.get("weapon_model", "")))
@@ -1451,7 +1481,7 @@ func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void
 			soldier.set_weapon("")
 			soldier.pose(seated, _delta)
 		return
-	var posed := _with_performing(_with_swimming(state), entity_id)
+	var posed := _with_action(_with_performing(_with_swimming(state), entity_id), entity_id)
 	# Its own weapon's model (put away while it swims or performs: Soldier's).
 	soldier.set_weapon(str(state.get("weapon_model", "")))
 	soldier.set_anim_set(str(state.get("anim_set", "rifle")))  # held as its kind is
@@ -1469,6 +1499,33 @@ func _with_performing(state: Dictionary, entity_id: int) -> Dictionary:
 	var performing := state.duplicate()
 	performing["performing"] = str(((performers as Dictionary)[entity_id] as Dictionary).get("style", "dance"))
 	return performing
+
+
+# What a character's seen doing (an ability, surveying, crafting: the
+# field's actions), for its pose: its state with its Galaxies clip
+# ("action_clip"), the action's count and whether it's under way.
+func _with_action(state: Dictionary, entity_id: int) -> Dictionary:
+	if _action_looks == null or entity_id == 0 or not _action_looks.actions.has(entity_id):
+		return state
+	var a: Dictionary = _action_looks.actions[entity_id]
+	var clip := _action_looks.clip_for(str(a.get("action", "")))
+	if clip == &"":
+		return state
+	var acting := state.duplicate()
+	acting["action_clip"] = clip
+	acting["action_serial"] = int(a.get("serial", 0))
+	acting["action_ongoing"] = bool(a.get("ongoing", false))
+	return acting
+
+
+# Every character's feet (yours, everyone sent): entity -> position.
+func _entity_positions() -> Dictionary:
+	var out := {}
+	for r: Dictionary in _client.get_remotes():
+		out[int(r["id"])] = r["position"]
+	if _client.is_spawned():
+		out[_client.get_entity_id()] = _client.get_presented()["position"]
+	return out
 
 
 # Whether you're performing (the field's performers have you).
@@ -2082,6 +2139,15 @@ func _add_terrain(bake: String, meta: Dictionary, use_terrain3d: bool) -> void:
 			streamer.warm_around(focus)
 			_world.add_child(streamer)
 			_terrain_streamer = streamer
+			# Galaxies' ground cover (trees, bushes, grass), where exported.
+			if _settings == null or _settings.ground_cover:
+				var flora := SwgFlora.new()
+				flora.name = "SwgFlora"
+				if flora.setup(bake, streamer.get_terrain()):
+					_world.add_child(flora)
+					_flora = flora
+				else:
+					flora.free()
 			return
 	var heights := FileAccess.get_file_as_bytes(bake + ".r32").to_float32_array()
 	var mesh := MeshInstance3D.new()
@@ -2120,6 +2186,7 @@ func _build_world(bake: String) -> bool:
 		_world.queue_free()
 	_sky_dome = null
 	_terrain_streamer = null
+	_flora = null
 	_world = Node3D.new()
 	_world.name = "World"
 	add_child(_world)
@@ -2249,6 +2316,7 @@ func _setup_scene() -> void:
 	_specialist_ui = SpecialistUIScript.new()
 	add_child(_specialist_ui)
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)
+	_action_looks = ActionLooks.new(self)
 	_chat = ChatPanel.new(_battle_ui.art())
 	layer.add_child(_chat)
 	_chat.said.connect(func(line: String) -> void:

@@ -11,6 +11,10 @@ const DatapadScreen = preload("res://ui/datapad_screen.gd")
 const BazaarScreen = preload("res://ui/bazaar_screen.gd")
 const FieldEffects = preload("res://rendering/field_effects.gd")
 const SpecialistUI = preload("res://scenes/specialist_ui.gd")
+const ActionLooks = preload("res://rendering/action_looks.gd")
+# What the server reports besides abilities (net::FieldAction).
+const OTHER_ACTIONS := ["survey_mineral", "survey_chemical", "survey_gas", "survey_water", "forage", "harvest",
+		"salvage_body", "salvage", "salvage_wreck", "craft", "dye"]
 
 var _frames := 0
 var _screens: Array = []
@@ -30,6 +34,13 @@ func _initialize() -> void:
 	assert((client.get_specialist() as Dictionary).is_empty())  # not connected
 	print("specialist book: OK")
 	_check_bar_layout()
+	# What others see done: every action looked up is one the server reports.
+	var looks := ActionLooks.load_looks(ActionLooks.LOOKS_PATH)
+	assert(looks.size() >= 40, "action looks: %d" % looks.size())
+	for id: String in looks:
+		assert(abilities.has(id) or OTHER_ACTIONS.has(id), "action_looks.ini: no action %s" % id)
+	assert(str((looks["doc_heal_dart"] as Dictionary)["animation"]) == "all_b_heal_other")
+	print("action looks: OK")
 
 	var art: RefCounted = Bf2Art.load_from("res://imported_assets/hud")
 	var layer := CanvasLayer.new()
@@ -136,6 +147,16 @@ func _process(_delta: float) -> bool:
 			"flair": {1: 1},
 		}, {1: Vector3.ZERO, 2: Vector3(10, 0, 0), 3: Vector3(0, 0, 10), 9: Vector3(1, 0, 0)}, 1, 0.016)
 		assert(_world.get_child_count() >= 8, "field nodes: %d" % _world.get_child_count())
+		# A healing dart on 2: its clip, and its effect on 2 if it's exported.
+		var actions := ActionLooks.new(_world)
+		var before := _world.get_child_count()
+		actions.update({1: {"action": "doc_heal_dart", "target": 2, "position": Vector3.ZERO, "serial": 1, "ongoing": false}},
+				{1: Vector3.ZERO, 2: Vector3(10, 0, 0)}, Vector3.ZERO, null, 0.016)
+		assert(actions.clip_for("doc_heal_dart") == &"all_b_heal_other")
+		if FileAccess.file_exists(ActionLooks.DIR + "medic_heal.cef.json"):
+			assert(_world.get_child_count() > before and actions.busy(), "no healing effect")
+			var effect: Node3D = _world.get_child(_world.get_child_count() - 1)
+			assert(effect.global_position.distance_to(Vector3(10, 1, 0)) < 0.01, "at %s" % effect.global_position)
 	if _frames < 4:
 		return false
 	_field.update({}, {}, 1, 0.016)

@@ -62,6 +62,7 @@ var field_of_view := 65.0    # degrees, vertical
 var first_person := false
 var fullscreen := false
 var vsync := true
+var ground_cover := true     # Galaxies' trees, bushes and grass (SwgFlora); off on a slow machine
 var master_volume := 0.8
 var sfx_volume := 1.0
 var music_volume := 0.65
@@ -88,6 +89,7 @@ func load_file() -> void:
 		first_person = bool(file.get_value("view", "first_person", first_person))
 		fullscreen = bool(file.get_value("display", "fullscreen", fullscreen))
 		vsync = bool(file.get_value("display", "vsync", vsync))
+		ground_cover = bool(file.get_value("display", "ground_cover", ground_cover))
 		master_volume = clampf(float(file.get_value("audio", "master", master_volume)), 0.0, 1.0)
 		sfx_volume = clampf(float(file.get_value("audio", "sfx", sfx_volume)), 0.0, 1.0)
 		music_volume = clampf(float(file.get_value("audio", "music", music_volume)), 0.0, 1.0)
@@ -110,6 +112,7 @@ func save_file() -> void:
 	file.set_value("view", "first_person", first_person)
 	file.set_value("display", "fullscreen", fullscreen)
 	file.set_value("display", "vsync", vsync)
+	file.set_value("display", "ground_cover", ground_cover)
 	file.set_value("audio", "master", master_volume)
 	file.set_value("audio", "sfx", sfx_volume)
 	file.set_value("audio", "music", music_volume)

@@ -53,6 +53,10 @@ void test_load_tatooine_spawns() {
     const WorldSpawns spawns = load_world_spawns(spawns_path);
     CHECK(spawns.creatures.size() == 10);
     CHECK(spawns.bandits.size() == 9);
+    // Each with its lair's look (a Galaxies lair object of its own, or a generic one).
+    for (const CreatureArchetype& c : spawns.creatures) {
+        CHECK(c.lair_template.starts_with("object/tangible/lair/") && c.lair_template != default_lair_template);
+    }
     // Mos Eisley's 21 lairs and 8 camps, and the other towns' (Stage 13).
     CHECK(spawns.lairs.size() == 64);
     CHECK(spawns.camps.size() == 21);
@@ -330,6 +334,107 @@ void test_creature_behaviors_leash_and_respawn() {
     CHECK(b1_leashed && hdist(b1_leashed->state.position, {-30, 0, 0}) < 10.0);
 }
 
+// A lair's den (Galaxies'): it stands in the lair's middle, its creatures
+// turn on whoever hits it, destroyed it's a lair's kill (not a creature's),
+// its creatures stay dead while it's down, and it stands again later.
+void test_lair_den() {
+    const Heightfield ground(201, 4.0, -400.0, -400.0, std::vector<float>(201 * 201, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 12};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+
+    WorldSpawns spawns;
+    CreatureArchetype herd;
+    herd.id = "bantha";
+    herd.name = "Bantha";
+    herd.template_path = "object/mobile/shared_bantha.iff";
+    herd.lair_template = "object/tangible/lair/bantha/shared_lair_bantha.iff";
+    herd.behavior = CreatureBehavior::herd;
+    herd.health = 60;
+    herd.damage = 1;
+    herd.leash_radius = 40;
+    herd.respawn_time = 2.0;
+    herd.xp_reward = 20;
+    spawns.creatures.push_back(herd);
+    spawns.lairs.push_back({"bantha", {0, 0, 0}, 4.0, 2});
+    std::map<std::string, uint8_t> looks{{herd.template_path, uint8_t(1)}, {herd.lair_template, uint8_t(2)}};
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
+    pop.spawn_all();
+    const uint32_t den = pop.lair_den(0);
+    const auto den_info = server.npc_info(den);
+    CHECK(den != 0 && den_info && den_info->actor_kind == 5 && den_info->life == Life::alive);
+    CHECK(den_info && std::abs(den_info->max_health - 60 * lair_health_factor) < 1e-9);
+    CHECK(den_info && hdist(den_info->state.position, {0, 0, 0}) < 0.01);
+    CHECK(pop.creature_count() == 2);  // the den isn't one of its creatures
+
+    ClientConfig ccfg;
+    ccfg.server = {1, 1};
+    ccfg.name = "Hunter";
+    ccfg.loadout = scfg.loadout;
+    GameClient client(cli_link, world, ccfg);
+    double now = 0;
+    auto step_sim = [&](double secs, double dt, auto&& fn) {
+        const double end = now + secs;
+        for (; now < end; now += dt) {
+            fn();
+            client.update(now);
+            server.update(now);
+            pop.update(now);
+        }
+    };
+    const auto shoot_at = [&](uint32_t target, double height) {
+        GameClient::Controls ctrl;
+        const auto info = server.npc_info(target);
+        const auto pst = server.state_of(client.entity_id());
+        if (info && info->life == Life::alive && pst) {
+            const Vec3 d = (info->state.position + Vec3{0, height, 0}) - (pst->position + Vec3{0, 1.6, 0});
+            ctrl.yaw = float(std::atan2(-d.x, -d.z));
+            ctrl.pitch = float(std::atan2(d.y, std::hypot(d.x, d.z)));
+            ctrl.fire = true;
+        }
+        client.set_input(ctrl);
+    };
+    step_sim(0.6, 1.0 / 60, [] {});
+    CHECK(client.spawned());
+    const uint32_t bantha = pop.mob_entities()[0];
+
+    // Hit, its herd comes for the shooter.
+    const double far_before = hdist(server.npc_info(bantha)->state.position, {0, 0, 12});
+    step_sim(0.4, 1.0 / 60, [&] { shoot_at(den, 0.7); });
+    step_sim(1.5, 1.0 / 60, [&] { client.set_input({}); });
+    CHECK(server.npc_info(den)->health < server.npc_info(den)->max_health);
+    CHECK(hdist(server.npc_info(bantha)->state.position, {0, 0, 12}) < far_before - 1.0);
+
+    // Destroyed: a lair's kill (and three of its creatures' xp).
+    CHECK(pop.xp_for(den) == 20 * lair_xp_factor);
+    const KillTags tags = pop.kill_tags(den);
+    CHECK(tags.lair && tags.type_id == "lair:bantha" && !tags.bandit);
+    step_sim(8.0, 1.0 / 60, [&] { shoot_at(den, 0.7); });
+    CHECK(server.npc_info(den)->life != Life::alive);
+    // ...and a bantha of it shot down stays down while its den does.
+    step_sim(4.0, 1.0 / 60, [&] { shoot_at(bantha, 1.0); });
+    CHECK(server.npc_info(bantha)->life != Life::alive);
+    client.set_input({});
+    MoveState away = *server.state_of(client.entity_id());
+    away.position = {0, 0, 120};
+    server.set_state(client.entity_id(), away);
+    step_sim(30.0, 1.0 / 20, [] {});
+    CHECK(server.npc_info(bantha)->life != Life::alive);
+    CHECK(server.npc_info(den)->hidden);  // fallen, then gone
+    // It stands again (a quiet server's pace: 3x), and its creatures with it.
+    step_sim(lair_respawn_seconds * 3, 1.0 / 20, [] {});
+    CHECK(server.npc_info(den)->life == Life::alive && !server.npc_info(den)->hidden);
+    CHECK(server.npc_info(den)->health == server.npc_info(den)->max_health);
+    step_sim(10.0, 1.0 / 20, [] {});
+    CHECK(server.npc_info(bantha)->life == Life::alive);
+}
+
 void test_bandit_pvp_disabled_and_cloning() {
     const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
     const World world(ground);
@@ -601,6 +706,7 @@ int main() {
     test_load_tatooine_spawns();
     test_grazing_beside_a_wall();
     test_creature_behaviors_leash_and_respawn();
+    test_lair_den();
     test_bandit_pvp_disabled_and_cloning();
     test_interest_and_dormancy();
     test_ambush();

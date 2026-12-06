@@ -269,6 +269,9 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         client.extract_started = now;
         client.extract_from = client.state.position;
         client.extract_category = cat;
+        show_action(client, cat == ResourceCategory::flora ? std::string("forage")
+                                                           : "survey_" + std::string(resource_category_name(cat)),
+                    0, client.state.position);
         notify(client.entity, "Extracting: stay still.");
         return;
     }
@@ -293,6 +296,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         const bool salvage = body != nullptr ? body->actor_kind == 3 : is_bandit_name(it->name);
         if (!require_licence(client, salvage ? "salvaging" : "foraging")) return;
         it->harvested = true;
+        show_action(client, salvage ? "salvage_body" : "harvest", corpse_id, it->position);
         const std::string corpse_name = it->name;
         if (it->items.empty()) {
             corpse_loots_.erase(it);
@@ -373,6 +377,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
             if (const ItemDef* md = config_.catalog->find(m)) summary += ", and " + md->display_name;
         }
         notify(client.entity, std::format("Salvaged {} -> {}", def->display_name, summary));
+        show_action(client, "salvage", 0, client.state.position);
         salvage_treasure(client);
         quest_event(client, "harvest", "salvage,item,salvaging");
     }
@@ -647,6 +652,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         if (!req.dye_values.empty()) earn_profession_xp(client, profession, master_dyer ? 40 : 20);
         ++client.inventory_rev;
         client.last_sync_tick = 0;
+        show_action(client, "dye", 0, client.state.position);
         notify(client.entity, req.dye_values.empty() ? std::format("Took the dye out of {}.", def->display_name)
                                               : std::format("Dyed {}.", def->display_name));
         return;
@@ -875,6 +881,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             grades += (grades.empty() ? "" : ", ") +
                       (batch + extras > 1 ? std::format("{} {}", made[size_t(g)], name) : std::string(name));
         }
+        show_action(client, "craft", 0, client.state.position);
         notify(client.entity, std::format("Crafted {}x {}{}", batch + extras,
                                           out_def ? item_display_name(*out_def, mark) : sch->name,
                                           grades.empty() ? "" : " (" + grades + ")"));

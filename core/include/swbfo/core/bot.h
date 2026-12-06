@@ -225,6 +225,10 @@ public:
     void set_skill(BotSkill skill);
     void update(double now);
     void disconnect();
+    // A player taking a bot's place (a battle of their queue already going):
+    // one bot of `team` leaves, a dead one if there is (not in the middle of
+    // a fight). False if none of them is on it.
+    bool retire(int team);
     size_t size() const { return players_.size(); }
     // Seconds spent in update() since the last call: thinking (routes
     // included) and the bots' clients (prediction, packets).

@@ -298,6 +298,7 @@ void test_wire() {
     snap.field.deployables = {{1, uint8_t(DeployKind::spawn_beacon), 4, true, {1, 2, 3}, 3, 80}};
     snap.field.hazards = {{2, "bio", {0, 0, 0}, 5, 9}};
     snap.field.flair = {{4u, uint8_t(1)}};
+    snap.field.actions = {{4, "doc_heal_dart", 6, {1, 2, 3}, 7, false}, {5, "survey_mineral", 0, {}, 1, true}};
     const auto back = std::get<net::Snapshot>(net::decode(net::encode(snap)));
     CHECK(back.field == snap.field);
 }
@@ -411,6 +412,20 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     use("bh_toxin_dart", target, {-12, 0, 0});
     run(0.5);
     CHECK(dart_cooldown() > 10.0);
+    // Those near see it thrown (net::FieldAction: Galaxies' animation and
+    // effect), a new one counted apart from the last; then it's over.
+    const auto action_of = [&](GameClient& who) -> std::optional<net::FieldAction> {
+        for (const net::FieldAction& a : who.field().actions) {
+            if (a.entity == me) return a;
+        }
+        return std::nullopt;
+    };
+    const auto seen_dart = action_of(buyer);
+    CHECK(seen_dart && seen_dart->action == "bh_toxin_dart" && seen_dart->target == target && !seen_dart->ongoing &&
+          seen_dart->serial >= 2);
+    CHECK(action_of(vet_client).has_value());
+    run(2.0);
+    CHECK(!action_of(buyer).has_value());
     // A loadout carries its perks' switches into a match.
     const std::vector<Loadout> carried = server.build_player_loadouts(me);
     CHECK(!carried.empty() && std::find(carried[0].grants.begin(), carried[0].grants.end(),
@@ -740,10 +755,21 @@ void test_surveying(const std::filesystem::path& root, const SpecialistBook& boo
     run(0.5);
     CHECK(server.jobs_of(client.entity_id()).size() == 1);
 
-    // Quick Extraction: done in 4 s (not 6), out past the town's edge.
+    // Quick Extraction: done in 4 s (not 6), out past the town's edge. It's
+    // seen under way (surveying: Galaxies' survey animation, over and over),
+    // and not after.
     move_to(60, 0);
     client.gather_extract(*cat);
-    run(4.4);
+    run(1.0);
+    const auto surveying = [&] {
+        for (const net::FieldAction& a : client.field().actions) {
+            if (a.entity == client.entity_id()) return a.ongoing ? a.action : "(over)";
+        }
+        return std::string();
+    };
+    CHECK(surveying() == "survey_" + std::string(resource_category_name(*cat)));
+    run(3.4);
+    CHECK(surveying() != "survey_" + std::string(resource_category_name(*cat)));
     const int64_t first = total();
     CHECK(first > 0);
     // Close Spacing: 12 m on is fresh ground.

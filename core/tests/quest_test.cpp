@@ -203,7 +203,11 @@ void test_missions() {
     CHECK(offered.size() == 3 && offered[0]->id == "mission:lair:1");  // nearest first
     const QuestDef* east = book.find("mission:lair:2");
     CHECK(east != nullptr && east->mission && east->steps.size() == 2);
-    CHECK(east && east->steps[1].kind == QuestStepKind::kill && east->steps[1].count == 5);
+    // A lair's: its den destroyed (Galaxies'), once.
+    CHECK(east && east->steps[1].kind == QuestStepKind::kill && east->steps[1].count == 1 &&
+          east->steps[1].target == "lair:womp_rat" && east->steps[1].text == "Destroy the lair");
+    CHECK(east && east->summary.find("Destroy it") != std::string::npos);
+    CHECK(book.target_names("lair:womp_rat") == std::vector<std::string>{"Lesser Womp Rat Lair"});
     CHECK(east && east->summary.find("1.5 km east") != std::string::npos);
     CHECK(east && east->reward.credits == 30 * 1 * 5 + 375);
     const QuestDef* camp = book.find("mission:camp:0");
@@ -219,10 +223,18 @@ void test_missions() {
     CHECK(book.can_accept(*camp, journal));  // a third: room for it
     CHECK(book.missions(0, journal).size() == 1);  // what's taken isn't offered again
     book.on_position(journal, {-1500, 0, 10});
+    // Its creatures alone don't do it; its den does.
     for (int i = 0; i < 5; ++i) {
         book.on_kill(journal, {"womp_rat", "", false}, {-1510, 0, 0}, [] { return 0.5; });
     }
+    CHECK(journal.size() == 2);
+    book.on_kill(journal, {lair_target("womp_rat"), "", false, true}, {-1500, 0, 0}, [] { return 0.5; });
     CHECK(journal.size() == 1 && journal[0].id == "mission:lair:1");
+    // A den is no creature: "kill creatures" (or any) steps don't count it.
+    CHECK(!target_matches("creature", {lair_target("womp_rat"), "", false, true}));
+    CHECK(!target_matches("any", {lair_target("womp_rat"), "", false, true}));
+    CHECK(!target_matches("womp_rat", {lair_target("womp_rat"), "", false, true}));
+    CHECK(target_matches("lair", {lair_target("womp_rat"), "", false, true}));
     CHECK(book.can_accept(*camp, journal));
 }
 

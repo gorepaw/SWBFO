@@ -28,6 +28,7 @@
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/ini.h"
 #include "swbfo/core/quest.h"
+#include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::swg {
@@ -250,6 +251,31 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
 
 // The hub's people ([npc] and [crowd] templates), as export_person, in
 // <out_dir>/people/.
+// A still look, drawn as the hub's people are (people/<name>.gltf): a
+// creature lair's den. Galaxies' lair objects are props, not bodies: their
+// most detailed mesh, unanimated.
+void export_still_look(TreLibrary& library, ObjectTemplates& templates, const std::string& look,
+                       const std::filesystem::path& people_dir, std::ostream& log) {
+    const SharedObjectTemplate& shared = templates.shared(look);
+    if (shared.appearance.empty()) {
+        throw std::runtime_error("no appearance");
+    }
+    const StaticMesh mesh = load_static_appearance(library, shared.appearance);
+    std::string name = std::filesystem::path(look).stem().string();
+    if (name.starts_with("shared_")) {
+        name = name.substr(7);
+    }
+    std::filesystem::create_directories(people_dir);
+    Gltf gltf;
+    std::ostringstream detail;
+    GltfAssets assets(library, gltf, people_dir, detail);
+    const int mesh_index = assets.add_static_mesh(mesh, name);
+    gltf.nodes.push_back({.name = name, .mesh = mesh_index});
+    gltf.scene_nodes = {0};
+    gltf.write(people_dir / (name + ".gltf"));
+    log << std::format("  lair {}: {}\n", name, shared.appearance);
+}
+
 void export_people(TreLibrary& library, const CityExport& city, const std::filesystem::path& out_dir,
                    std::ostream& log, const HubClipProvider& bandit_clips = {}) {
     const core::Ini hub = core::Ini::load(city.hub);
@@ -285,6 +311,9 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
             }
         }
     }
+    // Creature lairs' dens (a creature type's Lair, else the default the
+    // server gives it): still looks.
+    std::vector<std::string> still_looks{core::default_lair_template};
     if (const core::Ini::Section* main_sec = hub.section("hub")) {
         for (const auto& [spawn_key, spawns] : main_sec->values) {  // Spawns = repeated
             if (spawn_key != "Spawns") continue;
@@ -293,6 +322,12 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
                 if (section.name == "creature_type" || section.name == "bandit_type") {
                     if (const auto tpl = section.get("Template")) {
                         add_look(*tpl, section.name == "bandit_type");
+                    }
+                }
+                if (section.name == "creature_type") {
+                    if (const auto lair = section.get("Lair");
+                        lair && std::find(still_looks.begin(), still_looks.end(), *lair) == still_looks.end()) {
+                        still_looks.push_back(*lair);
                     }
                 }
             }
@@ -329,6 +364,13 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
                           is_bandit ? bandit_clips : HubClipProvider{});
         } catch (const std::exception& error) {
             log << std::format("  person {}: {}\n", look, error.what());
+        }
+    }
+    for (const std::string& look : still_looks) {
+        try {
+            export_still_look(library, templates, look, out_dir / "people", log);
+        } catch (const std::exception& error) {
+            log << std::format("  lair {}: {}\n", look, error.what());
         }
     }
 }

@@ -1006,6 +1006,16 @@ void put_field(ByteWriter& out, const FieldState& f) {
         out.put(f.flair[i].first);
         out.put(f.flair[i].second);
     }
+    out.put(uint16_t(std::min<size_t>(f.actions.size(), 512)));
+    for (size_t i = 0; i < f.actions.size() && i < 512; ++i) {
+        const FieldAction& a = f.actions[i];
+        out.put(a.entity);
+        out.put_string(a.action);
+        out.put(a.target);
+        put_vec3(out, a.position);
+        out.put(a.serial);
+        out.put(uint8_t(a.ongoing));
+    }
 }
 
 FieldState get_field(ByteReader& in) {
@@ -1057,6 +1067,16 @@ FieldState get_field(ByteReader& in) {
     for (size_t i = 0, n = count("flair"); i < n; ++i) {
         const uint32_t entity = in.get<uint32_t>();
         f.flair.emplace_back(entity, in.get<uint8_t>());
+    }
+    for (size_t i = 0, n = count("actions"); i < n; ++i) {
+        FieldAction a;
+        a.entity = in.get<uint32_t>();
+        a.action = in.get_string();
+        a.target = in.get<uint32_t>();
+        a.position = get_vec3(in);
+        a.serial = in.get<uint8_t>();
+        a.ongoing = in.get<uint8_t>() != 0;
+        f.actions.push_back(std::move(a));
     }
     return f;
 }

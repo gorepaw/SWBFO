@@ -174,6 +174,29 @@ bool GameServer::cloaked(uint32_t entity) const {
     return client != nullptr && has_effect_flag(client->spec.effects, effect_flag::cloaked);
 }
 
+void GameServer::show_action(Client& client, std::string action, uint32_t target, Vec3 at) {
+    client.action = std::move(action);
+    client.action_target = target;
+    client.action_at = at;
+    client.action_until = now_ + action_show_seconds;
+    ++client.action_serial;
+}
+
+std::optional<net::FieldAction> GameServer::field_action(const Client& client) const {
+    if (client.action.empty() || client.life != Life::alive) return std::nullopt;
+    // Under way: its channel (taming, sampling, a wreck's salvage) or surveying.
+    bool ongoing = false;
+    if (!client.spec.channel.empty()) {
+        ongoing = client.action == client.spec.channel ||
+                  (client.spec.channel == wreck_channel && client.action == "salvage_wreck");
+    } else if (client.extract_started >= 0.0) {
+        ongoing = client.action.starts_with("survey_") || client.action == "forage";
+    }
+    if (!ongoing && now_ > client.action_until) return std::nullopt;
+    return net::FieldAction{client.entity, client.action, client.action_target, client.action_at,
+                            client.action_serial, ongoing};
+}
+
 net::FieldState GameServer::field_state_for(uint32_t entity) const {
     net::FieldState field;
     const Client* client = find(entity);
@@ -200,6 +223,11 @@ net::FieldState GameServer::field_state_for(uint32_t entity) const {
             field.performers.push_back({c.entity,
                                         uint8_t(musician ? net::FieldPerformer::music : net::FieldPerformer::dance),
                                         float(musician ? 20.0 : performance_radius)});
+        }
+        if (auto action = field_action(c);
+            action && flat_distance(c.state.position, client->state.position) <= action_view_radius &&
+            !hidden_from(entity, c.entity)) {
+            field.actions.push_back(std::move(*action));
         }
         uint8_t flags = 0;
         if (has_effect_flag(c.spec.effects, effect_flag::holo_flair)) flags |= 1;
@@ -635,6 +663,8 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
             return;
         }
         if (use_ability(client, *ability, request.target, request.position)) {
+            show_action(client, ability->id, request.target,
+                        ability->target == AbilityTarget::ground ? request.position : client.state.position);
             double& left = client.spec.cooldowns[ability->id];
             left = charges > 1 ? left + cooldown : cooldown;
             ++client.spec.revision;
@@ -2862,6 +2892,7 @@ void GameServer::use_job_object(Client& client, Job& job, int index) {
     }
     if (!client.spec.channel.empty()) return;
     client.spec.channel = std::string(wreck_channel);
+    show_action(client, "salvage_wreck", 0, client.state.position);
     client.spec.channel_target = uint32_t(job.id);
     client.spec.channel_remaining = granted(client, "salvaging", "wreck_diver") ? wreck_salvage_time / 2 : wreck_salvage_time;
     client.spec.channel_from = client.state.position;

@@ -342,6 +342,83 @@ void test_queue_battle_and_back() {
     }
 }
 
+// A player queueing while a battle of their queue goes on joins it, in a
+// bot's place on their side: the battle keeps its soldiers a side.
+void test_late_player_takes_a_bots_place() {
+    Heightfield ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig hub_config;
+    hub_config.spawn = {0, 0, 0};
+    GameServer hub_server(hub_link, world, hub_config);
+    HubConfig config;
+    config.name = "Test Hub";
+    config.recruiters = {{"Terminal", {0, 0, 20}, 4}};
+    config.sides = {"Empire", "Rebellion"};
+    config.battlefields = {{"test_field", small_field(), teams_for_sides(small_field(), std::array<std::string, 2>{"Empire", "Rebellion"})}};
+    config.team_size = 2;
+    config.queue_time = 2;
+    config.return_delay = 2;
+    Hub hub(hub_server, 1, world, config, network);
+    Heightfield battle_ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 10.0f)};
+    hub.load_battle_world = [&](const Battlefield&) -> std::shared_ptr<const World> {
+        return std::make_shared<World>(battle_ground);
+    };
+    int battles_started = 0;
+    bool replaced = false;
+    hub.log = [&](const std::string& line) {
+        battles_started += line.find(": port ") != std::string::npos;
+        replaced |= line.find("bob takes a bot's place") != std::string::npos;
+    };
+    const auto find = [&](const std::string& name) -> std::optional<Battlefield> {
+        return name == "test_field" ? std::optional(small_field()) : std::nullopt;
+    };
+    const auto find_world = [&](const Battlefield&) -> std::shared_ptr<const World> {
+        return std::make_shared<World>(battle_ground);
+    };
+    net::LoopbackLink alice_link{links, {10, 1}};
+    net::LoopbackLink bob_link{links, {11, 1}};
+    ClientSession alice(alice_link, world, ClientConfig{.server = {1, 1}, .name = "alice"}, find, find_world);
+    ClientSession bob(bob_link, world, ClientConfig{.server = {1, 1}, .name = "bob"}, find, find_world);
+    // Both for the Empire; bob only once alice's battle (her and three bots) is on.
+    Bot alice_bot(7), bob_bot(8);
+    alice_bot.set_queue_team(0);
+    bob_bot.set_queue_team(0);
+    Bot* alice_driver = &alice_bot;
+    int alice_generation = alice.generation();
+    double bob_in = -1;
+    size_t bob_saw = 0;
+    for (double now = 0; now < 200; now += 1.0 / 60) {
+        if (alice.generation() != alice_generation) {
+            alice_generation = alice.generation();
+            alice_driver = nullptr;  // in the battle: she stands still
+        }
+        if (alice_driver != nullptr) alice_driver->update(alice.client(), alice.world(), now);
+        alice.update(now);
+        if (alice.client().match()) {
+            if (bob.generation() == 0) bob_bot.update(bob.client(), bob.world(), now);
+            bob.update(now);
+        }
+        if (bob.client().match() && bob.client().status() == GameClient::Status::connected) {
+            if (bob_in < 0) bob_in = now;
+            if (now - bob_in > 3) {
+                bob_saw = bob.client().remotes().size();
+                break;
+            }
+        }
+        hub_server.update(now);
+        hub.update(now);
+    }
+    std::printf("hub: bob joined alice's battle at %.0f s, saw %zu others; battles started %d\n", bob_in, bob_saw,
+                battles_started);
+    CHECK(bob_in > 0 && battles_started == 1 && hub.battle_count() == 1);
+    // Four a battle (two a side): alice, bob and the two Rebel bots. The
+    // Empire's bot made way.
+    CHECK(replaced && bob_saw == 3);
+}
+
 // A hub's people: parsed from its file, made by the hub's server, walking
 // (the crowd wanders, a guard walks his route, a drinker sits), and seen by
 // a player with their looks.
@@ -770,6 +847,7 @@ int main() {
     test_city_quartermasters();
     test_creature_body();
     test_queue_battle_and_back();
+    test_late_player_takes_a_bots_place();
     test_people();
     test_wookiee_profile_in_battle();
     test_stage4_hub_loop();

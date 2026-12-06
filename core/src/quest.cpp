@@ -100,16 +100,6 @@ std::string plural(const std::string& name) {
     return name + "s";
 }
 
-bool target_matches(std::string_view target, const KillTags& tags) {
-    if (target.empty()) {
-        return false;
-    }
-    if (same_ci(target, "any")) return true;
-    if (same_ci(target, "creature")) return !tags.bandit;
-    if (same_ci(target, "bandit")) return tags.bandit;
-    return same_ci(target, tags.type_id) || (!tags.gang.empty() && same_ci(target, tags.gang));
-}
-
 bool inside(const QuestStep& step, Vec3 at) {
     return !step.where || flat_distance(*step.where, at) <= step.radius;
 }
@@ -129,6 +119,18 @@ const QuestProgress* find_progress(const std::vector<QuestProgress>& journal, st
 }
 
 } // namespace
+
+bool target_matches(std::string_view target, const KillTags& tags) {
+    if (target.empty()) {
+        return false;
+    }
+    // A lair's den is no creature: only a step naming it (or any lair) counts it.
+    if (tags.lair) return same_ci(target, "lair") || same_ci(target, tags.type_id);
+    if (same_ci(target, "any")) return true;
+    if (same_ci(target, "creature")) return !tags.bandit;
+    if (same_ci(target, "bandit")) return tags.bandit;
+    return same_ci(target, tags.type_id) || (!tags.gang.empty() && same_ci(target, tags.gang));
+}
 
 std::optional<QuestStepKind> quest_step_kind_from_name(std::string_view name) {
     if (same_ci(name, "go_to") || same_ci(name, "goto")) return QuestStepKind::go_to;
@@ -531,8 +533,8 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     }
     const double distance = flat_distance(from, position);
     const std::string direction = describe_direction(from, position);
-    def.summary = lair ? std::format("A lair of {} has been reported {} of {}. Clear it out: all {} of them.",
-                                     name, direction, town, count)
+    def.summary = lair ? std::format("A lair of {} has been reported {} of {}. Destroy it: its {} will defend it.",
+                                     name, direction, town, name)
                        : std::format("{} have set up camp {} of {}. Break it up: {} of them.", name, direction, town,
                                      count);
     QuestStep travel;
@@ -542,11 +544,12 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     travel.text = std::format("Travel to the {} ({})", lair ? "lair" : "camp", direction);
     QuestStep clear;
     clear.kind = QuestStepKind::kill;
-    clear.target = target;
-    clear.count = count;
+    // A lair: its den, as Galaxies' (its creatures come back while it stands).
+    clear.target = lair ? lair_target(target) : target;
+    clear.count = lair ? 1 : count;
     clear.where = position;
     clear.radius = radius + 45;
-    clear.text = lair ? "Clear the lair: kill " + name : "Break up the camp: kill " + name;
+    clear.text = lair ? "Destroy the lair" : "Break up the camp: kill " + name;
     def.steps = {travel, clear};
     // Paid by danger and distance (ASSUMPTION: tuned against the creatures'
     // and bandits' own loot, so a mission is worth a few lairs' worth).
@@ -627,6 +630,7 @@ std::vector<std::string> QuestBook::target_names(std::string_view target) const 
     };
     for (const CreatureArchetype& c : spawns_->creatures) {
         if (target_matches(target, KillTags{c.id, "", false})) add(c.name);
+        if (target_matches(target, KillTags{lair_target(c.id), "", false, true})) add(c.name + " Lair");
     }
     for (const BanditArchetype& b : spawns_->bandits) {
         if (target_matches(target, KillTags{b.id, b.gang, true})) add(b.name);
@@ -663,7 +667,10 @@ std::optional<Vec3> QuestBook::nearest_of(std::string_view target, Vec3 from) co
         }
     };
     for (const LairSpawn& lair : spawns_->lairs) {
-        if (target_matches(target, KillTags{lair.type_id, "", false})) consider(lair.position);
+        if (target_matches(target, KillTags{lair.type_id, "", false}) ||
+            target_matches(target, KillTags{lair_target(lair.type_id), "", false, true})) {
+            consider(lair.position);
+        }
     }
     for (const CampSpawn& camp : spawns_->camps) {
         for (const std::string& member : camp.members) {

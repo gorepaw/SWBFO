@@ -64,12 +64,13 @@ files byte-identical to the reference's are read.
                            [--weapon <path.lod>]
                            [--bf2-lvl <ingame.lvl> --bf2-bank <bank>... --anim <name>...] [--swg-anim <path.ans>...]
   swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl> [--bf2-melee <side/all.lvl>]] [--species <id>]
-                         [--max-hairs <n>]
+                         [--max-hairs <n>] [--clips-from <ini>]
   swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--only <item id>]...
   swgtool export-vehicles <dir> <out_dir>
-  swgtool export-effects <dir> <out_dir> <path.prt|path.apt>...
+  swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
                        [--snapshot <path.ws>]
+  swgtool export-flora <dir> <bake_prefix> --trn <path.trn>
   swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
   swgtool export-water <dir> <out_prefix> --trn <path.trn>
   swgtool ground-preview <dir> <bake_prefix> --trn <path.trn>
@@ -1367,6 +1368,30 @@ int cmd_export_species(const std::vector<std::string>& args) {
     const std::string only_species = option(args, "--species");
     const std::string max_hairs_opt = option(args, "--max-hairs");
     const size_t max_hairs = max_hairs_opt.empty() ? 12 : size_t(std::max(0, std::stoi(max_hairs_opt)));
+    // More of Galaxies' clips: the `Animation = ` lines of an ini (what
+    // actions play: game/professions/action_looks.ini).
+    std::vector<std::string> body_clips(std::begin(galaxies_body_clips), std::end(galaxies_body_clips));
+    if (const std::string clips_from = option(args, "--clips-from"); !clips_from.empty()) {
+        std::ifstream in(clips_from);
+        if (!in) {
+            std::cerr << "cannot read " << clips_from << "\n";
+            return 1;
+        }
+        for (std::string line; std::getline(in, line);) {
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            const auto trim = [](std::string s) {
+                const size_t a = s.find_first_not_of(" \t\r");
+                const size_t b = s.find_last_not_of(" \t\r");
+                return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+            };
+            if (trim(line.substr(0, eq)) != "Animation") continue;
+            const std::string clip = trim(line.substr(eq + 1));
+            if (!clip.empty() && std::find(body_clips.begin(), body_clips.end(), clip) == body_clips.end()) {
+                body_clips.push_back(clip);
+            }
+        }
+    }
 
     TreLibrary library(args[0]);
     ObjectTemplates templates(library);
@@ -1533,8 +1558,8 @@ int cmd_export_species(const std::vector<std::string>& args) {
             }
             // Galaxies' own clips, on the species' skeleton
             // (game/rendering/soldier.gd plays them).
-            for (const char* stem : galaxies_body_clips) {
-                const std::string ans = std::string("appearance/animation/") + stem + ".ans";
+            for (const std::string& stem : body_clips) {
+                const std::string ans = "appearance/animation/" + stem + ".ans";
                 if (library.contains(ans)) {
                     req.clips.push_back(sample_animation(parse_keyframe_animation(library.read(ans)), skel, stem));
                 }
@@ -1648,13 +1673,84 @@ int cmd_export_species(const std::vector<std::string>& args) {
     return 0;
 }
 
+// The sound files (.wav, .mp3) a Galaxies sound (.snd: an IFF naming its
+// samples, one picked at random) plays, as their paths in the archives.
+std::vector<std::string> sound_samples(TreLibrary& lib, const std::string& snd) {
+    std::vector<std::string> out;
+    const std::vector<uint8_t> bytes = lib.read(snd);
+    std::string run;
+    for (const uint8_t b : bytes) {
+        if (b >= 0x20 && b < 0x7f) {
+            run += char(b);
+            continue;
+        }
+        if (run.size() > 4 && (run.ends_with(".wav") || run.ends_with(".mp3"))) out.push_back(run);
+        run.clear();
+    }
+    return out;
+}
+
+// A client effect (.cef: what Galaxies plays for an action, a hit, a heal):
+// its particle effects (CPAP: a .prt and how long it plays, s) exported as
+// .prt files are, and its sounds' samples (PSND: a .snd) copied out, written
+// as <out_dir>/<stem>.cef.json: {"particles": [{"effect": "<prt stem>.json",
+// "duration"}], "sounds": ["<sample>.wav"...]} (one of each sound's samples
+// each). Its lights and camera shakes are left out. Returns the JSON's name.
+std::string export_client_effect(TreLibrary& lib, const std::string& cef, const std::filesystem::path& out_dir) {
+    const std::vector<uint8_t> bytes = lib.read(cef);
+    const IffNode root = parse_iff_root(bytes);
+    if (root.tag != "CLEF") throw std::runtime_error("not a client effect (CLEF)");
+    const IffNode* version = root.children.empty() ? nullptr : &root.children.front();
+    if (version == nullptr || !version->form) throw std::runtime_error("an empty client effect");
+    const auto slashes = [](std::string path) {
+        std::replace(path.begin(), path.end(), '\\', '/');
+        return path;
+    };
+    std::string particles;
+    std::string sounds;
+    for (const IffNode& chunk : version->children) {
+        IffReader in(chunk.data);
+        if (chunk.tag == "CPAP") {
+            const std::string prt = slashes(in.cstring());
+            const double duration = in.remaining() >= 4 ? std::clamp(double(in.f32()), 0.1, 30.0) : 2.0;
+            if (!lib.contains(prt)) {
+                std::cerr << cef << ": no " << prt << "\n";
+                continue;
+            }
+            const std::string json = export_particle_effect(lib, prt, out_dir, std::cout);
+            particles += std::format("{}{{\"effect\": {}, \"duration\": {}}}", particles.empty() ? "" : ", ",
+                                     json_escape(json), duration);
+        } else if (chunk.tag == "PSND") {
+            const std::string snd = slashes(in.cstring());
+            if (!lib.contains(snd)) {
+                std::cerr << cef << ": no " << snd << "\n";
+                continue;
+            }
+            for (const std::string& sample : sound_samples(lib, snd)) {
+                const std::string path = slashes(sample);
+                if (!lib.contains(path)) continue;
+                const std::string name = std::filesystem::path(path).filename().string();
+                const std::vector<uint8_t> data = lib.read(path);
+                std::ofstream(out_dir / name, std::ios::binary)
+                    .write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+                sounds += (sounds.empty() ? "" : ", ") + json_escape(name);
+                break;
+            }
+        }
+    }
+    const std::string name = std::filesystem::path(cef).stem().string() + ".cef.json";
+    std::ofstream(out_dir / name) << "{\"particles\": [" << particles << "], \"sounds\": [" << sounds << "]}\n";
+    return name;
+}
+
 // Galaxies effects not placed in any town (an entertainer's stage effects, a
-// cantina's disco ball): a particle effect (.prt) as <out_dir>/<stem>.json
-// and its textures, as the towns' (particle_export.h); a model (.apt, .lod,
-// .msh) as <out_dir>/<stem>.gltf, as a town's props.
+// cantina's disco ball, what an action plays): a particle effect (.prt) as
+// <out_dir>/<stem>.json and its textures, as the towns' (particle_export.h);
+// a client effect (.cef) as <out_dir>/<stem>.cef.json (export_client_effect);
+// a model (.apt, .lod, .msh) as <out_dir>/<stem>.gltf, as a town's props.
 int cmd_export_effects(const std::vector<std::string>& args) {
     if (args.size() < 3) {
-        std::cerr << "usage: swgtool export-effects <dir> <out_dir> <path.prt|path.apt>...\n";
+        std::cerr << "usage: swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...\n";
         return 2;
     }
     TreLibrary lib(args[0]);
@@ -1665,6 +1761,10 @@ int cmd_export_effects(const std::vector<std::string>& args) {
         try {
             if (std::filesystem::path(args[i]).extension() == ".prt") {
                 std::cout << export_particle_effect(lib, args[i], out_dir, std::cout) << "\n";
+                continue;
+            }
+            if (std::filesystem::path(args[i]).extension() == ".cef") {
+                std::cout << export_client_effect(lib, args[i], out_dir) << "\n";
                 continue;
             }
             const std::string name = std::filesystem::path(args[i]).stem().string();
@@ -1696,13 +1796,16 @@ int cmd_export_vehicles(const std::vector<std::string>& args) {
     struct VehicleEntry {
         const char* id;
         const char* lod;
+        // Authored nose to -Z, unlike the rest (the XP-34 convertible: ridden
+        // tail first until 2026-12-05): turned half round about Y.
+        bool turn = false;
     };
     const VehicleEntry vehicles[] = {
         {"swg_speeder_bike", "appearance/lod/speeder_bike.lod"},
         {"swg_swoop_bike", "appearance/lod/swoop_bike.lod"},
         {"swg_landspeeder_x34", "appearance/lod/landspeeder_luke.lod"},
         {"swg_landspeeder_av21", "appearance/lod/landspeeder_av21.lod"},
-        {"swg_landspeeder_xp34", "appearance/lod/landspeeder_xp34_convertible.lod"},
+        {"swg_landspeeder_xp34", "appearance/lod/landspeeder_xp34_convertible.lod", true},
         {"swg_barc_speeder", "appearance/lod/clone_barc_speeder.lod"},
     };
     size_t count = 0;
@@ -1713,7 +1816,18 @@ int cmd_export_vehicles(const std::vector<std::string>& args) {
         }
         try {
             const std::string mesh_path = "appearance/" + lod_highest_detail(lib.read(v.lod));
-            const StaticMesh sm = parse_static_mesh(lib.read(mesh_path));
+            StaticMesh sm = parse_static_mesh(lib.read(mesh_path));
+            if (v.turn) {
+                const auto half_turn = [](Vec3& p) { p = Vec3{-p.x, p.y, -p.z}; };
+                for (StaticMesh::Part& part : sm.parts) {
+                    for (Vec3& p : part.positions) half_turn(p);
+                    for (Vec3& n : part.normals) half_turn(n);
+                }
+                for (Hardpoint& hp : sm.hardpoints) {
+                    hp.transform.at(0, 3) = -hp.transform.at(0, 3);
+                    hp.transform.at(2, 3) = -hp.transform.at(2, 3);
+                }
+            }
             const std::filesystem::path dir = out_root / v.id;
             std::filesystem::create_directories(dir);
             Gltf gltf;
@@ -1742,6 +1856,178 @@ int cmd_export_vehicles(const std::vector<std::string>& args) {
     }
     std::cout << count << " vehicles\n";
     return count > 0 ? 0 : 1;
+}
+
+// A planet's flora (Galaxies' procedural ground cover: trees, bushes, rocks,
+// grass), for a terrain baked before: on the bake's own grid (its JSON's),
+// which flora grows at each sample, and what each family is made of.
+//   <prefix>.flora       4 bytes a sample (collidable, non-collidable,
+//                        radial, far radial): an index into that kind's
+//                        entries in <prefix>.flora.json, 255 for none
+//   <prefix>.flora.json  the kinds' placement and entries (a family, its
+//                        density, its children: models or sprites)
+//   <prefix>_flora/      the models (glTF) and the sprites' textures (PNG)
+int cmd_export_flora(const std::vector<std::string>& args) {
+    const std::string trn = option(args, "--trn");
+    if (args.size() < 2 || trn.empty()) {
+        std::cerr << "usage: swgtool export-flora <dir> <bake_prefix> --trn <path.trn>\n";
+        return 2;
+    }
+    const std::filesystem::path prefix = args[1];
+    std::ifstream meta_in(prefix.string() + ".json");
+    if (!meta_in) {
+        std::cerr << "no " << prefix.string() << ".json: bake the terrain first\n";
+        return 1;
+    }
+    const std::string meta((std::istreambuf_iterator<char>(meta_in)), {});
+    const auto number = [&](const char* key) {
+        const std::string tag = std::string("\"") + key + "\":";
+        const size_t at = meta.find(tag);
+        if (at == std::string::npos) throw std::runtime_error(std::string("bake JSON lacks ") + key);
+        return std::stod(meta.substr(at + tag.size()));
+    };
+    const int samples = int(number("samples"));
+    const double spacing = number("spacing");
+    const double cx = number("origin_x") + spacing * (samples - 1) * 0.5;
+    const double cz = number("origin_z") + spacing * (samples - 1) * 0.5;
+
+    TreLibrary library(args[0]);
+    const ProceduralTerrain terrain = parse_procedural_terrain(library.read(trn));
+    std::cerr << std::format("{}: {} flora families, {} radial, {} entries\n", trn, terrain.flora_families.size(),
+                             terrain.radial_families.size(), terrain.flora_entries.size());
+    const TerrainGrid grid = bake_terrain(terrain, cx, cz, samples, spacing);
+
+    // Each kind's entries, numbered from 0 (255: none).
+    std::array<std::vector<size_t>, flora_kinds> kind_entries;
+    std::vector<int> local(terrain.flora_entries.size(), 255);
+    for (size_t e = 0; e < terrain.flora_entries.size(); ++e) {
+        auto& list = kind_entries[size_t(terrain.flora_entries[e].kind)];
+        if (list.size() >= 255) throw std::runtime_error("more than 254 flora entries of a kind");
+        local[e] = int(list.size());
+        list.push_back(e);
+    }
+    std::vector<uint8_t> out(size_t(samples) * size_t(samples) * flora_kinds, 255);
+    std::array<size_t, flora_kinds> covered{};
+    for (size_t i = 0; i < size_t(samples) * size_t(samples); ++i) {
+        for (size_t k = 0; k < flora_kinds; ++k) {
+            const int16_t e = grid.flora[k][i];
+            if (e >= 0) {
+                out[i * flora_kinds + k] = uint8_t(local[size_t(e)]);
+                ++covered[k];
+            }
+        }
+    }
+    std::ofstream flora_file(prefix.string() + ".flora", std::ios::binary);
+    flora_file.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size()));
+
+    // The models and sprites.
+    const std::filesystem::path dir = prefix.string() + "_flora";
+    std::filesystem::create_directories(dir);
+    std::map<std::string, std::string> models;   // appearance -> glTF file ("" if it failed)
+    std::map<std::string, std::pair<std::string, double>> sprites;  // shader -> (PNG, height / width)
+    const auto model_of = [&](const std::string& appearance) -> std::string {
+        if (const auto it = models.find(appearance); it != models.end()) return it->second;
+        std::string file;
+        try {
+            const StaticMesh mesh = load_static_appearance(library, "appearance/" + appearance);
+            const std::string name = std::filesystem::path(appearance).stem().string();
+            Gltf gltf;
+            std::ostringstream detail;
+            GltfAssets assets(library, gltf, dir, detail);
+            const int mesh_index = assets.add_static_mesh(mesh, name);
+            gltf.nodes.push_back({.name = name, .mesh = mesh_index});
+            gltf.scene_nodes = {0};
+            file = name + ".gltf";
+            gltf.write(dir / file);
+        } catch (const std::exception& e) {
+            std::cerr << "  model " << appearance << ": " << e.what() << "\n";
+        }
+        return models[appearance] = file;
+    };
+    const auto sprite_of = [&](const std::string& shader) -> std::pair<std::string, double> {
+        if (const auto it = sprites.find(shader); it != sprites.end()) return it->second;
+        std::pair<std::string, double> got{"", 1.0};
+        try {
+            const std::string texture = shader_main_texture(library.read("shader/" + shader + ".sht"));
+            if (!texture.empty()) {
+                const ImageRgba image = decode_dds(library.read(texture));
+                got.first = std::filesystem::path(texture).stem().string() + ".png";
+                got.second = image.width > 0 ? double(image.height) / double(image.width) : 1.0;
+                write_png(dir / got.first, image);
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "  sprite " << shader << ": " << e.what() << "\n";
+        }
+        return sprites[shader] = got;
+    };
+
+    static constexpr const char* kind_names[] = {"collidable", "non_collidable", "radial", "far_radial"};
+    std::string json = "{\n  \"source\": " + json_escape(trn) + ",\n  \"spacing\": " + std::format("{}", spacing) +
+                       ",\n  \"samples\": " + std::to_string(samples) + ",\n  \"dir\": " +
+                       json_escape(dir.filename().string()) +
+                       ",\n  \"format\": \"uint8 x 4 per sample (collidable, non_collidable, radial, far_radial): an "
+                       "index into that kind's entries, 255 none; row-major, rows along +Z, the bake's grid\",\n"
+                       "  \"kinds\": [";
+    size_t model_count = 0, sprite_count = 0;
+    for (size_t k = 0; k < flora_kinds; ++k) {
+        const FloraPlacement& p = terrain.flora_placement[k];
+        json += std::format("{}\n    {{\"kind\": \"{}\", \"min_distance\": {}, \"max_distance\": {}, \"tile_size\": {}, "
+                            "\"tile_border\": {}, \"seed\": {}, \"samples\": {}, \"entries\": [",
+                            k ? "," : "", kind_names[k], p.min_distance, p.max_distance, p.tile_size, p.tile_border,
+                            p.seed, covered[k]);
+        bool first_entry = true;
+        for (const size_t e : kind_entries[k]) {
+            const FloraEntry& entry = terrain.flora_entries[e];
+            std::string children;
+            std::string name;
+            bool floats = false;
+            if (k < 2) {
+                if (const FloraFamily* f = terrain.flora_family(entry.family)) {
+                    name = f->name;
+                    floats = f->floats;
+                    for (const FloraFamily::Child& c : f->children) {
+                        const std::string model = model_of(c.appearance);
+                        if (model.empty()) continue;
+                        ++model_count;
+                        children += std::format(
+                            "{}{{\"model\": {}, \"weight\": {}, \"sway\": {}, \"displacement\": {}, \"period\": {}, "
+                            "\"align\": {}, \"min_scale\": {}, \"max_scale\": {}}}",
+                            children.empty() ? "" : ", ", json_escape(model), c.weight, c.sway ? "true" : "false",
+                            c.displacement, c.period, c.align_to_terrain ? "true" : "false",
+                            c.scale ? c.min_scale : 1.0f, c.scale ? c.max_scale : 1.0f);
+                    }
+                }
+            } else if (const RadialFamily* f = terrain.radial_family(entry.family)) {
+                name = f->name;
+                for (const RadialFamily::Child& c : f->children) {
+                    const auto [png, aspect] = sprite_of(c.shader);
+                    if (png.empty()) continue;
+                    ++sprite_count;
+                    children += std::format(
+                        "{}{{\"texture\": {}, \"aspect\": {}, \"weight\": {}, \"min_size\": {}, \"max_size\": {}, "
+                        "\"sway\": {}, \"displacement\": {}, \"period\": {}, \"align\": {}, \"plus\": {}}}",
+                        children.empty() ? "" : ", ", json_escape(png), aspect, c.weight, c.min_size, c.max_size,
+                        c.sway ? "true" : "false", c.displacement, c.period, c.align_to_terrain ? "true" : "false",
+                        c.plus_shape ? "true" : "false");
+                }
+            }
+            json += std::format("{}\n      {{\"family\": {}, \"name\": {}, \"density\": {}, \"floats\": {}, \"children\": [{}]}}",
+                                first_entry ? "" : ",", entry.family, json_escape(name), entry.density,
+                                floats ? "true" : "false", children);
+            first_entry = false;
+        }
+        json += "\n    ]}";
+    }
+    json += "\n  ]\n}\n";
+    std::ofstream(prefix.string() + ".flora.json", std::ios::binary) << json;
+    for (size_t k = 0; k < flora_kinds; ++k) {
+        std::cerr << std::format("  {:>14}: {:5.1f}% of the ground, {} entries\n", kind_names[k],
+                                 100.0 * double(covered[k]) / double(grid.heights.size()), kind_entries[k].size());
+    }
+    std::cerr << std::format("{} models, {} sprites -> {}\n", models.size(), sprites.size(), dir.string());
+    (void)model_count;
+    (void)sprite_count;
+    return 0;
 }
 
 int cmd_export_items(const std::vector<std::string>& args) {
@@ -1991,6 +2277,9 @@ int main(int argc, char** argv) {
         }
         if (command == "bake-terrain") {
             return cmd_bake_terrain(args);
+        }
+        if (command == "export-flora") {
+            return cmd_export_flora(args);
         }
         if (command == "ground-preview") {
             return cmd_ground_preview(args);

@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 80;
+inline constexpr uint16_t protocol_version = 81;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -326,7 +326,8 @@ struct EntityState {
     uint16_t captures = 0;    // command posts taken or neutralized while in them
     uint8_t look = 0;         // 0: a player; else the server's looks[look - 1] (a hub's people)
     uint8_t pose = 0;         // 0: on their feet; 1: sitting; 2: attacking
-    uint8_t actor_kind = 0;   // 0: player/match bot; 1: hub citizen; 2: wild creature; 3: bandit
+    uint8_t actor_kind = 0;   // 0: player/match bot; 1: hub citizen; 2: wild creature; 3: bandit;
+                              // 4: companion; 5: a creature lair's den (still, destructible)
     bool passive = false;     // a creature that leaves you be unless you hit it
     bool quiet = false;       // its shots don't show it on enemies' radar (a perk's: Low Profile)
     uint16_t colors = 0;      // a look's colors: 0 its own; else a seed the client varies them by
@@ -492,6 +493,21 @@ struct FieldPerformer {
     friend bool operator==(const FieldPerformer&, const FieldPerformer&) = default;
 };
 
+// What a character near the viewer is doing or just did, for everyone to
+// see: an ability used (its id), or gathering's and crafting's (survey_<kind>,
+// forage, harvest, salvage_body, salvage, salvage_wreck, craft, dye). Clients
+// play its Galaxies animation and effect (game/professions/action_looks.ini).
+struct FieldAction {
+    uint32_t entity = 0;
+    std::string action;
+    uint32_t target = 0;   // whom or what it's aimed at (0: none)
+    Vec3 position;         // where it's aimed (else where its user stood)
+    uint8_t serial = 0;    // counts its user's actions: a new one plays again
+    bool ongoing = false;  // under way (a channel, surveying): played until it stops
+
+    friend bool operator==(const FieldAction&, const FieldAction&) = default;
+};
+
 struct FieldState {
     std::vector<FieldMark> marks;
     std::vector<uint32_t> cloaked;     // the viewer's side's cloaked (drawn faint); enemies' aren't sent at all
@@ -500,6 +516,7 @@ struct FieldState {
     std::vector<FieldDeployable> deployables;
     std::vector<FieldHazard> hazards;
     std::vector<std::pair<uint32_t, uint8_t>> flair;  // entity, effect flags worth drawing (holo flair, inspired)
+    std::vector<FieldAction> actions;
 
     friend bool operator==(const FieldState&, const FieldState&) = default;
 };

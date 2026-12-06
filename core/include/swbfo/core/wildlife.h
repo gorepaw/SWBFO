@@ -20,10 +20,23 @@ class World;
 
 enum class CreatureBehavior : uint8_t { passive = 0, herd = 1, territorial = 2, aggressive = 3 };
 
+// A lair's look when its creature type names none (Lair =): Galaxies'
+// generic pile of bones.
+inline constexpr const char* default_lair_template = "object/tangible/lair/base/shared_poi_all_lair_bones.iff";
+// A lair, as Galaxies': a den its creatures come from, to be destroyed
+// (docs/LEGACY.md's destroy missions). ASSUMPTIONs: its health is its
+// creatures' LairHealth (else six times one of them), it's worth three of
+// them, and it stands again (its creatures with it) five minutes after.
+inline constexpr double lair_health_factor = 6.0;
+inline constexpr int64_t lair_xp_factor = 3;
+inline constexpr double lair_respawn_seconds = 300.0;
+
 struct CreatureArchetype {
     std::string id;
     std::string name;
     std::string template_path;
+    std::string lair_template = default_lair_template;  // its lair's look (Lair: an object/tangible/lair template)
+    double lair_health = 0;  // LairHealth; 0: lair_health_factor times its own
     int tier = 1;
     int level = 1;  // its combat level (Level; else tier_level(Tier))
     CreatureBehavior behavior = CreatureBehavior::passive;
@@ -129,6 +142,8 @@ public:
     size_t creature_count() const { return creatures_.size(); }
     size_t bandit_count() const { return bandits_.size(); }
     std::vector<uint32_t> mob_entities() const;
+    // A LairSpawn's den (spawn_all's: in the order of the spawns' lairs); 0 if none.
+    uint32_t lair_den(size_t lair) const { return lair < lair_states_.size() ? lair_states_[lair].structure : 0; }
     int64_t xp_for(uint32_t entity) const;
     std::string loot_table_for(uint32_t entity) const;
     // What a creature or bandit counts as for quests (empty type id: neither).
@@ -200,6 +215,11 @@ private:
         double quiet_since = -1;    // when no player was last near (or -1)
         std::vector<size_t> mobs;   // indices into creatures_
         std::optional<double> floor;  // LairSpawn::height
+        // Its den (a LairSpawn's: a quarry's has none): an entity to destroy,
+        // standing still. While it's down, its creatures don't come back.
+        uint32_t structure = 0;
+        double destroyed_at = -1;
+        uint32_t structure_damage_tick = 0;
     };
 
     struct BanditMob {
@@ -250,6 +270,7 @@ private:
     const BanditArchetype* find_bandit_type(const std::string& id, size_t& out_index) const;
     Loadout build_bandit_loadout(const BanditArchetype& arch) const;
     void update_creatures(double now);
+    void update_lairs(double now);
     void update_bandits(double now);
     void update_activity(double now);
     void sleep_creature(CreatureMob& mob);
@@ -274,6 +295,7 @@ private:
     std::vector<PlayerPos> players_;  // this update's, alive
     // entity -> (bandit?, index into creatures_ or bandits_)
     std::map<uint32_t, std::pair<bool, size_t>> by_entity_;
+    std::map<uint32_t, size_t> lair_by_entity_;  // a lair's den: its lair's index
 };
 
 } // namespace swbfo::core

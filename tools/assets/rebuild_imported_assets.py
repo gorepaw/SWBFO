@@ -202,8 +202,10 @@ def plan(bf2, swg, scratch):
     for a in RIFLE + PISTOL + BAZOOKA + RIDER:
         anims += ["--anim", a]
     # (Melee weapons swing on Battlefront's melee heroes' clips: all.lvl's human_sabre.)
+    action_looks = os.path.join("game", "professions", "action_looks.ini")
     steps.append(Step("swg", "species", [tool("swgtool"), "export-species", swg, os.path.join(OUT, "species"),
-                                         "--bf2-lvl", ingame, "--bf2-melee", os.path.join(bf2, "side", "all.lvl")]))
+                                         "--bf2-lvl", ingame, "--bf2-melee", os.path.join(bf2, "side", "all.lvl"),
+                                         "--clips-from", action_looks]))
     st = [tool("swgtool"), "export-character", swg, os.path.join(OUT, "characters", "stormtrooper"), "--name",
           "stormtrooper"]
     for s in STORMTROOPER:
@@ -225,6 +227,12 @@ def plan(bf2, swg, scratch):
                       ["appearance/pt_entertainer_%s.prt" % n for n in ["colorlights", "colorlights_a1",
                                                                         "dazzle_a1"]] +
                       ["appearance/cef_entertainer_coloredlights_discoball.apt"]))
+    # What actions play (abilities, gathering, crafting): action_looks.ini's
+    # client effects.
+    effects = sorted({v for v in ini_values(action_looks, "Effect")})
+    steps.append(Step("swg", "action effects", [tool("swgtool"), "export-effects", swg,
+                                                os.path.join(OUT, "effects", "swg_actions")] +
+                      ["clienteffect/%s.cef" % e for e in effects]))
     me = os.path.join(OUT, "terrain", "tatooine_mos_eisley")  # the 4 km test region (tests, net_demo)
     steps.append(Step("swg", "mos eisley bake", [tool("swgtool"), "bake-terrain", swg, me, "--trn",
                                                  "terrain/tatooine.trn", "--center", "3500", "-4800", "--samples",
@@ -256,6 +264,10 @@ def plan(bf2, swg, scratch):
         steps.append(Step("planets", "bake " + slug, [tool("swgtool"), "bake-terrain", swg, prefix, "--trn",
                                                       "terrain/%s.trn" % slug, "--center", "0", "0", "--samples",
                                                       str(PLANET_SAMPLES), "--spacing", str(PLANET_SPACING)]))
+        # Its ground cover on the bake's samples (SwgFlora): <prefix>.flora,
+        # .flora.json and the models and sprites in <prefix>_flora/.
+        steps.append(Step("planets", "flora " + slug, [tool("swgtool"), "export-flora", swg, prefix, "--trn",
+                                                       "terrain/%s.trn" % slug]))
         hub = os.path.join("game", "hubs", p["Hub"])
         hv = first_section(hub, "hub")
         c = (hv.get("Center") or hv["Spawn"]).split()
@@ -432,9 +444,13 @@ def run(steps, log_dir):
 # bf2tool export-vehicle 3, export-effects 4: starfighters' engine glow (Thrust).
 # bf2tool export-loadout 3, export-vehicle 4: weapons' bursts, charge (a
 # charged spread's most pellets), lock-on, turn rate, cones.
+# swgtool export-vehicles 2: the XP-34 turned to face forward.
+# swgtool export-people 2: creatures' lair dens.
+# swgtool export-species 4: Galaxies' clips for actions (action_looks.ini).
 EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 4, "bf2tool export-effects": 4,
                    "bf2tool export-loadout": 3, "swgtool": 1,
-                   "swgtool export-city": 3, "swgtool export-species": 3}
+                   "swgtool export-city": 3, "swgtool export-species": 4,
+                   "swgtool export-vehicles": 2, "swgtool export-people": 2}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini")]}
 

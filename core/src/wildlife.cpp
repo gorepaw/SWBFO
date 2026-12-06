@@ -85,6 +85,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             if (a.id.empty() || a.template_path.empty()) {
                 throw std::runtime_error(where + ": [creature_type] needs Id and Template");
             }
+            a.lair_template = s.get("Lair").value_or(default_lair_template);
             a.tier = std::max(1, int(s.number("Tier", 1)));
             a.level = std::clamp(int(s.number("Level", tier_level(a.tier))), 1, 100);
             a.behavior = parse_behavior(s.get("Behavior").value_or("passive"));
@@ -102,6 +103,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             a.respawn_time = std::max(2.0, s.number("RespawnTime", 25));
             a.xp_reward = std::max<int64_t>(0, int64_t(s.number("Xp", 25)));
             a.loot_table = s.get("LootTable").value_or("");
+            a.lair_health = std::max(0.0, s.number("LairHealth", 0));
             out.creatures.push_back(std::move(a));
         } else if (s.name == "lair") {
             LairSpawn l;
@@ -253,6 +255,24 @@ void WorldPopulation::spawn_all() {
         const auto lit = look_indices_.find(arch->template_path);
         const uint8_t look = lit != look_indices_.end() ? lit->second : 0;
 
+        // Its den, in its middle: still, harmless, there to be destroyed.
+        {
+            const auto den_look = look_indices_.find(arch->lair_template);
+            GameServer::NpcCombatSpec den;
+            den.actor_kind = 5;
+            den.passive = true;
+            den.max_health = arch->lair_health > 0 ? arch->lair_health : arch->health * lair_health_factor;
+            den.level = arch->level;
+            den.hit_radius = 1.5;
+            den.hit_height = 1.5;
+            den.walk_speed = 0.5;
+            den.run_speed = 0.5;
+            const uint32_t entity = server_.add_combat_npc(arch->name + " Lair", center, random_unit() * 2.0 * std::numbers::pi,
+                                                           den_look != look_indices_.end() ? den_look->second : 0, den);
+            lair_states_.back().structure = entity;
+            lair_by_entity_[entity] = lair_states_.size() - 1;
+        }
+
         for (int i = 0; i < lair.count; ++i) {
             const Vec3 pos = random_point_around(center, lair.radius * 0.7, lair.height);
             const double yaw = random_unit() * 2.0 * std::numbers::pi;
@@ -333,6 +353,7 @@ void WorldPopulation::spawn_all() {
             for (const size_t idx : lair.mobs) {
                 sleep_creature(creatures_[idx]);
             }
+            if (lair.structure != 0) server_.set_npc_hidden(lair.structure, true);
         }
         for (CampState& camp : camp_states_) {
             camp.awake = false;
@@ -415,10 +436,17 @@ void WorldPopulation::update_activity(double now) {
                     server_.set_npc_hidden(mob.entity, false);
                 }
             }
+            if (lair.structure != 0 && lair.destroyed_at < 0) server_.set_npc_hidden(lair.structure, false);
         } else if (change < 0) {
             lair.awake = false;
             for (const size_t idx : lair.mobs) {
                 sleep_creature(creatures_[idx]);
+            }
+            if (lair.structure != 0) {
+                if (lair.destroyed_at < 0) {
+                    server_.heal_npc(lair.structure, 1e9);  // (left alone, it mends)
+                }
+                server_.set_npc_hidden(lair.structure, true);
             }
         }
     }
@@ -494,9 +522,47 @@ void WorldPopulation::update(double now) {
             }
         }
     }
+    update_lairs(now);
     update_creatures(now);
     update_bandits(now);
     last_update_ = now;
+}
+
+// The dens: destroyed (their creatures stop coming back), standing again
+// later; hit, their creatures turn on whoever hit them.
+void WorldPopulation::update_lairs(double now) {
+    for (size_t li = 0; li < lair_states_.size(); ++li) {
+        LairState& lair = lair_states_[li];
+        if (lair.structure == 0) continue;
+        const auto info = server_.npc_info(lair.structure);
+        if (!info) continue;
+        if (info->life != Life::alive) {
+            if (lair.destroyed_at < 0) {
+                lair.destroyed_at = now;
+            }
+            // Down a moment (clients see it fall), then gone till it stands again.
+            if (!info->hidden && now - lair.destroyed_at >= 3.0) {
+                server_.set_npc_hidden(lair.structure, true);
+            }
+            if (lair.awake && now - lair.destroyed_at >= lair_respawn_seconds * respawn_scale(lair.center, lair.radius)) {
+                lair.destroyed_at = -1;
+                lair.structure_damage_tick = 0;
+                server_.respawn_npc(lair.structure, lair.center, random_unit() * 2.0 * std::numbers::pi);
+                server_.set_npc_hidden(lair.structure, false);
+            }
+            continue;
+        }
+        if (!lair.awake || info->last_damaged_tick == lair.structure_damage_tick || info->last_attacker == 0) continue;
+        lair.structure_damage_tick = info->last_damaged_tick;
+        for (const size_t idx : lair.mobs) {
+            CreatureMob& mob = creatures_[idx];
+            if (mob.dormant || mob.dead_since >= 0 || mob.returning || mob.target != 0) continue;
+            if (spawns_.creatures[mob.archetype].behavior == CreatureBehavior::passive) {
+                mob.flee_until = now + 8.0;  // the timid scatter
+            }
+            mob.target = info->last_attacker;
+        }
+    }
 }
 
 void WorldPopulation::update_creatures(double now) {
@@ -530,7 +596,7 @@ void WorldPopulation::update_creatures(double now) {
                 server_.set_npc_hidden(mob.entity, true);
                 mob.corpse_hidden = true;
             }
-            if (awake && !lair_states_[mob.lair].temporary &&
+            if (awake && !lair_states_[mob.lair].temporary && lair_states_[mob.lair].destroyed_at < 0 &&
                 now - mob.dead_since >= arch.respawn_time * respawn_scale(lair_states_[mob.lair].center,
                                                                                   lair_states_[mob.lair].radius)) {
                 const Vec3 spawn_pos = random_point_around(lair_states_[mob.lair].center, lair_states_[mob.lair].radius * 0.5,
@@ -1126,6 +1192,10 @@ void WorldPopulation::retire_mark(const std::vector<uint32_t>& entities) {
 }
 
 int64_t WorldPopulation::xp_for(uint32_t entity) const {
+    if (const auto den = lair_by_entity_.find(entity); den != lair_by_entity_.end()) {
+        const LairState& lair = lair_states_[den->second];
+        return lair.mobs.empty() ? 0 : spawns_.creatures[creatures_[lair.mobs.front()].archetype].xp_reward * lair_xp_factor;
+    }
     const auto it = by_entity_.find(entity);
     if (it == by_entity_.end()) return 0;
     const auto [bandit, index] = it->second;
@@ -1142,6 +1212,11 @@ std::string WorldPopulation::loot_table_for(uint32_t entity) const {
 }
 
 KillTags WorldPopulation::kill_tags(uint32_t entity) const {
+    if (const auto den = lair_by_entity_.find(entity); den != lair_by_entity_.end()) {
+        const LairState& lair = lair_states_[den->second];
+        if (lair.mobs.empty()) return {};
+        return {lair_target(spawns_.creatures[creatures_[lair.mobs.front()].archetype].id), "", false, true};
+    }
     const auto it = by_entity_.find(entity);
     if (it == by_entity_.end()) return {};
     const auto [bandit, index] = it->second;
