@@ -17,12 +17,13 @@ namespace swbfo::core {
 
 namespace {
 
-// Professions: a point of armor experience for each 10 damage taken
-// (ASSUMPTION), each 20 in a match (dying a dozen times a battle out-earned
-// every kill: 2026-12-06), and 25 for a weapon's kill of a soldier in a
+// Professions: a point of armor experience for each 20 damage taken
+// (ASSUMPTION), each 40 in a match (dying a dozen times a battle out-earned
+// every kill: 2026-12-06; both halved again the same day, armor still
+// outpacing the weapon), and 25 for a weapon's kill of a soldier in a
 // match (as a battle's reward counts a kill).
-constexpr double armor_damage_per_xp = 10;
-constexpr double battle_armor_damage_per_xp = 20;
+constexpr double armor_damage_per_xp = 20;
+constexpr double battle_armor_damage_per_xp = 40;
 constexpr int64_t match_kill_profession_xp = 25;
 // A Tactician's gadget that kills nothing (a dispenser, a repair tool, a
 // stealth field): this much experience a use, at most once this often.

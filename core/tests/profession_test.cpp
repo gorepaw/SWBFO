@@ -1575,11 +1575,12 @@ void test_server_professions() {
         run(0.2);
         CHECK(mine && profession_xp(*mine, "carbines") == 1230);
 
-        // Hits taken in no armor train Unarmored: a point for each 10 damage.
+        // Hits taken in no armor train Unarmored: a point for each 20 damage
+        // (110 is 5, the half point kept toward the next).
         server.npc_melee(rat, me, 55, DamageType::melee);
         server.npc_melee(rat, me, 55, DamageType::melee);
         run(0.2);
-        CHECK(mine && profession_xp(*mine, "unarmored") == 11);
+        CHECK(mine && profession_xp(*mine, "unarmored") == 5);
 
         // The Companion Slot keeps only a companion from their datapad.
         CharacterLoadout lo = client.char_loadouts().at(0);
@@ -1665,7 +1666,7 @@ void test_server_professions() {
         run(0.3);
         CHECK(mine && profession_xp(*mine, "pistols") == 320);     // 40, paced
         CHECK(mine && profession_xp(*mine, "carbines") == 4670);  // (+ 400, paced, for Carbines 5) + 60's half, paced
-        CHECK(mine && profession_xp(*mine, "unarmored") == 251);  // the world's hits (11) + 240
+        CHECK(mine && profession_xp(*mine, "unarmored") == 245);  // the world's hits (5) + 240
         // A battle's, at its BattlePace: 40 x 2.5.
         CHECK(server.award_profession_xp("Trainee", {{"pistols", 40}}, 0, true) == 100);  // (the match line's figure)
         run(0.2);
@@ -1690,8 +1691,8 @@ void test_server_professions() {
             server.npc_melee(rat, me, 5000, DamageType::melee);
             run(0.2);
             CHECK(!server.alive(me));
-            const int64_t gained = mine ? profession_xp(*mine, "unarmored") - 251 : -1;
-            CHECK(gained >= int64_t(health / 10) - 1 && gained <= int64_t(health / 10) * 2 + 1);  // not 500
+            const int64_t gained = mine ? profession_xp(*mine, "unarmored") - 245 : -1;
+            CHECK(gained >= int64_t(health / 20) - 1 && gained <= int64_t(health / 20) * 2 + 1);  // not 250
         }
         client.disconnect();
         run(0.1);
