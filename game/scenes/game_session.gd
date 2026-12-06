@@ -1585,7 +1585,8 @@ func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void
 
 
 # Whether a character performs (an Entertainer: the field's performers say how),
-# for its pose: its state with "performing" = "dance" or "music".
+# for its pose: its state with "performing" = "dance" or "music", and
+# "instrument", a Musician's (its item id: soldier.gd shows it played).
 func _with_performing(state: Dictionary, entity_id: int) -> Dictionary:
 	if _client == null or entity_id == 0:
 		return state
@@ -1593,7 +1594,9 @@ func _with_performing(state: Dictionary, entity_id: int) -> Dictionary:
 	if not performers is Dictionary or not (performers as Dictionary).has(entity_id):
 		return state
 	var performing := state.duplicate()
-	performing["performing"] = str(((performers as Dictionary)[entity_id] as Dictionary).get("style", "dance"))
+	var performer: Dictionary = (performers as Dictionary)[entity_id]
+	performing["performing"] = str(performer.get("style", "dance"))
+	performing["instrument"] = str(performer.get("instrument", ""))  # a Musician's (its item id)
 	return performing
 
 

@@ -34,6 +34,7 @@ const GEAR_SLOTS := [
 	["wrist", "Wrist"],
 	["ring1", "Ring"],
 	["ring2", "Ring"],
+	["instrument", "Instrument"],
 ]
 
 # The cosmetic override: the same worn slots, shown over the gear. Any armor
@@ -61,6 +62,7 @@ const CATEGORIES := [
 	["clothing", "Clothing"],
 	["vehicle", "Mounts"],
 	["jewelry", "Jewelry"],
+	["instrument", "Instruments"],
 	["sabacc_card", "Sabacc"],
 	["misc", "Junk/Med"],
 ]
@@ -681,6 +683,8 @@ func _is_compatible(def: Dictionary, slot: String, is_app: bool) -> bool:
 		return slot == "mount"
 	if kind == "jewelry":  # (gear only: jewelry isn't drawn)
 		return dslot == slot or (dslot == "ring" and (slot == "ring1" or slot == "ring2"))
+	if kind == "instrument":  # (what a Musician plays when they perform)
+		return slot == "instrument"
 	return false
 
 
@@ -726,6 +730,10 @@ func _quick_equip(inst: Dictionary) -> void:
 	if kind == "vehicle":
 		_paperdoll_mode = "gear"
 		_try_equip_into(inst, "mount", false)
+		return
+	if kind == "instrument":
+		_paperdoll_mode = "gear"
+		_try_equip_into(inst, "instrument", false)
 		return
 	if kind == "jewelry":
 		_paperdoll_mode = "gear"

@@ -697,6 +697,10 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             if (auto card = roll_sabacc_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_)) {
                 rolled.items.push_back(std::move(*card));
             }
+            // ...or, rarer, an instrument (docs/PROFESSIONS.md, Instruments).
+            if (auto instrument = roll_instrument_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_)) {
+                rolled.items.push_back(std::move(*instrument));
+            }
         }
         if (rolled.credits > 0) {
             server_.award_credits(killer_entity, rolled.credits);

@@ -201,6 +201,15 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
         }
         out["offers"] = offers;
     }
+    if (d.kind == core::ItemKind::instrument) {
+        // An instrument: the clip it's played with, whether it stands on the
+        // floor, and what it adds to a performance (items.h).
+        out["perform"] = godot::String::utf8(d.perform_clip.c_str());
+        out["placed"] = d.placed;
+        out["audience_radius"] = d.audience_radius;
+        out["inspire_mult"] = d.inspire_mult;
+        out["tips_mult"] = d.tips_mult;
+    }
     out["vendor_sells"] = core::gear_vendor_sells(d);  // what a gear vendor offers
     out["ammo_class"] = godot::String::utf8(std::string(core::ammo_class_name(d.ammo_class)).c_str());
     out["ammo_batch"] = int64_t(d.ammo_batch);

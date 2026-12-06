@@ -1375,9 +1375,14 @@ constexpr const char* galaxies_body_clips[] = {
     // treading water;
     "all_b_loc_swim",
     "all_b_idl_tread_water",
-    // performing, an Entertainer's: a dancer's loop and a musician's;
+    // performing, an Entertainer's: a dancer's loop and a musician's, by
+    // the instrument (its catalog Perform: every wind instrument the sax's);
     "all_b_dnc_bowie_loop",
     "all_b_dnc_musician_bandfill_loop",
+    "all_b_dnc_musician_guitar_loop",
+    "all_b_dnc_musician_sax_loop",
+    "all_b_dnc_musician_ommni_box_loop",
+    "all_b_dnc_musician_organ_loop",
     // empty-handed (its weapon stowed): standing, running, walking back,
     // crouched;
     "all_b_idl_breathe_normally",
@@ -2302,7 +2307,9 @@ int cmd_export_items(const std::vector<std::string>& args) {
 
     // The weapons: every catalog weapon naming its Galaxies object
     // (Template), exported from the model that object shows, the way
-    // Galaxies picks it (a "_combined" gun with its scope and stock).
+    // Galaxies picks it (a "_combined" gun with its scope and stock). And
+    // the instruments, the same way: held in the right hand as a weapon is
+    // (Galaxies' hold_r), or standing on the floor (the organs).
     std::string catalog_path = option(args, "--catalog");
     if (catalog_path.empty()) catalog_path = "game/items/swg_catalog.ini";
     const std::vector<std::string> only = options(args, "--only");
@@ -2312,7 +2319,10 @@ int cmd_export_items(const std::vector<std::string>& args) {
 
     size_t weapon_count = 0;
     for (const swbfo::core::ItemDef& w : catalog.all()) {
-        if (w.swg_template.empty() || w.kind != swbfo::core::ItemKind::weapon) continue;
+        if (w.swg_template.empty() ||
+            (w.kind != swbfo::core::ItemKind::weapon && w.kind != swbfo::core::ItemKind::instrument)) {
+            continue;
+        }
         if (!only.empty() && std::find(only.begin(), only.end(), w.id) == only.end()) continue;
         if (!lib.contains(w.swg_template)) {
             std::cerr << "skipping weapon " << w.id << ": no " << w.swg_template << "\n";

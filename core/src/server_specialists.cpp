@@ -220,9 +220,10 @@ net::FieldState GameServer::field_state_for(uint32_t entity) const {
         if (c.spec.performing) {
             // (The radius as the performance pulse reckons it.)
             const bool musician = granted(c, "entertainer", "musician");
+            const ItemDef* instrument = musician ? played_instrument(c) : nullptr;
             field.performers.push_back({c.entity,
                                         uint8_t(musician ? net::FieldPerformer::music : net::FieldPerformer::dance),
-                                        float(musician ? 20.0 : performance_radius)});
+                                        float(performer_radius(c)), instrument ? instrument->id : std::string()});
         }
         if (auto action = field_action(c);
             action && flat_distance(c.state.position, client->state.position) <= action_view_radius &&
@@ -456,6 +457,34 @@ bool GameServer::granted(const Client& client, std::string_view profession, std:
 ProfessionStanding GameServer::entertainer_standing(const Client& client) const {
     if (config_.professions == nullptr) return {};
     return profession_standing(*config_.professions, client.professions, "entertainer");
+}
+
+const ItemDef* GameServer::played_instrument(const Client& client) const {
+    if (config_.catalog == nullptr || !granted(client, "entertainer", "musician")) return nullptr;
+    const auto instrument_of = [&](uint64_t item_id) -> const ItemDef* {
+        for (const ItemInstance& inst : client.items) {
+            if (inst.id != item_id) continue;
+            const ItemDef* def = config_.catalog->find(inst.def_id);
+            return def != nullptr && def->kind == ItemKind::instrument ? def : nullptr;
+        }
+        return nullptr;
+    };
+    if (!client.char_loadouts.empty()) {
+        const CharacterLoadout& cl = client.char_loadouts[std::min(client.loadout, client.char_loadouts.size() - 1)];
+        if (const auto it = cl.gear_ids.find(std::string(instrument_slot)); it != cl.gear_ids.end()) {
+            if (const ItemDef* def = instrument_of(it->second)) return def;
+        }
+    }
+    for (const ItemInstance& inst : client.items) {
+        if (const ItemDef* def = instrument_of(inst.id)) return def;
+    }
+    return nullptr;
+}
+
+double GameServer::performer_radius(const Client& client) const {
+    if (!granted(client, "entertainer", "musician")) return performance_radius;
+    const ItemDef* instrument = played_instrument(client);
+    return 20.0 + (instrument ? instrument->audience_radius : 0.0);
 }
 
 bool GameServer::inspire(Client& listener, const Client& performer_client, double gain) {
@@ -1218,6 +1247,11 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         if (in_combat(client)) {
             notify(client.entity, "Not in a fight: performances are for when it's over");
+            return false;
+        }
+        // A Musician plays an instrument (a Dancer needs none).
+        if (granted(client, "entertainer", "musician") && played_instrument(client) == nullptr) {
+            notify(client.entity, "You need an instrument to play: carry one, or put one in your gear's Instrument slot");
             return false;
         }
         client.spec.performing = true;
@@ -2008,9 +2042,18 @@ void GameServer::update_specialists(double dt) {
         const bool flourish = std::any_of(performer.spec.effects.begin(), performer.spec.effects.end(),
                                           [](const TimedEffect& e) { return e.id == "ent_flourish"; });
         if (band == 1 && has("soloist")) band = 2;  // alone, as fast as a band of two
-        const double gain =
-            inspiration_gain(performance_pulse, band, has("band_leader"), flourish) * (has("dancer") ? 1.25 : 1.0);
-        const double radius = has("musician") ? 20.0 : performance_radius;  // (the field's performers say so too)
+        // A Musician's instrument: put away (or sold) mid-song, the song ends.
+        const ItemDef* instrument = has("musician") ? played_instrument(performer) : nullptr;
+        if (has("musician") && instrument == nullptr) {
+            performer.spec.performing = false;
+            notify(performer.entity, "You stop performing: you've no instrument to play");
+            ++performer.spec.revision;
+            performer.spec.sync_tick = 0;
+            continue;
+        }
+        const double gain = inspiration_gain(performance_pulse, band, has("band_leader"), flourish) *
+                            (has("dancer") ? 1.25 : 1.0) * (instrument ? instrument->inspire_mult : 1.0);
+        const double radius = performer_radius(performer);  // (the field's performers say so too)
         int audience = 0;
         for (Client& listener : clients_) {
             if (&listener == &performer || listener.spec.performing || listener.life != Life::alive ||
@@ -2027,7 +2070,8 @@ void GameServer::update_specialists(double dt) {
         if (whole >= 1) earn_specialist_xp(performer, "entertainer", int64_t(whole));
         // Tips, even to an empty room, for an hour since Perform was last pressed.
         if (st.trained >= 1 && (audience > 0 || performer.spec.perform_elapsed < performance_taper)) {
-            performer.credits += performance_tips(st.level, audience) * (has("showstopper") ? 3 : has("encore") ? 2 : 1);
+            const int64_t tips = performance_tips(st.level, audience) * (has("showstopper") ? 3 : has("encore") ? 2 : 1);
+            performer.credits += instrument ? int64_t(std::lround(double(tips) * instrument->tips_mult)) : tips;
             save_economy(performer);
         }
         for (Job& j : performer.jobs) {

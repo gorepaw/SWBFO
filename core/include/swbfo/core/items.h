@@ -19,7 +19,8 @@ namespace swbfo::core {
 enum class ItemKind : uint8_t {
     weapon, armor, deflector_shield, clothing, junk, supply, quest, enhancement, vehicle, ammo, bodysuit,
     sabacc_card,  // a side-deck card for the casinos' Sabacc tables (sabacc.h): its Card says which
-    jewelry       // a necklace, bracelet or ring (Slot = neck, wrist or ring): its Modifier lines, in the gear only
+    jewelry,      // a necklace, bracelet or ring (Slot = neck, wrist or ring): its Modifier lines, in the gear only
+    instrument    // a Musician's (the gear's Instrument slot): played when they perform (ItemDef's instrument keys)
 };
 
 // Item grades (docs/DESIGN.md, Grades): an owned weapon's, armor piece's or
@@ -323,7 +324,27 @@ struct ItemDef {
     double structure_minutes = 0;
     double structure_heal = 0;
     double structure_cover = 0;
+
+    // An instrument (Kind = instrument; docs/PROFESSIONS.md, Instruments): a
+    // Musician plays the one in their gear's Instrument slot (else the first
+    // they carry), Galaxies' model in the hands, or on the floor before them
+    // (Placed = yes: the Ommni Box, the organs). Perform: the Galaxies clip
+    // its player plays it with (guitar, sax, bandfill, organ,
+    // ommni_box: all_b_dnc_musician_<Perform>_loop). What it adds to a
+    // performance: AudienceRadius (m, over a Musician's reach), InspireMult
+    // (the Inspiration an audience builds a pulse) and TipsMult. DropLevel:
+    // the least level of an outlaw or trooper that may drop it (0: none
+    // does; roll_instrument_drop, loot.h).
+    std::string perform_clip;
+    bool placed = false;
+    double audience_radius = 0;
+    double inspire_mult = 1.0;
+    double tips_mult = 1.0;
+    int drop_level = 0;
 };
+
+// The gear slot an instrument goes in.
+inline constexpr std::string_view instrument_slot = "instrument";
 
 // The worn slots (docs/ARMOR.md): armor and clothing each go in one, in a
 // loadout's gear or its cosmetic override (appearance). The override also

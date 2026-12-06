@@ -625,6 +625,16 @@ int main() {
             const ItemDef* b1 = real.find("suit_cis_bdroid");
             CHECK(b1 && b1->kind == ItemKind::bodysuit && item_fits_slot(*b1, "full_body", true) &&
                   !item_fits_slot(*b1, "full_body", false) && !item_fits_slot(*helm, "full_body", true));
+            // Instruments: the gear's Instrument slot only; their Perform clip,
+            // a placed one standing on the floor, and their bonuses.
+            const ItemDef* mandoviol = real.find("instrument_mandoviol");
+            const ItemDef* nalargon = real.find("instrument_nalargon");
+            CHECK(mandoviol && mandoviol->kind == ItemKind::instrument && mandoviol->slot == instrument_slot &&
+                  item_fits_slot(*mandoviol, "instrument", false) && !item_fits_slot(*mandoviol, "instrument", true) &&
+                  !item_fits_slot(*mandoviol, "primary", false) && mandoviol->perform_clip == "guitar" &&
+                  !mandoviol->placed && mandoviol->model_path == "instruments/instrument_mandoviol/instrument_mandoviol.gltf" &&
+                  mandoviol->inspire_mult > 1.0 && mandoviol->tips_mult > 1.0 && mandoviol->drop_level == 20);
+            CHECK(nalargon && nalargon->placed && nalargon->perform_clip == "organ" && nalargon->audience_radius == 5);
             // Jewelry: the gear's neck, wrist and two ring slots (a ring in
             // either), never the override; its modifiers count as worn.
             const ItemDef* ring = real.find("jw_corsec_guard_ring");

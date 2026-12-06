@@ -636,6 +636,7 @@ std::optional<ItemKind> item_kind_from_name(std::string_view name) {
     if (name == "bodysuit") return ItemKind::bodysuit;
     if (name == "sabacc_card") return ItemKind::sabacc_card;
     if (name == "jewelry") return ItemKind::jewelry;
+    if (name == "instrument") return ItemKind::instrument;
     return std::nullopt;
 }
 
@@ -654,6 +655,7 @@ std::string_view item_kind_name(ItemKind k) {
     case ItemKind::bodysuit: return "bodysuit";
     case ItemKind::sabacc_card: return "sabacc_card";
     case ItemKind::jewelry: return "jewelry";
+    case ItemKind::instrument: return "instrument";
     }
     return "weapon";
 }
@@ -1007,6 +1009,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             else if (def.kind == ItemKind::enhancement) default_slot = "enhancement";
             else if (def.kind == ItemKind::vehicle) default_slot = "vehicle";
             else if (def.kind == ItemKind::sabacc_card) default_slot = "sabacc";
+            else if (def.kind == ItemKind::instrument) default_slot = "instrument";
             else if (def.kind == ItemKind::ammo) {
                 if (def.ammo_class == AmmoClass::none) def.ammo_class = AmmoClass::standard;
                 default_slot = def.ammo_class == AmmoClass::heavy ? "ammo_heavy" : "ammo_standard";
@@ -1064,7 +1067,11 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             }
         }
         def.swg_template = s.get("Template").value_or("");
-        def.model_path = s.get("Model").value_or(def.swg_template.empty() ? "" : "weapons/" + def.id + "/" + def.id + ".gltf");
+        // (An instrument's Galaxies model goes with the instruments.)
+        def.model_path = s.get("Model").value_or(
+            def.swg_template.empty() ? ""
+            : def.kind == ItemKind::instrument ? "instruments/" + def.id + "/" + def.id + ".gltf"
+                                               : "weapons/" + def.id + "/" + def.id + ".gltf");
         def.ordnance_model = s.get("OrdnanceModel").value_or("");
         if (const auto f = s.get("ModelForward")) {
             if (*f == "+y") def.model_forward = 1;
@@ -1142,6 +1149,19 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         }
         if (!def.buff.empty() && def.buff_minutes <= 0) {
             throw std::runtime_error(where + " (" + def.id + "): a Buff needs BuffMinutes");
+        }
+        if (def.kind == ItemKind::instrument) {
+            def.slot = std::string(instrument_slot);
+            def.perform_clip = s.get("Perform").value_or("bandfill");
+            static constexpr std::string_view clips[] = {"guitar", "sax", "bandfill", "organ", "ommni_box"};
+            if (std::find(std::begin(clips), std::end(clips), def.perform_clip) == std::end(clips)) {
+                throw std::runtime_error(where + " (" + def.id + "): unknown Perform '" + def.perform_clip + "'");
+            }
+            def.placed = ascii_lower(s.get("Placed").value_or("no")) == "yes";
+            def.audience_radius = std::clamp(s.number("AudienceRadius", 0.0), 0.0, 20.0);
+            def.inspire_mult = std::clamp(s.number("InspireMult", 1.0), 0.5, 2.0);
+            def.tips_mult = std::clamp(s.number("TipsMult", 1.0), 0.5, 3.0);
+            def.drop_level = std::max(0, int(s.number("DropLevel", 0)));
         }
         for (const auto& [k, v] : s.values) {
             if (k != "Paint") continue;
@@ -1645,6 +1665,7 @@ bool item_fits_slot(const ItemDef& def, std::string_view slot, bool appearance) 
     case ItemKind::bodysuit: return appearance && slot == full_body_slot;
     case ItemKind::jewelry:
         return !appearance && (def.slot == slot || (def.slot == "ring" && (slot == "ring1" || slot == "ring2")));
+    case ItemKind::instrument: return !appearance && slot == instrument_slot;
     default: return false;
     }
 }

@@ -179,6 +179,17 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 			lines.append({"text": "Spread: %+d%%" % roundi((sm - 1.0) * 100.0), "color": GOOD if sm < 1.0 else BAD})
 		if def.has("hit_effect"):
 			lines.append(effect_line(def["hit_effect"]))
+	if kind == "instrument":
+		# What a Musician plays (their gear's Instrument slot), and what it adds.
+		lines.append({"text": "Played when you perform as a Musician" +
+				(" (set down before you)" if bool(def.get("placed", false)) else ""), "color": Bf2Screen.DIM})
+		var reach := float(def.get("audience_radius", 0.0))
+		if reach > 0.0:
+			lines.append({"text": "Audience Reach: +%d m" % roundi(reach), "color": GOOD})
+		for bonus: Array in [["inspire_mult", "Inspiration Built"], ["tips_mult", "Tips"]]:
+			var m := float(def.get(bonus[0], 1.0))
+			if absf(m - 1.0) > 1e-3:
+				lines.append({"text": "%s: %+d%%" % [bonus[1], roundi((m - 1.0) * 100.0)], "color": GOOD if m > 1.0 else BAD})
 	if kind == "supply":
 		var heal := float(def.get("heal_amount", 0.0))
 		if heal > 0.0:

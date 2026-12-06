@@ -326,6 +326,11 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     // Entertainer teaches perks: a musician who leads bands and holo-records.
     store.set_extra(vet.id, "perks:entertainer",
                     "ent_perk_musician,ent_perk_flourish,ent_perk_holo_emitter,ent_perk_band_leader,ent_perk_virtuoso");
+    // ...who plays a Fanfar (carried, not slotted: a Musician plays the first
+    // instrument they carry), its 4 m more reach. (After the starter kit,
+    // which a character owning anything already doesn't get.)
+    ensure_starter_kit(store, vet.id);
+    store.grant_item({0, vet.id, "instrument_fanfar"});
     // Bio-Engineer's licence: the sampling button.
     store.set_extra(vet.id, "perks:bio_engineer", "bio_perk_sampling");
     // Creature Handler's: the taming button.
@@ -444,7 +449,10 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
           near(fan->inspiration.strength, 1.0));
     CHECK(fan && has_effect_flag(fan->effects, effect_flag::inspired));
     CHECK(std::any_of(vet_client.field().performers.begin(), vet_client.field().performers.end(),
-                      [&](const net::FieldPerformer& p) { return p.entity == me && p.radius > 0; }));
+                      [&](const net::FieldPerformer& p) {
+                          return p.entity == me && p.style == net::FieldPerformer::music && near(p.radius, 24.0) &&
+                                 p.instrument == "instrument_fanfar";
+                      }));
     // The buyer chooses Composure (a Band Leader's, which a master offers): it's built instead.
     net::SpecialistRequest choose;
     choose.action = net::SpecialistRequest::choose_inspiration;

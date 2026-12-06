@@ -61,6 +61,14 @@ std::array<double, 3> sabacc_drop_finish_odds(int level);
 // finish and the card. Nothing for level 0 (not a humanoid foe).
 std::optional<RolledLootItem> roll_sabacc_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state);
 
+// Instruments from the open world (docs/PROFESSIONS.md, Instruments): every
+// instrument but the tutorial's Slitherhorn drops only from humanoid foes,
+// as the finer Sabacc cards do. ASSUMPTIONs, to tune in play: 0.4% a kill
+// at level 1 to 1.5% at sabacc_drop_top_level. Which: one whose DropLevel
+// the foe has reached, the dearer (its SellValue) rarer, by 1 / its value.
+double instrument_drop_chance(int level);
+std::optional<RolledLootItem> roll_instrument_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state);
+
 class LootTableSet {
 public:
     void load(const std::filesystem::path& ini_path);

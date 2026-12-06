@@ -1099,6 +1099,13 @@ private:
     // performer of this standing, built toward the listener's choice;
     // whether any was. Its effect kept in step with what's built.
     bool inspire(Client& listener, const Client& performer, double gain);
+    // A Musician's instrument (docs/PROFESSIONS.md, Instruments): the one in
+    // the active loadout's Instrument slot, else the first one carried;
+    // nullptr if they have none (or aren't a Musician).
+    const ItemDef* played_instrument(const Client& client) const;
+    // How far a performer's audience is reached: a Musician's 20 m and their
+    // instrument's AudienceRadius; a Dancer's performance_radius.
+    double performer_radius(const Client& client) const;
     // Whether a perk the character knows in a profession Grants a flag.
     bool granted(const Client& client, std::string_view profession, std::string_view grant) const;
     // Bounty Hunter (server_specialists.cpp): an ability's charges (Twin

@@ -74,6 +74,26 @@ const SWIM_SPEED := 3.5  # m/s the stroke plays at its own pace (core swim_facto
 # Galaxies' own loops, which swgtool export-species adds too.
 const DANCE := &"all_b_dnc_bowie_loop"
 const MUSIC := &"all_b_dnc_musician_bandfill_loop"
+# A Musician's loop by their instrument (state "instrument", its item id; its
+# catalog Perform, game/items/instruments.ini); the bandfill's if the export
+# lacks it.
+const MUSIC_CLIPS := {
+	"bandfill": MUSIC,
+	"guitar": &"all_b_dnc_musician_guitar_loop",
+	"sax": &"all_b_dnc_musician_sax_loop",
+	"ommni_box": &"all_b_dnc_musician_ommni_box_loop",
+	"organ": &"all_b_dnc_musician_organ_loop",
+}
+# A held instrument's turn on the hold point, by its clip: as modeled it sat
+# a quarter turn off what the loops' hands make of it (the bell pointed out,
+# the Mandoviol stood upright). By eye (tools/pose_instruments.gd): a quarter
+# turn about X lays a horn mouthpiece-up at the lips and the Bandfill against
+# the chest; the guitar loop's hand, turned another way, takes the other.
+const HELD_TURNS := {
+	"sax": Basis(Vector3.RIGHT, PI / 2),
+	"bandfill": Basis(Vector3.RIGHT, PI / 2),
+	"guitar": Basis(Vector3.RIGHT, -PI / 2),
+}
 # Empty-handed (its weapon stowed): Galaxies' own standing, running, walking
 # back and crouched clips (swgtool export-species adds them), by the
 # Battlefront clip each stands in for, legs and all.
@@ -255,6 +275,8 @@ var _perform := 0.0          # 0 not .. 1 performing
 var _stowed := false         # its weapon put away (performing, swimming): none in its hands
 var _can_perform := false    # the export has the performing clips
 var _perform_clip: AnimationNodeAnimation
+var _instrument_id := ""     # the instrument it's shown playing ("": none)
+var _instrument: Node3D      # its model: in the right hand, or set down before it
 # An action's Galaxies clip (state "action_clip", "action_serial",
 # "action_ongoing": game/rendering/action_looks.gd's), over everything: once,
 # or again and again while it's under way.
@@ -516,7 +538,7 @@ func _init(scene: Node3D) -> void:
 		return  # an older export without the firing clips: run and idle only
 	_can_swim = _player.has_animation(SWIM) and _player.has_animation(TREAD)
 	_can_perform = _player.has_animation(DANCE) and _player.has_animation(MUSIC)
-	for clip: StringName in [DANCE, MUSIC]:
+	for clip: StringName in [DANCE] + MUSIC_CLIPS.values():
 		if _player.has_animation(clip):
 			_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	var looping_clips: Array = [IDLE, RUN, RUN_BACK, CROUCH_IDLE, CROUCH_WALK, CROUCH_BACK, SWIM, TREAD]
@@ -926,7 +948,7 @@ func pose(state: Dictionary, delta: float) -> void:
 	if _can_perform:
 		var style := str(state.get("performing", ""))
 		if style != "" and _perform_clip != null:
-			var want := MUSIC if style == "music" else DANCE
+			var want := _music_clip(str(state.get("instrument", ""))) if style == "music" else DANCE
 			if _perform_clip.animation != want:
 				_perform_clip.animation = want
 		# (Not your own body seen from its eyes: the camera's in its head.)
@@ -938,6 +960,8 @@ func pose(state: Dictionary, delta: float) -> void:
 		# closed round one.
 		if _aimer != null:
 			_aimer.influence = 1.0 - _perform
+		# A Musician's instrument, out while they play (as their weapon's away).
+		_show_instrument(str(state.get("instrument", "")) if style == "music" and _perform > 0.25 else "")
 	if _action_clip != null:
 		_pose_action(state, delta)
 		# (Its arms the clip's, as a dance's are.)
@@ -1325,6 +1349,73 @@ func _set_grip() -> void:
 	_aimer.grip = Vector3(0.0, _muzzle.position.y * 0.6, reach)
 	# The left hand under the barrel: cupped, not closed round it.
 	_aimer.left_curl = 0.6
+
+
+# The catalog's instruments (game/items/instruments.ini), by item id: [model
+# path, Perform, Placed].
+static var _instruments := {}
+
+
+static func instrument_of(id: String) -> Array:
+	if _instruments.is_empty():
+		_instruments[""] = ["", "", false]
+		var file := FileAccess.open("res://items/instruments.ini", FileAccess.READ)
+		if file != null:
+			var item := {}
+			var lines := file.get_as_text().split("\n")
+			lines.append("[end]")
+			for raw: String in lines:
+				var line := raw.strip_edges()
+				if line.begins_with("["):
+					if item.has("Id"):
+						var iid := str(item["Id"])
+						_instruments[iid] = [str(item.get("Model", "instruments/%s/%s.gltf" % [iid, iid])),
+								str(item.get("Perform", "bandfill")), str(item.get("Placed", "no")) == "yes"]
+					item = {}
+				elif line.contains("=") and not line.begins_with(";"):
+					item[line.get_slice("=", 0).strip_edges()] = line.get_slice("=", 1).strip_edges()
+	return _instruments.get(id, ["", "", false])
+
+
+# The loop an instrument's played with (its Perform's, if the export has it).
+func _music_clip(instrument: String) -> StringName:
+	var clip: StringName = MUSIC_CLIPS.get(instrument_of(instrument)[1], MUSIC)
+	return clip if _player.has_animation(clip) else MUSIC
+
+
+# Shows an instrument played (its item id; "" puts it away): Galaxies' model
+# on the right hand's hold point, as a weapon is held (Galaxies' hold_r), or
+# a placed one (the Ommni Box, the Nalargon) at its player's feet, turned as
+# they are: Galaxies built those round a player standing at their origin,
+# facing +Z.
+func _show_instrument(id: String) -> void:
+	if id == _instrument_id:
+		return
+	_instrument_id = id
+	if _instrument != null:
+		_instrument.queue_free()
+		_instrument = null
+	if id == "":
+		return
+	var info := instrument_of(id)
+	if str(info[0]) == "":
+		return
+	var full := "res://imported_assets/" + str(info[0])
+	if not _weapon_models.has(full):
+		_weapon_models[full] = null
+		if FileAccess.file_exists(full):
+			var document := GLTFDocument.new()
+			var state := GLTFState.new()
+			if document.append_from_file(ProjectSettings.globalize_path(full), state) == OK:
+				_weapon_models[full] = document.generate_scene(state)
+	var template: Node3D = _weapon_models[full]
+	var parent: Node3D = model if bool(info[2]) else _hold_point()
+	if template == null or parent == null:
+		return
+	_instrument = template.duplicate() as Node3D
+	parent.add_child(_instrument)
+	if not bool(info[2]):
+		_instrument.transform.basis = HELD_TURNS.get(str(info[1]), HELD_TURNS["sax"])
 
 
 # The model's own weapon: the mesh on its right hand's hold point.

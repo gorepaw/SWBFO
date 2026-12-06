@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -399,6 +400,40 @@ void test_sabacc_drops() {
     CHECK(p2 > d2);  // the gold cards are rarer
 }
 
+// Instruments (docs/PROFESSIONS.md, Instruments): rarer than the cards, from
+// humanoid foes only, never the tutorial's Slitherhorn, none above the foe's
+// level (the Nalargon from 35), the dearer rarer.
+void test_instrument_drops() {
+    ItemCatalog catalog;
+    catalog.load(repo_root() / "game" / "items" / "swg_catalog.ini");
+    CHECK(instrument_drop_chance(0) == 0.0);
+    CHECK(std::abs(instrument_drop_chance(1) - 0.004) < 1e-9 && std::abs(instrument_drop_chance(100) - 0.015) < 1e-9);
+    const ItemDef* horn = catalog.find("instrument_slitherhorn");
+    CHECK(horn && horn->kind == ItemKind::instrument && horn->drop_level == 0 && gear_vendor_sells(*horn));
+    const auto count = [&](int level, int kills) {
+        std::map<std::string, int> got;
+        uint64_t rng = 777;
+        for (int i = 0; i < kills; ++i) {
+            if (const auto drop = roll_instrument_drop(catalog, level, rng)) {
+                const ItemDef* def = catalog.find(drop->def_id);
+                CHECK(def && def->kind == ItemKind::instrument && def->drop_level > 0 && def->drop_level <= level);
+                ++got[drop->def_id];
+            }
+        }
+        return got;
+    };
+    CHECK(count(0, 5000).empty());
+    int low_total = 0;
+    for (const auto& [id, n] : count(5, 100000)) {
+        CHECK(id == "instrument_fizz");  // (the only one dropping that low)
+        low_total += n;
+    }
+    CHECK(low_total > 300 && low_total < 650);  // ~0.45%
+    const auto high = count(90, 200000);
+    CHECK(high.contains("instrument_nalargon") && !high.contains("instrument_slitherhorn"));
+    CHECK(high.at("instrument_fizz") > high.at("instrument_nalargon"));
+}
+
 } // namespace
 
 int main() {
@@ -406,6 +441,7 @@ int main() {
     test_tatooine_loot_tables();
     test_loot_marks();
     test_sabacc_drops();
+    test_instrument_drops();
     test_hub_data_names_known_items();
     test_corpse_loot_vendor_and_credit_persistence();
     return swbfo::test::finish("loot_test");

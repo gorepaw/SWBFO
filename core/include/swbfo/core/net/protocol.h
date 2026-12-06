@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 86;
+inline constexpr uint16_t protocol_version = 87;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -486,13 +486,15 @@ struct FieldHazard {
 };
 
 // A performer: how they perform (their level-1 Entertainer perk's: dance
-// or music, each drawn with Galaxies' own loop) and how far their audience
-// is reached (drawn round them for everyone).
+// or music, each drawn with Galaxies' own loop), how far their audience is
+// reached (drawn round them for everyone), and a Musician's instrument (its
+// item id: its model and clip, from the catalog).
 struct FieldPerformer {
     enum Style : uint8_t { dance = 0, music = 1 };
     uint32_t entity = 0;
     uint8_t style = dance;
     float radius = 0;
+    std::string instrument;
 
     friend bool operator==(const FieldPerformer&, const FieldPerformer&) = default;
 };

@@ -87,6 +87,25 @@ Armor proficiency is completely decoupled from weapon and advanced professions. 
 - **Merchant:** the trader, no buttons and no licence (tiers from 5). Anyone sells on the bazaar: 10 listings, more with Merchant levels (30 at 100), a 6% fee falling to 2% at 100. Merchant experience comes from bazaar sales, from buying from vendors and quartermasters, and from selling junk to junk dealers (the only vendors who buy, and only junk). Perks: Shopkeeper (+5 listings) or Trader (fees 2 points lower), Shop Sign or Haggler (vendors 10% cheaper), Market Analytics or Appraiser (vendors pay 15% more), Bazaar Network (the bazaar from anywhere) or Merchant's Ledger, Tycoon (fees halved) or Trade Empire (+15 listings) ([Perks](PERKS.md#merchant)). Faction supply contracts are gone; player vendors wait for housing and cities.
 - **Pilot:** the driver and flier, two buttons at most and no licence (tiers from 5: anyone drives). Pilot experience comes from time riding on the move (battle vehicles, speeders and mounts: 6 a minute), kills from a vehicle in battle, and its buttons. Perks: Hotshot (vehicles you drive 10% faster, your speeders and mounts too) or Gunnery (vehicle guns 10% harder), Field Repair or Evasive Maneuvers (buttons), Reactor Tuning (10% less vehicle damage) or Ejection Seat (thrown clear alive when it blows up, not in space), Afterburner (boost on no energy for 5 s) or Flares (explosives do nothing for 3 s; the game has no missile locks to break), Ace (a kill from your vehicle patches 10% of its health) or Armored Hull (15% less vehicle damage) ([Perks](PERKS.md#pilot)). Emergency Power is gone.
 
+#### Instruments
+
+A Musician plays an **instrument** (`Kind = instrument`, `game/items/instruments.ini`): the one in the loadout's **Instrument** gear slot, else the first one they carry. Without one, Perform refuses ("You need an instrument to play"), and a song stops if its instrument is put away mid-performance. A Dancer needs none. Everyone sees it played: Galaxies' own model in the right hand (its `hold_r`), or set down on the floor in front of the player (`Placed = yes`: the Ommni Box and the Nalargon), with Galaxies' musician loop for its shape (`Perform`: guitar, sax, bandfill, organ, ommni_box; every wind instrument uses the sax loop, as Galaxies has no looping horn clip). These are equipment, not looks: each rare one adds a little to a performance: **Audience Reach** (m over the Musician's 20), **Inspiration Built** (the audience's gain a pulse) or **Tips**.
+
+| Instrument | Clip | Bonus | Drops from level |
+|---|---|---|---|
+| Slitherhorn | sax | none (the basic one) | never: The Show Must Go On hands it over; gear vendors sell a replacement |
+| Fizz | sax | Tips +10% | 1 |
+| Fanfar | sax | Reach +4 m | 8 |
+| Kloo Horn | sax | Inspiration +8% | 8 |
+| Chidinkalu Horn | sax | Tips +20% | 8 |
+| Ommni Box (placed) | ommni_box | Reach +6 m | 12 |
+| Mandoviol | guitar | Inspiration +8%, Tips +10% | 20 |
+| Traz | sax | Reach +3 m, Inspiration +6% | 20 |
+| Bandfill | bandfill | Reach +3 m, Tips +15% | 20 |
+| Nalargon (placed) | organ | Reach +5 m, Inspiration +12% | 35 |
+
+Every instrument but the Slitherhorn drops only from the open world's humanoid foes (outlaws, troopers), as the finer Sabacc cards do (`loot.h` `roll_instrument_drop`): 0.4% a kill at level 1 rising to 1.5% at level 100, one whose drop level the foe has reached, the dearer ones (SellValue) rarer. Galaxies' own Musician order (`performance.iff`'s skill per instrument) sets the drop levels. *ASSUMPTION: bonuses, odds and drop levels are a starting point, to tune in play.* Galaxies' Figrin D'an organ (`rebos_organ`) is missing from the 2005 client data, and its Max Rebo organs reuse the Nalargon's model, so none of those is an item. *Not done: the instruments' own songs (performance.iff names each one's sound files).*
+
 *Deferred / Parked:* **Politician** is stubbed/deferred to Stage 10+ (player city founding, zoning, civic structures, and city war terminals). **Jedi / Force** remains parked/undecided per [Design](DESIGN.md#open-questions).
 
 ### Wave 7C — Companions & Bio/Robotics Ecosystem (4 Professions)
