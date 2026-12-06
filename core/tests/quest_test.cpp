@@ -237,6 +237,33 @@ void test_missions() {
     CHECK(!target_matches("womp_rat", {lair_target("womp_rat"), "", false, true}));
     CHECK(target_matches("lair", {lair_target("womp_rat"), "", false, true}));
     CHECK(book.can_accept(*camp, journal));
+
+    // Named with their planet: one carried to another planet isn't its lair 2.
+    QuestBook naboo;
+    naboo.set_world(&spawns, {0, 0, 0});
+    naboo.set_planet("naboo");
+    const auto there = naboo.missions(0, {});
+    CHECK(!there.empty() && there[0]->id == "mission:lair:naboo:1");
+    CHECK(naboo.find("mission:lair:naboo:2") != nullptr && naboo.find("mission:lair:naboo:2")->steps[1].target ==
+                                                               "lair:womp_rat");
+    CHECK(naboo.find("mission:lair:2") != nullptr);  // (saved before: this planet's)
+    CHECK(naboo.find("mission:lair:naboo:x2") == nullptr);
+    QuestBook dathomir;
+    dathomir.set_world(&spawns, {0, 0, 0});
+    dathomir.set_planet("dathomir");
+    const QuestDef* away = dathomir.find("mission:lair:naboo:2");
+    CHECK(away != nullptr && away->steps.size() == 2 && away->planet == "naboo" &&
+          away->steps[0].text == "Travel to the lair on Naboo" && !dathomir.here(away->steps[1]));
+    std::vector<QuestProgress> carried = {{"mission:lair:naboo:2", 1, 0, false}};
+    dathomir.on_kill(carried, {lair_target("womp_rat"), "", false, true}, {-1500, 0, 0}, [] { return 0.5; });
+    CHECK(carried.size() == 1 && !carried[0].done);  // a Dathomir lair doesn't count
+    CHECK(dathomir.find("mission:camp:yavin4:0")->title == "Destroy: a camp on Yavin 4");
+    // Paid by its level: tier 1-4 once paid 30-120 a head at levels 1-10.
+    WorldSpawns high = spawns;
+    high.creatures[0].level = 80;
+    QuestBook climbed;
+    climbed.set_world(&high, {0, 0, 0});
+    CHECK(climbed.find("mission:lair:2")->reward.credits == (24 + 6 * 80) * 5 + 375);
 }
 
 // Every quest a hub loads for its planet (its own, and the Legacy's there)

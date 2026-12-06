@@ -271,9 +271,12 @@ inline constexpr int max_active_starter = 5;   // Getting Started quests under w
 inline constexpr int max_active_missions = 5;  // (Galaxies' terminals allowed 2: docs/notes.md wants more)
 
 // The quests a hub offers (game/hubs/*_quests.ini) and the missions its
-// terminals generate. Missions are named by what they're about
-// ("mission:lair:3", "mission:camp:1"), so a saved one is rebuilt from the
-// hub's spawns rather than stored.
+// terminals generate. Missions are named by what they're about and where
+// ("mission:lair:naboo:3", "mission:camp:naboo:1"; without a planet, the
+// book's own: a book with none, or a save from before planets were named),
+// so a saved one is rebuilt from the hub's spawns rather than stored. One
+// from another planet is known only by name there: its steps wait for that
+// planet ("Travel to the lair on Naboo").
 class QuestBook {
 public:
     // Reads [quest] sections, each followed by its [step] sections; a folder:

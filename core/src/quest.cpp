@@ -548,9 +548,18 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     if (!lair && !camp) {
         return nullptr;
     }
+    // After "mission:lair:" or "mission:camp:": "<planet>:<index>", or the index.
+    std::string rest = text.substr(13);
+    std::string planet;
+    if (const size_t colon = rest.find(':'); colon != std::string::npos) {
+        planet = rest.substr(0, colon);
+        rest = rest.substr(colon + 1);
+    }
     size_t index = 0;
     try {
-        index = size_t(std::stoul(text.substr(13)));  // after "mission:lair:" or "mission:camp:"
+        size_t used = 0;
+        index = size_t(std::stoul(rest, &used));
+        if (used != rest.size()) return nullptr;
     } catch (const std::exception&) {
         return nullptr;
     }
@@ -558,6 +567,30 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     def.id = text;
     def.giver = "Mission Terminal";
     def.mission = true;
+    if (!planet.empty() && !planet_.empty() && planet != planet_) {
+        // Another planet's: its lairs aren't known here. Its two steps wait
+        // for it (so progress keeps its place), and it's rebuilt there.
+        std::string shown = planet;
+        if (!shown.empty()) shown[0] = char(std::toupper(static_cast<unsigned char>(shown[0])));
+        if (!shown.empty() && std::isdigit(static_cast<unsigned char>(shown.back()))) {
+            shown.insert(shown.size() - 1, " ");  // "yavin4" -> "Yavin 4"
+        }
+        def.planet = planet;
+        def.title = std::format("Destroy: a {} on {}", lair ? "lair" : "camp", shown);
+        def.summary = std::format("A mission taken on {}: finish it there.", shown);
+        QuestStep travel;
+        travel.kind = QuestStepKind::go_to;
+        travel.planet = planet;
+        travel.text = std::format("Travel to the {} on {}", lair ? "lair" : "camp", shown);
+        QuestStep clear;
+        clear.kind = QuestStepKind::kill;
+        clear.planet = planet;
+        clear.target = lair ? "lair" : "camp";
+        clear.text = std::format("Clear it (on {})", shown);
+        def.steps = {travel, clear};
+        def.done_text = "Mission complete. Payment has been transferred to your account.";
+        return &missions_.emplace(text, std::move(def)).first->second;
+    }
     Vec3 position;
     double radius = 0;
     int count = 0;
@@ -634,8 +667,10 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     clear.text = lair ? "Destroy the lair" : "Break up the camp: kill " + name;
     def.steps = {travel, clear};
     // Paid by danger and distance (ASSUMPTION: tuned against the creatures'
-    // and bandits' own loot, so a mission is worth a few lairs' worth).
-    def.reward.credits = int64_t(30 * tier * count + distance * 0.25);
+    // and bandits' own loot, so a mission is worth a few lairs' worth). The
+    // danger is its level (planets climb to Galaxies' ranges: Naboo 15-30,
+    // Dathomir 75-90), as tier 1-4 once paid 30-120 a head at levels 1-10.
+    def.reward.credits = int64_t((24 + 6 * level) * count + distance * 0.25);
     def.reward.experience = xp_each * count / 2 + 10 * tier;
     def.done_text = "Mission complete. Payment has been transferred to your account.";
     return &missions_.emplace(text, std::move(def)).first->second;
@@ -891,11 +926,15 @@ std::vector<const QuestDef*> QuestBook::missions(double now, const std::vector<Q
             candidates.emplace_back(mix(window * 0x100000001B3ull ^ std::hash<std::string>{}(id)), id);
         }
     };
+    // Named with the planet, so one carried elsewhere isn't another's lair.
+    const std::string where = planet_.empty() ? std::string() : planet_ + ":";
     for (size_t i = 0; i < spawns_->lairs.size(); ++i) {
-        consider(std::format("mission:lair:{}", i), spawns_->lairs[i].position);
+        consider(std::format("mission:lair:{}{}", where, i), spawns_->lairs[i].position);
     }
     for (size_t i = 0; i < spawns_->camps.size(); ++i) {
-        if (spawns_->camps[i].missions) consider(std::format("mission:camp:{}", i), spawns_->camps[i].position);
+        if (spawns_->camps[i].missions) {
+            consider(std::format("mission:camp:{}{}", where, i), spawns_->camps[i].position);
+        }
     }
     std::sort(candidates.begin(), candidates.end());
     std::vector<const QuestDef*> out;
