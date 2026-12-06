@@ -4109,7 +4109,9 @@ std::vector<std::string> GameServer::chat_near(const Client& client, double rang
 // An emote (Galaxies' social): done alone, to oneself, or to someone near:
 // named (a player, any case, or a named NPC), else whom the player aims at.
 // Each reads their own line: the one doing it, whom it's done to (a
-// player), and everyone else near.
+// player), and everyone else near; and those near see it done: its
+// Galaxies animation, the field action "emote:<animation>" (clients play
+// all_b_emt_<animation>).
 void GameServer::do_social(Client& client, const Social& social, const std::string& named, uint32_t target) {
     const auto same = [](std::string_view a, std::string_view b) {
         return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
@@ -4123,8 +4125,12 @@ void GameServer::do_social(Client& client, const Social& social, const std::stri
     const SocialPerson actor{client.name, pronouns(client.gender)};
     std::optional<SocialPerson> whom;
     const Client* whom_player = nullptr;
+    uint32_t whom_entity = 0;
+    Vec3 whom_at = client.state.position;
     const auto aim_at_npc = [&](const Npc& npc) {
         whom = SocialPerson{npc.name, npc.actor_kind == 2 ? SocialPerson::Pronouns::it : SocialPerson::Pronouns::they};
+        whom_entity = npc.entity;
+        whom_at = npc.state.position;
     };
     if (!named.empty()) {
         if (same(named, client.name) || same(named, "self") || same(named, "me")) {
@@ -4134,6 +4140,8 @@ void GameServer::do_social(Client& client, const Social& social, const std::stri
             if (!whom && &other != &client && same(named, other.name) && near(other.state.position)) {
                 whom = SocialPerson{other.name, pronouns(other.gender)};
                 whom_player = &other;
+                whom_entity = other.entity;
+                whom_at = other.state.position;
             }
         }
         if (!whom) {
@@ -4156,6 +4164,8 @@ void GameServer::do_social(Client& client, const Social& social, const std::stri
         if (const Client* other = find(target); other != nullptr && near(other->state.position)) {
             whom = SocialPerson{other->name, pronouns(other->gender)};
             whom_player = other;
+            whom_entity = other->entity;
+            whom_at = other->state.position;
         } else if (const Npc* npc = find_npc(target);
                    npc != nullptr && !npc->name.empty() && !npc->hidden && near(npc->state.position)) {
             aim_at_npc(*npc);
@@ -4177,6 +4187,13 @@ void GameServer::do_social(Client& client, const Social& social, const std::stri
         chat_->local(ChatKind::emote, client.name, client.entity, lines.them, {whom_player->name});
     }
     chat_->local(ChatKind::emote, client.name, client.entity, lines.others, std::move(others));
+    // Its animation: the case's (alone, to oneself, to someone), else another of its.
+    const size_t which = !whom ? 0 : (whom->name == client.name ? 1 : 2);
+    std::string animation = social.animations[which];
+    for (size_t i = 0; animation.empty() && i < social.animations.size(); ++i) animation = social.animations[i];
+    if (!animation.empty()) {
+        show_action(client, "emote:" + animation, whom_entity == client.entity ? 0 : whom_entity, whom_at);
+    }
 }
 
 void GameServer::send_chat_sync(Client& client) {

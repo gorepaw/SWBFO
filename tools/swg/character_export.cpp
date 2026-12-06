@@ -338,13 +338,25 @@ private:
             times.push_back(float(f) / clip.fps);
         }
         const int input = gltf_.add_scalars(times);
+        int still_input = -1;  // one key at 0 s, for joints that don't move
 
         Gltf::Animation animation{.name = clip.name};
         for (size_t j = 0; j < skeleton_.joints.size(); ++j) {
             std::vector<std::array<float, 4>> rotations;
+            bool still = true;
             for (const auto& frame : clip.rotations) {
                 const Quat q = to_gltf(frame.at(j));
                 rotations.push_back({q.x, q.y, q.z, q.w});
+                const auto& first = rotations.front();
+                still = still && std::abs(q.x - first[0]) < 1e-6f && std::abs(q.y - first[1]) < 1e-6f &&
+                        std::abs(q.z - first[2]) < 1e-6f && std::abs(q.w - first[3]) < 1e-6f;
+            }
+            // A joint held still the whole clip (a face's, a finger's): one key.
+            if (still && rotations.size() > 1) {
+                rotations.resize(1);
+                if (still_input < 0) still_input = gltf_.add_scalars({0.0f});
+                animation.channels.push_back({int(j), "rotation", still_input, gltf_.add_vec4(rotations, false)});
+                continue;
             }
             animation.channels.push_back({int(j), "rotation", input, gltf_.add_vec4(rotations, false)});
         }

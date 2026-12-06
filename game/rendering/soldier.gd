@@ -23,6 +23,7 @@
 # kick, bob and sway of the arms; reloads and throws move only the arms.
 extends RefCounted
 
+const EmoteClips = preload("res://rendering/emote_clips.gd")
 const IDLE := &"human_rifle_stand_idle_emote_full"
 const RUN := &"human_rifle_stand_runforward"
 const RUN_BACK := &"human_rifle_stand_runbackward"
@@ -706,6 +707,10 @@ func _pose_action(state: Dictionary, delta: float) -> void:
 	var clip := StringName(str(state.get("action_clip", "")))
 	var ongoing := bool(state.get("action_ongoing", false))
 	var active := bool(_tree.get("parameters/action/active"))
+	# An emote's clip: its species' emotes file, loaded the first time (it
+	# plays once it's in, if the emote's still showing).
+	if clip != &"" and not _player.has_animation(clip) and EmoteClips.is_emote(clip):
+		EmoteClips.give(_player, model, clip)
 	# (Not your own body seen from its eyes, nor swimming.)
 	if clip != &"" and _player.has_animation(clip) and not first_person and _swim < 0.5:
 		var key := "%s:%d" % [clip, int(state.get("action_serial", 0))]

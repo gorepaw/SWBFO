@@ -91,6 +91,7 @@ static func load_character(species_id: String, gender: String, appearance_json: 
 	var model: Node3D = doc.generate_scene(state) as Node3D
 	if model == null:
 		return {}
+	model.set_meta(&"swbfo_gltf", gltf_path)  # (its species' emotes: emote_clips.gd)
 	SwgOcclusion.tag(model, gltf_path)
 
 	var sp_info := species_info(sp)

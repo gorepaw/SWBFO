@@ -69,7 +69,7 @@ files byte-identical to the reference's are read.
                            [--weapon <path.lod>]
                            [--bf2-lvl <ingame.lvl> --bf2-bank <bank>... --anim <name>...] [--swg-anim <path.ans>...]
   swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl> [--bf2-melee <side/all.lvl>]] [--species <id>]
-                         [--max-hairs <n>] [--clips-from <ini>]
+                         [--max-hairs <n>] [--clips-from <ini>] [--emotes]
   swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--only <item id>]...
   swgtool export-vehicles <dir> <out_dir>
   swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
@@ -1454,6 +1454,37 @@ int cmd_export_species(const std::vector<std::string>& args) {
     TreLibrary library(args[0]);
     ObjectTemplates templates(library);
 
+    // --emotes: the clips Galaxies' socials play (string/en/socials.stf: each
+    // social's lines 1-3 name its animations), all_b_emt_<animation>, those
+    // it has (its facial ones, face_*, aren't body clips). In a file of their
+    // own beside each species' (<species>_emotes.gltf: its skeleton's joints
+    // and the clips, no meshes), which the game loads the first time someone
+    // of that species emotes: the species' own file, loaded for every
+    // character, stays as quick to load.
+    std::vector<std::string> emote_clips;
+    if (std::find(args.begin(), args.end(), "--emotes") != args.end()) {
+        const StringTable socials = parse_string_table(library.read("string/en/socials.stf"));
+        size_t added = 0;
+        for (const auto& [name, text] : socials) {
+            size_t start = 0;
+            for (int line = 0; line <= 3 && start <= text.size(); ++line) {
+                const size_t nl = text.find('\n', start);
+                std::string anim = text.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+                start = nl == std::string::npos ? text.size() + 1 : nl + 1;
+                while (!anim.empty() && (anim.back() == ' ' || anim.back() == '\r')) anim.pop_back();
+                if (line == 0 || anim.empty() || anim == "~") continue;
+                const std::string clip = "all_b_emt_" + anim;
+                if (library.contains("appearance/animation/" + clip + ".ans") &&
+                    std::find(body_clips.begin(), body_clips.end(), clip) == body_clips.end() &&
+                    std::find(emote_clips.begin(), emote_clips.end(), clip) == emote_clips.end()) {
+                    emote_clips.push_back(clip);
+                    ++added;
+                }
+            }
+        }
+        std::cerr << std::format("emotes: {} clips\n", added);
+    }
+
     // Customization metadata & bald rules.
     DataTable cust_table;
     if (library.contains("datatables/customization/customization_data.iff")) {
@@ -1625,6 +1656,18 @@ int cmd_export_species(const std::vector<std::string>& args) {
 
             std::ostringstream dummy_log;
             const CharacterBounds bounds = export_character(library, req, sp_dir, dummy_log);
+            if (!emote_clips.empty()) {
+                CharacterExport emotes;
+                emotes.name = sg + "_emotes";
+                emotes.appearances = {tpl.appearance};
+                emotes.export_appearance_meshes = false;
+                for (const std::string& stem : emote_clips) {
+                    const std::string ans = "appearance/animation/" + stem + ".ans";
+                    emotes.clips.push_back(sample_animation(parse_keyframe_animation(library.read(ans)), skel, stem));
+                }
+                std::ostringstream emotes_log;
+                export_character(library, emotes, sp_dir, emotes_log);
+            }
 
             // Collect blend shape names from the species' body/head meshes.
             std::set<std::string> blend_names;

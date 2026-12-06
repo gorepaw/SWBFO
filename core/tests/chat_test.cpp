@@ -167,7 +167,7 @@ void test_commands() {
 // (you, others), self (you, others), target (you, others, them).
 const char* socials_tsv =
     "# name\tanimations...\n"
-    "bow\tbow2\tbow2\tbow2\tYou bow.\t%TU bows.\tYou bow to yourself.\t%TU bows to %OUself.\t"
+    "bow\tbow1\tbow3\tbow2\tYou bow.\t%TU bows.\tYou bow to yourself.\t%TU bows to %OUself.\t"
     "You bow to %TT.\t%TU bows to %TT.\t%TU bows to you.\n"
     "point\t\t\t\t\t\t\t\tYou point at %TT.\t%TU points %PU finger at %TT.\t%TU points at you.\n"
     "nod\t\t\t\tYou nod.\t%TU nods, %SU agrees.\t\t\t\t\t\n";
@@ -177,7 +177,7 @@ void test_socials() {
     CHECK(socials.size() == 3 && socials.find("bow") != nullptr && socials.find("wave") == nullptr);
     CHECK(socials.names() == std::vector<std::string>({"bow", "nod", "point"}));
     const Social& bow = *socials.find("bow");
-    CHECK(bow.animations[0] == "bow2");
+    CHECK(bow.animations[0] == "bow1" && bow.animations[2] == "bow2");
     const SocialPerson rey{"Rey", SocialPerson::Pronouns::she};
     const SocialPerson finn{"Finn", SocialPerson::Pronouns::he};
     const SocialPerson bantha{"bantha", SocialPerson::Pronouns::it};
@@ -271,6 +271,12 @@ void test_spatial_through_a_server() {
     run(0.5);
     CHECK(has(seen_a, ChatKind::emote, "You bow to Bossk.") == 1);
     CHECK(has(seen_b, ChatKind::emote, "Ahsoka bows to you.") == 1);
+    // Seen done, too: its Galaxies animation (the target case's), at Bossk.
+    const auto& actions = b.field().actions;
+    const auto bowing = std::find_if(actions.begin(), actions.end(), [&](const net::FieldAction& x) {
+        return x.entity == a.entity_id();
+    });
+    CHECK(bowing != actions.end() && bowing->action == "emote:bow2" && bowing->target == b.entity_id());
     b.send_chat("/bow cad");  // named, but 67 m off
     b.send_chat("/bow");
     run(0.5);

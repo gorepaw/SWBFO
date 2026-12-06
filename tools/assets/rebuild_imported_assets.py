@@ -207,7 +207,7 @@ def plan(bf2, swg, scratch):
     action_looks = os.path.join("game", "professions", "action_looks.ini")
     steps.append(Step("swg", "species", [tool("swgtool"), "export-species", swg, os.path.join(OUT, "species"),
                                          "--bf2-lvl", ingame, "--bf2-melee", os.path.join(bf2, "side", "all.lvl"),
-                                         "--clips-from", action_looks]))
+                                         "--clips-from", action_looks, "--emotes"]))
     st = [tool("swgtool"), "export-character", swg, os.path.join(OUT, "characters", "stormtrooper"), "--name",
           "stormtrooper"]
     for s in STORMTROOPER:
@@ -454,11 +454,12 @@ def run(steps, log_dir):
 # swgtool export-vehicles 2: the XP-34 turned to face forward.
 # swgtool export-people 2: creatures' lair dens.
 # swgtool export-species 4: Galaxies' clips for actions (action_looks.ini).
+# swgtool export-species 5: Galaxies' emotes' clips (--emotes: the socials').
 # swgtool export-flora 2: trees and rocks grown at export (<bake>.trees, which
 # the server collides with), none in or by the city's buildings.
 EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 4, "bf2tool export-effects": 4,
                    "bf2tool export-loadout": 3, "swgtool": 1,
-                   "swgtool export-city": 3, "swgtool export-species": 4,
+                   "swgtool export-city": 3, "swgtool export-species": 5,
                    "swgtool export-vehicles": 2, "swgtool export-people": 2, "swgtool export-flora": 2}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini")]}

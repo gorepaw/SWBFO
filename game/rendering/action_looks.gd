@@ -61,8 +61,12 @@ func busy() -> bool:
 	return not _playing.is_empty()
 
 
-# The Galaxies clip a body plays for `action` (&"": none).
+# The Galaxies clip a body plays for `action` (&"": none). An emote's
+# ("emote:<animation>", core do_social): Galaxies' all_b_emt_<animation>
+# (swgtool export-species --emotes).
 func clip_for(action: String) -> StringName:
+	if action.begins_with("emote:"):
+		return StringName("all_b_emt_" + action.substr(6))
 	return StringName(str((_looks.get(action, {}) as Dictionary).get("animation", "")))
 
 
