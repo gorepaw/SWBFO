@@ -335,6 +335,76 @@ void test_lost_welcome() {
     CHECK(client.status() == GameClient::Status::connected && client.spawned() && server.client_count() == 1);
 }
 
+void test_bot_inputs() {
+    // A hub's bot, sending its inputs by hand: each server update below is
+    // one tick of its.
+    std::vector<float> flat(4, 0.0f);
+    const Heightfield ground(2, 1000.0, -500, -500, flat);
+    const World world(ground);
+    LoopbackHub hub;
+    const Endpoint server_at{0x7F000001, 1};
+    const Endpoint bot_at{0x7F000001, 2};
+    LoopbackLink server_link(hub, server_at);
+    LoopbackLink bot_link(hub, bot_at);
+    GameServer server(server_link, world, ServerConfig{});
+    server.bot_ticket = 7;
+    const double dt = 1 / ServerConfig{}.tick_rate;
+    double now = 0;
+    bot_link.send(server_at, encode(Hello{.name = "bot", .ticket = 7}));
+    server.update(now);
+    CHECK(server.entities().size() == 1);
+    const uint32_t bot = server.entities().front();
+    uint32_t sequence = 0;
+    const auto send = [&](int forward, uint8_t buttons, int count = 1) {
+        InputBatch batch;
+        for (int i = 0; i < count; ++i) {
+            batch.inputs.push_back({.sequence = ++sequence, .forward = int8_t(forward), .buttons = buttons});
+        }
+        bot_link.send(server_at, encode(batch));
+    };
+    const auto tick = [&](int ticks = 1) {
+        now += ticks * dt;
+        server.update(now + 1e-6);
+    };
+    tick();
+
+    // A crouch held across a tick its input came late for: the server moved
+    // it on without it, and once its input came it was still the one press
+    // (it stays down; let go there, the late one pressed again and stood it up).
+    send(0, MoveInput::crouch);
+    tick();
+    CHECK(server.state_of(bot)->crouched);
+    tick();  // nothing from it
+    send(0, MoveInput::crouch);
+    tick();
+    CHECK(server.state_of(bot)->crouched);
+    send(0, 0);
+    tick();
+    send(0, MoveInput::crouch);  // and a new press stands it up
+    tick();
+    CHECK(!server.state_of(bot)->crouched);
+    send(0, 0, 2);  // the tick owed, paid: the late one of these dropped
+    tick();
+
+    // Walking (up to speed): then this server stalls a fifth of a second (its
+    // loop busy) while the bot goes on sending, and catches up. One input a
+    // tick: as far as six ticks walk, not three to a tick at first and then on
+    // again.
+    for (int i = 0; i < 60; ++i) {
+        send(127, 0);
+        tick();
+    }
+    const Vec3 before_stall = server.state_of(bot)->position;
+    send(127, 0);
+    tick();
+    const double step = horizontal_distance(server.state_of(bot)->position, before_stall);
+    CHECK(step > 0.05);
+    const Vec3 stalled = server.state_of(bot)->position;
+    send(127, 0, 6);
+    tick(6);
+    CHECK(near(horizontal_distance(server.state_of(bot)->position, stalled), 6 * step, 0.01));
+}
+
 void test_species_persistence_and_replication() {
     std::vector<float> flat(4, 0.0f);
     const Heightfield ground(2, 10.0, 0, 0, flat);
@@ -492,6 +562,7 @@ int main() {
     test_protocol();
     test_session();
     test_lost_welcome();
+    test_bot_inputs();
     test_species_persistence_and_replication();
     return swbfo::test::finish("net_test");
 }

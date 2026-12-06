@@ -108,6 +108,21 @@ public:
     // correction eased in.
     MoveState presented() const;
     std::vector<Remote> remotes() const;
+    // For measuring how others move (swbfo_probe --trace): the newest
+    // snapshot's tick, the tick they're drawn at, and each one's newest
+    // sample as it came (its tick and state).
+    uint32_t latest_tick() const { return latest_tick_; }
+    double render_tick() const { return render_tick_; }
+    std::vector<std::pair<uint32_t, Remote>> newest_samples() const {
+        std::vector<std::pair<uint32_t, Remote>> out;
+        for (const auto& [id, samples] : history_) {
+            if (!samples.empty()) {
+                out.emplace_back(samples.back().tick, samples.back().entity);
+                out.back().second.id = id;
+            }
+        }
+        return out;
+    }
     const Stats& stats() const { return stats_; }
 
     // Own character as the newest snapshot describes it (health, life, team,

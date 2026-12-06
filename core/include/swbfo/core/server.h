@@ -469,7 +469,9 @@ public:
     // The ticket the hub's in-process bots join with (0: none). Their inputs
     // come in bursts when their thread is slow (one long route holds up all
     // of them): a bot with none waiting moves on its last one, and as many
-    // of its late ones are dropped when they come (Client::bot_owed).
+    // of its late ones are dropped when they come (Client::bot_owed). A bot's
+    // are played one a tick (a player's catch up), the oldest of more than a
+    // few waiting dropped.
     uint64_t bot_ticket = 0;
     // Whether a player who joined is one of the chat's (online on it, saying
     // things): unset, everyone who joined with an account (or anyone, with

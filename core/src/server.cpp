@@ -27,6 +27,8 @@ constexpr int64_t tactician_use_xp = 5;
 constexpr double tactician_use_every = 5.0;
 // Encoded snapshots kept per client as packing baselines: about a second's worth.
 constexpr size_t max_sent_snapshots = 32;
+// A bot's inputs waiting at most (the oldest go): a tenth of a second's.
+constexpr size_t bot_max_waiting = 3;
 
 // Whether a blow or a bolt going `way` takes a target facing `yaw` from
 // behind (within 60 degrees of its back: a perk's, Flanker).
@@ -1665,16 +1667,28 @@ void GameServer::step() {
                 client.queue.pop_front();
                 --client.bot_owed;
             }
+            // One a tick, and never many waiting (this server catching up
+            // after a slow pass of its loop, theirs having gone on): played
+            // three to a tick as a player's are, every bot darted ahead.
+            while (client.queue.size() > bot_max_waiting) {
+                client.last_input = client.queue.front().sequence;
+                client.queue.pop_front();
+            }
             if (client.queue.empty() && client.life == Life::alive && client.bot_owed < 30) {
-                // None this tick: on as it was going (its own presses and shots stay its own).
+                // None this tick: on as it was going. Its shots and jumps
+                // stay its own; crouch and use, which act on a press, stay
+                // held as they were: let go here, a press its late input
+                // still held came again (into a turret, and straight out).
                 MoveInput carry = client.bot_last;
-                carry.buttons &= uint8_t(MoveInput::sprint | MoveInput::block);
+                carry.buttons &=
+                    uint8_t(MoveInput::sprint | MoveInput::block | MoveInput::crouch | MoveInput::use);
                 carry.sequence = client.last_input;
                 client.queue.push_back(carry);
                 ++client.bot_owed;
             }
         }
-        for (size_t i = 0; i < config_.max_inputs_per_tick && !client.queue.empty(); ++i) {
+        const size_t per_tick = client.bot ? 1 : config_.max_inputs_per_tick;
+        for (size_t i = 0; i < per_tick && !client.queue.empty(); ++i) {
             MoveInput input = client.queue.front();
             client.queue.pop_front();
             client.last_input = input.sequence;

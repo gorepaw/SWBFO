@@ -3,7 +3,8 @@
 // quick check that a deployed server is reachable and running (docs/BACKEND.md).
 //
 //   swbfo_probe <address:port> --bake <prefix> [--name <name>] [--seconds <n>] [--token-file <file>]
-//               [--queue <team> --battlefields <dir>]
+//               [--queue <team> --battlefields <dir>] [--still] [--trace <file.csv>]
+//               [--impair <latency ms> <jitter ms> <loss %>]
 //
 // --bake is the terrain the server's first planet runs on (e.g.
 // game/imported_assets/terrain/tatooine): the client predicts its movement
@@ -15,6 +16,13 @@
 // transfer into the match (its battlefield from --battlefields, as the game
 // finds it), spawns and walks in circles, and every 5 s prints the server's
 // corrections of its movement: what a player feels as being jerked around.
+//
+// --still stands there instead. --trace <file.csv> writes, every frame of a
+// battle, everyone as drawn ("d,time,render tick,newest tick,id,x,y,z,life")
+// and each new snapshot's samples ("s,time,tick,tick,id,x,y,z,life"): how the
+// others move, to look for bots darting, stalling or snapping back.
+// --impair <latency ms> <jitter ms> <loss %> plays over a worse network than
+// this one (one way, both directions).
 
 #include <chrono>
 #include <cmath>
@@ -50,7 +58,8 @@ const char* status_name(swbfo::core::GameClient::Status status) {
 
 int usage() {
     std::cerr << "usage: swbfo_probe <address:port> --bake <prefix> [--name <name>] [--seconds <n>] [--token-file <file>]\n"
-                 "                   [--queue <team> --battlefields <dir>]\n";
+                 "                   [--queue <team> --battlefields <dir>] [--still] [--trace <file.csv>]\n"
+                 "                   [--impair <latency ms> <jitter ms> <loss %>]\n";
     return 2;
 }
 
@@ -71,6 +80,9 @@ int main(int argc, char** argv) {
     std::string battlefields;
     int queue_team = -1;
     double seconds = 10;
+    std::string trace_path;
+    bool still = false;
+    swbfo::core::net::ImpairedLink::Settings impair;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--bake" && i + 1 < argc) {
@@ -87,6 +99,15 @@ int main(int argc, char** argv) {
             queue_team = std::atoi(argv[++i]);
         } else if (arg == "--battlefields" && i + 1 < argc) {
             battlefields = argv[++i];
+        } else if (arg == "--trace" && i + 1 < argc) {
+            trace_path = argv[++i];
+        } else if (arg == "--still") {
+            still = true;
+        } else if (arg == "--impair" && i + 3 < argc) {
+            // A worse network than this one: one-way latency and jitter in ms, loss in percent.
+            impair.latency = std::atof(argv[++i]) / 1000;
+            impair.jitter = std::atof(argv[++i]) / 1000;
+            impair.loss = std::atof(argv[++i]) / 100;
         } else {
             return usage();
         }
@@ -97,7 +118,11 @@ int main(int argc, char** argv) {
 
     try {
         const auto world = core::load_world(bake);
-        core::net::UdpLink link;
+        core::net::UdpLink udp;
+        const auto began = std::chrono::steady_clock::now();
+        core::net::ImpairedLink link(udp, impair, [began] {
+            return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        });
         core::ClientConfig config;
         config.server = *server;
         config.name = name;
@@ -123,10 +148,15 @@ int main(int argc, char** argv) {
         int generation = 0;
         uint32_t snapshots = 0, corrections = 0;  // over this client's life, at the last report
         double next_report = 5;
+        std::ofstream trace;
+        if (!trace_path.empty()) {
+            trace.open(trace_path);
+        }
+        uint32_t traced_tick = 0;
         while (elapsed() < seconds) {
             core::GameClient& client = session.client();
             core::GameClient::Controls controls;
-            if (queue_team >= 0 && session.generation() > 0 && client.alive()) {
+            if (queue_team >= 0 && session.generation() > 0 && client.alive() && !still) {
                 controls.forward = 1;  // in circles: about a turn every 6 s
                 controls.yaw = std::fmod(elapsed(), 6.0) / 6.0 * 2 * 3.14159265358979;
             }
@@ -155,6 +185,25 @@ int main(int argc, char** argv) {
                         if (posts[i].owner == now_client.self().team) {
                             now_client.request_spawn(0, int(i));
                             break;
+                        }
+                    }
+                }
+            }
+            if (trace && generation > 0 && now_client.latest_tick() > 0) {
+                // Each frame: everyone as drawn, and their newest sample as it came.
+                const double t = elapsed();
+                for (const auto& r : now_client.remotes()) {
+                    trace << std::format("d,{:.4f},{:.3f},{},{},{:.3f},{:.3f},{:.3f},{}\n", t, now_client.render_tick(),
+                                         now_client.latest_tick(), r.id, r.state.position.x, r.state.position.y,
+                                         r.state.position.z, int(r.life));
+                }
+                if (now_client.latest_tick() != traced_tick) {
+                    traced_tick = now_client.latest_tick();
+                    for (const auto& [tick, r] : now_client.newest_samples()) {
+                        if (tick == traced_tick) {
+                            trace << std::format("s,{:.4f},{},{},{},{:.3f},{:.3f},{:.3f},{}\n", t, tick, traced_tick,
+                                                 r.id, r.state.position.x, r.state.position.y, r.state.position.z,
+                                                 int(r.life));
                         }
                     }
                 }
