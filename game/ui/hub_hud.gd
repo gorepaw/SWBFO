@@ -341,7 +341,7 @@ func _paint_level_up() -> void:
 
 
 func _paint_scanner() -> void:
-	var box := Rect2(Vector2(size.x * 0.5 - 190 * u, size.y - 166 * u), Vector2(380, 62) * u)
+	var box := Rect2(Vector2(size.x * 0.5 - 190 * u, size.y - 178 * u), Vector2(380, 74) * u)
 	frame(box)
 	var mode_str := str(scanner.get("mode_label", scanner.get("mode", "Mineral"))).to_upper()
 	var res_name := str(scanner.get("resource_name", "None"))
@@ -359,7 +359,8 @@ func _paint_scanner() -> void:
 	var extracting := float(scanner.get("extract_progress", -1.0))
 	if extracting >= 0.0:
 		hint = "Extracting... hold still  %d%%" % roundi(extracting * 100.0)
-		var track := Rect2(Vector2(box.position.x + 12 * u, box.end.y - 8 * u), Vector2(box.size.x - 24 * u, 4 * u))
+		# Below the hint line and clear of the frame's bottom border.
+		var track := Rect2(Vector2(box.position.x + 12 * u, box.position.y + 60 * u), Vector2(box.size.x - 24 * u, 4 * u))
 		draw_rect(track, Color(0.12, 0.16, 0.2, 0.85))
 		draw_rect(Rect2(track.position, Vector2(track.size.x * extracting, track.size.y)), ACCENT)
 	elif cd > 0.05:
