@@ -168,6 +168,17 @@ func _initialize() -> void:
 			assert(bool(d["vendor_sells"]) and bool(d["basic"]), "the D-18 is the basic pistol")
 	qm_scr.free()
 	var wt_scr := WarTerminalScreen.new(art)
+	# An outpost's terminal doing both: Space Assault is one more mode.
+	wt_scr.kind = "both"
+	wt_scr.sides = [{"name": "Rebellion"}, {"name": "Empire"}]
+	assert(wt_scr._modes().size() == WarTerminalScreen.GROUND_MODES.size() + 1, "a both terminal offers space")
+	var picked: Array = []
+	wt_scr.side_chosen.connect(func(_side: int, mode: String) -> void: picked.append(mode))
+	wt_scr._on_click("mode:assault", Vector2.ZERO)
+	wt_scr._on_click("side:0", Vector2.ZERO)
+	wt_scr.kind = "ground"
+	assert(wt_scr._modes().size() == WarTerminalScreen.GROUND_MODES.size(), "a ground terminal doesn't")
+	assert(picked == ["assault"], "queued for space from a both terminal: %s" % [picked])
 	wt_scr.free()
 	var hhud := HubHud.new(art)
 	hhud.free()

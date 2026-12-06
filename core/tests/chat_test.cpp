@@ -6,6 +6,7 @@
 #include "swbfo/core/client.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/net/link.h"
+#include "swbfo/core/performance.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/socials.h"
 #include "swbfo/core/world.h"
@@ -167,6 +168,17 @@ void test_commands() {
     CHECK(is(parse_chat_command("/emotes b"), K::emotes, "", "b"));
     CHECK(is(parse_chat_command("/Bow Leia"), K::social, "bow", "Leia"));
     CHECK(is(parse_chat_command("/cheer"), K::social, "cheer", ""));
+    // What an Entertainer performs (/dance stays Galaxies' emote).
+    CHECK(is(parse_chat_command("/startdance Tatooine Jazz"), K::dance, "", "Tatooine Jazz"));
+    CHECK(is(parse_chat_command("/changedance"), K::dance, "", ""));
+    CHECK(is(parse_chat_command("/startmusic 4"), K::song, "", "4"));
+    CHECK(is(parse_chat_command("/song 12"), K::song, "", "12"));
+    CHECK(is(parse_chat_command("/dance"), K::social, "dance", ""));
+    CHECK(find_dance("tatooine jazz") == "tatooine" && find_dance("BREAKDANCE") == "breakdance" &&
+          find_dance("pei yi") == "pei_yi" && !find_dance("moonwalk"));
+    CHECK(find_song("1") == "song01" && find_song("13") == "song19" && !find_song("0") && !find_song("14") &&
+          !find_song("x"));
+    CHECK(song_number("song16") == 12 && song_number("song11") == 0);
 }
 
 // Socials' lines, the export's columns: name, three animations, then alone
@@ -296,6 +308,18 @@ void test_spatial_through_a_server() {
     CHECK(has(seen_a, ChatKind::emote, "Bossk grins") == 1);
     CHECK(has(seen_b, ChatKind::notice, "/point needs someone: aim at them, or /point <name>.") == 1);
     CHECK(has(seen_b, ChatKind::notice, "No command or emote /dance. /help lists the commands.") == 1);
+    // An Entertainer's choices (core/performance.h): kept for their performances.
+    b.send_chat("/startdance tumble");
+    b.send_chat("/startmusic 3");
+    b.send_chat("/startdance moonwalk");
+    b.send_chat("/startmusic 99");
+    run(0.5);
+    CHECK(has(seen_b, ChatKind::notice, "You'll dance the Tumble when you perform.") == 1);
+    CHECK(has(seen_b, ChatKind::notice, "You'll play song 3 when you perform.") == 1);
+    CHECK(has(seen_b, ChatKind::notice, "No dance \"moonwalk\". /startdance lists them.") == 1);
+    CHECK(has(seen_b, ChatKind::notice, "Songs are numbered 1 to 13.") == 1);
+    const SpecialistState* chooser = server.specialist_state(b.entity_id());
+    CHECK(chooser && chooser->dance_choice == "tumble" && chooser->song_choice == "song03");
     c.send_chat("/emotes");
     run(0.5);
     CHECK(has(seen_c, ChatKind::notice, "/bow, /nod, /point") == 1 && has(seen_a, ChatKind::notice, "/bow, /nod, /point") == 0);

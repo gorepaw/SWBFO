@@ -1604,8 +1604,9 @@ func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void
 
 
 # Whether a character performs (an Entertainer: the field's performers say how),
-# for its pose: its state with "performing" = "dance" or "music", and
-# "instrument", a Musician's (its item id: soldier.gd shows it played).
+# for its pose: its state with "performing" = "dance" or "music",
+# "instrument", a Musician's (its item id: soldier.gd shows it played), and
+# "perform_choice", the dance chosen (core/performance.h; a song for a Musician).
 func _with_performing(state: Dictionary, entity_id: int) -> Dictionary:
 	if _client == null or entity_id == 0:
 		return state
@@ -1616,6 +1617,7 @@ func _with_performing(state: Dictionary, entity_id: int) -> Dictionary:
 	var performer: Dictionary = (performers as Dictionary)[entity_id]
 	performing["performing"] = str(performer.get("style", "dance"))
 	performing["instrument"] = str(performer.get("instrument", ""))  # a Musician's (its item id)
+	performing["perform_choice"] = str(performer.get("choice", ""))
 	return performing
 
 

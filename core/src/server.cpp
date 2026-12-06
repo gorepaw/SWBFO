@@ -12,6 +12,7 @@
 #include "swbfo/core/net/bytes.h"
 #include "swbfo/core/net/pack.h"
 #include "swbfo/core/net/protocol.h"
+#include "swbfo/core/performance.h"
 
 namespace swbfo::core {
 
@@ -4076,7 +4077,45 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
              "/reply (/r) <text>: to whoever whispered you last.");
         tell("/me <text>: what you do (\"/me waves\"). /emotes [start]: the emotes, as /bow, "
              "or /wave <name> (or aim at someone).");
+        tell("/startdance [dance]: what you dance when you Perform. /startmusic [number] (/song): "
+             "what you play. Alone, each lists the choices.");
         return;
+    case K::dance:
+    case K::song: {
+        const bool dance = command.kind == K::dance;
+        std::string& chosen = dance ? client.spec.dance_choice : client.spec.song_choice;
+        const std::string_view current = !chosen.empty() ? std::string_view(chosen)
+                                         : dance         ? default_dance
+                                                         : default_song;
+        if (command.text.empty()) {
+            if (dance) {
+                std::string line;
+                for (const DanceStyle& d : dance_styles) {
+                    line += std::format("{}{}{}", line.empty() ? "" : ", ", d.name, d.id == current ? " (yours)" : "");
+                }
+                tell("Dances: " + line + ". /startdance <dance> picks one.");
+            } else {
+                tell(std::format("Songs 1 to {}; you play song {}. /startmusic <number> picks one.", songs.size(),
+                                 song_number(current)));
+            }
+            return;
+        }
+        const std::optional<std::string_view> found = dance ? find_dance(command.text) : find_song(command.text);
+        if (!found) {
+            tell(dance ? std::format("No dance \"{}\". /startdance lists them.", command.text)
+                       : std::format("Songs are numbered 1 to {}.", songs.size()));
+            return;
+        }
+        chosen = std::string(*found);
+        if (dance) {
+            const auto it = std::find_if(dance_styles.begin(), dance_styles.end(),
+                                         [&](const DanceStyle& d) { return d.id == *found; });
+            tell(std::format("You'll dance the {} when you perform.", it->name));
+        } else {
+            tell(std::format("You'll play song {} when you perform.", song_number(*found)));
+        }
+        return;
+    }
     case K::emotes: {
         if (!config_.socials || config_.socials->empty()) {
             tell("No emotes here (the Galaxies export hasn't been run).");

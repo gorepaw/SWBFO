@@ -77,6 +77,10 @@ EFFECT_MAPS = ["kas2", "mus1", "tan1", "kam1", "cor1", "dea1", "nab2", "dag1", "
                "spa1", "spa3", "spa6", "spa7", "spa8", "spa9"]
 # Planet bakes: 4,097 x 4,097 samples 4 m apart around the origin (16 x 16 km).
 PLANET_SAMPLES, PLANET_SPACING = 4097, 4
+# Planets whose bake carves lake beds under the snapshot's lake villages
+# (swgtool bake-terrain --lake-beds): Endor's Gondula villages stand in lakes
+# the approximate fractal noise leaves out.
+LAKE_BED_PLANETS = {"endor"}
 
 
 def tool(name):
@@ -266,9 +270,11 @@ def plan(bf2, swg, scratch):
     for p in planets:
         slug = p["Bake"].rsplit("/", 1)[-1]
         prefix = os.path.join(OUT, "terrain", slug)
-        steps.append(Step("planets", "bake " + slug, [tool("swgtool"), "bake-terrain", swg, prefix, "--trn",
-                                                      "terrain/%s.trn" % slug, "--center", "0", "0", "--samples",
-                                                      str(PLANET_SAMPLES), "--spacing", str(PLANET_SPACING)]))
+        bake = [tool("swgtool"), "bake-terrain", swg, prefix, "--trn", "terrain/%s.trn" % slug, "--center", "0", "0",
+                "--samples", str(PLANET_SAMPLES), "--spacing", str(PLANET_SPACING)]
+        if slug in LAKE_BED_PLANETS:
+            bake += ["--lake-beds", "snapshot/%s.ws" % slug]
+        steps.append(Step("planets", "bake " + slug, bake))
         hub = os.path.join("game", "hubs", p["Hub"])
         hv = first_section(hub, "hub")
         c = (hv.get("Center") or hv["Spawn"]).split()
@@ -287,12 +293,15 @@ def plan(bf2, swg, scratch):
         # The Legacy's sites on this planet (docs/LEGACY.md), out in the
         # country: exported with its towns, each [site] an area, the file's
         # [place]s the caves and bunkers the snapshot lacks.
-        sites = os.path.join("game", "hubs", "legacy", "sites", slug + ".ini")
-        if os.path.exists(sites):
-            for sv in all_sections(sites, "site"):
-                a = sv["Area"].split()
-                city += ["--site", sv["Name"], a[0], a[1], a[2]]
-            hubs.append(sites)
+        # The planet's landmarks (game/hubs/landmarks/: Fort Tusken, the
+        # Massassi temples, the Nightsisters' stronghold...), likewise.
+        for sites in [os.path.join("game", "hubs", "legacy", "sites", slug + ".ini"),
+                      os.path.join("game", "hubs", "landmarks", slug + ".ini")]:
+            if os.path.exists(sites):
+                for sv in all_sections(sites, "site"):
+                    a = sv["Area"].split()
+                    city += ["--site", sv["Name"], a[0], a[1], a[2]]
+                hubs.append(sites)
         for h in hubs:
             city += ["--hub", h]
         steps.append(Step("planets", "city " + slug, city))
@@ -457,13 +466,15 @@ def run(steps, log_dir):
 # swgtool export-species 5: Galaxies' emotes' clips (--emotes: the socials').
 # swgtool export-species 6: Galaxies' music loops for every instrument (guitar,
 # sax, ommni box, organ: game/items/instruments.ini's Perform).
+# swgtool export-species 7: Galaxies' dance loops for every dance (jazz, Tatooine
+# jazz, breakdance, tumble, pei yi, goofy: core/performance.h).
 # swgtool export-flora 2: trees and rocks grown at export (<bake>.trees, which
 # the server collides with), none in or by the city's buildings.
 # bf2tool export-character 3: droids' runs and idles get the human bank's legs
 # where their own clips leave them out (they hopped along, legs still).
 EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 4, "bf2tool export-effects": 4,
                    "bf2tool export-loadout": 3, "bf2tool export-character": 3, "swgtool": 1,
-                   "swgtool export-city": 4, "swgtool export-species": 6,
+                   "swgtool export-city": 4, "swgtool export-species": 7,
                    "swgtool export-vehicles": 2, "swgtool export-people": 2, "swgtool export-flora": 2}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini"),
@@ -487,6 +498,9 @@ def step_key(argv, copy):
             inputs += [os.path.join("game", "hubs", v) for v in ini_values(t, "Town")]
             # Its quest files too (a file or a folder of them): the city
             # export exports their quest objects' looks.
+            # Its spawn files: export-people exports their creatures' and
+            # outlaws' looks.
+            inputs += [os.path.join("game", "hubs", v) for v in ini_values(t, "Spawns")]
             for v in ini_values(t, "Quests"):
                 q = os.path.join("game", "hubs", v)
                 if os.path.isdir(q):
@@ -521,6 +535,10 @@ def emit_recipe(path, bf2):
         return out
 
     steps = plan(bf2, "{swg}", "{scratch}")
+    # A planet's later steps read its bake: those of a bake given options past
+    # the plain ones (Endor's --lake-beds) are keyed on them too, so they
+    # export again on the new heights. Plain bakes' steps keep their keys.
+    bake_extra = {s.argv[3]: s.argv[13:] for s in steps if s.argv and s.argv[1:2] == ["bake-terrain"]}
     planned_vehicles = {s.argv[4] for s in steps if s.argv and s.label.startswith("vehicle ")}
     entries, required = [], []
     for s in steps:
@@ -540,6 +558,9 @@ def emit_recipe(path, bf2):
                 e["copy"] = {"from": os.path.join(tmp, "%s_%s.ini" % (mp, mode)),
                              "to_dir": os.path.join(OUT, "maps", mp)}
             e["key"] = step_key(e["argv"], e.get("copy"))
+            extra = bake_extra.get(g.argv[3]) if g.argv and len(g.argv) > 3 and g.argv[1] != "bake-terrain" else None
+            if extra:
+                e["key"] = hashlib.sha256((e["key"] + json.dumps(extra)).encode()).hexdigest()[:16]
             entries.append(e)
     try:
         commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()

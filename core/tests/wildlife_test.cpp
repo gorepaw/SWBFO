@@ -51,16 +51,26 @@ void test_load_tatooine_spawns() {
     CHECK(!spawns_path.empty());
     if (spawns_path.empty()) return;
     const WorldSpawns spawns = load_world_spawns(spawns_path);
-    CHECK(spawns.creatures.size() == 10);
-    CHECK(spawns.bandits.size() == 9);
+    CHECK(spawns.creatures.size() == 12);
+    CHECK(spawns.bandits.size() == 10);
     // Each with its lair's look (a Galaxies lair object of its own, or a generic one).
     for (const CreatureArchetype& c : spawns.creatures) {
         CHECK(c.lair_template.starts_with("object/tangible/lair/") && c.lair_template != default_lair_template);
     }
-    // Mos Eisley's 21 lairs and 8 camps, and the other towns' (Stage 13).
-    CHECK(spawns.lairs.size() == 64);
-    CHECK(spawns.camps.size() == 21);
-    for (const CampSpawn& camp : spawns.camps) CHECK(camp.missions && !camp.height);
+    // Mos Eisley's 21 lairs and 8 camps, the other towns' (Stage 13), and the
+    // landmarks' (game/hubs/landmarks/tatooine.ini): the Krayt Graveyard's 4
+    // lairs and Fort Tusken's 5 camps, 4 in the fort's own rooms (a floor's
+    // height), its chieftain's for Joss Varrin's quest alone.
+    CHECK(spawns.lairs.size() == 68);
+    CHECK(spawns.camps.size() == 26);
+    for (const CampSpawn& camp : spawns.camps) {
+        const bool in_fort = camp.name.starts_with("Fort Tusken ") && camp.name != "Fort Tusken Sentries";
+        if (camp.name == "Tusken Chieftain") {
+            CHECK(!camp.missions && camp.height && std::abs(*camp.height - 60.2) < 1e-9);
+        } else {
+            CHECK(camp.missions && camp.height.has_value() == in_fort);
+        }
+    }
 
     // The Legacy's (docs/LEGACY.md): quest camps kept off mission terminals,
     // and Viagon Shinn's guards on a floor of his bunker, under the terrain.
@@ -86,7 +96,8 @@ void test_load_tatooine_spawns() {
     };
     CHECK(bandit("durr_roddack") != nullptr && bandit("durr_roddack")->boss);
     CHECK(bandit("swoop_gang_punk") != nullptr && !bandit("swoop_gang_punk")->boss);
-    for (const BanditArchetype& b : spawns.bandits) CHECK(!b.boss);  // (the open world's gangs)
+    // (The open world's gangs; Fort Tusken's chieftain is one alone.)
+    for (const BanditArchetype& b : spawns.bandits) CHECK(b.boss == (b.id == "tusken_chieftain"));
     // ...and squill on the Squill cave's deepest floor, not on the desert over it.
     bool cave_squill = false;
     for (const LairSpawn& l : legacy.lairs) {

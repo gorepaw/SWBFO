@@ -73,6 +73,17 @@ const SWIM_SPEED := 3.5  # m/s the stroke plays at its own pace (core swim_facto
 # Performing (state "performing": "dance" or "music", an Entertainer's):
 # Galaxies' own loops, which swgtool export-species adds too.
 const DANCE := &"all_b_dnc_bowie_loop"
+# A Dancer's loop by the dance they chose (state "perform_choice", /startdance:
+# core/performance.h's ids); the basic one's if the export lacks it.
+const DANCE_CLIPS := {
+	"basic": DANCE,
+	"jazz": &"all_b_dnc_jazz1_loop",
+	"tatooine": &"all_b_dnc_tatooine_jazz_loop",
+	"breakdance": &"all_b_dnc_break_pos1_loop",
+	"tumble": &"all_b_dnc_tumble_loop",
+	"pei_yi": &"all_b_dnc_pei_yi_loop",
+	"goofy": &"all_b_dnc_goofy_base_loop",
+}
 const MUSIC := &"all_b_dnc_musician_bandfill_loop"
 # A Musician's loop by their instrument (state "instrument", its item id; its
 # catalog Perform, game/items/instruments.ini); the bandfill's if the export
@@ -538,7 +549,7 @@ func _init(scene: Node3D) -> void:
 		return  # an older export without the firing clips: run and idle only
 	_can_swim = _player.has_animation(SWIM) and _player.has_animation(TREAD)
 	_can_perform = _player.has_animation(DANCE) and _player.has_animation(MUSIC)
-	for clip: StringName in [DANCE] + MUSIC_CLIPS.values():
+	for clip: StringName in DANCE_CLIPS.values() + MUSIC_CLIPS.values():
 		if _player.has_animation(clip):
 			_player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	var looping_clips: Array = [IDLE, RUN, RUN_BACK, CROUCH_IDLE, CROUCH_WALK, CROUCH_BACK, SWIM, TREAD]
@@ -949,7 +960,8 @@ func pose(state: Dictionary, delta: float) -> void:
 	if _can_perform:
 		var style := str(state.get("performing", ""))
 		if style != "" and _perform_clip != null:
-			var want := _music_clip(str(state.get("instrument", ""))) if style == "music" else DANCE
+			var want := _music_clip(str(state.get("instrument", ""))) if style == "music" \
+					else _dance_clip(str(state.get("perform_choice", "")))
 			if _perform_clip.animation != want:
 				_perform_clip.animation = want
 		# (Not your own body seen from its eyes: the camera's in its head.)
@@ -1367,13 +1379,13 @@ func _set_grip() -> void:
 
 
 # The catalog's instruments (game/items/instruments.ini), by item id: [model
-# path, Perform, Placed].
+# path, Perform, Placed, Part (the song part it plays: field_effects.gd)].
 static var _instruments := {}
 
 
 static func instrument_of(id: String) -> Array:
 	if _instruments.is_empty():
-		_instruments[""] = ["", "", false]
+		_instruments[""] = ["", "", false, ""]
 		var file := FileAccess.open("res://items/instruments.ini", FileAccess.READ)
 		if file != null:
 			var item := {}
@@ -1385,11 +1397,18 @@ static func instrument_of(id: String) -> Array:
 					if item.has("Id"):
 						var iid := str(item["Id"])
 						_instruments[iid] = [str(item.get("Model", "instruments/%s/%s.gltf" % [iid, iid])),
-								str(item.get("Perform", "bandfill")), str(item.get("Placed", "no")) == "yes"]
+								str(item.get("Perform", "bandfill")), str(item.get("Placed", "no")) == "yes",
+								str(item.get("Part", "shorn"))]
 					item = {}
 				elif line.contains("=") and not line.begins_with(";"):
 					item[line.get_slice("=", 0).strip_edges()] = line.get_slice("=", 1).strip_edges()
-	return _instruments.get(id, ["", "", false])
+	return _instruments.get(id, ["", "", false, ""])
+
+
+# The loop a dance is danced with (if the export has it; else the basic one).
+func _dance_clip(dance: String) -> StringName:
+	var clip: StringName = DANCE_CLIPS.get(dance, DANCE)
+	return clip if _player.has_animation(clip) else DANCE
 
 
 # The loop an instrument's played with (its Perform's, if the export has it).

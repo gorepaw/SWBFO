@@ -124,6 +124,8 @@ struct ChatCommand {
         reply,    // /reply, /r: `text` to whoever whispered you last
         help,     // /help, /?
         emotes,   // /emotes, /socials: `text` an optional start to list those of
+        dance,    // /startdance, /changedance (/dance stays the emote): `text` the dance (core/performance.h), empty to list them
+        song,     // /startmusic, /changemusic, /song: `text` the song's number, empty to list them
         social,   // any other /word: `name` the word (lowercase), `text` whom at
     };
     Kind kind = Kind::global;

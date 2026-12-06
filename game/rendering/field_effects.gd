@@ -61,6 +61,19 @@ const AUDIENCE_LIGHTS := "pt_entertainer_colorlights_a1.json"
 const LIGHTS_HEIGHT := 0.9  # m over the ground (their 2 m flashes half under it, lower)
 const PERFORMER_EFFECTS := {"dance": "pt_entertainer_colorlights.json", "music": "pt_entertainer_dazzle_a1.json"}
 const SwgParticles = preload("res://rendering/swg_particles.gd")
+# A Musician's song (their choice: /startmusic, core/performance.h), heard
+# from them: Galaxies' sample of that song's part for their instrument
+# (game/audio/swg_audio_files.txt; instruments.ini's Part), looping. Every
+# part of a song is one length and each plays at the wall clock's place in
+# it (as the sky's time of day: lighting.gd), so musicians near each other
+# play together, on every client.
+const Soldier = preload("res://rendering/soldier.gd")
+const SONG_DIR := "res://imported_assets/audio/swg/"
+const SONG_DB := -6.0
+const SONG_UNIT := 6.0       # m: heard at full volume within (AudioStreamPlayer3D.unit_size)
+const SONG_REACH := 60.0     # m: not heard past
+var _songs := {}             # performer entity -> AudioStreamPlayer3D
+var _song_streams := {}      # file -> AudioStreamWAV (or null: not extracted)
 var _time := 0.0
 
 
@@ -233,10 +246,17 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 			aura = _aura_node(str(p.get("style", "dance")), float(p.get("radius", 14.0)))
 			_auras[e] = aura
 		aura.global_position = (positions[e] as Vector3) + Vector3(0, 0.08, 0)
+		if str(p.get("style", "")) == "music":
+			_play_song(e, song_file(str(p.get("choice", "")), str(p.get("instrument", ""))),
+					(positions[e] as Vector3) + Vector3(0, 1.2, 0))
 	for e: int in _auras.keys():
 		if not seen.has(e):
 			(_auras[e] as Node).queue_free()
 			_auras.erase(e)
+	for e: int in _songs.keys():
+		if not seen.has(e) or str((performers.get(e, {}) as Dictionary).get("style", "")) != "music":
+			(_songs[e] as Node).queue_free()
+			_songs.erase(e)
 	# Tags: flair, cloaked allies, companions.
 	seen.clear()
 	var want := {}
@@ -266,6 +286,51 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 		if not seen.has(key):
 			(_tags[key] as Node).queue_free()
 			_tags.erase(key)
+
+
+# The sample a Musician's song is played from: the song (a song id, else the
+# first) and their instrument's part.
+static func song_file(song: String, instrument: String) -> String:
+	var part := str(Soldier.instrument_of(instrument)[3])
+	return "%s_%s_main_lp.wav" % [song if song != "" else "song01", part if part != "" else "shorn"]
+
+
+# Plays a performer's song from where they stand (started at the wall
+# clock's place in it; a new song or instrument starts again there).
+func _play_song(entity: int, file: String, at: Vector3) -> void:
+	var player: AudioStreamPlayer3D = _songs.get(entity)
+	if player != null and str(player.get_meta("file", "")) != file:
+		player.queue_free()
+		player = null
+	if player == null:
+		var stream := _song_stream(file)
+		if stream == null:
+			return
+		player = AudioStreamPlayer3D.new()
+		player.stream = stream
+		player.set_meta("file", file)
+		player.volume_db = SONG_DB
+		player.unit_size = SONG_UNIT
+		player.max_distance = SONG_REACH
+		player.bus = &"SFX" if AudioServer.get_bus_index("SFX") >= 0 else &"Master"
+		_root.add_child(player)
+		_songs[entity] = player
+		player.global_position = at
+		player.play(fmod(Time.get_unix_time_from_system(), maxf(0.1, stream.get_length())))
+	player.global_position = at
+
+
+func _song_stream(file: String) -> AudioStreamWAV:
+	if _song_streams.has(file):
+		return _song_streams[file]
+	var path := ProjectSettings.globalize_path(SONG_DIR + file)
+	var wav: AudioStreamWAV = AudioStreamWAV.load_from_file(path) if FileAccess.file_exists(path) else null
+	if wav != null:
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wav.loop_begin = 0
+		wav.loop_end = int(wav.get_length() * wav.mix_rate)
+	_song_streams[file] = wav
+	return wav
 
 
 # A performer's stage effects (_auras'): the audience's lights spread to
@@ -343,7 +408,7 @@ func _hazard_effects(fx: Object, key: String, h: Dictionary) -> bool:
 
 
 func clear() -> void:
-	for group: Dictionary in [_marks, _deployables, _hazards, _tags, _auras]:
+	for group: Dictionary in [_marks, _deployables, _hazards, _tags, _auras, _songs]:
 		for node: Variant in group.values():
 			if node != null and is_instance_valid(node):
 				(node as Node).queue_free()

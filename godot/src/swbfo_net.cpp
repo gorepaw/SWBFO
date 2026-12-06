@@ -1138,12 +1138,14 @@ godot::Dictionary SwbfoClient::get_field() const {
     out["marks"] = marks;
     godot::PackedInt64Array cloaked;
     for (const uint32_t e : f.cloaked) cloaked.push_back(int64_t(e));
-    godot::Dictionary performers;  // entity -> {style: "dance" | "music", radius, instrument (item id)}
+    // entity -> {style: "dance" | "music", radius, instrument (item id), choice (a dance's id or a song's)}
+    godot::Dictionary performers;
     for (const core::net::FieldPerformer& p : f.performers) {
         godot::Dictionary d;
         d["style"] = p.style == core::net::FieldPerformer::music ? "music" : "dance";
         d["radius"] = double(p.radius);
         d["instrument"] = godot::String::utf8(p.instrument.c_str());
+        d["choice"] = godot::String::utf8(p.choice.c_str());
         performers[int64_t(p.entity)] = d;
     }
     out["cloaked"] = cloaked;

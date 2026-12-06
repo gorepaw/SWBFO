@@ -157,7 +157,25 @@ void test_road() {
 
 } // namespace
 
+// terrain-trace on a terrain that grows flora: its 3 x 3 grid has flora
+// arrays too (it crashed on Endor without them), and the flora step is logged.
+void test_trace_flora() {
+    ProceduralTerrain terrain;
+    terrain.flora_entries = {{FloraKind::collidable, 7, -1.0f}};
+    TerrainLayer base;
+    base.steps.push_back({.affector = {.kind = TerrainAffector::Kind::height_constant, .operation = 0, .value = 4}});
+    base.steps.push_back({.affector = {.kind = TerrainAffector::Kind::flora, .flora_entry = 0}});
+    terrain.layers = {base};
+    const std::vector<std::string> lines = trace_terrain(terrain, 10, 10);
+    bool flora = false;
+    for (const std::string& line : lines) {
+        flora = flora || line.find("flora") != std::string::npos;
+    }
+    CHECK(flora);
+}
+
 int main() {
+    test_trace_flora();
     test_circle();
     test_polygon();
     test_fractal();

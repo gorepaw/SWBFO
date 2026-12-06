@@ -74,7 +74,7 @@ files byte-identical to the reference's are read.
   swgtool export-vehicles <dir> <out_dir>
   swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
-                       [--snapshot <path.ws>]
+                       [--snapshot <path.ws>] [--lake-beds <path.ws>]
   swgtool export-flora <dir> <bake_prefix> --trn <path.trn>
   swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
   swgtool export-water <dir> <out_prefix> --trn <path.trn>
@@ -867,6 +867,46 @@ int cmd_export_water(const std::vector<std::string>& args) {
     return 0;
 }
 
+// Galaxies' lake villages stand in lakes whose basins the .trn shapes with
+// fractal noise, which bake_terrain only approximates (terrain.h), so the bake
+// leaves ground 10-20 m above the water where the villages' posts should
+// stand in it. Lowers the ground under every lake-village object placed below
+// 3 m (posts' feet near -9 m, decks and huts on stilts near 1 m) to a bed
+// under it, blending back into the bake over 14 m; the planet's global water
+// at 0 m then fills the basin.
+size_t carve_lake_beds(TerrainGrid& grid, const std::vector<SnapshotNode>& nodes) {
+    constexpr double disc = 11, blend = 14;
+    size_t carved = 0;
+    for (const SnapshotNode& node : nodes) {
+        if (node.parent_id != 0 || node.position.y >= 3.0 || node.template_name.find("lake_") == std::string::npos ||
+            node.template_name.find("object/building/") == std::string::npos) {
+            continue;
+        }
+        const double x = node.position.x, z = node.position.z;
+        const float bed = node.position.y < -3 ? std::min(-9.5f, node.position.y - 0.5f) : -5.0f;
+        const double reach = disc + blend;
+        const int c0 = std::max(0, int(std::floor((x - reach - grid.origin_x) / grid.spacing)));
+        const int c1 = std::min(grid.samples - 1, int(std::ceil((x + reach - grid.origin_x) / grid.spacing)));
+        const int r0 = std::max(0, int(std::floor((z - reach - grid.origin_z) / grid.spacing)));
+        const int r1 = std::min(grid.samples - 1, int(std::ceil((z + reach - grid.origin_z) / grid.spacing)));
+        if (c0 > c1 || r0 > r1) {
+            continue;
+        }
+        for (int row = r0; row <= r1; ++row) {
+            for (int column = c0; column <= c1; ++column) {
+                const double d = std::hypot(grid.origin_x + column * grid.spacing - x,
+                                            grid.origin_z + row * grid.spacing - z);
+                double w = std::clamp((reach - d) / blend, 0.0, 1.0);
+                w = w * w * (3 - 2 * w);
+                float& h = grid.heights[grid.index(column, row)];
+                h = std::min(h, float(h * (1 - w) + std::min(h, bed) * w));
+            }
+        }
+        ++carved;
+    }
+    return carved;
+}
+
 int cmd_bake_terrain(const std::vector<std::string>& args) {
     const std::string trn = option(args, "--trn");
     const auto center = std::find(args.begin(), args.end(), "--center");
@@ -882,7 +922,11 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
     std::cerr << std::format("{}: {} top-level layers, {} fractals\n", trn, terrain.layers.size(),
                              terrain.fractals.size());
 
-    const TerrainGrid grid = bake_terrain(terrain, cx, cz, std::stoi(samples), std::stod(spacing));
+    TerrainGrid grid = bake_terrain(terrain, cx, cz, std::stoi(samples), std::stod(spacing));
+    if (const std::string lakes = option(args, "--lake-beds"); !lakes.empty()) {
+        const size_t carved = carve_lake_beds(grid, parse_world_snapshot(library.read(lakes)));
+        std::cerr << std::format("lake beds carved under {} lake-village objects\n", carved);
+    }
     const auto [lo, hi] = std::minmax_element(grid.heights.begin(), grid.heights.end());
 
     const std::filesystem::path prefix = args[1];
@@ -1375,9 +1419,17 @@ constexpr const char* galaxies_body_clips[] = {
     // treading water;
     "all_b_loc_swim",
     "all_b_idl_tread_water",
-    // performing, an Entertainer's: a dancer's loop and a musician's, by
-    // the instrument (its catalog Perform: every wind instrument the sax's);
+    // performing, an Entertainer's: a dancer's loop, by the dance chosen
+    // (core/performance.h; game/rendering/soldier.gd's DANCE_CLIPS), and a
+    // musician's, by the instrument (its catalog Perform: every wind
+    // instrument the sax's);
     "all_b_dnc_bowie_loop",
+    "all_b_dnc_jazz1_loop",
+    "all_b_dnc_tatooine_jazz_loop",
+    "all_b_dnc_break_pos1_loop",
+    "all_b_dnc_tumble_loop",
+    "all_b_dnc_pei_yi_loop",
+    "all_b_dnc_goofy_base_loop",
     "all_b_dnc_musician_bandfill_loop",
     "all_b_dnc_musician_guitar_loop",
     "all_b_dnc_musician_sax_loop",

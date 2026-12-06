@@ -705,6 +705,10 @@ struct SpecialistState {
     double perform_pulse = 0;
     double perform_elapsed = 0;   // s since Perform was last pressed (performance_xp's taper, an empty room's tips)
     double perform_xp_carry = 0;  // a pulse's fraction of experience, toward the next whole point
+    // What they perform (/startdance, /startmusic: core/performance.h); this
+    // session's, the defaults until chosen.
+    std::string dance_choice;
+    std::string song_choice;
     // Inspiration (docs/PROFESSIONS.md): what's built, what the character
     // chose to build from a performer's menu, what was last saved, and (a
     // match) whether the loadout's has been taken up.

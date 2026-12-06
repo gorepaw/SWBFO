@@ -4,7 +4,8 @@
 # travel. Either way the player picks the era first (Galactic Civil War or
 # Clone Wars: its two sides, each under its icon, to fight for), and on the
 # ground the game mode (Conquest, Capture the Flag, 1-Flag CTF, Hunt or
-# any). While queued: where and when the battle is, and leaving the queue.
+# any). A terminal doing both (an outpost's, where the starport has no Space
+# Terminal to spare) adds Space Assault to the modes. While queued: where and when the battle is, and leaving the queue.
 # Keys work too: 1 and 2 pick a side of the era shown, the leave-queue key
 # leaves, Esc or the use key closes it.
 extends "res://ui/bf2_screen.gd"
@@ -32,13 +33,19 @@ const GROUND_MODES := [
 	["hunt", "Hunt", "No posts to take: the first side to the kill limit wins."],
 	["any", "Any Mode", "Whatever the next battlefield offers."],
 ]
+# A terminal doing both offers space battles as one more mode.
+const SPACE_MODE := ["assault", "Space Assault", "Points for kills and for the enemy capital ship's systems."]
 
 var _era := 0
 var _mode := "conquest"
 
 
 func _is_space() -> bool:
-	return kind == "space"
+	return kind == "space" or (kind == "both" and _mode == "assault")
+
+
+func _modes() -> Array:
+	return GROUND_MODES + [SPACE_MODE] if kind == "both" else GROUND_MODES
 
 
 # The era queued in follows the side; otherwise the one picked.
@@ -65,8 +72,10 @@ func pick(n: int) -> void:
 
 func _paint() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.5))
-	var is_space := _is_space()
-	var box := centered(660, 540 if not is_space else 470, Vector2(0, 14))
+	if kind != "both" and _mode == "assault":
+		_mode = "conquest"
+	var space_only := kind == "space"
+	var box := centered(660, 540 if not space_only else 470, Vector2(0, 14))
 	text("gamefont_large", title, Vector2(size.x * 0.5, box.position.y - 44 * u), "Center", ACCENT)
 	frame(box)
 	var y := box.position.y + 12 * u
@@ -84,12 +93,13 @@ func _paint() -> void:
 	text("gamefont_medium", heading, Vector2(box.get_center().x, y + 6 * u), "Center", TEXT)
 	y += 34 * u
 	# The mode (ground): Battlefront II's.
-	if not is_space:
-		var mode_w := 100.0 * u
+	if not space_only:
+		var modes := _modes()
 		var gap := 6.0 * u
-		var mx := box.get_center().x - (GROUND_MODES.size() * mode_w + (GROUND_MODES.size() - 1) * gap) * 0.5
-		for i in GROUND_MODES.size():
-			var m: Array = GROUND_MODES[i]
+		var mode_w := minf(100.0 * u, (box.size.x - 24 * u - (modes.size() - 1) * gap) / modes.size())
+		var mx := box.get_center().x - (modes.size() * mode_w + (modes.size() - 1) * gap) * 0.5
+		for i in modes.size():
+			var m: Array = modes[i]
 			button(Rect2(mx + i * (mode_w + gap), y, mode_w, 26 * u), str(m[1]), "mode:%s" % m[0], _mode == m[0], false,
 					queued < 0)
 		y += 32 * u
@@ -127,7 +137,7 @@ func _paint() -> void:
 
 
 func _mode_blurb() -> String:
-	for m: Array in GROUND_MODES:
+	for m: Array in _modes():
 		if m[0] == _mode:
 			return str(m[2])
 	return ""

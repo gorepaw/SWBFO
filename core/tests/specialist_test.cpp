@@ -17,6 +17,7 @@
 #include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
+#include "swbfo/core/performance.h"
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/server.h"
@@ -451,7 +452,7 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     CHECK(std::any_of(vet_client.field().performers.begin(), vet_client.field().performers.end(),
                       [&](const net::FieldPerformer& p) {
                           return p.entity == me && p.style == net::FieldPerformer::music && near(p.radius, 24.0) &&
-                                 p.instrument == "instrument_fanfar";
+                                 p.instrument == "instrument_fanfar" && p.choice == default_song;
                       }));
     // The buyer chooses Composure (a Band Leader's, which a master offers): it's built instead.
     net::SpecialistRequest choose;

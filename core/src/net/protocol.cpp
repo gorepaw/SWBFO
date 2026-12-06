@@ -988,6 +988,7 @@ void put_field(ByteWriter& out, const FieldState& f) {
         out.put(f.performers[i].style);
         out.put(f.performers[i].radius);
         out.put_string(f.performers[i].instrument);
+        out.put_string(f.performers[i].choice);
     }
     out.put(uint16_t(std::min<size_t>(f.companions.size(), 512)));
     for (size_t i = 0; i < f.companions.size() && i < 512; ++i) {
@@ -1052,6 +1053,7 @@ FieldState get_field(ByteReader& in) {
         p.style = in.get<uint8_t>();
         p.radius = in.get<float>();
         p.instrument = in.get_string();
+        p.choice = in.get_string();
         f.performers.push_back(p);
     }
     for (size_t i = 0, n = count("companions"); i < n; ++i) {

@@ -10,6 +10,7 @@
 #include <numbers>
 
 #include "swbfo/core/server.h"
+#include "swbfo/core/performance.h"
 
 namespace swbfo::core {
 
@@ -221,9 +222,12 @@ net::FieldState GameServer::field_state_for(uint32_t entity) const {
             // (The radius as the performance pulse reckons it.)
             const bool musician = granted(c, "entertainer", "musician");
             const ItemDef* instrument = musician ? played_instrument(c) : nullptr;
+            std::string choice = musician ? c.spec.song_choice : c.spec.dance_choice;
+            if (choice.empty()) choice = std::string(musician ? default_song : default_dance);
             field.performers.push_back({c.entity,
                                         uint8_t(musician ? net::FieldPerformer::music : net::FieldPerformer::dance),
-                                        float(performer_radius(c)), instrument ? instrument->id : std::string()});
+                                        float(performer_radius(c)), instrument ? instrument->id : std::string(),
+                                        std::move(choice)});
         }
         if (auto action = field_action(c);
             action && flat_distance(c.state.position, client->state.position) <= action_view_radius &&

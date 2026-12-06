@@ -577,7 +577,7 @@ private:
 
     void trace_step(const TerrainAffector& affector) {
         static constexpr const char* kinds[] = {"height constant", "height fractal", "height terrace",
-                                                "shader constant", "shader replace", "road"};
+                                                "shader constant", "shader replace", "road", "flora"};
         const size_t i = trace_index_;
         const ShaderFamily* family = terrain_.family(grid_.shaders[i]);
         const bool road = affector.kind == TerrainAffector::Kind::road;
@@ -1099,6 +1099,9 @@ std::vector<std::string> trace_terrain(const ProceduralTerrain& terrain, double 
     grid.origin_z = z - 1;
     grid.heights.assign(9, 0.0f);
     grid.shaders.assign(9, -1);
+    for (size_t k = 0; k < flora_kinds; ++k) {
+        grid.flora[k].assign(9, int16_t(-1));
+    }
     std::vector<std::string> out;
     Evaluator evaluator(terrain, grid);
     evaluator.trace(4, &out);
