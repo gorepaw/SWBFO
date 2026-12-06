@@ -32,7 +32,8 @@
 # scenic: as world, but the cameras chosen: many tried at random around the
 #         spot (in toward it from 25-90 m, and out over the land from near
 #         it), kept only where the world's raycast finds the view clear and
-#         the camera off the ground.
+#         the camera off the ground. 26 of them, or SWBFO_SHOTS_FRAMES (the
+#         tour is seeded, so the first N are always the same views).
 # street: the game as it's played: third person, the HUD and markers on, a
 #         character of `species` (dressed as SWBFO_SHOTS_DB has it); turns to
 #         face the people around, then around where the view is open.
@@ -303,7 +304,8 @@ func _scenic_tour(client: Object) -> void:
 	var cam := _camera()
 	var kept := 0
 	var tries := 0
-	while kept < 26 and tries < 1500:
+	var want := int(OS.get_environment("SWBFO_SHOTS_FRAMES")) if OS.get_environment("SWBFO_SHOTS_FRAMES").is_valid_int() else 26
+	while kept < want and tries < 1500:
 		tries += 1
 		var yaw := _rng.randf() * TAU
 		var out := Vector3(sin(yaw), 0, cos(yaw))

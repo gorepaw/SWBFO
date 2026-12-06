@@ -97,6 +97,7 @@ h3 { font-size: 14px; letter-spacing: 0.14em; text-transform: uppercase; margin:
   box-shadow: 0 0 10px var(--good); animation: pulse 2.4s ease-in-out infinite;
 }
 .lead { font-size: clamp(17px, 2vw, 20px); color: var(--dim); max-width: 640px; margin: 0; }
+.lead.open { margin-top: 14px; }
 .fine { color: var(--faint); font-size: 14px; margin: 16px 0 0; }
 .label {
   font-family: var(--display); font-size: 10px; letter-spacing: 0.32em; text-transform: uppercase; color: var(--holo-dim);
@@ -278,7 +279,7 @@ body > footer {
   max-width: 1120px; margin: 100px auto 0; padding: 26px 20px 46px; border-top: 1px solid var(--line);
   display: flex; gap: 16px 28px; flex-wrap: wrap; justify-content: space-between; color: var(--faint); font-size: 14px;
 }
-body > footer nav { display: flex; gap: 20px; }
+body > footer nav { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 body > footer a { color: var(--dim); text-decoration: none; }
 body > footer a:hover { color: var(--gold-hot); }
 
