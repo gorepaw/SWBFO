@@ -50,6 +50,9 @@ public:
     void save_reputation(PersistentId owner_id, const std::map<std::string, int64_t>& reputation) override;
     int64_t record_match(const MatchTelemetry& match) override;       // Stage 11
     std::vector<MatchTelemetry> list_matches(size_t limit) override;  // Stage 11
+    int64_t record_bug(const BugReport& report) override;
+    std::vector<BugReport> list_bugs(size_t limit) override;
+    int64_t clear_bugs() override;
 
     // The schema version this build writes (PRAGMA user_version).
     // 11: profession experience times 8, for the 8x curve (2026-11-28):

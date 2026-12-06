@@ -22,7 +22,7 @@ const WarTerminalScreen = preload("res://ui/war_terminal_screen.gd")
 const HubHud = preload("res://ui/hub_hud.gd")
 const QuestScreen = preload("res://ui/quest_screen.gd")
 
-const SHOTS := ["hud", "pause", "options", "scores", "end", "spawn", "terminal", "queued", "hub", "back",
+const SHOTS := ["hud", "pause", "options", "bug", "scores", "end", "spawn", "terminal", "queued", "hub", "back",
 		"offers", "questlog", "quests"]
 
 var _prefix := ""
@@ -93,12 +93,16 @@ func _next() -> void:
 		quit(0)
 		return
 	var shot: String = SHOTS[_index]
-	_pause.visible = shot in ["pause", "options"]
+	_pause.visible = shot in ["pause", "options", "bug"]
 	if _pause.visible:
 		_pause.open()
 		if shot == "options":
 			_pause._page = "options"
 			_pause.in_match = true
+		elif shot == "bug":
+			_pause._show_page("bug")
+			_pause._bug_edit.text = "Fell through the floor of the cantina, next to the bar."
+			_pause._bug_feedback = "Bug report sent. Thank you!"
 	_scores.visible = shot in ["scores", "end"]
 	_scores.ended = shot == "end"
 	_spawn.visible = shot == "spawn"

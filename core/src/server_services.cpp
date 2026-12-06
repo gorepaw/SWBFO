@@ -614,4 +614,41 @@ void GameServer::handle_lift(Client& client, int64_t direction) {
     ++client.spawn_count;  // clients jump there rather than glide
 }
 
+// The pause menu's Report Bug: stamped with who sent it and where they stood,
+// kept (by the hub, from a battle; else in the store) and always logged. One a
+// minute per player; a refusal or a store failure is told to them.
+void GameServer::handle_bug_report(Client& client, const net::BugReportSend& report, double now) {
+    if (report.text.find_first_not_of(" \t\r\n") == std::string::npos) return;
+    if (now - client.bug_reported_at < 60) {
+        notify(client.entity, "Bug report: one a minute, please; wait a moment and send it again");
+        return;
+    }
+    client.bug_reported_at = now;
+    BugReport bug;
+    bug.reported_at = wall_now();
+    bug.reporter = client.name;
+    bug.account = client.account;
+    bug.server = config_.server_id.empty() ? "local" : config_.server_id;
+    bug.location = config_.battlefield ? "battle " + config_.battlefield->name
+                   : config_.planet.empty() ? std::string("world")
+                                            : config_.planet;
+    if (const MoveState* state = state_of(client.entity)) bug.position = state->position;
+    bug.text = report.text;
+    bug.context = report.context;
+    int64_t id = 0;
+    try {
+        if (on_bug_report) {
+            id = on_bug_report(bug);
+        } else if (store_ != nullptr) {
+            id = store_->record_bug(bug);
+        }
+    } catch (const std::exception& error) {
+        say(std::format("can't record {}'s bug report: {}", client.name, error.what()));
+    }
+    say(std::format("bug report {} from {} at {} ({:.0f}, {:.0f}, {:.0f}): {}", id, client.name, bug.location,
+                    bug.position.x, bug.position.y, bug.position.z, report.text.substr(0, 200)));
+    const bool kept = id != 0 || (!on_bug_report && store_ == nullptr);  // no store: the log is its record
+    notify(client.entity, kept ? "Bug report sent. Thank you!" : "Bug report couldn't be saved; please try later");
+}
+
 } // namespace swbfo::core

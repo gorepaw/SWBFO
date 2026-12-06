@@ -48,6 +48,7 @@ enum class Type : uint8_t {
     chat_ack,
     sabacc_sync,
     sabacc_ack,
+    bug_report,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -1728,6 +1729,11 @@ struct Encoder {
         out.put(uint8_t(Type::sabacc_ack));
         out.put(m.revision);
     }
+    void operator()(const BugReportSend& m) {
+        out.put(uint8_t(Type::bug_report));
+        out.put_long_string(m.text);
+        out.put_long_string(m.context);
+    }
     void operator()(const PackedSnapshot& m) {
         out.put(uint8_t(Type::packed_snapshot));
         out.put(m.tick);
@@ -2560,6 +2566,13 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::sabacc_ack:
         message = SabaccAck{in.get<uint32_t>()};
         break;
+    case Type::bug_report: {
+        BugReportSend m;
+        m.text = in.get_long_string();
+        m.context = in.get_long_string();
+        message = std::move(m);
+        break;
+    }
     default:
         throw PacketError("unknown message type");
     }

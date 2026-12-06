@@ -1263,6 +1263,15 @@ void Hub::start_battle(const QueueKey& key) {
             reward_player(player, compute_left_battle_reward(player.kills, player.captures), "Left the battle");
         }
     };
+    // A battle keeps nothing: its players' bug reports go in the hub's store,
+    // marked as this server's.
+    b->server->on_bug_report = [this](const BugReport& report) -> int64_t {
+        CharacterStore* store = server_.store();
+        if (store == nullptr) return -1;  // nowhere to keep it: the log is its record
+        BugReport stamped = report;
+        stamped.server = server_.config().server_id.empty() ? "local" : server_.config().server_id;
+        return store->record_bug(stamped);
+    };
     b->server->on_match_ended = [this, b, reward_player, sent_here](const MatchResult& result) {
         last_result_ = result;
         record_telemetry(*b, result);

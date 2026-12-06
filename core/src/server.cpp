@@ -1344,6 +1344,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         }
     } else if (const auto* chat = std::get_if<net::ChatSend>(&message)) {
         handle_chat(*client, chat->text, now);
+    } else if (const auto* bug = std::get_if<net::BugReportSend>(&message)) {
+        handle_bug_report(*client, *bug, now);
     } else if (const auto* chat_ack = std::get_if<net::ChatAck>(&message)) {
         if (chat_ack->id > client->chat_acked && chat_ack->id <= chat_->latest()) {
             client->chat_acked = chat_ack->id;

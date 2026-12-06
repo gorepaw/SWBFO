@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace swbfo::core {
 
@@ -251,6 +252,26 @@ std::vector<MatchTelemetry> MemoryCharacterStore::list_matches(size_t limit) {
         out.push_back(*it);
     }
     return out;
+}
+
+int64_t MemoryCharacterStore::record_bug(const BugReport& report) {
+    if (int64_t(bugs_.size()) >= max_bug_reports) return 0;
+    BugReport stored = report;
+    stored.id = next_bug_++;
+    bugs_.push_back(std::move(stored));
+    return bugs_.back().id;
+}
+
+std::vector<BugReport> MemoryCharacterStore::list_bugs(size_t limit) {
+    std::vector<BugReport> out;
+    for (auto it = bugs_.rbegin(); it != bugs_.rend() && out.size() < limit; ++it) {
+        out.push_back(*it);
+    }
+    return out;
+}
+
+int64_t MemoryCharacterStore::clear_bugs() {
+    return int64_t(std::exchange(bugs_, {}).size());
 }
 
 } // namespace swbfo::core

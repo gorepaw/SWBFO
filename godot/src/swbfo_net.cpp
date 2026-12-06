@@ -637,6 +637,10 @@ void SwbfoClient::send_chat(const godot::String& text) {
     }
 }
 
+bool SwbfoClient::send_bug_report(const godot::String& text, const godot::String& context) {
+    return client() && client()->send_bug_report(text.utf8().get_data(), context.utf8().get_data());
+}
+
 godot::Array SwbfoClient::take_chat() {
     godot::Array out;
     if (client()) {
@@ -2496,6 +2500,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("take_impacts"), &SwbfoClient::take_impacts);
     ClassDB::bind_method(D_METHOD("take_chat"), &SwbfoClient::take_chat);
     ClassDB::bind_method(D_METHOD("send_chat", "text"), &SwbfoClient::send_chat);
+    ClassDB::bind_method(D_METHOD("send_bug_report", "text", "context"), &SwbfoClient::send_bug_report);
     ClassDB::bind_method(D_METHOD("get_pickups"), &SwbfoClient::get_pickups);
     ClassDB::bind_method(D_METHOD("get_secondary"), &SwbfoClient::get_secondary);
     ClassDB::bind_method(D_METHOD("get_weapons"), &SwbfoClient::get_weapons);

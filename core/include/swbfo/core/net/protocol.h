@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 81;
+inline constexpr uint16_t protocol_version = 82;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -936,6 +936,14 @@ struct ChatAck {
     uint32_t id = 0;
 };
 
+// Client -> server: a bug report from the pause menu: what the player wrote,
+// and what the client says about itself (build, map, graphics). Each at most
+// 2048 bytes. The server answers with a notice (sent, or why not).
+struct BugReportSend {
+    std::string text;
+    std::string context;
+};
+
 struct PackedSnapshot {
     uint32_t tick = 0;      // the packed snapshot's server tick
     uint32_t baseline = 0;  // the dictionary's server tick; 0: none
@@ -948,7 +956,7 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              QuestSync, QuestAck, QuestRequest, ProfessionSync, ProfessionAck, CraftingSync,
                              CraftingAck, GatherRequest, CraftRequest, ServiceRequest, SpecialistRequest,
                              SpecialistSync, SpecialistAck, PackedSnapshot, ChatSend, ChatSync, ChatAck, SabaccSync,
-                             SabaccAck>;
+                             SabaccAck, BugReportSend>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

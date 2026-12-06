@@ -161,6 +161,9 @@ public:
     void use_item(uint64_t item_id);
     // Says a line on the server's chat.
     void send_chat(const std::string& text);
+    // Sends a bug report (net::BugReportSend): each part cut to 2048 bytes;
+    // false when not connected (nothing sent). The server answers with a notice.
+    bool send_bug_report(const std::string& text, const std::string& context);
     // Quests: the hub's quest people and mission terminals, our journal and
     // what was last offered (QuestSync), and asking to talk to one of them
     // (by entity), use a terminal (by index), or accept or abandon a quest.

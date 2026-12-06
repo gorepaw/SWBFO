@@ -38,6 +38,26 @@ struct CharacterRecord {
     friend bool operator==(const CharacterRecord&, const CharacterRecord&) = default;
 };
 
+// A player's bug report (the pause menu's Report Bug): what they wrote, what
+// their game said about itself, and who and where the server knew them as.
+struct BugReport {
+    int64_t id = 0;
+    int64_t reported_at = 0;   // unix seconds; set by the store when 0
+    std::string reporter;      // the character's name
+    uint64_t account = 0;      // with accounts: theirs (0: none)
+    std::string server;        // the server's id, else "local"
+    std::string location;      // the planet, or "battle <name>"
+    Vec3 position;             // game space, where the server had them
+    std::string text;          // what they wrote
+    std::string context;       // what their client added: build, map, graphics, ...
+
+    friend bool operator==(const BugReport&, const BugReport&) = default;
+};
+
+// Most reports a store keeps: past it, new ones are refused until some are
+// cleared (swbfo_server --bugs <db> --clear), so a flood can't fill the disk.
+inline constexpr int64_t max_bug_reports = 5000;
+
 // Durable storage for characters. Game code talks only to this interface,
 // never to a database (see docs/ARCHITECTURE.md#persistence). Calls are
 // synchronous for now. Implementations throw std::runtime_error on storage
@@ -98,6 +118,12 @@ public:
     // newest first. By default, not kept.
     virtual int64_t record_match(const MatchTelemetry&) { return 0; }
     virtual std::vector<MatchTelemetry> list_matches(size_t /*limit*/) { return {}; }
+    // Bug reports: one recorded (its id; 0 when refused: max_bug_reports kept
+    // already, or not kept by this store), the newest `limit` back newest
+    // first, and all of them cleared (how many were).
+    virtual int64_t record_bug(const BugReport&) { return 0; }
+    virtual std::vector<BugReport> list_bugs(size_t /*limit*/) { return {}; }
+    virtual int64_t clear_bugs() { return 0; }
 };
 
 // Keeps everything in memory, for tests.
@@ -134,9 +160,14 @@ public:
     bool update_item_colors(PersistentId item_id, const std::string& color_json) override;
     int64_t record_match(const MatchTelemetry& match) override;
     std::vector<MatchTelemetry> list_matches(size_t limit) override;
+    int64_t record_bug(const BugReport& report) override;
+    std::vector<BugReport> list_bugs(size_t limit) override;
+    int64_t clear_bugs() override;
 
 private:
     std::vector<MatchTelemetry> matches_;  // Stage 11, oldest first
+    std::vector<BugReport> bugs_;          // oldest first
+    int64_t next_bug_ = 1;
     std::map<PersistentId, std::map<std::string, std::string>> extras_;
     std::map<PersistentId, CharacterRecord> characters_;
     PersistentId next_id_ = 1;

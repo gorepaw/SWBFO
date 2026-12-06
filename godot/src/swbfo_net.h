@@ -116,6 +116,8 @@ public:
     // from "" is the system's), and saying one.
     godot::Array take_chat();
     void send_chat(const godot::String& text);
+    // A bug report (the pause menu's): false when not connected.
+    bool send_bug_report(const godot::String& text, const godot::String& context);
     // Dropped health, ammo, dual and energy canisters on the ground:
     // [{id, kind, model, position, time_left}].
     godot::Array get_pickups() const;

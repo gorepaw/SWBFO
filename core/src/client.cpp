@@ -118,6 +118,22 @@ void GameClient::send_chat(const std::string& text) {
     }
 }
 
+bool GameClient::send_bug_report(const std::string& text, const std::string& context) {
+    if (status_ != Status::connected || text.empty()) {
+        return false;
+    }
+    // At most 2048 bytes, cut before a character rather than inside one.
+    const auto cut = [](const std::string& value) {
+        size_t n = std::min<size_t>(value.size(), 2048);
+        while (n > 0 && n < value.size() && (uint8_t(value[n]) & 0xC0) == 0x80) {
+            --n;
+        }
+        return value.substr(0, n);
+    };
+    link_.send(config_.server, net::encode(net::BugReportSend{cut(text), cut(context)}));
+    return true;
+}
+
 std::vector<ChatLine> GameClient::take_chat() {
     return std::exchange(chat_, {});
 }

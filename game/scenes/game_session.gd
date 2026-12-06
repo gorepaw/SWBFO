@@ -643,7 +643,7 @@ func _input(event: InputEvent) -> void:
 		return
 	# Typing into a text box (a loadout's name, a search, the chat): its keys are its own.
 	var typing_in := get_viewport().gui_get_focus_owner()
-	if event is InputEventKey and typing_in is LineEdit and typing_in.is_visible_in_tree():
+	if event is InputEventKey and (typing_in is LineEdit or typing_in is TextEdit) and typing_in.is_visible_in_tree():
 		return
 	var escape: bool = event is InputEventKey and event.pressed and not event.echo \
 			and (event as InputEventKey).physical_keycode == KEY_ESCAPE
@@ -858,7 +858,7 @@ func _dispose_resources() -> void:
 		_world_audio = null
 
 
-func _finish(forced_exit: int) -> void:
+func _finish(forced_exit: int, to_desktop := false) -> void:
 	if _exiting:
 		return
 	_exiting = true
@@ -880,7 +880,57 @@ func _finish(forced_exit: int) -> void:
 	_leave()
 	_dispose_resources()
 	var code := forced_exit if forced_exit >= 0 else (0 if spawned and (_saw_remote or _solo) else 1)
+	if to_desktop:
+		# Exit to Desktop: left the server like any leaving (saved), then gone.
+		get_tree().quit(code)
+		return
 	_emit_or_menu(code)
+
+
+# The pause menu's Report Bug: to the server we play on, which keeps it with
+# who and where we are; in a game we host ourselves (or with no server to
+# take it), into a file in the user folder instead.
+func _report_bug(text: String) -> void:
+	var context := _bug_context()
+	if _server == null and _client != null and _client.send_bug_report(text, context):
+		_pause_menu.bug_report_sent(_client)
+		return
+	DirAccess.make_dir_recursive_absolute("user://bug_reports")
+	var path := "user://bug_reports/bug_%s.txt" % Time.get_datetime_string_from_system(false).replace(":", "-")
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		_pause_menu.bug_report_done("Couldn't save the report (%s)." % error_string(FileAccess.get_open_error()), false)
+		return
+	file.store_string("%s\n\n%s\n" % [text, context.replace("; ", "\n")])
+	file.close()
+	_pause_menu.bug_report_done("Saved to %s" % ProjectSettings.globalize_path(path))
+
+
+# What a bug report says about the game it came from, for whoever reads it.
+func _bug_context() -> String:
+	var parts := PackedStringArray()
+	var build := "dev"
+	var installed := OS.get_executable_path().get_base_dir().get_base_dir().path_join("state/installed.json")
+	if FileAccess.file_exists(installed):
+		var manifest: Variant = JSON.parse_string(FileAccess.get_file_as_string(installed))
+		if manifest is Dictionary:
+			build = "%s %s" % [str(manifest.get("version", "?")), str(manifest.get("channel", ""))]
+	parts.append("build " + build.strip_edges())
+	parts.append("map " + _map_title())
+	if not _battlefield.is_empty():
+		parts.append("battlefield " + str(_config.get("battlefield", "")).get_file().get_basename())
+		if _client != null:
+			parts.append("phase " + str(_client.get_match().get("phase", "")))
+	if _client != null:
+		var at: Vector3 = _client.get_presented().get("position", Vector3.ZERO)
+		parts.append("at Galaxies (%.1f, %.1f, %.1f)" % [-at.x, at.y, at.z])
+		parts.append("rtt %.0f ms" % float(_client.get_stats().get("rtt_ms", 0.0)))
+	parts.append("%s view" % ("first-person" if _first_person else "third-person"))
+	parts.append("%d fps" % Engine.get_frames_per_second())
+	parts.append("%s %s" % [OS.get_name(), OS.get_version()])
+	parts.append("%s (%s)" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_current_rendering_method()])
+	parts.append("window %dx%d" % [get_viewport().get_visible_rect().size.x, get_viewport().get_visible_rect().size.y])
+	return "; ".join(parts)
 
 
 func _emit_or_menu(code: int) -> void:
@@ -2301,6 +2351,8 @@ func _setup_scene() -> void:
 		_pause_menu.visible = false
 		_pause_menu.resumed.connect(_resume)
 		_pause_menu.leave_requested.connect(func() -> void: _finish(0))
+		_pause_menu.quit_requested.connect(func() -> void: _finish(0, true))
+		_pause_menu.bug_report_requested.connect(_report_bug)
 		_pause_menu.return_requested.connect(func() -> void:
 			# Leave Match: the match's server sends us back to the hub (a transfer).
 			_client.service(10, "", 0, 0)

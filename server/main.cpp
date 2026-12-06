@@ -42,6 +42,12 @@
 //
 //   swbfo_server --telemetry <db file> [--last <n>]
 //   swbfo_server --remove-accounts <db file> <id file>
+//   swbfo_server --bugs <db file> [--last <n>] [--clear]
+//
+// --bugs prints the players' bug reports (the pause menu's Report Bug), newest
+// first: who, when, which server and where they stood, what they wrote and
+// what their game said about itself. --clear deletes them all afterwards (a
+// store keeps at most max_bug_reports, refusing more until cleared).
 //
 // --remove-accounts removes every character belonging to the accounts listed
 // (one account id per line): the accounts API's deleted accounts, fetched
@@ -104,7 +110,8 @@ int usage() {
                  "[--hub <file.ini>] [--galaxy <galaxy.ini>] [--ports <first>-<last>] "
                  "[--auth <public key hex> --server-id <id>]\n"
                  "       swbfo_server --telemetry <db file> [--last <n>]\n"
-                 "       swbfo_server --remove-accounts <db file> <id file>\n";
+                 "       swbfo_server --remove-accounts <db file> <id file>\n"
+                 "       swbfo_server --bugs <db file> [--last <n>] [--clear]\n";
     return 2;
 }
 
@@ -156,6 +163,45 @@ int telemetry_report(int argc, char** argv) {
     }
 }
 
+// The players' bug reports in a database, newest first.
+int bug_reports(int argc, char** argv) {
+    size_t last = size_t(-1);
+    bool clear = false;
+    for (int i = 3; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--last" && i + 1 < argc) {
+            last = size_t(std::max(1, std::atoi(argv[++i])));
+        } else if (arg == "--clear") {
+            clear = true;
+        } else {
+            return usage();
+        }
+    }
+    try {
+        swbfo::core::SqliteCharacterStore store(argv[2]);
+        const auto reports = store.list_bugs(last);
+        for (const auto& r : reports) {
+            const auto when = std::chrono::sys_seconds(std::chrono::seconds(r.reported_at));
+            std::cout << std::format("#{} {:%Y-%m-%d %H:%M} UTC  {}{}  {} / {}  at ({:.1f}, {:.1f}, {:.1f})\n", r.id,
+                                     when, r.reporter, r.account != 0 ? std::format(" (account {})", r.account) : "",
+                                     r.server, r.location, r.position.x, r.position.y, r.position.z);
+            std::cout << "  " << r.text << "\n";
+            if (!r.context.empty()) {
+                std::cout << "  [" << r.context << "]\n";
+            }
+            std::cout << "\n";
+        }
+        std::cout << std::format("{} report(s)\n", reports.size());
+        if (clear) {
+            std::cout << std::format("cleared {}\n", store.clear_bugs());
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "error: " << error.what() << "\n";
+        return 1;
+    }
+}
+
 double seconds_since(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
@@ -168,6 +214,9 @@ int main(int argc, char** argv) {
     }
     if (argc >= 3 && std::string(argv[1]) == "--telemetry") {
         return telemetry_report(argc, argv);
+    }
+    if (argc >= 3 && std::string(argv[1]) == "--bugs") {
+        return bug_reports(argc, argv);
     }
     std::string bake;
     std::string db;

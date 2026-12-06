@@ -346,6 +346,20 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " weapon_kills TEXT NOT NULL"
              ") STRICT");
         exec("CREATE INDEX IF NOT EXISTS match_participants_match ON match_participants(match_id)");
+        // Players' bug reports (CharacterStore::record_bug), likewise outside the versioned tables.
+        exec("CREATE TABLE IF NOT EXISTS bug_reports ("
+             " id INTEGER PRIMARY KEY,"
+             " reported_at INTEGER NOT NULL,"
+             " reporter TEXT NOT NULL,"
+             " account INTEGER NOT NULL,"
+             " server TEXT NOT NULL,"
+             " location TEXT NOT NULL,"
+             " x REAL NOT NULL,"
+             " y REAL NOT NULL,"
+             " z REAL NOT NULL,"
+             " text TEXT NOT NULL,"
+             " context TEXT NOT NULL"
+             ") STRICT");
 
         constexpr const char* cols =
             "id, name, x, y, z, yaw, species, gender, location, appearance, credits, faction_points, experience, active_loadout";
@@ -1123,6 +1137,80 @@ std::vector<MatchTelemetry> SqliteCharacterStore::list_matches(size_t limit) {
         }
     }
     return out;
+}
+
+int64_t SqliteCharacterStore::record_bug(const BugReport& report) {
+    struct Finalize {
+        sqlite3_stmt* statement;
+        ~Finalize() { sqlite3_finalize(statement); }
+    };
+    {
+        sqlite3_stmt* count = prepare(db_, "SELECT COUNT(*) FROM bug_reports");
+        Finalize finalize{count};
+        if (sqlite3_step(count) != SQLITE_ROW) fail(db_, "record_bug count");
+        if (sqlite3_column_int64(count, 0) >= max_bug_reports) return 0;
+    }
+    const auto text = [](sqlite3_stmt* st, int index, const std::string& value) {
+        sqlite3_bind_text(st, index, value.c_str(), int(value.size()), SQLITE_TRANSIENT);
+    };
+    sqlite3_stmt* st = prepare(db_, "INSERT INTO bug_reports (reported_at, reporter, account, server, location, "
+                                    "x, y, z, text, context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    Finalize finalize{st};
+    const int64_t at = report.reported_at != 0
+                           ? report.reported_at
+                           : int64_t(std::chrono::duration_cast<std::chrono::seconds>(
+                                         std::chrono::system_clock::now().time_since_epoch())
+                                         .count());
+    sqlite3_bind_int64(st, 1, at);
+    text(st, 2, report.reporter);
+    sqlite3_bind_int64(st, 3, sqlite3_int64(report.account));
+    text(st, 4, report.server);
+    text(st, 5, report.location);
+    sqlite3_bind_double(st, 6, report.position.x);
+    sqlite3_bind_double(st, 7, report.position.y);
+    sqlite3_bind_double(st, 8, report.position.z);
+    text(st, 9, report.text);
+    text(st, 10, report.context);
+    if (sqlite3_step(st) != SQLITE_DONE) fail(db_, "record_bug");
+    return sqlite3_last_insert_rowid(db_);
+}
+
+std::vector<BugReport> SqliteCharacterStore::list_bugs(size_t limit) {
+    struct Finalize {
+        sqlite3_stmt* statement;
+        ~Finalize() { sqlite3_finalize(statement); }
+    };
+    const auto column = [](sqlite3_stmt* st, int index) {
+        const auto* value = reinterpret_cast<const char*>(sqlite3_column_text(st, index));
+        return std::string(value ? value : "");
+    };
+    std::vector<BugReport> out;
+    sqlite3_stmt* st = prepare(db_, "SELECT id, reported_at, reporter, account, server, location, x, y, z, text, "
+                                    "context FROM bug_reports ORDER BY id DESC LIMIT ?");
+    Finalize finalize{st};
+    sqlite3_bind_int64(st, 1, sqlite3_int64(std::min<size_t>(limit, size_t(1) << 30)));
+    for (;;) {
+        const int step = sqlite3_step(st);
+        if (step == SQLITE_DONE) break;
+        if (step != SQLITE_ROW) fail(db_, "list_bugs");
+        BugReport r;
+        r.id = sqlite3_column_int64(st, 0);
+        r.reported_at = sqlite3_column_int64(st, 1);
+        r.reporter = column(st, 2);
+        r.account = uint64_t(sqlite3_column_int64(st, 3));
+        r.server = column(st, 4);
+        r.location = column(st, 5);
+        r.position = {sqlite3_column_double(st, 6), sqlite3_column_double(st, 7), sqlite3_column_double(st, 8)};
+        r.text = column(st, 9);
+        r.context = column(st, 10);
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
+int64_t SqliteCharacterStore::clear_bugs() {
+    exec("DELETE FROM bug_reports");
+    return sqlite3_changes64(db_);
 }
 
 } // namespace swbfo::core

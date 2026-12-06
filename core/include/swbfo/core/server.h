@@ -474,6 +474,10 @@ public:
     // and the ammo they had left (-1: none of that class): what the hub keeps
     // of it, as it does for those there at the end (MatchResult).
     std::function<void(const PlayerResult& player)> on_left_match;
+    // A player's bug report, stamped with who and where: kept, returning its
+    // id (0: refused; -1: nowhere to keep it, only logged). Unset: the store keeps it (none: only logged). A hub
+    // sets it on its battles, which have no store, to keep them in its own.
+    std::function<int64_t(const BugReport& report)> on_bug_report;
 
 private:
     // What a character's triggered perks remember (server_perks.cpp).
@@ -545,6 +549,7 @@ private:
         double chat_allowance = chat_burst;
         double chat_said_at = 0;
         bool chat_present = false;  // counted on the channel (arrive()d)
+        double bug_reported_at = -1e9;  // its last bug report (one a minute)
         net::PlayerStatus status;
         std::optional<net::Transfer> transfer;  // sent every tick until it leaves
         uint32_t transfer_tick = 0;            // dropped then if it hasn't left
@@ -1164,6 +1169,7 @@ private:
     ServerConfig config_;
     std::shared_ptr<ChatChannel> chat_;
     void handle_chat(Client& client, const std::string& text, double now);
+    void handle_bug_report(Client& client, const net::BugReportSend& report, double now);
     void send_chat_sync(Client& client);
     void chat_depart(Client& client, double now);
     CharacterStore* store_;
