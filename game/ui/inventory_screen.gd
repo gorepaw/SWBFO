@@ -550,7 +550,14 @@ func _paint_inventory(box: Rect2) -> void:
 	_search_edit.visible = true
 	_search_edit.position = Vector2(x, y)
 	_search_edit.size = Vector2(row_w, 24 * u)
-	_search_edit.add_theme_font_size_override("font_size", roundi(13 * u))
+	# Typed in Battlefront's own font, like the item names under it.
+	var search_font: Font = art.godot_font("gamefont_small") if art != null else null
+	if search_font != null:
+		if not _search_edit.has_theme_font_override("font"):
+			_search_edit.add_theme_font_override("font", search_font)
+		_search_edit.add_theme_font_size_override("font_size", roundi(art.line_height("gamefont_small", u)))
+	else:
+		_search_edit.add_theme_font_size_override("font_size", roundi(13 * u))
 	y += 30 * u
 	var needle := _search_edit.text.strip_edges().to_lower()
 
