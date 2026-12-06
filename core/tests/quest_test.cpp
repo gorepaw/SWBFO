@@ -469,6 +469,34 @@ void test_tatooine_quests() {
     CHECK(hub.quests.offered_by("Mayor Mikdanyell Guh'rantt", chose).size() == 3);
     hub.quests.accept(chose, *hub.quests.find("legacy_1_wild_vermin"));
     CHECK(hub.quests.offered_by("Mayor Mikdanyell Guh'rantt", chose).empty());
+    // Bib's Offer's three answers: Vourk offers Short Walk, If It Helps,
+    // Find Trehla and a pilot trainer (one of three); Trehla's The First Step
+    // and the pilot trainers come back by Go Speak with Vourk, as the
+    // mayor's chains do.
+    std::vector<QuestProgress> offered = {{"legacy_1_bibs_offer", 1, 0, true}};
+    CHECK(hub.quests.offered_by("Vourk ver'Zemp", offered).size() == 6);
+    hub.quests.accept(offered, *hub.quests.find("legacy_1_find_rebel_pilot_trainer"));
+    CHECK(hub.quests.offered_by("Vourk ver'Zemp", offered).size() == 3);  // (the other two trainers ruled out)
+    for (const char* id : {"legacy_1_the_first_step", "legacy_1_find_smuggler_pilot_trainer",
+                           "legacy_1_find_rebel_pilot_trainer", "legacy_1_find_imperial_pilot_trainer",
+                           "legacy_1_animal_control_report", "legacy_1_hoodlums_report",
+                           "legacy_1_tusken_infestation_warriors"}) {
+        const QuestDef* def = hub.quests.find(id);
+        CHECK(def != nullptr && def->next == std::vector<std::string>{"legacy_1_go_speak_with_vourk"});
+    }
+    const QuestDef* first_step = hub.quests.find("legacy_1_the_first_step");
+    CHECK(first_step != nullptr && first_step->giver == "Trehla Keelo" && first_step->reward.credits == 1000 &&
+          first_step->steps.size() == 6 && first_step->steps[2].target == "bazaar");
+    for (const char* trainer : {"Dravis", "Commander Da'la Socuna", "Lt. Akal Colzet"}) {
+        CHECK(std::any_of(hub.people.begin(), hub.people.end(), [&](const HubPerson& p) { return p.name == trainer; }));
+    }
+    const QuestDef* census = hub.quests.find("legacy_1_the_census");
+    CHECK(census != nullptr && census->steps.size() == 6);  // the wiki's five areas, then Entha
+    // Shock Rods: three objects in any order; the Sarlacc eats five livers.
+    const QuestDef* rods = hub.quests.find("legacy_2_shock_rods");
+    CHECK(rods != nullptr && rods->steps[0].spots.size() == 3 && rods->steps[0].count == 3 &&
+          QuestBook::object_name(rods->steps[0], 2) == "Sarlacc Pit" &&
+          QuestBook::object_needs(rods->steps[0], 2).second == 5 && rods->steps[0].drop_from == "jundland_eopie");
     // Another ten minutes, another set (most likely: 22 lairs and camps).
     const auto later = book.missions(1234 + 600, {});
     CHECK(later.size() == 6);
@@ -2022,6 +2050,23 @@ void test_naboo_quests() {
     const QuestDef* imperial_way = hub.quests.find("legacy_3_to_naboo_imperial");
     CHECK(rebel_way != nullptr && imperial_way != nullptr);
     CHECK(!hub.quests.open_to(*rebel_way, imperial) && hub.quests.open_to(*imperial_way, imperial));
+    // The Life and Death of Jonni Skaak starts with Typho's report, his
+    // journal in hand; it ends at his mother's gravestone in Kaadara.
+    const QuestDef* tipping = hub.quests.find("legacy_3_tipping_the_balance");
+    CHECK(tipping != nullptr &&
+          tipping->next == (std::vector<std::string>{"legacy_3_report_to_typho", "legacy_3_jonni_skaak"}));
+    const QuestDef* jonni = hub.quests.find("legacy_3_jonni_skaak");
+    CHECK(jonni != nullptr && jonni->grants == std::vector<std::string>{"quest_legacy_jonni_journal"} &&
+          jonni->steps.size() == 8 && jonni->steps[4].spots.size() == 12 && jonni->steps.back().kind == QuestStepKind::use);
+    for (const char* foe : {"noctur_lan"}) {
+        CHECK(std::any_of(hub.spawns->creatures.begin(), hub.spawns->creatures.end(),
+                          [&](const CreatureArchetype& c) { return c.id == foe; }));
+    }
+    for (const char* foe : {"beachcomber", "lonnley_bolgar", "borvo_thug"}) {
+        CHECK(std::any_of(hub.spawns->camps.begin(), hub.spawns->camps.end(), [&](const CampSpawn& camp) {
+            return std::find(camp.members.begin(), camp.members.end(), foe) != camp.members.end();
+        }));
+    }
     // Typho's three routes rule each other out; the patrol skips to the Stronghold.
     std::vector<QuestProgress> marine = {{"legacy_3_report_to_typho", 1, 0, true}};
     const auto routes = hub.quests.offered_by("Lt. Col. Typho", marine);
@@ -2101,7 +2146,7 @@ void test_naboo_quests() {
     CHECK(mercs != nullptr && mercs->steps[4].gives == "quest_legacy_security_beacon" &&
           mercs->steps[5].kind == QuestStepKind::deliver && mercs->steps[5].npc == "Professor Hudmasse");
     const QuestDef* shuttle = hub.quests.find("legacy_5_crashed_shuttle");
-    CHECK(shuttle != nullptr && shuttle->reward.choices.size() == 2 && shuttle->steps[3].spots.size() == 8);
+    CHECK(shuttle != nullptr && shuttle->reward.choices.size() == 2 && shuttle->steps[3].spots.size() == 7);  // the wiki's crates
     const QuestDef* nass = hub.quests.find("legacy_5_gungan_battle_droid");
     CHECK(nass != nullptr && nass->steps[0].npc == "Boss Nass" && nass->next.size() == 5);
     const QuestDef* passcode = hub.quests.find("legacy_5_ultragungan_passcode");
@@ -2299,12 +2344,20 @@ void test_corellia_quests() {
     const QuestDef* terminals = hub.quests.find("legacy_17_control_terminals");
     CHECK(terminals != nullptr && terminals->steps[0].spots.size() == 4 && terminals->steps[0].spot_heights);
 
-    // Part 18: Right Handless Man, Part 3 (Rori) names Revenge at Last! as
-    // Next (standing in for the Meatlump Themepark's opening quest); it hands
-    // on to Bountied!, and Bountied! to Bounty by Proxy on Lok. C-3PO's nine
-    // interface units are optional.
+    // Part 18: Right Handless Man, Part 3 (Rori) names the Meatlump
+    // Themepark's opening as Next: Merkie Howzat (an ambush once his stooges
+    // fall), then Vani Korr's Corellian Times Investigations, which hands on
+    // to Revenge at Last!; that to Bountied!, and Bountied! to Bounty by
+    // Proxy on Lok. C-3PO's nine interface units are optional.
     CHECK(hub.quests.find("legacy_17_right_handless_man_3")->next ==
-          std::vector<std::string>{"legacy_18_revenge_at_last"});
+          std::vector<std::string>{"legacy_18_merkie_howzat"});
+    const QuestDef* merkie = hub.quests.find("legacy_18_merkie_howzat");
+    CHECK(merkie != nullptr && merkie->next == std::vector<std::string>{"legacy_18_corellian_times_investigations"} &&
+          merkie->steps[1].ambush.type == "merkie_howzat");
+    const QuestDef* times = hub.quests.find("legacy_18_corellian_times_investigations");
+    CHECK(times != nullptr && times->next == std::vector<std::string>{"legacy_18_revenge_at_last"} &&
+          times->grants == std::vector<std::string>{"quest_legacy_ct_viewscreen"} &&
+          times->steps[0].npc == "Finn Shallo" && times->steps[5].ambush.type == "meatlump_lieutenant");
     CHECK(hub.quests.find("legacy_18_revenge_at_last")->next == std::vector<std::string>{"legacy_18_bountied"});
     const QuestDef* bountied = hub.quests.find("legacy_18_bountied");
     CHECK(bountied != nullptr && bountied->next == std::vector<std::string>{"legacy_18_bounty_by_proxy"});
@@ -2330,7 +2383,7 @@ void test_rori_quests() {
         const QuestDef* def = hub.quests.find(chain[i]);
         CHECK(def != nullptr && def->planet == "rori");
         if (i + 1 < chain.size()) CHECK(def->next == std::vector<std::string>{chain[i + 1]});
-        else CHECK(def->next == std::vector<std::string>{"legacy_18_revenge_at_last"} &&
+        else CHECK(def->next == std::vector<std::string>{"legacy_18_merkie_howzat"} &&
                    def->steps.back().npc == "Lieutenant Orden Tarc");
     }
     const QuestDef* vengeance = hub.quests.find("legacy_17_vengeance");
