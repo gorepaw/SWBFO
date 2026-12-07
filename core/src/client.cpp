@@ -662,6 +662,20 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         return;
     }
     if (auto* reply = std::get_if<net::StructureReply>(&message)) {
+        // (The resources its installations name: perhaps another planet's.)
+        bool learned = false;
+        for (const ResourceDef& def : reply->resources) {
+            auto [it, added] = resources_.try_emplace(def.id, def);
+            if (!added && !(it->second == def)) {
+                it->second = def;
+                added = true;
+            }
+            if (added) {
+                ResourceRegistry::shared().add(def);
+                learned = true;
+            }
+        }
+        if (learned) ++resources_version_;
         structure_reply_ = std::move(*reply);
         return;
     }

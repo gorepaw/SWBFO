@@ -11,6 +11,10 @@
 #               a Droid Engineer's Refit changes a carried droid's modules
 #   Slicing     a Smuggler's permanent sidegrades on weapons and armor
 #   Inspiration what to build in an Entertainer's audience, and what you have
+#   Structures  every structure you own, admin or collect from, every
+#               planet's (docs/HOUSING.md, Part 4): condition, maintenance,
+#               pay in; an installation's spawn, start and stop, power and
+#               hopper (collected at a Harvester Network terminal)
 #
 # (A profession terminal's jobs, bounties among them, are quests: the quest
 # log has them, and a bounty terminal's offers post bounties.)
@@ -44,7 +48,14 @@ const SLICE_REQUEST := 29
 const SLICE_ANSWER := 30
 const REFIT := 31
 
-const TABS := ["Kit", "Companions", "Lab", "Droids", "Slicing", "Inspiration"]
+const TABS := ["Kit", "Companions", "Lab", "Droids", "Slicing", "Inspiration", "Structures"]
+const STRUCTURES_TAB := 6
+# net::StructureRequest's actions (the Structures tab asks the server itself).
+const STRUCTURE_INFO := 0
+const STRUCTURE_MINE := 1
+const STRUCTURE_PAY := 13
+const STRUCTURE_REFRESH := 1.5
+const InstallationPanel := preload("res://ui/installation_panel.gd")
 const ROWS := 8
 
 var spec := {}             # SwbfoClient.get_specialist()
@@ -72,6 +83,15 @@ var _confirm_release := -1
 var _defs := {}
 var _name_edit: LineEdit
 var _renaming := -1
+# The Structures tab.
+var structures: Array = []      # take_structure_reply()'s, merged by id
+var _structure := 0             # the one chosen (its id)
+var _structure_page := "harvest"
+var _at_network := false
+var _structures_since := 99.0
+var _ask_mine := true           # the refresh alternates: all of them, then the chosen one's choices
+var _structure_client: Object
+var _panel := InstallationPanel.new()
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -159,6 +179,7 @@ func _paint() -> void:
 		3: _paint_droids(body)
 		4: _paint_slicing(body)
 		5: _paint_inspiration(body)
+		6: _paint_structures(body)
 	if feedback != "":
 		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT, box.size.x - 24 * u)
 
@@ -469,8 +490,154 @@ func _paint_inspiration(body: Rect2) -> void:
 			break
 
 
+# The Structures tab's side: the server's answers, and a fresh look every
+# STRUCTURE_REFRESH seconds while it's showing (SpecialistUI calls it).
+func step_structures(client: Object, delta: float) -> void:
+	if not visible or _tab != STRUCTURES_TAB or client == null or not client.has_method("structure_request"):
+		return
+	_structure_client = client
+	var reply: Dictionary = client.take_structure_reply()
+	if not reply.is_empty():
+		_panel.learn(reply)
+		_panel.vault = client.get_materials()
+		_at_network = bool(reply.get("at_network", false))
+		if str(reply.get("message", "")) != "":
+			feedback = str(reply["message"])
+		var got: Array = reply.get("structures", [])
+		if got.size() != 1:
+			structures = got.duplicate()  # all of them (a single one's answer has one)
+		else:
+			var found := false
+			for i in structures.size():
+				if int(structures[i]["id"]) == int(got[0]["id"]):
+					var keep: Dictionary = structures[i]
+					var fresh: Dictionary = got[0]
+					if (fresh.get("choices", []) as Array).is_empty() and not (keep.get("choices", []) as Array).is_empty():
+						fresh["choices"] = keep["choices"]  # (all of them come without)
+					structures[i] = fresh
+					found = true
+			if not found:
+				structures.append(got[0])
+		if _structure == 0 and not structures.is_empty():
+			_structure = int(structures[0]["id"])
+		queue_redraw()
+	_structures_since += delta
+	if _structures_since >= STRUCTURE_REFRESH:
+		_structures_since = 0.0
+		if _ask_mine or _structure == 0:
+			client.structure_request(0, STRUCTURE_MINE)
+		else:
+			client.structure_request(_structure, STRUCTURE_INFO)
+		_ask_mine = not _ask_mine
+
+
+func _chosen_structure() -> Dictionary:
+	for s: Dictionary in structures:
+		if int(s["id"]) == _structure:
+			return s
+	return {}
+
+
+func _paint_structures(body: Rect2) -> void:
+	var x := body.position.x
+	var y := body.position.y
+	if structures.is_empty():
+		text("gamefont_small", "Reading your structures..." if _structures_since < STRUCTURE_REFRESH * 2.0 and _structure_client != null
+				else "You own no structures.", Vector2(x, y), "Left", DIM)
+		return
+	text("gamefont_tiny", "At a Harvester Network terminal: hoppers collect from here." if _at_network
+			else "Hoppers are collected at a Harvester Network terminal (every town's artisan terminals).",
+			Vector2(x, body.end.y - 4 * u), "Left", ACCENT if _at_network else DIM)
+	# The list, on the left.
+	var list_w := 330.0 * u
+	var row_h := 44.0 * u
+	var shown := int((body.size.y - 24 * u) / (row_h + 4 * u))
+	_scroll = clampi(_scroll, 0, maxi(0, structures.size() - shown))
+	for i in shown:
+		if _scroll + i >= structures.size():
+			break
+		var s: Dictionary = structures[_scroll + i]
+		var rect := Rect2(x, y, list_w, row_h)
+		_row(rect, "structure:%d" % int(s["id"]), int(s["id"]) == _structure)
+		var sign := str(s["name"]) if str(s["name"]) != "" else str(s["type_name"])
+		text("gamefont_tiny", fit_text("gamefont_tiny", "%s   (%s)" % [sign, str(s["planet"])], list_w - 16 * u),
+				Vector2(rect.position.x + 8 * u, y + 4 * u), "Left", TEXT)
+		var facts := ["%d%%" % int(s["condition"])]
+		var rate := float(s["maintenance"])
+		if rate > 0.0:
+			facts.append("%dh upkeep" % int(float(s["pool"]) / rate))
+		if bool(s.get("installation", false)):
+			var total := 0.0
+			for h: Dictionary in s.get("hopper", []):
+				total += float(h["amount"])
+			if bool(s.get("can_collect", false)):
+				facts.append("hopper %d/%d" % [int(total), int(float(s["hopper_capacity"]))])
+			facts.append(str(s["status"]) if str(s["status"]) != "" else "working")
+		var warn := str(s["state"]) == "condemned" or int(s["condition"]) < 100 or (rate > 0.0 and float(s["pool"]) < rate * 24.0)
+		text("gamefont_tiny", "   ".join(facts), Vector2(rect.position.x + 8 * u, y + 23 * u), "Left",
+				Color(1.0, 0.6, 0.35) if warn else DIM)
+		y += row_h + 4 * u
+	# The chosen one, on the right.
+	var d := _chosen_structure()
+	if d.is_empty():
+		return
+	var rx := x + list_w + 20 * u
+	var rw := body.end.x - rx
+	var ry := body.position.y
+	var manage := bool(d["can_manage"])
+	var rate := float(d["maintenance"])
+	var pool := float(d["pool"])
+	var line := "%s   %s" % [str(d["type_name"]), str(d["planet"])]
+	text("gamefont_small", fit_text("gamefont_small", line, rw), Vector2(rx, ry), "Left", TEXT)
+	ry += 22 * u
+	if manage:
+		var upkeep := "Pool %d Cr, %d Cr an hour" % [int(pool), int(rate)]
+		if rate > 0.0:
+			upkeep += " (%dd %dh)" % [int(pool / rate / 24.0), int(pool / rate) % 24]
+		if int(d["repair"]) > 0:
+			upkeep += "   repairs %d Cr" % int(d["repair"])
+		text("gamefont_tiny", upkeep, Vector2(rx, ry), "Left", DIM)
+		ry += 20 * u
+		var bw := 80.0 * u
+		var week := int(ceil(rate * 24.0 * 7.0)) + int(d["repair"])
+		button(Rect2(rx, ry, bw, 24 * u), "Pay 1,000", "spay:1000")
+		button(Rect2(rx + bw + 6 * u, ry, bw, 24 * u), "Pay 10,000", "spay:10000")
+		if week > 0:
+			button(Rect2(rx + 2 * (bw + 6 * u), ry, bw + 10 * u, 24 * u), "A week", "spay:%d" % week)
+		ry += 32 * u
+	if not bool(d.get("installation", false)):
+		text("gamefont_tiny", "Its doors, lists and decor are managed at its terminal.", Vector2(rx, ry), "Left", DIM)
+		return
+	var pages := ["harvest", "hopper"] if manage else ["hopper"]
+	if not _structure_page in pages:
+		_structure_page = pages[0]
+	var pw := 100.0 * u
+	for i in pages.size():
+		button(Rect2(rx + i * (pw + 6 * u), ry, pw, 24 * u), str(pages[i]).capitalize(), "spage:" + str(pages[i]),
+				_structure_page == pages[i])
+	ry += 32 * u
+	_panel.paint(self, Rect2(rx, ry, rw, body.end.y - 24 * u - ry), d, _structure_page, _at_network, _structure_client)
+
+
 func _on_click(id: String, _at: Vector2) -> void:
 	feedback = ""
+	if id.begins_with("structure:"):
+		_structure = int(id.substr(10))
+		if _structure_client != null:
+			_structure_client.structure_request(_structure, STRUCTURE_INFO)
+		return
+	if id.begins_with("spage:"):
+		_structure_page = id.substr(6)
+		return
+	if id.begins_with("spay:"):
+		if _structure_client != null:
+			_structure_client.structure_request(_structure, STRUCTURE_PAY, "", int(id.substr(5)))
+		return
+	if id.begins_with("inst:"):
+		var ask := _panel.click(id, _chosen_structure())
+		if not ask.is_empty() and _structure_client != null:
+			_structure_client.structure_request(_structure, int(ask[0]), str(ask[1]), int(ask[2]))
+		return
 	if id == "close":
 		_renaming = -1
 		closed.emit()

@@ -394,6 +394,17 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " name TEXT NOT NULL,"
              " PRIMARY KEY (structure, list, name)"
              ") STRICT");
+        // An installation's working state (docs/HOUSING.md, Part 4): its
+        // spawn, running, a harvester's power, when it was worked out to, and
+        // its hopper ("resource amount" for each, ';' between).
+        exec("CREATE TABLE IF NOT EXISTS structure_installations ("
+             " structure INTEGER PRIMARY KEY,"
+             " resource TEXT NOT NULL,"
+             " running INTEGER NOT NULL,"
+             " power REAL NOT NULL,"
+             " harvested_at INTEGER NOT NULL,"
+             " hopper TEXT NOT NULL"
+             ") STRICT");
         // Its decor and the items kept in its containers (docs/HOUSING.md, Part 2).
         exec("CREATE TABLE IF NOT EXISTS structure_items ("
              " id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -1390,6 +1401,28 @@ std::vector<StructureRecord> SqliteCharacterStore::list_where(const char* where,
             if (list == "admin") r.placed.admins.push_back(std::move(name));
             else if (list == "entry") r.placed.entry.push_back(std::move(name));
             else if (list == "ban") r.placed.bans.push_back(std::move(name));
+            else if (list == "hopper") r.placed.hoppers.push_back(std::move(name));
+        }
+    }
+    Statement inst{prepare(db_, "SELECT resource, running, power, harvested_at, hopper FROM structure_installations "
+                                "WHERE structure = ?")};
+    for (StructureRecord& r : out) {
+        sqlite3_reset(inst.st);
+        sqlite3_bind_int64(inst.st, 1, sqlite3_int64(r.placed.id));
+        const int step = sqlite3_step(inst.st);
+        if (step == SQLITE_DONE) continue;
+        if (step != SQLITE_ROW) fail(db_, "list structure installations");
+        InstallationState& st = r.placed.installation;
+        st.resource = text_column(inst.st, 0);
+        st.running = sqlite3_column_int(inst.st, 1) != 0;
+        st.power = sqlite3_column_double(inst.st, 2);
+        st.harvested_at = sqlite3_column_int64(inst.st, 3);
+        std::istringstream hopper(text_column(inst.st, 4));
+        std::string entry;
+        while (std::getline(hopper, entry, ';')) {
+            std::istringstream fields(entry);
+            HopperStack h;
+            if (fields >> h.resource >> h.amount && h.amount > 0) st.hopper.push_back(std::move(h));
         }
     }
     return out;
@@ -1423,6 +1456,29 @@ void SqliteCharacterStore::save_permissions(const StructureRecord& record) {
     put("admin", record.placed.admins);
     put("entry", record.placed.entry);
     put("ban", record.placed.bans);
+    put("hopper", record.placed.hoppers);
+    // Its installation's state: kept only when there's any.
+    const InstallationState& st = record.placed.installation;
+    if (st.resource.empty() && !st.running && st.power <= 0 && st.harvested_at == 0 && st.hopper.empty()) {
+        Statement clear{prepare(db_, "DELETE FROM structure_installations WHERE structure = ?")};
+        sqlite3_bind_int64(clear.st, 1, sqlite3_int64(record.placed.id));
+        if (sqlite3_step(clear.st) != SQLITE_DONE) fail(db_, "clear structure installation");
+        return;
+    }
+    std::string hopper;
+    for (const HopperStack& h : st.hopper) {
+        if (!hopper.empty()) hopper += ';';
+        hopper += std::format("{} {}", h.resource, h.amount);
+    }
+    Statement inst{prepare(db_, "INSERT OR REPLACE INTO structure_installations (structure, resource, running, "
+                                "power, harvested_at, hopper) VALUES (?, ?, ?, ?, ?, ?)")};
+    sqlite3_bind_int64(inst.st, 1, sqlite3_int64(record.placed.id));
+    bind_text(inst.st, 2, st.resource);
+    sqlite3_bind_int(inst.st, 3, st.running ? 1 : 0);
+    sqlite3_bind_double(inst.st, 4, st.power);
+    sqlite3_bind_int64(inst.st, 5, st.harvested_at);
+    bind_text(inst.st, 6, hopper);
+    if (sqlite3_step(inst.st) != SQLITE_DONE) fail(db_, "save structure installation");
 }
 
 StructureRecord SqliteCharacterStore::create_structure(const StructureRecord& record) {
@@ -1467,6 +1523,11 @@ bool SqliteCharacterStore::remove_structure(PersistentId id) {
         Statement lists{prepare(db_, "DELETE FROM structure_permissions WHERE structure = ?")};
         sqlite3_bind_int64(lists.st, 1, sqlite3_int64(id));
         if (sqlite3_step(lists.st) != SQLITE_DONE) fail(db_, "remove structure permissions");
+    }
+    {
+        Statement inst{prepare(db_, "DELETE FROM structure_installations WHERE structure = ?")};
+        sqlite3_bind_int64(inst.st, 1, sqlite3_int64(id));
+        if (sqlite3_step(inst.st) != SQLITE_DONE) fail(db_, "remove structure installation");
     }
     {
         Statement items{prepare(db_, "DELETE FROM structure_items WHERE structure = ?")};

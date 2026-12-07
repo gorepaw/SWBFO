@@ -1,0 +1,172 @@
+# Installations in a live Mos Eisley session (docs/HOUSING.md, H5): a
+# personal mineral harvester put up from its deed in the desert west of
+# town, built, then the datapad's Structures tab: it's listed (hers, on
+# Tatooine), chosen, shows the spawns it can harvest there, is pointed at
+# the best and started, and with no generator and no power of its own says
+# so; its Hopper page draws; and stopped again.
+extends SceneTree
+
+const GameSession = preload("res://scenes/game_session.gd")
+const TYPE := "harvester_mineral_personal"
+const DEED := "deed_" + TYPE
+
+var _session: GameSession
+var _db := ""
+var _frames := 0
+var _step := 0
+var _wait := 0
+var _id := 0
+var _pad: Object
+var _ore := ""
+
+
+func _initialize() -> void:
+	_db = ProjectSettings.globalize_path("res://installations_live_temp.sqlite")
+	_remove_db()
+	GameSession.pending_config = {
+		"bake": "imported_assets/terrain/tatooine" if FileAccess.file_exists("res://imported_assets/terrain/tatooine.json")
+				else "imported_assets/terrain/tatooine_mos_eisley",
+		"host": 0,
+		"db": _db,
+		"hub": "hubs/mos_eisley.ini",
+		"name": "Prospector",
+		"species": "human",
+		"gender": "female",
+		"appearance": "{}",
+		"solo": true,
+		"spawn": Vector2(2450.0, -4620.0),  # (Galaxies x z: open desert west of Mos Eisley, clear of lairs and camps)
+	}
+	_session = (load("res://scenes/game_session.tscn") as PackedScene).instantiate() as GameSession
+	root.add_child(_session)
+
+
+func _deed_id(client: Object) -> int:
+	for inst: Dictionary in client.get_inventory():
+		if str(inst.get("def_id", "")) == DEED:
+			return int(inst.get("id", 0))
+	return 0
+
+
+func _chosen() -> Dictionary:
+	return _pad._chosen_structure() if _pad != null else {}
+
+
+func _process(_delta: float) -> bool:
+	_frames += 1
+	if _frames > 12000:
+		_fail("timed out at step %d" % _step)
+		return true
+	var client: Object = _session.get_client()
+	if client == null or not client.is_spawned():
+		return false
+	if _wait > 0:
+		_wait -= 1
+		return false
+	var placement: Object = _session.get("_placement")
+	match _step:
+		0:
+			_wait = 60
+			_step = 1
+		1:
+			client.send_chat("/deed " + TYPE)
+			_step = 2
+		2:
+			var deed := _deed_id(client)
+			if deed == 0:
+				return false
+			_session.call("_begin_placement", deed, TYPE)
+			if not placement.active():
+				_fail("placement mode didn't start")
+				return true
+			_wait = 30
+			_step = 3
+		3:
+			if not bool(placement.get("_ok")):
+				if _frames % 90 == 0:
+					print("installations_live: refused (%s); turning" % placement.get("_reason"))
+					_session.set("_yaw", float(_session.get("_yaw")) + PI / 3.0)
+				return false
+			var why: String = placement.confirm(client)
+			if why != "":
+				_fail("confirm refused: " + why)
+				return true
+			_step = 4
+		4:
+			# Built (20 s on the server's clock).
+			var standing: Array = client.get_structures()
+			if standing.is_empty() or str(standing[0]["state"]) != "standing":
+				return false
+			_id = int(standing[0]["id"])
+			# The datapad, on its Structures tab.
+			_pad = _session.get("_specialist_ui").get("_datapad")
+			_pad.open_datapad(_pad.STRUCTURES_TAB)
+			_step = 5
+		5:
+			var d := _chosen()
+			if d.is_empty() or int(d["id"]) != _id:
+				if not _pad.structures.is_empty() and int(_pad._structure) != _id:
+					_pad._on_click("structure:%d" % _id, Vector2.ZERO)
+				return false
+			if not bool(d.get("installation", false)) or str(d["planet"]) != "Tatooine" or not bool(d["is_owner"]):
+				_fail("listed as %s" % d)
+				return true
+			var choices: Array = d.get("choices", [])
+			if choices.is_empty():
+				return false  # (the chosen one's own look brings them)
+			_ore = str(choices[0]["resource"])
+			print("installations_live: listed; %d spawns it can take, the best %s at %d%%" % [choices.size(),
+					_pad._panel.name_of(_ore), int(float(choices[0]["concentration"]) * 100.0)])
+			if str(d["status"]) != "No spawn chosen":
+				_fail("status %s before choosing" % d["status"])
+				return true
+			_pad._on_click("inst:retarget:" + _ore, Vector2.ZERO)
+			_step = 6
+		6:
+			var d := _chosen()
+			if str(d.get("resource", "")) != _ore:
+				return false
+			print("installations_live: harvesting: ", _pad.feedback)
+			_pad._on_click("inst:start", Vector2.ZERO)
+			_step = 7
+		7:
+			var d := _chosen()
+			if not bool(d.get("running", false)) or str(d.get("status", "")) == "":
+				return false
+			# No generator, no power of its own (and no maintenance paid): it says why it's idle.
+			if not str(d["status"]) in ["No power", "Out of maintenance", "Low power"]:
+				_fail("running, but status %s" % d["status"])
+				return true
+			print("installations_live: running; idle: ", d["status"])
+			_pad._on_click("spage:hopper", Vector2.ZERO)
+			_pad.queue_redraw()
+			_wait = 20
+			_step = 8
+		8:
+			_pad._on_click("inst:stop", Vector2.ZERO)
+			_step = 9
+		9:
+			var d := _chosen()
+			if bool(d.get("running", true)):
+				return false
+			print("installations_live: stopped: ", d["status"])
+			print("installations_live: all passed")
+			_finish(0)
+			return true
+	return false
+
+
+func _fail(why: String) -> void:
+	printerr("installations_live: FAIL ", why)
+	_finish(1)
+
+
+func _finish(code: int) -> void:
+	_session.queue_free()
+	_remove_db()
+	quit(code)
+
+
+func _remove_db() -> void:
+	for suffix in ["", "-wal", "-shm"]:
+		if FileAccess.file_exists(_db + suffix):
+			DirAccess.remove_absolute(_db + suffix)

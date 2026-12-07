@@ -340,6 +340,7 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 	_bar.queue_redraw()
 	if _datapad.visible:
 		_fill_datapad(client)
+		_datapad.step_structures(client, delta)
 		_datapad.queue_redraw()
 	if _bazaar.visible:
 		_fill_bazaar(client)
@@ -353,6 +354,17 @@ func _key_name(action: String) -> String:
 	if bound is int:
 		return OS.get_keycode_string(int(bound))
 	return str(bound) if bound != null else ""
+
+
+func _at_artisan_terminal(client: Object) -> bool:
+	if not client.is_spawned() or not client.has_method("get_mission_terminals"):
+		return false
+	var own: Vector3 = client.get_presented()["position"]
+	for t: Dictionary in client.get_mission_terminals():
+		var at: Vector3 = t["position"]
+		if str(t.get("kind", "")) == "artisan" and Vector2(own.x - at.x, own.z - at.z).length() <= float(t["radius"]) + 1.5:
+			return true
+	return false
 
 
 func _beacon_ready(client: Object) -> bool:
@@ -541,7 +553,8 @@ func handle_input(event: InputEvent, client: Object, camera: Camera3D, spawn_loa
 	if pressed.call("datapad"):
 		if _datapad != null:
 			_fill_datapad(client)
-			_datapad.open_datapad()
+			# At an artisan terminal (a Harvester Network terminal): its Structures tab.
+			_datapad.open_datapad(_datapad.STRUCTURES_TAB if _at_artisan_terminal(client) else -1)
 			if client.has_method("report_screen_opened"):
 				client.report_screen_opened("datapad")
 			screen_opened.emit()

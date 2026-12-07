@@ -1,7 +1,9 @@
 # A player structure's terminal (docs/HOUSING.md, Ownership), in Battlefront
 # II's frame: what it is and whose, its upkeep (maintenance pool, condition,
 # repairs), and for its owner and admins its door lists, its sign, paying
-# in, and for its owner its admins, home, handing over and redeeding.
+# in, and for its owner its admins, home, handing over and redeeding. An
+# installation's (H5) adds what it harvests, its hopper and power
+# (ui/installation_panel.gd) and its Hopper list ("Collectors").
 #
 #   screen.open_structure(client, id, sign)   # at one of its doors
 #   screen.step(client, delta)                # each frame while open: its answers, a fresh look every 2 s
@@ -28,13 +30,18 @@ const TRANSFER := 11
 const RESIDENCE := 12
 const PAY := 13
 const REDEED := 14
+const HOPPER_ADD := 20
+const HOPPER_REMOVE := 21
 
 const REFRESH_SECONDS := 2.0
 const ROWS := 8
 const LISTS := ["entry", "bans", "admins"]
-const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins"}
-const LIST_ADD := {"entry": ENTRY_ADD, "bans": BAN_ADD, "admins": ADMIN_ADD}
-const LIST_REMOVE := {"entry": ENTRY_REMOVE, "bans": BAN_REMOVE, "admins": ADMIN_REMOVE}
+const INSTALLATION_TABS := ["harvest", "hopper", "hoppers", "admins"]
+const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "harvest": "Harvest",
+		"hopper": "Hopper", "hoppers": "Collectors"}
+const LIST_ADD := {"entry": ENTRY_ADD, "bans": BAN_ADD, "admins": ADMIN_ADD, "hoppers": HOPPER_ADD}
+const LIST_REMOVE := {"entry": ENTRY_REMOVE, "bans": BAN_REMOVE, "admins": ADMIN_REMOVE, "hoppers": HOPPER_REMOVE}
+const InstallationPanel := preload("res://ui/installation_panel.gd")
 
 var structure_id := 0
 var detail: Dictionary = {}   # take_structure_reply()'s structure, once one has come
@@ -51,6 +58,7 @@ var _since := 0.0
 var _edit: LineEdit           # a name being typed: for _editing
 var _editing := ""            # "rename", "transfer", or a list's name ("entry", ...)
 var _confirm_redeed := false  # the first press asks; the second does it
+var _panel := InstallationPanel.new()
 
 
 func _ready() -> void:
@@ -96,6 +104,9 @@ func step(client: Object, delta: float) -> void:
 	credits = int(client.get_player_status().get("credits", 0))
 	var reply: Dictionary = client.take_structure_reply()
 	if not reply.is_empty():
+		_panel.learn(reply)
+		if client.has_method("get_materials"):
+			_panel.vault = client.get_materials()
 		lots_used = int(reply.get("lots_used", 0))
 		lots = int(reply.get("lots", 10))
 		if str(reply.get("message", "")) != "":
@@ -105,6 +116,8 @@ func step(client: Object, delta: float) -> void:
 			if int(s["id"]) == structure_id:
 				detail = s
 				found = true
+				if bool(s.get("installation", false)) and not _list in INSTALLATION_TABS:
+					_list = "harvest" if bool(s.get("can_manage", false)) else "hopper"
 		if not found and bool(reply.get("ok", false)) and not detail.is_empty():
 			detail = {}  # redeeded (or given up): nothing left to show
 			_sign = ""
@@ -272,23 +285,37 @@ func _paint() -> void:
 	else:
 		y += 10 * u
 		text("gamefont_small", "Only its owner and admins manage it.", Vector2(left_x, y), "Left", DIM)
-	# Its lists, on the right: who comes in, who's kept out, who manages it.
+	# Its lists, on the right: who comes in, who's kept out, who manages it;
+	# an installation's harvest, hopper and collectors.
+	var installation := bool(detail.get("installation", false))
+	if installation and not manage and bool(detail.get("can_collect", false)):
+		var cx := box.position.x + box.size.x * 0.5 + 20 * u
+		_panel.paint(self, Rect2(cx, box.position.y + 74 * u, box.end.x - 20 * u - cx, 320 * u), detail, "hopper", true, _client)
 	if manage:
 		var right_x := box.position.x + box.size.x * 0.5 + 20 * u
 		var right_w := box.end.x - 20 * u - right_x
 		var ly := box.position.y + 74 * u
-		var tw := (right_w - 12 * u) / 3.0
-		for i in LISTS.size():
-			var l: String = LISTS[i]
-			var n := (detail.get(l, []) as Array).size()
-			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), "%s (%d)" % [LIST_TITLES[l], n], "list:" + l, _list == l)
+		var tabs: Array = INSTALLATION_TABS if installation else LISTS
+		var tw := (right_w - 6 * u * (tabs.size() - 1)) / float(tabs.size())
+		for i in tabs.size():
+			var l: String = tabs[i]
+			var label: String = LIST_TITLES[l]
+			if LIST_ADD.has(l):
+				label = "%s (%d)" % [label, (detail.get(l, []) as Array).size()]
+			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), label, "list:" + l, _list == l)
 		ly += 34 * u
+		if _list == "harvest" or _list == "hopper":
+			_panel.paint(self, Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly), detail, _list, true, _client)
+			if feedback != "":
+				feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 22 * u), "Center", ACCENT, box.size.x - 24 * u)
+			return
 		var names: Array = Array(detail.get(_list, []))
 		_scroll = clampi(_scroll, 0, maxi(0, names.size() - ROWS))
 		var row_h := 26.0 * u
 		if names.is_empty():
 			text("gamefont_small", {"entry": "Nobody listed: only its owner and admins come in." if not bool(detail["is_public"]) else "Nobody listed (it's public).",
-					"bans": "Nobody banned.", "admins": "No admins but its owner."}[_list],
+					"bans": "Nobody banned.", "admins": "No admins but its owner.",
+					"hoppers": "Nobody else collects from it."}[_list],
 					Vector2(right_x, ly + 6 * u), "Left", DIM)
 		var may_change := owner or _list != "admins"
 		for i in ROWS:
@@ -316,6 +343,10 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_confirm_redeed = false
 	if id == "close":
 		closed.emit()
+	elif id.begins_with("inst:"):
+		var ask := _panel.click(id, detail)
+		if not ask.is_empty():
+			_ask(int(ask[0]), str(ask[1]), int(ask[2]))
 	elif id.begins_with("pay:"):
 		_ask(PAY, "", int(id.substr(4)))
 	elif id == "privacy":

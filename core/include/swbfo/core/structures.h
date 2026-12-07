@@ -12,6 +12,7 @@
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/resources.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -44,6 +45,9 @@ struct StructureType {
     double hopper = 0;     // units
     double power = 0;      // units an hour drawn
     std::string station;   // a factory's crafting station kind
+    // A generator's energy: what its spawn's class must be (Takes: "radioactive",
+    // "solar", "wind", "geothermal"; empty: any energy spawn).
+    std::string takes;
     // Civic.
     int city_rank = 0;
     std::string function;  // city_hall, bank, cloning, ...
@@ -115,6 +119,30 @@ std::string_view structure_state_name(StructureState state);
 // structure takes its type's Lots; civic ones the city's, none of theirs.
 inline constexpr int character_lots = 10;
 
+// A resource in an installation's hopper (docs/HOUSING.md, Part 4): whole
+// and part units (collected whole).
+struct HopperStack {
+    std::string resource;  // a ResourceDef id
+    double amount = 0;
+
+    friend bool operator==(const HopperStack&, const HopperStack&) = default;
+};
+
+// An installation's working state: the spawn it harvests, whether it's
+// running, a harvester's power, its hopper, and when it was last worked out.
+struct InstallationState {
+    std::string resource;       // the spawn it harvests ("": none chosen)
+    bool running = false;       // its owner started it (it may still stand idle: see installation_status)
+    double power = 0;           // a harvester's deposited power (units: 1 energy unit is 1)
+    int64_t harvested_at = 0;   // unix seconds: worked out up to then
+    std::vector<HopperStack> hopper;
+    // (Not kept.) The share of its power a harvester had in its last hour
+    // worked out (1: all of it), for its terminal.
+    double powered = 1;
+
+    friend bool operator==(const InstallationState&, const InstallationState&) = default;
+};
+
 // A structure standing on a planet.
 struct PlacedStructure {
     uint64_t id = 0;   // PersistentId
@@ -140,6 +168,10 @@ struct PlacedStructure {
     // owner is always an admin. Public: anyone not banned.
     bool is_public = false;
     std::vector<std::string> admins, entry, bans;
+    // An installation's (H5): its working state, and its Hopper list (who
+    // besides its owner and admins may collect from it).
+    InstallationState installation;
+    std::vector<std::string> hoppers;
 };
 
 // Structures turn in quarter turns (Galaxies' footprints are grids): yaw for
@@ -247,6 +279,54 @@ struct StructureItem {
 
     friend bool operator==(const StructureItem&, const StructureItem&) = default;
 };
+
+// Installations (docs/HOUSING.md, Part 4; the numbers are proposals
+// approved 2026-12-06, to tune with swbfo_balance). A harvester makes Rate
+// units an hour at 100% concentration, a generator Rate power; both fill a
+// hopper of Hopper units. By grade (ItemGrade), on rate and hopper both:
+// Flawed x0.85, Standard x1, Fine x1.15, Exceptional (and Legendary) x1.3.
+double installation_grade_factor(int grade);
+double installation_rate(const StructureType& type, int grade);
+double hopper_capacity(const StructureType& type, int grade);
+double hopper_total(const InstallationState& state);
+double hopper_amount(const InstallationState& state, std::string_view resource);
+// Adds to (or, negative, takes from) a resource's stack; a stack that's
+// empty is dropped.
+void hopper_add(InstallationState& state, std::string_view resource, double amount);
+inline constexpr double max_installation_power = 100'000;  // a harvester's deposited power, at most
+inline constexpr int64_t installation_step = 3600;         // installations are worked out an hour at a time
+
+// Whether a spawn suits an installation: its category, and for a generator
+// its Takes (any energy spawn without).
+bool installation_takes(const StructureType& type, const ResourceDef& spawn);
+
+// One installation as run_installations works it out.
+struct InstallationRun {
+    PlacedStructure* structure = nullptr;
+    const StructureType* type = nullptr;
+    const ResourceDef* spawn = nullptr;  // its resource ("": none; null: not known)
+    double concentration = 0;            // its spawn's at its spot (0..1)
+    double maintenance = 0;              // credits an hour (structure_maintenance)
+};
+// Works one owner's installations on one planet (their grid) out to `now`,
+// lazily: an hour at a time from each one's harvested_at, split where a
+// spawn ends. In each step, a standing, running installation with a spawn
+// that hasn't ended and maintenance paid for (its pool from accrued_at, at
+// its rate; call this before accrue_upkeep) works: a generator puts Rate x
+// concentration power into its hopper (as its spawn's units); a harvester
+// draws its type's Power an hour, from its own deposited power first, then
+// from the grid (every generator's hopper of energy, shared out evenly when
+// it falls short), and makes Rate x concentration x its powered share into
+// its hopper. Nothing goes past a hopper's capacity (power isn't drawn for
+// what can't go in). Every installation's harvested_at becomes `now`.
+void run_installations(std::vector<InstallationRun>& runs, int64_t now);
+
+// Why an installation isn't working right now, or "" if it is: "Building",
+// "Condemned", "Stopped", "No spawn chosen", "Its spawn has ended", "Hopper
+// full", "Out of maintenance", "No power" (a harvester with no power of its
+// own or from its grid's last hour) or "Low power" (part).
+std::string installation_status(const PlacedStructure& structure, const StructureType& type,
+                                const ResourceDef* spawn, double maintenance, int64_t now);
 
 // Every standing structure's collision and patches, into a world and its
 // terrain (both const, set alike on the server and its clients). Returns

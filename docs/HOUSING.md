@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H4 done; H5 next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H5 done; H6 next (H5 ships with it); see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -526,6 +526,40 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
   - **Client:** `SwbfoClient.get_planet_resources`, `get_known_resources`, `get_resources_version` and `scan_terrain` (the planet's spawns; the store's scan stays for the static ones). The Multi-Scanner has an Energy mode (Galaxies' solar survey tool in hand). Its HUD lists the mode's spawns on the planet, best first, with class, stats and time left; generators' ones are marked. The workbench and Material Vault learn spawns' names and stats as the server tells of them, and the vault has an Energy filter.
   - **Tests:** `resource_spawn_test` covers the classes, the spawner (deterministic, counts, lives, staggering, ranges, planets, energy's slots, names, peaks), the registry, the store in memory and SQLite, and the wire. It also runs a planet through a server: spawns told to a client, a mineral extracted and radioactive energy by hand, 30 days on new spawns with the old one still known, and legacy ore and an ended spawn auto-filling and previewing a pistol. `stage7_crafting_test.gd` checks the resource extracted in the desert is a spawn the client knows, with its class, and that the workbench lists it.
   - **Left for later:** harvesters and generators (H5) are what spawns are for. Energy has no recipes yet. Each planet's spawns don't avoid water or towns: you can't extract in towns anyway.
+- **H5 done: installations.** It ships with H6 (the user's call, 2026-12-07): until Architects make every deed, players can get only what the quartermasters sell.
+  - **Maths** (`structures.h`): `installation_rate` and `hopper_capacity` by grade (Flawed x0.85, Fine x1.15, Exceptional and Legendary x1.3). `run_installations` works one owner's installations on one planet out lazily, an hour at a time from each one's `harvested_at`, split where a spawn ends. In each step a standing, running installation works if its spawn is live and its maintenance pays for that time (from its pool and `accrued_at`, so it's run before upkeep draws).
+    - A generator puts Rate x concentration power into its hopper, as units of its energy spawn.
+    - A harvester draws its type's Power an hour: from its own deposited power first, then from the grid, which is every generator hopper's energy. When the grid falls short, the harvesters share it out evenly.
+    - The harvester then makes Rate x concentration x its powered share. Nothing goes past a hopper's capacity, and no power is drawn for what wouldn't fit.
+    - `installation_status` says why one is idle: building, condemned, stopped, no spawn chosen, spawn ended, hopper full, out of maintenance, no power or low power.
+  - **Generators** take any energy spawn on their planet (the radioactive one too). `Takes = radioactive|solar|wind|geothermal` in `structures.ini` would limit one to a kind, but none does: a planet has only 3 energy spawns.
+  - **Store:** an installation's state (spawn, running, power, `harvested_at`, hopper) is the SQLite table `structure_installations`. It's kept apart from `structures`, so live databases need no migration. The Hopper list is `structure_permissions`' list `hopper`.
+  - **Server** (`server_installations.cpp`):
+    - When it runs: `run_installations_now` is called on any terminal request, on the datapad's list, at the hourly sweep (which saves them all), and before a pack-up.
+    - Terminals on any planet: `GameServer::galaxy_servers`, set by `Galaxy`, reaches every planet's server in the process. A terminal or datapad request for a structure on another planet acts on that planet's live copy. Transfer, home and redeed are done only at the structure itself.
+    - New actions (`StructureRequest` 15 to 21):
+      - **collect** (whole units into the Material Vault; the owner, admins or the Hopper list; within 12 m of it, or at a Harvester Network terminal);
+      - **deposit power** (energy from your vault into a harvester, up to 100,000);
+      - **retarget** (one of the spawns it can take here; the hopper keeps what it has);
+      - **start** and **stop**;
+      - **Hopper list** add and remove.
+    - Redeeding waits until the hopper is empty. Any other pack-up puts the hopper into its owner's vault, wherever they are.
+    - No experience from any of it.
+  - **Harvester Network terminals:** every town's artisan mission terminal, and a placeable Harvester Network Terminal (`placeables.ini`, `Terminal = network`, Galaxies' artisan terminal model) in a house you may enter.
+  - **Protocol 100:**
+    - `StructureDetail` gains the installation's spawn, status, running, concentration, rate, power, draw, powered share, hopper and capacity, spawn end, Hopper list, its owner's grid (made and drawn an hour), `can_collect`, and on a single structure's answer the spawns it could take with their concentration.
+    - `StructureReply` gains `at_network` and the resources its details name. The client adds those to its registry, so another planet's spawns have names.
+    - The datapad's list (`mine`) now covers every planet's structures you own, admin or collect from, worked out to now.
+  - **Sources (limited until H6):** Mos Eisley's, Theed's and Coronet's quartermasters sell each personal harvester (5,000 credits) and the solar generator (6,000) at Neutral, and the network terminal (8,000) at Friendly. Medium and heavy harvesters and the other generators wait for Architects (H6). Admins' `/deed` gives any of them.
+  - **Client:**
+    - `ui/installation_panel.gd` draws an installation's Harvest page (status, start and stop, spawn and its time left, grid, the spawns it can take with Harvest buttons) and its Hopper page (fill, Collect and Collect all, power and Deposit buttons from the vault's energy).
+    - The structure terminal's right side has Harvest, Hopper, Collectors and Admins tabs for an installation.
+    - The datapad has a **Structures** tab: every structure, with condition, upkeep hours, hopper fill and status, Pay buttons, and the same panel. It opens on that tab when P is pressed at an artisan terminal, whose prompt says so.
+  - **Tests:** `installation_test` covers:
+    - the maths: grades, own power running out, a full hopper, a spawn ending mid-hour, maintenance running out, a grid with surplus, a shortfall shared out, one placed later;
+    - the store in memory and SQLite, and the wire;
+    - a two-planet session: a harvester and a generator put up from deeds, pointed at spawns and started, paid for and powered from the vault, ten hours by the clock; collected by it (refused 26 m off); Naboo's harvester listed and collected only at an artisan terminal; the Hopper list; redeeding refused with a full hopper; the sweep's save; the generator's hopper packed up into her vault.
+  - **Left for later:** factories (H7). Medium and heavy deeds and graded deeds come from Architects (H6). A warning at login when an installation stops.
 
 | Phase | Builds | Done when |
 |---|---|---|

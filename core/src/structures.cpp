@@ -83,6 +83,7 @@ void StructureBook::parse(const Ini& ini, const std::string& where) {
         t.hopper = section.number("Hopper", 0);
         t.power = section.number("Power", 0);
         t.station = section.get("Station").value_or("");
+        t.takes = section.get("Takes").value_or("");
         t.city_rank = int(section.number("CityRank", 0));
         t.function = section.get("Function").value_or("");
         types_.push_back(std::move(t));
@@ -380,6 +381,196 @@ int decor_cell(const StructureType& type, Vec3 local) {
 }
 
 std::optional<double> decor_floor(const StructureType& type, Vec3 local) { return floor_under(type, local, nullptr); }
+
+double installation_grade_factor(int grade) {
+    constexpr double by_grade[] = {0.85, 1.0, 1.15, 1.3, 1.3};
+    return by_grade[std::clamp(grade, 0, 4)];
+}
+
+double installation_rate(const StructureType& type, int grade) { return type.rate * installation_grade_factor(grade); }
+
+double hopper_capacity(const StructureType& type, int grade) {
+    return type.hopper * installation_grade_factor(grade);
+}
+
+double hopper_total(const InstallationState& state) {
+    double total = 0;
+    for (const HopperStack& h : state.hopper) total += h.amount;
+    return total;
+}
+
+double hopper_amount(const InstallationState& state, std::string_view resource) {
+    for (const HopperStack& h : state.hopper) {
+        if (h.resource == resource) return h.amount;
+    }
+    return 0;
+}
+
+void hopper_add(InstallationState& state, std::string_view resource, double amount) {
+    auto it = std::find_if(state.hopper.begin(), state.hopper.end(),
+                           [&](const HopperStack& h) { return h.resource == resource; });
+    if (it == state.hopper.end()) {
+        if (amount <= 0) return;
+        state.hopper.push_back({std::string(resource), amount});
+        return;
+    }
+    it->amount += amount;
+    if (it->amount <= 1e-9) state.hopper.erase(it);
+}
+
+bool installation_takes(const StructureType& type, const ResourceDef& spawn) {
+    if (type.kind != StructureKind::harvester && type.kind != StructureKind::generator) return false;
+    if (resource_category_name(spawn.category) != type.category) return false;
+    if (type.kind == StructureKind::generator && !type.takes.empty()) {
+        return spawn.class_id.find(type.takes) != std::string::npos;
+    }
+    return true;
+}
+
+namespace {
+
+// Whether an installation works at all at `at` (ignoring maintenance,
+// power and room): standing, running, with a spawn that's live then.
+bool installation_live(const InstallationRun& r, int64_t at) {
+    const PlacedStructure& s = *r.structure;
+    if (s.state != StructureState::standing || !s.installation.running || r.spawn == nullptr) return false;
+    if (r.spawn->spawned() && (at < r.spawn->starts || at >= r.spawn->ends)) return false;
+    return r.type->rate > 0;
+}
+
+// The share of [from, to) its maintenance pays for (from accrued_at, at its rate).
+double maintained_share(const InstallationRun& r, int64_t from, int64_t to) {
+    const PlacedStructure& s = *r.structure;
+    if (s.owner == 0 || r.maintenance <= 0) return 1;
+    const double paid_until = double(s.accrued_at) + s.pool / r.maintenance * 3600.0;
+    if (paid_until >= double(to)) return 1;
+    if (paid_until <= double(from)) return 0;
+    return (paid_until - double(from)) / double(to - from);
+}
+
+} // namespace
+
+void run_installations(std::vector<InstallationRun>& runs, int64_t now) {
+    if (runs.empty()) return;
+    for (InstallationRun& r : runs) {
+        // (Never worked out: from now. Long gone: 120 days at most, past any pack-up.)
+        int64_t& at = r.structure->installation.harvested_at;
+        if (at <= 0 || at > now) at = now;
+        at = std::max(at, now - 120 * 86400);
+    }
+    int64_t from = now;
+    for (const InstallationRun& r : runs) from = std::min(from, r.structure->installation.harvested_at);
+    std::vector<double> want(runs.size());
+    while (from < now) {
+        // This step: an hour at most, and none past a spawn's end.
+        int64_t to = std::min(now, from + installation_step);
+        for (const InstallationRun& r : runs) {
+            if (r.spawn != nullptr && r.spawn->spawned() && r.spawn->ends > from && r.spawn->ends < to) to = r.spawn->ends;
+        }
+        const auto span_of = [&](const InstallationRun& r) -> std::pair<int64_t, double> {
+            // Its own start in the step, and its working share of it.
+            const int64_t start =
+                std::max({from, r.structure->installation.harvested_at, r.structure->ready_at});
+            if (start >= to || !installation_live(r, start)) return {start, 0.0};
+            return {start, maintained_share(r, start, to)};
+        };
+        // Generators first: their power into their hoppers (the grid).
+        double grid = 0;
+        for (InstallationRun& r : runs) {
+            if (r.type->kind != StructureKind::generator) continue;
+            InstallationState& st = r.structure->installation;
+            const auto [start, share] = span_of(r);
+            if (share > 0) {
+                const double hours = double(to - start) / 3600.0 * share;
+                const double room = std::max(0.0, hopper_capacity(*r.type, r.structure->grade) - hopper_total(st));
+                const double made = std::min(room, installation_rate(*r.type, r.structure->grade) *
+                                                       std::clamp(r.concentration, 0.0, 1.0) * hours);
+                if (made > 0) hopper_add(st, r.spawn->id, made);
+            }
+            for (const HopperStack& h : st.hopper) grid += h.amount;
+        }
+        // The harvesters' power: their own, then their share of the grid.
+        double asked = 0;
+        for (size_t i = 0; i < runs.size(); ++i) {
+            InstallationRun& r = runs[i];
+            want[i] = 0;
+            if (r.type->kind != StructureKind::harvester) continue;
+            const auto [start, share] = span_of(r);
+            if (share <= 0) continue;
+            const double hours = double(to - start) / 3600.0 * share;
+            const InstallationState& st = r.structure->installation;
+            const double room = std::max(0.0, hopper_capacity(*r.type, r.structure->grade) - hopper_total(st));
+            const double could = installation_rate(*r.type, r.structure->grade) *
+                                 std::clamp(r.concentration, 0.0, 1.0) * hours;
+            if (could <= 0) continue;
+            const double fill = std::min(1.0, room / could);  // (no power for what can't go in)
+            const double need = r.type->power * hours * fill;
+            const double own = std::min(need, st.power);
+            want[i] = need - own;
+            asked += want[i];
+        }
+        const double given = asked > 0 ? std::min(1.0, grid / asked) : 1.0;
+        double drawn = 0;
+        for (size_t i = 0; i < runs.size(); ++i) {
+            InstallationRun& r = runs[i];
+            if (r.type->kind != StructureKind::harvester) continue;
+            InstallationState& st = r.structure->installation;
+            const auto [start, share] = span_of(r);
+            if (share <= 0) continue;
+            const double hours = double(to - start) / 3600.0 * share;
+            const double room = std::max(0.0, hopper_capacity(*r.type, r.structure->grade) - hopper_total(st));
+            const double could = installation_rate(*r.type, r.structure->grade) *
+                                 std::clamp(r.concentration, 0.0, 1.0) * hours;
+            if (could <= 0) continue;
+            const double fill = std::min(1.0, room / could);
+            const double need = r.type->power * hours * fill;
+            const double own = std::min(need, st.power);
+            const double from_grid = want[i] * given;
+            st.power -= own;
+            drawn += from_grid;
+            const double powered = need > 0 ? (own + from_grid) / need : 1.0;
+            st.powered = std::clamp(powered, 0.0, 1.0);
+            const double made = could * fill * st.powered;
+            if (made > 0) hopper_add(st, r.spawn->id, made);
+        }
+        // What the harvesters drew, from the generators' hoppers in proportion.
+        if (drawn > 0 && grid > 0) {
+            const double keep = std::max(0.0, 1.0 - drawn / grid);
+            for (InstallationRun& r : runs) {
+                if (r.type->kind != StructureKind::generator) continue;
+                InstallationState& st = r.structure->installation;
+                for (HopperStack& h : st.hopper) h.amount *= keep;
+                std::erase_if(st.hopper, [](const HopperStack& h) { return h.amount <= 1e-9; });
+            }
+        }
+        for (InstallationRun& r : runs) {
+            InstallationState& st = r.structure->installation;
+            if (st.harvested_at < to) st.harvested_at = to;
+        }
+        from = to;
+    }
+    for (InstallationRun& r : runs) {
+        InstallationState& st = r.structure->installation;
+        if (st.harvested_at < now) st.harvested_at = now;
+    }
+}
+
+std::string installation_status(const PlacedStructure& s, const StructureType& type, const ResourceDef* spawn,
+                                double maintenance, int64_t now) {
+    if (s.state == StructureState::building) return "Building";
+    if (s.state == StructureState::condemned) return "Condemned";
+    const InstallationState& st = s.installation;
+    if (st.resource.empty()) return "No spawn chosen";
+    if (spawn == nullptr || (spawn->spawned() && now >= spawn->ends)) return "Its spawn has ended";
+    if (!st.running) return "Stopped";
+    if (hopper_total(st) >= hopper_capacity(type, s.grade) - 1e-6) return "Hopper full";
+    if (s.owner != 0 && maintenance > 0 && s.pool <= 0) return "Out of maintenance";
+    if (type.kind == StructureKind::harvester && type.power > 0) {
+        if (st.powered <= 1e-6 && st.power <= 0) return "No power";
+        if (st.powered < 0.999) return "Low power";
+    }
+    return {};
+}
 
 double structure_maintenance(const StructureType& type, int grade) {
     constexpr double by_grade[] = {1.15, 1.0, 0.9, 0.75, 0.75};

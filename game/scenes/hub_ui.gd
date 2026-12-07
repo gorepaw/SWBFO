@@ -2714,6 +2714,9 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		tip = "Press %s to talk to %s" % [_key_name("interact"), quest_npc["name"]]
 	elif not mission_terminal.is_empty():
 		tip = "Press %s to use the %s" % [_key_name("interact"), mission_terminal["name"]]
+		if str(mission_terminal.get("kind", "")) == "artisan":
+			# (A Harvester Network terminal too: the datapad's Structures tab collects here.)
+			tip += "; %s for the Harvester Network (Structures)" % _key_name("datapad")
 	elif not corpse.is_empty():
 		var n_items := (corpse.get("items", []) as Array).size()
 		tip = "Press %s to loot %s (%d %s)" % [_key_name("interact"), corpse["name"], n_items, "item" if n_items == 1 else "items"]

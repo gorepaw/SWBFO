@@ -212,6 +212,9 @@ struct ItemDef {
     // workbench of that kind for whoever may come in.
     int decor_container = 0;
     std::string decor_station;
+    // A terminal (Terminal = network: a Harvester Network terminal, where
+    // installations' hoppers are collected from, docs/HOUSING.md, Part 4).
+    std::string decor_terminal;
     // Where else it's sold ([sabacc_offer]): quartermasters of these towns
     // (or guild factions, "group:<id>") sell it for Cost credits at Rank
     // standing with them. Each card is sold by a few, scattered.

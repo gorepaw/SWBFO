@@ -468,6 +468,20 @@ public:
     // pieces and the items kept in its containers, and its decor's revision.
     std::vector<StructureItem> structure_items(uint64_t structure) const;
     uint16_t decor_rev(uint64_t structure) const;
+    // Installations (docs/HOUSING.md, Part 4; server_installations.cpp):
+    // every harvester and generator here worked out to now (each owner's
+    // grid: run_installations), a structure standing here, and the planet's
+    // name.
+    void run_installations_now();
+    PlacedStructure* find_structure(uint64_t id);
+    const std::string& planet_name() const { return config_.planet; }
+    // Every planet's server in this process (the galaxy's, this one
+    // included): structure terminals reach structures on all of them.
+    // Unset: only this one.
+    std::function<std::vector<GameServer*>()> galaxy_servers;
+    // Puts resources into a character's Material Vault if they're on this
+    // planet (true), as anything else that fills it does.
+    bool give_materials_here(uint64_t character, const std::vector<MaterialStack>& materials);
 
     // Resources (docs/HOUSING.md, Part 3; server_resources.cpp): what's
     // extracted on this planet now: its spawns (with resource classes and a
@@ -1357,6 +1371,26 @@ private:
     // A character joining: credits owed from structures packed up while
     // they were away, their last login kept, and warnings about theirs.
     void structure_login(Client& client);
+    // Installations (server_installations.cpp).
+    std::vector<GameServer*> all_servers();
+    const ResourceDef* installation_spawn(const PlacedStructure& structure) const;
+    // Whether a client stands at a Harvester Network terminal: a town's
+    // artisan terminal, or one placed in a structure they may enter.
+    bool at_network(const Client& client) const;
+    // A detail's installation part (structure_detail calls it), and the
+    // spawns it could harvest where it stands (best first).
+    void installation_detail(net::StructureDetail& detail, const PlacedStructure& structure,
+                             const Client& client) const;
+    void installation_choices(net::StructureDetail& detail, const PlacedStructure& structure) const;
+    // Its owner's grid on this planet, an hour: generators' power made and
+    // harvesters' drawn.
+    std::pair<double, double> grid_of(uint64_t owner) const;
+    // An installation's actions (StructureRequest collect ... hopper_remove)
+    // on `s`, standing on `home`'s planet: "" and `done` with a message, or why not.
+    std::string installation_action(Client& client, GameServer& home, PlacedStructure& s,
+                                    const net::StructureRequest& request, std::string& message);
+    // Its hopper into its owner's vault, wherever they are (a pack-up).
+    bool empty_hopper_to_owner(PlacedStructure& structure);
     int64_t structures_swept_at_ = 0;  // unix seconds (0: at the first update)
     uint32_t structure_reply_serial_ = 0;
     std::vector<PlacedStructure> structures_;

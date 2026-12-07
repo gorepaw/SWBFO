@@ -919,9 +919,53 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
         e["admins"] = names(s.admins);
         e["entry"] = names(s.entry);
         e["bans"] = names(s.bans);
+        // H5: an installation's.
+        e["installation"] = type != nullptr && (type->kind == core::StructureKind::harvester ||
+                                                 type->kind == core::StructureKind::generator);
+        e["category"] = godot::String::utf8(type != nullptr ? type->category.c_str() : "");
+        e["can_collect"] = s.can_collect;
+        e["resource"] = godot::String::utf8(s.resource.c_str());
+        e["status"] = godot::String::utf8(s.status.c_str());
+        e["running"] = s.running;
+        e["concentration"] = double(s.concentration);
+        e["rate"] = double(s.rate);
+        e["power"] = double(s.power);
+        e["power_draw"] = double(s.power_draw);
+        e["powered"] = double(s.powered);
+        e["hopper_capacity"] = double(s.hopper_capacity);
+        e["spawn_ends_in"] = int64_t(s.spawn_ends_in);
+        godot::Array hopper;
+        for (const auto& h : s.hopper) {
+            godot::Dictionary row;
+            row["resource"] = godot::String::utf8(h.resource.c_str());
+            row["amount"] = double(h.amount);
+            hopper.append(row);
+        }
+        e["hopper"] = hopper;
+        e["hoppers"] = names(s.hoppers);
+        e["grid_supply"] = double(s.grid_supply);
+        e["grid_demand"] = double(s.grid_demand);
+        godot::Array choices;
+        for (size_t i = 0; i < s.choices.size() && i < s.choice_concentration.size(); ++i) {
+            godot::Dictionary row;
+            row["resource"] = godot::String::utf8(s.choices[i].c_str());
+            row["concentration"] = double(s.choice_concentration[i]);
+            choices.append(row);
+        }
+        e["choices"] = choices;
         structures.append(e);
     }
     d["structures"] = structures;
+    d["at_network"] = reply->at_network;
+    // The resources named, as get_known_resources has them.
+    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    godot::Dictionary resources;
+    for (const core::ResourceDef& r : reply->resources) {
+        resources[godot::String::utf8(r.id.c_str())] = resource_to_dict(r, now);
+    }
+    d["resources"] = resources;
     return d;
 }
 

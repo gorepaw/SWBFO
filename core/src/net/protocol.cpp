@@ -1906,14 +1906,43 @@ struct Encoder {
             out.put(d.state);
             out.put(d.condition);
             out.put(uint8_t((d.is_public ? 1 : 0) | (d.residence ? 2 : 0) | (d.can_manage ? 4 : 0) |
-                            (d.is_owner ? 8 : 0)));
+                            (d.is_owner ? 8 : 0) | (d.can_collect ? 16 : 0)));
             out.put(d.pool);
             out.put(d.maintenance);
             out.put(d.repair);
             names(d.admins);
             names(d.entry);
             names(d.bans);
+            out.put_string(d.resource);
+            out.put_string(d.status);
+            out.put(uint8_t(d.running));
+            out.put(d.concentration);
+            out.put(d.rate);
+            out.put(d.power);
+            out.put(d.power_draw);
+            out.put(d.powered);
+            out.put(d.hopper_capacity);
+            out.put(d.spawn_ends_in);
+            const size_t hopper = std::min(d.hopper.size(), max_hopper_entries);
+            out.put(uint8_t(hopper));
+            for (size_t k = 0; k < hopper; ++k) {
+                out.put_string(d.hopper[k].resource);
+                out.put(d.hopper[k].amount);
+            }
+            names(d.hoppers);
+            out.put(d.grid_supply);
+            out.put(d.grid_demand);
+            const size_t choices = std::min({d.choices.size(), d.choice_concentration.size(), max_structure_choices});
+            out.put(uint8_t(choices));
+            for (size_t k = 0; k < choices; ++k) {
+                out.put_string(d.choices[k]);
+                out.put(d.choice_concentration[k]);
+            }
         }
+        out.put(uint8_t(m.at_network));
+        const size_t resources = std::min(m.resources.size(), max_resource_active);
+        out.put(uint8_t(resources));
+        for (size_t i = 0; i < resources; ++i) put_resource(m.resources[i]);
     }
     void operator()(const StructurePlaceReply& m) {
         out.put(uint8_t(Type::structure_place_reply));
@@ -2072,6 +2101,44 @@ std::vector<uint8_t> encode(const Message& message) {
     std::visit(Encoder{out}, message);
     return out.data();
 }
+
+namespace {
+
+// A ResourceDef as Encoder::put_resource puts it.
+ResourceDef read_resource(ByteReader& in) {
+    ResourceDef r;
+    r.id = in.get_string();
+    r.name = in.get_string();
+    const uint8_t category = in.get<uint8_t>();
+    if (category >= resource_category_count) throw PacketError("bad resource category");
+    r.category = ResourceCategory(category);
+    r.profession = in.get_string();
+    for (int& stat : r.stats) stat = std::min<int>(1000, in.get<uint16_t>());
+    r.seed = in.get<uint32_t>();
+    r.peak_x = in.get<float>();
+    r.peak_z = in.get<float>();
+    r.radius = in.get<float>();
+    const uint8_t flags = in.get<uint8_t>();
+    r.legacy = (flags & 1) != 0;
+    r.generator = (flags & 2) != 0;
+    r.class_id = in.get_string();
+    r.class_name = in.get_string();
+    r.planet = in.get_string();
+    r.starts = in.get<int64_t>();
+    r.ends = in.get<int64_t>();
+    const size_t peaks = in.get<uint8_t>();
+    if (peaks > max_resource_peaks) throw PacketError("too many resource peaks");
+    for (size_t i = 0; i < peaks; ++i) {
+        ResourcePeak p;
+        p.x = in.get<float>();
+        p.z = in.get<float>();
+        p.radius = in.get<float>();
+        r.peaks.push_back(p);
+    }
+    return r;
+}
+
+} // namespace
 
 Message decode(std::span<const uint8_t> packet) {
     ByteReader in(packet);
@@ -3012,14 +3079,46 @@ Message decode(std::span<const uint8_t> packet) {
             d.residence = (flags & 2) != 0;
             d.can_manage = (flags & 4) != 0;
             d.is_owner = (flags & 8) != 0;
+            d.can_collect = (flags & 16) != 0;
             d.pool = in.get<float>();
             d.maintenance = in.get<float>();
             d.repair = in.get<int32_t>();
             names(d.admins);
             names(d.entry);
             names(d.bans);
+            d.resource = in.get_string();
+            d.status = in.get_string();
+            d.running = in.get<uint8_t>() != 0;
+            d.concentration = in.get<float>();
+            d.rate = in.get<float>();
+            d.power = in.get<float>();
+            d.power_draw = in.get<float>();
+            d.powered = in.get<float>();
+            d.hopper_capacity = in.get<float>();
+            d.spawn_ends_in = in.get<int32_t>();
+            const size_t hopper = in.get<uint8_t>();
+            if (hopper > max_hopper_entries) throw PacketError("too many hopper entries");
+            for (size_t k = 0; k < hopper; ++k) {
+                StructureDetail::Hopper h;
+                h.resource = in.get_string();
+                h.amount = in.get<float>();
+                d.hopper.push_back(std::move(h));
+            }
+            names(d.hoppers);
+            d.grid_supply = in.get<float>();
+            d.grid_demand = in.get<float>();
+            const size_t choices = in.get<uint8_t>();
+            if (choices > max_structure_choices) throw PacketError("too many choices");
+            for (size_t k = 0; k < choices; ++k) {
+                d.choices.push_back(in.get_string());
+                d.choice_concentration.push_back(in.get<float>());
+            }
             m.structures.push_back(std::move(d));
         }
+        m.at_network = in.get<uint8_t>() != 0;
+        const size_t resources = in.get<uint8_t>();
+        if (resources > max_resource_active) throw PacketError("too many resources");
+        for (size_t i = 0; i < resources; ++i) m.resources.push_back(read_resource(in));
         message = std::move(m);
         break;
     }
@@ -3146,38 +3245,7 @@ Message decode(std::span<const uint8_t> packet) {
         ResourceReply m;
         m.active_rev = in.get<uint32_t>();
         m.has_active = in.get<uint8_t>() != 0;
-        const auto get_resource = [&] {
-            ResourceDef r;
-            r.id = in.get_string();
-            r.name = in.get_string();
-            const uint8_t category = in.get<uint8_t>();
-            if (category >= resource_category_count) throw PacketError("bad resource category");
-            r.category = ResourceCategory(category);
-            r.profession = in.get_string();
-            for (int& stat : r.stats) stat = std::min<int>(1000, in.get<uint16_t>());
-            r.seed = in.get<uint32_t>();
-            r.peak_x = in.get<float>();
-            r.peak_z = in.get<float>();
-            r.radius = in.get<float>();
-            const uint8_t flags = in.get<uint8_t>();
-            r.legacy = (flags & 1) != 0;
-            r.generator = (flags & 2) != 0;
-            r.class_id = in.get_string();
-            r.class_name = in.get_string();
-            r.planet = in.get_string();
-            r.starts = in.get<int64_t>();
-            r.ends = in.get<int64_t>();
-            const size_t peaks = in.get<uint8_t>();
-            if (peaks > max_resource_peaks) throw PacketError("too many resource peaks");
-            for (size_t i = 0; i < peaks; ++i) {
-                ResourcePeak p;
-                p.x = in.get<float>();
-                p.z = in.get<float>();
-                p.radius = in.get<float>();
-                r.peaks.push_back(p);
-            }
-            return r;
-        };
+        const auto get_resource = [&] { return read_resource(in); };
         const size_t active = in.get<uint8_t>();
         if (active > max_resource_active) throw PacketError("too many active resources");
         for (size_t i = 0; i < active; ++i) m.active.push_back(get_resource());

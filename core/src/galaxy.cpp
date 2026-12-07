@@ -129,6 +129,12 @@ Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const 
         p->server->on_wrong_planet = [this, p](uint32_t entity, const std::string& location) {
             return redirect(*p, entity, location);
         };
+        // Structure terminals reach every planet's (docs/HOUSING.md, Part 4).
+        p->server->galaxy_servers = [this] {
+            std::vector<GameServer*> all;
+            for (const auto& q : planets_) all.push_back(q->server);
+            return all;
+        };
     }
 }
 
@@ -136,6 +142,7 @@ Galaxy::~Galaxy() {
     for (const auto& planet : planets_) {
         planet->server->on_offworld_travel = nullptr;
         planet->server->on_wrong_planet = nullptr;
+        planet->server->galaxy_servers = nullptr;
     }
     // Hubs before their servers (members are destroyed in reverse, but
     // planets_ holds both in one struct: make the order explicit).

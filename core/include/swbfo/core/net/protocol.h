@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 99;
+inline constexpr uint16_t protocol_version = 100;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -1065,6 +1065,15 @@ struct StructureRequest {
         residence = 12,    // the owner only: declared their home (once a day)
         pay = 13,          // `amount` credits into its maintenance pool (repairs first)
         redeed = 14,       // the owner only: back to its deed, the pool refunded
+        // H5, installations (docs/HOUSING.md, Part 4):
+        collect = 15,        // its hopper's `text` resource ("": all), `amount` units (0: all) into our
+                             // Material Vault: at a Harvester Network terminal, or by it
+        deposit_power = 16,  // `amount` units of our vault's `text` energy into a harvester's power
+        retarget = 17,       // owner and admins: harvest the `text` spawn (one of its choices)
+        start = 18,          // owner and admins
+        stop = 19,
+        hopper_add = 20,     // owner and admins: `text` may collect from it
+        hopper_remove = 21,
     };
     uint64_t structure = 0;
     uint8_t action = info;
@@ -1088,13 +1097,41 @@ struct StructureDetail {
     bool residence = false;   // its owner's declared home
     bool can_manage = false;  // the asker is its owner or an admin
     bool is_owner = false;
+    bool can_collect = false; // H5: the asker may collect its hopper (owner, admin or its Hopper list)
     float pool = 0;           // credits in its maintenance pool
     float maintenance = 0;    // credits an hour
     int32_t repair = 0;       // credits to make it whole (condition 100%)
     std::vector<std::string> admins, entry, bans;
+    // H5: an installation's (StructureReply::resources has the spawns named).
+    std::string resource;      // the spawn it harvests ("": none chosen)
+    std::string status;        // why it isn't working ("": it is; installation_status)
+    bool running = false;
+    float concentration = 0;   // its spawn's at its spot (0..1)
+    float rate = 0;            // units (a generator's power) an hour, at full power
+    float power = 0;           // a harvester's own deposited power
+    float power_draw = 0;      // a harvester's power an hour
+    float powered = 1;         // the share of it it had (0..1)
+    float hopper_capacity = 0;
+    int32_t spawn_ends_in = -1;  // seconds (-1: no end)
+    struct Hopper {
+        std::string resource;
+        float amount = 0;
+        friend bool operator==(const Hopper&, const Hopper&) = default;
+    };
+    std::vector<Hopper> hopper;      // at most max_hopper_entries
+    std::vector<std::string> hoppers;  // its Hopper list (managers only)
+    // Its owner's grid on its planet, an hour: what their generators make
+    // and what their harvesters draw from it.
+    float grid_supply = 0, grid_demand = 0;
+    // `info` only: the spawns it could harvest where it stands, with their
+    // concentration there (in StructureReply::resources too).
+    std::vector<std::string> choices;
+    std::vector<float> choice_concentration;
 
     friend bool operator==(const StructureDetail&, const StructureDetail&) = default;
 };
+inline constexpr size_t max_hopper_entries = 32;
+inline constexpr size_t max_structure_choices = 8;
 
 // Server -> client: a StructureRequest's answer: what was done (or why not),
 // and the structures it's about (one, or all ours for `mine`).
@@ -1104,6 +1141,11 @@ struct StructureReply {
     std::string message;
     uint8_t lots_used = 0;
     std::vector<StructureDetail> structures;  // at most max_structure_details
+    // H5: the asker stands at a Harvester Network terminal (collects reach
+    // every planet's); and the resources the details name (hoppers,
+    // spawns, choices), at most max_resource_active.
+    bool at_network = false;
+    std::vector<ResourceDef> resources;
 
     friend bool operator==(const StructureReply&, const StructureReply&) = default;
 };

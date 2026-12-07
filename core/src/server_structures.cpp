@@ -147,6 +147,7 @@ uint64_t GameServer::place_structure(int type, Vec3 at, int quarter, std::string
         return refuse("there's a building there");
     }
     placed.placed_at = placed.ready_at = placed.accrued_at = unix_now();
+    placed.installation.harvested_at = placed.placed_at;
     if (StructureStore* store = structure_store()) {
         try {
             placed.id = store->create_structure({config_.planet, t.id, placed}).placed.id;
@@ -208,6 +209,7 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
     placed.deed = def->id;
     placed.grade = int(deed.grade);
     placed.placed_at = placed.accrued_at = unix_now();
+    placed.installation.harvested_at = placed.placed_at;
     placed.ready_at = placed.placed_at + int64_t(std::ceil(std::max(0.0, t.build_seconds)));
     if (StructureStore* store = structure_store()) {
         try {
@@ -238,6 +240,13 @@ bool GameServer::pack_up(uint64_t id, const std::string& why) {
     const auto it = std::find_if(structures_.begin(), structures_.end(),
                                  [&](const PlacedStructure& s) { return s.id == id; });
     if (it == structures_.end()) return false;
+    // An installation's hopper, worked out to now, into its owner's vault.
+    run_installations_now();
+    if (!empty_hopper_to_owner(*it)) {
+        say(std::format("structure {}: its hopper couldn't be given back; left standing", id));
+        return false;
+    }
+    if (!it->installation.hopper.empty()) save_structure(*it);
     const PlacedStructure gone = *it;
     const bool had_decor = !structure_items(id).empty();
     const std::string type_name =
@@ -341,6 +350,10 @@ void GameServer::update_structures() {
 
 void GameServer::sweep_structures(int64_t now) {
     if (structures_.empty()) return;
+    run_installations_now();
+    for (const PlacedStructure& s : structures_) {
+        if (s.owner == 0 && is_installation(config_.structures->types()[size_t(s.type)].kind)) save_structure(s);
+    }
     bool changed = false;
     std::vector<std::pair<uint64_t, std::string>> pack;  // id, why
     // Each owner's last login (with accounts: their account's latest, so an
@@ -467,6 +480,7 @@ net::StructureDetail GameServer::structure_detail(const PlacedStructure& s, cons
     if (store_ != nullptr && s.owner != 0) {
         d.residence = store_->get_extra(s.owner, "residence") == std::to_string(s.id);
     }
+    installation_detail(d, s, client);
     return d;
 }
 
@@ -478,6 +492,22 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         reply.ok = ok;
         reply.message = message;
         reply.lots_used = uint8_t(std::clamp(lots_of(client.character), 0, 255));
+        reply.at_network = at_network(client);
+        // The resources its details name (perhaps another planet's spawns).
+        std::vector<std::string> ids;
+        for (const net::StructureDetail& d : reply.structures) {
+            if (!d.resource.empty()) ids.push_back(d.resource);
+            for (const auto& h : d.hopper) ids.push_back(h.resource);
+            for (const std::string& c : d.choices) ids.push_back(c);
+        }
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        for (const std::string& id : ids) {
+            if (reply.resources.size() >= net::max_resource_active) break;
+            const ResourceDef* r =
+                config_.crafting ? config_.crafting->find_resource(id) : ResourceRegistry::shared().find(id);
+            if (r != nullptr) reply.resources.push_back(*r);
+        }
         link_.send(client.endpoint, net::encode(reply));
     };
     if (!config_.structures || store_ == nullptr || client.character == 0) {
@@ -486,50 +516,90 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     }
     const StructureBook& book = *config_.structures;
     if (request.action == A::mine) {
-        // Every planet's, from the store (this planet's as they stand here).
+        // Every planet's: those we own, admin or collect from, as they stand
+        // on their planets' servers (worked out to now); then any of ours on
+        // a planet not running here, from the store.
+        std::vector<std::string> live;
+        for (GameServer* g : all_servers()) {
+            if (!g->config_.structures) continue;
+            live.push_back(g->config_.planet);
+            g->run_installations_now();
+            for (const PlacedStructure& s : g->structures_) {
+                if (reply.structures.size() >= net::max_structure_details) break;
+                const bool mine = s.owner != 0 && s.owner == client.character;
+                const auto on = [&](const std::vector<std::string>& list) {
+                    return std::find(list.begin(), list.end(), client.name) != list.end();
+                };
+                if (mine || on(s.admins) || on(s.hoppers)) {
+                    reply.structures.push_back(g->structure_detail(s, g->config_.planet, client));
+                }
+            }
+        }
         if (StructureStore* store = structure_store()) {
             for (const StructureRecord& r : store->list_owned(client.character)) {
                 if (reply.structures.size() >= net::max_structure_details) break;
+                if (std::find(live.begin(), live.end(), r.planet) != live.end()) continue;
                 PlacedStructure s = r.placed;
                 s.type = book.index_of(r.type);
                 if (s.type < 0) continue;
-                if (r.planet == config_.planet) {
-                    for (const PlacedStructure& here : structures_) {
-                        if (here.id == s.id) s = here;
-                    }
-                }
                 reply.structures.push_back(structure_detail(s, r.planet, client));
             }
         }
         answer(true, reply.structures.empty() ? "You own no structures." : "");
         return;
     }
-    const auto it = std::find_if(structures_.begin(), structures_.end(),
-                                 [&](const PlacedStructure& s) { return s.id == request.structure; });
-    if (it == structures_.end()) {
+    // Here, or on another planet's server (the datapad's Structures tab).
+    GameServer* home = this;
+    PlacedStructure* found = find_structure(request.structure);
+    if (found == nullptr) {
+        for (GameServer* g : all_servers()) {
+            if (g == this || !g->config_.structures) continue;
+            if ((found = g->find_structure(request.structure)) != nullptr) {
+                home = g;
+                break;
+            }
+        }
+    }
+    if (found == nullptr) {
         answer(false, "That structure isn't here.");
         return;
     }
-    PlacedStructure& s = *it;
-    const StructureType& t = book.types()[size_t(s.type)];
+    const bool remote = home != this;
+    home->run_installations_now();
+    PlacedStructure& s = *found;
+    const StructureType& t = home->config_.structures->types()[size_t(s.type)];
     const std::string sign = s.name.empty() ? t.name : s.name;
     const bool owner = s.owner != 0 && s.owner == client.character;
     const bool admin = owner || std::find(s.admins.begin(), s.admins.end(), client.name) != s.admins.end();
+    const auto detail = [&] {
+        net::StructureDetail d = home->structure_detail(s, home->config_.planet, client);
+        if (d.can_manage) home->installation_choices(d, s);
+        reply.structures.push_back(std::move(d));
+    };
     const auto done = [&](const std::string& message) {
-        save_structure(s);
-        ++structures_rev_;  // (its doors, its sign: everyone's StructureSync)
-        for (Client& c : clients_) c.structures_sync_tick = 0;
-        reply.structures.push_back(structure_detail(s, config_.planet, client));
+        home->save_structure(s);
+        ++home->structures_rev_;  // (its doors, its sign: everyone's StructureSync)
+        for (Client& c : home->clients_) c.structures_sync_tick = 0;
+        detail();
         answer(true, message);
     };
     const auto refuse = [&](const std::string& message) {
-        reply.structures.push_back(structure_detail(s, config_.planet, client));
+        detail();
         answer(false, message);
     };
     if (request.action == A::info) {
-        reply.structures.push_back(structure_detail(s, config_.planet, client));
+        detail();
         answer(true, "");
         return;
+    }
+    if (request.action >= A::collect && request.action <= A::stop) {
+        std::string message;
+        const std::string why = installation_action(client, *home, s, request, message);
+        if (!why.empty()) return refuse(why);
+        return done(message);
+    }
+    if (remote && (request.action == A::transfer || request.action == A::residence || request.action == A::redeed)) {
+        return refuse(std::format("That's done at its terminal, on {}.", home->config_.planet));
     }
     if (s.owner == 0) {
         refuse("Nobody owns this structure.");
@@ -591,6 +661,10 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     case A::admin_remove:
         if (!owner) return refuse("Only its owner chooses its admins.");
         return list_edit(s.admins, request.action == A::admin_add, "Admin");
+    case A::hopper_add:
+    case A::hopper_remove:
+        if (!is_installation(t.kind) || t.kind == StructureKind::factory) return refuse("It has no hopper.");
+        return list_edit(s.hoppers, request.action == A::hopper_add, "Hopper");
     case A::transfer: {
         if (!owner) return refuse("Only its owner may give it away.");
         const auto character = known();
@@ -634,7 +708,7 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         if (!admin) return refuse("Only its owner and admins pay into it.");
         const int64_t amount = std::min(request.amount, client.credits);
         if (amount <= 0) return refuse(client.credits <= 0 ? "You have no credits." : "Pay how much?");
-        accrue_upkeep(s, maintenance_rate(s), unix_now());  // (up to now first)
+        accrue_upkeep(s, home->maintenance_rate(s), unix_now());  // (up to now first; installations were)
         const int64_t room = int64_t(max_structure_pool - s.pool + repair_cost(maintenance_rate(s), s.condition));
         const int64_t paid = std::min(amount, std::max<int64_t>(0, room));
         if (paid <= 0) return refuse("Its pool is full.");
@@ -655,6 +729,7 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         if (!owner) return refuse("Only its owner may take it back to its deed.");
         if (s.state == StructureState::condemned) return refuse("It's condemned: pay its repairs first.");
         if (!structure_items(s.id).empty()) return refuse("Pick up its decor and empty its storage first.");
+        if (hopper_total(s.installation) >= 1.0) return refuse("Collect what's in its hopper first.");
         accrue_upkeep(s, maintenance_rate(s), unix_now());
         const uint64_t id = s.id;
         if (!pack_up(id, "redeeded")) return refuse("It couldn't be packed up.");
