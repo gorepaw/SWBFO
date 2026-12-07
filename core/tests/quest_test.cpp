@@ -486,7 +486,8 @@ void test_tatooine_quests() {
     }
     const QuestDef* first_step = hub.quests.find("legacy_1_the_first_step");
     CHECK(first_step != nullptr && first_step->giver == "Trehla Keelo" && first_step->reward.credits == 1000 &&
-          first_step->steps.size() == 6 && first_step->steps[2].target == "bazaar");
+          first_step->steps.size() == 6 && first_step->steps[2].target == "open" &&
+          first_step->steps[2].detail == "bazaar");  // (browsing the terminal is enough)
     for (const char* trainer : {"Dravis", "Commander Da'la Socuna", "Lt. Akal Colzet"}) {
         CHECK(std::any_of(hub.people.begin(), hub.people.end(), [&](const HubPerson& p) { return p.name == trainer; }));
     }
