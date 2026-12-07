@@ -297,7 +297,7 @@ func _paint_factory(s: Object, rect: Rect2, d: Dictionary, page: String, may_col
 			s.draw_rect(row, Color(0.1, 0.13, 0.18, 0.4))
 			var info: Dictionary = schematic_info.get(str(p["schematic_id"]), {})
 			var mk := int(p.get("mark", -1))
-			var what := str(info.get("name", p["schematic_id"])) + (" Mk " + MARKS[mk] if mk > 0 and mk < MARKS.size() else "")
+			var what: String = str(info.get("name", p["schematic_id"])) + (" Mk " + MARKS[mk] if mk > 0 and mk < MARKS.size() else "")
 			var mods := (p.get("enhancement_defs", PackedStringArray()) as PackedStringArray).size()
 			if mods > 0:
 				what += ", %d module%s" % [mods, "" if mods == 1 else "s"]

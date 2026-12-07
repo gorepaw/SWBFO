@@ -603,18 +603,19 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - `factory_status` says why one is idle.
   - **Loading** (`server_factories.cpp`):
     - **Rules:** owner only, by the factory (12 m) or at a Harvester Network terminal. Only one of the owner's Recipe Presets that the factory's station makes (`station_makes`: a weapon factory takes a Weaponsmith's, a Droid Engineer's or a Shipwright's), with the profession's licence, level and blueprint.
-    - **Snapshot:** `plan_craft` works out the craft as a hand craft does, at the owner's top mark and the preset's focus, with their crafting perks then: materials, extra copies, a Chef's portions, Production Line's chance, a Couturier's or Signature Dish's marks on Exceptional items. The factory's grade counts as a private station's (`station_grade_bonus`).
-    - **No modules:** factories fit none, and a preset's modules aren't used.
-    - **Materials:** loading takes materials from the vault for up to the count asked (at most 1,000). Anything in the input hopper from before goes back to the vault first.
+    - **Snapshot:** `plan_craft` works out the craft as a hand craft does, at the preset's Mk and focus, with the owner's crafting perks then: materials, extra copies, a Chef's portions, Production Line's chance, a Couturier's or Signature Dish's marks on Exceptional items. The factory's grade counts as a private station's (`station_grade_bonus`).
+    - **Mk:** a Recipe Preset keeps the Mk chosen at the workbench when it was saved (`RecipePreset::mark`; `preset_top_mark` 255, the highest the crafter may make, for presets from before). A mark the owner may no longer make is refused at loading.
+    - **Modules:** a preset keeps its modules by kind. Loading takes as many as the schematic has slots; a module that doesn't fit what it makes is refused ("X doesn't fit Y."). The odds count them as a hand craft's do, and the items carry them (`"mods"`).
+    - **Materials and modules:** loading takes materials from the vault, and modules from the owner's inventory (none in a loadout), for up to the count asked (at most 1,000). Each craft uses one set of modules from the factory's stock (`FactoryRun::module_stock`, by kind, grade and marks). With none left it waits, "Out of modules". Anything it held before goes back first: materials to the vault, modules to the inventory.
     - **Refactor:** `handle_craft_request` now uses the same `plan_craft`, `craft_odds` and `craft_json`, with no change to hand crafts.
   - **New actions** (`StructureRequest` 22 to 24):
     - **Load** (the owner: `text` a preset, `amount` the count).
     - **Fill** (the owner and admins: materials for the rest of the run from your own vault).
-    - **Unload** (the owner: the run cleared, the input hopper back to the vault).
+    - **Unload** (the owner: the run cleared, the input hopper back to the vault, its modules to the inventory).
     - **Collect** takes the output hopper's items into your inventory (all of one item, every grade, or everything). The owner, admins and the Hopper list may collect, at a network terminal or by it.
     - **Start** and **stop**, as an installation's.
-  - **Redeed and pack-up:** redeeding waits until the output is collected and the input unloaded. Any other pack-up puts the input into the owner's vault and the output into their inventory, wherever they are (into the store if they're offline).
-  - **Store:** the SQLite table `structure_factories` (run and output as text: `factory_run_text`, `factory_output_text`), written only when there's any, so no migration.
+  - **Redeed and pack-up:** redeeding waits until the output is collected and the input unloaded. Any other pack-up puts the input into the owner's vault, and the output and modules into their inventory, wherever they are (into the store if they're offline).
+  - **Store:** the SQLite table `structure_factories` (run, with its modules and their stock, and output as text: `factory_run_text`, `factory_output_text`), written only when there's any. `recipe_presets` gains a `mark` column (added to older databases, 255 for their presets).
   - **Factory deeds:** the Architect's `deed_factory_*` family (Installations, level 45; 60 mineral, 30 chemical, 10 gas, 8 salvage; 600 base experience) is behind blueprints at Honored for 10,000 credits each:
     - the weapon factory at Bestine;
     - the clothing factory at Keren;
@@ -622,21 +623,24 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - the structure factory at Kor Vella.
 
     Master Planner marks a factory's deed `"factory"` 1.25.
-  - **Protocol 103:** `StructureDetail` gains a factory's preset, schematic, item, mark, count, made, the crafts its input holds, progress, grade odds, a craft's materials, its output (at most 16 rows) and the output's capacity. `rate` is its crafts an hour and `hopper` its input. `StructureReply::resources` names the materials.
+  - **Protocol 103:** `StructureDetail` gains a factory's preset, schematic, item, mark, count, made, the crafts its input holds, progress, grade odds, a craft's materials and modules (at most 4 kinds: how many a craft takes and how many it holds), its output (at most 16 rows) and the output's capacity. `CraftingSync`'s presets carry their Mk. `rate` is its crafts an hour and `hopper` its input. `StructureReply::resources` names the materials.
   - **Client:**
     - `installation_panel.gd` paints a factory's two pages.
-      - **Run:** status, start and stop, what it makes and how far along, its odds, a craft's materials, its input with Fill and Unload, and the owner's presets for its station with x10 and x50 Load buttons.
+      - **Run:** status, start and stop, what it makes and how far along, its odds, a craft's materials, its input with Fill and Unload, and the owner's presets for its station (with their Mk and modules) with x10 and x50 Load buttons.
       - **Output:** each stack with Collect, and Collect all.
     - The structure terminal's and datapad's tabs are called Run and Output for a factory. The datapad's list shows "made" and "output".
     - Item and schematic names come from hub_ui (`InstallationPanel.set_books`).
+    - The workbench saves a preset with its Mk and its modules' kinds; loading one sets both back, with modules of those kinds from the inventory.
   - **Tests:**
     - `factory_test` covers:
       - the maths: rate by grade and mark, capacity, a half hour's crafts, materials running out and filling again, the count done, the same rolls an hour or a minute at a time, the grades by the odds, a full output hopper, maintenance running out, stopped, a perk's extra copies;
-      - the text, the store in memory and SQLite, and the wire;
+      - modules: crafts limited by the stock, "Out of modules", what's left;
+      - the text, the store in memory and SQLite (presets keep their Mk, again after reopening), and the wire;
       - a session:
         - A Weaponsmith puts up a weapon factory from its deed and pays for it.
         - Refusals: starting it with nothing loaded, her Chef's preset, and Pell loading it.
         - She loads 20 pistols at Mk V, and four hours by the clock make them.
+        - A Mk III preset with a module: loading 5 takes her 3 modules (3 crafts supplied), unloading gives them back, and 2 made are Mk III with the module in them.
         - Redeeding is refused while there's output. Pell on its Hopper list collects them all, and they're graded.
         - She unloads and redeeds it. Packed up by an admin, its output goes to her.
       - every factory deed being an Architect's blueprint at level 45.
@@ -648,8 +652,6 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
       - its Output page draws.
   - **Left for later:**
     - A Merchant's vendors stocked from a factory (H9).
-    - Modules in factory runs.
-    - Choosing a run's mark (it takes the owner's top).
     - A warning at login when a run is done or waiting.
     - The numbers, with `swbfo_balance` (H10).
 
