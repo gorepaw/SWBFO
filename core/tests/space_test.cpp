@@ -498,7 +498,7 @@ void test_exported_space_assets() {
                              "space_mygeeto.ini", "space_felucia.ini"}) {
         const Battlefield f = load_battlefield(game / "battlefields" / name);
         CHECK(f.is_space());
-        CHECK(f.score_limit == 250);  // the battlefield's, over its map's 180 (docs/SHIPS.md)
+        CHECK(f.score_limit == 500);  // the battlefield's, over its map's 180 (docs/SHIPS.md)
         CHECK(f.posts.size() == 2);
         CHECK(!f.landing_regions.empty());
         CHECK(!f.turret_chairs.empty());
@@ -514,6 +514,19 @@ void test_exported_space_assets() {
             }
         }
         CHECK(targeted == 4);
+        // SystemPoints = 50: each scored system and frigate 50, a ship's
+        // engines 50 between them; shield generators and mainframes nothing.
+        std::array<double, 2> engines{};
+        for (const SpaceSystem& sys : f.space_systems) {
+            if (sys.kind == "engines") {
+                engines[size_t(sys.owner_team)] += sys.points;
+            } else if (sys.kind == "shieldgen" || sys.kind == "autodefense") {
+                CHECK(sys.points == 0);
+            } else {
+                CHECK(std::abs(sys.points - 50) < 1e-9);
+            }
+        }
+        CHECK(std::abs(engines[0] - 50) < 1e-9 && std::abs(engines[1] - 50) < 1e-9);
 
         // Every starfighter flies out of its hangar at full throttle: the
         // hangar shield (VehicleCollision CLEAR) stops soldiers, not ships.

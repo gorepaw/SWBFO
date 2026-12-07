@@ -283,9 +283,13 @@ struct SpaceSystem {
     int destructible = -1;
     int owner_team = -1;
     std::string kind;
-    int points = 0;
+    double points = 0;  // its map's (Battlefront's), rescaled by a battlefield's SystemPoints
     std::string label;
 };
+
+// What Battlefront II's Space Assault gives a critical system or frigate (a
+// ship's engines share it): a battlefield's SystemPoints rescales from it.
+inline constexpr double battlefront_system_points = 18;
 
 // Battlefront II's game modes a battle is fought in. Conquest and Space
 // Assault are the battlefield's own; the others take their command posts

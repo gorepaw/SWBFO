@@ -985,7 +985,8 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
             } else if (iequals(key, "SpaceSystem")) {
                 std::istringstream ss(value);
                 std::string name, kind;
-                int team_num = 0, pts = 0;
+                int team_num = 0;
+                double pts = 0;
                 if (!(ss >> name >> team_num >> kind >> pts) || team_num < 1 || team_num > 2) continue;
                 std::string label;
                 std::getline(ss >> std::ws, label);
@@ -1001,6 +1002,14 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         read_space_links(map_ini.section("map"));
     }
     read_space_links(main);
+    // SystemPoints = <n>: each scored system and frigate worth n in place of
+    // Battlefront's 18, a ship's engines sharing theirs as they share the 18.
+    if (const auto each = main->get("SystemPoints")) {
+        const double scale = std::max(0.0, std::atof(each->c_str())) / battlefront_system_points;
+        for (SpaceSystem& sys : field.space_systems) {
+            sys.points *= scale;
+        }
+    }
     for (const Pool& pool : pools) {
         const int controller = find_destructible(pool.controller);
         for (ShieldLink& link : field.shield_links) {
