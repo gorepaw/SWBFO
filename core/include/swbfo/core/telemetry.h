@@ -23,6 +23,30 @@ struct MatchParticipant {
     std::map<std::string, uint16_t> weapon_kills;  // kills by weapon ("vehicle:<its class>": from one)
 };
 
+// A space battle's side, watched for what summoned ships do to it
+// (docs/SHIPS.md, Monitoring the bottleneck): its ships aloft and how they
+// got there, its pads, the enemy systems it destroyed and its players' deaths
+// aloft. A pilot is "aloft" at a flyer's controls (landed in a hangar too).
+struct SpaceSideTelemetry {
+    uint16_t peak_aloft = 0;          // its pilots at once, at most
+    double average_aloft = 0;         // ...on average (sampled each second)
+    double average_bots_aloft = 0;    // ...of them bots
+    double share_aloft = 0;           // of its soldiers alive, the share flying (on average)
+    std::map<std::string, uint16_t> summons;  // ships summoned, by role (ship_roles)
+    uint16_t loaner_launches = 0;     // a hangar's loaners flown out
+    uint16_t pads_refused = 0;        // summons refused: the pad taken, or too small
+    uint16_t pad_launches = 0;        // summoned ships flown off their pads...
+    double pad_seconds = 0;           // ...after this long on them, summed
+    // Enemy ship systems it destroyed (its kills: a soldier in a starfighter
+    // or a transport's seat, on foot, or anything else: a turret, a link).
+    uint16_t systems_from_ships = 0, systems_on_foot = 0, systems_other = 0;
+    double first_system = -1;         // seconds into the match it destroyed its first (-1: none)
+    uint16_t player_deaths_aloft = 0; // its players' (not bots') deaths flying...
+    double player_seconds_aloft = 0;  // ...and their seconds flying
+
+    friend bool operator==(const SpaceSideTelemetry&, const SpaceSideTelemetry&) = default;
+};
+
 struct MatchTelemetry {
     int64_t id = 0;        // the store's; 0 before it's recorded
     int64_t ended_at = 0;  // Unix seconds
@@ -38,6 +62,10 @@ struct MatchTelemetry {
     double duration = 0;               // seconds live
     uint16_t captures = 0;             // posts taken or neutralized, flags captured
     std::vector<MatchParticipant> participants;
+    // A space battle's sides, watched (docs/SHIPS.md); recorded since the
+    // ships overhaul (false: a battle from before, or on the ground).
+    bool space_monitored = false;
+    std::array<SpaceSideTelemetry, 2> space_sides{};
 
     int player_count() const;
     int bot_count() const;
@@ -76,6 +104,21 @@ struct WeaponStats {
     int carried = 0;  // participants whose primary it was
 };
 
+// A faction's space battles, from those watched (docs/SHIPS.md): averages per
+// battle, totals where said.
+struct SpaceFactionStats {
+    std::string faction;
+    int matches = 0;
+    double peak_aloft = 0, average_aloft = 0, average_bots_aloft = 0, share_aloft = 0;
+    std::map<std::string, int> summons;  // totals, by role
+    double loaner_launches = 0, pads_refused = 0;
+    double pad_wait = 0;                 // seconds on a pad before flying off, over every launch
+    int systems_from_ships = 0, systems_on_foot = 0, systems_other = 0;  // totals
+    double first_system = -1;            // seconds, over the battles it destroyed one in (-1: none)
+    double player_deaths_per_minute_aloft = 0;
+    double player_minutes_aloft = 0;     // total
+};
+
 struct TelemetryReport {
     int matches = 0;
     int player_slots = 0, bot_slots = 0;
@@ -86,10 +129,13 @@ struct TelemetryReport {
     std::vector<WeaponStats> weapons; // by kills, most first
     double player_kd = 0;             // players' (not bots') kills per death
     double bot_kd = 0;
+    std::vector<SpaceFactionStats> space;  // by faction, of the space battles watched
 };
 
 TelemetryReport summarize_telemetry(std::span<const MatchTelemetry> matches);
-// The report as text, for the server's console.
+// The report as text, for the server's console (its space section too).
 std::string format_telemetry_report(const TelemetryReport& report);
+// Just its space section ("" with no space battles watched).
+std::string format_space_report(const TelemetryReport& report);
 
 } // namespace swbfo::core

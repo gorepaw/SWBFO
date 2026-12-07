@@ -2384,6 +2384,7 @@ void GameServer::run_match() {
     }
     if (conquest_->state().phase == Phase::live) {
         match_live_time_ += dt;
+        if (field.is_space()) sample_space(dt);
     }
     const auto match_events = conquest_->step(dt, units, clients_.size());
     for (size_t i = 0; i < field.destructibles.size(); ++i) {
@@ -2398,6 +2399,8 @@ void GameServer::run_match() {
             pickups_.clear();
             match_live_time_ = 0;
             match_captures_ = 0;
+            space_tally_ = {};
+            space_sample_wait_ = 0;
             for (Client& client : clients_) {
                 client.kills = client.deaths = client.captures = 0;
                 client.weapon_kills.clear();
@@ -2423,6 +2426,10 @@ void GameServer::run_match() {
             result.scores = conquest_->state().scores;
             result.duration = match_live_time_;
             result.captures = match_captures_;
+            if (field.is_space()) {
+                result.space_monitored = true;
+                result.space = space_telemetry();
+            }
             for (const Client& client : clients_) {
                 say(std::format("  {:<16} {:<12} {} kills, {} deaths, {} captures", client.name,
                                 field.team(client.team).name, client.kills, client.deaths, client.captures));
@@ -3602,6 +3609,7 @@ void GameServer::damage_destructible(size_t index, double amount, uint32_t attac
         for (const SpaceSystem& sys : field.space_systems) {
             if (sys.destructible == int(index) && sys.owner_team >= 0 && sys.points > 0) {
                 conquest_->add_score(1 - sys.owner_team, sys.points);
+                count_space_system(1 - sys.owner_team, attacker);
             }
         }
         for (const DestroyLink& link : field.destroy_links) {
@@ -3957,6 +3965,11 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
             is_flyer = true;
         }
         leave_vehicle(victim);
+    }
+    // Monitoring (docs/SHIPS.md): a player's death aloft (its pilot or gunner).
+    if (is_flyer && !victim.bot && conquest_ && conquest_->battlefield().is_space() && victim.team >= 0 &&
+        victim.team < 2) {
+        ++space_tally_[size_t(victim.team)].out.player_deaths_aloft;
     }
     victim.health = 0;
     victim.shield = 0;

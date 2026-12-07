@@ -173,10 +173,11 @@ void GameServer::summon_ship(Client& client, int64_t which) {
 
     // Which ship: a bot's flat one of a role, or one of the player's.
     int cls = -1;
-    std::string name;
+    std::string name, role;
     if (which >= summon_stock_base && which < summon_stock_base + int64_t(ship_roles.size())) {
         if (!client.bot) return;  // players fly the loaners for a stock ship
-        if (const auto stock = stock_ship_class(field, client.team, ship_roles[size_t(which - summon_stock_base)])) {
+        role = std::string(ship_roles[size_t(which - summon_stock_base)]);
+        if (const auto stock = stock_ship_class(field, client.team, role)) {
             cls = *stock;
         }
     } else {
@@ -198,6 +199,7 @@ void GameServer::summon_ship(Client& client, int64_t which) {
             return;
         }
         name = spec->name;
+        role = spec->role;
         cls = derive_class(cls, spec->mods);
     }
     if (cls < 0) return;
@@ -211,14 +213,17 @@ void GameServer::summon_ship(Client& client, int64_t which) {
     }
     const auto classes = vehicle_classes();
     const VehicleClass& vehicle = classes[size_t(cls)];
+    SpaceSideTelemetry& tally = space_tally_[size_t(client.team)].out;
     if (!ship_fits_pad(vehicle, at)) {
         notify(client.entity, std::format("The {} needs a larger pad", vehicle.label));
+        ++tally.pads_refused;
         return;
     }
     for (const Vehicle& v : vehicles_) {
         if (v.dead_for >= 0 || size_t(v.cls) >= classes.size()) continue;
         if (pad_blocked(at, classes[size_t(v.cls)], v.state.position)) {
             notify(client.entity, "That pad is taken");
+            ++tally.pads_refused;
             return;
         }
     }
@@ -229,6 +234,7 @@ void GameServer::summon_ship(Client& client, int64_t which) {
     v.team = client.team;
     v.owner = client.entity;
     v.pad = int(*pad);
+    v.summoned_at = perk_clock();
     v.health = vehicle.max_health;
     v.shield = vehicle.max_shield;
     v.state.position = at.position;
@@ -254,7 +260,64 @@ void GameServer::summon_ship(Client& client, int64_t which) {
     client.switching_to = -1;
     client.summoned_ship = v.id;
     vehicles_.push_back(v);
+    ++tally.summons[role.empty() ? std::string("other") : role];
     say(std::format("{} summoned {} ({})", client.name, name.empty() ? vehicle.label : name, vehicle.label));
+}
+
+// Once a second of a live space battle: each side's pilots (at a flyer's
+// controls), its bots among them, and its soldiers alive.
+void GameServer::sample_space(double dt) {
+    space_sample_wait_ -= dt;
+    if (space_sample_wait_ > 0) return;
+    space_sample_wait_ += 1.0;
+    const auto classes = vehicle_classes();
+    std::array<int, 2> pilots{}, bots{}, alive{};
+    for (const Client& client : clients_) {
+        if (client.team < 0 || client.team > 1 || client.life != Life::alive) continue;
+        ++alive[size_t(client.team)];
+        const int cls = client.state.vehicle;
+        if (cls < 0 || size_t(cls) >= classes.size() || classes[size_t(cls)].kind != VehicleKind::flyer) continue;
+        if (!client.bot) space_tally_[size_t(client.team)].out.player_seconds_aloft += 1.0;  // (a gunner too)
+        if (client.state.seat != 0) continue;
+        ++pilots[size_t(client.team)];
+        bots[size_t(client.team)] += client.bot;
+    }
+    for (size_t side = 0; side < 2; ++side) {
+        SpaceTally& t = space_tally_[side];
+        ++t.samples;
+        t.aloft += pilots[side];
+        t.bots_aloft += bots[side];
+        t.out.peak_aloft = std::max<uint16_t>(t.out.peak_aloft, uint16_t(pilots[side]));
+        if (alive[side] > 0) {
+            t.share += double(pilots[side]) / alive[side];
+            ++t.share_samples;
+        }
+    }
+}
+
+void GameServer::count_space_system(int side, uint32_t attacker) {
+    if (side < 0 || side > 1) return;
+    SpaceSideTelemetry& t = space_tally_[size_t(side)].out;
+    const Client* by = attacker != 0 ? find(attacker) : nullptr;
+    const auto classes = vehicle_classes();
+    const int cls = by != nullptr ? by->state.vehicle : -1;
+    if (by == nullptr) ++t.systems_other;
+    else if (cls < 0) ++t.systems_on_foot;
+    else if (size_t(cls) < classes.size() && classes[size_t(cls)].kind == VehicleKind::flyer) ++t.systems_from_ships;
+    else ++t.systems_other;  // a turret's gunner
+    if (t.first_system < 0) t.first_system = match_live_time_;
+}
+
+std::array<SpaceSideTelemetry, 2> GameServer::space_telemetry() const {
+    std::array<SpaceSideTelemetry, 2> out;
+    for (size_t side = 0; side < 2; ++side) {
+        const SpaceTally& t = space_tally_[side];
+        out[side] = t.out;
+        out[side].average_aloft = t.samples > 0 ? t.aloft / t.samples : 0;
+        out[side].average_bots_aloft = t.samples > 0 ? t.bots_aloft / t.samples : 0;
+        out[side].share_aloft = t.share_samples > 0 ? t.share / t.share_samples : 0;
+    }
+    return out;
 }
 
 } // namespace swbfo::core

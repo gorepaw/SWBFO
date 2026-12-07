@@ -1,6 +1,6 @@
 # Ships: Loadouts, Chassis & the Shipwright
 
-**Status: being built (2026-12-07): S1 to S3 done, S4 next; see [Phases](#phases).** This is the ships overhaul. Space battles stop handing out Battlefront II's hangar ships. Each player keeps up to **5 ship loadouts**, the way they keep 5 ground loadouts. A ship is a **chassis** bought from a faction quartermaster, which gives the frame and the base stats, fitted with **parts** the **Shipwright** crafts, which give the weapons and the stats above base. Bots fly flat, unfitted ships, so players keep the edge in a fight that is already hard. Builds on [Design](DESIGN.md), [Professions](PROFESSIONS.md), [Perks](PERKS.md#shipwright), [Crafting](CRAFTING.md) and the space battles of Stage 11 ([Roadmap](ROADMAP.md)).
+**Status: being built (2026-12-07): S1 to S4 done, S5 (tuning) waits on S4's numbers; see [Phases](#phases).** This is the ships overhaul. Space battles stop handing out Battlefront II's hangar ships. Each player keeps up to **5 ship loadouts**, the way they keep 5 ground loadouts. A ship is a **chassis** bought from a faction quartermaster, which gives the frame and the base stats, fitted with **parts** the **Shipwright** crafts, which give the weapons and the stats above base. Bots fly flat, unfitted ships, so players keep the edge in a fight that is already hard. Builds on [Design](DESIGN.md), [Professions](PROFESSIONS.md), [Perks](PERKS.md#shipwright), [Crafting](CRAFTING.md) and the space battles of Stage 11 ([Roadmap](ROADMAP.md)).
 
 Anything marked **proposal** is a number or rule of ours, a starting value to be tuned in play and with `swbfo_balance`.
 
@@ -159,7 +159,14 @@ Battlefront's hangars held 4 to 8 ships a side, each replaced 5 s after it flew 
 | Bots crowd the sky so players can't find targets, or the reverse | bots aloft per side; player K/D in space | telemetry; balance sim |
 | Shields make players untouchable to bots | player deaths per minute aloft, vs before | telemetry |
 
-**Telemetry** gains, per side: peak and average ships aloft, summons (by role), loaner launches, pads refused, average time on a pad, critical systems destroyed (from ships vs on foot), and the time to the first critical system. `swbfo_server --telemetry` prints a space section. `swbfo_balance` gets a space scenario (bots only, flat ships) to compare against the hangar-limited baseline, run before and after S2.
+**Telemetry** (S4) watches each side of a space battle from when it goes live (`SpaceSideTelemetry`, `GameServer::space_telemetry`; the `match_space` table):
+
+- **Aloft:** its pilots at a flyer's controls, sampled once a second: the peak, the average, the bots among them, and their share of the side's soldiers alive.
+- **Summons** by role, **loaner launches** (a hangar's loaner flown out), **pads refused** (taken, or too small for the ship), and the **time on a pad** (from a summon until the ship is 15 m off its pad).
+- **Enemy systems destroyed:** from ships (a starfighter's or a transport's seat), on foot, or other (a turret, a linked destruction), and the time to the first.
+- **Players' deaths aloft** and their minutes aloft, for deaths a minute.
+
+`swbfo_server --telemetry` prints these, per faction, in a space section. `swbfo_balance` records them too (`balance_space`) and its report ends with the same section. Its first campaign (2026-12-05, before S1) is the hangar-limited baseline for durations, scores and K/D; a `--space` run on the current build gives the numbers to compare.
 
 **Levers** if it goes wrong: pads per side, the summon cooldown, a cap on a side's ships aloft (a summon waits for a slot), bomber weight for bots, shield strength.
 
@@ -172,6 +179,6 @@ Battlefront's hangars held 4 to 8 ships a side, each replaced 5 s after it flew 
 | **S1** | Core: chassis and part kinds, `ShipLoadout` (a character extra), `ShipSpec` hand-off, derived classes and their snapshot list, shields, hangar planner (loaners plus ship-shaped pads), summoning, flat bot ships, a protocol bump. Tests. | done |
 | **S2** | Content: 16 chassis items, faction quartermasters' stock, part items and Shipwright schematics, perk updates, the Wings quest. | done |
 | **S3** | Client: a Ships tab in Gear & Loadouts (5 slots: chassis plus 6 parts, the ship's stats), pads drawn in hangars, the summon picker (the Mount key on a pad), a shield bar on the flight HUD; a summoned ship drawn as its base class. | done |
-| **S4** | Monitoring: telemetry's space fields and report, the balance simulator's space scenario. | |
+| **S4** | Monitoring: telemetry's space fields and report, the balance simulator's space fields and report. | done |
 | **S5** | Tuning from S4's numbers; turret parts for transports' gunner seats. | |
 | **S6** | Galaxies' starships: a composite-ship exporter (body, wings, engines, boosters, weapons on their hardpoints) and the chassis Battlefront lacks: B-wing, Z-95, TIE Advanced, TIE Aggressor and Oppressor, Decimator, Firespray, YT-1300, the Hutt and Black Sun fighters, with stats borrowed from a Battlefront class of the same role. | later |

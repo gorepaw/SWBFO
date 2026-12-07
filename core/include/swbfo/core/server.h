@@ -177,6 +177,9 @@ struct MatchResult {
     std::array<double, 2> scores{};    // points (space assault), captures (flags) or kills (hunt)
     double duration = 0;               // seconds live
     uint16_t captures = 0;             // command posts taken or neutralized, and flags captured
+    // A space battle's sides, watched (docs/SHIPS.md; GameServer::space_telemetry).
+    bool space_monitored = false;
+    std::array<SpaceSideTelemetry, 2> space{};
 };
 
 // Whether a character's loadouts hold an item (carried, worn or shown):
@@ -291,6 +294,9 @@ public:
     void set_player_ships(uint32_t entity, std::vector<ShipSpec> ships);
     // A space battle's hangars (loaners and pads); null elsewhere.
     const HangarPlan* hangar_plan() const { return hangar_ ? &*hangar_ : nullptr; }
+    // A space battle's sides as watched so far this match (docs/SHIPS.md,
+    // Monitoring the bottleneck; the match result has them at its end).
+    std::array<SpaceSideTelemetry, 2> space_telemetry() const;
     // Persists battle rewards & faction reputation for a player by name and updates live balance if connected.
     void award_battle_rewards(const std::string& name, const std::string& faction, const BattleReward& reward);
     // Syncs remaining unified ammo quantities back from a finished battle to the player's equipped stacks.
@@ -858,6 +864,7 @@ private:
         // back; a summoned ship's pad (an index into the hangar plan's).
         double shield = 0, shield_wait = 0;
         int pad = -1;
+        double summoned_at = -1;  // when it was summoned, until it's flown off its pad (monitoring)
         double dead_for = -1;   // seconds since destroyed; -1 alive
         double auto_cooldown = 0;  // seconds until automated ship turret fires next
         // Stage 11: its tow cable on a walker (0: none), who fired it, the
@@ -1056,6 +1063,10 @@ private:
     void release_ship_classes();
     void put_ship_classes(net::Snapshot& snapshot);
     double shield_vehicle(Vehicle& vehicle, double amount);
+    // Monitoring (docs/SHIPS.md): each side's pilots once a second, and an
+    // enemy ship system destroyed by `attacker` (its side's, by how).
+    void sample_space(double dt);
+    void count_space_system(int side, uint32_t attacker);
     // (`explosive`: a rocket's, a missile's or a blast's, which a Pilot's Flares stop.)
     void damage_vehicle(Vehicle& vehicle, double amount, uint32_t attacker, std::vector<Blast>& blasts,
                         bool explosive = false);
@@ -1560,6 +1571,15 @@ private:
     std::vector<std::pair<int, ShipMods>> derived_;  // per index past the battlefield's own
     double ship_classes_changed_at_ = -1e9;
     std::optional<HangarPlan> hangar_;
+    // A space battle's sides as watched this match (from when it goes live):
+    // what space_telemetry reports, with the sums its averages come from.
+    struct SpaceTally {
+        SpaceSideTelemetry out;
+        double aloft = 0, bots_aloft = 0, share = 0;  // summed over the samples
+        int samples = 0, share_samples = 0;
+    };
+    std::array<SpaceTally, 2> space_tally_{};
+    double space_sample_wait_ = 0;
     Phase vehicles_phase_ = Phase::warmup;
     std::vector<RangeTarget> targets_;
     std::vector<std::string> factions_;

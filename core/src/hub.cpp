@@ -1570,6 +1570,8 @@ void Hub::record_telemetry(const Battle& battle, const MatchResult& result) {
     t.scores = result.scores;
     t.duration = result.duration;
     t.captures = result.captures;
+    t.space_monitored = result.space_monitored;
+    t.space_sides = result.space;
     for (const PlayerResult& player : result.players) {
         MatchParticipant p;
         p.name = player.name;

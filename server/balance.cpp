@@ -141,6 +141,15 @@ public:
              " name TEXT NOT NULL, team INTEGER NOT NULL, look TEXT NOT NULL, gear_tier REAL NOT NULL,"
              " kills INTEGER NOT NULL, deaths INTEGER NOT NULL, captures INTEGER NOT NULL,"
              " primary_weapon TEXT NOT NULL, weapon_kills TEXT NOT NULL)");
+        // A space battle's sides, watched (docs/SHIPS.md, Monitoring the bottleneck).
+        exec("CREATE TABLE IF NOT EXISTS balance_space ("
+             " match_id INTEGER NOT NULL REFERENCES balance_matches(id) ON DELETE CASCADE, team INTEGER NOT NULL,"
+             " peak_aloft INTEGER NOT NULL, average_aloft REAL NOT NULL, average_bots_aloft REAL NOT NULL,"
+             " share_aloft REAL NOT NULL, summons TEXT NOT NULL, loaner_launches INTEGER NOT NULL,"
+             " pads_refused INTEGER NOT NULL, pad_launches INTEGER NOT NULL, pad_seconds REAL NOT NULL,"
+             " systems_from_ships INTEGER NOT NULL, systems_on_foot INTEGER NOT NULL,"
+             " systems_other INTEGER NOT NULL, first_system REAL NOT NULL,"
+             " player_deaths_aloft INTEGER NOT NULL, player_seconds_aloft REAL NOT NULL)");
         exec("CREATE INDEX IF NOT EXISTS balance_matches_run ON balance_matches(run_id)");
         exec("CREATE INDEX IF NOT EXISTS balance_participants_match ON balance_participants(match_id)");
     }
@@ -222,6 +231,10 @@ struct Outcome {
     std::vector<Participant> participants;
     std::string flag_trace;  // --flag-trace's line
     std::string space_trace;  // --space-trace's line
+    // A space battle's sides, watched (docs/SHIPS.md): at its end, or when it
+    // timed out.
+    bool space_monitored = false;
+    std::array<core::SpaceSideTelemetry, 2> space_sides{};
 };
 
 struct Job {
@@ -595,6 +608,10 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                 out.tickets = match->state().tickets;
                 out.scores = match->state().scores;
             }
+            if (field.is_space()) {
+                out.space_monitored = true;
+                out.space_sides = server.space_telemetry();
+            }
         } else {
             out.outcome = "finished";
             out.winner = result->winner;
@@ -602,6 +619,8 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             out.scores = result->scores;
             out.duration = result->duration;
             out.captures = result->captures;
+            out.space_monitored = result->space_monitored;
+            out.space_sides = result->space;
             for (const core::PlayerResult& p : result->players) {
                 Participant part;
                 part.name = p.name;
@@ -642,6 +661,20 @@ void record(Db& db, int64_t run, const Outcome& o) {
                    " primary_weapon, weapon_kills) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    {match, p.name, int64_t(p.team), p.look, p.gear_tier, int64_t(p.kills), int64_t(p.deaths),
                     int64_t(p.captures), p.primary_weapon, core::encode_weapon_kills(p.weapon_kills)});
+        }
+        if (o.space_monitored) {
+            for (int team = 0; team < 2; ++team) {
+                const core::SpaceSideTelemetry& t = o.space_sides[size_t(team)];
+                db.run("INSERT INTO balance_space (match_id, team, peak_aloft, average_aloft, average_bots_aloft,"
+                       " share_aloft, summons, loaner_launches, pads_refused, pad_launches, pad_seconds,"
+                       " systems_from_ships, systems_on_foot, systems_other, first_system, player_deaths_aloft,"
+                       " player_seconds_aloft) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       {match, int64_t(team), int64_t(t.peak_aloft), t.average_aloft, t.average_bots_aloft,
+                        t.share_aloft, core::encode_weapon_kills(t.summons), int64_t(t.loaner_launches),
+                        int64_t(t.pads_refused), int64_t(t.pad_launches), t.pad_seconds,
+                        int64_t(t.systems_from_ships), int64_t(t.systems_on_foot), int64_t(t.systems_other),
+                        t.first_system, int64_t(t.player_deaths_aloft), t.player_seconds_aloft});
+            }
         }
         db.exec("COMMIT");
     } catch (...) {
@@ -1100,6 +1133,46 @@ int report_command(int argc, char** argv) {
                 std::cout << std::format("  gear: A's tier minus B's averages {:+.4f} when A won, {:+.4f} when B won\n",
                                          mu.gear_gap_a_wins / mu.all.a, mu.gear_gap_b_wins / mu.all.b);
             }
+        }
+
+        // The space battles watched (docs/SHIPS.md; runs since the ships
+        // overhaul): the server's own summary of them.
+        std::map<int64_t, core::MatchTelemetry> watched;
+        db.query("SELECT match_id, team, peak_aloft, average_aloft, average_bots_aloft, share_aloft, summons,"
+                 " loaner_launches, pads_refused, pad_launches, pad_seconds, systems_from_ships, systems_on_foot,"
+                 " systems_other, first_system, player_deaths_aloft, player_seconds_aloft FROM balance_space",
+                 {}, [&](sqlite3_stmt* s) {
+                     const int64_t id = sqlite3_column_int64(s, 0);
+                     const auto it = matches.find(id);
+                     const int team = sqlite3_column_int(s, 1);
+                     if (it == matches.end() || team < 0 || team > 1) return;
+                     core::MatchTelemetry& m = watched[id];
+                     m.space = true;
+                     m.space_monitored = true;
+                     m.teams = it->second.teams;
+                     m.winner = it->second.winner;
+                     m.duration = it->second.duration;
+                     core::SpaceSideTelemetry& t = m.space_sides[size_t(team)];
+                     t.peak_aloft = uint16_t(sqlite3_column_int(s, 2));
+                     t.average_aloft = sqlite3_column_double(s, 3);
+                     t.average_bots_aloft = sqlite3_column_double(s, 4);
+                     t.share_aloft = sqlite3_column_double(s, 5);
+                     t.summons = core::decode_weapon_kills(text_at(s, 6));
+                     t.loaner_launches = uint16_t(sqlite3_column_int(s, 7));
+                     t.pads_refused = uint16_t(sqlite3_column_int(s, 8));
+                     t.pad_launches = uint16_t(sqlite3_column_int(s, 9));
+                     t.pad_seconds = sqlite3_column_double(s, 10);
+                     t.systems_from_ships = uint16_t(sqlite3_column_int(s, 11));
+                     t.systems_on_foot = uint16_t(sqlite3_column_int(s, 12));
+                     t.systems_other = uint16_t(sqlite3_column_int(s, 13));
+                     t.first_system = sqlite3_column_double(s, 14);
+                     t.player_deaths_aloft = uint16_t(sqlite3_column_int(s, 15));
+                     t.player_seconds_aloft = sqlite3_column_double(s, 16);
+                 });
+        if (!watched.empty()) {
+            std::vector<core::MatchTelemetry> list;
+            for (auto& [id, m] : watched) list.push_back(std::move(m));
+            std::cout << "\n" << core::format_space_report(core::summarize_telemetry(list));
         }
         return 0;
     } catch (const std::exception& error) {

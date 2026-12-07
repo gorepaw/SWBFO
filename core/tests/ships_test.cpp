@@ -518,6 +518,89 @@ void test_summon() {
         CHECK(near(mine->max_shield, 480, 1));
         CHECK(near(mine->shield, 480, 1));
     }
+    // Watched (docs/SHIPS.md): a fighter summoned, still on its pad.
+    const auto watched = server.space_telemetry();
+    CHECK(watched[0].summons.size() == 1 && watched[0].summons.count("fighter") == 1 &&
+          watched[0].summons.at("fighter") == 1);
+    CHECK(watched[0].pad_launches == 0 && watched[0].pads_refused == 0 && watched[1].summons.empty());
+
+    // Flown off it: its time on the pad counted.
+    GameClient::Controls fly;
+    fly.forward = 1;
+    fly.jump = true;
+    for (int i = 0; i < 1200 && server.space_telemetry()[0].pad_launches == 0; ++i) {
+        client.set_input(fly);
+        step(1.0 / 60);
+        if (i >= 60) fly.jump = false;  // (held a second: up off the deck)
+    }
+    CHECK(server.space_telemetry()[0].pad_launches == 1);
+    CHECK(server.space_telemetry()[0].pad_seconds > 0);
+}
+
+// The space section of match telemetry: summed by faction, printed, and
+// kept by the SQLite store.
+void test_space_telemetry() {
+    const auto battle = [](uint16_t peak, double aloft, uint16_t bombers, int first) {
+        MatchTelemetry m;
+        m.map = "Space Yavin";
+        m.mode = "assault";
+        m.space = true;
+        m.space_monitored = true;
+        m.teams = {"Rebellion", "Empire"};
+        m.winner = 0;
+        m.duration = 600;
+        SpaceSideTelemetry& r = m.space_sides[0];
+        r.peak_aloft = peak;
+        r.average_aloft = aloft;
+        r.average_bots_aloft = aloft - 1;
+        r.share_aloft = 0.5;
+        r.summons = {{"fighter", 4}, {"bomber", bombers}};
+        r.loaner_launches = 2;
+        r.pads_refused = 1;
+        r.pad_launches = 4;
+        r.pad_seconds = 8;
+        r.systems_from_ships = 3;
+        r.systems_on_foot = 1;
+        r.first_system = first;
+        r.player_deaths_aloft = 2;
+        r.player_seconds_aloft = 120;
+        return m;
+    };
+    std::vector<MatchTelemetry> matches{battle(10, 6, 2, 100), battle(14, 8, 6, -1)};
+    MatchTelemetry ground;  // not watched: left out
+    ground.teams = {"Rebellion", "Empire"};
+    matches.push_back(ground);
+    const TelemetryReport report = summarize_telemetry(matches);
+    const auto rebels = std::find_if(report.space.begin(), report.space.end(),
+                                     [](const SpaceFactionStats& f) { return f.faction == "Rebellion"; });
+    CHECK(report.space.size() == 2 && rebels != report.space.end());
+    if (rebels != report.space.end()) {
+        CHECK(rebels->matches == 2);
+        CHECK(near(rebels->peak_aloft, 12) && near(rebels->average_aloft, 7) && near(rebels->average_bots_aloft, 6));
+        CHECK(rebels->summons.at("fighter") == 8 && rebels->summons.at("bomber") == 8);
+        CHECK(near(rebels->loaner_launches, 2) && near(rebels->pads_refused, 1) && near(rebels->pad_wait, 2));
+        CHECK(rebels->systems_from_ships == 6 && rebels->systems_on_foot == 2);
+        CHECK(near(rebels->first_system, 100));  // (the second battle had none)
+        CHECK(near(rebels->player_minutes_aloft, 4) && near(rebels->player_deaths_per_minute_aloft, 1));
+    }
+    const std::string text = format_telemetry_report(report);
+    CHECK(text.find("Space (") != std::string::npos && text.find("bomber 50%") != std::string::npos);
+    CHECK(format_space_report(summarize_telemetry(std::span(matches).subspan(2))).empty());
+
+    const auto db = std::filesystem::temp_directory_path() / "swbfo_ships_telemetry_test.sqlite";
+    std::filesystem::remove(db);
+    {
+        SqliteCharacterStore store(db);
+        CHECK(store.record_match(matches[0]) > 0);
+        CHECK(store.record_match(matches[2]) > 0);
+    }
+    {
+        SqliteCharacterStore store(db);
+        const auto back = store.list_matches(5);
+        CHECK(back.size() == 2 && !back[0].space_monitored && back[1].space_monitored);
+        if (back.size() == 2) CHECK(back[1].space_sides == matches[0].space_sides);
+    }
+    std::filesystem::remove(db);
 }
 
 std::filesystem::path game_dir() {
@@ -627,6 +710,7 @@ int main() {
     swbfo::core::test_ship_catalog();
     swbfo::core::test_hangar_plan();
     swbfo::core::test_summon();
+    swbfo::core::test_space_telemetry();
     swbfo::core::test_exported_hangars();
     return swbfo::test::finish("ships_test");
 }

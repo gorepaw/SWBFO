@@ -348,6 +348,27 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " weapon_kills TEXT NOT NULL"
              ") STRICT");
         exec("CREATE INDEX IF NOT EXISTS match_participants_match ON match_participants(match_id)");
+        // A space battle's sides, watched (docs/SHIPS.md, Monitoring the bottleneck).
+        exec("CREATE TABLE IF NOT EXISTS match_space ("
+             " match_id INTEGER NOT NULL REFERENCES match_telemetry(id) ON DELETE CASCADE,"
+             " team INTEGER NOT NULL,"
+             " peak_aloft INTEGER NOT NULL,"
+             " average_aloft REAL NOT NULL,"
+             " average_bots_aloft REAL NOT NULL,"
+             " share_aloft REAL NOT NULL,"
+             " summons TEXT NOT NULL,"
+             " loaner_launches INTEGER NOT NULL,"
+             " pads_refused INTEGER NOT NULL,"
+             " pad_launches INTEGER NOT NULL,"
+             " pad_seconds REAL NOT NULL,"
+             " systems_from_ships INTEGER NOT NULL,"
+             " systems_on_foot INTEGER NOT NULL,"
+             " systems_other INTEGER NOT NULL,"
+             " first_system REAL NOT NULL,"
+             " player_deaths_aloft INTEGER NOT NULL,"
+             " player_seconds_aloft REAL NOT NULL"
+             ") STRICT");
+        exec("CREATE INDEX IF NOT EXISTS match_space_match ON match_space(match_id)");
         // Players' bug reports (CharacterStore::record_bug), likewise outside the versioned tables.
         exec("CREATE TABLE IF NOT EXISTS bug_reports ("
              " id INTEGER PRIMARY KEY,"
@@ -1163,6 +1184,36 @@ int64_t SqliteCharacterStore::record_match(const MatchTelemetry& match) {
             text(st, 9, encode_weapon_kills(p.weapon_kills));
             if (sqlite3_step(st) != SQLITE_DONE) fail(db_, "record_match participant");
         }
+        if (match.space_monitored) {
+            sqlite3_stmt* sp = prepare(
+                db_, "INSERT INTO match_space (match_id, team, peak_aloft, average_aloft, average_bots_aloft, "
+                     "share_aloft, summons, loaner_launches, pads_refused, pad_launches, pad_seconds, "
+                     "systems_from_ships, systems_on_foot, systems_other, first_system, player_deaths_aloft, "
+                     "player_seconds_aloft) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            Finalize finalize_space{sp};
+            for (int team = 0; team < 2; ++team) {
+                const SpaceSideTelemetry& t = match.space_sides[size_t(team)];
+                sqlite3_reset(sp);
+                sqlite3_bind_int64(sp, 1, id);
+                sqlite3_bind_int(sp, 2, team);
+                sqlite3_bind_int(sp, 3, t.peak_aloft);
+                sqlite3_bind_double(sp, 4, t.average_aloft);
+                sqlite3_bind_double(sp, 5, t.average_bots_aloft);
+                sqlite3_bind_double(sp, 6, t.share_aloft);
+                text(sp, 7, encode_weapon_kills(t.summons));
+                sqlite3_bind_int(sp, 8, t.loaner_launches);
+                sqlite3_bind_int(sp, 9, t.pads_refused);
+                sqlite3_bind_int(sp, 10, t.pad_launches);
+                sqlite3_bind_double(sp, 11, t.pad_seconds);
+                sqlite3_bind_int(sp, 12, t.systems_from_ships);
+                sqlite3_bind_int(sp, 13, t.systems_on_foot);
+                sqlite3_bind_int(sp, 14, t.systems_other);
+                sqlite3_bind_double(sp, 15, t.first_system);
+                sqlite3_bind_int(sp, 16, t.player_deaths_aloft);
+                sqlite3_bind_double(sp, 17, t.player_seconds_aloft);
+                if (sqlite3_step(sp) != SQLITE_DONE) fail(db_, "record_match space");
+            }
+        }
         exec("COMMIT");
         return id;
     } catch (...) {
@@ -1226,6 +1277,39 @@ std::vector<MatchTelemetry> SqliteCharacterStore::list_matches(size_t limit) {
             p.primary_weapon = column(people, 6);
             p.weapon_kills = decode_weapon_kills(column(people, 7));
             m.participants.push_back(std::move(p));
+        }
+    }
+    sqlite3_stmt* sp = prepare(db_, "SELECT team, peak_aloft, average_aloft, average_bots_aloft, share_aloft, summons, "
+                                    "loaner_launches, pads_refused, pad_launches, pad_seconds, systems_from_ships, "
+                                    "systems_on_foot, systems_other, first_system, player_deaths_aloft, "
+                                    "player_seconds_aloft FROM match_space WHERE match_id = ?");
+    Finalize finalize_space{sp};
+    for (MatchTelemetry& m : out) {
+        sqlite3_reset(sp);
+        sqlite3_bind_int64(sp, 1, m.id);
+        for (;;) {
+            const int step = sqlite3_step(sp);
+            if (step == SQLITE_DONE) break;
+            if (step != SQLITE_ROW) fail(db_, "list_matches space");
+            const int team = sqlite3_column_int(sp, 0);
+            if (team < 0 || team > 1) continue;
+            SpaceSideTelemetry& t = m.space_sides[size_t(team)];
+            m.space_monitored = true;
+            t.peak_aloft = uint16_t(sqlite3_column_int(sp, 1));
+            t.average_aloft = sqlite3_column_double(sp, 2);
+            t.average_bots_aloft = sqlite3_column_double(sp, 3);
+            t.share_aloft = sqlite3_column_double(sp, 4);
+            t.summons = decode_weapon_kills(column(sp, 5));
+            t.loaner_launches = uint16_t(sqlite3_column_int(sp, 6));
+            t.pads_refused = uint16_t(sqlite3_column_int(sp, 7));
+            t.pad_launches = uint16_t(sqlite3_column_int(sp, 8));
+            t.pad_seconds = sqlite3_column_double(sp, 9);
+            t.systems_from_ships = uint16_t(sqlite3_column_int(sp, 10));
+            t.systems_on_foot = uint16_t(sqlite3_column_int(sp, 11));
+            t.systems_other = uint16_t(sqlite3_column_int(sp, 12));
+            t.first_system = sqlite3_column_double(sp, 13);
+            t.player_deaths_aloft = uint16_t(sqlite3_column_int(sp, 14));
+            t.player_seconds_aloft = sqlite3_column_double(sp, 15);
         }
     }
     return out;

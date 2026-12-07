@@ -132,6 +132,18 @@ void GameServer::update_vehicles(double dt) {
             v.shield_wait = std::max(0.0, v.shield_wait - dt);
             if (v.shield_wait <= 0) v.shield = std::min(cls.max_shield, v.shield + cls.shield_recharge * dt);
         }
+        // Monitoring (docs/SHIPS.md): a summoned ship flown off its pad, and
+        // how long it sat there.
+        if (v.summoned_at >= 0 && hangar_ && v.pad >= 0 && size_t(v.pad) < hangar_->pads.size() &&
+            (v.team == 0 || v.team == 1)) {
+            const Vec3 d = v.state.position - hangar_->pads[size_t(v.pad)].position;
+            if (std::hypot(d.x, d.z) > home_reach) {
+                SpaceSideTelemetry& side = space_tally_[size_t(v.team)].out;
+                side.pad_seconds += std::max(0.0, perk_clock() - v.summoned_at);
+                ++side.pad_launches;
+                v.summoned_at = -1;
+            }
+        }
         bool driven = false;
         // Driven: where its driver is. A driver who's gone or out leaves it empty.
         if (v.driver != 0) {
@@ -336,6 +348,9 @@ void GameServer::update_vehicles(double dt) {
             if (std::hypot(d.x, d.z) > home_reach) {
                 spawned_[i] = 0;
                 spawn_wait_[i] = spawn.respawn_time;
+                if (current->team == 0 || current->team == 1) {
+                    ++space_tally_[size_t(current->team)].out.loaner_launches;  // monitoring (docs/SHIPS.md)
+                }
                 continue;
             }
         }
