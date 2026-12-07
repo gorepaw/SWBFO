@@ -11,6 +11,7 @@
 #include <memory>
 #include <vector>
 
+#include "swbfo/core/aim_assist.h"
 #include "swbfo/core/bot.h"
 #include "swbfo/core/client.h"
 #include "swbfo/core/conquest.h"
@@ -754,6 +755,141 @@ void test_space_targeting() {
     CHECK(refused);
 }
 
+void test_aim_assist_math() {
+    // Leading: a bolt sent the found way meets the target.
+    const Vec3 muzzle{0, 0, 0};
+    const Vec3 at{0, 0, -100};
+    const Vec3 velocity{10, 0, 0};
+    const auto way = lead_direction(muzzle, at, velocity, 100);
+    CHECK(way.has_value());
+    if (way) {
+        const double t = 100 / std::sqrt(9900.0);
+        CHECK((muzzle + *way * (100 * t) - (at + velocity * t)).length() < 1e-6);
+    }
+    CHECK(!lead_direction(muzzle, at, Vec3{0, 0, -200}, 100).has_value());  // faster away: never caught
+    // Falling bolts are sent up by what they'll fall.
+    const auto lobbed = lead_direction(muzzle, at, {}, 100, 10);
+    CHECK(lobbed && std::abs(lobbed->y * 100 - 5) < 0.02);
+
+    // Held near enough the middle (radius plus the reticle's degree),
+    // never behind or past reach; or where it'll be met.
+    const Vec3 ahead{0, 0, -1};
+    const AssistTarget still{7, {6, 0, -300}, {}, 3};
+    CHECK(assist_holds(muzzle, ahead, still, 1.0, 400, 800));
+    CHECK(!assist_holds(muzzle, ahead, still, 0.1, 400, 800));  // a chaingun's 0.1
+    CHECK(!assist_holds(muzzle, ahead, AssistTarget{7, {12, 0, -300}, {}, 3}, 1.0, 400, 800));
+    CHECK(assist_holds(muzzle, ahead, AssistTarget{7, {12, 0, -300}, {}, 3}, 1.0, 400, 800, 1.5));  // server slack
+    CHECK(!assist_holds(muzzle, ahead, AssistTarget{7, {0, 0, 300}, {}, 3}, 1.0, 400, 800));
+    CHECK(!assist_holds(muzzle, ahead, AssistTarget{7, {0, 0, -900}, {}, 3}, 1.0, 400, 800));
+    const AssistTarget crossing{7, {-40, 0, -300}, {50, 0, 0}, 3};  // into the aim: met 0.75 s on, at x -2.5
+    CHECK(assist_holds(muzzle, ahead, crossing, 1.0, 400, 800));
+
+    // The nearest the aim, or the locked one when it's held.
+    const std::vector<AssistTarget> two{{1, {6, 0, -300}, {}, 3}, {2, {1, 0, -300}, {}, 3}};
+    CHECK(pick_assist(muzzle, ahead, two, 1.0, 400, 800) == 2);
+    CHECK(pick_assist(muzzle, ahead, two, 1.0, 400, 800, 1) == 1);
+    CHECK(pick_assist(muzzle, ahead, two, 1.0, 400, 800, 9) == 2);
+    CHECK(pick_assist(muzzle, Vec3{1, 0, 0}, two, 1.0, 400, 800) == 0);
+}
+
+// Damage a fighter's guns do, held on a turret `offset` m beside their aim
+// for a second, with `auto_aim_size`; and the ship the client's guns held.
+std::pair<double, uint32_t> guns_on_turret(double auto_aim_size, double offset) {
+    Battlefield field;
+    field.name = "Assist";
+    field.score_limit = 180;
+    field.warmup = 0;
+    field.results = 5;
+    field.min_players = 1;
+    field.min_x = -1000;
+    field.max_x = 1000;
+    field.min_z = -1000;
+    field.max_z = 1000;
+    field.min_fly_y = -500;
+    field.max_fly_y = 500;
+    field.teams[0] = {"Rebellion", {marine_loadout()}};
+    field.teams[1] = {"Empire", {marine_loadout()}};
+    VehicleClass fighter = space_fighter();
+    fighter.loadout.weapons[0]->auto_aim_size = auto_aim_size;
+    fighter.loadout.weapons[0]->bolt_gravity = 0;  // (as a starfighter's lasers, near enough)
+    VehicleClass target = space_turret();
+    target.loadout = Loadout{};
+    field.vehicles = {fighter, target};
+    DeathRegion hangar;
+    hangar.shape = DeathRegion::Shape::box;
+    hangar.center = {0, 0, 0};
+    hangar.size = {80, 30, 80};
+    field.landing_regions.push_back(hangar);
+    CommandPost cp0{.name = "AllHangar", .position = {0, 0, 10}, .owner = 0, .capturable = false};
+    cp0.spawn_points = {{0, 0, 0}};
+    cp0.spawn_heights = true;
+    CommandPost cp1{.name = "ImpHangar", .position = {0, 0, 500}, .owner = 1, .capturable = false};
+    cp1.spawn_points = {{0, 0, 500}};
+    cp1.spawn_heights = true;
+    field.posts = {cp0, cp1};
+    VehicleSpawn ship;
+    ship.name = "fighter";
+    ship.position = {2, 0.5, 0};
+    ship.post = 0;
+    ship.vehicle = {0, -1};
+    field.vehicle_spawns.push_back(ship);
+    VehicleSpawn turret;
+    turret.name = "imp_turret";
+    turret.position = {2 + offset, 0.5, -300};  // its middle level with the guns
+    turret.post = 1;
+    turret.vehicle = {-1, 1};
+    turret.turret_team = 1;
+    field.vehicle_spawns.push_back(turret);
+
+    SpaceRig rig(field);
+    auto& pilot = rig.join("Pilot");
+    rig.step(0.2);
+    pilot.request_spawn(0, 0);
+    rig.step(0.5, 0.2);
+    GameClient::Controls use;
+    use.use = true;
+    pilot.set_input(use);
+    rig.step(0.15, 0.7);
+    CHECK(pilot.predicted().vehicle == 0);
+    pilot.set_input(GameClient::Controls{});
+    rig.step(0.3, 0.85);
+    uint32_t turret_id = 0;
+    for (const net::VehicleState& v : pilot.vehicles()) {
+        if (v.vehicle == 1) turret_id = v.id;
+    }
+    const auto turret_health = [&] {
+        for (const net::VehicleState& v : pilot.vehicles()) {
+            if (v.id == turret_id) return double(v.health);
+        }
+        return -1.0;
+    };
+    const double full = turret_health();
+    const uint32_t held = pilot.assist_target();
+    GameClient::Controls fire;
+    fire.fire = true;
+    pilot.set_input(fire);
+    rig.step(1.0, 1.15);
+    pilot.set_input(GameClient::Controls{});
+    rig.step(1.0, 2.15);
+    return {full - turret_health(), held == turret_id ? held : 0};
+}
+
+void test_aim_assist() {
+    // 6 m beside the guns' aim at 300 m: missed, unless assisted (within
+    // the turret's 3 m radius plus 300 tan 1 degree).
+    CHECK(guns_on_turret(0.0, 0).first > 0);  // (aimed at it, they hit)
+    const auto [assisted, held] = guns_on_turret(1.0, 6);
+    CHECK(assisted > 0);
+    CHECK(held != 0);
+    const auto [unassisted, none] = guns_on_turret(0.0, 6);
+    CHECK(unassisted == 0);
+    CHECK(none == 0);
+    // Too far off to be held.
+    const auto [wide, wide_held] = guns_on_turret(1.0, 20);
+    CHECK(wide == 0);
+    CHECK(wide_held == 0);
+}
+
 } // namespace
 } // namespace swbfo::core
 
@@ -762,6 +898,8 @@ int main() {
     swbfo::core::test_space_systems_and_scoring();
     swbfo::core::test_turret_chair_and_mobile_transport();
     swbfo::core::test_space_targeting();
+    swbfo::core::test_aim_assist_math();
+    swbfo::core::test_aim_assist();
     swbfo::core::test_vehicle_collision_bit();
     swbfo::core::test_exported_space_assets();
     return swbfo::test::finish("space_test");

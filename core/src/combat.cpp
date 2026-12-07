@@ -568,6 +568,7 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
     }
     Shot shot{state.position + Vec3{0, eye_height_of(state), 0}, {}, c.weapon, input.aiming};
     shot.charge = charge;
+    shot.assist = input.assist;
     for (int i = 0; i < pellets; ++i) {
         const auto [u, v] = random_pair(input.sequence ^ (uint64_t(i) << 32));
         const double aim = state.crouched ? 1 / crouch_aim_factor : 1.0;  // steadier crouched

@@ -521,7 +521,8 @@ def run(steps, log_dir):
 # out) instead of failing.
 # bf2tool export-vehicle 6: weapons' targeting (LockOnAngle, LockOffAngle,
 # TargetLockMaxDistance, ...Lose): space battles' missile locks.
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 6, "bf2tool export-effects": 5,
+# bf2tool export-vehicle 7: weapons' AutoAimSize (space battles' aim assist).
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 7, "bf2tool export-effects": 5,
                    "bf2tool export-loadout": 4, "bf2tool export-character": 4, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
                    "swgtool export-city": 5, "swgtool export-species": 7,

@@ -6,6 +6,7 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "swbfo/core/aim_assist.h"
 #include "swbfo/core/ini.h"
 
 namespace swbfo::core {
@@ -528,6 +529,7 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
     }
     w.target_lock_distance = std::max(0.0, s.number("TargetLockMaxDistance", 0));
     w.target_lock_lose = std::max(w.target_lock_distance, s.number("TargetLockMaxDistanceLose", 0));
+    w.auto_aim_size = std::max(0.0, s.number("AutoAimSize", default_auto_aim_size));
     w.zoom_min = std::max(1.0, s.number("ZoomMin", w.zoom_min));
     w.zoom_max = std::max(w.zoom_min, s.number("ZoomMax", w.zoom_min));
     w.zoom_first_person = s.number("ZoomFirstPerson", 0) != 0;

@@ -6,6 +6,7 @@
 #include <tuple>
 #include <utility>
 
+#include "swbfo/core/aim_assist.h"
 #include "swbfo/core/net/bytes.h"
 #include "swbfo/core/net/pack.h"
 #include "swbfo/core/net/protocol.h"
@@ -1040,11 +1041,19 @@ void GameClient::tick(double now) {
     if (self_.life != Life::waiting) {
         const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
         character_stats_.move.locked_structures = locked_structures_;
-        if (auto shot = simulate_character(current_, input, alive(), world_, loadout(), character_stats_, 1 / tick_rate_,
-                                           vehicle_classes(), field)) {
+        auto shot = simulate_character(current_, input, alive(), world_, loadout(), character_stats_, 1 / tick_rate_,
+                                       vehicle_classes(), field);
+        character_stats_.move.locked_structures = {};
+        // A space battle's aim assist: the ship the guns hold, sent to the
+        // server with the input (it checks it), and our shot drawn bent.
+        input.assist = assist_ = held_by_guns(input);
+        if (shot) {
+            shot->assist = assist_;
+            assist(*shot);
             shots_.push_back(*shot);
         }
-        character_stats_.move.locked_structures = {};
+    } else {
+        assist_ = 0;
     }
     pending_.push_back({input, current_, now});
     while (pending_.size() > max_pending) {
@@ -1090,6 +1099,70 @@ MoveState GameClient::presented() const {
     MoveState state = lerp_state(previous_, current_, t);
     state.position += correction_;
     return state;
+}
+
+std::optional<Vec3> GameClient::drawn_position(uint32_t entity) const {
+    // As remotes() has it: between the samples around the render time.
+    const auto found = history_.find(entity);
+    if (found == history_.end() || found->second.empty()) return std::nullopt;
+    const std::deque<Sample>& samples = found->second;
+    if (render_tick_ <= samples.front().tick) return samples.front().entity.state.position;
+    for (size_t i = 0; i + 1 < samples.size(); ++i) {
+        const Sample& a = samples[i];
+        const Sample& b = samples[i + 1];
+        if (render_tick_ >= a.tick && render_tick_ <= b.tick) {
+            if (a.entity.spawn_count != b.entity.spawn_count) return a.entity.state.position;
+            const double t = (render_tick_ - a.tick) / double(b.tick - a.tick);
+            return a.entity.state.position + (b.entity.state.position - a.entity.state.position) * t;
+        }
+    }
+    return samples.back().entity.state.position;
+}
+
+uint32_t GameClient::held_by_guns(const MoveInput& input) const {
+    const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
+    if (field == nullptr || !field->is_space() || !alive() || current_.seat != 0) return 0;
+    const auto classes = vehicle_classes();
+    if (current_.vehicle < 0 || size_t(current_.vehicle) >= classes.size()) return 0;
+    const VehicleClass& ship = classes[size_t(current_.vehicle)];
+    const WeaponDef* guns = weapon_in_slot(ship.loadout, 0);
+    if (ship.kind != VehicleKind::flyer || guns == nullptr || guns->projectile != Projectile::bolt ||
+        guns->auto_aim_size <= 0 || guns->bolt_speed <= 0) {
+        return 0;
+    }
+    const auto [yaw, pitch] = vehicle_aim(current_, input, ship);
+    // Enemy ships where they're drawn: a flown one where its pilot is shown
+    // (the server rewinds to that), an empty one where it was last sent.
+    std::vector<AssistTarget> targets;
+    for (const net::VehicleState& v : vehicles_) {
+        if (!v.alive || v.vehicle >= classes.size() || field->allied(self_.team, v.team) ||
+            (v.team < 0 && v.driver == 0)) {
+            continue;
+        }
+        const VehicleClass& cls = classes[v.vehicle];
+        const Vec3 at = v.driver != 0 ? drawn_position(v.driver).value_or(v.position) : v.position;
+        targets.push_back({v.id, at + vehicle_middle(cls), v.velocity, vehicle_radius(cls)});
+    }
+    return pick_assist(vehicle_muzzle(current_, ship), aim_direction(yaw, pitch), targets, guns->auto_aim_size,
+                       guns->bolt_speed, guns->bolt_speed * guns->bolt_life, player_status_.target);
+}
+
+void GameClient::assist(Shot& shot) const {
+    if (shot.assist == 0 || shot.directions.empty()) return;
+    const auto classes = vehicle_classes();
+    if (current_.vehicle < 0 || size_t(current_.vehicle) >= classes.size()) return;
+    const WeaponDef* weapon = weapon_in_slot(classes[size_t(current_.vehicle)].loadout, int(shot.weapon));
+    if (weapon == nullptr || weapon->projectile != Projectile::bolt || weapon->auto_aim_size <= 0) return;
+    for (const net::VehicleState& v : vehicles_) {
+        if (v.id != shot.assist || v.vehicle >= classes.size()) continue;
+        const VehicleClass& cls = classes[v.vehicle];
+        const Vec3 at = v.driver != 0 ? drawn_position(v.driver).value_or(v.position) : v.position;
+        if (const auto way = lead_direction(shot.origin, at + vehicle_middle(cls), v.velocity, weapon->bolt_speed,
+                                            weapon->bolt_gravity * character_stats_.move.gravity)) {
+            for (Vec3& d : shot.directions) d = *way;
+        }
+        return;
+    }
 }
 
 std::vector<GameClient::Remote> GameClient::remotes() const {

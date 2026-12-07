@@ -2892,7 +2892,11 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
     // A charged throw (the mortar launchers') goes further the longer it charged.
     const double throw_factor =
         weapon.max_pressed_time > 0 && weapon.projectile == Projectile::grenade ? 0.4 + 0.6 * shot.charge : 1.0;
-    for (const Vec3& direction : shot.directions) {
+    // A space battle's aim assist: bolts aimed near the ship the guns held
+    // go where they'll meet it (server_targeting.cpp).
+    std::vector<Vec3> directions = shot.directions;
+    assist_shot(shooter, shot, weapon, view_tick, directions);
+    for (const Vec3& direction : directions) {
         Bolt bolt;
         bolt.id = next_bolt_++;
         bolt.owner = shooter.entity;

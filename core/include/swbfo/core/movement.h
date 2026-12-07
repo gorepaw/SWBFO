@@ -53,6 +53,10 @@ struct MoveInput {
     // made this input (they're drawn in the past). The server rewinds them to
     // it to judge this input's shots: what the shooter saw is what it hits.
     double view_tick = 0;
+    // A space battle's starfighter pilot: the enemy ship its guns hold for
+    // the aim assist (aim_assist.h; 0: none), as the client drew it. The
+    // server checks it before bending a shot onto it.
+    uint32_t assist = 0;
 
     bool held(Button button) const { return (buttons & button) != 0; }
     friend bool operator==(const MoveInput&, const MoveInput&) = default;

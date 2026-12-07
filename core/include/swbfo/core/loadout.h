@@ -290,6 +290,9 @@ struct WeaponDef {
     // (TargetLockMaxDistance, TargetLockMaxDistanceLose): 0 for none.
     double target_lock_distance = 0;
     double target_lock_lose = 0;
+    // Space battles' aim assist (aim_assist.h, AutoAimSize): how far off a
+    // ship its shots may be aimed and still be sent at it, times its size.
+    double auto_aim_size = 1.0;
     // A cone (Projectile::cone): it hits up to `max_targets` within
     // `cone_length` m and `cone_angle` degrees of its aim, `damage` each
     // (`cone_max_damage` fully charged).

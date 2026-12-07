@@ -126,6 +126,9 @@ public:
     // correction eased in.
     MoveState presented() const;
     std::vector<Remote> remotes() const;
+    // A space battle's starfighter pilot: the enemy ship its guns hold for
+    // the aim assist (aim_assist.h; 0: none), as of the last tick.
+    uint32_t assist_target() const { return assist_; }
     // For measuring how others move (swbfo_probe --trace): the newest
     // snapshot's tick, the tick they're drawn at, and each one's newest
     // sample as it came (its tick and state).
@@ -342,6 +345,11 @@ private:
     void handle(const net::Datagram& datagram, double now);
     // A snapshot, off the network or out of the seat: the world as of it.
     void take_snapshot(const net::Snapshot& shot, double now);
+    // The aim assist (aim_assist.h): the ship our starfighter's guns hold,
+    // where it's drawn; and a shot of ours sent to meet it.
+    uint32_t held_by_guns(const MoveInput& input) const;
+    void assist(Shot& shot) const;
+    std::optional<Vec3> drawn_position(uint32_t entity) const;
     void reconcile(uint32_t last_input, const net::EntityState& server, double now);
     void tick(double now);
     void advance_clocks(double now);
@@ -376,6 +384,7 @@ private:
     double latest_tick_time_ = 0;
     double render_tick_ = 0;
     std::map<uint32_t, std::deque<Sample>> history_;
+    uint32_t assist_ = 0;
     // Each entity's rarely changing strings, as last sent in full (Stage 13:
     // snapshots carry them only now and then).
     std::map<uint32_t, net::EntityState> static_cache_;

@@ -1,5 +1,6 @@
 # Game simulation library. Pure C++: no Godot headers (see docs/ARCHITECTURE.md).
 add_library(swbfo_core STATIC
+  src/aim_assist.cpp
   src/bot.cpp
   src/bot_roster.cpp
   src/build_info.cpp

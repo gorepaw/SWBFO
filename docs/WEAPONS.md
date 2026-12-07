@@ -287,7 +287,13 @@ What Battlefront's weapons brought that ours didn't have:
   - Only a locked shot homes; one fired unlocked flies straight. Over the ship being locked, the HUD shows Battlefront's rocket lock-on circle, shrinking and turning as the lock builds and red once locked.
   - **Lock Target** (Q, rebindable): a tap locks the enemy ship nearest the aim (within 30°), or the next one; holding it clears the lock. **Auto Target** (an option, on by default as at Battlefront's Normal difficulty) locks the first enemy ship you hit when none is locked.
   - The locked ship is bracketed, or pointed to from the screen's edge. Its name, health and distance stay in the target readout, and it's kept within `TargetLockMaxDistanceLose` (25 km; the V-wing's 3.5 km).
-  - The ship's torpedoes lock on the locked target first when it's in the cone. The aim assist for lasers (`AutoAimSize`, leading the target) is next.
+  - The ship's torpedoes lock on the locked target first when it's in the cone.
+  - **Aim assist** (`core/src/aim_assist.cpp`): a starfighter's lasers auto-aim as Battlefront's do, but they lead the target. When the guns' aim passes near an enemy ship, a bolt is sent to where it will meet that ship, allowing for the bolt's drop. Near means within the ship's radius plus 1° of reticle, times the weapon's `AutoAimSize`. The check is made both at the ship's middle and at that meeting point.
+    - `AutoAimSize` is 1 where the weapon doesn't set it. The V-wing's and the tri-fighter's rapid cannons have 0.1.
+    - The locked target is preferred; otherwise the ship nearest the aim.
+    - There's no sticky reticle: the ship isn't followed by your aim.
+    - The client picks the ship from where it's drawn and draws its own bolts bent. The server checks the pick against where the shooter saw the ship (rewound, with 1.5× slack), then leads from where the ship is now.
+    - Ground battles and the open world have none.
 - **Cones** (`ConeLength`, `ConeAngle`, `MaxTargets`): the Jawa and Imperial arccasters strike up to that many targets in front, in sight, at once, drawn as brief streaks. So are the flamethrowers: the incinerator, and with it every `flamer`, and Jango's and Boba's (their own: 20 lighter bursts to a pull, a quicker reload).
 - **Wrist weapons** (`Model = none`): Jango's and Boba's flamethrowers and rockets show no gun in hand.
 

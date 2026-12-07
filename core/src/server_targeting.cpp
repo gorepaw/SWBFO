@@ -9,6 +9,7 @@
 #include <cmath>
 #include <numbers>
 
+#include "swbfo/core/aim_assist.h"
 #include "swbfo/core/server.h"
 
 namespace swbfo::core {
@@ -194,6 +195,38 @@ void GameServer::update_targeting(Client& client, const MoveInput& input, double
     if (client.missile_target != 0) {
         client.missile_lock =
             missile->lock_time > 0 ? std::min(1.0, client.missile_lock + dt / missile->lock_time) : 1.0;
+    }
+}
+
+void GameServer::assist_shot(const Client& shooter, const Shot& shot, const WeaponDef& weapon, double view_tick,
+                             std::vector<Vec3>& directions) const {
+    if (shot.assist == 0 || directions.empty() || weapon.projectile != Projectile::bolt || weapon.auto_aim_size <= 0 ||
+        weapon.bolt_speed <= 0 || piloted_starfighter(shooter) == nullptr) {
+        return;
+    }
+    const auto classes = vehicle_classes();
+    for (const Vehicle& v : vehicles_) {
+        if (v.id != shot.assist) continue;
+        if (!targetable(shooter, v) || v.cls < 0 || size_t(v.cls) >= classes.size()) return;
+        const VehicleClass& cls = classes[size_t(v.cls)];
+        const Vec3 middle = vehicle_middle(cls);
+        // Held where the shooter saw it (its pilot's place then: others are
+        // drawn in the past), with some slack; else not bent.
+        Vec3 seen = v.state.position;
+        if (const Client* driver = v.driver != 0 ? find(v.driver) : nullptr) seen = position_at(*driver, view_tick);
+        const AssistTarget as_seen{v.id, seen + middle, v.state.velocity, vehicle_radius(cls)};
+        const Vec3 aim = directions.front() * (1.0 / std::max(1e-9, directions.front().length()));
+        if (!assist_holds(shot.origin, aim, as_seen, weapon.auto_aim_size, weapon.bolt_speed,
+                          weapon.bolt_speed * weapon.bolt_life, assist_server_slack)) {
+            return;
+        }
+        // Sent where it meets the ship as it is now (bolts hit ships where
+        // they are, not rewound).
+        if (const auto way = lead_direction(shot.origin, v.state.position + middle, v.state.velocity, weapon.bolt_speed,
+                                            weapon.bolt_gravity * shooter.stats.move.gravity)) {
+            for (Vec3& d : directions) d = *way;
+        }
+        return;
     }
 }
 

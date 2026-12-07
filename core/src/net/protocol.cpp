@@ -389,6 +389,7 @@ void put_input(ByteWriter& out, const MoveInput& input) {
     out.put(uint8_t((input.weapon & 0x3f) | (input.stowed ? 0x40 : 0) | (input.aiming ? 0x80 : 0)));
     out.put(input.scanner);
     out.put(input.view_tick);
+    out.put(input.assist);
 }
 
 MoveInput get_input(ByteReader& in) {
@@ -406,6 +407,7 @@ MoveInput get_input(ByteReader& in) {
     input.scanner = in.get<uint8_t>();
     if (input.scanner > scanner_modes) throw PacketError("bad scanner mode");
     input.view_tick = in.get<double>();
+    input.assist = in.get<uint32_t>();
     return input;
 }
 
@@ -705,7 +707,7 @@ void put_weapon_def(ByteWriter& out, const WeaponDef& w) {
     out.put(uint8_t(std::clamp(w.salvo_count, 1, 255)));
     for (const double v : {w.salvo_delay, w.max_pressed_time, w.lock_on_range, w.turn_rate, w.cone_length, w.cone_angle,
                            w.cone_max_damage, w.cloak_drain, w.deploy_health, w.lock_time, w.lock_on_angle,
-                           w.lock_off_angle, w.target_lock_distance, w.target_lock_lose}) {
+                           w.lock_off_angle, w.target_lock_distance, w.target_lock_lose, w.auto_aim_size}) {
         out.put(v);
     }
     out.put(uint8_t(std::clamp(w.max_targets, 0, 255)));
@@ -839,7 +841,8 @@ WeaponDef get_weapon_def(ByteReader& in) {
     w.salvo_count = std::max<int>(1, in.get<uint8_t>());
     for (double* v : {&w.salvo_delay, &w.max_pressed_time, &w.lock_on_range, &w.turn_rate, &w.cone_length,
                       &w.cone_angle, &w.cone_max_damage, &w.cloak_drain, &w.deploy_health, &w.lock_time,
-                      &w.lock_on_angle, &w.lock_off_angle, &w.target_lock_distance, &w.target_lock_lose}) {
+                      &w.lock_on_angle, &w.lock_off_angle, &w.target_lock_distance, &w.target_lock_lose,
+                      &w.auto_aim_size}) {
         *v = in.get<double>();
     }
     w.max_targets = in.get<uint8_t>();

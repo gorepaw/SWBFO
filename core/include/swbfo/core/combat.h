@@ -56,6 +56,8 @@ struct Shot {
     // A tactical gadget's second press: set off its detpack, bring down its
     // droid, end its cloak (WeaponState::out). Nothing is fired.
     bool release = false;
+    // The ship the aim assist holds (MoveInput::assist; 0: none).
+    uint32_t assist = 0;
 };
 
 // How a cone's shot is drawn (it hits at once: server_gadgets.cpp): a few
