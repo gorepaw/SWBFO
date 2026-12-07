@@ -401,8 +401,8 @@ void test_blueprints() {
             continue;
         }
         // An Architect's deeds and furniture (docs/HOUSING.md, Part 5): the
-        // generic small houses, personal harvesters and the plain set (its
-        // chest the one container) anyone makes; the rest are blueprints,
+        // generic small houses, personal harvesters, small gardens (H8b) and
+        // the plain set (its chest the one container) anyone makes; the rest are blueprints,
         // each taught somewhere (the capitals' stations and furniture at more
         // than one), and graded only where it has a job.
         if (s.profession == "architect" && out != nullptr &&
@@ -412,6 +412,7 @@ void test_blueprints() {
                                        out->id.starts_with("decor_plain_cabinet");
             const bool basic = id_glob_match("deed_house_generic_small_*", out->id) ||
                                id_glob_match("deed_harvester_*_personal", out->id) ||
+                               id_glob_match("deed_garden_*_sml*", out->id) ||
                                (out->id.starts_with("decor_plain_") && !plain_storage);
             if (s.blueprint == basic) std::printf("%s: blueprint %d\n", s.id.c_str(), int(s.blueprint));
             CHECK(s.blueprint == !basic);

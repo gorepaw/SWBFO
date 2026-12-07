@@ -612,7 +612,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
             tick_rate_ = welcome->tick_rate;
             recruiters_ = welcome->recruiters;
             quartermasters_ = welcome->quartermasters;
-            vendors_ = welcome->vendors;
+            town_vendors_ = vendors_ = welcome->vendors;
             quest_npcs_ = welcome->quest_npcs;
             mission_terminals_ = welcome->mission_terminals;
             workbenches_ = welcome->workbenches;
@@ -751,6 +751,9 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 const bool moved = structures_.revision == 0 || ground_of(*sync) != ground_of(structures_);
                 structures_ = *sync;
                 structures_at_ = std::chrono::steady_clock::now();
+                // Cities' civic services (H8b) after the towns'.
+                vendors_ = town_vendors_;
+                vendors_.insert(vendors_.end(), structures_.services.begin(), structures_.services.end());
                 locked_structures_.clear();
                 for (const net::StructureEntry& e : structures_.structures) {
                     if (e.locked) locked_structures_.push_back(e.id);

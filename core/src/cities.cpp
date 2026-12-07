@@ -21,6 +21,8 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
         campaigner_hours = city->number("CampaignerHours", campaigner_hours);
         town_distance = city->number("TownDistance", town_distance);
         update_seconds = int64_t(city->number("UpdateDays", double(update_seconds) / 86400) * 86400);
+        civic_limit = int(city->number("CivicLimit", civic_limit));
+        warning_seconds = int64_t(city->number("WarningDays", double(warning_seconds) / 86400) * 86400);
     }
     std::vector<CityRank> read;
     for (const Ini::Section& section : ini.sections()) {
@@ -29,6 +31,7 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
         r.name = section.get("Name").value_or("");
         r.citizens = int(section.number("Citizens", 0));
         r.radius = section.number("Radius", 0);
+        r.gardens = int(section.number("Gardens", 0));
         if (r.name.empty() || r.citizens <= 0 || r.radius <= 0) {
             throw std::runtime_error(where + ": a [rank] needs Name, Citizens and Radius");
         }
@@ -38,8 +41,10 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
         read.push_back(std::move(r));
     }
     if (!read.empty()) ranks = std::move(read);
-    if (citizen_scale <= 0 || founding_hours <= 0 || campaigner_hours <= 0 || update_seconds <= 0) {
-        throw std::runtime_error(where + ": [city] CitizenScale, FoundingHours, CampaignerHours and UpdateDays are > 0");
+    if (citizen_scale <= 0 || founding_hours <= 0 || campaigner_hours <= 0 || update_seconds <= 0 ||
+        civic_limit <= 0 || warning_seconds <= 0) {
+        throw std::runtime_error(where + ": [city] CitizenScale, FoundingHours, CampaignerHours, UpdateDays, "
+                                         "CivicLimit and WarningDays are > 0");
     }
 }
 
@@ -59,6 +64,24 @@ std::string CityRules::rank_name(int rank) const {
     if (rank < 1 || rank > max_rank()) return "Founding";
     return ranks[size_t(rank - 1)].name;
 }
+
+int CityRules::gardens(int rank) const {
+    if (rank < 1 || ranks.empty()) return 0;
+    return ranks[size_t(std::min(rank, max_rank()) - 1)].gardens;
+}
+
+CivicService civic_service(std::string_view function) {
+    // Each does what its town equivalent does (docs/HOUSING.md, Civic structures).
+    if (function == "bank") return {"bank", "Bank"};
+    if (function == "cloning") return {"cloning", "Cloning Facility"};
+    if (function == "hospital") return {"clinic", "Medical Center"};
+    if (function == "shuttleport") return {"travel", "Shuttleport"};
+    if (function == "garage") return {"garage", "Garage"};
+    if (function == "cantina") return {"gambling", "Sabacc Table"};  // (a cantina's table: its name says Sabacc)
+    return {};
+}
+
+bool civic_venue(std::string_view function) { return function == "cantina" || function == "theater"; }
 
 std::shared_ptr<const CityRules> shared_city_rules(const std::filesystem::path& file) {
     static std::mutex mutex;

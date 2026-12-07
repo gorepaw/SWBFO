@@ -425,10 +425,15 @@ public:
     const TownArea* town_at(Vec3 at) const;
     // Stage 13: more service points (another planet's starports, as
     // "travel_offworld": Detail "<planet>|<fare>"), for clients joining after.
+    // (Before cities' civic services: those come and go, and go to clients
+    // with the structures, not in Welcome.)
     void add_vendors(std::vector<net::Vendor> vendors) {
-        vendors_.insert(vendors_.end(), vendors.begin(), vendors.end());
+        vendors_.insert(vendors_.begin() + std::ptrdiff_t(town_vendors_), vendors.begin(), vendors.end());
+        town_vendors_ += vendors.size();
     }
+    // Every service point: the towns', then cities' civic buildings' (H8b).
     const std::vector<net::Vendor>& vendors() const { return vendors_; }
+    const std::vector<net::Vendor>& civic_services() const { return civic_services_; }
     // Stage 13: the next time `name` joins, they're put there (off a
     // starship from another planet) instead of where they were saved. A
     // height below -1e8: on the ground there.
@@ -470,6 +475,12 @@ public:
     // Its citizens: the owners of houses and guild halls standing within
     // its limits who declared one their residence (names, sorted).
     std::vector<std::string> city_citizens(const City& city) const;
+    // H8b: the city a civic building (not a hall) belongs to: the one whose
+    // hall is nearest, within the largest limits (cities' never meet); and
+    // why its city doesn't support it now ("" if it does: its own mayor's,
+    // within the limits, the rank it needs, not over the limit).
+    const City* civic_city(const PlacedStructure& s) const;
+    std::string civic_problem(const PlacedStructure& s) const;
     const std::vector<PlacedStructure>& structures() const { return structures_; }
     // Where players may not put a structure near, besides the towns
     // (set_towns) and travel points (set_vendors): lairs, camps (the hub's).
@@ -1515,6 +1526,20 @@ private:
     void save_city(const City& city);
     void dissolve_city(uint64_t hall, const std::string& why);
     void city_detail(net::StructureDetail& detail, const PlacedStructure& structure, const Client& client) const;
+    // H8b: why a mayor can't put up a civic building there ("" if they can);
+    // its city's civic buildings (but the hall); the service points they
+    // give (rebuilt each second, sent with the structures when they
+    // change); a mayor warned of the buildings their city no longer
+    // supports, and those packed up when the warning's time is past.
+    std::string civic_placement_problem(const Client& client, const StructureType& type, const Placement& placement);
+    std::vector<const PlacedStructure*> civic_buildings(const City& city) const;
+    void refresh_city_services();
+    // Its mayor's experience for one just put up (the first of its kind in
+    // their city, or garden beyond those it had: not for putting one up again).
+    void civic_placed(Client& client, const PlacedStructure& building);
+    // (`before`: those it didn't support before this update's rank.)
+    void check_city_warnings(City& city, int64_t now, bool pack, const std::vector<uint64_t>& before,
+                             std::vector<std::pair<uint64_t, std::string>>& pack_list);
     std::string city_rename(const Client& client, const PlacedStructure& hall, const std::string& text,
                             std::string& message);
     void tell_character(uint64_t character, const std::string& text);
@@ -1637,6 +1662,9 @@ private:
     std::vector<net::Recruiter> recruiters_;
     std::vector<net::Quartermaster> quartermasters_;
     std::vector<net::Vendor> vendors_;
+    size_t town_vendors_ = 0;  // vendors_' first: the towns' (Welcome's); then civic_services_
+    std::vector<net::Vendor> civic_services_;
+    std::vector<std::pair<std::string, Vec3>> civic_venues_;  // cities' cantinas and theaters (gigs)
     const QuestBook* quest_book_ = nullptr;
     std::string space_standing_group_;
     int64_t space_standing_win_ = 0, space_standing_loss_ = 0;

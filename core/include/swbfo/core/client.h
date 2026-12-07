@@ -408,7 +408,8 @@ private:
     // Hubs
     std::vector<net::Recruiter> recruiters_;
     std::vector<net::Quartermaster> quartermasters_;
-    std::vector<net::Vendor> vendors_;
+    std::vector<net::Vendor> vendors_;       // the towns' (Welcome's), then cities' (StructureSync's services)
+    std::vector<net::Vendor> town_vendors_;
     int64_t bank_credits_ = 0;
     std::vector<ItemInstance> bank_items_;
     net::SlotSpin slot_spin_;

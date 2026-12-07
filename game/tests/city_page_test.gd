@@ -4,10 +4,12 @@
 #    Founding, citizens of those needed, time left, limits), and Name the
 #    city sends StructureRequest city_rename (25) with the name typed.
 # 2. A visitor at a Village's hall: its City page beside the terminal, no
-#    renaming.
-# 3. A house in the city says it's in it.
+#    renaming; its civic buildings, one no longer supported (H8b) and when
+#    it's packed up.
+# 3. A civic building's terminal: why it isn't working (H8b).
+# 4. A house in the city says it's in it.
 # Pass a path prefix as the first user argument to save screenshots
-# (<prefix>_mayor.png, <prefix>_visitor.png).
+# (<prefix>_mayor.png, <prefix>_visitor.png, <prefix>_civic.png).
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -35,13 +37,14 @@ var _frames := 0
 var _step := 0
 
 
-func _detail(id: int, kind: String, manage: bool, hall: Dictionary, city := "") -> Dictionary:
-	var d := {"id": id, "name": "", "type_name": "Tatooine City Hall" if not hall.is_empty() else "Small House",
+func _detail(id: int, kind: String, manage: bool, hall: Dictionary, city := "", type_name := "Small House",
+		note := "") -> Dictionary:
+	var d := {"id": id, "name": "", "type_name": "Tatooine City Hall" if not hall.is_empty() else type_name,
 			"kind": kind, "owner": "Mara", "can_manage": manage, "is_owner": manage, "state": "standing",
 			"building": true, "is_public": true, "residence": false, "condition": 100, "maintenance": 40.0,
 			"pool": 5000.0, "repair": 0, "installation": false, "entry": PackedStringArray(),
 			"bans": PackedStringArray(), "admins": PackedStringArray(), "city": city,
-			"is_city_hall": not hall.is_empty()}
+			"civic_note": note, "is_city_hall": not hall.is_empty()}
 	if not hall.is_empty():
 		d["city_hall"] = hall
 	return d
@@ -52,7 +55,11 @@ func _hall(rank: int, mayor: bool) -> Dictionary:
 			"rank_name": "Founding" if rank == 0 else "Village", "citizens": 1 if rank == 0 else 7,
 			"next_citizens": 3 if rank == 0 else 11, "radius": 150.0 if rank == 0 else 200.0,
 			"deadline_in": 20 * 3600 if rank == 0 else 0, "update_in": 0 if rank == 0 else 3 * 86400,
-			"citizen_names": PackedStringArray(["Ann"]) if rank == 0 else PackedStringArray(["Ann", "Bo", "Cy"])}
+			"citizen_names": PackedStringArray(["Ann"]) if rank == 0 else PackedStringArray(["Ann", "Bo", "Cy"]),
+			"civic": [] if rank == 0 else [{"name": "Small Tatooine Garden", "problem": ""},
+				{"name": "Tatooine Bank", "problem": ""},
+				{"name": "Tatooine Cantina", "problem": "Dune Sea Haven must be a Village to keep a cantina"}],
+			"warning_in": 0 if rank == 0 else 5 * 86400 + 3 * 3600}
 
 
 func _reply(detail: Dictionary) -> Dictionary:
@@ -118,6 +125,17 @@ func _process(_delta: float) -> bool:
 				return false
 			assert(not _has_region("city_rename"), "a visitor may rename it")
 			_save("visitor")
+			# A civic building that isn't working.
+			_screen.open_structure(_client, 10, "Tatooine Cantina")
+			_client.replies.append(_reply(_detail(10, "civic", true, {}, "Dune Sea Haven", "Tatooine Cantina",
+					"Not working: Dune Sea Haven must be a Village to keep a cantina. Packed up in 5 days unless the city supports it again.")))
+			_screen.step(_client, 0.1)
+			_screen.queue_redraw()
+			_step = 3
+		3:
+			if _screen.detail.is_empty() or int(_screen.detail["id"]) != 10 or not _has_region("close"):
+				return false
+			_save("civic")
 			# A house in the city.
 			_screen.open_structure(_client, 9, "House")
 			_client.replies.append(_reply(_detail(9, "house", true, {}, "Dune Sea Haven")))

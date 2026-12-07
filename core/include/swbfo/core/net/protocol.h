@@ -1037,6 +1037,10 @@ struct StructureEntry {
 struct StructureSync {
     uint32_t revision = 0;
     std::vector<StructureEntry> structures;  // at most max_structures_synced
+    // H8b: the service points of cities' civic buildings (a bank, a cloning
+    // facility, a shuttleport...), used as a town's are (Welcome::vendors):
+    // those whose city supports them, standing. At most max_city_services.
+    std::vector<Vendor> services;
 
     friend bool operator==(const StructureSync&, const StructureSync&) = default;
 };
@@ -1044,6 +1048,7 @@ struct StructureSync {
 // sign named in full). A planet holds no more (PlacementRules::per_planet)
 // until structures are sent by range.
 inline constexpr size_t max_structures_synced = 1000;
+inline constexpr size_t max_city_services = 255;
 inline constexpr size_t max_structure_name = 24;  // a sign's most characters
 
 // Client -> server: acknowledges StructureSync `revision`.
@@ -1187,6 +1192,8 @@ struct StructureDetail {
     uint16_t output_capacity = 0;
     // H8: the city it stands in ("": none), and a city hall's city.
     std::string city;
+    // H8b, a civic building's: what it does for its city, or why it doesn't.
+    std::string civic_note;
     struct CityHall {
         uint64_t id = 0;
         std::string name;
@@ -1200,6 +1207,15 @@ struct StructureDetail {
         uint32_t deadline_in = 0;    // founding: seconds left to gain its first citizens
         uint32_t update_in = 0;      // seconds to its next rank update
         std::vector<std::string> citizen_names;  // at most max_city_citizen_names
+        // H8b: its civic buildings (but the hall), and why the city no longer
+        // supports one ("" if it does): packed up in warning_in seconds.
+        struct Civic {
+            std::string name;
+            std::string problem;
+            friend bool operator==(const Civic&, const Civic&) = default;
+        };
+        std::vector<Civic> civic;  // at most max_city_civic
+        uint32_t warning_in = 0;
         friend bool operator==(const CityHall&, const CityHall&) = default;
     };
     bool is_city_hall = false;
@@ -1212,6 +1228,7 @@ inline constexpr size_t max_structure_choices = 8;
 inline constexpr size_t max_factory_outputs = 16;
 inline constexpr size_t max_factory_modules = 4;
 inline constexpr size_t max_city_citizen_names = 100;
+inline constexpr size_t max_city_civic = 64;
 
 // Server -> client: a StructureRequest's answer: what was done (or why not),
 // and the structures it's about (one, or all ours for `mine`).

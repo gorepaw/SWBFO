@@ -234,6 +234,11 @@ func _paint() -> void:
 		facts.append("Your lots: %d of %d" % [lots_used, lots])
 	text("gamefont_small", "   ".join(facts), Vector2(left_x, y), "Left", DIM)
 	y += 30 * u
+	# A civic building's job for its city, or why it isn't doing it (H8b).
+	var note := str(detail.get("civic_note", ""))
+	if note != "":
+		var broken := note.begins_with("Not working")
+		y = _paragraph(note, Vector2(left_x, y - 8 * u), 330 * u, Color(1.0, 0.45, 0.35) if broken else ACCENT) + 14 * u
 	# Upkeep.
 	var col_w := 330.0 * u
 	var state_color := Color(1.0, 0.45, 0.35) if state == "condemned" else (ACCENT if state == "building" else TEXT)
@@ -400,11 +405,45 @@ func _paint_city(rect: Rect2) -> void:
 			shown += ", and %d more" % (names.size() - 12)
 		feedback_text("gamefont_tiny", "Citizens: " + shown, Vector2(x + w * 0.5, y), "Center", TEXT, w)
 		y += 40 * u
+	# Its civic buildings (H8b), and those it no longer supports: packed up
+	# when the warning's time is out, unless it supports them again.
+	var civic: Array = c.get("civic", [])
+	if not civic.is_empty():
+		var working: Array = []
+		var broken: Array = []
+		for b: Dictionary in civic:
+			if str(b["problem"]) == "":
+				working.append(str(b["name"]))
+			else:
+				broken.append("%s (%s)" % [str(b["name"]), str(b["problem"])])
+		y -= 12 * u  # (the citizens' line above sat on y)
+		if not working.is_empty():
+			y = _paragraph("Civic buildings: " + ", ".join(working), Vector2(x, y), w, TEXT) + 8 * u
+		if not broken.is_empty():
+			var when := int(c.get("warning_in", 0))
+			var tail := " Packed up in %s unless it supports them again." % InstallationPanel.duration(when) if when > 0 else ""
+			y = _paragraph("No longer supported: " + "; ".join(broken) + "." + tail, Vector2(x, y), w,
+					Color(1.0, 0.45, 0.35)) + 8 * u
+		y += 12 * u
+	elif bool(c.get("is_mayor", false)) and not founding:
+		y = _paragraph("Put up its civic buildings from their deeds, within its limits, as its rank allows.",
+				Vector2(x, y - 12 * u), w, DIM) + 20 * u
 	if bool(c.get("is_mayor", false)):
 		button(Rect2(x, y, 130 * u, 26 * u), "Name the city", "city_rename", _editing == "city_rename")
 		if _editing == "city_rename":
 			_edit.position = Vector2(x + 136 * u, y)
 			_edit.size = Vector2(w - 136 * u, 26 * u)
+
+
+# Small text wrapped to `width`, from `at` down (feedback_text grows up from
+# its last line); where the next line goes.
+func _paragraph(value: String, at: Vector2, width: float, color: Color) -> float:
+	var lh: float = art.line_height("gamefont_tiny", u) + 2.0 * u
+	var y := at.y
+	for line: String in wrap_lines("gamefont_tiny", value, width):
+		text("gamefont_tiny", line, Vector2(at.x, y), "Left", color)
+		y += lh
+	return y
 
 
 func _on_click(id: String, _at: Vector2) -> void:

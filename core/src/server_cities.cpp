@@ -3,6 +3,13 @@
 // whose declared residence stands within its limits) in time, or its hall is
 // packed up; once a week it goes up or down a rank, one at most, as its
 // citizens allow. The mayor names it at the hall's terminal.
+//
+// H8b: the mayor puts up the civic buildings its rank allows, within its
+// limits, one of each (gardens by rank). Each does its town equivalent's job
+// as a service point (a bank, a cloning terminal, a clinic, a shuttle stop,
+// a vehicle shop, a cantina's Sabacc table) or a stage for gigs. A city that
+// no longer supports one (a rank lost) warns its mayor, and a warning's time
+// later packs it up, its deed back to them; a city's end packs them all up.
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +25,65 @@ namespace swbfo::core {
 namespace {
 
 bool lives_in(StructureKind kind) { return kind == StructureKind::house || kind == StructureKind::guildhall; }
+
+bool is_civic_building(const StructureType& t) {
+    return t.kind == StructureKind::civic && t.function != "city_hall";
+}
+
+// Where a civic building's service point stands, and how far it reaches: in
+// a building, the middle of its largest room's floor; else (a bank kiosk, a
+// garage, a shuttle pad) the middle of its ground, reaching most of it.
+std::pair<Vec3, double> civic_spot(const StructureType& t, const PlacedStructure& s) {
+    const StructureType::Room* largest = nullptr;
+    double largest_area = 0;
+    for (const StructureType::Room& room : t.rooms) {
+        double area = 0;
+        for (const auto& tri : room.floor) {
+            const Vec3 a = tri[1] - tri[0], b = tri[2] - tri[0];
+            area += 0.5 * std::abs(a.x * b.z - a.z * b.x);
+        }
+        if (area > largest_area) largest = &room, largest_area = area;
+    }
+    if (largest != nullptr) {
+        Vec3 sum;
+        double weight = 0;
+        for (const auto& tri : largest->floor) {
+            const Vec3 a = tri[1] - tri[0], b = tri[2] - tri[0];
+            const double area = 0.5 * std::abs(a.x * b.z - a.z * b.x);
+            sum = sum + (tri[0] + tri[1] + tri[2]) * (area / 3.0);
+            weight += area;
+        }
+        const Vec3 local = sum * (1.0 / weight);
+        const double reach = std::clamp(std::sqrt(largest_area) * 0.5, 3.0, 8.0);
+        return {place_point(s.placement, local), reach};
+    }
+    const Vec3 local{(t.min_x + t.max_x) * 0.5, 0, (t.min_z + t.max_z) * 0.5};
+    const double reach = std::max(4.0, std::min(t.max_x - t.min_x, t.max_z - t.min_z) * 0.5 + 1.5);
+    Vec3 at = place_point(s.placement, local);
+    at.y = s.placement.position.y;
+    return {at, reach};
+}
+
+// What a working civic building does, for its terminal.
+std::string civic_does(std::string_view function, const std::string& city) {
+    if (function == "bank") return city + "'s bank: anyone may bank here.";
+    if (function == "cloning") return city + "'s cloning facility: keep your clone here.";
+    if (function == "hospital") return city + "'s medical center: patch-ups for anyone.";
+    if (function == "shuttleport") return city + "'s shuttleport: on the planet's shuttle network.";
+    if (function == "garage") return city + "'s garage: vehicles for sale.";
+    if (function == "cantina") return city + "'s cantina: a Sabacc table, and a stage for gigs.";
+    if (function == "theater") return city + "'s theater: a stage for gigs.";
+    if (function == "garden") return "One of " + city + "'s gardens.";
+    return {};
+}
+
+// What a civic building is called in the mayor's messages (its type's name,
+// without its style's planet: "Bank", "Small Garden").
+std::string civic_word(const StructureType& t) {
+    if (t.function == "cloning") return "cloning facility";
+    if (t.function == "hospital") return "medical center";
+    return t.function;  // bank, cantina, garage, garden, shuttleport, theater
+}
 
 } // namespace
 
@@ -43,6 +109,188 @@ void GameServer::load_cities() {
         say(std::format("cities load error: {}", error.what()));
     }
     if (!cities_.empty()) say(std::format("{} city(s) on {}", cities_.size(), config_.planet));
+    refresh_city_services();
+}
+
+const City* GameServer::civic_city(const PlacedStructure& s) const {
+    const City* best = nullptr;
+    double nearest = 0;
+    const double reach = city_rules_->max_radius();
+    for (const City& c : cities_) {
+        if (c.hall == s.id) return &c;
+        const double d = std::hypot(s.placement.position.x - c.center.x, s.placement.position.z - c.center.z);
+        if (d > reach) continue;
+        if (best == nullptr || d < nearest) best = &c, nearest = d;
+    }
+    return best;
+}
+
+std::vector<const PlacedStructure*> GameServer::civic_buildings(const City& city) const {
+    std::vector<const PlacedStructure*> out;
+    if (!config_.structures) return out;
+    for (const PlacedStructure& s : structures_) {
+        if (s.owner == 0 || !is_civic_building(config_.structures->types()[size_t(s.type)])) continue;
+        if (const City* c = civic_city(s); c != nullptr && c->id == city.id) out.push_back(&s);
+    }
+    std::sort(out.begin(), out.end(), [](const PlacedStructure* a, const PlacedStructure* b) { return a->id < b->id; });
+    return out;
+}
+
+std::string GameServer::civic_problem(const PlacedStructure& s) const {
+    if (!config_.structures || s.owner == 0) return {};
+    const StructureType& t = config_.structures->types()[size_t(s.type)];
+    if (!is_civic_building(t)) return {};
+    const CityRules& rules = *city_rules_;
+    const City* city = civic_city(s);
+    if (city == nullptr) return "it stands in no city";
+    if (city->deadline != 0) return std::format("{} doesn't stand yet", city->name);
+    if (s.owner != city->mayor) return std::format("it isn't {}'s mayor's", city->name);
+    if (!in_city(rules, *city, s.placement.position)) {
+        return std::format("it's outside {}'s limits ({:.0f} m round its hall)", city->name, rules.radius(city->rank));
+    }
+    if (city->rank < t.city_rank) {
+        return std::format("{} must be a {} to keep a {}", city->name, rules.rank_name(t.city_rank), civic_word(t));
+    }
+    // Over its limit (a rank lost: fewer gardens): the latest beyond it.
+    const bool garden = t.function == "garden";
+    const int limit = garden ? rules.gardens(city->rank) : rules.civic_limit;
+    int before = 0;
+    for (const PlacedStructure* o : civic_buildings(*city)) {
+        if (o->id >= s.id) break;
+        if (config_.structures->types()[size_t(o->type)].function == t.function) ++before;
+    }
+    if (before >= limit) {
+        return garden ? std::format("a {} keeps {} garden{}", rules.rank_name(city->rank), limit, limit == 1 ? "" : "s")
+                      : std::format("{} has a {} already", city->name, civic_word(t));
+    }
+    return {};
+}
+
+std::string GameServer::civic_placement_problem(const Client& client, const StructureType& t,
+                                                const Placement& placement) {
+    const CityRules& rules = *city_rules_;
+    const City* city = nullptr;
+    for (const City& c : cities_) {
+        if (c.mayor == client.character && client.character != 0) city = &c;
+    }
+    if (city == nullptr) return "only a city's mayor puts that up, within its limits";
+    if (city->deadline != 0) return std::format("{} must stand first (its first citizens)", city->name);
+    if (!in_city(rules, *city, placement.position)) {
+        return std::format("put it up within {}'s limits ({:.0f} m round its hall)", city->name, rules.radius(city->rank));
+    }
+    if (city->rank < t.city_rank) {
+        return std::format("{} must be a {} first", city->name, rules.rank_name(t.city_rank));
+    }
+    const bool garden = t.function == "garden";
+    const int limit = garden ? rules.gardens(city->rank) : rules.civic_limit;
+    int has = 0;
+    for (const PlacedStructure* o : civic_buildings(*city)) {
+        if (config_.structures->types()[size_t(o->type)].function == t.function) ++has;
+    }
+    if (has >= limit) {
+        return garden ? std::format("a {} keeps {} garden{}", rules.rank_name(city->rank), limit, limit == 1 ? "" : "s")
+                      : std::format("{} has a {} already", city->name, civic_word(t));
+    }
+    return {};
+}
+
+void GameServer::civic_placed(Client& client, const PlacedStructure& building) {
+    const City* city = civic_city(building);
+    if (city == nullptr || store_ == nullptr || client.character == 0) return;
+    const StructureType& t = config_.structures->types()[size_t(building.type)];
+    // One award per city and building (gardens counted): kept with the mayor.
+    int count = 0;
+    for (const PlacedStructure* o : civic_buildings(*city)) {
+        if (config_.structures->types()[size_t(o->type)].function == t.function) ++count;
+    }
+    const std::string key = std::format("{}:{}{}", city->id, t.function, t.function == "garden" ? std::to_string(count) : "");
+    std::string done = store_->get_extra(client.character, "civic_xp");
+    if (("," + done + ",").find("," + key + ",") != std::string::npos) return;
+    store_->set_extra(client.character, "civic_xp", done.empty() ? key : done + "," + key);
+    earn_profession_xp(client, "politician", city_civic_xp);
+}
+
+void GameServer::refresh_city_services() {
+    std::vector<net::Vendor> services;
+    std::vector<std::pair<std::string, Vec3>> venues;
+    if (config_.structures) {
+        for (const PlacedStructure& s : structures_) {
+            if (s.owner == 0 || s.state != StructureState::standing) continue;
+            const StructureType& t = config_.structures->types()[size_t(s.type)];
+            if (!is_civic_building(t)) continue;
+            const CivicService svc = civic_service(t.function);
+            const bool venue = civic_venue(t.function);
+            if (svc.kind.empty() && !venue) continue;
+            if (!civic_problem(s).empty()) continue;
+            const City* city = civic_city(s);
+            const auto [at, reach] = civic_spot(t, s);
+            if (venue) venues.emplace_back(city->name + (t.function == "theater" ? " Theater" : " Cantina"), at);
+            if (svc.kind.empty() || services.size() >= net::max_city_services) continue;
+            net::Vendor v;
+            v.kind = svc.kind;
+            v.name = city->name + " " + svc.name;
+            v.position = at;
+            v.radius = reach;
+            // (A shuttle stop's Detail is its town's name, as a town's; a
+            // cantina's table, where it is.)
+            if (svc.kind == "travel") v.detail = city->name;
+            if (svc.kind == "gambling") v.detail = city->name + " Cantina";
+            services.push_back(std::move(v));
+        }
+    }
+    civic_venues_ = std::move(venues);
+    if (services == civic_services_) return;
+    civic_services_ = std::move(services);
+    vendors_.resize(town_vendors_);
+    vendors_.insert(vendors_.end(), civic_services_.begin(), civic_services_.end());
+    ++structures_rev_;  // (sent with the structures)
+    for (Client& c : clients_) c.structures_sync_tick = 0;
+}
+
+void GameServer::check_city_warnings(City& city, int64_t now, bool pack, const std::vector<uint64_t>& before,
+                                     std::vector<std::pair<uint64_t, std::string>>& pack_list) {
+    const CityRules& rules = *city_rules_;
+    std::vector<std::pair<const PlacedStructure*, std::string>> unsupported;
+    for (const PlacedStructure* s : civic_buildings(city)) {
+        if (std::string why = civic_problem(*s); !why.empty()) unsupported.emplace_back(s, std::move(why));
+    }
+    if (unsupported.empty()) {
+        if (city.warned_at != 0) {
+            city.warned_at = 0;
+            save_city(city);
+            tell_character(city.mayor, std::format("{} supports all its civic buildings again.", city.name));
+        }
+        return;
+    }
+    // A warning's time past: those unsupported before (and still) go; any
+    // newly unsupported are warned of afresh.
+    if (city.warned_at != 0 && pack && now - city.warned_at >= rules.warning_seconds) {
+        std::vector<std::pair<const PlacedStructure*, std::string>> fresh;
+        for (auto& [s, why] : unsupported) {
+            if (std::find(before.begin(), before.end(), s->id) != before.end()) {
+                pack_list.emplace_back(s->id, why);
+            } else {
+                fresh.emplace_back(s, std::move(why));
+            }
+        }
+        unsupported = std::move(fresh);
+        city.warned_at = 0;
+        save_city(city);
+        if (unsupported.empty()) return;
+    }
+    if (city.warned_at != 0) return;
+    city.warned_at = now;
+    save_city(city);
+    std::string list;
+    for (const auto& [s, why] : unsupported) {
+        if (!list.empty()) list += "; ";
+        list += std::format("its {} ({})", civic_word(config_.structures->types()[size_t(s->type)]), why);
+    }
+    const double days = double(rules.warning_seconds) / 86400;
+    say(std::format("city {} ({}) warned: {}", city.id, city.name, list));
+    tell_character(city.mayor, std::format("{} no longer supports {}. In {:.0f} day{} they're packed up, their "
+                                           "deeds back to you, unless it supports them again.",
+                                           city.name, list, days, days == 1 ? "" : "s"));
 }
 
 City* GameServer::city_of_hall(uint64_t hall) {
@@ -196,6 +444,7 @@ void GameServer::found_city(Client& client, const PlacedStructure& hall) {
 void GameServer::update_cities(int64_t now, bool pack) {
     const CityRules& rules = *city_rules_;
     std::vector<uint64_t> dissolve;
+    std::vector<std::pair<uint64_t, std::string>> pack_list;  // civic buildings: id, why
     for (City& c : cities_) {
         const int citizens = int(city_citizens(c).size());
         if (c.deadline != 0) {
@@ -212,6 +461,13 @@ void GameServer::update_cities(int64_t now, bool pack) {
                 dissolve.push_back(c.hall);
             }
             continue;
+        }
+        // What it didn't support before this week's rank (a warning's time
+        // past, what it still doesn't after is packed up; a rank regained in
+        // time keeps them; a loss now warns of more).
+        std::vector<uint64_t> before;
+        for (const PlacedStructure* s : civic_buildings(c)) {
+            if (!civic_problem(*s).empty()) before.push_back(s->id);
         }
         // A rank a week, at most, as its citizens allow (weeks missed while
         // the server was down are each one update).
@@ -231,15 +487,28 @@ void GameServer::update_cities(int64_t now, bool pack) {
             if (up) earn_xp_anywhere(c.mayor, "politician", city_rank_xp * next);
         }
         if (changed) save_city(c);
+        check_city_warnings(c, now, pack, before, pack_list);
+    }
+    // Civic buildings whose city is gone (its hall went while the server was down).
+    if (pack && config_.structures) {
+        for (const PlacedStructure& s : structures_) {
+            if (s.owner == 0 || !is_civic_building(config_.structures->types()[size_t(s.type)])) continue;
+            if (civic_city(s) == nullptr) pack_list.emplace_back(s.id, "its city is no more");
+        }
     }
     for (const uint64_t hall : dissolve) pack_up(hall, "its city didn't gain its first citizens in time");
+    for (const auto& [id, why] : pack_list) pack_up(id, why);
+    refresh_city_services();
 }
 
 void GameServer::dissolve_city(uint64_t hall, const std::string& why) {
     const auto it = std::find_if(cities_.begin(), cities_.end(), [&](const City& c) { return c.hall == hall; });
     if (it == cities_.end()) return;
     const City gone = *it;
-    cities_.erase(it);
+    // Its civic buildings go with it, their deeds back to its mayor.
+    std::vector<uint64_t> civic;
+    for (const PlacedStructure* s : civic_buildings(gone)) civic.push_back(s->id);
+    cities_.erase(std::find_if(cities_.begin(), cities_.end(), [&](const City& c) { return c.hall == hall; }));
     if (StructureStore* store = structure_store()) {
         try {
             store->remove_city(gone.id);
@@ -249,14 +518,32 @@ void GameServer::dissolve_city(uint64_t hall, const std::string& why) {
     }
     say(std::format("city {} ({}) is no more: its hall was packed up ({})", gone.id, gone.name, why));
     tell_character(gone.mayor, std::format("{} is no more: its hall was packed up ({}).", gone.name, why));
+    for (const uint64_t id : civic) pack_up(id, std::format("its city, {}, is no more", gone.name));
+    refresh_city_services();
 }
 
 void GameServer::city_detail(net::StructureDetail& d, const PlacedStructure& s, const Client& client) const {
-    if (const City* in = city_at(s.placement.position)) d.city = in->name;
-    const City* city = city_of_hall(s.id);
-    if (city == nullptr) return;
     const CityRules& rules = *city_rules_;
     const int64_t now = unix_now();
+    if (const City* in = city_at(s.placement.position)) d.city = in->name;
+    // A civic building's: what it does, or why not.
+    if (config_.structures && s.owner != 0 && is_civic_building(config_.structures->types()[size_t(s.type)])) {
+        const City* home = civic_city(s);
+        const std::string why = civic_problem(s);
+        if (!why.empty()) {
+            d.civic_note = "Not working: " + why + ".";
+            if (home != nullptr && home->warned_at != 0) {
+                const int64_t left = std::max<int64_t>(0, home->warned_at + rules.warning_seconds - now);
+                d.civic_note += std::format(" Packed up in {} unless the city supports it again.",
+                                            left >= 86400 ? std::format("{} day{}", left / 86400, left / 86400 == 1 ? "" : "s")
+                                                          : std::format("{} hour{}", left / 3600, left / 3600 == 1 ? "" : "s"));
+            }
+        } else if (home != nullptr) {
+            d.civic_note = civic_does(config_.structures->types()[size_t(s.type)].function, home->name);
+        }
+    }
+    const City* city = city_of_hall(s.id);
+    if (city == nullptr) return;
     d.city = city->name;
     d.is_city_hall = true;
     net::StructureDetail::CityHall& h = d.city_hall;
@@ -277,6 +564,14 @@ void GameServer::city_detail(net::StructureDetail& d, const PlacedStructure& s, 
     else h.update_in = uint32_t(std::clamp<int64_t>(city->ranked_at + rules.update_seconds - now, 0, UINT32_MAX));
     if (citizens.size() > net::max_city_citizen_names) citizens.resize(net::max_city_citizen_names);
     h.citizen_names = std::move(citizens);
+    for (const PlacedStructure* b : civic_buildings(*city)) {
+        if (h.civic.size() >= net::max_city_civic) break;
+        const StructureType& t = config_.structures->types()[size_t(b->type)];
+        h.civic.push_back({b->name.empty() ? t.name : b->name, civic_problem(*b)});
+    }
+    if (city->warned_at != 0) {
+        h.warning_in = uint32_t(std::clamp<int64_t>(city->warned_at + rules.warning_seconds - now, 0, UINT32_MAX));
+    }
 }
 
 std::string GameServer::city_rename(const Client& client, const PlacedStructure& hall, const std::string& text,

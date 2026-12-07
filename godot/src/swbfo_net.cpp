@@ -1061,6 +1061,7 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
         e["output_capacity"] = int64_t(s.output_capacity);
         // H8: the city it stands in, and a city hall's city.
         e["city"] = godot::String::utf8(s.city.c_str());
+        e["civic_note"] = godot::String::utf8(s.civic_note.c_str());  // H8b: a civic building's job, or why not
         e["is_city_hall"] = s.is_city_hall;
         if (s.is_city_hall) {
             const auto& h = s.city_hall;
@@ -1077,6 +1078,17 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
             c["deadline_in"] = int64_t(h.deadline_in);
             c["update_in"] = int64_t(h.update_in);
             c["citizen_names"] = names(h.citizen_names);
+            // H8b: its civic buildings ({name, problem: "" if supported}), and
+            // seconds until the unsupported are packed up (0: none warned of).
+            godot::Array civic;
+            for (const auto& b : h.civic) {
+                godot::Dictionary cb;
+                cb["name"] = godot::String::utf8(b.name.c_str());
+                cb["problem"] = godot::String::utf8(b.problem.c_str());
+                civic.append(cb);
+            }
+            c["civic"] = civic;
+            c["warning_in"] = int64_t(h.warning_in);
             e["city_hall"] = c;
         }
         structures.append(e);

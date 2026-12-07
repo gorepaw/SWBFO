@@ -761,10 +761,10 @@ void test_real_data() {
     catalog.load("game/items/swg_catalog.ini");
     for (const StructureType& t : book.types()) {
         const ItemDef* deed = catalog.find("deed_" + t.id);
-        // Of the civic types, city halls only (H8a); the rest with H8b.
-        if (t.kind == StructureKind::civic && t.function != "city_hall") {
-            CHECK(deed == nullptr);
-            continue;
+        // (Civic types too: city halls from H8a, the rest from H8b, each doing a job.)
+        if (t.kind == StructureKind::civic) {
+            CHECK(t.function == "city_hall" || t.function == "garden" || t.function == "theater" ||
+                  !civic_service(t.function).kind.empty());
         }
         if (deed == nullptr || deed->deed != t.id) std::printf("no deed: %s\n", t.id.c_str());
         CHECK(deed != nullptr && deed->kind == ItemKind::deed && deed->deed == t.id);

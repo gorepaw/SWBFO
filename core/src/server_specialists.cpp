@@ -2452,6 +2452,7 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
         std::vector<std::pair<std::string, Vec3>> venues;
         for (const net::Vendor& v : vendors_) venues.emplace_back(v.name, v.position);
         for (const net::QuestNpc& q : quest_npcs_) venues.emplace_back(q.name, q.position);
+        venues.insert(venues.end(), civic_venues_.begin(), civic_venues_.end());  // (cities' cantinas, theaters: H8b)
         std::sort(venues.begin(), venues.end(), [&](const auto& a, const auto& b) {
             return flat_distance(a.second, at) < flat_distance(b.second, at);
         });

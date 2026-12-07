@@ -1888,6 +1888,16 @@ struct Encoder {
             out.put(uint8_t(e.locked));
             out.put(e.decor_rev);
         }
+        const size_t services = std::min(m.services.size(), max_city_services);
+        out.put(uint8_t(services));
+        for (size_t i = 0; i < services; ++i) {
+            const Vendor& v = m.services[i];
+            out.put_string(v.name);
+            out.put_string(v.kind);
+            put_vec3(out, v.position);
+            out.put(v.radius);
+            out.put_string(v.detail);
+        }
     }
     void operator()(const StructureAck& m) {
         out.put(uint8_t(Type::structure_ack));
@@ -2001,6 +2011,7 @@ struct Encoder {
             }
             out.put(d.output_capacity);
             out.put_string(d.city);
+            out.put_string(d.civic_note);
             out.put(uint8_t(d.is_city_hall));
             if (d.is_city_hall) {
                 const StructureDetail::CityHall& c = d.city_hall;
@@ -2018,6 +2029,13 @@ struct Encoder {
                 const size_t citizens = std::min(c.citizen_names.size(), max_city_citizen_names);
                 out.put(uint8_t(citizens));
                 for (size_t k = 0; k < citizens; ++k) out.put_string(c.citizen_names[k]);
+                const size_t civic = std::min(c.civic.size(), max_city_civic);
+                out.put(uint8_t(civic));
+                for (size_t k = 0; k < civic; ++k) {
+                    out.put_string(c.civic[k].name);
+                    out.put_string(c.civic[k].problem);
+                }
+                out.put(c.warning_in);
             }
         }
         out.put(uint8_t(m.at_network));
@@ -3135,6 +3153,16 @@ Message decode(std::span<const uint8_t> packet) {
             e.decor_rev = in.get<uint16_t>();
             m.structures.push_back(std::move(e));
         }
+        const size_t services = in.get<uint8_t>();
+        for (size_t i = 0; i < services; ++i) {
+            Vendor v;
+            v.name = in.get_string();
+            v.kind = in.get_string();
+            v.position = get_vec3(in);
+            v.radius = in.get<double>();
+            v.detail = in.get_string();
+            m.services.push_back(std::move(v));
+        }
         message = std::move(m);
         break;
     }
@@ -3265,6 +3293,7 @@ Message decode(std::span<const uint8_t> packet) {
             }
             d.output_capacity = in.get<uint16_t>();
             d.city = in.get_string();
+            d.civic_note = in.get_string();
             d.is_city_hall = in.get<uint8_t>() != 0;
             if (d.is_city_hall) {
                 StructureDetail::CityHall& c = d.city_hall;
@@ -3282,6 +3311,15 @@ Message decode(std::span<const uint8_t> packet) {
                 const size_t citizens = in.get<uint8_t>();
                 if (citizens > max_city_citizen_names) throw PacketError("too many citizen names");
                 for (size_t k = 0; k < citizens; ++k) c.citizen_names.push_back(in.get_string());
+                const size_t civic = in.get<uint8_t>();
+                if (civic > max_city_civic) throw PacketError("too many civic buildings");
+                for (size_t k = 0; k < civic; ++k) {
+                    StructureDetail::CityHall::Civic b;
+                    b.name = in.get_string();
+                    b.problem = in.get_string();
+                    c.civic.push_back(std::move(b));
+                }
+                c.warning_in = in.get<uint32_t>();
             }
             m.structures.push_back(std::move(d));
         }

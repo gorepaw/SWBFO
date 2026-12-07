@@ -1,7 +1,7 @@
 """Writes game/items/deeds.ini: a deed item for every player structure type
 in game/structures/structures.ini that a character places (docs/HOUSING.md,
-Deeds and placement). Of the civic types, city halls only (a Politician's,
-founding a city: H8a); the rest come with H8b.
+Deeds and placement), civic ones included: a Politician's city hall founds
+a city (H8a); its mayor puts up the rest within its limits (H8b).
 
 Run from the repo root after structures.ini changes:
 
@@ -25,6 +25,10 @@ KIND_WORD = {
     "generator": "generator",
     "factory": "factory",
 }
+
+
+# A civic type's CityRank, as cities.ini names it.
+RANK_WORD = {1: "Outpost", 2: "Village", 3: "Township", 4: "City", 5: "Metropolis"}
 
 
 def sections(text):
@@ -53,8 +57,8 @@ def main():
         "; don't edit by hand. Read with the item catalog (swg_catalog.ini's",
         "; [include]). Each [item] is a deed (Kind = deed): used, its owner places",
         "; the structure it names (Deed) on open ground, taking its lots of their 10.",
-        "; Redeeding a standing structure gives the deed back. Of the civic deeds,",
-        "; city halls only (H8a: a Politician founds a city); the rest come with H8b.",
+        "; Redeeding a standing structure gives the deed back. Civic deeds: a city",
+        "; hall founds a city (H8a), its mayor puts up the rest (H8b); none takes lots.",
         "; Architects craft them; admins hand them out too (/deed).",
         "",
     ]
@@ -74,6 +78,27 @@ def main():
                 "Kind = deed",
                 f"Deed = {s['Id']}",
                 "SellValue = 250",
+                "",
+            ]
+            count += 1
+            continue
+        if kind == "civic":
+            # A city's other buildings (H8b): its mayor's, within its limits.
+            name = s.get("Name", s["Id"])
+            rank = int(float(s.get("CityRank", "1")))
+            rank_word = RANK_WORD.get(rank, "Outpost")
+            garden = s.get("Function") == "garden"
+            what = "a garden" if garden else "a civic building"
+            out += [
+                "[item]",
+                f"Id = deed_{s['Id']}",
+                f"Name = Deed: {name}",
+                f"Description = The deed to {what} ({name}): a city's mayor puts it up within its limits, "
+                f"once the city is {'an' if rank_word[0] in 'AEIOU' else 'a'} {rank_word} or more. "
+                "The city keeps it; it takes none of your lots.",
+                "Kind = deed",
+                f"Deed = {s['Id']}",
+                f"SellValue = {25 if garden else 150}",
                 "",
             ]
             count += 1

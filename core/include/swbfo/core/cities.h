@@ -14,7 +14,8 @@ namespace swbfo::core {
 
 // Player cities (docs/HOUSING.md, Part 6; H8a): founded by a Politician's
 // city hall, grown by citizens (characters whose declared residence stands
-// within the limits), ranked once a week.
+// within the limits), ranked once a week. Its mayor puts up the civic
+// buildings its rank allows (H8b), each doing its job.
 
 // A rank's needs and reach (game/structures/cities.ini's [rank]s, Galaxies'
 // numbers for a full server).
@@ -22,13 +23,14 @@ struct CityRank {
     std::string name;   // Outpost, Village, Township, City, Metropolis
     int citizens = 0;   // to reach it (before CitizenScale)
     double radius = 0;  // meters from its city hall
+    int gardens = 0;    // gardens it keeps (H8b)
 };
 
 // game/structures/cities.ini. The defaults are its values, so a server
 // without the file still has cities.
 struct CityRules {
-    std::vector<CityRank> ranks{{"Outpost", 10, 150}, {"Village", 20, 200}, {"Township", 35, 300},
-                                {"City", 55, 400}, {"Metropolis", 85, 450}};
+    std::vector<CityRank> ranks{{"Outpost", 10, 150, 2}, {"Village", 20, 200, 4}, {"Township", 35, 300, 6},
+                                {"City", 55, 400, 8}, {"Metropolis", 85, 450, 10}};
     // Every rank's citizens are multiplied by this (rounded up): 0.3 for the
     // alpha (3, 6, 11, 17, 26).
     double citizen_scale = 0.3;
@@ -40,6 +42,11 @@ struct CityRules {
     double town_distance = 1000;
     // Seconds between a city's rank updates (a week).
     int64_t update_seconds = 7 * 86400;
+    // H8b: how many of each civic building (but gardens: by rank) a city
+    // keeps; and the warning its mayor has, once it no longer supports one
+    // (a rank lost), before it's packed up.
+    int civic_limit = 1;
+    int64_t warning_seconds = 7 * 86400;
 
     // Throws std::runtime_error on a malformed file.
     void load(const std::filesystem::path& file);
@@ -52,6 +59,8 @@ struct CityRules {
     double radius(int rank) const;
     double max_radius() const { return radius(max_rank()); }
     std::string rank_name(int rank) const;
+    // Gardens a rank keeps (0 below the first).
+    int gardens(int rank) const;
 };
 
 // The rules for a file, loaded once and shared while anyone holds them (as
@@ -74,6 +83,10 @@ struct City {
     int64_t deadline = 0;
     int64_t ranked_at = 0;     // unix seconds: its last rank update (founded_at at first)
     std::string faction;       // (the open-world Civil War, later; unused)
+    // H8b: unix seconds its mayor was warned that it no longer supports some
+    // of its civic buildings (0: it supports them all). A warning's time
+    // past, those still unsupported are packed up.
+    int64_t warned_at = 0;
 
     friend bool operator==(const City&, const City&) = default;
 };
@@ -84,6 +97,20 @@ struct City {
 inline constexpr int64_t city_citizen_xp = 50;
 inline constexpr int64_t city_founded_xp = 250;
 inline constexpr int64_t city_rank_xp = 250;
+inline constexpr int64_t city_civic_xp = 100;  // each civic building put up (H8b)
+
+// What a civic building does (StructureType::function, H8b), as a service
+// point (net::Vendor) its city's people use: its kind ("bank", "cloning",
+// "clinic", "travel", "garage", "gambling"; "" for none: a city hall's is
+// its terminal, a theater's its stage, a garden is looked at), and what the
+// point is called in a city (its name's "<city> " first).
+struct CivicService {
+    std::string kind;
+    std::string name;
+};
+CivicService civic_service(std::string_view function);
+// Whether its function is an entertainer's venue (gigs: cantinas, theaters).
+bool civic_venue(std::string_view function);
 
 // The highest rank `citizens` support (0: fewer than the first's).
 int supported_rank(const CityRules& rules, int citizens);

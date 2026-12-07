@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a done, not yet released; H8b next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a and H8b done, not yet released; H8c next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -352,7 +352,7 @@ Galaxies' rules come from `string/en/city/city.stf` unless a source is given. Nu
 | 5 Metropolis | 85 | 450 m | |
 
 - These are Galaxies' numbers for a full server. **Proposal**: keep them in a data file with a `CitizenScale` multiplier, and run the alpha at 0.3 (3, 6, 11, 17, 26).
-- **Demotion**: a structure the new rank can't support gets a week's warning and is then removed (`structure_invalid_body`, `structure_destroyed_body`), as is anything outside a reduced radius (`structure_destroyed_radius_body`). We pack up rather than destroy: civic deeds go back to the mayor, players' structures to their owners.
+- **Demotion**: a structure the new rank can't support gets a week's warning and is then removed (`structure_invalid_body`, `structure_destroyed_body`), as is anything outside a reduced radius (`structure_destroyed_radius_body`). We pack up rather than destroy, and only civic buildings (their deeds back to the mayor). Players' houses outside the smaller limits stay where they are: their owners are no longer citizens (H8b's call).
 
 ### Civic structures
 
@@ -719,6 +719,68 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
   - **Left for later:**
     - The other civic structures, and demotion's consequences (H8b).
     - What becomes of a standing city whose citizens fall below an Outpost's: it stays an Outpost for now.
+- **H8b done: civic structures.**
+  - **Rules** (`cities.ini`):
+    - `CivicLimit` 1: one of each civic building a city.
+    - Gardens by rank (`[rank] Gardens`, a proposal): 2, 4, 6, 8 and 10.
+    - `WarningDays` 7.
+  - **Putting one up** (`civic_placement_problem`): a civic deed is placed under the usual rules, plus:
+    - Its placer must be the mayor of a city on the planet that stands (its first citizens come).
+    - It goes up within the city's present limits.
+    - The city's rank is at least the type's `CityRank`: a Village for a bank, cantina or garage; a Township for a cloning facility or medical center; a City for a shuttleport or theater; an Outpost for small gardens (medium: Village; large: Township).
+    - Not past the limit.
+    - The mayor owns it; it takes no lots. Its upkeep is its own pool until H8c. It can't be given away.
+    - The mayor earns 100 Politician experience the first time for each kind in a city (and each garden past the count before). Putting one up again earns nothing.
+  - **Its city** (`civic_city`): the nearest hall within the largest limits (cities' limits never meet).
+    - **Supported** (`civic_problem`): its city stands, it's the mayor's, within the limits, the rank is high enough, and it's not over the limit (the latest go first when a rank's limit drops).
+  - **What each does** (`civic_service`), standing and supported, as a service point named for its city:
+    - Bank: a bank terminal ("Dune Sea Haven Bank").
+    - Cloning facility: a cloning terminal (bind there).
+    - Medical center: a clinic (patch-ups).
+    - Shuttleport: a shuttle stop on the planet's network, its Detail the city's name (the travel screen, the map's towns and the location label take it).
+    - Garage: a vehicle shop, as a town's.
+    - Cantina: a Sabacc table ("<city> Sabacc Table"), and a stage for gigs.
+    - Theater: a stage for gigs. Entertainer terminals offer gigs at a city's cantina and theater.
+    - Gardens: looked at.
+    - City hall: its terminal (H8a).
+    - **Where:** in a building, the middle of its largest room's floor (reaching 3 to 8 m); else (the bank kiosk, the garage, the shuttle pad) the middle of its ground, reaching most of it.
+  - **Sent** (`refresh_city_services`, each second): `GameServer::vendors()` is the towns' then the cities'.
+    - Welcome carries the towns' only; `StructureSync::services` carries the cities' (at most 255).
+    - `GameClient::vendors()` puts them back together, so every screen that reads vendors uses them unchanged.
+  - **Demotion** (`check_city_warnings`, each update):
+    - Once the city no longer supports one of its buildings, its mayor is told which and why, and it stops working.
+    - A week later, the next update packs up those still unsupported once the week's rank is applied, deeds back to the mayor. A rank regained in time keeps them.
+    - Newly unsupported ones are warned of afresh.
+    - A city's end packs up all its civic buildings. Any left without a city (its hall gone while the server was down) go at the next sweep.
+  - **Deeds and blueprints:**
+    - `make_deeds.py` writes every civic deed: 132 in all.
+    - Architect families: a Village's buildings at level 45, a Township's at 55, a City's at 65; gardens at 20, 30 and 40.
+    - Blueprints at the capitals' quartermasters: a Village's at Honored for 8,000; a Township's (12,000) and a City's (16,000) at Revered.
+    - Small gardens anyone makes. Each style's medium and large gardens are one blueprint set (Friendly, 3,000) at its planet's town.
+    - `/deed` hands out any of them.
+  - **Protocol** (still 106: H8a isn't released):
+    - `StructureSync::services`.
+    - `StructureDetail::civic_note`: what a civic building does, or "Not working: <why>." and when it's packed up.
+    - `CityHall::civic` (each building and its problem) and `warning_in`.
+  - **Client** (`structure_screen.gd`):
+    - A civic building's terminal says what it does, or in red why not.
+    - The City page lists the civic buildings and those no longer supported, with the time left. It tells a mayor with none how to put them up.
+  - **Store:** `cities.warned_at`, added where it isn't yet.
+  - **Tests:**
+    - `city_test`: the rules, the store's `warned_at`, the wire (services, notes, civic lists).
+    - `test_civic`, a session:
+      - Refused: before her city stands; a non-mayor; a third garden at an Outpost; a bank before a Village, past the limits, or a second; a shuttleport before a City.
+      - Her bank and cantina go up and their services reach her client. The Sabacc table stands in the cantina's room, and Ann banks credits at the city's bank. Giving one away is refused.
+      - A rank lost warns and stops them; Cy back in time keeps them; lost again, a week later they're packed up, deeds back.
+      - The hall redeeded packs up the gardens.
+    - `crafting_test`: small gardens are basic.
+    - `structures_test`: every civic type has a deed and a job.
+    - `city_page_test.gd`: the Village page's civic list and warning, and a cantina that isn't working.
+  - **Left for later:**
+    - The travel fee (H8c), and the treasury paying civic upkeep (H8c).
+    - A garage's vehicle terminal, calling and swapping speeders (waits for vehicles to wear).
+    - Mission and war terminals at a Village and Township: they need mission terminals that come and go on a live server (the client's list is by index).
+    - Where each building's service point stands, to check in play (`civic_spot`).
 
 | Phase | Builds | Done when |
 |---|---|---|

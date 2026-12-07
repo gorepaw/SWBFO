@@ -635,6 +635,8 @@ void GameServer::set_npc_hidden(uint32_t entity, bool hidden) {
 
 void GameServer::set_vendors(std::vector<net::Vendor> vendors) {
     vendors_ = std::move(vendors);
+    town_vendors_ = vendors_.size();
+    vendors_.insert(vendors_.end(), civic_services_.begin(), civic_services_.end());
 }
 
 void GameServer::award_credits(uint32_t entity, int64_t credits) {
@@ -952,7 +954,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         }
         // Also answers a repeated Hello whose Welcome was lost.
         send(from, net::Welcome{client->entity, config_.tick_rate, tick_, client->character, recruiters_, factions_,
-                                looks_, quartermasters_, vendors_, quest_npcs_, mission_terminals_, workbenches_});
+                                looks_, quartermasters_,
+                                std::vector<net::Vendor>(vendors_.begin(), vendors_.begin() + std::ptrdiff_t(town_vendors_)),
+                                quest_npcs_, mission_terminals_, workbenches_});
     }
     if (client == nullptr) {
         return;  // not connected: ignore everything but Hello

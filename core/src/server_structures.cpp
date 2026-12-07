@@ -180,9 +180,10 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
     const int type = book.index_of(def->deed);
     if (type < 0) return "that deed's structure isn't known here";
     const StructureType& t = book.types()[size_t(type)];
-    // A city hall founds a city (H8a); the other civic buildings come with H8b.
-    const bool hall = t.kind == StructureKind::civic && t.function == "city_hall";
-    if (t.kind == StructureKind::civic && !hall) return "a city puts that up";
+    // A city hall founds a city (H8a); its mayor puts up the other civic
+    // buildings (H8b).
+    const bool civic = t.kind == StructureKind::civic;
+    const bool hall = civic && t.function == "city_hall";
     if (client.life != Life::alive) return "not while you're down";
     const Vec3 me = client.state.position;
     if (std::hypot(at.x - me.x, at.z - me.z) > place_reach) return "too far from you";
@@ -198,6 +199,8 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
     }
     if (hall) {
         if (std::string why = city_founding_problem(client, placement); !why.empty()) return why;
+    } else if (civic) {
+        if (std::string why = civic_placement_problem(client, t, placement); !why.empty()) return why;
     }
     if (check_only) return {};
 
@@ -236,9 +239,17 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
     client.last_sync_tick = 0;
     say(std::format("{} placed structure {} ({}) at {:.1f} {:.1f} {:.1f}", client.name, placed.id, t.id,
                     placement.position.x, placement.position.y, placement.position.z));
-    notify(client.entity, std::format("Your {} is going up: {} lot{} of your {} used", t.name, used + t.lots,
-                                      used + t.lots == 1 ? "" : "s", character_lots));
-    if (hall) found_city(client, placed);
+    if (civic) {
+        notify(client.entity, std::format("Your {} is going up (it takes none of your lots)", t.name));
+    } else {
+        notify(client.entity, std::format("Your {} is going up: {} lot{} of your {} used", t.name, used + t.lots,
+                                          used + t.lots == 1 ? "" : "s", character_lots));
+    }
+    if (hall) {
+        found_city(client, placed);
+    } else if (civic) {
+        civic_placed(client, structures_.back());
+    }
     return {};
 }
 
@@ -362,6 +373,7 @@ void GameServer::update_structures() {
         structures_swept_at_ = now;
         sweep_structures(now);
     }
+    refresh_city_services();  // (H8b: a civic building finished, condemned or repaired; a city's rank)
 }
 
 void GameServer::sweep_structures(int64_t now) {
@@ -695,6 +707,8 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         return list_edit(s.hoppers, request.action == A::hopper_add, "Hopper");
     case A::transfer: {
         if (!owner) return refuse("Only its owner may give it away.");
+        // (A city's are its mayor's while they're mayor: H8b.)
+        if (t.kind == StructureKind::civic) return refuse("A city's buildings stay with its mayor.");
         const auto character = known();
         if (!character) return refuse(std::format("Nobody is called \"{}\".", who));
         if (character->id == s.owner) return refuse("It's yours already.");
@@ -832,6 +846,7 @@ void GameServer::send_structure_sync(Client& client) {
             e.decor_rev = decor_rev(s.id);
             sync.structures.push_back(std::move(e));
         }
+        sync.services = civic_services_;
     }
     link_.send(client.endpoint, net::encode(sync));
     client.structures_sync_tick = tick_;
@@ -888,7 +903,6 @@ void GameServer::structure_command(Client& client, const ChatCommand& command) {
     const bool deeds = command.kind == ChatCommand::Kind::deed;
     std::vector<const StructureType*> matches;
     for (const StructureType& t : book.types()) {
-        if (deeds && t.kind == StructureKind::civic && t.function != "city_hall") continue;
         if (t.id == word) {
             matches = {&t};
             break;
