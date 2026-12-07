@@ -12,6 +12,7 @@
 
 #include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/resources.h"
 
 namespace swbfo::core {
 
@@ -19,32 +20,6 @@ namespace swbfo::core {
 // Plain-English resource categories & stats, 1-step schematics with optional
 // enhancement slots, visible experimentation odds, Recipe Presets, Material
 // Vault stacks, Hub Work Orders, and Salvaging.
-
-enum class ResourceCategory : uint8_t { mineral, chemical, gas, flora, water, organic, salvage };
-inline constexpr size_t resource_category_count = 7;
-
-enum class ResourceStat : uint8_t { quality, conductivity, toughness, malleability, purity };
-inline constexpr size_t resource_stat_count = 5;
-
-std::optional<ResourceCategory> resource_category_from_name(std::string_view name);
-std::string_view resource_category_name(ResourceCategory category);
-std::string_view resource_category_label(ResourceCategory category);
-
-std::optional<ResourceStat> resource_stat_from_name(std::string_view name);
-std::string_view resource_stat_name(ResourceStat stat);
-std::string_view resource_stat_label(ResourceStat stat);
-
-struct ResourceDef {
-    std::string id;
-    std::string name;
-    ResourceCategory category = ResourceCategory::mineral;
-    std::string profession = "surveying";  // surveying | foraging | salvaging
-    std::array<int, resource_stat_count> stats{};  // 0..1000
-    uint32_t seed = 1;
-    double peak_x = 0.0;  // game space
-    double peak_z = 0.0;  // game space
-    double radius = 350.0;
-};
 
 struct MaterialStack {
     std::string resource_id;
@@ -143,17 +118,6 @@ struct CraftPreview {
     ExperimentOdds odds;
 };
 
-struct ScanResult {
-    std::string best_resource_id;
-    std::string best_resource_name;
-    double concentration = 0.0;
-    double peak_x = 0.0;
-    double peak_z = 0.0;
-    int grid_n = 0;
-    double step = 0.0;
-    std::vector<float> grid;  // row-major grid_n x grid_n concentration values in 0..1
-};
-
 enum class AutoFillMode : uint8_t { best_quality, best_stat, cheapest };
 
 class CraftingBook {
@@ -164,17 +128,30 @@ public:
     // kind, archetype, armor class, slot, id), unless a [schematic] makes it.
     // The catalog is its [catalog] Path, relative to the file.
     void load_schematics(const std::filesystem::path& path);
-    void parse_resources(const Ini& ini, const std::string& where);
+    // Its [resource]s, and [spawns] (docs/HOUSING.md, Part 3): each
+    // category's count on a planet, the spawns' lives, and Classes, the
+    // resource classes' file (relative to `dir`).
+    void parse_resources(const Ini& ini, const std::string& where, const std::filesystem::path& dir = {});
     void parse_schematics(const Ini& ini, const std::string& where, const ItemCatalog* catalog = nullptr);
 
     const std::vector<ResourceDef>& resources() const { return resources_; }
+    // A static one, or a spawn the process's registry has (ResourceRegistry::shared).
     const ResourceDef* find_resource(std::string_view id) const;
+    // The classes spawns come from, and how; no classes: no spawns (the
+    // static ones are a planet's resources, as before them).
+    const std::vector<ResourceClass>& resource_classes() const { return classes_; }
+    const SpawnRules& spawn_rules() const { return spawn_rules_; }
+    // The static ones of the ground (not organic or salvage; legacy ones
+    // too): a server without spawns (no planet, no classes) extracts these.
+    std::vector<const ResourceDef*> terrain_resources() const;
     const std::vector<SchematicDef>& schematics() const { return schematics_; }
     const SchematicDef* find_schematic(std::string_view id) const;
 
     // Deterministic 0..1 topographic concentration field for a resource at (x, z) in game space.
-    double concentration_at(const ResourceDef& def, double x, double z) const;
-    // Highest-concentration resource of `category` at (x, z).
+    double concentration_at(const ResourceDef& def, double x, double z) const {
+        return resource_concentration(def, x, z);
+    }
+    // Highest-concentration static terrain resource of `category` at (x, z).
     std::pair<const ResourceDef*, double> best_resource_at(ResourceCategory category, double x, double z) const;
     // Samples a centered grid_n x grid_n patch of radius `radius` around (x, z).
     ScanResult scan_terrain(ResourceCategory category, double x, double z, double radius = 60.0, int grid_n = 17) const;
@@ -209,6 +186,8 @@ public:
 
 private:
     std::vector<ResourceDef> resources_;
+    std::vector<ResourceClass> classes_;
+    SpawnRules spawn_rules_;
     std::vector<SchematicDef> schematics_;
 };
 

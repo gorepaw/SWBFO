@@ -13,9 +13,9 @@ namespace swbfo::core {
 namespace {
 
 constexpr std::array<std::string_view, resource_category_count> category_names{
-    "mineral", "chemical", "gas", "flora", "water", "organic", "salvage"};
+    "mineral", "chemical", "gas", "flora", "water", "organic", "salvage", "energy"};
 constexpr std::array<std::string_view, resource_category_count> category_labels{
-    "Mineral", "Chemical", "Gas", "Flora", "Water", "Organic", "Salvage"};
+    "Mineral", "Chemical", "Gas", "Flora", "Water", "Organic", "Salvage", "Energy"};
 
 constexpr std::array<std::string_view, resource_stat_count> stat_names{
     "quality", "conductivity", "toughness", "malleability", "purity"};
@@ -65,7 +65,7 @@ std::string_view resource_stat_label(ResourceStat stat) {
 }
 
 void CraftingBook::load_resources(const std::filesystem::path& path) {
-    parse_resources(Ini::load(path), path.string());
+    parse_resources(Ini::load(path), path.string(), path.parent_path());
 }
 
 void CraftingBook::load_schematics(const std::filesystem::path& path) {
@@ -82,17 +82,31 @@ void CraftingBook::load_schematics(const std::filesystem::path& path) {
     parse_schematics(ini, path.string());
 }
 
-void CraftingBook::parse_resources(const Ini& ini, const std::string& where) {
+void CraftingBook::parse_resources(const Ini& ini, const std::string& where, const std::filesystem::path& dir) {
     resources_.clear();
+    classes_.clear();
+    spawn_rules_ = {};
     for (const Ini::Section& s : ini.sections()) {
         if (s.name.empty() && s.values.empty()) continue;
+        if (same(s.name, "spawns")) {
+            for (size_t c = 0; c < resource_category_count; ++c) {
+                const std::string_view label = resource_category_label(ResourceCategory(c));
+                spawn_rules_.counts[c] = std::clamp(int(s.number(label, 0)), 0, 12);
+            }
+            spawn_rules_.min_days = std::max(0.5, s.number("MinDays", spawn_rules_.min_days));
+            spawn_rules_.max_days = std::max(spawn_rules_.min_days, s.number("MaxDays", spawn_rules_.max_days));
+            if (const auto classes = s.get("Classes")) classes_ = parse_resource_classes(Ini::load(dir / *classes), (dir / *classes).string());
+            continue;
+        }
         if (!same(s.name, "resource")) {
             throw std::runtime_error(where + ": unknown section [" + s.name + "]");
         }
         ResourceDef def;
         def.id = s.get("Id").value_or("");
         if (def.id.empty()) throw std::runtime_error(where + ": [resource] missing Id");
-        if (find_resource(def.id) != nullptr) throw std::runtime_error(where + ": duplicate resource " + def.id);
+        if (std::any_of(resources_.begin(), resources_.end(), [&](const ResourceDef& r) { return r.id == def.id; })) {
+            throw std::runtime_error(where + ": duplicate resource " + def.id);
+        }
         def.name = s.get("Name").value_or(def.id);
         const std::string cat_str = s.get("Category").value_or("mineral");
         const auto cat = resource_category_from_name(cat_str);
@@ -111,6 +125,8 @@ void CraftingBook::parse_resources(const Ini& ini, const std::string& where) {
         def.peak_x = s.number("PeakX", -3500.0);
         def.peak_z = s.number("PeakZ", -4800.0);
         def.radius = std::max(25.0, s.number("Radius", 350.0));
+        const std::string legacy = s.get("Legacy").value_or("false");
+        def.legacy = legacy == "true" || legacy == "1" || legacy == "yes";
         resources_.push_back(std::move(def));
     }
 }
@@ -331,7 +347,7 @@ const ResourceDef* CraftingBook::find_resource(std::string_view id) const {
     for (const ResourceDef& r : resources_) {
         if (r.id == id) return &r;
     }
-    return nullptr;
+    return ResourceRegistry::shared().find(id);
 }
 
 const SchematicDef* CraftingBook::find_schematic(std::string_view id) const {
@@ -341,56 +357,24 @@ const SchematicDef* CraftingBook::find_schematic(std::string_view id) const {
     return nullptr;
 }
 
-double CraftingBook::concentration_at(const ResourceDef& def, double x, double z) const {
-    const double dx = x - def.peak_x;
-    const double dz = z - def.peak_z;
-    const double d2 = (dx * dx + dz * dz) / (def.radius * def.radius);
-    const double primary = std::exp(-d2);
-    const double p1 = double(def.seed % 17) * 0.37;
-    const double p2 = double(def.seed % 31) * 0.23;
-    const double wave = 0.5 + 0.5 * std::sin(x * 0.022 + p1) * std::cos(z * 0.022 + p2);
-    const double ridge = 0.5 + 0.5 * std::sin((x + z) * 0.011 + p2);
-    return std::clamp(0.10 + 0.65 * primary + 0.17 * wave + 0.08 * ridge, 0.05, 0.99);
-}
-
-std::pair<const ResourceDef*, double> CraftingBook::best_resource_at(ResourceCategory category, double x, double z) const {
-    const ResourceDef* best = nullptr;
-    double best_c = -1.0;
+std::vector<const ResourceDef*> CraftingBook::terrain_resources() const {
+    std::vector<const ResourceDef*> out;
     for (const ResourceDef& r : resources_) {
-        if (r.category != category) continue;
-        const double c = concentration_at(r, x, z);
-        if (c > best_c) {
-            best_c = c;
-            best = &r;
-        }
-    }
-    return {best, std::max(0.0, best_c)};
-}
-
-ScanResult CraftingBook::scan_terrain(ResourceCategory category, double x, double z, double radius, int grid_n) const {
-    ScanResult out;
-    grid_n = std::clamp(grid_n, 5, 33);
-    out.grid_n = grid_n;
-    out.step = (2.0 * radius) / double(grid_n - 1);
-    const auto [best, conc] = best_resource_at(category, x, z);
-    if (best == nullptr) {
-        out.grid.assign(size_t(grid_n * grid_n), 0.0f);
-        return out;
-    }
-    out.best_resource_id = best->id;
-    out.best_resource_name = best->name;
-    out.concentration = conc;
-    out.peak_x = best->peak_x;
-    out.peak_z = best->peak_z;
-    out.grid.reserve(size_t(grid_n * grid_n));
-    for (int gz = 0; gz < grid_n; ++gz) {
-        const double wz = z - radius + double(gz) * out.step;
-        for (int gx = 0; gx < grid_n; ++gx) {
-            const double wx = x - radius + double(gx) * out.step;
-            out.grid.push_back(float(concentration_at(*best, wx, wz)));
+        if (r.category != ResourceCategory::organic && r.category != ResourceCategory::salvage) {
+            out.push_back(&r);
         }
     }
     return out;
+}
+
+std::pair<const ResourceDef*, double> CraftingBook::best_resource_at(ResourceCategory category, double x, double z) const {
+    const std::vector<const ResourceDef*> terrain = terrain_resources();
+    return core::best_resource_at(terrain, category, x, z);
+}
+
+ScanResult CraftingBook::scan_terrain(ResourceCategory category, double x, double z, double radius, int grid_n) const {
+    const std::vector<const ResourceDef*> terrain = terrain_resources();
+    return scan_resources(terrain, category, x, z, radius, grid_n);
 }
 
 std::vector<std::string> CraftingBook::auto_fill(const SchematicDef& schematic, std::span<const MaterialStack> vault,

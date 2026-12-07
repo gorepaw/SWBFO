@@ -196,6 +196,13 @@ void MemoryCharacterStore::set_extra(PersistentId owner_id, const std::string& k
     extras_[owner_id][key] = value;
 }
 
+void MemoryCharacterStore::add_resource_spawn(const ResourceDef& def) {
+    if (std::none_of(resource_spawns_.begin(), resource_spawns_.end(),
+                     [&](const ResourceDef& r) { return r.id == def.id; })) {
+        resource_spawns_.push_back(def);
+    }
+}
+
 void ensure_starter_kit(CharacterStore& store, PersistentId char_id) {
     if (!store.list_items(char_id).empty()) {
         return;

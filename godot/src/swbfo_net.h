@@ -255,6 +255,15 @@ public:
     // space. And a number that changes when any does.
     godot::Array get_decor() const;
     int64_t get_decor_revision() const;
+    // Resources (docs/HOUSING.md, Part 3): this planet's now (as the server
+    // said), every one we've been told of (the vault's names and stats), a
+    // count that goes up as either changes, and the Multi-Scanner's scan
+    // over the planet's (store.scan_terrain's dictionary).
+    godot::Array get_planet_resources() const;
+    godot::Array get_known_resources() const;
+    int64_t get_resources_version() const;
+    godot::Dictionary scan_terrain(const godot::String& category, double x, double z, double radius,
+                                   int64_t grid_n) const;
     // A game-space point in a structure: {local (its own space), cell (its
     // room's; -1 outside them), floor (the floor's height under it in its
     // own space, if cell isn't -1)}; {} if there's no such structure.

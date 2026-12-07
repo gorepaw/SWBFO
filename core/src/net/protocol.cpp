@@ -63,6 +63,8 @@ enum class Type : uint8_t {
     decor_reply,
     container_request,
     container_sync,
+    resource_request,
+    resource_reply,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -1998,6 +2000,48 @@ struct Encoder {
             out.put_string(inst.color_json);
         }
     }
+    void put_resource(const ResourceDef& r) {
+        out.put_string(r.id);
+        out.put_string(r.name);
+        out.put(uint8_t(r.category));
+        out.put_string(r.profession);
+        for (const int stat : r.stats) out.put(uint16_t(std::clamp(stat, 0, 1000)));
+        out.put(r.seed);
+        out.put(float(r.peak_x));
+        out.put(float(r.peak_z));
+        out.put(float(r.radius));
+        out.put(uint8_t(uint8_t(r.legacy) | (uint8_t(r.generator) << 1)));
+        out.put_string(r.class_id);
+        out.put_string(r.class_name);
+        out.put_string(r.planet);
+        out.put(r.starts);
+        out.put(r.ends);
+        const size_t peaks = std::min(r.peaks.size(), max_resource_peaks);
+        out.put(uint8_t(peaks));
+        for (size_t i = 0; i < peaks; ++i) {
+            out.put(float(r.peaks[i].x));
+            out.put(float(r.peaks[i].z));
+            out.put(float(r.peaks[i].radius));
+        }
+    }
+    void operator()(const ResourceRequest& m) {
+        out.put(uint8_t(Type::resource_request));
+        out.put(m.active_rev);
+        const size_t count = std::min(m.ids.size(), max_resource_ids);
+        out.put(uint8_t(count));
+        for (size_t i = 0; i < count; ++i) out.put_string(m.ids[i]);
+    }
+    void operator()(const ResourceReply& m) {
+        out.put(uint8_t(Type::resource_reply));
+        out.put(m.active_rev);
+        out.put(uint8_t(m.has_active));
+        const size_t active = std::min(m.active.size(), max_resource_active);
+        out.put(uint8_t(active));
+        for (size_t i = 0; i < active; ++i) put_resource(m.active[i]);
+        const size_t infos = std::min(m.infos.size(), max_resource_ids);
+        out.put(uint8_t(infos));
+        for (size_t i = 0; i < infos; ++i) put_resource(m.infos[i]);
+    }
     void operator()(const PackedSnapshot& m) {
         out.put(uint8_t(Type::packed_snapshot));
         out.put(m.tick);
@@ -3063,6 +3107,60 @@ Message decode(std::span<const uint8_t> packet) {
             inst.color_json = in.get_string();
             m.items.push_back(std::move(inst));
         }
+        message = std::move(m);
+        break;
+    }
+    case Type::resource_request: {
+        ResourceRequest m;
+        m.active_rev = in.get<uint32_t>();
+        const size_t count = in.get<uint8_t>();
+        if (count > max_resource_ids) throw PacketError("too many resource ids");
+        for (size_t i = 0; i < count; ++i) m.ids.push_back(in.get_string());
+        message = std::move(m);
+        break;
+    }
+    case Type::resource_reply: {
+        ResourceReply m;
+        m.active_rev = in.get<uint32_t>();
+        m.has_active = in.get<uint8_t>() != 0;
+        const auto get_resource = [&] {
+            ResourceDef r;
+            r.id = in.get_string();
+            r.name = in.get_string();
+            const uint8_t category = in.get<uint8_t>();
+            if (category >= resource_category_count) throw PacketError("bad resource category");
+            r.category = ResourceCategory(category);
+            r.profession = in.get_string();
+            for (int& stat : r.stats) stat = std::min<int>(1000, in.get<uint16_t>());
+            r.seed = in.get<uint32_t>();
+            r.peak_x = in.get<float>();
+            r.peak_z = in.get<float>();
+            r.radius = in.get<float>();
+            const uint8_t flags = in.get<uint8_t>();
+            r.legacy = (flags & 1) != 0;
+            r.generator = (flags & 2) != 0;
+            r.class_id = in.get_string();
+            r.class_name = in.get_string();
+            r.planet = in.get_string();
+            r.starts = in.get<int64_t>();
+            r.ends = in.get<int64_t>();
+            const size_t peaks = in.get<uint8_t>();
+            if (peaks > max_resource_peaks) throw PacketError("too many resource peaks");
+            for (size_t i = 0; i < peaks; ++i) {
+                ResourcePeak p;
+                p.x = in.get<float>();
+                p.z = in.get<float>();
+                p.radius = in.get<float>();
+                r.peaks.push_back(p);
+            }
+            return r;
+        };
+        const size_t active = in.get<uint8_t>();
+        if (active > max_resource_active) throw PacketError("too many active resources");
+        for (size_t i = 0; i < active; ++i) m.active.push_back(get_resource());
+        const size_t infos = in.get<uint8_t>();
+        if (infos > max_resource_ids) throw PacketError("too many resource infos");
+        for (size_t i = 0; i < infos; ++i) m.infos.push_back(get_resource());
         message = std::move(m);
         break;
     }

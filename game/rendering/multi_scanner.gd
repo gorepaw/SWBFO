@@ -4,13 +4,14 @@
 class_name MultiScanner3D
 extends Node3D
 
-const MODES := ["mineral", "chemical", "gas", "flora", "water"]
+const MODES := ["mineral", "chemical", "gas", "flora", "water", "energy"]
 const MODE_LABELS := {
 	"mineral": "Mineral",
 	"chemical": "Chemical",
 	"gas": "Gas",
 	"flora": "Flora",
 	"water": "Water",
+	"energy": "Energy",
 }
 const MODE_COLORS := {
 	"mineral": Color(0.3, 0.85, 1.0, 0.85),
@@ -18,6 +19,7 @@ const MODE_COLORS := {
 	"gas": Color(0.95, 0.78, 0.25, 0.85),
 	"flora": Color(0.35, 0.95, 0.5, 0.85),
 	"water": Color(0.25, 0.6, 1.0, 0.85),
+	"energy": Color(1.0, 0.5, 0.2, 0.85),
 }
 const SCAN_RADIUS := 48.0
 const GRID_N := 17
@@ -33,6 +35,7 @@ var _mat: StandardMaterial3D
 var _rescan_timer := 0.0
 var _last_pos := Vector3(1e9, 0, 1e9)
 var _last_mode := ""
+var _spawns: Array = []  # the mode's (spawns_of), at the last scan
 
 
 func _init() -> void:
@@ -74,9 +77,12 @@ func cycle(step: int) -> void:
 	_rescan_timer = 0.0
 
 
-func update_scanner(client: Object, store: Object, player_pos: Vector3, delta: float) -> Dictionary:
+# The planet's resources (docs/HOUSING.md, Part 3: its spawns, as the
+# server tells of them) scanned where you stand, and those of the mode listed
+# best first. (`_store`: no longer read; the planet's are the client's.)
+func update_scanner(client: Object, _store: Object, player_pos: Vector3, delta: float) -> Dictionary:
 	extract_cooldown = maxf(0.0, extract_cooldown - delta)
-	if not active or client == null or store == null:
+	if not active or client == null:
 		return {}
 	_rescan_timer -= delta
 	var mode := current_mode()
@@ -84,7 +90,8 @@ func update_scanner(client: Object, store: Object, player_pos: Vector3, delta: f
 		_rescan_timer = 0.35
 		_last_pos = player_pos
 		_last_mode = mode
-		last_scan = store.scan_terrain(mode, player_pos.x, player_pos.z, SCAN_RADIUS, GRID_N)
+		last_scan = client.scan_terrain(mode, player_pos.x, player_pos.z, SCAN_RADIUS, GRID_N)
+		_spawns = spawns_of(client, mode)
 		_rebuild_mesh(client, player_pos, last_scan, mode)
 	if last_scan.is_empty():
 		return {}
@@ -99,7 +106,19 @@ func update_scanner(client: Object, store: Object, player_pos: Vector3, delta: f
 		"concentration_pct": roundi(conc * 100.0),
 		"peak_distance": roundi(dist),
 		"cooldown": extract_cooldown,
+		"spawns": _spawns,
 	}
+
+
+# The planet's resources of a mode, best quality first.
+static func spawns_of(client: Object, mode: String) -> Array:
+	var out: Array = []
+	for r: Dictionary in client.get_planet_resources():
+		if str(r.get("category", "")) == mode:
+			out.append(r)
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a["stats"].get("quality", 0)) > int(b["stats"].get("quality", 0)))
+	return out
 
 
 func _rebuild_mesh(client: Object, origin: Vector3, scan: Dictionary, mode: String) -> void:

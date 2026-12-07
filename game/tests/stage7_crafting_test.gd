@@ -14,6 +14,7 @@ var _session: GameSession
 var _screen: WorkbenchScreen
 var _db := ""
 var _desert_hub := ""
+var _spawn_id := ""  # the resource extracted: a spawn
 var _frames := 0
 var _phase := "screen"
 var _phase_frames := 0
@@ -117,6 +118,9 @@ func _process(delta: float) -> bool:
 			var client: Object = _session.get_client()
 			var notice := str(client.get_player_status().get("notice", ""))
 			if not notice.contains("Cannot extract"):
+				# (A request sent as she spawns can reach the server before she's alive there: again.)
+				if _phase_frames % 60 == 0:
+					(_session.get("_hub_ui") as Object).extract_scanner(client)
 				if _phase_frames > 240:
 					printerr("FAIL: expected city extraction block notice, got '%s'" % notice)
 					_cleanup(1)
@@ -161,6 +165,18 @@ func _process(delta: float) -> bool:
 					_cleanup(1)
 				return false
 			var rid := str(mats[0]["resource_id"])
+			# A spawn of the planet's (docs/HOUSING.md, Part 3), told to the client with its class.
+			var spawn := {}
+			for r: Dictionary in client.get_known_resources():
+				if str(r.get("id", "")) == rid:
+					spawn = r
+			if spawn.is_empty() or str(spawn.get("class_name", "")) == "":
+				if _phase_sec > 10.0:
+					printerr("FAIL: the extracted %s isn't a spawn the client knows" % rid)
+					_cleanup(1)
+				return false
+			print("Stage 7: extracted %s (%s, %s)" % [spawn["name"], spawn["class_name"], spawn["planet"]])
+			_spawn_id = rid
 			client.save_recipe_preset("Solo Preset", "sch_wp_pistol_d18", PackedStringArray([rid]), PackedStringArray(), 65)
 			_next("preset")
 		"preset":
@@ -177,6 +193,8 @@ func _process(delta: float) -> bool:
 			(hub_ui.get("_inv_screen") as Object).emit_signal("vault_requested")
 			var wb: Object = hub_ui.get("_workbench_screen")
 			assert(wb.visible and (wb.materials as Array).size() >= 1 and (wb.presets as Array).size() >= 1)
+			assert((wb.resources as Array).any(func(r: Dictionary) -> bool: return str(r.get("id", "")) == _spawn_id),
+					"the workbench doesn't know the spawn")
 			print("Stage 7 Mos Eisley crafting: OK (%d materials, %d presets)" % [
 					client.get_materials().size(), presets.size()])
 			_cleanup(0)

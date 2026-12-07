@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <format>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -412,6 +414,27 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " roll REAL NOT NULL"
              ") STRICT");
         exec("CREATE INDEX IF NOT EXISTS structure_items_structure ON structure_items(structure)");
+        // Every resource spawn there's been (docs/HOUSING.md, Part 3): a vault
+        // stack's stats outlive its spawn. Peaks: "x z radius" for each, ';' between.
+        exec("CREATE TABLE IF NOT EXISTS resource_spawns ("
+             " id TEXT PRIMARY KEY,"
+             " name TEXT NOT NULL,"
+             " category INTEGER NOT NULL,"
+             " profession TEXT NOT NULL,"
+             " class_id TEXT NOT NULL,"
+             " class_name TEXT NOT NULL,"
+             " planet TEXT NOT NULL,"
+             " quality INTEGER NOT NULL,"
+             " conductivity INTEGER NOT NULL,"
+             " toughness INTEGER NOT NULL,"
+             " malleability INTEGER NOT NULL,"
+             " purity INTEGER NOT NULL,"
+             " seed INTEGER NOT NULL,"
+             " starts INTEGER NOT NULL,"
+             " ends INTEGER NOT NULL,"
+             " generator INTEGER NOT NULL,"
+             " peaks TEXT NOT NULL"
+             ") STRICT");
 
         constexpr const char* cols =
             "id, name, x, y, z, yaw, species, gender, location, appearance, credits, faction_points, experience, active_loadout";
@@ -1537,6 +1560,72 @@ bool SqliteCharacterStore::remove_structure_item(PersistentId id) {
     sqlite3_bind_int64(st.st, 1, sqlite3_int64(id));
     if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "remove structure item");
     return sqlite3_changes(db_) > 0;
+}
+
+std::vector<ResourceDef> SqliteCharacterStore::list_resource_spawns() {
+    std::vector<ResourceDef> out;
+    Statement q{prepare(db_, "SELECT id, name, category, profession, class_id, class_name, planet, quality, "
+                             "conductivity, toughness, malleability, purity, seed, starts, ends, generator, peaks "
+                             "FROM resource_spawns ORDER BY starts ASC, id ASC")};
+    for (;;) {
+        const int step = sqlite3_step(q.st);
+        if (step == SQLITE_DONE) break;
+        if (step != SQLITE_ROW) fail(db_, "list resource spawns");
+        ResourceDef d;
+        d.id = text_column(q.st, 0);
+        d.name = text_column(q.st, 1);
+        d.category = ResourceCategory(std::clamp(sqlite3_column_int(q.st, 2), 0, int(resource_category_count) - 1));
+        d.profession = text_column(q.st, 3);
+        d.class_id = text_column(q.st, 4);
+        d.class_name = text_column(q.st, 5);
+        d.planet = text_column(q.st, 6);
+        for (size_t i = 0; i < resource_stat_count; ++i) d.stats[i] = sqlite3_column_int(q.st, 7 + int(i));
+        d.seed = uint32_t(sqlite3_column_int64(q.st, 12));
+        d.starts = sqlite3_column_int64(q.st, 13);
+        d.ends = sqlite3_column_int64(q.st, 14);
+        d.generator = sqlite3_column_int(q.st, 15) != 0;
+        std::istringstream peaks(text_column(q.st, 16));
+        for (std::string one; std::getline(peaks, one, ';');) {
+            std::istringstream in(one);
+            ResourcePeak p;
+            if (in >> p.x >> p.z >> p.radius) d.peaks.push_back(p);
+        }
+        if (!d.peaks.empty()) {
+            d.peak_x = d.peaks.front().x;
+            d.peak_z = d.peaks.front().z;
+            d.radius = d.peaks.front().radius;
+        }
+        out.push_back(std::move(d));
+    }
+    return out;
+}
+
+void SqliteCharacterStore::add_resource_spawn(const ResourceDef& d) {
+    Statement st{prepare(db_, "INSERT OR IGNORE INTO resource_spawns (id, name, category, profession, class_id, "
+                              "class_name, planet, quality, conductivity, toughness, malleability, purity, seed, "
+                              "starts, ends, generator, peaks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
+    std::string peaks;
+    for (const ResourcePeak& p : d.peaks) {
+        if (!peaks.empty()) peaks += ';';
+        peaks += std::format("{} {} {}", p.x, p.z, p.radius);
+    }
+    const auto text = [&](int col, const std::string& v) {
+        sqlite3_bind_text(st.st, col, v.c_str(), int(v.size()), SQLITE_TRANSIENT);
+    };
+    text(1, d.id);
+    text(2, d.name);
+    sqlite3_bind_int(st.st, 3, int(d.category));
+    text(4, d.profession);
+    text(5, d.class_id);
+    text(6, d.class_name);
+    text(7, d.planet);
+    for (size_t i = 0; i < resource_stat_count; ++i) sqlite3_bind_int(st.st, 8 + int(i), d.stats[i]);
+    sqlite3_bind_int64(st.st, 13, sqlite3_int64(d.seed));
+    sqlite3_bind_int64(st.st, 14, sqlite3_int64(d.starts));
+    sqlite3_bind_int64(st.st, 15, sqlite3_int64(d.ends));
+    sqlite3_bind_int(st.st, 16, d.generator ? 1 : 0);
+    text(17, peaks);
+    if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "add resource spawn");
 }
 
 } // namespace swbfo::core

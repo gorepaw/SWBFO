@@ -1,7 +1,9 @@
 #include "swbfo_net.h"
+#include "swbfo_store.h"
 
 #include <exception>
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <limits>
@@ -909,6 +911,42 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
     }
     d["structures"] = structures;
     return d;
+}
+
+namespace {
+
+int64_t unix_seconds() {
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+} // namespace
+
+godot::Array SwbfoClient::get_planet_resources() const {
+    godot::Array out;
+    if (!client()) return out;
+    const int64_t now = unix_seconds();
+    for (const core::ResourceDef& r : client()->planet_resources()) out.push_back(resource_to_dict(r, now));
+    return out;
+}
+
+godot::Array SwbfoClient::get_known_resources() const {
+    godot::Array out;
+    if (!client()) return out;
+    const int64_t now = unix_seconds();
+    for (const auto& [id, r] : client()->known_resources()) out.push_back(resource_to_dict(r, now));
+    return out;
+}
+
+int64_t SwbfoClient::get_resources_version() const { return client() ? int64_t(client()->resources_version()) : 0; }
+
+godot::Dictionary SwbfoClient::scan_terrain(const godot::String& category, double x, double z, double radius,
+                                            int64_t grid_n) const {
+    const auto cat = core::resource_category_from_name(to_std(category));
+    if (!client() || !cat) return {};
+    std::vector<const core::ResourceDef*> candidates;
+    for (const core::ResourceDef& r : client()->planet_resources()) candidates.push_back(&r);
+    return scan_to_dict(core::scan_resources(candidates, *cat, x, z, radius, int(grid_n)));
 }
 
 int64_t SwbfoClient::get_structure_revision() const {
@@ -2815,6 +2853,11 @@ void SwbfoClient::_bind_methods() {
                          &SwbfoClient::structure_request, DEFVAL(godot::String()), DEFVAL(0));
     ClassDB::bind_method(D_METHOD("take_structure_reply"), &SwbfoClient::take_structure_reply);
     ClassDB::bind_method(D_METHOD("get_decor"), &SwbfoClient::get_decor);
+    ClassDB::bind_method(D_METHOD("get_planet_resources"), &SwbfoClient::get_planet_resources);
+    ClassDB::bind_method(D_METHOD("get_known_resources"), &SwbfoClient::get_known_resources);
+    ClassDB::bind_method(D_METHOD("get_resources_version"), &SwbfoClient::get_resources_version);
+    ClassDB::bind_method(D_METHOD("scan_terrain", "category", "x", "z", "radius", "grid_n"), &SwbfoClient::scan_terrain,
+                         DEFVAL(60.0), DEFVAL(17));
     ClassDB::bind_method(D_METHOD("get_decor_revision"), &SwbfoClient::get_decor_revision);
     ClassDB::bind_method(D_METHOD("decor_point", "structure", "at"), &SwbfoClient::decor_point);
     ClassDB::bind_method(D_METHOD("decor_edit", "structure", "action", "id", "local", "yaw", "pitch", "roll"),

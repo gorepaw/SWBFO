@@ -16,6 +16,14 @@
 
 namespace swbfo::godot_bindings {
 
+// A resource as the front end sees it (store's and client's): id, name,
+// category (+ _label), profession, stats {quality: ..}, and a spawn's class,
+// planet, generator, legacy and the seconds it has left (`ends` - `now`; -1
+// for a static one).
+godot::Dictionary resource_to_dict(const core::ResourceDef& r, int64_t now = 0);
+// A scan (core::scan_resources) as multi_scanner.gd reads it.
+godot::Dictionary scan_to_dict(const core::ScanResult& res);
+
 // Exposes core::SqliteCharacterStore and core::all_species() to the Godot
 // front-end menus (Load Character, Character Creator).
 class SwbfoCharacterStore : public godot::RefCounted {

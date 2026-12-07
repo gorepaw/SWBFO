@@ -49,6 +49,7 @@ const VAULT_CATS := [
 	["water", "Water"],
 	["organic", "Organic"],
 	["salvage", "Salvage"],
+	["energy", "Energy"],
 ]
 const STAT_SORTS := [
 	["quality", "Quality"],

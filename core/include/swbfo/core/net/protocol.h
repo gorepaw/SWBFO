@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 96;
+inline constexpr uint16_t protocol_version = 97;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -1197,6 +1197,31 @@ struct ContainerSync {
 };
 inline constexpr size_t max_container_items = 500;  // ItemDef::decor_container's most
 
+// Resources (docs/HOUSING.md, Part 3, H4). Client -> server every 10 s, and
+// sooner while its vault or presets name resources it hasn't been told of:
+// the planet's spawns when `active_rev` isn't the server's, and the named
+// resources (static ones, or any planet's spawns, ended ones too).
+struct ResourceRequest {
+    uint32_t active_rev = 0;
+    std::vector<std::string> ids;
+
+    friend bool operator==(const ResourceRequest&, const ResourceRequest&) = default;
+};
+inline constexpr size_t max_resource_ids = 32;
+// Server -> client. `active`: the resources extracted on this planet now (its
+// spawns; a server without spawns, its static ones), when has_active.
+// `infos`: those of the asked ids it knows.
+struct ResourceReply {
+    uint32_t active_rev = 0;
+    bool has_active = false;
+    std::vector<ResourceDef> active;
+    std::vector<ResourceDef> infos;
+
+    friend bool operator==(const ResourceReply&, const ResourceReply&) = default;
+};
+inline constexpr size_t max_resource_active = 64;
+inline constexpr size_t max_resource_peaks = 8;
+
 struct PackedSnapshot {
     uint32_t tick = 0;      // the packed snapshot's server tick
     uint32_t baseline = 0;  // the dictionary's server tick; 0: none
@@ -1212,7 +1237,7 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              SabaccAck, BugReportSend, CareerSync, CareerAck,
                              StructureSync, StructureAck, StructurePlaceRequest, StructurePlaceReply,
                              StructureRequest, StructureReply, DecorRequest, DecorSync, DecorEdit, DecorReply,
-                             ContainerRequest, ContainerSync>;
+                             ContainerRequest, ContainerSync, ResourceRequest, ResourceReply>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

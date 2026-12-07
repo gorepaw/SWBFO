@@ -56,6 +56,8 @@ public:
 
     // Player structures (docs/HOUSING.md), in the same database.
     StructureStore* structures() override { return this; }
+    std::vector<ResourceDef> list_resource_spawns() override;
+    void add_resource_spawn(const ResourceDef& def) override;
     std::vector<StructureRecord> list_structures(const std::string& planet) override;
     std::vector<StructureRecord> list_owned(PersistentId owner) override;
     StructureRecord create_structure(const StructureRecord& record) override;

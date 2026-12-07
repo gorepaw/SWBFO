@@ -250,6 +250,15 @@ public:
     const std::vector<net::Workbench>& workbenches() const { return workbenches_; }
     const net::CraftingSync& crafting() const { return crafting_; }
     void gather_extract(ResourceCategory category);
+    // Resources (docs/HOUSING.md, Part 3): what's extracted on this planet
+    // now, as the server last said (asked for every 10 s), and every
+    // resource it's told us of (those our vault and presets name, asked for
+    // as they turn up; also put in ResourceRegistry::shared, for crafting's
+    // lookups); a count that goes up as either changes.
+    const std::vector<ResourceDef>& planet_resources() const { return planet_resources_; }
+    const ResourceDef* resource(std::string_view id) const;
+    const std::map<std::string, ResourceDef, std::less<>>& known_resources() const { return resources_; }
+    uint32_t resources_version() const { return resources_version_; }
     // Service points (a trainer, the bank, a clinic, a cloning terminal) and the bank (InventorySync).
     void service(uint8_t action, const std::string& id, int64_t amount, uint64_t item_id);
     int64_t bank_credits() const { return bank_credits_; }
@@ -403,6 +412,15 @@ private:
     std::optional<net::ContainerSync> container_sync_;
     // Asks for the decor of structures in range that we haven't, or whose rev moved.
     void request_decor(double now);
+    std::vector<ResourceDef> planet_resources_;
+    std::map<std::string, ResourceDef, std::less<>> resources_;
+    std::map<std::string, double, std::less<>> resource_asked_;  // an unknown id's last ask (update's clock)
+    uint32_t resources_rev_ = 0;  // the server's active_rev we hold
+    uint32_t resources_version_ = 0;
+    double resources_asked_ = -1e9;
+    // Asks for the planet's resources every 10 s, and sooner for ones the
+    // vault or presets name that we don't know.
+    void request_resources(double now);
     net::SpecialistSync specialist_;
     net::FieldState field_;
     net::CraftingSync crafting_;

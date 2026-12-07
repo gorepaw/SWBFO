@@ -165,6 +165,8 @@ var _level_up_time := 0.0
 var _catalog: Array = []
 var _store: Object = null
 var _crafting_store: Object = null
+var _static_resources: Array = []  # the store's (resources.ini), with the spawns the server tells of
+var _resources_version := -1
 var _tracked := ""                 # the tracked quest's id
 var _known_quests := {}            # active quest ids last seen (a new one is tracked)
 var _offer_serial := -1            # the offer serial when we asked; -1: not waiting
@@ -374,7 +376,9 @@ func set_crafting(store: Object) -> void:
 	if _workbench_screen != null:
 		_workbench_screen.store = store
 		if store != null:
-			_workbench_screen.resources = store.get_resources()
+			_static_resources = store.get_resources()
+			_workbench_screen.resources = _static_resources
+			_resources_version = -1
 			_workbench_screen.schematics = store.get_schematics()
 
 
@@ -2358,6 +2362,11 @@ func _sync_screen_data(client: Object) -> void:
 		if _bank_screen.visible:
 			_bank_screen.queue_redraw()
 	if _workbench_screen != null:
+		# Spawns' names and stats (docs/HOUSING.md, Part 3), as the server tells of them.
+		var version := int(client.get_resources_version())
+		if version != _resources_version:
+			_resources_version = version
+			_workbench_screen.resources = _static_resources + client.get_known_resources()
 		_workbench_screen.materials = client.get_materials()
 		_workbench_screen.presets = client.get_presets()
 		if client.has_method("get_blueprints"):

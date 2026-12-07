@@ -343,8 +343,11 @@ func _paint_level_up() -> void:
 func _paint_scanner() -> void:
 	var box := Rect2(Vector2(size.x * 0.5 - 190 * u, size.y - 178 * u), Vector2(380, 74) * u)
 	frame(box)
+	_paint_spawns(box)
 	var mode_str := str(scanner.get("mode_label", scanner.get("mode", "Mineral"))).to_upper()
-	var res_name := str(scanner.get("resource_name", "None"))
+	var res_name := str(scanner.get("resource_name", ""))
+	if res_name == "":
+		res_name = "Scanning..."
 	var conc := clampf(float(scanner.get("concentration", 0.0)), 0.0, 1.0)
 	var dist := float(scanner.get("peak_distance", 0.0))
 	var cd := float(scanner.get("cooldown", 0.0))
@@ -366,3 +369,38 @@ func _paint_scanner() -> void:
 	elif cd > 0.05:
 		hint = "[E] Extract  [Wheel] Mode  [G] Off"
 	text("gamefont_tiny", hint, Vector2(box.get_center().x, box.position.y + 42 * u), "Center", DIM)
+
+
+# Above the scanner: the planet's resources of its mode (docs/HOUSING.md,
+# Part 3), best first, each with its class, stats and the time it has left.
+func _paint_spawns(box: Rect2) -> void:
+	var spawns: Array = scanner.get("spawns", [])
+	if spawns.is_empty():
+		return
+	var shown := mini(spawns.size(), 5)
+	var list := Rect2(Vector2(size.x * 0.5 - 260 * u, box.position.y - (shown * 17 + 32) * u),
+			Vector2(520 * u, (shown * 17 + 26) * u))
+	draw_rect(list, Color(0.03, 0.05, 0.07, 0.72))
+	frame(list)
+	text("gamefont_tiny", "%s ON THIS PLANET" % str(scanner.get("mode_label", "")).to_upper(),
+			Vector2(list.position.x + 12 * u, list.position.y + 6 * u), "Left", ACCENT)
+	var y := list.position.y + 22 * u
+	for i in shown:
+		var r: Dictionary = spawns[i]
+		var st: Dictionary = r.get("stats", {})
+		var left := int(r.get("seconds_left", -1))
+		var when := ""
+		if left >= 86400:
+			when = "%dd left" % int(left / 86400.0)
+		elif left >= 0:
+			when = "%dh left" % maxi(1, int(left / 3600.0))
+		var kind := str(r.get("class_name", ""))
+		var label := "%s  (%s)" % [str(r.get("name", "")), kind if kind != "" else str(r.get("category_label", ""))]
+		var generator := bool(r.get("generator", false))
+		if generator:
+			label += "  generators only"
+		text("gamefont_tiny", label, Vector2(list.position.x + 12 * u, y), "Left", DIM if generator else TEXT)
+		text("gamefont_tiny", "Q%d C%d T%d M%d P%d   %s" % [int(st.get("quality", 0)), int(st.get("conductivity", 0)),
+				int(st.get("toughness", 0)), int(st.get("malleability", 0)), int(st.get("purity", 0)), when],
+				Vector2(list.end.x - 12 * u, y), "Right", DIM)
+		y += 17.0 * u

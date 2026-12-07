@@ -2620,8 +2620,8 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             j.needed = std::min(0.9, 0.35 + 0.1 * tier);
             // (No richer than the kind's richest peak: a whole percent under it.)
             double richest = 0.0;
-            for (const ResourceDef& r : config_.crafting->resources()) {
-                if (r.category == cat) richest = std::max(richest, config_.crafting->concentration_at(r, r.peak_x, r.peak_z));
+            for (const ResourceDef* r : planet_resources()) {
+                if (r->category == cat && !r->generator) richest = std::max(richest, resource_richest(*r));
             }
             if (richest > 0.0) j.needed = std::max(0.2, std::min(j.needed, std::floor(richest * 100.0 - 1.0) / 100.0));
             j.waypoint = t.position;

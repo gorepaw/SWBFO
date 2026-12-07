@@ -530,23 +530,47 @@ godot::Error SwbfoCharacterStore::load_crafting(const godot::String& resources_p
     }
 }
 
+godot::Dictionary resource_to_dict(const core::ResourceDef& r, int64_t now) {
+    godot::Dictionary d;
+    d["id"] = godot::String::utf8(r.id.c_str());
+    d["name"] = godot::String::utf8(r.name.c_str());
+    d["category"] = godot::String::utf8(std::string(core::resource_category_name(r.category)).c_str());
+    d["category_label"] = godot::String::utf8(std::string(core::resource_category_label(r.category)).c_str());
+    d["profession"] = godot::String::utf8(r.profession.c_str());
+    godot::Dictionary stats;
+    for (size_t i = 0; i < core::resource_stat_count; ++i) {
+        const std::string_view sname = core::resource_stat_name(core::ResourceStat(i));
+        stats[godot::String::utf8(sname.data(), int(sname.size()))] = int64_t(r.stats[i]);
+    }
+    d["stats"] = stats;
+    d["class_id"] = godot::String::utf8(r.class_id.c_str());
+    d["class_name"] = godot::String::utf8(r.class_name.c_str());
+    d["planet"] = godot::String::utf8(r.planet.c_str());
+    d["generator"] = r.generator;
+    d["legacy"] = r.legacy;
+    d["seconds_left"] = r.ends == 0 ? int64_t(-1) : std::max<int64_t>(0, r.ends - now);
+    return d;
+}
+
+godot::Dictionary scan_to_dict(const core::ScanResult& res) {
+    godot::Dictionary out;
+    out["resource_id"] = godot::String::utf8(res.best_resource_id.c_str());
+    out["resource_name"] = godot::String::utf8(res.best_resource_name.c_str());
+    out["concentration"] = res.concentration;
+    out["peak_x"] = res.peak_x;
+    out["peak_z"] = res.peak_z;
+    out["grid_n"] = int64_t(res.grid_n);
+    out["step"] = res.step;
+    godot::PackedFloat32Array grid;
+    grid.resize(int(res.grid.size()));
+    for (size_t i = 0; i < res.grid.size(); ++i) grid[int(i)] = res.grid[i];
+    out["grid"] = grid;
+    return out;
+}
+
 godot::Array SwbfoCharacterStore::get_resources() const {
     godot::Array out;
-    for (const core::ResourceDef& r : crafting_.resources()) {
-        godot::Dictionary d;
-        d["id"] = godot::String::utf8(r.id.c_str());
-        d["name"] = godot::String::utf8(r.name.c_str());
-        d["category"] = godot::String::utf8(std::string(core::resource_category_name(r.category)).c_str());
-        d["category_label"] = godot::String::utf8(std::string(core::resource_category_label(r.category)).c_str());
-        d["profession"] = godot::String::utf8(r.profession.c_str());
-        godot::Dictionary stats;
-        for (size_t i = 0; i < core::resource_stat_count; ++i) {
-            const std::string_view sname = core::resource_stat_name(core::ResourceStat(i));
-            stats[godot::String::utf8(sname.data(), int(sname.size()))] = int64_t(r.stats[i]);
-        }
-        d["stats"] = stats;
-        out.push_back(d);
-    }
+    for (const core::ResourceDef& r : crafting_.resources()) out.push_back(resource_to_dict(r));
     return out;
 }
 
@@ -588,22 +612,9 @@ godot::Array SwbfoCharacterStore::get_schematics() const {
 
 godot::Dictionary SwbfoCharacterStore::scan_terrain(const godot::String& category, double x, double z, double radius,
                                                   int64_t grid_n) const {
-    godot::Dictionary out;
     const auto cat = core::resource_category_from_name(to_std(category));
-    if (!cat) return out;
-    const core::ScanResult res = crafting_.scan_terrain(*cat, x, z, radius, int(grid_n));
-    out["resource_id"] = godot::String::utf8(res.best_resource_id.c_str());
-    out["resource_name"] = godot::String::utf8(res.best_resource_name.c_str());
-    out["concentration"] = res.concentration;
-    out["peak_x"] = res.peak_x;
-    out["peak_z"] = res.peak_z;
-    out["grid_n"] = int64_t(res.grid_n);
-    out["step"] = res.step;
-    godot::PackedFloat32Array grid;
-    grid.resize(int(res.grid.size()));
-    for (size_t i = 0; i < res.grid.size(); ++i) grid[int(i)] = res.grid[i];
-    out["grid"] = grid;
-    return out;
+    if (!cat) return {};
+    return scan_to_dict(crafting_.scan_terrain(*cat, x, z, radius, int(grid_n)));
 }
 
 godot::PackedStringArray SwbfoCharacterStore::auto_fill_schematic(const godot::String& schematic_id,

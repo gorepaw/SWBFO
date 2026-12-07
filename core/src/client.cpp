@@ -209,6 +209,32 @@ void GameClient::request_decor(double now) {
     }
 }
 
+const ResourceDef* GameClient::resource(std::string_view id) const {
+    const auto it = resources_.find(id);
+    return it == resources_.end() ? nullptr : &it->second;
+}
+
+void GameClient::request_resources(double now) {
+    net::ResourceRequest request;
+    request.active_rev = resources_rev_;
+    const auto want = [&](const std::string& id) {
+        if (id.empty() || resources_.contains(id) || request.ids.size() >= net::max_resource_ids) return;
+        if (std::find(request.ids.begin(), request.ids.end(), id) != request.ids.end()) return;
+        const auto asked = resource_asked_.find(id);
+        if (asked != resource_asked_.end() && now - asked->second < 30.0) return;  // (unknown to the server too)
+        request.ids.push_back(id);
+    };
+    for (const MaterialStack& m : crafting_.materials) want(m.resource_id);
+    for (const RecipePreset& p : crafting_.presets) {
+        for (const std::string& id : p.resource_ids) want(id);
+    }
+    const double every = request.ids.empty() && resources_rev_ != 0 ? 10.0 : 1.5;
+    if (now - resources_asked_ < every) return;
+    resources_asked_ = now;
+    for (const std::string& id : request.ids) resource_asked_[id] = now;
+    link_.send(config_.server, net::encode(request));
+}
+
 double GameClient::structures_age() const {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - structures_at_).count();
 }
@@ -484,7 +510,10 @@ void GameClient::update(double now) {
             ++queue_attempts_;
         }
     }
-    if (status_ == Status::connected) request_decor(now);
+    if (status_ == Status::connected) {
+        request_decor(now);
+        request_resources(now);
+    }
     if (spawned_ && !seat_) {  // (seated: the server moves it, with the controls in the seat)
         const double dt = 1 / tick_rate_;
         if (now - next_tick_time_ > 0.25) {
@@ -554,6 +583,9 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
     if (const auto* welcome = std::get_if<net::Welcome>(&message)) {
         if (status_ == Status::connecting) {
             status_ = Status::connected;
+            // (Another server: another planet's resources, whatever its revision.)
+            resources_rev_ = 0;
+            resources_asked_ = -1e9;
             entity_ = welcome->entity_id;
             character_ = welcome->character_id;
             tick_rate_ = welcome->tick_rate;
@@ -625,6 +657,31 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
     }
     if (auto* reply = std::get_if<net::StructureReply>(&message)) {
         structure_reply_ = std::move(*reply);
+        return;
+    }
+    if (auto* reply = std::get_if<net::ResourceReply>(&message)) {
+        bool changed = false;
+        const auto keep = [&](const ResourceDef& def) {
+            auto [it, added] = resources_.try_emplace(def.id, def);
+            if (!added && !(it->second == def)) {
+                it->second = def;
+                added = true;
+            }
+            if (added) {
+                ResourceRegistry::shared().add(def);
+                changed = true;
+            }
+        };
+        for (const ResourceDef& def : reply->infos) keep(def);
+        if (reply->has_active) {
+            for (const ResourceDef& def : reply->active) keep(def);
+            if (!(planet_resources_ == reply->active)) {
+                planet_resources_ = std::move(reply->active);
+                changed = true;
+            }
+            resources_rev_ = reply->active_rev;
+        }
+        if (changed) ++resources_version_;
         return;
     }
     if (auto* sync = std::get_if<net::DecorSync>(&message)) {

@@ -179,6 +179,12 @@ public:
     // Player structures (docs/HOUSING.md), kept beside the characters; none:
     // structures last only while the server runs.
     virtual StructureStore* structures() { return nullptr; }
+
+    // Resource spawns (docs/HOUSING.md, Part 3): every one there's been, for
+    // the registry (vault stacks outlive their spawns). Adding one with an id
+    // already kept changes nothing. By default, not kept.
+    virtual std::vector<ResourceDef> list_resource_spawns() { return {}; }
+    virtual void add_resource_spawn(const ResourceDef&) {}
 };
 
 // Keeps everything in memory, for tests.
@@ -219,9 +225,12 @@ public:
     std::vector<BugReport> list_bugs(size_t limit) override;
     int64_t clear_bugs() override;
     StructureStore* structures() override { return &structures_; }
+    std::vector<ResourceDef> list_resource_spawns() override { return resource_spawns_; }
+    void add_resource_spawn(const ResourceDef& def) override;
 
 private:
     MemoryStructureStore structures_;
+    std::vector<ResourceDef> resource_spawns_;
     std::vector<MatchTelemetry> matches_;  // Stage 11, oldest first
     std::vector<BugReport> bugs_;          // oldest first
     int64_t next_bug_ = 1;

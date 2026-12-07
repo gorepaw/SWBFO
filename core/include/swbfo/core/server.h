@@ -468,6 +468,15 @@ public:
     // pieces and the items kept in its containers, and its decor's revision.
     std::vector<StructureItem> structure_items(uint64_t structure) const;
     uint16_t decor_rev(uint64_t structure) const;
+
+    // Resources (docs/HOUSING.md, Part 3; server_resources.cpp): what's
+    // extracted on this planet now: its spawns (with resource classes and a
+    // planet), else the static ground ones; and the galaxy's spawn seed (the
+    // store's extra "resource_seed", made at the first start).
+    std::vector<const ResourceDef*> planet_resources() const;
+    uint64_t resource_seed();
+    // The planet's spawns again, by the clock (each update does it when one ends).
+    void refresh_resource_spawns();
     const SpecialistState* specialist_state(uint32_t entity) const;
     std::optional<ActiveCompanion> companion_of(uint32_t owner) const;
     size_t deployable_count() const { return deployables_.size(); }
@@ -693,6 +702,7 @@ private:
         // The last DecorReply and ContainerSync, sent again for a repeated serial.
         std::optional<net::DecorReply> decor_reply;
         std::optional<net::ContainerSync> container_reply;
+        double resources_asked = -1.0;  // its last ResourceRequest answered (server time)
         std::shared_ptr<BotSeat> seat;      // its seat, once it sat down (bot_seats)
         uint32_t seat_serial = 0;           // the seat's input_serial as of the last tick
         uint32_t bot_silent = 0;            // ticks in a row it was moved on without an input of its own
@@ -1348,6 +1358,19 @@ private:
     bool decor_dirty_ = false;  // a rev went up: everyone's StructureSync at the next update
     uint64_t next_structure_item_ = 1;  // with no store
     void load_decor();
+    // Resource spawns (server_resources.cpp): this planet's now (the
+    // registry's), when the soonest ends, and a revision for clients.
+    std::vector<const ResourceDef*> spawns_;
+    int64_t spawns_next_ = 0;
+    uint32_t spawns_rev_ = 0;
+    bool spawns_ready_ = false;
+    std::optional<uint64_t> resource_seed_;
+    bool spawning() const;
+    void update_resource_spawns();
+    void handle_resource_request(Client& client, const net::ResourceRequest& request);
+    // The richest of the planet's resources of `category` at `at` that's
+    // extracted by hand (not a generator's), and its concentration.
+    std::pair<const ResourceDef*, double> resource_here(ResourceCategory category, Vec3 at) const;
     // A structure's decor changed: its rev up, and sent to those near.
     void decor_changed(const PlacedStructure& structure);
     void send_decor_sync(Client& client, uint64_t structure);

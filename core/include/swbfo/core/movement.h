@@ -11,9 +11,9 @@ namespace swbfo::core {
 class World;
 
 // The resource scanner's modes (the multi-scanner's: mineral, chemical, gas,
-// flora, water). MoveInput::scanner and MoveState::scanner are 0 with it
+// flora, water, energy). MoveInput::scanner and MoveState::scanner are 0 with it
 // away, else 1 + its mode.
-inline constexpr uint8_t scanner_modes = 5;
+inline constexpr uint8_t scanner_modes = 6;
 
 // One fixed tick of player input, exactly as sent over the network. The
 // client predicts with these same quantized values, so the server's result

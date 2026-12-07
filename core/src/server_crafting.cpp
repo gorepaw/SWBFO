@@ -261,9 +261,11 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
                 return;
             }
         }
-        const auto [res, conc] = book.best_resource_at(cat, client.state.position.x, client.state.position.z);
+        const auto [res, conc] = resource_here(cat, client.state.position);
         if (res == nullptr) {
-            notify(client.entity, "No matching resource signature nearby.");
+            notify(client.entity, cat == ResourceCategory::energy
+                                      ? "No energy here you can extract by hand: generators harvest it."
+                                      : "No matching resource signature nearby.");
             return;
         }
         client.extract_started = now;
@@ -449,9 +451,8 @@ void GameServer::salvage_treasure(Client& client) {
 
 // What you got from the ground where you stood still: the best of its kind there.
 void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
-    const CraftingBook& book = *config_.crafting;
     client.extract_started = -1.0;
-    const auto [res, conc] = book.best_resource_at(cat, client.state.position.x, client.state.position.z);
+    const auto [res, conc] = resource_here(cat, client.state.position);
     if (res == nullptr) {
         notify(client.entity, "No matching resource signature nearby.");
         return;
@@ -483,7 +484,7 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
         for (const ResourceCategory c2 : {ResourceCategory::mineral, ResourceCategory::chemical, ResourceCategory::gas,
                                           ResourceCategory::water}) {
             if (c2 == cat) continue;
-            const auto [r2, conc2] = book.best_resource_at(c2, client.state.position.x, client.state.position.z);
+            const auto [r2, conc2] = resource_here(c2, client.state.position);
             if (r2 != nullptr && conc2 > best) {
                 other = r2;
                 best = conc2;
@@ -498,10 +499,10 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     // Rare Finds: one in 20, a few of the finest of its kind on the planet.
     if (surveyor("rare_finds") && random_unit() < 0.05) {
         const ResourceDef* finest = nullptr;
-        for (const ResourceDef& r : book.resources()) {
-            if (r.category == cat && (finest == nullptr || r.stats[size_t(ResourceStat::quality)] >
-                                                               finest->stats[size_t(ResourceStat::quality)])) {
-                finest = &r;
+        for (const ResourceDef* r : planet_resources()) {
+            if (r->category == cat && !r->generator &&
+                (finest == nullptr || r->stats[size_t(ResourceStat::quality)] > finest->stats[size_t(ResourceStat::quality)])) {
+                finest = r;
             }
         }
         if (finest != nullptr) {

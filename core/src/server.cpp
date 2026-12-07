@@ -897,6 +897,7 @@ void GameServer::update(double now) {
         next_tick_time_ += dt;
     }
     update_structures();
+    update_resource_spawns();
     drop_silent(now);
     if (now >= next_save_time_) {
         save_all();
@@ -1003,6 +1004,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         if (!client->bot) handle_decor_edit(*client, *decor_edit);
     } else if (const auto* container = std::get_if<net::ContainerRequest>(&message)) {
         if (!client->bot) handle_container_request(*client, *container);
+    } else if (const auto* resources = std::get_if<net::ResourceRequest>(&message)) {
+        if (!client->bot) handle_resource_request(*client, *resources);
     } else if (const auto* place = std::get_if<net::StructurePlaceRequest>(&message)) {
         // A deed used: checked as its ghost moves, then put up.
         if (!client->bot) {
