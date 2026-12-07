@@ -8,12 +8,14 @@ Run from the repository root after building the tools (cmake --build build\\msvc
 --config Release --target swgtool bf2tool). Phases, in order (all by default):
 
   bf2       Battlefront II's HUD, loading screens, audio, effects, the soldiers' kits (loadouts and
-            their weapons, items/) and the character models, the bodysuits (characters/)
+            their weapons, items/)
   maps      every conquest map, every other mode's layer (tools/assets/mode_exports.txt),
             and the space maps with their Space Assault rules (space_assault.py)
   vehicles  the vehicles and turrets the battlefields list, then the space maps' own
             (starfighters from the side files, capital ships' turrets from the map's level)
-  swg       Galaxies' species, the stormtrooper and natives, the catalog's weapons,
+  swg       Galaxies' species, Battlefront's character models (the bodysuits, characters/: with
+            Galaxies' dances, music and actions retargeted onto them), the stormtrooper and
+            natives, the catalog's weapons,
             armor and clothing, personal vehicles, the Mos Eisley test region, music,
             and UI textures (game/ui/swg_ui_files.txt: the casinos' roulette wheel)
   planets   each planet in game/hubs/galaxy.ini: its 16 x 16 km bake, its towns
@@ -145,16 +147,6 @@ def plan(bf2, swg, scratch):
     for kit in kits:
         steps.append(Step("bf2", "loadout " + kit, [tool("bf2tool"), "export-loadout", bf2, kit.split("_")[0], kit,
                                                     "-o", os.path.join(OUT, "loadouts", kit + ".ini")]))
-    models = sorted({m.group(1) for ln in open(os.path.join("game", "items", "swg_catalog.ini"), encoding="utf-8")
-                     for m in [re.match(r"^Model\s*=\s*characters/([a-z0-9_]+)/", ln)] if m} - {"stormtrooper"})
-    # Each from its side file (side/<prefix>.lvl), but the natives whose
-    # prefix is their planet's: Tatooine's in des, Geonosis' in geo, Hoth's
-    # wampa in snw, Naboo's Gungan in gun.
-    side_of = {"tat": "des", "gen": "geo", "hot": "snw", "nab": "gun"}
-    for name in models:
-        side = side_of.get(name.split("_")[0], name.split("_")[0])
-        steps.append(Step("bf2", "character " + name, [tool("bf2tool"), "export-character", bf2, side,
-                                                       name, "-o", os.path.join(OUT, "characters", name)]))
     # The catalog's Battlefront weapons (Bf2Base, Bf2Weapon): each item file
     # again, with its models (weapons/bf2/), after the kits' copies. Each from
     # its side file, Tatooine's natives' from des.
@@ -217,6 +209,20 @@ def plan(bf2, swg, scratch):
         anims += ["--anim", a]
     # (Melee weapons swing on Battlefront's melee heroes' clips: all.lvl's human_sabre.)
     action_looks = os.path.join("game", "professions", "action_looks.ini")
+    # The catalog's Battlefront bodies (the bodysuits), each with Galaxies'
+    # clips a species has (dancing, music, swimming, empty-handed, melee, and
+    # what actions play) retargeted onto its skeleton, so a player in one
+    # performs and works as anyone does. Each from its side file
+    # (side/<prefix>.lvl), but the natives whose prefix is their planet's:
+    # Tatooine's in des, Geonosis' in geo, Hoth's wampa in snw, Naboo's Gungan in gun.
+    models = sorted({m.group(1) for ln in open(os.path.join("game", "items", "swg_catalog.ini"), encoding="utf-8")
+                     for m in [re.match(r"^Model\s*=\s*characters/([a-z0-9_]+)/", ln)] if m} - {"stormtrooper"})
+    side_of = {"tat": "des", "gen": "geo", "hot": "snw", "nab": "gun"}
+    for name in models:
+        side = side_of.get(name.split("_")[0], name.split("_")[0])
+        steps.append(Step("swg", "character " + name, [tool("bf2tool"), "export-character", bf2, side, name,
+                                                       "-o", os.path.join(OUT, "characters", name),
+                                                       "--swg", swg, "--clips-from", action_looks]))
     steps.append(Step("swg", "species", [tool("swgtool"), "export-species", swg, os.path.join(OUT, "species"),
                                          "--bf2-lvl", ingame, "--bf2-melee", os.path.join(bf2, "side", "all.lvl"),
                                          "--clips-from", action_looks, "--emotes"]))
@@ -225,7 +231,7 @@ def plan(bf2, swg, scratch):
     for s in STORMTROOPER:
         st += ["--sat", "appearance/%s.sat" % s]
     steps.append(Step("swg", "stormtrooper", st + ["--weapon", "appearance/lod/wp_carbine_e11.lod", "--bf2-lvl",
-                                                   ingame] + anims))
+                                                   ingame] + anims + ["--body-clips", "--clips-from", action_looks]))
     for n in NATIVES:
         steps.append(Step("swg", "native " + n, [tool("swgtool"), "export-character", swg,
                                                  os.path.join(OUT, "characters", n), "--name", n, "--sat",

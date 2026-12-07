@@ -1,6 +1,7 @@
 #include "retarget/retarget.h"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 
@@ -286,6 +287,167 @@ swg::AnimationClip retarget_animation(const swg::Skeleton& target, const bf2::An
         clip.root_translations.push_back(target.joints[0].translation + Vec3{0, lift, 0});
     }
     return clip;
+}
+
+namespace {
+
+// A Galaxies clip's pose at (fractional) frame `at`, world space: its frames'
+// local rotations and root translation blended, the rest of each joint's
+// translation its bind one.
+Pose swg_pose(const swg::Skeleton& skeleton, const swg::AnimationClip& clip, float at) {
+    const size_t frames = clip.rotations.size();
+    const size_t a = std::min(size_t(at), frames - 1);
+    const size_t b = std::min(a + 1, frames - 1);
+    const float s = at - float(a);
+    Pose pose;
+    for (size_t j = 0; j < skeleton.joints.size(); ++j) {
+        const swg::Joint& joint = skeleton.joints[j];
+        const Quat p = clip.rotations[a][j];
+        Quat q = clip.rotations[b][j];
+        if (p.w * q.w + p.x * q.x + p.y * q.y + p.z * q.z < 0) {
+            q = {-q.w, -q.x, -q.y, -q.z};
+        }
+        const Quat local = normalized(Quat{p.w + (q.w - p.w) * s, p.x + (q.x - p.x) * s, p.y + (q.y - p.y) * s,
+                                           p.z + (q.z - p.z) * s});
+        Vec3 translation = joint.translation;
+        if (j == 0 && !clip.root_translations.empty()) {
+            const Vec3 ta = clip.root_translations[std::min(a, clip.root_translations.size() - 1)];
+            const Vec3 tb = clip.root_translations[std::min(b, clip.root_translations.size() - 1)];
+            translation = Vec3{ta.x + (tb.x - ta.x) * s, ta.y + (tb.y - ta.y) * s, ta.z + (tb.z - ta.z) * s};
+        }
+        if (joint.parent < 0) {
+            pose.rotation.push_back(local);
+            pose.position.push_back(translation);
+        } else {
+            const size_t parent = size_t(joint.parent);
+            pose.rotation.push_back(pose.rotation[parent] * local);
+            pose.position.push_back(pose.position[parent] + rotate(pose.rotation[parent], translation));
+        }
+    }
+    return pose;
+}
+
+} // namespace
+
+bf2::Animation retarget_to_battlefront(const bf2::AnimationSkeleton& target, const swg::Skeleton& source_skeleton,
+                                       const swg::AnimationClip& clip, const std::vector<BoneMapping>& mapping) {
+    if (clip.rotations.empty()) {
+        throw std::runtime_error("retarget: clip " + clip.name + " has no frames");
+    }
+    const Pose swg_rest = swg_rest_pose(source_skeleton);
+    const Pose bf2_rest = bf2_pose(target, nullptr, 0);
+    const size_t bones = target.joints.size();
+    std::vector<int> parents(bones);
+    for (size_t i = 0; i < bones; ++i) {
+        parents[i] = target.joints[i].parent_hash == 0 ? -1 : target.find(target.joints[i].parent_hash);
+    }
+
+    // Each mapped bone's Galaxies joint, and the alignment rotating
+    // Battlefront's rest bone direction onto Galaxies'.
+    struct Source {
+        int swg_joint = -1;
+        Quat alignment;
+    };
+    std::vector<std::optional<Source>> resolved(bones);
+    for (const BoneMapping& m : mapping) {
+        const int b = require_bf2(target, m.bf2_bone);
+        Source r;
+        r.swg_joint = require_swg(source_skeleton, m.swg_joint);
+        if (!m.swg_aim.empty()) {
+            const int swg_aim = require_swg(source_skeleton, m.swg_aim);
+            const int bf2_aim = require_bf2(target, m.bf2_aim);
+            const Vec3 swg_direction =
+                normalized(swg_rest.position[size_t(swg_aim)] - swg_rest.position[size_t(r.swg_joint)]);
+            const Vec3 bf2_direction = normalized(bf2_rest.position[size_t(bf2_aim)] - bf2_rest.position[size_t(b)]);
+            r.alignment = rotation_between(bf2_direction, swg_direction);
+        }
+        resolved[size_t(b)] = r;
+    }
+    // Without aim bones, the nearest mapped ancestor's alignment (the
+    // mapping lists parents before their children, so theirs are final).
+    for (const BoneMapping& m : mapping) {
+        if (!m.swg_aim.empty()) {
+            continue;
+        }
+        const int b = require_bf2(target, m.bf2_bone);
+        for (int a = parents[size_t(b)]; a >= 0; a = parents[size_t(a)]) {
+            if (resolved[size_t(a)]) {
+                resolved[size_t(b)]->alignment = resolved[size_t(a)]->alignment;
+                break;
+            }
+        }
+    }
+
+    const int swg_weapon = source_skeleton.find("hold_r");
+    const int bf2_weapon = swg_weapon >= 0 ? target.find(bf2::name_hash("hp_weapons")) : -1;
+    const int bf2_root = require_bf2(target, "bone_root");
+    std::string swg_thigh = "lThigh";
+    std::string swg_root_name = "root";
+    for (const BoneMapping& m : mapping) {
+        if (m.bf2_bone == "bone_l_thigh") swg_thigh = m.swg_joint;
+        if (m.bf2_bone == "bone_root") swg_root_name = m.swg_joint;
+    }
+    const int swg_root = require_swg(source_skeleton, swg_root_name);
+    const int swg_hip = require_swg(source_skeleton, swg_thigh);
+    const int bf2_hip = require_bf2(target, "bone_l_thigh");
+    const float hip_scale = swg_rest.position[size_t(swg_hip)].y != 0
+                                ? bf2_rest.position[size_t(bf2_hip)].y / swg_rest.position[size_t(swg_hip)].y
+                                : 1.0f;
+
+    // Battlefront's 30 frames a second, over the clip's length.
+    const size_t source_frames = clip.rotations.size();
+    const float duration = float(source_frames - 1) / (clip.fps > 0 ? clip.fps : bf2::animation_fps);
+    const uint32_t frames = std::max<uint32_t>(1, uint32_t(std::lround(duration * bf2::animation_fps)) + 1);
+
+    bf2::Animation out;
+    out.name_hash = bf2::name_hash(clip.name);
+    out.frame_count = frames;
+    std::vector<int> track_of(bones, -1);
+    for (size_t i = 0; i < bones; ++i) {
+        if (resolved[i] || int(i) == bf2_weapon) {
+            track_of[i] = int(out.tracks.size());
+            out.tracks.push_back({target.joints[i].hash, {}, {}});
+        }
+    }
+
+    for (uint32_t frame = 0; frame < frames; ++frame) {
+        const float at = frames < 2 ? 0.0f : float(frame) * float(source_frames - 1) / float(frames - 1);
+        const Pose source = swg_pose(source_skeleton, clip, at);
+        std::vector<Quat> world(bones);
+        std::vector<Vec3> position(bones);
+        for (size_t i = 0; i < bones; ++i) {
+            const bf2::AnimationJoint& joint = target.joints[i];
+            const int parent = parents[i];
+            const Quat parent_world = parent < 0 ? Quat{} : world[size_t(parent)];
+            const Vec3 parent_position = parent < 0 ? Vec3{} : position[size_t(parent)];
+            Vec3 local_translation = bf2_to_swg(joint.translation);
+            if (resolved[i]) {
+                const size_t j = size_t(resolved[i]->swg_joint);
+                const Quat delta = source.rotation[j] * conjugate(swg_rest.rotation[j]);
+                world[i] = normalized(delta * resolved[i]->alignment * bf2_rest.rotation[i]);
+            } else if (int(i) == bf2_weapon) {
+                world[i] = source.rotation[size_t(swg_weapon)];
+            } else {
+                world[i] = normalized(parent_world * bf2_to_swg(joint.rotation));
+            }
+            if (int(i) == bf2_root) {
+                const Vec3 moved = source.position[size_t(swg_root)] - swg_rest.position[size_t(swg_root)];
+                const Vec3 wanted =
+                    bf2_rest.position[i] + Vec3{moved.x * hip_scale, moved.y * hip_scale, moved.z * hip_scale};
+                local_translation = rotate(conjugate(parent_world), wanted - parent_position);
+            }
+            position[i] = parent_position + rotate(parent_world, local_translation);
+            if (track_of[i] >= 0) {
+                bf2::AnimationTrack& track = out.tracks[size_t(track_of[i])];
+                // Back into Battlefront's space (mirroring X is its own inverse).
+                track.rotations.push_back(bf2_to_swg(normalized(conjugate(parent_world) * world[i])));
+                if (int(i) == bf2_root) {
+                    track.translations.push_back(bf2_to_swg(local_translation));
+                }
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace swbfo::retarget

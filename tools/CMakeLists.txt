@@ -2,6 +2,7 @@
 add_library(swbfo_swg STATIC
   swg/appearance.cpp
   swg/appearance_collision.cpp
+  swg/body_clips.cpp
   swg/building_export.cpp
   swg/character_export.cpp
   swg/city_export.cpp
@@ -67,7 +68,7 @@ swbfo_target_warnings(swbfo_retarget)
 target_link_libraries(swgtool PRIVATE swbfo_retarget)
 
 add_executable(bf2tool bf2tool/main.cpp)
-target_link_libraries(bf2tool PRIVATE swbfo_bf2)
+target_link_libraries(bf2tool PRIVATE swbfo_bf2 swbfo_retarget)
 swbfo_target_warnings(bf2tool)
 
 foreach(test animation_test effect_test hud_test level_test model_test sound_test ucfb_test)

@@ -25,6 +25,7 @@
 #include "swg/city_export.h"
 #include "swg/structure_export.h"
 #include "swg/datatable.h"
+#include "swg/body_clips.h"
 #include "swg/keyframe_animation.h"
 #include "swg/object_template.h"
 #include "swg/particle_export.h"
@@ -69,6 +70,7 @@ files byte-identical to the reference's are read.
   swgtool export-character <dir> <out_dir> (--name <name> --sat <path.sat>... | --template <object/mobile/...iff>)
                            [--weapon <path.lod>]
                            [--bf2-lvl <ingame.lvl> --bf2-bank <bank>... --anim <name>...] [--swg-anim <path.ans>...]
+                           [--body-clips [--clips-from <ini>]]
   swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl> [--bf2-melee <side/all.lvl>]] [--species <id>]
                          [--max-hairs <n>] [--clips-from <ini>] [--emotes]
   swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--props <held_props.ini>] [--only <item id>]...
@@ -642,6 +644,23 @@ int cmd_export_character(const std::vector<std::string>& args) {
         for (const std::string& path : ans) {
             const KeyframeAnimation animation = parse_keyframe_animation(library.read(normalize_path(path)));
             request.clips.push_back(sample_animation(animation, skeleton, std::filesystem::path(path).stem().string()));
+        }
+    }
+    // --body-clips: the clips every species gets (galaxies_body_clips:
+    // dancing, music, swimming, empty-handed, melee), and with --clips-from
+    // an ini's Animation lines (actions'), those the skeleton plays: a
+    // humanoid in armor (the stormtrooper bodysuit) dances as anyone does.
+    if (std::find(args.begin(), args.end(), "--body-clips") != args.end()) {
+        std::vector<std::string> clips = galaxies_body_clips();
+        if (const std::string clips_from = option(args, "--clips-from"); !clips_from.empty()) {
+            add_clips_from_ini(clips, clips_from);
+        }
+        const Skeleton skeleton = load_appearance_skeleton(library, request.appearances.front());
+        for (const std::string& stem : clips) {
+            const std::string ans = "appearance/animation/" + stem + ".ans";
+            if (library.contains(ans)) {
+                request.clips.push_back(sample_animation(parse_keyframe_animation(library.read(ans)), skeleton, stem));
+            }
         }
     }
 
@@ -1424,67 +1443,6 @@ std::string json_escape(std::string_view s) {
     return out + "\"";
 }
 
-// Galaxies' own clips every species gets, besides Battlefront's soldier
-// clips (game/rendering/soldier.gd plays them by these names):
-constexpr const char* galaxies_body_clips[] = {
-    // swimming (Battlefront's soldiers don't swim): stroking along, and
-    // treading water;
-    "all_b_loc_swim",
-    "all_b_idl_tread_water",
-    // performing, an Entertainer's: a dancer's loop, by the dance chosen
-    // (core/performance.h; game/rendering/soldier.gd's DANCE_CLIPS), and a
-    // musician's, by the instrument (its catalog Perform: every wind
-    // instrument the sax's);
-    "all_b_dnc_bowie_loop",
-    "all_b_dnc_jazz1_loop",
-    "all_b_dnc_tatooine_jazz_loop",
-    "all_b_dnc_break_pos1_loop",
-    "all_b_dnc_tumble_loop",
-    "all_b_dnc_pei_yi_loop",
-    "all_b_dnc_goofy_base_loop",
-    "all_b_dnc_musician_bandfill_loop",
-    "all_b_dnc_musician_guitar_loop",
-    "all_b_dnc_musician_sax_loop",
-    "all_b_dnc_musician_ommni_box_loop",
-    "all_b_dnc_musician_organ_loop",
-    // empty-handed (its weapon stowed): standing, running, walking back,
-    // crouched;
-    "all_b_idl_breathe_normally",
-    "all_b_loc_run",
-    "all_b_loc_walk_backwards",
-    "all_b_idl_crouched_idle1",
-    "all_b_loc_crouched_walk",
-    "all_b_loc_crouched_step_backward",
-    // and melee, by the weapon's kind (its Galaxies template's folder): a
-    // one-handed blade, knife or baton (sword_1h), a two-handed sword or axe
-    // (sword_2h), a polearm (pole), knucklers (unarmed). Each: its ready
-    // stance, its swings, its block.
-    "all_b_cbt_sword_1h_standing_ready_idle_1",
-    "all_b_cbt_sword_1h_standing_ready_hrz_slash_middle_r",
-    "all_b_cbt_sword_1h_standing_ready_hrz_slash_middle_l",
-    "all_b_cbt_sword_1h_standing_ready_vrt_slash",
-    "all_b_cbt_sword_1h_standing_ready_thrust_middle",
-    "all_b_cbt_sword_1h_standing_ready_block_middle_r",
-    "all_b_cbt_sword_2h_standing_ready_idle_1",
-    "all_b_cbt_sword_2h_standing_ready_hrz_slash_middle_r",
-    "all_b_cbt_sword_2h_standing_ready_hrz_slash_middle_l",
-    "all_b_cbt_sword_2h_standing_ready_vrt_slash",
-    "all_b_cbt_sword_2h_standing_ready_thrust_middle",
-    "all_b_cbt_sword_2h_standing_ready_block_middle_r",
-    "all_b_cbt_pole_standing_ready_idle_1",
-    "all_b_cbt_pole_standing_ready_hrz_slash_middle_r",
-    "all_b_cbt_pole_standing_ready_hrz_slash_middle_l",
-    "all_b_cbt_pole_standing_ready_thrust_high",
-    "all_b_cbt_pole_standing_ready_lunge_middle",
-    "all_b_cbt_pole_standing_ready_block_middle_r",
-    "all_b_cbt_unarmed_standing_ready_idle_1",
-    "all_b_cbt_unarmed_standing_ready_jab",
-    "all_b_cbt_unarmed_standing_ready_punch",
-    "all_b_cbt_unarmed_standing_ready_lead_uppercut",
-    "all_b_cbt_unarmed_standing_ready_rear_handhook",
-    "all_b_cbt_unarmed_standing_ready_block_high_one_han",
-};
-
 int cmd_export_species(const std::vector<std::string>& args) {
     if (args.size() < 2) {
         std::cerr << usage;
@@ -1497,27 +1455,9 @@ int cmd_export_species(const std::vector<std::string>& args) {
     const size_t max_hairs = max_hairs_opt.empty() ? 12 : size_t(std::max(0, std::stoi(max_hairs_opt)));
     // More of Galaxies' clips: the `Animation = ` lines of an ini (what
     // actions play: game/professions/action_looks.ini).
-    std::vector<std::string> body_clips(std::begin(galaxies_body_clips), std::end(galaxies_body_clips));
+    std::vector<std::string> body_clips = galaxies_body_clips();
     if (const std::string clips_from = option(args, "--clips-from"); !clips_from.empty()) {
-        std::ifstream in(clips_from);
-        if (!in) {
-            std::cerr << "cannot read " << clips_from << "\n";
-            return 1;
-        }
-        for (std::string line; std::getline(in, line);) {
-            const size_t eq = line.find('=');
-            if (eq == std::string::npos) continue;
-            const auto trim = [](std::string s) {
-                const size_t a = s.find_first_not_of(" \t\r");
-                const size_t b = s.find_last_not_of(" \t\r");
-                return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
-            };
-            if (trim(line.substr(0, eq)) != "Animation") continue;
-            const std::string clip = trim(line.substr(eq + 1));
-            if (!clip.empty() && std::find(body_clips.begin(), body_clips.end(), clip) == body_clips.end()) {
-                body_clips.push_back(clip);
-            }
-        }
+        add_clips_from_ini(body_clips, clips_from);
     }
 
     TreLibrary library(args[0]);

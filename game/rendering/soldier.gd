@@ -77,7 +77,9 @@ const SWIM := &"all_b_loc_swim"
 const TREAD := &"all_b_idl_tread_water"
 const SWIM_SPEED := 3.5  # m/s the stroke plays at its own pace (core swim_factor x run speed)
 # Performing (state "performing": "dance" or "music", an Entertainer's):
-# Galaxies' own loops, which swgtool export-species adds too.
+# Galaxies' own loops, which swgtool export-species adds too, and bf2tool
+# export-character --swg retargets onto Battlefront's bodies (the bodysuits:
+# so are the swimming, empty-handed, melee and action clips here).
 const DANCE := &"all_b_dnc_bowie_loop"
 # A Dancer's loop by the dance they chose (state "perform_choice", /startdance:
 # core/performance.h's ids); the basic one's if the export lacks it.

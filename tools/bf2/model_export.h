@@ -74,6 +74,12 @@ struct ModelExport {
     std::array<float, 3> max{-1e9f, -1e9f, -1e9f};
 };
 
+// A model's own skeleton ("skel": its bones' rest transforms, which an
+// exported model's bone nodes rest at) as an animation skeleton, parents
+// before children; empty if the model has none. Throws std::runtime_error if
+// there's no such model.
+AnimationSkeleton model_animation_skeleton(const AssetLibrary& library, std::string_view name);
+
 // A clip to write with a model (export_model), under its name.
 struct ModelClip {
     std::string name;

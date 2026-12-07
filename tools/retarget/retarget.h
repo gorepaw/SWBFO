@@ -48,4 +48,20 @@ swg::AnimationClip retarget_animation(const swg::Skeleton& target, const bf2::An
                                       const bf2::Animation& animation, const std::vector<BoneMapping>& mapping,
                                       std::string name);
 
+// The other way: retargets a Galaxies clip onto a Battlefront skeleton (a
+// bodysuit's own, its model's rest pose), as Battlefront's local bone
+// rotations at Battlefront's 30 frames a second, named name_hash(clip.name).
+//
+// Each mapped Battlefront bone takes its Galaxies joint's world-space
+// rotation away from rest, after aligning the rest poses' bone directions
+// (Galaxies' rest pose onto Battlefront's). The weapon hardpoint
+// ("hp_weapons") copies the world rotation of Galaxies' "hold_r", so what the
+// hand holds (an instrument) sits as it does in a Galaxies hand. Other bones
+// get no track (they keep their rest pose relative to their parent). The
+// hips ("bone_root") move as Galaxies' root does from its rest, scaled by
+// the ratio of hip heights. Throws std::runtime_error if a mapped joint or
+// bone is missing (a droid's skeleton without a clavicle).
+bf2::Animation retarget_to_battlefront(const bf2::AnimationSkeleton& target, const swg::Skeleton& source_skeleton,
+                                       const swg::AnimationClip& clip, const std::vector<BoneMapping>& mapping);
+
 } // namespace swbfo::retarget

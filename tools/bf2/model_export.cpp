@@ -282,6 +282,39 @@ Quat matrix_quat(const std::array<float, 9>& c) {
 
 } // namespace
 
+AnimationSkeleton model_animation_skeleton(const AssetLibrary& library, std::string_view name) {
+    const UcfbNode* modl = library.model(name);
+    if (modl == nullptr) {
+        throw std::runtime_error("no model " + std::string(name));
+    }
+    const Model model = read_model(*modl);
+    AnimationSkeleton out;
+    const Skeleton skeleton = library.read_skeleton_of(model.name);  // as export_model writes it
+    // Parents first: a bone once its parent is in (or it has none here).
+    std::vector<bool> done(skeleton.bones.size(), false);
+    for (bool added = true; added;) {
+        added = false;
+        for (size_t i = 0; i < skeleton.bones.size(); ++i) {
+            const ModelBone& bone = skeleton.bones[i];
+            if (done[i]) {
+                continue;
+            }
+            const bool has_parent =
+                std::any_of(skeleton.bones.begin(), skeleton.bones.end(),
+                            [&](const ModelBone& b) { return lowercase(b.name) == lowercase(bone.parent); });
+            const uint32_t parent_hash = has_parent ? name_hash(bone.parent) : 0;
+            if (parent_hash != 0 && out.find(parent_hash) < 0) {
+                continue;
+            }
+            out.joints.push_back({name_hash(bone.name), parent_hash, matrix_quat(bone.rotation),
+                                  Vec3{bone.position[0], bone.position[1], bone.position[2]}});
+            done[i] = true;
+            added = true;
+        }
+    }
+    return out;
+}
+
 ModelExport export_model(const AssetLibrary& library, std::string_view name, const std::filesystem::path& model_dir,
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips,

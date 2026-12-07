@@ -24,7 +24,12 @@
 #include "bf2/odf.h"
 #include "bf2/sound.h"
 #include "bf2/ucfb.h"
+#include "retarget/retarget.h"
+#include "swg/body_clips.h"
+#include "swg/character_export.h"
 #include "swg/image.h"
+#include "swg/keyframe_animation.h"
+#include "swg/tre_library.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/world.h"
 
@@ -63,6 +68,7 @@ constexpr const char* usage = R"(usage:
   bf2tool export-effects <_lvl_pc dir> -o <out dir> [--map <map>]...
   bf2tool export-audio <_lvl_pc dir> -o <out dir>
   bf2tool export-character <_lvl_pc dir> <side> <model_or_class> -o <out dir> [--name <out_name>]
+                           [--swg <dir of .tre> [--clips-from <ini>]]
 )";
 
 std::vector<uint8_t> read_file(const std::filesystem::path& path);
@@ -4055,6 +4061,43 @@ int cmd_export_character(const std::vector<std::string>& args) {
         }
     }
 
+    // --swg: Galaxies' own clips, as every species has them (dancing, music,
+    // swimming, empty-handed, melee: swg::galaxies_body_clips; with
+    // --clips-from an ini's Animation lines, what actions play: surveying,
+    // crafting, healing), retargeted from Galaxies' human skeleton onto this
+    // body's own: a player in a bodysuit dances, plays and works as anyone
+    // does (game/rendering/soldier.gd plays them by name). A body the
+    // humanoid mapping doesn't fit (General Grievous: no spine bones) gets none.
+    size_t galaxies_clips = 0;
+    if (const std::string swg_dir = option(args, "--swg"); !swg_dir.empty()) {
+        std::vector<std::string> wanted = swg::galaxies_body_clips();
+        if (const std::string clips_from = option(args, "--clips-from"); !clips_from.empty()) {
+            swg::add_clips_from_ini(wanted, clips_from);
+        }
+        swg::TreLibrary tre(swg_dir);
+        const swg::Skeleton human = swg::load_appearance_skeleton(tre, "appearance/hum_m.sat");
+        const AnimationSkeleton body = model_animation_skeleton(library, model_name);
+        const std::vector<retarget::BoneMapping> mapping = retarget::humanoid_mapping();
+        std::vector<ModelClip> galaxies;
+        try {
+            for (const std::string& stem : wanted) {
+                const std::string ans = "appearance/animation/" + stem + ".ans";
+                if (!tre.contains(ans)) {
+                    continue;
+                }
+                const swg::AnimationClip clip =
+                    swg::sample_animation(swg::parse_keyframe_animation(tre.read(ans)), human, stem);
+                galaxies.push_back(ModelClip{stem, retarget::retarget_to_battlefront(body, human, clip, mapping)});
+            }
+            galaxies_clips = galaxies.size();
+            for (ModelClip& clip : galaxies) {
+                clips.push_back(std::move(clip));
+            }
+        } catch (const std::exception& e) {
+            std::cerr << std::format("{}: no Galaxies clips ({})\n", model_name, e.what());
+        }
+    }
+
     static const std::map<std::string, std::string> bone_rename{
         {"bone_root", "root"},
         {"bone_a_spine", "spine1"},
@@ -4086,8 +4129,9 @@ int cmd_export_character(const std::vector<std::string>& args) {
     std::set<std::string> textures_written;
     const ModelExport written = export_model(library, model_name, out_dir, out_dir, textures_written, clips,
                                              bone_rename, out_name, override_texture);
-    std::cout << std::format("exported {} -> {}/{}.gltf ({} segments, {} clips, {} textures)\n", model_name,
-                             out_dir.string(), out_name, written.segments, clips.size(), textures_written.size());
+    std::cout << std::format("exported {} -> {}/{}.gltf ({} segments, {} clips ({} Galaxies'), {} textures)\n",
+                             model_name, out_dir.string(), out_name, written.segments, clips.size(), galaxies_clips,
+                             textures_written.size());
     return 0;
 }
 
