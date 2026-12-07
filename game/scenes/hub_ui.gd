@@ -212,7 +212,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_inv_screen.closed.connect(close_all_screens)
 	_inv_screen.vault_requested.connect(func() -> void:
 		if _inv_client != null:
-			close_all_screens()
+			_hide_all_screens()
 			_sync_screen_data(_inv_client)
 			_workbench_screen.open_vault())
 	layer.add_child(_inv_screen)
@@ -269,7 +269,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_workbench_screen.closed.connect(close_all_screens)
 	_workbench_screen.inventory_requested.connect(func() -> void:
 		if _inv_client != null:
-			close_all_screens()
+			_hide_all_screens()
 			_sync_screen_data(_inv_client)
 			_inv_screen.open_screen())
 	layer.add_child(_workbench_screen)
@@ -689,7 +689,7 @@ func _open_trainer_quests() -> void:
 
 
 func _await_offers(client: Object, from: String) -> void:
-	close_all_screens()
+	_hide_all_screens()
 	_offer_serial = int(client.get_quests().get("offer_serial", 0))
 	_offer_at = client.get_presented()["position"]
 	_quest_screen.player_position = _offer_at
@@ -859,6 +859,14 @@ func close_terminal() -> void:
 
 
 func close_all_screens() -> void:
+	if _hide_all_screens():
+		terminal_closed.emit()
+
+
+# One screen swapped for another (the trainer's Quests, the inventory's
+# vault): the mouse stays free, so no terminal_closed (it would capture it
+# under the screen that opens next). True if one was open.
+func _hide_all_screens() -> bool:
 	var was_open := is_any_screen_open()
 	if _terminal_screen != null:
 		_terminal_screen.visible = false
@@ -894,8 +902,7 @@ func close_all_screens() -> void:
 	if _travel_screen != null:
 		_travel_screen.visible = false
 	_offer_serial = -1
-	if was_open:
-		terminal_closed.emit()
+	return was_open
 
 
 func clear_recruiters() -> void:
