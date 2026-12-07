@@ -63,6 +63,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <memory>
 #include <set>
@@ -100,6 +101,7 @@
 #include "swbfo/core/net/udp.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/sqlite_store.h"
+#include "swbfo/core/structures.h"
 #include "swbfo/core/world.h"
 
 namespace {
@@ -121,7 +123,8 @@ int usage() {
                  "[--auth <public key hex> --server-id <id>] [--shutdown-warning <seconds>]\n"
                  "       swbfo_server --telemetry <db file> [--last <n>]\n"
                  "       swbfo_server --remove-accounts <db file> <id file>\n"
-                 "       swbfo_server --bugs <db file> [--last <n>] [--clear]\n";
+                 "       swbfo_server --bugs <db file> [--last <n>] [--clear]\n"
+                 "       swbfo_server --structures <db file> [--owner <name>] [--planet <name>]\n";
     return 2;
 }
 
@@ -212,6 +215,65 @@ int bug_reports(int argc, char** argv) {
     }
 }
 
+// H2: the player structures in a database (read only: an admin takes one
+// away in game, /unplace, since a planet's server holds its own). Every
+// character's, or one owner's, or one planet's (with nobody's, an admin's).
+int structure_report(int argc, char** argv) {
+    std::string owner, planet;
+    bool by_planet = false;
+    for (int i = 3; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--owner" && i + 1 < argc) {
+            owner = argv[++i];
+        } else if (arg == "--planet" && i + 1 < argc) {
+            planet = argv[++i];
+            by_planet = true;
+        } else {
+            return usage();
+        }
+    }
+    try {
+        swbfo::core::SqliteCharacterStore store(argv[2]);
+        std::vector<swbfo::core::StructureRecord> records;
+        if (by_planet) {
+            records = store.list_structures(planet);
+        } else if (!owner.empty()) {
+            const auto who = store.find_by_name(owner);
+            if (!who) {
+                std::cerr << "swbfo_server: no character called " << owner << "\n";
+                return 1;
+            }
+            records = store.list_owned(who->id);
+        } else {
+            for (const auto& c : store.list_all()) {
+                for (auto& r : store.list_owned(c.id)) records.push_back(std::move(r));
+            }
+        }
+        if (by_planet && !owner.empty()) {
+            std::erase_if(records, [&](const swbfo::core::StructureRecord& r) { return r.placed.owner_name != owner; });
+        }
+        const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                                std::chrono::system_clock::now().time_since_epoch())
+                                .count();
+        for (const auto& r : records) {
+            const auto& s = r.placed;
+            const std::string login = s.owner != 0 ? store.get_extra(s.owner, "last_login") : std::string();
+            std::cout << std::format(
+                "#{} {} {}{}  {}  {}  {}%  pool {:.0f}  at ({:.1f}, {:.1f}, {:.1f})  placed {} days ago{}\n", s.id,
+                r.planet.empty() ? "(no planet)" : r.planet, r.type, s.name.empty() ? "" : " \"" + s.name + "\"",
+                s.owner != 0 ? s.owner_name : "(nobody's)", swbfo::core::structure_state_name(s.state),
+                int(std::lround(s.condition * 100)), s.pool, s.placement.position.x, s.placement.position.y,
+                s.placement.position.z, (now - s.placed_at) / 86400,
+                login.empty() ? "" : std::format(", owner last in {} days ago", (now - std::atoll(login.c_str())) / 86400));
+        }
+        std::cout << std::format("{} structure(s)\n", records.size());
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "error: " << error.what() << "\n";
+        return 1;
+    }
+}
+
 double seconds_since(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
@@ -227,6 +289,9 @@ int main(int argc, char** argv) {
     }
     if (argc >= 3 && std::string(argv[1]) == "--bugs") {
         return bug_reports(argc, argv);
+    }
+    if (argc >= 3 && std::string(argv[1]) == "--structures") {
+        return structure_report(argc, argv);
     }
     std::string bake;
     std::string db;

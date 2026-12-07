@@ -222,7 +222,8 @@ public:
     // and rocks gone around it), and a number that changes when they do.
     // H2 adds type_name, owner, name (its sign's), state ("building",
     // "standing", "condemned"), ready_in (seconds left building), condition
-    // (percent) and locked (its doors shut to us).
+    // (percent), locked (its doors shut to us) and doors ([Vector3]: each
+    // doorway's middle at its sill, where its terminal answers).
     godot::Array get_structures() const;
     int64_t get_structure_revision() const;
     // A structure type: {id, name, kind, lots, build_seconds, exported,
@@ -235,6 +236,17 @@ public:
     // newest one's answer once: {serial, ok, placed, reason}, or {}.
     int64_t place_structure(int64_t item_id, const godot::Vector3& at, int64_t quarter, bool check_only);
     godot::Dictionary take_place_reply();
+    // A structure's terminal (net::StructureRequest): `action` 0 info, 1
+    // mine (every planet's), 2 rename (`text`), 3 public, 4 private, 5/6
+    // entry add/remove, 7/8 ban add/remove, 9/10 admin add/remove (`text` a
+    // player), 11 transfer (`text`), 12 residence, 13 pay (`amount`), 14
+    // redeed. take_structure_reply gives the newest answer once: {serial,
+    // ok, message, lots_used, lots, structures: [{id, type, type_name,
+    // kind, building, lots, name, owner, planet, position, state,
+    // condition, is_public, residence, can_manage, is_owner, pool,
+    // maintenance, repair, admins, entry, bans}]}, or {}.
+    bool structure_request(int64_t structure, int64_t action, const godot::String& text = {}, int64_t amount = 0);
+    godot::Dictionary take_structure_reply();
     // Their flattened ground, for SwbfoTerrain.set_patches: [{x, z, yaw,
     // min_x, min_z, max_x, max_z, feather, feather_kind, height}].
     godot::Array get_terrain_patches() const;

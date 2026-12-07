@@ -55,6 +55,8 @@ enum class Type : uint8_t {
     structure_ack,
     structure_place_request,
     structure_place_reply,
+    structure_request,
+    structure_reply,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -1847,6 +1849,48 @@ struct Encoder {
         out.put(uint8_t(m.check_only));
         out.put(m.serial);
     }
+    void operator()(const StructureRequest& m) {
+        out.put(uint8_t(Type::structure_request));
+        out.put(m.structure);
+        out.put(m.action);
+        out.put_string(m.text);
+        out.put(m.amount);
+    }
+    void operator()(const StructureReply& m) {
+        out.put(uint8_t(Type::structure_reply));
+        out.put(m.serial);
+        out.put(uint8_t(m.ok));
+        out.put_long_string(m.message);
+        out.put(m.lots_used);
+        const size_t count = std::min(m.structures.size(), max_structure_details);
+        out.put(uint8_t(count));
+        const auto names = [&](const std::vector<std::string>& list) {
+            const size_t n = std::min(list.size(), max_structure_list);
+            out.put(uint8_t(n));
+            for (size_t i = 0; i < n; ++i) out.put_string(list[i]);
+        };
+        for (size_t i = 0; i < count; ++i) {
+            const StructureDetail& d = m.structures[i];
+            out.put(d.id);
+            out.put_string(d.type);
+            out.put_string(d.name);
+            out.put_string(d.owner);
+            out.put_string(d.planet);
+            out.put(float(d.position.x));
+            out.put(float(d.position.y));
+            out.put(float(d.position.z));
+            out.put(d.state);
+            out.put(d.condition);
+            out.put(uint8_t((d.is_public ? 1 : 0) | (d.residence ? 2 : 0) | (d.can_manage ? 4 : 0) |
+                            (d.is_owner ? 8 : 0)));
+            out.put(d.pool);
+            out.put(d.maintenance);
+            out.put(d.repair);
+            names(d.admins);
+            names(d.entry);
+            names(d.bans);
+        }
+    }
     void operator()(const StructurePlaceReply& m) {
         out.put(uint8_t(Type::structure_place_reply));
         out.put(m.serial);
@@ -2767,6 +2811,56 @@ Message decode(std::span<const uint8_t> packet) {
         m.check_only = in.get<uint8_t>() != 0;
         m.serial = in.get<uint16_t>();
         message = m;
+        break;
+    }
+    case Type::structure_request: {
+        StructureRequest m;
+        m.structure = in.get<uint64_t>();
+        m.action = in.get<uint8_t>();
+        m.text = in.get_string();
+        m.amount = in.get<int64_t>();
+        message = std::move(m);
+        break;
+    }
+    case Type::structure_reply: {
+        StructureReply m;
+        m.serial = in.get<uint32_t>();
+        m.ok = in.get<uint8_t>() != 0;
+        m.message = in.get_long_string();
+        m.lots_used = in.get<uint8_t>();
+        const size_t count = in.get<uint8_t>();
+        if (count > max_structure_details) throw PacketError("too many structures");
+        const auto names = [&](std::vector<std::string>& list) {
+            const size_t n = in.get<uint8_t>();
+            if (n > max_structure_list) throw PacketError("too many names");
+            for (size_t i = 0; i < n; ++i) list.push_back(in.get_string());
+        };
+        for (size_t i = 0; i < count; ++i) {
+            StructureDetail d;
+            d.id = in.get<uint64_t>();
+            d.type = in.get_string();
+            d.name = in.get_string();
+            d.owner = in.get_string();
+            d.planet = in.get_string();
+            d.position.x = in.get<float>();
+            d.position.y = in.get<float>();
+            d.position.z = in.get<float>();
+            d.state = in.get<uint8_t>();
+            d.condition = in.get<uint8_t>();
+            const uint8_t flags = in.get<uint8_t>();
+            d.is_public = (flags & 1) != 0;
+            d.residence = (flags & 2) != 0;
+            d.can_manage = (flags & 4) != 0;
+            d.is_owner = (flags & 8) != 0;
+            d.pool = in.get<float>();
+            d.maintenance = in.get<float>();
+            d.repair = in.get<int32_t>();
+            names(d.admins);
+            names(d.entry);
+            names(d.bans);
+            m.structures.push_back(std::move(d));
+        }
+        message = std::move(m);
         break;
     }
     case Type::structure_place_reply: {

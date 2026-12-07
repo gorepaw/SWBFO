@@ -10,6 +10,7 @@
 #include "swg/city_export.h"
 #include "swg/manifest.h"
 #include "swg/object_template.h"
+#include "swg/portal_layout.h"
 #include "swbfo/core/ini.h"
 #include "swbfo/core/world.h"
 
@@ -182,11 +183,31 @@ size_t export_structures(TreLibrary& library, const std::filesystem::path& struc
             }
             for (const StructureArea& a : terrain.flatten) out << area_section("flatten", a);
             for (const StructureArea& a : terrain.clear) out << area_section("clear", a);
+            // Its doorways from outside: the portals out of its outdoor
+            // cell (cell 0), game axes, the building at its origin.
+            size_t doors = 0;
+            if (!shared.portal_layout.empty() && library.contains(shared.portal_layout)) {
+                const PortalLayout layout = parse_portal_layout(library.read(shared.portal_layout));
+                if (!layout.cells.empty()) {
+                    for (const PortalLayout::CellPortal& p : layout.cells[0].portals) {
+                        if (!p.passable || p.portal < 0 || size_t(p.portal) >= layout.portals.size()) continue;
+                        const std::vector<Vec3>& polygon = layout.portals[size_t(p.portal)];
+                        if (polygon.size() < 3) continue;
+                        out << "\n[door]\nQuad =";
+                        for (const Vec3& v : polygon) {
+                            const Vec3 g = to_gltf(v);
+                            out << std::format(" {} {} {}", g.x, g.y, g.z);
+                        }
+                        out << "\n";
+                        ++doors;
+                    }
+                }
+            }
             std::ofstream(out_dir / (id + ".structure.ini"), std::ios::binary) << out.str();
-            log << std::format("  {} collision triangles, bounds x {:.1f}..{:.1f} z {:.1f}..{:.1f}; layer {} ({} flatten, {} clear)\n",
+            log << std::format("  {} collision triangles, bounds x {:.1f}..{:.1f} z {:.1f}..{:.1f}; layer {} ({} flatten, {} clear); {} doors\n",
                                collision.triangles.size(), min_x, max_x, min_z, max_z,
                                layer.empty() ? "none" : layer, terrain.flatten.size(),
-                               terrain.clear.size());
+                               terrain.clear.size(), doors);
             ++done;
         } catch (const std::exception& error) {
             log << std::format("  FAILED: {}\n", error.what());

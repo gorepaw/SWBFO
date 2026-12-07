@@ -9,6 +9,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <map>
+#include <optional>
 #include <format>
 
 #include "swbfo/core/persistence.h"
@@ -97,6 +100,15 @@ bool GameServer::locked_to(const PlacedStructure& s, const std::string& name) co
     if (std::find(s.bans.begin(), s.bans.end(), name) != s.bans.end()) return true;
     if (s.is_public) return false;
     return std::find(s.entry.begin(), s.entry.end(), name) == s.entry.end();
+}
+
+void GameServer::refresh_locks(Client& client) const {
+    if (client.locks_rev == structures_rev_) return;
+    client.locks_rev = structures_rev_;
+    client.locked_structures.clear();
+    for (const PlacedStructure& s : structures_) {
+        if (locked_to(s, client.name)) client.locked_structures.push_back(s.id);
+    }
 }
 
 void GameServer::save_structure(const PlacedStructure& s) {
@@ -219,28 +231,48 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
     return {};
 }
 
-bool GameServer::remove_structure(uint64_t id) {
+bool GameServer::remove_structure(uint64_t id) { return pack_up(id, "taken away by an admin"); }
+
+bool GameServer::pack_up(uint64_t id, const std::string& why) {
     const auto it = std::find_if(structures_.begin(), structures_.end(),
                                  [&](const PlacedStructure& s) { return s.id == id; });
     if (it == structures_.end()) return false;
     const PlacedStructure gone = *it;
-    // An owner's: packed up, its deed back to them, wherever they are.
-    if (gone.owner != 0 && store_ != nullptr && !gone.deed.empty()) {
-        ItemInstance deed;
-        deed.owner_id = gone.owner;
-        deed.def_id = gone.deed;
-        deed.grade = clamp_grade(gone.grade);
+    const std::string type_name =
+        config_.structures ? config_.structures->types()[size_t(gone.type)].name : std::string("structure");
+    Client* owner = nullptr;
+    for (Client& c : clients_) {
+        if (gone.owner != 0 && c.character == gone.owner) owner = &c;
+    }
+    // An owner's: its deed back to them, wherever they are, and its pool.
+    if (gone.owner != 0 && store_ != nullptr) {
         try {
-            store_->grant_item(deed);
+            if (!gone.deed.empty()) {
+                ItemInstance deed;
+                deed.owner_id = gone.owner;
+                deed.def_id = gone.deed;
+                deed.grade = clamp_grade(gone.grade);
+                store_->grant_item(deed);
+            }
+            const int64_t refund = int64_t(std::floor(gone.pool));
+            if (owner != nullptr) {
+                owner->credits += refund;
+                store_->update_economy(owner->character, owner->credits, owner->faction_points, owner->experience,
+                                       int(owner->loadout));
+                owner->items = store_->list_items(owner->character);
+                ++owner->inventory_rev;
+                owner->last_sync_tick = 0;
+            } else if (refund > 0) {
+                // Collected at their next login (they may be on another planet now).
+                const int64_t owed = std::atoll(store_->get_extra(gone.owner, "structure_refund").c_str());
+                store_->set_extra(gone.owner, "structure_refund", std::to_string(owed + refund));
+            }
+            if (store_->get_extra(gone.owner, "residence") == std::to_string(id)) {
+                store_->set_extra(gone.owner, "residence", "");
+            }
         } catch (const std::exception& error) {
             say(std::format("structure {}: its deed couldn't be given back ({}); left standing", id, error.what()));
             return false;
-        }
-        for (Client& c : clients_) {
-            if (c.character != gone.owner) continue;
-            c.items = store_->list_items(c.character);
-            ++c.inventory_rev;
-            c.last_sync_tick = 0;
         }
     }
     if (StructureStore* store = structure_store()) {
@@ -253,23 +285,33 @@ bool GameServer::remove_structure(uint64_t id) {
     structures_.erase(std::find_if(structures_.begin(), structures_.end(),
                                    [&](const PlacedStructure& s) { return s.id == id; }));
     structures_changed();
-    say(std::format("structure {} taken away{}", id, gone.owner != 0 ? ", its deed back to " + gone.owner_name : ""));
+    if (owner != nullptr) {
+        notify(owner->entity, std::format("Your {} was packed up ({}): its deed is in your inventory", type_name, why));
+    }
+    say(std::format("structure {} packed up ({}){}", id, why,
+                    gone.owner != 0 ? ", its deed back to " + gone.owner_name : ""));
     return true;
 }
 
+double GameServer::maintenance_rate(const PlacedStructure& s) const {
+    if (!config_.structures || s.type < 0 || s.owner == 0) return 0;
+    return structure_maintenance(config_.structures->types()[size_t(s.type)], s.grade);
+}
+
 void GameServer::update_structures() {
-    if (structures_.empty() || tick_ - structures_tick_ < uint32_t(std::max(1.0, config_.tick_rate))) return;
+    if (!config_.structures || tick_ - structures_tick_ < uint32_t(std::max(1.0, config_.tick_rate))) return;
     structures_tick_ = tick_;
     const int64_t now = unix_now();
     bool changed = false;
     for (PlacedStructure& s : structures_) {
         if (s.state == StructureState::building && now >= s.ready_at) {
             s.state = StructureState::standing;
+            s.accrued_at = s.ready_at;  // its upkeep starts now it stands
             save_structure(s);
             changed = true;
             for (const Client& c : clients_) {
                 if (c.character == s.owner && s.owner != 0) {
-                    notify(c.entity, std::format("Your {} is finished",
+                    notify(c.entity, std::format("Your {} is finished. Pay into its maintenance at its terminal",
                                                  config_.structures->types()[size_t(s.type)].name));
                 }
             }
@@ -280,8 +322,338 @@ void GameServer::update_structures() {
         ++structures_rev_;
         for (Client& c : clients_) c.structures_sync_tick = 0;
     }
+    if (now - structures_swept_at_ >= 3600) {
+        structures_swept_at_ = now;
+        sweep_structures(now);
+    }
 }
 
+void GameServer::sweep_structures(int64_t now) {
+    if (structures_.empty()) return;
+    bool changed = false;
+    std::vector<std::pair<uint64_t, std::string>> pack;  // id, why
+    // Each owner's last login (with accounts: their account's latest, so an
+    // alt playing keeps a main's house), asked once a sweep.
+    std::map<uint64_t, int64_t> last_login;
+    std::map<std::string, int64_t> account_login;
+    bool accounts_read = false;
+    const auto login_of = [&](uint64_t owner) -> int64_t {
+        if (const auto it = last_login.find(owner); it != last_login.end()) return it->second;
+        int64_t at = now;
+        if (store_ != nullptr) {
+            for (const Client& c : clients_) {
+                if (c.character == owner) store_->set_extra(owner, "last_login", std::to_string(now));
+            }
+            const std::string own = store_->get_extra(owner, "last_login");
+            if (own.empty()) {
+                store_->set_extra(owner, "last_login", std::to_string(now));  // (from before it was kept)
+            } else {
+                at = std::atoll(own.c_str());
+            }
+            const std::string account = store_->get_extra(owner, "account");
+            if (!account.empty()) {
+                if (!accounts_read) {
+                    accounts_read = true;
+                    for (const CharacterRecord& r : store_->list_all()) {
+                        const std::string a = store_->get_extra(r.id, "account");
+                        if (a.empty()) continue;
+                        const int64_t t = std::atoll(store_->get_extra(r.id, "last_login").c_str());
+                        account_login[a] = std::max(account_login[a], t);
+                    }
+                }
+                at = std::max(at, account_login[account]);
+            }
+        }
+        last_login[owner] = at;
+        return at;
+    };
+    for (PlacedStructure& s : structures_) {
+        if (s.owner == 0) continue;
+        const StructureState was = s.state;
+        if (accrue_upkeep(s, maintenance_rate(s), now)) {
+            save_structure(s);
+            changed = changed || s.state != was;
+            if (s.state == StructureState::condemned && was != StructureState::condemned) {
+                say(std::format("structure {} condemned (its owner {} let its maintenance run out)", s.id,
+                                s.owner_name));
+            }
+        }
+        if (s.state == StructureState::condemned && s.condemned_at > 0 &&
+            now - s.condemned_at >= condemned_pack_up_seconds) {
+            pack.emplace_back(s.id, "condemned for 30 days");
+        } else if (now - login_of(s.owner) >= inactive_pack_up_seconds) {
+            pack.emplace_back(s.id, "its owner away 90 days");
+        }
+    }
+    for (const auto& [id, why] : pack) pack_up(id, why);
+    if (changed) {
+        ++structures_rev_;
+        for (Client& c : clients_) c.structures_sync_tick = 0;
+    }
+}
+
+void GameServer::structure_login(Client& client) {
+    if (store_ == nullptr || client.character == 0) return;
+    try {
+        store_->set_extra(client.character, "last_login", std::to_string(unix_now()));
+        if (const int64_t owed = std::atoll(store_->get_extra(client.character, "structure_refund").c_str());
+            owed > 0) {
+            client.credits += owed;
+            store_->update_economy(client.character, client.credits, client.faction_points, client.experience,
+                                   int(client.loadout));
+            store_->set_extra(client.character, "structure_refund", "");
+            chat_->notice(client.name, std::format("{} credits from your structures' maintenance pools, packed up "
+                                                   "while you were away.",
+                                                   owed));
+        }
+        StructureStore* store = structure_store();
+        if (store == nullptr || !config_.structures) return;
+        // Warnings: no mail, so at login.
+        for (const StructureRecord& r : store->list_owned(client.character)) {
+            const StructureType* t = config_.structures->find(r.type);
+            if (t == nullptr) continue;
+            const std::string what = std::format("Your {} on {}", r.placed.name.empty() ? t->name : r.placed.name,
+                                                 r.planet.empty() ? "this world" : r.planet);
+            const double rate = structure_maintenance(*t, r.placed.grade);
+            if (r.placed.state == StructureState::condemned) {
+                chat_->notice(client.name, what + " is condemned and locked: pay its repairs at its terminal.");
+            } else if (r.placed.condition < 1) {
+                chat_->notice(client.name, std::format("{} is decaying ({}%): its maintenance has run out.", what,
+                                                       int(std::lround(r.placed.condition * 100))));
+            } else if (r.placed.state == StructureState::standing && rate > 0 && r.placed.pool < rate * 24) {
+                chat_->notice(client.name, std::format("{} has {} hours of maintenance left.", what,
+                                                       int(r.placed.pool / rate)));
+            }
+        }
+    } catch (const std::exception& error) {
+        say(std::format("structure login error for {}: {}", client.name, error.what()));
+    }
+}
+
+net::StructureDetail GameServer::structure_detail(const PlacedStructure& s, const std::string& planet,
+                                                  const Client& client) const {
+    net::StructureDetail d;
+    d.id = s.id;
+    d.type = config_.structures ? config_.structures->types()[size_t(s.type)].id : std::string();
+    d.name = s.name;
+    d.owner = s.owner_name;
+    d.planet = planet;
+    d.position = s.placement.position;
+    d.state = uint8_t(s.state);
+    d.condition = uint8_t(std::clamp(std::lround(s.condition * 100), 0L, 100L));
+    d.is_public = s.is_public;
+    d.is_owner = s.owner != 0 && s.owner == client.character;
+    d.can_manage = d.is_owner || std::find(s.admins.begin(), s.admins.end(), client.name) != s.admins.end();
+    const double rate = maintenance_rate(s);
+    d.pool = float(s.pool);
+    d.maintenance = float(rate);
+    d.repair = int32_t(std::ceil(repair_cost(rate, s.condition)));
+    if (d.can_manage) {
+        d.admins = s.admins;
+        d.entry = s.entry;
+        d.bans = s.bans;
+    }
+    if (store_ != nullptr && s.owner != 0) {
+        d.residence = store_->get_extra(s.owner, "residence") == std::to_string(s.id);
+    }
+    return d;
+}
+
+void GameServer::handle_structure_request(Client& client, const net::StructureRequest& request) {
+    using A = net::StructureRequest;
+    net::StructureReply reply;
+    reply.serial = ++structure_reply_serial_;
+    const auto answer = [&](bool ok, const std::string& message) {
+        reply.ok = ok;
+        reply.message = message;
+        reply.lots_used = uint8_t(std::clamp(lots_of(client.character), 0, 255));
+        link_.send(client.endpoint, net::encode(reply));
+    };
+    if (!config_.structures || store_ == nullptr || client.character == 0) {
+        answer(false, "Structures need a saved character.");
+        return;
+    }
+    const StructureBook& book = *config_.structures;
+    if (request.action == A::mine) {
+        // Every planet's, from the store (this planet's as they stand here).
+        if (StructureStore* store = structure_store()) {
+            for (const StructureRecord& r : store->list_owned(client.character)) {
+                if (reply.structures.size() >= net::max_structure_details) break;
+                PlacedStructure s = r.placed;
+                s.type = book.index_of(r.type);
+                if (s.type < 0) continue;
+                if (r.planet == config_.planet) {
+                    for (const PlacedStructure& here : structures_) {
+                        if (here.id == s.id) s = here;
+                    }
+                }
+                reply.structures.push_back(structure_detail(s, r.planet, client));
+            }
+        }
+        answer(true, reply.structures.empty() ? "You own no structures." : "");
+        return;
+    }
+    const auto it = std::find_if(structures_.begin(), structures_.end(),
+                                 [&](const PlacedStructure& s) { return s.id == request.structure; });
+    if (it == structures_.end()) {
+        answer(false, "That structure isn't here.");
+        return;
+    }
+    PlacedStructure& s = *it;
+    const StructureType& t = book.types()[size_t(s.type)];
+    const std::string sign = s.name.empty() ? t.name : s.name;
+    const bool owner = s.owner != 0 && s.owner == client.character;
+    const bool admin = owner || std::find(s.admins.begin(), s.admins.end(), client.name) != s.admins.end();
+    const auto done = [&](const std::string& message) {
+        save_structure(s);
+        ++structures_rev_;  // (its doors, its sign: everyone's StructureSync)
+        for (Client& c : clients_) c.structures_sync_tick = 0;
+        reply.structures.push_back(structure_detail(s, config_.planet, client));
+        answer(true, message);
+    };
+    const auto refuse = [&](const std::string& message) {
+        reply.structures.push_back(structure_detail(s, config_.planet, client));
+        answer(false, message);
+    };
+    if (request.action == A::info) {
+        reply.structures.push_back(structure_detail(s, config_.planet, client));
+        answer(true, "");
+        return;
+    }
+    if (s.owner == 0) {
+        refuse("Nobody owns this structure.");
+        return;
+    }
+    // A name for a list: a character who exists.
+    std::string who = request.text;
+    who.erase(0, who.find_first_not_of(' '));
+    who.erase(who.find_last_not_of(' ') + 1);
+    const auto known = [&]() -> std::optional<CharacterRecord> {
+        if (who.empty()) return std::nullopt;
+        return store_->find_by_name(who);
+    };
+    const auto list_edit = [&](std::vector<std::string>& list, bool add, const char* what) {
+        if (!admin) return refuse("Only its owner and admins may change who comes in.");
+        const auto found = std::find(list.begin(), list.end(), who);
+        if (!add) {
+            if (found == list.end()) return refuse(std::format("{} isn't on its {} list.", who, what));
+            list.erase(found);
+            return done(std::format("{} taken off its {} list.", who, what));
+        }
+        const auto character = known();
+        if (!character) return refuse(std::format("Nobody is called \"{}\".", who));
+        who = character->name;
+        if (std::find(list.begin(), list.end(), who) != list.end()) {
+            return refuse(std::format("{} is on its {} list already.", who, what));
+        }
+        if (who == s.owner_name) return refuse("That's its owner.");
+        if (list.size() >= net::max_structure_list) return refuse(std::format("Its {} list is full.", what));
+        list.push_back(who);
+        done(std::format("{} added to its {} list.", who, what));
+    };
+    switch (request.action) {
+    case A::rename: {
+        if (!admin) return refuse("Only its owner and admins may name it.");
+        std::string name = request.text;
+        name.erase(0, name.find_first_not_of(' '));
+        name.erase(name.find_last_not_of(' ') + 1);
+        if (name.size() > net::max_structure_name) {
+            return refuse(std::format("A sign holds {} characters at most.", net::max_structure_name));
+        }
+        for (const char c : name) {
+            if (c < 32 || c > 126) return refuse("A sign takes letters, numbers and punctuation.");
+        }
+        s.name = name;
+        return done(name.empty() ? "Its sign shows its kind again." : "Its sign reads \"" + name + "\".");
+    }
+    case A::set_public:
+    case A::set_private:
+        if (!admin) return refuse("Only its owner and admins may open or close it.");
+        if (!t.building) return refuse("It has no doors.");
+        s.is_public = request.action == A::set_public;
+        return done(s.is_public ? "It's open to everyone not banned." : "It's open only to its Entry list.");
+    case A::entry_add: return list_edit(s.entry, true, "Entry");
+    case A::entry_remove: return list_edit(s.entry, false, "Entry");
+    case A::ban_add: return list_edit(s.bans, true, "Ban");
+    case A::ban_remove: return list_edit(s.bans, false, "Ban");
+    case A::admin_add:
+    case A::admin_remove:
+        if (!owner) return refuse("Only its owner chooses its admins.");
+        return list_edit(s.admins, request.action == A::admin_add, "Admin");
+    case A::transfer: {
+        if (!owner) return refuse("Only its owner may give it away.");
+        const auto character = known();
+        if (!character) return refuse(std::format("Nobody is called \"{}\".", who));
+        if (character->id == s.owner) return refuse("It's yours already.");
+        if (std::find(s.bans.begin(), s.bans.end(), character->name) != s.bans.end()) {
+            return refuse(character->name + " is banned from it.");
+        }
+        if (lots_of(character->id) + t.lots > character_lots) {
+            return refuse(std::format("{} hasn't the {} lot{} for it.", character->name, t.lots, t.lots == 1 ? "" : "s"));
+        }
+        if (store_->get_extra(s.owner, "residence") == std::to_string(s.id)) store_->set_extra(s.owner, "residence", "");
+        const std::string from = s.owner_name;
+        s.owner = character->id;
+        s.owner_name = character->name;
+        std::erase(s.admins, character->name);
+        std::erase(s.entry, character->name);
+        say(std::format("structure {} given by {} to {}", s.id, from, s.owner_name));
+        for (const Client& c : clients_) {
+            if (c.character == s.owner) notify(c.entity, std::format("{} gave you their {}", from, sign));
+        }
+        return done(std::format("{} is {}'s now.", sign, s.owner_name));
+    }
+    case A::residence: {
+        if (!owner) return refuse("Only its owner may live here.");
+        if (t.kind != StructureKind::house && t.kind != StructureKind::guildhall) return refuse("Nobody lives in that.");
+        const int64_t now = unix_now();
+        const int64_t last = std::atoll(store_->get_extra(client.character, "residence_at").c_str());
+        if (store_->get_extra(client.character, "residence") == std::to_string(s.id)) {
+            return refuse("It's your home already.");
+        }
+        if (last > 0 && now - last < residence_cooldown_seconds) {
+            return refuse(std::format("You moved home lately: again in {} hours.",
+                                      (residence_cooldown_seconds - (now - last) + 3599) / 3600));
+        }
+        store_->set_extra(client.character, "residence", std::to_string(s.id));
+        store_->set_extra(client.character, "residence_at", std::to_string(now));
+        return done(sign + " is your home.");
+    }
+    case A::pay: {
+        if (!admin) return refuse("Only its owner and admins pay into it.");
+        const int64_t amount = std::min(request.amount, client.credits);
+        if (amount <= 0) return refuse(client.credits <= 0 ? "You have no credits." : "Pay how much?");
+        accrue_upkeep(s, maintenance_rate(s), unix_now());  // (up to now first)
+        const int64_t room = int64_t(max_structure_pool - s.pool + repair_cost(maintenance_rate(s), s.condition));
+        const int64_t paid = std::min(amount, std::max<int64_t>(0, room));
+        if (paid <= 0) return refuse("Its pool is full.");
+        const bool was_condemned = s.state == StructureState::condemned;
+        const double repairs = pay_upkeep(s, maintenance_rate(s), double(paid));
+        client.credits -= paid;
+        store_->update_economy(client.character, client.credits, client.faction_points, client.experience,
+                               int(client.loadout));
+        client.last_sync_tick = 0;
+        std::string message = std::format("{} credits paid in", paid);
+        if (repairs >= 0.5) message += std::format(" ({:.0f} to repairs)", repairs);
+        if (was_condemned && s.state != StructureState::condemned) message += ": it's unlocked again";
+        else if (s.state == StructureState::condemned) message += std::format(": {} more to unlock it",
+                                                                           int(std::ceil(repair_cost(maintenance_rate(s), s.condition))));
+        return done(message + ".");
+    }
+    case A::redeed: {
+        if (!owner) return refuse("Only its owner may take it back to its deed.");
+        if (s.state == StructureState::condemned) return refuse("It's condemned: pay its repairs first.");
+        accrue_upkeep(s, maintenance_rate(s), unix_now());
+        const uint64_t id = s.id;
+        if (!pack_up(id, "redeeded")) return refuse("It couldn't be packed up.");
+        answer(true, sign + " is a deed again, in your inventory; its pool is back in your credits.");
+        return;
+    }
+    default:
+        refuse("The terminal doesn't do that.");
+        return;
+    }
+}
 std::optional<Heightfield::Area> GameServer::take_structure_changes() {
     std::optional<Heightfield::Area> changes;
     changes.swap(structure_changes_);

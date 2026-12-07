@@ -121,6 +121,13 @@ bool StructureBook::load_export(StructureType& t, const std::filesystem::path& e
                 }
                 ++row;
             }
+        } else if (section.name == "door") {
+            const auto q = numbers(section.get("Quad").value_or(""));
+            if (q.size() >= 9 && q.size() % 3 == 0) {
+                std::vector<Vec3> polygon;
+                for (size_t i = 0; i + 2 < q.size(); i += 3) polygon.push_back({q[i], q[i + 1], q[i + 2]});
+                t.doors.push_back(std::move(polygon));
+            }
         } else if (section.name == "flatten") {
             const auto r = numbers(section.get("Rectangle").value_or(""));
             const auto c = numbers(section.get("Circle").value_or(""));
@@ -206,6 +213,21 @@ StructureCollision structure_collision(const StructureType& type, const Placemen
     for (const MapCollision::Triangle& t : type.collision.triangles) {
         out.triangles.push_back({place_point(placement, t.a), place_point(placement, t.b), place_point(placement, t.c),
                                  t.blocks, 0});
+    }
+    // Its doorways, as fans facing away from its middle (its origin): walls
+    // met from outside, walked out of from inside.
+    for (const std::vector<Vec3>& door : type.doors) {
+        Vec3 middle;
+        for (const Vec3& v : door) middle = middle + v;
+        middle = middle * (1.0 / double(door.size()));
+        for (size_t i = 1; i + 1 < door.size(); ++i) {
+            Vec3 a = door[0], b = door[i], c = door[i + 1];
+            const Vec3 u = b - a, v = c - a;
+            const double nx = u.y * v.z - u.z * v.y, nz = u.x * v.y - u.y * v.x;  // its normal's x and z
+            if (nx * middle.x + nz * middle.z < 0) std::swap(b, c);
+            out.doors.push_back({place_point(placement, a), place_point(placement, b), place_point(placement, c),
+                                 blocks_characters, 0});
+        }
     }
     const StructureBox box = structure_box(type, placement);
     out.min_x = box.min_x, out.min_z = box.min_z, out.max_x = box.max_x, out.max_z = box.max_z;
@@ -293,6 +315,55 @@ std::string check_placement(const StructureBook& book, const StructureType& type
     // has already kept clear of those.
     if (world.near_structure(placement.position, 2.0)) return "there's a building there";
     return {};
+}
+
+double structure_maintenance(const StructureType& type, int grade) {
+    constexpr double by_grade[] = {1.15, 1.0, 0.9, 0.75, 0.75};
+    return type.maintenance * by_grade[std::clamp(grade, 0, 4)];
+}
+
+bool accrue_upkeep(PlacedStructure& s, double rate, int64_t now) {
+    if (s.owner == 0 || s.state == StructureState::building || now <= s.accrued_at) return false;
+    const double hours = double(now - s.accrued_at) / 3600.0;
+    s.accrued_at = now;
+    if (rate <= 0 || s.state == StructureState::condemned) return true;
+    const double due = rate * hours;
+    if (s.pool >= due) {
+        s.pool -= due;
+        return true;
+    }
+    // The pool ran dry part way: the rest of the time, its condition falls.
+    const double unpaid_hours = (due - s.pool) / rate;
+    s.pool = 0;
+    s.condition = std::max(0.0, s.condition - condition_loss_per_day * unpaid_hours / 24.0);
+    if (s.condition <= 1e-9) {
+        s.condition = 0;
+        s.state = StructureState::condemned;
+        s.condemned_at = now;
+    }
+    return true;
+}
+
+double repair_cost(double rate, double condition) {
+    return rate * 24 * 7 * repair_week_share * std::clamp(1.0 - condition, 0.0, 1.0);
+}
+
+double pay_upkeep(PlacedStructure& s, double rate, double credits) {
+    if (credits <= 0) return 0;
+    double repairs = 0;
+    if (s.condition < 1) {
+        const double whole = repair_cost(rate, s.condition);
+        repairs = std::min(credits, whole);
+        s.condition = whole > 0 ? std::min(1.0, s.condition + (1.0 - s.condition) * repairs / whole) : 1.0;
+        if (repairs >= whole) s.condition = 1;
+        credits -= repairs;
+    }
+    if (s.state == StructureState::condemned && s.condition >= 1) {
+        s.state = StructureState::standing;
+        s.condemned_at = 0;
+    }
+    s.pool = std::min(max_structure_pool, s.pool + credits);
+    return repairs;
 }
 
 int lots_used(const StructureBook& book, const std::vector<PlacedStructure>& structures, uint64_t owner) {

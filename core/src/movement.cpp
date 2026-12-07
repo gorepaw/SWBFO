@@ -192,7 +192,7 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
 
     Vec3 position = world.clamp(state.position + next.velocity * dt);
     position = world.resolve_walls(state.position, position, params.radius, params.height, params.step_up,
-                                   next.velocity);
+                                   next.velocity, blocks_characters, params.locked_structures);
     // Under a floor too high to step onto and too low to duck under: not
     // into it (unless already under something about head height, inside a
     // root, say: then out).

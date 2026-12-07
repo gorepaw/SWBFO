@@ -25,6 +25,7 @@ const SlotMachineScreen = preload("res://ui/slot_machine_screen.gd")
 const RouletteScreen = preload("res://ui/roulette_screen.gd")
 const SabaccScreen = preload("res://ui/sabacc_screen.gd")
 const TravelScreen = preload("res://ui/travel_screen.gd")
+const StructureScreen = preload("res://ui/structure_screen.gd")
 const MultiScanner3D = preload("res://rendering/multi_scanner.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
@@ -108,6 +109,8 @@ var _slot_screen: SlotMachineScreen  # the Lugjack (a "Slot Machine" gambling se
 var _roulette_screen: RouletteScreen  # the Jubilee Wheel (a "Roulette Wheel" gambling service)
 var _sabacc_screen: SabaccScreen  # Sabacc (a "Sabacc Table" gambling service)
 var _travel_screen: TravelScreen
+var _structure_screen: StructureScreen  # a player structure's terminal (docs/HOUSING.md)
+var _structure_door := Vector3.INF      # where its terminal was opened (walk off: it closes)
 var _professions: Array = []       # the professions' defs (set_professions), for the trainers
 var _trained_by := ""              # the trainer (their name) whose screen is open
 var map_title := "Map"         # the map's title (the session sets it: the planet and the town)
@@ -332,6 +335,11 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_travel_screen.closed.connect(close_all_screens)
 	layer.add_child(_travel_screen)
 
+	_structure_screen = StructureScreen.new(art)
+	_structure_screen.visible = false
+	_structure_screen.closed.connect(close_all_screens)
+	layer.add_child(_structure_screen)
+
 	if world_root != null:
 		_scanner = MultiScanner3D.new()
 		world_root.add_child(_scanner)
@@ -433,6 +441,7 @@ func is_any_screen_open() -> bool:
 			or (_roulette_screen != null and _roulette_screen.visible) \
 			or (_sabacc_screen != null and _sabacc_screen.visible) \
 			or (_travel_screen != null and _travel_screen.visible) \
+			or (_structure_screen != null and _structure_screen.visible) \
 			or (_map_screen != null and _map_screen.visible)
 
 
@@ -552,6 +561,11 @@ func try_open_terminal(client: Object) -> bool:
 							points.append(v)
 					var status: Dictionary = client.get_player_status()
 					_travel_screen.open_travel(str(service["name"]), points, int(status.get("credits", 0)))
+					return true
+			"structure":
+				if _structure_screen != null:
+					_structure_door = service["position"]
+					_structure_screen.open_structure(client, int(service["structure"]), str(service["name"]))
 					return true
 			"clinic":
 				service_requested.emit(5, "", 0, 0)
@@ -914,6 +928,8 @@ func _hide_all_screens() -> bool:
 		_sabacc_screen.visible = false
 	if _travel_screen != null:
 		_travel_screen.visible = false
+	if _structure_screen != null and _structure_screen.visible:
+		_structure_screen.close_screen()
 	_offer_serial = -1
 	return was_open
 
@@ -1151,7 +1167,38 @@ func at_service(client: Object) -> Dictionary:
 		if d <= float(v["radius"]) and _aim_cost(client, at) < best_d:  # the one aimed at (trainers stand side by side)
 			best = v
 			best_d = _aim_cost(client, at)
+	# A player structure's terminal: at its doors (an installation, with
+	# none, all round it). Not while it's going up.
+	for s: Dictionary in _near_list(client, &"get_structures"):
+		if str(s["state"]) == "building":
+			continue
+		var spots: Array = s.get("doors", [])
+		var reach := STRUCTURE_REACH
+		if spots.is_empty():
+			spots = [s["position"]]
+			reach = _structure_extent(client, str(s["type"])) + STRUCTURE_REACH
+		for at: Vector3 in spots:
+			var d := Vector2(position.x - at.x, position.z - at.z).length()
+			if d <= reach and absf(position.y - at.y) < 4.0 and _aim_cost(client, at) < best_d:
+				var sign := str(s["name"]) if str(s["name"]) != "" else str(s["type_name"])
+				best = {"kind": "structure", "name": sign, "position": at, "structure": int(s["id"]),
+						"radius": reach}
+				best_d = _aim_cost(client, at)
 	return best
+
+
+# How far a structure type's ground reaches from its middle (its terminal
+# answers that far out, plus STRUCTURE_REACH, when it has no doors).
+const STRUCTURE_REACH := 3.5
+var _structure_extents := {}
+func _structure_extent(client: Object, type_id: String) -> float:
+	if not _structure_extents.has(type_id):
+		var t: Dictionary = client.get_structure_type(type_id) if client.has_method("get_structure_type") else {}
+		var extent := 0.0
+		for key: String in ["min_x", "max_x", "min_z", "max_z"]:
+			extent = maxf(extent, absf(float(t.get(key, 0.0))))
+		_structure_extents[type_id] = extent
+	return float(_structure_extents[type_id])
 
 
 func at_workbench(client: Object) -> Dictionary:
@@ -2408,6 +2455,11 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 			_feed_hud.visible = false
 		return
 	add_recruiters(client, world)
+	if _structure_screen != null and _structure_screen.visible:
+		_structure_screen.step(client, delta)
+		var own: Vector3 = client.get_presented()["position"]
+		if _structure_door != Vector3.INF and own.distance_to(_structure_door) > 8.0:
+			close_all_screens()  # (walked away from its door)
 	var in_hub: bool = client.is_spawned() and not ClientLists.of(client, &"get_recruiters").is_empty() and client.get_match().is_empty()
 	if in_hub:
 		_update_targets(client, delta)
@@ -2557,7 +2609,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	elif not vendor.is_empty():
 		tip = "Press %s to trade with %s" % [_key_name("interact"), vendor["name"]]
 	elif not service.is_empty():
-		var verb := {"trainer": "talk to", "bank": "use the", "clinic": "get patched up at the", "cloning": "keep your clone at the", "travel": "buy a shuttle ticket at the", "starport": "buy passage at the"}
+		var verb := {"trainer": "talk to", "bank": "use the", "clinic": "get patched up at the", "cloning": "keep your clone at the", "travel": "buy a shuttle ticket at the", "starport": "buy passage at the", "structure": "use the terminal of"}
 		tip = "Press %s to %s %s" % [_key_name("interact"), verb.get(str(service["kind"]), "use"), service["name"]]
 	elif not wb.is_empty():
 		tip = "Press %s to use %s" % [_key_name("interact"), wb["name"]]

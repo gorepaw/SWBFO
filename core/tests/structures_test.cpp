@@ -4,10 +4,13 @@
 // server, its player's client given the same.
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <numbers>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -270,6 +273,17 @@ void test_wire() {
     CHECK(std::get<net::StructurePlaceRequest>(net::decode(net::encode(request))) == request);
     const net::StructurePlaceReply reply{12, false, false, "too close to Anchorhead"};
     CHECK(std::get<net::StructurePlaceReply>(net::decode(net::encode(reply))) == reply);
+    const net::StructureRequest manage{5, net::StructureRequest::pay, "Bail", 1234567890123};
+    CHECK(std::get<net::StructureRequest>(net::decode(net::encode(manage))) == manage);
+    net::StructureReply answer;
+    answer.serial = 40, answer.ok = true, answer.message = "1000 credits paid in.", answer.lots_used = 7;
+    net::StructureDetail d;
+    d.id = 5, d.type = "house_generic_small_1", d.name = "Lake Retreat", d.owner = "Padme", d.planet = "naboo";
+    d.position = {-10.5, 2, 30.25}, d.state = 2, d.condition = 41, d.residence = true, d.is_owner = true;
+    d.can_manage = true, d.pool = 1500.5f, d.maintenance = 22.5f, d.repair = 991;
+    d.admins = {"Bail"}, d.entry = {"Sabe", "Dorme"}, d.bans = {"Jango"};
+    answer.structures = {d, net::StructureDetail{}};
+    CHECK(std::get<net::StructureReply>(net::decode(net::encode(answer))) == answer);
 }
 
 void test_rules() {
@@ -332,6 +346,281 @@ void test_rules() {
     theirs.type = 2, theirs.owner = 9;
     mine.push_back(theirs);
     CHECK(lots_used(book, mine, 4) == 6 && lots_used(book, mine, 9) == 5 && lots_used(book, mine, 0) == 0);
+}
+
+// Upkeep: maintenance drawn from the pool, then condition, condemned at 0,
+// repaired by paying in.
+void test_upkeep() {
+    StructureType t = hut_type();
+    t.maintenance = 20;
+    CHECK(near(structure_maintenance(t, 0), 23) && near(structure_maintenance(t, 1), 20));
+    CHECK(near(structure_maintenance(t, 2), 18) && near(structure_maintenance(t, 3), 15));
+    PlacedStructure s;
+    s.owner = 1, s.pool = 100;
+    constexpr double rate = 10;
+    // Nobody's, or still building: nothing drawn.
+    PlacedStructure nobody = s;
+    nobody.owner = 0;
+    CHECK(!accrue_upkeep(nobody, rate, 3600 * 5) && near(nobody.pool, 100));
+    PlacedStructure site = s;
+    site.state = StructureState::building;
+    CHECK(!accrue_upkeep(site, rate, 3600 * 5) && near(site.pool, 100));
+    // 5 hours from the pool, then 5 more of which half go unpaid.
+    CHECK(accrue_upkeep(s, rate, 3600 * 5) && near(s.pool, 50) && near(s.condition, 1));
+    CHECK(accrue_upkeep(s, rate, 3600 * 15) && near(s.pool, 0) && near(s.condition, 1 - 0.05 * 5 / 24, 1e-9));
+    CHECK(s.state == StructureState::standing && !accrue_upkeep(s, rate, 3600 * 15));
+    // 30 days unpaid: condemned (20 days take it to 0).
+    const int64_t later = 3600 * 15 + 30 * 86400;
+    CHECK(accrue_upkeep(s, rate, later) && s.condition == 0 && s.state == StructureState::condemned);
+    CHECK(s.condemned_at == later);
+    // Its repairs: a week's maintenance from 0. Part paid, still condemned.
+    CHECK(near(repair_cost(rate, 0), 1680) && near(repair_cost(rate, 0.5), 840) && near(repair_cost(rate, 1), 0));
+    CHECK(near(pay_upkeep(s, rate, 1000), 1000) && s.state == StructureState::condemned);
+    CHECK(near(s.condition, 1000.0 / 1680, 1e-9) && near(s.pool, 0));
+    // The rest: whole and standing, the change in its pool.
+    CHECK(near(pay_upkeep(s, rate, 1000), 680, 1e-6) && s.state == StructureState::standing && s.condition == 1);
+    CHECK(s.condemned_at == 0 && near(s.pool, 320, 1e-6));
+    CHECK(near(pay_upkeep(s, rate, 2e7), 0) && near(s.pool, max_structure_pool));
+}
+
+// A structure's doorways: shut to a mover it's locked to, coming in; open
+// to everyone else, and to anyone walking out.
+void test_doors() {
+    StructureType t;
+    t.id = "booth", t.name = "Booth", t.exported = true, t.building = true;
+    t.min_x = -4, t.max_x = 4, t.min_z = -4, t.max_z = 4;
+    t.doors.push_back({{-1, 0, 4}, {1, 0, 4}, {1, 3, 4}, {-1, 3, 4}});
+    StructureBook book;
+    book.add(t);
+    const Heightfield ground = flat(0);
+    const World world(ground);
+    const Vec3 at{-100, 0, 100};
+    const StructureCollision c = structure_collision(t, {at, 0}, 11);
+    CHECK(c.doors.size() == 2 && c.triangles.empty());
+    apply_structures(world, book, {{11, 0, {at, 0}}});
+    const uint64_t locked[] = {11};
+    const uint64_t other[] = {12};
+    // Walks 4 m straight at the doorway (z 104) from 2 m out, or from 2 m in.
+    const auto walk = [&](double from_z, double to_z, std::span<const uint64_t> locks) {
+        Vec3 p{-100, 0, from_z};
+        const int steps = 40;
+        for (int i = 0; i < steps; ++i) {
+            const Vec3 before = p;
+            p.z += (to_z - from_z) / steps;
+            Vec3 velocity{0, 0, (to_z - from_z) / 4};
+            p = world.resolve_walls(before, p, 0.5, 1.8, 0.4, velocity, blocks_characters, locks);
+        }
+        return p.z;
+    };
+    CHECK(walk(106, 102, {}) < 102.1);           // nobody's locked out
+    CHECK(walk(106, 102, other) < 102.1);        // another's lock
+    const double stopped = walk(106, 102, locked);
+    CHECK(stopped > 104.4 && stopped < 104.6);   // held at the doorway, its radius out
+    CHECK(walk(102, 106, locked) > 105.9);       // inside: out it goes
+    // Elsewhere along its front, no doorway: nothing to stop it (no walls here).
+    Vec3 p{-97, 0, 106};
+    Vec3 velocity{};
+    p = world.resolve_walls({-97, 0, 106}, {-97, 0, 103}, 0.5, 1.8, 0.4, velocity, blocks_characters, locked);
+    CHECK(near(p.z, 103));
+}
+
+// A house's terminal through a server: looked at, its lists, its sign,
+// paid into, drawn from, condemned and repaired, a home, given away and
+// back, redeeded; and an owner's house packed up after 90 days away, its
+// pool waiting for them at their next login.
+void test_terminal() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini")) return;
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    StructureType house = hut_type();
+    house.id = "house_generic_small_1";
+    house.name = "Small House";
+    house.building = true;
+    house.lots = 2;
+    house.build_seconds = 10;
+    house.maintenance = 10;
+    auto book = std::make_shared<StructureBook>();
+    book->add(house);
+    const Heightfield server_ground = flat(5), a_ground = flat(5), b_ground = flat(5);
+    const World server_world(server_ground), a_world(a_ground), b_world(b_ground);
+    MemoryCharacterStore store;
+    int64_t clock = 1'000'000;
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link(hub, {1, 1});
+    net::LoopbackLink a_link(hub, {2, 1});
+    net::LoopbackLink b_link(hub, {3, 1});
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.planet = "Tatooine";
+    config.spawn = {-128, 5, 100};
+    GameServer server(server_link, server_world, config, &store);
+    server.set_unix_clock([&] { return clock; });
+    server.set_structure_book(book);
+    auto a = std::make_unique<GameClient>(a_link, a_world,
+                                          ClientConfig{.server = {1, 1}, .name = "Padme", .structures = book});
+    GameClient b(b_link, b_world, ClientConfig{.server = {1, 1}, .name = "Bail", .structures = book});
+    std::vector<ChatLine> seen;
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            if (a) a->update(now);
+            b.update(now);
+            server.update(now);
+            if (a) {
+                for (ChatLine& l : a->take_chat()) seen.push_back(std::move(l));
+            }
+        }
+    };
+    const auto told = [&](const std::string& part) {
+        return std::any_of(seen.begin(), seen.end(),
+                           [&](const ChatLine& l) { return l.text.find(part) != std::string::npos; });
+    };
+    using A = net::StructureRequest;
+    const auto ask = [&](GameClient& who, uint64_t id, uint8_t action, const std::string& text = {},
+                         int64_t amount = 0) {
+        (void)who.take_structure_reply();
+        CHECK(who.structure_request(id, action, text, amount));
+        std::optional<net::StructureReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = who.take_structure_reply();
+        }
+        CHECK(reply.has_value());
+        return reply.value_or(net::StructureReply{});
+    };
+    const auto put_up = [&](Vec3 where) -> uint64_t {
+        a->send_chat("/deed house_generic_small_1");
+        run(1.0);
+        uint64_t deed = 0;
+        for (const ItemInstance& i : a->items()) {
+            if (i.def_id == "deed_house_generic_small_1") deed = i.id;
+        }
+        a->place_structure(deed, where, 0, false);
+        run(1.0);
+        clock += 11;
+        run(1.5);
+        for (const PlacedStructure& s : server.structures()) {
+            if (near(s.placement.position.x, where.x, 1e-3) && near(s.placement.position.z, where.z, 1e-3)) {
+                return s.id;
+            }
+        }
+        return 0;
+    };
+    const auto b_sees_locked = [&] {
+        run(0.5);
+        return !b.structures().structures.empty() && b.structures().structures[0].locked;
+    };
+    const auto padme_credits = [&] { return store.find_by_name("Padme").value_or(CharacterRecord{}).credits; };
+    run(1.0);
+    CHECK(a->status() == GameClient::Status::connected && b.status() == GameClient::Status::connected);
+    const uint64_t id = put_up({-128, 0, 130});
+    CHECK(id != 0 && server.structures().size() == 1);
+    if (id == 0) return;
+    CHECK(server.structures()[0].state == StructureState::standing &&
+          server.structures()[0].accrued_at == server.structures()[0].ready_at);
+    // Looked at: hers, 10 an hour, nothing in its pool.
+    net::StructureReply r = ask(*a, id, A::info);
+    CHECK(r.ok && r.lots_used == 2 && r.structures.size() == 1);
+    if (r.structures.size() != 1) return;
+    CHECK(r.structures[0].is_owner && r.structures[0].can_manage && r.structures[0].owner == "Padme");
+    CHECK(near(r.structures[0].maintenance, 10, 1e-4) && r.structures[0].pool == 0 && r.structures[0].condition == 100);
+    CHECK(r.structures[0].planet == "Tatooine" && r.structures[0].type == "house_generic_small_1");
+    // Bail: locked out, and may change nothing.
+    CHECK(b_sees_locked());
+    r = ask(b, id, A::info);
+    CHECK(r.ok && !r.structures[0].can_manage && r.structures[0].entry.empty());
+    r = ask(b, id, A::entry_add, "Bail");
+    CHECK(!r.ok && r.message == "Only its owner and admins may change who comes in.");
+    // Let in by name; nobody else's name is taken.
+    r = ask(*a, id, A::entry_add, "Nobody");
+    CHECK(!r.ok && r.message == "Nobody is called \"Nobody\".");
+    r = ask(*a, id, A::entry_add, " Bail ");
+    CHECK(r.ok && r.structures[0].entry == std::vector<std::string>{"Bail"});
+    CHECK(!b_sees_locked());
+    // Banned: a ban beats the Entry list.
+    CHECK(ask(*a, id, A::ban_add, "Bail").ok && b_sees_locked());
+    CHECK(ask(*a, id, A::ban_remove, "Bail").ok && !b_sees_locked());
+    CHECK(ask(*a, id, A::entry_remove, "Bail").ok && b_sees_locked());
+    // Public: everyone not banned.
+    CHECK(ask(*a, id, A::set_public).ok && !b_sees_locked());
+    CHECK(ask(*a, id, A::set_private).ok && b_sees_locked());
+    // An admin may manage it, but not choose admins.
+    CHECK(ask(*a, id, A::admin_add, "Bail").ok && !b_sees_locked());
+    r = ask(b, id, A::admin_add, "Padme");
+    CHECK(!r.ok && r.message == "Only its owner chooses its admins.");
+    CHECK(ask(b, id, A::rename, "Lake Retreat").ok);
+    run(0.5);
+    CHECK(b.structures().structures[0].name == "Lake Retreat" && a->structures().structures[0].name == "Lake Retreat");
+    CHECK(!ask(*a, id, A::rename, std::string(30, 'x')).ok);
+    CHECK(ask(*a, id, A::admin_remove, "Bail").ok && b_sees_locked());
+    // Paid into: 1000 of her 5000.
+    server.award_credits(a->entity_id(), 5000);
+    const int64_t start = padme_credits();  // (a new character's 500 too)
+    r = ask(*a, id, A::pay, {}, 1000);
+    CHECK(r.ok && near(r.structures[0].pool, 1000, 0.01) && padme_credits() == start - 1000);
+    CHECK(!ask(*a, id, A::pay, {}, 0).ok);
+    // 10 hours on: 100 drawn.
+    clock += 10 * 3600;
+    run(1.5);
+    CHECK(near(server.structures()[0].pool, 900, 0.01) && server.structures()[0].condition > 0.9999);
+    // 25 days on: dry after 90 hours, then condemned 20 days later; locked
+    // even to her, its owner.
+    clock += 25 * 86400;
+    run(1.5);
+    CHECK(server.structures()[0].state == StructureState::condemned && server.structures()[0].condition == 0);
+    run(0.5);
+    CHECK(a->structures().structures[0].locked && a->structures().structures[0].condition == 0);
+    r = ask(*a, id, A::redeed);
+    CHECK(!r.ok && r.message == "It's condemned: pay its repairs first.");
+    r = ask(*a, id, A::info);
+    CHECK(r.structures[0].repair == 1680);
+    // Repaired: unlocked, the change in its pool.
+    r = ask(*a, id, A::pay, {}, 2000);
+    CHECK(r.ok && server.structures()[0].state == StructureState::standing && near(server.structures()[0].pool, 320, 1e-6));
+    CHECK(r.message.find("unlocked again") != std::string::npos && padme_credits() == start - 3000);
+    run(0.5);
+    CHECK(!a->structures().structures[0].locked);
+    // Her home; once a day.
+    CHECK(ask(*a, id, A::residence).ok && store.get_extra(a->character_id(), "residence") == std::to_string(id));
+    CHECK(ask(*a, id, A::info).structures[0].residence);
+    CHECK(!ask(*a, id, A::residence).ok);
+    // Given to Bail (his home no longer hers), and back.
+    CHECK(!ask(b, id, A::transfer, "Bail").ok);
+    r = ask(*a, id, A::transfer, "Bail");
+    CHECK(r.ok && server.structures()[0].owner == b.character_id() && server.structures()[0].owner_name == "Bail");
+    CHECK(store.get_extra(a->character_id(), "residence").empty() && !b_sees_locked());
+    CHECK(ask(b, id, A::transfer, "Padme").ok && server.structures()[0].owner_name == "Padme");
+    // Everything she owns.
+    r = ask(*a, 0, A::mine);
+    CHECK(r.ok && r.structures.size() == 1 && r.structures[0].id == id && r.structures[0].name == "Lake Retreat");
+    // Redeeded: the deed back, its pool's 320 in her credits.
+    r = ask(*a, id, A::redeed);
+    CHECK(r.ok && server.structures().empty() && padme_credits() == start - 3000 + 320);
+    run(0.5);
+    CHECK(std::any_of(a->items().begin(), a->items().end(),
+                      [](const ItemInstance& i) { return i.def_id == "deed_house_generic_small_1"; }));
+    CHECK(a->structures().structures.empty());
+    // 90 days away: packed up, its pool's rest kept for her login.
+    const uint64_t second = put_up({-128, 0, 130});
+    CHECK(second != 0);
+    server.award_credits(a->entity_id(), 30000);
+    CHECK(ask(*a, second, A::pay, {}, 30000).ok);
+    const uint64_t padme = a->character_id();
+    a->disconnect();
+    run(0.5);
+    a.reset();
+    clock += 91 * 86400;
+    run(1.5);
+    CHECK(server.structures().empty());
+    const int64_t owed = std::atoll(store.get_extra(padme, "structure_refund").c_str());
+    CHECK(owed >= 30000 - 91 * 24 * 10 - 1 && owed <= 30000 - 91 * 24 * 10);  // (less a second's unpaid before she paid)
+    const int64_t before = padme_credits();
+    seen.clear();
+    a = std::make_unique<GameClient>(a_link, a_world,
+                                     ClientConfig{.server = {1, 1}, .name = "Padme", .structures = book});
+    run(1.5);
+    CHECK(a->status() == GameClient::Status::connected && padme_credits() == before + owed);
+    CHECK(store.get_extra(padme, "structure_refund").empty() && told("maintenance pools"));
 }
 
 // A player's deed: checked, placed, built, saved, brought back by a new
@@ -499,6 +788,9 @@ int main() {
     test_wire();
     test_rules();
     test_deeds();
+    test_upkeep();
+    test_doors();
+    test_terminal();
     test_real_data();
     return swbfo::test::finish("structures_test");
 }

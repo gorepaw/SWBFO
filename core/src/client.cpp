@@ -156,6 +156,14 @@ uint16_t GameClient::place_structure(uint64_t item_id, Vec3 at, int quarter, boo
 
 std::optional<net::StructurePlaceReply> GameClient::take_place_reply() { return std::exchange(place_reply_, {}); }
 
+bool GameClient::structure_request(uint64_t structure, uint8_t action, const std::string& text, int64_t amount) {
+    if (status_ != Status::connected) return false;
+    link_.send(config_.server, net::encode(net::StructureRequest{structure, action, text, amount}));
+    return true;
+}
+
+std::optional<net::StructureReply> GameClient::take_structure_reply() { return std::exchange(structure_reply_, {}); }
+
 double GameClient::structures_age() const {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - structures_at_).count();
 }
@@ -569,6 +577,10 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         if (reply->serial == place_serial_) place_reply_ = *reply;
         return;
     }
+    if (auto* reply = std::get_if<net::StructureReply>(&message)) {
+        structure_reply_ = std::move(*reply);
+        return;
+    }
     if (const auto* sync = std::get_if<net::StructureSync>(&message)) {
         if (status_ == Status::connected) {
             if (sync->revision > structures_.revision) {
@@ -584,6 +596,10 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 const bool moved = structures_.revision == 0 || ground_of(*sync) != ground_of(structures_);
                 structures_ = *sync;
                 structures_at_ = std::chrono::steady_clock::now();
+                locked_structures_.clear();
+                for (const net::StructureEntry& e : structures_.structures) {
+                    if (e.locked) locked_structures_.push_back(e.id);
+                }
                 if (config_.structures && moved) {
                     std::vector<PlacedStructure> placed;
                     placed.reserve(structures_.structures.size());
@@ -820,8 +836,10 @@ void GameClient::reconcile(uint32_t last_input, const net::EntityState& server, 
     const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
     for (Pending& p : pending_) {
         if (self_.life != Life::waiting) {
+            character_stats_.move.locked_structures = locked_structures_;
             simulate_character(state, p.input, alive(), world_, loadout(), character_stats_, dt,
                                vehicle_classes(), field);  // shots were drawn already
+            character_stats_.move.locked_structures = {};
         }
         p.result = state;
     }
@@ -854,10 +872,12 @@ void GameClient::tick(double now) {
     previous_ = current_;
     if (self_.life != Life::waiting) {
         const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
+        character_stats_.move.locked_structures = locked_structures_;
         if (auto shot = simulate_character(current_, input, alive(), world_, loadout(), character_stats_, 1 / tick_rate_,
                                            vehicle_classes(), field)) {
             shots_.push_back(*shot);
         }
+        character_stats_.move.locked_structures = {};
     }
     pending_.push_back({input, current_, now});
     while (pending_.size() > max_pending) {

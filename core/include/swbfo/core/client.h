@@ -222,6 +222,11 @@ public:
     // request's answer once, when it comes.
     uint16_t place_structure(uint64_t item_id, Vec3 at, int quarter, bool check_only);
     std::optional<net::StructurePlaceReply> take_place_reply();
+    // A structure's terminal (StructureRequest: an action of its, `text` a
+    // name, `amount` credits); false if not connected. take_structure_reply
+    // gives the newest StructureReply once.
+    bool structure_request(uint64_t structure, uint8_t action, const std::string& text = {}, int64_t amount = 0);
+    std::optional<net::StructureReply> take_structure_reply();
     // Stage 12: our kit, effects, datapad and bazaar page
     // (SpecialistSync), what specialists have put in the field (each
     // snapshot's), and asking to do something with them.
@@ -371,8 +376,10 @@ private:
     net::StructureSync structures_;
     std::chrono::steady_clock::time_point structures_at_ = std::chrono::steady_clock::now();
     std::optional<Heightfield::Area> structure_changes_;
+    std::vector<uint64_t> locked_structures_;  // those StructureSync says are locked to us
     uint16_t place_serial_ = 0;
     std::optional<net::StructurePlaceReply> place_reply_;
+    std::optional<net::StructureReply> structure_reply_;
     net::SpecialistSync specialist_;
     net::FieldState field_;
     net::CraftingSync crafting_;

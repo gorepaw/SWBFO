@@ -106,6 +106,10 @@ Vec3 place_point(const Placement& placement, Vec3 v);
 struct StructureCollision {
     uint64_t id = 0;
     std::vector<MapCollision::Triangle> triangles;
+    // Its doorways (H2: docs/HOUSING.md, Locked doors), facing out: walls
+    // only to those it's locked to (resolve_walls' `locked`), and only from
+    // outside, so anyone inside walks out.
+    std::vector<MapCollision::Triangle> doors;
     double min_x = 0, min_z = 0, max_x = 0, max_z = 0;
     double clear_x = 0, clear_z = 0, clear_radius = 0;
 };
@@ -180,8 +184,9 @@ public:
     // from `from`, and removes the velocity going into them, so it slides.
     // Only x and z change. `blocks`: the map triangles that count
     // (blocks_vehicles for a vehicle's hull).
+    // `locked`: the player structures whose doorways are shut to this body.
     Vec3 resolve_walls(Vec3 from, Vec3 position, double radius, double height, double step_up, Vec3& velocity,
-                       uint8_t blocks = blocks_characters) const;
+                       uint8_t blocks = blocks_characters, std::span<const uint64_t> locked = {}) const;
     // Whether any wall overlaps a body standing at `feet` (including props it
     // would be inside of, which resolve_walls lets it walk out of).
     bool overlaps_walls(Vec3 feet, double radius, double height, double step_up) const;
@@ -277,7 +282,7 @@ private:
     }
     // resolve_walls; with let_out false, props the body started inside push too.
     Vec3 push_out(Vec3 from, Vec3 position, double radius, double height, double step_up, Vec3& velocity,
-                  bool let_out, uint8_t blocks = blocks_characters) const;
+                  bool let_out, uint8_t blocks = blocks_characters, std::span<const uint64_t> locked = {}) const;
 
     // A tree's or rock's trunk: where it stands (game x, z), how thick, and
     // how high from the ground (top_over; ground() is the terrain there).

@@ -59,6 +59,10 @@ struct StructureType {
     double feather = 4;        // meters the flattened ground blends back over
     int feather_kind = 3;      // TerrainPatch::feather_kind
     MapCollision collision;    // its own space
+    // Its doorways from outside (a building's portals out of its outdoor
+    // cell, [door] Quad in the export), its own space: shut to whoever it's
+    // locked to.
+    std::vector<std::vector<Vec3>> doors;
 };
 
 class StructureBook {
@@ -146,6 +150,29 @@ StructureCollision structure_collision(const StructureType& type, const Placemen
 // Its flattened ground, for Heightfield::set_patches: the box at the
 // placement's height.
 TerrainPatch structure_patch(const StructureType& type, const Placement& placement);
+
+// Upkeep (docs/HOUSING.md, Maintenance, condition and inactivity; the
+// numbers are proposals approved 2026-12-06, to tune with swbfo_balance).
+// Credits an hour a structure of a type draws at a grade (ItemGrade):
+// Flawed +15%, Standard as listed, Fine -10%, Exceptional (and
+// Legendary) -25%.
+double structure_maintenance(const StructureType& type, int grade);
+inline constexpr double condition_loss_per_day = 0.05;   // with its pool empty
+inline constexpr double repair_week_share = 1.0;         // making it whole from 0 costs this many weeks' maintenance
+inline constexpr int64_t condemned_pack_up_seconds = 30 * 86400;
+inline constexpr int64_t inactive_pack_up_seconds = 90 * 86400;
+inline constexpr int64_t residence_cooldown_seconds = 86400;
+inline constexpr double max_structure_pool = 10'000'000;
+// Draws its maintenance (`rate` credits an hour) from accrued_at to `now`:
+// from its pool while that lasts, then its condition falls; at 0 it's
+// condemned (condemned_at set). A building site or nobody's structure draws
+// nothing. Returns whether anything changed.
+bool accrue_upkeep(PlacedStructure& structure, double rate, int64_t now);
+// Credits to make it whole again (condition 1).
+double repair_cost(double rate, double condition);
+// `credits` paid in: repairs first (a condemned one that's made whole
+// stands again), the rest into its pool. Returns what went to repairs.
+double pay_upkeep(PlacedStructure& structure, double rate, double credits);
 
 // Somewhere a structure may not go near (docs/HOUSING.md, Deeds and
 // placement): a town (its radius plus a margin), a lair, a camp, a travel

@@ -1,0 +1,340 @@
+# A player structure's terminal (docs/HOUSING.md, Ownership), in Battlefront
+# II's frame: what it is and whose, its upkeep (maintenance pool, condition,
+# repairs), and for its owner and admins its door lists, its sign, paying
+# in, and for its owner its admins, home, handing over and redeeding.
+#
+#   screen.open_structure(client, id, sign)   # at one of its doors
+#   screen.step(client, delta)                # each frame while open: its answers, a fresh look every 2 s
+#
+# It asks the server itself (SwbfoClient.structure_request); the server's
+# StructureReply fills it in.
+extends "res://ui/bf2_screen.gd"
+
+signal closed
+
+# net::StructureRequest's actions.
+const INFO := 0
+const RENAME := 2
+const SET_PUBLIC := 3
+const SET_PRIVATE := 4
+const ENTRY_ADD := 5
+const ENTRY_REMOVE := 6
+const BAN_ADD := 7
+const BAN_REMOVE := 8
+const ADMIN_ADD := 9
+const ADMIN_REMOVE := 10
+const TRANSFER := 11
+const RESIDENCE := 12
+const PAY := 13
+const REDEED := 14
+
+const REFRESH_SECONDS := 2.0
+const ROWS := 8
+const LISTS := ["entry", "bans", "admins"]
+const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins"}
+const LIST_ADD := {"entry": ENTRY_ADD, "bans": BAN_ADD, "admins": ADMIN_ADD}
+const LIST_REMOVE := {"entry": ENTRY_REMOVE, "bans": BAN_REMOVE, "admins": ADMIN_REMOVE}
+
+var structure_id := 0
+var detail: Dictionary = {}   # take_structure_reply()'s structure, once one has come
+var lots_used := 0
+var lots := 10
+var credits := 0              # ours (the session's player status)
+var feedback := ""
+
+var _client: Object
+var _sign := ""               # what to call it until its detail comes
+var _list := "entry"
+var _scroll := 0
+var _since := 0.0
+var _edit: LineEdit           # a name being typed: for _editing
+var _editing := ""            # "rename", "transfer", or a list's name ("entry", ...)
+var _confirm_redeed := false  # the first press asks; the second does it
+
+
+func _ready() -> void:
+	_edit = LineEdit.new()
+	_edit.visible = false
+	_edit.max_length = 24
+	_edit.text_submitted.connect(_on_submitted)
+	_edit.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+			_stop_editing()  # (Escape: back to the terminal; again closes it)
+			_edit.accept_event())
+	add_child(_edit)
+
+
+func open_structure(client: Object, id: int, sign: String) -> void:
+	_client = client
+	structure_id = id
+	_sign = sign
+	detail = {}
+	feedback = ""
+	_list = "entry"
+	_scroll = 0
+	_confirm_redeed = false
+	_stop_editing()
+	visible = true
+	_ask(INFO)
+	queue_redraw()
+
+
+func close_screen() -> void:
+	_stop_editing()
+	visible = false
+
+
+func is_typing() -> bool:
+	return _edit != null and _edit.visible and _edit.has_focus()
+
+
+func step(client: Object, delta: float) -> void:
+	if not visible or client == null:
+		return
+	_client = client
+	credits = int(client.get_player_status().get("credits", 0))
+	var reply: Dictionary = client.take_structure_reply()
+	if not reply.is_empty():
+		lots_used = int(reply.get("lots_used", 0))
+		lots = int(reply.get("lots", 10))
+		if str(reply.get("message", "")) != "":
+			feedback = str(reply["message"])
+		var found := false
+		for s: Dictionary in reply.get("structures", []):
+			if int(s["id"]) == structure_id:
+				detail = s
+				found = true
+		if not found and bool(reply.get("ok", false)) and not detail.is_empty():
+			detail = {}  # redeeded (or given up): nothing left to show
+			_sign = ""
+		queue_redraw()
+	_since += delta
+	if _since >= REFRESH_SECONDS and not detail.is_empty():
+		_ask(INFO)
+
+
+func _ask(action: int, text_value := "", amount := 0) -> void:
+	_since = 0.0
+	if _client != null and _client.has_method("structure_request"):
+		_client.structure_request(structure_id, action, text_value, amount)
+
+
+func _stop_editing() -> void:
+	_editing = ""
+	if _edit != null:
+		_edit.visible = false
+		_edit.release_focus()
+
+
+func _start_editing(what: String, placeholder: String, initial := "") -> void:
+	_editing = what
+	_edit.placeholder_text = placeholder
+	_edit.text = initial
+	_edit.visible = true
+	_edit.grab_focus()
+	_edit.select_all()
+	queue_redraw()
+
+
+func _on_submitted(value: String) -> void:
+	var what := _editing
+	_stop_editing()
+	var cleaned := value.strip_edges()
+	match what:
+		"rename":
+			_ask(RENAME, cleaned)
+		"transfer":
+			if cleaned != "":
+				_ask(TRANSFER, cleaned)
+		_:
+			if cleaned != "" and LIST_ADD.has(what):
+				_ask(int(LIST_ADD[what]), cleaned)
+	queue_redraw()
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed \
+			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var step_by := -1 if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else 1
+		_scroll = clampi(_scroll + step_by, 0, maxi(0, (detail.get(_list, []) as Array).size() - ROWS))
+		queue_redraw()
+		accept_event()
+		return
+	super._gui_input(event)
+
+
+static func _credits(n: float) -> String:
+	var s := str(int(n))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.right(3) + out
+		s = s.left(s.length() - 3)
+	return s + out
+
+
+func _paint() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
+	var box := centered(760, 470, Vector2(0, 10))
+	var sign := _sign
+	if not detail.is_empty():
+		sign = str(detail["name"]) if str(detail["name"]) != "" else str(detail["type_name"])
+	text("gamefont_large", sign if sign != "" else "Structure", Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
+	draw_rect(box, Color(0.04, 0.05, 0.07, 0.9))
+	frame(box)
+	button(Rect2(box.end.x - 110 * u, box.position.y + 10 * u, 92 * u, 28 * u), "Close", "close", false, true)
+	var left_x := box.position.x + 20 * u
+	var y := box.position.y + 16 * u
+	if detail.is_empty():
+		text("gamefont_small", "Reading its terminal..." if _sign != "" else "Nothing stands here now.",
+				Vector2(box.get_center().x, box.get_center().y), "Center", DIM)
+		if feedback != "":
+			feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT, box.size.x - 24 * u)
+		return
+	var manage := bool(detail["can_manage"])
+	var owner := bool(detail["is_owner"])
+	var state := str(detail["state"])
+	# What it is and whose.
+	var whose := "Owned by %s" % str(detail["owner"]) if str(detail["owner"]) != "" else "Nobody's"
+	text("gamefont_medium", "%s   %s" % [str(detail["type_name"]), whose], Vector2(left_x, y), "Left", TEXT)
+	y += 28 * u
+	var facts := []
+	if bool(detail["building"]):
+		facts.append("Open to everyone" if bool(detail["is_public"]) else "Private")
+	if bool(detail["residence"]):
+		facts.append("%s's home" % str(detail["owner"]))
+	if owner:
+		facts.append("Your lots: %d of %d" % [lots_used, lots])
+	text("gamefont_small", "   ".join(facts), Vector2(left_x, y), "Left", DIM)
+	y += 30 * u
+	# Upkeep.
+	var col_w := 330.0 * u
+	var state_color := Color(1.0, 0.45, 0.35) if state == "condemned" else (ACCENT if state == "building" else TEXT)
+	var state_text := str({"building": "Under construction", "standing": "Standing", "condemned": "Condemned: locked"}.get(state, state))
+	text("gamefont_small", "State", Vector2(left_x, y), "Left", DIM)
+	text("gamefont_small", state_text, Vector2(left_x + 130 * u, y), "Left", state_color)
+	y += 22 * u
+	var condition := int(detail["condition"])
+	text("gamefont_small", "Condition", Vector2(left_x, y), "Left", DIM)
+	text("gamefont_small", "%d%%" % condition, Vector2(left_x + 130 * u, y), "Left",
+			TEXT if condition >= 100 else Color(1.0, 0.6, 0.35))
+	y += 22 * u
+	var rate := float(detail["maintenance"])
+	var pool := float(detail["pool"])
+	if manage:
+		text("gamefont_small", "Maintenance", Vector2(left_x, y), "Left", DIM)
+		text("gamefont_small", "%s Cr an hour" % _credits(rate), Vector2(left_x + 130 * u, y), "Left", TEXT)
+		y += 22 * u
+		text("gamefont_small", "Pool", Vector2(left_x, y), "Left", DIM)
+		var left := ""
+		if rate > 0.0:
+			var hours := pool / rate
+			left = "  (%d days, %d hours)" % [int(hours / 24.0), int(hours) % 24]
+		text("gamefont_small", "%s Cr%s" % [_credits(pool), left], Vector2(left_x + 130 * u, y), "Left",
+				TEXT if pool >= rate * 24.0 or rate <= 0.0 else Color(1.0, 0.6, 0.35))
+		y += 22 * u
+		if int(detail["repair"]) > 0:
+			text("gamefont_small", "Repairs", Vector2(left_x, y), "Left", DIM)
+			text("gamefont_small", "%s Cr to make it whole" % _credits(int(detail["repair"])), Vector2(left_x + 130 * u, y), "Left", Color(1.0, 0.6, 0.35))
+		y += 30 * u
+		# Paying in (repairs come out first).
+		text("gamefont_small", "Pay in   (you carry %s Cr)" % _credits(credits), Vector2(left_x, y), "Left", DIM)
+		y += 22 * u
+		var bw := 74.0 * u
+		var amounts := [1000, 10000, 100000]
+		for i in amounts.size():
+			button(Rect2(left_x + i * (bw + 6 * u), y, bw, 26 * u), _credits(amounts[i]), "pay:%d" % amounts[i],
+					false, false, credits > 0)
+		var week := int(ceil(rate * 24.0 * 7.0)) + int(detail["repair"])
+		if week > 0:
+			button(Rect2(left_x + 3 * (bw + 6 * u), y, bw + 20 * u, 26 * u), "A week", "pay:%d" % week, false, false, credits > 0)
+		y += 40 * u
+		# Its doors, its sign.
+		var aw := 104.0 * u
+		if bool(detail["building"]):
+			button(Rect2(left_x, y, aw, 26 * u), "Make private" if bool(detail["is_public"]) else "Make public",
+					"privacy", false, false, state != "condemned")
+		button(Rect2(left_x + aw + 6 * u, y, aw, 26 * u), "Rename", "rename", _editing == "rename")
+		y += 32 * u
+		if owner:
+			var home_ok := str(detail["kind"]) in ["house", "guildhall"] and not bool(detail["residence"])
+			button(Rect2(left_x, y, aw, 26 * u), "Live here", "residence", false, false, home_ok)
+			button(Rect2(left_x + aw + 6 * u, y, aw, 26 * u), "Give away", "transfer", _editing == "transfer")
+			button(Rect2(left_x + 2 * (aw + 6 * u), y, aw, 26 * u), "Sure?" if _confirm_redeed else "Redeed",
+					"redeed", _confirm_redeed, false, state != "condemned")
+			y += 32 * u
+		if _editing == "rename" or _editing == "transfer":
+			_edit.position = Vector2(left_x, y)
+			_edit.size = Vector2(col_w, 26 * u)
+	else:
+		y += 10 * u
+		text("gamefont_small", "Only its owner and admins manage it.", Vector2(left_x, y), "Left", DIM)
+	# Its lists, on the right: who comes in, who's kept out, who manages it.
+	if manage:
+		var right_x := box.position.x + box.size.x * 0.5 + 20 * u
+		var right_w := box.end.x - 20 * u - right_x
+		var ly := box.position.y + 74 * u
+		var tw := (right_w - 12 * u) / 3.0
+		for i in LISTS.size():
+			var l: String = LISTS[i]
+			var n := (detail.get(l, []) as Array).size()
+			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), "%s (%d)" % [LIST_TITLES[l], n], "list:" + l, _list == l)
+		ly += 34 * u
+		var names: Array = Array(detail.get(_list, []))
+		_scroll = clampi(_scroll, 0, maxi(0, names.size() - ROWS))
+		var row_h := 26.0 * u
+		if names.is_empty():
+			text("gamefont_small", {"entry": "Nobody listed: only its owner and admins come in." if not bool(detail["is_public"]) else "Nobody listed (it's public).",
+					"bans": "Nobody banned.", "admins": "No admins but its owner."}[_list],
+					Vector2(right_x, ly + 6 * u), "Left", DIM)
+		var may_change := owner or _list != "admins"
+		for i in ROWS:
+			if _scroll + i >= names.size():
+				break
+			var who := str(names[_scroll + i])
+			var r := Rect2(right_x, ly + i * (row_h + 2 * u), right_w - 14 * u, row_h)
+			draw_rect(r, Color(0.1, 0.13, 0.18, 0.4))
+			text("gamefont_tiny", who, Vector2(r.position.x + 8 * u, r.position.y + 6 * u), "Left", TEXT)
+			if may_change:
+				button(Rect2(r.end.x - 70 * u, r.position.y + 2 * u, 66 * u, row_h - 4 * u), "Remove", "remove:" + who)
+		scrollbar(Rect2(right_x + right_w - 8 * u, ly, 8 * u, ROWS * (row_h + 2 * u)), "_scroll", ROWS, names.size())
+		ly += ROWS * (row_h + 2 * u) + 8 * u
+		if may_change:
+			button(Rect2(right_x, ly, 90 * u, 26 * u), "Add", "add", _editing == _list)
+			if _editing == _list:
+				_edit.position = Vector2(right_x + 96 * u, ly)
+				_edit.size = Vector2(right_w - 96 * u, 26 * u)
+	if feedback != "":
+		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 22 * u), "Center", ACCENT, box.size.x - 24 * u)
+
+
+func _on_click(id: String, _at: Vector2) -> void:
+	if id != "redeed":
+		_confirm_redeed = false
+	if id == "close":
+		closed.emit()
+	elif id.begins_with("pay:"):
+		_ask(PAY, "", int(id.substr(4)))
+	elif id == "privacy":
+		_ask(SET_PRIVATE if bool(detail.get("is_public", false)) else SET_PUBLIC)
+	elif id == "rename":
+		_start_editing("rename", "Its sign (blank: its kind), then Enter", str(detail.get("name", "")))
+	elif id == "residence":
+		_ask(RESIDENCE)
+	elif id == "transfer":
+		_start_editing("transfer", "Give it to (a player's name), then Enter")
+	elif id == "redeed":
+		if _confirm_redeed:
+			_confirm_redeed = false
+			_ask(REDEED)
+		else:
+			_confirm_redeed = true
+			feedback = "Back to its deed, its pool to your credits: press again to redeed it."
+	elif id.begins_with("list:"):
+		_list = id.substr(5)
+		_scroll = 0
+		if LIST_ADD.has(_editing):
+			_stop_editing()
+	elif id == "add":
+		_start_editing(_list, "A player's name, then Enter")
+	elif id.begins_with("remove:"):
+		_ask(int(LIST_REMOVE[_list]), id.substr(7))

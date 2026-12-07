@@ -994,6 +994,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         if (structure_ack->revision == structures_rev_) {
             client->acked_structures_rev = structure_ack->revision;
         }
+    } else if (const auto* manage = std::get_if<net::StructureRequest>(&message)) {
+        if (!client->bot) handle_structure_request(*client, *manage);
     } else if (const auto* place = std::get_if<net::StructurePlaceRequest>(&message)) {
         // A deed used: checked as its ghost moves, then put up.
         if (!client->bot) {
@@ -1594,6 +1596,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             joined.profession_rev = 1;
             load_services_data(joined);
             load_specialist_data(joined);  // Stage 12: before the loadouts are rebuilt below
+            structure_login(joined);
             joined.materials = store_->list_materials(joined.character);
             joined.presets = store_->list_presets(joined.character);
             {
@@ -1778,8 +1781,12 @@ void GameServer::step() {
             if (client.switching_to >= 0 && input.sequence >= client.switch_from_input) {
                 input = held_still(input);  // changing loadouts: no moving, firing or using
             }
+            // Doors shut to them are walls to them (docs/HOUSING.md, Locked doors).
+            refresh_locks(client);
+            client.stats.move.locked_structures = client.locked_structures;
             const auto shot = simulate_character(client.state, input, client.life == Life::alive, world_,
                                                  loadout_of(client), client.stats, dt, vehicle_classes(), field);
+            client.stats.move.locked_structures = {};
             if (shot) {
                 fire(client, *shot, input.view_tick);
             }

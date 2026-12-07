@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 93;
+inline constexpr uint16_t protocol_version = 94;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -1034,6 +1034,72 @@ struct StructurePlaceRequest {
     friend bool operator==(const StructurePlaceRequest&, const StructurePlaceRequest&) = default;
 };
 
+// Client -> server: a structure's terminal (docs/HOUSING.md, Ownership): a
+// look at it, or something done to it, by its owner or an admin. `text`: a
+// name (a sign's, or a player's); `amount`: credits. Answered with
+// StructureReply.
+struct StructureRequest {
+    enum Action : uint8_t {
+        info = 0,          // `structure`'s detail
+        mine = 1,          // every structure we own, every planet's
+        rename = 2,        // `text`: its sign ("" for its type's name)
+        set_public = 3,
+        set_private = 4,
+        entry_add = 5,     // `text`: a player
+        entry_remove = 6,
+        ban_add = 7,
+        ban_remove = 8,
+        admin_add = 9,     // the owner only
+        admin_remove = 10,
+        transfer = 11,     // the owner only: `text` a player with the lots for it
+        residence = 12,    // the owner only: declared their home (once a day)
+        pay = 13,          // `amount` credits into its maintenance pool (repairs first)
+        redeed = 14,       // the owner only: back to its deed, the pool refunded
+    };
+    uint64_t structure = 0;
+    uint8_t action = info;
+    std::string text;
+    int64_t amount = 0;
+
+    friend bool operator==(const StructureRequest&, const StructureRequest&) = default;
+};
+
+// A structure as its terminal shows it.
+struct StructureDetail {
+    uint64_t id = 0;
+    std::string type;    // StructureType::id
+    std::string name;    // its sign's ("" for its type's)
+    std::string owner;
+    std::string planet;
+    Vec3 position;
+    uint8_t state = 1;   // StructureState
+    uint8_t condition = 100;  // percent
+    bool is_public = false;
+    bool residence = false;   // its owner's declared home
+    bool can_manage = false;  // the asker is its owner or an admin
+    bool is_owner = false;
+    float pool = 0;           // credits in its maintenance pool
+    float maintenance = 0;    // credits an hour
+    int32_t repair = 0;       // credits to make it whole (condition 100%)
+    std::vector<std::string> admins, entry, bans;
+
+    friend bool operator==(const StructureDetail&, const StructureDetail&) = default;
+};
+
+// Server -> client: a StructureRequest's answer: what was done (or why not),
+// and the structures it's about (one, or all ours for `mine`).
+struct StructureReply {
+    uint32_t serial = 0;  // goes up with each reply
+    bool ok = false;
+    std::string message;
+    uint8_t lots_used = 0;
+    std::vector<StructureDetail> structures;  // at most max_structure_details
+
+    friend bool operator==(const StructureReply&, const StructureReply&) = default;
+};
+inline constexpr size_t max_structure_details = 32;
+inline constexpr size_t max_structure_list = 50;  // names on one of its lists
+
 // Server -> client: a StructurePlaceRequest's answer: ok, or why not ("too
 // close to Anchorhead"); placed when it went up.
 struct StructurePlaceReply {
@@ -1058,7 +1124,8 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              CraftingAck, GatherRequest, CraftRequest, ServiceRequest, SpecialistRequest,
                              SpecialistSync, SpecialistAck, PackedSnapshot, ChatSend, ChatSync, ChatAck, SabaccSync,
                              SabaccAck, BugReportSend, CareerSync, CareerAck,
-                             StructureSync, StructureAck, StructurePlaceRequest, StructurePlaceReply>;
+                             StructureSync, StructureAck, StructurePlaceRequest, StructurePlaceReply,
+                             StructureRequest, StructureReply>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

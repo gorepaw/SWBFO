@@ -682,6 +682,10 @@ private:
         bool admin = false;
         uint32_t acked_structures_rev = 0;  // StructureSync's
         uint32_t structures_sync_tick = 0;
+        // The structures whose doors are shut to them (locked_to), as of
+        // structures_rev_ locks_rev: walls only they meet (MoveParams).
+        std::vector<uint64_t> locked_structures;
+        uint32_t locks_rev = 0;
         std::shared_ptr<BotSeat> seat;      // its seat, once it sat down (bot_seats)
         uint32_t seat_serial = 0;           // the seat's input_serial as of the last tick
         uint32_t bot_silent = 0;            // ticks in a row it was moved on without an input of its own
@@ -1298,6 +1302,25 @@ private:
     int lots_of(uint64_t owner) const;
     // Whether a structure's doors are shut to someone (docs/HOUSING.md, Ownership).
     bool locked_to(const PlacedStructure& structure, const std::string& name) const;
+    // Brings a client's locked_structures up to date.
+    void refresh_locks(Client& client) const;
+    // A structure's terminal (StructureRequest), answered with StructureReply.
+    void handle_structure_request(Client& client, const net::StructureRequest& request);
+    net::StructureDetail structure_detail(const PlacedStructure& structure, const std::string& planet,
+                                          const Client& client) const;
+    double maintenance_rate(const PlacedStructure& structure) const;
+    // Hourly: maintenance drawn, condition lost, the condemned and the
+    // inactive's structures packed up.
+    void sweep_structures(int64_t now);
+    // A structure leaves the world: its deed back to its owner, its pool to
+    // their credits (now if they're here, else at their next login). False
+    // if the deed couldn't be given back (it's left standing).
+    bool pack_up(uint64_t id, const std::string& why);
+    // A character joining: credits owed from structures packed up while
+    // they were away, their last login kept, and warnings about theirs.
+    void structure_login(Client& client);
+    int64_t structures_swept_at_ = 0;  // unix seconds (0: at the first update)
+    uint32_t structure_reply_serial_ = 0;
     std::vector<PlacedStructure> structures_;
     std::vector<PlacementKeepout> keepouts_;
     std::function<int64_t()> unix_clock_;

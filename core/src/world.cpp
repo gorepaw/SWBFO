@@ -434,6 +434,23 @@ struct World::StructureLayer {
     std::vector<Solid> solids;
     std::vector<StructureCollision> structures;  // boxes and clear circles (triangles dropped)
     std::unordered_map<int64_t, std::vector<uint32_t>> solid_cells, box_cells, clear_cells;
+    // Doorways: solids of their own, each with its structure's id, met only
+    // by a body they're locked to.
+    std::vector<Solid> door_solids;
+    std::vector<uint64_t> door_owner;
+    std::unordered_map<int64_t, std::vector<uint32_t>> door_cells;
+    template <class Visit>
+    void visit_doors(double min_x, double max_x, double min_z, double max_z, std::span<const uint64_t> locked,
+                     Visit&& visit) const {
+        if (door_cells.empty() || locked.empty()) return;
+        each_cell(min_x, max_x, min_z, max_z, [&](int64_t k) {
+            if (const auto it = door_cells.find(k); it != door_cells.end()) {
+                for (const uint32_t i : it->second) {
+                    if (std::find(locked.begin(), locked.end(), door_owner[i]) != locked.end()) visit(door_solids[i]);
+                }
+            }
+        });
+    }
     double top = -std::numeric_limits<double>::infinity();
 
     static int64_t key(int x, int z) { return (int64_t(x) << 32) ^ int64_t(uint32_t(z)); }
@@ -528,6 +545,17 @@ void World::set_structures(std::vector<StructureCollision> structures) const {
             StructureLayer::each_cell(solid.min_x, solid.max_x, solid.min_z, solid.max_z,
                                       [&](int64_t k) { layer->solid_cells[k].push_back(si); });
         }
+        for (const MapCollision::Triangle& t : sc.doors) {
+            Solid solid;
+            if (!make_solid(t, solid)) continue;
+            const uint32_t di = uint32_t(layer->door_solids.size());
+            layer->door_solids.push_back(solid);
+            layer->door_owner.push_back(sc.id);
+            StructureLayer::each_cell(solid.min_x, solid.max_x, solid.min_z, solid.max_z,
+                                      [&](int64_t k) { layer->door_cells[k].push_back(di); });
+        }
+        sc.doors.clear();
+        sc.doors.shrink_to_fit();
         StructureLayer::each_cell(sc.min_x, sc.max_x, sc.min_z, sc.max_z,
                                   [&](int64_t k) { layer->box_cells[k].push_back(index); });
         if (sc.clear_radius > 0) {
@@ -1047,8 +1075,8 @@ std::optional<World::RayHit> World::cast(Vec3 a, Vec3 b, uint8_t blocks, bool fr
 }
 
 Vec3 World::resolve_walls(Vec3 from, Vec3 position, double radius, double height, double step_up, Vec3& velocity,
-                          uint8_t blocks) const {
-    return push_out(from, position, radius, height, step_up, velocity, true, blocks);
+                          uint8_t blocks, std::span<const uint64_t> locked) const {
+    return push_out(from, position, radius, height, step_up, velocity, true, blocks, locked);
 }
 
 bool World::overlaps_walls(Vec3 feet, double radius, double height, double step_up) const {
@@ -1058,7 +1086,7 @@ bool World::overlaps_walls(Vec3 feet, double radius, double height, double step_
 }
 
 Vec3 World::push_out(Vec3 from, Vec3 position, double radius, double height, double step_up, Vec3& velocity,
-                     bool let_out, uint8_t blocks) const {
+                     bool let_out, uint8_t blocks, std::span<const uint64_t> locked) const {
     // A few passes settle corners where two walls push at once.
     for (int pass = 0; pass < 3; ++pass) {
         bool moved = false;
@@ -1128,8 +1156,7 @@ Vec3 World::push_out(Vec3 from, Vec3 position, double radius, double height, dou
         // the faces it touches.
         const double lo = position.y + step_up, hi = position.y + height;
         const Vec3 start{from.x, 0, from.z};
-        for_solids(position.x - radius, position.x + radius, position.z - radius, position.z + radius,
-                   [&](const Solid& s) {
+        const auto push_solid = [&](const Solid& s) {
             if (s.floor || s.ceiling || !(s.blocks & blocks) || s.max_y <= lo || s.min_y >= hi ||
                 position.x + radius < s.min_x || position.x - radius > s.max_x || position.z + radius < s.min_z ||
                 position.z - radius > s.max_z) {
@@ -1199,7 +1226,15 @@ Vec3 World::push_out(Vec3 from, Vec3 position, double radius, double height, dou
                 velocity.z -= nz * into;
             }
             moved = true;
-        });
+        };
+        for_solids(position.x - radius, position.x + radius, position.z - radius, position.z + radius, push_solid);
+        // Doorways locked to it (a player structure's, docs/HOUSING.md).
+        if (!locked.empty()) {
+            if (const StructureLayer* layer = structures_.load(std::memory_order_acquire)) {
+                layer->visit_doors(position.x - radius, position.x + radius, position.z - radius,
+                                   position.z + radius, locked, push_solid);
+            }
+        }
         // Trees and rocks: the body's circle pushed off each trunk's it
         // overlaps, unless it steps over the trunk or stands above it.
         for_trunks(position.x - radius, position.x + radius, position.z - radius, position.z + radius,

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 #include "swbfo/core/vec3.h"
 
@@ -187,6 +188,10 @@ struct MoveParams {
     // at head height); a floor lower than that and too high to step onto
     // (the top of a root lying on the ground) stops it, like a wall.
     double headroom = 1.5;
+    // Player structures whose doorways are shut to this character (docs/
+    // HOUSING.md, Locked doors): set by the server and the client just for
+    // the tick they simulate (it points into their own list).
+    std::span<const uint64_t> locked_structures;
 };
 
 // Advances a character by one tick of `dt` seconds through the world
