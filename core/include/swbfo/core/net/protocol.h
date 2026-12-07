@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 100;
+inline constexpr uint16_t protocol_version = 101;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -455,6 +455,8 @@ struct VehicleState {
     uint32_t owner = 0;             // in the world: whose it is (only they ride it); 0 in a match
     uint32_t towing = 0;            // Stage 11: the walker its tow cable holds (0: none)
     float tow_wraps = 0;            // ...and how many times round its legs so far
+    float shield = 0;               // a ship's shield (docs/SHIPS.md), and its most
+    float max_shield = 0;
 
     static constexpr uint8_t flag_grounded = 1 << 0;
     static constexpr uint8_t flag_mobile_spawn = 1 << 1;
@@ -557,6 +559,17 @@ struct Snapshot {
     std::optional<MatchState> match;  // in a conquest match
     PlayerStatus you;                 // differs per client
     FieldState field;                 // Stage 12: marks, cloaks, deployables... as this client sees them
+    // A match's ships' derived classes (docs/SHIPS.md, Derived classes),
+    // all of them, when `ship_classes_sent`: sent for a second after one
+    // changes and every 2 s, so a lost snapshot only delays them.
+    struct ShipClass {
+        uint8_t index = 0;  // in the battle's vehicle classes
+        uint8_t base = 0;   // the chassis's class it's derived from
+        std::array<uint16_t, 13> mods{};  // pack_ship_mods
+        friend bool operator==(const ShipClass&, const ShipClass&) = default;
+    };
+    bool ship_classes_sent = false;
+    std::vector<ShipClass> ship_classes;
 };
 
 // Either direction: leaving.
@@ -596,6 +609,7 @@ struct InventorySync {
     std::map<std::string, int64_t> reputation;
     SlotSpin slot_spin;  // the last Lugjack spin
     RouletteSpin roulette_spin;  // the last Jubilee Wheel spin
+    std::vector<ShipLoadout> ship_loadouts;  // docs/SHIPS.md
 
     friend bool operator==(const InventorySync&, const InventorySync&) = default;
 };
@@ -630,6 +644,9 @@ struct ServiceRequest {
         sabacc_stand = 22,
         sabacc_forfeit = 23,
         sabacc_leave = 24,         // get up (a match under way is forfeited)
+        // Ships (docs/SHIPS.md):
+        save_ship_loadout = 25,    // `id`: one ship loadout, as encode_ship_loadouts writes a line
+        summon_ship = 26,          // in a space battle, on a pad: ship loadout `amount` (0..4)
     };
     uint8_t action = 0;
     std::string id;

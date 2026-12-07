@@ -30,6 +30,7 @@
 #include "swbfo/core/profession.h"
 #include "swbfo/core/quest.h"
 #include "swbfo/core/sabacc.h"
+#include "swbfo/core/ships.h"
 #include "swbfo/core/species.h"
 #include "swbfo/core/specialist.h"
 #include "swbfo/core/spatial.h"
@@ -284,6 +285,12 @@ public:
                              std::vector<std::string> worn_per_loadout = {});
     // Resolves a connected hub player's saved loadouts.
     std::vector<Loadout> build_player_loadouts(uint32_t entity, std::vector<std::string>* out_worn = nullptr) const;
+    // Ships (docs/SHIPS.md, server_ships.cpp): a hub player's ship loadouts
+    // resolved, and a match player's handed to it.
+    std::vector<ShipSpec> build_player_ships(uint32_t entity) const;
+    void set_player_ships(uint32_t entity, std::vector<ShipSpec> ships);
+    // A space battle's hangars (loaners and pads); null elsewhere.
+    const HangarPlan* hangar_plan() const { return hangar_ ? &*hangar_ : nullptr; }
     // Persists battle rewards & faction reputation for a player by name and updates live balance if connected.
     void award_battle_rewards(const std::string& name, const std::string& faction, const BattleReward& reward);
     // Syncs remaining unified ammo quantities back from a finished battle to the player's equipped stacks.
@@ -670,6 +677,13 @@ private:
         std::map<std::string, int64_t> reputation;
         std::vector<ItemInstance> items;
         std::vector<CharacterLoadout> char_loadouts;
+        // Ships (docs/SHIPS.md): the saved ship loadouts (a hub's), the
+        // resolved ones (a match's, from its hub), the ship last summoned
+        // (0: none) and when the next may be.
+        std::vector<ShipLoadout> ship_loadouts;
+        std::vector<ShipSpec> ships;
+        uint32_t summoned_ship = 0;
+        double summon_ready_at = 0;
         double last_hurt_at = -1e9;  // perk_clock() of the last damage taken (in_combat)
         std::vector<Loadout> custom_loadouts;
         std::vector<std::string> worn_per_loadout;
@@ -840,6 +854,10 @@ private:
         uint32_t owner = 0;                       // in the world: who called it (only they ride it)
         double hull = 1;                          // ...its item's: damage it takes is times this (vehicle_hull_factor)
         double away = 0;        // seconds empty away from its spawn
+        // A ship's shield (docs/SHIPS.md) and the seconds until it grows
+        // back; a summoned ship's pad (an index into the hangar plan's).
+        double shield = 0, shield_wait = 0;
+        int pad = -1;
         double dead_for = -1;   // seconds since destroyed; -1 alive
         double auto_cooldown = 0;  // seconds until automated ship turret fires next
         // Stage 11: its tow cable on a walker (0: none), who fired it, the
@@ -1022,6 +1040,20 @@ private:
     // In the world: an owned vehicle item used: its vehicle called beside
     // its owner, or (called already) put away.
     void call_vehicle(Client& client, const ItemDef& def, const ItemInstance& item);
+    // Ships (server_ships.cpp): a ship loadout saved (a hub's), a ship
+    // summoned onto the pad its owner stands on (a space battle's: ship
+    // loadout `which`, or a bot's flat ship, summon_stock_base + role), the
+    // derived classes kept up and sent, a ship's shield taking a hit.
+    void save_ship_loadout(Client& client, std::string_view encoded);
+    // An item gone (sold, deleted, listed, traded): out of the ship loadouts too.
+    void scrub_item_from_ship_loadouts(Client& client, uint64_t item_id);
+    // In a ground or ship loadout (salvage, enhancements and orders leave it be).
+    static bool item_in_any_loadout(const Client& client, uint64_t item_id);
+    void summon_ship(Client& client, int64_t which);
+    int derive_class(int base, const ShipMods& mods);
+    void release_ship_classes();
+    void put_ship_classes(net::Snapshot& snapshot);
+    double shield_vehicle(Vehicle& vehicle, double amount);
     // (`explosive`: a rocket's, a missile's or a blast's, which a Pilot's Flares stop.)
     void damage_vehicle(Vehicle& vehicle, double amount, uint32_t attacker, std::vector<Blast>& blasts,
                         bool explosive = false);
@@ -1517,6 +1549,14 @@ private:
     std::vector<Vehicle> vehicles_;
     std::vector<double> spawn_wait_;    // per vehicle spawn: seconds until it gives another
     std::vector<uint32_t> spawned_;     // per vehicle spawn: its vehicle (0: none)
+    // Ships (docs/SHIPS.md): the battle's vehicle classes, its own then the
+    // ships' derived ones (vehicle_classes(); reserved so they never move),
+    // each derived one's base and modifiers (base -1: a free index), when
+    // the list last changed, and the hangars' plan.
+    std::vector<VehicleClass> match_classes_;
+    std::vector<std::pair<int, ShipMods>> derived_;  // per index past the battlefield's own
+    double ship_classes_changed_at_ = -1e9;
+    std::optional<HangarPlan> hangar_;
     Phase vehicles_phase_ = Phase::warmup;
     std::vector<RangeTarget> targets_;
     std::vector<std::string> factions_;

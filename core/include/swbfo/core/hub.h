@@ -266,6 +266,7 @@ private:
         std::map<std::string, PlayerProfile> profiles;            // player name -> species & appearance
         std::map<std::string, std::vector<Loadout>> player_loadouts;
         std::map<std::string, std::vector<std::string>> player_worn;
+        std::map<std::string, std::vector<ShipSpec>> player_ships;  // docs/SHIPS.md
         uint64_t bot_ticket = 0;
         std::array<int, 2> soldiers{};  // sent or admitted per team
         std::array<int, 2> players{};   // players (not bots) sent per team

@@ -149,6 +149,11 @@ struct VehicleClass {
     // walker small enough not to close round them: a bike, a STAP, a
     // tauntaun, a dewback, a landspeeder; never a flyer's pilot or a tank's).
     bool exposed_rider = false;
+    // A ship's shield (docs/SHIPS.md: a Shipwright's Shield part; derived
+    // classes only, Battlefront's have none): it takes damage before the
+    // hull, and grows back `shield_recharge` a second once the ship has gone
+    // `shield_delay` s unhurt.
+    double max_shield = 0, shield_recharge = 0, shield_delay = 4;
 
     double radius() const;  // for walls: half its width
     double height() const { return bounds_max.y; }

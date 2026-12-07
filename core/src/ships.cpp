@@ -1,0 +1,612 @@
+#include "swbfo/core/ships.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <numbers>
+#include <sstream>
+
+#include "swbfo/core/conquest.h"
+#include "swbfo/core/world.h"
+
+namespace swbfo::core {
+
+namespace {
+
+// An improvement's share scaled by a grade: x over 1 for "more is better",
+// under 1 for "less is better" (heat, reload).
+double scale_more(double x, double g) { return x > 1 ? 1 + (x - 1) * g : x; }
+double scale_less(double x, double g) { return x < 1 ? 1 - (1 - x) * g : x; }
+
+bool owned(std::span<const ItemInstance> items, uint64_t id, const ItemInstance** out = nullptr) {
+    if (id == 0) return false;
+    for (const ItemInstance& inst : items) {
+        if (inst.id == id) {
+            if (out != nullptr) *out = &inst;
+            return true;
+        }
+    }
+    return false;
+}
+
+void combine(ShipMods& into, const ShipMods& part) {
+    into.damage *= part.damage;
+    into.fire_rate *= part.fire_rate;
+    into.heat *= part.heat;
+    into.ordnance_damage *= part.ordnance_damage;
+    into.ordnance_reload *= part.ordnance_reload;
+    into.rounds += part.rounds;
+    into.speed *= part.speed;
+    into.turn *= part.turn;
+    into.boost *= part.boost;
+    into.energy *= part.energy;
+    into.hull *= part.hull;
+    into.shield = std::max(into.shield, part.shield);
+    into.shield_recharge *= part.shield_recharge;
+    into.cannons = into.cannons || part.cannons;
+    into.ordnance = into.ordnance || part.ordnance;
+}
+
+std::string clean_name(std::string_view name, int slot) {
+    std::string out;
+    for (char c : name) {
+        if (c != '|' && c != '\n' && c != '\r' && c != ',' && c != '=') out += c;
+    }
+    while (!out.empty() && out.front() == ' ') out.erase(out.begin());
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    if (out.size() > 20) out.resize(20);
+    return out.empty() ? std::format("Ship {}", slot + 1) : out;
+}
+
+} // namespace
+
+double ship_part_grade_scale(ItemGrade grade) {
+    switch (grade) {
+    case ItemGrade::flawed: return 0.5;
+    case ItemGrade::standard: return 1.0;
+    case ItemGrade::fine: return 1.25;
+    case ItemGrade::exceptional: return 1.5;
+    case ItemGrade::legendary: return 1.75;
+    }
+    return 1.0;
+}
+
+ShipMods ship_part_mods(const ItemDef& def, const ItemInstance& inst) {
+    ShipMods m = def.ship;
+    const double g = ship_part_grade_scale(def.grade ? *def.grade : inst.grade);
+    m.damage = scale_more(m.damage, g);
+    m.fire_rate = scale_more(m.fire_rate, g);
+    m.heat = scale_less(m.heat, g);
+    m.ordnance_damage = scale_more(m.ordnance_damage, g);
+    m.ordnance_reload = scale_less(m.ordnance_reload, g);
+    if (m.rounds > 0) m.rounds = int(std::lround(m.rounds * g));
+    m.speed = scale_more(m.speed, g);
+    m.turn = scale_more(m.turn, g);
+    m.boost = scale_more(m.boost, g);
+    m.energy = scale_more(m.energy, g);
+    m.hull = scale_more(m.hull, g);
+    m.shield = std::clamp(m.shield * g, 0.0, 1.0);
+    m.shield_recharge = scale_more(m.shield_recharge, g);
+    // Built with Reinforced Hulls (its "hull" field: the damage a speeder
+    // takes, 0.9): an Armor part gives that much more hull.
+    if (def.slot == "armor") {
+        if (const std::string hull = item_json_field(inst.color_json, "hull"); !hull.empty()) {
+            try {
+                m.hull /= std::clamp(std::stod(hull), 0.5, 1.0);
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    return m;
+}
+
+ShipMods stock_ship_mods() {
+    ShipMods m;
+    m.cannons = m.ordnance = true;
+    return m;
+}
+
+std::optional<ShipSpec> resolve_ship(const ShipLoadout& loadout, std::span<const ItemInstance> items,
+                                     const ItemCatalog& catalog) {
+    const ItemInstance* chassis_inst = nullptr;
+    if (!owned(items, loadout.chassis_id, &chassis_inst)) return std::nullopt;
+    const ItemDef* chassis = catalog.find(chassis_inst->def_id);
+    if (chassis == nullptr || chassis->kind != ItemKind::ship_chassis) return std::nullopt;
+    ShipSpec spec;
+    spec.slot = loadout.slot_index;
+    spec.name = loadout.name;
+    spec.vehicle = chassis->vehicle;
+    spec.faction = chassis->faction;
+    spec.role = chassis->ship_role;
+    for (const std::string_view slot : ship_part_slots) {
+        const auto it = loadout.part_ids.find(std::string(slot));
+        const ItemInstance* inst = nullptr;
+        if (it == loadout.part_ids.end() || !owned(items, it->second, &inst)) continue;
+        const ItemDef* def = catalog.find(inst->def_id);
+        if (def == nullptr || def->kind != ItemKind::ship_part || def->slot != slot) continue;
+        combine(spec.mods, ship_part_mods(*def, *inst));
+    }
+    spec.mods = quantize_ship_mods(spec.mods);
+    return spec;
+}
+
+std::vector<ShipSpec> resolve_ships(std::span<const ShipLoadout> loadouts, std::span<const ItemInstance> items,
+                                    const ItemCatalog& catalog) {
+    std::vector<ShipSpec> out;
+    for (const ShipLoadout& lo : loadouts) {
+        if (auto spec = resolve_ship(lo, items, catalog)) out.push_back(std::move(*spec));
+    }
+    return out;
+}
+
+ShipLoadout clean_ship_loadout(const ShipLoadout& loadout, std::span<const ItemInstance> items,
+                               const ItemCatalog& catalog) {
+    ShipLoadout out;
+    out.slot_index = std::clamp(loadout.slot_index, 0, ship_loadout_count - 1);
+    out.name = clean_name(loadout.name, out.slot_index);
+    const ItemInstance* inst = nullptr;
+    if (owned(items, loadout.chassis_id, &inst)) {
+        if (const ItemDef* def = catalog.find(inst->def_id); def != nullptr && def->kind == ItemKind::ship_chassis) {
+            out.chassis_id = loadout.chassis_id;
+        }
+    }
+    for (const auto& [slot, id] : loadout.part_ids) {
+        if (!owned(items, id, &inst)) continue;
+        const ItemDef* def = catalog.find(inst->def_id);
+        if (def != nullptr && def->kind == ItemKind::ship_part && def->slot == slot) out.part_ids[slot] = id;
+    }
+    return out;
+}
+
+bool item_in_ship_loadouts(std::span<const ShipLoadout> loadouts, uint64_t item_id) {
+    if (item_id == 0) return false;
+    for (const ShipLoadout& lo : loadouts) {
+        if (lo.chassis_id == item_id) return true;
+        for (const auto& [slot, id] : lo.part_ids) {
+            if (id == item_id) return true;
+        }
+    }
+    return false;
+}
+
+std::string encode_ship_loadouts(std::span<const ShipLoadout> loadouts) {
+    std::string out;
+    for (const ShipLoadout& lo : loadouts) {
+        out += std::format("{}|{}|{}|", lo.slot_index, clean_name(lo.name, lo.slot_index), lo.chassis_id);
+        bool first = true;
+        for (const auto& [slot, id] : lo.part_ids) {
+            if (id == 0) continue;
+            out += std::format("{}{}={}", first ? "" : ",", slot, id);
+            first = false;
+        }
+        out += '\n';
+    }
+    return out;
+}
+
+std::vector<ShipLoadout> decode_ship_loadouts(std::string_view text) {
+    std::vector<ShipLoadout> out;
+    std::istringstream lines{std::string(text)};
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::vector<std::string> fields;
+        std::string field;
+        std::istringstream parts(line);
+        while (std::getline(parts, field, '|')) fields.push_back(field);
+        if (fields.size() < 3) continue;
+        ShipLoadout lo;
+        try {
+            lo.slot_index = std::stoi(fields[0]);
+            lo.chassis_id = std::stoull(fields[2]);
+        } catch (const std::exception&) {
+            continue;
+        }
+        if (lo.slot_index < 0 || lo.slot_index >= ship_loadout_count) continue;
+        lo.name = clean_name(fields[1], lo.slot_index);
+        if (fields.size() > 3) {
+            std::istringstream entries(fields[3]);
+            std::string entry;
+            while (std::getline(entries, entry, ',')) {
+                const size_t eq = entry.find('=');
+                if (eq == std::string::npos) continue;
+                try {
+                    lo.part_ids[entry.substr(0, eq)] = std::stoull(entry.substr(eq + 1));
+                } catch (const std::exception&) {
+                }
+            }
+        }
+        std::erase_if(out, [&](const ShipLoadout& o) { return o.slot_index == lo.slot_index; });
+        out.push_back(std::move(lo));
+    }
+    std::sort(out.begin(), out.end(),
+              [](const ShipLoadout& a, const ShipLoadout& b) { return a.slot_index < b.slot_index; });
+    return out;
+}
+
+std::array<uint16_t, ship_mods_packed> pack_ship_mods(const ShipMods& m) {
+    const auto q = [](double v) { return uint16_t(std::clamp(std::lround(v * 4096.0), 0L, 65535L)); };
+    return {q(m.damage),  q(m.fire_rate), q(m.heat),   q(m.ordnance_damage), q(m.ordnance_reload),
+            uint16_t(std::clamp(m.rounds, 0, 255) | (m.cannons ? 0x100 : 0) | (m.ordnance ? 0x200 : 0)),
+            q(m.speed),   q(m.turn),      q(m.boost),  q(m.energy),          q(m.hull),
+            q(m.shield),  q(m.shield_recharge)};
+}
+
+ShipMods unpack_ship_mods(const std::array<uint16_t, ship_mods_packed>& p) {
+    const auto d = [](uint16_t v) { return double(v) / 4096.0; };
+    ShipMods m;
+    m.damage = d(p[0]);
+    m.fire_rate = d(p[1]);
+    m.heat = d(p[2]);
+    m.ordnance_damage = d(p[3]);
+    m.ordnance_reload = d(p[4]);
+    m.rounds = p[5] & 0xff;
+    m.cannons = (p[5] & 0x100) != 0;
+    m.ordnance = (p[5] & 0x200) != 0;
+    m.speed = d(p[6]);
+    m.turn = d(p[7]);
+    m.boost = d(p[8]);
+    m.energy = d(p[9]);
+    m.hull = d(p[10]);
+    m.shield = d(p[11]);
+    m.shield_recharge = d(p[12]);
+    return m;
+}
+
+VehicleClass derive_ship_class(const VehicleClass& base, const ShipMods& m) {
+    VehicleClass c = base;
+    c.max_health = base.max_health * m.hull;
+    c.min_speed = base.min_speed * m.speed;
+    c.max_speed = base.max_speed * m.speed;
+    c.forward_speed = base.forward_speed * m.speed;
+    c.boost_speed = std::max(c.max_speed, base.boost_speed * m.speed * m.boost);
+    c.energy_restore = base.energy_restore * m.energy;
+    c.turn_rate = base.turn_rate * m.turn;
+    c.pitch_rate = base.pitch_rate * m.turn;
+    c.max_shield = c.max_health * m.shield;
+    // Proposal: a full shield back in 10 s (its recharge part's multiplier
+    // faster), 4 s after the last hit.
+    c.shield_recharge = c.max_shield / 10.0 * m.shield_recharge;
+    auto& guns = c.loadout.weapons[0];
+    if (!m.cannons) {
+        guns.reset();
+    } else if (guns) {
+        guns->damage *= m.damage;
+        guns->explosion_damage *= m.damage;
+        guns->shot_delay /= std::max(0.1, m.fire_rate);
+        guns->heat_per_shot *= m.heat;
+    }
+    auto& ordnance = c.loadout.weapons[1];
+    if (!m.ordnance) {
+        ordnance.reset();
+    } else if (ordnance) {
+        ordnance->damage *= m.ordnance_damage;
+        ordnance->explosion_damage *= m.ordnance_damage;
+        ordnance->reload_time *= m.ordnance_reload;
+        if (ordnance->rounds_per_clip > 0) ordnance->rounds_per_clip += m.rounds;
+    }
+    return c;
+}
+
+double ship_footprint(const VehicleClass& cls) {
+    double r = 0;
+    for (const double x : {cls.bounds_min.x, cls.bounds_max.x}) {
+        for (const double z : {cls.bounds_min.z, cls.bounds_max.z}) r = std::max(r, std::hypot(x, z));
+    }
+    return r;
+}
+
+double ship_half_width(const VehicleClass& cls) { return std::max(std::abs(cls.bounds_min.x), std::abs(cls.bounds_max.x)); }
+double ship_half_length(const VehicleClass& cls) { return std::max(std::abs(cls.bounds_min.z), std::abs(cls.bounds_max.z)); }
+
+bool ship_fits_pad(const VehicleClass& cls, const ShipPad& pad) {
+    return ship_half_width(cls) <= pad.half_width + 1e-6 && ship_half_length(cls) <= pad.half_length + 1e-6;
+}
+
+namespace {
+
+// The team a flyer spawn is for (its class's), or -1 if it isn't a flyer's.
+int flyer_spawn_team(const Battlefield& field, const VehicleSpawn& spawn) {
+    if (spawn.turret_team >= 0 || spawn.post < 0) return -1;
+    for (int t = 0; t < 2; ++t) {
+        const int v = spawn.vehicle[size_t(t)];
+        if (v >= 0 && size_t(v) < field.vehicles.size() && field.vehicles[size_t(v)].kind == VehicleKind::flyer &&
+            spawn.vehicle[size_t(1 - t)] < 0) {
+            return t;
+        }
+    }
+    return -1;
+}
+
+// A hangar's own frame: a ship's heading (`fwd`, as its spawns face) and
+// across it (`right`), round the hangar's middle on its floor.
+struct Frame {
+    Vec3 mid;
+    double floor = 0, yaw = 0;
+    Vec3 fwd, right;
+    Vec3 at(double across, double along) const {
+        Vec3 p = mid + right * across + fwd * along;
+        p.y = floor;
+        return p;
+    }
+    double across(Vec3 p) const { return (p.x - mid.x) * right.x + (p.z - mid.z) * right.z; }
+    double along(Vec3 p) const { return (p.x - mid.x) * fwd.x + (p.z - mid.z) * fwd.z; }
+};
+
+// A box in the frame: its middle (across, along) and half sizes.
+struct Box {
+    double x = 0, z = 0, hw = 0, hl = 0;
+};
+
+bool boxes_overlap(const Box& a, const Box& b) {
+    return std::abs(a.x - b.x) < a.hw + b.hw + pad_margin && std::abs(a.z - b.z) < a.hl + b.hl + pad_margin;
+}
+
+// Whether a ship's box fits on the hangar floor there: level floor under its
+// corners and edges, inside the hangar (its landing region), and no wall in
+// it (circles of its half width along its length, a little over).
+bool box_fits(const Battlefield& field, const World& world, const Frame& f, const Box& b) {
+    for (const double sx : {-1.0, -0.5, 0.0, 0.5, 1.0}) {
+        for (const double sz : {-1.0, -0.5, 0.0, 0.5, 1.0}) {
+            const Vec3 p = f.at(b.x + sx * b.hw, b.z + sz * b.hl);
+            if (std::abs(world.ground_at(p.x, p.z, f.floor + 1.0, 2.0).height - f.floor) > 1.0) return false;
+            if (!field.landing_regions.empty() && !field.in_landing_region(p + Vec3{0, 1, 0})) return false;
+        }
+    }
+    const double r = b.hw + 0.5;
+    const int circles = std::max(1, int(std::ceil(2 * b.hl / std::max(1.0, r))));
+    for (int k = 0; k <= circles; ++k) {
+        const double z = b.z - b.hl + 2 * b.hl * k / circles;
+        if (world.overlaps_walls(f.at(b.x, z) + Vec3{0, 0.3, 0}, r, 5.0, 0.6)) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+HangarPlan plan_hangars(const Battlefield& field, const World& world) {
+    HangarPlan plan;
+    plan.keep.assign(field.vehicle_spawns.size(), true);
+    plan.position.resize(field.vehicle_spawns.size());
+    for (size_t i = 0; i < field.vehicle_spawns.size(); ++i) plan.position[i] = field.vehicle_spawns[i].position;
+    if (!field.is_space()) return plan;
+
+    for (int team = 0; team < 2; ++team) {
+        std::vector<size_t> spawns;
+        for (size_t i = 0; i < field.vehicle_spawns.size(); ++i) {
+            if (flyer_spawn_team(field, field.vehicle_spawns[i]) == team) spawns.push_back(i);
+        }
+        if (spawns.empty()) continue;
+        const auto cls_of = [&](size_t i) -> const VehicleClass& {
+            return field.vehicles[size_t(field.vehicle_spawns[i].vehicle[size_t(team)])];
+        };
+        // Loaners: the first spawn of each class; the rest are freed.
+        std::vector<size_t> loaners, freed;
+        Box large, small;  // pads: the side's every ship; every ship but a transport
+        for (const size_t i : spawns) {
+            const VehicleClass& cls = cls_of(i);
+            large.hw = std::max(large.hw, ship_half_width(cls));
+            large.hl = std::max(large.hl, ship_half_length(cls));
+            if (flyer_role(field, field.vehicle_spawns[i].vehicle[size_t(team)]) != ship_roles[3]) {
+                small.hw = std::max(small.hw, ship_half_width(cls));
+                small.hl = std::max(small.hl, ship_half_length(cls));
+            }
+            const bool seen = std::any_of(loaners.begin(), loaners.end(), [&](size_t l) {
+                return field.vehicle_spawns[l].vehicle[size_t(team)] == field.vehicle_spawns[i].vehicle[size_t(team)];
+            });
+            (seen ? freed : loaners).push_back(i);
+        }
+        if (small.hw <= 0) small = large;
+
+        Frame f;
+        for (const size_t i : spawns) {
+            const Vec3 p = field.vehicle_spawns[i].position;
+            f.mid = f.mid + p;
+            f.floor += world.ground_at(p.x, p.z, p.y + 2.0, 3.0).height;
+        }
+        f.mid = f.mid * (1.0 / double(spawns.size()));
+        f.floor /= double(spawns.size());
+        f.yaw = field.vehicle_spawns[loaners.front()].yaw;
+        f.fwd = Vec3{-std::sin(f.yaw), 0, -std::cos(f.yaw)};  // a game yaw of 0 faces -z
+        f.right = Vec3{-f.fwd.z, 0, f.fwd.x};
+
+        const auto loaner_box = [&](size_t i, Vec3 at) {
+            return Box{f.across(at), f.along(at), ship_half_width(cls_of(i)), ship_half_length(cls_of(i))};
+        };
+        // Pads round the loaners (`taken`): the freed spots first, then one
+        // large pad and small ones on a 2 m grid, nearest the middle first.
+        // Spots on a 2 m grid round the middle, nearest first; and offsets on
+        // a 1 m one, for drawing a loaner in from where it stood.
+        std::vector<std::pair<double, double>> grid, near_grid;
+        for (int a = -40; a <= 40; ++a) {
+            for (int b = -40; b <= 40; ++b) {
+                grid.push_back({a * 2.0, b * 2.0});
+                near_grid.push_back({a * 1.0, b * 1.0});
+            }
+        }
+        const auto by_distance = [](const auto& p, const auto& q) {
+            return std::hypot(p.first, p.second) < std::hypot(q.first, q.second);
+        };
+        std::stable_sort(grid.begin(), grid.end(), by_distance);
+        std::stable_sort(near_grid.begin(), near_grid.end(), by_distance);
+        const auto place = [&](std::vector<Box> taken, std::optional<Box> big = std::nullopt) {
+            std::vector<std::pair<Box, bool>> pads;  // (box, large)
+            if (big) {
+                pads.push_back({*big, true});
+                taken.push_back(*big);
+            }
+            const auto try_add = [&](Box b, bool is_large) {
+                if (int(pads.size()) >= max_pads_per_side) return false;
+                if (std::any_of(taken.begin(), taken.end(), [&](const Box& t) { return boxes_overlap(t, b); })) return false;
+                if (!box_fits(field, world, f, b)) return false;
+                pads.push_back({b, is_large});
+                taken.push_back(b);
+                return true;
+            };
+            bool have_large = big.has_value();
+            for (const size_t i : freed) {
+                const Vec3 at = field.vehicle_spawns[i].position;
+                if (!have_large) have_large = try_add(Box{f.across(at), f.along(at), large.hw, large.hl}, true);
+                if (!have_large || pads.empty() || pads.back().first.x != f.across(at) || pads.back().first.z != f.along(at)) {
+                    try_add(Box{f.across(at), f.along(at), small.hw, small.hl}, false);
+                }
+            }
+            for (const auto& [x, z] : grid) {
+                if (have_large) break;
+                have_large = try_add(Box{x, z, large.hw, large.hl}, true);
+            }
+            for (const auto& [x, z] : grid) {
+                if (int(pads.size()) >= max_pads_per_side) break;
+                try_add(Box{x, z, small.hw, small.hl}, false);
+            }
+            return pads;
+        };
+
+        std::vector<Box> at_home;
+        for (const size_t i : loaners) at_home.push_back(loaner_box(i, field.vehicle_spawns[i].position));
+        auto pads = place(at_home);
+        // How good a set of pads is: a large one first, then how many.
+        const auto score = [](const std::vector<std::pair<Box, bool>>& set) {
+            const bool any_large = std::any_of(set.begin(), set.end(), [](const auto& p) { return p.second; });
+            return (any_large ? 100 : 0) + int(set.size());
+        };
+        // Too few, or none a transport fits: the hangar laid out afresh, the
+        // large pad first where it fits nearest the middle, each loaner as
+        // near where it stood as it fits, then the small pads round them.
+        if (score(pads) < 100 + min_pads_per_side) {
+            std::optional<Box> big;
+            for (const auto& [x, z] : grid) {
+                if (box_fits(field, world, f, Box{x, z, large.hw, large.hl})) {
+                    big = Box{x, z, large.hw, large.hl};
+                    break;
+                }
+            }
+            std::vector<Box> moved;
+            for (const size_t i : loaners) {
+                if (!big) break;
+                const Box home = loaner_box(i, field.vehicle_spawns[i].position);
+                for (const auto& [dx, dz] : near_grid) {
+                    const Box b{home.x + dx, home.z + dz, home.hw, home.hl};
+                    if (boxes_overlap(b, *big) ||
+                        std::any_of(moved.begin(), moved.end(), [&](const Box& m) { return boxes_overlap(m, b); })) {
+                        continue;
+                    }
+                    if (box_fits(field, world, f, b)) {
+                        moved.push_back(b);
+                        break;
+                    }
+                }
+            }
+            if (big && moved.size() == loaners.size()) {
+                auto packed = place(moved, big);
+                if (score(packed) > score(pads)) {
+                    pads = std::move(packed);
+                    for (size_t k = 0; k < loaners.size(); ++k) {
+                        Vec3 at = f.at(moved[k].x, moved[k].z);
+                        at.y = field.vehicle_spawns[loaners[k]].position.y;
+                        plan.position[loaners[k]] = at;
+                    }
+                }
+            }
+        }
+        for (const size_t i : freed) plan.keep[i] = false;
+        for (const auto& [b, is_large] : pads) {
+            plan.pads.push_back({f.at(b.x, b.z), f.yaw, std::hypot(b.hw, b.hl), b.hw, b.hl, team});
+        }
+    }
+    return plan;
+}
+
+namespace {
+
+// Whether `p` is in a pad's box grown by `grow` (turned to its yaw).
+bool in_pad(const ShipPad& pad, Vec3 p, double grow) {
+    const Vec3 fwd{-std::sin(pad.yaw), 0, -std::cos(pad.yaw)};
+    const double dx = p.x - pad.position.x, dz = p.z - pad.position.z;
+    const double along = dx * fwd.x + dz * fwd.z, across = dx * -fwd.z + dz * fwd.x;
+    return std::abs(along) <= pad.half_length + grow && std::abs(across) <= pad.half_width + grow;
+}
+
+} // namespace
+
+bool pad_blocked(const ShipPad& pad, const VehicleClass& ship, Vec3 position) {
+    if (std::abs(position.y - pad.position.y) > 8.0) return false;
+    return in_pad(pad, position, 0.5 * std::min(ship_half_width(ship), ship_half_length(ship)));
+}
+
+std::optional<size_t> pad_at(const HangarPlan& plan, Vec3 feet, int team) {
+    std::optional<size_t> best;
+    double best_d = 1e30;
+    for (size_t i = 0; i < plan.pads.size(); ++i) {
+        const ShipPad& pad = plan.pads[i];
+        if (pad.team != team || std::abs(feet.y - pad.position.y) > 4.0 || !in_pad(pad, feet, 0)) continue;
+        const double d = std::hypot(feet.x - pad.position.x, feet.z - pad.position.z);
+        if (d < best_d) {
+            best_d = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+std::string_view bot_ship_role(double roll) {
+    if (roll < 0.40) return ship_roles[0];
+    if (roll < 0.65) return ship_roles[1];
+    if (roll < 0.90) return ship_roles[2];
+    return ship_roles[3];
+}
+
+namespace {
+
+// Bombs make a bomber (the TIE Bomber has a gunner's seat, too).
+bool carries_bombs(const VehicleClass& cls) {
+    const WeaponDef* second = weapon_in_slot(cls.loadout, 1);
+    return second != nullptr && second->projectile == Projectile::grenade;
+}
+
+bool carries_troops(const VehicleClass& cls) {
+    const std::string& n = cls.name;
+    return cls.is_transport || cls.seats.size() >= 2 || n.find("gunship") != std::string::npos ||
+           n.find("trooptrans") != std::string::npos || n.find("transport") != std::string::npos;
+}
+
+} // namespace
+
+std::string_view flyer_role(const Battlefield& field, int vehicle_index) {
+    if (vehicle_index < 0 || size_t(vehicle_index) >= field.vehicles.size()) return {};
+    const VehicleClass& cls = field.vehicles[size_t(vehicle_index)];
+    if (cls.kind != VehicleKind::flyer) return {};
+    if (carries_bombs(cls)) return ship_roles[2];
+    if (carries_troops(cls)) return ship_roles[3];
+    // The fastest of a side's remaining flyers is its interceptor.
+    for (const VehicleSpawn& s : field.vehicle_spawns) {
+        for (int t = 0; t < 2; ++t) {
+            if (s.vehicle[size_t(t)] != vehicle_index) continue;
+            for (const VehicleSpawn& o : field.vehicle_spawns) {
+                const int other = o.vehicle[size_t(t)];
+                if (other < 0 || other == vehicle_index || size_t(other) >= field.vehicles.size()) continue;
+                const VehicleClass& oc = field.vehicles[size_t(other)];
+                if (oc.kind != VehicleKind::flyer || carries_bombs(oc) || carries_troops(oc)) continue;
+                if (oc.max_speed > cls.max_speed) return ship_roles[0];
+            }
+            return ship_roles[1];
+        }
+    }
+    return ship_roles[0];
+}
+
+std::optional<int> stock_ship_class(const Battlefield& field, int team, std::string_view role) {
+    if (team < 0 || team > 1) return std::nullopt;
+    std::optional<int> any;
+    for (const VehicleSpawn& s : field.vehicle_spawns) {
+        const int v = s.vehicle[size_t(team)];
+        if (v < 0 || size_t(v) >= field.vehicles.size() || field.vehicles[size_t(v)].kind != VehicleKind::flyer) {
+            continue;
+        }
+        if (flyer_role(field, v) == role) return v;
+        if (!any) any = v;
+    }
+    return any;
+}
+
+} // namespace swbfo::core

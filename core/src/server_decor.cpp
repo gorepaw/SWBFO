@@ -337,7 +337,9 @@ void GameServer::handle_container_request(Client& client, const net::ContainerRe
         if (def == nullptr || def->kind == ItemKind::quest) return answer(false, "That stays with you.");
         if (def->id == rescue_beacon_item) return answer(false, "Your rescue beacon stays with you.");
         if (def->kind == ItemKind::decor && def->decor_container > 0) return answer(false, "Storage doesn't go in storage.");
-        if (equipped(client.char_loadouts, item->id)) return answer(false, "Unequip that first.");
+        if (equipped(client.char_loadouts, item->id) || item_in_ship_loadouts(client.ship_loadouts, item->id)) {
+            return answer(false, "Unequip that first.");
+        }
         const int held = int(std::count_if(decor->items.begin(), decor->items.end(),
                                            [&](const StructureItem& i) { return i.container == box_id; }));
         if (held >= capacity) return answer(false, std::format("It's full ({} items).", capacity));

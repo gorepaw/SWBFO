@@ -30,6 +30,8 @@ std::span<const VehicleClass> GameServer::vehicle_classes() const {
     if (!config_.battlefield) {
         return config_.world_vehicles;
     }
+    // Its own and its ships' derived classes (docs/SHIPS.md).
+    if (!match_classes_.empty()) return match_classes_;
     return config_.battlefield->vehicles;
 }
 
@@ -64,6 +66,8 @@ net::VehicleState GameServer::describe(const Vehicle& v) const {
     s.owner = v.owner;
     s.towing = v.towing;
     s.tow_wraps = float(std::abs(v.tow_wound) / (2 * std::numbers::pi));
+    s.shield = float(v.shield);
+    s.max_shield = float(classes[size_t(v.cls)].max_shield);
     return s;
 }
 
@@ -100,6 +104,10 @@ void GameServer::update_vehicles(double dt) {
             vehicles_.clear();
             spawned_.clear();
             spawn_wait_.assign(field.vehicle_spawns.size(), 0);
+            for (Client& client : clients_) {
+                client.summoned_ship = 0;
+                client.summon_ready_at = 0;
+            }
         }
         vehicles_phase_ = match.phase;
         spawn_wait_.resize(field.vehicle_spawns.size(), 0);
@@ -119,6 +127,11 @@ void GameServer::update_vehicles(double dt) {
         const VehicleClass& cls = classes[size_t(v.cls)];
         v.gunners.resize(cls.seats.size(), 0);
         v.gunner_combat.resize(cls.seats.size());
+        // A ship's shield grows back once it's gone unhurt a while.
+        if (cls.max_shield > 0) {
+            v.shield_wait = std::max(0.0, v.shield_wait - dt);
+            if (v.shield_wait <= 0) v.shield = std::min(cls.max_shield, v.shield + cls.shield_recharge * dt);
+        }
         bool driven = false;
         // Driven: where its driver is. A driver who's gone or out leaves it empty.
         if (v.driver != 0) {
@@ -264,10 +277,18 @@ void GameServer::update_vehicles(double dt) {
         if (manned) {
             v.away = 0;
         }
+        // A summoned ship left empty away from its pad goes after a while
+        // (docs/SHIPS.md); on it, it waits for its owner.
+        if (v.owner != 0 && conquest_ && hangar_ && v.pad >= 0 && size_t(v.pad) < hangar_->pads.size()) {
+            const Vec3 d = v.state.position - hangar_->pads[size_t(v.pad)].position;
+            v.away = std::hypot(d.x, d.z) > home_reach ? v.away + dt : 0;
+            if (v.away > summoned_expire) v.dead_for = wreck_time;  // gone, not blown up
+        }
         // Left away from home, it expires.
         if (v.spawn >= 0 && conquest_) {
             const VehicleSpawn& spawn = conquest_->battlefield().vehicle_spawns[size_t(v.spawn)];
-            const Vec3 d = v.state.position - spawn.position;
+            const Vec3 home = hangar_ ? hangar_->position[size_t(v.spawn)] : spawn.position;
+            const Vec3 d = v.state.position - home;
             v.away = std::hypot(d.x, d.z) > home_reach ? v.away + dt : 0;
             if (v.away > spawn.expire_time) {
                 v.dead_for = wreck_time;  // gone, not blown up
@@ -282,6 +303,7 @@ void GameServer::update_vehicles(double dt) {
         }
         return gone;
     });
+    release_ship_classes();  // the derived classes of ships now gone
     if (!conquest_) {
         return;  // the world's are called by their owners
     }
@@ -292,6 +314,10 @@ void GameServer::update_vehicles(double dt) {
     // an unused one at home goes over to a new holder.
     for (size_t i = 0; i < field.vehicle_spawns.size(); ++i) {
         const VehicleSpawn& spawn = field.vehicle_spawns[i];
+        // A space hangar's: only its loaners give ships, where the plan puts
+        // them; the rest are summon pads (docs/SHIPS.md, Part 4).
+        if (hangar_ && i < hangar_->keep.size() && !hangar_->keep[i]) continue;
+        const Vec3 home = hangar_ && i < hangar_->position.size() ? hangar_->position[i] : spawn.position;
         spawn_wait_[i] = std::max(0.0, spawn_wait_[i] - dt);
         const int holder = spawn.post < 0 ? (spawn.turret_team >= 0 ? spawn.turret_team : 0)
                            : size_t(spawn.post) < match.posts.size() ? int(match.posts[size_t(spawn.post)].owner)
@@ -306,7 +332,7 @@ void GameServer::update_vehicles(double dt) {
             // with 4 spawns a side; ExpireTimeField sees to the ones left
             // empty out there). Held to one a spawn, 4 of a side's 26 pilots
             // could fly at once.
-            const Vec3 d = current->state.position - spawn.position;
+            const Vec3 d = current->state.position - home;
             if (std::hypot(d.x, d.z) > home_reach) {
                 spawned_[i] = 0;
                 spawn_wait_[i] = spawn.respawn_time;
@@ -335,12 +361,12 @@ void GameServer::update_vehicles(double dt) {
         v.spawn = int(i);
         v.team = holder;
         v.health = cls.max_health;
-        v.state.position = spawn.position;
+        v.state.position = home;
         // On the floor under it (a hover vehicle at its altitude, a flyer on
         // its lowest point); a turret just where the map has it: a hangar's
         // hang from its ceiling, and dropped to the floor they hung in the air.
         if (cls.kind != VehicleKind::turret) {
-            v.state.position.y = world_.ground_at(spawn.position.x, spawn.position.z, spawn.position.y + 2, 3).height +
+            v.state.position.y = world_.ground_at(home.x, home.z, home.y + 2, 3).height +
                                  (cls.kind == VehicleKind::hover   ? cls.altitude
                                   : cls.kind == VehicleKind::flyer ? cls.landed_height
                                                                    : 0);
@@ -389,7 +415,10 @@ void GameServer::use_vehicle(Client& client) {
     double best_distance = 1e9;
     const Vec3 chest = client.state.position + Vec3{0, 1.0, 0};
     for (Vehicle& v : vehicles_) {
-        if (v.dead_for >= 0 || (v.owner != 0 && v.owner != client.entity)) continue;
+        // Someone else's: in the world, theirs alone; in a battle (a summoned
+        // ship), theirs to fly, its gunner seats their side's.
+        const bool others = v.owner != 0 && v.owner != client.entity;
+        if (v.dead_for >= 0 || (others && (!conquest_ || !allied(v.team, client.team)))) continue;
         const VehicleClass& cls = classes[size_t(v.cls)];
         if (cls.kind == VehicleKind::turret && conquest_ && conquest_->battlefield().is_space()) {
             continue;  // space defense turrets are automated or manned via turret chairs
@@ -397,7 +426,7 @@ void GameServer::use_vehicle(Client& client) {
         int seat = -1;
         const bool aboard = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(),
                                                          [](uint32_t g) { return g != 0; });
-        if (v.driver == 0) {
+        if (v.driver == 0 && !others) {
             seat = 0;
         } else if (!aboard || allied(v.team, client.team)) {
             for (size_t k = 0; k < v.gunners.size(); ++k) {
@@ -623,6 +652,7 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     amount *= gunnery(attacker);
     amount *= vehicle_damage_factor(v.driver);  // A Pilot's Evasive Maneuvers, Reactor Tuning, Armored Hull
     amount *= v.hull;                           // a speeder's grade and Reinforced Hulls
+    amount = shield_vehicle(v, amount);         // a ship's shield first (docs/SHIPS.md)
     v.health = std::max(0.0, v.health - amount);
     events_.push_back({net::CombatEvent::hit, attacker, v.id, float(amount)});
     if (v.health > 0) {
@@ -634,6 +664,9 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     events_.push_back({net::CombatEvent::kill, attacker, v.id, 0});
     award_vehicle_destroyed(attacker, v);
     v.dead_for = 0;
+    if (Client* owner = v.owner != 0 && conquest_ ? find(v.owner) : nullptr) {
+        owner->summon_ready_at = perk_clock() + summon_cooldown;  // its next ship's wait
+    }
     if (v.spawn >= 0 && size_t(v.spawn) < spawn_wait_.size()) {
         spawn_wait_[size_t(v.spawn)] = conquest_->battlefield().vehicle_spawns[size_t(v.spawn)].respawn_time;
     }

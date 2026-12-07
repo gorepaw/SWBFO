@@ -311,7 +311,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         if (config_.catalog == nullptr || store_ == nullptr || client.character == 0) return;
         if (!require_licence(client, "salvaging")) return;
         const uint64_t item_id = req.target_id;
-        if (item_equipped_in_loadouts(client.char_loadouts, item_id)) {
+        if (item_in_any_loadout(client, item_id)) {
             notify(client.entity, "Unequip that item before salvaging it.");
             return;
         }
@@ -693,13 +693,17 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                                 has_grant(*config_.professions, client.professions, "droid_engineer", "field_kits");
         const std::string output_id = repair_bay ? std::string("droid_repair_kit_advanced") : sch->output_item;
         const ItemDef* out_def = config_.catalog->find(output_id);
-        // A Shipwright's Speeder Mechanic: better speeders, from less; and
-        // Reinforced Hulls: tougher ones, for good.
-        const bool speeder_mechanic = sch->profession == "shipwright" && sch->group == "Speeders" &&
+        // A Shipwright's Vehicle Mechanic: better speeders and ship parts,
+        // from less; and Reinforced Hulls: tougher speeders and Armor parts,
+        // for good (docs/SHIPS.md, Part 5).
+        const bool speeder_mechanic = sch->profession == "shipwright" &&
+                                      (sch->group == "Speeders" || sch->group == "Ship Parts") &&
                                       config_.professions != nullptr &&
                                       has_grant(*config_.professions, client.professions, "shipwright", "speeder_mechanic");
         const bool reinforced = sch->profession == "shipwright" && out_def != nullptr &&
-                                out_def->kind == ItemKind::vehicle && config_.professions != nullptr &&
+                                (out_def->kind == ItemKind::vehicle ||
+                                 (out_def->kind == ItemKind::ship_part && out_def->slot == "armor")) &&
+                                config_.professions != nullptr &&
                                 has_grant(*config_.professions, client.professions, "shipwright", "reinforced_hulls");
         // Its mark: up to its crafter's level's (an Ahead of the Curve's one
         // more), costing more the higher (less with Efficient Tooling).
@@ -761,7 +765,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         for (const uint64_t eid : req.enhancement_item_ids) {
             if (int(enh_ids.size()) >= sch->enhancement_slots) break;
             if (std::find(enh_ids.begin(), enh_ids.end(), eid) != enh_ids.end()) continue;
-            if (item_equipped_in_loadouts(client.char_loadouts, eid)) continue;
+            if (item_in_any_loadout(client, eid)) continue;
             const auto it = std::find_if(client.items.begin(), client.items.end(),
                                          [&](const ItemInstance& inst) { return inst.id == eid; });
             if (it == client.items.end()) continue;
@@ -796,8 +800,8 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         if (out_def != nullptr && out_def->kind == ItemKind::deflector_shield) {
             preview.odds = raise_grade_odds(preview.odds, int(std::lround(bonus("shield_grade"))));
         }
-        // (A Shipwright's Test Pilot: a speeder a grade better.)
-        if (out_def != nullptr && out_def->kind == ItemKind::vehicle) {
+        // (A Shipwright's Test Pilot: a speeder or ship part a grade better.)
+        if (out_def != nullptr && (out_def->kind == ItemKind::vehicle || out_def->kind == ItemKind::ship_part)) {
             preview.odds = raise_grade_odds(preview.odds, int(std::lround(bonus("hull_grade"))));
         }
         // (A Bio-Engineer's Tissue Culture: tissues and additives two at a time.)

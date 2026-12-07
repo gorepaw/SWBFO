@@ -161,6 +161,9 @@ private:
     void ride(GameClient& client, const World& world, double now);
     // On foot, out of a fight: the vehicle near it to get into (vehicle_).
     void choose_vehicle(const GameClient& client, double now);
+    // In space, nothing to board: the nearest free summon pad of its side to
+    // walk to, and there its flat ship summoned (docs/SHIPS.md); where to go.
+    std::optional<Vec3> seek_pad(GameClient& client, double now);
     // Where to head now on the way to `destination`: the next corner of its
     // route (planned again when the destination moves, when it's stuck, and
     // now and then), or the destination itself without a grid. Sets pace_.
@@ -224,6 +227,10 @@ private:
     uint32_t vehicle_ = 0;        // the vehicle it's going to get into, or 0
     double next_vehicle_ = 0;     // looks for one then
     double vehicle_until_ = 0;    // gives up getting to it then
+    int pad_ = -1;                // in space: the summon pad it's going to (docs/SHIPS.md), or -1
+    double pad_until_ = 0;        // gives up getting to it then
+    double next_summon_ = 0;      // may ask for its ship again then
+    int ship_role_ = -1;          // the role of flat ship it flies this life (ship_roles), -1: not picked
     double use_until_ = 0;        // holding use until then (a press: held a moment, then let go)
     double next_use_ = 0;         // may press it again then
     double stuck_since_ = -1;     // driving: getting nowhere since

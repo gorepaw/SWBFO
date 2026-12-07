@@ -639,6 +639,8 @@ std::optional<ItemKind> item_kind_from_name(std::string_view name) {
     if (name == "instrument") return ItemKind::instrument;
     if (name == "deed") return ItemKind::deed;
     if (name == "decor") return ItemKind::decor;
+    if (name == "ship_chassis") return ItemKind::ship_chassis;
+    if (name == "ship_part") return ItemKind::ship_part;
     return std::nullopt;
 }
 
@@ -660,6 +662,8 @@ std::string_view item_kind_name(ItemKind k) {
     case ItemKind::instrument: return "instrument";
     case ItemKind::deed: return "deed";
     case ItemKind::decor: return "decor";
+    case ItemKind::ship_chassis: return "ship_chassis";
+    case ItemKind::ship_part: return "ship_part";
     }
     return "weapon";
 }
@@ -1016,6 +1020,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             else if (def.kind == ItemKind::instrument) default_slot = "instrument";
             else if (def.kind == ItemKind::deed) default_slot = "deed";
             else if (def.kind == ItemKind::decor) default_slot = "decor";
+            else if (def.kind == ItemKind::ship_chassis) default_slot = "chassis";
             else if (def.kind == ItemKind::ammo) {
                 if (def.ammo_class == AmmoClass::none) def.ammo_class = AmmoClass::standard;
                 default_slot = def.ammo_class == AmmoClass::heavy ? "ammo_heavy" : "ammo_standard";
@@ -1031,6 +1036,10 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
                                          " isn't a worn slot (a whole-body look is a bodysuit)");
             } else if (def.kind == ItemKind::jewelry && def.slot != "neck" && def.slot != "wrist" && def.slot != "ring") {
                 throw std::runtime_error(where + " (" + def.id + "): jewelry's Slot is neck, wrist or ring");
+            } else if (def.kind == ItemKind::ship_part &&
+                       std::find(ship_part_slots.begin(), ship_part_slots.end(), def.slot) == ship_part_slots.end()) {
+                throw std::runtime_error(where + " (" + def.id +
+                                         "): a ship part's Slot is weapon, ordnance, engine, booster, shield or armor");
             }
         }
 
@@ -1063,8 +1072,36 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             }
         }
         def.vehicle = s.get("Vehicle").value_or("");
-        if (def.kind == ItemKind::vehicle && def.vehicle.empty()) {
+        if ((def.kind == ItemKind::vehicle || def.kind == ItemKind::ship_chassis) && def.vehicle.empty()) {
             throw std::runtime_error(where + " (" + def.id + "): a vehicle needs Vehicle = its class");
+        }
+        if (def.kind == ItemKind::ship_chassis) {
+            def.ship_role = s.get("Role").value_or("fighter");
+            if (std::find(ship_roles.begin(), ship_roles.end(), def.ship_role) == ship_roles.end()) {
+                throw std::runtime_error(where + " (" + def.id + "): a chassis's Role is fighter, interceptor, "
+                                         "bomber or transport");
+            }
+            if (def.faction == "neutral") {
+                throw std::runtime_error(where + " (" + def.id + "): a chassis needs the Faction it flies for");
+            }
+        }
+        if (def.kind == ItemKind::ship_part) {
+            ShipMods& m = def.ship;
+            m.damage = s.number("Damage", 1);
+            m.fire_rate = s.number("FireRate", 1);
+            m.heat = s.number("Heat", 1);
+            m.ordnance_damage = s.number("OrdnanceDamage", 1);
+            m.ordnance_reload = s.number("OrdnanceReload", 1);
+            m.rounds = int(s.number("Rounds", 0));
+            m.speed = s.number("Speed", 1);
+            m.turn = s.number("Turn", 1);
+            m.boost = s.number("Boost", 1);
+            m.energy = s.number("Energy", 1);
+            m.hull = s.number("Hull", 1);
+            m.shield = std::clamp(s.number("Shield", 0), 0.0, 1.0);
+            m.shield_recharge = s.number("ShieldRecharge", 1);
+            m.cannons = def.slot == "weapon";
+            m.ordnance = def.slot == "ordnance";
         }
         if (def.kind == ItemKind::armor) {
             def.armor_class = s.get("ArmorClass").value_or("medium");  // a soldier's, unless it says
@@ -1500,7 +1537,8 @@ ItemGrade saved_grade(std::string_view text) {
 
 bool item_takes_grade(const ItemDef& def) {
     return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield ||
-           def.kind == ItemKind::clothing || def.kind == ItemKind::vehicle || is_meal(def) || is_structure_kit(def);
+           def.kind == ItemKind::clothing || def.kind == ItemKind::vehicle || def.kind == ItemKind::ship_part ||
+           is_meal(def) || is_structure_kit(def);
 }
 
 double vehicle_hull_factor(ItemGrade grade) { return 1.0 / grade_stat_mult(grade); }
@@ -1519,7 +1557,8 @@ double food_grade_duration(ItemGrade grade) {
 }
 
 bool crafted_grade_only(const ItemDef& def) {
-    return def.kind == ItemKind::clothing || def.kind == ItemKind::vehicle || is_meal(def) || is_structure_kit(def);
+    return def.kind == ItemKind::clothing || def.kind == ItemKind::vehicle || def.kind == ItemKind::ship_part ||
+           is_meal(def) || is_structure_kit(def);
 }
 
 double clothing_stamina_mult(ItemGrade grade, bool couture) {

@@ -409,7 +409,20 @@ std::span<const VehicleClass> GameClient::vehicle_classes() const {
     if (!config_.battlefield) {
         return config_.world_vehicles;
     }
+    if (!match_classes_.empty()) return match_classes_;  // with its ships' derived ones
     return config_.battlefield->vehicles;
+}
+
+void GameClient::save_ship_loadout(const ShipLoadout& loadout) {
+    service(net::ServiceRequest::save_ship_loadout, encode_ship_loadouts(std::span(&loadout, 1)), 0, 0);
+}
+
+void GameClient::summon_ship(int64_t which) { service(net::ServiceRequest::summon_ship, {}, which, 0); }
+
+const HangarPlan* GameClient::hangar_plan() {
+    if (!config_.battlefield || !config_.battlefield->is_space()) return nullptr;
+    if (!hangar_) hangar_ = plan_hangars(*config_.battlefield, world_);
+    return &*hangar_;
 }
 
 void GameClient::set_input(const Controls& c) {
@@ -627,6 +640,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 inventory_rev_ = sync->revision;
                 items_ = sync->items;
                 char_loadouts_ = sync->loadouts;
+                ship_loadouts_ = sync->ship_loadouts;
                 custom_loadouts_ = sync->resolved_loadouts;
                 bank_credits_ = sync->bank_credits;
                 bank_items_ = sync->bank_items;
@@ -837,6 +851,20 @@ void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
     }
     latest_tick_ = snapshot->server_tick;
     latest_tick_time_ = now;
+    // The ships' derived classes (docs/SHIPS.md), derived here as the
+    // server did, from its list when it's sent and has changed.
+    if (snapshot->ship_classes_sent && config_.battlefield &&
+        (snapshot->ship_classes != ship_classes_ || match_classes_.empty())) {
+        ship_classes_ = snapshot->ship_classes;
+        const std::vector<VehicleClass>& own = config_.battlefield->vehicles;
+        match_classes_.reserve(128);
+        match_classes_.assign(own.begin(), own.end());
+        for (const net::Snapshot::ShipClass& c : ship_classes_) {
+            if (c.base >= own.size() || c.index < own.size() || c.index > 127) continue;
+            while (match_classes_.size() <= c.index) match_classes_.push_back(own[c.base]);  // (a gap: unused)
+            match_classes_[c.index] = derive_ship_class(own[c.base], unpack_ship_mods(c.mods));
+        }
+    }
 
     bolts_.clear();
     for (const net::BoltState& bolt : snapshot->bolts) {

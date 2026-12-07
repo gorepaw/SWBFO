@@ -992,6 +992,9 @@ void Bot::update(GameClient& client, const World& world, double now) {
     const bool space = in_match && client.config().battlefield->is_space();
     if (in_match && (target == nullptr || space) && powerup_ < 0 && pickup_ == 0 && !chasing_flag_) {
         choose_vehicle(client, now);
+        if (space && vehicle_ == 0) {
+            if (const auto pad = seek_pad(client, now)) destination = *pad;
+        }
         for (const net::VehicleState& v : client.vehicles()) {
             if (v.id != vehicle_) continue;
             destination = v.position;
@@ -1288,6 +1291,13 @@ void Bot::choose_vehicle(const GameClient& client, double now) {
         const bool aboard = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(),
                                                          [](uint32_t g) { return g != 0; });
         if (aboard && !field.allied(v.team, team)) return false;
+        // In space a bot summons its own (seek_pad): the hangars' loaners are
+        // the players' (docs/SHIPS.md), and a summoned ship is its owner's
+        // to fly; an ally's transport's gunner seats are free to take.
+        if (cls.kind == VehicleKind::flyer && field.is_space()) {
+            if (v.owner == 0 || !field.allied(v.team, team)) return false;
+            return std::find(v.gunners.begin(), v.gunners.end(), 0u) != v.gunners.end();
+        }
         return v.driver == 0 || std::find(v.gunners.begin(), v.gunners.end(), 0u) != v.gunners.end();
     };
     if (vehicle_ != 0) {
@@ -1341,6 +1351,52 @@ void Bot::choose_vehicle(const GameClient& client, double now) {
     if (vehicle_ != 0) {
         vehicle_until_ = now + 4 + best / 3;  // walking there, and a little more
     }
+}
+
+std::optional<Vec3> Bot::seek_pad(GameClient& client, double now) {
+    const HangarPlan* plan = client.hangar_plan();
+    const int team = client.self().team;
+    if (plan == nullptr || team < 0 || team > 1) return std::nullopt;
+    if (ship_role_ < 0) ship_role_ = int(std::find(ship_roles.begin(), ship_roles.end(), bot_ship_role(random())) -
+                                         ship_roles.begin());
+    const MoveState& me = client.predicted();
+    const auto classes = client.vehicle_classes();
+    // Its role's ship must fit (a transport needs the side's large pad).
+    const auto stock = stock_ship_class(*client.config().battlefield, team, ship_roles[size_t(ship_role_)]);
+    if (!stock) return std::nullopt;
+    const VehicleClass& mine = classes[size_t(*stock)];
+    const auto taken = [&](const ShipPad& pad) {
+        if (!ship_fits_pad(mine, pad)) return true;
+        return std::any_of(client.vehicles().begin(), client.vehicles().end(), [&](const net::VehicleState& v) {
+            return v.alive && v.vehicle < classes.size() && pad_blocked(pad, classes[v.vehicle], v.position);
+        });
+    };
+    if (pad_ >= 0 && (size_t(pad_) >= plan->pads.size() || taken(plan->pads[size_t(pad_)]) || now >= pad_until_)) {
+        pad_ = -1;
+    }
+    if (pad_ < 0) {
+        // The nearest free one on its deck (pilots spawn decks away on some
+        // ships: within reach of the walk to the hangar, as choose_vehicle's).
+        double best = 250;
+        for (size_t i = 0; i < plan->pads.size(); ++i) {
+            const ShipPad& pad = plan->pads[i];
+            if (pad.team != team || std::abs(pad.position.y - me.position.y) > 40 || taken(pad)) continue;
+            const double d = horizontal_distance(pad.position, me.position);
+            if (d < best) {
+                best = d;
+                pad_ = int(i);
+            }
+        }
+        if (pad_ < 0) return std::nullopt;
+        pad_until_ = now + 8 + best / 3;  // walking there, and a little more
+    }
+    const ShipPad& pad = plan->pads[size_t(pad_)];
+    if (horizontal_distance(pad.position, me.position) < 0.5 * std::min(pad.half_width, pad.half_length) &&
+        now >= next_summon_) {
+        client.summon_ship(summon_stock_base + ship_role_);
+        next_summon_ = now + 2;
+    }
+    return pad.position;
 }
 
 void Bot::ride(GameClient& client, const World& world, double now) {

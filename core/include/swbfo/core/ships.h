@@ -1,0 +1,138 @@
+#pragma once
+
+// Ships (docs/SHIPS.md): ship loadouts (a faction quartermaster's chassis
+// fitted with a Shipwright's parts), what they make of a chassis's
+// Battlefront class, and the space hangars' summon pads.
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "swbfo/core/items.h"
+#include "swbfo/core/vec3.h"
+#include "swbfo/core/vehicle.h"
+
+namespace swbfo::core {
+
+struct Battlefield;
+class World;
+
+// A part's bonus over stock at a grade: Flawed x0.5, Standard x1, Fine
+// x1.25, Exceptional x1.5, Legendary x1.75 (proposal). Only improvements
+// scale; a variant's trade-off (a Heavy Cannon's slower fire) stays.
+double ship_part_grade_scale(ItemGrade grade);
+// An owned part's modifiers: its def's, at its grade (and an Armor part
+// built with Reinforced Hulls: its "hull" json field, more hull).
+ShipMods ship_part_mods(const ItemDef& def, const ItemInstance& inst);
+// The stock ship: a Battlefront class as it is, guns and ordnance fitted, no
+// shield (bots' and the loaners').
+ShipMods stock_ship_mods();
+
+// A ship loadout resolved for a battle (the hub's, handed to it): its
+// chassis's class, side and role, and its parts' modifiers.
+struct ShipSpec {
+    int slot = 0;
+    std::string name;     // the loadout's
+    std::string vehicle;  // the chassis's Battlefront class
+    std::string faction;  // the side it flies for (normalize_faction)
+    std::string role;     // ship_roles
+    ShipMods mods;
+
+    friend bool operator==(const ShipSpec&, const ShipSpec&) = default;
+};
+// A loadout's ship, if its chassis is owned and is a chassis; parts not
+// owned, not parts or in the wrong slot are left out.
+std::optional<ShipSpec> resolve_ship(const ShipLoadout& loadout, std::span<const ItemInstance> items,
+                                     const ItemCatalog& catalog);
+std::vector<ShipSpec> resolve_ships(std::span<const ShipLoadout> loadouts, std::span<const ItemInstance> items,
+                                    const ItemCatalog& catalog);
+// What a ship loadout keeps of a save: slot 0..4, a name (else "Ship N"),
+// the chassis if it's an owned chassis, each part if it's an owned part of
+// that slot. Throws nothing: what doesn't fit is left out.
+ShipLoadout clean_ship_loadout(const ShipLoadout& loadout, std::span<const ItemInstance> items,
+                               const ItemCatalog& catalog);
+// Whether an item is in any of the ship loadouts (so it can't be sold or traded).
+bool item_in_ship_loadouts(std::span<const ShipLoadout> loadouts, uint64_t item_id);
+
+// Ship loadouts as kept (the character's "ship_loadouts" extra), one a line:
+// "<slot>|<name>|<chassis id>|<slot>=<id>,...". Unreadable lines are skipped.
+std::string encode_ship_loadouts(std::span<const ShipLoadout> loadouts);
+std::vector<ShipLoadout> decode_ship_loadouts(std::string_view text);
+
+// Modifiers as they're sent (each a uint16, 1/4096 steps up to 16). The
+// server rounds a ship's to these before deriving its class, so every
+// client derives exactly the same.
+inline constexpr int ship_mods_packed = 13;
+std::array<uint16_t, ship_mods_packed> pack_ship_mods(const ShipMods& mods);
+ShipMods unpack_ship_mods(const std::array<uint16_t, ship_mods_packed>& packed);
+inline ShipMods quantize_ship_mods(const ShipMods& mods) { return unpack_ship_mods(pack_ship_mods(mods)); }
+
+// A chassis's class with its parts' modifiers (docs/SHIPS.md, Derived
+// classes): hull, speeds, turning, boost and energy scaled; its shield set;
+// its guns and second weapon kept (scaled) only if fitted.
+VehicleClass derive_ship_class(const VehicleClass& base, const ShipMods& mods);
+
+// A space hangar's plan (docs/SHIPS.md, Part 4), the same on the server and
+// every client: for each side, one loaner of each of its flyer classes (at
+// the first of its Battlefront spawns, perhaps drawn closer to the others),
+// and summon pads (the other spawns, and more where a ship fits).
+struct ShipPad {
+    Vec3 position;     // on the floor
+    double yaw = 0;    // the way a ship faces on it
+    double radius = 0; // m: its box's farthest corner from its middle, flat
+    double half_width = 0, half_length = 0;  // m: its box (across, along its yaw)
+    int team = -1;
+
+    friend bool operator==(const ShipPad&, const ShipPad&) = default;
+};
+struct HangarPlan {
+    std::vector<ShipPad> pads;
+    // Per vehicle spawn: whether it's a loaner (kept), and where it stands
+    // (its own position, or drawn in). A flyer spawn that's neither a loaner
+    // nor anything else became a pad and spawns nothing.
+    std::vector<bool> keep;
+    std::vector<Vec3> position;
+};
+inline constexpr int max_pads_per_side = 8;     // proposal
+inline constexpr int min_pads_per_side = 4;     // fewer, and the loaners are drawn together to make room
+inline constexpr double pad_margin = 2.0;       // m between ships' boxes on neighbouring pads
+// A ship's footprint radius: its box's farthest corner from its middle, flat.
+double ship_footprint(const VehicleClass& cls);
+// A ship's box's half sizes (across, along), and whether it fits a pad.
+double ship_half_width(const VehicleClass& cls);
+double ship_half_length(const VehicleClass& cls);
+bool ship_fits_pad(const VehicleClass& cls, const ShipPad& pad);
+HangarPlan plan_hangars(const Battlefield& field, const World& world);
+// The pad `team`'s soldier at `feet` stands on (inside its box, a few m up
+// or down), if any: an index into plan.pads. A side gets one large pad (its
+// every ship fits) and small ones (all but its transport).
+std::optional<size_t> pad_at(const HangarPlan& plan, Vec3 feet, int team);
+// Whether a ship standing at `position` blocks a pad: its middle on the pad,
+// or near enough that half of it is over the pad.
+bool pad_blocked(const ShipPad& pad, const VehicleClass& ship, Vec3 position);
+
+// Bots' flat ships (docs/SHIPS.md, Part 4): a role by weight, from a roll
+// in [0, 1): fighter 40%, interceptor 25%, bomber 25%, transport 10%.
+std::string_view bot_ship_role(double roll);
+// A side's stock class of a role on this battlefield: the class its
+// Battlefront hangar had of that role, if it had one (an index into
+// field.vehicles). The role is read off the class: a transport has gunner
+// seats or 'transport'/'gunship'/'trooptrans' in its name; a bomber
+// carries bombs (a grenade-type second weapon); an interceptor is the
+// fastest of the rest; a fighter what's left.
+std::optional<int> stock_ship_class(const Battlefield& field, int team, std::string_view role);
+std::string_view flyer_role(const Battlefield& field, int vehicle_index);
+
+// Summoning (proposals): after a summoned ship is destroyed, the wait
+// before its owner's next; how long one may stand empty away from the pads.
+inline constexpr double summon_cooldown = 10.0;
+inline constexpr double summoned_expire = 40.0;
+// ServiceRequest::summon_ship's `amount` for a bot's flat ship of a role:
+// this plus the role's index in ship_roles.
+inline constexpr int64_t summon_stock_base = 100;
+
+} // namespace swbfo::core

@@ -1,0 +1,632 @@
+// Ships (docs/SHIPS.md): parts' modifiers and grades, derived classes, ship
+// loadouts kept and sent, the hangars' loaners and pads, and summoning.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <set>
+#include <vector>
+
+#include "swbfo/core/client.h"
+#include "swbfo/core/conquest.h"
+#include "swbfo/core/crafting.h"
+#include "swbfo/core/heightfield.h"
+#include "swbfo/core/items.h"
+#include "swbfo/core/net/link.h"
+#include "swbfo/core/net/protocol.h"
+#include "swbfo/core/server.h"
+#include "swbfo/core/ships.h"
+#include "swbfo/core/sqlite_store.h"
+#include "swbfo/core/world.h"
+#include "test.h"
+
+namespace swbfo::core {
+namespace {
+
+bool near(double a, double b, double eps = 1e-3) { return std::abs(a - b) <= eps; }
+
+VehicleClass flyer(const std::string& name, double half_width, double half_length, bool seats = false) {
+    VehicleClass v;
+    v.name = name;
+    v.label = name;
+    v.kind = VehicleKind::flyer;
+    v.max_health = 2000;
+    v.min_speed = 30;
+    v.max_speed = 90;
+    v.boost_speed = 140;
+    v.turn_rate = 1.0;
+    v.pitch_rate = 1.2;
+    v.energy_restore = 8;
+    v.landed_height = 0.5;
+    v.bounds_min = {-half_width, -1, -half_length};
+    v.bounds_max = {half_width, 2, half_length};
+    WeaponDef cannon;
+    cannon.name = name + "_cannon";
+    cannon.projectile = Projectile::bolt;
+    cannon.damage = 250;
+    cannon.shot_delay = 0.2;
+    cannon.heat_per_shot = 0.05;
+    cannon.bolt_speed = 800;
+    cannon.bolt_life = 1.5;
+    WeaponDef torpedo;
+    torpedo.name = name + "_torpedo";
+    torpedo.projectile = Projectile::missile;
+    torpedo.damage = 1600;
+    torpedo.rounds_per_clip = 6;
+    torpedo.reload_time = 5;
+    v.loadout.weapons = {cannon, torpedo, std::nullopt};
+    if (seats) {
+        VehicleSeat seat;
+        seat.name = "gunner";
+        seat.loadout.weapons = {cannon, std::nullopt, std::nullopt};
+        v.seats.push_back(seat);
+    }
+    return v;
+}
+
+void test_part_mods_and_derived_class() {
+    ItemDef engine;
+    engine.id = "ship_engine_mk4";
+    engine.kind = ItemKind::ship_part;
+    engine.slot = "engine";
+    engine.ship.speed = 1.09;
+    engine.ship.turn = 1.12;
+    ItemInstance inst;
+    inst.def_id = engine.id;
+
+    // Standard: as written; Exceptional: half again the bonus; Flawed: half.
+    inst.grade = ItemGrade::standard;
+    CHECK(near(ship_part_mods(engine, inst).speed, 1.09));
+    inst.grade = ItemGrade::exceptional;
+    CHECK(near(ship_part_mods(engine, inst).speed, 1.135));
+    inst.grade = ItemGrade::flawed;
+    CHECK(near(ship_part_mods(engine, inst).turn, 1.06));
+
+    // A trade-off isn't graded away: a Heavy Cannon's slower fire stays.
+    ItemDef heavy;
+    heavy.kind = ItemKind::ship_part;
+    heavy.slot = "weapon";
+    heavy.ship.damage = 1.15;
+    heavy.ship.fire_rate = 0.87;
+    heavy.ship.cannons = true;
+    inst.grade = ItemGrade::exceptional;
+    const ShipMods hm = ship_part_mods(heavy, inst);
+    CHECK(near(hm.damage, 1.225));
+    CHECK(near(hm.fire_rate, 0.87));
+
+    // An Armor part built with Reinforced Hulls gives more hull.
+    ItemDef armor;
+    armor.kind = ItemKind::ship_part;
+    armor.slot = "armor";
+    armor.ship.hull = 1.2;
+    inst.grade = ItemGrade::standard;
+    inst.color_json = R"({"hull":"0.9"})";
+    CHECK(near(ship_part_mods(armor, inst).hull, 1.2 / 0.9));
+    inst.color_json = "{}";
+
+    // Derived: hull, speeds, turning and shield scale; unfitted guns go.
+    const VehicleClass base = flyer("test_fighter", 3, 4);
+    ShipMods m;
+    m.hull = 1.2;
+    m.speed = 1.1;
+    m.turn = 1.1;
+    m.shield = 0.2;
+    m.cannons = true;
+    m.damage = 1.15;
+    m.fire_rate = 1.15;
+    const VehicleClass d = derive_ship_class(base, m);
+    CHECK(near(d.max_health, 2400));
+    CHECK(near(d.max_speed, 99));
+    CHECK(near(d.turn_rate, 1.1));
+    CHECK(near(d.max_shield, 480));
+    CHECK(d.shield_recharge > 0);
+    CHECK(d.loadout.weapons[0].has_value());
+    CHECK(near(d.loadout.weapons[0]->damage, 287.5));
+    CHECK(near(d.loadout.weapons[0]->shot_delay, 0.2 / 1.15));
+    CHECK(!d.loadout.weapons[1].has_value());  // no ordnance part: no torpedoes
+
+    // Stock: the class as it is, guns and all, no shield.
+    const VehicleClass s = derive_ship_class(base, stock_ship_mods());
+    CHECK(near(s.max_health, base.max_health));
+    CHECK(s.max_shield == 0);
+    CHECK(s.loadout.weapons[0] && s.loadout.weapons[1]);
+    CHECK(near(s.loadout.weapons[1]->damage, 1600));
+
+    // Sent as uint16s: what both sides derive from is exactly the same.
+    const ShipMods q = quantize_ship_mods(m);
+    CHECK(quantize_ship_mods(q) == q);
+    CHECK(near(q.speed, 1.1, 1.0 / 4096));
+    CHECK(q.cannons && !q.ordnance);
+}
+
+void test_loadouts_kept_and_sent() {
+    ShipLoadout a;
+    a.slot_index = 0;
+    a.name = "Red | Five";  // (its bar can't break the line)
+    a.chassis_id = 42;
+    a.part_ids = {{"weapon", 7}, {"shield", 9}};
+    ShipLoadout b;
+    b.slot_index = 3;
+    b.name.clear();  // (unnamed: its slot's)
+    b.chassis_id = 0;
+    const std::vector<ShipLoadout> both{a, b};
+    const std::vector<ShipLoadout> back = decode_ship_loadouts(encode_ship_loadouts(both));
+    CHECK(back.size() == 2);
+    CHECK(back[0].name == "Red  Five");
+    CHECK(back[0].chassis_id == 42);
+    CHECK(back[0].part_ids == a.part_ids);
+    CHECK(back[1].slot_index == 3);
+    CHECK(back[1].name == "Ship 4");
+    CHECK(decode_ship_loadouts("garbage\n9|x|1|\n").empty());
+    CHECK(item_in_ship_loadouts(both, 9));
+    CHECK(!item_in_ship_loadouts(both, 8));
+
+    // Over the wire: the inventory sync's ship loadouts, a snapshot's classes,
+    // a vehicle's shield.
+    net::InventorySync sync;
+    sync.ship_loadouts = {back[0]};
+    const net::Message msg = net::decode(net::encode(sync));
+    const auto* got = std::get_if<net::InventorySync>(&msg);
+    CHECK(got != nullptr && got->ship_loadouts == sync.ship_loadouts);
+
+    net::Snapshot shot;
+    shot.server_tick = 5;
+    shot.ship_classes_sent = true;
+    shot.ship_classes.push_back({20, 3, pack_ship_mods(stock_ship_mods())});
+    net::VehicleState v;
+    v.id = 9;
+    v.shield = 120;
+    v.max_shield = 400;
+    shot.vehicles.push_back(v);
+    const net::Message smsg = net::decode(net::encode(shot));
+    const auto* sgot = std::get_if<net::Snapshot>(&smsg);
+    CHECK(sgot != nullptr && sgot->ship_classes_sent && sgot->ship_classes == shot.ship_classes);
+    CHECK(sgot != nullptr && sgot->vehicles.size() == 1 && sgot->vehicles[0].shield == 120.0f &&
+          sgot->vehicles[0].max_shield == 400.0f);
+}
+
+void test_resolve_from_catalog() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_ships_test";
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "catalog.ini");
+        f << "[item]\nId = chassis_xwing\nName = X-wing Chassis\nKind = ship_chassis\nVehicle = all_fly_xwing_sc\n"
+             "Faction = rebellion\nRole = fighter\n\n"
+             "[item]\nId = part_cannon\nName = Laser Cannon\nKind = ship_part\nSlot = weapon\nDamage = 1.1\n\n"
+             "[item]\nId = part_shield\nName = Shield\nKind = ship_part\nSlot = shield\nShield = 0.15\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(dir / "catalog.ini");
+    std::vector<ItemInstance> items(3);
+    items[0] = {.id = 1, .def_id = "chassis_xwing"};
+    items[1] = {.id = 2, .def_id = "part_cannon", .grade = ItemGrade::fine};
+    items[2] = {.id = 3, .def_id = "part_shield"};
+    ShipLoadout lo;
+    lo.slot_index = 1;
+    lo.name = "Red Five";
+    lo.chassis_id = 1;
+    lo.part_ids = {{"weapon", 2}, {"shield", 3}, {"engine", 3}, {"armor", 99}};  // a shield isn't an engine; 99 isn't owned
+    const ShipLoadout clean = clean_ship_loadout(lo, items, catalog);
+    CHECK(clean.part_ids.size() == 2);
+    const auto spec = resolve_ship(lo, items, catalog);
+    CHECK(spec.has_value());
+    CHECK(spec->vehicle == "all_fly_xwing_sc");
+    CHECK(spec->faction == "rebellion");
+    CHECK(spec->role == "fighter");
+    CHECK(spec->mods.cannons && !spec->mods.ordnance);
+    CHECK(near(spec->mods.damage, 1.125, 1.0 / 2048));
+    CHECK(near(spec->mods.shield, 0.15, 1.0 / 2048));
+    lo.chassis_id = 2;  // a part isn't a chassis
+    CHECK(!resolve_ship(lo, items, catalog).has_value());
+    std::filesystem::remove_all(dir);
+}
+
+// A ship loadout saved in a hub keeps its owned chassis and parts; they
+// can't be banked while in it, and one destroyed leaves it.
+void test_ship_loadout_items() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_ships_items_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "catalog.ini");
+        f << "[item]\nId = chassis_xwing\nName = X-wing Chassis\nKind = ship_chassis\nVehicle = all_fly_xwing_sc\n"
+             "Faction = rebellion\nRole = fighter\n\n"
+             "[item]\nId = part_cannon\nName = Laser Cannon\nKind = ship_part\nSlot = weapon\nDamage = 1.1\n\n"
+             "[item]\nId = part_shield\nName = Shield\nKind = ship_part\nSlot = shield\nShield = 0.15\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(dir / "catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    uint64_t character = 0;
+    {
+        SqliteCharacterStore store(dir / "store.sqlite");
+        const CharacterRecord pilot = store.create("Pilot", {0, 0, 0}, 0.0f);
+        character = pilot.id;
+        const ItemInstance chassis = store.grant_item({0, pilot.id, "chassis_xwing"});
+        const ItemInstance cannon = store.grant_item({0, pilot.id, "part_cannon"});
+        const ItemInstance shield = store.grant_item({0, pilot.id, "part_shield"});
+
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_vendors({{"Bank", "bank", {0, 0, 0}, 4, ""}});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Pilot"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        const auto held = [&](uint64_t id) {
+            return std::any_of(client.items().begin(), client.items().end(), [&](const ItemInstance& i) { return i.id == id; });
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+
+        ShipLoadout lo;
+        lo.slot_index = 0;
+        lo.name = "Red Five";
+        lo.chassis_id = chassis.id;
+        lo.part_ids = {{"weapon", cannon.id}, {"shield", shield.id}};
+        client.save_ship_loadout(lo);
+        run(0.3);
+        CHECK(client.ship_loadouts().size() == 1);
+        if (!client.ship_loadouts().empty()) CHECK(client.ship_loadouts()[0].part_ids.size() == 2);
+
+        // In a ship loadout: not banked.
+        client.service(net::ServiceRequest::bank_deposit_item, "", 0, shield.id);
+        run(0.3);
+        CHECK(held(shield.id) && client.bank_items().empty());
+
+        // Destroyed: out of the ship loadout too, and so kept.
+        client.destroy_item(cannon.id);
+        run(0.3);
+        CHECK(!held(cannon.id));
+        CHECK(client.ship_loadouts().size() == 1);
+        if (!client.ship_loadouts().empty()) {
+            CHECK(client.ship_loadouts()[0].chassis_id == chassis.id);
+            CHECK(client.ship_loadouts()[0].part_ids.size() == 1 && client.ship_loadouts()[0].part_ids.count("shield") == 1);
+        }
+        client.disconnect();
+        run(0.2);
+    }
+    {
+        SqliteCharacterStore store(dir / "store.sqlite");
+        const auto kept = decode_ship_loadouts(store.get_extra(character, "ship_loadouts"));
+        CHECK(kept.size() == 1 && kept[0].name == "Red Five" && kept[0].part_ids.size() == 1);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+// A space battlefield of our own: flat floor, one big hangar a side, each
+// with three fighters and a transport in a row (two classes).
+Battlefield hangar_field() {
+    Battlefield field;
+    field.name = "Ship Pads";
+    field.score_limit = 180;
+    field.warmup = 0;
+    field.results = 5;
+    field.min_players = 1;
+    field.min_x = -1000;
+    field.max_x = 1000;
+    field.min_z = -1000;
+    field.max_z = 1000;
+    field.min_fly_y = -500;
+    field.max_fly_y = 500;
+    Loadout marine;
+    marine.name = "marine";
+    field.teams[0] = {"Rebellion", {marine}};
+    field.teams[1] = {"Empire", {marine}};
+    field.vehicles = {flyer("all_fly_xwing_sc", 5, 8), flyer("all_fly_gunship_sc", 10, 12, true),
+                      flyer("imp_fly_tiefighter_sc", 3.3, 3.5), flyer("imp_fly_trooptrans", 3.3, 7, true)};
+    for (const double z : {0.0, -600.0}) {
+        DeathRegion hangar;
+        hangar.shape = DeathRegion::Shape::box;
+        hangar.center = {0, 0, z};
+        hangar.size = {150, 30, 60};
+        field.landing_regions.push_back(hangar);
+    }
+    CommandPost cp0{.name = "AllHangar", .position = {0, 0, 20}, .owner = 0, .capturable = false};
+    cp0.spawn_points = {{-40, 0, 0}};
+    cp0.spawn_heights = true;
+    CommandPost cp1{.name = "ImpHangar", .position = {0, 0, -580}, .owner = 1, .capturable = false};
+    cp1.spawn_points = {{0, 0, -580}};
+    cp1.spawn_heights = true;
+    field.posts = {cp0, cp1};
+    const auto spawn = [&](const char* name, Vec3 at, int post, std::array<int, 2> cls) {
+        VehicleSpawn s;
+        s.name = name;
+        s.position = at;
+        s.post = post;
+        s.vehicle = cls;
+        s.respawn_time = 5;
+        field.vehicle_spawns.push_back(s);
+    };
+    spawn("all01", {-40, 0, 0}, 0, {0, -1});
+    spawn("all02", {-15, 0, 0}, 0, {0, -1});
+    spawn("all03", {10, 0, 0}, 0, {0, -1});
+    spawn("all04", {40, 0, 0}, 0, {1, -1});
+    spawn("imp01", {-30, 0, -600}, 1, {-1, 2});
+    spawn("imp02", {0, 0, -600}, 1, {-1, 3});
+    return field;
+}
+
+// A side's pads its every ship fits (its transport's included).
+int large_pads(const Battlefield& field, const HangarPlan& plan, int team) {
+    return int(std::count_if(plan.pads.begin(), plan.pads.end(), [&](const ShipPad& p) {
+        if (p.team != team) return false;
+        for (const VehicleSpawn& s : field.vehicle_spawns) {
+            const int v = s.vehicle[size_t(team)];
+            if (v >= 0 && field.vehicles[size_t(v)].kind == VehicleKind::flyer && !ship_fits_pad(field.vehicles[size_t(v)], p)) {
+                return false;
+            }
+        }
+        return true;
+    }));
+}
+
+// A pad's box clear of the loaners' boxes and the other pads' (in its frame:
+// the side's ships all face one way), a margin apart.
+bool pads_clear(const Battlefield& field, const HangarPlan& plan, const ShipPad& p) {
+    const Vec3 fwd{-std::sin(p.yaw), 0, -std::cos(p.yaw)};
+    const auto apart = [&](Vec3 at, double hw, double hl) {
+        const double dx = at.x - p.position.x, dz = at.z - p.position.z;
+        const double along = dx * fwd.x + dz * fwd.z, across = dx * -fwd.z + dz * fwd.x;
+        return std::abs(across) >= p.half_width + hw + pad_margin - 1e-6 ||
+               std::abs(along) >= p.half_length + hl + pad_margin - 1e-6;
+    };
+    for (size_t i = 0; i < field.vehicle_spawns.size(); ++i) {
+        const VehicleSpawn& s = field.vehicle_spawns[i];
+        const int v = s.vehicle[size_t(p.team)];
+        if (!plan.keep[i] || v < 0 || field.vehicles[size_t(v)].kind != VehicleKind::flyer) continue;
+        if (!apart(plan.position[i], ship_half_width(field.vehicles[size_t(v)]), ship_half_length(field.vehicles[size_t(v)]))) {
+            return false;
+        }
+    }
+    for (const ShipPad& q : plan.pads) {
+        if (&q != &p && q.team == p.team && !apart(q.position, q.half_width, q.half_length)) return false;
+    }
+    return true;
+}
+
+void test_hangar_plan() {
+    const Battlefield field = hangar_field();
+    const Heightfield ground(9, 300.0, -1200.0, -1200.0, std::vector<float>(81, 0.0f));
+    const World world{ground};
+    const HangarPlan plan = plan_hangars(field, world);
+    CHECK(plan.keep.size() == field.vehicle_spawns.size());
+    // One loaner of each class a side: the Rebels' first X-wing and their
+    // gunship; their other X-wings' spots are pads now.
+    CHECK(plan.keep[0] && !plan.keep[1] && !plan.keep[2] && plan.keep[3]);
+    CHECK(plan.keep[4] && plan.keep[5]);
+    std::array<int, 2> pads{};
+    for (const ShipPad& p : plan.pads) {
+        CHECK(p.team == 0 || p.team == 1);
+        ++pads[size_t(p.team)];
+        CHECK(field.in_landing_region(p.position + Vec3{0, 1, 0}));
+        // Room for the side's fighters, clear of the loaners and the rest.
+        CHECK(ship_fits_pad(field.vehicles[p.team == 0 ? 0u : 2u], p));
+        CHECK(pads_clear(field, plan, p));
+    }
+    CHECK(large_pads(field, plan, 0) >= 1 && large_pads(field, plan, 1) >= 1);
+    CHECK(pads[0] >= 2);
+    CHECK(pads[1] >= 2);
+    CHECK(pads[0] <= max_pads_per_side && pads[1] <= max_pads_per_side);
+    // Standing on the freed spot is standing on a pad; the other side's isn't.
+    CHECK(pad_at(plan, {-15, 0, 0}, 0).has_value());
+    CHECK(!pad_at(plan, {-15, 0, 0}, 1).has_value());
+
+    // Roles read off the classes: the seats make a transport.
+    CHECK(flyer_role(field, 1) == "transport");
+    CHECK(stock_ship_class(field, 0, "transport") == std::optional<int>(1));
+    CHECK(stock_ship_class(field, 1, "fighter").has_value());
+}
+
+void test_summon() {
+    const Battlefield field = hangar_field();
+    const Heightfield ground(9, 300.0, -1200.0, -1200.0, std::vector<float>(81, 0.0f));
+    const World world{ground};
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link{hub, {1, 1}};
+    ServerConfig cfg;
+    cfg.battlefield = field;
+    cfg.respawn_delay = 1;
+    GameServer server(server_link, world, cfg);
+    CHECK(server.hangar_plan() != nullptr);
+    net::LoopbackLink link{hub, {10, 1}};
+    ClientConfig cc{.server = {1, 1}, .name = "Wedge"};
+    cc.battlefield = server.match()->battlefield();
+    GameClient client(link, world, cc);
+    double t = 0;
+    const auto step = [&](double seconds) {
+        for (int i = 0; i < int(std::round(seconds * 60)); ++i, t += 1.0 / 60) {
+            server.update(t);
+            client.update(t);
+        }
+    };
+    step(0.3);
+    client.request_spawn(0, 0);
+    step(0.5);
+    CHECK(client.spawned());
+    const uint32_t me = client.self().id;
+    ShipSpec spec;
+    spec.slot = 2;
+    spec.name = "Red Five";
+    spec.vehicle = "all_fly_xwing_sc";
+    spec.faction = "rebellion";
+    spec.role = "fighter";
+    spec.mods.cannons = true;
+    spec.mods.hull = 1.2;
+    spec.mods.shield = 0.2;
+    spec.mods = quantize_ship_mods(spec.mods);
+    ShipSpec wrong = spec;
+    wrong.slot = 3;
+    wrong.vehicle = "imp_fly_tiefighter_sc";
+    wrong.faction = "empire";
+    server.set_player_ships(me, {spec, wrong});
+
+    // Off a pad: nothing. A stock ship isn't a player's to summon.
+    client.summon_ship(2);
+    step(0.3);
+    CHECK(client.predicted().vehicle < 0);
+
+    // Walk onto the pad at the freed X-wing spot (spawned at x -40).
+    GameClient::Controls walk;
+    walk.yaw = -std::numbers::pi / 2;  // toward +x
+    for (int i = 0; i < 600 && std::abs(client.predicted().position.x + 15) > 1.0; ++i) {
+        walk.forward = 1;
+        client.set_input(walk);
+        step(1.0 / 60);
+    }
+    client.set_input(GameClient::Controls{});
+    step(0.2);
+    CHECK(pad_at(*server.hangar_plan(), client.predicted().position, 0).has_value());
+    client.summon_ship(summon_stock_base);  // a player can't
+    step(0.3);
+    CHECK(client.predicted().vehicle < 0);
+    client.summon_ship(3);  // the Empire's TIE: not for the Rebellion
+    step(0.3);
+    CHECK(client.predicted().vehicle < 0);
+
+    client.summon_ship(2);
+    step(1.5);
+    const int cls = client.predicted().vehicle;
+    CHECK(cls >= int(field.vehicles.size()));  // a derived class
+    const auto classes = client.vehicle_classes();
+    CHECK(size_t(cls) < classes.size());
+    if (size_t(cls) < classes.size()) {
+        CHECK(near(classes[size_t(cls)].max_health, 2400, 1));
+        CHECK(near(classes[size_t(cls)].max_shield, 480, 1));
+        CHECK(!classes[size_t(cls)].loadout.weapons[1].has_value());
+    }
+    const auto mine = std::find_if(client.vehicles().begin(), client.vehicles().end(),
+                                   [&](const net::VehicleState& v) { return v.driver == me; });
+    CHECK(mine != client.vehicles().end());
+    if (mine != client.vehicles().end()) {
+        CHECK(mine->owner == me);
+        CHECK(near(mine->max_shield, 480, 1));
+        CHECK(near(mine->shield, 480, 1));
+    }
+}
+
+std::filesystem::path game_dir() {
+    for (auto dir = std::filesystem::current_path(); !dir.empty(); dir = dir.parent_path()) {
+        if (std::filesystem::exists(dir / "game" / "battlefields")) return dir / "game";
+        if (dir == dir.parent_path()) break;
+    }
+    return {};
+}
+
+// The game's own ships: each faction's quartermaster has a chassis of each
+// role, and the Shipwright builds every part.
+void test_ship_catalog() {
+    const std::filesystem::path game = game_dir();
+    CHECK(!game.empty());
+    if (game.empty()) return;
+    ItemCatalog catalog;
+    catalog.load(game / "items" / "swg_catalog.ini");
+    CraftingBook crafting;
+    crafting.load_resources(game / "crafting" / "resources.ini");
+    crafting.load_schematics(game / "crafting" / "schematics.ini");
+    std::set<std::string> roles;
+    int chassis = 0, parts = 0;
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind == ItemKind::ship_chassis) {
+            ++chassis;
+            CHECK(roles.insert(def.faction + "/" + def.ship_role).second);
+            CHECK(def.cost_faction_points > 0);
+        } else if (def.kind == ItemKind::ship_part) {
+            ++parts;
+            const SchematicDef* sch = crafting.find_schematic("sch_" + def.id);
+            CHECK(sch != nullptr && sch->profession == "shipwright");
+        }
+    }
+    CHECK(chassis == 16 && roles.size() == 16);
+    CHECK(parts >= 24);
+    // A Mk I cannon is stock at any grade (a starter ship shoots as a bot's).
+    const ItemDef* cannon = catalog.find("ship_weapon_cannon_mk1");
+    CHECK(cannon != nullptr);
+    if (cannon != nullptr) {
+        ItemInstance best{.id = 1, .def_id = cannon->id, .grade = ItemGrade::legendary};
+        CHECK(near(ship_part_mods(*cannon, best).damage, 1.0));
+    }
+}
+
+// Battlefront II's six space maps, if they're exported here: each side keeps
+// one loaner of each of its four classes and gets pads beside them; each
+// chassis is its side's ship of its role there.
+void test_exported_hangars() {
+    const std::filesystem::path game = game_dir();
+    ItemCatalog catalog;
+    if (!game.empty()) catalog.load(game / "items" / "swg_catalog.ini");
+    if (game.empty() || !std::filesystem::exists(game / "imported_assets" / "maps" / "spa1" / "spa1_assault.ini")) {
+        return;  // exported BF2 assets absent on CI/clean tree
+    }
+    for (const char* name : {"space_yavin.ini", "space_hoth.ini", "space_tatooine.ini", "space_kashyyyk.ini",
+                             "space_mygeeto.ini", "space_felucia.ini"}) {
+        const Battlefield f = load_battlefield(game / "battlefields" / name);
+        const auto world = load_world(f.terrain);
+        const HangarPlan plan = plan_hangars(f, *world);
+        for (int team = 0; team < 2; ++team) {
+            int loaners = 0, moved = 0;
+            std::set<int> classes;
+            for (size_t i = 0; i < f.vehicle_spawns.size(); ++i) {
+                const int v = f.vehicle_spawns[i].vehicle[size_t(team)];
+                if (v < 0 || f.vehicles[size_t(v)].kind != VehicleKind::flyer || f.vehicle_spawns[i].turret_team >= 0) continue;
+                classes.insert(v);
+                if (plan.keep[i]) {
+                    ++loaners;
+                    if ((plan.position[i] - f.vehicle_spawns[i].position).length() > 0.01) ++moved;
+                }
+            }
+            const int pads = int(std::count_if(plan.pads.begin(), plan.pads.end(),
+                                               [&](const ShipPad& p) { return p.team == team; }));
+            std::printf("%s %s: %d loaners (%d moved), %d pads\n", name, f.teams[size_t(team)].name.c_str(), loaners,
+                        moved, pads);
+            CHECK(loaners == int(classes.size()));
+            CHECK(classes.size() == 4);
+            CHECK(pads >= 2);
+            CHECK(large_pads(f, plan, team) >= 1);
+            for (const ShipPad& p : plan.pads) {
+                if (p.team == team) CHECK(pads_clear(f, plan, p));
+            }
+            // Each role has a stock ship for the bots.
+            for (const std::string_view role : ship_roles) {
+                const auto stock = stock_ship_class(f, team, role);
+                CHECK(stock.has_value() && flyer_role(f, *stock) == role);
+                for (const ItemDef& def : catalog.all()) {
+                    if (def.kind == ItemKind::ship_chassis && def.ship_role == role &&
+                        def.faction == normalize_faction(f.teams[size_t(team)].name)) {
+                        CHECK(stock.has_value() && f.vehicles[size_t(*stock)].name == def.vehicle);
+                    }
+                }
+            }
+        }
+    }
+}
+
+} // namespace
+} // namespace swbfo::core
+
+int main() {
+    swbfo::core::test_part_mods_and_derived_class();
+    swbfo::core::test_loadouts_kept_and_sent();
+    swbfo::core::test_resolve_from_catalog();
+    swbfo::core::test_ship_loadout_items();
+    swbfo::core::test_ship_catalog();
+    swbfo::core::test_hangar_plan();
+    swbfo::core::test_summon();
+    swbfo::core::test_exported_hangars();
+    return swbfo::test::finish("ships_test");
+}

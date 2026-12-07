@@ -1,0 +1,177 @@
+# Ships: Loadouts, Chassis & the Shipwright
+
+**Status: being built (2026-12-07): S1 under way; see [Phases](#phases).** This is the ships overhaul. Space battles stop handing out Battlefront II's hangar ships. Each player keeps up to **5 ship loadouts**, the way they keep 5 ground loadouts. A ship is a **chassis** bought from a faction quartermaster, which gives the frame and the base stats, fitted with **parts** the **Shipwright** crafts, which give the weapons and the stats above base. Bots fly flat, unfitted ships, so players keep the edge in a fight that is already hard. Builds on [Design](DESIGN.md), [Professions](PROFESSIONS.md), [Perks](PERKS.md#shipwright), [Crafting](CRAFTING.md) and the space battles of Stage 11 ([Roadmap](ROADMAP.md)).
+
+Anything marked **proposal** is a number or rule of ours, a starting value to be tuned in play and with `swbfo_balance`.
+
+---
+
+## Decisions
+
+The user's choices (2026-12-07):
+
+1. **Five ship loadouts per character**, like the ground loadouts. **Bots fly flat ships**: the stock Battlefront class, no parts, no shields.
+2. **Faction quartermasters sell the chassis.** A chassis is the ship's frame (its model) and its base stats. It is faction-locked: a chassis flies only for its own side.
+3. **Shipwright parts decide the weapons** and add stats above base. A chassis with no weapon part has no guns.
+4. **Arrival: on foot, as before.** Players still spawn in their hangar on foot. Where Battlefront parked its ships there are now **summon pads**, ship-sized marked spots where a player summons one of their own ships, and where bots summon theirs.
+5. **One loaner of each base ship stays in each hangar** (4 a side: fighter, interceptor, bomber, transport) for whoever has no ship for that side. Where a hangar had only those 4 spots, the loaners are pushed closer together (without clipping) to make room for pads.
+6. **Chassis keep their Battlefront class's stats.** An A-wing stays fast and fragile, a Y-wing a tough bomber. Parts add on top.
+7. **Galaxies' starships come later, as more chassis.** Galaxies' mounts include no ships. Jump to Lightspeed's player ships are in the Total Experience files, built from separate parts. They come in a later phase ([S6](#phases)) as extra chassis, with stats borrowed from a Battlefront class of the same role.
+8. **The Getting Started line gives a basic fighter.** An early quest gives the starter fighter of the player's chosen faction, with basic weapon parts.
+9. **Watch what removing the hangar bottleneck does** ([Monitoring](#monitoring-the-bottleneck)). Battlefront throttled flyers with a few hangar spawns on timers. Now every pilot can fly at once.
+
+Already decided elsewhere, and kept:
+
+- Shipwright builds starships when space flight has them ([Professions](PROFESSIONS.md)); speeders stay the Shipwright's.
+- No cosmetic-only items besides bodysuits and decor: a chassis is equipment (its stats are its class's).
+- Queued matches are Battlefront II's own maps; space battles are its six space maps.
+- A profession adds at most 2 buttons. Shipwright stays a crafting profession with none.
+
+---
+
+## What exists today
+
+| Area | Today | Where |
+|---|---|---|
+| Space battles | Six maps (spa1, 3, 6, 7, 8, 9), Space Assault. Pilots spawn on foot in their capital ship and walk to a hangar ship. | `game/battlefields/space_*.ini`, `conquest.cpp` |
+| Hangar ships | `[vehicle_spawn]`s on the hangar post: 4 a side (one of each class) on GCW maps and up to 8 on CW ones. A ship that flies out is replaced after `SpawnTime` (5 s). | `server_vehicles.cpp` `update_vehicles` |
+| Flyers | 16 Battlefront starfighters, 4 a faction. | `game/imported_assets/vehicles/*_fly_*` |
+| Personal vehicles | Speeders and creature mounts are `Kind = vehicle` items, called beside their owner in the world (`Vehicle::owner`). Grade sets the hull (`vehicle_hull_factor`). | `call_vehicle`, `swg_catalog.ini` |
+| Bots | Walk to the nearest free hangar ship (`choose_vehicle`); flyer AI dogfights and strafes systems (`ride`). | `bot.cpp` |
+| Shipwright | Speeders only (bikes 1, landspeeders 25, BARC 50). Perks: Speeder Experimentation / Thrifty Mechanic, Speeder Mechanic / Notes, Focused Experimentation / Reinforced Hulls, Production Line / Heavy Industry, Masterwork Hulls / Test Pilot. | `professions.ini`, `schematics.ini` |
+| Factions | Four war factions with quartermasters in Mos Eisley's starport. Players pick their side when they queue. | `items.h` `playable_factions`, `hubs/mos_eisley.ini` |
+
+The roles, from the classes' own files:
+
+| Faction | Fighter | Interceptor | Bomber | Transport |
+|---|---|---|---|---|
+| Empire | TIE Fighter `imp_fly_tiefighter_sc` | TIE Interceptor `imp_fly_tieinterceptor` | TIE Bomber `imp_fly_tiebomber_sc` | Shuttle `imp_fly_trooptrans` |
+| Rebellion | X-wing `all_fly_xwing_sc` | A-wing `all_fly_awing` | Y-wing `all_fly_ywing_sc` | Gunship `all_fly_gunship_sc` |
+| Republic | ARC-170 `rep_fly_arc170fighter_sc` | Jedi Starfighter `rep_fly_anakinstarfighter_sc` | V-wing `rep_fly_vwing` | Gunship `rep_fly_gunship_sc` |
+| Separatists | Droid Starfighter `cis_fly_droidfighter_sc` | Tri-fighter `cis_fly_tridroidfighter` | Grievous's fighter `cis_fly_greviousfighter` | Droid Gunship `cis_fly_droidgunship` |
+
+(The V-wing and Grievous's fighter carry the bomb-type ordnance and the 5000 hull on their sides, which makes them the bombers.)
+
+---
+
+## Part 1: Chassis
+
+A chassis is an item, `Kind = ship_chassis`, with `Vehicle = <class>`, `Faction` and `Role`. Its base stats are its class's: hull, speeds, turn and pitch rates, boost and energy, gunner seats, and the stock weapons' looks and mounts.
+
+**Sold by** each faction's quartermaster for Faction Points (**proposal**: fighter 250 at Neutral standing, interceptor 400 and bomber 450 at Friendly, transport 600 at Honored, in line with faction armor's 80 to 480).
+
+| Faction | Fighter | Interceptor | Bomber | Transport |
+|---|---|---|---|---|
+| Rebellion | X-wing | A-wing | Y-wing | Rebel Gunship |
+| Empire | TIE Fighter | TIE Interceptor | TIE Bomber | Imperial Transport |
+| Republic | ARC-170 | Eta-2 Interceptor | V-wing | Republic Gunship |
+| Separatists | Vulture Droid | Droid Tri-fighter | Belbullab-22 | Droid Gunship |
+
+These are Battlefront II's own roles: its V-wing and Belbullab carry the bombs.
+
+A chassis isn't graded: the parts carry the quality.
+
+## Part 2: Parts
+
+`Kind = ship_part`, crafted by the Shipwright at the Weapon & Droid Crafting Station. Each fits one **ship slot**; any part fits any chassis, so a pilot can move parts between ships.
+
+| Slot | Does | Mk I (level 1) | Mk IV (level 75), Standard grade |
+|---|---|---|---|
+| **Weapon** | The pilot's guns. None: no guns. Its damage, fire rate and heat apply to the chassis's own cannon (look, sound and hardpoints stay the chassis's). | Stock damage | +15% damage |
+| **Ordnance** | The second weapon: torpedoes, missiles or bombs, whichever the chassis carries. None: no ordnance. | Stock | +15% damage, +2 rounds |
+| **Engine** | Top speed and turning. | +0% | +9% speed, +12% turn and pitch |
+| **Booster** | Boost speed and energy. | +0% | +15% boost, +30% energy regained |
+| **Shield** | A shield over the hull: takes damage first, comes back after 4 s unhurt. Bots and loaners have none. | 15% of hull | 30% of hull, faster recharge |
+| **Armor** | Hull. | +5% | +20% |
+
+All values are **proposals**. Mk I to IV unlock at Shipwright 1, 25, 50 and 75, like the speeders' tiers.
+
+**Variants** (proposal, level 50) let a part trade one stat for another: Heavy Laser Cannon (+15% damage, 15% slower fire, +10% heat), Rapid Laser Cannon (−15% damage, 15% faster fire); Heavy Ordnance Rack (+25% damage, 25% slower reload), Extended Ordnance Magazine (+3 rounds).
+
+The items are in `game/items/ships.ini` (one item per part and Mk, `ship_<slot>_..._mk1` to `mk4`), and their schematics are the "Ship Parts" families in `schematics.ini`.
+
+**Grade** scales a part's bonus over stock: Flawed ×0.5, Standard ×1, Fine ×1.25, Exceptional ×1.5, Legendary ×1.75. Only the improvements scale; a variant's trade-off stays as it is. A Mk I weapon is stock at any grade, so the basic loadout matches a bot's weapons. The new pilot's edge is the shield.
+
+Transports' gunner seats keep their class's stock guns (a later phase can add turret parts).
+
+## Part 3: Ship loadouts
+
+`ShipLoadout { slot_index 0..4, name, chassis_id, part_ids{weapon, ordnance, engine, booster, shield, armor} }`, kept with the character (its `ship_loadouts` extra, one line a ship). Parts and chassis in a ship loadout count as equipped, as gear in a ground loadout does: they can't be salvaged, banked, put in house storage, used as enhancements or handed in for orders, and one sold, traded, deleted or listed on the bazaar (after its confirm) leaves the ship loadout too. A ship loadout whose chassis is gone flies nothing; a missing part is just left out.
+
+The hub resolves each queued player's ship loadouts (`ShipSpec`: chassis class, faction, the parts' modifiers) and hands them to the battle with the ground loadouts.
+
+**Derived classes.** A summoned ship's stats differ from its chassis's class, so the battle makes a **derived vehicle class** for it: a copy of the chassis's class with the parts' modifiers applied (`derive_ship_class`, `core/ships.h`). It is appended to the battle's class list and the ship uses its index. Handling, weapons, prediction and the bots' AI all read classes, so all of them work unchanged. Clients learn the derived classes from a list in the snapshots, carrying the base class and the modifiers. The list is sent for a second after a change and every 2 s after that. Each client derives the same class. A derived class's index is freed when its ship is gone.
+
+## Part 4: Hangars, pads and summoning
+
+**Pads.** At a space battle's start, each side's hangar is planned (`plan_hangars`):
+
+- The side's first Battlefront spawn of each of its flyer classes keeps a **loaner** (4 a side).
+- Every other Battlefront flyer spawn of the side becomes a **pad**, where one fits.
+- Pads are ship-shaped boxes facing the way the hangar's ships face. Each side gets one **large pad** that every ship of the side fits (its transport's) and **small pads** that every ship but the transport fits. More pads are added on a 2 m grid nearest the hangar's middle, while a box fits clear of the walls, on level floor inside the hangar, 2 m from the loaners and the other pads. At most 8 pads a side (**proposal**).
+- If that gives no large pad or fewer than 4 pads, the hangar is laid out afresh: the large pad first, nearest the middle; then each loaner as near where it stood as it fits; then the small pads. Of the Battlefront II maps, only Yavin's Rebel hangar needs this (two loaners move). The maps give each side 4 to 8 pads.
+
+Server and clients run the same planner on the same map, so they agree. Clients draw each pad as a marked spot on the hangar floor.
+
+**Summoning** (the Mount key, H, on a pad): a picker lists the ship loadouts that fly for this side. Picking one puts that ship on the pad with the player in the cockpit. Rules:
+
+- Only on foot, on a free pad of your own side (nothing on it) that the ship fits (a transport needs the large pad).
+- One summoned ship each: summoning again sends your last one away if it's empty.
+- After your ship is destroyed, 10 s before the next (**proposal**; Battlefront's hangar spawn time was 5 s).
+- A ship left empty away from the pads for 40 s goes away, as Battlefront's ExpireTimeField did.
+- Only its owner pilots it; allies may take a transport's gunner seats.
+- Landing in a hangar and getting out works as before (marines, sabotage on foot).
+
+**Bots** on their way to fly go to the nearest free pad their ship fits and summon a flat ship: the stock class of a role picked by weight (**proposal**: fighter 40%, interceptor 25%, bomber 25%, transport 10%). Loaners are left for players while any player of the side stands near them.
+
+## Part 5: The Shipwright
+
+Shipwright keeps speeders and gains ship parts. Schematics in `schematics.ini`: one per slot and Mk (plus variants), from metal, minerals, gas and salvage. Experimentation and grade work as for speeders.
+
+Perks are renamed and widened, never removed (**proposal**):
+
+| Level | A | B |
+|---|---|---|
+| 1 | **Vehicle Experimentation** (was Speeder Experimentation): +0.15 grade odds | **Thrifty Mechanic**: 20% fewer materials |
+| 25 | **Vehicle Mechanic** (was Speeder Mechanic): speeders and ship parts +0.15 grade odds, 25% fewer materials | **Shipwright's Notes**: 25% more experience |
+| 45 | **Focused Experimentation** | **Reinforced Hulls**: speeders and Armor parts you build give 10% more hull. It stays with the item when sold. |
+| 65 | **Production Line** | **Heavy Industry** |
+| 85 | **Masterwork Hulls**: Exceptional twice as likely | **Test Pilot**: speeders and ship parts a grade better |
+
+## Part 6: Getting Started
+
+A new quest early in the line, **Wings**, given by the starport's flight instructor (Vargan, who teaches Pilot): choose a starter fighter, one of the four factions' fighters (TIE Fighter, X-wing, ARC-170, Droid Starfighter), and get a basic Mk I Laser Cannon and Ordnance Launcher with it. Steps: put them in a ship loadout and save it, then queue for a space battle. The existing Pilot quest keeps its space step.
+
+The quest isn't required. A player who skips it flies loaners until they buy a chassis.
+
+---
+
+## Monitoring the bottleneck
+
+Battlefront's hangars held 4 to 8 ships a side, each replaced 5 s after it flew out, and the bots' walk to them was slow. Removing that limit can change a space battle. What to watch:
+
+| Risk | Signal | Where |
+|---|---|---|
+| Everyone flies; nobody boards or defends on foot | share of a side's soldiers aloft; boarding kills and system kills on foot vs from ships | match telemetry (`space` fields) |
+| Bomber swarms wreck capital ships too fast | time to first critical system and to victory; bombers' share of summons | telemetry; `swbfo_balance` space runs |
+| Pads jam (ships sitting on them) | time from reaching a pad to a launch; summons refused for "pad taken" | telemetry |
+| Server load: 64 flyers, more bolts and missiles | tick time in space battles with full sides | `perf_probe`, server tick log |
+| Bots crowd the sky so players can't find targets, or the reverse | bots aloft per side; player K/D in space | telemetry; balance sim |
+| Shields make players untouchable to bots | player deaths per minute aloft, vs before | telemetry |
+
+**Telemetry** gains, per side: peak and average ships aloft, summons (by role), loaner launches, pads refused, average time on a pad, critical systems destroyed (from ships vs on foot), and the time to the first critical system. `swbfo_server --telemetry` prints a space section. `swbfo_balance` gets a space scenario (bots only, flat ships) to compare against the hangar-limited baseline, run before and after S2.
+
+**Levers** if it goes wrong: pads per side, the summon cooldown, a cap on a side's ships aloft (a summon waits for a slot), bomber weight for bots, shield strength.
+
+---
+
+## Phases
+
+| Phase | What | Status |
+|---|---|---|
+| **S1** | Core: chassis and part kinds, `ShipLoadout` (a character extra), `ShipSpec` hand-off, derived classes and their snapshot list, shields, hangar planner (loaners plus ship-shaped pads), summoning, flat bot ships, a protocol bump. Tests. | under way |
+| **S2** | Content: 16 chassis items, faction quartermasters' stock, part items and Shipwright schematics, perk updates, the Wings quest. | |
+| **S3** | Client: a Ships tab in Gear & Loadouts (5 slots: chassis plus 6 parts, the ship's stats), pads drawn in hangars, the summon picker, a shield bar on the flight HUD. | |
+| **S4** | Monitoring: telemetry's space fields and report, the balance simulator's space scenario. | |
+| **S5** | Tuning from S4's numbers; turret parts for transports' gunner seats. | |
+| **S6** | Galaxies' starships: a composite-ship exporter (body, wings, engines, boosters, weapons on their hardpoints) and the chassis Battlefront lacks: B-wing, Z-95, TIE Advanced, TIE Aggressor and Oppressor, Decimator, Firespray, YT-1300, the Hutt and Black Sun fighters, with stats borrowed from a Battlefront class of the same role. | later |

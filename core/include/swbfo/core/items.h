@@ -22,8 +22,10 @@ enum class ItemKind : uint8_t {
     jewelry,      // a necklace, bracelet or ring (Slot = neck, wrist or ring): its Modifier lines, in the gear only
     instrument,   // a Musician's (the gear's Instrument slot): played when they perform (ItemDef's instrument keys)
     deed,         // a player structure's deed (docs/HOUSING.md): used, it's placed (its Deed: a StructureType id)
-    decor         // furniture placed in a house (docs/HOUSING.md, Part 2): its Template's look, or a
+    decor,        // furniture placed in a house (docs/HOUSING.md, Part 2): its Template's look, or a
                   // storage container (Container) or private crafting station (Station)
+    ship_chassis,  // a starship's frame (docs/SHIPS.md): its Vehicle class, Faction and Role
+    ship_part      // a Shipwright's ship part (docs/SHIPS.md): its Slot (ship_part_slots) and ShipMods
 };
 
 // Item grades (docs/DESIGN.md, Grades): an owned weapon's, armor piece's or
@@ -163,6 +165,32 @@ WeaponDef gadget_weapon(std::string_view kind);
 std::optional<ItemKind> item_kind_from_name(std::string_view name);
 std::string_view item_kind_name(ItemKind k);
 
+// Ships (docs/SHIPS.md). A ship loadout's part slots, in order: the pilot's
+// guns, the second weapon (torpedoes, missiles or bombs: the chassis's
+// kind), speed and turning, boost and energy, a shield over the hull, hull.
+inline constexpr std::array<std::string_view, 6> ship_part_slots{"weapon", "ordnance", "engine",
+                                                                 "booster", "shield", "armor"};
+inline constexpr int ship_loadout_count = 5;
+// What a chassis is: its Battlefront class's role on its side.
+inline constexpr std::array<std::string_view, 4> ship_roles{"fighter", "interceptor", "bomber", "transport"};
+
+// What parts do to a chassis's class (derive_ship_class, ships.h): each a
+// multiplier (1: as Battlefront has it) but `shield`, the shield's share of
+// the hull (0: none), and `rounds`, ordnance rounds added a clip. `cannons`
+// and `ordnance`: whether the pilot's guns and the second weapon are fitted
+// (a part in those slots); without, the chassis has none. A part's own
+// (ItemDef::ship) is its Standard grade's; combined, a loadout's.
+struct ShipMods {
+    double damage = 1, fire_rate = 1, heat = 1;      // the guns (fire_rate >1: faster)
+    double ordnance_damage = 1, ordnance_reload = 1;  // the second weapon (reload >1: slower)
+    int rounds = 0;
+    double speed = 1, turn = 1, boost = 1, energy = 1, hull = 1;
+    double shield = 0, shield_recharge = 1;
+    bool cannons = false, ordnance = false;
+
+    friend bool operator==(const ShipMods&, const ShipMods&) = default;
+};
+
 // Static item definition loaded from game/items/swg_catalog.ini. Weapon
 // keys (multipliers over the archetype's Battlefront weapon): DamageMult,
 // RateMult, HeatMult, SpreadMult, RangeMult, ClipMult, ReloadMult,
@@ -234,7 +262,15 @@ struct ItemDef {
     AmmoClass ammo_class = AmmoClass::none;
     int ammo_batch = 100;
     std::string armor_class;  // armor: light, medium or heavy (its armor profession's)
-    std::string vehicle;      // a vehicle: its class (a world vehicle class file's Name), called by using it
+    std::string vehicle;      // a vehicle: its class (a world vehicle class file's Name), called by using it;
+                              // a ship chassis: its Battlefront flyer class
+    // A ship chassis's role (ship_roles), and a ship part's modifiers (its
+    // Slot is a ship_part_slots name): Damage, FireRate, Heat,
+    // OrdnanceDamage, OrdnanceReload, Rounds, Speed, Turn, Boost, Energy,
+    // Hull, Shield, ShieldRecharge. A weapon part fits the guns, an
+    // ordnance part the second weapon.
+    std::string ship_role;
+    ShipMods ship;
     std::string model_path;  // relative to game/imported_assets/, may contain {g} for m/f; worn pieces may list several, comma-separated
     std::string ordnance_model;  // a weapon's thrown or placed model (OrdnanceModel), if not its own
     // One of Battlefront II's own weapons (its Bf2Base not its archetype's,
@@ -531,6 +567,17 @@ struct CharacterLoadout {
     std::string companion;
 
     friend bool operator==(const CharacterLoadout&, const CharacterLoadout&) = default;
+};
+
+// One of a character's up to 5 ship loadouts (docs/SHIPS.md): a chassis and
+// a part in each ship_part_slots slot (by slot name; missing: none).
+struct ShipLoadout {
+    int slot_index = 0;
+    std::string name = "Ship 1";
+    uint64_t chassis_id = 0;
+    std::map<std::string, uint64_t> part_ids;
+
+    friend bool operator==(const ShipLoadout&, const ShipLoadout&) = default;
 };
 
 // A glob with '*' for any run of characters ("armor_bone_*").

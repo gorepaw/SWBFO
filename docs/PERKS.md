@@ -198,11 +198,11 @@ A licence at 1; no buttons (2026-12-05). Speeders, moved from the Droid Engineer
 
 | Level | A | B |
 |---|---|---|
-| 1 | **Speeder Experimentation**: better grades (`grade` 0.15) | **Thrifty Mechanic**: 20% fewer materials (`materials`) |
-| 25 | **Speeder Mechanic**: speeders +0.15 grade odds, 25% fewer materials (`speeder_mechanic`) | **Shipwright's Notes**: 25% more Shipwright experience (`xp`) |
-| 45 | **Focused Experimentation**: focus at half the extra (`focus_cost` 0.5) | **Reinforced Hulls**: speeders you build take 10% less damage, kept when sold (`reinforced_hulls`, the item's `hull` field) |
+| 1 | **Vehicle Experimentation** (was Speeder Experimentation): better grades (`grade` 0.15) | **Thrifty Mechanic**: 20% fewer materials (`materials`) |
+| 25 | **Vehicle Mechanic** (was Speeder Mechanic): speeders and ship parts +0.15 grade odds, 25% fewer materials (`speeder_mechanic`) | **Shipwright's Notes**: 25% more Shipwright experience (`xp`) |
+| 45 | **Focused Experimentation**: focus at half the extra (`focus_cost` 0.5) | **Reinforced Hulls**: speeders you build take 10% less damage, and Hull Plating ship parts give 10% more hull, kept when sold (`reinforced_hulls`, the item's `hull` field) |
 | 65 | **Production Line**: 25% chance of one more (`extra_item`) | **Heavy Industry**: 35% fewer materials (`materials`) |
-| 85 | **Masterwork Hulls**: Exceptional twice as likely (`exceptional`) | **Test Pilot**: speeders come out a grade better (`hull_grade`, `raise_grade_odds`) |
+| 85 | **Masterwork Hulls**: Exceptional twice as likely (`exceptional`) | **Test Pilot**: speeders and ship parts come out a grade better (`hull_grade`, `raise_grade_odds`) |
 
 #### Armorsmith
 

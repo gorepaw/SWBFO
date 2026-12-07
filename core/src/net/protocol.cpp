@@ -1343,6 +1343,8 @@ struct Encoder {
             out.put(v.owner);
             out.put(v.towing);
             out.put(v.tow_wraps);
+            out.put(v.shield);
+            out.put(v.max_shield);
         }
         const uint8_t ccount = uint8_t(std::min<size_t>(m.corpses.size(), 255));
         out.put(ccount);
@@ -1385,6 +1387,15 @@ struct Encoder {
         out.put(m.you.missile_target);
         out.put(m.you.missile_lock);
         put_field(out, m.field);
+        out.put(uint8_t(m.ship_classes_sent));
+        if (m.ship_classes_sent) {
+            out.put(uint8_t(std::min<size_t>(m.ship_classes.size(), 128)));
+            for (size_t i = 0; i < m.ship_classes.size() && i < 128; ++i) {
+                out.put(m.ship_classes[i].index);
+                out.put(m.ship_classes[i].base);
+                for (const uint16_t v : m.ship_classes[i].mods) out.put(v);
+            }
+        }
     }
     void operator()(const Goodbye&) { out.put(uint8_t(Type::goodbye)); }
     void operator()(const SpawnRequest& m) {
@@ -1469,6 +1480,20 @@ struct Encoder {
         out.put_string(m.roulette_spin.spot);
         out.put(m.roulette_spin.stake);
         out.put(m.roulette_spin.payout);
+        out.put(uint8_t(std::min<size_t>(m.ship_loadouts.size(), ship_loadout_count)));
+        for (size_t i = 0; i < m.ship_loadouts.size() && i < size_t(ship_loadout_count); ++i) {
+            const ShipLoadout& lo = m.ship_loadouts[i];
+            out.put(uint8_t(lo.slot_index));
+            out.put_string(lo.name);
+            out.put(lo.chassis_id);
+            out.put(uint8_t(std::min<size_t>(lo.part_ids.size(), ship_part_slots.size())));
+            size_t n = 0;
+            for (const auto& [slot, id] : lo.part_ids) {
+                if (n++ >= ship_part_slots.size()) break;
+                out.put_string(slot);
+                out.put(id);
+            }
+        }
     }
 
     void operator()(const InventoryAck& m) {
@@ -2411,6 +2436,8 @@ Message decode(std::span<const uint8_t> packet) {
             v.owner = in.get<uint32_t>();
             v.towing = in.get<uint32_t>();
             v.tow_wraps = in.get<float>();
+            v.shield = in.get<float>();
+            v.max_shield = in.get<float>();
             m.vehicles.push_back(v);
         }
         const size_t corpses = in.get<uint8_t>();
@@ -2462,6 +2489,18 @@ Message decode(std::span<const uint8_t> packet) {
         m.you.missile_target = in.get<uint32_t>();
         m.you.missile_lock = in.get<float>();
         m.field = get_field(in);
+        m.ship_classes_sent = in.get<uint8_t>() != 0;
+        if (m.ship_classes_sent) {
+            const size_t count = in.get<uint8_t>();
+            if (count > 128) throw PacketError("too many ship classes");
+            for (size_t i = 0; i < count; ++i) {
+                Snapshot::ShipClass c;
+                c.index = in.get<uint8_t>();
+                c.base = in.get<uint8_t>();
+                for (uint16_t& v : c.mods) v = in.get<uint16_t>();
+                m.ship_classes.push_back(c);
+            }
+        }
         message = std::move(m);
         break;
     }
@@ -2574,6 +2613,22 @@ Message decode(std::span<const uint8_t> packet) {
         m.roulette_spin.spot = in.get_string();
         m.roulette_spin.stake = in.get<int64_t>();
         m.roulette_spin.payout = in.get<int64_t>();
+        const size_t ships = in.get<uint8_t>();
+        if (ships > size_t(ship_loadout_count)) throw PacketError("too many ship loadouts");
+        for (size_t i = 0; i < ships; ++i) {
+            ShipLoadout lo;
+            lo.slot_index = in.get<uint8_t>();
+            if (lo.slot_index >= ship_loadout_count) throw PacketError("bad ship loadout slot");
+            lo.name = in.get_string();
+            lo.chassis_id = in.get<uint64_t>();
+            const size_t parts = in.get<uint8_t>();
+            if (parts > ship_part_slots.size()) throw PacketError("too many ship parts");
+            for (size_t p = 0; p < parts; ++p) {
+                const std::string slot = in.get_string();
+                lo.part_ids[slot] = in.get<uint64_t>();
+            }
+            m.ship_loadouts.push_back(std::move(lo));
+        }
         message = std::move(m);
         break;
     }

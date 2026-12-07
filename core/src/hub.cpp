@@ -1154,6 +1154,9 @@ void Hub::send(Battle& battle, const Queued& player, Battle* from) {
         if (const auto it = from->profiles.find(player.name); it != from->profiles.end()) {
             battle.profiles[player.name] = it->second;
         }
+        if (const auto ships = from->player_ships.find(player.name); ships != from->player_ships.end()) {
+            battle.player_ships[player.name] = ships->second;  // docs/SHIPS.md
+        }
         if (const auto it = from->player_loadouts.find(player.name); it != from->player_loadouts.end()) {
             battle.player_loadouts[player.name] = it->second;
             const auto worn = from->player_worn.find(player.name);
@@ -1168,6 +1171,7 @@ void Hub::send(Battle& battle, const Queued& player, Battle* from) {
         battle.profiles[player.name] = *prof;
     }
     std::vector<std::string> worn;
+    battle.player_ships[player.name] = server_.build_player_ships(player.entity);  // docs/SHIPS.md
     auto loadouts = server_.build_player_loadouts(player.entity, &worn);
     if (!loadouts.empty()) {
         battle.player_loadouts[player.name] = std::move(loadouts);
@@ -1316,6 +1320,9 @@ void Hub::start_battle(const QueueKey& key) {
     b->server->on_join = [b](uint32_t entity, const std::string& name) {
         if (const auto it = b->profiles.find(name); it != b->profiles.end()) {
             b->server->set_player_profile(entity, it->second);
+        }
+        if (const auto sit = b->player_ships.find(name); sit != b->player_ships.end()) {
+            b->server->set_player_ships(entity, sit->second);
         }
         if (const auto lit = b->player_loadouts.find(name); lit != b->player_loadouts.end()) {
             const auto wit = b->player_worn.find(name);

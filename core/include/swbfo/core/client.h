@@ -20,6 +20,7 @@
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/persistence.h"
+#include "swbfo/core/ships.h"
 
 namespace swbfo::core {
 
@@ -184,6 +185,14 @@ public:
     const std::vector<CharacterLoadout>& char_loadouts() const { return char_loadouts_; }
     const std::vector<Loadout>& custom_loadouts() const { return custom_loadouts_; }
     void save_loadout(const CharacterLoadout& loadout);
+    // Ships (docs/SHIPS.md): the saved ship loadouts; save one (in a hub);
+    // summon one onto the pad you stand on (a space battle's; a bot's flat
+    // ship: summon_stock_base + role); a space battle's hangars, as the
+    // server plans them.
+    const std::vector<ShipLoadout>& ship_loadouts() const { return ship_loadouts_; }
+    void save_ship_loadout(const ShipLoadout& loadout);
+    void summon_ship(int64_t which);
+    const HangarPlan* hangar_plan();
     void switch_loadout(int slot);
     void buy_item(const std::string& def_id, bool use_faction_points = true);
     void destroy_item(uint64_t item_id);
@@ -447,6 +456,13 @@ private:
     std::vector<ItemInstance> items_;
     std::vector<CharacterLoadout> char_loadouts_;
     std::vector<Loadout> custom_loadouts_;
+    // Ships (docs/SHIPS.md): the saved ship loadouts, the battle's classes
+    // with its ships' derived ones (from the snapshots' list; reserved so
+    // they never move), that list as last applied, the hangars' plan.
+    std::vector<ShipLoadout> ship_loadouts_;
+    std::vector<VehicleClass> match_classes_;
+    std::vector<net::Snapshot::ShipClass> ship_classes_;
+    std::optional<HangarPlan> hangar_;
     std::optional<net::Transfer> transfer_;
     std::vector<net::BoltState> bolts_;  // others', from the newest snapshot
     double bolts_time_ = 0;

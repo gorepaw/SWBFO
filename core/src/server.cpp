@@ -64,6 +64,12 @@ GameServer::GameServer(net::Link& link, const World& world, ServerConfig config,
             }
         }
         conquest_.emplace(*config_.battlefield, !config_.single_match);
+        // Its vehicle classes, its ships' derived ones to come after them
+        // (never moved: room for all a class index holds), and a space
+        // battle's hangars (docs/SHIPS.md).
+        match_classes_ = config_.battlefield->vehicles;
+        match_classes_.reserve(128);
+        if (config_.battlefield->is_space()) hangar_ = plan_hangars(*config_.battlefield, world_);
     }
     add_companion_looks();  // Stage 12
 }
@@ -840,6 +846,7 @@ void GameServer::scrub_item_from_loadouts(Client& client, uint64_t item_id) {
             store_->save_loadout(client.character, cl);
         }
     }
+    scrub_item_from_ship_loadouts(client, item_id);
 }
 
 void GameServer::rebuild_client_loadouts(Client& client) {
@@ -868,6 +875,7 @@ void GameServer::send_inventory_sync(Client& client) {
     sync.revision = client.inventory_rev;
     sync.items = client.items;
     sync.loadouts = client.char_loadouts;
+    sync.ship_loadouts = client.ship_loadouts;
     sync.resolved_loadouts = client.custom_loadouts;
     sync.bank_credits = client.bank_credits;
     sync.bank_items = client.bank_items;
@@ -1043,6 +1051,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             if (conquest_ && on_leave_match && !client->transfer) on_leave_match(client->entity);
         } else if (service->action == net::ServiceRequest::lift) {
             handle_lift(*client, service->amount);
+        } else if (service->action == net::ServiceRequest::save_ship_loadout) {
+            save_ship_loadout(*client, service->id);  // docs/SHIPS.md
+        } else if (service->action == net::ServiceRequest::summon_ship) {
+            summon_ship(*client, service->amount);
         } else {
             handle_service_request(*client, *service);
         }
@@ -1599,6 +1611,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
                 joined.reputation.try_emplace(std::string(pf), 0);
             }
             joined.char_loadouts = store_->list_loadouts(joined.character);
+            joined.ship_loadouts = decode_ship_loadouts(store_->get_extra(joined.character, "ship_loadouts"));
             rebuild_client_loadouts(joined);
             joined.inventory_rev = 1;
             joined.quests = store_->list_quests(joined.character);
@@ -2065,6 +2078,7 @@ void GameServer::step() {
     }
     if (conquest_) {
         base_snapshot.match = conquest_->state();
+        put_ship_classes(base_snapshot);  // docs/SHIPS.md
     }
     for (Client& client : clients_) {
         client.status.credits = client.credits;

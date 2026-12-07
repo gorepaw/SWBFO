@@ -2993,7 +2993,7 @@ void GameServer::earn_faction_standing(Client& client, const std::string& factio
 // held (not in a loadout), at the order's Mk and grade or better.
 bool GameServer::order_counts(const Client& client, const Job& j, const ItemInstance& inst) const {
     return inst.def_id == j.item && clamp_mark(inst.mark) >= j.min_mark && int(inst.grade) >= j.min_grade &&
-           !item_equipped_in_loadouts(client.char_loadouts, inst.id);
+           !item_in_any_loadout(client, inst.id);
 }
 
 // A finished job's pay: its credits (with the perks that add to them), its
@@ -3386,7 +3386,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
                 for (const auto& [slot, gid] : cl.gear_ids) if (gid == id) return true;
                 for (const auto& [slot, gid] : cl.appearance_ids) if (gid == id) return true;
             }
-            return false;
+            return item_in_ship_loadouts(client.ship_loadouts, id);
         };
         // In a loadout: listed only once the seller's confirmed it (the
         // client asks; its text "from_loadout"), and it leaves the loadouts.

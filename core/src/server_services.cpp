@@ -363,7 +363,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
             notify(client.entity, "Your rescue beacon stays with you.");
             return;
         }
-        if (equipped_anywhere(client.char_loadouts, it->id)) {
+        if (equipped_anywhere(client.char_loadouts, it->id) || item_in_ship_loadouts(client.ship_loadouts, it->id)) {
             notify(client.entity, "Unequip that before banking it.");
             return;
         }
