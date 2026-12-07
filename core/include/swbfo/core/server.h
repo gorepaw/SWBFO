@@ -472,6 +472,9 @@ public:
     // The city whose limits hold a point (the nearest hall's, if two
     // meet), or nullptr.
     const City* city_at(Vec3 at) const;
+    // H8f: the specialization `id` where it works at `at` (the city there
+    // has it, at its specialization rank); null where it doesn't.
+    const CitySpecialization* specialization_at(Vec3 at, std::string_view id) const;
     // Its citizens: the owners of houses and guild halls standing within
     // its limits who declared one their residence (names, sorted).
     std::vector<std::string> city_citizens(const City& city) const;
@@ -1212,9 +1215,11 @@ private:
     // nullopt and why not: a level too low, a blueprint not learned, a mark
     // too high, a material that doesn't fit a slot. (`mark`:
     // net::CraftRequest::top_mark for the highest.)
+    // (`at`: where it's crafted, for a city's specialization, H8f; the
+    // crafter's own spot by default.)
     std::optional<CraftPlan> plan_craft(const Client& client, const SchematicDef& schematic,
                                         std::span<const std::string> resources, int mark, int focus,
-                                        std::string& why) const;
+                                        std::string& why, std::optional<Vec3> at = std::nullopt) const;
     CraftPreview craft_odds(const SchematicDef& schematic, const CraftPlan& plan,
                             std::span<const std::string> resources, int modules, double station_bonus) const;
     std::string craft_json(const CraftPlan& plan, const std::string& mods, ItemGrade grade) const;
@@ -1574,6 +1579,11 @@ private:
     // list), and why a client may not put one up at `at` ("" they may).
     bool may_build_in(const City& city, uint64_t character) const;
     std::string zoning_problem(const Client& client, Vec3 at) const;
+    // H8f: the Politician perks a city's mayor knows (online, else as
+    // saved); and an hour's check that a city's specialization still holds
+    // (its rank, its mayor's perk).
+    std::vector<std::string> mayor_perks(const City& city) const;
+    void check_city_specialization(City& city);
     std::map<uint64_t, double> city_upkeep_spent_;  // city id -> treasury credits spent, not yet experience
     // Its mayor's experience for one just put up (the first of its kind in
     // their city, or garden beyond those it had: not for putting one up again).

@@ -4014,11 +4014,18 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
         conquest_->killed(victim.team, is_flyer);
         drop_pickup(victim.state.position);
     } else if (victim.character != 0) {
-        const int64_t lost = std::max<int64_t>(0, victim.credits / 10);
+        // (Less with their clone kept in a Clone Lab city, H8f.)
+        double share = 0.1;
+        if (victim.bound) {
+            if (const CitySpecialization* spec = specialization_at(*victim.bound, "clone_lab")) {
+                share = std::clamp(spec->value, 0.0, share);
+            }
+        }
+        const int64_t lost = std::max<int64_t>(0, int64_t(std::floor(double(victim.credits) * share)));
         if (lost > 0) {
             victim.credits -= lost;
             save_economy(victim);
-            notify(victim.entity, std::format("Died in the wild: lost {} credits (10%)", lost));
+            notify(victim.entity, std::format("Died in the wild: lost {} credits ({}%)", lost, int(std::lround(share * 100))));
         }
     }
     say(killer != nullptr ? std::format("{} killed {}", killer->name, victim.name)

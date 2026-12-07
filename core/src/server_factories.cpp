@@ -291,7 +291,8 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
         }
         std::string why;
         const std::optional<CraftPlan> plan =
-            plan_craft(client, *sch, preset->resource_ids, preset->mark, preset->exp_quality_pct, why);
+            plan_craft(client, *sch, preset->resource_ids, preset->mark, preset->exp_quality_pct, why,
+                       s.placement.position);
         if (!plan) return why;
         if (plan->out_def == nullptr) return "It can't make that.";
         // Its modules, as a hand craft takes them: as many as the schematic

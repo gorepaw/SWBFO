@@ -28,6 +28,18 @@ struct CityRank {
     int64_t upkeep = 0; // H8c: the city's own maintenance, credits a week from its treasury
 };
 
+// H8f: a specialization a city may take (one at a time): what it does
+// within the limits, the Politician perk its mayor must know, its weekly
+// maintenance and its number (Value: what the effect is, by id).
+struct CitySpecialization {
+    std::string id;      // sample_rich, medical_center ...
+    std::string name;
+    std::string perk;    // a Politician perk's id
+    std::string effect;  // for the terminal (within its limits)
+    int64_t upkeep = 0;  // credits a week from its treasury
+    double value = 0;
+};
+
 // game/structures/cities.ini. The defaults are its values, so a server
 // without the file still has cities.
 struct CityRules {
@@ -70,6 +82,23 @@ struct CityRules {
     // H8e: the most on its permit list (those, besides its citizens, who may
     // put up structures within a zoned city's limits).
     int max_permits = 50;
+    // H8f: the rank a city takes a specialization at, the time between its
+    // mayor's choices, and what there is (Galaxies' Improved Job Market
+    // waits for the cities' mission terminals; Stronghold for the Civil War).
+    int specialization_rank = 3;
+    int64_t specialization_cooldown = 7 * 86400;
+    std::vector<CitySpecialization> specializations{
+        {"sample_rich", "Sample Rich", "pol_sample_rich", "Hand extraction yields 20% more.", 1500, 0.2},
+        {"medical_center", "Medical Center", "pol_medical_center", "Doctors heal 10% more.", 1500, 0.1},
+        {"entertainment_district", "Entertainment District", "pol_entertainment_district",
+         "Entertainers heal and inspire 10% more.", 1500, 0.1},
+        {"manufacturing_center", "Manufacturing Center", "pol_manufacturing_center",
+         "Crafting at stations and factories takes 10% fewer materials.", 1500, 0.1},
+        {"research_center", "Research Center", "pol_research_center", "Crafts roll their grades 0.1 better.", 1500, 0.1},
+        {"clone_lab", "Clone Lab", "pol_clone_lab", "Clone kept here: wild deaths cost 8%, not 10%.",
+         1500, 0.08},
+        {"farming_community", "Farming Community", "pol_farming_community",
+         "Harvesters and generators extract 10% more.", 1500, 0.1}};
 
     // Throws std::runtime_error on a malformed file.
     void load(const std::filesystem::path& file);
@@ -88,6 +117,8 @@ struct CityRules {
     int64_t weekly_upkeep(int rank, bool registered) const;
     // The most a tax ("income", "property", "sales", "travel") may be; -1 for no such tax.
     int max_tax(std::string_view tax) const;
+    // H8f: a specialization by id (null: none such, or "").
+    const CitySpecialization* specialization(std::string_view id) const;
 };
 
 // The rules for a file, loaded once and shared while anyone holds them (as
@@ -151,6 +182,10 @@ struct City {
     // structures within its limits.
     bool zoned = false;
     std::vector<CityPerson> permits;
+    // H8f: its specialization ("" none; its mayor's choice, a perk they
+    // know, from its specialization rank), and when it was last chosen.
+    std::string specialization;
+    int64_t specialized_at = 0;
 
     friend bool operator==(const City&, const City&) = default;
 };

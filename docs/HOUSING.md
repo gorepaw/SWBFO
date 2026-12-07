@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a and H8b done and released (2026.12.7.3); H8c, H8d and H8e done, not yet released; H8f next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a and H8b done and released (2026.12.7.3); H8c to H8f done, not yet released; H8g next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -868,6 +868,28 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - The end of `test_politics`: Bo (no mayor) can't zone; Ann zones. Mara and Pell (no citizens) can't build within the limits, Bo (a citizen) can. Bo (no militia) can't give a permit; Cy (militia) can't give one to a citizen or nobody, and gives Mara one: she builds. Kept. Withdrawn, then unzoned: Pell builds.
     - `city_page_test.gd`: the Zoning page, Unzone it (35), Permit (36), a permit's Remove (37).
   - **Decided here** (easy to change): permits last until withdrawn (Galaxies' zoning rights lasted a day); the militia may give them as well as the mayor; a structure counts as within the limits where it's centred.
+- **H8f done: specializations.**
+  - **Rules** (`cities.ini`): `SpecializationRank` 3 (a Township, as Galaxies), `SpecializationDays` 7 (a proposal: the time between the mayor's choices), and a `[specialization]` for each (Id, Name, Perk, Effect, Upkeep, Value). Each adds 1,500 credits a week to the city's upkeep (a proposal, to tune with `swbfo_balance`).
+  - **Choosing** (`city_specialize`, at the hall): the mayor, for a city at its specialization rank, takes one whose Politician perk they know. One at a time; changed again only after the cooldown. Giving it up is always allowed.
+  - **Holding it:** the hourly check (`check_city_specialization`) drops it when the city falls below the rank, or its mayor no longer knows the perk (unlearned, or a new mayor without it). The mayor is told.
+  - **What each does** (within the limits only: `specialization_at`):
+    - **Sample Rich:** a hand extraction yields 20% more (`finish_extraction`).
+    - **Medical Center:** a Doctor's heals 10% more, where the Doctor stands.
+    - **Entertainment District:** an Entertainer's heals, and the inspiration they give, 10% more, where they stand.
+    - **Manufacturing Center:** crafting at a station within the limits takes 10% fewer materials, and so does a factory there (its run is planned where it stands).
+    - **Research Center:** those crafts roll their grades 0.1 better (the perks' `grade`).
+    - **Clone Lab:** dying in the wild costs 8% of carried credits, not 10%, for anyone whose clone is kept at a cloning terminal within the limits.
+    - **Farming Community:** harvesters and generators within the limits extract 10% more (and say so).
+    - **Improved Job Market** stays `Needs = mechanic`: it waits for city mission terminals (H8b left them for later). **Stronghold** waits for the Civil War.
+  - **Perks:** the other seven Politician specialization perks are no longer `Needs = mechanic`.
+  - **Protocol** (still 107): `StructureRequest` `city_specialize` (38, `text` the id, "" none). `CityHall` gains the `specialization`, `specialize_in` (the cooldown left), `specialization_rank`, and the specializations (id, name, effect, upkeep, and whether the mayor knows the perk).
+  - **Store:** `cities.specialization` and `specialized_at`, added where they aren't yet (a text column defaults to '').
+  - **Client** (`structure_screen.gd`): a sixth city hall tab, **Specialty**: the city's specialization (the mayor's Give it up), the cooldown or rank it waits for, and every specialization with its upkeep and effect; the mayor's Choose by those whose perk they know. The City page lists the specialty.
+  - **Tests:**
+    - `city_test`: the rules (seven, their perks working in `professions.ini`, Improved Job Market waiting); the store; the wire.
+    - In `test_politics`: none while founding; not Ann's (no mayor), not one Mara doesn't know, nor none such; the four she knows; Research Center taken, its upkeep, working within the limits and not outside; the cooldown refusing Clone Lab, giving it up, then Clone Lab a week on, kept; Ann elected (no Clone Lab perk): the city loses it.
+    - `city_page_test.gd`: the Specialty page, Choose (38 with the id) and Give it up (38 with "").
+  - **Not tested end to end:** each effect's one line in its system (extraction, heals, inspiration, crafting, factories, the death penalty, installations) goes through `specialization_at`, which is tested. A full test of each would need those systems' own setups in a city.
 
 | Phase | Builds | Done when |
 |---|---|---|

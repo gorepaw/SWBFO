@@ -10,7 +10,9 @@
 # mayor's taxes and registration; its Election page (H8d) the race for
 # mayor, citizens' votes and standing; its Militia page the mayor's militia
 # and the visitors it bans from the city's services; its Zoning page (H8e)
-# whether only citizens and its permit list build within its limits.
+# whether only citizens and its permit list build within its limits; its
+# Specialty page (H8f) the specialization its mayor chose, of the perks
+# they know.
 #
 #   screen.open_structure(client, id, sign)   # at one of its doors
 #   screen.step(client, delta)                # each frame while open: its answers, a fresh look every 2 s
@@ -52,6 +54,7 @@ const CITY_BAN_REMOVE := 34
 const CITY_ZONING := 35
 const CITY_PERMIT_ADD := 36
 const CITY_PERMIT_REMOVE := 37
+const CITY_SPECIALIZE := 38
 const CITY_LIST_ROWS := 5  # each Militia (and Zoning) page list's rows (the latest)
 
 const REFRESH_SECONDS := 2.0
@@ -60,8 +63,8 @@ const LISTS := ["entry", "bans", "admins"]
 const INSTALLATION_TABS := ["harvest", "hopper", "hoppers", "admins"]
 const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "harvest": "Harvest",
 		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City", "treasury": "Treasury",
-		"election": "Election", "militia": "Militia", "zoning": "Zoning"}
-const CITY_TABS := ["civic", "treasury", "election", "militia", "zoning"]
+		"election": "Election", "militia": "Militia", "zoning": "Zoning", "specialty": "Specialty"}
+const CITY_TABS := ["civic", "treasury", "election", "militia", "zoning", "specialty"]
 # The taxes a mayor sets (H8c): the server's names, what each is, its unit.
 const TAXES := [["income", "Income tax", " Cr a citizen a week"], ["property", "Property tax", "% on homes' upkeep"],
 		["sales", "Sales tax", "% at its vendors"], ["travel", "Travel fee", " Cr a shuttle ticket"]]
@@ -434,6 +437,9 @@ func _paint_city(rect: Rect2) -> void:
 		rows.append(["Citizens", "%d%s" % [int(c["citizens"]), "   (%d for the next rank)" % next if next > 0 else ""]])
 		rows.append(["Next update", "in " + InstallationPanel.duration(int(c["update_in"]))])
 	rows.append(["Limits", "%d m round its hall" % int(c["radius"])])
+	var spec := _specialization_name(c, str(c.get("specialization", "")))
+	if spec != "":
+		rows.append(["Specialty", spec])
 	for row: Array in rows:
 		text("gamefont_small", str(row[0]), Vector2(x, y), "Left", DIM)
 		text("gamefont_small", fit_text("gamefont_small", str(row[1]), w - 120 * u), Vector2(x + 120 * u, y), "Left", TEXT)
@@ -501,6 +507,8 @@ func _paint_city_page(rect: Rect2) -> void:
 			_paint_militia(rect)
 		"zoning":
 			_paint_zoning(rect)
+		"specialty":
+			_paint_specialty(rect)
 		_:
 			_paint_city(rect)
 
@@ -624,6 +632,69 @@ func _paint_zoning(rect: Rect2) -> void:
 		y += 30 * u
 	_paragraph("Zoned, only its mayor, its citizens and those on its permit list put up structures within its limits; what stands already stays. The mayor zones it; the mayor and militia give permits.",
 			Vector2(x, y + 4 * u), w, DIM)
+
+
+# A specialization's name by id ("" for none).
+func _specialization_name(c: Dictionary, id: String) -> String:
+	if id == "":
+		return ""
+	for s: Dictionary in c.get("specializations", []):
+		if str(s["id"]) == id:
+			return str(s["name"])
+	return id
+
+
+# A city's specialization (H8f): what it is, and what there is; its mayor
+# chooses one whose Politician perk they know (from its rank, one at a
+# time, changed again after a cooldown), or gives it up.
+func _paint_specialty(rect: Rect2) -> void:
+	var c: Dictionary = detail.get("city_hall", {})
+	if c.is_empty():
+		return
+	var x := rect.position.x
+	var y := rect.position.y
+	var w := rect.size.x
+	var mayor := bool(c.get("is_mayor", false))
+	var current := str(c.get("specialization", ""))
+	var need := int(c.get("specialization_rank", 0))
+	var ranked := int(c["rank"]) >= need and int(c["rank"]) > 0
+	var wait := int(c.get("specialize_in", 0))
+	text("gamefont_medium", fit_text("gamefont_medium", "%s's specialty" % str(c["name"]), w), Vector2(x, y), "Left", ACCENT)
+	y += 28 * u
+	var giving_up := mayor and current != ""
+	text("gamefont_small", "Now", Vector2(x, y), "Left", DIM)
+	text("gamefont_small", fit_text("gamefont_small", _specialization_name(c, current) if current != "" else "None",
+			w - (210 if giving_up else 100) * u), Vector2(x + 90 * u, y), "Left", ACCENT if current != "" else TEXT)
+	if giving_up:
+		button(Rect2(x + w - 110 * u, y - 2 * u, 110 * u, 24 * u), "Give it up", "specialize:")
+	y += 26 * u
+	var note := "Each works within its limits, and adds to its upkeep."
+	if not ranked:
+		note = "It takes a specialization from rank %d." % need
+	elif wait > 0:
+		note = "It can change again in %s." % InstallationPanel.duration(wait)
+	text("gamefont_tiny", fit_text("gamefont_tiny", note, w), Vector2(x, y), "Left", DIM)
+	y += 20 * u
+	var row_h := 31.0 * u
+	for s: Dictionary in c.get("specializations", []):
+		var id := str(s["id"])
+		var known := bool(s.get("known", false))
+		var r := Rect2(x, y, w, row_h)
+		draw_rect(r, Color(0.1, 0.13, 0.18, 0.4))
+		var choosing := mayor and known and id != current and ranked and wait == 0
+		var tw := w - (90 if choosing else 16) * u
+		var label := "%s   +%s Cr a week" % [str(s["name"]), _credits(int(s["upkeep"]))]
+		text("gamefont_tiny", fit_text("gamefont_tiny", label, tw), Vector2(x + 8 * u, y + 3 * u), "Left",
+				ACCENT if id == current else (TEXT if known else DIM))
+		text("gamefont_tiny", fit_text("gamefont_tiny", str(s["effect"]), tw), Vector2(x + 8 * u, y + 16 * u), "Left", DIM)
+		if choosing:
+			button(Rect2(r.end.x - 76 * u, y + 4 * u, 72 * u, row_h - 8 * u), "Choose", "specialize:" + id)
+		y += row_h + 2 * u
+		if y > rect.end.y - row_h:
+			break
+	if y < rect.end.y - 14 * u:
+		text("gamefont_tiny", fit_text("gamefont_tiny", "Brighter: the Politician perks its mayor knows.", w), Vector2(x, y + 4 * u),
+				"Left", DIM)
 
 
 # The latest CITY_LIST_ROWS of a Militia page list, each with Remove for
@@ -751,6 +822,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_ask(CITY_MILITIA_REMOVE, id.substr(15))
 	elif id.begins_with("ban_remove:"):
 		_ask(CITY_BAN_REMOVE, id.substr(11))
+	elif id.begins_with("specialize:"):
+		_ask(CITY_SPECIALIZE, id.substr(11))
 	elif id == "city_zoning":
 		_ask(CITY_ZONING, "", 0 if bool((detail.get("city_hall", {}) as Dictionary).get("zoned", false)) else 1)
 	elif id == "permit_add":

@@ -1118,6 +1118,21 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
             c["zoned"] = h.zoned;
             c["may_build"] = h.may_build;
             c["permits"] = names(h.permits);
+            // H8f: its specialization and what there is.
+            c["specialization"] = godot::String::utf8(h.specialization.c_str());
+            c["specialize_in"] = int64_t(h.specialize_in);
+            c["specialization_rank"] = int64_t(h.specialization_rank);
+            godot::Array specs;
+            for (const auto& s : h.specializations) {
+                godot::Dictionary cs;
+                cs["id"] = godot::String::utf8(s.id.c_str());
+                cs["name"] = godot::String::utf8(s.name.c_str());
+                cs["effect"] = godot::String::utf8(s.effect.c_str());
+                cs["upkeep"] = s.upkeep;
+                cs["known"] = s.known;
+                specs.append(cs);
+            }
+            c["specializations"] = specs;
             e["city_hall"] = c;
         }
         structures.append(e);

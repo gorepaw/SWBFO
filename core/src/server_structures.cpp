@@ -350,6 +350,10 @@ double GameServer::maintenance_rate(const PlacedStructure& s) const {
             rate *= std::max(0.0, 1.0 - civic_upkeep_bonus(*city));
             if (city->hall == s.id && city->deadline == 0) {
                 rate += double(city_rules_->weekly_upkeep(city->rank, city->registered)) / (7 * 24);
+                // (H8f: its specialization's too.)
+                if (const CitySpecialization* spec = city_rules_->specialization(city->specialization)) {
+                    rate += double(spec->upkeep) / (7 * 24);
+                }
             }
         }
         return rate;
@@ -713,7 +717,8 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     case A::city_ban_remove:
     case A::city_zoning:
     case A::city_permit_add:
-    case A::city_permit_remove: {
+    case A::city_permit_remove:
+    case A::city_specialize: {
         std::string message;
         if (std::string why = home->city_politics_request(client, s, request, message); !why.empty()) return refuse(why);
         return done(message);

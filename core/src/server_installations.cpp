@@ -71,6 +71,9 @@ void GameServer::run_installations_now() {
             r.concentration = resource_concentration(*r.spawn, s.placement.position.x, s.placement.position.z);
         }
         r.maintenance = maintenance_rate(s);
+        if (const CitySpecialization* spec = specialization_at(s.placement.position, "farming_community")) {
+            r.rate_mult = 1.0 + spec->value;
+        }
         grids[s.owner].push_back(r);
     }
     for (auto& [owner, runs] : grids) run_installations(runs, now);
@@ -169,7 +172,8 @@ void GameServer::installation_detail(net::StructureDetail& d, const PlacedStruct
     const double concentration =
         spawn != nullptr ? resource_concentration(*spawn, s.placement.position.x, s.placement.position.z) : 0;
     d.concentration = float(concentration);
-    d.rate = float(installation_rate(t, s) * concentration);
+    const CitySpecialization* farming = specialization_at(s.placement.position, "farming_community");
+    d.rate = float(installation_rate(t, s) * concentration * (farming != nullptr ? 1.0 + farming->value : 1.0));
     d.power = float(st.power);
     d.power_draw = float(t.power);
     d.powered = float(st.powered);

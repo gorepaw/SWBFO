@@ -513,8 +513,12 @@ bool GameServer::inspire(Client& listener, const Client& performer_client, doubl
     if (def == nullptr) return false;
     Inspiration& insp = spec.inspiration;
     const bool virtuoso = granted(performer_client, "entertainer", "virtuoso");
-    const double strength = (virtuoso ? 1.0 : inspiration_strength(performer.level)) *
-                            (granted(performer_client, "entertainer", "crowd_pleaser") ? 1.1 : 1.0);
+    double strength = (virtuoso ? 1.0 : inspiration_strength(performer.level)) *
+                      (granted(performer_client, "entertainer", "crowd_pleaser") ? 1.1 : 1.0);
+    // (An Entertainment District's limits, H8f.)
+    if (const CitySpecialization* spec = specialization_at(performer_client.state.position, "entertainment_district")) {
+        strength *= 1.0 + spec->value;
+    }
     if (insp.id != def->id) {
         insp = Inspiration{def->id, 0, strength};
     } else {
@@ -922,15 +926,22 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             return false;
         }
         // Who it reaches and how much: Field Triage (85) all of the side
-        // within 8 m in full; else Splash (45) those within 5 m at half.
-        std::vector<std::pair<Client*, double>> healed_who{{t, a.amount}};
+        // within 8 m in full; else Splash (45) those within 5 m at half. (A
+        // Medical Center's or Entertainment District's limits: more, H8f.)
+        double amount = a.amount;
+        if (const CitySpecialization* spec = specialization_at(
+                client.state.position, doctor ? "medical_center"
+                                              : a.profession == "entertainer" ? "entertainment_district" : "")) {
+            amount *= 1.0 + spec->value;
+        }
+        std::vector<std::pair<Client*, double>> healed_who{{t, amount}};
         if (doctor && granted(client, "doctor", "triage")) {
             for (Client* o : allies_near(t->state.position, 8.0)) {
-                if (o != t) healed_who.emplace_back(o, a.amount);
+                if (o != t) healed_who.emplace_back(o, amount);
             }
         } else if (doctor && granted(client, "doctor", "splash")) {
             for (Client* o : allies_near(t->state.position, 5.0)) {
-                if (o != t) healed_who.emplace_back(o, a.amount * 0.5);
+                if (o != t) healed_who.emplace_back(o, amount * 0.5);
             }
         }
         // Lingering Bacta (45): 12 health a second for 10 s after.

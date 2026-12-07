@@ -2058,6 +2058,19 @@ struct Encoder {
                     out.put(uint8_t(n));
                     for (size_t k = 0; k < n; ++k) out.put_string((*list)[k]);
                 }
+                out.put_string(c.specialization);
+                out.put(c.specialize_in);
+                out.put(c.specialization_rank);
+                const size_t specs = std::min(c.specializations.size(), max_city_specializations);
+                out.put(uint8_t(specs));
+                for (size_t k = 0; k < specs; ++k) {
+                    const auto& s = c.specializations[k];
+                    out.put_string(s.id);
+                    out.put_string(s.name);
+                    out.put_string(s.effect);
+                    out.put(s.upkeep);
+                    out.put(uint8_t(s.known));
+                }
             }
         }
         out.put(uint8_t(m.at_network));
@@ -3370,6 +3383,20 @@ Message decode(std::span<const uint8_t> packet) {
                     const size_t n = in.get<uint8_t>();
                     if (n > max_city_people) throw PacketError("too many city people");
                     for (size_t k = 0; k < n; ++k) list->push_back(in.get_string());
+                }
+                c.specialization = in.get_string();
+                c.specialize_in = in.get<uint32_t>();
+                c.specialization_rank = in.get<uint8_t>();
+                const size_t specs = in.get<uint8_t>();
+                if (specs > max_city_specializations) throw PacketError("too many specializations");
+                for (size_t k = 0; k < specs; ++k) {
+                    StructureDetail::CityHall::Specialization s;
+                    s.id = in.get_string();
+                    s.name = in.get_string();
+                    s.effect = in.get_string();
+                    s.upkeep = in.get<int64_t>();
+                    s.known = in.get<uint8_t>() != 0;
+                    c.specializations.push_back(std::move(s));
                 }
             }
             m.structures.push_back(std::move(d));

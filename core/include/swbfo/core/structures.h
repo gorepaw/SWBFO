@@ -379,6 +379,7 @@ struct InstallationRun {
     const ResourceDef* spawn = nullptr;  // its resource ("": none; null: not known)
     double concentration = 0;            // its spawn's at its spot (0..1)
     double maintenance = 0;              // credits an hour (structure_maintenance)
+    double rate_mult = 1;                // its rate's (a Farming Community city's limits, H8f)
 };
 // Works one owner's installations on one planet (their grid) out to `now`,
 // lazily: an hour at a time from each one's harvested_at, split where a

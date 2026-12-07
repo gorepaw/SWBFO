@@ -508,7 +508,7 @@ void run_installations(std::vector<InstallationRun>& runs, int64_t now) {
             if (share > 0) {
                 const double hours = double(to - start) / 3600.0 * share;
                 const double room = std::max(0.0, hopper_capacity(*r.type, r.structure->grade) - hopper_total(st));
-                const double made = std::min(room, installation_rate(*r.type, *r.structure) *
+                const double made = std::min(room, installation_rate(*r.type, *r.structure) * r.rate_mult *
                                                        std::clamp(r.concentration, 0.0, 1.0) * hours);
                 if (made > 0) hopper_add(st, r.spawn->id, made);
             }
@@ -525,7 +525,7 @@ void run_installations(std::vector<InstallationRun>& runs, int64_t now) {
             const double hours = double(to - start) / 3600.0 * share;
             const InstallationState& st = r.structure->installation;
             const double room = std::max(0.0, hopper_capacity(*r.type, r.structure->grade) - hopper_total(st));
-            const double could = installation_rate(*r.type, *r.structure) *
+            const double could = installation_rate(*r.type, *r.structure) * r.rate_mult *
                                  std::clamp(r.concentration, 0.0, 1.0) * hours;
             if (could <= 0) continue;
             const double fill = std::min(1.0, room / could);  // (no power for what can't go in)
@@ -544,7 +544,7 @@ void run_installations(std::vector<InstallationRun>& runs, int64_t now) {
             if (share <= 0) continue;
             const double hours = double(to - start) / 3600.0 * share;
             const double room = std::max(0.0, hopper_capacity(*r.type, r.structure->grade) - hopper_total(st));
-            const double could = installation_rate(*r.type, *r.structure) *
+            const double could = installation_rate(*r.type, *r.structure) * r.rate_mult *
                                  std::clamp(r.concentration, 0.0, 1.0) * hours;
             if (could <= 0) continue;
             const double fill = std::min(1.0, room / could);

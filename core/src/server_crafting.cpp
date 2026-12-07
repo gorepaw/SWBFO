@@ -475,6 +475,10 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     // Plentiful Land: more from the rich ground.
     if (conc >= 0.6 && (surveyor("rich_veins") || forager("lush_patches"))) qty = int64_t(std::llround(double(qty) * 1.3));
     if (conc >= 0.8 && (surveyor("mother_lode") || forager("plentiful_land"))) qty *= 2;
+    // A Sample Rich city's limits (H8f).
+    if (const CitySpecialization* spec = specialization_at(client.state.position, "sample_rich")) {
+        qty = std::max<int64_t>(1, int64_t(std::llround(double(qty) * (1.0 + spec->value))));
+    }
     add_material(client.materials, res->id, qty);
     std::string extra;
     // Core Sample: a quarter as much of the richest other resource here.
@@ -781,7 +785,8 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
 
 std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client, const SchematicDef& schematic,
                                                             std::span<const std::string> resources, int mark_asked,
-                                                            int focus_asked, std::string& why) const {
+                                                            int focus_asked, std::string& why,
+                                                            std::optional<Vec3> at) const {
     if (config_.crafting == nullptr || config_.catalog == nullptr) return std::nullopt;
     const CraftingBook& book = *config_.crafting;
     const SchematicDef* sch = &schematic;
@@ -843,8 +848,13 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
         why = "Fill every material slot first.";
         return std::nullopt;
     }
-    // A crafting perk's fewer materials (each in turn: 20% and 20% is 36%).
+    // A crafting perk's fewer materials (each in turn: 20% and 20% is 36%);
+    // a Manufacturing Center city's limits too (H8f).
     double material_mult = speeder_mechanic ? 0.75 : 1.0;
+    const Vec3 where = at.value_or(client.state.position);
+    if (const CitySpecialization* spec = specialization_at(where, "manufacturing_center")) {
+        material_mult *= std::clamp(1.0 - spec->value, 0.0, 1.0);
+    }
     if (config_.professions != nullptr) {
         if (const ProfessionProgress* p = find_progress(client.professions, sch->profession)) {
             for (const std::string& id : p->perks) {
@@ -869,6 +879,8 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
                            1e-6)));
     }
     plan.grade_bonus = bonus("grade") + (speeder_mechanic ? 0.15 : 0.0);
+    // (A Research Center city's limits, H8f.)
+    if (const CitySpecialization* spec = specialization_at(where, "research_center")) plan.grade_bonus += spec->value;
     plan.module_grade = bonus("module_grade");
     plan.exceptional_mult = 1.0 + bonus("exceptional");
     // (An Armorsmith's Shield Specialist: a Deflector Shield a grade better.

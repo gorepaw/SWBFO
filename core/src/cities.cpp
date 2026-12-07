@@ -33,6 +33,9 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
         max_militia = int(city->number("MaxMilitia", max_militia));
         max_bans = int(city->number("MaxBans", max_bans));
         max_permits = int(city->number("MaxPermits", max_permits));
+        specialization_rank = int(city->number("SpecializationRank", specialization_rank));
+        specialization_cooldown =
+            int64_t(city->number("SpecializationDays", double(specialization_cooldown) / 86400) * 86400);
     }
     std::vector<CityRank> read;
     for (const Ini::Section& section : ini.sections()) {
@@ -52,6 +55,25 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
         read.push_back(std::move(r));
     }
     if (!read.empty()) ranks = std::move(read);
+    std::vector<CitySpecialization> specs;
+    for (const Ini::Section& section : ini.sections()) {
+        if (section.name != "specialization") continue;
+        CitySpecialization s;
+        s.id = section.get("Id").value_or("");
+        s.name = section.get("Name").value_or("");
+        s.perk = section.get("Perk").value_or("");
+        s.effect = section.get("Effect").value_or("");
+        s.upkeep = int64_t(section.number("Upkeep", 0));
+        s.value = section.number("Value", 0);
+        if (s.id.empty() || s.name.empty() || s.perk.empty()) {
+            throw std::runtime_error(where + ": a [specialization] needs Id, Name and Perk");
+        }
+        for (const CitySpecialization& o : specs) {
+            if (o.id == s.id) throw std::runtime_error(where + ": [specialization] " + s.id + " twice");
+        }
+        specs.push_back(std::move(s));
+    }
+    if (!specs.empty()) specializations = std::move(specs);
     if (citizen_scale <= 0 || founding_hours <= 0 || campaigner_hours <= 0 || update_seconds <= 0 ||
         civic_limit <= 0 || warning_seconds <= 0) {
         throw std::runtime_error(where + ": [city] CitizenScale, FoundingHours, CampaignerHours, UpdateDays, "
@@ -87,6 +109,14 @@ int CityRules::max_tax(std::string_view tax) const {
     if (tax == "sales") return max_sales_tax;
     if (tax == "travel") return max_travel_fee;
     return -1;
+}
+
+const CitySpecialization* CityRules::specialization(std::string_view id) const {
+    if (id.empty()) return nullptr;
+    for (const CitySpecialization& s : specializations) {
+        if (s.id == id) return &s;
+    }
+    return nullptr;
 }
 
 int CityRules::gardens(int rank) const {

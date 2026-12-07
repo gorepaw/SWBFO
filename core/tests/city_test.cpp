@@ -31,6 +31,12 @@
 // H8e (the end of test_politics): the mayor zones the city; then only its
 // mayor, citizens and those on its permit list (given by the mayor or the
 // militia, never to a citizen) build within its limits; unzoned, anyone.
+//
+// H8f (test_politics too): the rules' specializations; the mayor takes one
+// she knows the Politician perk for, from its rank, one at a time, changed
+// after the cooldown (given up any time); its upkeep comes from the
+// treasury; it works within the limits only; a new mayor without the perk
+// loses it at the hour's check.
 
 #include <algorithm>
 #include <cmath>
@@ -101,6 +107,24 @@ void test_rules() {
           rules.weekly_upkeep(0, false) == 500);
     CHECK(rules.max_tax("income") == 2000 && rules.max_tax("property") == 50 && rules.max_tax("sales") == 20 &&
           rules.max_tax("travel") == 500 && rules.max_tax("customs") == -1);
+    // H8f: the specializations (Improved Job Market waits), their rank and cooldown.
+    CHECK(rules.specializations.size() == 7 && rules.specialization_rank == 3 &&
+          rules.specialization_cooldown == 7 * 86400 && rules.max_permits == 50);
+    CHECK(rules.specialization("clone_lab") && rules.specialization("clone_lab")->value == 0.08 &&
+          rules.specialization("clone_lab")->perk == "pol_clone_lab" && rules.specialization("sample_rich")->value == 0.2);
+    CHECK(!rules.specialization("improved_job_market") && !rules.specialization(""));
+    for (const CitySpecialization& s : rules.specializations) {
+        CHECK(s.upkeep == 1500 && !s.effect.empty() && s.perk.starts_with("pol_"));
+    }
+    if (std::filesystem::exists("game/professions/professions.ini")) {
+        ProfessionBook book;
+        book.load("game/professions/professions.ini");
+        for (const CitySpecialization& s : rules.specializations) {
+            const ProfessionPerkDef* perk = book.find_perk(s.perk);
+            CHECK(perk != nullptr && perk->needs.empty());
+        }
+        CHECK(book.find_perk("pol_improved_job_market") && book.find_perk("pol_improved_job_market")->needs == "mechanic");
+    }
     // H8d: a three-week term; the count.
     CHECK(rules.term_seconds == 21 * 86400 && rules.max_candidates == 20 && rules.max_militia == 20 &&
           rules.max_bans == 50);
@@ -175,6 +199,8 @@ void check_store(StructureStore& store) {
     changed.bans.push_back({9, "Vel"});
     changed.zoned = true;
     changed.permits.push_back({11, "Kel"});
+    changed.specialization = "clone_lab";
+    changed.specialized_at = 1796169600;
     store.save_city(changed);
     listed = store.list_cities("tatooine");
     CHECK(listed.size() == 1 && listed[0] == changed);
@@ -227,6 +253,11 @@ void test_wire() {
     d.city_hall.zoned = true;
     d.city_hall.may_build = true;
     d.city_hall.permits = {"Kel"};
+    d.city_hall.specialization = "clone_lab";
+    d.city_hall.specialize_in = 3600;
+    d.city_hall.specialization_rank = 3;
+    d.city_hall.specializations = {{"clone_lab", "Clone Lab", "Cheaper deaths.", 1500, true},
+                                   {"sample_rich", "Sample Rich", "More samples.", 1500, false}};
     r.structures = {d, net::StructureDetail{}};
     r.structures[1].city = "Dune Sea Haven";
     r.structures[1].civic_note = "Dune Sea Haven's bank: anyone may bank here.";
@@ -1122,6 +1153,7 @@ void test_politics() {
     auto rules = std::make_shared<CityRules>();
     rules->citizen_scale = 0.15;  // 2, 3, 6...
     for (CityRank& rank : rules->ranks) rank.upkeep = 0;
+    rules->specialization_rank = 1;  // (H8f: from an Outpost)
 
     const int samples = 1025;
     const Heightfield ground(samples, 2, 0, 0, std::vector<float>(size_t(samples) * samples, 5.0f));
@@ -1143,6 +1175,10 @@ void test_politics() {
     // Ann knows the Politician; Bo and Cy don't.
     store.save_professions(folk[0].id, std::vector<ProfessionProgress>{{"politician", professions.xp_for_level(1), 0}});
     store.set_extra(folk[0].id, std::string("perks:politician"), "pol_campaigner");  // (the licence)
+    // Mara knows four specializations' perks (H8f).
+    store.save_professions(mara.id, std::vector<ProfessionProgress>{{"politician", professions.xp_for_level(85), 0}});
+    store.set_extra(mara.id, std::string("perks:politician"),
+                    "pol_civic_planner,pol_sample_rich,pol_medical_center,pol_research_center,pol_clone_lab");
     const auto deed = [&](uint64_t owner, const char* def) { return store.grant_item({0, owner, def}).id; };
     const uint64_t hall_deed = deed(mara.id, "deed_civic_cityhall_tatooine");
     const uint64_t bank_deed = deed(mara.id, "deed_civic_bank_tatooine");
@@ -1237,8 +1273,9 @@ void test_politics() {
     CHECK(hall != 0 && server.cities().size() == 1);
     if (server.cities().size() != 1) return;
     CHECK(ask(m, A::city_rename, hall, "Dune Sea Haven").ok);
-    // (Founding: no election yet.)
+    // (Founding: no election yet, nor specialization.)
     CHECK(!ask(m, A::city_vote, hall, "Mara").ok);
+    CHECK(!ask(m, A::city_specialize, hall, "research_center").ok);
     const Vec3 spots[] = {{-370, 0, 440}, {-400, 0, 430}, {-430, 0, 440}};
     for (size_t i = 0; i < folk.size(); ++i) CHECK(place(*players[2 + i].client, house_deeds[i], spots[i]).placed);
     clock += 11;
@@ -1281,6 +1318,35 @@ void test_politics() {
     h = hall_of(p);
     CHECK(!h.is_citizen && h.my_vote.empty() && h.ballot[0].votes == 0 && h.ballot[1].votes == 3);
 
+    // H8f, specializations: the mayor's, of the perks she knows.
+    CHECK(!ask(ann, A::city_specialize, hall, "research_center").ok);
+    r = ask(m, A::city_specialize, hall, "farming_community");
+    CHECK(!r.ok && r.message.find("Learn") != std::string::npos);
+    CHECK(!ask(m, A::city_specialize, hall, "nonsense").ok);
+    h = hall_of(m);
+    CHECK(h.specialization.empty() && h.specializations.size() == 7 && h.weekly_upkeep == 0 &&
+          h.specialization_rank == 1);
+    CHECK(std::count_if(h.specializations.begin(), h.specializations.end(), [](const auto& s) { return s.known; }) == 4);
+    const Vec3 inside{-400, 5, 420};
+    CHECK(server.specialization_at(inside, "research_center") == nullptr);
+    CHECK(ask(m, A::city_specialize, hall, "research_center").ok);
+    h = hall_of(cy);
+    CHECK(h.specialization == "research_center" && h.specialize_in > 6 * 86400 && h.weekly_upkeep == 1500);
+    const CitySpecialization* spec = server.specialization_at(inside, "research_center");
+    CHECK(spec != nullptr && spec->value == 0.1);
+    CHECK(server.specialization_at(inside, "clone_lab") == nullptr);
+    CHECK(server.specialization_at({-400, 5, 1400}, "research_center") == nullptr);  // (outside its limits)
+    // One at a time: changed after a week; given up any time.
+    r = ask(m, A::city_specialize, hall, "clone_lab");
+    CHECK(!r.ok && r.message.find("again") != std::string::npos);
+    CHECK(ask(m, A::city_specialize, hall, "").ok && server.cities()[0].specialization.empty());
+    CHECK(!ask(m, A::city_specialize, hall, "clone_lab").ok);
+    clock += 7 * 86400 + 1;
+    run(1.5);
+    CHECK(ask(m, A::city_specialize, hall, "clone_lab").ok);
+    CHECK(server.specialization_at(inside, "clone_lab") != nullptr);
+    CHECK(store.structures()->list_cities("tatooine")[0].specialization == "clone_lab");
+
     // The militia: the mayor names citizens.
     CHECK(!ask(ann, A::city_militia_add, hall, "Bo").ok);
     CHECK(!ask(m, A::city_militia_add, hall, "Pell").ok);
@@ -1321,6 +1387,8 @@ void test_politics() {
     const City& c = server.cities()[0];
     CHECK(c.mayor == folk[0].id && c.mayor_name == "Ann");
     CHECK(c.candidates.empty() && c.votes.empty() && c.term_ends > clock + 20 * 86400);
+    // (Ann knows no Clone Lab: the city isn't one now, H8f.)
+    CHECK(c.specialization.empty() && server.specialization_at(inside, "clone_lab") == nullptr);
     CHECK(server.find_structure(hall)->owner == folk[0].id && server.find_structure(bank)->owner == folk[0].id);
     CHECK(server.civic_services().size() == 1);  // (still supported: the new mayor's)
     CHECK(politician_xp(folk[0].id) > ann_xp);

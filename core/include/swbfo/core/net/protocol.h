@@ -1122,6 +1122,8 @@ struct StructureRequest {
         city_zoning = 35,         // its mayor: zoned (`amount` 1) or not (0)
         city_permit_add = 36,     // its mayor or militia: `text` may put up structures within its limits
         city_permit_remove = 37,  // its mayor or militia: `text` no longer
+        // H8f, at a city hall:
+        city_specialize = 38,     // its mayor: specialization `text` (an id; "" none)
     };
     uint64_t structure = 0;
     uint8_t action = info;
@@ -1262,6 +1264,21 @@ struct StructureDetail {
         bool zoned = false;
         bool may_build = false;
         std::vector<std::string> permits;  // at most max_city_people
+        // H8f: its specialization ("" none: an id), seconds before its mayor
+        // may choose again, the rank one is taken at, and what there is
+        // (whether its mayor knows the perk for each).
+        struct Specialization {
+            std::string id;
+            std::string name;
+            std::string effect;
+            int64_t upkeep = 0;
+            bool known = false;
+            friend bool operator==(const Specialization&, const Specialization&) = default;
+        };
+        std::string specialization;
+        uint32_t specialize_in = 0;
+        uint8_t specialization_rank = 0;
+        std::vector<Specialization> specializations;  // at most max_city_specializations
         friend bool operator==(const CityHall&, const CityHall&) = default;
     };
     bool is_city_hall = false;
@@ -1277,6 +1294,7 @@ inline constexpr size_t max_city_citizen_names = 100;
 inline constexpr size_t max_city_civic = 64;
 inline constexpr size_t max_city_candidates = 32;
 inline constexpr size_t max_city_people = 64;
+inline constexpr size_t max_city_specializations = 16;
 
 // Server -> client: a StructureRequest's answer: what was done (or why not),
 // and the structures it's about (one, or all ours for `mine`).

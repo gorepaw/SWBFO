@@ -14,13 +14,15 @@
 #    Militia page: Add sends city_militia_add (31), a ban's Remove
 #    city_ban_remove (34), Ban city_ban_add (33). Her Zoning page (H8e):
 #    Unzone it sends city_zoning (35) with 0, Permit city_permit_add (36),
-#    a permit's Remove city_permit_remove (37).
+#    a permit's Remove city_permit_remove (37). Her Specialty page (H8f):
+#    Choose sends city_specialize (38) with the id, Give it up with "".
 # 4. A civic building's terminal: why it isn't working (H8b).
 # 5. A house in the city says it's in it.
 # Pass a path prefix as the first user argument to save screenshots
 # (<prefix>_mayor.png, <prefix>_visitor.png, <prefix>_visitor_treasury.png,
 # <prefix>_treasury.png, <prefix>_election.png, <prefix>_militia.png,
-# <prefix>_zoning.png, <prefix>_doors.png, <prefix>_civic.png).
+# <prefix>_zoning.png, <prefix>_specialty.png, <prefix>_doors.png,
+# <prefix>_civic.png).
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -77,7 +79,16 @@ func _hall(rank: int, mayor: bool) -> Dictionary:
 			"ballot": [{"name": "Mara", "votes": 2}, {"name": "Ann", "votes": 3}], "term_in": 9 * 86400 + 4 * 3600,
 			"my_vote": "", "is_citizen": mayor, "standing": false, "may_stand": false, "is_militia": false,
 			"militia": PackedStringArray(["Bo"]), "bans": PackedStringArray(["Pell"]),
-			"zoned": true, "may_build": true, "permits": PackedStringArray(["Kel", "Tam"])}
+			"zoned": true, "may_build": true, "permits": PackedStringArray(["Kel", "Tam"]),
+			"specialization": "research_center", "specialize_in": 0, "specialization_rank": 2,
+			"specializations": [
+				{"id": "sample_rich", "name": "Sample Rich", "effect": "Hand extraction yields 20% more.", "upkeep": 1500, "known": true},
+				{"id": "medical_center", "name": "Medical Center", "effect": "Doctors heal 10% more.", "upkeep": 1500, "known": false},
+				{"id": "entertainment_district", "name": "Entertainment District", "effect": "Entertainers heal and inspire 10% more.", "upkeep": 1500, "known": false},
+				{"id": "manufacturing_center", "name": "Manufacturing Center", "effect": "Crafting at stations and factories takes 10% fewer materials.", "upkeep": 1500, "known": false},
+				{"id": "research_center", "name": "Research Center", "effect": "Crafts roll their grades 0.1 better.", "upkeep": 1500, "known": true},
+				{"id": "clone_lab", "name": "Clone Lab", "effect": "Clone kept here: wild deaths cost 8%, not 10%.", "upkeep": 1500, "known": true},
+				{"id": "farming_community", "name": "Farming Community", "effect": "Harvesters and generators extract 10% more.", "upkeep": 1500, "known": false}]}
 
 
 func _reply(detail: Dictionary) -> Dictionary:
@@ -212,6 +223,19 @@ func _process(_delta: float) -> bool:
 			assert(_client.asked[-1] == [7, 36, "Vel", 0], "asked: %s" % [_client.asked[-1]])
 			_screen._on_click("permit_remove:Kel", Vector2.ZERO)
 			assert(_client.asked[-1] == [7, 37, "Kel", 0], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("list:specialty", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 10
+		10:
+			if not _has_region("specialize:clone_lab"):
+				return false
+			assert(not _has_region("specialize:medical_center"), "a perk she doesn't know")
+			assert(not _has_region("specialize:research_center"), "its own")
+			_save("specialty")
+			_screen._on_click("specialize:clone_lab", Vector2.ZERO)
+			assert(_client.asked[-1] == [7, 38, "clone_lab", 0], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("specialize:", Vector2.ZERO)
+			assert(_client.asked[-1] == [7, 38, "", 0], "asked: %s" % [_client.asked[-1]])
 			# Its doors' lists, from the left.
 			_screen._on_click("list:entry", Vector2.ZERO)
 			_screen.queue_redraw()

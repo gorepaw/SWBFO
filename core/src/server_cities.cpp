@@ -348,17 +348,17 @@ City* GameServer::city_by_id(uint64_t id) {
     return nullptr;
 }
 
-double GameServer::civic_upkeep_bonus(const City& city) const {
-    if (config_.professions == nullptr || city.mayor == 0) return 0;
+std::vector<std::string> GameServer::mayor_perks(const City& city) const {
+    if (city.mayor == 0) return {};
     for (GameServer* g : const_cast<GameServer*>(this)->all_servers()) {
         for (const Client& c : g->clients_) {
-            if (c.character == city.mayor) {
-                return perk_bonus(*config_.professions, c.professions, "politician", "civic_upkeep");
-            }
+            if (c.character != city.mayor) continue;
+            const ProfessionProgress* p = find_progress(c.professions, "politician");
+            return p == nullptr ? std::vector<std::string>{} : p->perks;
         }
     }
     // Away: their perks as saved.
-    if (store_ == nullptr) return 0;
+    if (store_ == nullptr) return {};
     std::vector<std::string> perks;
     std::string item;
     for (const char ch : store_->get_extra(city.mayor, "perks:politician") + ",") {
@@ -369,7 +369,46 @@ double GameServer::civic_upkeep_bonus(const City& city) const {
             item += ch;
         }
     }
+    return perks;
+}
+
+double GameServer::civic_upkeep_bonus(const City& city) const {
+    if (config_.professions == nullptr || city.mayor == 0) return 0;
+    const std::vector<std::string> perks = mayor_perks(city);
     return perk_bonus(*config_.professions, std::span<const std::string>(perks), "civic_upkeep");
+}
+
+const CitySpecialization* GameServer::specialization_at(Vec3 at, std::string_view id) const {
+    if (cities_.empty() || !city_rules_) return nullptr;
+    const City* city = city_at(at);
+    if (city == nullptr || city->specialization != id || city->deadline != 0 ||
+        city->rank < city_rules_->specialization_rank) {
+        return nullptr;
+    }
+    return city_rules_->specialization(id);
+}
+
+void GameServer::check_city_specialization(City& c) {
+    if (c.specialization.empty()) return;
+    const CityRules& rules = *city_rules_;
+    const CitySpecialization* spec = rules.specialization(c.specialization);
+    std::string why;
+    if (spec == nullptr) {
+        why = "it's no longer offered";
+    } else if (c.rank < rules.specialization_rank) {
+        why = std::format("it must be a {} for one", rules.rank_name(rules.specialization_rank));
+    } else {
+        const std::vector<std::string> perks = mayor_perks(c);
+        if (std::find(perks.begin(), perks.end(), spec->perk) == perks.end()) {
+            why = std::format("its mayor no longer knows {}", spec->name);
+        }
+    }
+    if (why.empty()) return;
+    const std::string name = spec != nullptr ? spec->name : c.specialization;
+    c.specialization.clear();
+    save_city(c);
+    say(std::format("city {} ({}) lost its specialization {} ({})", c.id, c.name, name, why));
+    tell_character(c.mayor, std::format("{} is no longer a {}: {}.", c.name, name, why));
 }
 
 bool GameServer::accrue(PlacedStructure& s, int64_t now) {
@@ -722,6 +761,7 @@ void GameServer::update_cities(int64_t now, bool pack) {
         }
         check_city_warnings(c, now, pack, before, pack_list);
         if (pack) hold_city_election(c, now);
+        if (pack) check_city_specialization(c);  // (H8f: its rank, its mayor's perk)
     }
     // Civic buildings whose city is gone (its hall went while the server was down).
     if (pack && config_.structures) {
@@ -849,6 +889,19 @@ void GameServer::city_detail(net::StructureDetail& d, const PlacedStructure& s, 
     h.may_build = !city->zoned || city->mayor == client.character || h.is_citizen || has(city->permits, client.character);
     for (const CityPerson& p : city->permits) {
         if (h.permits.size() < net::max_city_people) h.permits.push_back(p.name);
+    }
+    // H8f: its specialization, and those its mayor knows the perks for.
+    h.specialization = city->specialization;
+    if (city->specialized_at != 0) {
+        h.specialize_in = uint32_t(
+            std::clamp<int64_t>(city->specialized_at + rules.specialization_cooldown - now, 0, UINT32_MAX));
+    }
+    h.specialization_rank = uint8_t(std::clamp(rules.specialization_rank, 0, 255));
+    const std::vector<std::string> perks = mayor_perks(*city);
+    for (const CitySpecialization& s : rules.specializations) {
+        if (h.specializations.size() >= net::max_city_specializations) break;
+        h.specializations.push_back({s.id, s.name, s.effect, s.upkeep,
+                                     std::find(perks.begin(), perks.end(), s.perk) != perks.end()});
     }
 }
 
@@ -1143,6 +1196,37 @@ std::string GameServer::city_politics_request(Client& client, const PlacedStruct
         tell_character(character->id, std::format("You may build within {}'s limits now: its {} has given you a permit.",
                                                   city->name, mayor ? "mayor" : "militia"));
         message = std::format("{} may build within {}'s limits.", character->name, city->name);
+        break;
+    }
+    case A::city_specialize: {
+        if (!mayor) return "Only its mayor chooses its specialization.";
+        if (who.empty()) {
+            if (city->specialization.empty()) return "It has no specialization.";
+            const CitySpecialization* was = rules.specialization(city->specialization);
+            city->specialization.clear();
+            message = std::format("{} is no longer a {}.", city->name, was != nullptr ? was->name : "specialized city");
+            break;
+        }
+        const CitySpecialization* spec = rules.specialization(who);
+        if (spec == nullptr) return "No such specialization.";
+        if (city->deadline != 0 || city->rank < rules.specialization_rank) {
+            return std::format("{} must be a {} to take a specialization.", city->name,
+                               rules.rank_name(rules.specialization_rank));
+        }
+        if (city->specialization == spec->id) return std::format("{} is a {} already.", city->name, spec->name);
+        const std::vector<std::string> perks = mayor_perks(*city);
+        if (std::find(perks.begin(), perks.end(), spec->perk) == perks.end()) {
+            return std::format("Learn the Politician's {} first (the Merchant trainers teach it).", spec->name);
+        }
+        if (city->specialized_at != 0 && now < city->specialized_at + rules.specialization_cooldown) {
+            return std::format("Its specialization can change again in {}.",
+                               in_words(city->specialized_at + rules.specialization_cooldown - now));
+        }
+        city->specialization = spec->id;
+        city->specialized_at = now;
+        say(std::format("{} made city {} ({}) a {}", client.name, city->id, city->name, spec->name));
+        message = std::format("{} is a {} now. Within its limits: {} Its upkeep is {} credits a week more.",
+                              city->name, spec->name, spec->effect, spec->upkeep);
         break;
     }
     default:

@@ -332,7 +332,7 @@ Tiers from 5: anyone sells on the bazaar, so there's no licence. No buttons.
 
 ### Politician
 
-A licence at 1 (found a city, stand for mayor, manage one); no buttons. Its other perks are the specializations a city whose mayor knows them may take ([Housing](HOUSING.md), Specializations); they wait for H8f (`Needs = mechanic`).
+A licence at 1 (found a city, stand for mayor, manage one); no buttons. Its other perks are the specializations a city whose mayor knows them may take, from a Township ([Housing](HOUSING.md), Specializations; `game/structures/cities.ini`). They work since H8f, but Improved Job Market waits for city mission terminals (`Needs = mechanic`).
 
 | Level | A | B |
 |---|---|---|
