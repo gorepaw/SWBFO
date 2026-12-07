@@ -2099,7 +2099,15 @@ int cmd_export_map(const std::vector<std::string>& args) {
                                                  clip_name.value_or("?"), bank_name.value_or("?"));
                     }
                 }
-                if (const auto geometry = resolved.get("GeometryName")) {
+                // A turret (the map's own armedbuilding class with a gun: a
+                // space map's capital ship and frigate guns) is a vehicle the
+                // server places ([turret], below), drawn turning and dying
+                // there; its model here as well stood still beside it and
+                // stayed, floating, when its frigate was destroyed. Ground
+                // maps' turrets are side/tur.lvl's, never in the library.
+                const bool turret = lowercase(resolved.base) == "armedbuilding" &&
+                                    (resolved.get("WeaponName") || resolved.get("TurretNodeName"));
+                if (const auto geometry = resolved.get("GeometryName"); geometry && !turret) {
                     model = model_file(*geometry, clips);
                     // By model and what the class says its soldiers,
                     // ordnance and vehicles meet.
