@@ -996,10 +996,6 @@ void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffec
     }
 }
 
-namespace {
-
-// Whether an event's detail (tags, comma-separated: "pistols,weaponsmith,
-// wp_pistol_d18") has a step's Detail among them.
 bool detail_matches(std::string_view wanted, std::string_view tags) {
     for (size_t at = 0; at <= tags.size();) {
         size_t end = tags.find(',', at);
@@ -1012,6 +1008,8 @@ bool detail_matches(std::string_view wanted, std::string_view tags) {
     }
     return false;
 }
+
+namespace {
 
 // Drops finished missions and repeatable quests: nothing to keep them for.
 // A finished quest this book doesn't know (another planet's) is kept: it's

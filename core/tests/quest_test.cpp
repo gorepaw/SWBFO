@@ -1206,6 +1206,84 @@ void test_server_battle() {
     run(0.1);
 }
 
+// Event steps with no Position point at the nearest place that does them:
+// "sell" a junk dealer, "learn" a trainer of the profession, "bank" a bank;
+// one done anywhere ("equip") has no waypoint.
+void test_server_event_places() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    const auto add = [&](const std::string& id, const std::string& target, const std::string& detail) {
+        QuestDef def;
+        def.id = id;
+        def.title = id;
+        def.giver = "Ilsa";
+        QuestStep step;
+        step.kind = QuestStepKind::event;
+        step.target = target;
+        step.detail = detail;
+        step.text = id;
+        def.steps = {step};
+        book.add(def);
+    };
+    add("sell", "sell", "");
+    add("learn", "learn", "rifles");
+    add("bank", "bank", "item");
+    add("equip", "equip", "");
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, nullptr);
+    server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+    server.set_vendors({{"Far Junk Dealer", "junk_dealer", {90, 0, 0}, 4, ""},
+                        {"Junk Dealer", "junk_dealer", {30, 0, 0}, 4, ""},
+                        {"Gear Vendor", "gear_vendor", {10, 0, 0}, 4, ""},
+                        {"Sergeant Tavel", "trainer", {12, 0, 0}, 4, "pistols"},
+                        {"Rifleman Garvin", "trainer", {-25, 0, 0}, 4, "carbines, rifles"},
+                        {"Bank", "bank", {0, 0, -50}, 4, ""}});
+    const uint32_t ilsa = server.add_npc("Ilsa", {3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{ilsa, "Ilsa", {3, 0, 0}, true}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Newcomer"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(0.5);
+    for (const char* id : {"sell", "learn", "bank", "equip"}) {
+        client.talk_to(ilsa);
+        run(0.3);
+        client.accept_quest(id);
+        run(0.3);
+    }
+    const auto find = [&](const std::string& id) -> const net::QuestInfo* {
+        for (const net::QuestInfo& q : client.quests().active) {
+            if (q.id == id) return &q;
+        }
+        return nullptr;
+    };
+    const net::QuestInfo* sell = find("sell");
+    const net::QuestInfo* learn = find("learn");
+    const net::QuestInfo* bank = find("bank");
+    const net::QuestInfo* equip = find("equip");
+    CHECK(sell && sell->has_waypoint && sell->waypoint.x == 30);  // the nearer junk dealer
+    CHECK(learn && learn->has_waypoint && learn->waypoint.x == -25);  // the rifles trainer
+    CHECK(bank && bank->has_waypoint && bank->waypoint.z == -50);
+    CHECK(equip && !equip->has_waypoint);
+    client.disconnect();
+    run(0.1);
+}
+
 // Legacy phase 1e: steps against the clock (one timer over several steps,
 // sent back when it runs out) and checkpoint races.
 void test_timers_and_races() {
@@ -2690,6 +2768,7 @@ int main() {
     test_server_choice();
     test_battle_steps();
     test_server_battle();
+    test_server_event_places();
     test_timers_and_races();
     test_server_timers();
     test_apply_steps();

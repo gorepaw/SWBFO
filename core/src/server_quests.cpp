@@ -430,6 +430,60 @@ std::string GameServer::terminal_kind_of(const std::string& name) const {
     return "general";
 }
 
+std::optional<Vec3> GameServer::event_place(const QuestStep& step, Vec3 from) const {
+    const std::string& name = step.target;
+    const std::string& detail = step.detail;
+    std::optional<Vec3> best;
+    double nearest = 1e300;
+    const auto consider = [&](Vec3 at) {
+        if (const double d = flat_distance(at, from); d < nearest) {
+            nearest = d;
+            best = at;
+        }
+    };
+    // A vendor or service point of `kind` (and, if `tag` is given, with it
+    // among its detail's: a trainer's professions).
+    const auto vendors = [&](std::string_view kind, std::string_view tag = {}) {
+        for (const net::Vendor& v : vendors_) {
+            if (v.kind == kind && (tag.empty() || detail_matches(tag, v.detail))) consider(v.position);
+        }
+    };
+    if (name == "sell") {
+        vendors(detail.empty() ? "junk_dealer" : detail);
+    } else if (name == "buy") {
+        if (detail == "quartermaster") {
+            for (const net::Quartermaster& q : quartermasters_) consider(q.position);
+        } else {
+            vendors(detail == "garage" ? "garage" : "gear_vendor");
+        }
+    } else if (name == "bank" || name == "bazaar") {
+        vendors(name);
+    } else if (name == "heal") {
+        vendors("clinic");
+    } else if (name == "bind") {
+        vendors("cloning");
+    } else if (name == "learn" && !detail.empty()) {
+        vendors("trainer", detail);
+    } else if (name == "travel") {
+        if (detail != "starport" && detail != "offworld") vendors("travel");
+        if (detail != "shuttle") vendors("starport");
+    } else if (name == "open" && (detail == "bazaar" || detail == "data_terminal")) {
+        vendors(detail);
+    } else if (name == "queue") {
+        const bool space = detail == "space";
+        for (const net::Recruiter& r : recruiters_) {
+            if (detail.empty() || r.kind == net::Recruiter::both || (r.kind == net::Recruiter::space) == space) {
+                consider(r.position);
+            }
+        }
+    } else if (name == "mission") {
+        for (const net::MissionTerminal& t : mission_terminals_) {
+            if (detail.empty() || detail_matches(detail, terminal_kind_of(t.name))) consider(t.position);
+        }
+    }
+    return best;
+}
+
 void GameServer::quest_event(Client& client, const std::string& name, const std::string& detail) {
     if (quest_book_ == nullptr || client.quests.empty()) return;
     apply_quests(client, quest_book_->on_event(client.quests, name, detail));
@@ -921,6 +975,11 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
                 info.waypoint = state ? state->position : npc.position;
                 break;
             }
+        }
+    } else if (step.kind == QuestStepKind::event) {
+        if (const auto place = event_place(step, client.state.position)) {
+            info.has_waypoint = true;
+            info.waypoint = *place;
         }
     }
     if (step.kind == QuestStepKind::talk_to || step.kind == QuestStepKind::deliver ||

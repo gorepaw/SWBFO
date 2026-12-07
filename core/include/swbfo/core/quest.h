@@ -266,6 +266,10 @@ inline std::string lair_target(std::string_view creature_type) { return "lair:" 
 // id, a gang, a lair_target) is met by a kill of what `tags` describe.
 bool target_matches(std::string_view target, const KillTags& tags);
 
+// Whether an event's detail (tags, comma-separated: "pistols,weaponsmith,
+// wp_pistol_d18") has a step's Detail among them.
+bool detail_matches(std::string_view wanted, std::string_view tags);
+
 inline constexpr int max_active_quests = 12;  // not counting Getting Started's
 inline constexpr int max_active_starter = 5;   // Getting Started quests under way at once
 inline constexpr int max_active_missions = 5;  // (Galaxies' terminals allowed 2: docs/notes.md wants more)

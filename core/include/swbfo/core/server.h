@@ -1002,6 +1002,10 @@ private:
     int settle_depth_ = 0;
     // A mission terminal's kind (general, artisan, scout, ...) by its name.
     std::string terminal_kind_of(const std::string& name) const;
+    // Where an event step with no Position or Npc is done: the nearest place
+    // that does it (a junk dealer for "sell", a trainer of its profession for
+    // "learn", a bank for "bank", ...); none for one done anywhere ("equip").
+    std::optional<Vec3> event_place(const QuestStep& step, Vec3 from) const;
     // Service points (server_services.cpp): trainers, the bank, clinics and cloning terminals.
     void handle_service_request(Client& client, const net::ServiceRequest& request);
     // Sabacc at the casinos' tables (server_sabacc.cpp): a player's moves
