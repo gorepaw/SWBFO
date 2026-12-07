@@ -124,8 +124,11 @@ def all_sections(path, section):
 
 
 class Step:
-    def __init__(self, phase, label, argv=None, after=None, expand=None):
+    # `dev`: a step that writes a tracked file (commit what changes), left out
+    # of the launcher's recipe: installs take that file from the release.
+    def __init__(self, phase, label, argv=None, after=None, expand=None, dev=False):
         self.phase, self.label, self.argv, self.after, self.expand = phase, label, argv, after, expand
+        self.dev = dev
 
 
 def plan(bf2, swg, scratch):
@@ -277,7 +280,7 @@ def plan(bf2, swg, scratch):
     # templates (a tracked file: commit what changes), then every decor
     # item's model.
     steps.append(Step("swg", "decor catalog", [tool("swgtool"), "decor-catalog", swg,
-                                               os.path.join("game", "items", "decor.ini")]))
+                                               os.path.join("game", "items", "decor.ini")], dev=True))
     steps.append(Step("swg", "decor", [tool("swgtool"), "export-decor", swg,
                                        os.path.join("game", "items", "swg_catalog.ini"),
                                        os.path.join(OUT, "decor")]))
@@ -590,6 +593,8 @@ def emit_recipe(path, bf2):
     planned_vehicles = {s.argv[4] for s in steps if s.argv and s.label.startswith("vehicle ")}
     entries, required = [], []
     for s in steps:
+        if s.dev:
+            continue
         if s.expand == "space_maps":
             group = space_map_steps(bf2)
         elif s.expand == "space_vehicles":
