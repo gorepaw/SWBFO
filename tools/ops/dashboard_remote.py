@@ -1,7 +1,13 @@
 """Runs ON the game server (sent over SSH by dashboard.py, as root via sudo).
 
 Read-only: opens the database with mode=ro, reads journald, systemd and /proc.
-Prints one JSON document on stdout.
+
+  python3 -I -                     one full scan, printed as one JSON document
+  python3 -I - stream P F [LIFE]   one JSON line every P seconds: a full scan every F
+                                   seconds and a light "pulse" (CPU, memory, network,
+                                   the galaxy unit, the latest tick) in between; exits
+                                   after LIFE seconds (default 6 h) or when the reader
+                                   goes away
 """
 import calendar
 import json
@@ -10,6 +16,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import time
 
 DB = "/var/lib/swbfo/swbfo.sqlite"
@@ -113,7 +120,7 @@ def unit_props(unit, props):
     return out
 
 
-def services():
+def galaxy_unit():
     galaxy = unit_props(UNIT, ["ActiveState", "SubState", "ActiveEnterTimestamp", "NRestarts", "MemoryCurrent",
                                "MemoryPeak", "CPUUsageNSec", "MainPID", "TasksCurrent"])
     pid = galaxy.get("MainPID") or 0
@@ -121,6 +128,11 @@ def services():
     if pid:
         udp = sum(1 for line in sh("ss", "-ulpn").splitlines() if "pid=%d," % pid in line)
     galaxy["udp_ports"] = udp
+    return galaxy
+
+
+def services():
+    galaxy = galaxy_unit()
     jobs = []
     for name, desc in (("swbfo-backup", "Nightly database backup to R2"),
                        ("swbfo-account-cleanup", "Remove deleted accounts' characters")):
@@ -199,11 +211,11 @@ def events(current_pid):
     return sessions, restarts, slow
 
 
-def perf():
+def perf(since="-24h"):
     buckets = {}
     last_tick = None
     latest = {}
-    for t, prog, pid, msg in journal("-24h", r"\] (tick [0-9]+, |perf: tick )"):
+    for t, prog, pid, msg in journal(since,r"\] (tick [0-9]+, |perf: tick )"):
         b = buckets.setdefault(int(t // 300) * 300, {"avg": [], "worst": 0, "clients": 0, "kbs": [], "tps": [], "npcs": 0})
         m = TICK.match(msg)
         if m:
@@ -272,12 +284,71 @@ def database():
             "quests": quests, "counts": counts, "size": size}
 
 
-def main():
+def full():
+    global NOW
+    NOW = time.time()
     svc = services()
     sessions, restarts, slow = events(svc["galaxy"].get("MainPID") or 0)
-    print(json.dumps({"now": NOW, "system": system(), "releases": releases(), "services": svc,
-                      "sessions": sessions, "restarts": restarts, "slow": slow, "perf": perf(),
-                      "db": database(), "event_days": EVENT_DAYS}))
+    return {"now": NOW, "system": system(), "releases": releases(), "services": svc,
+            "sessions": sessions, "restarts": restarts, "slow": slow, "perf": perf(),
+            "db": database(), "event_days": EVENT_DAYS}
 
 
-main()
+# ---------------------------------------------------------------- stream
+
+def counters():
+    cpu = [int(x) for x in read("/proc/stat").split("\n")[0].split()[1:]]
+    mem = {}
+    for line in read("/proc/meminfo").splitlines():
+        k, v = line.split(":", 1)
+        mem[k] = int(v.split()[0]) * 1024
+    rx = tx = 0
+    dev = re.search(r"\bdev (\S+)", sh("ip", "route", "show", "default"))
+    if dev:
+        for line in read("/proc/net/dev").splitlines():
+            if line.strip().startswith(dev.group(1) + ":"):
+                f = line.split(":", 1)[1].split()
+                rx, tx = int(f[0]), int(f[8])
+    return {"t": time.time(), "idle": cpu[3] + cpu[4], "total": sum(cpu), "rx": rx, "tx": tx,
+            "mem_total": mem.get("MemTotal", 0), "mem_avail": mem.get("MemAvailable", 0)}
+
+
+def pulse(prev):
+    c = counters()
+    dt = max(0.001, c["t"] - prev["t"])
+    return c, {"now": c["t"], "galaxy": galaxy_unit(), "latest": perf("-40s")["latest"],
+               "cpu_pct": 100.0 * (1 - (c["idle"] - prev["idle"]) / max(1, c["total"] - prev["total"])),
+               "load": [float(x) for x in read("/proc/loadavg").split()[:3]],
+               "mem_total": c["mem_total"], "mem_avail": c["mem_avail"],
+               "rx_bps": max(0, c["rx"] - prev["rx"]) / dt, "tx_bps": max(0, c["tx"] - prev["tx"]) / dt}
+
+
+def emit(kind, data):
+    try:
+        sys.stdout.write(json.dumps({"kind": kind, "data": data}) + "\n")
+        sys.stdout.flush()
+    except (BrokenPipeError, OSError):
+        sys.exit(0)  # the dashboard went away
+
+
+def stream(pulse_every, full_every, life):
+    start = time.time()
+    last_full = 0.0
+    prev = counters()
+    time.sleep(0.5)
+    while time.time() - start < life:
+        t = time.time()
+        if t - last_full >= full_every:
+            emit("full", full())
+            last_full = time.time()
+        else:
+            prev, p = pulse(prev)
+            emit("pulse", p)
+        time.sleep(max(0.5, pulse_every - (time.time() - t)))
+
+
+if len(sys.argv) > 1 and sys.argv[1] == "stream":
+    stream(max(2.0, float(sys.argv[2])), max(30.0, float(sys.argv[3])),
+           float(sys.argv[4]) if len(sys.argv) > 4 else 6 * 3600)
+else:
+    print(json.dumps(full()))

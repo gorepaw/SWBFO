@@ -3,91 +3,164 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SWBFO ops</title>
+<title>SWBFO · Operations Center</title>
 <style>
 :root {
   color-scheme: dark;
-  --bg: #111213; --card: #191919; --card2: #202021; --border: #2b2b2c; --grid: #2c2c2c;
-  --text: #efefef; --text2: #9c9c9c; --text3: #6f6f6f;
-  --s1: #338ced; --s2: #e76624; --s3: #00a888;
-  --good: #0aac23; --warn: #fbb315; --serious: #f18a59; --crit: #dc3c3d;
-}
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --bg: #f3f3f3; --card: #ffffff; --card2: #f7f7f7; --border: #e2e2e2; --grid: #e8e8e8;
-    --text: #191919; --text2: #666666; --text3: #959595;
-    --s1: #257de0; --s2: #f47230; --s3: #00b894;
-  }
+  --bg: #03060c; --panel: rgba(9, 20, 34, .80); --panel-solid: #0b1624; --panel2: rgba(79, 216, 255, .05);
+  --edge: rgba(79, 216, 255, .16); --edge-hi: #4fd8ff; --gold: #ffc24a; --glow: rgba(79, 216, 255, .55);
+  --text: #dbe9f5; --text2: #8aa3b8; --text3: #587089; --grid: rgba(79, 216, 255, .08); --axis: rgba(138, 163, 184, .45);
+  --s1: #1ea8d6; --s2: #c98a22;          /* chart series: validated pair on --panel-solid */
+  --good: #3ddc84; --warn: #ffb020; --serious: #ff7a45; --crit: #ff4d5e;
+  --display: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 1440px; margin: 0 auto; padding: 20px 24px 60px; }
-header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
-h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
-h2 { font-size: 15px; margin: 34px 0 12px; color: var(--text); letter-spacing: .03em; text-transform: uppercase; }
-h3 { font-size: 13px; margin: 0 0 10px; font-weight: 600; }
-h3 small { font-weight: 400; color: var(--text2); margin-left: 6px; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--text); font: 13px/1.45 var(--display); min-height: 100vh;
+  background: radial-gradient(1200px 700px at 85% -10%, rgba(30, 90, 160, .22), transparent 60%),
+              radial-gradient(900px 600px at -10% 110%, rgba(150, 70, 20, .14), transparent 60%); }
+#stars { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; }
+.scan { position: fixed; inset: 0; pointer-events: none; z-index: 20;
+  background: repeating-linear-gradient(0deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px); }
+.scan::after { content: ""; position: absolute; left: 0; right: 0; height: 160px; top: -160px;
+  background: linear-gradient(180deg, transparent, rgba(79, 216, 255, .035), transparent); animation: sweep 9s linear infinite; }
+@keyframes sweep { to { transform: translateY(calc(100vh + 160px)); } }
+@media (prefers-reduced-motion: reduce) { .scan::after, .lamp { animation: none !important; } }
+main { max-width: 1480px; margin: 0 auto; padding: 18px 24px 60px; }
+code { font: 12px ui-monospace, Consolas, monospace; color: var(--edge-hi); }
+
+/* ---------- header */
+.top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 6px 0 16px; margin-bottom: 16px;
+  border-bottom: 1px solid var(--edge); position: relative; }
+.top::after { content: ""; position: absolute; left: 0; bottom: -1px; width: 220px; height: 2px; background: var(--gold); box-shadow: 0 0 10px rgba(255, 194, 74, .6); }
+.sigil { width: 46px; height: 46px; color: var(--edge-hi); filter: drop-shadow(0 0 6px var(--glow)); flex: none; }
+.title .kicker { font-size: 11px; letter-spacing: .32em; text-transform: uppercase; color: var(--gold); }
+h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; line-height: 1.1;
+  text-shadow: 0 0 18px rgba(79, 216, 255, .35); }
+#live { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.lampbox { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .24em; font-size: 12px; padding: 6px 12px;
+  border: 1px solid var(--edge); background: var(--panel); }
+.lamp { width: 10px; height: 10px; border-radius: 50%; background: var(--good); box-shadow: 0 0 10px var(--good); animation: blink 2s ease-in-out infinite; }
+.lampbox.stale .lamp { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
+.lampbox.lost .lamp { background: var(--crit); box-shadow: 0 0 10px var(--crit); animation-duration: .7s; }
+.lampbox.snap .lamp { background: var(--text3); box-shadow: none; animation: none; }
+@keyframes blink { 50% { opacity: .35; } }
+.feed { font-size: 11.5px; color: var(--text2); padding: 6px 10px; border: 1px solid var(--edge); background: var(--panel); white-space: nowrap; }
+.feed b { color: var(--text); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; font-size: 10.5px; margin-right: 6px; }
+.feed .ico { margin-right: 4px; }
+button.scan-now { font: 600 11.5px var(--display); letter-spacing: .2em; text-transform: uppercase; color: var(--bg); background: var(--edge-hi);
+  border: none; padding: 7px 14px; cursor: pointer; clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+button.scan-now:hover { background: #8fe7ff; box-shadow: 0 0 14px var(--glow); }
+button.scan-now:disabled { background: var(--text3); cursor: default; }
+
+/* ---------- sections */
+h2 { display: flex; align-items: baseline; gap: 12px; margin: 34px 0 12px; font-size: 16px; font-weight: 600; letter-spacing: .2em; text-transform: uppercase; }
+h2 .sec { font-size: 11px; color: var(--bg); background: var(--gold); padding: 1px 7px; letter-spacing: .1em; align-self: center; }
+h2 em { font-style: normal; font-weight: 400; color: var(--text2); letter-spacing: .06em; text-transform: none; font-size: 13px; }
+h2::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--edge), transparent); align-self: center; }
+h3 { font-size: 12px; margin: 0 0 10px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--text); }
+h3::before { content: ""; display: inline-block; width: 6px; height: 6px; background: var(--gold); transform: rotate(45deg); margin: 0 8px 1px 0; }
+h3 small { font-weight: 400; color: var(--text2); margin-left: 6px; letter-spacing: .02em; text-transform: none; font-size: 12px; }
 .muted { color: var(--text2); }
 .faint { color: var(--text3); }
-.pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
-.pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 9px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); }
-.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
-.ico { font-weight: 700; font-size: 11px; width: 12px; text-align: center; }
-.good .dot { background: var(--good); } .good .ico { color: var(--good); }
-.warn .dot { background: var(--warn); } .warn .ico { color: var(--warn); }
-.serious .dot { background: var(--serious); } .serious .ico { color: var(--serious); }
-.crit .dot { background: var(--crit); } .crit .ico { color: var(--crit); }
-.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; }
-.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
-.kpi .v { font-size: 26px; font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.kpi .l { color: var(--text2); font-size: 12px; }
-.kpi .s { color: var(--text3); font-size: 11.5px; margin-top: 2px; }
+
+/* ---------- panels */
+.card, .kpi { position: relative; background: var(--panel); border: 1px solid var(--edge); backdrop-filter: blur(3px); min-width: 0; }
+.card::before, .card::after, .kpi::before, .kpi::after { content: ""; position: absolute; width: 12px; height: 12px; pointer-events: none; }
+.card::before, .kpi::before { top: -1px; left: -1px; border-top: 2px solid var(--edge-hi); border-left: 2px solid var(--edge-hi); }
+.card::after, .kpi::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--edge-hi); border-right: 2px solid var(--edge-hi); }
+.card { padding: 14px 16px; }
 .grid { display: grid; gap: 12px; grid-template-columns: repeat(12, 1fr); }
-.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
 .c3 { grid-column: span 3; } .c4 { grid-column: span 4; } .c5 { grid-column: span 5; } .c6 { grid-column: span 6; }
 .c7 { grid-column: span 7; } .c8 { grid-column: span 8; } .c12 { grid-column: span 12; }
+@media (max-width: 1100px) { .c3 { grid-column: span 6; } }
 @media (max-width: 1000px) { .c3, .c4, .c5, .c6, .c7, .c8 { grid-column: span 12; } }
+
+/* ---------- readouts & KPIs */
+.pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 10px; background: var(--panel); border: 1px solid var(--edge);
+  border-left: 3px solid var(--text3); font-size: 12.5px; }
+.ico { font-weight: 700; font-size: 11px; width: 12px; text-align: center; }
+.good.pill { border-left-color: var(--good); } .good .ico { color: var(--good); }
+.warn.pill { border-left-color: var(--warn); } .warn .ico { color: var(--warn); }
+.serious.pill { border-left-color: var(--serious); } .serious .ico { color: var(--serious); }
+.crit.pill { border-left-color: var(--crit); } .crit .ico { color: var(--crit); }
+.pending.pill { border-left-color: var(--text3); } .pending .ico { color: var(--text3); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.kpi { padding: 12px 14px 11px; }
+.kpi .l { color: var(--text2); font-size: 10.5px; letter-spacing: .18em; text-transform: uppercase; }
+.kpi .v { font-size: 30px; font-weight: 600; line-height: 1.15; margin-top: 3px; font-variant-numeric: tabular-nums; color: #f2fbff;
+  text-shadow: 0 0 14px rgba(79, 216, 255, .45); }
+.kpi .s { color: var(--text3); font-size: 11.5px; margin-top: 3px; }
+
+/* ---------- tables */
 .tablewrap { overflow-x: auto; }
 .scroll .tablewrap { max-height: 420px; overflow-y: auto; }
-.scroll th { position: sticky; top: 0; background: var(--card); }
+.scroll th { position: sticky; top: 0; background: var(--panel-solid); z-index: 1; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-th { text-align: left; font-weight: 500; color: var(--text2); font-size: 12px; padding: 5px 10px 6px 0; border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer; user-select: none; }
+th { text-align: left; font-weight: 500; color: var(--text2); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; padding: 5px 12px 7px 0;
+  border-bottom: 1px solid var(--edge); white-space: nowrap; cursor: pointer; user-select: none; }
 th.num, td.num { text-align: right; }
-th:hover { color: var(--text); }
-th .arr { color: var(--text3); margin-left: 3px; }
-td { padding: 5px 10px 5px 0; border-bottom: 1px solid var(--grid); white-space: nowrap; vertical-align: top; }
+th:hover { color: var(--edge-hi); }
+th .arr { color: var(--gold); margin-left: 3px; }
+td { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--grid); white-space: nowrap; vertical-align: top; }
+tbody tr:hover td { background: rgba(79, 216, 255, .045); }
 tr:last-child td { border-bottom: none; }
 td.wrap { white-space: normal; min-width: 180px; }
-.tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 4px; background: var(--card2); border: 1px solid var(--border); color: var(--text2); margin-left: 4px; }
-.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+.tag { display: inline-block; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; padding: 0 6px; background: var(--panel2);
+  border: 1px solid var(--edge); color: var(--text2); margin-left: 5px; vertical-align: 1px; }
+.tag.on { color: var(--good); border-color: rgba(61, 220, 132, .4); }
+.tag.bad { color: var(--crit); border-color: rgba(255, 77, 94, .4); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
 .kv dt { color: var(--text2); } .kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+/* ---------- meters, boxes, charts */
 .meter { margin: 10px 0 2px; }
-.meter .top { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
-.meter .bar { height: 8px; background: var(--card2); border: 1px solid var(--border); border-radius: 4px; margin-top: 4px; overflow: hidden; }
-.meter .fill { height: 100%; border-radius: 3px; }
-.err { background: color-mix(in srgb, var(--crit) 14%, var(--card)); border: 1px solid var(--crit); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; white-space: pre-wrap; }
+.meter .top2 { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; }
+.meter .bar { height: 8px; background: rgba(0, 0, 0, .35); border: 1px solid var(--edge); margin-top: 4px; overflow: hidden; }
+.meter .fill { height: 100%; background-image: repeating-linear-gradient(90deg, transparent 0 6px, rgba(3, 6, 12, .55) 6px 8px); }
+.err { background: rgba(255, 77, 94, .08); border: 1px solid var(--crit); border-left-width: 3px; padding: 10px 12px; margin-bottom: 10px; white-space: pre-wrap; }
+.err.warn { background: rgba(255, 176, 32, .07); border-color: var(--warn); }
 .chart svg { display: block; width: 100%; overflow: visible; }
-.chart .axis { fill: var(--text2); font-size: 11px; }
+.chart .axis { fill: var(--text2); font-size: 10.5px; font-family: var(--display); }
 .chart .gridline { stroke: var(--grid); stroke-width: 1; }
-.chart .base { stroke: var(--text3); stroke-width: 1; }
+.chart .base { stroke: var(--axis); stroke-width: 1; }
 .chart .hit { fill: transparent; }
+.chart .glow { filter: drop-shadow(0 0 4px rgba(30, 168, 214, .55)); }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--text2); margin: -4px 0 6px; }
-.legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
-#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.25); display: none; max-width: 320px; }
-#tip b { font-weight: 600; }
+.legend i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 5px; }
+.livestat { display: flex; align-items: baseline; gap: 8px; margin: -4px 0 6px; }
+.livestat .big { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; color: #f2fbff; text-shadow: 0 0 12px rgba(79, 216, 255, .4); }
+#tip { position: fixed; pointer-events: none; z-index: 30; background: var(--panel-solid); border: 1px solid var(--edge-hi); padding: 7px 10px; font-size: 12px;
+  box-shadow: 0 0 18px rgba(79, 216, 255, .25); display: none; max-width: 340px; }
+#tip b { font-weight: 600; letter-spacing: .04em; }
 #tip .row { display: flex; gap: 8px; align-items: center; }
-#tip .sw { width: 10px; height: 3px; border-radius: 2px; }
+#tip .sw { width: 10px; height: 3px; }
 .log { font: 11.5px/1.5 ui-monospace, Consolas, monospace; color: var(--text2); white-space: pre-wrap; margin-top: 6px; }
-.empty { color: var(--text3); padding: 18px 0; text-align: center; }
-footer { margin-top: 40px; color: var(--text3); font-size: 12px; }
+.empty { color: var(--text3); padding: 18px 0; text-align: center; letter-spacing: .1em; }
+footer { margin-top: 40px; color: var(--text3); font-size: 12px; border-top: 1px solid var(--edge); padding-top: 12px; }
 </style>
 </head>
 <body>
-<main id="app"></main>
+<canvas id="stars"></canvas>
+<div class="scan"></div>
+<main>
+  <header class="top">
+    <svg class="sigil" viewBox="0 0 48 48" aria-hidden="true">
+      <path d="M24 2 43 13v22L24 46 5 35V13Z" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M24 8 38 16v16L24 40 10 32V16Z" fill="none" stroke="currentColor" stroke-width=".8" opacity=".5"/>
+      <path d="M24 2v9M24 37v9M5 13l8 4.5M35 30.5l8 4.5M43 13l-8 4.5M13 30.5 5 35" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M24 17 31 24 24 31 17 24Z" fill="#ffc24a"/>
+    </svg>
+    <div class="title"><div class="kicker">SWBFO · Galactic operations</div><h1>Operations Center</h1></div>
+    <div id="live"></div>
+  </header>
+  <div id="app"><div class="empty">Opening the relay…</div></div>
+</main>
 <div id="tip"></div>
 <script>
-const D = /*__DATA__*/null;
+let D = /*__DATA__*/null;
+const LIVE = D == null;
 
 // ------------------------------------------------------------ formatting
 const $ = (s) => document.querySelector(s);
@@ -108,29 +181,33 @@ function dur(s) {
   if (h) return h + "h " + (m % 60) + "m";
   return m + "m";
 }
+const clock = () => Date.now() / 1000;
 const ago = (t, now = NOW) => t ? dur(now - t) + " ago" : "never";
 const until = (t, now = NOW) => t ? "in " + dur(t - now) : "–";
+// A duration that keeps counting between updates (see tickClock).
+const since = (t, suffix = "") => t ? `<span class="since" data-t="${t}" data-x="${esc(suffix)}">${dur(clock() - t)}${esc(suffix)}</span>` : "–";
 function when(t) {
   if (!t) return "–";
-  const d = new Date(t * 1000);
-  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 const dayKey = (t) => { const d = new Date(t * 1000); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
 const dayLabel = (k) => new Date(k + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
-const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
-// ------------------------------------------------------------ data
-const SRV = D.server.ok ? D.server.data : null;
-const ACC = D.accounts.ok ? D.accounts.data : null;
-const NOW = SRV ? SRV.now : D.generated;
-const chars = SRV ? SRV.db.characters : [];
-const charById = Object.fromEntries(chars.map((c) => [c.id, c]));
+// ------------------------------------------------------------ data (rebuilt on every update)
+let SRV, ACC, NOW, chars, charById, sessions, playerSessions, accounts, sessByAcc, accById;
 const isPlayer = (id) => !!(charById[id] && charById[id].account);
-const sessions = (SRV ? SRV.sessions : []).map((s) => ({ ...s, end: s.online ? NOW : s.end, dur: (s.online ? NOW : s.end) - s.start }));
-const playerSessions = sessions.filter((s) => isPlayer(s.char) && s.ip !== "127.0.0.1");
-const accounts = ACC ? ACC.accounts : [];
-const sessByAcc = ACC ? Object.fromEntries(ACC.sessions.map((s) => [String(s.account_id), s])) : {};
-const accById = Object.fromEntries(accounts.map((a) => [String(a.id), a]));
+function prepare() {
+  SRV = D.server.ok ? D.server.data : null;
+  ACC = D.accounts.ok ? D.accounts.data : null;
+  NOW = SRV ? SRV.now : D.generated;
+  chars = SRV ? SRV.db.characters : [];
+  charById = Object.fromEntries(chars.map((c) => [c.id, c]));
+  sessions = (SRV ? SRV.sessions : []).map((s) => ({ ...s, end: s.online ? NOW : s.end, dur: (s.online ? NOW : s.end) - s.start }));
+  playerSessions = sessions.filter((s) => isPlayer(s.char) && s.ip !== "127.0.0.1");
+  accounts = ACC ? ACC.accounts : [];
+  sessByAcc = ACC ? Object.fromEntries(ACC.sessions.map((s) => [String(s.account_id), s])) : {};
+  accById = Object.fromEntries(accounts.map((a) => [String(a.id), a]));
+}
 
 function charStats(id) {
   const ss = sessions.filter((s) => s.char === id);
@@ -158,9 +235,11 @@ function perDay(list, days = 30) {
   return out;
 }
 
-// ------------------------------------------------------------ tooltip
+// ------------------------------------------------------------ tooltip (a redraw waits while one is up)
 const tip = $("#tip");
+let tipUp = false;
 function showTip(html, ev) {
+  tipUp = true;
   tip.innerHTML = html; tip.style.display = "block";
   const r = tip.getBoundingClientRect();
   let x = ev.clientX + 14, y = ev.clientY + 14;
@@ -168,16 +247,15 @@ function showTip(html, ev) {
   if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
   tip.style.left = x + "px"; tip.style.top = y + "px";
 }
-const hideTip = () => { tip.style.display = "none"; };
+const hideTip = () => { tip.style.display = "none"; tipUp = false; if (pending) scheduleRender(); };
 
 // ------------------------------------------------------------ charts
-const charts = [];
+let charts = [];
 function niceMax(v) {
   if (!(v > 0)) return 1;
   const p = Math.pow(10, Math.floor(Math.log10(v))), f = v / p;
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
 }
-
 // opt.max fixes the scale; opt.int keeps the three gridlines on whole numbers
 function scaleMax(v, opt) {
   if (opt.max) return opt.max;
@@ -199,12 +277,17 @@ function barChart(el, items, opt = {}) {
       s += `<text class="axis" x="${L - 6}" y="${yy + 4}" text-anchor="end">${zero ? "0" : esc(opt.yfmt ? opt.yfmt(v) : num(v, v < 10 && max < 10 ? 1 : 0))}</text>`;
     }
     const every = Math.ceil(n / Math.max(1, Math.floor((W - L) / 58)));
+    s += `<g class="glow">`;
     items.forEach((d, i) => {
       const x = L + i * slot + (slot - bw) / 2, h = y(0) - y(d.value);
       if (d.value > 0) {
         const r = Math.min(4, bw / 2, h);
         s += `<path fill="${opt.color || "var(--s1)"}" d="M${x},${y(0)} V${y(d.value) + r} q0,-${r} ${r},-${r} H${x + bw - r} q${r},0 ${r},${r} V${y(0)} Z"/>`;
       }
+    });
+    s += `</g>`;
+    items.forEach((d, i) => {
+      const x = L + i * slot + (slot - bw) / 2;
       if ((i % every === 0 && n - 1 - i >= every) || i === n - 1) s += `<text class="axis" x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(d.label)}</text>`;
       s += `<rect class="hit" data-i="${i}" x="${L + i * slot}" y="${T}" width="${slot}" height="${H - T - B}"/>`;
     });
@@ -221,19 +304,19 @@ function barChart(el, items, opt = {}) {
 function lineChart(el, xs, series, opt = {}) {
   const draw = () => {
     const W = el.clientWidth || 600, H = opt.height || 170, L = 44, R = 8, T = 8, B = 22;
-    if (!xs.length) { el.innerHTML = `<div class="empty">no data</div>`; return; }
+    if (xs.length < 2) { el.innerHTML = `<div class="empty" style="height:${H}px">${esc(opt.emptyText || "no data")}</div>`; return; }
     const vals = series.flatMap((s) => s.values).filter((v) => v != null);
     const max = scaleMax(Math.max(opt.min || 0, ...vals), opt);
-    const x0 = xs[0], x1 = xs[xs.length - 1] || x0 + 1;
+    const x0 = opt.x0 ?? xs[0], x1 = opt.x1 ?? (xs[xs.length - 1] || x0 + 1);
     const x = (t) => L + (W - L - R) * (t - x0) / Math.max(1, x1 - x0);
-    const y = (v) => T + (H - T - B) * (1 - v / max);
+    const y = (v) => T + (H - T - B) * (1 - Math.min(v, max) / max);
     let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}">`;
     for (let i = 0; i <= 3; i++) {
       const v = max * i / 3, yy = y(v), zero = i === 0;
       s += `<line class="${i ? "gridline" : "base"}" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/>`;
       s += `<text class="axis" x="${L - 6}" y="${yy + 4}" text-anchor="end">${zero ? "0" : esc(opt.yfmt ? opt.yfmt(v) : num(v, max < 10 ? 1 : 0))}</text>`;
     }
-    if (opt.target != null) s += `<line x1="${L}" x2="${W - R}" y1="${y(opt.target)}" y2="${y(opt.target)}" stroke="var(--text3)" stroke-dasharray="3 4"/>`;
+    if (opt.target != null) s += `<line x1="${L}" x2="${W - R}" y1="${y(opt.target)}" y2="${y(opt.target)}" stroke="var(--gold)" stroke-opacity=".6" stroke-dasharray="3 4"/>`;
     const ticks = Math.max(2, Math.floor((W - L) / 90));
     for (let i = 0; i <= ticks; i++) {
       const t = x0 + (x1 - x0) * i / ticks;
@@ -249,9 +332,9 @@ function lineChart(el, xs, series, opt = {}) {
         else d += (pen ? "L" : "M") + px.toFixed(1) + "," + py.toFixed(1);
         pen = true;
       });
-      s += `<path d="${d}" fill="none" stroke="${se.color}" stroke-width="${se.width || 2}" stroke-linejoin="round" stroke-linecap="round" opacity="${se.opacity || 1}"/>`;
+      s += `<path class="glow" d="${d}" fill="none" stroke="${se.color}" stroke-width="${se.width || 2}" stroke-linejoin="round" stroke-linecap="round" opacity="${se.opacity || 1}"/>`;
     }
-    s += `<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--text3)" style="display:none"/>`;
+    s += `<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--edge-hi)" stroke-opacity=".5" style="display:none"/>`;
     s += `<rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/>`;
     el.innerHTML = s + "</svg>";
     const svg = el.querySelector("svg"), xh = el.querySelector(".xh"), hit = el.querySelector(".hit");
@@ -261,7 +344,8 @@ function lineChart(el, xs, series, opt = {}) {
       let i = 0, best = Infinity;
       xs.forEach((xt, j) => { const dd = Math.abs(xt - t); if (dd < best) { best = dd; i = j; } });
       xh.setAttribute("x1", x(xs[i])); xh.setAttribute("x2", x(xs[i])); xh.style.display = "";
-      let h = `<b>${esc(when(xs[i]))}</b>`;
+      const stamp = opt.seconds ? new Date(xs[i] * 1000).toLocaleTimeString() : when(xs[i]);
+      let h = `<b>${esc(stamp)}</b>`;
       for (const se of series) h += `<div class="row"><span class="sw" style="background:${se.color}"></span>${esc(se.name)}: ${esc(se.values[i] == null ? "–" : (opt.yfmt ? opt.yfmt(se.values[i]) : num(se.values[i], 2)))}</div>`;
       showTip(h, ev);
     });
@@ -270,13 +354,15 @@ function lineChart(el, xs, series, opt = {}) {
   charts.push(draw); draw();
 }
 const legend = (series) => series.length < 2 ? "" : `<div class="legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>`;
-addEventListener("resize", () => charts.forEach((f) => f()));
+addEventListener("resize", () => { charts.forEach((f) => f()); stars(); });
 
-// ------------------------------------------------------------ tables
+// ------------------------------------------------------------ tables (sort order and scroll survive redraws)
+const sortMemo = {};
 // cols: [{label, get(row) -> sort value, fmt(row) -> html, num}]
 function table(el, cols, rows, sortCol = 0, desc = true) {
-  let sc = sortCol, sd = desc;
+  const memo = sortMemo[el.id] || (sortMemo[el.id] = { sc: sortCol, sd: desc });
   const draw = () => {
+    const { sc, sd } = memo;
     const sorted = [...rows].sort((a, b) => {
       const va = cols[sc].get(a), vb = cols[sc].get(b);
       if (va == null || vb == null) return (va == null) - (vb == null);  // empty always last
@@ -290,27 +376,85 @@ function table(el, cols, rows, sortCol = 0, desc = true) {
     for (const r of sorted) h += "<tr>" + cols.map((c) => `<td class="${c.num ? "num" : ""}${c.wrap ? " wrap" : ""}">${c.fmt ? c.fmt(r) : esc(c.get(r) ?? "–")}</td>`).join("") + "</tr>";
     el.innerHTML = h + "</tbody></table></div>";
     el.querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
-      const i = +th.dataset.i; if (i === sc) sd = !sd; else { sc = i; sd = true; } draw();
+      const i = +th.dataset.i; if (i === memo.sc) memo.sd = !memo.sd; else { memo.sc = i; memo.sd = true; } draw();
     }));
   };
   draw();
 }
 
 // ------------------------------------------------------------ pieces
-const STATUS_ICON = { good: "✓", warn: "!", serious: "!", crit: "✕" };
+const STATUS_ICON = { good: "✓", warn: "!", serious: "!", crit: "✕", pending: "…" };
 const pill = (level, text, title = "") => `<span class="pill ${level}" title="${esc(title)}"><span class="ico">${STATUS_ICON[level]}</span>${esc(text)}</span>`;
-const kpi = (v, l, s = "") => `<div class="kpi"><div class="v">${v}</div><div class="l">${esc(l)}</div>${s ? `<div class="s">${s}</div>` : ""}</div>`;
+const kpi = (v, l, s = "") => `<div class="kpi"><div class="l">${esc(l)}</div><div class="v">${v}</div>${s ? `<div class="s">${s}</div>` : ""}</div>`;
 function meter(label, used, total, fmt = num, warnAt = 0.7, critAt = 0.9) {
   const f = total ? used / total : 0;
   const lvl = f >= critAt ? "crit" : f >= warnAt ? "warn" : "good";
-  return `<div class="meter"><div class="top"><span>${esc(label)}</span><span class="muted">${esc(fmt(used))} / ${esc(fmt(total))} · ${f > 0 && f < 0.0001 ? "&lt;0.01" : num(f * 100, f < 0.01 && f > 0 ? 2 : 0)}%</span></div>
-    <div class="bar"><div class="fill" style="width:${Math.max(f > 0 ? 0.5 : 0, Math.min(100, f * 100))}%;background:var(--${lvl === "crit" ? "crit" : lvl === "warn" ? "warn" : "s1"})"></div></div></div>`;
+  return `<div class="meter"><div class="top2"><span>${esc(label)}</span><span class="muted">${esc(fmt(used))} / ${esc(fmt(total))} · ${f > 0 && f < 0.0001 ? "&lt;0.01" : num(f * 100, f < 0.01 && f > 0 ? 2 : 0)}%</span></div>
+    <div class="bar"><div class="fill" style="width:${Math.max(f > 0 ? 0.5 : 0, Math.min(100, f * 100))}%;background-color:var(--${lvl === "crit" ? "crit" : lvl === "warn" ? "warn" : "s1"})"></div></div></div>`;
 }
-const errBox = (what, part) => part.ok ? "" : `<div class="err"><b>${esc(what)} could not be read.</b>\n${esc(part.error)}</div>`;
+const errBox = (what, part) => part.ok || part.pending ? "" : `<div class="err"><b>${esc(what)} could not be read.</b>\n${esc(part.error)}</div>`;
+
+// ------------------------------------------------------------ live header
+const FEED_NAMES = { server: "Galaxy", web: "Holonet", accounts: "Accounts" };
+let relayLost = false;
+function renderLive() {
+  const el = $("#live");
+  if (!LIVE) {
+    el.innerHTML = `<span class="lampbox snap"><span class="lamp"></span>SNAPSHOT</span><span class="feed">collected ${esc(new Date(D.generated * 1000).toLocaleString())}</span>`;
+    return;
+  }
+  const now = clock();
+  let worst = "live";
+  const chips = Object.entries(FEED_NAMES).map(([k, name]) => {
+    const f = D?.feeds?.[k];
+    if (!f) return "";
+    let lvl = "good", text;
+    if (k === "server") {
+      const age = f.last ? now - f.last : null;
+      if (f.state === "streaming" && age != null && age < f.pulse_every * 4) text = `stream · ${dur(age)}`;
+      else if (f.state === "streaming") { lvl = "warn"; text = `quiet ${dur(age)}`; }
+      else if (f.state === "connecting") { lvl = "pending"; text = "connecting"; }
+      else { lvl = "crit"; text = "lost · retrying"; }
+    } else {
+      if (f.state === "reading") { lvl = "pending"; text = "reading…"; }
+      else if (!f.last) { lvl = "pending"; text = "waiting"; }
+      else { lvl = f.state === "ok" ? "good" : "crit"; text = `${dur(now - f.last)} · next ${dur(Math.max(0, f.last + f.every - now))}`; }
+    }
+    if (lvl === "crit") worst = "stale";
+    if (lvl === "warn" && worst === "live") worst = "stale";
+    return `<span class="feed ${lvl}" title="${esc(f.error || "")}"><span class="ico">${STATUS_ICON[lvl]}</span><b>${name}</b>${esc(text)}</span>`;
+  }).join("");
+  if (relayLost) worst = "lost";
+  const label = { live: "LIVE", stale: "DEGRADED", lost: "RELAY LOST" }[worst];
+  if (!$("#scan-now")) {
+    el.innerHTML = `<span class="lampbox" id="lampbox"><span class="lamp"></span><span id="lamplabel"></span></span><span id="chips" style="display:contents"></span>
+      <button class="scan-now" id="scan-now">Scan now</button>`;
+    $("#scan-now").onclick = async (ev) => {
+      const b = ev.currentTarget;
+      b.disabled = true; b.textContent = "Scanning…";
+      try { await fetch("/scan", { method: "POST" }); } catch (e) { /* the lamp shows it */ }
+      setTimeout(() => { b.disabled = false; b.textContent = "Scan now"; }, 8000);
+    };
+  }
+  $("#lampbox").className = "lampbox " + (worst === "live" ? "" : worst);
+  $("#lamplabel").textContent = label;
+  $("#chips").innerHTML = chips;
+}
+function tickClock() {
+  const now = clock();
+  document.querySelectorAll(".since").forEach((s) => { s.textContent = dur(now - +s.dataset.t) + s.dataset.x; });
+  renderLive();
+}
 
 // ------------------------------------------------------------ render
 function render() {
+  charts = [];
   const app = $("#app");
+  const scrolls = {};
+  app.querySelectorAll(".scroll").forEach((s) => { const w = s.querySelector(".tablewrap"); if (w) scrolls[s.id] = w.scrollTop; });
+  hideTip();
+  prepare();
+
   const week = NOW - 7 * 86400;
   const g = SRV?.services.galaxy, perf = SRV?.perf, jobs = SRV?.services.jobs || [];
   const guard = ACC?.guard;
@@ -321,8 +465,9 @@ function render() {
   const verified = accounts.filter((a) => a.email_verified).length;
   const behind = D.git.ok ? D.git.data.behind : null;
   const release = SRV?.releases.current;
+  const feedSrv = D.feeds?.server;
 
-  // --- status pills
+  // --- status readouts
   const pills = [];
   if (SRV) {
     pills.push(g.ActiveState === "active" ? pill("good", `Galaxy up · ${dur(NOW - g.ActiveEnterTimestamp)}`) : pill("crit", `Galaxy ${g.ActiveState}/${g.SubState}`));
@@ -337,15 +482,17 @@ function render() {
     const dpct = SRV.system.disk_used / SRV.system.disk_total;
     pills.push(pill(dpct < .8 ? "good" : dpct < .9 ? "warn" : "crit", `Disk ${num(dpct * 100)}%`));
     if (SRV.system.reboot_required) pills.push(pill("warn", "Reboot required (updates)"));
-  } else pills.push(pill("crit", "Game server unreachable"));
-  const webOk = D.web.ok && D.web.data.every((c) => c.status >= 200 && c.status < 400);
-  pills.push(pill(webOk ? "good" : "crit", webOk ? `swbfo.com up · ${num(Math.max(...D.web.data.map((c) => c.ms)))} ms` : "swbfo.com problem",
-    D.web.ok ? D.web.data.map((c) => `${c.name}: ${c.status} ${num(c.ms)} ms`).join("\n") : D.web.error));
+  } else pills.push(D.server.pending ? pill("pending", "Awaiting galaxy feed") : pill("crit", "Game server unreachable"));
+  if (D.web.ok) {
+    const webOk = D.web.data.every((c) => c.status >= 200 && c.status < 400);
+    pills.push(pill(webOk ? "good" : "crit", webOk ? `swbfo.com up · ${num(Math.max(...D.web.data.map((c) => c.ms)))} ms` : "swbfo.com problem",
+      D.web.data.map((c) => `${c.name}: ${c.status} ${num(c.ms)} ms`).join("\n")));
+  } else pills.push(D.web.pending ? pill("pending", "Checking swbfo.com") : pill("crit", "swbfo.com problem", D.web.error));
   if (ACC) {
     const stale = !guard || Date.now() - guard.checked > 30 * 60 * 1000;
     pills.push(pill(guard && guard.open && guard.email_open && !stale ? "good" : "crit",
       !guard ? "Usage guard: no data (API closed)" : stale ? "Usage guard stale (API closed)" : guard.open && guard.email_open ? `API open · guard ${ago(guard.checked / 1000, Date.now() / 1000)}` : "API closed: budget spent"));
-  } else pills.push(pill("crit", "Accounts DB unreachable"));
+  } else pills.push(D.accounts.pending ? pill("pending", "Reading accounts (D1)") : pill("crit", "Accounts DB unreachable"));
   if (release) pills.push(pill(behind ? "warn" : "good", behind == null ? `Live ${release.slice(0, 7)}` : behind ? `Live ${release.slice(0, 7)} · ${behind} commit${behind > 1 ? "s" : ""} behind origin/main` : `Live ${release.slice(0, 7)} · up to date`));
 
   // --- KPIs
@@ -356,24 +503,32 @@ function render() {
   const kpis = [
     kpi(SRV ? num(online.length) : "–", "Online now", online.map((s) => esc(s.name)).join(", ") || (SRV ? "nobody" : "")),
     kpi(ACC ? num(accounts.length) : "–", "Accounts", ACC ? `${verified} verified · ${ACC.deleted.length} deleted · ${num(ACC.max_id)} ever made` : ""),
-    kpi(num(chars.filter((c) => c.account).length), "Player characters", `${chars.filter((c) => !c.account).length} test/legacy without account`),
-    kpi(num(pl7.size), "Played last 7 days", `${newChars7} new character${newChars7 === 1 ? "" : "s"}`),
-    kpi(dur(t7), "Play time last 7 days", `${week7.length} sessions`),
+    kpi(SRV ? num(chars.filter((c) => c.account).length) : "–", "Player characters", SRV ? `${chars.filter((c) => !c.account).length} test/legacy without account` : ""),
+    kpi(SRV ? num(pl7.size) : "–", "Played last 7 days", SRV ? `${newChars7} new character${newChars7 === 1 ? "" : "s"}` : ""),
+    kpi(SRV ? dur(t7) : "–", "Play time last 7 days", SRV ? `${week7.length} sessions` : ""),
     kpi(SRV ? num(SRV.db.counts.match_telemetry) : "–", "Battles played", SRV ? `${num(SRV.db.matches.filter((m) => m.ended_at > week).length)} this week` : ""),
-    kpi(SRV ? dur(NOW - g.ActiveEnterTimestamp) : "–", "Galaxy uptime", SRV ? `${SRV.restarts.length} restarts in ${SRV.event_days} days` : ""),
+    kpi(SRV && g.ActiveState === "active" ? since(g.ActiveEnterTimestamp) : "–", "Galaxy uptime", SRV ? `${SRV.restarts.length} restarts in ${SRV.event_days} days` : ""),
     kpi(SRV ? num(SRV.system.cpu_pct, 0) + "%" : "–", "Server CPU", SRV ? `load ${SRV.system.load.map((l) => num(l, 2)).join(" ")} · ${SRV.system.cpus} cores` : ""),
   ];
 
+  const tel = D.telemetry || [];
+  const feedWarn = LIVE && SRV && feedSrv && feedSrv.state !== "streaming"
+    ? `<div class="err warn"><b>Galaxy feed interrupted</b> (${esc(feedSrv.error || feedSrv.state)}); reconnecting. Figures below are from the last full scan, ${esc(ago(feedSrv.last_full, clock()))}.</div>` : "";
+
   app.innerHTML = `
-  <header><h1>SWBFO ops</h1>
-    <span class="muted">collected ${esc(new Date(D.generated * 1000).toLocaleString())}</span>
-    ${D.every ? `<span class="faint">refreshes every ${D.every}s</span>` : `<span class="faint">re-run <code>python -I tools/ops/dashboard.py</code> to refresh</span>`}
-  </header>
-  ${errBox("The game server", D.server)}${errBox("The accounts database (D1)", D.accounts)}${errBox("swbfo.com", D.web)}
+  ${errBox("The game server", D.server)}${feedWarn}${errBox("The accounts database (D1)", D.accounts)}${errBox("swbfo.com", D.web)}
   <div class="pills">${pills.join("")}</div>
   <div class="kpis">${kpis.join("")}</div>
 
-  <h2>Players & logins</h2>
+  ${LIVE ? `<h2><span class="sec">00</span>Live telemetry <em>${D.feeds?.server?.pulse_every ?? 5}-second pulses from the galaxy server, last hour of this session</em></h2>
+  <div class="grid">
+    <div class="card c3"><h3>Server CPU</h3><div class="livestat" id="ls-cpu"></div><div class="chart" id="lc-cpu"></div></div>
+    <div class="card c3"><h3>Tick time</h3><div class="livestat" id="ls-tick"></div><div class="chart" id="lc-tick"></div></div>
+    <div class="card c3"><h3>Network</h3><div class="livestat" id="ls-net"></div><div class="chart" id="lc-net"></div></div>
+    <div class="card c3"><h3>Clients connected</h3><div class="livestat" id="ls-cli"></div><div class="chart" id="lc-cli"></div></div>
+  </div>` : ""}
+
+  <h2><span class="sec">01</span>Personnel <em>Players & logins</em></h2>
   <div class="grid">
     <div class="card c6"><h3>Play time per day <small>hours, last 30 days, accounts' characters</small></h3><div class="chart" id="ch-play"></div></div>
     <div class="card c6"><h3>Characters in game per day <small>distinct, last 30 days</small></h3><div class="chart" id="ch-dau"></div></div>
@@ -383,7 +538,7 @@ function render() {
     <div class="card c5"><h3>Sign-up & email</h3><div id="emails"></div></div>
   </div>
 
-  <h2>Gameplay</h2>
+  <h2><span class="sec">02</span>Battlefront <em>Gameplay</em></h2>
   <div class="grid">
     <div class="card c8"><h3>Recent battles</h3><div id="t-matches"></div></div>
     <div class="card c4"><h3>Battle records <small>players, all time</small></h3><div id="t-mplayers"></div></div>
@@ -391,7 +546,7 @@ function render() {
     <div class="card c6"><h3>Quests <small>most completed</small></h3><div id="t-quests" class="scroll"></div></div>
   </div>
 
-  <h2>Game server</h2>
+  <h2><span class="sec">03</span>Galaxy core <em>Game server</em></h2>
   <div class="grid">
     <div class="card c4"><h3>Average tick <small>ms, 5-minute buckets, last 24 h</small></h3><div class="chart" id="ch-tick"></div></div>
     <div class="card c4"><h3>Worst tick <small>ms per 5 minutes · dashed: 33.3 ms budget</small></h3><div class="chart" id="ch-worst"></div></div>
@@ -405,8 +560,29 @@ function render() {
     <div class="card c6"><h3>Deploys <small>releases on the server</small></h3><div id="t-rel"></div></div>
     <div class="card c6"><h3>Website & API usage <small>caps enforced by the usage guard</small></h3><div id="web"></div></div>
   </div>
-  <footer>Read-only snapshot: D1 via wrangler (${D.accounts.seconds?.toFixed(1)}s), game server over SSH (${D.server.seconds?.toFixed(1)}s, database opened read-only), website (${D.web.seconds?.toFixed(1)}s).
-  This file holds player emails and IPs: keep it local.</footer>`;
+  <footer>${LIVE
+    ? `Live, read-only: game server streamed over SSH (database opened read-only), swbfo.com checked every ${D.feeds.web.every}s, D1 read via wrangler every ${D.feeds.accounts.every}s. Served to this machine only.`
+    : `Read-only snapshot: D1 via wrangler (${D.accounts.seconds?.toFixed(1)}s), game server over SSH (${D.server.seconds?.toFixed(1)}s), website (${D.web.seconds?.toFixed(1)}s). Run <code>python -I tools/ops/dashboard.py</code> for the live view.`}
+  The page holds player emails and IPs: keep it local.</footer>`;
+
+  // --- live telemetry
+  if (LIVE) {
+    const xs = tel.map((p) => p.t), last = tel[tel.length - 1] || {};
+    const span = { x0: xs.length ? Math.max(xs[0], xs[xs.length - 1] - 3600) : 0, seconds: true, height: 130, emptyText: "awaiting telemetry…" };
+    const bigs = (id, main, sub) => { $(id).innerHTML = tel.length ? `<span class="big">${main}</span><span class="muted">${sub}</span>` : `<span class="faint">–</span>`; };
+    bigs("#ls-cpu", num(last.cpu, 0) + "%", `memory ${num((last.mem || 0) * 100, 0)}%`);
+    bigs("#ls-tick", num(last.avg, 2) + " ms", `worst ${num(last.worst, 1)} ms`);
+    bigs("#ls-net", bytes(last.tx) + "/s", `out · ${bytes(last.rx)}/s in`);
+    bigs("#ls-cli", num(last.clients), `snapshots ${num(last.kbs, 1)} KB/s`);
+    lineChart($("#lc-cpu"), xs, [{ name: "CPU", values: tel.map((p) => p.cpu), color: "var(--s1)" }], { ...span, min: 10, yfmt: (v) => num(v, 0) + "%" });
+    const tickS = [{ name: "average", values: tel.map((p) => p.avg), color: "var(--s1)" }, { name: "worst", values: tel.map((p) => p.worst), color: "var(--s2)", width: 1.5 }];
+    $("#lc-tick").insertAdjacentHTML("beforebegin", legend(tickS));
+    lineChart($("#lc-tick"), xs, tickS, { ...span, height: 112, min: 2, target: 1000 / 30, yfmt: (v) => num(v, v < 10 ? 1 : 0) + " ms" });
+    const netS = [{ name: "out", values: tel.map((p) => p.tx / 1024), color: "var(--s1)" }, { name: "in", values: tel.map((p) => p.rx / 1024), color: "var(--s2)", width: 1.5 }];
+    $("#lc-net").insertAdjacentHTML("beforebegin", legend(netS));
+    lineChart($("#lc-net"), xs, netS, { ...span, height: 112, min: 5, yfmt: (v) => num(v, v < 10 ? 1 : 0) + " KB/s" });
+    lineChart($("#lc-cli"), xs, [{ name: "clients", values: tel.map((p) => p.clients), color: "var(--s1)" }], { ...span, int: true, step: true, yfmt: (v) => num(v) });
+  }
 
   // --- players charts
   barChart($("#ch-play"), days30.map((d) => ({ label: dayLabel(d.key), value: d.secs / 3600,
@@ -423,7 +599,7 @@ function render() {
   });
   table($("#t-acc"), [
     { label: "#", get: (r) => r.a.id, num: true },
-    { label: "Display name", get: (r) => r.a.display_name, fmt: (r) => esc(r.a.display_name) + (r.online ? '<span class="tag" style="color:var(--good)">online</span>' : "") + (r.a.role !== "player" ? `<span class="tag">${esc(r.a.role)}</span>` : "") + (r.a.banned_until > NOW ? '<span class="tag" style="color:var(--crit)">banned</span>' : "") },
+    { label: "Display name", get: (r) => r.a.display_name, fmt: (r) => esc(r.a.display_name) + (r.online ? '<span class="tag on">online</span>' : "") + (r.a.role !== "player" ? `<span class="tag">${esc(r.a.role)}</span>` : "") + (r.a.banned_until > NOW ? '<span class="tag bad">banned</span>' : "") },
     { label: "Email", get: (r) => r.a.email },
     { label: "Verified", get: (r) => r.a.email_verified, fmt: (r) => r.a.email_verified ? "yes" : '<span style="color:var(--warn)">! no</span>' },
     { label: "Signed up", get: (r) => r.a.created, fmt: (r) => `${when(r.a.created)} <span class="faint">${ago(r.a.created)}</span>` },
@@ -436,8 +612,8 @@ function render() {
 
   // --- characters table
   table($("#t-chars"), [
-    { label: "Character", get: (c) => c.name, fmt: (c) => esc(c.name) + (c.st.online ? '<span class="tag" style="color:var(--good)">online</span>' : "") + (!c.account ? '<span class="tag">test</span>' : "") },
-    { label: "Account", get: (c) => accById[c.account]?.display_name || (c.account ? "#" + c.account : null), fmt: (c) => c.account ? esc(accById[c.account]?.display_name || "#" + c.account + " (deleted?)") : '<span class="faint">–</span>' },
+    { label: "Character", get: (c) => c.name, fmt: (c) => esc(c.name) + (c.st.online ? '<span class="tag on">online</span>' : "") + (!c.account ? '<span class="tag">test</span>' : "") },
+    { label: "Account", get: (c) => accById[c.account]?.display_name || (c.account ? "#" + c.account : null), fmt: (c) => c.account ? esc(accById[c.account]?.display_name || "#" + c.account + (ACC ? " (deleted?)" : "")) : '<span class="faint">–</span>' },
     { label: "Species", get: (c) => c.species, fmt: (c) => esc(c.species + " " + c.gender) },
     { label: "Location", get: (c) => c.location },
     { label: "XP", get: (c) => c.experience, fmt: (c) => num(c.experience), num: true },
@@ -464,7 +640,7 @@ function render() {
     const ev = {}; ACC.emails.forEach((e) => { ev[e.kind] = (ev[e.kind] || 0) + e.n; });
     const tok = Object.fromEntries(ACC.email_tokens.map((t) => [t.kind, t.n]));
     const signups = perDay(accounts.map((a) => ({ start: a.created, end: a.created, char: a.id })));
-    $("#emails").innerHTML = `<div class="chart" id="ch-signup"></div>
+    $("#emails").innerHTML = `<div class="muted" style="font-size:12px;margin-bottom:4px">Sign-ups per day (still-existing accounts), last 30 days</div><div class="chart" id="ch-signup"></div>
       <dl class="kv" style="margin-top:10px">
         <dt>Emails sent, 31 days</dt><dd>${Object.entries(ev).map(([k, n]) => `${n} ${esc(k)}`).join(", ") || "none"}</dd>
         <dt>Open links</dt><dd>${tok.verify || 0} verify, ${tok.reset || 0} reset</dd>
@@ -472,11 +648,19 @@ function render() {
         <dt>Deleted accounts</dt><dd>${ACC.deleted.map((d) => `#${d.account_id} ${when(d.deleted_at)}`).join(", ") || "none"}</dd>
       </dl>`;
     barChart($("#ch-signup"), signups.map((d) => ({ label: dayLabel(d.key), value: d.joins, tip: `<b>${esc(dayLabel(d.key))}</b><br>${d.joins} sign-up${d.joins === 1 ? "" : "s"}` })),
-      { height: 120, int: true, color: "var(--s3)", yfmt: (v) => num(v) });
-    $("#emails").insertAdjacentHTML("afterbegin", `<div class="muted" style="font-size:12px;margin-bottom:4px">Sign-ups per day (still-existing accounts), last 30 days</div>`);
-  } else $("#emails").innerHTML = `<div class="empty">accounts database unavailable</div>`;
+      { height: 120, int: true, color: "var(--s2)", yfmt: (v) => num(v) });
+  } else $("#emails").innerHTML = `<div class="empty">${D.accounts.pending ? "reading accounts…" : "accounts database unavailable"}</div>`;
 
-  if (!SRV) return;
+  if (SRV) renderServer(g, perf, jobs, guard, release);
+  else ["#t-matches", "#t-mplayers", "#t-prof", "#t-quests", "#galaxy", "#machine", "#jobs", "#t-rel"].forEach((id) => {
+    $(id).innerHTML = `<div class="empty">${D.server.pending ? "awaiting galaxy feed…" : "game server unavailable"}</div>`;
+  });
+  if (!SRV) renderWeb(guard);
+
+  for (const [id, top] of Object.entries(scrolls)) { const w = document.getElementById(id)?.querySelector(".tablewrap"); if (w) w.scrollTop = top; }
+}
+
+function renderServer(g, perf, jobs, guard, release) {
   const db = SRV.db;
 
   // --- gameplay
@@ -510,7 +694,7 @@ function render() {
     { label: "In progress", get: (q) => q.open, num: true },
   ], db.quests, 1, true);
 
-  // --- performance
+  // --- performance, 24 h
   const ps = perf.series, xs = ps.map((b) => b.t + 150);
   lineChart($("#ch-tick"), xs, [{ name: "average tick", values: ps.map((b) => b.avg), color: "var(--s1)" }], { yfmt: (v) => num(v, v < 10 ? 1 : 0) + " ms", min: 2 });
   lineChart($("#ch-worst"), xs, [{ name: "worst tick", values: ps.map((b) => b.worst), color: "var(--s1)", width: 1.5 }], { yfmt: (v) => num(v) + " ms", min: 40, target: 1000 / 30 });
@@ -524,7 +708,7 @@ function render() {
   const sys = SRV.system, lat = perf.latest;
   $("#galaxy").innerHTML = `<dl class="kv">
     <dt>State</dt><dd>${esc(g.ActiveState)} / ${esc(g.SubState)} · PID ${esc(g.MainPID)}</dd>
-    <dt>Started</dt><dd>${when(g.ActiveEnterTimestamp)} <span class="faint">${ago(g.ActiveEnterTimestamp)}</span></dd>
+    <dt>Started</dt><dd>${when(g.ActiveEnterTimestamp)} <span class="faint">${since(g.ActiveEnterTimestamp, " ago")}</span></dd>
     <dt>Crash restarts</dt><dd>${num(g.NRestarts)} <span class="faint">since start</span></dd>
     <dt>Memory</dt><dd>${bytes(g.MemoryCurrent)} <span class="faint">peak ${bytes(g.MemoryPeak)}</span></dd>
     <dt>CPU time</dt><dd>${dur((g.CPUUsageNSec || 0) / 1e9)} <span class="faint">${num(100 * (g.CPUUsageNSec || 0) / 1e9 / Math.max(1, NOW - g.ActiveEnterTimestamp), 1)}% of one core avg</span></dd>
@@ -555,13 +739,15 @@ function render() {
   const subj = D.git.ok ? D.git.data.subjects : {};
   table($("#t-rel"), [
     { label: "Installed", get: (r) => r.time, fmt: (r) => `${when(r.time)} <span class="faint">${ago(r.time)}</span>` },
-    { label: "Commit", get: (r) => r.commit, fmt: (r) => `<code>${esc(r.commit.slice(0, 7))}</code>` + (r.commit === release ? '<span class="tag" style="color:var(--good)">live</span>' : "") },
+    { label: "Commit", get: (r) => r.commit, fmt: (r) => `<code>${esc(r.commit.slice(0, 7))}</code>` + (r.commit === release ? '<span class="tag on">live</span>' : "") },
     { label: "Subject", get: (r) => subj[r.commit] || "", wrap: true, fmt: (r) => esc(subj[r.commit] || "(not in local history)") },
   ], SRV.releases.recent, 0, true);
   const restarts = SRV.restarts.slice(-6).reverse().map((t) => when(t)).join(" · ");
   $("#t-rel").insertAdjacentHTML("beforeend", `<div class="muted" style="margin-top:8px;font-size:12px">Galaxy starts (deploys and restarts): ${restarts}</div>`);
+  renderWeb(guard);
+}
 
-  // --- website & guard
+function renderWeb(guard) {
   let w = "";
   if (D.web.ok) w += `<table><tbody>${D.web.data.map((c) => `<tr><td>${pill(c.status >= 200 && c.status < 400 ? "good" : "crit", c.name)}</td><td class="num">${c.status || "failed"}</td><td class="num">${num(c.ms)} ms</td><td class="num">${c.bytes ? bytes(c.bytes) : ""}</td></tr>`).join("")}</tbody></table>`;
   if (guard) {
@@ -571,11 +757,56 @@ function render() {
       ${meter("D1 storage", guard.usage.storage_bytes, guard.budgets.d1_storage_bytes, bytes)}
       ${meter("Emails, 31 days", guard.usage.emails, guard.budgets.emails)}`;
   }
-  $("#web").innerHTML = w || `<div class="empty">no data</div>`;
+  $("#web").innerHTML = w || `<div class="empty">${D.web.pending ? "checking…" : "no data"}</div>`;
 }
 
-render();
-if (D.every) setTimeout(() => location.reload(), D.every * 1000);
+// ------------------------------------------------------------ starfield (drawn once per resize)
+function stars() {
+  const c = $("#stars"), dpr = devicePixelRatio || 1, W = innerWidth, H = innerHeight;
+  c.width = W * dpr; c.height = H * dpr;
+  const x = c.getContext("2d"); x.scale(dpr, dpr);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0, n = Math.round(W * H / 2600); i < n; i++) {
+    const r = rnd() < 0.93 ? rnd() * 0.8 + 0.2 : rnd() * 1.2 + 0.8, a = rnd() * 0.7 + 0.15, hue = rnd();
+    x.fillStyle = hue < 0.15 ? `rgba(255,214,170,${a})` : hue < 0.35 ? `rgba(170,215,255,${a})` : `rgba(235,240,255,${a})`;
+    x.beginPath(); x.arc(rnd() * W, rnd() * H, r, 0, Math.PI * 2); x.fill();
+  }
+}
+
+// ------------------------------------------------------------ live loop
+let pending = false, renderTimer = null;
+function scheduleRender() {
+  pending = true;
+  if (renderTimer) return;
+  renderTimer = setTimeout(function go() {
+    // Wait while a tooltip is up or text is selected (up to 20 s), so a pulse doesn't snatch it away.
+    const busy = tipUp || String(getSelection()).length > 0;
+    if (busy && (Date.now() - waitingSince) < 20000) { renderTimer = setTimeout(go, 500); return; }
+    renderTimer = null; pending = false; waitingSince = Date.now();
+    render(); renderLive();
+  }, 50);
+}
+let waitingSince = Date.now();
+async function poll() {
+  let version = -1;
+  for (;;) {
+    try {
+      const r = await fetch(`/data.json?after=${version}`, { cache: "no-store" });
+      if (!r.ok) throw new Error(r.status);
+      const d = await r.json();
+      relayLost = false;
+      if (d.version !== version) { version = d.version; D = d; scheduleRender(); }
+    } catch (e) {
+      relayLost = true; renderLive();
+      await new Promise((ok) => setTimeout(ok, 3000));
+    }
+  }
+}
+
+stars();
+if (LIVE) poll(); else { render(); renderLive(); }
+setInterval(tickClock, 1000);
 </script>
 </body>
 </html>
