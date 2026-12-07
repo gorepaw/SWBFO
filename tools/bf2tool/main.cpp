@@ -46,7 +46,7 @@ constexpr const char* usage = R"(usage:
   bf2tool odf <file.lvl> [class]
   bf2tool export-loadout <_lvl_pc dir> <side> <soldier class> -o <loadout.ini> [--items <dir>]
   bf2tool export-weapon <_lvl_pc dir> <side> <weapon class> -o <imported_assets dir>
-  bf2tool export-vehicle <_lvl_pc dir> <side> <vehicle class> -o <out dir>
+  bf2tool export-vehicle <_lvl_pc dir> <side> <vehicle class> -o <out dir> [--map <map>]...
   bf2tool export-map <_lvl_pc dir> <map> -o <out dir> [--mode conquest] [--sky <planet>] [--skip <layer>]...
                      [--death <region>]... [--landing <region>]... [--open <object>]... [--team <post>=<n>]...
                      [--disable <barrier>]... [--drop-boundary <path>]... [--set <object>.<property>=<value>]...
@@ -618,6 +618,20 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
     for (const std::filesystem::path& path : {side_lvl, dir / "ingame.lvl"}) {
         library.add(read_file(path));
     }
+    // --map <map>: a map that places it, whose own level holds what the side
+    // file leaves out (Tatooine's barge turret's tat_skiff01 is only in
+    // tat2.lvl). After the side's: what they hold comes from them.
+    for (size_t i = 5; i + 1 < args.size(); ++i) {
+        if (args[i] == "--map") {
+            const std::string map = lowercase(args[i + 1]);
+            const std::filesystem::path lvl = dir / map.substr(0, 3) / (map + ".lvl");
+            if (std::filesystem::exists(lvl)) {
+                library.add(read_file(lvl));
+            } else {
+                std::cerr << "  no " << lvl.string() << "\n";
+            }
+        }
+    }
     const std::string name = lowercase(args[2]);
     if (library.classes().find(name) == nullptr) {
         throw std::runtime_error(args[2] + " isn't in " + args[1] + ".lvl");
@@ -665,6 +679,14 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
         out << "Label = " << label << "\n";
     }
     const std::string geometry = vehicle.get("GeometryName").value_or(name);
+    // A map turret's yaw node faces where the turret does: Battlefront turns
+    // it to the aim, so its rest turn isn't seen (AssetLibrary::unturn_bone).
+    // A vehicle's gunner turret keeps its own: a tail gun rests facing back.
+    if (kind == "turret") {
+        for (const auto& [hash, value] : vehicle.properties) {
+            if (hash == odf_hash("TurretNodeName") && !value.empty()) library.unturn_bone(geometry, value);
+        }
+    }
     // The driver's seat's values: those before a second Flyer- or
     // WalkerSection (a gunner's seat: the jungle AT-ST's TURRET1 has its own
     // limits and eye). The rest are the whole vehicle's wherever they stand
@@ -733,10 +755,7 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
         // Where it goes: its PilotPosition hardpoint (the pose lifts the
         // rider from there to the seat).
         if (const auto at = vehicle.get("PilotPosition"); at && !pose.empty()) {
-            Skeleton skeleton;
-            if (const UcfbNode* skel = library.skeleton(geometry)) {
-                skeleton = read_skeleton(*skel);
-            }
+            const Skeleton skeleton = library.read_skeleton_of(geometry);
             for (const ModelBone& b : skeleton.bones) {
                 if (lowercase(b.name) == lowercase(first_token(*at))) {
                     const auto p = skeleton.model_transform(b.name).position;

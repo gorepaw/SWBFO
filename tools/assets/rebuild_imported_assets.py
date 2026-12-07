@@ -187,18 +187,26 @@ def plan(bf2, swg, scratch):
     steps.append(Step("maps", "space maps", expand="space_maps"))
 
     # vehicles: the battlefields' lists ("; for <side> <class>, ..."), then the space maps' own
-    veh = set()
+    # Each with the maps that place it (--map: textures its side file leaves out).
+    veh = {}
     for bf in bfs:
-        for ln in open(bf, encoding="utf-8", errors="replace"):
+        lines = open(bf, encoding="utf-8", errors="replace").read().splitlines()
+        maps = {m.group(1) for ln in lines for m in [re.match(r"^Map\s*=.*maps/([a-z0-9_]+)/", ln)] if m}
+        listed = set()
+        for ln in lines:
             m = re.match(r"^;\s*for (.+?)\.\s*(A spawn|$)", ln)
             if m:
-                veh |= {tuple(p.split()) for p in m.group(1).split(",") if len(p.split()) == 2}
+                listed |= {tuple(p.split()) for p in m.group(1).split(",") if len(p.split()) == 2}
             m = re.match(r'^;\s*bf2tool export-vehicle "[^"]+" ([a-z]+) ([a-z0-9_]+) ', ln)
             if m:
-                veh.add((m.group(1), m.group(2)))
-    for side, cls in sorted(veh):
-        steps.append(Step("vehicles", "vehicle " + cls, [tool("bf2tool"), "export-vehicle", bf2, side, cls, "-o",
-                                                         os.path.join(OUT, "vehicles", cls)]))
+                listed.add((m.group(1), m.group(2)))
+        for key in listed:
+            veh.setdefault(key, set()).update(maps)
+    for (side, cls), maps in sorted(veh.items()):
+        argv = [tool("bf2tool"), "export-vehicle", bf2, side, cls, "-o", os.path.join(OUT, "vehicles", cls)]
+        for mp in sorted(maps):
+            argv += ["--map", mp]
+        steps.append(Step("vehicles", "vehicle " + cls, argv))
     steps.append(Step("vehicles", "space vehicles", expand="space_vehicles"))
 
     # swg

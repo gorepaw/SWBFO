@@ -545,6 +545,8 @@ func riding(entity: int) -> Dictionary:
 # hp_active), in the drum behind the gun. A skinned turret's hardpoints are
 # its skeleton's bones, not nodes: Mos Eisley's minigun turrets put their
 # gunner outside the wall, 1.2 m back, while they were only looked for as nodes.
+# A hardpoint can sit below the gun: the barge turrets on Mos Eisley's CP7
+# platform put their gunner's feet on its floor, a metre under the gun.
 func turret_gunner_pos(entity: int, fallback_pos: Vector3, fallback_yaw: float) -> Vector3:
 	for entry: Dictionary in _nodes.values():
 		var v: Dictionary = entry.get("state", {})
@@ -553,9 +555,7 @@ func turret_gunner_pos(entity: int, fallback_pos: Vector3, fallback_yaw: float) 
 			for hp_name: String in ["hp_main_gunner", "hp_active", "hp_active_01"]:
 				var hp: Variant = _hardpoint_position(node, hp_name)
 				if hp != null:
-					var p: Vector3 = hp
-					p.y = maxf(node.global_position.y, p.y)
-					return p
+					return hp
 			var seat: Variant = class_of(int(entry["class"])).get("rider_seat")
 			if seat is Vector3:
 				return node.global_transform * (seat as Vector3)

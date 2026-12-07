@@ -94,6 +94,23 @@ const UcfbNode* AssetLibrary::skeleton(std::string_view model) const {
     return it == skeletons_.end() ? nullptr : it->second;
 }
 
+void AssetLibrary::unturn_bone(std::string_view model, std::string_view bone) {
+    unturned_[lowercase(model)].insert(lowercase(bone));
+}
+
+Skeleton AssetLibrary::read_skeleton_of(std::string_view model) const {
+    Skeleton skeleton;
+    if (const UcfbNode* skel = this->skeleton(model)) {
+        skeleton = read_skeleton(*skel);
+    }
+    if (const auto it = unturned_.find(lowercase(model)); it != unturned_.end()) {
+        for (ModelBone& bone : skeleton.bones) {
+            if (it->second.count(lowercase(bone.name))) bone.rotation = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        }
+    }
+    return skeleton;
+}
+
 const UcfbNode* AssetLibrary::texture(std::string_view name) const {
     const auto it = textures_.find(lowercase(name));
     return it == textures_.end() ? nullptr : it->second;
@@ -183,10 +200,7 @@ std::vector<CollisionTriangle> model_collision(const AssetLibrary& library, std:
     const auto listed = [](const std::optional<std::vector<std::string>>& names, const std::string& name) {
         return std::find(names->begin(), names->end(), name) != names->end();
     };
-    Skeleton skeleton;
-    if (const UcfbNode* skel = library.skeleton(model)) {
-        skeleton = read_skeleton(*skel);
-    }
+    const Skeleton skeleton = library.read_skeleton_of(model);
     const UcfbNode* coll = library.collision_mesh(model);
     const std::optional<CollisionMesh> read = coll ? std::optional(read_collision_mesh(*coll)) : std::nullopt;
     // What the class lists; else the mesh's MASK; else everything.
@@ -286,10 +300,7 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
             break;
         }
     }
-    Skeleton skeleton;
-    if (const UcfbNode* skel = library.skeleton(model.name)) {
-        skeleton = read_skeleton(*skel);
-    }
+    Skeleton skeleton = library.read_skeleton_of(model.name);
 
     ModelExport result;
     swg::Gltf gltf;

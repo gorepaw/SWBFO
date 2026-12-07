@@ -42,6 +42,16 @@ public:
     const UcfbNode* animation_bank(std::string_view name) const;
     const OdfLibrary& classes() const { return classes_; }
 
+    // Leaves a bone's rest turn out of a model's skeleton (its place stays),
+    // for every export after: a map turret's yaw node (TurretNodeName),
+    // which Battlefront turns to the aim itself. Its stored turn is never
+    // seen there: Tatooine's barge turret rests half turned, barrel to the
+    // back and its gunner's hp_active_01 in the air before it.
+    void unturn_bone(std::string_view model, std::string_view bone);
+    // A model's skeleton as read (unturn_bone's bones unturned), or an
+    // empty one if it has none.
+    Skeleton read_skeleton_of(std::string_view model) const;
+
 private:
     void index(const UcfbNode& node);
 
@@ -49,6 +59,7 @@ private:
     std::deque<UcfbNode> roots_;
     std::map<std::string, const UcfbNode*> models_, skeletons_, textures_, meshes_, primitives_, banks_;  // lowercase names
     std::map<std::string, std::string> lod_names_;  // gmod -> its first LOD's model
+    std::map<std::string, std::set<std::string>> unturned_;  // model -> bones, lowercase
     OdfLibrary classes_;
 };
 
