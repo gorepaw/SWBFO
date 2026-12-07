@@ -1,0 +1,88 @@
+"""Writes game/items/deeds.ini: a deed item for every player structure type
+in game/structures/structures.ini that a character places (docs/HOUSING.md,
+Deeds and placement). Civic types are left out: a city puts those up (H8).
+
+Run from the repo root after structures.ini changes:
+
+    python tools/assets/make_deeds.py
+
+structures_test checks every placeable type has its deed.
+"""
+
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+STRUCTURES = ROOT / "game" / "structures" / "structures.ini"
+DEEDS = ROOT / "game" / "items" / "deeds.ini"
+
+KIND_WORD = {
+    "house": "house",
+    "guildhall": "guild hall",
+    "merchant_tent": "merchant tent",
+    "harvester": "harvester",
+    "generator": "generator",
+    "factory": "factory",
+}
+
+
+def sections(text):
+    current = None
+    for raw in text.splitlines():
+        line = raw.split(";", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            if current is not None:
+                yield current
+            current = {"__name__": line[1:-1]}
+            continue
+        if current is not None and "=" in line:
+            key, value = line.split("=", 1)
+            current[key.strip()] = value.strip()
+    if current is not None:
+        yield current
+
+
+def main():
+    out = [
+        "; SWBFO - player structure deeds (docs/HOUSING.md, Deeds and placement)",
+        ";",
+        "; Written by tools/assets/make_deeds.py from game/structures/structures.ini:",
+        "; don't edit by hand. Read with the item catalog (swg_catalog.ini's",
+        "; [include]). Each [item] is a deed (Kind = deed): used, its owner places",
+        "; the structure it names (Deed) on open ground, taking its lots of their 10.",
+        "; Redeeding a standing structure gives the deed back. Civic deeds come with",
+        "; player cities (H8). Architects craft deeds from H6; until then admins",
+        "; hand them out (/deed).",
+        "",
+    ]
+    count = 0
+    for s in sections(STRUCTURES.read_text(encoding="utf-8")):
+        if s["__name__"] != "structure":
+            continue
+        kind = s.get("Kind", "house")
+        if kind not in KIND_WORD:
+            continue
+        lots = int(float(s.get("Lots", "1")))
+        name = s.get("Name", s["Id"])
+        word = KIND_WORD[kind]
+        lot_text = "a lot" if lots == 1 else f"{lots} lots"
+        out += [
+            "[item]",
+            f"Id = deed_{s['Id']}",
+            f"Name = Deed: {name}",
+            f"Description = The deed to a {word} ({name}): used, "
+            f"you choose where it stands on open ground, and it goes up there. It takes {lot_text} of your 10.",
+            "Kind = deed",
+            f"Deed = {s['Id']}",
+            f"SellValue = {25 * lots}",
+            "",
+        ]
+        count += 1
+    DEEDS.write_text("\n".join(out), encoding="utf-8", newline="\n")
+    print(f"{count} deeds -> {DEEDS.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

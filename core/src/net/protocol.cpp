@@ -53,6 +53,8 @@ enum class Type : uint8_t {
     career_ack,
     structure_sync,
     structure_ack,
+    structure_place_request,
+    structure_place_reply,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -1804,20 +1806,53 @@ struct Encoder {
         }
         out.put(uint16_t(types.size()));
         for (const std::string& t : types) out.put_string(t);
+        // Owners likewise (a player owns up to ten).
+        std::vector<std::string> owners;
+        std::vector<uint16_t> owner_of(count);
+        for (size_t i = 0; i < count; ++i) {
+            const auto it = std::find(owners.begin(), owners.end(), m.structures[i].owner);
+            owner_of[i] = uint16_t(it - owners.begin());
+            if (it == owners.end()) owners.push_back(m.structures[i].owner);
+        }
+        out.put(uint16_t(owners.size()));
+        for (const std::string& o : owners) out.put_string(o);
         out.put(uint16_t(count));
         for (size_t i = 0; i < count; ++i) {
             const StructureEntry& e = m.structures[i];
             out.put(e.id);
             out.put(type_of[i]);
+            out.put(owner_of[i]);
             out.put(float(e.position.x));
             out.put(float(e.position.y));
             out.put(float(e.position.z));
             out.put(uint8_t(e.quarter & 3));
+            out.put_string(e.name.substr(0, max_structure_name));
+            out.put(e.state);
+            out.put(e.ready_in);
+            out.put(e.condition);
+            out.put(uint8_t(e.locked));
         }
     }
     void operator()(const StructureAck& m) {
         out.put(uint8_t(Type::structure_ack));
         out.put(m.revision);
+    }
+    void operator()(const StructurePlaceRequest& m) {
+        out.put(uint8_t(Type::structure_place_request));
+        out.put(m.item_id);
+        out.put(float(m.position.x));
+        out.put(float(m.position.y));
+        out.put(float(m.position.z));
+        out.put(uint8_t(m.quarter & 3));
+        out.put(uint8_t(m.check_only));
+        out.put(m.serial);
+    }
+    void operator()(const StructurePlaceReply& m) {
+        out.put(uint8_t(Type::structure_place_reply));
+        out.put(m.serial);
+        out.put(uint8_t(m.ok));
+        out.put(uint8_t(m.placed));
+        out.put_string(m.reason);
     }
     void operator()(const PackedSnapshot& m) {
         out.put(uint8_t(Type::packed_snapshot));
@@ -2689,6 +2724,10 @@ Message decode(std::span<const uint8_t> packet) {
         const size_t type_count = in.get<uint16_t>();
         std::vector<std::string> types;
         for (size_t i = 0; i < type_count; ++i) types.push_back(in.get_string());
+        const size_t owner_count = in.get<uint16_t>();
+        if (owner_count > max_structures_synced) throw PacketError("too many structure owners");
+        std::vector<std::string> owners;
+        for (size_t i = 0; i < owner_count; ++i) owners.push_back(in.get_string());
         const size_t count = in.get<uint16_t>();
         if (count > max_structures_synced) throw PacketError("too many structures");
         m.structures.reserve(count);
@@ -2698,10 +2737,18 @@ Message decode(std::span<const uint8_t> packet) {
             const size_t type = in.get<uint16_t>();
             if (type >= types.size()) throw PacketError("bad structure type");
             e.type = types[type];
+            const size_t owner = in.get<uint16_t>();
+            if (owner >= owners.size()) throw PacketError("bad structure owner");
+            e.owner = owners[owner];
             e.position.x = in.get<float>();
             e.position.y = in.get<float>();
             e.position.z = in.get<float>();
             e.quarter = uint8_t(in.get<uint8_t>() & 3);
+            e.name = in.get_string();
+            e.state = in.get<uint8_t>();
+            e.ready_in = in.get<uint16_t>();
+            e.condition = in.get<uint8_t>();
+            e.locked = in.get<uint8_t>() != 0;
             m.structures.push_back(std::move(e));
         }
         message = std::move(m);
@@ -2710,6 +2757,27 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::structure_ack:
         message = StructureAck{in.get<uint32_t>()};
         break;
+    case Type::structure_place_request: {
+        StructurePlaceRequest m;
+        m.item_id = in.get<uint64_t>();
+        m.position.x = in.get<float>();
+        m.position.y = in.get<float>();
+        m.position.z = in.get<float>();
+        m.quarter = uint8_t(in.get<uint8_t>() & 3);
+        m.check_only = in.get<uint8_t>() != 0;
+        m.serial = in.get<uint16_t>();
+        message = m;
+        break;
+    }
+    case Type::structure_place_reply: {
+        StructurePlaceReply m;
+        m.serial = in.get<uint16_t>();
+        m.ok = in.get<uint8_t>() != 0;
+        m.placed = in.get<uint8_t>() != 0;
+        m.reason = in.get_string();
+        message = std::move(m);
+        break;
+    }
     case Type::bug_report: {
         BugReportSend m;
         m.text = in.get_long_string();

@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 92;
+inline constexpr uint16_t protocol_version = 93;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -992,6 +992,14 @@ struct StructureEntry {
     std::string type;  // StructureType::id
     Vec3 position;
     uint8_t quarter = 0;  // quarter turns (structure_yaw)
+    // H2: whose, its sign, where it is in its life, and its doors for the
+    // player this goes to.
+    std::string owner;  // the owner's name ("" for an admin's)
+    std::string name;   // its sign's ("" for its type's name)
+    uint8_t state = 1;  // StructureState
+    uint16_t ready_in = 0;  // building: seconds until it stands
+    uint8_t condition = 100;  // percent
+    bool locked = false;  // its doors are shut to this player (docs/HOUSING.md, Locked doors)
 
     friend bool operator==(const StructureEntry&, const StructureEntry&) = default;
 };
@@ -1001,11 +1009,40 @@ struct StructureSync {
 
     friend bool operator==(const StructureSync&, const StructureSync&) = default;
 };
-inline constexpr size_t max_structures_synced = 3000;  // about 70 KB: one message's most
+// One message's most (about 70 KB at worst: every owner different, every
+// sign named in full). A planet holds no more (PlacementRules::per_planet)
+// until structures are sent by range.
+inline constexpr size_t max_structures_synced = 1000;
+inline constexpr size_t max_structure_name = 24;  // a sign's most characters
 
 // Client -> server: acknowledges StructureSync `revision`.
 struct StructureAck {
     uint32_t revision = 0;
+};
+
+// Client -> server: put up the structure an owned deed names at `position`,
+// turned `quarter` quarter turns; or, with check_only, only ask whether it
+// could stand there (a placement ghost's green or red). Answered with
+// StructurePlaceReply, the same serial.
+struct StructurePlaceRequest {
+    uint64_t item_id = 0;
+    Vec3 position;
+    uint8_t quarter = 0;
+    bool check_only = false;
+    uint16_t serial = 0;
+
+    friend bool operator==(const StructurePlaceRequest&, const StructurePlaceRequest&) = default;
+};
+
+// Server -> client: a StructurePlaceRequest's answer: ok, or why not ("too
+// close to Anchorhead"); placed when it went up.
+struct StructurePlaceReply {
+    uint16_t serial = 0;
+    bool ok = false;
+    bool placed = false;
+    std::string reason;
+
+    friend bool operator==(const StructurePlaceReply&, const StructurePlaceReply&) = default;
 };
 
 struct PackedSnapshot {
@@ -1021,7 +1058,7 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              CraftingAck, GatherRequest, CraftRequest, ServiceRequest, SpecialistRequest,
                              SpecialistSync, SpecialistAck, PackedSnapshot, ChatSend, ChatSync, ChatAck, SabaccSync,
                              SabaccAck, BugReportSend, CareerSync, CareerAck,
-                             StructureSync, StructureAck>;
+                             StructureSync, StructureAck, StructurePlaceRequest, StructurePlaceReply>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

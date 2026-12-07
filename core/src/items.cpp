@@ -637,6 +637,7 @@ std::optional<ItemKind> item_kind_from_name(std::string_view name) {
     if (name == "sabacc_card") return ItemKind::sabacc_card;
     if (name == "jewelry") return ItemKind::jewelry;
     if (name == "instrument") return ItemKind::instrument;
+    if (name == "deed") return ItemKind::deed;
     return std::nullopt;
 }
 
@@ -656,6 +657,7 @@ std::string_view item_kind_name(ItemKind k) {
     case ItemKind::sabacc_card: return "sabacc_card";
     case ItemKind::jewelry: return "jewelry";
     case ItemKind::instrument: return "instrument";
+    case ItemKind::deed: return "deed";
     }
     return "weapon";
 }
@@ -1010,6 +1012,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             else if (def.kind == ItemKind::vehicle) default_slot = "vehicle";
             else if (def.kind == ItemKind::sabacc_card) default_slot = "sabacc";
             else if (def.kind == ItemKind::instrument) default_slot = "instrument";
+            else if (def.kind == ItemKind::deed) default_slot = "deed";
             else if (def.kind == ItemKind::ammo) {
                 if (def.ammo_class == AmmoClass::none) def.ammo_class = AmmoClass::standard;
                 default_slot = def.ammo_class == AmmoClass::heavy ? "ammo_heavy" : "ammo_standard";
@@ -1161,6 +1164,10 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             def.audience_radius = std::clamp(s.number("AudienceRadius", 0.0), 0.0, 20.0);
             def.inspire_mult = std::clamp(s.number("InspireMult", 1.0), 0.5, 2.0);
             def.tips_mult = std::clamp(s.number("TipsMult", 1.0), 0.5, 3.0);
+        }
+        if (def.kind == ItemKind::deed) {
+            def.deed = s.get("Deed").value_or("");
+            if (def.deed.empty()) throw std::runtime_error(where + " (" + def.id + "): a deed needs Deed = a structure type");
         }
         // What drops from foes: an instrument, or a boss's jewelry.
         if (def.kind == ItemKind::instrument || def.kind == ItemKind::jewelry) {

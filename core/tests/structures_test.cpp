@@ -15,7 +15,10 @@
 #include "swbfo/core/client.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/ini.h"
+#include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
+#include "swbfo/core/net/protocol.h"
+#include "swbfo/core/persistence.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/structures.h"
 #include "swbfo/core/world.h"
@@ -249,6 +252,212 @@ void test_through_a_server() {
     CHECK(near(client_ground.height_at(-100, 93), 9.3, 1e-4));
 }
 
+void test_wire() {
+    net::StructureSync sync;
+    sync.revision = 9;
+    net::StructureEntry a{.id = 3, .type = "hut", .position = {-1.5, 2, 3.25}, .quarter = 2, .owner = "Padme",
+                          .name = "Lake Retreat", .state = 0, .ready_in = 41, .condition = 87, .locked = true};
+    net::StructureEntry b = a;
+    b.id = 4, b.type = "tent", b.name = std::string(40, 'x'), b.locked = false;
+    net::StructureEntry c = a;
+    c.id = 5, c.owner = "", c.name = "";
+    sync.structures = {a, b, c};
+    const auto back = std::get<net::StructureSync>(net::decode(net::encode(sync)));
+    b.name.resize(net::max_structure_name);  // a sign's most
+    CHECK(back.revision == 9 && back.structures.size() == 3);
+    CHECK(back.structures[0] == a && back.structures[1] == b && back.structures[2] == c);
+    const net::StructurePlaceRequest request{77, {-10.5, 0, 20.25}, 3, true, 12};
+    CHECK(std::get<net::StructurePlaceRequest>(net::decode(net::encode(request))) == request);
+    const net::StructurePlaceReply reply{12, false, false, "too close to Anchorhead"};
+    CHECK(std::get<net::StructurePlaceReply>(net::decode(net::encode(reply))) == reply);
+}
+
+void test_rules() {
+    const Heightfield ground = flat(5);
+    const World world(ground);
+    StructureBook book;
+    book.add(hut_type());
+    const StructureType& hut = book.types()[0];
+    const auto at = [](double x, double z, int quarter = 0) { return Placement{{x, 5, z}, structure_yaw(quarter)}; };
+    std::vector<PlacedStructure> placed;
+    CHECK(check_placement(book, hut, at(-128, 128), world, placed, {}).empty());
+    // The edge (50 m kept): x runs 0 to -256, z 0 to 256.
+    CHECK(check_placement(book, hut, at(-30, 128), world, placed, {}) == "too near the edge of the world");
+    CHECK(check_placement(book, hut, at(-128, 240), world, placed, {}) == "too near the edge of the world");
+    // A town's keepout, by the nearest point of its ground.
+    const std::vector<PlacementKeepout> town{{"Anchorhead", {-128, 0, 60}, 60}};
+    CHECK(check_placement(book, hut, at(-128, 123), world, placed, town) == "too close to Anchorhead");
+    CHECK(check_placement(book, hut, at(-128, 125), world, placed, town).empty());
+    // Another structure: 8 m between their ground.
+    PlacedStructure other;
+    other.id = 7, other.type = 0, other.placement = at(-128, 128), other.name = "Ahsoka's Hut";
+    placed.push_back(other);
+    CHECK(check_placement(book, hut, at(-128, 143), world, placed, {}) == "too close to Ahsoka's Hut");
+    CHECK(check_placement(book, hut, at(-128, 145), world, placed, {}).empty());
+    // Caps: a full square, a full planet.
+    PlacementRules rules;
+    rules.per_cell = 1;
+    CHECK(check_placement(book, hut, at(-128, 160), world, placed, {}, rules) == "this area holds no more structures");
+    rules = {}, rules.per_planet = 1;
+    CHECK(check_placement(book, hut, at(-128, 160), world, placed, {}, rules) == "this planet holds no more structures");
+    // Steep ground: 0.5 m a meter across 8 m is 4 m, past the 3 the ground flattens.
+    std::vector<float> steep(129 * 129);
+    for (int row = 0; row < 129; ++row) {
+        for (int column = 0; column < 129; ++column) steep[size_t(row) * 129 + size_t(column)] = float(row * 1.0);
+    }
+    const Heightfield hill(129, 2, 0, 0, std::move(steep));
+    const World hill_world(hill);
+    CHECK(check_placement(book, hut, at(-128, 128), hill_world, {}, {}) == "too steep");
+    // Water standing over the ground.
+    Heightfield wet = flat(5);
+    WaterTable lake;
+    lake.height = 6;
+    lake.outline = {{-140, 100}, {-120, 100}, {-120, 140}, {-140, 140}};
+    lake.min_x = -140, lake.max_x = -120, lake.min_z = 100, lake.max_z = 140;
+    wet.set_water({lake});
+    const World wet_world(wet);
+    CHECK(check_placement(book, hut, at(-128, 128), wet_world, {}, {}) == "water");
+    // Lots: a character's own, civic ones taking none.
+    StructureType hall = hut_type();
+    hall.id = "hall", hall.kind = StructureKind::civic, hall.lots = 5;
+    book.add(hall);
+    StructureType big = hut_type();
+    big.id = "big", big.lots = 5;
+    book.add(big);
+    std::vector<PlacedStructure> mine(3);
+    mine[0].type = 0, mine[0].owner = 4;  // 1 lot
+    mine[1].type = 1, mine[1].owner = 4;  // civic
+    mine[2].type = 2, mine[2].owner = 4;  // 5 lots
+    PlacedStructure theirs;
+    theirs.type = 2, theirs.owner = 9;
+    mine.push_back(theirs);
+    CHECK(lots_used(book, mine, 4) == 6 && lots_used(book, mine, 9) == 5 && lots_used(book, mine, 0) == 0);
+}
+
+// A player's deed: checked, placed, built, saved, brought back by a new
+// server on the same store, and packed up with the deed back.
+void test_deeds() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini")) return;
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    const ItemDef* deed_def = catalog.find("deed_house_generic_small_1");
+    CHECK(deed_def != nullptr && deed_def->kind == ItemKind::deed && deed_def->deed == "house_generic_small_1");
+    if (deed_def == nullptr) return;
+    // The real one's id, a hut's ground: 2 lots, built in 45 s.
+    StructureType house = hut_type();
+    house.id = "house_generic_small_1";
+    house.name = "Small House";
+    house.lots = 2;
+    house.build_seconds = 45;
+    auto book = std::make_shared<StructureBook>();
+    book->add(house);
+    const Heightfield server_ground = flat(5), client_ground = flat(5);
+    const World server_world(server_ground), client_world(client_ground);
+    MemoryCharacterStore store;
+    int64_t clock = 1'000'000;
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link(hub, {1, 1});
+    net::LoopbackLink a_link(hub, {2, 1});
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.planet = "Tatooine";
+    config.spawn = {-128, 5, 100};
+    auto server = std::make_unique<GameServer>(server_link, server_world, config, &store);
+    server->set_unix_clock([&] { return clock; });
+    server->set_structure_book(book);
+    server->set_towns({{"anchorhead", "Anchorhead", {-128, 0, -260}, 20}});  // kept clear to z 60
+    GameClient a(a_link, client_world, ClientConfig{.server = {1, 1}, .name = "Padme", .structures = book});
+    std::vector<ChatLine> seen;
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            a.update(now);
+            server->update(now);
+            for (ChatLine& l : a.take_chat()) seen.push_back(std::move(l));
+        }
+    };
+    const auto deed_id = [&]() -> uint64_t {
+        for (const ItemInstance& i : a.items()) {
+            if (i.def_id == "deed_house_generic_small_1") return i.id;
+        }
+        return 0;
+    };
+    const auto ask = [&](uint64_t item, Vec3 at, bool check_only) {
+        const uint16_t serial = a.place_structure(item, at, 0, check_only);
+        std::optional<net::StructurePlaceReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = a.take_place_reply();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::StructurePlaceReply{});
+    };
+    run(1.0);
+    CHECK(a.status() == GameClient::Status::connected);
+    // No accounts: everyone's an admin, who may hand out deeds.
+    a.send_chat("/deed house_generic_small_1");
+    run(1.0);
+    const uint64_t deed = deed_id();
+    CHECK(deed != 0);
+    // Too far from her, too close to Anchorhead, then fine; asking spends nothing.
+    CHECK(ask(deed, {-128, 0, 200}, true).reason == "too far from you");
+    CHECK(ask(deed, {-128, 0, 62}, true).reason == "too close to Anchorhead");
+    const net::StructurePlaceReply check = ask(deed, {-128, 0, 130}, true);
+    CHECK(check.ok && !check.placed && check.reason.empty() && server->structures().empty() && deed_id() == deed);
+    // Placed: the deed spent, a construction site hers, saved.
+    const net::StructurePlaceReply placed = ask(deed, {-128, 0, 130}, false);
+    CHECK(placed.ok && placed.placed);
+    run(0.5);
+    CHECK(server->structures().size() == 1 && deed_id() == 0);
+    if (server->structures().size() != 1) return;
+    const PlacedStructure s = server->structures()[0];
+    CHECK(s.owner == a.character_id() && s.owner_name == "Padme" && s.state == StructureState::building);
+    CHECK(s.deed == "deed_house_generic_small_1" && s.ready_at == clock + 45);
+    CHECK(store.structures()->list_owned(a.character_id()).size() == 1);
+    CHECK(a.structures().structures.size() == 1 && a.structures().structures[0].owner == "Padme" &&
+          a.structures().structures[0].state == uint8_t(StructureState::building) &&
+          a.structures().structures[0].ready_in == 45 && !a.structures().structures[0].locked);
+    CHECK(client_world.structure_count() == 1);
+    // Built 45 s on.
+    clock += 46;
+    run(1.5);
+    CHECK(server->structures()[0].state == StructureState::standing);
+    CHECK(a.structures().structures[0].state == uint8_t(StructureState::standing));
+    CHECK(store.structures()->list_structures("Tatooine")[0].placed.state == StructureState::standing);
+    // Her lots: 2 of 10 used; four more houses fit, a fifth doesn't.
+    for (int i = 0; i < 5; ++i) a.send_chat("/deed house_generic_small_1");
+    run(1.0);
+    for (int i = 0; i < 5; ++i) {
+        constexpr double xs[] = {-108, -88, -148, -168, -128};
+        const net::StructurePlaceReply r = ask(deed_id(), {xs[i], 0, i == 4 ? 150.0 : 130.0}, false);
+        if (i < 4) {
+            if (!r.placed) std::printf("house %d: %s\n", i, r.reason.c_str());
+            CHECK(r.placed);
+        } else {
+            CHECK(!r.ok && r.reason == "it takes 2 lots; you have 0 of 10 left");
+        }
+        run(0.3);
+    }
+    CHECK(server->structures().size() == 5);
+    // A new server on the same store: they're back where they stood.
+    a.disconnect();
+    run(0.5);
+    server.reset();
+    net::LoopbackLink server_link2(hub, {1, 2});
+    GameServer again(server_link2, server_world, config, &store);
+    again.set_structure_book(book);
+    CHECK(again.structures().size() == 5);
+    if (again.structures().empty()) return;
+    CHECK(again.structures()[0].owner_name == "Padme" && again.structures()[0].state == StructureState::standing);
+    CHECK(near(again.structures()[0].placement.position.z, 130, 1e-4));
+    // Taken away by an admin: packed up, the deed back in her inventory.
+    const size_t before = store.list_items(s.owner).size();
+    CHECK(again.remove_structure(again.structures()[0].id));
+    CHECK(again.structures().size() == 4 && store.structures()->list_owned(s.owner).size() == 4);
+    const auto items = store.list_items(s.owner);
+    CHECK(items.size() == before + 1 && items.back().def_id == "deed_house_generic_small_1");
+}
+
 void test_real_data() {
     // The real structures and their export, when they've been exported
     // (tools/assets/rebuild_imported_assets.py; tests run from the repo root).
@@ -258,6 +467,18 @@ void test_real_data() {
     StructureBook book;
     book.load(ini, std::filesystem::exists(exported) ? exported : std::filesystem::path());
     CHECK(book.types().size() >= 100);
+    // Every structure a character places has its deed (tools/assets/make_deeds.py).
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    for (const StructureType& t : book.types()) {
+        const ItemDef* deed = catalog.find("deed_" + t.id);
+        if (t.kind == StructureKind::civic) {
+            CHECK(deed == nullptr);
+            continue;
+        }
+        if (deed == nullptr || deed->deed != t.id) std::printf("no deed: %s\n", t.id.c_str());
+        CHECK(deed != nullptr && deed->kind == ItemKind::deed && deed->deed == t.id);
+    }
     if (!std::filesystem::exists(exported)) return;
     for (const StructureType& t : book.types()) {
         if (!t.exported) std::printf("not exported: %s\n", t.id.c_str());
@@ -275,6 +496,9 @@ int main() {
     test_patches();
     test_world();
     test_through_a_server();
+    test_wire();
+    test_rules();
+    test_deeds();
     test_real_data();
     return swbfo::test::finish("structures_test");
 }

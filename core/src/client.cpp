@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <tuple>
 #include <utility>
 
 #include "swbfo/core/net/bytes.h"
@@ -143,6 +144,20 @@ bool GameClient::send_bug_report(const std::string& text, const std::string& con
 
 std::vector<ChatLine> GameClient::take_chat() {
     return std::exchange(chat_, {});
+}
+
+uint16_t GameClient::place_structure(uint64_t item_id, Vec3 at, int quarter, bool check_only) {
+    if (status_ != Status::connected) return 0;
+    if (++place_serial_ == 0) ++place_serial_;
+    link_.send(config_.server, net::encode(net::StructurePlaceRequest{item_id, at, uint8_t(((quarter % 4) + 4) % 4),
+                                                                      check_only, place_serial_}));
+    return place_serial_;
+}
+
+std::optional<net::StructurePlaceReply> GameClient::take_place_reply() { return std::exchange(place_reply_, {}); }
+
+double GameClient::structures_age() const {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - structures_at_).count();
 }
 
 void GameClient::use_item(uint64_t item_id) {
@@ -549,11 +564,27 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         }
         return;
     }
+    if (const auto* reply = std::get_if<net::StructurePlaceReply>(&message)) {
+        // Only the newest request's answer counts (a ghost asks as it moves).
+        if (reply->serial == place_serial_) place_reply_ = *reply;
+        return;
+    }
     if (const auto* sync = std::get_if<net::StructureSync>(&message)) {
         if (status_ == Status::connected) {
             if (sync->revision > structures_.revision) {
+                // Their walls and ground again only when one came, went or
+                // moved (not when one's finished or its doors change).
+                const auto ground_of = [](const net::StructureSync& s) {
+                    std::vector<std::tuple<uint64_t, std::string, double, double, double, int>> out;
+                    for (const net::StructureEntry& e : s.structures) {
+                        out.emplace_back(e.id, e.type, e.position.x, e.position.y, e.position.z, e.quarter);
+                    }
+                    return out;
+                };
+                const bool moved = structures_.revision == 0 || ground_of(*sync) != ground_of(structures_);
                 structures_ = *sync;
-                if (config_.structures) {
+                structures_at_ = std::chrono::steady_clock::now();
+                if (config_.structures && moved) {
                     std::vector<PlacedStructure> placed;
                     placed.reserve(structures_.structures.size());
                     for (const net::StructureEntry& e : structures_.structures) {

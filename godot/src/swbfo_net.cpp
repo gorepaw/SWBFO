@@ -786,9 +786,54 @@ godot::Array SwbfoClient::get_structures() const {
         d["yaw"] = core::structure_yaw(e.quarter);
         const core::StructureType* type = structures_ ? structures_->find(e.type) : nullptr;
         d["clear_radius"] = type != nullptr ? type->clear_radius : 0.0;
+        d["type_name"] = godot::String::utf8(type != nullptr ? type->name.c_str() : e.type.c_str());
+        d["owner"] = godot::String::utf8(e.owner.c_str());
+        d["name"] = godot::String::utf8(e.name.c_str());
+        d["state"] = godot::String::utf8(
+            std::string(core::structure_state_name(core::StructureState(std::min<int>(e.state, 2)))).c_str());
+        // Building: seconds still to go, counted down since it came.
+        d["ready_in"] = std::max(0.0, double(e.ready_in) - client()->structures_age());
+        d["condition"] = int64_t(e.condition);
+        d["locked"] = e.locked;
         out.append(d);
     }
     return out;
+}
+
+godot::Dictionary SwbfoClient::get_structure_type(const godot::String& type_id) const {
+    godot::Dictionary d;
+    const core::StructureType* t = structures_ ? structures_->find(to_std(type_id)) : nullptr;
+    if (t == nullptr) return d;
+    d["id"] = godot::String::utf8(t->id.c_str());
+    d["name"] = godot::String::utf8(t->name.c_str());
+    d["kind"] = godot::String::utf8(std::string(core::structure_kind_name(t->kind)).c_str());
+    d["lots"] = int64_t(t->lots);
+    d["build_seconds"] = t->build_seconds;
+    d["exported"] = t->exported;
+    // Its ground in its own space (facing +Z), and its height.
+    d["min_x"] = t->min_x;
+    d["min_z"] = t->min_z;
+    d["max_x"] = t->max_x;
+    d["max_z"] = t->max_z;
+    d["top"] = t->top;
+    return d;
+}
+
+int64_t SwbfoClient::place_structure(int64_t item_id, const godot::Vector3& at, int64_t quarter, bool check_only) {
+    if (!client()) return 0;
+    return client()->place_structure(uint64_t(item_id), {at.x, at.y, at.z}, int(quarter), check_only);
+}
+
+godot::Dictionary SwbfoClient::take_place_reply() {
+    godot::Dictionary d;
+    if (!client()) return d;
+    if (const auto reply = client()->take_place_reply()) {
+        d["serial"] = int64_t(reply->serial);
+        d["ok"] = reply->ok;
+        d["placed"] = reply->placed;
+        d["reason"] = godot::String::utf8(reply->reason.c_str());
+    }
+    return d;
 }
 
 int64_t SwbfoClient::get_structure_revision() const {
@@ -2567,6 +2612,10 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_structures", "structures_ini", "export_dir"), &SwbfoClient::set_structures);
     ClassDB::bind_method(D_METHOD("get_structures"), &SwbfoClient::get_structures);
     ClassDB::bind_method(D_METHOD("get_structure_revision"), &SwbfoClient::get_structure_revision);
+    ClassDB::bind_method(D_METHOD("get_structure_type", "type_id"), &SwbfoClient::get_structure_type);
+    ClassDB::bind_method(D_METHOD("place_structure", "item_id", "at", "quarter", "check_only"),
+                         &SwbfoClient::place_structure);
+    ClassDB::bind_method(D_METHOD("take_place_reply"), &SwbfoClient::take_place_reply);
     ClassDB::bind_method(D_METHOD("get_terrain_patches"), &SwbfoClient::get_terrain_patches);
     ClassDB::bind_method(D_METHOD("get_bank"), &SwbfoClient::get_bank);
     ClassDB::bind_method(D_METHOD("service", "action", "id", "amount", "item_id"), &SwbfoClient::service);

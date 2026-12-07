@@ -220,8 +220,21 @@ public:
     // The structures standing, as the server sent them: [{id, type, position,
     // yaw, clear_radius}] (yaw in radians, about +Y; clear_radius: the trees
     // and rocks gone around it), and a number that changes when they do.
+    // H2 adds type_name, owner, name (its sign's), state ("building",
+    // "standing", "condemned"), ready_in (seconds left building), condition
+    // (percent) and locked (its doors shut to us).
     godot::Array get_structures() const;
     int64_t get_structure_revision() const;
+    // A structure type: {id, name, kind, lots, build_seconds, exported,
+    // min_x, min_z, max_x, max_z, top} (its ground in its own space, facing
+    // +Z); {} if unknown.
+    godot::Dictionary get_structure_type(const godot::String& type_id) const;
+    // A deed used (docs/HOUSING.md): put up its structure at `at`, turned
+    // `quarter` quarter turns, or (check_only) ask whether it could stand
+    // there. Returns the request's serial; take_place_reply gives the
+    // newest one's answer once: {serial, ok, placed, reason}, or {}.
+    int64_t place_structure(int64_t item_id, const godot::Vector3& at, int64_t quarter, bool check_only);
+    godot::Dictionary take_place_reply();
     // Their flattened ground, for SwbfoTerrain.set_patches: [{x, z, yaw,
     // min_x, min_z, max_x, max_z, feather, feather_kind, height}].
     godot::Array get_terrain_patches() const;

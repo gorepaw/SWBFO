@@ -12,7 +12,7 @@ namespace swbfo::core {
 // CharacterStore in a SQLite database file, created if missing. Lives in its
 // own library (swbfo_sqlite_store) so core/ itself doesn't depend on SQLite; a
 // Postgres store would sit beside it. Not thread-safe: one per thread.
-class SqliteCharacterStore : public CharacterStore {
+class SqliteCharacterStore : public CharacterStore, public StructureStore {
 public:
     explicit SqliteCharacterStore(const std::filesystem::path& path);
     ~SqliteCharacterStore() override;
@@ -54,6 +54,14 @@ public:
     std::vector<BugReport> list_bugs(size_t limit) override;
     int64_t clear_bugs() override;
 
+    // Player structures (docs/HOUSING.md), in the same database.
+    StructureStore* structures() override { return this; }
+    std::vector<StructureRecord> list_structures(const std::string& planet) override;
+    std::vector<StructureRecord> list_owned(PersistentId owner) override;
+    StructureRecord create_structure(const StructureRecord& record) override;
+    void save_structure(const StructureRecord& record) override;
+    bool remove_structure(PersistentId id) override;
+
     // The schema version this build writes (PRAGMA user_version).
     // 11: profession experience times 8, for the 8x curve (2026-11-28):
     // everyone keeps the levels they had.
@@ -62,6 +70,8 @@ public:
 private:
     void close();
     void exec(const char* sql);
+    std::vector<StructureRecord> list_where(const char* where, const std::string& text, int64_t number);
+    void save_permissions(const StructureRecord& record);
     std::optional<CharacterRecord> find_one(sqlite3_stmt* statement);
     static CharacterRecord read_row(sqlite3_stmt* statement);
 

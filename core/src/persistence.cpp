@@ -277,4 +277,33 @@ int64_t MemoryCharacterStore::clear_bugs() {
     return int64_t(std::exchange(bugs_, {}).size());
 }
 
+std::vector<StructureRecord> MemoryStructureStore::list_structures(const std::string& planet) {
+    std::vector<StructureRecord> out;
+    for (const auto& [id, r] : structures_) {
+        if (r.planet == planet) out.push_back(r);
+    }
+    return out;
+}
+
+std::vector<StructureRecord> MemoryStructureStore::list_owned(PersistentId owner) {
+    std::vector<StructureRecord> out;
+    for (const auto& [id, r] : structures_) {
+        if (r.placed.owner == owner) out.push_back(r);
+    }
+    return out;
+}
+
+StructureRecord MemoryStructureStore::create_structure(const StructureRecord& record) {
+    StructureRecord saved = record;
+    saved.placed.id = next_id_++;
+    structures_[saved.placed.id] = saved;
+    return saved;
+}
+
+void MemoryStructureStore::save_structure(const StructureRecord& record) {
+    if (structures_.contains(record.placed.id)) structures_[record.placed.id] = record;
+}
+
+bool MemoryStructureStore::remove_structure(PersistentId id) { return structures_.erase(id) > 0; }
+
 } // namespace swbfo::core

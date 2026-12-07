@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: plan (2026-12-06). Nothing here is built yet.** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-06): H0 and H1 done, H2 under way; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -485,6 +485,17 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
   - **Client:** `rendering/structures_view.gd` draws each structure through `SwgCity.add_objects` (its doors and rooms work like the town's), rebuilds the terrain chunks under it, and clears flora in its circle.
   - **Tests:** `structures_test`; `game/tests/structures_live_test.gd`, which places a Tatooine house in the desert by Mos Eisley.
   - Placed structures aren't saved yet: `StructureStore` is H2.
+- **H2 part 1 done: deeds, placement, the store.**
+  - **Deeds:** item kind `deed` (`Deed = <structure id>`). `game/items/deeds.ini` has one for each of the 54 types a character places (civic deeds come with cities, H8). It's written by `tools/assets/make_deeds.py`, and `structures_test` checks it's complete. Admins hand them out with `/deed <type>` until Architects craft them (H6).
+  - **Placement:** `check_placement` (pure, `structures.cpp`) checks the planet's edge (50 m), water, cut ground, steepness (3 m across the ground), keepouts (each town's radius + 300 m; lairs, camps and travel points + 150 m), 8 m to another structure, 60 to a 1 km square, and a building under its middle. The server adds the owner's lots (10, counted over every planet), 64 m reach, and alive, not in a battle. Roads aren't checked: the bake has no road map yet.
+  - **Protocol 93:** `StructurePlaceRequest` (check only, or place) and `StructurePlaceReply`. `StructureEntry` gains its owner (sent as a table), sign name (24 characters at most), state, seconds left building, condition and `locked`.
+  - **Store:** `StructureStore` (`persistence.h`; memory, and SQLite tables `structures` and `structure_permissions` beside the versioned ones). A planet's structures come back when its server starts. An admin's structures are saved too (nobody's: no lots, no upkeep).
+  - **Construction:** a deed's structure stands as its construction site (`<type>_construction`, exported in H0) for its type's BuildSeconds, by the clock. The finished building's walls stand from the start.
+  - **Pack-up:** `/unplace` on an owned structure gives its deed back (same grade) to the owner's inventory, online or not.
+  - **Client:** the inventory has a Deeds tab with Place. `ui/placement_mode.gd` stands a see-through ghost of the outside in front of the player, its ground green or red with the server's reason over it, re-checked 4 times a second as it moves. R turns it, the wheel moves it nearer or farther, click places, Escape or right-click cancels. `structures_view.gd` draws the site, then the building.
+  - **Cap:** one `StructureSync` carries a whole planet, so a planet holds 1,000 structures (`max_structures_synced`, `PlacementRules::per_planet`) until structures are sent by range (`StructureList`, 3 km).
+  - **Tests:** `structures_test` (rules, lots, the wire, a deed placed, built, saved, brought back by a new server, packed up); `game/tests/structures_deed_test.gd` (the live flow by Mos Eisley).
+  - **Next in H2:** the structure terminal (rename, public or private, the Entry, Ban and Admin lists, transfer, residence), locked doorways, then maintenance, condition, condemned, the 90-day pack-up, redeed and `swbfo_server --structures`.
 
 | Phase | Builds | Done when |
 |---|---|---|

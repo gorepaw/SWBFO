@@ -201,6 +201,9 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
         }
         out["offers"] = offers;
     }
+    if (d.kind == core::ItemKind::deed) {
+        out["deed"] = godot::String::utf8(d.deed.c_str());  // the structure type it puts up
+    }
     if (d.kind == core::ItemKind::instrument) {
         // An instrument: the clip it's played with, whether it stands on the
         // floor, and what it adds to a performance (items.h).

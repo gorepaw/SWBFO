@@ -89,11 +89,43 @@ private:
 std::shared_ptr<const StructureBook> shared_structure_book(const std::filesystem::path& structures_ini,
                                                            const std::filesystem::path& export_dir);
 
+// Where a structure is in its life (docs/HOUSING.md, Part 1).
+enum class StructureState : uint8_t {
+    building,   // its construction site, until ready_at
+    standing,
+    condemned,  // its maintenance ran dry and its condition reached 0: locked
+};
+std::string_view structure_state_name(StructureState state);
+
+// The lots every character has (Galaxies' 10, player_structure.stf): each
+// structure takes its type's Lots; civic ones the city's, none of theirs.
+inline constexpr int character_lots = 10;
+
 // A structure standing on a planet.
 struct PlacedStructure {
     uint64_t id = 0;   // PersistentId
     int type = -1;     // StructureBook index
     Placement placement;
+    // Whose it is (H2): a character's id and name; 0 for one an admin put
+    // up (nobody's: no lots, no upkeep).
+    uint64_t owner = 0;
+    std::string owner_name;
+    std::string name;        // its sign's; empty: its type's name
+    StructureState state = StructureState::standing;
+    std::string deed;        // the deed item it went up from (an ItemDef id), given back when it's redeeded
+    int grade = 1;           // the deed's (ItemGrade)
+    int64_t placed_at = 0;   // unix seconds
+    int64_t ready_at = 0;    // unix seconds: building until then
+    // Upkeep (docs/HOUSING.md, Maintenance): credits paid in, drawn hourly;
+    // condition 1 (whole) to 0 (condemned).
+    double pool = 0;
+    double condition = 1;
+    int64_t accrued_at = 0;    // unix seconds: maintenance drawn up to then
+    int64_t condemned_at = 0;  // unix seconds (0: not condemned)
+    // Who may come in (Galaxies' lists, player_structure.stf), by name. The
+    // owner is always an admin. Public: anyone not banned.
+    bool is_public = false;
+    std::vector<std::string> admins, entry, bans;
 };
 
 // Structures turn in quarter turns (Galaxies' footprints are grids): yaw for
@@ -114,6 +146,38 @@ StructureCollision structure_collision(const StructureType& type, const Placemen
 // Its flattened ground, for Heightfield::set_patches: the box at the
 // placement's height.
 TerrainPatch structure_patch(const StructureType& type, const Placement& placement);
+
+// Somewhere a structure may not go near (docs/HOUSING.md, Deeds and
+// placement): a town (its radius plus a margin), a lair, a camp, a travel
+// point.
+struct PlacementKeepout {
+    std::string name;  // "Anchorhead": said in the refusal ("Too close to Anchorhead")
+    Vec3 center;
+    double radius = 0;
+};
+
+// Placement's rules (proposals approved 2026-12-06, to tune in play).
+struct PlacementRules {
+    double gap = 8;          // meters kept between two structures' ground
+    double max_rise = 3;     // meters the ground may vary across one (what flattening can take)
+    double edge_margin = 50; // meters kept from the planet's edge
+    int per_planet = 1000;   // structures a planet holds (net::max_structures_synced: one message carries them all)
+    int per_cell = 60;       // structures in one 1 km square
+};
+inline constexpr double town_keepout_margin = 300;  // past a town's radius
+inline constexpr double site_keepout = 150;         // round a lair, camp or travel point
+
+// Why a structure can't stand at a placement, or "" if it can: the
+// planet's edge, water, steep ground, a keepout, another structure, a
+// town's building, or a planet or cell full. Pure: the server's last word
+// (and the reason a placement ghost shows red).
+std::string check_placement(const StructureBook& book, const StructureType& type, const Placement& placement,
+                            const World& world, const std::vector<PlacedStructure>& placed,
+                            const std::vector<PlacementKeepout>& keepouts, const PlacementRules& rules = {});
+
+// The lots a character's structures take (of character_lots), from a list
+// of structures (one planet's or every planet's).
+int lots_used(const StructureBook& book, const std::vector<PlacedStructure>& structures, uint64_t owner);
 
 // Every standing structure's collision and patches, into a world and its
 // terrain (both const, set alike on the server and its clients). Returns

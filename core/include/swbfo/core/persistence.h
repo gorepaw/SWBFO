@@ -11,6 +11,7 @@
 #include "swbfo/core/items.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/quest.h"
+#include "swbfo/core/structures.h"
 #include "swbfo/core/telemetry.h"
 #include "swbfo/core/vec3.h"
 
@@ -57,6 +58,43 @@ struct BugReport {
 // Most reports a store keeps: past it, new ones are refused until some are
 // cleared (swbfo_server --bugs <db> --clear), so a flood can't fill the disk.
 inline constexpr int64_t max_bug_reports = 5000;
+
+// A saved player structure (docs/HOUSING.md, Persistence): which planet,
+// its type by id (StructureBook indices move as the file grows), and the
+// rest as it stands. `placed.type` isn't kept.
+struct StructureRecord {
+    std::string planet;
+    std::string type;  // StructureType::id
+    PlacedStructure placed;
+};
+
+// Player structures, every planet's (docs/HOUSING.md). Housing moves behind
+// the backend service later (docs/ARCHITECTURE.md): this is what moves.
+class StructureStore {
+public:
+    virtual ~StructureStore() = default;
+    virtual std::vector<StructureRecord> list_structures(const std::string& planet) = 0;
+    // A character's, on every planet (their lots).
+    virtual std::vector<StructureRecord> list_owned(PersistentId owner) = 0;
+    // Saves a new one, giving it its id (never reused, never 0).
+    virtual StructureRecord create_structure(const StructureRecord& record) = 0;
+    virtual void save_structure(const StructureRecord& record) = 0;
+    virtual bool remove_structure(PersistentId id) = 0;
+};
+
+// Keeps structures in memory, for tests.
+class MemoryStructureStore : public StructureStore {
+public:
+    std::vector<StructureRecord> list_structures(const std::string& planet) override;
+    std::vector<StructureRecord> list_owned(PersistentId owner) override;
+    StructureRecord create_structure(const StructureRecord& record) override;
+    void save_structure(const StructureRecord& record) override;
+    bool remove_structure(PersistentId id) override;
+
+private:
+    std::map<PersistentId, StructureRecord> structures_;
+    PersistentId next_id_ = 1;
+};
 
 // Durable storage for characters. Game code talks only to this interface,
 // never to a database (see docs/ARCHITECTURE.md#persistence). Calls are
@@ -124,6 +162,10 @@ public:
     virtual int64_t record_bug(const BugReport&) { return 0; }
     virtual std::vector<BugReport> list_bugs(size_t /*limit*/) { return {}; }
     virtual int64_t clear_bugs() { return 0; }
+
+    // Player structures (docs/HOUSING.md), kept beside the characters; none:
+    // structures last only while the server runs.
+    virtual StructureStore* structures() { return nullptr; }
 };
 
 // Keeps everything in memory, for tests.
@@ -163,8 +205,10 @@ public:
     int64_t record_bug(const BugReport& report) override;
     std::vector<BugReport> list_bugs(size_t limit) override;
     int64_t clear_bugs() override;
+    StructureStore* structures() override { return &structures_; }
 
 private:
+    MemoryStructureStore structures_;
     std::vector<MatchTelemetry> matches_;  // Stage 11, oldest first
     std::vector<BugReport> bugs_;          // oldest first
     int64_t next_bug_ = 1;

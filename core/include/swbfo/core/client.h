@@ -214,6 +214,14 @@ public:
     // call, if any (for whoever draws the terrain).
     const net::StructureSync& structures() const { return structures_; }
     std::optional<Heightfield::Area> take_structure_changes();
+    // Seconds since the structures last came (StructureEntry::ready_in counts down from then).
+    double structures_age() const;
+    // Puts up the structure an owned deed names (or, check_only, asks
+    // whether it could stand there): StructurePlaceRequest. Returns its
+    // serial (0: not connected). take_place_reply gives the newest
+    // request's answer once, when it comes.
+    uint16_t place_structure(uint64_t item_id, Vec3 at, int quarter, bool check_only);
+    std::optional<net::StructurePlaceReply> take_place_reply();
     // Stage 12: our kit, effects, datapad and bazaar page
     // (SpecialistSync), what specialists have put in the field (each
     // snapshot's), and asking to do something with them.
@@ -361,7 +369,10 @@ private:
     net::ProfessionSync professions_;
     net::CareerSync career_;
     net::StructureSync structures_;
+    std::chrono::steady_clock::time_point structures_at_ = std::chrono::steady_clock::now();
     std::optional<Heightfield::Area> structure_changes_;
+    uint16_t place_serial_ = 0;
+    std::optional<net::StructurePlaceReply> place_reply_;
     net::SpecialistSync specialist_;
     net::FieldState field_;
     net::CraftingSync crafting_;

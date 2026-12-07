@@ -895,6 +895,7 @@ void GameServer::update(double now) {
         step();
         next_tick_time_ += dt;
     }
+    update_structures();
     drop_silent(now);
     if (now >= next_save_time_) {
         save_all();
@@ -992,6 +993,14 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     } else if (const auto* structure_ack = std::get_if<net::StructureAck>(&message)) {
         if (structure_ack->revision == structures_rev_) {
             client->acked_structures_rev = structure_ack->revision;
+        }
+    } else if (const auto* place = std::get_if<net::StructurePlaceRequest>(&message)) {
+        // A deed used: checked as its ghost moves, then put up.
+        if (!client->bot) {
+            const std::string why =
+                place_from_deed(*client, place->item_id, place->position, place->quarter, place->check_only);
+            send(client->endpoint, net::StructurePlaceReply{place->serial, why.empty(),
+                                                            why.empty() && !place->check_only, why});
         }
     } else if (const auto* profession_ack = std::get_if<net::ProfessionAck>(&message)) {
         if (profession_ack->revision == client->profession_rev) {
@@ -1342,6 +1351,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 const ItemDef* def = config_.catalog->find(it->def_id);
                 if (def != nullptr && def->id == rescue_beacon_item) {
                     use_rescue_beacon(*client);
+                } else if (def != nullptr && def->kind == ItemKind::deed) {
+                    // Placed through StructurePlaceRequest (the client's placement mode).
+                    notify(client->entity, "Choose where it stands: a deed is placed from your inventory");
                 } else if (def != nullptr && def->kind == ItemKind::vehicle) {
                     call_vehicle(*client, *def, *it);
                 } else if (def != nullptr && learn_blueprint(*client, *def, use->item_id)) {
@@ -4129,6 +4141,7 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
     switch (command.kind) {
     case K::place:
     case K::unplace:
+    case K::deed:
         structure_command(client, command);
         return;
     case K::help:

@@ -71,6 +71,7 @@ signal loadout_saved(slot_index: int, loadout: Dictionary)
 signal loadout_activated(slot_index: int)
 signal item_destroyed(item_id: int)
 signal item_used(item_id: int)
+signal deed_used(item_id: int, structure: String)
 signal loot_taken(corpse_entity: int, slot: int)
 signal item_sold(item_id: int)
 signal all_junk_sold
@@ -210,6 +211,9 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		close_all_screens())
 	_inv_screen.item_destroyed.connect(func(iid: int) -> void: item_destroyed.emit(iid))
 	_inv_screen.item_used.connect(func(iid: int) -> void: item_used.emit(iid))
+	_inv_screen.deed_used.connect(func(iid: int, structure: String) -> void:
+		close_all_screens()
+		deed_used.emit(iid, structure))
 	_inv_screen.closed.connect(close_all_screens)
 	_inv_screen.vault_requested.connect(func() -> void:
 		if _inv_client != null:

@@ -360,6 +360,38 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " text TEXT NOT NULL,"
              " context TEXT NOT NULL"
              ") STRICT");
+        // Player structures (StructureStore; docs/HOUSING.md), likewise outside the versioned tables.
+        exec("CREATE TABLE IF NOT EXISTS structures ("
+             " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+             " planet TEXT NOT NULL,"
+             " type TEXT NOT NULL,"
+             " owner INTEGER NOT NULL,"
+             " owner_name TEXT NOT NULL,"
+             " name TEXT NOT NULL,"
+             " x REAL NOT NULL,"
+             " y REAL NOT NULL,"
+             " z REAL NOT NULL,"
+             " quarter INTEGER NOT NULL,"
+             " state INTEGER NOT NULL,"
+             " deed TEXT NOT NULL,"
+             " grade INTEGER NOT NULL,"
+             " placed_at INTEGER NOT NULL,"
+             " ready_at INTEGER NOT NULL,"
+             " pool REAL NOT NULL,"
+             " condition REAL NOT NULL,"
+             " accrued_at INTEGER NOT NULL,"
+             " condemned_at INTEGER NOT NULL,"
+             " public INTEGER NOT NULL"
+             ") STRICT");
+        exec("CREATE INDEX IF NOT EXISTS structures_planet ON structures(planet)");
+        exec("CREATE INDEX IF NOT EXISTS structures_owner ON structures(owner)");
+        // Its admin, entry and ban lists, by name.
+        exec("CREATE TABLE IF NOT EXISTS structure_permissions ("
+             " structure INTEGER NOT NULL REFERENCES structures(id) ON DELETE CASCADE,"
+             " list TEXT NOT NULL,"
+             " name TEXT NOT NULL,"
+             " PRIMARY KEY (structure, list, name)"
+             ") STRICT");
 
         constexpr const char* cols =
             "id, name, x, y, z, yaw, species, gender, location, appearance, credits, faction_points, experience, active_loadout";
@@ -1211,6 +1243,192 @@ std::vector<BugReport> SqliteCharacterStore::list_bugs(size_t limit) {
 int64_t SqliteCharacterStore::clear_bugs() {
     exec("DELETE FROM bug_reports");
     return sqlite3_changes64(db_);
+}
+
+// Player structures (StructureStore). Rare (a placement, a payment, the
+// hourly sweep): statements are made as they're needed.
+namespace {
+
+struct Statement {
+    sqlite3_stmt* st;
+    ~Statement() { sqlite3_finalize(st); }
+};
+
+void bind_text(sqlite3_stmt* st, int index, const std::string& value) {
+    sqlite3_bind_text(st, index, value.c_str(), int(value.size()), SQLITE_TRANSIENT);
+}
+
+std::string text_column(sqlite3_stmt* st, int index) {
+    const auto* text = reinterpret_cast<const char*>(sqlite3_column_text(st, index));
+    return text ? std::string(text, size_t(sqlite3_column_bytes(st, index))) : std::string();
+}
+
+constexpr const char* structure_columns =
+    "id, planet, type, owner, owner_name, name, x, y, z, quarter, state, deed, grade, placed_at, ready_at, pool, "
+    "condition, accrued_at, condemned_at, public";
+
+// The columns after id, in structure_columns' order, bound from index 1.
+void bind_structure(sqlite3_stmt* st, const StructureRecord& r) {
+    const PlacedStructure& s = r.placed;
+    bind_text(st, 1, r.planet);
+    bind_text(st, 2, r.type);
+    sqlite3_bind_int64(st, 3, sqlite3_int64(s.owner));
+    bind_text(st, 4, s.owner_name);
+    bind_text(st, 5, s.name);
+    sqlite3_bind_double(st, 6, s.placement.position.x);
+    sqlite3_bind_double(st, 7, s.placement.position.y);
+    sqlite3_bind_double(st, 8, s.placement.position.z);
+    sqlite3_bind_int(st, 9, structure_quarter(s.placement.yaw));
+    sqlite3_bind_int(st, 10, int(s.state));
+    bind_text(st, 11, s.deed);
+    sqlite3_bind_int(st, 12, s.grade);
+    sqlite3_bind_int64(st, 13, s.placed_at);
+    sqlite3_bind_int64(st, 14, s.ready_at);
+    sqlite3_bind_double(st, 15, s.pool);
+    sqlite3_bind_double(st, 16, s.condition);
+    sqlite3_bind_int64(st, 17, s.accrued_at);
+    sqlite3_bind_int64(st, 18, s.condemned_at);
+    sqlite3_bind_int(st, 19, s.is_public ? 1 : 0);
+}
+
+StructureRecord read_structure(sqlite3_stmt* st) {
+    StructureRecord r;
+    PlacedStructure& s = r.placed;
+    s.id = uint64_t(sqlite3_column_int64(st, 0));
+    r.planet = text_column(st, 1);
+    r.type = text_column(st, 2);
+    s.owner = uint64_t(sqlite3_column_int64(st, 3));
+    s.owner_name = text_column(st, 4);
+    s.name = text_column(st, 5);
+    s.placement.position = {sqlite3_column_double(st, 6), sqlite3_column_double(st, 7), sqlite3_column_double(st, 8)};
+    s.placement.yaw = structure_yaw(sqlite3_column_int(st, 9));
+    const int state = sqlite3_column_int(st, 10);
+    s.state = state >= 0 && state <= int(StructureState::condemned) ? StructureState(state) : StructureState::standing;
+    s.deed = text_column(st, 11);
+    s.grade = sqlite3_column_int(st, 12);
+    s.placed_at = sqlite3_column_int64(st, 13);
+    s.ready_at = sqlite3_column_int64(st, 14);
+    s.pool = sqlite3_column_double(st, 15);
+    s.condition = sqlite3_column_double(st, 16);
+    s.accrued_at = sqlite3_column_int64(st, 17);
+    s.condemned_at = sqlite3_column_int64(st, 18);
+    s.is_public = sqlite3_column_int(st, 19) != 0;
+    return r;
+}
+
+} // namespace
+
+std::vector<StructureRecord> SqliteCharacterStore::list_where(const char* where, const std::string& text,
+                                                             int64_t number) {
+    std::vector<StructureRecord> out;
+    {
+        Statement q{prepare(db_, (std::string("SELECT ") + structure_columns + " FROM structures WHERE " + where +
+                                  " ORDER BY id ASC")
+                                     .c_str())};
+        if (!text.empty()) bind_text(q.st, 1, text);
+        else sqlite3_bind_int64(q.st, 1, number);
+        for (;;) {
+            const int step = sqlite3_step(q.st);
+            if (step == SQLITE_DONE) break;
+            if (step != SQLITE_ROW) fail(db_, "list structures");
+            out.push_back(read_structure(q.st));
+        }
+    }
+    Statement lists{prepare(db_, "SELECT list, name FROM structure_permissions WHERE structure = ? ORDER BY rowid")};
+    for (StructureRecord& r : out) {
+        sqlite3_reset(lists.st);
+        sqlite3_bind_int64(lists.st, 1, sqlite3_int64(r.placed.id));
+        for (;;) {
+            const int step = sqlite3_step(lists.st);
+            if (step == SQLITE_DONE) break;
+            if (step != SQLITE_ROW) fail(db_, "list structure permissions");
+            const std::string list = text_column(lists.st, 0);
+            std::string name = text_column(lists.st, 1);
+            if (list == "admin") r.placed.admins.push_back(std::move(name));
+            else if (list == "entry") r.placed.entry.push_back(std::move(name));
+            else if (list == "ban") r.placed.bans.push_back(std::move(name));
+        }
+    }
+    return out;
+}
+
+std::vector<StructureRecord> SqliteCharacterStore::list_structures(const std::string& planet) {
+    if (planet.empty()) return list_where("planet = ''", {}, 0);
+    return list_where("planet = ?", planet, 0);
+}
+
+std::vector<StructureRecord> SqliteCharacterStore::list_owned(PersistentId owner) {
+    return list_where("owner = ?", {}, int64_t(owner));
+}
+
+void SqliteCharacterStore::save_permissions(const StructureRecord& record) {
+    {
+        Statement clear{prepare(db_, "DELETE FROM structure_permissions WHERE structure = ?")};
+        sqlite3_bind_int64(clear.st, 1, sqlite3_int64(record.placed.id));
+        if (sqlite3_step(clear.st) != SQLITE_DONE) fail(db_, "clear structure permissions");
+    }
+    Statement add{prepare(db_, "INSERT OR IGNORE INTO structure_permissions (structure, list, name) VALUES (?, ?, ?)")};
+    const auto put = [&](const char* list, const std::vector<std::string>& names) {
+        for (const std::string& name : names) {
+            sqlite3_reset(add.st);
+            sqlite3_bind_int64(add.st, 1, sqlite3_int64(record.placed.id));
+            bind_text(add.st, 2, list);
+            bind_text(add.st, 3, name);
+            if (sqlite3_step(add.st) != SQLITE_DONE) fail(db_, "save structure permission");
+        }
+    };
+    put("admin", record.placed.admins);
+    put("entry", record.placed.entry);
+    put("ban", record.placed.bans);
+}
+
+StructureRecord SqliteCharacterStore::create_structure(const StructureRecord& record) {
+    StructureRecord saved = record;
+    exec("BEGIN");
+    try {
+        Statement st{prepare(db_, "INSERT INTO structures (planet, type, owner, owner_name, name, x, y, z, quarter, "
+                                  "state, deed, grade, placed_at, ready_at, pool, condition, accrued_at, "
+                                  "condemned_at, public) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
+        bind_structure(st.st, record);
+        if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "create structure");
+        saved.placed.id = uint64_t(sqlite3_last_insert_rowid(db_));
+        save_permissions(saved);
+        exec("COMMIT");
+    } catch (...) {
+        exec("ROLLBACK");
+        throw;
+    }
+    return saved;
+}
+
+void SqliteCharacterStore::save_structure(const StructureRecord& record) {
+    exec("BEGIN");
+    try {
+        Statement st{prepare(db_, "UPDATE structures SET planet = ?, type = ?, owner = ?, owner_name = ?, name = ?, "
+                                  "x = ?, y = ?, z = ?, quarter = ?, state = ?, deed = ?, grade = ?, placed_at = ?, "
+                                  "ready_at = ?, pool = ?, condition = ?, accrued_at = ?, condemned_at = ?, "
+                                  "public = ? WHERE id = ?")};
+        bind_structure(st.st, record);
+        sqlite3_bind_int64(st.st, 20, sqlite3_int64(record.placed.id));
+        if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "save structure");
+        save_permissions(record);
+        exec("COMMIT");
+    } catch (...) {
+        exec("ROLLBACK");
+        throw;
+    }
+}
+
+bool SqliteCharacterStore::remove_structure(PersistentId id) {
+    {
+        Statement lists{prepare(db_, "DELETE FROM structure_permissions WHERE structure = ?")};
+        sqlite3_bind_int64(lists.st, 1, sqlite3_int64(id));
+        if (sqlite3_step(lists.st) != SQLITE_DONE) fail(db_, "remove structure permissions");
+    }
+    Statement st{prepare(db_, "DELETE FROM structures WHERE id = ?")};
+    sqlite3_bind_int64(st.st, 1, sqlite3_int64(id));
+    if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "remove structure");
+    return sqlite3_changes(db_) > 0;
 }
 
 } // namespace swbfo::core

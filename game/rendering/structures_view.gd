@@ -5,14 +5,16 @@
 # the terrain under it flattened (SwgTerrainStreamer.apply_patches) and the
 # flora in its clear circle gone (SwgFlora.set_clearings). What it stops is
 # the core's (structures.h: the client's World has it as the server's does),
-# so nothing here collides.
+# so nothing here collides. While one is building (H2) its construction
+# site is drawn (<type>_construction, where it was exported), and the
+# structure itself once it stands.
 extends RefCounted
 
 const SwgCity = preload("res://rendering/swg_city.gd")
 const EXPORT_DIR := "res://imported_assets/structures/"
 
 var _revision := -1
-var _drawn := {}  # structure id (String) -> true
+var _drawn := {}  # structure id (String) -> what's drawn: "site" or "built"
 
 
 # Brings the drawn structures in step with the client's, under `world`.
@@ -31,10 +33,16 @@ func update(client: Object, world: Node3D, streamer: Object, flora: Object) -> b
 		standing[id] = true
 		if float(s["clear_radius"]) > 0.0:
 			clearings.append(Vector3(at.x, at.z, float(s["clear_radius"])))
-		if _drawn.has(id):
-			continue
-		_drawn[id] = true
 		var prefix := EXPORT_DIR + str(s["type"])
+		var look := "built"
+		if str(s.get("state", "standing")) == "building" and SwgCity.has_city(prefix + "_construction"):
+			look = "site"
+			prefix += "_construction"
+		if str(_drawn.get(id, "")) == look:
+			continue
+		if _drawn.has(id):
+			_remove(world, {id: true})  # its site, finished
+		_drawn[id] = look
 		if not SwgCity.has_city(prefix):
 			printerr("structure ", s["type"], " isn't exported (tools/assets/rebuild_imported_assets.py)")
 			continue
@@ -46,15 +54,19 @@ func update(client: Object, world: Node3D, streamer: Object, flora: Object) -> b
 			gone[id] = true
 			_drawn.erase(id)
 	if not gone.is_empty():
-		for node: Node in world.get_children():
-			if node.has_meta(SwgCity.STRUCTURE) and gone.has(str(node.get_meta(SwgCity.STRUCTURE))):
-				node.queue_free()
+		_remove(world, gone)
 	var changed := Rect2()
 	if streamer != null:
 		changed = streamer.apply_patches(client.get_terrain_patches())
 	if flora != null:
 		flora.set_clearings(clearings, changed)
 	return true
+
+
+static func _remove(world: Node3D, ids: Dictionary) -> void:
+	for node: Node in world.get_children():
+		if node.has_meta(SwgCity.STRUCTURE) and ids.has(str(node.get_meta(SwgCity.STRUCTURE))):
+			node.queue_free()
 
 
 # Forgets what it drew (a new world: its nodes went with the old).

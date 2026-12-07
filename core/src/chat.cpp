@@ -212,6 +212,7 @@ ChatCommand parse_chat_command(std::string_view line) {
     if (is({"startmusic", "changemusic", "song"})) return {K::song, {}, std::string(rest)};
     if (is({"place"})) return {K::place, {}, std::string(rest)};
     if (is({"unplace"})) return {K::unplace, {}, std::string(rest)};
+    if (is({"deed"})) return {K::deed, {}, std::string(rest)};
     if (is({"whisper", "w", "tell", "t"})) {
         const auto [to, text] = first_word(rest);
         return {K::whisper, std::string(to), std::string(text)};

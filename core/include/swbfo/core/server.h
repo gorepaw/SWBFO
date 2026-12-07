@@ -440,14 +440,27 @@ public:
     // Player structures (docs/HOUSING.md; server_structures.cpp). Standing
     // ones are in the world (apply_structures) and sent to every player
     // (StructureSync).
-    void set_structure_book(std::shared_ptr<const StructureBook> book) { config_.structures = std::move(book); }
+    // Setting the book also brings back the planet's saved structures (its
+    // store's StructureStore, config planet).
+    void set_structure_book(std::shared_ptr<const StructureBook> book);
     const std::shared_ptr<const StructureBook>& structure_book() const { return config_.structures; }
     const std::vector<PlacedStructure>& structures() const { return structures_; }
-    // Places a structure of a type (its StructureBook index) at `at`, turned
-    // `quarter` quarter turns: on the ground there, which it flattens.
-    // Returns its id, or 0 and why not in `refusal`.
+    // Where players may not put a structure near, besides the towns
+    // (set_towns) and travel points (set_vendors): lairs, camps (the hub's).
+    void set_placement_keepouts(std::vector<PlacementKeepout> keepouts) { keepouts_ = std::move(keepouts); }
+    // Every keepout placement checks: those, the towns' and the travel points'.
+    std::vector<PlacementKeepout> placement_keepouts() const;
+    // An admin's: places a structure of a type (its StructureBook index) at
+    // `at`, turned `quarter` quarter turns, on the ground there, which it
+    // flattens; nobody's, and no rules but room. Returns its id, or 0 and
+    // why not in `refusal`.
     uint64_t place_structure(int type, Vec3 at, int quarter, std::string* refusal = nullptr);
+    // Takes a structure away. An owned one is packed up: its deed goes back
+    // to its owner (docs/HOUSING.md, Maintenance: nothing is destroyed).
     bool remove_structure(uint64_t id);
+    // The time structures keep (unix seconds; the system clock unless set):
+    // tests move it on to finish a construction site or run upkeep.
+    void set_unix_clock(std::function<int64_t()> clock) { unix_clock_ = std::move(clock); }
     // The area whose ground or walls structures changed since the last call,
     // if any: what routes over it worked out (a hub's NavGrid) are stale.
     std::optional<Heightfield::Area> take_structure_changes();
@@ -1271,9 +1284,26 @@ private:
     void send_structure_sync(Client& client);
     void structure_command(Client& client, const ChatCommand& command);
     void structures_changed();
+    // A deed used (StructurePlaceRequest): why it can't go up there, or ""
+    // (and, unless check_only, up it goes).
+    std::string place_from_deed(Client& client, uint64_t item_id, Vec3 at, int quarter, bool check_only);
+    // Once a second: construction sites done.
+    void update_structures();
+    int64_t unix_now() const;
+    StructureStore* structure_store() const { return store_ ? store_->structures() : nullptr; }
+    void save_structure(const PlacedStructure& structure);
+    // A placement on the ground at `at`, as floats (as every client has it).
+    Placement ground_placement(Vec3 at, int quarter) const;
+    // The lots a character's structures take, every planet's.
+    int lots_of(uint64_t owner) const;
+    // Whether a structure's doors are shut to someone (docs/HOUSING.md, Ownership).
+    bool locked_to(const PlacedStructure& structure, const std::string& name) const;
     std::vector<PlacedStructure> structures_;
+    std::vector<PlacementKeepout> keepouts_;
+    std::function<int64_t()> unix_clock_;
     uint32_t structures_rev_ = 1;  // from 1: each player's told, even of none
-    uint64_t next_structure_id_ = 1;
+    uint64_t next_structure_id_ = 1;  // with no store
+    uint32_t structures_tick_ = 0;    // update_structures' last tick
     std::optional<Heightfield::Area> structure_changes_;
     // Pilot experience for time riding on the move (vehicles, speeders, mounts).
     void ride_xp(Client& client, double dt);

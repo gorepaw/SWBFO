@@ -20,7 +20,8 @@ enum class ItemKind : uint8_t {
     weapon, armor, deflector_shield, clothing, junk, supply, quest, enhancement, vehicle, ammo, bodysuit,
     sabacc_card,  // a side-deck card for the casinos' Sabacc tables (sabacc.h): its Card says which
     jewelry,      // a necklace, bracelet or ring (Slot = neck, wrist or ring): its Modifier lines, in the gear only
-    instrument    // a Musician's (the gear's Instrument slot): played when they perform (ItemDef's instrument keys)
+    instrument,   // a Musician's (the gear's Instrument slot): played when they perform (ItemDef's instrument keys)
+    deed          // a player structure's deed (docs/HOUSING.md): used, it's placed (its Deed: a StructureType id)
 };
 
 // Item grades (docs/DESIGN.md, Grades): an owned weapon's, armor piece's or
@@ -201,6 +202,8 @@ struct ItemDef {
     // A Sabacc side-deck card (Kind = sabacc_card): its Card spec, "plus 3",
     // "flip_2_4" ... (sabacc_card_from_spec).
     std::string sabacc_card;
+    // A deed (Kind = deed): the structure it puts up (Deed = <StructureType id>, game/structures/).
+    std::string deed;
     // Where else it's sold ([sabacc_offer]): quartermasters of these towns
     // (or guild factions, "group:<id>") sell it for Cost credits at Rank
     // standing with them. Each card is sold by a few, scattered.

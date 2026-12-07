@@ -550,6 +550,18 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     }
     if (config_.structures) {
         server_.set_structure_book(config_.structures);
+        // Players' structures keep clear of lairs and camps (docs/HOUSING.md).
+        if (config_.spawns) {
+            std::vector<PlacementKeepout> keepouts;
+            for (const LairSpawn& lair : config_.spawns->lairs) {
+                keepouts.push_back({"a creature lair", lair.position, lair.radius + site_keepout});
+            }
+            for (const CampSpawn& camp : config_.spawns->camps) {
+                keepouts.push_back({camp.name.empty() ? std::string("a camp") : camp.name, camp.position,
+                                    camp.radius + site_keepout});
+            }
+            server_.set_placement_keepouts(std::move(keepouts));
+        }
     }
     if (config_.cloning_facility) {
         server_.set_cloning_facility(*config_.cloning_facility);

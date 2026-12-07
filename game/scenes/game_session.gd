@@ -20,6 +20,7 @@ const Weather = preload("res://rendering/weather.gd")  # Stage 11: rain, sand, s
 const Lighting = preload("res://rendering/lighting.gd")  # shadows, occlusion, haze (docs/LIGHTING.md)
 const SwgCity = preload("res://rendering/swg_city.gd")
 const StructuresView = preload("res://rendering/structures_view.gd")  # player structures (docs/HOUSING.md)
+const PlacementMode = preload("res://ui/placement_mode.gd")  # a deed being placed
 const SwgWater = preload("res://rendering/swg_water.gd")
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const NATIVES_TEAM := 2  # a battlefield's natives (core::natives_team)
@@ -166,6 +167,7 @@ var _world: Node3D
 var _terrain_streamer: SwgTerrainStreamer
 var _flora: SwgFlora  # the planet's ground cover (null: none exported, or it's off)
 var _structures := StructuresView.new()
+var _placement := PlacementMode.new()
 var _action_looks: ActionLooks  # what characters near are seen doing: Galaxies' animations and effects
 var _world_bake := ""
 var _start_bake := ""
@@ -593,6 +595,15 @@ func step_frame(delta: float) -> void:
 			_flora.update_focus(focus)
 	if _client != null and _world != null and _structures.update(_client, _world, _terrain_streamer, _flora):
 		_gather_doors_and_rooms()
+	if _placement.active():
+		if _client == null or not _client.is_spawned() or not bool(_client.get_presented().get("alive", true)):
+			_placement.cancel()
+		else:
+			var told: String = _placement.update(delta, _client,
+					_terrain_streamer.get_terrain() if _terrain_streamer != null else null,
+					_client.get_presented()["position"], _yaw)
+			if told != "" and _hub_ui != null:
+				_hub_ui.show_local_notice(told)
 
 	if _pending_shot != "":
 		_shot_delay -= 1
@@ -715,6 +726,8 @@ func _input(event: InputEvent) -> void:
 			var kc := (event as InputEventKey).physical_keycode
 			_hub_ui.terminal_pick(kc - KEY_1)  # a side of the era the terminal shows
 		return
+	if _placement.active() and _placement_input(event, escape):
+		return  # a deed being placed: its keys and clicks
 	if _specialist_ui != null and _specialist_ui.handle_input(event, _client, _camera, _battle_ui.spawn_loadout):
 		return  # Stage 12: its keys, and everything while its screens are open
 	# Enter: talk on the chat (the mouse free while typing; movement stops).
@@ -1033,6 +1046,46 @@ func _leave() -> void:
 		_server = null
 
 
+# A deed used from the inventory: its structure's ghost in front of us
+# (ui/placement_mode.gd), until it's placed or we give up.
+func _begin_placement(item_id: int, structure: String) -> void:
+	if _client == null or _world == null or not _battlefield.is_empty():
+		return
+	var type: Dictionary = _client.get_structure_type(structure)
+	if type.is_empty() or not bool(type.get("exported", false)):
+		_hub_ui.show_local_notice("That structure can't be placed here.")
+		return
+	_placement.begin(_world, item_id, type, _yaw)
+	_capture_mouse(true)
+	_wait_fire_release = true  # (the click that chose it isn't the one that places it)
+
+
+# Placement's input: true when it took the event.
+func _placement_input(event: InputEvent, escape: bool) -> bool:
+	var right_click := event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
+			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT
+	if escape or right_click:
+		_placement.cancel()
+		_hub_ui.show_local_notice("Placement cancelled.")
+		get_viewport().set_input_as_handled()
+		return true
+	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).physical_keycode == KEY_R:
+		_placement.turn()
+		return true
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed and _mouse_captured:
+		var button := (event as InputEventMouseButton).button_index
+		if button == MOUSE_BUTTON_WHEEL_UP or button == MOUSE_BUTTON_WHEEL_DOWN:
+			_placement.push(2.0 if button == MOUSE_BUTTON_WHEEL_UP else -2.0)
+			return true
+		if button == MOUSE_BUTTON_LEFT:
+			_wait_fire_release = true  # (no shot when the ghost goes)
+			var why: String = _placement.confirm(_client)
+			if why != "":
+				_hub_ui.show_local_notice("Can't place it here: %s." % why)
+			return true
+	return false
+
+
 func _controls() -> Dictionary:
 	match _bot:
 		"circle":
@@ -1059,7 +1112,8 @@ func _controls() -> Dictionary:
 	var forward := Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 	var right := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
 	var aim := _aim()
-	var can_fire := _fire_lockout <= 0.0 and not _wait_fire_release and not _battle_ui.aiming_at_peaceful()
+	var can_fire := _fire_lockout <= 0.0 and not _wait_fire_release and not _battle_ui.aiming_at_peaceful() \
+			and not _placement.active()
 	if _scanner_code() != 0 and Input.is_action_just_pressed("fire"):
 		var key := Settings.binding_name(_settings.bindings["scanner"]) if _settings.bindings.has("scanner") else "G"
 		_hub_ui.show_local_notice("Scanner in hand: press %s to put it away and draw your weapon." % key)
@@ -2573,6 +2627,7 @@ func _setup_scene() -> void:
 	_hub_ui.loadout_activated.connect(func(slot: int) -> void: _client.switch_loadout(slot))
 	_hub_ui.item_destroyed.connect(func(iid: int) -> void: _client.destroy_item(iid))
 	_hub_ui.item_used.connect(func(iid: int) -> void: _client.use_item(iid))
+	_hub_ui.deed_used.connect(_begin_placement)
 	_hub_ui.loot_taken.connect(func(cid: int, slot: int) -> void: _client.take_loot(cid, slot))
 	_hub_ui.item_sold.connect(func(iid: int) -> void: _client.sell_item(iid))
 	_hub_ui.all_junk_sold.connect(func() -> void: _client.sell_all_junk())
