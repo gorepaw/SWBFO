@@ -976,7 +976,10 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
         e["bans"] = names(s.bans);
         // H5: an installation's.
         e["installation"] = type != nullptr && (type->kind == core::StructureKind::harvester ||
-                                                 type->kind == core::StructureKind::generator);
+                                                 type->kind == core::StructureKind::generator ||
+                                                 type->kind == core::StructureKind::factory);
+        e["factory"] = type != nullptr && type->kind == core::StructureKind::factory;
+        e["station"] = godot::String::utf8(type != nullptr ? type->station.c_str() : "");
         e["category"] = godot::String::utf8(type != nullptr ? type->category.c_str() : "");
         e["can_collect"] = s.can_collect;
         e["resource"] = godot::String::utf8(s.resource.c_str());
@@ -1010,6 +1013,39 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
         e["choices"] = choices;
         structures.append(e);
     }
+        // H7: a factory's (its input hopper is "hopper", its crafts an hour "rate").
+        e["factory_preset"] = godot::String::utf8(s.factory_preset.c_str());
+        e["factory_schematic"] = godot::String::utf8(s.factory_schematic.c_str());
+        e["factory_item"] = godot::String::utf8(s.factory_item.c_str());
+        e["factory_mark"] = int64_t(s.factory_mark);
+        e["factory_count"] = int64_t(s.factory_count);
+        e["factory_made"] = int64_t(s.factory_made);
+        e["factory_supplied"] = int64_t(s.factory_supplied);
+        e["factory_progress"] = double(s.factory_progress);
+        godot::PackedFloat32Array odds;
+        for (const float o : s.factory_odds) odds.push_back(o);
+        e["factory_odds"] = odds;
+        godot::Array materials;
+        for (const auto& h : s.factory_materials) {
+            godot::Dictionary row;
+            row["resource"] = godot::String::utf8(h.resource.c_str());
+            row["amount"] = double(h.amount);
+            materials.append(row);
+        }
+        e["factory_materials"] = materials;
+        godot::Array output;
+        for (const auto& o : s.output) {
+            godot::Dictionary row;
+            row["item"] = godot::String::utf8(o.item.c_str());
+            row["grade"] = godot::String::utf8(
+                std::string(core::item_grade_name(core::clamp_grade(o.grade))).c_str());
+            row["mark"] = int64_t(o.mark);
+            row["quantity"] = int64_t(o.quantity);
+            row["count"] = int64_t(o.count);
+            output.append(row);
+        }
+        e["output"] = output;
+        e["output_capacity"] = int64_t(s.output_capacity);
     d["structures"] = structures;
     d["at_network"] = reply->at_network;
     // The resources named, as get_known_resources has them.

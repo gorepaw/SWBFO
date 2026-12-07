@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <map>
 #include <mutex>
 #include <numbers>
@@ -460,13 +461,16 @@ bool installation_live(const InstallationRun& r, int64_t at) {
 }
 
 // The share of [from, to) its maintenance pays for (from accrued_at, at its rate).
-double maintained_share(const InstallationRun& r, int64_t from, int64_t to) {
-    const PlacedStructure& s = *r.structure;
-    if (s.owner == 0 || r.maintenance <= 0) return 1;
-    const double paid_until = double(s.accrued_at) + s.pool / r.maintenance * 3600.0;
+double maintained_share(const PlacedStructure& s, double maintenance, int64_t from, int64_t to) {
+    if (s.owner == 0 || maintenance <= 0) return 1;
+    const double paid_until = double(s.accrued_at) + s.pool / maintenance * 3600.0;
     if (paid_until >= double(to)) return 1;
     if (paid_until <= double(from)) return 0;
     return (paid_until - double(from)) / double(to - from);
+}
+
+double maintained_share(const InstallationRun& r, int64_t from, int64_t to) {
+    return maintained_share(*r.structure, r.maintenance, from, to);
 }
 
 } // namespace
@@ -591,6 +595,245 @@ std::string installation_status(const PlacedStructure& s, const StructureType& t
         if (st.powered < 0.999) return "Low power";
     }
     return {};
+}
+
+double factory_rate(const StructureType& type, const PlacedStructure& s) {
+    if (type.kind != StructureKind::factory) return 0;
+    return factory_crafts_per_hour * installation_grade_factor(s.grade) * structure_mark(s, "factory");
+}
+
+int factory_capacity(const StructureType& type, int grade) {
+    return int(std::lround(type.hopper * installation_grade_factor(grade)));
+}
+
+int factory_output_count(const PlacedStructure& s) {
+    int n = 0;
+    for (const FactoryOutput& o : s.output) n += o.count;
+    return n;
+}
+
+int factory_supplied_crafts(const PlacedStructure& s) {
+    const FactoryRun& run = s.factory;
+    if (run.schematic.empty()) return 0;
+    int crafts = max_factory_count;
+    for (const MaterialStack& m : run.materials) {
+        if (m.amount <= 0) continue;
+        crafts = std::min(crafts, int(std::floor(hopper_amount(s.installation, m.resource_id) / double(m.amount) + 1e-9)));
+    }
+    return std::max(0, crafts);
+}
+
+bool factory_supplied(const PlacedStructure& s) { return factory_supplied_crafts(s) > 0; }
+
+double factory_roll(uint64_t structure, int made, int salt) {
+    // splitmix64 of the three.
+    uint64_t z = structure * 0x9E3779B97F4A7C15ull ^ (uint64_t(uint32_t(made)) << 8) ^ uint64_t(uint32_t(salt));
+    z += 0x9E3779B97F4A7C15ull;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    z ^= z >> 31;
+    return double(z >> 11) / double(1ull << 53);
+}
+
+namespace {
+
+// One craft, if it can be: materials out of its input hopper, items into its output.
+bool factory_craft(PlacedStructure& s, const StructureType& type) {
+    FactoryRun& run = s.factory;
+    if (run.made >= run.count || !factory_supplied(s)) return false;
+    if (factory_output_count(s) + run.copies > factory_capacity(type, s.grade)) return false;
+    for (const MaterialStack& m : run.materials) hopper_add(s.installation, m.resource_id, -double(m.amount));
+    ItemGrade grade = ItemGrade::standard;
+    if (run.graded) {
+        CraftPreview preview;
+        preview.odds = run.odds;
+        grade = CraftingBook::roll_craft_grade(preview, factory_roll(s.id, run.made, 1));
+    }
+    // (A perk's twice as many: as many as fit.)
+    const int copies = std::min(run.copies * (run.extra > 0 && factory_roll(s.id, run.made, 2) < run.extra ? 2 : 1),
+                                std::max(run.copies, factory_capacity(type, s.grade) - factory_output_count(s)));
+    const std::string& json = grade >= ItemGrade::exceptional && !run.json_top.empty() ? run.json_top : run.json;
+    auto it = std::find_if(s.output.begin(), s.output.end(), [&](const FactoryOutput& o) {
+        return o.item == run.item && o.grade == int(grade) && o.mark == run.mark && o.quantity == run.quantity &&
+               o.json == json;
+    });
+    if (it == s.output.end()) {
+        s.output.push_back({run.item, int(grade), run.mark, run.quantity, json, 0});
+        it = s.output.end() - 1;
+    }
+    it->count += copies;
+    ++run.made;
+    return true;
+}
+
+// Crafts for its progress: whole ones while it can; waiting, a whole one at most banked.
+void factory_drain(PlacedStructure& s, const StructureType& type) {
+    FactoryRun& run = s.factory;
+    while (run.progress >= 1.0 - 1e-9) {
+        if (!factory_craft(s, type)) {
+            run.progress = std::min(run.progress, 1.0);
+            break;
+        }
+        run.progress = std::max(0.0, run.progress - 1.0);
+    }
+    if (run.made >= run.count) {
+        run.progress = 0;
+        s.installation.running = false;
+    }
+}
+
+} // namespace
+
+void run_factory(PlacedStructure& s, const StructureType& type, double maintenance, int64_t now) {
+    InstallationState& st = s.installation;
+    int64_t& at = st.harvested_at;
+    if (at <= 0 || at > now) at = now;
+    at = std::max(at, now - 120 * 86400);
+    FactoryRun& run = s.factory;
+    const double rate = factory_rate(type, s);
+    if (!run.schematic.empty() && st.running) factory_drain(s, type);
+    for (int64_t from = at; from < now;) {
+        const int64_t to = std::min(now, from + installation_step);
+        const int64_t start = std::max(from, s.ready_at);
+        if (start < to && s.state == StructureState::standing && st.running && !run.schematic.empty() && rate > 0) {
+            const double share = maintained_share(s, maintenance, start, to);
+            run.progress += double(to - start) / 3600.0 * share * rate;
+            factory_drain(s, type);
+        }
+        from = to;
+    }
+    at = now;
+}
+
+std::string factory_status(const PlacedStructure& s, const StructureType& type, double maintenance) {
+    if (s.state == StructureState::building) return "Building";
+    if (s.state == StructureState::condemned) return "Condemned";
+    const FactoryRun& run = s.factory;
+    if (run.schematic.empty()) return "Nothing loaded";
+    if (run.made >= run.count) return "Run done";
+    if (!s.installation.running) return "Stopped";
+    if (factory_output_count(s) + run.copies > factory_capacity(type, s.grade)) return "Output hopper full";
+    if (!factory_supplied(s)) return "Out of materials";
+    if (s.owner != 0 && maintenance > 0 && s.pool <= 0) return "Out of maintenance";
+    return {};
+}
+
+namespace {
+
+// A field for a line: no tabs or line breaks.
+std::string flat(std::string_view text) {
+    std::string out(text);
+    for (char& c : out) {
+        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+    }
+    return out;
+}
+
+std::vector<std::string_view> split_tabs(std::string_view line) {
+    std::vector<std::string_view> out;
+    for (size_t at = 0;;) {
+        const size_t tab = line.find('\t', at);
+        out.push_back(line.substr(at, tab == std::string_view::npos ? std::string_view::npos : tab - at));
+        if (tab == std::string_view::npos) break;
+        at = tab + 1;
+    }
+    return out;
+}
+
+std::vector<std::string_view> split_lines(std::string_view text) {
+    std::vector<std::string_view> out;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string_view::npos) end = text.size();
+        if (end > at) out.push_back(text.substr(at, end - at));
+        at = end + 1;
+    }
+    return out;
+}
+
+double number(std::string_view text) {
+    try {
+        return std::stod(std::string(text));
+    } catch (...) {
+        return 0;
+    }
+}
+
+} // namespace
+
+std::string factory_run_text(const FactoryRun& r) {
+    if (r.schematic.empty()) return {};
+    std::string out;
+    // (Its fields made flat; a line of several, `fields`, already are.)
+    const auto put = [&](std::string_view key, const std::string& value, bool fields = false) {
+        out += std::string(key) + '\t' + (fields ? value : flat(value)) + '\n';
+    };
+    put("preset", r.preset);
+    put("schematic", r.schematic);
+    put("item", r.item);
+    put("mark", std::to_string(r.mark));
+    put("count", std::to_string(r.count));
+    put("made", std::to_string(r.made));
+    put("copies", std::to_string(r.copies));
+    put("quantity", std::to_string(r.quantity));
+    put("graded", r.graded ? "1" : "0");
+    put("odds", std::format("{}\t{}\t{}\t{}", r.odds.flawed, r.odds.standard, r.odds.fine, r.odds.exceptional), true);
+    put("extra", std::format("{}", r.extra));
+    for (const MaterialStack& m : r.materials) {
+        put("material", std::format("{}\t{}", flat(m.resource_id), m.amount), true);
+    }
+    put("json", r.json);
+    put("json_top", r.json_top);
+    put("progress", std::format("{}", r.progress));
+    return out;
+}
+
+FactoryRun parse_factory_run(std::string_view text) {
+    FactoryRun r;
+    for (std::string_view line : split_lines(text)) {
+        const std::vector<std::string_view> f = split_tabs(line);
+        if (f.size() < 2) continue;
+        const std::string_view key = f[0];
+        const std::string value(f[1]);
+        if (key == "preset") r.preset = value;
+        else if (key == "schematic") r.schematic = value;
+        else if (key == "item") r.item = value;
+        else if (key == "mark") r.mark = int(number(value));
+        else if (key == "count") r.count = int(number(value));
+        else if (key == "made") r.made = int(number(value));
+        else if (key == "copies") r.copies = std::max(1, int(number(value)));
+        else if (key == "quantity") r.quantity = std::max(1, int(number(value)));
+        else if (key == "graded") r.graded = value == "1";
+        else if (key == "odds" && f.size() >= 5) {
+            r.odds = {number(f[1]), number(f[2]), number(f[3]), number(f[4])};
+        } else if (key == "extra") r.extra = number(value);
+        else if (key == "material" && f.size() >= 3) r.materials.push_back({value, int64_t(number(f[2]))});
+        else if (key == "json") r.json = value;
+        else if (key == "json_top") r.json_top = value;
+        else if (key == "progress") r.progress = number(value);
+    }
+    return r;
+}
+
+std::string factory_output_text(const std::vector<FactoryOutput>& output) {
+    std::string out;
+    for (const FactoryOutput& o : output) {
+        if (o.count <= 0) continue;
+        out += std::format("{}\t{}\t{}\t{}\t{}\t{}\n", flat(o.item), o.grade, o.mark, o.quantity, o.count, flat(o.json));
+    }
+    return out;
+}
+
+std::vector<FactoryOutput> parse_factory_output(std::string_view text) {
+    std::vector<FactoryOutput> out;
+    for (std::string_view line : split_lines(text)) {
+        const std::vector<std::string_view> f = split_tabs(line);
+        if (f.size() < 6 || f[0].empty()) continue;
+        FactoryOutput o{std::string(f[0]), int(number(f[1])), int(number(f[2])), std::max(1, int(number(f[3]))),
+                        std::string(f[5]), int(number(f[4]))};
+        if (o.count > 0) out.push_back(std::move(o));
+    }
+    return out;
 }
 
 double structure_maintenance(const StructureType& type, int grade) {

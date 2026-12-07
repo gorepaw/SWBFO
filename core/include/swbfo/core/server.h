@@ -1156,6 +1156,44 @@ private:
     double extract_time_for(const Client& client) const;
     void handle_craft_request(Client& client, const net::CraftRequest& request);
     void send_crafting_sync(Client& client);
+    // A craft worked out (docs/CRAFTING.md): what one craft of a schematic
+    // makes from its materials at a mark and focus, with its crafter's level
+    // and crafting perks now. A hand craft's, and a factory's at loading
+    // (docs/HOUSING.md, H7). Its modules and station's grade come in
+    // craft_odds, its json's last fields in craft_json.
+    struct CraftPlan {
+        const ItemDef* out_def = nullptr;
+        std::string output_id;
+        int level = 1;  // its crafter's, in its profession
+        int mark = 0;
+        bool graded = false;
+        int focus = 0;
+        std::map<std::string, int64_t> materials;  // one craft's
+        double grade_bonus = 0;       // its perks' Experimentation (and a Vehicle Mechanic's)
+        double module_grade = 0;      // a Gunsmith's Modules: each module's pull again
+        double exceptional_mult = 1;  // Masterwork
+        double focus_scale = 1;       // Focused Experimentation
+        int raise = 0;                // grades better (Shield Specialist, Test Pilot)
+        bool pharmacologist = false;  // a module more
+        double extra_chance = 0;      // one more of the same grade
+        int unit_count = 1;           // each item's stack, when stacked
+        bool stacked = false;         // granted as a stack (grant_stacked_item)
+        int copies = 1;               // items a craft makes (grenades pressed, portions, linings)
+        bool deed = false;
+        std::string json = "{}";      // a deed's maker's marks
+        bool couture = false;
+        double simmer = 0, signature = 0;
+        bool reinforced = false;
+    };
+    // nullopt and why not: a level too low, a blueprint not learned, a mark
+    // too high, a material that doesn't fit a slot. (`mark`:
+    // net::CraftRequest::top_mark for the highest.)
+    std::optional<CraftPlan> plan_craft(const Client& client, const SchematicDef& schematic,
+                                        std::span<const std::string> resources, int mark, int focus,
+                                        std::string& why) const;
+    CraftPreview craft_odds(const SchematicDef& schematic, const CraftPlan& plan,
+                            std::span<const std::string> resources, int modules, double station_bonus) const;
+    std::string craft_json(const CraftPlan& plan, const std::string& mods, ItemGrade grade) const;
     // Uses a blueprint (an item that `Teaches`): learns its schematics, keeps
     // them (character_extras "blueprints") and spends the item. False if it
     // isn't one.
@@ -1437,6 +1475,16 @@ private:
     // Its hopper into its owner's vault, wherever they are (a pack-up).
     bool empty_hopper_to_owner(PlacedStructure& structure);
     int64_t structures_swept_at_ = 0;  // unix seconds (0: at the first update)
+    // Factories (H7, server_factories.cpp): a detail's factory part, a
+    // factory's actions (StructureRequest collect, start, stop and
+    // factory_load ... factory_unload; as installation_action), and its
+    // output hopper into its owner's inventory, wherever they are (a pack-up).
+    void factory_detail(net::StructureDetail& detail, const PlacedStructure& structure, const Client& client) const;
+    std::string factory_action(Client& client, GameServer& home, PlacedStructure& s,
+                               const net::StructureRequest& request, std::string& message);
+    bool empty_output_to_owner(PlacedStructure& structure);
+    // Whether a client stands by a structure (its ground, within `reach`), on this planet.
+    bool near_structure(const Client& client, const PlacedStructure& s, double reach) const;
     uint32_t structure_reply_serial_ = 0;
     std::vector<PlacedStructure> structures_;
     std::vector<PlacementKeepout> keepouts_;

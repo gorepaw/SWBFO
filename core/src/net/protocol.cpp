@@ -1967,6 +1967,31 @@ struct Encoder {
                 out.put(d.choice_concentration[k]);
             }
         }
+            out.put_string(d.factory_preset);
+            out.put_string(d.factory_schematic);
+            out.put_string(d.factory_item);
+            out.put(d.factory_mark);
+            out.put(d.factory_count);
+            out.put(d.factory_made);
+            out.put(d.factory_supplied);
+            out.put(d.factory_progress);
+            for (const float o : d.factory_odds) out.put(o);
+            const size_t materials = std::min(d.factory_materials.size(), max_hopper_entries);
+            out.put(uint8_t(materials));
+            for (size_t k = 0; k < materials; ++k) {
+                out.put_string(d.factory_materials[k].resource);
+                out.put(d.factory_materials[k].amount);
+            }
+            const size_t outputs = std::min(d.output.size(), max_factory_outputs);
+            out.put(uint8_t(outputs));
+            for (size_t k = 0; k < outputs; ++k) {
+                out.put_string(d.output[k].item);
+                out.put(d.output[k].grade);
+                out.put(d.output[k].mark);
+                out.put(d.output[k].quantity);
+                out.put(d.output[k].count);
+            }
+            out.put(d.output_capacity);
         out.put(uint8_t(m.at_network));
         const size_t resources = std::min(m.resources.size(), max_resource_active);
         out.put(uint8_t(resources));
@@ -3173,6 +3198,35 @@ Message decode(std::span<const uint8_t> packet) {
             }
             m.structures.push_back(std::move(d));
         }
+            d.factory_preset = in.get_string();
+            d.factory_schematic = in.get_string();
+            d.factory_item = in.get_string();
+            d.factory_mark = in.get<uint8_t>();
+            d.factory_count = in.get<uint16_t>();
+            d.factory_made = in.get<uint16_t>();
+            d.factory_supplied = in.get<uint16_t>();
+            d.factory_progress = in.get<float>();
+            for (float& o : d.factory_odds) o = in.get<float>();
+            const size_t materials = in.get<uint8_t>();
+            if (materials > max_hopper_entries) throw PacketError("too many factory materials");
+            for (size_t k = 0; k < materials; ++k) {
+                StructureDetail::Hopper h;
+                h.resource = in.get_string();
+                h.amount = in.get<float>();
+                d.factory_materials.push_back(std::move(h));
+            }
+            const size_t outputs = in.get<uint8_t>();
+            if (outputs > max_factory_outputs) throw PacketError("too many factory outputs");
+            for (size_t k = 0; k < outputs; ++k) {
+                StructureDetail::Output o;
+                o.item = in.get_string();
+                o.grade = in.get<uint8_t>();
+                o.mark = in.get<uint8_t>();
+                o.quantity = in.get<uint16_t>();
+                o.count = in.get<uint16_t>();
+                d.output.push_back(std::move(o));
+            }
+            d.output_capacity = in.get<uint16_t>();
         m.at_network = in.get<uint8_t>() != 0;
         const size_t resources = in.get<uint8_t>();
         if (resources > max_resource_active) throw PacketError("too many resources");

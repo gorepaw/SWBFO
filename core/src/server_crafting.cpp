@@ -675,90 +675,19 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         if (sch == nullptr) return;
         if (!at_station(sch->profession, sch->name)) return;
         if (!require_licence(client, sch->profession)) return;
-        // Its crafting perks' (docs/PERKS.md): summed by key in its profession.
-        const auto bonus = [&](std::string_view key) {
-            return config_.professions ? perk_bonus(*config_.professions, client.professions, sch->profession, key) : 0.0;
-        };
-        // (A Lining Specialist's Armor-Weave Lining: from level 25, two a craft.)
-        const bool lining = sch->output_item == armor_weave_item && bonus("lining") > 0;
-        const int required = lining ? std::min(sch->required_level, lining_specialist_level) : sch->required_level;
-        const int lv = profession_level(config_.professions, client.professions, sch->profession);
-        if (lv < required) {
-            notify(client.entity, std::format("Requires {} level {}.", sch->profession, required));
+        std::string why;
+        const std::optional<CraftPlan> plan =
+            plan_craft(client, *sch, req.resource_ids, req.mark, req.exp_quality_pct, why);
+        if (!plan) {
+            notify(client.entity, why);
             return;
         }
-        if (sch->blueprint &&
-            std::find(client.blueprints.begin(), client.blueprints.end(), sch->id) == client.blueprints.end()) {
-            notify(client.entity, std::format("Learn the blueprint for {} first.", sch->name));
-            return;
-        }
-        // A Droid Engineer's Repair Bay: advanced kits, four at a time (Field
-        // Kits: plain ones two at a time).
-        const bool repair_bay = sch->output_item == "droid_repair_kit" && config_.professions != nullptr &&
-                                has_grant(*config_.professions, client.professions, "droid_engineer", "repair_bay");
-        const bool field_kits = !repair_bay && sch->output_item == "droid_repair_kit" && config_.professions != nullptr &&
-                                has_grant(*config_.professions, client.professions, "droid_engineer", "field_kits");
-        const std::string output_id = repair_bay ? std::string("droid_repair_kit_advanced") : sch->output_item;
-        const ItemDef* out_def = config_.catalog->find(output_id);
-        // A Shipwright's Vehicle Mechanic: better speeders and ship parts,
-        // from less; and Reinforced Hulls: tougher speeders and Armor parts,
-        // for good (docs/SHIPS.md, Part 5).
-        const bool speeder_mechanic = sch->profession == "shipwright" &&
-                                      (sch->group == "Speeders" || sch->group == "Ship Parts") &&
-                                      config_.professions != nullptr &&
-                                      has_grant(*config_.professions, client.professions, "shipwright", "speeder_mechanic");
-        const bool reinforced = sch->profession == "shipwright" && out_def != nullptr &&
-                                (out_def->kind == ItemKind::vehicle ||
-                                 (out_def->kind == ItemKind::ship_part && out_def->slot == "armor")) &&
-                                config_.professions != nullptr &&
-                                has_grant(*config_.professions, client.professions, "shipwright", "reinforced_hulls");
-        // Its mark: up to its crafter's level's (an Ahead of the Curve's one
-        // more), costing more the higher (less with Efficient Tooling).
-        int mark = 0;
-        if (out_def != nullptr && item_takes_marks(*out_def)) {
-            const int top = craft_max_mark(lv, int(std::lround(bonus("mark_above"))));
-            mark = req.mark == net::CraftRequest::top_mark ? top : int(req.mark);
-            if (mark > top) {
-                notify(client.entity, std::format("{} takes {} level {}.", mark_name(mark), sch->profession,
-                                                  mark_level(mark)));
-                return;
-            }
-        }
+        const ItemDef* out_def = plan->out_def;
+        const std::string& output_id = plan->output_id;
+        const int mark = plan->mark;
         const int batch = std::clamp<int>(req.batch_count, 1, 10);
-        // Focus buys a better grade, so it costs nothing on what has none.
-        const bool graded = out_def != nullptr && item_takes_grade(*out_def) && !out_def->grade;
-        const int focus = graded ? std::clamp<int>(req.exp_quality_pct, 0, 100) : 0;
-        const double per_mark = std::max(0.0, mark_material_step - bonus("mark_cost"));
-        const double focus_scale = std::clamp(1.0 - bonus("focus_cost"), 0.0, 1.0);  // a Focused Experimentation's
-        if (req.resource_ids.size() < sch->slots.size()) {
-            notify(client.entity, "Fill every material slot first.");
-            return;
-        }
-        // A crafting perk's fewer materials (each in turn: 20% and 20% is 36%).
-        double material_mult = speeder_mechanic ? 0.75 : 1.0;
-        if (config_.professions != nullptr) {
-            if (const ProfessionProgress* p = find_progress(client.professions, sch->profession)) {
-                for (const std::string& id : p->perks) {
-                    if (const ProfessionPerkDef* perk = config_.professions->find_perk(id)) {
-                        for (const auto& [k, v] : perk->bonuses) {
-                            if (k == "materials") material_mult *= std::clamp(1.0 - v, 0.0, 1.0);
-                        }
-                    }
-                }
-            }
-        }
         std::map<std::string, int64_t> needed;
-        for (size_t i = 0; i < sch->slots.size(); ++i) {
-            const ResourceDef* r = book.find_resource(req.resource_ids[i]);
-            if (r == nullptr || r->category != sch->slots[i].category) {
-                notify(client.entity, "Invalid material for schematic slot.");
-                return;
-            }
-            needed[r->id] += int64_t(std::max(1.0, std::ceil(double(craft_material_amount(sch->slots[i].amount, mark, focus,
-                                                                                          per_mark, focus_scale)) *
-                                                             material_mult - 1e-6))) *
-                             batch;
-        }
+        for (const auto& [rid, amt] : plan->materials) needed[rid] = amt * batch;
         for (const auto& [rid, amt] : needed) {
             if (material_amount(client.materials, rid) < amt) {
                 notify(client.entity, "Not enough materials in Material Vault.");
@@ -794,91 +723,24 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             store_->remove_item(eid);
             std::erase_if(client.items, [&](const ItemInstance& inst) { return inst.id == eid; });
         }
-        // A Pharmacologist's medicine rolls as if a module more went in (docs/PROFESSIONS.md).
-        const bool pharmacologist = sch->profession == "doctor" && config_.professions != nullptr &&
-                                    has_grant(*config_.professions, client.professions, "doctor", "pharmacologist");
-        const int modules = std::min(2, int(enh_ids.size()) + (pharmacologist ? 1 : 0));
-        // (A Gunsmith's Modules: each module's pull on the grade counts again.)
-        CraftPreview preview = book.preview_craft(*sch, req.resource_ids, modules, lv, uint8_t(focus),
-                                                  bonus("grade") + station_bonus.value_or(0.0) +
-                                                      (speeder_mechanic ? 0.15 : 0.0) +
-                                                      module_grade_step * double(modules) * bonus("module_grade"),
-                                                  1.0 + bonus("exceptional"), focus_scale);
-        // (An Armorsmith's Shield Specialist: a Deflector Shield a grade better.)
-        if (out_def != nullptr && out_def->kind == ItemKind::deflector_shield) {
-            preview.odds = raise_grade_odds(preview.odds, int(std::lround(bonus("shield_grade"))));
-        }
-        // (A Shipwright's Test Pilot: a speeder or ship part a grade better.)
-        if (out_def != nullptr && (out_def->kind == ItemKind::vehicle || out_def->kind == ItemKind::ship_part)) {
-            preview.odds = raise_grade_odds(preview.odds, int(std::lround(bonus("hull_grade"))));
-        }
-        // (A Bio-Engineer's Tissue Culture: tissues and additives two at a time.)
-        const bool culture = (sch->output_item == "bio_tissue_organic" || sch->output_item == "bio_stim_additive") &&
-                             config_.professions != nullptr &&
-                             has_grant(*config_.professions, client.professions, "bio_engineer", "tissue_culture");
-        // (An Architect's Production Line: furniture and kits, never a deed.)
-        const bool deed = out_def != nullptr && out_def->kind == ItemKind::deed;
-        const double extra_chance = culture ? 1.0 : deed ? 0.0 : bonus("extra_item");
+        const CraftPreview preview =
+            craft_odds(*sch, *plan, req.resource_ids, int(enh_ids.size()), station_bonus.value_or(0.0));
         std::array<int, item_grade_count> made{};
-        // An Ammo Press's: ammunition and grenades come out so many times over.
-        const bool ordnance = out_def != nullptr && (out_def->kind == ItemKind::ammo ||
-                                                     (out_def->kind == ItemKind::weapon &&
-                                                      out_def->archetype == WeaponArchetype::grenade));
-        const int press = ordnance ? 1 + std::max(0, int(std::lround(bonus("ammo_batch")))) : 1;
-        const int unit_count = (repair_bay   ? 4
-                                : field_kits ? 2
-                                : sch->output_count > 1 ? sch->output_count
-                                                        : (out_def && out_def->kind == ItemKind::ammo ? out_def->ammo_batch : 1)) *
-                               (out_def && out_def->kind == ItemKind::ammo ? press : 1);
-        const int pressed = (out_def && out_def->kind == ItemKind::ammo ? 1 : press) * (lining ? 2 : 1);  // grenades: whole ones
-        // A Couturier's Exceptional clothing says so (twice its bonus, worn).
-        const bool couture = out_def != nullptr && out_def->kind == ItemKind::clothing && bonus("couture") > 0;
-        // A Chef's meals: Hearty Portions' two a recipe; Slow Simmer's and
-        // Signature Dish's marks on them (meal_effect reads them).
-        const bool meal = out_def != nullptr && is_meal(*out_def);
-        const int portions = meal ? 1 + std::max(0, int(std::lround(bonus("meal_batch")))) : 1;
-        const double simmer = meal ? bonus("simmer") : 0.0;
-        const double signature = meal ? bonus("signature") : 0.0;
-        // An Architect's deeds: their maker, and Efficient Design's, Deep
-        // Bore's and Master Planner's marks on them (docs/HOUSING.md, Part 5),
-        // which the structure carries (structure_mark): an installation's
-        // extraction, a house's or guild hall's decor.
-        std::string deed_marks;
-        if (deed) {
-            const StructureType* st = config_.structures ? config_.structures->find(out_def->deed) : nullptr;
-            deed_marks = with_item_json_field("{}", "maker", client.name);
-            if (bonus("upkeep") > 0) {
-                deed_marks = with_item_json_field(deed_marks, "upkeep", std::format("{}", efficient_design_upkeep));
-            }
-            if (st != nullptr && (st->kind == StructureKind::harvester || st->kind == StructureKind::generator) &&
-                bonus("extraction") > 0) {
-                deed_marks = with_item_json_field(deed_marks, "extraction", std::format("{}", deep_bore_extraction));
-            }
-            if (st != nullptr && st->decor_limit > 0 && bonus("planner") > 0) {
-                deed_marks = with_item_json_field(deed_marks, "decor", std::format("{}", master_planner_decor));
-            }
-        }
         int extras = 0;
         for (int i = 0; i < batch; ++i) {
             const ItemGrade grade =
-                graded ? CraftingBook::roll_craft_grade(preview, random_unit()) : ItemGrade::standard;
+                plan->graded ? CraftingBook::roll_craft_grade(preview, random_unit()) : ItemGrade::standard;
             // A crafting perk's chance of one more, of the same grade.
-            const int copies = (extra_chance > 0.0 && random_unit() < extra_chance ? 2 : 1) * pressed * portions;
+            const int copies =
+                (plan->extra_chance > 0.0 && random_unit() < plan->extra_chance ? 2 : 1) * plan->copies;
             extras += copies - 1;
             for (int c = 0; c < copies; ++c) {
                 ++made[size_t(grade)];
-                if (out_def != nullptr && (unit_count > 1 || out_def->kind == ItemKind::ammo)) {
-                    grant_stacked_item(client, *out_def, unit_count, grade);
+                if (plan->stacked) {
+                    grant_stacked_item(client, *out_def, plan->unit_count, grade);
                 } else {
-                    std::string json = with_item_json_field(deed ? deed_marks : std::string("{}"), "mods", mods);
-                    if (couture && grade >= ItemGrade::exceptional) json = with_item_json_field(json, "couture", "1");
-                    if (simmer > 0) json = with_item_json_field(json, "simmer", std::format("{}", 1.0 + simmer));
-                    if (signature > 0 && grade >= ItemGrade::exceptional) {
-                        json = with_item_json_field(json, "signature", std::format("{}", 1.0 + signature));
-                    }
-                    if (reinforced) json = with_item_json_field(json, "hull", std::format("{}", reinforced_hull_factor));
-                    client.items.push_back(
-                        store_->grant_item({0, client.character, output_id, grade, "", json, 1, mark}));
+                    client.items.push_back(store_->grant_item(
+                        {0, client.character, output_id, grade, "", craft_json(*plan, mods, grade), 1, mark}));
                 }
             }
         }
@@ -903,7 +765,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         quest_event(client, "craft", tags);
         // "Crafted 3x E-11 Blaster Rifle Mk II (2 Fine, 1 Exceptional)".
         std::string grades;
-        for (int g = item_grade_count - 1; graded && g >= 0; --g) {
+        for (int g = item_grade_count - 1; plan->graded && g >= 0; --g) {
             if (made[size_t(g)] == 0) continue;
             const std::string_view name = item_grade_name(ItemGrade(g));
             grades += (grades.empty() ? "" : ", ") +
@@ -914,6 +776,181 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                                           out_def ? item_display_name(*out_def, mark) : sch->name,
                                           grades.empty() ? "" : " (" + grades + ")"));
     }
+}
+
+std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client, const SchematicDef& schematic,
+                                                            std::span<const std::string> resources, int mark_asked,
+                                                            int focus_asked, std::string& why) const {
+    if (config_.crafting == nullptr || config_.catalog == nullptr) return std::nullopt;
+    const CraftingBook& book = *config_.crafting;
+    const SchematicDef* sch = &schematic;
+    CraftPlan plan;
+    // Its crafting perks' (docs/PERKS.md): summed by key in its profession.
+    const auto bonus = [&](std::string_view key) {
+        return config_.professions ? perk_bonus(*config_.professions, client.professions, sch->profession, key) : 0.0;
+    };
+    const auto granted = [&](std::string_view profession, std::string_view grant) {
+        return config_.professions != nullptr && has_grant(*config_.professions, client.professions, profession, grant);
+    };
+    // (A Lining Specialist's Armor-Weave Lining: from level 25, two a craft.)
+    const bool lining = sch->output_item == armor_weave_item && bonus("lining") > 0;
+    const int required = lining ? std::min(sch->required_level, lining_specialist_level) : sch->required_level;
+    const int lv = profession_level(config_.professions, client.professions, sch->profession);
+    if (lv < required) {
+        why = std::format("Requires {} level {}.", sch->profession, required);
+        return std::nullopt;
+    }
+    if (sch->blueprint &&
+        std::find(client.blueprints.begin(), client.blueprints.end(), sch->id) == client.blueprints.end()) {
+        why = std::format("Learn the blueprint for {} first.", sch->name);
+        return std::nullopt;
+    }
+    plan.level = lv;
+    // A Droid Engineer's Repair Bay: advanced kits, four at a time (Field
+    // Kits: plain ones two at a time).
+    const bool repair_bay = sch->output_item == "droid_repair_kit" && granted("droid_engineer", "repair_bay");
+    const bool field_kits = !repair_bay && sch->output_item == "droid_repair_kit" && granted("droid_engineer", "field_kits");
+    plan.output_id = repair_bay ? std::string("droid_repair_kit_advanced") : sch->output_item;
+    const ItemDef* out_def = config_.catalog->find(plan.output_id);
+    plan.out_def = out_def;
+    // A Shipwright's Vehicle Mechanic: better speeders and ship parts,
+    // from less; and Reinforced Hulls: tougher speeders and Armor parts,
+    // for good (docs/SHIPS.md, Part 5).
+    const bool speeder_mechanic = sch->profession == "shipwright" &&
+                                  (sch->group == "Speeders" || sch->group == "Ship Parts") &&
+                                  granted("shipwright", "speeder_mechanic");
+    plan.reinforced = sch->profession == "shipwright" && out_def != nullptr &&
+                      (out_def->kind == ItemKind::vehicle ||
+                       (out_def->kind == ItemKind::ship_part && out_def->slot == "armor")) &&
+                      granted("shipwright", "reinforced_hulls");
+    // Its mark: up to its crafter's level's (an Ahead of the Curve's one
+    // more), costing more the higher (less with Efficient Tooling).
+    if (out_def != nullptr && item_takes_marks(*out_def)) {
+        const int top = craft_max_mark(lv, int(std::lround(bonus("mark_above"))));
+        plan.mark = mark_asked == net::CraftRequest::top_mark ? top : mark_asked;
+        if (plan.mark > top) {
+            why = std::format("{} takes {} level {}.", mark_name(plan.mark), sch->profession, mark_level(plan.mark));
+            return std::nullopt;
+        }
+    }
+    // Focus buys a better grade, so it costs nothing on what has none.
+    plan.graded = out_def != nullptr && item_takes_grade(*out_def) && !out_def->grade;
+    plan.focus = plan.graded ? std::clamp(focus_asked, 0, 100) : 0;
+    const double per_mark = std::max(0.0, mark_material_step - bonus("mark_cost"));
+    plan.focus_scale = std::clamp(1.0 - bonus("focus_cost"), 0.0, 1.0);  // a Focused Experimentation's
+    if (resources.size() < sch->slots.size()) {
+        why = "Fill every material slot first.";
+        return std::nullopt;
+    }
+    // A crafting perk's fewer materials (each in turn: 20% and 20% is 36%).
+    double material_mult = speeder_mechanic ? 0.75 : 1.0;
+    if (config_.professions != nullptr) {
+        if (const ProfessionProgress* p = find_progress(client.professions, sch->profession)) {
+            for (const std::string& id : p->perks) {
+                if (const ProfessionPerkDef* perk = config_.professions->find_perk(id)) {
+                    for (const auto& [k, v] : perk->bonuses) {
+                        if (k == "materials") material_mult *= std::clamp(1.0 - v, 0.0, 1.0);
+                    }
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < sch->slots.size(); ++i) {
+        const ResourceDef* r = book.find_resource(resources[i]);
+        if (r == nullptr || r->category != sch->slots[i].category) {
+            why = "Invalid material for schematic slot.";
+            return std::nullopt;
+        }
+        plan.materials[r->id] += int64_t(std::max(
+            1.0, std::ceil(double(craft_material_amount(sch->slots[i].amount, plan.mark, plan.focus, per_mark,
+                                                        plan.focus_scale)) *
+                               material_mult -
+                           1e-6)));
+    }
+    plan.grade_bonus = bonus("grade") + (speeder_mechanic ? 0.15 : 0.0);
+    plan.module_grade = bonus("module_grade");
+    plan.exceptional_mult = 1.0 + bonus("exceptional");
+    // (An Armorsmith's Shield Specialist: a Deflector Shield a grade better.
+    // A Shipwright's Test Pilot: a speeder or ship part a grade better.)
+    if (out_def != nullptr && out_def->kind == ItemKind::deflector_shield) {
+        plan.raise = int(std::lround(bonus("shield_grade")));
+    } else if (out_def != nullptr && (out_def->kind == ItemKind::vehicle || out_def->kind == ItemKind::ship_part)) {
+        plan.raise = int(std::lround(bonus("hull_grade")));
+    }
+    // A Pharmacologist's medicine rolls as if a module more went in (docs/PROFESSIONS.md).
+    plan.pharmacologist = sch->profession == "doctor" && granted("doctor", "pharmacologist");
+    // (A Bio-Engineer's Tissue Culture: tissues and additives two at a time.)
+    const bool culture = (sch->output_item == "bio_tissue_organic" || sch->output_item == "bio_stim_additive") &&
+                         granted("bio_engineer", "tissue_culture");
+    // (An Architect's Production Line: furniture and kits, never a deed.)
+    plan.deed = out_def != nullptr && out_def->kind == ItemKind::deed;
+    plan.extra_chance = culture ? 1.0 : plan.deed ? 0.0 : bonus("extra_item");
+    // An Ammo Press's: ammunition and grenades come out so many times over.
+    const bool ammo = out_def != nullptr && out_def->kind == ItemKind::ammo;
+    const bool ordnance = ammo || (out_def != nullptr && out_def->kind == ItemKind::weapon &&
+                                   out_def->archetype == WeaponArchetype::grenade);
+    const int press = ordnance ? 1 + std::max(0, int(std::lround(bonus("ammo_batch")))) : 1;
+    plan.unit_count = (repair_bay   ? 4
+                       : field_kits ? 2
+                       : sch->output_count > 1 ? sch->output_count
+                                               : (ammo ? out_def->ammo_batch : 1)) *
+                      (ammo ? press : 1);
+    plan.stacked = out_def != nullptr && (plan.unit_count > 1 || ammo);
+    const int pressed = (ammo ? 1 : press) * (lining ? 2 : 1);  // grenades: whole ones
+    // A Chef's meals: Hearty Portions' two a recipe; Slow Simmer's and
+    // Signature Dish's marks on them (meal_effect reads them).
+    const bool meal = out_def != nullptr && is_meal(*out_def);
+    const int portions = meal ? 1 + std::max(0, int(std::lround(bonus("meal_batch")))) : 1;
+    plan.copies = pressed * portions;
+    plan.simmer = meal ? bonus("simmer") : 0.0;
+    plan.signature = meal ? bonus("signature") : 0.0;
+    // A Couturier's Exceptional clothing says so (twice its bonus, worn).
+    plan.couture = out_def != nullptr && out_def->kind == ItemKind::clothing && bonus("couture") > 0;
+    // An Architect's deeds: their maker, and Efficient Design's, Deep
+    // Bore's and Master Planner's marks on them (docs/HOUSING.md, Part 5),
+    // which the structure carries (structure_mark): an installation's
+    // extraction, a house's or guild hall's decor, a factory's speed.
+    if (plan.deed) {
+        const StructureType* st = config_.structures ? config_.structures->find(out_def->deed) : nullptr;
+        plan.json = with_item_json_field("{}", "maker", client.name);
+        if (bonus("upkeep") > 0) {
+            plan.json = with_item_json_field(plan.json, "upkeep", std::format("{}", efficient_design_upkeep));
+        }
+        if (st != nullptr && (st->kind == StructureKind::harvester || st->kind == StructureKind::generator) &&
+            bonus("extraction") > 0) {
+            plan.json = with_item_json_field(plan.json, "extraction", std::format("{}", deep_bore_extraction));
+        }
+        if (st != nullptr && st->decor_limit > 0 && bonus("planner") > 0) {
+            plan.json = with_item_json_field(plan.json, "decor", std::format("{}", master_planner_decor));
+        }
+        if (st != nullptr && st->kind == StructureKind::factory && bonus("planner") > 0) {
+            plan.json = with_item_json_field(plan.json, "factory", std::format("{}", master_planner_factory));
+        }
+    }
+    return plan;
+}
+
+CraftPreview GameServer::craft_odds(const SchematicDef& schematic, const CraftPlan& plan,
+                                    std::span<const std::string> resources, int modules, double station_bonus) const {
+    const int n = std::min(2, modules + (plan.pharmacologist ? 1 : 0));
+    // (A Gunsmith's Modules: each module's pull on the grade counts again.)
+    CraftPreview preview = config_.crafting->preview_craft(
+        schematic, resources, n, plan.level, uint8_t(plan.focus),
+        plan.grade_bonus + station_bonus + module_grade_step * double(n) * plan.module_grade, plan.exceptional_mult,
+        plan.focus_scale);
+    if (plan.raise != 0) preview.odds = raise_grade_odds(preview.odds, plan.raise);
+    return preview;
+}
+
+std::string GameServer::craft_json(const CraftPlan& plan, const std::string& mods, ItemGrade grade) const {
+    std::string json = with_item_json_field(plan.json, "mods", mods);
+    if (plan.couture && grade >= ItemGrade::exceptional) json = with_item_json_field(json, "couture", "1");
+    if (plan.simmer > 0) json = with_item_json_field(json, "simmer", std::format("{}", 1.0 + plan.simmer));
+    if (plan.signature > 0 && grade >= ItemGrade::exceptional) {
+        json = with_item_json_field(json, "signature", std::format("{}", 1.0 + plan.signature));
+    }
+    if (plan.reinforced) json = with_item_json_field(json, "hull", std::format("{}", reinforced_hull_factor));
+    return json;
 }
 
 } // namespace swbfo::core

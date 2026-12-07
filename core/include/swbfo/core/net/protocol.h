@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 102;
+inline constexpr uint16_t protocol_version = 103;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -1095,6 +1095,11 @@ struct StructureRequest {
     uint64_t structure = 0;
     uint8_t action = info;
     std::string text;
+        // H7, factories (docs/HOUSING.md, Part 4). Collect takes its output
+        // hopper's items (`text`: an item id, "" all) into our inventory.
+        factory_load = 22,    // the owner: their Recipe Preset `text`, `amount` crafts; its materials from their vault
+        factory_fill = 23,    // owner and admins: materials for the rest of its run from our vault
+        factory_unload = 24,  // the owner: its run cleared, its input hopper back into their vault
     int64_t amount = 0;
 
     friend bool operator==(const StructureRequest&, const StructureRequest&) = default;
@@ -1148,11 +1153,35 @@ struct StructureDetail {
     friend bool operator==(const StructureDetail&, const StructureDetail&) = default;
 };
 inline constexpr size_t max_hopper_entries = 32;
+    // H7: a factory's (`rate` is its crafts an hour, `hopper` its input
+    // hopper, `status` and `running` as an installation's).
+    std::string factory_preset;     // its run's preset ("": nothing loaded)
+    std::string factory_schematic;  // a SchematicDef id
+    std::string factory_item;       // what it makes: an ItemDef id
+    uint8_t factory_mark = 0;
+    uint16_t factory_count = 0;     // crafts asked for
+    uint16_t factory_made = 0;
+    uint16_t factory_supplied = 0;  // crafts its input hopper holds the materials for
+    float factory_progress = 0;     // the next craft's part done (0..1)
+    // Its grade odds: Flawed, Standard, Fine, Exceptional (all 0: ungraded).
+    std::array<float, 4> factory_odds{};
+    std::vector<Hopper> factory_materials;  // what a craft takes
+    struct Output {
+        std::string item;
+        uint8_t grade = 1;
+        uint8_t mark = 0;
+        uint16_t quantity = 1;  // each one's stack
+        uint16_t count = 0;
+        friend bool operator==(const Output&, const Output&) = default;
+    };
+    std::vector<Output> output;     // its output hopper (collectors only), at most max_factory_outputs
+    uint16_t output_capacity = 0;
 inline constexpr size_t max_structure_choices = 8;
 
 // Server -> client: a StructureRequest's answer: what was done (or why not),
 // and the structures it's about (one, or all ours for `mine`).
 struct StructureReply {
+inline constexpr size_t max_factory_outputs = 16;
     uint32_t serial = 0;  // goes up with each reply
     bool ok = false;
     std::string message;

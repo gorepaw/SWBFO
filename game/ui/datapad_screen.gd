@@ -566,7 +566,16 @@ func _paint_structures(body: Rect2) -> void:
 		var rate := float(s["maintenance"])
 		if rate > 0.0:
 			facts.append("%dh upkeep" % int(float(s["pool"]) / rate))
-		if bool(s.get("installation", false)):
+		if bool(s.get("factory", false)):
+			if str(s.get("factory_schematic", "")) != "":
+				facts.append("%d/%d made" % [int(s["factory_made"]), int(s["factory_count"])])
+			if bool(s.get("can_collect", false)):
+				var held := 0
+				for o: Dictionary in s.get("output", []):
+					held += int(o["count"])
+				facts.append("output %d/%d" % [held, int(s["output_capacity"])])
+			facts.append(str(s["status"]) if str(s["status"]) != "" else "working")
+		elif bool(s.get("installation", false)):
 			var total := 0.0
 			for h: Dictionary in s.get("hopper", []):
 				total += float(h["amount"])
@@ -613,7 +622,10 @@ func _paint_structures(body: Rect2) -> void:
 		_structure_page = pages[0]
 	var pw := 100.0 * u
 	for i in pages.size():
-		button(Rect2(rx + i * (pw + 6 * u), ry, pw, 24 * u), str(pages[i]).capitalize(), "spage:" + str(pages[i]),
+		var title := str(pages[i]).capitalize()
+		if bool(d.get("factory", false)):
+			title = {"harvest": "Run", "hopper": "Output"}.get(str(pages[i]), title)
+		button(Rect2(rx + i * (pw + 6 * u), ry, pw, 24 * u), title, "spage:" + str(pages[i]),
 				_structure_page == pages[i])
 	ry += 32 * u
 	_panel.paint(self, Rect2(rx, ry, rw, body.end.y - 24 * u - ry), d, _structure_page, _at_network, _structure_client)

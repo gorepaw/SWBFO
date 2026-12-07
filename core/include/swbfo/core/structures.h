@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "swbfo/core/crafting.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
@@ -143,6 +144,42 @@ struct InstallationState {
     friend bool operator==(const InstallationState&, const InstallationState&) = default;
 };
 
+// A factory's run (docs/HOUSING.md, Part 4, H7): one of its owner's Recipe
+// Presets, worked out at loading with their crafting then (level, perks,
+// the factory's grade as a station's), made `count` times from what's in
+// its input hopper (InstallationState::hopper).
+struct FactoryRun {
+    std::string preset;     // the preset's name (shown)
+    std::string schematic;  // a SchematicDef id ("": nothing loaded)
+    std::string item;       // what it makes (an ItemDef id)
+    int mark = 0;
+    int count = 0;          // crafts asked for
+    int made = 0;           // crafts done
+    int copies = 1;         // items a craft makes (a Chef's portions, an Ammo Press's grenades)
+    int quantity = 1;       // each one's stack (ammunition, kits; 1: a single item)
+    bool graded = false;    // rolls a grade (else Standard)
+    ExperimentOdds odds;    // its grade odds
+    double extra = 0;       // a crafting perk's chance a craft makes its copies twice
+    std::vector<MaterialStack> materials;  // what a craft takes from its input hopper
+    std::string json;       // its items' json
+    std::string json_top;   // an Exceptional one's ("": json)
+    double progress = 0;    // the next craft's part done (0..1)
+
+    friend bool operator==(const FactoryRun&, const FactoryRun&) = default;
+};
+
+// What a factory made, waiting in its output hopper to be collected.
+struct FactoryOutput {
+    std::string item;  // an ItemDef id
+    int grade = 1;     // ItemGrade
+    int mark = 0;
+    int quantity = 1;  // each one's stack
+    std::string json;
+    int count = 0;     // how many
+
+    friend bool operator==(const FactoryOutput&, const FactoryOutput&) = default;
+};
+
 // A structure standing on a planet.
 struct PlacedStructure {
     uint64_t id = 0;   // PersistentId
@@ -172,6 +209,10 @@ struct PlacedStructure {
     // besides its owner and admins may collect from it).
     InstallationState installation;
     std::vector<std::string> hoppers;
+    // A factory's (H7): its run, and its output hopper. (Its input hopper
+    // is installation.hopper; installation.running and harvested_at too.)
+    FactoryRun factory;
+    std::vector<FactoryOutput> output;
     // Its deed's maker's marks (H6, structure_mark): the deed item's json,
     // given back on it when it's redeeded. Empty: a bought or admin's deed.
     std::string marks;
@@ -186,6 +227,7 @@ double structure_mark(const PlacedStructure& s, std::string_view key);
 inline constexpr double efficient_design_upkeep = 0.85;
 inline constexpr double deep_bore_extraction = 1.15;
 inline constexpr double master_planner_decor = 1.5;
+inline constexpr double master_planner_factory = 1.25;  // "factory": a factory's crafts an hour (H7)
 
 // Structures turn in quarter turns (Galaxies' footprints are grids): yaw for
 // a quarter (0..3, about +Y, as Placement's), and the quarter nearest a yaw.
@@ -350,6 +392,43 @@ void run_installations(std::vector<InstallationRun>& runs, int64_t now);
 // own or from its grid's last hour) or "Low power" (part).
 std::string installation_status(const PlacedStructure& structure, const StructureType& type,
                                 const ResourceDef* spawn, double maintenance, int64_t now);
+
+// Factories (docs/HOUSING.md, Part 4, H7; proposals approved 2026-12-06,
+// to tune with swbfo_balance): a craft every 10 minutes at Standard grade,
+// faster by grade as a harvester's rate (installation_grade_factor) and its
+// maker's Master Planner ("factory"). Its output hopper holds its type's
+// Hopper items (each stack one), by grade the same way. No power; no
+// experience.
+inline constexpr double factory_crafts_per_hour = 6;
+inline constexpr int max_factory_count = 1000;  // crafts one run asks for, at most
+double factory_rate(const StructureType& type, const PlacedStructure& s);  // crafts an hour
+int factory_capacity(const StructureType& type, int grade);
+int factory_output_count(const PlacedStructure& s);
+// Whether its input hopper holds one craft's materials.
+bool factory_supplied(const PlacedStructure& s);
+// Crafts its input hopper holds the materials for.
+int factory_supplied_crafts(const PlacedStructure& s);
+// A 0..1 roll for its `made`th craft (`salt`: which roll), the same every
+// time it's worked out.
+double factory_roll(uint64_t structure, int made, int salt);
+// Works a factory out to `now`, lazily, as run_installations does: an hour
+// at a time from installation.harvested_at, while it stands, runs and its
+// maintenance (`maintenance` credits an hour, from its pool at accrued_at;
+// call this before accrue_upkeep) pays. Each craft takes its materials
+// from the input hopper and puts its items, of a rolled grade, in its
+// output hopper. It stops when its run is done (running false), and waits
+// while its materials are short or its output hopper is full.
+void run_factory(PlacedStructure& s, const StructureType& type, double maintenance, int64_t now);
+// Why a factory isn't working, or "": "Building", "Condemned", "Nothing
+// loaded", "Run done", "Stopped", "Output hopper full", "Out of
+// materials", "Out of maintenance".
+std::string factory_status(const PlacedStructure& s, const StructureType& type, double maintenance);
+// A run and an output hopper as text, for a store (and back; malformed
+// lines are skipped).
+std::string factory_run_text(const FactoryRun& run);
+FactoryRun parse_factory_run(std::string_view text);
+std::string factory_output_text(const std::vector<FactoryOutput>& output);
+std::vector<FactoryOutput> parse_factory_output(std::string_view text);
 
 // Every standing structure's collision and patches, into a world and its
 // terrain (both const, set alike on the server and its clients). Returns

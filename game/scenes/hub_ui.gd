@@ -26,6 +26,7 @@ const RouletteScreen = preload("res://ui/roulette_screen.gd")
 const SabaccScreen = preload("res://ui/sabacc_screen.gd")
 const TravelScreen = preload("res://ui/travel_screen.gd")
 const StructureScreen = preload("res://ui/structure_screen.gd")
+const InstallationPanel = preload("res://ui/installation_panel.gd")
 const ContainerScreen = preload("res://ui/container_screen.gd")
 const MultiScanner3D = preload("res://rendering/multi_scanner.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
@@ -375,6 +376,8 @@ func set_audio(audio: RefCounted) -> void:
 
 func set_crafting(store: Object) -> void:
 	_crafting_store = store
+	if store != null:
+		InstallationPanel.set_books([], store.get_schematics())  # (a factory's presets and what they make)
 	if _workbench_screen != null:
 		_workbench_screen.store = store
 		if store != null:
@@ -387,6 +390,7 @@ func set_crafting(store: Object) -> void:
 func set_catalog(catalog: Array, store: Object, species: String, gender: String, appearance: String) -> void:
 	_catalog = catalog
 	_store = store
+	InstallationPanel.set_books(catalog, [])
 	if _qm_screen != null:
 		_qm_screen.catalog = catalog
 		_qm_screen.store = store

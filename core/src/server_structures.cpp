@@ -247,7 +247,13 @@ bool GameServer::pack_up(uint64_t id, const std::string& why) {
         say(std::format("structure {}: its hopper couldn't be given back; left standing", id));
         return false;
     }
-    if (!it->installation.hopper.empty()) save_structure(*it);
+    // A factory's output hopper into its owner's inventory (H7).
+    if (!empty_output_to_owner(*it)) {
+        say(std::format("structure {}: its output couldn't be given back; left standing", id));
+        save_structure(*it);
+        return false;
+    }
+    if (!it->installation.hopper.empty() || !it->output.empty()) save_structure(*it);
     const PlacedStructure gone = *it;
     const bool had_decor = !structure_items(id).empty();
     const std::string type_name =
@@ -483,6 +489,7 @@ net::StructureDetail GameServer::structure_detail(const PlacedStructure& s, cons
         d.residence = store_->get_extra(s.owner, "residence") == std::to_string(s.id);
     }
     installation_detail(d, s, client);
+    factory_detail(d, s, client);
     return d;
 }
 
@@ -500,6 +507,7 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         for (const net::StructureDetail& d : reply.structures) {
             if (!d.resource.empty()) ids.push_back(d.resource);
             for (const auto& h : d.hopper) ids.push_back(h.resource);
+            for (const auto& h : d.factory_materials) ids.push_back(h.resource);
             for (const std::string& c : d.choices) ids.push_back(c);
         }
         std::sort(ids.begin(), ids.end());
@@ -594,9 +602,12 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         answer(true, "");
         return;
     }
-    if (request.action >= A::collect && request.action <= A::stop) {
+    if ((request.action >= A::collect && request.action <= A::stop) ||
+        (request.action >= A::factory_load && request.action <= A::factory_unload)) {
         std::string message;
-        const std::string why = installation_action(client, *home, s, request, message);
+        const std::string why = t.kind == StructureKind::factory
+                                    ? factory_action(client, *home, s, request, message)
+                                    : installation_action(client, *home, s, request, message);
         if (!why.empty()) return refuse(why);
         return done(message);
     }
@@ -665,7 +676,7 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         return list_edit(s.admins, request.action == A::admin_add, "Admin");
     case A::hopper_add:
     case A::hopper_remove:
-        if (!is_installation(t.kind) || t.kind == StructureKind::factory) return refuse("It has no hopper.");
+        if (!is_installation(t.kind)) return refuse("It has no hopper.");
         return list_edit(s.hoppers, request.action == A::hopper_add, "Hopper");
     case A::transfer: {
         if (!owner) return refuse("Only its owner may give it away.");
@@ -731,6 +742,9 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         if (!owner) return refuse("Only its owner may take it back to its deed.");
         if (s.state == StructureState::condemned) return refuse("It's condemned: pay its repairs first.");
         if (!structure_items(s.id).empty()) return refuse("Pick up its decor and empty its storage first.");
+        if (t.kind == StructureKind::factory && (!s.output.empty() || hopper_total(s.installation) >= 1.0)) {
+            return refuse("Collect its output and unload it first.");
+        }
         if (hopper_total(s.installation) >= 1.0) return refuse("Collect what's in its hopper first.");
         accrue_upkeep(s, maintenance_rate(s), unix_now());
         const uint64_t id = s.id;

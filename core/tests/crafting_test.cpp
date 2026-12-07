@@ -445,13 +445,12 @@ void test_blueprints() {
         CHECK(basics_in[group] == 1);
     }
     CHECK(species_clothing == 116);  // (4 starter pieces and 112 from blueprints)
-    // Every deed but the factories' (H7) and every piece of furniture but
+    // Every deed (the factories' since H7) and every piece of furniture but
     // Kashyyyk's rewards and the Legacy eggs is an Architect's.
     int deeds_and_decor = 0;
     for (const ItemDef& def : catalog.all()) {
         if (def.kind != ItemKind::deed && def.kind != ItemKind::decor) continue;
-        const bool none = def.id.starts_with("deed_factory_") || def.id.starts_with("decor_ep3_") ||
-                          def.id.starts_with("decor_legacy_");
+        const bool none = def.id.starts_with("decor_ep3_") || def.id.starts_with("decor_legacy_");
         const SchematicDef* sch = real.find_schematic("sch_" + def.id);
         if ((sch != nullptr) == none) std::printf("%s: schematic %d\n", def.id.c_str(), int(sch != nullptr));
         CHECK((sch != nullptr) != none);

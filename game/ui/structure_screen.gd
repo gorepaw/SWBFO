@@ -41,6 +41,7 @@ const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "h
 		"hopper": "Hopper", "hoppers": "Collectors"}
 const LIST_ADD := {"entry": ENTRY_ADD, "bans": BAN_ADD, "admins": ADMIN_ADD, "hoppers": HOPPER_ADD}
 const LIST_REMOVE := {"entry": ENTRY_REMOVE, "bans": BAN_REMOVE, "admins": ADMIN_REMOVE, "hoppers": HOPPER_REMOVE}
+const FACTORY_TITLES := {"harvest": "Run", "hopper": "Output"}  # (a factory's pages, H7)
 const InstallationPanel := preload("res://ui/installation_panel.gd")
 
 var structure_id := 0
@@ -300,6 +301,8 @@ func _paint() -> void:
 		for i in tabs.size():
 			var l: String = tabs[i]
 			var label: String = LIST_TITLES[l]
+			if bool(detail.get("factory", false)) and FACTORY_TITLES.has(l):
+				label = FACTORY_TITLES[l]
 			if LIST_ADD.has(l):
 				label = "%s (%d)" % [label, (detail.get(l, []) as Array).size()]
 			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), label, "list:" + l, _list == l)

@@ -106,6 +106,8 @@ struct ExperimentOdds {
     double standard = 0.50;
     double fine = 0.20;
     double exceptional = 0.05;
+
+    friend bool operator==(const ExperimentOdds&, const ExperimentOdds&) = default;
 };
 // The odds `steps` grades better (an Armorsmith's Shield Specialist: Flawed
 // becomes Standard, ..., Fine and Exceptional both Exceptional; a craft never

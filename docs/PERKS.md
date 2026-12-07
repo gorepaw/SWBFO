@@ -267,9 +267,9 @@ Its field kits are structures too (the catalog's `Structure`, `StructureRadius`,
 | 25 | **Efficient Design**: structures from deeds you make cost 15% less maintenance (`upkeep`; the deed's `"upkeep"` 0.85) | **Contract Builder**: orders and supply runs pay 50% more (`order_pay`) |
 | 45 | **Deep Bore**: harvesters and generators from deeds you make extract 15% more (`extraction`; `"extraction"` 1.15) | **Production Line**: 25% chance of one more piece of furniture or kit, never a deed (`extra_item`) |
 | 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Seasoned Architect**: 25% more Architect experience |
-| 85 | **Masterwork Structures**: Exceptional twice as likely (`exceptional`) | **Master Planner**: houses and guild halls from deeds you make hold 50% more decor (`planner`; `"decor"` 1.5) |
+| 85 | **Masterwork Structures**: Exceptional twice as likely (`exceptional`) | **Master Planner**: houses and guild halls from deeds you make hold 50% more decor (`planner`; `"decor"` 1.5); factories from them work 25% faster (`"factory"` 1.25) |
 
-The rework (approved 2026-12-06) kept each perk's id (`arch_wide_perimeter` is Efficient Design, `arch_long_encampment` Deep Bore, `arch_fortified_camp` Master Planner), so characters keep their picks. "From deeds you make" means the deed carries its maker's name and those marks in its json, the structure keeps them (`PlacedStructure::marks`, `structure_mark`), and a redeed puts them back on the deed: a deed sold on the bazaar keeps its maker's perks. Factories (H7) will take Master Planner's 25% faster work.
+The rework (approved 2026-12-06) kept each perk's id (`arch_wide_perimeter` is Efficient Design, `arch_long_encampment` Deep Bore, `arch_fortified_camp` Master Planner), so characters keep their picks. "From deeds you make" means the deed carries its maker's name and those marks in its json, the structure keeps them (`PlacedStructure::marks`, `structure_mark`), and a redeed puts them back on the deed: a deed sold on the bazaar keeps its maker's perks.
 
 Artisan terminals take its crafting orders (kits and deeds sometimes Fine or better; a deed's order is for one, paid for what goes into it) and offer its supply runs, to artisan terminals only.
 

@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H6 done (H5 and H6 ship together); H7 next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H7 done (H4 to H7 not yet released; H5 ships with H6); H8 next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -559,7 +559,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - the maths: grades, own power running out, a full hopper, a spawn ending mid-hour, maintenance running out, a grid with surplus, a shortfall shared out, one placed later;
     - the store in memory and SQLite, and the wire;
     - a two-planet session: a harvester and a generator put up from deeds, pointed at spawns and started, paid for and powered from the vault, ten hours by the clock; collected by it (refused 26 m off); Naboo's harvester listed and collected only at an artisan terminal; the Hopper list; redeeding refused with a full hopper; the sweep's save; the generator's hopper packed up into her vault.
-  - **Left for later:** factories (H7). A warning at login when an installation stops. (Medium and heavy deeds and graded deeds came with H6.)
+  - **Left for later:** a warning at login when an installation stops. (Medium and heavy deeds and graded deeds came with H6, factories with H7.)
 - **H6 done: the Architect.** It ships with H5.
   - **Schematics** (`schematics.ini`, Architect: deeds and furniture): `[family]`s with `Kind = deed` and `Kind = decor` make 355 schematics: 50 deeds (every one but the 4 factories', which wait for H7 and what factories do) and 305 pieces of furniture (every one but Kashyyyk's 24 rewards and the 2 Legacy eggs), beside the 3 field kits. Each is called `sch_<item>`.
     - **Housing:** small houses (level 10; 60 mineral, 30 chemical, 20 flora), merchant tents (20), medium houses (35; x1.5), large houses (55; x2.5) and guild halls (75; x4 and 10 salvage).
@@ -571,7 +571,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - Each medium and heavy harvester at a hub that suits what it harvests: mineral at Dantooine's mining outpost and Yavin 4's, chemical at Narmle and the Dathomir science outpost, and so on. The generators are at Mos Taike, Wayfar, Yavin 4's labor outpost and Restuss.
     - Stations and the network terminal at the three capitals. Each town's furniture where its quartermaster sells it, and curios at Dathomir's trade outpost.
     - Deeds' blueprints cost 3,000 to 15,000 credits.
-    - The quartermasters' deed and decor offers stay, so every deed but the factories' is craftable, and the personal harvesters, the solar generator and all furniture are buyable too.
+    - The quartermasters' deed and decor offers stay, so every deed is craftable (the factories' since H7), and the personal harvesters, the solar generator and all furniture are buyable too.
   - **Grades into stats:**
     - `item_takes_grade` covers deeds, and decor with a job (`is_graded_decor`: a container or a station). Those are `crafted_grade_only`: dropped or sold, Standard.
     - The deed's grade was already the structure's (maintenance, decor limit, rate and hopper since H2 to H5), as a container's was its capacity.
@@ -590,9 +590,68 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - Its session has an Architect with Efficient Design, Deep Bore and Master Planner make a harvester's and a house's deeds (marked as each should be, and refused a medium harvester without its blueprint). She puts the harvester up (its marks and maintenance) and redeeds it (the marks back). A Production Line Architect's 10 deeds are 10, and a deed's order asks for one.
     - `crafting_test` checks every deed but the factories' and every piece of furniture but the rewards and eggs is an Architect's, the basics are exactly the agreed set, and every other one is a blueprint taught somewhere. `specialist_test` covers the kits' new numbers.
   - **Left for later:**
-    - Factory deeds and Master Planner's faster factories (H7); civic deeds (H8).
+    - Civic deeds (H8). (Factory deeds and Master Planner's faster factories came with H7.)
     - Showing a deed's maker and marks in its tooltip and on the structure terminal (needs a protocol field).
     - Supply runs' pay for deeds; the numbers, with `swbfo_balance` (H10).
+- **H7 done: factories.**
+  - **Maths** (`structures.h`): a factory's run (`FactoryRun`) is one of its owner's Recipe Presets, worked out at loading.
+    - **Speed:** a craft every 10 minutes at Standard (`factory_crafts_per_hour` 6). Grade changes it as it does a harvester's rate (Flawed x0.85 to Exceptional x1.3), and its maker's Master Planner by x1.25 (the deed's `"factory"` mark).
+    - **Output hopper:** holds the type's `Hopper` items (50 at Standard, by grade the same way), each stack counting as one.
+    - **Lazy work:** `run_factory` works it out an hour at a time from `harvested_at`, as `run_installations` does. It runs while it stands, is running and its maintenance pays. Each craft takes its materials from the input hopper and puts its items into the output hopper. No power.
+    - **Grades:** each is rolled from the run's odds with `factory_roll` (a hash of the structure, the craft and which roll), so a run comes out the same however often it's worked out.
+    - **Waiting and stopping:** when materials run short or the output hopper is full, it banks a craft's time at most and waits. It stops (`running` false, "Run done") when its count is made.
+    - `factory_status` says why one is idle.
+  - **Loading** (`server_factories.cpp`):
+    - **Rules:** owner only, by the factory (12 m) or at a Harvester Network terminal. Only one of the owner's Recipe Presets that the factory's station makes (`station_makes`: a weapon factory takes a Weaponsmith's, a Droid Engineer's or a Shipwright's), with the profession's licence, level and blueprint.
+    - **Snapshot:** `plan_craft` works out the craft as a hand craft does, at the owner's top mark and the preset's focus, with their crafting perks then: materials, extra copies, a Chef's portions, Production Line's chance, a Couturier's or Signature Dish's marks on Exceptional items. The factory's grade counts as a private station's (`station_grade_bonus`).
+    - **No modules:** factories fit none, and a preset's modules aren't used.
+    - **Materials:** loading takes materials from the vault for up to the count asked (at most 1,000). Anything in the input hopper from before goes back to the vault first.
+    - **Refactor:** `handle_craft_request` now uses the same `plan_craft`, `craft_odds` and `craft_json`, with no change to hand crafts.
+  - **New actions** (`StructureRequest` 22 to 24):
+    - **Load** (the owner: `text` a preset, `amount` the count).
+    - **Fill** (the owner and admins: materials for the rest of the run from your own vault).
+    - **Unload** (the owner: the run cleared, the input hopper back to the vault).
+    - **Collect** takes the output hopper's items into your inventory (all of one item, every grade, or everything). The owner, admins and the Hopper list may collect, at a network terminal or by it.
+    - **Start** and **stop**, as an installation's.
+  - **Redeed and pack-up:** redeeding waits until the output is collected and the input unloaded. Any other pack-up puts the input into the owner's vault and the output into their inventory, wherever they are (into the store if they're offline).
+  - **Store:** the SQLite table `structure_factories` (run and output as text: `factory_run_text`, `factory_output_text`), written only when there's any, so no migration.
+  - **Factory deeds:** the Architect's `deed_factory_*` family (Installations, level 45; 60 mineral, 30 chemical, 10 gas, 8 salvage; 600 base experience) is behind blueprints at Honored for 10,000 credits each:
+    - the weapon factory at Bestine;
+    - the clothing factory at Keren;
+    - the food factory at Dantooine's agro outpost;
+    - the structure factory at Kor Vella.
+
+    Master Planner marks a factory's deed `"factory"` 1.25.
+  - **Protocol 103:** `StructureDetail` gains a factory's preset, schematic, item, mark, count, made, the crafts its input holds, progress, grade odds, a craft's materials, its output (at most 16 rows) and the output's capacity. `rate` is its crafts an hour and `hopper` its input. `StructureReply::resources` names the materials.
+  - **Client:**
+    - `installation_panel.gd` paints a factory's two pages.
+      - **Run:** status, start and stop, what it makes and how far along, its odds, a craft's materials, its input with Fill and Unload, and the owner's presets for its station with x10 and x50 Load buttons.
+      - **Output:** each stack with Collect, and Collect all.
+    - The structure terminal's and datapad's tabs are called Run and Output for a factory. The datapad's list shows "made" and "output".
+    - Item and schematic names come from hub_ui (`InstallationPanel.set_books`).
+  - **Tests:**
+    - `factory_test` covers:
+      - the maths: rate by grade and mark, capacity, a half hour's crafts, materials running out and filling again, the count done, the same rolls an hour or a minute at a time, the grades by the odds, a full output hopper, maintenance running out, stopped, a perk's extra copies;
+      - the text, the store in memory and SQLite, and the wire;
+      - a session:
+        - A Weaponsmith puts up a weapon factory from its deed and pays for it.
+        - Refusals: starting it with nothing loaded, her Chef's preset, and Pell loading it.
+        - She loads 20 pistols at Mk V, and four hours by the clock make them.
+        - Redeeding is refused while there's output. Pell on its Hopper list collects them all, and they're graded.
+        - She unloads and redeeds it. Packed up by an admin, its output goes to her.
+      - every factory deed being an Architect's blueprint at level 45.
+    - `crafting_test` now checks that every deed is an Architect's.
+    - `factories_live_test.gd`, in a live Mos Eisley session:
+      - a weapon factory put up and listed with nothing loaded;
+      - its Run page lists only her weapon preset;
+      - starting it, and loading without the licence, are refused with reasons;
+      - its Output page draws.
+  - **Left for later:**
+    - A Merchant's vendors stocked from a factory (H9).
+    - Modules in factory runs.
+    - Choosing a run's mark (it takes the owner's top).
+    - A warning at login when a run is done or waiting.
+    - The numbers, with `swbfo_balance` (H10).
 
 | Phase | Builds | Done when |
 |---|---|---|

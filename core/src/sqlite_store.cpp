@@ -432,6 +432,13 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " structure INTEGER PRIMARY KEY,"
              " marks TEXT NOT NULL"
              ") STRICT");
+        // A factory's run and output hopper (H7: factory_run_text,
+        // factory_output_text), kept only when there's any.
+        exec("CREATE TABLE IF NOT EXISTS structure_factories ("
+             " structure INTEGER PRIMARY KEY,"
+             " run TEXT NOT NULL,"
+             " output TEXT NOT NULL"
+             ") STRICT");
         // Its decor and the items kept in its containers (docs/HOUSING.md, Part 2).
         exec("CREATE TABLE IF NOT EXISTS structure_items ("
              " id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -1524,6 +1531,16 @@ std::vector<StructureRecord> SqliteCharacterStore::list_where(const char* where,
         if (step != SQLITE_ROW) fail(db_, "list structure marks");
         r.placed.marks = text_column(marks.st, 0);
     }
+    Statement factories{prepare(db_, "SELECT run, output FROM structure_factories WHERE structure = ?")};
+    for (StructureRecord& r : out) {
+        sqlite3_reset(factories.st);
+        sqlite3_bind_int64(factories.st, 1, sqlite3_int64(r.placed.id));
+        const int step = sqlite3_step(factories.st);
+        if (step == SQLITE_DONE) continue;
+        if (step != SQLITE_ROW) fail(db_, "list structure factories");
+        r.placed.factory = parse_factory_run(text_column(factories.st, 0));
+        r.placed.output = parse_factory_output(text_column(factories.st, 1));
+    }
     return out;
 }
 
@@ -1566,6 +1583,21 @@ void SqliteCharacterStore::save_permissions(const StructureRecord& record) {
         sqlite3_bind_int64(put_marks.st, 1, sqlite3_int64(record.placed.id));
         bind_text(put_marks.st, 2, record.placed.marks);
         if (sqlite3_step(put_marks.st) != SQLITE_DONE) fail(db_, "save structure marks");
+    }
+    // A factory's run and output: kept only when there are any.
+    const std::string run = factory_run_text(record.placed.factory);
+    const std::string output = factory_output_text(record.placed.output);
+    if (run.empty() && output.empty()) {
+        Statement clear{prepare(db_, "DELETE FROM structure_factories WHERE structure = ?")};
+        sqlite3_bind_int64(clear.st, 1, sqlite3_int64(record.placed.id));
+        if (sqlite3_step(clear.st) != SQLITE_DONE) fail(db_, "clear structure factory");
+    } else {
+        Statement put_factory{prepare(db_, "INSERT OR REPLACE INTO structure_factories (structure, run, output) "
+                                           "VALUES (?, ?, ?)")};
+        sqlite3_bind_int64(put_factory.st, 1, sqlite3_int64(record.placed.id));
+        bind_text(put_factory.st, 2, run);
+        bind_text(put_factory.st, 3, output);
+        if (sqlite3_step(put_factory.st) != SQLITE_DONE) fail(db_, "save structure factory");
     }
     // Its installation's state: kept only when there's any.
     const InstallationState& st = record.placed.installation;
@@ -1643,6 +1675,11 @@ bool SqliteCharacterStore::remove_structure(PersistentId id) {
         Statement marks{prepare(db_, "DELETE FROM structure_marks WHERE structure = ?")};
         sqlite3_bind_int64(marks.st, 1, sqlite3_int64(id));
         if (sqlite3_step(marks.st) != SQLITE_DONE) fail(db_, "remove structure marks");
+    }
+    {
+        Statement factory{prepare(db_, "DELETE FROM structure_factories WHERE structure = ?")};
+        sqlite3_bind_int64(factory.st, 1, sqlite3_int64(id));
+        if (sqlite3_step(factory.st) != SQLITE_DONE) fail(db_, "remove structure factory");
     }
     {
         Statement items{prepare(db_, "DELETE FROM structure_items WHERE structure = ?")};

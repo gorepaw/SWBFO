@@ -3,7 +3,10 @@
 # the spawns it could harvest instead, starting and stopping it, its hopper
 # (collected at a Harvester Network terminal or by it) and a harvester's
 # power. Painted into a bf2_screen's rect, in two pages: "harvest" and
-# "hopper".
+# "hopper". A factory's (H7) are its run ("harvest": what it makes, its
+# materials, loading a Recipe Preset) and its output ("hopper").
+#
+#   InstallationPanel.set_books(catalog, schematics)  # once: item and schematic names
 #
 #   panel.learn(reply)                         # each take_structure_reply(): the resources it names
 #   panel.paint(screen, rect, detail, page, may_collect)
@@ -16,6 +19,16 @@ const DEPOSIT_POWER := 16
 const RETARGET := 17
 const START := 18
 const STOP := 19
+const FACTORY_LOAD := 22
+const FACTORY_FILL := 23
+const FACTORY_UNLOAD := 24
+# The crafting stations' professions (crafting.h station_for), for a factory's presets.
+const STATION_OF := {"weaponsmith": "weapon", "droid_engineer": "weapon", "shipwright": "weapon",
+		"armorsmith": "clothing", "tailor": "clothing", "chef": "food", "doctor": "food",
+		"bio_engineer": "food", "architect": "structure"}
+const MARKS := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+const PRESET_ROWS := 5
+const LOAD_COUNTS := [10, 50]
 
 const HOPPER_ROWS := 6
 const CHOICE_ROWS := 6
@@ -25,6 +38,22 @@ const WARN := Color(1.0, 0.6, 0.35)
 
 var resources := {}       # id -> resource dict (SwbfoClient's resource_to_dict)
 var vault: Array = []     # get_materials(): our Material Vault, for depositing power
+
+# Item and schematic names for factories (hub_ui's catalog and crafting store).
+static var item_names := {}      # ItemDef id -> its name
+static var schematic_info := {}  # SchematicDef id -> {"name", "profession"}
+
+
+static func set_books(catalog: Array, schematics: Array) -> void:
+	for def: Dictionary in catalog:
+		item_names[str(def.get("id", ""))] = str(def.get("name", def.get("id", "")))
+	for sch: Dictionary in schematics:
+		schematic_info[str(sch["id"])] = {"name": str(sch.get("name", sch["id"])), "profession": str(sch.get("profession", ""))}
+
+
+static func item_name(id: String, mark: int = 0) -> String:
+	var n := str(item_names.get(id, id))
+	return n + (" Mk " + MARKS[mark] if mark > 0 and mark < MARKS.size() else "")
 
 
 func learn(reply: Dictionary) -> void:
@@ -74,6 +103,9 @@ func paint(s: Object, rect: Rect2, d: Dictionary, page: String, may_collect: boo
 	var x := rect.position.x
 	var y := rect.position.y
 	var w := rect.size.x
+	if bool(d.get("factory", false)):
+		_paint_factory(s, rect, d, page, may_collect, client)
+		return
 	var generator := str(d.get("kind", "")) == "generator"
 	var manage := bool(d.get("can_manage", false))
 	if page == "harvest":
@@ -187,8 +219,143 @@ func paint(s: Object, rect: Rect2, d: Dictionary, page: String, may_collect: boo
 		y += 26 * u
 
 
+# A factory's pages: its run (what it makes and loading it), its output.
+func _paint_factory(s: Object, rect: Rect2, d: Dictionary, page: String, may_collect: bool, client: Object) -> void:
+	var u: float = s.u
+	var x := rect.position.x
+	var y := rect.position.y
+	var w := rect.size.x
+	var manage := bool(d.get("can_manage", false))
+	var loaded := str(d.get("factory_schematic", "")) != ""
+	var count := int(d.get("factory_count", 0))
+	var made := int(d.get("factory_made", 0))
+	if page == "harvest":
+		var status := str(d.get("status", ""))
+		s.text("gamefont_small", "Working" if status == "" else status, Vector2(x, y), "Left",
+				GOOD if status == "" else WARN)
+		if manage:
+			var running := bool(d.get("running", false))
+			s.button(Rect2(rect.end.x - 90 * u, y - 4 * u, 90 * u, 24 * u), "Stop" if running else "Start",
+					"inst:stop" if running else "inst:start", false, false, running or (loaded and made < count))
+		y += 26 * u
+		if loaded:
+			s.text("gamefont_small", s.fit_text("gamefont_small", "Making %s  (%s)" % [
+					item_name(str(d["factory_item"]), int(d.get("factory_mark", 0))), str(d.get("factory_preset", ""))], w),
+					Vector2(x, y), "Left", s.TEXT)
+			y += 20 * u
+			var rate := float(d.get("rate", 0.0))
+			s.text("gamefont_tiny", "%d of %d made   a craft every %d minutes" % [made, count, int(round(60.0 / maxf(rate, 0.01)))],
+					Vector2(x, y), "Left", s.DIM)
+			y += 18 * u
+			var bar := Rect2(x, y, w, 6 * u)
+			s.draw_rect(bar, Color(0.1, 0.13, 0.18, 0.8))
+			s.draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(float(d.get("factory_progress", 0.0)), 0.0, 1.0), bar.size.y)), s.ACCENT)
+			y += 14 * u
+			var odds: PackedFloat32Array = d.get("factory_odds", PackedFloat32Array())
+			if odds.size() == 4 and odds[0] + odds[1] + odds[2] + odds[3] > 0.0:
+				s.text("gamefont_tiny", "Flawed %d%%   Standard %d%%   Fine %d%%   Exceptional %d%%" % [
+						int(round(odds[0] * 100)), int(round(odds[1] * 100)), int(round(odds[2] * 100)), int(round(odds[3] * 100))],
+						Vector2(x, y), "Left", s.DIM)
+				y += 18 * u
+			var parts := []
+			for m: Dictionary in d.get("factory_materials", []):
+				parts.append("%d %s" % [int(float(m["amount"])), name_of(str(m["resource"]))])
+			s.text("gamefont_tiny", s.fit_text("gamefont_tiny", "A craft takes " + ", ".join(parts), w), Vector2(x, y), "Left", s.DIM)
+			y += 18 * u
+			var supplied := int(d.get("factory_supplied", 0))
+			s.text("gamefont_tiny", "Its input hopper: materials for %d craft%s" % [supplied, "" if supplied == 1 else "s"],
+					Vector2(x, y), "Left", WARN if supplied == 0 and made < count else s.TEXT)
+			y += 20 * u
+			if manage:
+				var bw := 120.0 * u
+				s.button(Rect2(x, y, bw, 22 * u), "Fill from vault", "inst:fill", false, false, may_collect and made < count)
+				if bool(d.get("is_owner", false)):
+					s.button(Rect2(x + bw + 6 * u, y, bw, 22 * u), "Unload", "inst:unload", false, false, may_collect)
+				y += 30 * u
+		else:
+			s.text("gamefont_small", "Nothing loaded.", Vector2(x, y), "Left", s.DIM)
+			y += 26 * u
+		if not bool(d.get("is_owner", false)):
+			return
+		# Loading: the owner's presets this factory's station makes.
+		var station := str(d.get("station", ""))
+		var presets := []
+		if client != null and client.has_method("get_presets"):
+			for p: Dictionary in client.get_presets():
+				var info: Dictionary = schematic_info.get(str(p["schematic_id"]), {})
+				if STATION_OF.get(str(info.get("profession", "")), "general") == station:
+					presets.append(p)
+		s.text("gamefont_small", "Load a Recipe Preset" if not presets.is_empty() else "No Recipe Preset of yours is this factory's work.",
+				Vector2(x, y), "Left", s.ACCENT if not presets.is_empty() else s.DIM)
+		y += 24 * u
+		for i in mini(presets.size(), PRESET_ROWS):
+			var p: Dictionary = presets[i]
+			var row := Rect2(x, y, w, 24 * u)
+			s.draw_rect(row, Color(0.1, 0.13, 0.18, 0.4))
+			var info: Dictionary = schematic_info.get(str(p["schematic_id"]), {})
+			s.text("gamefont_tiny", s.fit_text("gamefont_tiny", "%s  (%s)" % [str(p["name"]), str(info.get("name", p["schematic_id"]))], w - 130 * u),
+					Vector2(x + 6 * u, y + 5 * u), "Left", s.TEXT)
+			for k in LOAD_COUNTS.size():
+				var n: int = LOAD_COUNTS[k]
+				s.button(Rect2(row.end.x - (LOAD_COUNTS.size() - k) * 62 * u, y + 2 * u, 58 * u, 20 * u), "x%d" % n,
+						"inst:load:%d:%s" % [n, str(p["name"])], false, false, may_collect)
+			y += 26 * u
+		if not may_collect:
+			s.text("gamefont_tiny", "Load it at a Harvester Network terminal (a town's artisan terminal) or by it.",
+					Vector2(x, y), "Left", s.DIM)
+		return
+	# Its output, and what's in its input hopper.
+	if not bool(d.get("can_collect", false)):
+		s.text("gamefont_small", "Only its owner, admins and Collectors see its output.", Vector2(x, y), "Left", s.DIM)
+		return
+	var output: Array = d.get("output", [])
+	var held := 0
+	for o: Dictionary in output:
+		held += int(o["count"])
+	var cap := int(d.get("output_capacity", 0))
+	s.text("gamefont_small", "Output: %d of %d" % [held, cap], Vector2(x, y), "Left", WARN if cap > 0 and held >= cap else s.TEXT)
+	s.button(Rect2(rect.end.x - 110 * u, y - 4 * u, 110 * u, 24 * u), "Collect all", "inst:collect_all", false, false,
+			may_collect and held > 0)
+	y += 24 * u
+	if output.is_empty():
+		s.text("gamefont_tiny", "Empty.", Vector2(x, y), "Left", s.DIM)
+		y += 22 * u
+	for i in mini(output.size(), HOPPER_ROWS):
+		var o: Dictionary = output[i]
+		var row := Rect2(x, y, w, 24 * u)
+		s.draw_rect(row, Color(0.1, 0.13, 0.18, 0.4))
+		var label := "%dx %s  %s" % [int(o["count"]), item_name(str(o["item"]), int(o["mark"])), str(o["grade"])]
+		if int(o["quantity"]) > 1:
+			label += "  (%d each)" % int(o["quantity"])
+		s.text("gamefont_tiny", s.fit_text("gamefont_tiny", label, w - 96 * u), Vector2(x + 6 * u, y + 5 * u), "Left", s.TEXT)
+		s.button(Rect2(row.end.x - 84 * u, y + 2 * u, 82 * u, 20 * u), "Collect", "inst:collect:" + str(o["item"]),
+				false, false, may_collect)
+		y += 26 * u
+	if not may_collect:
+		s.text("gamefont_tiny", "Collect at a Harvester Network terminal (a town's artisan terminal) or by it.",
+				Vector2(x, y), "Left", s.DIM)
+		y += 20 * u
+	y += 8 * u
+	var hopper: Array = d.get("hopper", [])
+	var parts := []
+	for h: Dictionary in hopper:
+		parts.append("%d %s" % [int(float(h["amount"])), name_of(str(h["resource"]))])
+	s.text("gamefont_tiny", s.fit_text("gamefont_tiny", "Input hopper: " + (", ".join(parts) if not parts.is_empty() else "empty"), w),
+			Vector2(x, y), "Left", s.DIM)
+
+
 # An "inst:" button's request: [action, text, amount], or [].
 func click(id: String, _d: Dictionary) -> Array:
+	if id == "inst:fill":
+		return [FACTORY_FILL, "", 0]
+	if id == "inst:unload":
+		return [FACTORY_UNLOAD, "", 0]
+	if id.begins_with("inst:load:"):
+		var rest := id.substr(10)
+		var colon := rest.find(":")
+		if colon > 0:
+			return [FACTORY_LOAD, rest.substr(colon + 1), int(rest.substr(0, colon))]
+		return []
 	if id == "inst:start":
 		return [START, "", 0]
 	if id == "inst:stop":

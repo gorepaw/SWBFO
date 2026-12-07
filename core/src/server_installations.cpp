@@ -58,6 +58,10 @@ void GameServer::run_installations_now() {
     std::map<uint64_t, std::vector<InstallationRun>> grids;
     for (PlacedStructure& s : structures_) {
         const StructureType& t = book.types()[size_t(s.type)];
+        if (t.kind == StructureKind::factory) {
+            run_factory(s, t, maintenance_rate(s), now);  // (H7: on its own, no grid)
+            continue;
+        }
         if (!installation_kind(t.kind)) continue;
         InstallationRun r;
         r.structure = &s;
