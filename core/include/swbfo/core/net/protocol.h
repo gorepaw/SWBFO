@@ -1111,6 +1111,13 @@ struct StructureRequest {
         city_deposit = 26,    // anyone: `amount` credits into its city's treasury
         city_tax = 27,        // its mayor: tax `text` ("income", "property", "sales", "travel") set to `amount`
         city_register = 28,   // its mayor: registered (`amount` 1) or not (0)
+        // H8d, at a city hall:
+        city_stand = 29,          // a citizen with the Politician licence: stand for mayor (`amount` 1) or not (0)
+        city_vote = 30,           // a citizen: vote for `text` (the mayor or a candidate)
+        city_militia_add = 31,    // its mayor: `text` (a citizen) joins its militia
+        city_militia_remove = 32, // its mayor: `text` leaves it
+        city_ban_add = 33,        // its mayor or militia: `text` (no citizen) banned from its services
+        city_ban_remove = 34,     // its mayor or militia: `text` no longer
     };
     uint64_t structure = 0;
     uint8_t action = info;
@@ -1229,6 +1236,23 @@ struct StructureDetail {
         uint16_t travel_fee = 0;   // credits
         bool registered = false;
         int64_t weekly_upkeep = 0;
+        // H8d: its election (the mayor first, then each candidate in the
+        // order they stood, and their votes so far), seconds to its count;
+        // the asker's place in it; its militia and those it bans.
+        struct Candidate {
+            std::string name;
+            uint16_t votes = 0;
+            friend bool operator==(const Candidate&, const Candidate&) = default;
+        };
+        std::vector<Candidate> ballot;  // at most max_city_candidates
+        uint32_t term_in = 0;
+        std::string my_vote;      // "" none
+        bool is_citizen = false;  // the asker's: a citizen (votes)
+        bool standing = false;    // stands for mayor
+        bool may_stand = false;   // could (a citizen with the licence, mayor of no other city)
+        bool is_militia = false;  // in its militia (bans)
+        std::vector<std::string> militia;  // at most max_city_people
+        std::vector<std::string> bans;     // at most max_city_people
         friend bool operator==(const CityHall&, const CityHall&) = default;
     };
     bool is_city_hall = false;
@@ -1242,6 +1266,8 @@ inline constexpr size_t max_factory_outputs = 16;
 inline constexpr size_t max_factory_modules = 4;
 inline constexpr size_t max_city_citizen_names = 100;
 inline constexpr size_t max_city_civic = 64;
+inline constexpr size_t max_city_candidates = 32;
+inline constexpr size_t max_city_people = 64;
 
 // Server -> client: a StructureRequest's answer: what was done (or why not),
 // and the structures it's about (one, or all ours for `mine`).

@@ -681,6 +681,7 @@ void GameServer::update_cities(int64_t now, bool pack) {
                 c.deadline = 0;
                 c.rank = 1;
                 c.ranked_at = now;
+                c.term_ends = now + rules.term_seconds;  // (its first mayor's term, H8d)
                 save_city(c);
                 say(std::format("city {} ({}) gained its first {} citizens", c.id, c.name, citizens));
                 tell_character(c.mayor, std::format("{} has its first {} citizens: it stands, an {}.", c.name,
@@ -720,6 +721,7 @@ void GameServer::update_cities(int64_t now, bool pack) {
             save_city(c);
         }
         check_city_warnings(c, now, pack, before, pack_list);
+        if (pack) hold_city_election(c, now);
     }
     // Civic buildings whose city is gone (its hall went while the server was down).
     if (pack && config_.structures) {
@@ -811,6 +813,273 @@ void GameServer::city_detail(net::StructureDetail& d, const PlacedStructure& s, 
     h.travel_fee = uint16_t(std::clamp(city->travel_fee, 0, 65535));
     h.registered = city->registered;
     h.weekly_upkeep = city_weekly_upkeep(*city);
+    // H8d: its election, the asker's part in it, its militia and bans.
+    std::vector<uint64_t> voters;
+    for (const auto& [id, name] : city_citizen_list(*city)) voters.push_back(id);
+    const auto has = [](const std::vector<CityPerson>& list, uint64_t id) {
+        return std::any_of(list.begin(), list.end(), [&](const CityPerson& p) { return p.id == id; });
+    };
+    const std::vector<CityTally> tally = count_city_votes(*city, voters);
+    for (const CityTally& t : tally) {
+        if (h.ballot.size() >= net::max_city_candidates) break;
+        h.ballot.push_back({t.name, uint16_t(std::min(t.votes, 65535))});
+    }
+    if (city->term_ends != 0) h.term_in = uint32_t(std::clamp<int64_t>(city->term_ends - now, 0, UINT32_MAX));
+    for (const CityVote& v : city->votes) {
+        if (v.voter != client.character) continue;
+        for (const CityTally& t : tally) {
+            if (t.id == v.candidate) h.my_vote = t.name;
+        }
+    }
+    h.is_citizen = client.character != 0 &&
+                   std::find(voters.begin(), voters.end(), client.character) != voters.end();
+    h.standing = has(city->candidates, client.character);
+    h.may_stand = h.is_citizen && !h.standing && !founding && city->mayor != client.character &&
+                  (config_.professions == nullptr || licensed(*config_.professions, client.professions, "politician")) &&
+                  mayor_elsewhere(client.character, city->id).empty();
+    h.is_militia = h.is_citizen && has(city->militia, client.character);
+    for (const CityPerson& p : city->militia) {
+        if (h.militia.size() < net::max_city_people) h.militia.push_back(p.name);
+    }
+    for (const CityPerson& p : city->bans) {
+        if (h.bans.size() < net::max_city_people) h.bans.push_back(p.name);
+    }
+}
+
+namespace {
+
+bool same_name(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+           });
+}
+
+std::string in_words(int64_t seconds) {
+    seconds = std::max<int64_t>(0, seconds);
+    if (seconds >= 86400) return std::format("{} day{}", seconds / 86400, seconds / 86400 == 1 ? "" : "s");
+    if (seconds >= 3600) return std::format("{} hour{}", seconds / 3600, seconds / 3600 == 1 ? "" : "s");
+    return std::format("{} minute{}", std::max<int64_t>(1, seconds / 60), seconds / 60 == 1 ? "" : "s");
+}
+
+} // namespace
+
+std::string GameServer::mayor_elsewhere(uint64_t character, uint64_t except) const {
+    if (character == 0) return {};
+    for (GameServer* g : const_cast<GameServer*>(this)->all_servers()) {
+        for (const City& c : g->cities_) {
+            if (c.mayor == character && c.id != except) return c.name;
+        }
+    }
+    return {};
+}
+
+bool GameServer::barred_from(const Client& client, const net::Vendor& v) const {
+    if (cities_.empty() || client.character == 0 || vendors_.empty()) return false;
+    // (A city's service points follow the towns' in vendors_.)
+    if (&v < vendors_.data() + town_vendors_ || &v >= vendors_.data() + vendors_.size()) return false;
+    const City* city = city_at(v.position);
+    return city != nullptr && std::any_of(city->bans.begin(), city->bans.end(),
+                                          [&](const CityPerson& p) { return p.id == client.character; });
+}
+
+void GameServer::change_mayor(City& city, uint64_t character, const std::string& name) {
+    const uint64_t was = city.mayor;
+    // Its hall and civic buildings are the mayor's (H8b): theirs now.
+    std::vector<uint64_t> ids{city.hall};
+    for (const PlacedStructure* b : civic_buildings(city)) {
+        if (b->owner == was) ids.push_back(b->id);
+    }
+    city.mayor = character;
+    city.mayor_name = name;
+    std::erase_if(city.militia, [&](const CityPerson& p) { return p.id == character; });
+    for (PlacedStructure& s : structures_) {
+        if (std::find(ids.begin(), ids.end(), s.id) == ids.end()) continue;
+        s.owner = character;
+        s.owner_name = name;
+        std::erase(s.admins, name);
+        std::erase(s.entry, name);
+        save_structure(s);
+    }
+    structures_changed();
+}
+
+void GameServer::hold_city_election(City& c, int64_t now) {
+    const CityRules& rules = *city_rules_;
+    if (c.deadline != 0) return;
+    if (c.term_ends == 0) {
+        // Standing: its first term begins.
+        c.term_ends = now + rules.term_seconds;
+        save_city(c);
+        return;
+    }
+    if (now < c.term_ends) return;
+    while (c.term_ends <= now) c.term_ends += std::max<int64_t>(3600, rules.term_seconds);
+    std::vector<uint64_t> voters;
+    for (const auto& [id, name] : city_citizen_list(c)) voters.push_back(id);
+    // Candidates who are no longer citizens, or are mayors elsewhere now, are out.
+    std::erase_if(c.candidates, [&](const CityPerson& p) {
+        return std::find(voters.begin(), voters.end(), p.id) == voters.end() || !mayor_elsewhere(p.id, c.id).empty();
+    });
+    const std::vector<CityTally> tally = count_city_votes(c, voters);
+    const uint64_t winner = city_election_winner(c, tally);
+    int cast = 0, won = 0;
+    std::string name;
+    for (const CityTally& t : tally) {
+        cast += t.votes;
+        if (t.id == winner) won = t.votes, name = t.name;
+    }
+    const uint64_t was = c.mayor;
+    const std::string was_name = c.mayor_name;
+    if (winner != 0 && winner != was) {
+        change_mayor(c, winner, name);
+        say(std::format("city {} ({}) elected {} mayor ({} of {} votes), after {}", c.id, c.name, name, won, cast, was_name));
+        tell_character(was, std::format("{} has elected {} its mayor ({} of {} votes). Its hall and civic buildings are "
+                                        "theirs now.",
+                                        c.name, name, won, cast));
+        tell_character(winner, std::format("You're the mayor of {} now ({} of {} votes): its hall and civic buildings are "
+                                           "yours.",
+                                           c.name, won, cast));
+    } else {
+        say(std::format("city {} ({}) kept {} as mayor ({} of {} votes)", c.id, c.name, was_name, won, cast));
+        if (cast > 0) tell_character(was, std::format("{} has re-elected you its mayor ({} of {} votes).", c.name, won, cast));
+    }
+    if (winner != 0 && won > 0) earn_xp_anywhere(winner, "politician", city_elected_xp);
+    // A new race.
+    c.candidates.clear();
+    c.votes.clear();
+    save_city(c);
+}
+
+std::string GameServer::city_politics_request(Client& client, const PlacedStructure& hall,
+                                              const net::StructureRequest& request, std::string& message) {
+    using A = net::StructureRequest;
+    const CityRules& rules = *city_rules_;
+    City* city = city_of_hall(hall.id);
+    if (city == nullptr) return "It isn't a city hall.";
+    const auto citizens = city_citizen_list(*city);
+    const auto citizen_named = [&](const std::string& who) -> const std::pair<uint64_t, std::string>* {
+        for (const auto& c : citizens) {
+            if (same_name(c.second, who)) return &c;
+        }
+        return nullptr;
+    };
+    const auto find = [](std::vector<CityPerson>& list, auto&& match) {
+        return std::find_if(list.begin(), list.end(), match);
+    };
+    const bool citizen = std::any_of(citizens.begin(), citizens.end(), [&](const auto& c) { return c.first == client.character; });
+    const bool mayor = city->mayor == client.character;
+    const bool militia = citizen && std::any_of(city->militia.begin(), city->militia.end(),
+                                                [&](const CityPerson& p) { return p.id == client.character; });
+    std::string who = request.text;
+    who.erase(0, who.find_first_not_of(' '));
+    who.erase(who.find_last_not_of(' ') + 1);
+    const int64_t now = unix_now();
+    switch (request.action) {
+    case A::city_stand: {
+        const auto mine = find(city->candidates, [&](const CityPerson& p) { return p.id == client.character; });
+        if (request.amount == 0) {
+            if (mine == city->candidates.end()) return "You aren't standing.";
+            city->candidates.erase(mine);
+            std::erase_if(city->votes, [&](const CityVote& v) { return v.candidate == client.character; });
+            message = std::format("You no longer stand for mayor of {}.", city->name);
+            break;
+        }
+        if (mayor) return "Its mayor stands always.";
+        if (city->deadline != 0) return std::format("{} must stand first.", city->name);
+        if (!citizen) return std::format("Only {}'s citizens stand for mayor.", city->name);
+        if (config_.professions != nullptr && !licensed(*config_.professions, client.professions, "politician")) {
+            return "Only a Politician stands for mayor (the Merchant trainers teach it).";
+        }
+        if (std::string other = mayor_elsewhere(client.character, city->id); !other.empty()) {
+            return std::format("You're the mayor of {} already.", other);
+        }
+        if (mine != city->candidates.end()) return "You stand already.";
+        if (int(city->candidates.size()) >= rules.max_candidates) {
+            return std::format("{} has {} candidates already.", city->name, city->candidates.size());
+        }
+        city->candidates.push_back({client.character, client.name});
+        say(std::format("{} stands for mayor of city {} ({})", client.name, city->id, city->name));
+        message = std::format("You stand for mayor of {}: the votes are counted in {}.", city->name,
+                              in_words(city->term_ends - now));
+        break;
+    }
+    case A::city_vote: {
+        if (!citizen) return std::format("Only {}'s citizens vote.", city->name);
+        if (city->deadline != 0) return std::format("{} must stand first.", city->name);
+        uint64_t choice = 0;
+        std::string chosen;
+        if (same_name(city->mayor_name, who)) choice = city->mayor, chosen = city->mayor_name;
+        for (const CityPerson& p : city->candidates) {
+            if (same_name(p.name, who)) choice = p.id, chosen = p.name;
+        }
+        if (choice == 0) return std::format("{} isn't standing.", who.empty() ? std::string("Nobody") : who);
+        const auto it = std::find_if(city->votes.begin(), city->votes.end(),
+                                     [&](const CityVote& v) { return v.voter == client.character; });
+        if (it != city->votes.end() && it->candidate == choice) return std::format("Your vote is for {} already.", chosen);
+        if (it != city->votes.end()) it->candidate = choice;
+        else city->votes.push_back({client.character, choice});
+        message = std::format("Your vote is for {}; counted in {}.", chosen, in_words(city->term_ends - now));
+        break;
+    }
+    case A::city_militia_add:
+    case A::city_militia_remove: {
+        if (!mayor) return "Only its mayor names its militia.";
+        if (request.action == A::city_militia_remove) {
+            const auto it = find(city->militia, [&](const CityPerson& p) { return same_name(p.name, who); });
+            if (it == city->militia.end()) return std::format("{} isn't in its militia.", who);
+            const CityPerson gone = *it;
+            city->militia.erase(it);
+            tell_character(gone.id, std::format("You're no longer in {}'s militia.", city->name));
+            message = std::format("{} is no longer in its militia.", gone.name);
+            break;
+        }
+        const auto* c = citizen_named(who);
+        if (c == nullptr) return std::format("{} isn't a citizen of {}.", who, city->name);
+        if (c->first == city->mayor) return "Its mayor leads it already.";
+        if (find(city->militia, [&](const CityPerson& p) { return p.id == c->first; }) != city->militia.end()) {
+            return std::format("{} is in its militia already.", c->second);
+        }
+        if (int(city->militia.size()) >= rules.max_militia) return std::format("Its militia is {} strong already.", city->militia.size());
+        city->militia.push_back({c->first, c->second});
+        tell_character(c->first, std::format("{}'s mayor has named you to its militia: you may ban visitors from its "
+                                             "services at its hall.",
+                                             city->name));
+        message = std::format("{} is in its militia now.", c->second);
+        break;
+    }
+    case A::city_ban_add:
+    case A::city_ban_remove: {
+        if (!mayor && !militia) return "Only its mayor and militia ban people.";
+        if (request.action == A::city_ban_remove) {
+            const auto it = find(city->bans, [&](const CityPerson& p) { return same_name(p.name, who); });
+            if (it == city->bans.end()) return std::format("{} isn't banned.", who);
+            const CityPerson gone = *it;
+            city->bans.erase(it);
+            tell_character(gone.id, std::format("You may use {}'s services again.", city->name));
+            message = std::format("{} may use its services again.", gone.name);
+            break;
+        }
+        if (store_ == nullptr) return "Nobody can be banned here.";
+        const auto character = who.empty() ? std::nullopt : store_->find_by_name(who);
+        if (!character) return std::format("Nobody is called \"{}\".", who);
+        if (character->id == city->mayor || citizen_named(character->name) != nullptr) {
+            return std::format("{} is a citizen of {}: citizens aren't banned.", character->name, city->name);
+        }
+        if (find(city->bans, [&](const CityPerson& p) { return p.id == character->id; }) != city->bans.end()) {
+            return std::format("{} is banned already.", character->name);
+        }
+        if (int(city->bans.size()) >= rules.max_bans) return std::format("{} bans {} people already.", city->name, city->bans.size());
+        city->bans.push_back({character->id, character->name});
+        say(std::format("{} banned {} from city {} ({})", client.name, character->name, city->id, city->name));
+        tell_character(character->id, std::format("{}'s militia has banned you from its services.", city->name));
+        message = std::format("{} is banned from {}'s services.", character->name, city->name);
+        break;
+    }
+    default:
+        return "No such thing.";
+    }
+    save_city(*city);
+    return {};
 }
 
 std::string GameServer::city_rename(const Client& client, const PlacedStructure& hall, const std::string& text,

@@ -28,6 +28,10 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
         max_property_tax = int(city->number("MaxPropertyTax", max_property_tax));
         max_sales_tax = int(city->number("MaxSalesTax", max_sales_tax));
         max_travel_fee = int(city->number("MaxTravelFee", max_travel_fee));
+        term_seconds = int64_t(city->number("TermDays", double(term_seconds) / 86400) * 86400);
+        max_candidates = int(city->number("MaxCandidates", max_candidates));
+        max_militia = int(city->number("MaxMilitia", max_militia));
+        max_bans = int(city->number("MaxBans", max_bans));
     }
     std::vector<CityRank> read;
     for (const Ini::Section& section : ini.sections()) {
@@ -132,6 +136,36 @@ int next_city_rank(const CityRules& rules, int rank, int citizens) {
 
 bool in_city(const CityRules& rules, const City& city, Vec3 point) {
     return std::hypot(point.x - city.center.x, point.z - city.center.z) <= rules.radius(city.rank);
+}
+
+std::vector<CityTally> count_city_votes(const City& city, std::span<const uint64_t> voters) {
+    std::vector<CityTally> tally;
+    tally.push_back({city.mayor, city.mayor_name, 0});
+    for (const CityPerson& p : city.candidates) {
+        if (p.id != city.mayor) tally.push_back({p.id, p.name, 0});
+    }
+    for (const CityVote& v : city.votes) {
+        if (std::find(voters.begin(), voters.end(), v.voter) == voters.end()) continue;
+        for (CityTally& t : tally) {
+            if (t.id == v.candidate) ++t.votes;
+        }
+    }
+    return tally;
+}
+
+uint64_t city_election_winner(const City& city, std::span<const CityTally> tally) {
+    const CityTally* best = nullptr;
+    for (const CityTally& t : tally) {
+        if (t.id == 0) continue;
+        // (Strictly more to take it: the mayor, first, keeps a tie; then whoever stood first.)
+        if (best == nullptr || t.votes > best->votes) best = &t;
+    }
+    if (best == nullptr) return 0;
+    // The mayor keeps a tie even when not first in the list.
+    for (const CityTally& t : tally) {
+        if (t.id == city.mayor && t.votes == best->votes) return city.mayor;
+    }
+    return best->id;
 }
 
 std::string city_name_problem(std::string_view name) {

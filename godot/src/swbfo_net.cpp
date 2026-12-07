@@ -1097,6 +1097,23 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
             c["travel_fee"] = int64_t(h.travel_fee);
             c["registered"] = h.registered;
             c["weekly_upkeep"] = h.weekly_upkeep;
+            // H8d: its election ({name, votes}, the mayor first), its militia and bans.
+            godot::Array ballot;
+            for (const auto& b : h.ballot) {
+                godot::Dictionary cb;
+                cb["name"] = godot::String::utf8(b.name.c_str());
+                cb["votes"] = int64_t(b.votes);
+                ballot.append(cb);
+            }
+            c["ballot"] = ballot;
+            c["term_in"] = int64_t(h.term_in);
+            c["my_vote"] = godot::String::utf8(h.my_vote.c_str());
+            c["is_citizen"] = h.is_citizen;
+            c["standing"] = h.standing;
+            c["may_stand"] = h.may_stand;
+            c["is_militia"] = h.is_militia;
+            c["militia"] = names(h.militia);
+            c["bans"] = names(h.bans);
             e["city_hall"] = c;
         }
         structures.append(e);

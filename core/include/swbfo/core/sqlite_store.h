@@ -71,6 +71,9 @@ public:
     City create_city(const City& city) override;
     void save_city(const City& city) override;
     bool remove_city(PersistentId id) override;
+    // A city's candidates, votes, militia and bans (H8d): its city_people rows.
+    void load_city_people(City& city);
+    void save_city_people(const City& city);
 
     // The schema version this build writes (PRAGMA user_version).
     // 11: profession experience times 8, for the 8x curve (2026-11-28):

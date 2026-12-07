@@ -81,6 +81,7 @@ const net::Vendor* GameServer::service_near(const Client& client, const std::str
                                             const std::string& detail) const {
     for (const net::Vendor& v : vendors_) {
         if (v.kind != kind) continue;
+        if (barred_from(client, v)) continue;  // (a city's militia's ban, H8d)
         if (!detail.empty()) {
             // `detail` is one of a comma-separated list.
             const std::string list = "," + v.detail + ",";
@@ -305,6 +306,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
     const auto gambling_near = [&](const std::string& game) -> const net::Vendor* {
         const auto it = std::find_if(vendors_.begin(), vendors_.end(), [&](const net::Vendor& v) {
             if (v.kind != "gambling" || v.name.find(game) == std::string::npos) return false;
+            if (barred_from(client, v)) return false;
             const Vec3 d = client.state.position - v.position;
             return std::hypot(d.x, d.z) <= v.radius + 1.5;
         });

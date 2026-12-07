@@ -9,12 +9,16 @@
 #    Its Treasury page (H8c): the balance and weekly upkeep, its taxes, and
 #    Deposit buttons that send city_deposit (26); no tax setting.
 # 3. The mayor's Treasury page: Set sends city_tax (27) with the tax's name
-#    and the number typed; Register sends city_register (28).
+#    and the number typed; Register sends city_register (28). Her Election
+#    page (H8d): the ballot and votes, Vote sends city_vote (30); her
+#    Militia page: Add sends city_militia_add (31), a ban's Remove
+#    city_ban_remove (34), Ban city_ban_add (33).
 # 4. A civic building's terminal: why it isn't working (H8b).
 # 5. A house in the city says it's in it.
 # Pass a path prefix as the first user argument to save screenshots
 # (<prefix>_mayor.png, <prefix>_visitor.png, <prefix>_visitor_treasury.png,
-# <prefix>_treasury.png, <prefix>_civic.png).
+# <prefix>_treasury.png, <prefix>_election.png, <prefix>_militia.png,
+# <prefix>_doors.png, <prefix>_civic.png).
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -67,7 +71,10 @@ func _hall(rank: int, mayor: bool) -> Dictionary:
 			"warning_in": 0 if rank == 0 else 5 * 86400 + 3 * 3600,
 			"treasury": 0 if rank == 0 else 48250, "income_tax": 0 if rank == 0 else 100,
 			"property_tax": 0 if rank == 0 else 10, "sales_tax": 0, "travel_fee": 0 if rank == 0 else 25,
-			"registered": false, "weekly_upkeep": 0 if rank == 0 else 2428}
+			"registered": false, "weekly_upkeep": 0 if rank == 0 else 2428,
+			"ballot": [{"name": "Mara", "votes": 2}, {"name": "Ann", "votes": 3}], "term_in": 9 * 86400 + 4 * 3600,
+			"my_vote": "", "is_citizen": mayor, "standing": false, "may_stand": false, "is_militia": false,
+			"militia": PackedStringArray(["Bo"]), "bans": PackedStringArray(["Pell"])}
 
 
 func _reply(detail: Dictionary) -> Dictionary:
@@ -161,6 +168,40 @@ func _process(_delta: float) -> bool:
 			assert(_client.asked[-1] == [7, 27, "sales", 12], "asked: %s" % [_client.asked[-1]])
 			_screen._on_click("city_register", Vector2.ZERO)
 			assert(_client.asked[-1] == [7, 28, "", 1], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("list:election", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 6
+		6:
+			if not _has_region("vote:Ann"):
+				return false
+			assert(not _has_region("stand"), "the mayor may stand")
+			_save("election")
+			_screen._on_click("vote:Ann", Vector2.ZERO)
+			assert(_client.asked[-1] == [7, 30, "Ann", 0], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("list:militia", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 7
+		7:
+			if not _has_region("militia_add") or not _has_region("ban_remove:Pell"):
+				return false
+			_save("militia")
+			_screen._on_click("militia_add", Vector2.ZERO)
+			assert(_screen._editing == "militia")
+			_screen._on_submitted("Cy")
+			assert(_client.asked[-1] == [7, 31, "Cy", 0], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("ban_remove:Pell", Vector2.ZERO)
+			assert(_client.asked[-1] == [7, 34, "Pell", 0], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("ban_add", Vector2.ZERO)
+			_screen._on_submitted("Vel")
+			assert(_client.asked[-1] == [7, 33, "Vel", 0], "asked: %s" % [_client.asked[-1]])
+			# Its doors' lists, from the left.
+			_screen._on_click("list:entry", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 8
+		8:
+			if not _has_region("add") or not _has_region("list:admins"):
+				return false
+			_save("doors")
 			# A civic building that isn't working.
 			_screen.open_structure(_client, 10, "Tatooine Cantina")
 			_client.replies.append(_reply(_detail(10, "civic", true, {}, "Dune Sea Haven", "Tatooine Cantina",

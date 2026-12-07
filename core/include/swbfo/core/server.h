@@ -1558,6 +1558,17 @@ private:
     // outside cities), and credits into the treasury of the city at `at`.
     int64_t sales_tax_on(Vec3 at, int64_t price) const;
     void city_income(Vec3 at, int64_t credits);
+    // H8d: a city's politics at its hall (standing for mayor, voting, its
+    // militia, its bans): why not, or "". Its term's end: the votes counted,
+    // the winner its mayor (its hall and civic buildings theirs). The city
+    // `character` is mayor of but `except` ("" none). Whether a city bans a
+    // client from one of its service points (a city's, not a town's).
+    std::string city_politics_request(Client& client, const PlacedStructure& hall, const net::StructureRequest& request,
+                                      std::string& message);
+    void hold_city_election(City& city, int64_t now);
+    void change_mayor(City& city, uint64_t character, const std::string& name);
+    std::string mayor_elsewhere(uint64_t character, uint64_t except) const;
+    bool barred_from(const Client& client, const net::Vendor& vendor) const;
     std::map<uint64_t, double> city_upkeep_spent_;  // city id -> treasury credits spent, not yet experience
     // Its mayor's experience for one just put up (the first of its kind in
     // their city, or garden beyond those it had: not for putting one up again).

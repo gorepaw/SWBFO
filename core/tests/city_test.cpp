@@ -21,6 +21,12 @@
 // travel fee and the week's income tax (from citizens online or away) pay
 // into; short, its buildings decay, and a deposit repairs them; the mayor
 // earns experience for what the treasury spends.
+//
+// H8d (test_politics): citizens with the Politician licence stand for mayor
+// (the mayor always does); citizens vote and change their vote; at the
+// term's end the leader is mayor (the hall and civic buildings theirs) and
+// a new race begins; the mayor names citizens to the militia, who with the
+// mayor ban visitors (never citizens) from the city's services.
 
 #include <algorithm>
 #include <cmath>
@@ -91,6 +97,26 @@ void test_rules() {
           rules.weekly_upkeep(0, false) == 500);
     CHECK(rules.max_tax("income") == 2000 && rules.max_tax("property") == 50 && rules.max_tax("sales") == 20 &&
           rules.max_tax("travel") == 500 && rules.max_tax("customs") == -1);
+    // H8d: a three-week term; the count.
+    CHECK(rules.term_seconds == 21 * 86400 && rules.max_candidates == 20 && rules.max_militia == 20 &&
+          rules.max_bans == 50);
+    {
+        City e;
+        e.mayor = 1;
+        e.mayor_name = "Mara";
+        e.candidates = {{2, "Ann"}, {3, "Bo"}};
+        e.votes = {{2, 2}, {3, 3}, {4, 2}, {5, 3}, {6, 1}, {9, 2}};  // (9 no citizen)
+        const std::vector<uint64_t> voters{1, 2, 3, 4, 5, 6};
+        std::vector<CityTally> t = count_city_votes(e, voters);
+        CHECK(t.size() == 3 && t[0].id == 1 && t[0].votes == 1 && t[1].votes == 2 && t[2].votes == 2);
+        CHECK(city_election_winner(e, t) == 2);  // (a tie: the first to stand)
+        e.votes.push_back({1, 1});
+        t = count_city_votes(e, voters);
+        CHECK(city_election_winner(e, t) == 1);  // (the mayor keeps a tie)
+        e.votes = {};
+        t = count_city_votes(e, voters);
+        CHECK(city_election_winner(e, t) == 1);  // (nobody voting)
+    }
     // A bad file says so.
     CityRules bad;
     bool threw = false;
@@ -122,6 +148,11 @@ void check_store(StructureStore& store) {
     a.sales_tax = 5;
     a.travel_fee = 25;
     a.registered = true;
+    a.candidates = {{4, "Ann"}, {5, "Bo"}};
+    a.votes = {{4, 4}, {6, 3}};
+    a.militia = {{6, "Cy"}};
+    a.bans = {{8, "Pell"}};
+    a.term_ends = 2500;
     const City saved = store.create_city(a);
     CHECK(saved.id != 0);
     City b = a;
@@ -136,6 +167,8 @@ void check_store(StructureStore& store) {
     changed.name = "Haven";
     changed.treasury = 99.25;
     changed.registered = false;
+    changed.votes = {{4, 3}};
+    changed.bans.push_back({9, "Vel"});
     store.save_city(changed);
     listed = store.list_cities("tatooine");
     CHECK(listed.size() == 1 && listed[0] == changed);
@@ -176,6 +209,15 @@ void test_wire() {
     d.city_hall.travel_fee = 500;
     d.city_hall.registered = true;
     d.city_hall.weekly_upkeep = 2928;
+    d.city_hall.ballot = {{"Mara", 2}, {"Ann", 3}};
+    d.city_hall.term_in = 86400;
+    d.city_hall.my_vote = "Ann";
+    d.city_hall.is_citizen = true;
+    d.city_hall.standing = false;
+    d.city_hall.may_stand = true;
+    d.city_hall.is_militia = true;
+    d.city_hall.militia = {"Cy"};
+    d.city_hall.bans = {"Pell", "Vel"};
     r.structures = {d, net::StructureDetail{}};
     r.structures[1].city = "Dune Sea Haven";
     r.structures[1].civic_note = "Dune Sea Haven's bank: anyone may bank here.";
@@ -1053,6 +1095,236 @@ void test_treasury() {
     CHECK(ask(m, A::city_register, hall, "", 0).ok && !server.cities()[0].registered);
 }
 
+void test_politics() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini") || !std::filesystem::exists("game/professions/professions.ini")) {
+        return;
+    }
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    ProfessionBook professions;
+    professions.load("game/professions/professions.ini");
+    auto book = std::make_shared<StructureBook>();
+    for (StructureType t : {box_type("civic_cityhall_tatooine", StructureKind::civic, 6, 0, "city_hall"),
+                            box_type("civic_bank_tatooine", StructureKind::civic, 5, 0, "bank"),
+                            box_type("house_generic_small_1", StructureKind::house, 4, 2)}) {
+        t.maintenance = 0;  // (none of upkeep's business here)
+        book->add(t);
+    }
+    auto rules = std::make_shared<CityRules>();
+    rules->citizen_scale = 0.15;  // 2, 3, 6...
+    for (CityRank& rank : rules->ranks) rank.upkeep = 0;
+
+    const int samples = 1025;
+    const Heightfield ground(samples, 2, 0, 0, std::vector<float>(size_t(samples) * samples, 5.0f));
+    const Heightfield c_ground(samples, 2, 0, 0, std::vector<float>(size_t(samples) * samples, 5.0f));
+    const World world(ground), c_world(c_ground);
+    const Vec3 center{-400, 5, 400};
+    EconomyKeepingStore store;
+    const CharacterRecord mara = store.create("Mara", center, 0);
+    store.save_professions(mara.id, std::vector<ProfessionProgress>{{"politician", professions.xp_for_level(5), 0}});
+    store.set_extra(mara.id, std::string("perks:politician"), "pol_civic_planner");
+    store.update_economy(mara.id, 10000, 0, 0, 0);
+    const CharacterRecord pell = store.create("Pell", center, 0);
+    store.update_economy(pell.id, 10000, 0, 0, 0);
+    std::vector<CharacterRecord> folk;
+    for (const char* name : {"Ann", "Bo", "Cy"}) {
+        folk.push_back(store.create(name, center, 0));
+        store.update_economy(folk.back().id, 10000, 0, 0, 0);
+    }
+    // Ann knows the Politician; Bo and Cy don't.
+    store.save_professions(folk[0].id, std::vector<ProfessionProgress>{{"politician", professions.xp_for_level(1), 0}});
+    store.set_extra(folk[0].id, std::string("perks:politician"), "pol_campaigner");  // (the licence)
+    const auto deed = [&](uint64_t owner, const char* def) { return store.grant_item({0, owner, def}).id; };
+    const uint64_t hall_deed = deed(mara.id, "deed_civic_cityhall_tatooine");
+    const uint64_t bank_deed = deed(mara.id, "deed_civic_bank_tatooine");
+    std::vector<uint64_t> house_deeds;
+    for (const CharacterRecord& f : folk) house_deeds.push_back(deed(f.id, "deed_house_generic_small_1"));
+
+    int64_t clock = 1796169600;
+    net::LoopbackHub hub;
+    net::LoopbackLink s_link(hub, {1, 1});
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.spawn = center;
+    config.planet = "tatooine";
+    config.pvp_enabled = false;
+    GameServer server(s_link, world, config, &store);
+    server.set_unix_clock([&] { return clock; });
+    server.set_city_rules(rules);
+    server.set_vendors({{"Testtown Bank", "bank", {-400, 5, 1700}, 4, ""}});
+    server.set_structure_book(book);
+    struct Player {
+        std::unique_ptr<net::LoopbackLink> link;
+        std::unique_ptr<GameClient> client;
+    };
+    std::vector<Player> players;
+    uint32_t port = 2;
+    for (const char* name : {"Mara", "Pell", "Ann", "Bo", "Cy"}) {
+        Player p;
+        p.link = std::make_unique<net::LoopbackLink>(hub, net::Endpoint{port++, 1});
+        p.client = std::make_unique<GameClient>(*p.link, c_world,
+                                                ClientConfig{.server = {1, 1}, .name = name, .structures = book});
+        players.push_back(std::move(p));
+    }
+    GameClient& m = *players[0].client;
+    GameClient& p = *players[1].client;
+    GameClient& ann = *players[2].client;
+    GameClient& bo = *players[3].client;
+    GameClient& cy = *players[4].client;
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            for (Player& pl : players) pl.client->update(now);
+            server.update(now);
+        }
+    };
+    run(2.0);
+    for (Player& pl : players) CHECK(pl.client->status() == GameClient::Status::connected);
+    const auto move_to = [&](GameClient& who, Vec3 at) {
+        MoveState st = *server.state_of(who.entity_id());
+        st.position = {at.x, 5, at.z};
+        server.set_state(who.entity_id(), st);
+        run(0.5);
+    };
+    const auto place = [&](GameClient& who, uint64_t item, Vec3 at) {
+        move_to(who, at);
+        const uint16_t serial = who.place_structure(item, at, 0, false);
+        std::optional<net::StructurePlaceReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = who.take_place_reply();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::StructurePlaceReply{});
+    };
+    using A = net::StructureRequest;
+    const auto ask = [&](GameClient& who, uint8_t action, uint64_t id, const std::string& text = {}, int64_t amount = 0) {
+        (void)who.take_structure_reply();
+        who.structure_request(id, action, text, amount);
+        run(0.5);
+        return who.take_structure_reply().value_or(net::StructureReply{});
+    };
+    const auto id_of = [&](uint64_t owner, const char* type) -> uint64_t {
+        for (const PlacedStructure& s : server.structures()) {
+            if (s.owner == owner && book->types()[size_t(s.type)].id == type) return s.id;
+        }
+        return 0;
+    };
+    const auto politician_xp = [&](uint64_t id) {
+        for (const ProfessionProgress& pr : store.list_professions(id)) {
+            if (pr.id == "politician") return pr.xp;
+        }
+        return int64_t(0);
+    };
+
+    // Mara's city stands with Ann, Bo and Cy; her bank.
+    CHECK(place(m, hall_deed, center).placed);
+    const uint64_t hall = id_of(mara.id, "civic_cityhall_tatooine");
+    CHECK(hall != 0 && server.cities().size() == 1);
+    if (server.cities().size() != 1) return;
+    CHECK(ask(m, A::city_rename, hall, "Dune Sea Haven").ok);
+    // (Founding: no election yet.)
+    CHECK(!ask(m, A::city_vote, hall, "Mara").ok);
+    const Vec3 spots[] = {{-370, 0, 440}, {-400, 0, 430}, {-430, 0, 440}};
+    for (size_t i = 0; i < folk.size(); ++i) CHECK(place(*players[2 + i].client, house_deeds[i], spots[i]).placed);
+    clock += 11;
+    run(1.5);
+    for (size_t i = 0; i < folk.size(); ++i) {
+        CHECK(ask(*players[2 + i].client, A::residence, id_of(folk[i].id, "house_generic_small_1")).ok);
+    }
+    CHECK(server.cities()[0].deadline == 0 && server.cities()[0].term_ends == clock + 21 * 86400);
+    CHECK(place(m, bank_deed, {-400, 0, 330}).placed);
+    const uint64_t bank = id_of(mara.id, "civic_bank_tatooine");
+    clock += 11;
+    run(1.5);
+    CHECK(server.civic_services().size() == 1);
+
+    // Standing: Ann (a Politician); not Bo, Pell (no citizen) or the mayor.
+    net::StructureReply r = ask(bo, A::city_stand, hall, "", 1);
+    CHECK(!r.ok && r.message.find("Politician") != std::string::npos);
+    CHECK(!ask(p, A::city_stand, hall, "", 1).ok);
+    CHECK(!ask(m, A::city_stand, hall, "", 1).ok);
+    const auto hall_of = [&](GameClient& who) {
+        net::StructureReply info = ask(who, A::info, hall);
+        return info.structures.empty() ? net::StructureDetail::CityHall{} : info.structures[0].city_hall;
+    };
+    net::StructureDetail::CityHall h = hall_of(ann);
+    CHECK(h.is_citizen && h.may_stand && !h.standing && h.term_in > 20 * 86400);
+    CHECK(ask(ann, A::city_stand, hall, "", 1).ok);
+    CHECK(!ask(ann, A::city_stand, hall, "", 1).ok);
+    h = hall_of(ann);
+    CHECK(h.standing && !h.may_stand && h.ballot.size() == 2 && h.ballot[0].name == "Mara" && h.ballot[1].name == "Ann");
+
+    // Votes: citizens only; changed any time.
+    CHECK(!ask(p, A::city_vote, hall, "Ann").ok);
+    CHECK(!ask(bo, A::city_vote, hall, "Bo").ok);
+    CHECK(ask(bo, A::city_vote, hall, "ann").ok);
+    CHECK(ask(ann, A::city_vote, hall, "Ann").ok);
+    CHECK(ask(cy, A::city_vote, hall, "Mara").ok);
+    h = hall_of(cy);
+    CHECK(h.my_vote == "Mara" && h.ballot[0].votes == 1 && h.ballot[1].votes == 2);
+    CHECK(ask(cy, A::city_vote, hall, "Ann").ok);
+    h = hall_of(p);
+    CHECK(!h.is_citizen && h.my_vote.empty() && h.ballot[0].votes == 0 && h.ballot[1].votes == 3);
+
+    // The militia: the mayor names citizens.
+    CHECK(!ask(ann, A::city_militia_add, hall, "Bo").ok);
+    CHECK(!ask(m, A::city_militia_add, hall, "Pell").ok);
+    CHECK(ask(m, A::city_militia_add, hall, "Bo").ok);
+    CHECK(hall_of(bo).is_militia && !hall_of(cy).is_militia);
+    // Bans: the mayor or militia; no citizen.
+    CHECK(!ask(cy, A::city_ban_add, hall, "Pell").ok);
+    r = ask(bo, A::city_ban_add, hall, "Ann");
+    CHECK(!r.ok && r.message.find("citizen") != std::string::npos);
+    CHECK(!ask(bo, A::city_ban_add, hall, "Nobody Here").ok);
+    CHECK(ask(bo, A::city_ban_add, hall, "Pell").ok);
+    h = hall_of(m);
+    CHECK(h.militia == std::vector<std::string>{"Bo"} && h.bans == std::vector<std::string>{"Pell"});
+    // Pell, banned, can't bank at the city's bank; the towns' are his still.
+    const net::Vendor* bank_point = nullptr;
+    for (const net::Vendor& v : server.civic_services()) {
+        if (v.kind == "bank") bank_point = &v;
+    }
+    CHECK(bank_point != nullptr);
+    if (bank_point != nullptr) {
+        const Vec3 at = bank_point->position;
+        move_to(p, at);
+        p.service(net::ServiceRequest::bank_deposit_credits, "", 100, 0);
+        run(0.5);
+        CHECK(store.get_extra(pell.id, "bank_credits").empty() || store.get_extra(pell.id, "bank_credits") == "0");
+        // Unbanned, he can.
+        CHECK(ask(bo, A::city_ban_remove, hall, "Pell").ok);
+        p.service(net::ServiceRequest::bank_deposit_credits, "", 100, 0);
+        run(0.5);
+        CHECK(store.get_extra(pell.id, "bank_credits") == "100");
+        CHECK(ask(m, A::city_ban_add, hall, "Pell").ok);
+    }
+
+    // The count: Ann is mayor; the hall and bank hers; a new race.
+    const int64_t ann_xp = politician_xp(folk[0].id);
+    clock = server.cities()[0].term_ends + 1;
+    run(1.5);
+    const City& c = server.cities()[0];
+    CHECK(c.mayor == folk[0].id && c.mayor_name == "Ann");
+    CHECK(c.candidates.empty() && c.votes.empty() && c.term_ends > clock + 20 * 86400);
+    CHECK(server.find_structure(hall)->owner == folk[0].id && server.find_structure(bank)->owner == folk[0].id);
+    CHECK(server.civic_services().size() == 1);  // (still supported: the new mayor's)
+    CHECK(politician_xp(folk[0].id) > ann_xp);
+    CHECK(hall_of(ann).is_mayor && !hall_of(m).is_mayor);
+    // Her militia and bans carry on; Mara, no citizen, may not stand.
+    CHECK(c.militia.size() == 1 && c.bans.size() == 1);
+    CHECK(!ask(m, A::city_stand, hall, "", 1).ok);
+    CHECK(ask(ann, A::city_militia_remove, hall, "Bo").ok && server.cities()[0].militia.empty());
+    // Kept.
+    const std::vector<City> kept = store.structures()->list_cities("tatooine");
+    CHECK(kept.size() == 1 && kept[0].mayor == folk[0].id && kept[0].bans.size() == 1);
+    // Nobody votes next term: she stays.
+    clock = server.cities()[0].term_ends + 1;
+    run(1.5);
+    CHECK(server.cities()[0].mayor == folk[0].id);
+}
+
 } // namespace
 
 int main() {
@@ -1062,5 +1334,6 @@ int main() {
     test_session();
     test_civic();
     test_treasury();
+    test_politics();
     return swbfo::test::finish("city_test");
 }

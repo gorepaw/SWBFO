@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,6 +61,12 @@ struct CityRules {
     int max_property_tax = 50;
     int max_sales_tax = 20;
     int max_travel_fee = 500;
+    // H8d: a mayor's term (an election's count at its end, a proposal: 3
+    // weeks), and the most candidates (but the mayor), militia and bans.
+    int64_t term_seconds = 21 * 86400;
+    int max_candidates = 20;
+    int max_militia = 20;
+    int max_bans = 50;
 
     // Throws std::runtime_error on a malformed file.
     void load(const std::filesystem::path& file);
@@ -85,6 +92,19 @@ struct CityRules {
 std::shared_ptr<const CityRules> shared_city_rules(const std::filesystem::path& file);
 
 // A city (one planet's).
+// H8d: a character a city keeps a list of (candidates, militia, bans), and
+// a citizen's vote.
+struct CityPerson {
+    uint64_t id = 0;
+    std::string name;
+    friend bool operator==(const CityPerson&, const CityPerson&) = default;
+};
+struct CityVote {
+    uint64_t voter = 0;
+    uint64_t candidate = 0;
+    friend bool operator==(const CityVote&, const CityVote&) = default;
+};
+
 struct City {
     uint64_t id = 0;           // PersistentId: the store's (never reused, never 0)
     std::string planet;
@@ -113,6 +133,15 @@ struct City {
     int sales_tax = 0;     // percent
     int travel_fee = 0;    // credits
     bool registered = false;
+    // H8d: its election (the mayor stands always; others stand, citizens
+    // with the Politician licence; each citizen's vote, changed any time;
+    // counted when the term ends), its militia (citizens the mayor names)
+    // and those banned from its services (by the mayor or its militia).
+    std::vector<CityPerson> candidates;
+    std::vector<CityVote> votes;
+    std::vector<CityPerson> militia;
+    std::vector<CityPerson> bans;
+    int64_t term_ends = 0;  // unix seconds (0: not standing yet)
 
     friend bool operator==(const City&, const City&) = default;
 };
@@ -128,6 +157,7 @@ inline constexpr int64_t city_civic_xp = 100;  // each civic building put up (H8
 // treasury spent on the city's maintenance.
 inline constexpr double city_upkeep_xp_credits = 10;
 inline constexpr double max_city_treasury = 100'000'000;
+inline constexpr int64_t city_elected_xp = 500;  // H8d: each election won (a re-election too)
 
 // What a civic building does (StructureType::function, H8b), as a service
 // point (net::Vendor) its city's people use: its kind ("bank", "cloning",
@@ -149,6 +179,17 @@ int supported_rank(const CityRules& rules, int citizens);
 int next_city_rank(const CityRules& rules, int rank, int citizens);
 // Whether a point is within a city's limits (on the ground: x and z).
 bool in_city(const CityRules& rules, const City& city, Vec3 point);
+// H8d: an election's count: the mayor's votes then each candidate's (in the
+// order they stood), counting only `voters`' (its citizens now) and
+// candidates `eligible` says may win. Its winner: the most votes; a tie
+// keeps the mayor, else the first of them to stand. 0 if nobody may win.
+struct CityTally {
+    uint64_t id = 0;
+    std::string name;
+    int votes = 0;
+};
+std::vector<CityTally> count_city_votes(const City& city, std::span<const uint64_t> voters);
+uint64_t city_election_winner(const City& city, std::span<const CityTally> tally);
 // Why a city name won't do, or "" if it will: 3 to 24 characters of
 // letters, spaces, apostrophes and hyphens, starting with a letter.
 std::string city_name_problem(std::string_view name);

@@ -53,6 +53,7 @@ void GameServer::handle_sabacc_request(Client& client, const net::ServiceRequest
     const auto table_near = [&](const Client& c) -> const net::Vendor* {
         for (const net::Vendor& v : vendors_) {
             if (v.kind != "gambling" || v.name.find("Sabacc") == std::string::npos) continue;
+            if (barred_from(c, v)) continue;  // (a city's ban, H8d)
             const Vec3 d = c.state.position - v.position;
             if (std::hypot(d.x, d.z) <= v.radius + 1.5) return &v;
         }

@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a and H8b done and released (2026.12.7.3); H8c done, not yet released; H8d next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a and H8b done and released (2026.12.7.3); H8c and H8d done, not yet released; H8e next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -148,7 +148,7 @@ A new **`StructureStore`** interface beside `CharacterStore` (memory and SQLite 
 | `stored_items` | item id, structure, container item (storage) |
 | `hoppers` | structure, resource id, amount (an output hopper; a factory has input and output) |
 | `resource_spawns` | Part 3 |
-| `cities`, `city_citizens`, `city_militia`, `city_votes`, `city_bans` | Part 6 |
+| `cities`, `city_people` (candidates, votes, militia and bans; citizens are worked out from residences) | Part 6 |
 | `characters.last_login` (new column) | for the inactivity rule. With accounts, the account's latest login across its characters, so an alt playing keeps a main's house. |
 
 Writes happen when something changes (placement, permissions, a decor move after the mover lets go). Pools and accruals are written by the hourly sweep. Nothing is saved per tick.
@@ -821,6 +821,40 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
   - **Left for later:**
     - A city's ledger (what came in and went out, and from whom).
     - Tax notices to citizens beyond the income tax's message.
+- **H8d done: elections, the mayor and the militia.**
+  - **Rules** (`cities.ini`): `TermDays` 21 (a proposal), `MaxCandidates` 20 (besides the mayor), `MaxMilitia` 20, `MaxBans` 50.
+  - **The race** (`city_stand`, `city_vote`):
+    - A city's first term begins when it stands.
+    - The mayor stands always. Any citizen with the Politician licence who isn't mayor of another city may stand, or withdraw (their votes go with them).
+    - Citizens vote for the mayor or a candidate, and may change their vote until the count. Names are matched case aside.
+  - **The count** (`hold_city_election`, at the term's end; a term the server missed is counted once):
+    - Only the votes of those who are citizens then count. Candidates who are no longer citizens, or are mayors elsewhere now, are out.
+    - The most votes wins (`city_election_winner`): a tie keeps the mayor, else goes to whoever stood first. Nobody voting keeps the mayor.
+    - A new mayor (`change_mayor`) takes the hall and the civic buildings, and leaves the militia if in it. Both are told.
+    - The winner earns 500 Politician experience when anyone voted for them.
+    - Then a new race: candidates and votes are cleared, and the next term begins.
+  - **The militia** (`city_militia_add`, `city_militia_remove`): citizens the mayor names. Each is told. A militia member who stops being a citizen has no powers.
+  - **Bans** (`city_ban_add`, `city_ban_remove`): the mayor or the militia ban a character by name, never a citizen. They're told.
+    - A banned character is refused the city's service points (`barred_from`): its bank, cloning, clinic, shuttleport, garage and Sabacc table. The towns' are theirs still.
+  - **Protocol** (still 107: H8c isn't released):
+    - `StructureRequest` `city_stand` (29), `city_vote` (30), `city_militia_add` (31), `city_militia_remove` (32), `city_ban_add` (33), `city_ban_remove` (34).
+    - `CityHall` gains the ballot (the mayor first, with votes), `term_in`, the asker's `my_vote`, `is_citizen`, `standing`, `may_stand` and `is_militia`, and the militia and ban names (at most 64 each).
+  - **Store:** `cities.term_ends`, added where it isn't yet, and the `city_people` table (role `candidate`, `vote`, `militia` or `ban`).
+  - **Client** (`structure_screen.gd`): a city hall's tabs are City, Treasury, **Election** and **Militia**, for anyone. Its door lists (Entry, Banned, Admins) move to the left, below its owner's buttons.
+    - Election: the count's time, the ballot with votes, Vote beside each name for citizens, and Stand for mayor or Withdraw.
+    - Militia: the militia (the mayor adds and removes) and the latest bans (the mayor and militia ban and unban).
+  - **Tests:**
+    - `city_test`: the rules and the count (a tie to the first to stand, the mayor keeping a tie, nobody voting); the store's people (memory, SQLite); the wire.
+    - `test_politics`, a session:
+      - Founding: no voting.
+      - Refused: Bo (no Politician), Pell (no citizen) and the mayor standing; Pell voting; a vote for someone not standing.
+      - Ann stands; Bo, Ann and Cy vote, and Cy changes his vote.
+      - The mayor names Bo to the militia (not Pell); Bo can't ban Ann (a citizen) or nobody, and bans Pell. Pell can't bank at the city's bank until unbanned.
+      - At the count, Ann is mayor: the hall and bank are hers, the bank still works, she earns her experience, and the militia and bans carry on, saved. Mara, no citizen, can't stand. Nobody votes next term: Ann stays.
+    - `city_page_test.gd`: the Election page and a vote (30); the Militia page, adding (31), unbanning (34) and banning (33); the door lists from the left.
+  - **Left for later:**
+    - Making a banned visitor attackable within the limits (`city_warned`): waits for open-world PvP rules.
+    - Banning from a city's vendors and housing, as well as its service points.
 
 | Phase | Builds | Done when |
 |---|---|---|

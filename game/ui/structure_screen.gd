@@ -7,7 +7,9 @@
 # hall's (H8a) opens on its City page: the city's rank, citizens, limits and
 # what's next, for anyone, and its name for the mayor to give; its Treasury
 # page (H8c) its balance, upkeep and taxes, deposits from anyone, and the
-# mayor's taxes and registration.
+# mayor's taxes and registration; its Election page (H8d) the race for
+# mayor, citizens' votes and standing; its Militia page the mayor's militia
+# and the visitors it bans from the city's services.
 #
 #   screen.open_structure(client, id, sign)   # at one of its doors
 #   screen.step(client, delta)                # each frame while open: its answers, a fresh look every 2 s
@@ -40,14 +42,22 @@ const CITY_RENAME := 25
 const CITY_DEPOSIT := 26
 const CITY_TAX := 27
 const CITY_REGISTER := 28
+const CITY_STAND := 29
+const CITY_VOTE := 30
+const CITY_MILITIA_ADD := 31
+const CITY_MILITIA_REMOVE := 32
+const CITY_BAN_ADD := 33
+const CITY_BAN_REMOVE := 34
+const CITY_LIST_ROWS := 5  # each Militia page list's rows (the latest)
 
 const REFRESH_SECONDS := 2.0
 const ROWS := 8
 const LISTS := ["entry", "bans", "admins"]
 const INSTALLATION_TABS := ["harvest", "hopper", "hoppers", "admins"]
 const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "harvest": "Harvest",
-		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City", "treasury": "Treasury"}
-const CITY_TABS := ["civic", "treasury"]
+		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City", "treasury": "Treasury",
+		"election": "Election", "militia": "Militia"}
+const CITY_TABS := ["civic", "treasury", "election", "militia"]
 # The taxes a mayor sets (H8c): the server's names, what each is, its unit.
 const TAXES := [["income", "Income tax", " Cr a citizen a week"], ["property", "Property tax", "% on homes' upkeep"],
 		["sales", "Sales tax", "% at its vendors"], ["travel", "Travel fee", " Cr a shuttle ticket"]]
@@ -69,7 +79,7 @@ var _list := "entry"
 var _scroll := 0
 var _since := 0.0
 var _edit: LineEdit           # a name being typed: for _editing
-var _editing := ""            # "rename", "transfer", "city_rename", "tax:<name>", or a list's name ("entry", ...)
+var _editing := ""            # "rename", "transfer", "city_rename", "tax:<name>", "militia", "city_bans", or a list's name ("entry", ...)
 var _confirm_redeed := false  # the first press asks; the second does it
 var _city_opened := false     # a city hall's City page shown first, once
 var _panel := InstallationPanel.new()
@@ -178,6 +188,12 @@ func _on_submitted(value: String) -> void:
 		"city_rename":
 			if cleaned != "":
 				_ask(CITY_RENAME, cleaned)
+		"militia":
+			if cleaned != "":
+				_ask(CITY_MILITIA_ADD, cleaned)
+		"city_bans":
+			if cleaned != "":
+				_ask(CITY_BAN_ADD, cleaned)
 		"tax:income", "tax:property", "tax:sales", "tax:travel":
 			if cleaned.is_valid_int():
 				_ask(CITY_TAX, what.substr(4), int(cleaned))
@@ -326,15 +342,11 @@ func _paint() -> void:
 		var vw := box.end.x - 20 * u - vx
 		if not _list in CITY_TABS:
 			_list = "civic"
-		var vtw := (vw - 6 * u) / 2.0
+		var vtw := (vw - 6 * u * (CITY_TABS.size() - 1)) / float(CITY_TABS.size())
 		for i in CITY_TABS.size():
 			button(Rect2(vx + i * (vtw + 6 * u), vy, vtw, 26 * u), LIST_TITLES[CITY_TABS[i]], "list:" + CITY_TABS[i], _list == CITY_TABS[i])
 		vy += 34 * u
-		var vrect := Rect2(vx, vy, vw, box.end.y - 50 * u - vy)
-		if _list == "treasury":
-			_paint_treasury(vrect)
-		else:
-			_paint_city(vrect)
+		_paint_city_page(Rect2(vx, vy, vw, box.end.y - 50 * u - vy))
 	if installation and not manage and bool(detail.get("can_collect", false)):
 		var cx := box.position.x + box.size.x * 0.5 + 20 * u
 		_panel.paint(self, Rect2(cx, box.position.y + 74 * u, box.end.x - 20 * u - cx, 320 * u), detail, "hopper", true, _client)
@@ -342,22 +354,21 @@ func _paint() -> void:
 		var right_x := box.position.x + box.size.x * 0.5 + 20 * u
 		var right_w := box.end.x - 20 * u - right_x
 		var ly := box.position.y + 74 * u
-		var tabs: Array = INSTALLATION_TABS if installation else (CITY_TABS + LISTS if hall else LISTS)
+		var tabs: Array = INSTALLATION_TABS if installation else (CITY_TABS if hall else LISTS)
 		var tw := (right_w - 6 * u * (tabs.size() - 1)) / float(tabs.size())
 		for i in tabs.size():
 			var l: String = tabs[i]
-			var label: String = LIST_TITLES[l]
-			if bool(detail.get("factory", false)) and FACTORY_TITLES.has(l):
-				label = FACTORY_TITLES[l]
-			if LIST_ADD.has(l):
-				label = "%s (%d)" % [label, (detail.get(l, []) as Array).size()]
-			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), label, "list:" + l, _list == l)
+			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), _tab_label(l), "list:" + l, _list == l)
 		ly += 34 * u
+		# A hall's door lists (H8d): on the left, below its own buttons; shown on the right.
+		if hall:
+			var dy := box.end.y - 84 * u
+			var dw := (col_w - 12 * u) / 3.0
+			text("gamefont_small", "Its doors", Vector2(left_x, dy - 24 * u), "Left", DIM)
+			for i in LISTS.size():
+				button(Rect2(left_x + i * (dw + 6 * u), dy, dw, 26 * u), _tab_label(LISTS[i]), "list:" + LISTS[i], _list == LISTS[i])
 		if _list in CITY_TABS:
-			if _list == "treasury":
-				_paint_treasury(Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly))
-			else:
-				_paint_city(Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly))
+			_paint_city_page(Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly))
 			if feedback != "":
 				feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 22 * u), "Center", ACCENT, box.size.x - 24 * u)
 			return
@@ -462,6 +473,135 @@ func _paint_city(rect: Rect2) -> void:
 			_edit.size = Vector2(w - 136 * u, 26 * u)
 
 
+# A tab's label: a list's with its count.
+func _tab_label(l: String) -> String:
+	var label: String = LIST_TITLES[l]
+	if bool(detail.get("factory", false)) and FACTORY_TITLES.has(l):
+		label = FACTORY_TITLES[l]
+	if LIST_ADD.has(l):
+		label = "%s (%d)" % [label, (detail.get(l, []) as Array).size()]
+	return label
+
+
+# A city hall's page: _list's.
+func _paint_city_page(rect: Rect2) -> void:
+	match _list:
+		"treasury":
+			_paint_treasury(rect)
+		"election":
+			_paint_election(rect)
+		"militia":
+			_paint_militia(rect)
+		_:
+			_paint_city(rect)
+
+
+# A city's race for mayor (H8d): who stands and their votes so far, the
+# count's time; citizens vote (and change it), and stand or withdraw.
+func _paint_election(rect: Rect2) -> void:
+	var c: Dictionary = detail.get("city_hall", {})
+	if c.is_empty():
+		return
+	var x := rect.position.x
+	var y := rect.position.y
+	var w := rect.size.x
+	text("gamefont_medium", fit_text("gamefont_medium", "%s's election" % str(c["name"]), w), Vector2(x, y), "Left", ACCENT)
+	y += 28 * u
+	if int(c["rank"]) == 0:
+		_paragraph("Its first election begins once its first citizens come.", Vector2(x, y), w, DIM)
+		return
+	text("gamefont_small", "Counted", Vector2(x, y), "Left", DIM)
+	text("gamefont_small", "in " + InstallationPanel.duration(int(c.get("term_in", 0))), Vector2(x + 120 * u, y), "Left", TEXT)
+	y += 26 * u
+	var citizen := bool(c.get("is_citizen", false))
+	var mine := str(c.get("my_vote", ""))
+	var row_h := 24.0 * u
+	var ballot: Array = c.get("ballot", [])
+	for i in ballot.size():
+		var b: Dictionary = ballot[i]
+		var who := str(b["name"])
+		var r := Rect2(x, y, w, row_h)
+		draw_rect(r, Color(0.1, 0.13, 0.18, 0.4))
+		var label := who + ("   (mayor)" if i == 0 else "")
+		text("gamefont_tiny", fit_text("gamefont_tiny", label, w - 190 * u), Vector2(x + 8 * u, y + 5 * u), "Left",
+				ACCENT if who == mine else TEXT)
+		var votes := int(b["votes"])
+		text("gamefont_tiny", "%d vote%s" % [votes, "" if votes == 1 else "s"], Vector2(x + w - 170 * u, y + 5 * u), "Left", DIM)
+		if citizen:
+			button(Rect2(r.end.x - 70 * u, y + 2 * u, 66 * u, row_h - 4 * u), "Voted" if who == mine else "Vote",
+					"vote:" + who, who == mine)
+		y += row_h + 2 * u
+		if y > rect.end.y - 110 * u:
+			break
+	y += 8 * u
+	if bool(c.get("standing", false)):
+		button(Rect2(x, y, 150 * u, 26 * u), "Withdraw", "withdraw")
+		y += 34 * u
+	elif bool(c.get("may_stand", false)):
+		button(Rect2(x, y, 150 * u, 26 * u), "Stand for mayor", "stand")
+		y += 34 * u
+	var hint := "Citizens vote, and may change their vote until the count. Its mayor stands always; any citizen with the Politician licence may stand. Whoever leads at the count is mayor for the next term (a tie keeps the mayor), and a new race begins."
+	if not citizen:
+		hint = "Only its citizens vote. " + hint
+	_paragraph(hint, Vector2(x, y), w, DIM)
+
+
+# A city's militia (H8d): the citizens its mayor names, and the visitors it
+# or the mayor bans from the city's services (its terminals refuse them).
+func _paint_militia(rect: Rect2) -> void:
+	var c: Dictionary = detail.get("city_hall", {})
+	if c.is_empty():
+		return
+	var x := rect.position.x
+	var y := rect.position.y
+	var w := rect.size.x
+	var mayor := bool(c.get("is_mayor", false))
+	var banning := mayor or bool(c.get("is_militia", false))
+	text("gamefont_medium", fit_text("gamefont_medium", "%s's militia" % str(c["name"]), w), Vector2(x, y), "Left", ACCENT)
+	y += 28 * u
+	y = _city_list(Array(c.get("militia", [])), "Nobody in its militia.", mayor, "militia", Vector2(x, y), w)
+	if mayor:
+		button(Rect2(x, y, 90 * u, 24 * u), "Add", "militia_add", _editing == "militia")
+		if _editing == "militia":
+			_edit.position = Vector2(x + 96 * u, y)
+			_edit.size = Vector2(w - 96 * u, 24 * u)
+		y += 30 * u
+	y += 6 * u
+	text("gamefont_small", "Banned from its services", Vector2(x, y), "Left", DIM)
+	y += 24 * u
+	y = _city_list(Array(c.get("bans", [])), "Nobody banned.", banning, "ban", Vector2(x, y), w)
+	if banning:
+		button(Rect2(x, y, 90 * u, 24 * u), "Ban", "ban_add", _editing == "city_bans")
+		if _editing == "city_bans":
+			_edit.position = Vector2(x + 96 * u, y)
+			_edit.size = Vector2(w - 96 * u, 24 * u)
+		y += 30 * u
+	_paragraph("Its mayor names citizens to its militia. They and the mayor may ban visitors from the city's services: its bank, clinic, cloning, shuttleport, garage and Sabacc table refuse them.",
+			Vector2(x, y + 4 * u), w, DIM)
+
+
+# The latest CITY_LIST_ROWS of a Militia page list, each with Remove for
+# those who may change it (ids "<kind>_remove:<name>"); where the next goes.
+func _city_list(names: Array, empty: String, may_change: bool, kind: String, at: Vector2, w: float) -> float:
+	var y := at.y
+	var row_h := 24.0 * u
+	if names.is_empty():
+		text("gamefont_tiny", empty, Vector2(at.x, y + 4 * u), "Left", DIM)
+		return y + row_h + 4 * u
+	var shown := names.slice(maxi(0, names.size() - CITY_LIST_ROWS))
+	for who: Variant in shown:
+		var r := Rect2(at.x, y, w, row_h)
+		draw_rect(r, Color(0.1, 0.13, 0.18, 0.4))
+		text("gamefont_tiny", str(who), Vector2(r.position.x + 8 * u, y + 5 * u), "Left", TEXT)
+		if may_change:
+			button(Rect2(r.end.x - 70 * u, y + 2 * u, 66 * u, row_h - 4 * u), "Remove", "%s_remove:%s" % [kind, str(who)])
+		y += row_h + 2 * u
+	if names.size() > shown.size():
+		text("gamefont_tiny", "and %d earlier" % (names.size() - shown.size()), Vector2(at.x, y + 2 * u), "Left", DIM)
+		y += 20 * u
+	return y + 4 * u
+
+
 # A city's treasury (H8c): its balance and what comes out of it each week,
 # its taxes and registration (the mayor's to set), and deposits from anyone.
 func _paint_treasury(rect: Rect2) -> void:
@@ -553,6 +693,18 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_start_editing("rename", "Its sign (blank: its kind), then Enter", str(detail.get("name", "")))
 	elif id == "residence":
 		_ask(RESIDENCE)
+	elif id.begins_with("vote:"):
+		_ask(CITY_VOTE, id.substr(5))
+	elif id == "stand" or id == "withdraw":
+		_ask(CITY_STAND, "", 1 if id == "stand" else 0)
+	elif id == "militia_add":
+		_start_editing("militia", "A citizen's name, then Enter")
+	elif id == "ban_add":
+		_start_editing("city_bans", "A visitor's name, then Enter")
+	elif id.begins_with("militia_remove:"):
+		_ask(CITY_MILITIA_REMOVE, id.substr(15))
+	elif id.begins_with("ban_remove:"):
+		_ask(CITY_BAN_REMOVE, id.substr(11))
 	elif id.begins_with("deposit:"):
 		_ask(CITY_DEPOSIT, "", int(id.substr(8)))
 	elif id.begins_with("tax:"):
@@ -575,7 +727,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id.begins_with("list:"):
 		_list = id.substr(5)
 		_scroll = 0
-		if LIST_ADD.has(_editing) or _editing.begins_with("tax:") or _editing == "city_rename":
+		if LIST_ADD.has(_editing) or _editing.begins_with("tax:") or _editing in ["city_rename", "militia", "city_bans"]:
 			_stop_editing()
 	elif id == "add":
 		_start_editing(_list, "A player's name, then Enter")

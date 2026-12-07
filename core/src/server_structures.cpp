@@ -703,6 +703,16 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         if (std::string why = home->city_rename(client, s, request.text, message); !why.empty()) return refuse(why);
         return done(message);
     }
+    case A::city_stand:
+    case A::city_vote:
+    case A::city_militia_add:
+    case A::city_militia_remove:
+    case A::city_ban_add:
+    case A::city_ban_remove: {
+        std::string message;
+        if (std::string why = home->city_politics_request(client, s, request, message); !why.empty()) return refuse(why);
+        return done(message);
+    }
     case A::city_deposit:
     case A::city_tax:
     case A::city_register: {

@@ -1191,6 +1191,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                                                           [&](const net::Vendor& v) {
                     // Gear vendors sell supplies, enhancements and the basic weapons, armor and
                     // shields for Credits (gear_vendor_sells); garages sell vehicles.
+                    if (barred_from(*client, v)) return false;  // (a city's ban, H8d)
                     if (!((v.kind == "gear_vendor" && gear_vendor_sells(*def)) ||
                           (v.kind == "garage" && def->kind == ItemKind::vehicle))) return false;
                     const Vec3 d = client->state.position - v.position;

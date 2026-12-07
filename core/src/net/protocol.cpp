@@ -2043,6 +2043,21 @@ struct Encoder {
                 out.put(c.travel_fee);
                 out.put(uint8_t(c.registered));
                 out.put(c.weekly_upkeep);
+                const size_t ballot = std::min(c.ballot.size(), max_city_candidates);
+                out.put(uint8_t(ballot));
+                for (size_t k = 0; k < ballot; ++k) {
+                    out.put_string(c.ballot[k].name);
+                    out.put(c.ballot[k].votes);
+                }
+                out.put(c.term_in);
+                out.put_string(c.my_vote);
+                out.put(uint8_t((c.is_citizen ? 1 : 0) | (c.standing ? 2 : 0) | (c.may_stand ? 4 : 0) |
+                                (c.is_militia ? 8 : 0)));
+                for (const std::vector<std::string>* list : {&c.militia, &c.bans}) {
+                    const size_t n = std::min(list->size(), max_city_people);
+                    out.put(uint8_t(n));
+                    for (size_t k = 0; k < n; ++k) out.put_string((*list)[k]);
+                }
             }
         }
         out.put(uint8_t(m.at_network));
@@ -3334,6 +3349,26 @@ Message decode(std::span<const uint8_t> packet) {
                 c.travel_fee = in.get<uint16_t>();
                 c.registered = in.get<uint8_t>() != 0;
                 c.weekly_upkeep = in.get<int64_t>();
+                const size_t ballot = in.get<uint8_t>();
+                if (ballot > max_city_candidates) throw PacketError("too many candidates");
+                for (size_t k = 0; k < ballot; ++k) {
+                    StructureDetail::CityHall::Candidate b;
+                    b.name = in.get_string();
+                    b.votes = in.get<uint16_t>();
+                    c.ballot.push_back(std::move(b));
+                }
+                c.term_in = in.get<uint32_t>();
+                c.my_vote = in.get_string();
+                const uint8_t flags = in.get<uint8_t>();
+                c.is_citizen = (flags & 1) != 0;
+                c.standing = (flags & 2) != 0;
+                c.may_stand = (flags & 4) != 0;
+                c.is_militia = (flags & 8) != 0;
+                for (std::vector<std::string>* list : {&c.militia, &c.bans}) {
+                    const size_t n = in.get<uint8_t>();
+                    if (n > max_city_people) throw PacketError("too many city people");
+                    for (size_t k = 0; k < n; ++k) list->push_back(in.get_string());
+                }
             }
             m.structures.push_back(std::move(d));
         }
