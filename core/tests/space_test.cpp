@@ -498,7 +498,7 @@ void test_exported_space_assets() {
                              "space_mygeeto.ini", "space_felucia.ini"}) {
         const Battlefield f = load_battlefield(game / "battlefields" / name);
         CHECK(f.is_space());
-        CHECK(f.score_limit == 180);
+        CHECK(f.score_limit == 250);  // the battlefield's, over its map's 180 (docs/SHIPS.md)
         CHECK(f.posts.size() == 2);
         CHECK(!f.landing_regions.empty());
         CHECK(!f.turret_chairs.empty());

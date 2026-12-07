@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SWBFO · Data Pond</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #03060c; --panel: rgba(9, 20, 34, .82); --panel-solid: #0b1624; --panel2: rgba(79, 216, 255, .05);
+  --edge: rgba(79, 216, 255, .16); --edge-hi: #4fd8ff; --gold: #ffc24a; --glow: rgba(79, 216, 255, .55);
+  --text: #dbe9f5; --text2: #8aa3b8; --text3: #587089; --grid: rgba(79, 216, 255, .08);
+  --good: #3ddc84; --warn: #ffb020; --crit: #ff4d5e;
+  --display: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--text); font: 13px/1.5 var(--display); min-height: 100vh;
+  background: radial-gradient(1200px 700px at 85% -10%, rgba(30, 90, 160, .22), transparent 60%),
+              radial-gradient(900px 600px at -10% 110%, rgba(20, 120, 140, .14), transparent 60%); }
+#stars { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; }
+.scan { position: fixed; inset: 0; pointer-events: none; z-index: 40;
+  background: repeating-linear-gradient(0deg, rgba(255,255,255,.016) 0 1px, transparent 1px 3px); }
+a { color: var(--edge-hi); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, .mono { font-family: var(--mono); font-size: 12px; }
+code { color: var(--edge-hi); }
+
+/* ---------- header */
+.top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 16px; padding: 10px 24px;
+  background: linear-gradient(180deg, rgba(3, 6, 12, .96), rgba(3, 6, 12, .88)); border-bottom: 1px solid var(--edge); backdrop-filter: blur(6px); }
+.top::after { content: ""; position: absolute; left: 24px; bottom: -1px; width: 200px; height: 2px; background: var(--gold); box-shadow: 0 0 10px rgba(255, 194, 74, .6); }
+.sigil { width: 40px; height: 40px; color: var(--edge-hi); filter: drop-shadow(0 0 6px var(--glow)); flex: none; }
+.brand { text-decoration: none !important; color: inherit; }
+.brand .kicker { font-size: 10px; letter-spacing: .32em; text-transform: uppercase; color: var(--gold); }
+.brand h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; line-height: 1.1; text-shadow: 0 0 18px rgba(79, 216, 255, .35); }
+.searchbox { flex: 1; max-width: 640px; margin-left: 20px; position: relative; }
+.searchbox input { width: 100%; font: 14px var(--display); color: var(--text); background: rgba(0, 0, 0, .4); border: 1px solid var(--edge);
+  padding: 9px 12px 9px 34px; outline: none; letter-spacing: .02em; }
+.searchbox input:focus { border-color: var(--edge-hi); box-shadow: 0 0 12px rgba(79, 216, 255, .25); }
+.searchbox::before { content: "⌕"; position: absolute; left: 11px; top: 6px; font-size: 18px; color: var(--text3); }
+.searchbox kbd { position: absolute; right: 9px; top: 9px; font: 11px var(--mono); color: var(--text3); border: 1px solid var(--edge); padding: 0 5px; }
+#live { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.lampbox { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .22em; font-size: 11.5px; padding: 6px 12px;
+  border: 1px solid var(--edge); background: var(--panel); white-space: nowrap; }
+.lamp { width: 9px; height: 9px; border-radius: 50%; background: var(--good); box-shadow: 0 0 10px var(--good); animation: blink 2s ease-in-out infinite; }
+.lampbox.lost .lamp { background: var(--crit); box-shadow: 0 0 10px var(--crit); animation-duration: .7s; }
+.lampbox .sub { font-weight: 400; letter-spacing: .04em; color: var(--text2); }
+@keyframes blink { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .lamp, .flash { animation: none !important; } }
+
+/* ---------- layout */
+.layout { display: grid; grid-template-columns: 250px 1fr; gap: 20px; padding: 18px 24px 60px; max-width: 1700px; margin: 0 auto; }
+nav.side { position: sticky; top: 76px; align-self: start; max-height: calc(100vh - 92px); overflow-y: auto; padding-right: 4px; }
+nav.side::-webkit-scrollbar, .tablewrap::-webkit-scrollbar { width: 8px; height: 8px; }
+nav.side::-webkit-scrollbar-thumb, .tablewrap::-webkit-scrollbar-thumb { background: rgba(79, 216, 255, .18); }
+.navhead { font-size: 10.5px; letter-spacing: .22em; text-transform: uppercase; color: var(--gold); margin: 14px 0 4px; }
+.navhead:first-child { margin-top: 0; }
+nav.side a { display: flex; justify-content: space-between; gap: 8px; padding: 3px 10px; color: var(--text2); border-left: 2px solid transparent; text-decoration: none; }
+nav.side a:hover { color: var(--text); background: var(--panel2); }
+nav.side a.on { color: var(--text); border-left-color: var(--edge-hi); background: rgba(79, 216, 255, .08); }
+nav.side a .n { color: var(--text3); font-variant-numeric: tabular-nums; }
+main { min-width: 0; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } nav.side { position: static; max-height: none; } }
+
+/* ---------- panels */
+.card { position: relative; background: var(--panel); border: 1px solid var(--edge); padding: 14px 16px; margin-bottom: 14px; min-width: 0; }
+.card::before, .card::after { content: ""; position: absolute; width: 12px; height: 12px; pointer-events: none; }
+.card::before { top: -1px; left: -1px; border-top: 2px solid var(--edge-hi); border-left: 2px solid var(--edge-hi); }
+.card::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--edge-hi); border-right: 2px solid var(--edge-hi); }
+h2 { margin: 0 0 4px; font-size: 24px; font-weight: 600; letter-spacing: .06em; text-shadow: 0 0 14px rgba(79, 216, 255, .3); }
+h3 { font-size: 12px; margin: 0 0 10px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+h3::before { content: ""; display: inline-block; width: 6px; height: 6px; background: var(--gold); transform: rotate(45deg); margin: 0 8px 1px 0; }
+h3 small { font-weight: 400; color: var(--text2); margin-left: 6px; letter-spacing: .02em; text-transform: none; font-size: 12px; }
+.pagehead { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.pagehead .meta { color: var(--text2); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.kind { display: inline-block; font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--bg); background: var(--edge-hi); padding: 1px 8px; font-weight: 600; }
+.kind.gold { background: var(--gold); }
+.chip { display: inline-block; font-size: 11px; padding: 0 7px; background: var(--panel2); border: 1px solid var(--edge); color: var(--text2); }
+.muted { color: var(--text2); } .faint { color: var(--text3); }
+.note { white-space: pre-wrap; color: var(--text2); border-left: 2px solid var(--gold); padding: 6px 12px; margin: 0 0 14px; background: rgba(255, 194, 74, .04); font-size: 12.5px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 1200px) { .grid2 { grid-template-columns: 1fr; } }
+
+/* ---------- tables */
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 500; color: var(--text2); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; padding: 5px 14px 7px 0;
+  border-bottom: 1px solid var(--edge); white-space: nowrap; user-select: none; position: sticky; top: 0; background: var(--panel-solid); }
+th.sort { cursor: pointer; } th.sort:hover { color: var(--edge-hi); }
+th .arr { color: var(--gold); margin-left: 3px; }
+td { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+tbody tr:hover td { background: rgba(79, 216, 255, .045); }
+tr.flash td { animation: flash 3s ease-out; }
+@keyframes flash { 0% { background: rgba(255, 194, 74, .28); } 100% { background: transparent; } }
+table.fields td:first-child { color: var(--text2); white-space: nowrap; width: 1%; }
+table.fields td { word-break: break-word; }
+td.clip { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filterbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.filterbar input, .filterbar select { font: 13px var(--display); color: var(--text); background: rgba(0, 0, 0, .4); border: 1px solid var(--edge); padding: 6px 10px; outline: none; }
+.filterbar input:focus, .filterbar select:focus { border-color: var(--edge-hi); }
+.filterbar select option { background: var(--panel-solid); }
+
+/* ---------- pieces */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.tile { display: block; padding: 12px 14px; background: var(--panel); border: 1px solid var(--edge); color: var(--text); text-decoration: none !important; position: relative; }
+.tile:hover { border-color: var(--edge-hi); box-shadow: 0 0 14px rgba(79, 216, 255, .18); }
+.tile .l { font-size: 10.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--gold); }
+.tile .v { font-size: 30px; font-weight: 600; line-height: 1.15; text-shadow: 0 0 14px rgba(79, 216, 255, .4); font-variant-numeric: tabular-nums; }
+.tile .s { color: var(--text2); font-size: 12px; }
+.steps { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+.steps li { position: relative; padding: 8px 0 10px 40px; border-left: 1px solid var(--edge); margin-left: 14px; }
+.steps li::before { counter-increment: s; content: counter(s); position: absolute; left: -14px; top: 6px; width: 28px; height: 28px; line-height: 26px; text-align: center;
+  background: var(--panel-solid); border: 1px solid var(--edge-hi); color: var(--edge-hi); font-weight: 600; font-size: 12px; }
+.steps .stext { margin: 3px 0 4px; }
+.kv { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text2); font-size: 12px; }
+.kv b { color: var(--text3); font-weight: 400; margin-right: 4px; }
+.refgroup { margin-bottom: 10px; }
+.refgroup .rk { font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--text2); margin-bottom: 3px; }
+.refgroup a { margin-right: 4px; }
+.refline { display: inline-block; margin: 0 10px 3px 0; }
+.refline .via { color: var(--text3); font-size: 11px; margin-left: 3px; }
+.bar { height: 6px; background: rgba(0, 0, 0, .35); border: 1px solid var(--edge); min-width: 80px; }
+.bar i { display: block; height: 100%; background: #1ea8d6; }
+.empty { color: var(--text3); padding: 18px 0; text-align: center; letter-spacing: .1em; }
+.result { display: block; padding: 7px 10px; border-bottom: 1px solid var(--grid); color: var(--text); text-decoration: none !important; }
+.result:hover { background: rgba(79, 216, 255, .06); }
+.result .snip { color: var(--text3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+mark { background: rgba(255, 194, 74, .3); color: inherit; }
+#toast { position: fixed; right: 20px; bottom: 20px; z-index: 50; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
+.toast { background: var(--panel-solid); border: 1px solid var(--gold); border-left-width: 3px; padding: 9px 12px; box-shadow: 0 0 18px rgba(255, 194, 74, .2); font-size: 12.5px; }
+.toast b { color: var(--gold); letter-spacing: .1em; font-size: 10.5px; text-transform: uppercase; display: block; }
+.changes li { margin-bottom: 6px; }
+ul.plain { margin: 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<canvas id="stars"></canvas>
+<div class="scan"></div>
+<header class="top">
+  <a class="brand" href="#/" style="display:flex;align-items:center;gap:12px">
+    <svg class="sigil" viewBox="0 0 48 48" aria-hidden="true">
+      <path d="M24 2 43 13v22L24 46 5 35V13Z" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <ellipse cx="24" cy="27" rx="15" ry="6" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".55"/>
+      <ellipse cx="24" cy="27" rx="9" ry="3.6" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".8"/>
+      <path d="M24 11 29 18 24 25 19 18Z" fill="#ffc24a"/>
+    </svg>
+    <div><div class="kicker">SWBFO · Galactic data archive</div><h1>Data Pond</h1></div>
+  </a>
+  <div class="searchbox"><input id="q" placeholder="Search everything: names, ids, NPCs, quest text…" autocomplete="off" spellcheck="false"><kbd>/</kbd></div>
+  <div id="live"></div>
+</header>
+<div class="layout">
+  <nav class="side" id="side"></nav>
+  <main id="main"><div class="empty">Surfacing the pond…</div></main>
+</div>
+<div id="toast"></div>
+<script>
+// ------------------------------------------------------------ vocabulary
+const CATS = [
+  ["Quests", ["quest"]],
+  ["Items & gear", ["item", "species_armor", "hit_effect", "prop", "gear"]],
+  ["Vendors & blueprints", ["blueprint", "offer", "sabacc_offer", "basic", "group"]],
+  ["NPCs & services", ["npc", "service", "vendor", "quartermaster", "recruiter", "mission_terminal", "workbench", "target", "crowd"]],
+  ["Creatures & enemies", ["creature_type", "bandit_type", "lair", "camp", "loot_table"]],
+  ["Professions", ["profession", "perk", "ability", "inspiration", "slice", "droid_module", "companion", "action", "curve"]],
+  ["Crafting & resources", ["schematic", "family", "resource", "class", "spawns"]],
+  ["Housing", ["structure"]],
+  ["World", ["planet", "hub", "town", "fare", "site", "look", "news_post", "ground"]],
+  ["Battles", ["battlefield", "battle_post", "loadout", "vehicle", "weapon"]],
+  ["Battle maps (imported)", ["map", "command_post", "turret", "turret_chair", "vehicle_spawn"]],
+];
+const LABEL = {
+  quest: "Quests", item: "Items", species_armor: "Species armor", hit_effect: "Hit effects", prop: "Held props", gear: "Test gear",
+  blueprint: "Blueprints", offer: "City offers", sabacc_offer: "Sabacc offers", basic: "Basic blueprints", group: "Guild factions",
+  npc: "NPCs", service: "Trainers & services", vendor: "Vendors", quartermaster: "Quartermasters", recruiter: "Recruiters",
+  mission_terminal: "Mission terminals", workbench: "Workbenches", target: "Training targets", crowd: "Crowds",
+  creature_type: "Creatures", bandit_type: "Bandits & humanoids", lair: "Lairs", camp: "Camps", loot_table: "Loot tables",
+  profession: "Professions", perk: "Perks", ability: "Abilities", inspiration: "Inspirations", slice: "Slices", droid_module: "Droid modules",
+  companion: "Companions & pets", action: "Action looks", curve: "XP curve", schematic: "Schematics", family: "Schematic families",
+  resource: "Resources", class: "Resource classes", spawns: "Resource spawn rules", structure: "Structures", planet: "Planets",
+  hub: "Hubs", town: "Towns", fare: "Shuttle fares", site: "Sites & landmarks", look: "Planet skies", news_post: "News posts",
+  ground: "Ground pieces", battlefield: "Battlefields", battle_post: "Battlefield posts", loadout: "Loadouts", vehicle: "Vehicles",
+  weapon: "BF2 weapon classes", map: "Maps", command_post: "Command posts", turret: "Turrets", turret_chair: "Turret chairs",
+  vehicle_spawn: "Vehicle spawns",
+};
+const ONE = (k) => (LABEL[k] || k).replace(/ & .*/, "").replace(/ies$/, "y").replace(/(?<!s)s$/, "");
+// Columns for a kind's table (otherwise its most common keys).
+const COLS = {
+  quest: ["Level", "Giver", "Line", "Xp", "Credits", "Requires"],
+  item: ["Kind", "Slot", "Faction", "CostCredits", "CostFactionPoints", "Archetype"],
+  creature_type: ["Level", "Tier", "Behavior", "Health", "Damage", "LootTable"],
+  bandit_type: ["Level", "Gang", "Tier", "Health", "Weapon", "LootTable"],
+  npc: ["Template"], service: ["Type", "Profession"], vendor: ["Type"], recruiter: ["Type"], mission_terminal: ["Type"], workbench: ["Type"],
+  loot_table: ["CreditsMin", "CreditsMax", "GearChance", "Gear"],
+  profession: ["Category", "Wave", "Available", "Earns"], perk: ["Level", "Choice", "Bonus", "Ability"],
+  ability: ["Profession", "Level", "Effect", "Target", "Cooldown"], schematic: ["Profession", "RequiredLevel", "Output", "Group"],
+  family: ["Profession", "Kind", "RequiredLevel", "Group"], structure: ["Kind", "Style", "Lots", "Maintenance", "CityRank", "Function"],
+  battlefield: ["Mode", "Map", "TeamSize", "Tickets", "Attacker"], weapon: ["Projectile", "ShotDelay", "RoundsPerClip", "MaxRange", "Velocity"],
+  vehicle: ["Kind", "Label", "MaxHealth"], lair: ["Type", "Count", "Position"], camp: ["Member", "Position", "Missions"],
+  blueprint: ["Rank", "Cost", "Faction", "Town", "Items"], companion: ["Kind", "Tier", "Level", "Health", "Damage"],
+  class: ["Category", "Kind", "Quality", "Planet"], resource: ["Category", "Profession", "Quality"],
+};
+// Free text: never read as references.
+const PROSE = new Set(["Description", "Text", "Summary", "Done", "Comm", "Detail", "Body", "Title", "Name", "Label", "Note", "BuffName"]);
+const NOLINK = new Set(["Id", "Position", "Area", "Center", "Spawn", "Yaw", "Height", "Radius", "Template", "Model", "Lair", "Forward", "Triangle", "Row"]);
+// Fields that name an NPC: one nobody is called is a loose end (CommFrom may be any voice: not checked).
+const NAME_REFS = ["Giver", "Npc", "DoneFrom"];
+// Kinds whose Name another record may use as a reference (a quest's Giver, a step's Npc, an offer's Town).
+const NAMED = new Set(["npc", "service", "vendor", "quartermaster", "recruiter", "town", "hub", "planet", "camp", "site", "profession", "target"]);
+
+// ------------------------------------------------------------ helpers
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (n, d = 0) => n == null || isNaN(n) ? "–" : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
+const enc = encodeURIComponent;
+function dur(s) {
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return s + "s";
+  const m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return d ? d + "d " + (h % 24) + "h" : h ? h + "h " + (m % 60) + "m" : m + "m";
+}
+const ago = (t) => dur(Date.now() / 1000 - t) + " ago";
+const vals = (r, k) => r.v.filter((f) => f[0] === k).map((f) => f[1]);
+const val = (r, k) => { for (const f of r.v) if (f[0] === k) return f[1]; return null; };
+const rlink = (r, text) => `<a href="#/r/${enc(r.key)}" title="${esc(LABEL[r.k] || r.k)}${r.i ? " · " + esc(r.i) : ""}">${esc(text ?? r.n)}</a>`;
+const flink = (f, l) => `<a href="#/f/${enc(f)}">${esc(f)}</a>${l ? `<a class="faint" href="${esc(vscode(f, l))}" title="Open in VS Code"> :${l} ↗</a>` : ""}`;
+const vscode = (f, l) => `vscode://file/${D.root}/${f}:${l}`;
+const ctxChip = (r) => r.c ? `<span class="chip">${esc(r.c)}</span>` : "";
+
+// ------------------------------------------------------------ the pond, indexed
+let D = null, R = [], byFile = new Map(), byKey = new Map(), byId = new Map(), byName = new Map(), byKind = new Map(), loose = [], recentKeys = new Set();
+function index() {
+  R = D.records;
+  byKey = new Map(); byId = new Map(); byName = new Map(); byKind = new Map(); byFile = new Map();
+  for (const r of R) {
+    byKey.set(r.key, r);
+    (byFile.get(r.f) || byFile.set(r.f, []).get(r.f)).push(r);
+    r.refs = [];
+    if (r.i) (byId.get(r.i) || byId.set(r.i, []).get(r.i)).push(r);
+    if (NAMED.has(r.k)) (byName.get(r.n) || byName.set(r.n, []).get(r.n)).push(r);
+    (byKind.get(r.k) || byKind.set(r.k, []).get(r.k)).push(r);
+  }
+  // Every reference, both ways; and per (kind, key) how often reference-like values resolve.
+  const stats = new Map();
+  const visit = (r, fields, where) => {
+    const counted = r.src !== "imported";  // the imported Battlefront II data isn't ours to fix
+    for (const [k, v] of fields) {
+      if (PROSE.has(k) || NOLINK.has(k)) continue;
+      const sk = r.k + "\u0000" + k;
+      let st = counted ? stats.get(sk) : { ok: 0, bad: 0, misses: [] }; if (!st) stats.set(sk, st = { kind: r.k, key: k, ok: 0, bad: 0, misses: [] });
+      const whole = byName.get(v);
+      if (whole) { const t = pick(whole, r); if (t !== r) t.refs.push({ r, k, where }); st.ok++; continue; }
+      for (const tok of v.split(/[\s,]+/)) {
+        if (!tok || /^-?[\d.]+%?$/.test(tok)) continue;
+        const path = pathTarget(r, tok);
+        if (path) { if (path.r && path.r !== r) path.r.refs.push({ r, k, where }); st.ok++; continue; }
+        const ts = byId.get(tok);
+        if (ts) { for (const t of ts) if (t !== r) t.refs.push({ r, k, where }); st.ok++; }
+        else if (/^[a-z][a-z0-9]*(_[a-z0-9]+)+$/.test(tok)) { st.bad++; st.misses.push({ tok, r, where }); }
+      }
+      // A name-like whole value that matched nothing (a quest Giver nobody is called).
+      if (!whole && NAME_REFS.includes(k) && /^[A-Z][\w'’.-]*( [\w'’.-]+)+$/.test(v) && !v.includes("_")) st.names = (st.names || []).concat([{ tok: v, r, where }]);
+    }
+  };
+  for (const r of R) {
+    visit(r, r.v, null);
+    (r.ch || []).forEach((c, i) => visit(r, c.v, `${c.k} ${i + 1}`));
+  }
+  loose = [];
+  for (const st of stats.values()) {
+    if (st.ok >= 3 && st.ok / (st.ok + st.bad) >= 0.5 && st.misses.length) loose.push({ ...st, list: st.misses });
+    if (st.names?.length) loose.push({ ...st, list: st.names, byName: true });
+  }
+  loose.sort((a, b) => b.list.length - a.list.length);
+}
+// A value that is a data file's path (relative to the record's own file): that file, and its
+// main record when it has one (a town's file is its town, a battlefield's its battlefield).
+const MAIN = ["hub", "town", "battlefield", "loadout", "vehicle", "map", "structure", "weapon", "look"];
+function pathTarget(r, tok) {
+  if (!tok.endsWith(".ini")) return null;
+  const parts = r.f.split("/").slice(0, -1);
+  for (const seg of tok.split("/")) { if (seg === "..") parts.pop(); else if (seg && seg !== ".") parts.push(seg); }
+  const f = parts.join("/");
+  if (!D.files[f]) return null;
+  const recs = byFile.get(f) || [];
+  return { f, r: recs.find((x) => MAIN.includes(x.k)) || (recs.length === 1 ? recs[0] : null) };
+}
+// Among same-named records, prefer one in the referrer's town or planet.
+function pick(list, from) {
+  return list.find((t) => from && t.c && t.c === from.c) || list[0];
+}
+
+// A value with its references linked.
+function linkValue(r, k, v, opts = {}) {
+  if (PROSE.has(k) || NOLINK.has(k)) return esc(v);
+  const whole = byName.get(v);
+  if (whole) { const t = pick(whole, r); return t === r ? esc(v) : rlink(t, v) + (whole.length > 1 ? `<span class="faint"> +${whole.length - 1}</span>` : ""); }
+  return v.split(/([\s,]+)/).map((tok) => {
+    const path = pathTarget(r, tok);
+    if (path) return path.r ? `<a href="#/r/${enc(path.r.key)}" title="${esc(path.f)}">${esc(path.r.n)}</a> <span class="faint mono">${esc(tok.replace(/^.*\//, ""))}</span>` : `<a href="#/f/${enc(path.f)}">${esc(tok)}</a>`;
+    const ts = byId.get(tok);
+    if (!ts || (ts.length === 1 && ts[0] === r)) return esc(tok);
+    const t = ts.find((x) => x !== r) || ts[0];
+    const shown = opts.idOnly || t.n === tok ? esc(tok) : `${esc(t.n)}${opts.short ? "" : ` <span class="faint mono">${esc(tok)}</span>`}`;
+    return `<a href="#/r/${enc(t.key)}" title="${esc(LABEL[t.k] || t.k)} · ${esc(tok)}">${shown}</a>` + (ts.length > 1 ? `<span class="faint"> +${ts.length - 1}</span>` : "");
+  }).join("");
+}
+
+// ------------------------------------------------------------ chrome
+function renderSide(active) {
+  let h = `<a href="#/" class="${active === "home" ? "on" : ""}">Overview</a>
+    <a href="#/loose" class="${active === "loose" ? "on" : ""}">Loose ends <span class="n">${loose.reduce((a, l) => a + l.list.length, 0)}</span></a>
+    <a href="#/files" class="${active === "files" ? "on" : ""}">Files <span class="n">${Object.keys(D.files).length}</span></a>`;
+  const listed = new Set();
+  for (const [cat, kinds] of CATS) {
+    const present = kinds.filter((k) => byKind.has(k));
+    if (!present.length) continue;
+    h += `<div class="navhead">${esc(cat)}</div>`;
+    for (const k of present) { listed.add(k); h += `<a href="#/k/${k}" class="${active === "k:" + k ? "on" : ""}">${esc(LABEL[k] || k)} <span class="n">${byKind.get(k).length}</span></a>`; }
+  }
+  const other = [...byKind.keys()].filter((k) => !listed.has(k)).sort();
+  if (other.length) {
+    h += `<div class="navhead">Other</div>`;
+    for (const k of other) h += `<a href="#/k/${k}" class="${active === "k:" + k ? "on" : ""}">${esc(LABEL[k] || k)} <span class="n">${byKind.get(k).length}</span></a>`;
+  }
+  $("#side").innerHTML = h;
+}
+
+let relayLost = false;
+function renderLive() {
+  const last = D?.changes?.length ? D.changes[D.changes.length - 1].t : null;
+  $("#live").innerHTML = `<span class="lampbox ${relayLost ? "lost" : ""}"><span class="lamp"></span>${relayLost ? "RELAY LOST" : "LIVE"}
+    <span class="sub">${D ? `${num(R.length)} records · ${last ? "changed " + ago(last) : "watching " + Object.keys(D.files).length + " files"}` : ""}</span></span>`;
+}
+
+// ------------------------------------------------------------ tables (sort survives redraws)
+const sortMemo = {};
+function table(el, id, cols, rows, sc = 0, sd = false) {
+  const m = sortMemo[id] || (sortMemo[id] = { sc, sd });
+  const draw = () => {
+    const c = cols[m.sc];
+    const sorted = [...rows].sort((a, b) => {
+      let va = c.get(a), vb = c.get(b);
+      if (va == null || va === "") return 1; if (vb == null || vb === "") return -1;
+      const na = parseFloat(va), nb = parseFloat(vb);
+      const r = !isNaN(na) && !isNaN(nb) && /^-?[\d.]/.test(va) && /^-?[\d.]/.test(vb) ? na - nb : String(va).localeCompare(String(vb), undefined, { numeric: true });
+      return m.sd ? -r : r;
+    });
+    let h = `<div class="tablewrap"><table><thead><tr>`;
+    cols.forEach((c, i) => h += `<th data-i="${i}" class="sort ${c.num ? "num" : ""}">${esc(c.label)}${i === m.sc ? `<span class="arr">${m.sd ? "▾" : "▴"}</span>` : ""}</th>`);
+    h += `</tr></thead><tbody>`;
+    if (!sorted.length) h += `<tr><td colspan="${cols.length}" class="empty">nothing here</td></tr>`;
+    for (const r of sorted.slice(0, 3000)) h += `<tr class="${r.key && recentKeys.has(r.key) ? "flash" : ""}">` + cols.map((c) => `<td class="${c.num ? "num" : ""} ${c.cls || ""}">${c.fmt ? c.fmt(r) : esc(c.get(r) ?? "")}</td>`).join("") + "</tr>";
+    if (sorted.length > 3000) h += `<tr><td colspan="${cols.length}" class="empty">first 3,000 of ${num(sorted.length)}: filter to narrow</td></tr>`;
+    el.innerHTML = h + "</tbody></table></div>";
+    el.querySelectorAll("th").forEach((th) => th.onclick = () => { const i = +th.dataset.i; if (i === m.sc) m.sd = !m.sd; else { m.sc = i; m.sd = false; } draw(); });
+  };
+  draw();
+}
+
+// ------------------------------------------------------------ views
+function viewHome() {
+  const tiles = CATS.map(([cat, kinds]) => {
+    const present = kinds.filter((k) => byKind.has(k));
+    if (!present.length) return "";
+    const total = present.reduce((a, k) => a + byKind.get(k).length, 0);
+    const top = present.slice().sort((a, b) => byKind.get(b).length - byKind.get(a).length).slice(0, 3);
+    return `<a class="tile" href="#/k/${present[0]}"><div class="l">${esc(cat)}</div><div class="v">${num(total)}</div>
+      <div class="s">${top.map((k) => `${num(byKind.get(k).length)} ${esc((LABEL[k] || k).toLowerCase())}`).join(" · ")}</div></a>`;
+  }).join("");
+  const changes = (D.changes || []).slice().reverse().slice(0, 12);
+  const looseN = loose.reduce((a, l) => a + l.list.length, 0);
+  const files = Object.entries(D.files).sort((a, b) => b[1].mtime - a[1].mtime).slice(0, 10);
+  return `<div class="pagehead"><div><h2>The pond</h2><div class="meta">${num(R.length)} records from ${Object.keys(D.files).length} data files, read live from <code>game/</code> and the imported Battlefront II data. Every value that names another record links to it.</div></div></div>
+    <div class="tiles" style="margin-bottom:14px">${tiles}
+      <a class="tile" href="#/loose"><div class="l">Loose ends</div><div class="v" style="color:${looseN ? "var(--warn)" : "inherit"}">${num(looseN)}</div><div class="s">references that point at nothing</div></a></div>
+    <div class="grid2">
+      <div class="card"><h3>Ripples <small>changes since the pond opened</small></h3>${changes.length ? `<ul class="plain changes">${changes.map(changeLine).join("")}</ul>` : `<div class="empty">still water: edit a data file and it shows here</div>`}</div>
+      <div class="card"><h3>Recently edited files</h3><table><tbody>${files.map(([f, m]) => `<tr><td>${flink(f)}</td><td class="num">${num(m.n)} records</td><td class="num faint">${ago(m.mtime)}</td></tr>`).join("")}</tbody></table></div>
+    </div>`;
+}
+function changeLine(c) {
+  const show = (keys, sign) => keys.slice(0, 6).map((k) => byKey.get(k) ? rlink(byKey.get(k)) : `<span class="faint">${esc(k)}</span>`).join(", ") + (keys.length > 6 ? ` +${keys.length - 6}` : "");
+  return `<li><span class="faint">${new Date(c.t * 1000).toLocaleTimeString()}</span> ${c.files.map((f) => flink(f)).join(", ")}
+    ${c.added.length ? `<div>＋ ${show(c.added)}</div>` : ""}${c.changed.length ? `<div>✎ ${show(c.changed)}</div>` : ""}${c.removed.length ? `<div class="faint">－ ${c.removed.slice(0, 6).map(esc).join(", ")}${c.removed.length > 6 ? " +" + (c.removed.length - 6) : ""}</div>` : ""}</li>`;
+}
+
+function columnsFor(kind, rows) {
+  let keys = COLS[kind];
+  if (!keys) {
+    const cnt = new Map();
+    for (const r of rows) for (const [k] of r.v) if (!PROSE.has(k) && !["Id", "Template", "Model", "Position", "Yaw", "Height", "Forward"].includes(k)) cnt.set(k, (cnt.get(k) || 0) + 1);
+    keys = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map((e) => e[0]);
+  }
+  return keys;
+}
+function viewKind(kind, filter = "") {
+  const rows = byKind.get(kind) || [];
+  const keys = columnsFor(kind, rows);
+  const ctxs = [...new Set(rows.map((r) => r.c).filter(Boolean))].sort();
+  setTimeout(() => {
+    const draw = () => {
+      const q = $("#kf").value.toLowerCase(), c = $("#kc")?.value || "";
+      const list = rows.filter((r) => (!c || r.c === c) && (!q || r._s.includes(q)));
+      $("#kcount").textContent = `${num(list.length)} of ${num(rows.length)}`;
+      table($("#kt"), "k:" + kind, [
+        { label: "Name", get: (r) => r.n, fmt: (r) => rlink(r) + (r.i && r.i !== r.n ? ` <span class="faint mono">${esc(r.i)}</span>` : "") },
+        ...(ctxs.length ? [{ label: "Where", get: (r) => r.c, fmt: (r) => esc(r.c || "") }] : []),
+        ...keys.map((k) => ({ label: k, get: (r) => val(r, k), cls: "clip", fmt: (r) => vals(r, k).map((v) => linkValue(r, k, v, { short: true })).join("<br>") })),
+        { label: "Refs", get: (r) => r.refs.length, num: true },
+        { label: "File", get: (r) => r.f + ":" + String(r.l).padStart(6, "0"), fmt: (r) => `<span class="faint">${esc(r.f.replace(/^.*\//, ""))}:${r.l}</span>` },
+      ], list, 0, false);
+    };
+    $("#kf").oninput = () => { history.replaceState(null, "", `#/k/${kind}${$("#kf").value ? "/" + enc($("#kf").value) : ""}`); draw(); };
+    if ($("#kc")) $("#kc").onchange = draw;
+    draw();
+  });
+  return `<div class="pagehead"><div><span class="kind">${esc(cat(kind))}</span><h2>${esc(LABEL[kind] || kind)}</h2></div></div>
+    <div class="card"><div class="filterbar"><input id="kf" placeholder="Filter ${esc((LABEL[kind] || kind).toLowerCase())}…" value="${esc(filter)}" style="min-width:280px">
+      ${ctxs.length ? `<select id="kc"><option value="">everywhere</option>${ctxs.map((c) => `<option>${esc(c)}</option>`).join("")}</select>` : ""}
+      <span class="faint" id="kcount"></span></div><div id="kt"></div></div>`;
+}
+const cat = (k) => (CATS.find((c) => c[1].includes(k)) || ["Other"])[0];
+
+function fieldsTable(r, fields) {
+  return `<table class="fields"><tbody>${fields.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${linkValue(r, k, v)}</td></tr>`).join("")}</tbody></table>`;
+}
+function refsBlock(r) {
+  if (!r.refs.length) return `<div class="faint">Nothing refers to this.</div>`;
+  const groups = new Map();
+  for (const x of r.refs) {
+    const g = (LABEL[x.r.k] || x.r.k) + " · " + x.k;
+    (groups.get(g) || groups.set(g, new Map()).get(g)).set(x.r.key, x);
+  }
+  return [...groups.entries()].sort((a, b) => b[1].size - a[1].size).map(([g, m]) => `<div class="refgroup"><div class="rk">${esc(g)} <span class="faint">${m.size}</span></div>
+    ${[...m.values()].slice(0, 200).map((x) => `<span class="refline">${rlink(x.r)}${x.r.c && x.r.c !== r.c ? `<span class="via">${esc(x.r.c)}</span>` : ""}${x.where ? `<span class="via">${esc(x.where)}</span>` : ""}</span>`).join("")}
+    ${m.size > 200 ? `<span class="faint">+${m.size - 200} more</span>` : ""}</div>`).join("");
+}
+
+// Loot rows: "id weight" lines as named, linked, with a bar.
+function lootBlock(t) {
+  const rows = [];
+  for (const [k, v] of t.v) if (k === "Junk" || k === "Gear") { const [id, w] = v.split(/\s+/); rows.push({ k, id, w: parseFloat(w) || 0 }); }
+  const sum = { Junk: 0, Gear: 0 }; rows.forEach((x) => sum[x.k] += x.w);
+  const g = val(t, "GearGrades");
+  return `<div class="kv" style="margin-bottom:8px"><span><b>Credits</b>${esc(val(t, "CreditsMin"))}–${esc(val(t, "CreditsMax"))}</span><span><b>Junk per kill</b>${esc(val(t, "JunkMin"))}–${esc(val(t, "JunkMax"))}</span>
+    <span><b>Gear chance</b>${num(parseFloat(val(t, "GearChance")) * 100, 1)}%</span>${g ? `<span><b>Gear grades</b>${esc(g)}</span>` : ""}</div>
+    <table><thead><tr><th>Drop</th><th>Pool</th><th class="num">Weight</th><th>Share of its pool</th></tr></thead><tbody>
+    ${rows.map((x) => `<tr><td>${linkValue(t, x.k, x.id)}</td><td class="muted">${x.k}</td><td class="num">${x.w}</td><td><div class="bar"><i style="width:${sum[x.k] ? 100 * x.w / sum[x.k] : 0}%"></i></div></td></tr>`).join("")}</tbody></table>`;
+}
+
+function special(r) {
+  let h = "";
+  if (r.k === "quest") {
+    const rew = ["Credits", "Xp", "FactionPoints", "Reputation", "Item", "Choice", "Buff", "Grant"].flatMap((k) => vals(r, k).map((v) => `<span><b>${k}</b>${linkValue(r, k, v)}</span>`));
+    const chain = ["Requires", "Next", "Excludes", "Line"].flatMap((k) => vals(r, k).map((v) => `<span><b>${k}</b>${linkValue(r, k, v)}</span>`));
+    const unlocks = r.refs.filter((x) => x.k === "Requires" && x.r.k === "quest");
+    h += `<div class="card"><h3>The quest</h3>
+      ${val(r, "Giver") ? `<div class="kv" style="margin-bottom:6px"><span><b>Giver</b>${linkValue(r, "Giver", val(r, "Giver"))}</span><span><b>Level</b>${esc(val(r, "Level"))}</span>${val(r, "Planet") ? `<span><b>Planet</b>${esc(val(r, "Planet"))}</span>` : ""}</div>` : ""}
+      <p>${esc(val(r, "Summary"))}</p>
+      <ol class="steps">${(r.ch || []).filter((c) => c.k === "step").map((c) => `<li><span class="kind gold">${esc(val(c, "Kind"))}</span>
+        <div class="stext">${esc(val(c, "Text"))}</div>
+        <div class="kv">${c.v.filter(([k]) => !["Kind", "Text"].includes(k)).map(([k, v]) => `<span><b>${esc(k)}</b>${linkValue(r, k, v)}</span>`).join("")}</div></li>`).join("")}</ol>
+      ${val(r, "Done") ? `<p class="muted"><b class="faint">On completion:</b> ${esc(val(r, "Done"))}</p>` : ""}
+      ${rew.length ? `<h3 style="margin-top:12px">Rewards</h3><div class="kv">${rew.join("")}</div>` : ""}
+      ${chain.length || unlocks.length ? `<h3 style="margin-top:12px">Chain</h3><div class="kv">${chain.join("")}${unlocks.length ? `<span><b>Unlocks</b>${unlocks.map((x) => rlink(x.r)).join(", ")}</span>` : ""}</div>` : ""}</div>`;
+  }
+  if (r.k === "loot_table") h += `<div class="card"><h3>Drops</h3>${lootBlock(r)}</div>`;
+  if (r.k === "town" || r.k === "hub") {
+    const by = new Map();
+    for (const x of byFile.get(r.f) || []) if (x !== r) (by.get(x.k) || by.set(x.k, []).get(x.k)).push(x);
+    if (by.size) h += `<div class="card"><h3>In ${esc(r.n)} <small>${(byFile.get(r.f) || []).length - 1} things</small></h3>${[...by.entries()].sort((a, b) => b[1].length - a[1].length)
+      .map(([k, xs]) => `<div class="refgroup"><div class="rk">${esc(LABEL[k] || k)} <span class="faint">${xs.length}</span></div>${xs.map((x) => `<span class="refline">${rlink(x)}</span>`).join("")}</div>`).join("")}</div>`;
+  }
+  if (r.k === "creature_type" || r.k === "bandit_type") {
+    const lt = val(r, "LootTable"), t = lt && (byId.get(lt) || []).find((x) => x.k === "loot_table" && x.f.split("_")[0] === r.f.split("_")[0]) || (lt && (byId.get(lt) || []).find((x) => x.k === "loot_table"));
+    if (t) h += `<div class="card"><h3>Drops <small>${rlink(t, lt)}</small></h3>${lootBlock(t)}</div>`;
+  }
+  if (r.k === "item") {
+    const from = new Map();
+    const add = (label, x, extra = "") => (from.get(label) || from.set(label, []).get(label)).push(`${rlink(x.r)}${x.r.c ? `<span class="via">${esc(x.r.c)}</span>` : ""}${extra}`);
+    for (const x of r.refs) {
+      if (x.r.k === "loot_table") {
+        const users = x.r.refs.filter((y) => y.k === "LootTable").map((y) => y.r);
+        const line = x.r.v.find(([k, v]) => (k === "Gear" || k === "Junk") && v.split(/\s+/)[0] === r.i);
+        add("Dropped (loot tables)", x, `${line ? `<span class="via">${esc(line[0].toLowerCase())} ×${esc(line[1].split(/\s+/)[1] || "")}</span>` : ""}${users.length ? `<span class="via">by ${users.slice(0, 6).map((u) => rlink(u)).join(", ")}${users.length > 6 ? " +" + (users.length - 6) : ""}</span>` : ""}`);
+      } else if (x.r.k === "quest") add(x.k === "Item" && !x.where ? "Quest reward" : x.k === "Choice" ? "Quest reward (a choice)" : "Used in quests", x, x.where ? `<span class="via">${esc(x.where)}</span>` : "");
+      else if (["blueprint", "offer", "sabacc_offer", "basic"].includes(x.r.k)) add("Sold / taught", x);
+      else if (["schematic", "family"].includes(x.r.k)) add("Crafted", x);
+      else if (x.k === "Weapon") add("Wielded by", x);
+    }
+    if (from.size) h += `<div class="card"><h3>Where it comes from</h3>${[...from.entries()].map(([k, l]) => `<div class="refgroup"><div class="rk">${esc(k)}</div>${l.map((x) => `<span class="refline">${x}</span>`).join("")}</div>`).join("")}</div>`;
+  }
+  if (r.k === "profession") {
+    const perks = R.filter((p) => p.k === "perk" && p.pk === r.key).sort((a, b) => (+val(a, "Level") - +val(b, "Level")) || String(val(a, "Choice")).localeCompare(val(b, "Choice")));
+    const abil = R.filter((a) => a.k === "ability" && val(a, "Profession") === r.i);
+    if (perks.length) h += `<div class="card"><h3>Perks <small>${perks.length}</small></h3><table><thead><tr><th>Level</th><th>Tier</th><th>Perk</th><th>What it does</th></tr></thead><tbody>
+      ${perks.map((p) => `<tr><td>${esc(val(p, "Level"))}</td><td>${esc(val(p, "Choice"))}</td><td>${rlink(p)}</td><td class="muted">${esc(val(p, "Description"))}</td></tr>`).join("")}</tbody></table></div>`;
+    if (abil.length) h += `<div class="card"><h3>Abilities</h3>${abil.map((a) => `<div style="margin-bottom:6px">${rlink(a)} <span class="faint">level ${esc(val(a, "Level"))}</span><div class="muted">${esc(val(a, "Description"))}</div></div>`).join("")}</div>`;
+  }
+  return h;
+}
+
+function viewRecord(key) {
+  const r = byKey.get(key);
+  if (!r) {
+    const alt = R.filter((x) => x.key.split("@")[0] === key.split("@")[0]);
+    return `<div class="card"><h3>Not in the pond</h3><p class="muted">No record <code>${esc(key)}</code> right now${alt.length ? `; perhaps ${alt.map((x) => rlink(x, x.n + " (" + x.f + ")")).join(", ")}` : ""}. It may have been renamed or removed.</p></div>`;
+  }
+  const parent = r.pk && byKey.get(r.pk);
+  const children = (r.ch || []).filter((c) => !(r.k === "quest" && c.k === "step"));
+  const shownByQuest = r.k === "quest";
+  const fields = shownByQuest ? r.v.filter(([k]) => !["Summary", "Done"].includes(k)) : r.v;
+  return `<div class="pagehead"><div>
+      <div class="meta"><a class="kind" href="#/k/${r.k}" style="text-decoration:none">${esc(ONE(r.k))}</a>${ctxChip(r)}${r.src === "imported" ? '<span class="chip">imported BF2 data</span>' : ""}${parent ? `<span>of ${rlink(parent)}</span>` : ""}</div>
+      <h2>${esc(r.n)}</h2>
+      <div class="meta">${r.i ? `<code>${esc(r.i)}</code>` : ""}<span>${flink(r.f, r.l)}</span></div></div></div>
+    ${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}
+    ${special(r)}
+    <div class="grid2">
+      <div class="card"><h3>Fields <small>${r.v.length}</small></h3>${fieldsTable(r, fields)}</div>
+      <div class="card"><h3>Referenced by <small>${new Set(r.refs.map((x) => x.r.key)).size}</small></h3>${refsBlock(r)}</div>
+    </div>
+    ${children.length ? `<div class="card"><h3>Sections inside <small>${children.length}</small></h3>${children.map((c, i) => `<div style="margin-bottom:12px"><span class="kind gold">${esc(c.k)} ${i + 1}</span>
+      ${c.note ? `<div class="note" style="margin:6px 0">${esc(c.note)}</div>` : ""}${fieldsTable(r, c.v)}</div>`).join("")}</div>` : ""}`;
+}
+
+function viewFile(f) {
+  const m = D.files[f];
+  if (!m) return `<div class="card"><h3>No such file</h3><p class="muted"><code>${esc(f)}</code> isn't in the pond (any more).</p></div>`;
+  const recs = R.filter((r) => r.f === f);
+  setTimeout(() => table($("#ft"), "f", [
+    { label: "Line", get: (r) => r.l, num: true },
+    { label: "Kind", get: (r) => LABEL[r.k] || r.k },
+    { label: "Name", get: (r) => r.n, fmt: (r) => rlink(r) },
+    { label: "Id", get: (r) => r.i, fmt: (r) => `<span class="faint mono">${esc(r.i || "")}</span>` },
+    { label: "Refs", get: (r) => r.refs.length, num: true },
+  ], recs, 0, false));
+  return `<div class="pagehead"><div><div class="meta"><span class="kind">File</span>${m.src === "imported" ? '<span class="chip">imported BF2 data</span>' : ""}</div>
+    <h2>${esc(f.replace(/^.*\//, ""))}</h2><div class="meta"><code>game/${esc(f)}</code><a href="${esc(vscode(f, 1))}">open in VS Code ↗</a><span>${num(m.size)} bytes · edited ${ago(m.mtime)}</span></div></div></div>
+    ${m.error ? `<div class="note" style="border-color:var(--crit)">Couldn't read it: ${esc(m.error)}</div>` : ""}
+    ${m.doc ? `<div class="note">${esc(m.doc)}</div>` : ""}
+    <div class="card"><h3>Records <small>${recs.length}</small></h3><div id="ft"></div></div>`;
+}
+
+function viewFiles() {
+  const rows = Object.entries(D.files).map(([f, m]) => ({ f, ...m }));
+  setTimeout(() => table($("#fl"), "files", [
+    { label: "File", get: (x) => x.f, fmt: (x) => flink(x.f) },
+    { label: "Source", get: (x) => x.src },
+    { label: "Records", get: (x) => x.n, num: true },
+    { label: "Size", get: (x) => x.size, fmt: (x) => num(x.size / 1024, 1) + " KB", num: true },
+    { label: "Edited", get: (x) => x.mtime, fmt: (x) => ago(x.mtime), num: true },
+  ], rows, 4, true));
+  return `<div class="pagehead"><div><span class="kind">Index</span><h2>Data files</h2><div class="meta">Every file the pond reads, and when it last changed.</div></div></div><div class="card"><div id="fl"></div></div>`;
+}
+
+function viewLoose() {
+  const n = loose.reduce((a, l) => a + l.list.length, 0);
+  return `<div class="pagehead"><div><span class="kind gold">Health</span><h2>Loose ends</h2>
+    <div class="meta">Values in fields that usually name another record, but here name nothing the pond knows: typos, renamed ids, or things defined in code rather than data. ${num(n)} in ${loose.length} fields.</div></div></div>
+    ${loose.length ? loose.map((l) => {
+      const by = new Map();
+      for (const x of l.list) (by.get(x.tok) || by.set(x.tok, []).get(x.tok)).push(x);
+      return `<div class="card"><h3>${esc(LABEL[l.kind] || l.kind)} · ${esc(l.key)} <small>${l.byName ? "names no NPC" : `${num(l.ok)} resolve, ${num(l.list.length)} don't`}</small></h3>
+        <table><tbody>${[...by.entries()].sort((a, b) => b[1].length - a[1].length).map(([tok, xs]) => `<tr><td><code>${esc(tok)}</code></td><td>${xs.slice(0, 8).map((x) => rlink(x.r) + (x.where ? `<span class="faint"> ${esc(x.where)}</span>` : "")).join(", ")}${xs.length > 8 ? ` <span class="faint">+${xs.length - 8}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+    }).join("") : `<div class="card"><div class="empty">no loose ends: every reference lands</div></div>`}`;
+}
+
+function search(q) {
+  q = q.trim().toLowerCase();
+  if (!q) return [];
+  const words = q.split(/\s+/);
+  const out = [];
+  for (const r of R) {
+    if (!words.every((w) => r._s.includes(w))) continue;
+    const n = r.n.toLowerCase(), i = (r.i || "").toLowerCase();
+    let s = n === q || i === q ? 0 : n.startsWith(q) || i.startsWith(q) ? 1 : n.includes(q) || i.includes(q) ? 2 : words.every((w) => n.includes(w) || i.includes(w)) ? 3 : 5;
+    if (["quest", "item", "npc", "creature_type", "bandit_type", "profession"].includes(r.k)) s -= 0.5;
+    out.push([s, r]);
+  }
+  out.sort((a, b) => a[0] - b[0] || a[1].n.localeCompare(b[1].n));
+  return out.map((x) => x[1]);
+}
+function snippet(r, words) {
+  for (const [k, v] of r.v) {
+    const lv = v.toLowerCase(), w = words.find((w) => lv.includes(w));
+    if (w && k !== "Name" && k !== "Id") {
+      const at = lv.indexOf(w), from = Math.max(0, at - 50);
+      return `<b class="faint">${esc(k)}:</b> ${from ? "…" : ""}${esc(v.slice(from, at))}<mark>${esc(v.slice(at, at + w.length))}</mark>${esc(v.slice(at + w.length, at + w.length + 90))}`;
+    }
+  }
+  return "";
+}
+function viewSearch(q) {
+  const res = search(q), words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const kinds = new Map(); res.forEach((r) => kinds.set(r.k, (kinds.get(r.k) || 0) + 1));
+  return `<div class="pagehead"><div><span class="kind">Search</span><h2>“${esc(q)}”</h2><div class="meta">${num(res.length)} found ${[...kinds.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `<span class="chip">${n} ${esc((LABEL[k] || k).toLowerCase())}</span>`).join("")}</div></div></div>
+    <div class="card" style="padding:4px 6px">${res.length ? res.slice(0, 250).map((r) => `<a class="result" href="#/r/${enc(r.key)}"><span class="kind" style="font-size:9.5px">${esc(ONE(r.k))}</span> ${esc(r.n)}
+      ${r.i && r.i !== r.n ? `<span class="faint mono">${esc(r.i)}</span>` : ""} ${r.c ? `<span class="chip">${esc(r.c)}</span>` : ""}<div class="snip">${snippet(r, words)}</div></a>`).join("")
+      + (res.length > 250 ? `<div class="empty">first 250 of ${num(res.length)}</div>` : "") : `<div class="empty">nothing in the pond matches</div>`}</div>`;
+}
+
+// ------------------------------------------------------------ routing
+function route() {
+  if (!D) return;
+  const h = decodeURIComponent(location.hash.slice(1) || "/");
+  const [, a, ...rest] = h.split("/");
+  const arg = rest.join("/");
+  let html, active = "";
+  if (a === "r") html = viewRecord(arg);
+  else if (a === "k") { const [k, ...f] = rest; html = viewKind(k, f.join("/")); active = "k:" + k; }
+  else if (a === "f") html = viewFile(arg);
+  else if (a === "files") { html = viewFiles(); active = "files"; }
+  else if (a === "loose") { html = viewLoose(); active = "loose"; }
+  else if (a === "s") { html = viewSearch(arg); if (document.activeElement !== $("#q")) $("#q").value = arg; }
+  else { html = viewHome(); active = "home"; }
+  if (a !== "s" && document.activeElement !== $("#q")) $("#q").value = "";
+  if (a === "r") { const r = byKey.get(arg); if (r) active = "k:" + r.k; }
+  renderSide(active);
+  $("#main").innerHTML = html;
+  document.title = "SWBFO · Data Pond" + (a === "r" && byKey.get(arg) ? " · " + byKey.get(arg).n : "");
+}
+addEventListener("hashchange", () => { route(); scrollTo(0, 0); });
+let searchTimer;
+$("#q").addEventListener("input", (e) => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    const v = e.target.value;
+    const target = v.trim() ? "#/s/" + enc(v) : "#/";
+    if (location.hash.startsWith("#/s/")) { history.replaceState(null, "", target); route(); }
+    else location.hash = target;
+  }, 140);
+});
+$("#q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { const first = search(e.target.value)[0]; if (first) location.hash = "#/r/" + enc(first.key); }
+  if (e.key === "Escape") { e.target.value = ""; e.target.blur(); }
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); $("#q").focus(); $("#q").select(); }
+});
+
+// ------------------------------------------------------------ live
+function toast(c) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  const n = c.added.length + c.changed.length + c.removed.length;
+  el.innerHTML = `<b>Ripple</b>${c.files.map(esc).join(", ")}: ${[c.added.length && c.added.length + " added", c.changed.length && c.changed.length + " changed", c.removed.length && c.removed.length + " removed"].filter(Boolean).join(", ") || n + " records"}
+    ${[...c.changed, ...c.added].slice(0, 3).map((k) => byKey.get(k) ? `<div>${rlink(byKey.get(k))}</div>` : "").join("")}`;
+  $("#toast").appendChild(el);
+  setTimeout(() => el.remove(), 9000);
+}
+async function load() {
+  const r = await fetch("/data.json", { cache: "no-store" });
+  const d = await r.json();
+  const prevChanges = D ? D.changes.length : null, prevLast = D && D.changes.length ? D.changes[D.changes.length - 1].t : 0;
+  D = d;
+  for (const r of D.records) r._s = (r.n + " " + (r.i || "") + " " + r.v.map((f) => f[1]).join(" ") + " " + (r.ch || []).map((c) => c.v.map((f) => f[1]).join(" ")).join(" ") + " " + (r.c || "")).toLowerCase();
+  index();
+  recentKeys = new Set();
+  if (prevChanges != null) for (const c of D.changes.filter((c) => c.t > prevLast)) { toast(c); [...c.added, ...c.changed].forEach((k) => recentKeys.add(k)); }
+  const y = scrollY;
+  route(); renderLive();
+  scrollTo(0, y);
+}
+async function poll() {
+  let version = -1;
+  for (;;) {
+    try {
+      const r = await fetch(`/wait?after=${version}`, { cache: "no-store" });
+      if (!r.ok) throw new Error(r.status);
+      const w = await r.json();
+      if (relayLost) { relayLost = false; renderLive(); }
+      if (w.version !== version) { version = w.version; await load(); }
+    } catch (e) {
+      relayLost = true; renderLive();
+      await new Promise((ok) => setTimeout(ok, 3000));
+    }
+  }
+}
+setInterval(renderLive, 15000);
+
+// ------------------------------------------------------------ starfield
+function stars() {
+  const c = $("#stars"), dpr = devicePixelRatio || 1, W = innerWidth, H = innerHeight;
+  c.width = W * dpr; c.height = H * dpr;
+  const x = c.getContext("2d"); x.scale(dpr, dpr);
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0, n = Math.round(W * H / 2600); i < n; i++) {
+    const r = rnd() < 0.93 ? rnd() * 0.8 + 0.2 : rnd() * 1.2 + 0.8, a = rnd() * 0.7 + 0.15, hue = rnd();
+    x.fillStyle = hue < 0.15 ? `rgba(255,214,170,${a})` : hue < 0.35 ? `rgba(170,215,255,${a})` : `rgba(235,240,255,${a})`;
+    x.beginPath(); x.arc(rnd() * W, rnd() * H, r, 0, Math.PI * 2); x.fill();
+  }
+}
+addEventListener("resize", stars);
+stars();
+poll();
+</script>
+</body>
+</html>
