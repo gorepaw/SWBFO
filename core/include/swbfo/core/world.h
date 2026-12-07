@@ -139,7 +139,7 @@ public:
     // the ground (its trunk) that stops characters, vehicles and shots, and
     // that bots and creatures find their way round (overlaps_walls,
     // walk_blocked).
-    void set_flora(std::shared_ptr<const FloraTrunks> flora) { flora_ = std::move(flora); }
+    void set_flora(std::shared_ptr<const FloraTrunks> flora);
     const FloraTrunks* flora() const { return flora_.get(); }
 
     void add_lift(const Lift& lift) { lifts_.push_back(lift); }
@@ -308,6 +308,7 @@ private:
 
     const Heightfield& terrain_;
     std::shared_ptr<const FloraTrunks> flora_;
+    double flora_widest_ = 0;  // the widest trunk's radius, scaled (m): how far past a cell to look
     // The structures standing (set_structures): read through the pointer;
     // owned, with the sets replaced lately (kept a while for readers still in
     // them), under the mutex.

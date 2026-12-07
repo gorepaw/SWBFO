@@ -1968,6 +1968,42 @@ int cmd_export_vehicles(const std::vector<std::string>& args) {
     return count > 0 ? 0 : 1;
 }
 
+// A rock's trunk from its drawn mesh, for the rocks whose appearance has no
+// collision extent (most of Galaxies' boulders: you walked and shot through
+// them). The mesh cut across at `at` m up: the circle of the cut's area
+// (its outline's, each piece of it turned the way its triangle faces), no
+// wider than the cut reaches. {radius, height}; {0, 0} if nothing's cut there.
+std::pair<float, float> drawn_trunk(const StaticMesh& mesh, float at) {
+    double area2 = 0;  // twice the cut's area, signed
+    float widest = 0, top = 0;
+    for (const StaticMesh::Part& part : mesh.parts) {
+        for (const Vec3& v : part.positions) top = std::max(top, v.y);
+        for (size_t t = 0; t + 2 < part.indices.size(); t += 3) {
+            const Vec3 p[3] = {part.positions[part.indices[t]], part.positions[part.indices[t + 1]],
+                               part.positions[part.indices[t + 2]]};
+            std::array<float, 2> cut[2];
+            int n = 0;
+            for (int e = 0; e < 3 && n < 2; ++e) {
+                const Vec3 a = p[e], b = p[(e + 1) % 3];
+                if ((a.y < at) == (b.y < at)) continue;
+                const float s = (at - a.y) / (b.y - a.y);
+                cut[n++] = {a.x + (b.x - a.x) * s, a.z + (b.z - a.z) * s};
+            }
+            if (n < 2) continue;
+            for (const auto& c : cut) widest = std::max(widest, std::hypot(c[0], c[1]));
+            // The triangle's facing across the cut decides which way it runs.
+            const Vec3 u = p[1] - p[0], w = p[2] - p[0];
+            const float nx = u.y * w.z - u.z * w.y, nz = u.x * w.y - u.y * w.x;
+            const float dx = cut[1][0] - cut[0][0], dz = cut[1][1] - cut[0][1];
+            const float sign = dx * nz - dz * nx >= 0 ? 1.0f : -1.0f;
+            area2 += sign * (double(cut[0][0]) * cut[1][1] - double(cut[1][0]) * cut[0][1]);
+        }
+    }
+    if (widest <= 0) return {0.0f, 0.0f};
+    const float round = float(std::sqrt(std::abs(area2) * 0.5 / 3.14159265358979));
+    return {std::min(widest, round), top};
+}
+
 // A planet's flora (Galaxies' procedural ground cover: trees, bushes, rocks,
 // grass), for a terrain baked before: on the bake's own grid (its JSON's),
 // which flora grows at each sample, and what each family is made of.
@@ -2199,6 +2235,26 @@ int cmd_export_flora(const std::vector<std::string>& args) {
                 }
             } catch (const std::exception& e) {
                 std::cerr << "  collision " << appearance << ": " << e.what() << "\n";
+            }
+            // A rock without one: its drawn shape, cut at a body's middle
+            // (1 m up, or halfway up a lower one), so it's cover. (Bushes,
+            // ferns and the like without one stay walked through.)
+            if (m.radius <= 0 && std::filesystem::path(appearance).stem().string().find("rock") != std::string::npos) {
+                try {
+                    const StaticMesh mesh = load_static_appearance(library, "appearance/" + appearance);
+                    float top = 0;
+                    for (const StaticMesh::Part& p : mesh.parts)
+                        for (const Vec3& v : p.positions) top = std::max(top, v.y);
+                    const auto [radius, height] = drawn_trunk(mesh, std::min(1.0f, top * 0.5f));
+                    if (radius > 0) {
+                        m.radius = std::min(4.0f, radius);
+                        m.height = std::max(height, 0.5f);
+                        ++solid_models;
+                        std::cout << std::format("  {}: drawn trunk r {:.2f} h {:.2f}\n", gltf, m.radius, m.height);
+                    }
+                } catch (const std::exception& e) {
+                    std::cerr << "  drawn trunk " << appearance << ": " << e.what() << "\n";
+                }
             }
             const uint8_t index = uint8_t(trunks.models.size());
             trunks.models.push_back(m);

@@ -494,6 +494,8 @@ def run(steps, log_dir):
 # jazz, breakdance, tumble, pei yi, goofy: core/performance.h).
 # swgtool export-flora 2: trees and rocks grown at export (<bake>.trees, which
 # the server collides with), none in or by the city's buildings.
+# swgtool export-flora 3: rocks without a collision extent of their own get a
+# trunk from their drawn mesh (cover: they stop bodies and shots).
 # bf2tool export-character 3: droids' runs and idles get the human bank's legs
 # where their own clips leave them out (they hopped along, legs still).
 # bf2tool export-character 4: bodies not mirrored (they held their rifles
@@ -504,7 +506,7 @@ EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 4, "bf2tool export-vehicl
                    "bf2tool export-loadout": 4, "bf2tool export-character": 4, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
                    "swgtool export-city": 4, "swgtool export-species": 7,
-                   "swgtool export-vehicles": 2, "swgtool export-people": 2, "swgtool export-flora": 2}
+                   "swgtool export-vehicles": 2, "swgtool export-people": 2, "swgtool export-flora": 3}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini"),
                                      os.path.join("game", "items", "instruments.ini"),

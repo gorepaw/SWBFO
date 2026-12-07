@@ -470,6 +470,21 @@ void test_flora_trunks() {
     big_world.set_flora(std::make_shared<const FloraTrunks>(big));
     CHECK(big_world.overlaps_walls({tree_x + 1.2, 0, tree_z}, params.radius, params.height, params.step_up));
 
+    // A rock wider than 4 m by a cell's edge still stops what's in the next
+    // cell (its reach past the edge is looked for).
+    FloraTrunks wide;
+    wide.cell = 96;
+    wide.cells_w = 2;
+    wide.cells_h = 1;
+    wide.models = {{"boulder.glb", 4.0f, 3.0f}};
+    wide.instances = {{uint16_t(std::lround(94.0 / 96 * 65535)), uint16_t(std::lround(50.0 / 96 * 65535)), 0, 128}};
+    wide.offsets = {0, 1, 1};  // in cell 0, 2 m short of cell 1; 8 m across
+    World wide_world(flat);
+    wide_world.set_flora(std::make_shared<const FloraTrunks>(wide));
+    CHECK(wide_world.overlaps_walls({-101, 0, 50}, params.radius, params.height, params.step_up));
+    CHECK(wide_world.raycast({-101, 1, 45}, {-101, 1, 55}));
+    CHECK(!wide_world.overlaps_walls({-103, 0, 50}, params.radius, params.height, params.step_up));
+
     // The file, next to a bake.
     const auto dir = std::filesystem::temp_directory_path() / "swbfo_flora_trunks_test";
     std::filesystem::create_directories(dir);

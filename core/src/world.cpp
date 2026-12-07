@@ -664,6 +664,18 @@ size_t World::add_map_collision_of(const std::filesystem::path& bake) {
     return collision.triangles.size();
 }
 
+void World::set_flora(std::shared_ptr<const FloraTrunks> flora) {
+    flora_widest_ = 0;
+    if (flora) {
+        for (const FloraTrunks::Instance& in : flora->instances) {
+            if (in.model < flora->models.size()) {
+                flora_widest_ = std::max(flora_widest_, flora->models[in.model].radius * FloraTrunks::scale_of(in));
+            }
+        }
+    }
+    flora_ = std::move(flora);
+}
+
 template <class Visit>
 void World::for_trunks(double min_x, double max_x, double min_z, double max_z, Visit&& visit) const {
     if (!flora_) {
@@ -671,9 +683,9 @@ void World::for_trunks(double min_x, double max_x, double min_z, double max_z, V
     }
     const FloraTrunks& f = *flora_;
     const StructureLayer* layer = structures_.load(std::memory_order_acquire);
-    // (In Galaxies x, which is the game's mirrored; a cell further each way,
-    // for trunks standing near its edge.)
-    constexpr double widest = 4.0;
+    // (In Galaxies x, which is the game's mirrored; as far again as the
+    // widest trunk each way, for trunks standing near a cell's edge.)
+    const double widest = flora_widest_;
     const int i0 = std::max(0, int(std::floor((-max_x - widest) / f.cell)) - f.cell_x0);
     const int i1 = std::min(f.cells_w - 1, int(std::floor((-min_x + widest) / f.cell)) - f.cell_x0);
     const int j0 = std::max(0, int(std::floor((min_z - widest) / f.cell)) - f.cell_z0);
