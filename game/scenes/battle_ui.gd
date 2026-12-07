@@ -701,12 +701,12 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 				if str(c["key"]) == _shot_target:
 					target = c
 					break
-		# A space battle's locked target: its readout while nothing else is
-		# under the reticle (Battlefront's: type, health, distance).
-		var locked_key := "v%d" % int(client.get_player_status().get("target", 0))
-		if target.is_empty() and locked_key != "v0":
+		# A space battle's aim assist: the ship the guns hold is what the
+		# reticle is on (red over it, as Battlefront's, and its readout).
+		var assist_key := "v%d" % int(client.get_player_status().get("assist_target", 0))
+		if assist_key != "v0":
 			for c: Dictionary in candidates:
-				if str(c["key"]) == locked_key:
+				if str(c["key"]) == assist_key:
 					target = c
 					break
 		var tint := Color8(220, 220, 220)
@@ -725,10 +725,6 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 			if bool(target["hostile"]) and float(target["max_health"]) > 0.0:
 				b["player1.weapon1.target.healthFraction"] = maxf(0.001,
 						clampf(float(target["health"]) / float(target["max_health"]), 0.0, 1.0))
-		if not target.is_empty() and str(target["key"]) == locked_key:
-			b["player1.weapon1.target.className.suffix"] = "  %d m" % roundi(
-					(own["position"] as Vector3).distance_to(target["at"] as Vector3))
-			b["player1.weapon1.target.className.suffixColor"] = Color(0.85, 0.85, 0.85)
 		b["player1.weapon1.target.teamColor"] = tint
 		b["player1.weapon1.target.teamColorBright"] = tint.lightened(0.3)
 		if _hit_flash > 0:
@@ -1337,21 +1333,31 @@ func _flyer_aim_point(own: Dictionary, camera: Camera3D) -> Vector2:
 	return Vector2(clampf(screen.x / view.x, 0.02, 0.98), clampf(screen.y / view.y, 0.02, 0.98))
 
 
-# A space battle's targeting (core/src/server_targeting.cpp), for a
-# starfighter's pilot: the locked ship's brackets (an arrow at the screen's
-# edge when it's off it), and over the ship the torpedoes are locking on,
-# their lock circle (Battlefront's rocket lock-on): shrinking and turning as
-# the lock builds, red once locked. ASSUMPTION: how the circle shrinks and
-# turns (Battlefront's chargeScale, chargeRotate are fed by its engine).
+# Targeting (core/src/server_targeting.cpp). Anyone in a vehicle a missile
+# homes on (a ground battle's too): Battlefront's "Incoming Missile!" and how
+# far off it is. A space battle's starfighter pilot: the locked ship's brackets (an arrow at the
+# screen's edge when it's off it) and its panel (Battlefront's lock-on info:
+# its type, pilot, health, distance and which way it is); and over the ship
+# the torpedoes are locking on, their lock circle (Battlefront's rocket
+# lock-on): shrinking and turning as the lock builds, red once locked.
+# ASSUMPTIONS: how the circle shrinks and turns (Battlefront's chargeScale,
+# chargeRotate are fed by its engine); the panel's arrow (lockOnDirection)
+# points the way to the ship as seen from behind you, ahead up.
 const LOCKED_COLOR := Color8(255, 50, 50)
 const LOCK_SPIN := 4.0       # radians a second
 const MARKER_INSET := 0.06   # of the screen: how far in from its edge the arrow sits
 
 
 func _targeting_bindings(b: Dictionary, client: Object, camera: Camera3D, own: Dictionary, delta: float) -> void:
-	if driving.is_empty() or str(driving.get("kind", "")) != "flyer" or int(own.get("seat", 0)) != 0 or camera == null:
+	if driving.is_empty() or camera == null:
 		return
 	var status: Dictionary = client.get_player_status()
+	var incoming := float(status.get("incoming_missile", -1.0))
+	if incoming >= 0.0:
+		b["player1.missileLock"] = true
+		b["player1.missileLockDistance"] = roundi(incoming)
+	if str(driving.get("kind", "")) != "flyer" or int(own.get("seat", 0)) != 0:
+		return
 	var locked := int(status.get("target", 0))
 	var tracking := int(status.get("missile_target", 0))
 	if locked == 0 and tracking == 0:
@@ -1374,6 +1380,7 @@ func _targeting_bindings(b: Dictionary, client: Object, camera: Camera3D, own: D
 				var bmax: Vector3 = cls.get("bounds_max", Vector3(2, 1, 3))
 				radius = maxf(1.0, (bmax - bmin).length() * 0.5)
 			_bf2_hud.locked_target = _locked_marker(camera, at, radius, view)
+			_lock_on_info(b, client, camera, v, at)
 		if id == tracking and not camera.is_position_behind(at):
 			var p := camera.unproject_position(at)
 			var lock := clampf(float(status.get("missile_lock", 0.0)), 0.0, 1.0)
@@ -1382,6 +1389,31 @@ func _targeting_bindings(b: Dictionary, client: Object, camera: Camera3D, own: D
 			b["player1.weapon2.chargeScale"] = lerpf(2.0, 1.0, lock)
 			b["player1.weapon2.chargeRotate"] = _lock_spin
 			b["player1.weapon2.chargeColor"] = LOCKED_COLOR if lock >= 1.0 else Color.WHITE
+
+
+# Battlefront's lock-on info panel for the locked ship `v` (at `at`).
+func _lock_on_info(b: Dictionary, client: Object, camera: Camera3D, v: Dictionary, at: Vector3) -> void:
+	var classes: Array = _battlefield.get("vehicles", [])
+	var cls_idx := int(v.get("vehicle", -1))
+	var label := "Vehicle"
+	if cls_idx >= 0 and cls_idx < classes.size():
+		label = str((classes[cls_idx] as Dictionary).get("label", label))
+	b["player1.lockOnClassName"] = label
+	var driver := int(v.get("driver", 0))
+	if driver != 0:
+		for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
+			if int(remote["id"]) == driver:
+				if str(remote.get("name", "")) != "":
+					b["player1.lockOnName"] = str(remote["name"])
+				break
+	if float(v.get("max_health", 0.0)) > 0.0:
+		b["player1.lockOnHealthFraction"] = maxf(0.001,
+				clampf(float(v.get("health", 0.0)) / float(v["max_health"]), 0.0, 1.0))
+	b["player1.lockOnTeamColor"] = ENEMY_COLOR
+	var to := at - camera.global_position
+	b["player1.lockOnDistance"] = roundi(to.length())
+	var forward := -camera.global_basis.z
+	b["player1.lockOnDirection"] = atan2(to.dot(camera.global_basis.x), to.dot(forward))
 
 
 # Bf2Hud.locked_target for a ship at `at` (`radius` m round): brackets round

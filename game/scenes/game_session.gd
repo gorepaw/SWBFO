@@ -473,6 +473,7 @@ func step_frame(delta: float) -> void:
 	if _server != null:
 		_server.update()
 	if _bot != "conquest":
+		_client.set_aim_assist(_settings.aim_assist)
 		_client.set_input(_controls())
 	_client.update()
 	ClientLists.next_step()

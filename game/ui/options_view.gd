@@ -32,6 +32,8 @@ static func paint_settings(s: Control, box: Rect2, settings: Settings) -> void:
 	_toggle(s, Vector2(x, y), "Invert Mouse", "invert", settings.invert_mouse)
 	y += 36 * u
 	_toggle(s, Vector2(x, y), "Auto Target", "auto_target", settings.auto_target)
+	y += 36 * u
+	_toggle(s, Vector2(x, y), "Aim Assist", "aim_assist", settings.aim_assist)
 	y += 46 * u
 	s.text("gamefont_medium", "View", Vector2(x, y), "Left", Bf2Screen.ACCENT)
 	y += 30 * u
@@ -131,6 +133,7 @@ static func click(s: Control, id: String, at: Vector2, settings: Settings) -> bo
 		match id.substr(7):
 			"invert": settings.invert_mouse = not settings.invert_mouse
 			"auto_target": settings.auto_target = not settings.auto_target
+			"aim_assist": settings.aim_assist = not settings.aim_assist
 			"first_person": settings.first_person = not settings.first_person
 			"fullscreen": settings.fullscreen = not settings.fullscreen
 			"vsync": settings.vsync = not settings.vsync

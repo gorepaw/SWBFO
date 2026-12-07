@@ -801,6 +801,88 @@ void test_bot_drives() {
     CHECK(furthest_east > 20);  // well on the way to East (at x 60) from West (x -60)
 }
 
+// A bot in a tank fires its second gun, homing missiles (the secondary
+// button), at a player in a vehicle, who's warned of one coming (a ground
+// battle's "Incoming Missile!", as Battlefront's).
+void test_bot_missiles_and_warning() {
+    Battlefield field;
+    field.teams[0] = {"Empire", {Loadout{}}, "imp"};
+    field.teams[1] = {"Rebellion", {Loadout{}}, "all"};
+    field.min_x = field.min_z = -150;
+    field.max_x = field.max_z = 150;
+    field.posts = {{.name = "West", .position = {-30, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {30, 0, 0}, .owner = 1}};
+    field.warmup = 100;
+    VehicleClass tank = bike();
+    tank.name = "test_tank";
+    tank.label = "Tank";
+    tank.max_health = 5000;
+    WeaponDef missiles;
+    missiles.name = "tank_missiles";
+    missiles.projectile = Projectile::missile;
+    missiles.damage = 10;
+    missiles.bolt_speed = 30;
+    missiles.bolt_life = 5;
+    missiles.shot_delay = 1;
+    missiles.rounds_per_clip = 4;
+    missiles.lock_on_range = 120;
+    missiles.turn_rate = 3;
+    tank.loadout.weapons[1] = missiles;
+    VehicleClass target = bike();
+    target.max_health = 5000;  // (it stays to be warned)
+    field.vehicles = {target, tank};
+    VehicleSpawn ours;
+    ours.name = "bike";
+    ours.position = {-26, 0, 4};
+    ours.yaw = 0;
+    ours.post = 0;
+    ours.vehicle = {0, -1};
+    VehicleSpawn theirs;
+    theirs.name = "tank";
+    theirs.position = {26, 0, 4};
+    theirs.yaw = 0;
+    theirs.post = 1;
+    theirs.vehicle = {-1, 1};
+    field.vehicle_spawns = {ours, theirs};
+    Field f(field);
+    GameClient& a = f.join("a", 0);
+    GameClient& b = f.join("bot", 1);
+    f.run(0.3);
+    a.request_spawn(0, 0);
+    b.request_spawn(0, 1);
+    f.run(0.5);
+    CHECK(a.alive() && b.alive() && a.self().team == 0 && b.self().team == 1);
+    // Each into its vehicle (the bot seated as a player is: when a bot takes
+    // one is its own business).
+    const auto walk_to = [&](GameClient& c, Vec3 to) {
+        const Vec3 d = to - c.predicted().position;
+        return GameClient::Controls{.forward = std::hypot(d.x, d.z) > 1.5 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)};
+    };
+    f.run(3, [&] {
+        a.set_input(walk_to(a, Vec3{-26, 0, 4}));
+        b.set_input(walk_to(b, Vec3{26, 0, 4}));
+    });
+    f.run(0.1, [&] {
+        a.set_input({.use = true});
+        b.set_input({.use = true});
+    });
+    f.run(0.3, [&] {
+        a.set_input({});
+        b.set_input({});
+    });
+    CHECK(a.predicted().vehicle == 0 && b.predicted().vehicle == 1);
+
+    Bot bot(5);
+    bool warned = false;
+    f.run(30, [&] {
+        if (warned) return;
+        bot.update(b, f.world, f.now);
+        warned = a.player_status().incoming_missile >= 0;
+    });
+    CHECK(warned);
+    CHECK(b.player_status().incoming_missile < 0);  // none on the bot's
+}
+
 } // namespace
 
 int main() {
@@ -810,6 +892,7 @@ int main() {
     test_match_vehicles();
     test_gunner_seat();
     test_bot_drives();
+    test_bot_missiles_and_warning();
     test_turret();
     test_flyer();
     test_tow_cable();

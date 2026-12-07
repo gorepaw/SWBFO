@@ -122,6 +122,8 @@ public:
     // A space battle's targeting: "next" (Lock Target tapped), "clear" (held),
     // or "lock" `vehicle` (Auto Target: the ship just hit).
     void send_target_request(const godot::String& action, int64_t vehicle = 0);
+    // The Aim Assist option (space battles' starfighter lasers).
+    void set_aim_assist(bool on);
     // A bug report (the pause menu's): false when not connected.
     bool send_bug_report(const godot::String& text, const godot::String& context);
     // Dropped health, ammo, dual and energy canisters on the ground:

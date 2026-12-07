@@ -21,6 +21,13 @@ namespace swbfo::core {
 
 namespace {
 
+// Whether a vehicle's second weapon (slot 1: torpedoes, missiles) is there
+// with a shot to fire: rounds in its clip, or none kept (heat).
+bool second_loaded(const MoveState& me, const Loadout& loadout) {
+    const WeaponDef* second = weapon_in_slot(loadout, 1);
+    return second != nullptr && (second->rounds_per_clip <= 0 || me.combat.weapons[1].rounds > 0);
+}
+
 double random_unit(uint64_t& rng) {
     uint64_t z = (rng += 0x9E3779B97F4A7C15ull);
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -1556,8 +1563,17 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         const double dist = d.length();
         const double dot = dist > 1e-6 ? (fwd.x * d.x + fwd.y * d.y + fwd.z * d.z) / dist : 0;
         controls.fire = dist < 550.0 && dot > 0.94 && !ahead;
-        if (want_torpedo && weapon_in_slot(loadout, 1) != nullptr) {
-            controls.weapon = 1;
+        // Its torpedoes or missiles (the secondary button, as a player's):
+        // at a capital ship's system, flown straight in while it has any
+        // loaded; at a fighter only once they've locked on it (held in their
+        // cone for LockTime: server_targeting.cpp), as they home only then.
+        if (second_loaded(me, loadout)) {
+            const net::PlayerStatus& status = client.player_status();
+            if (want_torpedo && controls.fire) {
+                controls.secondary = true;
+            } else if (!want_torpedo && status.missile_target != 0 && status.missile_lock >= 1.0f) {
+                controls.secondary = true;
+            }
         }
         controls.sprint = dist > 400.0 && me.energy > 40.0;
         client.set_input(controls);
@@ -1593,8 +1609,12 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             controls.fire = in_arc && bears && now - target_since_ >= skill_.reaction;
             // Closing on a far one; holding off a near one.
             controls.forward = target_distance > skill_.fire_range * 0.6 ? 0.6 : 0.0;
-            // Its second gun (a tank's missiles) at whatever's in a vehicle.
-            controls.weapon = target->state.vehicle >= 0 && weapon_in_slot(loadout, 1) != nullptr ? 1 : 0;
+            // Its second gun (a tank's missiles: the secondary button, as a
+            // player's) at whatever's in a vehicle, while it has any loaded;
+            // they lock on it (missile_lock).
+            if (controls.fire && target->state.vehicle >= 0 && second_loaded(me, loadout)) {
+                controls.secondary = true;
+            }
         }
         controls.sprint = target == nullptr && to_go > 40 && me.energy > 30;
         // Getting nowhere: back off, turned aside; again and again, out.

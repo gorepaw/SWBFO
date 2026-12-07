@@ -1389,6 +1389,7 @@ struct Encoder {
         out.put(m.you.target);
         out.put(m.you.missile_target);
         out.put(m.you.missile_lock);
+        out.put(m.you.incoming_missile);
         put_field(out, m.field);
         out.put(uint8_t(m.ship_classes_sent));
         if (m.ship_classes_sent) {
@@ -2524,6 +2525,7 @@ Message decode(std::span<const uint8_t> packet) {
         m.you.target = in.get<uint32_t>();
         m.you.missile_target = in.get<uint32_t>();
         m.you.missile_lock = in.get<float>();
+        m.you.incoming_missile = in.get<float>();
         m.field = get_field(in);
         m.ship_classes_sent = in.get<uint8_t>() != 0;
         if (m.ship_classes_sent) {

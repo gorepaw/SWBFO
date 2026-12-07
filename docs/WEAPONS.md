@@ -286,13 +286,17 @@ What Battlefront's weapons brought that ours didn't have:
   - A starfighter's torpedoes and missiles lock as Battlefront's do. They lock on the enemy ship held within `LockOnAngle` (6°) of the guns' aim and within `LockOnRange` for `LockTime`: 3 s for torpedoes, 0.1 s for concussion missiles. Past `LockOffAngle` (10°) the lock is lost.
   - Only a locked shot homes; one fired unlocked flies straight. Over the ship being locked, the HUD shows Battlefront's rocket lock-on circle, shrinking and turning as the lock builds and red once locked.
   - **Lock Target** (Q, rebindable): a tap locks the enemy ship nearest the aim (within 30°), or the next one; holding it clears the lock. **Auto Target** (an option, on by default as at Battlefront's Normal difficulty) locks the first enemy ship you hit when none is locked.
-  - The locked ship is bracketed, or pointed to from the screen's edge. Its name, health and distance stay in the target readout, and it's kept within `TargetLockMaxDistanceLose` (25 km; the V-wing's 3.5 km).
+  - The locked ship is bracketed, or pointed to from the screen's edge. It's kept within `TargetLockMaxDistanceLose` (25 km; the V-wing's 3.5 km).
+  - Battlefront's lock-on panel (bottom right) shows the locked ship's type, its pilot, its health, its distance, and an arrow pointing its way (ahead is up).
+  - Whoever is in a vehicle that an enemy missile homes on gets Battlefront's pulsing **Incoming Missile!**, with how far off the missile is. This works in ground battles too: a launcher's rocket homing on a tank sets it off.
   - The ship's torpedoes lock on the locked target first when it's in the cone.
+  - **Bots** lock as players do. A bot after an enemy fighter fires its torpedoes or missiles only once they've locked (held in the cone for `LockTime`), so they home. At a capital ship's system it fires them straight in while it has any loaded. A bot driving a ground vehicle fires its second weapon (a tank's missiles, on the secondary button as a player's) at whatever's in a vehicle, and those home as a launcher's do.
   - **Aim assist** (`core/src/aim_assist.cpp`): a starfighter's lasers auto-aim as Battlefront's do, but they lead the target. When the guns' aim passes near an enemy ship, a bolt is sent to where it will meet that ship, allowing for the bolt's drop. Near means within the ship's radius plus 1° of reticle, times the weapon's `AutoAimSize`. The check is made both at the ship's middle and at that meeting point.
     - `AutoAimSize` is 1 where the weapon doesn't set it. The V-wing's and the tri-fighter's rapid cannons have 0.1.
-    - The locked target is preferred; otherwise the ship nearest the aim.
+    - The locked target is preferred; otherwise the ship nearest the aim. The ship the guns hold is the reticle's target: the reticle turns red over it, and its readout shows.
     - There's no sticky reticle: the ship isn't followed by your aim.
     - The client picks the ship from where it's drawn and draws its own bolts bent. The server checks the pick against where the shooter saw the ship (rewound, with 1.5× slack), then leads from where the ship is now.
+    - **Aim Assist** is an option (Options, under Auto Target), on by default as at Battlefront's Normal difficulty. With it off, the client holds no ship, so no shot is bent.
     - Ground battles and the open world have none.
 - **Cones** (`ConeLength`, `ConeAngle`, `MaxTargets`): the Jawa and Imperial arccasters strike up to that many targets in front, in sight, at once, drawn as brief streaks. So are the flamethrowers: the incinerator, and with it every `flamer`, and Jango's and Boba's (their own: 20 lighter bursts to a pull, a quicker reload).
 - **Wrist weapons** (`Model = none`): Jango's and Boba's flamethrowers and rockets show no gun in hand.

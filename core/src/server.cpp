@@ -2094,6 +2094,7 @@ void GameServer::step() {
         client.status.target = client.target;
         client.status.missile_target = client.missile_target;
         client.status.missile_lock = float(client.missile_lock);
+        client.status.incoming_missile = float(incoming_missile(client));
         if (!conquest_ && client.state.vehicle < 0) {
             if (const WeaponDef* sec = weapon_in_slot(loadout_of(client), secondary_slot); sec && sec->ammo > 0) {
                 const WeaponState& sw = client.state.combat.weapons[secondary_slot];

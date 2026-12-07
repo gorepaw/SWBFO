@@ -351,6 +351,8 @@ godot::Dictionary SwbfoClient::get_player_status() const {
         out["target"] = int64_t(status.target);
         out["missile_target"] = int64_t(status.missile_target);
         out["missile_lock"] = double(status.missile_lock);
+        out["incoming_missile"] = double(status.incoming_missile);  // m; -1: none
+        out["assist_target"] = int64_t(client()->assist_target());  // the ship the guns' aim assist holds
     }
     return out;
 }
@@ -698,6 +700,10 @@ void SwbfoClient::send_chat(const godot::String& text, int64_t target) {
     if (client()) {
         client()->send_chat(text.utf8().get_data(), uint32_t(std::max<int64_t>(0, target)));
     }
+}
+
+void SwbfoClient::set_aim_assist(bool on) {
+    if (client()) client()->set_aim_assist(on);
 }
 
 void SwbfoClient::send_target_request(const godot::String& action, int64_t vehicle) {
@@ -3080,6 +3086,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("send_chat", "text", "target"), &SwbfoClient::send_chat, DEFVAL(0));
     ClassDB::bind_method(D_METHOD("send_target_request", "action", "vehicle"), &SwbfoClient::send_target_request,
                          DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("set_aim_assist", "on"), &SwbfoClient::set_aim_assist);
     ClassDB::bind_method(D_METHOD("send_bug_report", "text", "context"), &SwbfoClient::send_bug_report);
     ClassDB::bind_method(D_METHOD("get_pickups"), &SwbfoClient::get_pickups);
     ClassDB::bind_method(D_METHOD("get_secondary"), &SwbfoClient::get_secondary);

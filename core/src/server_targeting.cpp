@@ -4,6 +4,8 @@
 // lock on the ship held within LockOnAngle of its aim and LockOnRange for
 // LockTime, lost past LockOffAngle, and home only when locked. Ground
 // battles and the open world keep their instant lock (missile_lock).
+// Anyone in a vehicle a missile homes on, a ground battle's too, is told how
+// far off it is (incoming_missile: Battlefront's "Incoming Missile!").
 
 #include <algorithm>
 #include <cmath>
@@ -228,6 +230,29 @@ void GameServer::assist_shot(const Client& shooter, const Shot& shot, const Weap
         }
         return;
     }
+}
+
+double GameServer::incoming_missile(const Client& client) const {
+    // Whoever is in a vehicle (any seat; a ground battle's too, as
+    // Battlefront's): the nearest missile homing on it (only an enemy's
+    // homes: a space battle's locked one, a ground launcher's rocket).
+    if (client.life != Life::alive || client.state.vehicle < 0) return -1;
+    const Vehicle* ship = nullptr;
+    for (const Vehicle& v : vehicles_) {
+        if (v.dead_for < 0 && (v.driver == client.entity ||
+                               std::find(v.gunners.begin(), v.gunners.end(), client.entity) != v.gunners.end())) {
+            ship = &v;
+            break;
+        }
+    }
+    if (ship == nullptr) return -1;
+    double nearest = -1;
+    for (const Bolt& bolt : bolts_) {
+        if (bolt.homing != ship->id || bolt.def.projectile != Projectile::missile) continue;
+        const double d = (bolt.position - ship->state.position).length();
+        if (nearest < 0 || d < nearest) nearest = d;
+    }
+    return nearest;
 }
 
 bool GameServer::locks_in_space(const WeaponDef& weapon) const {

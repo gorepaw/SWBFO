@@ -35,6 +35,7 @@ const WEAPON_PROFILE_LINE := 0.8   # of the tactical panel's width from its left
 const WEAPON_AMMO_SHARE := 0.5     # ... and where the ammo count's room ends
 const WEAPON_PANEL_SHARE := 0.42   # of its panel's backdrop's width a held weapon's profile spans (ASSUMPTION, by eye)
 const ASPECT := 4.0 / 3.0
+const PULSE_LOW := 0.3  # a ColorPulseRate element's alpha at the bottom of its pulse (ASSUMPTION)
 # The gap between the shield, health and stamina bars, as a share of the
 # health bar's height (Battlefront's left 14 px at 720p under health; the
 # shield's sat 8 px over it). One gap for both.
@@ -394,6 +395,12 @@ func _color(node: Dictionary) -> Color:
 	var event_alpha := _prop(node, "EventAlpha")
 	if not event_alpha.is_empty() and bindings.has(str(event_alpha["text"])):
 		color.a *= float(bindings[str(event_alpha["text"])])
+	# ColorPulseRate: a warning's pulse (the overheat's, "Incoming Missile!").
+	# ASSUMPTION: pulses a second, its alpha between whole and PULSE_LOW.
+	var pulse := _prop(node, "ColorPulseRate")
+	if not pulse.is_empty() and float(pulse["values"][0]) > 0.0:
+		var t := Time.get_ticks_msec() / 1000.0
+		color.a *= lerpf(PULSE_LOW, 1.0, 0.5 + 0.5 * cos(TAU * float(pulse["values"][0]) * t))
 	return color
 
 

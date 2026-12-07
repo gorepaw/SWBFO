@@ -1122,7 +1122,7 @@ std::optional<Vec3> GameClient::drawn_position(uint32_t entity) const {
 
 uint32_t GameClient::held_by_guns(const MoveInput& input) const {
     const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
-    if (field == nullptr || !field->is_space() || !alive() || current_.seat != 0) return 0;
+    if (!aim_assist_ || field == nullptr || !field->is_space() || !alive() || current_.seat != 0) return 0;
     const auto classes = vehicle_classes();
     if (current_.vehicle < 0 || size_t(current_.vehicle) >= classes.size()) return 0;
     const VehicleClass& ship = classes[size_t(current_.vehicle)];

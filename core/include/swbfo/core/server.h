@@ -1000,6 +1000,7 @@ private:
     void update_targeting(Client& client, const MoveInput& input, double dt);
     void assist_shot(const Client& shooter, const Shot& shot, const WeaponDef& weapon, double view_tick,
                      std::vector<Vec3>& directions) const;
+    double incoming_missile(const Client& client) const;
     void steer_missile(Bolt& bolt, double dt) const;
     void advance_drone(Bolt& drone, double dt);
     void fire_npc(const Npc& shooter, const Shot& shot);

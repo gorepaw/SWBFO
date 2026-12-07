@@ -793,8 +793,9 @@ void test_aim_assist_math() {
 }
 
 // Damage a fighter's guns do, held on a turret `offset` m beside their aim
-// for a second, with `auto_aim_size`; and the ship the client's guns held.
-std::pair<double, uint32_t> guns_on_turret(double auto_aim_size, double offset) {
+// for a second, with `auto_aim_size` and the Aim Assist option `option`; and
+// the ship the client's guns held.
+std::pair<double, uint32_t> guns_on_turret(double auto_aim_size, double offset, bool option = true) {
     Battlefield field;
     field.name = "Assist";
     field.score_limit = 180;
@@ -843,6 +844,7 @@ std::pair<double, uint32_t> guns_on_turret(double auto_aim_size, double offset) 
 
     SpaceRig rig(field);
     auto& pilot = rig.join("Pilot");
+    pilot.set_aim_assist(option);
     rig.step(0.2);
     pilot.request_spawn(0, 0);
     rig.step(0.5, 0.2);
@@ -874,6 +876,199 @@ std::pair<double, uint32_t> guns_on_turret(double auto_aim_size, double offset) 
     return {full - turret_health(), held == turret_id ? held : 0};
 }
 
+void test_incoming_missile() {
+    // Two fighters, the enemy's 300 m ahead of ours, 4 degrees off its nose:
+    // our locked torpedo homes on it, and its pilot is warned how far off.
+    Battlefield field;
+    field.name = "Incoming";
+    field.score_limit = 180;
+    field.warmup = 0;
+    field.results = 5;
+    field.min_players = 1;
+    field.min_x = -1000;
+    field.max_x = 1000;
+    field.min_z = -1000;
+    field.max_z = 1000;
+    field.min_fly_y = -500;
+    field.max_fly_y = 500;
+    field.teams[0] = {"Rebellion", {marine_loadout()}};
+    field.teams[1] = {"Empire", {marine_loadout()}};
+    VehicleClass fighter = space_fighter();
+    WeaponDef torpedo;
+    torpedo.name = "torpedo";
+    torpedo.projectile = Projectile::missile;
+    torpedo.damage = 300;
+    torpedo.bolt_speed = 200;
+    torpedo.bolt_life = 4;
+    torpedo.shot_delay = 0.5;
+    torpedo.lock_on_range = 550;
+    torpedo.turn_rate = 3;
+    torpedo.lock_on_angle = 6;
+    torpedo.lock_off_angle = 10;
+    torpedo.lock_time = 1.0;
+    fighter.loadout.weapons[1] = torpedo;
+    field.vehicles = {fighter};
+    DeathRegion hangar;
+    hangar.shape = DeathRegion::Shape::box;
+    hangar.center = {0, 0, 0};
+    hangar.size = {80, 30, 80};
+    field.landing_regions.push_back(hangar);
+    const double ahead_x = 2 + 300 * std::tan(4 * 3.14159265 / 180);
+    CommandPost cp0{.name = "AllHangar", .position = {0, 0, 10}, .owner = 0, .capturable = false};
+    cp0.spawn_points = {{0, 0, 0}};
+    cp0.spawn_heights = true;
+    CommandPost cp1{.name = "ImpHangar", .position = {ahead_x, 0, -290}, .owner = 1, .capturable = false};
+    cp1.spawn_points = {{ahead_x - 2, 0, -300}};
+    cp1.spawn_heights = true;
+    field.posts = {cp0, cp1};
+    VehicleSpawn ours;
+    ours.name = "ours";
+    ours.position = {2, 0.5, 0};
+    ours.post = 0;
+    ours.vehicle = {0, -1};
+    field.vehicle_spawns.push_back(ours);
+    VehicleSpawn theirs;
+    theirs.name = "theirs";
+    theirs.position = {ahead_x, 0.5, -300};
+    theirs.post = 1;
+    theirs.vehicle = {-1, 0};
+    field.vehicle_spawns.push_back(theirs);
+
+    SpaceRig rig(field);
+    auto& pilot = rig.join("Pilot");
+    auto& enemy = rig.join("Enemy");
+    rig.step(0.2);
+    pilot.request_spawn(0, 0);
+    enemy.request_spawn(0, 1);
+    rig.step(0.5, 0.2);
+    CHECK(pilot.spawned() && enemy.spawned());
+    GameClient::Controls use;
+    use.use = true;
+    pilot.set_input(use);
+    enemy.set_input(use);
+    rig.step(0.15, 0.7);
+    CHECK(pilot.predicted().vehicle == 0 && enemy.predicted().vehicle == 0);
+    pilot.set_input(GameClient::Controls{});
+    enemy.set_input(GameClient::Controls{});
+    rig.step(1.5, 0.85);
+    CHECK(pilot.player_status().missile_lock >= 1.0f);
+    CHECK(enemy.player_status().incoming_missile < 0);  // none yet
+    GameClient::Controls fire;
+    fire.secondary = true;
+    pilot.set_input(fire);
+    rig.step(1.0 / 60.0, 2.35);
+    pilot.set_input(GameClient::Controls{});
+    rig.step(0.3, 2.37);
+    const float first = enemy.player_status().incoming_missile;
+    CHECK(first > 0 && first < 300);
+    rig.step(0.3, 2.67);
+    const float later = enemy.player_status().incoming_missile;
+    CHECK(later >= 0 && later < first);
+    CHECK(pilot.player_status().incoming_missile < 0);  // not on ours
+    rig.step(2.0, 2.97);
+    CHECK(enemy.player_status().incoming_missile < 0);  // it's struck
+
+    // On the wire.
+    net::Snapshot snapshot;
+    snapshot.you.incoming_missile = 123.5f;
+    const net::Message back = net::decode(net::encode(snapshot));
+    const auto* got = std::get_if<net::Snapshot>(&back);
+    CHECK(got != nullptr && got->you.incoming_missile == 123.5f);
+}
+
+void test_bot_torpedo_lock() {
+    // A bot in a fighter, an enemy pilot's 300 m off: it holds the enemy in
+    // its torpedoes' cone until they lock, then fires (only locked ones home,
+    // so the enemy is warned of one coming).
+    Battlefield field;
+    field.name = "Bot Lock";
+    field.score_limit = 180;
+    field.warmup = 0;
+    field.results = 5;
+    field.min_players = 1;
+    field.min_x = -1000;
+    field.max_x = 1000;
+    field.min_z = -1000;
+    field.max_z = 1000;
+    field.min_fly_y = -500;
+    field.max_fly_y = 500;
+    field.teams[0] = {"Rebellion", {marine_loadout()}};
+    field.teams[1] = {"Empire", {marine_loadout()}};
+    VehicleClass fighter = space_fighter();
+    WeaponDef torpedo;
+    torpedo.name = "torpedo";
+    torpedo.projectile = Projectile::missile;
+    torpedo.damage = 300;
+    torpedo.bolt_speed = 200;
+    torpedo.bolt_life = 4;
+    torpedo.shot_delay = 0.5;
+    torpedo.lock_on_range = 550;
+    torpedo.turn_rate = 3;
+    torpedo.lock_on_angle = 6;
+    torpedo.lock_off_angle = 10;
+    // (Short, as concussion missiles' 0.1 s: the target sits on this rig's
+    // floor, and the bot pulls up off it a pass or so in.)
+    torpedo.lock_time = 0.25;
+    fighter.loadout.weapons[1] = torpedo;
+    field.vehicles = {fighter};
+    DeathRegion hangar;
+    hangar.shape = DeathRegion::Shape::box;
+    hangar.center = {0, 0, 0};
+    hangar.size = {80, 30, 80};
+    field.landing_regions.push_back(hangar);
+    CommandPost cp0{.name = "AllHangar", .position = {0, 0, 10}, .owner = 0, .capturable = false};
+    cp0.spawn_points = {{0, 0, 0}};
+    cp0.spawn_heights = true;
+    CommandPost cp1{.name = "ImpPost", .position = {0, 0, -290}, .owner = 1, .capturable = false};
+    cp1.spawn_points = {{0, 0, -300}};
+    cp1.spawn_heights = true;
+    field.posts = {cp0, cp1};
+    VehicleSpawn theirs;
+    theirs.name = "target";
+    theirs.position = {2, 0.5, 0};
+    theirs.post = 0;
+    theirs.vehicle = {0, -1};
+    field.vehicle_spawns.push_back(theirs);
+    VehicleSpawn bots;
+    bots.name = "bot's";
+    bots.position = {3, 0.5, -300};
+    bots.post = 1;
+    bots.vehicle = {-1, 0};
+    field.vehicle_spawns.push_back(bots);
+
+    SpaceRig rig(field);
+    auto& target = rig.join("Target");  // (team 0: the first to join)
+    auto& pilot = rig.join("Bot");      // (team 1)
+    rig.step(0.2);
+    target.request_spawn(0, 0);
+    pilot.request_spawn(0, 1);
+    rig.step(0.5, 0.2);
+    // Each in its fighter (in space a bot summons its own on a pad: there are
+    // none here, so it's seated as a player would be).
+    GameClient::Controls use;
+    use.use = true;
+    target.set_input(use);
+    pilot.set_input(use);
+    rig.step(0.15, 0.7);
+    target.set_input(GameClient::Controls{});
+    pilot.set_input(GameClient::Controls{});
+    CHECK(target.predicted().vehicle == 0);
+    CHECK(pilot.self().team == 1);
+
+    Bot bot(11);
+    bool flew = false;
+    bool warned = false;
+    double now = 0.85;
+    for (int i = 0; i < 60 * 20 && !warned; ++i, now += 1.0 / 60.0) {
+        bot.update(pilot, rig.world, now);
+        rig.step(1.0 / 60.0, now);
+        flew = flew || pilot.predicted().vehicle == 0;
+        warned = target.player_status().incoming_missile >= 0;
+    }
+    CHECK(flew);
+    CHECK(warned);
+}
+
 void test_aim_assist() {
     // 6 m beside the guns' aim at 300 m: missed, unless assisted (within
     // the turret's 3 m radius plus 300 tan 1 degree).
@@ -888,6 +1083,10 @@ void test_aim_assist() {
     const auto [wide, wide_held] = guns_on_turret(1.0, 20);
     CHECK(wide == 0);
     CHECK(wide_held == 0);
+    // The Aim Assist option off: none.
+    const auto [off, off_held] = guns_on_turret(1.0, 6, false);
+    CHECK(off == 0);
+    CHECK(off_held == 0);
 }
 
 } // namespace
@@ -900,6 +1099,8 @@ int main() {
     swbfo::core::test_space_targeting();
     swbfo::core::test_aim_assist_math();
     swbfo::core::test_aim_assist();
+    swbfo::core::test_incoming_missile();
+    swbfo::core::test_bot_torpedo_lock();
     swbfo::core::test_vehicle_collision_bit();
     swbfo::core::test_exported_space_assets();
     return swbfo::test::finish("space_test");

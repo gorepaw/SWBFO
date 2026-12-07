@@ -129,6 +129,9 @@ public:
     // A space battle's starfighter pilot: the enemy ship its guns hold for
     // the aim assist (aim_assist.h; 0: none), as of the last tick.
     uint32_t assist_target() const { return assist_; }
+    // The player's Aim Assist option (on by default, as at Battlefront's
+    // Normal difficulty): off, no ship is held and no shot bent.
+    void set_aim_assist(bool on) { aim_assist_ = on; }
     // For measuring how others move (swbfo_probe --trace): the newest
     // snapshot's tick, the tick they're drawn at, and each one's newest
     // sample as it came (its tick and state).
@@ -388,6 +391,7 @@ private:
     double render_tick_ = 0;
     std::map<uint32_t, std::deque<Sample>> history_;
     uint32_t assist_ = 0;
+    bool aim_assist_ = true;
     // Each entity's rarely changing strings, as last sent in full (Stage 13:
     // snapshots carry them only now and then).
     std::map<uint32_t, net::EntityState> static_cache_;
