@@ -95,7 +95,7 @@ bool is_specialist_profession(const ProfessionDef& def) {
 void GameServer::add_companion_looks() {
     if (config_.specialists == nullptr) return;
     for (const CompanionTemplate& c : config_.specialists->companions()) {
-        if (c.look.empty() || looks_.size() >= 254) continue;
+        if (c.look.empty() || looks_.size() >= net::max_looks) continue;
         if (std::find(looks_.begin(), looks_.end(), c.look) == looks_.end()) {
             looks_.push_back(c.look);
         }
@@ -1511,9 +1511,9 @@ void GameServer::summon_companion(Client& client, uint64_t record_id) {
     } else if (client.spec.active_companion != 0 && client.spec.second_companion != 0) {
         dismiss_one(client, client.spec.active_companion);
     }
-    uint8_t look = 0;
+    uint16_t look = 0;
     if (const auto it = std::find(looks_.begin(), looks_.end(), tpl->look); it != looks_.end()) {
-        look = uint8_t(it - looks_.begin() + 1);
+        look = uint16_t(it - looks_.begin() + 1);
     }
     CompanionStats stats = companion_stats(*book, *tpl, *record, level);
     // A Creature Handler's Pack Leader and Fierce Bond: their creatures tougher, fiercer.

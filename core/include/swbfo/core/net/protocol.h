@@ -21,10 +21,12 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 88;
+inline constexpr uint16_t protocol_version = 89;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
+// Welcome::looks' most (EntityState::look is 16 bits; 0 is a player).
+inline constexpr size_t max_looks = 1024;
 inline constexpr uint8_t droid_explosion_weapon = 0xFF;  // Explosion::weapon sentinel for destroyed health/ammo droids
 // ...for a destroyed object (Battlefield::destructibles); clients draw it
 // from the object's own explosion as they see it go.
@@ -230,7 +232,8 @@ struct Welcome {
     std::vector<Recruiter> recruiters;
     std::vector<std::string> factions;
     // How its people look (a Galaxies object template each): an entity's
-    // look is an index into these, plus one.
+    // look is an index into these, plus one. At most max_looks (a planet's
+    // own, then every companion's).
     std::vector<std::string> looks;
     std::vector<Quartermaster> quartermasters;
     std::vector<Vendor> vendors;
@@ -327,7 +330,7 @@ struct EntityState {
     uint16_t kills = 0;
     uint16_t deaths = 0;
     uint16_t captures = 0;    // command posts taken or neutralized while in them
-    uint8_t look = 0;         // 0: a player; else the server's looks[look - 1] (a hub's people)
+    uint16_t look = 0;        // 0: a player; else the server's looks[look - 1] (a hub's people)
     uint8_t pose = 0;         // 0: on their feet; 1: sitting; 2: attacking; 3: gave up (down, kneeling)
     uint8_t actor_kind = 0;   // 0: player/match bot; 1: hub citizen; 2: wild creature; 3: bandit;
                               // 4: companion; 5: a creature lair's den (still, destructible)

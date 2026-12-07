@@ -181,7 +181,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
 }
 
 WorldPopulation::WorldPopulation(GameServer& server, const World& world, const NavGrid* nav, const WorldSpawns& spawns,
-                                 const ItemCatalog* catalog, const std::map<std::string, uint8_t>& look_indices)
+                                 const ItemCatalog* catalog, const std::map<std::string, uint16_t>& look_indices)
     : server_(server), world_(world), nav_(nav), spawns_(spawns), catalog_(catalog), look_indices_(look_indices) {}
 
 double WorldPopulation::random_unit() {
@@ -268,7 +268,7 @@ void WorldPopulation::spawn_all() {
         lair_states_.back().floor = lair.height;
 
         const auto lit = look_indices_.find(arch->template_path);
-        const uint8_t look = lit != look_indices_.end() ? lit->second : 0;
+        const uint16_t look = lit != look_indices_.end() ? lit->second : 0;
 
         // Its den, in its middle: still, harmless, there to be destroyed.
         {
@@ -328,7 +328,7 @@ void WorldPopulation::spawn_all() {
             const BanditArchetype* arch = find_bandit_type(camp.members[mi], arch_idx);
             if (!arch) continue;
             const auto lit = look_indices_.find(arch->template_path);
-            const uint8_t look = lit != look_indices_.end() ? lit->second : 0;
+            const uint16_t look = lit != look_indices_.end() ? lit->second : 0;
             const Vec3 pos = random_point_around(center, camp.radius * 0.65, camp.height);
             const double yaw = random_unit() * 2.0 * std::numbers::pi;
             GameServer::NpcCombatSpec spec;

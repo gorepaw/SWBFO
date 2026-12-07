@@ -851,9 +851,9 @@ void Hub::add_people() {
                                    config_.space_standing_loss);
     }
     if (config_.spawns) {
-        std::map<std::string, uint8_t> look_map;
+        std::map<std::string, uint16_t> look_map;
         for (size_t i = 0; i < config_.looks.size(); ++i) {
-            look_map[config_.looks[i]] = uint8_t(i + 1);
+            look_map[config_.looks[i]] = uint16_t(i + 1);
         }
         population_ = std::make_unique<WorldPopulation>(server_, world_, streets_.get(), *config_.spawns,
                                                         server_.catalog(), look_map);

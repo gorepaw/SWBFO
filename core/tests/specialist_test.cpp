@@ -85,6 +85,22 @@ void test_shipped_data(const SpecialistBook& book, const ProfessionBook& profess
     CHECK(rat && rat->tactical() && rat->kind == CompanionKind::creature);
     const CompanionTemplate* b1 = book.companion("droid_battle");
     CHECK(b1 && b1->kind == CompanionKind::droid && b1->bays == 3 && !b1->materials.empty());
+    // Every planet's and the Legacy's wildlife, not just Tatooine's first ten: a
+    // tempest rill samples as a Rill; the apex beasts take Creature Handler 100;
+    // a one-of-a-kind boss's own body is none.
+    const CompanionTemplate* rill = book.companion_for_look("object/mobile/shared_rill.iff");
+    CHECK(rill && rill->id == "rill" && rill->tier == 2 && rill->level == 25 && rill->tactical());
+    const CompanionTemplate* rancor = book.companion_for_look("object/mobile/shared_rancor.iff");
+    CHECK(rancor && rancor->tier == 5 && rancor->level == 100 && !rancor->tactical());
+    CHECK(book.companion_for_look("object/mobile/shared_kaadu.iff") != nullptr);
+    CHECK(book.companion_for_look("object/mobile/shared_queen_arachne.iff") == nullptr);
+    int creatures = 0;
+    for (const CompanionTemplate& c : book.companions()) {
+        if (c.kind != CompanionKind::creature) continue;
+        ++creatures;
+        CHECK(c.level == (c.tier == 1 ? 1 : (c.tier - 1) * 25));
+    }
+    CHECK(creatures == 127);
     for (const char* item : {"bio_creature_egg", "companion_droid", "bio_tissue_organic", "bio_stim_additive",
                              "droid_repair_kit", "droid_repair_kit_advanced", "doc_antidote", "doc_performance_stim"}) {
         CHECK(catalog.find(item) != nullptr);

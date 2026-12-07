@@ -1127,8 +1127,8 @@ struct Encoder {
         for (size_t i = 0; i < m.factions.size() && i < 16; ++i) {
             out.put_string(m.factions[i]);
         }
-        out.put(uint8_t(std::min<size_t>(m.looks.size(), 255)));
-        for (size_t i = 0; i < m.looks.size() && i < 255; ++i) {
+        out.put(uint16_t(std::min<size_t>(m.looks.size(), max_looks)));
+        for (size_t i = 0; i < m.looks.size() && i < max_looks; ++i) {
             out.put_string(m.looks[i]);
         }
         out.put(uint8_t(std::min<size_t>(m.quartermasters.size(), 255)));
@@ -1213,7 +1213,13 @@ struct Encoder {
             out.put(entity.kills);
             out.put(entity.deaths);
             out.put(entity.captures);
-            out.put(entity.look);
+            // A look under 255 in a byte (most); 255, then the look, past that.
+            if (entity.look < 255) {
+                out.put(uint8_t(entity.look));
+            } else {
+                out.put(uint8_t(255));
+                out.put(entity.look);
+            }
             out.put(entity.pose);
             out.put(entity.actor_kind);
             out.put(uint8_t(uint8_t(entity.passive) | (uint8_t(entity.quiet) << 1)));
@@ -1838,7 +1844,8 @@ Message decode(std::span<const uint8_t> packet) {
         for (size_t i = 0; i < fcount; ++i) {
             m.factions.push_back(in.get_string());
         }
-        const size_t looks = in.get<uint8_t>();
+        const size_t looks = in.get<uint16_t>();
+        if (looks > max_looks) throw PacketError("too many looks");
         for (size_t i = 0; i < looks; ++i) {
             m.looks.push_back(in.get_string());
         }
@@ -1932,6 +1939,7 @@ Message decode(std::span<const uint8_t> packet) {
             entity.deaths = in.get<uint16_t>();
             entity.captures = in.get<uint16_t>();
             entity.look = in.get<uint8_t>();
+            if (entity.look == 255) entity.look = in.get<uint16_t>();
             entity.pose = in.get<uint8_t>();
             entity.actor_kind = in.get<uint8_t>();
             {

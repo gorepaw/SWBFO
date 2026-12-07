@@ -228,7 +228,7 @@ void test_creature_behaviors_leash_and_respawn() {
     // Lair 2: aggressive womp rat at (0, 0, -14) -> game (0, -14)
     spawns.lairs.push_back({"womp_rat", {0, 0, -14}, 1.0, 1});
 
-    std::map<std::string, uint8_t> looks{
+    std::map<std::string, uint16_t> looks{
         {passive.template_path, uint8_t(1)},
         {herd.template_path, uint8_t(2)},
         {aggro.template_path, uint8_t(3)},
@@ -384,7 +384,7 @@ void test_lair_den() {
     herd.xp_reward = 20;
     spawns.creatures.push_back(herd);
     spawns.lairs.push_back({"bantha", {0, 0, 0}, 4.0, 2});
-    std::map<std::string, uint8_t> looks{{herd.template_path, uint8_t(1)}, {herd.lair_template, uint8_t(2)}};
+    std::map<std::string, uint16_t> looks{{herd.template_path, uint8_t(1)}, {herd.lair_template, uint8_t(2)}};
     WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
     pop.spawn_all();
     const uint32_t den = pop.lair_den(0);
@@ -485,7 +485,7 @@ void test_bandit_pvp_disabled_and_cloning() {
     spawns.bandits.push_back(barch);
     spawns.camps.push_back({"Camp", {-22, 0, 0}, 6.0, {"thug"}});  // SWG (22, 0) -> game (-22, 0)
 
-    std::map<std::string, uint8_t> looks{{barch.template_path, uint8_t(1)}};
+    std::map<std::string, uint16_t> looks{{barch.template_path, uint8_t(1)}};
     WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
     pop.spawn_all();
     CHECK(pop.bandit_count() == 1);

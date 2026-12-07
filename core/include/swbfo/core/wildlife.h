@@ -139,7 +139,7 @@ struct PopulationActivity {
 class WorldPopulation {
 public:
     WorldPopulation(GameServer& server, const World& world, const NavGrid* nav, const WorldSpawns& spawns,
-                    const ItemCatalog* catalog, const std::map<std::string, uint8_t>& look_indices);
+                    const ItemCatalog* catalog, const std::map<std::string, uint16_t>& look_indices);
 
     // Before spawn_all().
     void set_activity(const PopulationActivity& activity) { activity_ = activity; }
@@ -299,7 +299,7 @@ private:
     const NavGrid* nav_;
     WorldSpawns spawns_;
     const ItemCatalog* catalog_;
-    std::map<std::string, uint8_t> look_indices_;
+    std::map<std::string, uint16_t> look_indices_;
     std::vector<LairState> lair_states_;
     std::vector<CreatureMob> creatures_;
     std::vector<CampState> camp_states_;

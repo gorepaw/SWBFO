@@ -331,7 +331,7 @@ public:
     // own colors, else a seed clients vary them by (net::EntityState).
     // `radius`: its body's, against walls (a creature's), 0 for a person's
     // (the loadout's).
-    uint32_t add_npc(const std::string& name, Vec3 position, double yaw, uint8_t look, uint8_t pose = 0,
+    uint32_t add_npc(const std::string& name, Vec3 position, double yaw, uint16_t look, uint8_t pose = 0,
                      uint16_t colors = 0, double radius = 0);
     struct NpcCombatSpec {
         uint8_t actor_kind = 1;  // 1=citizen, 2=wild creature, 3=bandit
@@ -366,7 +366,7 @@ public:
         uint32_t last_damaged_tick = 0;
         bool hidden = false;
     };
-    uint32_t add_combat_npc(const std::string& name, Vec3 position, double yaw, uint8_t look,
+    uint32_t add_combat_npc(const std::string& name, Vec3 position, double yaw, uint16_t look,
                             const NpcCombatSpec& spec, uint16_t colors = 0);
     std::optional<NpcInfo> npc_info(uint32_t entity) const;
     void set_npc_pose(uint32_t entity, uint8_t pose);
@@ -789,7 +789,8 @@ private:
         std::string name;
         MoveState state;
         MoveInput input;
-        uint8_t look = 0, pose = 0;
+        uint16_t look = 0;
+        uint8_t pose = 0;
         uint8_t actor_kind = 1;
         bool passive = false;
         uint16_t colors = 0;

@@ -452,7 +452,7 @@ const MoveState* GameServer::state_of(uint32_t entity) const {
     return npc == nullptr ? nullptr : &npc->state;
 }
 
-uint32_t GameServer::add_npc(const std::string& name, Vec3 position, double yaw, uint8_t look, uint8_t pose,
+uint32_t GameServer::add_npc(const std::string& name, Vec3 position, double yaw, uint16_t look, uint8_t pose,
                              uint16_t colors, double radius) {
     constexpr double lift = 1;  // from a meter over where it's put (as spawns are)
     const MoveParams params;
@@ -477,7 +477,7 @@ uint32_t GameServer::add_npc(const std::string& name, Vec3 position, double yaw,
     return npc.entity;
 }
 
-uint32_t GameServer::add_combat_npc(const std::string& name, Vec3 position, double yaw, uint8_t look,
+uint32_t GameServer::add_combat_npc(const std::string& name, Vec3 position, double yaw, uint16_t look,
                                     const NpcCombatSpec& spec, uint16_t colors) {
     constexpr double lift = 1;
     const MoveParams params;

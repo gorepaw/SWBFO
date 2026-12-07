@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <format>
 #include <cmath>
 #include <numbers>
 #include <optional>
@@ -142,6 +143,26 @@ void test_protocol() {
     w2.vendors.push_back({"Junk Dealer", "junk_dealer", {10, 0, 20}, 4});
     const auto dw2 = std::get<Welcome>(decode(encode(w2)));
     CHECK(dw2.vendors == w2.vendors);
+
+    // Past 255 looks (a planet's own, then every companion's): the table and
+    // an entity's look both carry them.
+    Welcome w3;
+    for (int i = 0; i < 400; ++i) w3.looks.push_back(std::format("object/mobile/shared_look_{}.iff", i));
+    const auto dw3 = std::get<Welcome>(decode(encode(w3)));
+    CHECK(dw3.looks == w3.looks);
+    Snapshot ls;
+    for (const uint16_t look : {uint16_t(0), uint16_t(254), uint16_t(255), uint16_t(400)}) {
+        EntityState e;
+        e.id = 100 + look;
+        e.look = look;
+        e.pose = 1;
+        ls.entities.push_back(e);
+    }
+    const auto dls = std::get<Snapshot>(decode(encode(ls)));
+    CHECK(dls.entities.size() == 4);
+    for (size_t i = 0; i < dls.entities.size() && i < ls.entities.size(); ++i) {
+        CHECK(dls.entities[i].look == ls.entities[i].look && dls.entities[i].pose == 1);
+    }
 
     Snapshot cs;
     cs.server_tick = 5;
