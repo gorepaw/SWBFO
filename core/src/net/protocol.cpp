@@ -1499,6 +1499,10 @@ struct Encoder {
             out.put_string(m.waiting_givers[i]);
             out.put_string(i < m.waiting_lines.size() ? m.waiting_lines[i] : std::string());
         }
+        out.put(uint8_t(std::min<size_t>(m.easy_givers.size(), 255)));
+        for (size_t i = 0; i < m.easy_givers.size() && i < 255; ++i) {
+            out.put_string(m.easy_givers[i]);
+        }
         out.put(uint8_t(std::min<size_t>(m.comms.size(), 16)));
         for (size_t i = 0; i < m.comms.size() && i < 16; ++i) {
             out.put(m.comms[i].id);
@@ -2328,6 +2332,10 @@ Message decode(std::span<const uint8_t> packet) {
         for (size_t i = 0; i < waiting; ++i) {
             m.waiting_givers.push_back(in.get_string());
             m.waiting_lines.push_back(in.get_string());
+        }
+        const size_t easy = in.get<uint8_t>();
+        for (size_t i = 0; i < easy; ++i) {
+            m.easy_givers.push_back(in.get_string());
         }
         const size_t comms = in.get<uint8_t>();
         if (comms > 16) throw PacketError("too many comms");

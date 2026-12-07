@@ -9,12 +9,15 @@
 # as its own hologram icons are.
 #
 #   var texture := PlaceSymbols.texture("coins")   # null for a name it hasn't
+#   var ring := PlaceSymbols.outline("quest")      # a ring round it alone (null: none)
 extends RefCounted
 
 const SIZE := 96
 const NAMES := ["quest", "coins", "chest", "star", "cross", "clone", "wrench", "shuttle", "fighter", "news"]
 const BODY := 0.32      # how solid a symbol's inside is (its outline is 1.0)
 const STROKE := 4.5     # outline width, pixels
+const OUTLINE_GAP := 1.0    # pixels between a symbol and its separate outline (outline())
+const OUTLINE_WIDTH := 4.0  # (the quest mark's reaches 4 px from the image's top edge)
 
 static var _cache := {}
 
@@ -99,10 +102,36 @@ static func _line(image: Image, a: Vector2, b: Vector2, width := STROKE) -> void
 
 
 static func _quest(image: Image) -> void:
-	# The bar tapers down to the dot: a rounded box over a circle.
+	_paint(image, func(p: Vector2) -> float: return _quest_shape(p), false, 1.0)
+
+
+# The bar tapers down to the dot: a rounded box over a circle.
+static func _quest_shape(p: Vector2) -> float:
+	return minf(_box(p, Vector2(48, 36), Vector2(11, 27), 9.0), _circle(p, Vector2(48, 79), 10.5))
+
+
+# A symbol's outline alone: a ring round its shape, OUTLINE_GAP out and
+# OUTLINE_WIDTH wide, drawn over the symbol in another color (too-easy work's
+# grey mark, ringed in the color it would have). null for a symbol without
+# one (only the quest mark has one so far).
+static func outline(name: String) -> Texture2D:
+	var key := "outline:" + name
+	if _cache.has(key):
+		return _cache[key]
+	var shape: Callable
+	match name:
+		"quest":
+			shape = func(p: Vector2) -> float: return _quest_shape(p)
+		_:
+			return null
+	var image := Image.create(SIZE, SIZE, false, Image.FORMAT_RGBA8)
+	image.fill(Color(1, 1, 1, 0))
 	_paint(image, func(p: Vector2) -> float:
-		return minf(_box(p, Vector2(48, 36), Vector2(11, 27), 9.0), _circle(p, Vector2(48, 79), 10.5)),
-			false, 1.0)
+		return absf(float(shape.call(p)) - OUTLINE_GAP - OUTLINE_WIDTH * 0.5) - OUTLINE_WIDTH * 0.5, false, 1.0)
+	image.generate_mipmaps()
+	var made := ImageTexture.create_from_image(image)
+	_cache[key] = made
+	return made
 
 
 static func _coins(image: Image) -> void:

@@ -40,6 +40,7 @@ const GIVER_DONE := 0
 const GIVER_WAITING := 1
 const GIVER_READY := 2
 const GIVER_TURNIN := 3
+const GIVER_EASY := 4  # work open to you, all of it too easy: grey, outlined in its line's color
 const MARKER_RANGE := 160.0  # m a creature's or bandit's chevron shows from
 const RACE_GATE_RANGE := 600.0  # m a race checkpoint's ring shows from
 const RACE_GATE_HEIGHT := 5.0  # m: its ring of light
@@ -1828,9 +1829,10 @@ func forget_hologram(id: int) -> void:
 # workbench (purple), a hologram: its keeper's faction's insignia if they
 # have one, else what the place is: an exclamation mark for a quest giver, a
 # stack of coins for somewhere to sell, a chest for a shop, a wrench for
-# crafting. A quest giver with work waiting for you later is grey; with none
-# left, they wear none. Then all the world's holograms turned, sized and
-# faded for the camera.
+# crafting. A quest giver with work waiting for you later is grey; with work
+# open but all too easy for you, a grey mark outlined in the color it would
+# have; with none left, they wear none. Then all the world's holograms
+# turned, sized and faded for the camera.
 #
 # Which places wear which (a planet's hundreds of them) is gone through
 # every HOLO_REFRESH s, not every frame: a place stays where it is, and a
@@ -1943,9 +1945,11 @@ func _place_holograms(client: Object) -> void:
 				continue
 			var template := str(by_entity.get(int(npc["entity"]), by_name.get(str(npc["name"]), "")))
 			var side := side_of_template(template)
-			var icon := "quest" if state == GIVER_TURNIN else (side if side != "neutral" else "quest")
+			# (A turn-in's, and too-easy work's, the mark itself: an outline goes round only that.)
+			var icon := "quest" if state == GIVER_TURNIN or state == GIVER_EASY else (side if side != "neutral" else "quest")
 			var color := _giver_color(quests, str(npc["name"]), state, GIVER_COLOR)
-			_place_hologram("giver:" + str(npc["name"]), npc["position"], icon, color, seen)
+			_place_hologram("giver:" + str(npc["name"]), npc["position"], icon, color, seen,
+					HOLO_HEIGHT, PLACE_HOLO_SCALE, _giver_outline(quests, str(npc["name"]), state))
 	for key: String in _holo_anchors.keys():
 		if not seen.has(key):
 			_holograms.forget(key.hash())
@@ -1954,7 +1958,8 @@ func _place_holograms(client: Object) -> void:
 
 
 # Whether a quest giver has a turn-in ready (GIVER_TURNIN), work for you now
-# (GIVER_READY), later or under way (GIVER_WAITING), or none left (GIVER_DONE).
+# (GIVER_READY), open but all too easy for you (GIVER_EASY), later or under
+# way (GIVER_WAITING), or none left (GIVER_DONE).
 func _giver_state(quests: Dictionary, giver: String) -> int:
 	for q: Dictionary in quests.get("active", []):
 		if str(q.get("step_npc", "")) == giver:
@@ -1963,6 +1968,8 @@ func _giver_state(quests: Dictionary, giver: String) -> int:
 				return GIVER_TURNIN
 	if (quests.get("ready_givers", PackedStringArray()) as PackedStringArray).has(giver):
 		return GIVER_READY
+	if (quests.get("easy_givers", PackedStringArray()) as PackedStringArray).has(giver):
+		return GIVER_EASY
 	if (quests.get("waiting_givers", PackedStringArray()) as PackedStringArray).has(giver):
 		return GIVER_WAITING
 	return GIVER_DONE
@@ -1978,6 +1985,15 @@ func _giver_color(quests: Dictionary, giver: String, state: int, ready: Color) -
 		return GIVER_WAITING_COLOR
 	var line := str((quests.get("giver_lines", {}) as Dictionary).get(giver, ""))
 	return QuestLines.tint_of(line) if line == "starter" else ready
+
+
+# The outline round a giver's hologram (none: alpha 0): too-easy work's (its
+# mark grey) in the color its work would have, yellow, or a Getting Started
+# giver's cyan.
+func _giver_outline(quests: Dictionary, giver: String, state: int) -> Color:
+	if state != GIVER_EASY:
+		return Color(0, 0, 0, 0)
+	return _giver_color(quests, giver, GIVER_READY, GIVER_COLOR)
 
 
 # A hologram's height over `at` to stand `margin` m over the top of the
@@ -2036,7 +2052,7 @@ func _height_over_roof(client: Object, at: Vector3) -> float:
 
 
 func _place_hologram(key: String, at: Vector3, side: String, color: Color, seen: Dictionary,
-		height := HOLO_HEIGHT, scale := PLACE_HOLO_SCALE) -> void:
+		height := HOLO_HEIGHT, scale := PLACE_HOLO_SCALE, outline := Color(0, 0, 0, 0)) -> void:
 	# Several at one spot (a trainer of two professions who gives quests
 	# too) stand one over another, not all in one place; the same icon there
 	# twice is shown once.
@@ -2054,7 +2070,7 @@ func _place_hologram(key: String, at: Vector3, side: String, color: Color, seen:
 			_holo_stack[cell] = []
 		(_holo_stack[cell] as Array).append(spot)
 	var here: Array = spot["looks"]
-	var look := "%s %s" % [side, color.to_html()]
+	var look := "%s %s %s" % [side, color.to_html(), outline.to_html()]
 	if here.has(look):
 		return
 	var stack := here.size()
@@ -2066,7 +2082,7 @@ func _place_hologram(key: String, at: Vector3, side: String, color: Color, seen:
 		_world_root.add_child(anchor)
 		_holo_anchors[key] = anchor
 	anchor.position = at
-	_holograms.show(key.hash(), anchor, side, true, true, height, color, scale, stack)
+	_holograms.show(key.hash(), anchor, side, true, true, height, color, scale, stack, outline)
 
 
 # A practice target's damage per second over the last few seconds (0 when

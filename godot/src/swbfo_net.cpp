@@ -1467,6 +1467,9 @@ godot::Dictionary SwbfoClient::get_quests() const {
     godot::PackedStringArray waiting;
     for (const std::string& giver : sync.waiting_givers) waiting.push_back(godot::String::utf8(giver.c_str()));
     out["waiting_givers"] = waiting;
+    godot::PackedStringArray easy;
+    for (const std::string& giver : sync.easy_givers) easy.push_back(godot::String::utf8(giver.c_str()));
+    out["easy_givers"] = easy;  // waiting ones whose open work is all too easy
     // Each completed quest's questline (as "completed"), and each giver's
     // (ready or waiting): their emblem and marker color.
     godot::PackedStringArray completed_lines;

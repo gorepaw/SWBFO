@@ -1003,6 +1003,15 @@ void GameServer::send_quest_sync(Client& client) {
                     if (line.empty() || def->line == "legacy") line = def->line;
                 }
                 sync.ready_lines.push_back(line);
+            } else if (giver != "Mission Terminal" && !offered.empty()) {
+                // Work open to you, all of it too easy: its marker's outlined in its line's color.
+                sync.waiting_givers.push_back(giver);
+                std::string line;
+                for (const QuestDef* def : offered) {
+                    if (line.empty() || def->line == "legacy") line = def->line;
+                }
+                sync.waiting_lines.push_back(line);
+                sync.easy_givers.push_back(giver);
             } else if (giver != "Mission Terminal" && quest_book_->has_work_left(giver, client.quests)) {
                 sync.waiting_givers.push_back(giver);
                 sync.waiting_lines.push_back(quest_book_->giver_line(giver, client.quests));

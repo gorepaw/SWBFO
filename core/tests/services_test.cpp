@@ -235,6 +235,8 @@ void test_trivial_quests_grey() {
         CHECK(client.player_status().combat_level >= 12);
         CHECK(!has(client.quests().ready_givers, "Easy Ana") && has(client.quests().waiting_givers, "Easy Ana"));
         CHECK(has(client.quests().ready_givers, "Hard Hal"));
+        // Ana's work is open but too easy (an outlined marker), not locked away.
+        CHECK(has(client.quests().easy_givers, "Easy Ana") && !has(client.quests().easy_givers, "Hard Hal"));
         client.disconnect();
         run(0.1);
     }

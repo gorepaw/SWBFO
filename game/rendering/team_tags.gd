@@ -68,8 +68,10 @@ func available() -> bool:
 # `stack`: how many others stand at the same spot under it (a trainer's
 # star under their quest marker): it stands that many of its own heights
 # higher, as big as it's drawn at any distance, so they never overlap.
+# `outline` (alpha 0: none): a ring of that color round a flat symbol that
+# has one (PlaceSymbols.outline), as too-easy work's grey quest mark wears.
 func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, height := HEIGHT,
-		tint := Color(0, 0, 0, 0), scale := 1.0, stack := 0) -> void:
+		tint := Color(0, 0, 0, 0), scale := 1.0, stack := 0, outline := Color(0, 0, 0, 0)) -> void:
 	var tag: Dictionary = _tags.get(id, {})
 	if tag.is_empty() or tag["side"] != side or not is_instance_valid(tag["pivot"]):
 		forget(id)
@@ -85,6 +87,9 @@ func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, heigh
 	tag["tint"] = tint
 	tag["scale"] = scale
 	tag["stack"] = stack
+	tag["outline"] = outline
+	if outline.a > 0.0 and not tag.has("ring"):
+		tag["ring"] = _ring(tag)
 	if not is_equal_approx(float(tag.get("height", -1.0)), height):
 		tag["height"] = height  # (a cloning facility's comes down into its room)
 		tag["blocked"] = false
@@ -176,6 +181,12 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		pivot.visible = alpha > 0.01
 		for material: StandardMaterial3D in tag["materials"]:
 			material.albedo_color = Color(color, alpha * flicker)
+		var ring: MeshInstance3D = tag.get("ring")
+		if ring != null:
+			var outline: Color = tag["outline"]
+			ring.visible = outline.a > 0.0
+			(ring.material_override as StandardMaterial3D).albedo_color = Color(outline.lerp(BLOCKED_FRIEND, 1.0 - seen),
+					lerpf(BLOCKED_FRIEND_ALPHA, BRIGHTNESS, seen) * outline.a * flicker)
 		# Facing the camera, swaying either way; sized by its distance.
 		var at := pivot.global_position
 		var to_camera := Vector2(eye.x - at.x, eye.z - at.z)
@@ -233,6 +244,26 @@ func _make(model: Node3D, side: String, height := HEIGHT) -> Dictionary:
 			materials.append(glow)
 	pivot.tree_exiting.connect(follow.queue_free)  # forgotten: its follower goes too
 	return {"pivot": pivot, "follow": follow, "materials": materials, "side": side, "width": template.get_meta("width", 1.0)}
+
+
+# A flat symbol's outline, over it (null: the symbol has none, or is a model).
+func _ring(tag: Dictionary) -> MeshInstance3D:
+	var image := str(_images.get(tag["side"], ""))
+	if not image.begins_with("gen:"):
+		return null
+	var texture := PlaceSymbols.outline(image.substr(4))
+	if texture == null:
+		return null
+	var root := _flat_template(texture)
+	var ring := root.get_child(0) as MeshInstance3D
+	root.remove_child(ring)
+	root.free()  # (a template's root: not wanted)
+	var glow := ring.get_surface_override_material(0) as StandardMaterial3D
+	ring.set_surface_override_material(0, null)
+	ring.material_override = glow
+	ring.layers = LAYER
+	(tag["pivot"] as Node3D).add_child(ring)
+	return ring
 
 
 # The side's insignia, loaded once: glowing, seen through anything (whether
