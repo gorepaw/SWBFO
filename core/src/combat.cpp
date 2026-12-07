@@ -588,6 +588,7 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
     }
     if (state.vehicle >= 0 && size_t(state.vehicle) < vehicles.size()) {
         state.stowed = false;  // a vehicle's guns are never put away
+        state.scanner = 0;     // nor is a scanner held in one
     }
     if (state.vehicle >= 0 && size_t(state.vehicle) < vehicles.size() && state.seat > 0) {
         // A gunner: carried, its guns turned within the seat's limits.
@@ -664,9 +665,11 @@ std::optional<Shot> simulate_character(MoveState& state, const MoveInput& input,
     if (active_w == nullptr || active_w->projectile != Projectile::melee) {
         char_input.buttons &= uint8_t(~MoveInput::block);
     }
-    // Its weapon put away: nothing fired, thrown, reloaded or blocked with.
+    // Its weapon put away, or the resource scanner in its hand instead:
+    // nothing fired, thrown, reloaded or blocked with.
     state.stowed = input.stowed;
-    if (state.stowed) {
+    state.scanner = input.scanner <= scanner_modes ? input.scanner : 0;
+    if (state.stowed || state.scanner != 0) {
         char_input.buttons &= uint8_t(~(MoveInput::fire | MoveInput::secondary | MoveInput::reload | MoveInput::block));
     }
     // Active perks change how it moves (Pathfinder, Ghost Step...); a melee

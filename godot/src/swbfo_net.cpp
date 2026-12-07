@@ -45,6 +45,7 @@ godot::Dictionary to_dictionary(const core::MoveState& state) {
     out["slide"] = double(state.slide);        // seconds of sliding left (a perk's; others': 1 while sliding)
     out["blocking"] = state.blocking;
     out["stowed"] = state.stowed;              // its weapon put away
+    out["scanner"] = int64_t(state.scanner);   // the resource scanner in hand: 0 away, else 1 + its mode
     out["stagger"] = double(state.stagger);
     out["vehicle"] = int64_t(state.vehicle);    // the vehicle class it rides in; -1 on foot
     out["seat"] = int64_t(state.seat);          // 0 driving; 1.. a gunner's seat
@@ -1971,6 +1972,7 @@ void SwbfoClient::set_input(const godot::Dictionary& c) {
     controls.block = bool(c.get("block", false));
     controls.aim = bool(c.get("aim", false));
     controls.stowed = bool(c.get("stowed", false));
+    controls.scanner = int(int64_t(c.get("scanner", 0)));
     controls.weapon = int(int64_t(c.get("weapon", 0)));
     client()->set_input(controls);
 }

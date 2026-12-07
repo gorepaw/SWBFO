@@ -325,6 +325,7 @@ void GameClient::set_input(const Controls& c) {
     next_input_.weapon = uint8_t(std::clamp(c.weapon, 0, hand_slots - 1));
     next_input_.aiming = c.aim;
     next_input_.stowed = c.stowed;
+    next_input_.scanner = uint8_t(std::clamp(c.scanner, 0, int(scanner_modes)));
     if (seat_) {
         // There for the server's next tick, aimed at the world as shown now.
         MoveInput input = next_input_;

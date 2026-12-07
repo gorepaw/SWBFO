@@ -71,7 +71,7 @@ files byte-identical to the reference's are read.
                            [--bf2-lvl <ingame.lvl> --bf2-bank <bank>... --anim <name>...] [--swg-anim <path.ans>...]
   swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl> [--bf2-melee <side/all.lvl>]] [--species <id>]
                          [--max-hairs <n>] [--clips-from <ini>] [--emotes]
-  swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--only <item id>]...
+  swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--props <held_props.ini>] [--only <item id>]...
   swgtool export-vehicles <dir> <out_dir>
   swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
@@ -2460,6 +2460,62 @@ int cmd_export_items(const std::vector<std::string>& args) {
         }
     }
 
+    // Held props (game/items/held_props.ini): the scanner's survey tools, a
+    // datapad; things held on the hold point that aren't items, each to
+    // props/<Id>/<Id>.gltf, from its object's model (or Appearance's).
+    size_t prop_count = 0;
+    {
+        std::string props_path = option(args, "--props");
+        if (props_path.empty()) props_path = "game/items/held_props.ini";
+        std::ifstream props_file(props_path);
+        if (!props_file) std::cerr << "warning: no " << props_path << "\n";
+        std::vector<std::map<std::string, std::string>> props;
+        std::string line;
+        while (std::getline(props_file, line)) {
+            line.erase(0, line.find_first_not_of(" \t\r"));
+            line.erase(line.find_last_not_of(" \t\r") + 1);
+            if (line.empty() || line[0] == ';') continue;
+            if (line == "[prop]") {
+                props.emplace_back();
+                continue;
+            }
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos || props.empty()) continue;
+            std::string key = line.substr(0, eq), value = line.substr(eq + 1);
+            key.erase(key.find_last_not_of(" \t") + 1);
+            value.erase(0, value.find_first_not_of(" \t"));
+            props.back()[key] = value;
+        }
+        for (auto& prop : props) {
+            const std::string id = prop["Id"];
+            if (id.empty()) continue;
+            if (!only.empty() && std::find(only.begin(), only.end(), id) == only.end()) continue;
+            try {
+                std::string appearance = prop["Appearance"];
+                if (appearance.empty()) {
+                    const std::string& object = prop["Template"];
+                    if (!lib.contains(object)) throw std::runtime_error("no " + object);
+                    appearance = templates.shared(object).appearance;
+                    if (appearance.empty()) throw std::runtime_error(object + " names no appearance");
+                }
+                StaticMesh sm = load_static_appearance(lib, appearance);
+                std::cout << std::format("{:28} {}\n", id, appearance);
+                const std::filesystem::path dir = out_root / "props" / id;
+                std::filesystem::create_directories(dir);
+                Gltf gltf;
+                std::ostringstream log;
+                GltfAssets assets(lib, gltf, dir, log);
+                const int mesh_idx = assets.add_static_mesh(sm, id);
+                gltf.nodes.push_back({.name = id, .mesh = mesh_idx});
+                gltf.scene_nodes = {0};
+                gltf.write(dir / (id + ".gltf"));
+                ++prop_count;
+            } catch (const std::exception& e) {
+                std::cerr << "skipping prop " << id << ": " << e.what() << "\n";
+            }
+        }
+    }
+
     // Worn things: every catalog armor or clothing item naming its Galaxies
     // objects (Template, comma-separated, one for each model its Model lists:
     // biceps and bracers name both sides), fitted to the human body (a
@@ -2564,7 +2620,8 @@ int cmd_export_items(const std::vector<std::string>& args) {
         }
     }
 
-    std::cout << std::format("exported {} weapons, {} armor/clothing pieces\n", weapon_count, wearable_count);
+    std::cout << std::format("exported {} weapons, {} held props, {} armor/clothing pieces\n", weapon_count, prop_count,
+                             wearable_count);
     return 0;
 }
 

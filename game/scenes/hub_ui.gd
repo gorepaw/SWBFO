@@ -840,6 +840,14 @@ func is_scanner_active() -> bool:
 	return _scanner != null and _scanner.active
 
 
+# The scanner as the input sends it (MoveInput::scanner): 0 away, else 1 +
+# its mode (MultiScanner3D.MODES), held in the hand instead of the weapon.
+func scanner_code() -> int:
+	if not is_scanner_active():
+		return 0
+	return posmod(_scanner.mode_index, MultiScanner3D.MODES.size()) + 1
+
+
 func cycle_scanner(step: int) -> void:
 	if _scanner != null and _scanner.active:
 		_scanner.cycle(step)

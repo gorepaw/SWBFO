@@ -218,6 +218,7 @@ void put_state(ByteWriter& out, const MoveState& state) {
     out.put(uint8_t(state.sprinting));
     out.put(uint8_t(uint8_t(state.crouched) | (uint8_t(state.crouch_held) << 1) | (uint8_t(state.blocking) << 2) |
                     (uint8_t(state.stowed) << 3)));
+    out.put(state.scanner);
     out.put(state.roll);
     out.put(state.roll_yaw);
     out.put(state.slide);
@@ -267,6 +268,7 @@ void put_remote_state(ByteWriter& out, const MoveState& state) {
                     (uint8_t(state.crouch_held) << 3) | (uint8_t(state.blocking) << 4) |
                     (uint8_t(state.combat.reload > 0) << 5) | (uint8_t(state.slide > 0) << 6) |
                     (uint8_t(state.stowed) << 7)));
+    out.put(state.scanner);  // the resource scanner in hand (its mode), drawn in place of the weapon
     out.put(state.roll);
     out.put(state.roll_yaw);
     out.put(state.stagger);
@@ -294,6 +296,8 @@ MoveState get_remote_state(ByteReader& in) {
     state.combat.reload = (bits & 32) != 0 ? 1.0 : 0.0;
     state.slide = (bits & 64) != 0 ? 1.0f : 0.0f;  // (sliding; how long, not drawn)
     state.stowed = (bits & 128) != 0;
+    state.scanner = in.get<uint8_t>();
+    if (state.scanner > scanner_modes) throw PacketError("bad scanner mode");
     state.roll = in.get<float>();
     state.roll_yaw = in.get<float>();
     state.stagger = in.get<float>();
@@ -320,6 +324,8 @@ MoveState get_state(ByteReader& in) {
     state.crouch_held = (posture & 2) != 0;
     state.blocking = (posture & 4) != 0;
     state.stowed = (posture & 8) != 0;
+    state.scanner = in.get<uint8_t>();
+    if (state.scanner > scanner_modes) throw PacketError("bad scanner mode");
     state.roll = in.get<float>();
     state.roll_yaw = in.get<float>();
     state.slide = in.get<float>();
@@ -368,6 +374,7 @@ void put_input(ByteWriter& out, const MoveInput& input) {
     out.put(input.buttons);
     // The slot in the low bits, stowed and aiming in the top two.
     out.put(uint8_t((input.weapon & 0x3f) | (input.stowed ? 0x40 : 0) | (input.aiming ? 0x80 : 0)));
+    out.put(input.scanner);
     out.put(input.view_tick);
 }
 
@@ -383,6 +390,8 @@ MoveInput get_input(ByteReader& in) {
     input.weapon = uint8_t(weapon & 0x3f);
     input.stowed = (weapon & 0x40) != 0;
     input.aiming = (weapon & 0x80) != 0;
+    input.scanner = in.get<uint8_t>();
+    if (input.scanner > scanner_modes) throw PacketError("bad scanner mode");
     input.view_tick = in.get<double>();
     return input;
 }

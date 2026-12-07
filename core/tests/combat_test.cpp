@@ -11,6 +11,7 @@
 #include "swbfo/core/client.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/net/bytes.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/world.h"
@@ -995,6 +996,64 @@ void test_stowed() {
     CHECK(seen.entities.size() == 2 && seen.entities[0].state.stowed && seen.entities[1].state.stowed);
 }
 
+// The resource scanner out (its mode) is held instead of the weapon: nothing
+// fired, thrown or reloaded until it's put away. Its mode rides the wire both
+// ways; one out of range is refused.
+void test_scanner_holds_fire() {
+    Heightfield ground{51, 2.0, -50, -50, std::vector<float>(51 * 51, 0.0f)};
+    World world{ground};
+    Loadout loadout;
+    loadout.weapons[0]->rounds_per_clip = 12;
+    const CharacterStats stats = stats_for(loadout);
+    MoveState state;
+    reset_loadout(state, loadout, stats);
+    MoveInput input;
+    input.scanner = 3;  // gas
+    input.buttons = MoveInput::fire | MoveInput::secondary | MoveInput::reload;
+    int shots = 0;
+    for (int i = 0; i < 30; ++i) {
+        input.sequence++;
+        shots += simulate_character(state, input, true, world, loadout, stats, dt) ? 1 : 0;
+    }
+    CHECK(shots == 0 && state.scanner == 3 && !state.stowed && state.combat.reload == 0);
+    CHECK(state.combat.weapons[0].rounds == 12);
+    input.scanner = 0;
+    input.buttons = MoveInput::fire;
+    for (int i = 0; i < 30; ++i) {
+        input.sequence++;
+        shots += simulate_character(state, input, true, world, loadout, stats, dt) ? 1 : 0;
+    }
+    CHECK(shots > 0 && state.scanner == 0);
+
+    net::InputBatch batch;
+    MoveInput sent;
+    sent.weapon = 1;
+    sent.scanner = scanner_modes;
+    batch.inputs = {sent};
+    const auto got = std::get<net::InputBatch>(net::decode(net::encode(batch)));
+    CHECK(got.inputs.size() == 1 && got.inputs[0].scanner == scanner_modes && got.inputs[0].weapon == 1);
+    sent.scanner = scanner_modes + 1;
+    batch.inputs = {sent};
+    bool refused = false;
+    try {
+        net::decode(net::encode(batch));
+    } catch (const net::PacketError&) {
+        refused = true;
+    }
+    CHECK(refused);
+    net::Snapshot snapshot;
+    net::EntityState own;
+    own.id = 1;
+    own.full_state = true;
+    own.state.scanner = 2;
+    net::EntityState other = own;
+    other.id = 2;
+    other.full_state = false;
+    snapshot.entities = {own, other};
+    const auto seen = std::get<net::Snapshot>(net::decode(net::encode(snapshot)));
+    CHECK(seen.entities.size() == 2 && seen.entities[0].state.scanner == 2 && seen.entities[1].state.scanner == 2);
+}
+
 void test_melee_combat() {
     WeaponDef blade;
     blade.name = "vibroblade";
@@ -1451,6 +1510,7 @@ int main() {
     test_deflector_shield();
     test_melee_combat();
     test_stowed();
+    test_scanner_holds_fire();
     test_unified_ammo();
     test_medpacks();
     test_jump_pack();

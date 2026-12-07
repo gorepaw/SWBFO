@@ -222,7 +222,7 @@ ModelForward = -y   ; a melee model standing along Y, laid along +Z with the gun
 ModelMuzzle = front ; a model with no muzzle point: one is made at its front
 ```
 
-`swgtool export-items <tre_dir> game/imported_assets` reads the catalog (`--catalog` to name another, `--only <id>` for one item). For each weapon it follows the template to the model Galaxies shows, the `_combined` one with scope and stock where there is one, and exports it to `weapons/<id>/<id>.gltf`. That path is the item's `Model` unless it names another. Adding a weapon is one catalog entry.
+`swgtool export-items <tre_dir> game/imported_assets` reads the catalog (`--catalog` to name another, `--only <id>` for one item). For each weapon it follows the template to the model Galaxies shows, the `_combined` one with scope and stock where there is one, and exports it to `weapons/<id>/<id>.gltf`. That path is the item's `Model` unless it names another. Adding a weapon is one catalog entry. It also exports the held props of [held_props.ini](../game/items/held_props.ini) (`--props` to name another): the scanner's survey tools and a datapad, things held that aren't items, to `props/<id>/<id>.gltf`.
 
 This fixed the six guns that were exported without their scopes and stocks (T-21, EE-3, laser carbine, DL-44, D-18, scout blaster), and the DH-17 and ion pistols, which had been borrowing the D-18's model. The DLT-20A now uses the model Galaxies uses for it, `wp_rifle_dlt20`. Galaxies has no ion grenade, so ours shows as a glop grenade.
 

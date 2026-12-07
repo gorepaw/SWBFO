@@ -9,6 +9,11 @@ namespace swbfo::core {
 
 class World;
 
+// The resource scanner's modes (the multi-scanner's: mineral, chemical, gas,
+// flora, water). MoveInput::scanner and MoveState::scanner are 0 with it
+// away, else 1 + its mode.
+inline constexpr uint8_t scanner_modes = 5;
+
 // One fixed tick of player input, exactly as sent over the network. The
 // client predicts with these same quantized values, so the server's result
 // for an input matches the client's bit for bit.
@@ -39,6 +44,10 @@ struct MoveInput {
     // Its weapon put away (the player's toggle, sent every tick as it
     // stands): it can't fire, throw, reload or block until drawn again.
     bool stowed = false;
+    // The resource scanner out (0: away; else 1 + its mode, scanner_modes):
+    // in the hand instead of the weapon, which can't fire, throw, reload or
+    // block meanwhile, as stowed.
+    uint8_t scanner = 0;
     // The server tick the client was showing other characters at when it
     // made this input (they're drawn in the past). The server rewinds them to
     // it to judge this input's shots: what the shooter saw is what it hits.
@@ -105,6 +114,7 @@ struct MoveState {
     uint8_t rolls = 0;         // rolls in a row so far (a perk lets one follow another: roll_chain)
     bool blocking = false;
     bool stowed = false;       // its weapon put away (MoveInput::stowed); never in a vehicle
+    uint8_t scanner = 0;       // the resource scanner in hand (MoveInput::scanner); never in a vehicle
     float parry_window = 0;    // seconds of timed parry left
     float stagger = 0;         // seconds of melee stagger left
     // The vehicle it drives (an index into the battlefield's vehicle

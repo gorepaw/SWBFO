@@ -14,7 +14,11 @@
 #   soldier.eye()                         # where a first-person camera sits
 #
 # Its weapon stowed (state "stowed") it moves empty-handed, on Galaxies' own
-# clips; a Galaxies melee weapon (one whose catalog Template is a melee one)
+# clips. With the resource scanner out (state "scanner": 1 + its mode) it
+# holds the mode's survey tool instead, its weapon put away, out before it
+# as a pistol's held (seen in first person too); playing an
+# action's clip that holds something (a datapad's) it holds that meanwhile
+# (game/items/held_props.ini). A Galaxies melee weapon (one whose catalog Template is a melee one)
 # is held and swung on Galaxies' own melee clips for its kind.
 #
 # In first person the upper body is steadied (see Aimer): the chest rides on
@@ -24,6 +28,8 @@
 extends RefCounted
 
 const EmoteClips = preload("res://rendering/emote_clips.gd")
+const MultiScanner = preload("res://rendering/multi_scanner.gd")
+const PROPS_PATH := "res://items/held_props.ini"
 const IDLE := &"human_rifle_stand_idle_emote_full"
 const RUN := &"human_rifle_stand_runforward"
 const RUN_BACK := &"human_rifle_stand_runbackward"
@@ -292,6 +298,9 @@ var _can_perform := false    # the export has the performing clips
 var _perform_clip: AnimationNodeAnimation
 var _instrument_id := ""     # the instrument it's shown playing ("": none)
 var _instrument: Node3D      # its model: in the right hand, or set down before it
+var _prop_id := ""           # the held prop it shows (held_props.ini's Id; "": none)
+var _prop: Node3D            # its model, in its hand
+var _holding_tool := false   # the scanner's tool shown: held as a pistol is, whatever weapon's away
 # An action's Galaxies clip (state "action_clip", "action_serial",
 # "action_ongoing": game/rendering/action_looks.gd's), over everything: once,
 # or again and again while it's under way.
@@ -804,7 +813,7 @@ func wants_third_person() -> bool:
 
 func set_anim_set(anim_set: String) -> void:
 	_wanted_set = anim_set
-	if _quick <= 0.0:
+	if _quick <= 0.0 and not _holding_tool:
 		_show_anim_set(anim_set)
 
 
@@ -996,11 +1005,26 @@ func pose(state: Dictionary, delta: float) -> void:
 			# Swimming the way it goes, whichever way it looks.
 			if speed > 0.5 and _swim > 0.5:
 				model.rotation.y = atan2(-flat.x, -flat.y) + PI
-	var stowed := bool(state.get("stowed", false))
+	# A prop in the hand: the one an action's clip holds while it plays, else
+	# the scanner's tool for its mode while it's out (not while it plays
+	# music or swims).
+	var prop := clip_prop(str(_action_clip.animation)) if _action_clip != null and _acting > 0.25 else ""
+	var tool := prop == ""
+	if tool:
+		prop = scanner_prop(int(state.get("scanner", 0)))
+	_show_prop(prop if _perform <= 0.25 and _swim <= 0.5 else "")
+	tool = tool and _prop != null
+	if tool != _holding_tool:
+		_holding_tool = tool
+		if _quick <= 0.0:
+			_show_anim_set("pistol" if tool else _wanted_set)
+	# (Its tool held as a pistol is, not empty-handed; without its model,
+	# empty-handed.)
+	var stowed := (bool(state.get("stowed", false)) or int(state.get("scanner", 0)) != 0) and not _holding_tool
 	if stowed != _wants_stowed:
 		_wants_stowed = stowed
 		_restyle()
-	_stow(_perform > 0.25 or _swim > 0.5 or stowed or _acting > 0.25)
+	_stow(_perform > 0.25 or _swim > 0.5 or stowed or _acting > 0.25 or _prop != null)
 
 	# A roll: Battlefront's dive roll in third person; in first person, the
 	# gun dips (the clip would tumble the camera).
@@ -1024,7 +1048,7 @@ func pose(state: Dictionary, delta: float) -> void:
 		_quick -= delta
 		if _quick <= 0.0:
 			_show_weapon(_wanted_weapon)
-			_show_anim_set(_wanted_set)
+			_show_anim_set("pistol" if _holding_tool else _wanted_set)
 	var target := 1.0 if _since_shot < AIM_HOLD or first_person or _anim_set in ["pistol", "melee", "melee_2h"] else 0.0
 	if _style != "":
 		target = 1.0 if first_person else 0.0  # Galaxies' clips: the ready stance's arms in first person only
@@ -1474,15 +1498,7 @@ func _show_instrument(id: String) -> void:
 	var info := instrument_of(id)
 	if str(info[0]) == "":
 		return
-	var full := "res://imported_assets/" + str(info[0])
-	if not _weapon_models.has(full):
-		_weapon_models[full] = null
-		if FileAccess.file_exists(full):
-			var document := GLTFDocument.new()
-			var state := GLTFState.new()
-			if document.append_from_file(ProjectSettings.globalize_path(full), state) == OK:
-				_weapon_models[full] = document.generate_scene(state)
-	var template: Node3D = _weapon_models[full]
+	var template := _model_template("res://imported_assets/" + str(info[0]))
 	var parent: Node3D = model if bool(info[2]) else _hold_point()
 	if template == null or parent == null:
 		return
@@ -1490,6 +1506,95 @@ func _show_instrument(id: String) -> void:
 	parent.add_child(_instrument)
 	if not bool(info[2]):
 		_instrument.transform.basis = HELD_TURNS.get(str(info[1]), HELD_TURNS["sax"])
+
+
+# A glTF model's scene, loaded the first time (null: not exported), kept to
+# duplicate.
+func _model_template(full: String) -> Node3D:
+	if not _weapon_models.has(full):
+		_weapon_models[full] = null
+		if FileAccess.file_exists(full):
+			var document := GLTFDocument.new()
+			var state := GLTFState.new()
+			if document.append_from_file(ProjectSettings.globalize_path(full), state) == OK:
+				_weapon_models[full] = document.generate_scene(state)
+	return _weapon_models[full]
+
+
+# The held props (held_props.ini): Id -> {"path", "turn": Basis, "bone", "scanner", "clip"}.
+static var _props := {}
+
+
+static func props() -> Dictionary:
+	if _props.is_empty():
+		var current := {}
+		for raw: String in FileAccess.get_file_as_string(PROPS_PATH).split("\n"):
+			var line := raw.strip_edges()
+			if line == "[prop]":
+				current = {}
+			elif line.contains("=") and not line.begins_with(";"):
+				var key := line.get_slice("=", 0).strip_edges()
+				var value := line.get_slice("=", 1).strip_edges()
+				if key == "Id":
+					current["path"] = "res://imported_assets/props/%s/%s.gltf" % [value, value]
+					current["turn"] = Basis()
+					current["bone"] = "hold_r"
+					_props[value] = current
+				elif key == "Scanner":
+					current["scanner"] = value
+				elif key == "Clip":
+					current["clip"] = value
+				elif key == "Hand":
+					current["bone"] = "hold_l" if value == "left" else "hold_r"
+				elif key == "Turn":
+					var d := value.split_floats(" ", false)
+					if d.size() == 3:
+						current["turn"] = Basis.from_euler(Vector3(deg_to_rad(d[0]), deg_to_rad(d[1]),
+								deg_to_rad(d[2])))
+	return _props
+
+
+# The prop held for the scanner's state (0: away; else 1 + its mode,
+# MultiScanner.MODES): the survey tool for that mode ("" if none).
+static func scanner_prop(scanner: int) -> String:
+	if scanner <= 0 or scanner > MultiScanner.MODES.size():
+		return ""
+	var mode: String = MultiScanner.MODES[scanner - 1]
+	var all := props()
+	for id: String in all:
+		if str((all[id] as Dictionary).get("scanner", "")) == mode:
+			return id
+	return ""
+
+
+# The prop held while a Galaxies clip plays ("" if none holds one).
+static func clip_prop(clip: String) -> String:
+	var all := props()
+	for id: String in all:
+		if clip != "" and str((all[id] as Dictionary).get("clip", "")) == clip:
+			return id
+	return ""
+
+
+# Shows a held prop (held_props.ini's Id; "" puts it away) on its hand's
+# hold point (the right's, as an instrument is held, or the left's).
+func _show_prop(id: String) -> void:
+	if id == _prop_id:
+		return
+	_prop_id = id
+	if _prop != null:
+		_prop.queue_free()
+		_prop = null
+	var info: Dictionary = props().get(id, {})
+	if info.is_empty():
+		return
+	var template := _model_template(str(info["path"]))
+	var hold := _hold_point(str(info["bone"]))
+	if template == null or hold == null:
+		return
+	_prop = template.duplicate() as Node3D
+	hold.add_child(_prop)
+	_prop.transform.basis = info["turn"]
 
 
 # The model's own weapon: the mesh on its right hand's hold point.
@@ -1502,18 +1607,18 @@ func _baked_weapon() -> Node3D:
 	return null
 
 
-# The right hand's hold point: its attachment (the import makes one only
-# where something hangs on the bone), or one made on the skeleton's hold_r;
-# null if the skeleton has none.
-func _hold_point() -> Node3D:
+# The right hand's hold point (or `bone`'s: hold_l, the left's): its
+# attachment (the import makes one only where something hangs on the bone),
+# or one made on the skeleton's bone; null if the skeleton has none.
+func _hold_point(bone: String = "hold_r") -> Node3D:
 	for attachment: Node in model.find_children("*", "BoneAttachment3D", true, false):
-		if (attachment as BoneAttachment3D).bone_name == "hold_r":
+		if (attachment as BoneAttachment3D).bone_name == bone:
 			return attachment as Node3D
 	for skeleton: Node in model.find_children("*", "Skeleton3D", true, false):
-		if (skeleton as Skeleton3D).find_bone("hold_r") >= 0:
+		if (skeleton as Skeleton3D).find_bone(bone) >= 0:
 			var attachment := BoneAttachment3D.new()
-			attachment.name = "hold_r"
-			attachment.bone_name = "hold_r"
+			attachment.name = bone
+			attachment.bone_name = bone
 			skeleton.add_child(attachment)
 			return attachment
 	return null

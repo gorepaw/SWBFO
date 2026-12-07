@@ -389,6 +389,12 @@ def required_paths():
                     continue
                 for g in (["m", "f"] if "{g}" in model else [""]):
                     need(os.path.join(OUT, model.strip().replace("{g}", g)), "%s:%d" % (f, n))
+    # Held props (the scanner's survey tools, a datapad): export-items'.
+    props = os.path.join("game", "items", "held_props.ini")
+    for n, ln in enumerate(open(props, encoding="utf-8", errors="replace"), 1):
+        m = re.match(r"^Id\s*=\s*(\S+)", ln)
+        if m:
+            need(os.path.join(OUT, "props", m.group(1), m.group(1) + ".gltf"), "%s:%d" % (props, n))
     for f in glob.glob(os.path.join("game", "battlefields", "*.ini")):
         for ln in open(f, encoding="utf-8", errors="replace"):
             m = re.match(r"^;\s*for (.+?)\.\s*(A spawn|$)", ln)
@@ -485,7 +491,8 @@ EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-vehicle": 5, "bf2tool export-ef
                    "swgtool export-vehicles": 2, "swgtool export-people": 2, "swgtool export-flora": 2}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini"),
-                                     os.path.join("game", "items", "instruments.ini")]}
+                                     os.path.join("game", "items", "instruments.ini"),
+                                     os.path.join("game", "items", "held_props.ini")]}
 
 
 def step_key(argv, copy):

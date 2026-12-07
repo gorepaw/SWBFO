@@ -38,6 +38,7 @@ Where its commands come from, so a new asset is added by recording it, not by re
 | Soldiers' kits | the battlefield files' `Loadout = ../imported_assets/loadouts/<side>_<class>.ini` |
 | Battlefront's character models (the bodysuits) | the catalog's `Model = characters/<name>/...` (a model or a soldier class; its side file by its prefix, natives' by their planet's: `tat_` in `des`, `gen_` in `geo`, `hot_` in `snw`, `nab_` in `gun`) |
 | Weapons, armor, clothing | the catalog's `Template =` (`swgtool export-items`) |
+| Held props (survey tools, datapad) | `game/items/held_props.ini` (`swgtool export-items`) |
 | Planets, towns, people | `game/hubs/galaxy.ini` (`Bake`, `Hub`) and each hub's `[hub]` and `Town =` files |
 | Species, stormtrooper, natives, HUD, audio, effects | `rebuild_imported_assets.py` itself (the clip lists and armor pieces the client uses) |
 

@@ -94,6 +94,7 @@ public:
         bool block = false;      // melee block / timed parry
         bool aim = false;        // aimed down the sights (zoomed in)
         bool stowed = false;     // weapon put away (see MoveInput::stowed)
+        int scanner = 0;         // the resource scanner in hand: 0 away, else 1 + its mode (MoveInput::scanner)
         int weapon = 0;
     };
     void set_input(const Controls& controls);

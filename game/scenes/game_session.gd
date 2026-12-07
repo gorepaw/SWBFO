@@ -783,7 +783,8 @@ func _input(event: InputEvent) -> void:
 		_capture_mouse(not _hub_ui.toggle_professions(_client))
 	elif event.is_action_pressed("scanner") and not event.is_echo() and _hub_ui != null \
 			and _client.get_match().is_empty() and not _client.get_recruiters().is_empty():
-		_hub_ui.toggle_scanner()
+		if _hub_ui.toggle_scanner():
+			_zoom_step = 0  # (out in the hand instead of the weapon)
 	elif _hub_ui != null and _hub_ui.is_scanner_active() and event is InputEventMouseButton and event.pressed \
 			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		_hub_ui.cycle_scanner(-1 if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else 1)
@@ -816,7 +817,7 @@ func _input(event: InputEvent) -> void:
 		_pitch = clampf(_pitch, -1.2, 0.6)
 	elif event.is_action_pressed("stow_weapon") and not event.is_echo():
 		_toggle_stowed()
-	elif event.is_action_pressed("zoom") and not event.is_echo() and not _stowed:
+	elif event.is_action_pressed("zoom") and not event.is_echo() and not _stowed and _scanner_code() == 0:
 		var steps := _zoom_steps()
 		_zoom_step = 0 if steps.is_empty() else (_zoom_step + 1) % (steps.size() + 1)
 		_zoom_weapon = _weapon
@@ -841,16 +842,33 @@ func _toggle_stowed() -> void:
 	var own: Dictionary = _client.get_presented()
 	if not bool(own.get("alive", false)) or int(own.get("vehicle", -1)) >= 0:
 		return
+	# The scanner in hand: put away, and the weapon drawn.
+	if _scanner_code() != 0:
+		_hub_ui.toggle_scanner()
+		_stowed = false
+		_play_stow_sound()
+		return
 	_stowed = not _stowed
 	_zoom_step = 0
 	_play_stow_sound()
 
 
-# A weapon picked (its key) comes out if it was stowed.
+# A weapon picked (its key) comes out if it was stowed, or in place of the
+# scanner.
 func _draw_weapon() -> void:
-	if _stowed:
+	if _scanner_code() != 0:
+		_hub_ui.toggle_scanner()
 		_stowed = false
 		_play_stow_sound()
+	elif _stowed:
+		_stowed = false
+		_play_stow_sound()
+
+
+# The resource scanner as the input sends it: 0 away, else 1 + its mode (in
+# the hand instead of the weapon, which fires nothing meanwhile).
+func _scanner_code() -> int:
+	return _hub_ui.scanner_code() if _hub_ui != null else 0
 
 
 # The held weapons, as the server has them; when they change (a loadout
@@ -1037,12 +1055,15 @@ func _controls() -> Dictionary:
 	if _client != null and not bool(_client.get_presented().get("alive", true)):
 		_stowed = false  # back drawn at the next spawn
 	if not _mouse_captured:
-		return {"yaw": _yaw, "weapon": _weapon, "stowed": _stowed}
+		return {"yaw": _yaw, "weapon": _weapon, "stowed": _stowed, "scanner": _scanner_code()}
 	var forward := Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 	var right := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
 	var aim := _aim()
 	var can_fire := _fire_lockout <= 0.0 and not _wait_fire_release and not _battle_ui.aiming_at_peaceful()
-	if _stowed and Input.is_action_just_pressed("fire") and _hub_ui != null:
+	if _scanner_code() != 0 and Input.is_action_just_pressed("fire"):
+		var key := Settings.binding_name(_settings.bindings["scanner"]) if _settings.bindings.has("scanner") else "G"
+		_hub_ui.show_local_notice("Scanner in hand: press %s to put it away and draw your weapon." % key)
+	elif _stowed and Input.is_action_just_pressed("fire") and _hub_ui != null:
 		var key := Settings.binding_name(_settings.bindings["stow_weapon"]) if _settings.bindings.has("stow_weapon") else "B"
 		_hub_ui.show_local_notice("Weapon stowed: press %s to draw it." % key)
 	var is_melee := _weapon < _weapons.size() and str((_weapons[_weapon] as Dictionary).get("projectile", "")) == "melee"
@@ -1056,6 +1077,7 @@ func _controls() -> Dictionary:
 			"block": blocking,
 			"aim": _zoom_step > 0,  # aimed down the sights (a perk's condition: Spotter)
 			"stowed": _stowed,
+			"scanner": _scanner_code(),
 			"weapon": _weapon}
 
 
