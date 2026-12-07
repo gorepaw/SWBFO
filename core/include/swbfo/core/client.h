@@ -292,9 +292,10 @@ public:
                     std::vector<uint64_t> enhancement_item_ids, int exp_quality_pct, int batch_count, int mark = -1);
     // Dyes an owned piece ("index_color_1=5&..."; "" takes the dye out).
     void dye_item(uint64_t item_id, const std::string& dye);
+    // (`mark`: its Mk, -1 for the highest the crafter may make.)
     void save_recipe_preset(const std::string& name, const std::string& schematic_id,
                             std::vector<std::string> resource_ids, std::vector<std::string> enhancement_defs,
-                            int exp_quality_pct);
+                            int exp_quality_pct, int mark = -1);
     void delete_recipe_preset(const std::string& name);
     void talk_to(uint32_t npc_entity);
     // Uses one of a quest's objects (net::QuestObject::index).

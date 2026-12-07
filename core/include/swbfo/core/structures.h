@@ -144,6 +144,19 @@ struct InstallationState {
     friend bool operator==(const InstallationState&, const InstallationState&) = default;
 };
 
+// What a factory made, waiting in its output hopper to be collected (and
+// the module items it holds for its run).
+struct FactoryOutput {
+    std::string item;  // an ItemDef id
+    int grade = 1;     // ItemGrade
+    int mark = 0;
+    int quantity = 1;  // each one's stack
+    std::string json;
+    int count = 0;     // how many
+
+    friend bool operator==(const FactoryOutput&, const FactoryOutput&) = default;
+};
+
 // A factory's run (docs/HOUSING.md, Part 4, H7): one of its owner's Recipe
 // Presets, worked out at loading with their crafting then (level, perks,
 // the factory's grade as a station's), made `count` times from what's in
@@ -161,6 +174,11 @@ struct FactoryRun {
     ExperimentOdds odds;    // its grade odds
     double extra = 0;       // a crafting perk's chance a craft makes its copies twice
     std::vector<MaterialStack> materials;  // what a craft takes from its input hopper
+    // The modules a craft takes (ItemDef ids, one each; a def twice, two),
+    // and the module items it holds for them, from its owner's inventory
+    // (FactoryOutput's fields: item, grade, json, count).
+    std::vector<std::string> modules;
+    std::vector<FactoryOutput> module_stock;
     std::string json;       // its items' json
     std::string json_top;   // an Exceptional one's ("": json)
     double progress = 0;    // the next craft's part done (0..1)
@@ -168,17 +186,6 @@ struct FactoryRun {
     friend bool operator==(const FactoryRun&, const FactoryRun&) = default;
 };
 
-// What a factory made, waiting in its output hopper to be collected.
-struct FactoryOutput {
-    std::string item;  // an ItemDef id
-    int grade = 1;     // ItemGrade
-    int mark = 0;
-    int quantity = 1;  // each one's stack
-    std::string json;
-    int count = 0;     // how many
-
-    friend bool operator==(const FactoryOutput&, const FactoryOutput&) = default;
-};
 
 // A structure standing on a planet.
 struct PlacedStructure {
@@ -404,10 +411,12 @@ inline constexpr int max_factory_count = 1000;  // crafts one run asks for, at m
 double factory_rate(const StructureType& type, const PlacedStructure& s);  // crafts an hour
 int factory_capacity(const StructureType& type, int grade);
 int factory_output_count(const PlacedStructure& s);
-// Whether its input hopper holds one craft's materials.
+// Whether its input hopper holds one craft's materials (and modules).
 bool factory_supplied(const PlacedStructure& s);
-// Crafts its input hopper holds the materials for.
+// Crafts its input hopper holds the materials and modules for.
 int factory_supplied_crafts(const PlacedStructure& s);
+// The module items of a def it holds.
+int factory_module_count(const FactoryRun& run, std::string_view item);
 // A 0..1 roll for its `made`th craft (`salt`: which roll), the same every
 // time it's worked out.
 double factory_roll(uint64_t structure, int made, int salt);
@@ -420,8 +429,8 @@ double factory_roll(uint64_t structure, int made, int salt);
 // while its materials are short or its output hopper is full.
 void run_factory(PlacedStructure& s, const StructureType& type, double maintenance, int64_t now);
 // Why a factory isn't working, or "": "Building", "Condemned", "Nothing
-// loaded", "Run done", "Stopped", "Output hopper full", "Out of
-// materials", "Out of maintenance".
+// loaded", "Run done", "Stopped", "Output hopper full", "Out of modules",
+// "Out of materials", "Out of maintenance".
 std::string factory_status(const PlacedStructure& s, const StructureType& type, double maintenance);
 // A run and an output hopper as text, for a store (and back; malformed
 // lines are skipped).

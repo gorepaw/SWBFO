@@ -742,7 +742,8 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         if (!owner) return refuse("Only its owner may take it back to its deed.");
         if (s.state == StructureState::condemned) return refuse("It's condemned: pay its repairs first.");
         if (!structure_items(s.id).empty()) return refuse("Pick up its decor and empty its storage first.");
-        if (t.kind == StructureKind::factory && (!s.output.empty() || hopper_total(s.installation) >= 1.0)) {
+        if (t.kind == StructureKind::factory &&
+            (!s.output.empty() || hopper_total(s.installation) >= 1.0 || !s.factory.module_stock.empty())) {
             return refuse("Collect its output and unload it first.");
         }
         if (hopper_total(s.installation) >= 1.0) return refuse("Collect what's in its hopper first.");

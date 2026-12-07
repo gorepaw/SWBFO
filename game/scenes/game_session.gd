@@ -2904,8 +2904,8 @@ func _setup_scene() -> void:
 	_hub_ui.craft_requested.connect(func(sid: String, rids: PackedStringArray, eids: PackedInt64Array, qpct: int, cnt: int, mark: int) -> void:
 		_client.craft_item(sid, rids, eids, qpct, cnt, mark))
 	_hub_ui.dye_requested.connect(func(iid: int, dye: String) -> void: _client.dye_item(iid, dye))
-	_hub_ui.preset_saved.connect(func(pname: String, sid: String, rids: PackedStringArray, edefs: PackedStringArray, qpct: int) -> void:
-		_client.save_recipe_preset(pname, sid, rids, edefs, qpct))
+	_hub_ui.preset_saved.connect(func(pname: String, sid: String, rids: PackedStringArray, edefs: PackedStringArray, qpct: int, mark: int) -> void:
+		_client.save_recipe_preset(pname, sid, rids, edefs, qpct, mark))
 	_hub_ui.preset_deleted.connect(func(pname: String) -> void: _client.delete_recipe_preset(pname))
 	_hub_ui.item_salvaged.connect(func(iid: int) -> void: _client.salvage_item(iid))
 	_hub_ui.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:

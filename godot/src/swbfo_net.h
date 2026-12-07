@@ -348,7 +348,8 @@ public:
     void dye_item(int64_t item_id, const godot::String& dye);
     void save_recipe_preset(const godot::String& name, const godot::String& schematic_id,
                             const godot::PackedStringArray& resource_ids,
-                            const godot::PackedStringArray& enhancement_defs, int64_t exp_quality_pct);
+                            const godot::PackedStringArray& enhancement_defs, int64_t exp_quality_pct,
+                            int64_t mark = -1);  // (`mark`: its Mk, -1 for the highest)
     void delete_recipe_preset(const godot::String& name);
     void talk_to(int64_t npc_entity);
     void use_quest_object(const godot::String& quest_id, int64_t index);

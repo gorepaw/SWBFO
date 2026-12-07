@@ -379,7 +379,7 @@ void GameClient::dye_item(uint64_t item_id, const std::string& dye) {
 
 void GameClient::save_recipe_preset(const std::string& name, const std::string& schematic_id,
                                     std::vector<std::string> resource_ids, std::vector<std::string> enhancement_defs,
-                                    int exp_quality_pct) {
+                                    int exp_quality_pct, int mark) {
     if (status_ == Status::connected && !name.empty() && !schematic_id.empty()) {
         net::CraftRequest req;
         req.action = net::CraftRequest::save_preset;
@@ -388,6 +388,7 @@ void GameClient::save_recipe_preset(const std::string& name, const std::string& 
         req.resource_ids = std::move(resource_ids);
         req.enhancement_defs = std::move(enhancement_defs);
         req.exp_quality_pct = uint8_t(std::clamp(exp_quality_pct, 0, 100));
+        req.mark = mark < 0 ? net::CraftRequest::top_mark : uint8_t(std::min(mark, 254));
         link_.send(config_.server, net::encode(req));
     }
 }

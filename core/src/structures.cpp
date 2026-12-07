@@ -612,6 +612,14 @@ int factory_output_count(const PlacedStructure& s) {
     return n;
 }
 
+int factory_module_count(const FactoryRun& run, std::string_view item) {
+    int n = 0;
+    for (const FactoryOutput& m : run.module_stock) {
+        if (m.item == item) n += m.count;
+    }
+    return n;
+}
+
 int factory_supplied_crafts(const PlacedStructure& s) {
     const FactoryRun& run = s.factory;
     if (run.schematic.empty()) return 0;
@@ -619,6 +627,10 @@ int factory_supplied_crafts(const PlacedStructure& s) {
     for (const MaterialStack& m : run.materials) {
         if (m.amount <= 0) continue;
         crafts = std::min(crafts, int(std::floor(hopper_amount(s.installation, m.resource_id) / double(m.amount) + 1e-9)));
+    }
+    for (const std::string& def : run.modules) {
+        const int each = int(std::count(run.modules.begin(), run.modules.end(), def));
+        crafts = std::min(crafts, factory_module_count(run, def) / each);
     }
     return std::max(0, crafts);
 }
@@ -643,6 +655,11 @@ bool factory_craft(PlacedStructure& s, const StructureType& type) {
     if (run.made >= run.count || !factory_supplied(s)) return false;
     if (factory_output_count(s) + run.copies > factory_capacity(type, s.grade)) return false;
     for (const MaterialStack& m : run.materials) hopper_add(s.installation, m.resource_id, -double(m.amount));
+    for (const std::string& def : run.modules) {
+        const auto it = std::find_if(run.module_stock.begin(), run.module_stock.end(),
+                                     [&](const FactoryOutput& m) { return m.item == def && m.count > 0; });
+        if (it != run.module_stock.end() && --it->count <= 0) run.module_stock.erase(it);
+    }
     ItemGrade grade = ItemGrade::standard;
     if (run.graded) {
         CraftPreview preview;
@@ -713,7 +730,13 @@ std::string factory_status(const PlacedStructure& s, const StructureType& type, 
     if (run.made >= run.count) return "Run done";
     if (!s.installation.running) return "Stopped";
     if (factory_output_count(s) + run.copies > factory_capacity(type, s.grade)) return "Output hopper full";
-    if (!factory_supplied(s)) return "Out of materials";
+    if (!factory_supplied(s)) {
+        for (const std::string& def : run.modules) {
+            const int each = int(std::count(run.modules.begin(), run.modules.end(), def));
+            if (factory_module_count(run, def) < each) return "Out of modules";
+        }
+        return "Out of materials";
+    }
     if (s.owner != 0 && maintenance > 0 && s.pool <= 0) return "Out of maintenance";
     return {};
 }
@@ -782,6 +805,10 @@ std::string factory_run_text(const FactoryRun& r) {
     for (const MaterialStack& m : r.materials) {
         put("material", std::format("{}\t{}", flat(m.resource_id), m.amount), true);
     }
+    for (const std::string& m : r.modules) put("module", m);
+    for (const FactoryOutput& m : r.module_stock) {
+        if (m.count > 0) put("stock", std::format("{}\t{}\t{}\t{}", flat(m.item), m.grade, m.count, flat(m.json)), true);
+    }
     put("json", r.json);
     put("json_top", r.json_top);
     put("progress", std::format("{}", r.progress));
@@ -808,6 +835,10 @@ FactoryRun parse_factory_run(std::string_view text) {
             r.odds = {number(f[1]), number(f[2]), number(f[3]), number(f[4])};
         } else if (key == "extra") r.extra = number(value);
         else if (key == "material" && f.size() >= 3) r.materials.push_back({value, int64_t(number(f[2]))});
+        else if (key == "module" && !value.empty()) r.modules.push_back(value);
+        else if (key == "stock" && f.size() >= 5 && !value.empty()) {
+            r.module_stock.push_back({value, int(number(f[2])), 0, 1, std::string(f[4]), int(number(f[3]))});
+        }
         else if (key == "json") r.json = value;
         else if (key == "json_top") r.json_top = value;
         else if (key == "progress") r.progress = number(value);

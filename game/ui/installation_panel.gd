@@ -260,6 +260,9 @@ func _paint_factory(s: Object, rect: Rect2, d: Dictionary, page: String, may_col
 			var parts := []
 			for m: Dictionary in d.get("factory_materials", []):
 				parts.append("%d %s" % [int(float(m["amount"])), name_of(str(m["resource"]))])
+			for m: Dictionary in d.get("factory_modules", []):
+				parts.append("%s%s (%d held)" % ["%dx " % int(m["per_craft"]) if int(m["per_craft"]) > 1 else "",
+						item_name(str(m["item"])), int(m["held"])])
 			s.text("gamefont_tiny", s.fit_text("gamefont_tiny", "A craft takes " + ", ".join(parts), w), Vector2(x, y), "Left", s.DIM)
 			y += 18 * u
 			var supplied := int(d.get("factory_supplied", 0))
@@ -293,7 +296,12 @@ func _paint_factory(s: Object, rect: Rect2, d: Dictionary, page: String, may_col
 			var row := Rect2(x, y, w, 24 * u)
 			s.draw_rect(row, Color(0.1, 0.13, 0.18, 0.4))
 			var info: Dictionary = schematic_info.get(str(p["schematic_id"]), {})
-			s.text("gamefont_tiny", s.fit_text("gamefont_tiny", "%s  (%s)" % [str(p["name"]), str(info.get("name", p["schematic_id"]))], w - 130 * u),
+			var mk := int(p.get("mark", -1))
+			var what := str(info.get("name", p["schematic_id"])) + (" Mk " + MARKS[mk] if mk > 0 and mk < MARKS.size() else "")
+			var mods := (p.get("enhancement_defs", PackedStringArray()) as PackedStringArray).size()
+			if mods > 0:
+				what += ", %d module%s" % [mods, "" if mods == 1 else "s"]
+			s.text("gamefont_tiny", s.fit_text("gamefont_tiny", "%s  (%s)" % [str(p["name"]), what], w - 130 * u),
 					Vector2(x + 6 * u, y + 5 * u), "Left", s.TEXT)
 			for k in LOAD_COUNTS.size():
 				var n: int = LOAD_COUNTS[k]

@@ -90,12 +90,16 @@ inline constexpr size_t max_dye_values = 6;
 inline constexpr int64_t dye_cost = 2;
 bool dye_values_ok(std::string_view dye);
 
+inline constexpr uint8_t preset_top_mark = 255;
 struct RecipePreset {
     std::string name;
     std::string schematic_id;
     std::vector<std::string> resource_ids;
     std::vector<std::string> enhancement_defs;
     uint8_t exp_quality_pct = 0;  // its Experimentation Focus
+    // Its Mk (docs/CRAFTING.md, Mk tiers): preset_top_mark for the highest
+    // its crafter may make. A factory's run takes it, and its modules.
+    uint8_t mark = 255;
 
     friend bool operator==(const RecipePreset&, const RecipePreset&) = default;
 };

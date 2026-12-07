@@ -1629,6 +1629,7 @@ struct Encoder {
                 out.put_string(p.enhancement_defs[j]);
             }
             out.put(p.exp_quality_pct);
+            out.put(p.mark);
         }
         out.put(uint16_t(std::min<size_t>(m.blueprints.size(), 65535)));
         for (size_t i = 0; i < m.blueprints.size() && i < 65535; ++i) {
@@ -1966,7 +1967,6 @@ struct Encoder {
                 out.put_string(d.choices[k]);
                 out.put(d.choice_concentration[k]);
             }
-        }
             out.put_string(d.factory_preset);
             out.put_string(d.factory_schematic);
             out.put_string(d.factory_item);
@@ -1982,6 +1982,13 @@ struct Encoder {
                 out.put_string(d.factory_materials[k].resource);
                 out.put(d.factory_materials[k].amount);
             }
+            const size_t modules = std::min(d.factory_modules.size(), max_factory_modules);
+            out.put(uint8_t(modules));
+            for (size_t k = 0; k < modules; ++k) {
+                out.put_string(d.factory_modules[k].item);
+                out.put(d.factory_modules[k].per_craft);
+                out.put(d.factory_modules[k].held);
+            }
             const size_t outputs = std::min(d.output.size(), max_factory_outputs);
             out.put(uint8_t(outputs));
             for (size_t k = 0; k < outputs; ++k) {
@@ -1992,6 +1999,7 @@ struct Encoder {
                 out.put(d.output[k].count);
             }
             out.put(d.output_capacity);
+        }
         out.put(uint8_t(m.at_network));
         const size_t resources = std::min(m.resources.size(), max_resource_active);
         out.put(uint8_t(resources));
@@ -2807,6 +2815,7 @@ Message decode(std::span<const uint8_t> packet) {
             if (ecount > 8) throw PacketError("too many preset enhancements");
             for (size_t j = 0; j < ecount; ++j) p.enhancement_defs.push_back(in.get_string());
             p.exp_quality_pct = in.get<uint8_t>();
+            p.mark = in.get<uint8_t>();
             m.presets.push_back(std::move(p));
         }
         const size_t blueprints = in.get<uint16_t>();
@@ -3196,8 +3205,6 @@ Message decode(std::span<const uint8_t> packet) {
                 d.choices.push_back(in.get_string());
                 d.choice_concentration.push_back(in.get<float>());
             }
-            m.structures.push_back(std::move(d));
-        }
             d.factory_preset = in.get_string();
             d.factory_schematic = in.get_string();
             d.factory_item = in.get_string();
@@ -3215,6 +3222,15 @@ Message decode(std::span<const uint8_t> packet) {
                 h.amount = in.get<float>();
                 d.factory_materials.push_back(std::move(h));
             }
+            const size_t modules = in.get<uint8_t>();
+            if (modules > max_factory_modules) throw PacketError("too many factory modules");
+            for (size_t k = 0; k < modules; ++k) {
+                StructureDetail::Module mod;
+                mod.item = in.get_string();
+                mod.per_craft = in.get<uint8_t>();
+                mod.held = in.get<uint16_t>();
+                d.factory_modules.push_back(std::move(mod));
+            }
             const size_t outputs = in.get<uint8_t>();
             if (outputs > max_factory_outputs) throw PacketError("too many factory outputs");
             for (size_t k = 0; k < outputs; ++k) {
@@ -3227,6 +3243,8 @@ Message decode(std::span<const uint8_t> packet) {
                 d.output.push_back(std::move(o));
             }
             d.output_capacity = in.get<uint16_t>();
+            m.structures.push_back(std::move(d));
+        }
         m.at_network = in.get<uint8_t>() != 0;
         const size_t resources = in.get<uint8_t>();
         if (resources > max_resource_active) throw PacketError("too many resources");

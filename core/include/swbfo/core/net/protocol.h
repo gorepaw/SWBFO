@@ -1091,15 +1091,15 @@ struct StructureRequest {
         stop = 19,
         hopper_add = 20,     // owner and admins: `text` may collect from it
         hopper_remove = 21,
-    };
-    uint64_t structure = 0;
-    uint8_t action = info;
-    std::string text;
         // H7, factories (docs/HOUSING.md, Part 4). Collect takes its output
         // hopper's items (`text`: an item id, "" all) into our inventory.
         factory_load = 22,    // the owner: their Recipe Preset `text`, `amount` crafts; its materials from their vault
         factory_fill = 23,    // owner and admins: materials for the rest of its run from our vault
         factory_unload = 24,  // the owner: its run cleared, its input hopper back into their vault
+    };
+    uint64_t structure = 0;
+    uint8_t action = info;
+    std::string text;
     int64_t amount = 0;
 
     friend bool operator==(const StructureRequest&, const StructureRequest&) = default;
@@ -1149,10 +1149,6 @@ struct StructureDetail {
     // concentration there (in StructureReply::resources too).
     std::vector<std::string> choices;
     std::vector<float> choice_concentration;
-
-    friend bool operator==(const StructureDetail&, const StructureDetail&) = default;
-};
-inline constexpr size_t max_hopper_entries = 32;
     // H7: a factory's (`rate` is its crafts an hour, `hopper` its input
     // hopper, `status` and `running` as an installation's).
     std::string factory_preset;     // its run's preset ("": nothing loaded)
@@ -1166,6 +1162,13 @@ inline constexpr size_t max_hopper_entries = 32;
     // Its grade odds: Flawed, Standard, Fine, Exceptional (all 0: ungraded).
     std::array<float, 4> factory_odds{};
     std::vector<Hopper> factory_materials;  // what a craft takes
+    struct Module {
+        std::string item;       // an ItemDef id
+        uint8_t per_craft = 1;  // a craft takes so many
+        uint16_t held = 0;      // it holds so many
+        friend bool operator==(const Module&, const Module&) = default;
+    };
+    std::vector<Module> factory_modules;    // at most max_factory_modules
     struct Output {
         std::string item;
         uint8_t grade = 1;
@@ -1176,12 +1179,17 @@ inline constexpr size_t max_hopper_entries = 32;
     };
     std::vector<Output> output;     // its output hopper (collectors only), at most max_factory_outputs
     uint16_t output_capacity = 0;
+
+    friend bool operator==(const StructureDetail&, const StructureDetail&) = default;
+};
+inline constexpr size_t max_hopper_entries = 32;
 inline constexpr size_t max_structure_choices = 8;
+inline constexpr size_t max_factory_outputs = 16;
+inline constexpr size_t max_factory_modules = 4;
 
 // Server -> client: a StructureRequest's answer: what was done (or why not),
 // and the structures it's about (one, or all ours for `mine`).
 struct StructureReply {
-inline constexpr size_t max_factory_outputs = 16;
     uint32_t serial = 0;  // goes up with each reply
     bool ok = false;
     std::string message;

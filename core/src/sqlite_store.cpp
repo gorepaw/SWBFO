@@ -307,6 +307,16 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
                                      ", this build reads version " + std::to_string(schema_version));
         }
 
+        // A Recipe Preset's Mk (H7), added where it isn't yet: no schema
+        // version for it (the highest, 255, for presets saved before).
+        {
+            sqlite3_stmt* has_mark =
+                prepare(db_, "SELECT 1 FROM pragma_table_info('recipe_presets') WHERE name = 'mark'");
+            const bool had = sqlite3_step(has_mark) == SQLITE_ROW;
+            sqlite3_finalize(has_mark);
+            if (!had) exec("ALTER TABLE recipe_presets ADD COLUMN mark INTEGER NOT NULL DEFAULT 255");
+        }
+
         // Small per-character facts (CharacterStore::get_extra); a table of their own, outside
         // the versioned ones, so it exists in a database of any version.
         exec("CREATE TABLE IF NOT EXISTS character_extras ("
@@ -517,12 +527,13 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
         list_materials_ = prepare(db_, "SELECT resource_id, amount FROM material_vault WHERE owner_id = ? ORDER BY rowid ASC");
         insert_material_ = prepare(db_, "INSERT INTO material_vault (owner_id, resource_id, amount) VALUES (?, ?, ?)");
         remove_materials_by_owner_ = prepare(db_, "DELETE FROM material_vault WHERE owner_id = ?");
-        list_presets_ = prepare(db_, "SELECT name, schematic_id, resource_ids, enhancement_defs, exp_quality_pct FROM recipe_presets WHERE owner_id = ? ORDER BY rowid ASC");
-        save_preset_ = prepare(db_, "INSERT INTO recipe_presets (owner_id, name, schematic_id, resource_ids, enhancement_defs, exp_quality_pct) "
-                                    "VALUES (?, ?, ?, ?, ?, ?) "
+        list_presets_ = prepare(db_, "SELECT name, schematic_id, resource_ids, enhancement_defs, exp_quality_pct, mark FROM recipe_presets WHERE owner_id = ? ORDER BY rowid ASC");
+        save_preset_ = prepare(db_, "INSERT INTO recipe_presets (owner_id, name, schematic_id, resource_ids, enhancement_defs, exp_quality_pct, mark) "
+                                    "VALUES (?, ?, ?, ?, ?, ?, ?) "
                                     "ON CONFLICT(owner_id, name) DO UPDATE SET "
                                     "schematic_id = excluded.schematic_id, resource_ids = excluded.resource_ids, "
-                                    "enhancement_defs = excluded.enhancement_defs, exp_quality_pct = excluded.exp_quality_pct");
+                                    "enhancement_defs = excluded.enhancement_defs, exp_quality_pct = excluded.exp_quality_pct, "
+                                    "mark = excluded.mark");
         delete_preset_ = prepare(db_, "DELETE FROM recipe_presets WHERE owner_id = ? AND name = ?");
         remove_presets_by_owner_ = prepare(db_, "DELETE FROM recipe_presets WHERE owner_id = ?");
         list_reputation_ = prepare(db_, "SELECT faction_id, reputation FROM faction_reputation WHERE owner_id = ?");
@@ -1068,6 +1079,7 @@ std::vector<RecipePreset> SqliteCharacterStore::list_presets(PersistentId owner_
         p.resource_ids = split_csv(rids);
         p.enhancement_defs = split_csv(edefs);
         p.exp_quality_pct = uint8_t(std::clamp(sqlite3_column_int(list_presets_, 4), 0, 100));
+        p.mark = uint8_t(std::clamp(sqlite3_column_int(list_presets_, 5), 0, 255));
         out.push_back(std::move(p));
     }
     return out;
@@ -1083,6 +1095,7 @@ void SqliteCharacterStore::save_preset(PersistentId owner_id, const RecipePreset
     sqlite3_bind_text(save_preset_, 4, rids.c_str(), int(rids.size()), SQLITE_TRANSIENT);
     sqlite3_bind_text(save_preset_, 5, edefs.c_str(), int(edefs.size()), SQLITE_TRANSIENT);
     sqlite3_bind_int(save_preset_, 6, int(preset.exp_quality_pct));
+    sqlite3_bind_int(save_preset_, 7, int(preset.mark));
     if (sqlite3_step(save_preset_) != SQLITE_DONE) fail(db_, "save_preset");
 }
 

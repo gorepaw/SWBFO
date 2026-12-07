@@ -7,7 +7,9 @@
 // (a food one refused; Pell may not), fills and starts it, and four hours by
 // the clock later collects its pistols at an artisan terminal (graded, at
 // her top mark), Pell from its Hopper list; redeeding waits for its output
-// and input; an Architect's Master Planner marks a factory's deed.
+// and input; a preset's Mk and modules (taken from her inventory, one set a
+// craft, back when it's unloaded); an Architect's Master Planner marks a
+// factory's deed. Presets keep their Mk (memory, SQLite, the wire).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -162,6 +164,16 @@ void test_maths() {
     PlacedStructure empty;
     CHECK(factory_status(empty, t, 10) == "Nothing loaded");
 
+    // Modules: one set a craft from what it holds; out of them, it waits.
+    PlacedStructure modded = loaded(10, 10);
+    modded.factory.modules = {"mod_a", "mod_a", "mod_b"};
+    modded.factory.module_stock = {{"mod_a", 1, 0, 1, "{}", 3}, {"mod_a", 2, 0, 1, "{}", 2}, {"mod_b", 1, 0, 1, "{}", 4}};
+    CHECK(factory_supplied_crafts(modded) == 2 && factory_module_count(modded.factory, "mod_a") == 5);
+    modded.installation.harvested_at = modded.accrued_at = t0;
+    run_factory(modded, t, 10, t0 + hour);
+    CHECK(modded.factory.made == 2 && factory_status(modded, t, 10) == "Out of modules");
+    CHECK(factory_module_count(modded.factory, "mod_a") == 1 && factory_module_count(modded.factory, "mod_b") == 2);
+
     // A perk's extra: twice its copies, sometimes.
     PlacedStructure extra = loaded(200, 200);
     extra.factory.extra = 0.25;
@@ -181,6 +193,9 @@ void test_text() {
     r.quantity = 50;
     CHECK(parse_factory_run(factory_run_text(r)) == r);
     CHECK(factory_run_text(FactoryRun{}).empty() && parse_factory_run("") == FactoryRun{});
+    r.modules = {"mod_a", "mod_a", "mod_b"};
+    r.module_stock = {{"mod_a", 2, 0, 1, "{\"x\":\"1\"}", 3}, {"mod_b", 1, 0, 1, "{}", 1}};
+    CHECK(parse_factory_run(factory_run_text(r)) == r);
     r.preset = "Tab\there";
     CHECK(parse_factory_run(factory_run_text(r)).preset == "Tab here");
     const std::vector<FactoryOutput> out = {{"pistol", 3, 2, 1, "{\"mods\":\"a,b\"}", 4}, {"ammo", 1, 0, 50, "{}", 2}};
@@ -205,14 +220,31 @@ void check_store(StructureStore& store) {
     CHECK(store.remove_structure(made.placed.id) && store.list_structures("Naboo").empty());
 }
 
+void check_presets(CharacterStore& store) {
+    const CharacterRecord who = store.create("Smith", {0, 0, 0}, 0);
+    RecipePreset p{"Mk III pistols", "sch_pistol", {"ore", "gas"}, {"mod_a"}, 40, 3};
+    store.save_preset(who.id, p);
+    RecipePreset top{"Best", "sch_pistol", {"ore"}, {}, 0};
+    store.save_preset(who.id, top);
+    const std::vector<RecipePreset> back = store.list_presets(who.id);
+    CHECK(back.size() == 2 && back[0] == p && back[1].mark == preset_top_mark);
+}
+
 void test_store() {
     MemoryCharacterStore memory;
     check_store(*memory.structures());
+    check_presets(memory);
     const std::filesystem::path db = std::filesystem::temp_directory_path() / "swbfo_factory_test.db";
     std::filesystem::remove(db);
     {
         SqliteCharacterStore sqlite(db);
         check_store(*sqlite.structures());
+        check_presets(sqlite);
+    }
+    {
+        SqliteCharacterStore again(db);  // (its Mk column there already)
+        const auto smith = again.find_by_name("Smith");
+        CHECK(smith && again.list_presets(smith->id).size() == 2 && again.list_presets(smith->id)[0].mark == 3);
     }
     std::filesystem::remove(db);
 }
@@ -236,6 +268,7 @@ void test_wire() {
     d.factory_progress = 0.5f;
     d.factory_odds = {0.1f, 0.5f, 0.3f, 0.1f};
     d.factory_materials = {{"ore", 4}, {"gas", 2}};
+    d.factory_modules = {{"mod_a", 2, 7}, {"mod_b", 1, 3}};
     d.output = {{"pistol", 3, 4, 1, 2}, {"ammo", 1, 0, 50, 6}};
     d.output_capacity = 65;
     d.hopper = {{"ore", 16}};
@@ -243,6 +276,9 @@ void test_wire() {
     CHECK(std::get<net::StructureReply>(net::decode(net::encode(m))) == m);
     const net::StructureRequest q{9, net::StructureRequest::factory_load, "Pistols", 20};
     CHECK(std::get<net::StructureRequest>(net::decode(net::encode(q))) == q);
+    net::CraftingSync sync;
+    sync.presets = {{"Mk III", "sch_pistol", {"ore"}, {"mod_a"}, 20, 3}, {"Top", "sch_pistol", {}, {}, 0}};
+    CHECK(std::get<net::CraftingSync>(net::decode(net::encode(sync))).presets == sync.presets);
 }
 
 void test_session() {
@@ -287,6 +323,18 @@ void test_session() {
     for (const ResourceDef& r : crafting.resources()) stocked.push_back({r.id, 100000});
     store.save_materials(wex.id, stocked);
     const ItemInstance deed = store.grant_item({0, wex.id, "deed_factory_weapon"});
+    // A module for her pistols, three of them.
+    const ItemDef* pistol_def = catalog.find(pistol->output_item);
+    const ItemDef* module = nullptr;
+    for (const ItemDef& def : catalog.all()) {
+        if (module == nullptr && pistol_def != nullptr && def.kind == ItemKind::enhancement && !def.module_for.empty() &&
+            module_fits(def, *pistol_def)) {
+            module = &def;
+        }
+    }
+    CHECK(module != nullptr && pistol->enhancement_slots >= 1);
+    if (module == nullptr) return;
+    for (int i = 0; i < 3; ++i) store.grant_item({0, wex.id, module->id});
     int64_t clock = 1796169600;
     net::LoopbackHub hub;
     net::LoopbackLink s_link(hub, {1, 1}), c_link(hub, {2, 1}), p_link(hub, {3, 1});
@@ -339,6 +387,8 @@ void test_session() {
     CHECK(reply && reply->ok);
     client.save_recipe_preset("Pistols", pistol->id, crafting.auto_fill(*pistol, stocked, AutoFillMode::best_stat), {}, 40);
     client.save_recipe_preset("Stew", dish->id, crafting.auto_fill(*dish, stocked, AutoFillMode::best_stat), {}, 0);
+    client.save_recipe_preset("Modded", pistol->id, crafting.auto_fill(*pistol, stocked, AutoFillMode::best_stat),
+                              {module->id}, 0, 3);
     run(0.5);
 
     // Nothing loaded: nothing to start; a Chef's dish isn't a weapon factory's; Pell can't load it.
@@ -436,6 +486,42 @@ void test_session() {
     clock += 11;
     run(1.5);
     CHECK(ask(client, A::pay, {}, 1000, id2)->ok);
+    const auto modules_held = [&] {
+        int n = 0;
+        for (const ItemInstance& i : client.items()) n += i.def_id == module->id ? 1 : 0;
+        return n;
+    };
+    // A preset's Mk and modules: Mk III, and its module from her inventory,
+    // one a craft: her three for three of the five; unloaded, back.
+    reply = ask(client, A::factory_load, "Modded", 5, id2);
+    CHECK(reply && reply->ok && !reply->structures.empty());
+    if (!reply || reply->structures.empty()) return;
+    const net::StructureDetail& m = reply->structures[0];
+    CHECK(m.factory_mark == 3 && m.factory_supplied == 3 && m.factory_modules.size() == 1);
+    CHECK(!m.factory_modules.empty() && m.factory_modules[0].item == module->id &&
+          m.factory_modules[0].per_craft == 1 && m.factory_modules[0].held == 3);
+    run(0.5);
+    CHECK(modules_held() == 0);
+    reply = ask(client, A::factory_unload, {}, 0, id2);
+    CHECK(reply && reply->ok);
+    run(0.5);
+    CHECK(modules_held() == 3);
+    // Two made: Mk III, the module in them; one module left with her.
+    CHECK(ask(client, A::factory_load, "Modded", 2, id2)->ok);
+    CHECK(ask(client, A::start, {}, 0, id2)->ok);
+    clock += 3600;
+    reply = ask(client, A::info, {}, 0, id2);
+    CHECK(reply && !reply->structures.empty() && reply->structures[0].factory_made == 2);
+    CHECK(ask(client, A::collect, {}, 0, id2)->ok);
+    run(1.0);
+    int modded = 0;
+    for (const ItemInstance& i : client.items()) {
+        if (i.def_id == pistol->output_item && i.mark == 3) {
+            ++modded;
+            CHECK(item_json_field(i.color_json, "mods") == module->id);
+        }
+    }
+    CHECK(modded == 2 && modules_held() == 1);
     CHECK(ask(client, A::factory_load, "Pistols", 3, id2)->ok);
     CHECK(ask(client, A::start, {}, 0, id2)->ok);
     clock += 3600;

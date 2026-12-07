@@ -1011,8 +1011,6 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
             choices.append(row);
         }
         e["choices"] = choices;
-        structures.append(e);
-    }
         // H7: a factory's (its input hopper is "hopper", its crafts an hour "rate").
         e["factory_preset"] = godot::String::utf8(s.factory_preset.c_str());
         e["factory_schematic"] = godot::String::utf8(s.factory_schematic.c_str());
@@ -1033,6 +1031,15 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
             materials.append(row);
         }
         e["factory_materials"] = materials;
+        godot::Array modules;
+        for (const auto& m : s.factory_modules) {
+            godot::Dictionary row;
+            row["item"] = godot::String::utf8(m.item.c_str());
+            row["per_craft"] = int64_t(m.per_craft);
+            row["held"] = int64_t(m.held);
+            modules.append(row);
+        }
+        e["factory_modules"] = modules;
         godot::Array output;
         for (const auto& o : s.output) {
             godot::Dictionary row;
@@ -1046,6 +1053,8 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
         }
         e["output"] = output;
         e["output_capacity"] = int64_t(s.output_capacity);
+        structures.append(e);
+    }
     d["structures"] = structures;
     d["at_network"] = reply->at_network;
     // The resources named, as get_known_resources has them.
@@ -1803,6 +1812,7 @@ godot::Array SwbfoClient::get_presets() const {
             entry["resource_ids"] = rids;
             entry["enhancement_defs"] = edefs;
             entry["exp_quality_pct"] = int64_t(p.exp_quality_pct);
+            entry["mark"] = p.mark == core::preset_top_mark ? int64_t(-1) : int64_t(p.mark);  // (-1: the highest)
             out.push_back(entry);
         }
     }
@@ -1848,13 +1858,14 @@ void SwbfoClient::dye_item(int64_t item_id, const godot::String& dye) {
 
 void SwbfoClient::save_recipe_preset(const godot::String& name, const godot::String& schematic_id,
                                    const godot::PackedStringArray& resource_ids,
-                                   const godot::PackedStringArray& enhancement_defs, int64_t exp_quality_pct) {
+                                   const godot::PackedStringArray& enhancement_defs, int64_t exp_quality_pct,
+                                   int64_t mark) {
     if (!client()) return;
     std::vector<std::string> rids, edefs;
     for (int i = 0; i < resource_ids.size(); ++i) rids.push_back(to_std(resource_ids[i]));
     for (int i = 0; i < enhancement_defs.size(); ++i) edefs.push_back(to_std(enhancement_defs[i]));
     client()->save_recipe_preset(to_std(name), to_std(schematic_id), std::move(rids), std::move(edefs),
-                                 int(exp_quality_pct));
+                                 int(exp_quality_pct), int(mark));
 }
 
 void SwbfoClient::delete_recipe_preset(const godot::String& name) {
@@ -3042,8 +3053,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("craft_item", "schematic_id", "resource_ids", "enhancement_ids", "exp_quality_pct", "batch_count", "mark"),
                          &SwbfoClient::craft_item, DEFVAL(-1));
     ClassDB::bind_method(D_METHOD("dye_item", "item_id", "dye"), &SwbfoClient::dye_item);
-    ClassDB::bind_method(D_METHOD("save_recipe_preset", "name", "schematic_id", "resource_ids", "enhancement_defs", "exp_quality_pct"),
-                         &SwbfoClient::save_recipe_preset);
+    ClassDB::bind_method(D_METHOD("save_recipe_preset", "name", "schematic_id", "resource_ids", "enhancement_defs", "exp_quality_pct", "mark"),
+                         &SwbfoClient::save_recipe_preset, DEFVAL(-1));
     ClassDB::bind_method(D_METHOD("delete_recipe_preset", "name"), &SwbfoClient::delete_recipe_preset);
     ClassDB::bind_method(D_METHOD("talk_to", "npc_entity"), &SwbfoClient::talk_to);
     ClassDB::bind_method(D_METHOD("use_quest_object", "quest_id", "index"), &SwbfoClient::use_quest_object);

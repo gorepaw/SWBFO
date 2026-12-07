@@ -1,10 +1,11 @@
 // Factories (docs/HOUSING.md, Part 4, H7): a factory runs one of its
-// owner's Recipe Presets, worked out at loading with their crafting then
-// (plan_craft; the factory's grade as a private station's), a craft every
-// 10 minutes at Standard, from its input hopper (filled from the vault)
-// into its output hopper (collected into the inventory, at a Harvester
-// Network terminal or by it). It's worked out lazily with the installations
-// (run_factory). No experience; no modules.
+// owner's Recipe Presets (its Mk and modules too), worked out at loading
+// with their crafting then (plan_craft; the factory's grade as a private
+// station's), a craft every 10 minutes at Standard, from its input hopper
+// (materials from the vault, modules from the inventory) into its output
+// hopper (collected into the inventory, at a Harvester Network terminal or
+// by it). It's worked out lazily with the installations (run_factory). No
+// experience.
 
 #include <algorithm>
 #include <cmath>
@@ -58,6 +59,15 @@ void GameServer::factory_detail(net::StructureDetail& d, const PlacedStructure& 
         if (d.factory_materials.size() >= net::max_hopper_entries) break;
         d.factory_materials.push_back({m.resource_id, float(m.amount)});
     }
+    for (const std::string& def : run.modules) {
+        if (d.factory_modules.size() >= net::max_factory_modules) break;
+        if (std::any_of(d.factory_modules.begin(), d.factory_modules.end(),
+                        [&](const net::StructureDetail::Module& m) { return m.item == def; })) {
+            continue;
+        }
+        d.factory_modules.push_back({def, uint8_t(std::count(run.modules.begin(), run.modules.end(), def)),
+                                     uint16_t(std::clamp(factory_module_count(run, def), 0, 65535))});
+    }
     d.output_capacity = uint16_t(std::clamp(factory_capacity(t, s.grade), 0, 65535));
     if (d.can_collect) {
         for (const HopperStack& h : s.installation.hopper) {
@@ -74,6 +84,11 @@ void GameServer::factory_detail(net::StructureDetail& d, const PlacedStructure& 
 }
 
 bool GameServer::empty_output_to_owner(PlacedStructure& s) {
+    // (The modules it holds go back with its output.)
+    for (FactoryOutput& m : s.factory.module_stock) {
+        if (m.count > 0) s.output.push_back(std::move(m));
+    }
+    s.factory.module_stock.clear();
     if (s.output.empty()) return true;
     if (s.owner == 0 || config_.catalog == nullptr) {
         s.output.clear();
@@ -131,12 +146,25 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
     const bool reached = (&home == this && near_structure(client, s, factory_reach)) || at_network(client);
     const std::string where = "at a Harvester Network terminal (every town's artisan terminals, or one placed in "
                               "a house) or by the factory";
-    // Materials for up to `wanted` more crafts from the client's vault into
-    // its input hopper: the crafts' worth put in.
+    // A def's module items in the client's inventory they may give (not in a loadout).
+    const auto spare_modules = [&](const std::string& def) {
+        std::vector<size_t> out;
+        for (size_t i = 0; i < client.items.size(); ++i) {
+            if (client.items[i].def_id == def && !item_in_any_loadout(client, client.items[i].id)) out.push_back(i);
+        }
+        return out;
+    };
+    // Materials (from the client's vault) and modules (from their
+    // inventory) for up to `wanted` more crafts into it: the crafts' worth
+    // put in.
     const auto fill = [&](int wanted) {
         int n = std::max(0, wanted);
         for (const MaterialStack& m : run.materials) {
             if (m.amount > 0) n = std::min<int>(n, int(material_amount(client.materials, m.resource_id) / m.amount));
+        }
+        for (const std::string& def : run.modules) {
+            const int each = int(std::count(run.modules.begin(), run.modules.end(), def));
+            n = std::min(n, int(spare_modules(def).size()) / each);
         }
         if (n <= 0) return 0;
         for (const MaterialStack& m : run.materials) {
@@ -146,11 +174,54 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
         save_materials(client);
         ++client.crafting_rev;
         client.crafting_sync_tick = 0;
+        std::vector<std::string> taken = run.modules;
+        std::sort(taken.begin(), taken.end());
+        taken.erase(std::unique(taken.begin(), taken.end()), taken.end());
+        bool moved = false;
+        for (const std::string& def : taken) {
+            const int each = int(std::count(run.modules.begin(), run.modules.end(), def));
+            std::vector<size_t> spare = spare_modules(def);
+            std::vector<uint64_t> ids;
+            for (int k = 0; k < each * n && k < int(spare.size()); ++k) {
+                const ItemInstance& inst = client.items[spare[size_t(k)]];
+                const auto it = std::find_if(run.module_stock.begin(), run.module_stock.end(), [&](const FactoryOutput& m) {
+                    return m.item == inst.def_id && m.grade == int(inst.grade) && m.json == inst.color_json;
+                });
+                if (it == run.module_stock.end()) {
+                    run.module_stock.push_back({inst.def_id, int(inst.grade), 0, 1, inst.color_json, 1});
+                } else {
+                    ++it->count;
+                }
+                ids.push_back(inst.id);
+            }
+            for (const uint64_t id : ids) {
+                store_->remove_item(id);
+                std::erase_if(client.items, [&](const ItemInstance& i) { return i.id == id; });
+                moved = true;
+            }
+        }
+        if (moved) {
+            ++client.inventory_rev;
+            client.last_sync_tick = 0;
+        }
         return n;
     };
-    // Its input hopper's whole units into the client's vault.
+    // Its input hopper's whole units into the client's vault, its modules
+    // into their inventory.
     const auto empty_input = [&] {
         int64_t total = 0;
+        for (const FactoryOutput& m : run.module_stock) {
+            for (int k = 0; k < m.count; ++k) {
+                client.items.push_back(
+                    store_->grant_item({0, client.character, m.item, clamp_grade(m.grade), "", m.json, 1}));
+                ++total;
+            }
+        }
+        if (!run.module_stock.empty()) {
+            run.module_stock.clear();
+            ++client.inventory_rev;
+            client.last_sync_tick = 0;
+        }
         for (const HopperStack& h : st.hopper) {
             const int64_t n = int64_t(std::floor(h.amount + 1e-6));
             if (n <= 0) continue;
@@ -219,10 +290,24 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
             return std::format("Learn {} from a trainer first.", def ? def->name : sch->profession);
         }
         std::string why;
-        const std::optional<CraftPlan> plan = plan_craft(client, *sch, preset->resource_ids, net::CraftRequest::top_mark,
-                                                         preset->exp_quality_pct, why);
+        const std::optional<CraftPlan> plan =
+            plan_craft(client, *sch, preset->resource_ids, preset->mark, preset->exp_quality_pct, why);
         if (!plan) return why;
         if (plan->out_def == nullptr) return "It can't make that.";
+        // Its modules, as a hand craft takes them: as many as the schematic
+        // has slots; a module for something else refused.
+        std::vector<std::string> modules;
+        std::string mods;
+        for (const std::string& def_id : preset->enhancement_defs) {
+            if (int(modules.size()) >= sch->enhancement_slots) break;
+            const ItemDef* edef = config_.catalog->find(def_id);
+            if (edef == nullptr || edef->kind != ItemKind::enhancement) continue;
+            if (!edef->module_for.empty()) {
+                if (!module_fits(*edef, *plan->out_def)) return std::format("{} doesn't fit {}.", edef->display_name, sch->name);
+                mods += (mods.empty() ? "" : ",") + edef->id;
+            }
+            modules.push_back(edef->id);
+        }
         // What it had back in the vault first, and the new run.
         const int64_t returned = empty_input();
         FactoryRun next;
@@ -234,22 +319,24 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
         next.copies = std::max(1, plan->copies);
         next.quantity = plan->stacked ? std::max(1, plan->unit_count) : 1;
         next.graded = plan->graded;
-        next.odds = craft_odds(*sch, *plan, preset->resource_ids, 0, station_grade_bonus(s.grade)).odds;
+        next.odds =
+            craft_odds(*sch, *plan, preset->resource_ids, int(modules.size()), station_grade_bonus(s.grade)).odds;
         next.extra = plan->extra_chance;
         for (const auto& [rid, amt] : plan->materials) next.materials.push_back({rid, amt});
-        next.json = craft_json(*plan, "", ItemGrade::standard);
-        next.json_top = craft_json(*plan, "", ItemGrade::exceptional);
+        next.modules = modules;
+        next.json = craft_json(*plan, mods, ItemGrade::standard);
+        next.json_top = craft_json(*plan, mods, ItemGrade::exceptional);
         if (next.json_top == next.json) next.json_top.clear();
         run = std::move(next);
         st.running = false;
         st.harvested_at = home.unix_now();
         const int put = fill(run.count);
-        message = std::format("Loaded {} ({}x {}{}): materials for {} of {} in its input hopper",
-                              run.preset, run.count, item_display_name(*plan->out_def, run.mark),
-                              run.copies > 1 ? std::format(", {} a craft", run.copies) : std::string(), crafts(put),
+        message = std::format("Loaded {} ({}x {}{}): {} for {} of {} in its input hopper", run.preset, run.count,
+                              item_display_name(*plan->out_def, run.mark),
+                              run.copies > 1 ? std::format(", {} a craft", run.copies) : std::string(),
+                              run.modules.empty() ? "materials" : "materials and modules", crafts(put),
                               crafts(run.count));
-        if (returned > 0) message += std::format("; its old materials ({} units) are back in your vault", returned);
-        if (!preset->enhancement_defs.empty()) message += "; factories fit no modules";
+        if (returned > 0) message += "; what it held before is back with you";
         message += ". Start it to begin.";
         return {};
     }
@@ -261,7 +348,8 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
         const int wanted = run.count - run.made - factory_supplied_crafts(s);
         if (wanted <= 0) return "It has the materials for the rest of its run.";
         const int put = fill(wanted);
-        if (put == 0) return "You haven't the materials for a craft.";
+        if (put == 0) return run.modules.empty() ? "You haven't the materials for a craft."
+                                                 : "You haven't the materials and modules for a craft.";
         message = std::format("Materials for {} more in its input hopper ({} of the {} left).", crafts(put),
                               factory_supplied_crafts(s), run.count - run.made);
         return {};
@@ -269,11 +357,13 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
     case A::factory_unload: {
         if (!owner) return "Only its owner unloads it.";
         if (!reached) return "Unload it " + where + ".";
-        if (run.schematic.empty() && st.hopper.empty()) return "Nothing is loaded.";
+        if (run.schematic.empty() && st.hopper.empty() && run.module_stock.empty()) return "Nothing is loaded.";
+        const bool had_modules = !run.module_stock.empty();
         const int64_t returned = empty_input();
         run = {};
         st.running = false;
-        message = returned > 0 ? std::format("Unloaded: {} units back in your Material Vault.", returned)
+        message = returned > 0 ? std::format("Unloaded: its materials back in your Material Vault{}.",
+                                             had_modules ? ", its modules in your inventory" : "")
                                : std::string("Unloaded.");
         return {};
     }

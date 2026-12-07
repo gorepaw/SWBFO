@@ -6,7 +6,7 @@ extends "res://ui/bf2_screen.gd"
 
 signal craft_requested(schematic_id: String, resource_ids: PackedStringArray, enhancement_ids: PackedInt64Array, exp_quality_pct: int, batch_count: int, mark: int)
 signal dye_requested(item_id: int, dye: String)
-signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStringArray, enhancement_defs: PackedStringArray, exp_quality_pct: int)
+signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStringArray, enhancement_defs: PackedStringArray, exp_quality_pct: int, mark: int)
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
 signal inventory_requested  # the vault page's "Inventory & Loadouts" tab
@@ -950,8 +950,13 @@ func _on_click(id: String, _at: Vector2) -> void:
 		var sch := _current_schematic()
 		if not sch.is_empty():
 			var pname := "%s Preset" % str(sch.get("name", "Craft"))
-			preset_saved.emit(pname, str(sch["id"]), PackedStringArray(_slot_resources),
-					PackedStringArray(), _exp_quality_pct)
+			# Its modules (by kind) and Mk too: a factory's run takes them (docs/HOUSING.md, H7).
+			var edefs := PackedStringArray()
+			for eid in _slot_enhancements:
+				for inst: Dictionary in inventory:
+					if int(eid) != 0 and int(inst.get("id", 0)) == int(eid):
+						edefs.append(str(inst.get("def_id", "")))
+			preset_saved.emit(pname, str(sch["id"]), PackedStringArray(_slot_resources), edefs, _exp_quality_pct, _mark)
 	elif id.begins_with("load_preset:"):
 		var pi := int(id.substr(12))
 		if pi >= 0 and pi < presets.size():
@@ -961,6 +966,17 @@ func _on_click(id: String, _at: Vector2) -> void:
 			for i in mini(rids.size(), _slot_resources.size()):
 				_slot_resources[i] = rids[i]
 			_exp_quality_pct = int(pr.get("exp_quality_pct", 0))
+			_mark = int(pr.get("mark", -1))
+			# Its modules: one of each kind it names from what we hold, if we hold it.
+			var used := {}
+			var edefs: PackedStringArray = pr.get("enhancement_defs", PackedStringArray())
+			for ei in mini(edefs.size(), _slot_enhancements.size()):
+				for entry: Dictionary in _enhancement_items():
+					var inst: Dictionary = entry["inst"]
+					if str(inst.get("def_id", "")) == edefs[ei] and not used.has(int(inst["id"])):
+						_slot_enhancements[ei] = int(inst["id"])
+						used[int(inst["id"])] = true
+						break
 	elif id.begins_with("del_preset:"):
 		preset_deleted.emit(id.substr(11))
 	elif id.begins_with("craft:"):

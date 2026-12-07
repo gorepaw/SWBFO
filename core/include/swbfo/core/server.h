@@ -1155,7 +1155,6 @@ private:
     // How long an extraction takes this character (a Surveyor's Quick Extraction: 4 s).
     double extract_time_for(const Client& client) const;
     void handle_craft_request(Client& client, const net::CraftRequest& request);
-    void send_crafting_sync(Client& client);
     // A craft worked out (docs/CRAFTING.md): what one craft of a schematic
     // makes from its materials at a mark and focus, with its crafter's level
     // and crafting perks now. A hand craft's, and a factory's at loading
@@ -1194,6 +1193,7 @@ private:
     CraftPreview craft_odds(const SchematicDef& schematic, const CraftPlan& plan,
                             std::span<const std::string> resources, int modules, double station_bonus) const;
     std::string craft_json(const CraftPlan& plan, const std::string& mods, ItemGrade grade) const;
+    void send_crafting_sync(Client& client);
     // Uses a blueprint (an item that `Teaches`): learns its schematics, keeps
     // them (character_extras "blueprints") and spends the item. False if it
     // isn't one.
@@ -1474,7 +1474,6 @@ private:
                                     const net::StructureRequest& request, std::string& message);
     // Its hopper into its owner's vault, wherever they are (a pack-up).
     bool empty_hopper_to_owner(PlacedStructure& structure);
-    int64_t structures_swept_at_ = 0;  // unix seconds (0: at the first update)
     // Factories (H7, server_factories.cpp): a detail's factory part, a
     // factory's actions (StructureRequest collect, start, stop and
     // factory_load ... factory_unload; as installation_action), and its
@@ -1485,6 +1484,7 @@ private:
     bool empty_output_to_owner(PlacedStructure& structure);
     // Whether a client stands by a structure (its ground, within `reach`), on this planet.
     bool near_structure(const Client& client, const PlacedStructure& s, double reach) const;
+    int64_t structures_swept_at_ = 0;  // unix seconds (0: at the first update)
     uint32_t structure_reply_serial_ = 0;
     std::vector<PlacedStructure> structures_;
     std::vector<PlacementKeepout> keepouts_;

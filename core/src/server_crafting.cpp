@@ -570,6 +570,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         preset.resource_ids = req.resource_ids;
         preset.enhancement_defs = req.enhancement_defs;
         preset.exp_quality_pct = uint8_t(std::clamp<int>(req.exp_quality_pct, 0, 100));
+        preset.mark = req.mark;  // (net::CraftRequest::top_mark is preset_top_mark)
         store_->save_preset(client.character, preset);
         client.presets = store_->list_presets(client.character);
         ++client.crafting_rev;
