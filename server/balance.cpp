@@ -6,9 +6,10 @@
 //                 [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]
 //                 [--modes conquest,ctf,1flag,hunt] [--only <text>]... [--threads <n>]
 //                 [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]
-//                 [--label <text>] [--flag-trace]
+//                 [--label <text>] [--flag-trace] [--space-trace]
 //   swbfo_balance report <file> [--run <id>]... [--min <n>]
 //   swbfo_balance flags [--hub hubs/mos_eisley.ini]
+//   swbfo_balance hangars [--hub hubs/mos_eisley.ini]
 //
 // Run from the game folder, as the server is: its battles are the hub's
 // (--hub: every battlefield it queues, in every mode each offers; --only keeps
@@ -54,6 +55,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <random>
 #include <set>
@@ -67,6 +69,7 @@
 #include <sqlite3.h>
 
 #include "swbfo/core/bot.h"
+#include "swbfo/core/combat.h"
 #include "swbfo/core/bot_roster.h"
 #include "swbfo/core/build_info.h"
 #include "swbfo/core/conquest.h"
@@ -91,9 +94,10 @@ int usage() {
                  "                     [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]\n"
                  "                     [--modes conquest,ctf,1flag,hunt] [--only <text>]... [--threads <n>]\n"
                  "                     [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]\n"
-                 "                     [--label <text>] [--flag-trace]\n"
+                 "                     [--label <text>] [--flag-trace] [--space-trace]\n"
                  "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n"
-                 "       swbfo_balance flags [--hub hubs/mos_eisley.ini]\n";
+                 "       swbfo_balance flags [--hub hubs/mos_eisley.ini]\n"
+                 "       swbfo_balance hangars [--hub hubs/mos_eisley.ini]\n";
     return 2;
 }
 
@@ -217,6 +221,7 @@ struct Outcome {
     uint64_t seed = 0;
     std::vector<Participant> participants;
     std::string flag_trace;  // --flag-trace's line
+    std::string space_trace;  // --space-trace's line
 };
 
 struct Job {
@@ -236,6 +241,7 @@ struct Shared {
     double max_seconds = 3600;
     double max_wall_seconds = 1800;
     bool flag_trace = false;  // --flag-trace: what became of each flag run, on the log
+    bool space_trace = false;  // --space-trace: where a space battle's soldiers are, on the log
 };
 
 // Its worlds, by bake: one per worker, since a battle's server marks what's
@@ -422,6 +428,108 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             last_scores = scores;
         };
 
+        // --space-trace: once a second, each side's soldiers: flying, on foot
+        // in a hangar, on foot anywhere else (boarding), in another seat (a
+        // turret), dead; and its fighters standing empty.
+        struct SpaceTally {
+            double flying = 0, stuck = 0, hangar = 0, aboard = 0, seated = 0, dead = 0, idle_ships = 0;
+            double in_own = 0, landed = 0, gunning = 0;  // of `stuck`: in its own hangar, on the deck, a gunner
+            // Deaths in a ship, by where it was last seen: out of bounds, in
+            // a death region, else (shot down, or flown into something).
+            int ship_deaths = 0, ship_outside = 0, ship_region = 0, foot_deaths = 0;
+            int ship_in_hangar = 0;      // ... last seen still in a hangar
+            double ship_life = 0;        // seconds from boarding, summed over ship_deaths
+            // Of those on foot in a hangar: how far the nearest empty fighter
+            // of their side was, across and up or down (summed, over `waiting`).
+            double waiting = 0, gap_across = 0, gap_up = 0;
+        };
+        std::array<SpaceTally, 2> space_tally{};
+        int space_samples = 0;
+        struct Seen {
+            bool alive = false, in_ship = false;
+            core::Vec3 at{};
+            double boarded = 0;  // when it got into its ship
+        };
+        std::map<uint32_t, Seen> space_seen;  // each soldier, as last sampled
+        const auto trace_space = [&] {
+            const core::Conquest* match = server.match();
+            if (match == nullptr || match->state().phase == core::Phase::ended) return;
+            const auto& classes = field.vehicles;
+            const auto is_flyer = [&](int cls) {
+                return cls >= 0 && size_t(cls) < classes.size() && classes[size_t(cls)].kind == core::VehicleKind::flyer;
+            };
+            ++space_samples;
+            std::vector<core::net::VehicleState> ships;  // empty fighters
+            for (const core::net::VehicleState& v : server.vehicles()) {
+                if (v.alive && v.driver == 0 && is_flyer(int(v.vehicle))) ships.push_back(v);
+            }
+            for (const uint32_t id : server.entities()) {
+                const auto who = server.describe(id);
+                if (!who || (who->team != 0 && who->team != 1)) continue;
+                SpaceTally& t = space_tally[size_t(who->team)];
+                Seen& seen = space_seen[id];
+                if (seen.alive && !server.alive(id)) {
+                    if (!seen.in_ship) {
+                        ++t.foot_deaths;
+                    } else {
+                        ++t.ship_deaths;
+                        t.ship_outside += !field.contains(seen.at);
+                        t.ship_region += match->deadly(seen.at, false);
+                        t.ship_in_hangar += field.in_landing_region(seen.at);
+                        t.ship_life += trace_clock - seen.boarded;
+                    }
+                }
+                const bool in_ship = server.alive(id) && is_flyer(who->state.vehicle);
+                seen = {server.alive(id), in_ship, who->state.position,
+                        in_ship && !seen.in_ship ? trace_clock : seen.boarded};
+                if (!server.alive(id)) t.dead += 1;
+                else if (is_flyer(who->state.vehicle)) {
+                    t.flying += 1;
+                    if (field.in_landing_region(who->state.position)) {
+                        t.stuck += 1;
+                        // Whose hangar: the side of the post nearest it.
+                        double nearest = 1e30;
+                        int owner = -1;
+                        for (const core::CommandPost& post : field.posts) {
+                            const double d = (post.position - who->state.position).length();
+                            if (d < nearest) {
+                                nearest = d;
+                                owner = post.owner;
+                            }
+                        }
+                        t.in_own += owner == who->team;
+                        t.landed += who->state.grounded;
+                        t.gunning += who->state.seat > 0;
+                    }
+                }
+                else if (who->state.vehicle >= 0) t.seated += 1;
+                else if (field.in_landing_region(who->state.position)) {
+                    t.hangar += 1;
+                    double best = 1e9, up = 0;
+                    for (const core::net::VehicleState& v : ships) {
+                        if (v.team != who->team) continue;
+                        const double d = std::hypot(v.position.x - who->state.position.x,
+                                                    v.position.z - who->state.position.z);
+                        if (d < best) {
+                            best = d;
+                            up = v.position.y - who->state.position.y;
+                        }
+                    }
+                    if (best < 1e9) {
+                        t.waiting += 1;
+                        t.gap_across += best;
+                        t.gap_up += std::abs(up);
+                    }
+                }
+                else t.aboard += 1;
+            }
+            for (const core::net::VehicleState& v : server.vehicles()) {
+                if (v.alive && v.driver == 0 && (v.team == 0 || v.team == 1) && is_flyer(int(v.vehicle))) {
+                    space_tally[size_t(v.team)].idle_ships += 1;
+                }
+            }
+        };
+
         // The hub's bots think 120 times a second; its server ticks at its own rate.
         constexpr double step = 1.0 / 120;
         double now = 0;
@@ -431,6 +539,10 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             if (shared.flag_trace && !field.flags.empty() && ticks % 4 == 0) {
                 trace_clock = now;
                 trace_flags();
+            }
+            if (shared.space_trace && field.is_space() && ticks % 120 == 0) {
+                trace_clock = now;
+                trace_space();
             }
             bots.update(now);
             now += step;
@@ -461,6 +573,20 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                 taken, captured, lost, nearest_free, nearest_free_up, runs, where, dropped_alive, lost_in_harm,
                 lost_seconds / std::max(lost, 1), double(lost_foes) / std::max(lost, 1),
                 double(lost_friends) / std::max(lost, 1));
+        }
+        if (shared.space_trace && space_samples > 0) {
+            const double n = space_samples;
+            for (int team = 0; team < 2; ++team) {
+                const SpaceTally& t = space_tally[size_t(team)];
+                out.space_trace += std::format(
+                    "{}{}: flying {:.1f} ({:.1f} of them in a hangar: {:.1f} their own, {:.1f} landed, {:.1f} gunners), on foot in a hangar {:.1f}, on foot elsewhere {:.1f}, in a turret {:.1f}, "
+                    "dead {:.1f}; empty fighters {:.1f}; died {} times in a ship ({} out of bounds, {} in a death "
+                    "region, {} in a hangar; {:.0f} s from boarding on average), {} on foot; the nearest empty fighter {:.0f} m across and {:.0f} m up or down "
+                    "from those in a hangar",
+                    team == 0 ? "" : " | ", field.teams[size_t(team)].name, t.flying / n, t.stuck / n, t.in_own / n, t.landed / n, t.gunning / n, t.hangar / n, t.aboard / n,
+                    t.seated / n, t.dead / n, t.idle_ships / n, t.ship_deaths, t.ship_outside, t.ship_region,
+                    t.ship_in_hangar, t.ship_life / std::max(1, t.ship_deaths), t.foot_deaths, t.gap_across / std::max(1.0, t.waiting), t.gap_up / std::max(1.0, t.waiting));
+            }
         }
         if (!result) {
             // Where it stood when time ran out: who was ahead, and by how much.
@@ -544,7 +670,7 @@ int run_command(int argc, char** argv) {
     std::vector<std::string> only;
     uint64_t seed = uint64_t(std::time(nullptr));
     double max_minutes = 60, max_wall_minutes = 30;
-    bool flag_trace = false;
+    bool flag_trace = false, space_trace = false;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has = i + 1 < argc;
@@ -560,6 +686,7 @@ int run_command(int argc, char** argv) {
         else if (arg == "--max-minutes" && has) max_minutes = std::atof(argv[++i]);
         else if (arg == "--max-wall-minutes" && has) max_wall_minutes = std::atof(argv[++i]);
         else if (arg == "--flag-trace") flag_trace = true;
+        else if (arg == "--space-trace") space_trace = true;
         else if (arg == "--only" && has) only.push_back(argv[++i]);
         else if (arg == "--ground") space = false;
         else if (arg == "--space") ground = false;
@@ -606,6 +733,7 @@ int run_command(int argc, char** argv) {
         shared.max_seconds = max_minutes * 60;
         shared.max_wall_seconds = max_wall_minutes * 60;
         shared.flag_trace = flag_trace;
+        shared.space_trace = space_trace;
 
         // Every battlefield and mode wanted, then that many rounds of them.
         std::vector<Job> combos;
@@ -691,7 +819,8 @@ int run_command(int argc, char** argv) {
                 std::cout << std::format("[{}/{}] {} ({} {}): {}; {:.0f} s played in {:.0f} s; {:.0f} min so far\n",
                                          n, jobs.size(), o.map, o.era, o.mode, what, o.sim_seconds, o.wall_seconds,
                                          elapsed / 60)
-                          << (o.flag_trace.empty() ? "" : "    " + o.flag_trace + "\n") << std::flush;
+                          << (o.flag_trace.empty() ? "" : "    " + o.flag_trace + "\n")
+                          << (o.space_trace.empty() ? "" : "    " + o.space_trace + "\n") << std::flush;
             }
         };
         std::vector<std::thread> pool;
@@ -1087,7 +1216,85 @@ int flags_command(int argc, char** argv) {
 
 }  // namespace
 
+// `hangars`: from each space battlefield's fighter spawns (5 m up: taken
+// off), how far a ship flies clear each way (16 headings from the spawn's,
+// at each slope), and whether it's in a landing region there: how a bot's
+// ship finds its way out (Bot::ride).
+int hangars_command(int argc, char** argv) {
+    std::string hub_path = "hubs/mos_eisley.ini";
+    for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == "--hub" && i + 1 < argc) hub_path = argv[++i];
+        else return usage();
+    }
+    try {
+        const core::HubConfig hub = core::load_hub(hub_path);
+        WorldCache worlds;
+        for (const core::HubBattlefield& bf : hub.battlefields) {
+            const core::Battlefield& field = bf.field;
+            if (!field.is_space()) continue;
+            const auto world = worlds.get(field.terrain);
+            std::cout << field.name << "\n";
+            for (const core::VehicleSpawn& spawn : field.vehicle_spawns) {
+                const int cls = spawn.vehicle[0] >= 0 ? spawn.vehicle[0] : spawn.vehicle[1];
+                if (cls < 0 || size_t(cls) >= field.vehicles.size() ||
+                    field.vehicles[size_t(cls)].kind != core::VehicleKind::flyer) {
+                    continue;
+                }
+                const core::Vec3 at = spawn.position + core::Vec3{0, 5, 0};
+                std::cout << std::format("  {} at {:.0f} {:.0f} {:.0f}{}:", spawn.name, at.x, at.y, at.z,
+                                         field.in_landing_region(at) ? " (in a hangar)" : "");
+                for (const double slope : {0.5, 0.0, -0.5, -1.0, -1.4, -1.57}) {
+                    double best = -1, best_turn = 0;
+                    for (int k = 0; k < 16; ++k) {
+                        const double turn = k * (std::numbers::pi / 8);
+                        const core::Vec3 dir = core::aim_direction(spawn.yaw + turn, slope);
+                        const auto hit = world->raycast_hit(at, at + dir * 300.0, core::blocks_vehicles);
+                        const double clear = hit ? hit->t * 300 : 300;
+                        if (clear > best) {
+                            best = clear;
+                            best_turn = turn;
+                        }
+                    }
+                    std::cout << std::format(" slope {:+.1f}: {:.0f} m at {:+.0f} deg;", slope, best,
+                                             best_turn * 180 / std::numbers::pi);
+                }
+                std::cout << "\n";
+            }
+            // From each side's spawn points, how near a route comes to its
+            // fighters (bots walk to them): the average and the worst.
+            const core::NavGrid nav(*world, field);
+            for (const core::CommandPost& post : field.posts) {
+                if (post.owner != 0 && post.owner != 1) continue;
+                double worst = 0, sum = 0;
+                int routes = 0;
+                for (const core::Vec3& from : post.spawn_points) {
+                    for (const core::VehicleSpawn& spawn : field.vehicle_spawns) {
+                        const int cls = spawn.vehicle[size_t(post.owner)];
+                        if (cls < 0 || field.vehicles[size_t(cls)].kind != core::VehicleKind::flyer) continue;
+                        const auto path = nav.find_path(from, spawn.position);
+                        const double short_of = path.empty() ? 1e4
+                                                             : std::hypot(path.back().x - spawn.position.x,
+                                                                          path.back().z - spawn.position.z);
+                        worst = std::max(worst, short_of);
+                        sum += short_of;
+                        ++routes;
+                    }
+                }
+                std::cout << std::format("  {} ({}): {} routes from its spawn points to its fighters end {:.0f} m "
+                                         "short on average, {:.0f} m at worst (10000: none)\n",
+                                         post.name, field.teams[size_t(post.owner)].name, routes,
+                                         sum / std::max(1, routes), worst);
+            }
+        }
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << "\n";
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "hangars") return hangars_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "flags") return flags_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "run") return run_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "report") return report_command(argc, argv);

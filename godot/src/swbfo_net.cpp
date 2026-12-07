@@ -1988,17 +1988,19 @@ godot::Dictionary SwbfoClient::get_battlefield() const {
         entry["position"] = to_godot(pos);
         entry["half_size"] = to_godot(half);  // its bounds (a frigate's are hundreds of meters)
         entry["max_health"] = max_hp;
-        int shield_ctrl = -1;
-        for (const core::ShieldLink& sl : field.shield_links) {
-            for (int target : sl.targets) {
-                if (target == sys.destructible) {
-                    shield_ctrl = sl.controller;
-                    break;
-                }
+        int shield_ctrl = -1, shield_link = -1;
+        double max_shield = 0;
+        for (size_t l = 0; l < field.shield_links.size() && shield_ctrl < 0; ++l) {
+            const core::ShieldLink& sl = field.shield_links[l];
+            if (std::find(sl.targets.begin(), sl.targets.end(), sys.destructible) != sl.targets.end()) {
+                shield_ctrl = sl.controller;
+                shield_link = int(l);
+                max_shield = sl.max_shield;
             }
-            if (shield_ctrl >= 0) break;
         }
         entry["shield_controller"] = int64_t(shield_ctrl);
+        entry["shield_link"] = int64_t(shield_link);  // an index into the match's "shields"
+        entry["max_shield"] = max_shield;
         space_systems.push_back(entry);
     }
     out["space_systems"] = space_systems;
@@ -2107,6 +2109,11 @@ godot::Dictionary SwbfoClient::get_match() const {
         destructibles.push_back(health);
     }
     out["destructibles"] = destructibles;  // health of each of the battlefield's destructibles; <= 0: destroyed
+    godot::PackedFloat32Array shields;
+    for (const double left : match.shields) {
+        shields.push_back(float(left));
+    }
+    out["shields"] = shields;  // what's left of each capital ship's shield (the battlefield's shield links)
     out["clock"] = match.clock;  // seconds since the battlefield started: world animations keep to it
     return out;
 }

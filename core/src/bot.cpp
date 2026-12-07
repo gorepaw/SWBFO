@@ -986,7 +986,11 @@ void Bot::update(GameClient& client, const World& world, double now) {
     }
     bool use = false;
     // (Not after a flag: a soldier in a vehicle can't take one or carry it.)
-    if (in_match && target == nullptr && powerup_ < 0 && pickup_ == 0 && !chasing_flag_) {
+    // In space, a ship before a fight: from its hangar a soldier sees enemy
+    // fighters going by and stood shooting at them with its rifle (Felucia:
+    // 18 of 32 stood in the hangar by empty fighters).
+    const bool space = in_match && client.config().battlefield->is_space();
+    if (in_match && (target == nullptr || space) && powerup_ < 0 && pickup_ == 0 && !chasing_flag_) {
         choose_vehicle(client, now);
         for (const net::VehicleState& v : client.vehicles()) {
             if (v.id != vehicle_) continue;
@@ -1258,9 +1262,14 @@ void Bot::update(GameClient& client, const World& world, double now) {
 }
 
 void Bot::choose_vehicle(const GameClient& client, double now) {
-    constexpr double look_reach = 40;  // m: a vehicle further off isn't worth the walk (ASSUMPTION)
     const auto classes = client.vehicle_classes();
     const auto& field = *client.config().battlefield;
+    // m: a vehicle further off isn't worth the walk (ASSUMPTION); in space
+    // every pilot walks to its hangar, from wherever on its ship it spawned
+    // (Felucia's Separatists spawn decks away from theirs: 13 of 32 wandered
+    // the corridors while fighters stood empty), up or down a deck or two.
+    const double look_reach = field.is_space() ? 250 : 40;
+    const double look_rise = field.is_space() ? 40 : 12;
     const int team = client.self().team;
     if (team == natives_team) {
         return;  // Ewoks don't ride speeder bikes
@@ -1297,10 +1306,12 @@ void Bot::choose_vehicle(const GameClient& client, double now) {
     // Players first (playnotes: a bot flew off with the ship you were going
     // for): the free vehicle nearest each player of its side on foot, and
     // any a player stands right by, aren't a bot's to take. (A player, not a
-    // bot: only players have an appearance.)
+    // bot: the server marks its bots. They have appearances too now, and
+    // every bot standing in a hangar held a fighter for the others: in
+    // space, 3 of 32 a side flew while the rest stood by empty fighters.)
     std::vector<uint32_t> reserved;
     for (const GameClient::Remote& other : client.remotes()) {
-        if (other.appearance.empty() || !other.alive() || other.state.vehicle >= 0 ||
+        if (other.bot || other.actor_kind != 0 || !other.alive() || other.state.vehicle >= 0 ||
             !field.allied(team, other.team)) {
             continue;
         }
@@ -1319,7 +1330,7 @@ void Bot::choose_vehicle(const GameClient& client, double now) {
     }
     double best = look_reach;
     for (const net::VehicleState& v : client.vehicles()) {
-        if (std::abs(v.position.y - client.predicted().position.y) > 12.0) continue;
+        if (std::abs(v.position.y - client.predicted().position.y) > look_rise) continue;
         if (std::find(reserved.begin(), reserved.end(), v.id) != reserved.end()) continue;
         const double d = horizontal_distance(v.position, client.predicted().position);
         if (free_seat(v) && d < best) {

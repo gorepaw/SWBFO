@@ -1885,8 +1885,17 @@ int cmd_export_map(const std::vector<std::string>& args) {
     // What can be destroyed, in the order the objects come (their indices),
     // as the objects below go. Includes weaponless ship subsystem `armedbuilding`
     // ODFs (capital ship engines/bridge/comms/sensors/life-support/mainframe)
-    // whose MaxHealth < 500000 (skipping 999999 invulnerable hull pieces).
-    const auto is_destructible_class = [](const OdfClass& resolved, double max_health) {
+    // whose MaxHealth < 500000, skipping the 999999 hull pieces, unless a
+    // LinkedShields lists them: a capital ship's hull is in its shield (spa3's
+    // cis_fly_fedcruiser0..4), so a shot on it drains the shield all its
+    // systems share, as Battlefront's OnObjectDamageName has it.
+    const auto shield_target = [&](const std::string& name) {
+        const std::string n = lowercase(name);
+        return std::any_of(shield_links.begin(), shield_links.end(), [&](const auto& link) {
+            return std::find(link.second.begin(), link.second.end(), n) != link.second.end();
+        });
+    };
+    const auto is_destructible_class = [&](const OdfClass& resolved, double max_health, const std::string& name) {
         if (max_health <= 0 || !resolved.get("GeometryName")) {
             return false;
         }
@@ -1894,8 +1903,8 @@ int cmd_export_map(const std::vector<std::string>& args) {
         if (base == "destructablebuilding") {
             return true;
         }
-        return base == "armedbuilding" && max_health < 500000.0 && !resolved.get("WeaponName") &&
-               !resolved.get("TurretNodeName");
+        return base == "armedbuilding" && (max_health < 500000.0 || shield_target(name)) &&
+               !resolved.get("WeaponName") && !resolved.get("TurretNodeName");
     };
     std::map<std::string, int> destructible_index;  // object name (lowercase) -> index
     for (const WorldItem& object : level.objects) {
@@ -1907,7 +1916,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
         const std::string set_health = object.get("MaxHealth");
         const double max_health =
             std::atof((set_health.empty() ? resolved.get("MaxHealth").value_or("0") : set_health).c_str());
-        if (is_destructible_class(resolved, max_health)) {
+        if (is_destructible_class(resolved, max_health, object.name)) {
             const int index = int(destructible_index.size());
             destructible_index.emplace(lowercase(object.name), index);
         }
@@ -2217,7 +2226,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
                     const std::string set_health = object.get("MaxHealth");
                     const double max_health =
                         std::atof((set_health.empty() ? resolved.get("MaxHealth").value_or("0") : set_health).c_str());
-                    const bool destructible = is_destructible_class(resolved, max_health);
+                    const bool destructible = is_destructible_class(resolved, max_health, object.name);
                     int16_t part = destructible ? int16_t(destructibles.size() + 1) : int16_t(0);
                     // Moved by a world animation that a destroyed object
                     // plays: where it rests while that stands, where the

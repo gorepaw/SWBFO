@@ -299,6 +299,20 @@ void GameServer::update_vehicles(double dt) {
         const int wanted = holder >= 0 && holder < 2 ? spawn.vehicle[size_t(holder)] : -1;
         auto current = std::find_if(vehicles_.begin(), vehicles_.end(),
                                     [&](const Vehicle& v) { return spawned_[i] != 0 && v.id == spawned_[i]; });
+        if (current != vehicles_.end() && field.is_space() && current->dead_for < 0 && current->driver != 0) {
+            // A space battle's hangar fills again behind a ship that's flown
+            // out: its spawn has the next one after its SpawnTime, as
+            // Battlefront's do (its scripts make room for dozens of flyers
+            // with 4 spawns a side; ExpireTimeField sees to the ones left
+            // empty out there). Held to one a spawn, 4 of a side's 26 pilots
+            // could fly at once.
+            const Vec3 d = current->state.position - spawn.position;
+            if (std::hypot(d.x, d.z) > home_reach) {
+                spawned_[i] = 0;
+                spawn_wait_[i] = spawn.respawn_time;
+                continue;
+            }
+        }
         if (current != vehicles_.end()) {
             const bool idle_at_home = current->dead_for < 0 && current->driver == 0 &&
                                       std::all_of(current->gunners.begin(), current->gunners.end(),

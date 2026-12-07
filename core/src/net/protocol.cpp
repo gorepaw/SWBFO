@@ -436,6 +436,10 @@ void put_match(ByteWriter& out, const MatchState& m) {
     for (const float health : m.destructibles) {
         out.put(health);
     }
+    out.put(uint8_t(std::min<size_t>(m.shields.size(), 255)));
+    for (size_t i = 0; i < m.shields.size() && i < 255; ++i) {
+        out.put(float(m.shields[i]));
+    }
     out.put(m.clock);
     out.put(uint8_t(m.mode));
     out.put(uint8_t(std::min<size_t>(m.flags.size(), 8)));
@@ -503,6 +507,11 @@ MatchState get_match(ByteReader& in) {
     m.destructibles.reserve(destructibles);
     for (size_t i = 0; i < destructibles; ++i) {
         m.destructibles.push_back(in.get<float>());
+    }
+    const size_t shields = in.get<uint8_t>();
+    m.shields.reserve(shields);
+    for (size_t i = 0; i < shields; ++i) {
+        m.shields.push_back(in.get<float>());
     }
     m.clock = in.get<double>();
     const uint8_t mode = in.get<uint8_t>();
@@ -1243,7 +1252,7 @@ struct Encoder {
             }
             out.put(entity.pose);
             out.put(entity.actor_kind);
-            out.put(uint8_t(uint8_t(entity.passive) | (uint8_t(entity.quiet) << 1)));
+            out.put(uint8_t(uint8_t(entity.passive) | (uint8_t(entity.quiet) << 1) | (uint8_t(entity.bot) << 2)));
             out.put(entity.colors);
             out.put(entity.scale);
             out.put(entity.species);
@@ -2160,6 +2169,7 @@ Message decode(std::span<const uint8_t> packet) {
                 const uint8_t flags = in.get<uint8_t>();
                 entity.passive = (flags & 1) != 0;
                 entity.quiet = (flags & 2) != 0;
+                entity.bot = (flags & 4) != 0;
             }
             entity.colors = in.get<uint16_t>();
             entity.scale = std::max<uint8_t>(1, in.get<uint8_t>());

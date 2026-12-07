@@ -140,6 +140,9 @@ struct Destructible {
 
     // The nearest point of its bounds to `point`.
     Vec3 nearest(Vec3 point) const;
+    // Battlefront's 999999: a capital ship's hull piece, there only for its
+    // ship's shield to take what's shot at it; its own health never goes down.
+    bool invulnerable() const { return max_health >= 999999; }
 };
 
 // A health or ammo droid (Battlefront's "powerupstation" class: its
@@ -256,12 +259,14 @@ struct TurretChair {
 // them all to it); empty, its controller (the shield generator) goes with
 // it. Its controller destroyed, it's down. Battlefront's class gives 200000
 // and 10000; a map's script may give its own (`ShieldPool = <controller>
-// <max> <add>`).
+// <max> <add>`). The share is of every object its script lists (`objects`),
+// found here or not, as Battlefront's AddShield is addShield / table.getn(objs).
 struct ShieldLink {
     int controller = -1;
     std::vector<int> targets;
     double max_shield = 200000;
     double add_shield = 10000;
+    size_t objects = 0;  // 0: as many as its targets
 };
 
 struct DestroyLink {
@@ -498,6 +503,8 @@ struct MatchState {
     // Health per Battlefield::destructibles[i]; <= 0: destroyed (one that
     // mends grows back from minus its full health, standing again at 0).
     std::vector<float> destructibles;
+    // What's left of each Battlefield::shield_links[i]'s pool (0..max_shield).
+    std::vector<double> shields;
     // Seconds since the battlefield started (not since the match: through
     // warmups and results too): timed death regions and the world animations
     // that go with them keep to it.
@@ -564,7 +571,7 @@ public:
     };
     ShieldHit hit_shield(size_t index, double amount);
     // What's left of a shield link's pool (0..max_shield).
-    double shield_left(size_t link) const { return link < shield_pools_.size() ? shield_pools_[link] : 0.0; }
+    double shield_left(size_t link) const { return link < state_.shields.size() ? state_.shields[link] : 0.0; }
     // Damages destructible `index`. Returns true on the hit that destroys it.
     bool damage_destructible(size_t index, double amount);
     // Whether a turret named `turret_name` has its mainframe or frigate destroyed.
@@ -589,7 +596,6 @@ private:
     Battlefield battlefield_;
     bool repeat_ = true;
     MatchState state_;
-    std::vector<double> shield_pools_;  // each shield link's (the server's own: not sent)
     double clock_ = 0;  // seconds since the battlefield started
 };
 

@@ -359,7 +359,7 @@ func aiming_at_peaceful() -> bool:
 func note_shielded() -> void:
 	_shield_flash = 0.15
 	if _shield_notice <= 0.0:
-		add_feed_line("Shield absorbing fire: destroy its shield generator first")
+		add_feed_line("Shield absorbing fire: keep at it, or destroy its shield generator")
 		_shield_notice = 6.0
 
 
@@ -1030,9 +1030,16 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 				continue
 			var steam := int(sys.get("owner_team", -1))
 			var friend: bool = team >= 0 and steam >= 0 and client.is_allied(team, steam)
+			# Behind its ship's shield: how much of that is left (every hit
+			# on any of the ship's systems or its hull wears it down).
 			var ctrl := int(sys.get("shield_controller", -1))
-			var shielded := ctrl >= 0 and ctrl < dest_health.size() and dest_health[ctrl] > 0.0
-			var sname := str(sys.get("label", "System")) + (" [SHIELDED]" if shielded else "")
+			var link := int(sys.get("shield_link", -1))
+			var pools: PackedFloat32Array = game.get("shields", PackedFloat32Array())
+			var left := pools[link] if link >= 0 and link < pools.size() else 0.0
+			var shielded := ctrl >= 0 and ctrl < dest_health.size() and dest_health[ctrl] > 0.0 and left > 0.0
+			var sname := str(sys.get("label", "System"))
+			if shielded:
+				sname += " [SHIELD %d%%]" % ceili(100.0 * left / maxf(1.0, float(sys.get("max_shield", 1.0))))
 			out.append({"key": "s%d" % d_idx, "name": sname, "at": sys["position"], "team": steam,
 					"friend": friend, "hostile": not friend, "peaceful": false,
 					"health": float(dest_health[d_idx]), "max_health": float(sys.get("max_health", 0.0)),
@@ -1303,8 +1310,9 @@ func _vehicle_weapon_bindings(b: Dictionary, prefix: String, weapon: Dictionary,
 
 func _space_systems_banner(game: Dictionary, team: int, score_limit: int) -> String:
 	var dest_health: PackedFloat32Array = game.get("destructibles", PackedFloat32Array())
+	var pools: PackedFloat32Array = game.get("shields", PackedFloat32Array())
 	var counts := [[0, 0], [0, 0]]
-	var shields := [false, false]
+	var shields := ["OFF", "OFF"]
 	for sys: Dictionary in _battlefield.get("space_systems", []):
 		var steam := int(sys.get("owner_team", -1))
 		var d_idx := int(sys.get("destructible", -1))
@@ -1313,14 +1321,18 @@ func _space_systems_banner(game: Dictionary, team: int, score_limit: int) -> Str
 		counts[steam][1] += 1
 		if dest_health[d_idx] > 0.0:
 			counts[steam][0] += 1
-			if str(sys.get("kind", "")) == "shieldgen":
-				shields[steam] = true
+		# A system behind a standing shield: that shield's pool, as a percent.
+		var link := int(sys.get("shield_link", -1))
+		var ctrl := int(sys.get("shield_controller", -1))
+		if link >= 0 and link < pools.size() and ctrl >= 0 and ctrl < dest_health.size() and dest_health[ctrl] > 0.0 \
+				and pools[link] > 0.0:
+			shields[steam] = "%d%%" % ceili(100.0 * pools[link] / maxf(1.0, float(sys.get("max_shield", 1.0))))
 	var ally := team if team >= 0 and team < 2 else 0
 	var enemy := 1 - ally
 	return "[center][color=#%s]Allied Shields %s (%d/%d)[/color]  |  Goal %d  |  [color=#%s]Enemy Shields %s (%d/%d)[/color][/center]" % [
-			FRIEND_COLOR.to_html(false), "ON" if shields[ally] else "OFF", counts[ally][0], counts[ally][1],
+			FRIEND_COLOR.to_html(false), shields[ally], counts[ally][0], counts[ally][1],
 			score_limit,
-			ENEMY_COLOR.to_html(false), "ON" if shields[enemy] else "OFF", counts[enemy][0], counts[enemy][1]]
+			ENEMY_COLOR.to_html(false), shields[enemy], counts[enemy][0], counts[enemy][1]]
 
 
 func _spawn_menu(game: Dictionary, team: int) -> String:

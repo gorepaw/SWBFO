@@ -322,6 +322,33 @@ void test_space_systems_and_scoring() {
         CHECK(second.through > 290 && second.through < 310 && second.broken == 0);
         CHECK(!s.destructible_shielded(1));
     }
+    // It grows back its share of every object its script lists, found or
+    // not (Battlefront's AddShield = addShield / table.getn(objs)); the pool
+    // is in the match state, for clients to show.
+    {
+        Battlefield pooled = field;
+        pooled.shield_links[0].max_shield = 1000;
+        pooled.shield_links[0].add_shield = 100;
+        pooled.shield_links[0].objects = 4;  // 25 a second
+        Conquest s(pooled);
+        s.step(1.0 / 30.0, {}, 2);
+        CHECK(s.state().shields.size() == 1 && s.state().shields[0] == 1000);
+        s.hit_shield(1, 400);
+        for (int i = 0; i < 30; ++i) s.step(1.0 / 30.0, {}, 2);
+        CHECK(std::abs(s.shield_left(0) - 625) < 2);
+        CHECK(s.state().shields[0] == s.shield_left(0));
+    }
+    // A hull piece (999999) shields its ship and is never hurt itself.
+    {
+        Battlefield hull = field;
+        hull.destructibles[1].max_health = 999999;
+        Conquest s(hull);
+        s.step(1.0 / 30.0, {}, 2);
+        CHECK(s.damage_destructible(0, 100));  // its generator down
+        CHECK(!s.destructible_shielded(1));
+        CHECK(!s.damage_destructible(1, 2e6) && s.destructible_alive(1));
+        CHECK(s.state().destructibles[1] == 999999.0f);
+    }
 
     c.killed(1, true);   // Rebel flyer destroyed -> +2 points for Empire
     c.killed(1, false);  // Rebel soldier killed -> +1 point for Empire

@@ -1124,7 +1124,10 @@ private:
         }
         return position_at(client, tick);
     }
-    void damage_destructible(size_t index, double amount, uint32_t attacker, std::vector<Blast>& blasts);
+    // (`shield_factor`: the weapon's ShieldScale, on what a capital ship's
+    // shield takes of it: a fighter's lasers' 0.1 barely scratch one.)
+    void damage_destructible(size_t index, double amount, uint32_t attacker, std::vector<Blast>& blasts,
+                             double shield_factor = 1.0);
     void damage_target(RangeTarget& target, double raw, DamageType type, uint32_t attacker);
     // What a shot from a to b first meets: the world, or a shut door.
     std::optional<World::RayHit> shot_hit(Vec3 a, Vec3 b) const;

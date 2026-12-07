@@ -796,6 +796,7 @@ net::EntityState GameServer::describe(const Client& c) const {
     out.name = c.name;
     out.appearance = c.appearance;
     out.quiet = c.stats.radar_quiet > 0;
+    out.bot = c.bot || c.bot_ticketed;
     if (!c.custom_loadouts.empty()) {
         const Loadout& lo = loadout_of(c);
         if (const WeaponDef* w = weapon_in_slot(lo, c.state.combat.weapon)) {
@@ -3409,7 +3410,7 @@ void GameServer::advance_bolts() {
             const Vec3 at = from + (to - from) * *nearest;
             if (!bounces && !harmless && world_hit && world_hit->t == *nearest && world_hit->destructible >= 0) {
                 damage_destructible(size_t(world_hit->destructible), bolt_damage(def, def.bolt_life - bolt.life),
-                                    bolt.owner, blasts);
+                                    bolt.owner, blasts, def.shield_factor);
             }
             if (!bounces) {
                 if (def.explosion_damage > 0 && def.explosion_outer > 0) {
@@ -3509,7 +3510,8 @@ void GameServer::damage_powerup(size_t index, double amount, uint32_t attacker, 
     }
 }
 
-void GameServer::damage_destructible(size_t index, double amount, uint32_t attacker, std::vector<Blast>& blasts) {
+void GameServer::damage_destructible(size_t index, double amount, uint32_t attacker, std::vector<Blast>& blasts,
+                                     double shield_factor) {
     if (!conquest_ || !conquest_->destructible_alive(index) || amount <= 0) {
         return;
     }
@@ -3527,14 +3529,18 @@ void GameServer::damage_destructible(size_t index, double amount, uint32_t attac
         // Its shield takes it, the pool its ship's systems share (a linked
         // destruction, 1e12, it stops); what an emptied one doesn't takes
         // the system, and the shield generator goes with it.
-        if (amount >= 1e11) {
+        // The shield takes the shot times the weapon's ShieldScale (what an
+        // emptied one doesn't take reaches the system at full strength).
+        if (amount >= 1e11 || shield_factor <= 0) {
             return;
         }
-        const Conquest::ShieldHit hit = conquest_->hit_shield(index, amount);
-        if (attacker != 0 && hit.through < amount) {
+        const double into_shield = amount * shield_factor;
+        Conquest::ShieldHit hit = conquest_->hit_shield(index, into_shield);
+        if (attacker != 0 && hit.through < into_shield) {
             // The shooter's told (else nothing showed it).
-            events_.push_back({net::CombatEvent::shielded, attacker, uint32_t(index), float(amount - hit.through)});
+            events_.push_back({net::CombatEvent::shielded, attacker, uint32_t(index), float(into_shield - hit.through)});
         }
+        hit.through /= shield_factor;
         if (hit.broken >= 0) {
             say(std::format("{}'s shield is down", field.destructibles[size_t(hit.broken)].name));
             damage_destructible(size_t(hit.broken), 1e12, attacker, blasts);
@@ -3543,6 +3549,9 @@ void GameServer::damage_destructible(size_t index, double amount, uint32_t attac
             return;
         }
         amount = hit.through;
+    }
+    if (field.destructibles[index].invulnerable()) {
+        return;  // a capital ship's hull: only its shield takes hits
     }
     if (attacker != 0 && amount < 1e11) {
         events_.push_back({net::CombatEvent::hit, attacker, 0, float(amount)});

@@ -510,11 +510,13 @@ def run(steps, log_dir):
 # left-handed: at the left of the view from their eyes).
 # bf2tool export-map 4: a space map's turrets drawn only as the vehicles the
 # server places (their map models stayed, floating, when a frigate died).
+# bf2tool export-map 5: a capital ship's hull pieces a LinkedShields lists are
+# destructibles (999999: never hurt), so shots on the hull wear its shield down.
 # swgtool export-structures 2: each building's rooms' floors ([room], where
 # decor may stand). swgtool export-city 5: lit lamps and other models whose
 # components hold a particle, or name a part whole, export (their glow left
 # out) instead of failing.
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 4, "bf2tool export-vehicle": 5, "bf2tool export-effects": 5,
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 5, "bf2tool export-effects": 5,
                    "bf2tool export-loadout": 4, "bf2tool export-character": 4, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
                    "swgtool export-city": 5, "swgtool export-species": 7,
