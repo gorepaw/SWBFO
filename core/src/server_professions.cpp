@@ -41,6 +41,10 @@ int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, in
     const double gain = battle ? 1.0 : std::max(0.0, client.stats.xp_gain);
     xp = int64_t(std::llround(double(xp) * gain *
                               (1.0 + std::max(0.0, perk_bonus(*book, client.professions, id, "xp")))));
+    // Pilot experience in a terminal battle: five times the open world's
+    // (combat vehicles earn what mounts do otherwise, which is too slow).
+    constexpr int64_t battle_pilot_factor = 5;
+    if (conquest_ && id == "pilot") xp *= battle_pilot_factor;
     if (store_ == nullptr || client.character == 0) {
         // A match: the hub saves it with the battle's rewards.
         client.battle_profession_xp[id] += xp;
