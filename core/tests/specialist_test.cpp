@@ -1544,10 +1544,11 @@ void test_chef(const std::filesystem::path& root, const SpecialistBook& book, co
     CHECK(ordered);
 }
 
-// An Architect (docs/PERKS.md): a kit's structure by its grade and its
-// builder's marks; a field camp built with Wide Perimeter, Long Encampment
-// and Fortified Camp pitched (12 m, 1.5x as long, its cover on you); a bought
-// barricade and seating kit placed (Standard: 4 m, cover; a rest spot);
+// An Architect (docs/PERKS.md): a kit's structure by its grade (the old
+// Wide Perimeter, Long Encampment and Fortified Camp marks are every kit's
+// own numbers since H6, and left unread); a field camp built pitched (12 m,
+// 7.5 minutes at Standard, its cover on you) and carrying no marks; a bought
+// barricade and seating kit placed (Standard: 6 m, cover; a rest spot);
 // orders only an Architect's.
 void test_architect(const std::filesystem::path& root, const SpecialistBook& book, const ProfessionBook& professions,
                     const ItemCatalog& catalog) {
@@ -1557,13 +1558,14 @@ void test_architect(const std::filesystem::path& root, const SpecialistBook& boo
     CHECK(camp && cover && seats && is_structure_kit(*camp) && is_structure_kit(*cover) && is_structure_kit(*seats));
     if (!camp || !cover || !seats) return;
     CHECK(item_takes_grade(*camp) && crafted_grade_only(*camp) && camp->heal_amount == 0 && cover->heal_amount == 0);
+    // (An old kit's marks: not counted twice.)
     ItemInstance built{0, 0, "arch_field_camp", ItemGrade::exceptional, "",
                        "{\"perimeter\":\"1.5\",\"encampment\":\"1.5\",\"fortified\":\"1\"}"};
     const Deployable d = structure_of(*camp, built);
-    CHECK(d.kind == DeployKind::camp && near(d.radius, 12, 1e-9) && near(d.remaining, 300 * 1.5 * 1.5, 1e-9));
+    CHECK(d.kind == DeployKind::camp && near(d.radius, 12, 1e-9) && near(d.remaining, 450 * 1.5, 1e-9));
     CHECK(near(d.amount, 6 * 1.5, 1e-9) && near(d.cover, fortified_camp_cover, 1e-12));
     const Deployable plain = structure_of(*cover, ItemInstance{0, 0, "arch_portable_cover"});
-    CHECK(plain.kind == DeployKind::barricade && plain.radius == 4 && near(plain.remaining, 120, 1e-9) &&
+    CHECK(plain.kind == DeployKind::barricade && plain.radius == 6 && near(plain.remaining, 180, 1e-9) &&
           plain.amount == 0 && near(plain.cover, 0.15, 1e-12));
     CHECK(structure_of(*seats, ItemInstance{0, 0, "arch_camp_furniture", ItemGrade::flawed}).kind == DeployKind::rest);
     CHECK(near(structure_of(*seats, ItemInstance{0, 0, "arch_camp_furniture", ItemGrade::flawed}).amount, 3 * 0.75, 1e-9));
@@ -1631,23 +1633,23 @@ void test_architect(const std::filesystem::path& root, const SpecialistBook& boo
     }
     CHECK(kit.has_value());
     if (!kit) return;
-    CHECK(item_json_field(kit->color_json, "perimeter") == "1.5" && item_json_field(kit->color_json, "fortified") == "1");
+    CHECK(item_json_field(kit->color_json, "perimeter").empty() && item_json_field(kit->color_json, "fortified").empty());
     client.use_item(kit->id);
     run(1.5);
     const auto pitched = placed(DeployKind::camp);
     CHECK(pitched.has_value());
     if (pitched) {
         CHECK(near(pitched->radius, 12, 1e-3));
-        CHECK(near(pitched->remaining, 300 * food_grade_duration(kit->grade) * 1.5, 3.0));
+        CHECK(near(pitched->remaining, 450 * food_grade_duration(kit->grade), 3.0));
     }
-    CHECK(covered());  // (Fortified: a barricade's cover, in the camp)
+    CHECK(covered());  // (a field camp's cover: a barricade's)
 
     client.use_item(bought_cover.id);
     client.use_item(bought_seats.id);
     run(1.5);
     const auto barricade = placed(DeployKind::barricade);
     const auto rest = placed(DeployKind::rest);
-    CHECK(barricade && near(barricade->radius, 4, 1e-3) && rest && near(rest->radius, 4, 1e-3));
+    CHECK(barricade && near(barricade->radius, 6, 1e-3) && rest && near(rest->radius, 6, 1e-3));
 
     bool ordered = false;
     for (int i = 0; i < 20; ++i) {

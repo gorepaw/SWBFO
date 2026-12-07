@@ -251,23 +251,27 @@ Artisan terminals take its crafting orders (meals sometimes Fine or better) and 
 
 #### Architect
 
-A licence at 1; no buttons. Its kits are structures (the catalog's `Structure`, `StructureRadius`, `StructureMinutes`, `StructureHeal`, `StructureCover`): used, each places one where you stand, one of each kind per owner (`structure_of`). An Architect's build rolls a grade that scales its heal and how long it stands (`food_grade_duration`); kits that drop or are sold are Standard. Real cover, a barricade that stops shots, waits for placed collision.
+A licence at 1; no buttons. It makes the deeds for every house, guild hall, merchant tent, harvester and generator, and furniture: storage, private crafting stations, the Harvester Network terminal and decor ([Housing](HOUSING.md#part-5-the-architect-overhaul), H6). A deed, a container and a station roll a grade that sets the structure's stats: maintenance, decor limit, a harvester's or generator's rate and hopper, a container's capacity, a station's bonus to the grade odds of what's crafted at it (`station_grade_bonus`: Flawed -0.05, Fine +0.05, Exceptional +0.1).
+
+Its field kits are structures too (the catalog's `Structure`, `StructureRadius`, `StructureMinutes`, `StructureHeal`, `StructureCover`): used, each places one where you stand, one of each kind per owner (`structure_of`). An Architect's build rolls a grade that scales its heal and how long it stands (`food_grade_duration`); kits that drop or are sold are Standard. Real cover, a barricade that stops shots, waits for placed collision. Since H6 the old Wide Perimeter and Long Encampment (x1.5 reach and time) and Fortified Camp (a camp's cover) are every kit's own numbers; kits made before carry those marks, which are no longer read.
 
 | Kit | Level | Placed |
 |---|---|---|
-| Camp Seating Kit | 1 | A rest spot (`DeployKind::rest`): 3 health a second within 4 m, 3 min |
-| Portable Barricade Kit | 25 | A field barricade (`DeployKind::barricade`): your side within 4 m takes 15% less damage (`structure_cover_effect`), 2 min |
-| Tactical Field Camp | 50 | A field camp: 6 health a second within 8 m and quick loadout swaps, 5 min |
+| Camp Seating Kit | 1 | A rest spot (`DeployKind::rest`): 3 health a second within 6 m, 4.5 min |
+| Portable Barricade Kit | 25 | A field barricade (`DeployKind::barricade`): your side within 6 m takes 15% less damage (`structure_cover_effect`), 3 min |
+| Tactical Field Camp | 50 | A field camp: 6 health a second within 12 m, 15% less damage taken and quick loadout swaps, 7.5 min |
 
 | Level | A | B |
 |---|---|---|
 | 1 | **Structural Experimentation**: better grades (`grade` 0.15) | **Thrifty Builder**: 20% fewer materials (`materials`) |
-| 25 | **Wide Perimeter**: structures you build reach 50% farther (`perimeter`, the kit's `"perimeter"` json field) | **Contract Builder**: orders and supply runs pay 50% more (`order_pay`) |
-| 45 | **Long Encampment**: structures you build stand 50% longer (`encampment`, `"encampment"`) | **Production Line**: 25% chance of one more (`extra_item`) |
+| 25 | **Efficient Design**: structures from deeds you make cost 15% less maintenance (`upkeep`; the deed's `"upkeep"` 0.85) | **Contract Builder**: orders and supply runs pay 50% more (`order_pay`) |
+| 45 | **Deep Bore**: harvesters and generators from deeds you make extract 15% more (`extraction`; `"extraction"` 1.15) | **Production Line**: 25% chance of one more piece of furniture or kit, never a deed (`extra_item`) |
 | 65 | **Focused Experimentation**: focus at half the extra, 5.5× at full (`focus_cost` 0.5) | **Seasoned Architect**: 25% more Architect experience |
-| 85 | **Masterwork Structures**: Exceptional twice as likely (`exceptional`) | **Fortified Camp**: field camps you build also give a barricade's 15% (`fortified`, `fortified_camp_cover`) |
+| 85 | **Masterwork Structures**: Exceptional twice as likely (`exceptional`) | **Master Planner**: houses and guild halls from deeds you make hold 50% more decor (`planner`; `"decor"` 1.5) |
 
-Artisan terminals take its crafting orders (kits sometimes Fine or better) and offer its supply runs, to artisan terminals only.
+The rework (approved 2026-12-06) kept each perk's id (`arch_wide_perimeter` is Efficient Design, `arch_long_encampment` Deep Bore, `arch_fortified_camp` Master Planner), so characters keep their picks. "From deeds you make" means the deed carries its maker's name and those marks in its json, the structure keeps them (`PlacedStructure::marks`, `structure_mark`), and a redeed puts them back on the deed: a deed sold on the bazaar keeps its maker's perks. Factories (H7) will take Master Planner's 25% faster work.
+
+Artisan terminals take its crafting orders (kits and deeds sometimes Fine or better; a deed's order is for one, paid for what goes into it) and offer its supply runs, to artisan terminals only.
 
 Every gathering and crafting profession has its own perks now. Shared notes:
 

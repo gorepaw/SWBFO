@@ -208,6 +208,7 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
     placed.state = StructureState::building;
     placed.deed = def->id;
     placed.grade = int(deed.grade);
+    placed.marks = deed.color_json == "{}" ? std::string() : deed.color_json;  // its maker's perks (structure_mark)
     placed.placed_at = placed.accrued_at = unix_now();
     placed.installation.harvested_at = placed.placed_at;
     placed.ready_at = placed.placed_at + int64_t(std::ceil(std::max(0.0, t.build_seconds)));
@@ -269,6 +270,7 @@ bool GameServer::pack_up(uint64_t id, const std::string& why) {
                 deed.owner_id = gone.owner;
                 deed.def_id = gone.deed;
                 deed.grade = clamp_grade(gone.grade);
+                if (!gone.marks.empty()) deed.color_json = gone.marks;
                 store_->grant_item(deed);
             }
             const int64_t refund = int64_t(std::floor(gone.pool));
@@ -313,7 +315,7 @@ bool GameServer::pack_up(uint64_t id, const std::string& why) {
 
 double GameServer::maintenance_rate(const PlacedStructure& s) const {
     if (!config_.structures || s.type < 0 || s.owner == 0) return 0;
-    return structure_maintenance(config_.structures->types()[size_t(s.type)], s.grade);
+    return structure_maintenance(config_.structures->types()[size_t(s.type)], s);
 }
 
 void GameServer::update_structures() {
@@ -438,7 +440,7 @@ void GameServer::structure_login(Client& client) {
             if (t == nullptr) continue;
             const std::string what = std::format("Your {} on {}", r.placed.name.empty() ? t->name : r.placed.name,
                                                  r.planet.empty() ? "this world" : r.planet);
-            const double rate = structure_maintenance(*t, r.placed.grade);
+            const double rate = structure_maintenance(*t, r.placed);
             if (r.placed.state == StructureState::condemned) {
                 chat_->notice(client.name, what + " is condemned and locked: pay its repairs at its terminal.");
             } else if (r.placed.condition < 1) {

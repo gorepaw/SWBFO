@@ -467,7 +467,8 @@ struct ItemInstance {
 };
 
 // Whether grades move an item's stats: a weapon, armor or a Deflector Shield
-// (and clothing, meals, structure kits and what you ride, their own way).
+// (and clothing, meals, structure kits, what you ride, deeds, containers and
+// stations, their own way).
 bool item_takes_grade(const ItemDef& def);
 // A speeder's or mount's grade (a Shipwright's craft; bought ones are
 // Standard) is its hull: the damage it takes is times this (1 / its
@@ -489,8 +490,12 @@ bool is_meal(const ItemDef& def);
 double food_grade_duration(ItemGrade grade);
 // A structure kit (supply with a Structure): graded by the Architect who builds it.
 bool is_structure_kit(const ItemDef& def);
+// Decor with a job (a storage container or a private crafting station):
+// graded by the Architect who makes it, as deeds are (docs/HOUSING.md, Part 5).
+bool is_graded_decor(const ItemDef& def);
 // Whether only a craft gives it a grade (clothing, meals, structure kits,
-// speeders and mounts): dropped or sold, it's Standard.
+// speeders and mounts, deeds, containers and stations): dropped or sold,
+// it's Standard.
 bool crafted_grade_only(const ItemDef& def);
 // The grade an owned item shows: its def's Grade, else a graded item's own;
 // none (white) for anything else.

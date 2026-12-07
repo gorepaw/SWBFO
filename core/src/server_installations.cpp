@@ -141,7 +141,7 @@ std::pair<double, double> GameServer::grid_of(uint64_t owner) const {
         if (spawn == nullptr || (spawn->spawned() && now >= spawn->ends)) continue;
         if (s.owner != 0 && maintenance_rate(s) > 0 && s.pool <= 0) continue;
         if (t.kind == StructureKind::generator) {
-            supply += installation_rate(t, s.grade) *
+            supply += installation_rate(t, s) *
                       resource_concentration(*spawn, s.placement.position.x, s.placement.position.z);
         } else if (hopper_total(s.installation) < hopper_capacity(t, s.grade)) {
             demand += t.power;
@@ -165,7 +165,7 @@ void GameServer::installation_detail(net::StructureDetail& d, const PlacedStruct
     const double concentration =
         spawn != nullptr ? resource_concentration(*spawn, s.placement.position.x, s.placement.position.z) : 0;
     d.concentration = float(concentration);
-    d.rate = float(installation_rate(t, s.grade) * concentration);
+    d.rate = float(installation_rate(t, s) * concentration);
     d.power = float(st.power);
     d.power_draw = float(t.power);
     d.powered = float(st.powered);

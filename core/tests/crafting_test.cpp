@@ -374,6 +374,7 @@ void test_blueprints() {
         for (const std::string& id : blueprint_teaches(def)) ++taught_by[id];
     }
     std::map<std::string, int> basics_in;  // crafting group -> its basics (an armor set's pieces count once)
+    int architect_made = 0;
     int species_clothing = 0;
     std::set<std::string> basic_sets;
     for (const SchematicDef& s : real.schematics()) {
@@ -399,6 +400,28 @@ void test_blueprints() {
             ++species_clothing;
             continue;
         }
+        // An Architect's deeds and furniture (docs/HOUSING.md, Part 5): the
+        // generic small houses, personal harvesters and the plain set (its
+        // chest the one container) anyone makes; the rest are blueprints,
+        // each taught somewhere (the capitals' stations and furniture at more
+        // than one), and graded only where it has a job.
+        if (s.profession == "architect" && out != nullptr &&
+            (out->kind == ItemKind::deed || out->kind == ItemKind::decor)) {
+            const bool plain_storage = out->id.starts_with("decor_plain_armoire") ||
+                                       out->id.starts_with("decor_plain_bookcase") ||
+                                       out->id.starts_with("decor_plain_cabinet");
+            const bool basic = id_glob_match("deed_house_generic_small_*", out->id) ||
+                               id_glob_match("deed_harvester_*_personal", out->id) ||
+                               (out->id.starts_with("decor_plain_") && !plain_storage);
+            if (s.blueprint == basic) std::printf("%s: blueprint %d\n", s.id.c_str(), int(s.blueprint));
+            CHECK(s.blueprint == !basic);
+            CHECK(out->blueprint_taught == s.blueprint);
+            if (s.blueprint && taught_by[s.id] < 1) std::printf("%s is taught by no blueprint\n", s.id.c_str());
+            CHECK(!s.blueprint || taught_by[s.id] >= 1);
+            CHECK(item_takes_grade(*out) == (out->kind == ItemKind::deed || is_graded_decor(*out)));
+            ++architect_made;
+            continue;
+        }
         if (out == nullptr || !smith || !is_smith_gear(*out)) {
             CHECK(!s.blueprint);
             continue;
@@ -422,6 +445,20 @@ void test_blueprints() {
         CHECK(basics_in[group] == 1);
     }
     CHECK(species_clothing == 116);  // (4 starter pieces and 112 from blueprints)
+    // Every deed but the factories' (H7) and every piece of furniture but
+    // Kashyyyk's rewards and the Legacy eggs is an Architect's.
+    int deeds_and_decor = 0;
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind != ItemKind::deed && def.kind != ItemKind::decor) continue;
+        const bool none = def.id.starts_with("deed_factory_") || def.id.starts_with("decor_ep3_") ||
+                          def.id.starts_with("decor_legacy_");
+        const SchematicDef* sch = real.find_schematic("sch_" + def.id);
+        if ((sch != nullptr) == none) std::printf("%s: schematic %d\n", def.id.c_str(), int(sch != nullptr));
+        CHECK((sch != nullptr) != none);
+        if (sch != nullptr) CHECK(sch->profession == "architect");
+        deeds_and_decor += none ? 0 : 1;
+    }
+    CHECK(architect_made == deeds_and_decor && architect_made > 300);
     if (const ItemDef* robe = catalog.find("bp_wookiee_life_day_robe")) {
         CHECK(robe->town == "dathomir_trade_outpost" && blueprint_teaches(*robe).size() == 1);
     } else {

@@ -186,7 +186,7 @@ void GameServer::handle_decor_edit(Client& client, const net::DecorEdit& edit) {
         if (def == nullptr || def->kind != ItemKind::decor) return answer(false, "Only decor is placed in a structure.");
         const int placed = int(std::count_if(decor.items.begin(), decor.items.end(),
                                              [](const StructureItem& i) { return i.container == 0; }));
-        const int limit = decor_limit(type, s.grade);
+        const int limit = decor_limit(type, s);
         if (placed >= limit) return answer(false, std::format("It holds {} pieces of decor, no more.", limit));
         int cell = -1;
         if (std::string why = where(cell); !why.empty()) return answer(false, why);
@@ -485,7 +485,7 @@ void GameServer::decor_command(Client& client, const std::string& text) {
                      item_name(matches[0]->id)));
 }
 
-std::vector<net::Workbench> GameServer::placed_stations(const Client& client) const {
+std::vector<net::Workbench> GameServer::placed_stations(const Client& client, std::vector<int>* grades) const {
     std::vector<net::Workbench> out;
     if (!config_.structures || config_.catalog == nullptr) return out;
     for (const PlacedStructure& s : structures_) {
@@ -503,6 +503,7 @@ std::vector<net::Workbench> GameServer::placed_stations(const Client& client) co
             wb.radius = station_reach;
             wb.kind = def->decor_station;
             out.push_back(std::move(wb));
+            if (grades != nullptr) grades->push_back(int(i.item.grade));
         }
     }
     return out;

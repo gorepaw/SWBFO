@@ -2497,6 +2497,15 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             }
         }
         const std::vector<const SchematicDef*> makeable = made;
+        // (A deed's order is for one, paid for what goes into it: a tenth a
+        // unit of its materials, docs/HOUSING.md, Part 5.)
+        const auto deed_units = [&](const SchematicDef& s) {
+            const ItemDef* def = config_.catalog->find(s.output_item);
+            if (def == nullptr || def->kind != ItemKind::deed) return 0;
+            int units = 0;
+            for (const SchematicSlot& sl : s.slots) units += sl.amount;
+            return units;
+        };
         struct Order {
             Job j;
             double pay = 1.0;
@@ -2537,8 +2546,10 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             const size_t k = size_t(random_unit() * double(made.size())) % made.size();
             const SchematicDef& s = *made[k];
             const int tier = std::clamp(s.required_level / 25 + 1, 1, 5);
-            const int count = std::max(1, 4 - tier);
+            const int units = deed_units(s);
+            const int count = units > 0 ? 1 : std::max(1, 4 - tier);
             Order o = order_of(s, count, true);
+            if (units > 0) o.pay *= std::max(1.0, double(units) / 10.0);
             Job& j = o.j;
             j.kind = JobKind::craft_order;
             j.target_name = t.name;
@@ -2579,7 +2590,8 @@ void GameServer::offer_jobs(Client& client, const net::MissionTerminal& t) {
             if (!dests.empty()) {
                 const net::MissionTerminal& to = *dests[size_t(random_unit() * double(dests.size())) % dests.size()];
                 const int tier = std::clamp(s.required_level / 25 + 1, 1, 5);
-                const int count = std::max(1, 3 - tier);
+                const int units = deed_units(s);
+                const int count = units > 0 ? 1 : std::max(1, 3 - tier);
                 const double d = flat_distance(to.position, t.position);
                 Order o = order_of(s, count, false);
                 Job& j = o.j;

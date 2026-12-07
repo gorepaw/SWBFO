@@ -429,22 +429,17 @@ std::vector<std::string> unlocked_abilities(const SpecialistBook& book, const Pr
 // Timed effects
 
 Deployable structure_of(const ItemDef& def, const ItemInstance& inst) {
-    const auto factor = [&](std::string_view key) {
-        const std::string v = item_json_field(inst.color_json, key);
-        const double f = v.empty() ? 1.0 : std::strtod(v.c_str(), nullptr);
-        return f > 0.0 ? f : 1.0;
-    };
+    // (Kits made before H6 carry Wide Perimeter's, Long Encampment's and
+    // Fortified Camp's marks; those are every kit's own numbers now, so
+    // they're left unread.)
     Deployable d;
     d.kind = deploy_kind_from_name(def.structure).value_or(DeployKind::rest);
     d.ability = def.id;
     const double grade = food_grade_duration(inst.grade);
-    d.radius = def.structure_radius * factor("perimeter");
-    d.remaining = def.structure_minutes * 60.0 * grade * factor("encampment");
+    d.radius = def.structure_radius;
+    d.remaining = def.structure_minutes * 60.0 * grade;
     d.amount = def.structure_heal * grade;
     d.cover = def.structure_cover;
-    if (d.kind == DeployKind::camp && item_json_field(inst.color_json, "fortified") == "1") {
-        d.cover = std::max(d.cover, fortified_camp_cover);
-    }
     return d;
 }
 

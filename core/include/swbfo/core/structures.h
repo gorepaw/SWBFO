@@ -172,7 +172,20 @@ struct PlacedStructure {
     // besides its owner and admins may collect from it).
     InstallationState installation;
     std::vector<std::string> hoppers;
+    // Its deed's maker's marks (H6, structure_mark): the deed item's json,
+    // given back on it when it's redeeded. Empty: a bought or admin's deed.
+    std::string marks;
 };
+
+// An Architect's perks on the deeds they make (docs/HOUSING.md, Part 5),
+// carried by the structure (PlacedStructure::marks): "upkeep" (Efficient
+// Design: maintenance x0.85), "extraction" (Deep Bore: a harvester's or
+// generator's rate x1.15), "decor" (Master Planner: decor limit x1.5).
+// A factor, 1 when it hasn't one.
+double structure_mark(const PlacedStructure& s, std::string_view key);
+inline constexpr double efficient_design_upkeep = 0.85;
+inline constexpr double deep_bore_extraction = 1.15;
+inline constexpr double master_planner_decor = 1.5;
 
 // Structures turn in quarter turns (Galaxies' footprints are grids): yaw for
 // a quarter (0..3, about +Y, as Placement's), and the quarter nearest a yaw.
@@ -199,6 +212,8 @@ TerrainPatch structure_patch(const StructureType& type, const Placement& placeme
 // Flawed +15%, Standard as listed, Fine -10%, Exceptional (and
 // Legendary) -25%.
 double structure_maintenance(const StructureType& type, int grade);
+// A placed one's: its grade's, and its maker's Efficient Design.
+double structure_maintenance(const StructureType& type, const PlacedStructure& s);
 inline constexpr double condition_loss_per_day = 0.05;   // with its pool empty
 inline constexpr double repair_week_share = 1.0;         // making it whole from 0 costs this many weeks' maintenance
 inline constexpr int64_t condemned_pack_up_seconds = 30 * 86400;
@@ -255,8 +270,14 @@ Vec3 structure_local(const Placement& placement, Vec3 world_point);
 // A type takes DecorLimit pieces at Standard grade: Fine +10%, Exceptional
 // (and Legendary) +25%, Flawed -10%.
 int decor_limit(const StructureType& type, int grade);
+// A placed one's: its grade's, and its maker's Master Planner.
+int decor_limit(const StructureType& type, const PlacedStructure& s);
 // A storage container's capacity (its item's Container) at its grade, the same way.
 int container_capacity(int container, int grade);
+// A private crafting station's grade (H6): what crafting at it adds to the
+// crafter's grade odds (as a perk's `grade`): Flawed -0.05, Standard 0,
+// Fine +0.05, Exceptional (and Legendary) +0.1. A town's stations are Standard.
+double station_grade_bonus(int grade);
 // The room a piece of decor at `local` (its own space) stands in: the cell
 // of a floor under it (from just above its feet down to decor_floor_reach
 // below), or -1 if there's none (outside, or in the air).
@@ -287,6 +308,8 @@ struct StructureItem {
 // Flawed x0.85, Standard x1, Fine x1.15, Exceptional (and Legendary) x1.3.
 double installation_grade_factor(int grade);
 double installation_rate(const StructureType& type, int grade);
+// A placed one's: its grade's, and its maker's Deep Bore.
+double installation_rate(const StructureType& type, const PlacedStructure& s);
 double hopper_capacity(const StructureType& type, int grade);
 double hopper_total(const InstallationState& state);
 double hopper_amount(const InstallationState& state, std::string_view resource);

@@ -438,9 +438,9 @@ inline constexpr std::array<std::string_view, 6> artisan_order_professions{"doct
                                                                            "tailor", "chef", "architect"};
 // An Architect's structure kit used (items.h is_structure_kit): its kind, and
 // its reach, time, heal and cover from its catalog entry, times its grade's
-// (heal and time: food_grade_duration) and its builder's marks ("perimeter",
-// "encampment": a reach or time factor; "fortified" on a camp: a
-// barricade's cover too, fortified_camp_cover).
+// (heal and time: food_grade_duration). (The old Wide Perimeter, Long
+// Encampment and Fortified Camp perks are its catalog numbers since H6: a
+// field camp's cover is a barricade's, fortified_camp_cover.)
 inline constexpr double fortified_camp_cover = 0.15;
 // The effect a barricade (or Fortified camp) keeps on your side within it,
 // refreshed while there.

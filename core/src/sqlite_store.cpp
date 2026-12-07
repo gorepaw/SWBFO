@@ -405,6 +405,12 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " harvested_at INTEGER NOT NULL,"
              " hopper TEXT NOT NULL"
              ") STRICT");
+        // Its deed's maker's marks (docs/HOUSING.md, Part 5: an Architect's
+        // perks, the deed item's json), kept only when there are any.
+        exec("CREATE TABLE IF NOT EXISTS structure_marks ("
+             " structure INTEGER PRIMARY KEY,"
+             " marks TEXT NOT NULL"
+             ") STRICT");
         // Its decor and the items kept in its containers (docs/HOUSING.md, Part 2).
         exec("CREATE TABLE IF NOT EXISTS structure_items ("
              " id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -1425,6 +1431,15 @@ std::vector<StructureRecord> SqliteCharacterStore::list_where(const char* where,
             if (fields >> h.resource >> h.amount && h.amount > 0) st.hopper.push_back(std::move(h));
         }
     }
+    Statement marks{prepare(db_, "SELECT marks FROM structure_marks WHERE structure = ?")};
+    for (StructureRecord& r : out) {
+        sqlite3_reset(marks.st);
+        sqlite3_bind_int64(marks.st, 1, sqlite3_int64(r.placed.id));
+        const int step = sqlite3_step(marks.st);
+        if (step == SQLITE_DONE) continue;
+        if (step != SQLITE_ROW) fail(db_, "list structure marks");
+        r.placed.marks = text_column(marks.st, 0);
+    }
     return out;
 }
 
@@ -1457,6 +1472,17 @@ void SqliteCharacterStore::save_permissions(const StructureRecord& record) {
     put("entry", record.placed.entry);
     put("ban", record.placed.bans);
     put("hopper", record.placed.hoppers);
+    // Its maker's marks: kept only when there are any.
+    if (record.placed.marks.empty()) {
+        Statement clear{prepare(db_, "DELETE FROM structure_marks WHERE structure = ?")};
+        sqlite3_bind_int64(clear.st, 1, sqlite3_int64(record.placed.id));
+        if (sqlite3_step(clear.st) != SQLITE_DONE) fail(db_, "clear structure marks");
+    } else {
+        Statement put_marks{prepare(db_, "INSERT OR REPLACE INTO structure_marks (structure, marks) VALUES (?, ?)")};
+        sqlite3_bind_int64(put_marks.st, 1, sqlite3_int64(record.placed.id));
+        bind_text(put_marks.st, 2, record.placed.marks);
+        if (sqlite3_step(put_marks.st) != SQLITE_DONE) fail(db_, "save structure marks");
+    }
     // Its installation's state: kept only when there's any.
     const InstallationState& st = record.placed.installation;
     if (st.resource.empty() && !st.running && st.power <= 0 && st.harvested_at == 0 && st.hopper.empty()) {
@@ -1528,6 +1554,11 @@ bool SqliteCharacterStore::remove_structure(PersistentId id) {
         Statement inst{prepare(db_, "DELETE FROM structure_installations WHERE structure = ?")};
         sqlite3_bind_int64(inst.st, 1, sqlite3_int64(id));
         if (sqlite3_step(inst.st) != SQLITE_DONE) fail(db_, "remove structure installation");
+    }
+    {
+        Statement marks{prepare(db_, "DELETE FROM structure_marks WHERE structure = ?")};
+        sqlite3_bind_int64(marks.st, 1, sqlite3_int64(id));
+        if (sqlite3_step(marks.st) != SQLITE_DONE) fail(db_, "remove structure marks");
     }
     {
         Statement items{prepare(db_, "DELETE FROM structure_items WHERE structure = ?")};

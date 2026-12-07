@@ -1471,8 +1471,9 @@ private:
     bool return_decor(const PlacedStructure& structure);
     size_t placed_decor(uint64_t structure) const;
     // The private crafting stations placed in structures near a client
-    // that aren't locked to them, as workbenches (game space).
-    std::vector<net::Workbench> placed_stations(const Client& client) const;
+    // that aren't locked to them, as workbenches (game space); and each
+    // one's grade (ItemGrade) through `grades` (H6: station_grade_bonus).
+    std::vector<net::Workbench> placed_stations(const Client& client, std::vector<int>* grades = nullptr) const;
     // /decor <item>: an admin given a decor item (its id, or the start of one only it has).
     void decor_command(Client& client, const std::string& text);
     // Pilot experience for time riding on the move (vehicles, speeders, mounts).

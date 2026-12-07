@@ -589,18 +589,25 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
     }
 
     // At a station for a profession's work (where the world has stations at all).
+    // (The best one's grade: a private station's, docs/HOUSING.md, Part 5.)
+    std::optional<double> station_bonus;
     const auto at_station = [&](std::string_view profession, std::string_view what) {
         if (workbenches_.empty()) return true;
         bool near_one = false;
         bool fits = false;
         // The world's, and private stations placed in structures (docs/HOUSING.md, Part 2).
         std::vector<net::Workbench> benches = workbenches_;
-        for (net::Workbench& wb : placed_stations(client)) benches.push_back(std::move(wb));
-        for (const net::Workbench& wb : benches) {
+        std::vector<int> grades(benches.size(), int(ItemGrade::standard));
+        for (net::Workbench& wb : placed_stations(client, &grades)) benches.push_back(std::move(wb));
+        for (size_t i = 0; i < benches.size(); ++i) {
+            const net::Workbench& wb = benches[i];
             const Vec3 d = client.state.position - wb.position;
             if (std::hypot(d.x, d.z) > wb.radius + 1.0) continue;
             near_one = true;
-            fits = fits || station_makes(wb.kind, profession);
+            if (!station_makes(wb.kind, profession)) continue;
+            fits = true;
+            const double b = station_grade_bonus(i < grades.size() ? grades[i] : int(ItemGrade::standard));
+            station_bonus = std::max(station_bonus.value_or(b), b);
         }
         if (!fits) {
             notify(client.entity, near_one ? std::format("{} is done at a {}.", what, station_name(station_for(profession)))
@@ -793,7 +800,8 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         const int modules = std::min(2, int(enh_ids.size()) + (pharmacologist ? 1 : 0));
         // (A Gunsmith's Modules: each module's pull on the grade counts again.)
         CraftPreview preview = book.preview_craft(*sch, req.resource_ids, modules, lv, uint8_t(focus),
-                                                  bonus("grade") + (speeder_mechanic ? 0.15 : 0.0) +
+                                                  bonus("grade") + station_bonus.value_or(0.0) +
+                                                      (speeder_mechanic ? 0.15 : 0.0) +
                                                       module_grade_step * double(modules) * bonus("module_grade"),
                                                   1.0 + bonus("exceptional"), focus_scale);
         // (An Armorsmith's Shield Specialist: a Deflector Shield a grade better.)
@@ -808,7 +816,9 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         const bool culture = (sch->output_item == "bio_tissue_organic" || sch->output_item == "bio_stim_additive") &&
                              config_.professions != nullptr &&
                              has_grant(*config_.professions, client.professions, "bio_engineer", "tissue_culture");
-        const double extra_chance = culture ? 1.0 : bonus("extra_item");
+        // (An Architect's Production Line: furniture and kits, never a deed.)
+        const bool deed = out_def != nullptr && out_def->kind == ItemKind::deed;
+        const double extra_chance = culture ? 1.0 : deed ? 0.0 : bonus("extra_item");
         std::array<int, item_grade_count> made{};
         // An Ammo Press's: ammunition and grenades come out so many times over.
         const bool ordnance = out_def != nullptr && (out_def->kind == ItemKind::ammo ||
@@ -829,12 +839,25 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         const int portions = meal ? 1 + std::max(0, int(std::lround(bonus("meal_batch")))) : 1;
         const double simmer = meal ? bonus("simmer") : 0.0;
         const double signature = meal ? bonus("signature") : 0.0;
-        // An Architect's structure kits: Wide Perimeter's, Long Encampment's
-        // and (a camp's) Fortified Camp's marks on them (structure_of reads them).
-        const bool kit = out_def != nullptr && is_structure_kit(*out_def);
-        const double perimeter = kit ? bonus("perimeter") : 0.0;
-        const double encampment = kit ? bonus("encampment") : 0.0;
-        const bool fortified = kit && out_def->structure == "camp" && bonus("fortified") > 0;
+        // An Architect's deeds: their maker, and Efficient Design's, Deep
+        // Bore's and Master Planner's marks on them (docs/HOUSING.md, Part 5),
+        // which the structure carries (structure_mark): an installation's
+        // extraction, a house's or guild hall's decor.
+        std::string deed_marks;
+        if (deed) {
+            const StructureType* st = config_.structures ? config_.structures->find(out_def->deed) : nullptr;
+            deed_marks = with_item_json_field("{}", "maker", client.name);
+            if (bonus("upkeep") > 0) {
+                deed_marks = with_item_json_field(deed_marks, "upkeep", std::format("{}", efficient_design_upkeep));
+            }
+            if (st != nullptr && (st->kind == StructureKind::harvester || st->kind == StructureKind::generator) &&
+                bonus("extraction") > 0) {
+                deed_marks = with_item_json_field(deed_marks, "extraction", std::format("{}", deep_bore_extraction));
+            }
+            if (st != nullptr && st->decor_limit > 0 && bonus("planner") > 0) {
+                deed_marks = with_item_json_field(deed_marks, "decor", std::format("{}", master_planner_decor));
+            }
+        }
         int extras = 0;
         for (int i = 0; i < batch; ++i) {
             const ItemGrade grade =
@@ -847,15 +870,12 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                 if (out_def != nullptr && (unit_count > 1 || out_def->kind == ItemKind::ammo)) {
                     grant_stacked_item(client, *out_def, unit_count, grade);
                 } else {
-                    std::string json = with_item_json_field("{}", "mods", mods);
+                    std::string json = with_item_json_field(deed ? deed_marks : std::string("{}"), "mods", mods);
                     if (couture && grade >= ItemGrade::exceptional) json = with_item_json_field(json, "couture", "1");
                     if (simmer > 0) json = with_item_json_field(json, "simmer", std::format("{}", 1.0 + simmer));
                     if (signature > 0 && grade >= ItemGrade::exceptional) {
                         json = with_item_json_field(json, "signature", std::format("{}", 1.0 + signature));
                     }
-                    if (perimeter > 0) json = with_item_json_field(json, "perimeter", std::format("{}", 1.0 + perimeter));
-                    if (encampment > 0) json = with_item_json_field(json, "encampment", std::format("{}", 1.0 + encampment));
-                    if (fortified) json = with_item_json_field(json, "fortified", "1");
                     if (reinforced) json = with_item_json_field(json, "hull", std::format("{}", reinforced_hull_factor));
                     client.items.push_back(
                         store_->grant_item({0, client.character, output_id, grade, "", json, 1, mark}));

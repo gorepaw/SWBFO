@@ -340,6 +340,23 @@ int decor_limit(const StructureType& type, int grade) {
     return int(std::floor(type.decor_limit * by_grade[std::clamp(grade, 0, 4)] + 1e-9));
 }
 
+int decor_limit(const StructureType& type, const PlacedStructure& s) {
+    constexpr double by_grade[] = {0.9, 1.0, 1.1, 1.25, 1.25};
+    return int(std::floor(type.decor_limit * by_grade[std::clamp(s.grade, 0, 4)] * structure_mark(s, "decor") + 1e-9));
+}
+
+double structure_mark(const PlacedStructure& s, std::string_view key) {
+    if (s.marks.empty()) return 1.0;
+    const std::string v = item_json_field(s.marks, key);
+    const double f = v.empty() ? 1.0 : std::strtod(v.c_str(), nullptr);
+    return f > 0.0 && f < 10.0 ? f : 1.0;
+}
+
+double station_grade_bonus(int grade) {
+    constexpr double by_grade[] = {-0.05, 0.0, 0.05, 0.1, 0.1};
+    return by_grade[std::clamp(grade, 0, 4)];
+}
+
 int container_capacity(int container, int grade) {
     constexpr double by_grade[] = {0.9, 1.0, 1.1, 1.25, 1.25};
     return int(std::floor(container * by_grade[std::clamp(grade, 0, 4)] + 1e-9));
@@ -388,6 +405,10 @@ double installation_grade_factor(int grade) {
 }
 
 double installation_rate(const StructureType& type, int grade) { return type.rate * installation_grade_factor(grade); }
+
+double installation_rate(const StructureType& type, const PlacedStructure& s) {
+    return installation_rate(type, s.grade) * structure_mark(s, "extraction");
+}
 
 double hopper_capacity(const StructureType& type, int grade) {
     return type.hopper * installation_grade_factor(grade);
@@ -483,7 +504,7 @@ void run_installations(std::vector<InstallationRun>& runs, int64_t now) {
             if (share > 0) {
                 const double hours = double(to - start) / 3600.0 * share;
                 const double room = std::max(0.0, hopper_capacity(*r.type, r.structure->grade) - hopper_total(st));
-                const double made = std::min(room, installation_rate(*r.type, r.structure->grade) *
+                const double made = std::min(room, installation_rate(*r.type, *r.structure) *
                                                        std::clamp(r.concentration, 0.0, 1.0) * hours);
                 if (made > 0) hopper_add(st, r.spawn->id, made);
             }
@@ -500,7 +521,7 @@ void run_installations(std::vector<InstallationRun>& runs, int64_t now) {
             const double hours = double(to - start) / 3600.0 * share;
             const InstallationState& st = r.structure->installation;
             const double room = std::max(0.0, hopper_capacity(*r.type, r.structure->grade) - hopper_total(st));
-            const double could = installation_rate(*r.type, r.structure->grade) *
+            const double could = installation_rate(*r.type, *r.structure) *
                                  std::clamp(r.concentration, 0.0, 1.0) * hours;
             if (could <= 0) continue;
             const double fill = std::min(1.0, room / could);  // (no power for what can't go in)
@@ -519,7 +540,7 @@ void run_installations(std::vector<InstallationRun>& runs, int64_t now) {
             if (share <= 0) continue;
             const double hours = double(to - start) / 3600.0 * share;
             const double room = std::max(0.0, hopper_capacity(*r.type, r.structure->grade) - hopper_total(st));
-            const double could = installation_rate(*r.type, r.structure->grade) *
+            const double could = installation_rate(*r.type, *r.structure) *
                                  std::clamp(r.concentration, 0.0, 1.0) * hours;
             if (could <= 0) continue;
             const double fill = std::min(1.0, room / could);
@@ -575,6 +596,10 @@ std::string installation_status(const PlacedStructure& s, const StructureType& t
 double structure_maintenance(const StructureType& type, int grade) {
     constexpr double by_grade[] = {1.15, 1.0, 0.9, 0.75, 0.75};
     return type.maintenance * by_grade[std::clamp(grade, 0, 4)];
+}
+
+double structure_maintenance(const StructureType& type, const PlacedStructure& s) {
+    return structure_maintenance(type, s.grade) * structure_mark(s, "upkeep");
 }
 
 bool accrue_upkeep(PlacedStructure& s, double rate, int64_t now) {
