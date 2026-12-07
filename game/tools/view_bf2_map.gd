@@ -10,7 +10,7 @@
 #       "x,y,z>x,y,z" ["x,y,z>x,y,z" ...] [--no-fog]
 #
 # Each view is a camera position and the point it looks at, in game
-# coordinates (x = -Battlefront x). Writes <out prefix>01.png, 02.png, ...
+# coordinates (Battlefront's as they stand). Writes <out prefix>01.png, 02.png, ...
 # --no-fog turns the distance fog off (e.g. to see the map from above).
 # A few seconds pass before each shot, so the water and mist move. Needs a
 # real window.

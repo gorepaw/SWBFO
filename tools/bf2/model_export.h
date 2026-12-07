@@ -69,8 +69,8 @@ struct ModelClip {
     Animation animation;
 };
 
-// Writes model `name` as `<model_dir>/<name>.gltf` (and .bin) in game space:
-// x mirrored, triangles turned to face their normals. Each segment is a
+// Writes model `name` as `<model_dir>/<name>.gltf` (and .bin) in game space,
+// which is Battlefront's as it stands (model.h). Each segment is a
 // primitive with its own material: its diffuse texture, alpha-tested
 // ("hardedged") or blended ("transparent"), double-sided, and its vertex
 // colors if any; unlit when it glows or its colors are baked lighting. Diffuse textures are
@@ -84,18 +84,12 @@ struct ModelClip {
 // the model's primary texture (its first segment's) wherever that is used:
 // how a soldier class recolors a shared model (the Naboo guard's red and
 // blue; its own texture isn't shipped at all).
-// With `mirror` false (a body, export-character), x is left as Battlefront
-// has it and the triangles' winding with it: a body with its clips already
-// has its right hand at -x facing +z, as a Galaxies body has in game space.
-// Everything else is mirrored (maps, their props and doors, vehicles,
-// weapons), one world with the maps' terrain and collision.
 // Throws std::runtime_error if there's no such model.
 ModelExport export_model(const AssetLibrary& library, std::string_view name, const std::filesystem::path& model_dir,
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips = {},
                          const std::map<std::string, std::string>& bone_rename = {},
-                         std::string_view out_name = {}, std::string_view override_texture = {},
-                         bool mirror = true);
+                         std::string_view out_name = {}, std::string_view override_texture = {});
 
 // A model's collision, in its model space (Battlefront coordinates): its
 // collision mesh, and its primitives as triangles (boxes, 12-sided

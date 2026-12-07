@@ -50,26 +50,27 @@ std::filesystem::path write_field() {
     const char* region = "box 0 0 0 4 4 4 1 0 0 0 1 0 0 0 1";
     std::ofstream(dir / "maps" / "m_conquest.ini")
         << "[map]\nName = m\nBounds = -512 -512 512 512\n\n"
-        << "[post]\nName = CP1\nPosition = -100 0\nOwner = 1\n\n"
+        << "[post]\nName = CP1\nPosition = 100 0\nOwner = 1\n\n"
         << "[post]\nName = CP2\nPosition = 0 0\n\n"
-        << "[post]\nName = CP3\nPosition = 100 0\nOwner = 2\n";
-    // Two-flag CTF: team 1's flag at x -100 (game x 100), team 2's at x 100;
+        << "[post]\nName = CP3\nPosition = -100 0\nOwner = 2\n";
+    // Two-flag CTF (Battlefront's x is the game's): team 1's flag at x 100,
+    // team 2's at x -100;
     // each scores at its own home (Battlefront's TeamNFlagCapture).
     std::ofstream(dir / "maps" / "m_ctf.ini")
         << "[map]\nName = m\n"
-        << "Flag = 1 -100 0 0\nFlag = 2 100 0 0\n"
-        << "FlagCapture = 1 " << "box -100 0 0 4 4 4 1 0 0 0 1 0 0 0 1\n"
-        << "FlagCapture = 2 " << "box 100 0 0 4 4 4 1 0 0 0 1 0 0 0 1\n\n"
-        << "[post]\nName = Base1\nPosition = -110 0\nOwner = 1\nCapturable = 0\n\n"
-        << "[post]\nName = Base2\nPosition = 110 0\nOwner = 2\n";
+        << "Flag = 1 100 0 0\nFlag = 2 -100 0 0\n"
+        << "FlagCapture = 1 " << "box 100 0 0 4 4 4 1 0 0 0 1 0 0 0 1\n"
+        << "FlagCapture = 2 " << "box -100 0 0 4 4 4 1 0 0 0 1 0 0 0 1\n\n"
+        << "[post]\nName = Base1\nPosition = 110 0\nOwner = 1\nCapturable = 0\n\n"
+        << "[post]\nName = Base2\nPosition = -110 0\nOwner = 2\n";
     std::ofstream(dir / "maps" / "m_1flag.ini")
         << "[map]\nName = m\nFlag = 0 0 0 0\n"
-        << "FlagCapture = 1 box 100 0 0 4 4 4 1 0 0 0 1 0 0 0 1\n"
-        << "FlagCapture = 2 box -100 0 0 4 4 4 1 0 0 0 1 0 0 0 1\n\n"
-        << "[post]\nName = A\nPosition = -110 0\nOwner = 1\n\n"
-        << "[post]\nName = B\nPosition = 110 0\nOwner = 2\n";
+        << "FlagCapture = 1 box -100 0 0 4 4 4 1 0 0 0 1 0 0 0 1\n"
+        << "FlagCapture = 2 box 100 0 0 4 4 4 1 0 0 0 1 0 0 0 1\n\n"
+        << "[post]\nName = A\nPosition = 110 0\nOwner = 1\n\n"
+        << "[post]\nName = B\nPosition = -110 0\nOwner = 2\n";
     std::ofstream(dir / "maps" / "m_hunt.ini")
-        << "[map]\nName = m\n\n[post]\nName = H1\nPosition = -50 0\nOwner = 1\n\n[post]\nName = H2\nPosition = 50 0\nOwner = 2\n";
+        << "[map]\nName = m\n\n[post]\nName = H1\nPosition = 50 0\nOwner = 1\n\n[post]\nName = H2\nPosition = -50 0\nOwner = 2\n";
     std::ofstream(dir / "field_cw.ini")
         << "[battlefield]\nName = Plains\nMap = maps/m_conquest.ini\nWarmup = 1\nCaptureLimit = 2\nHuntLimit = 3\n"
         << "TimeLimit = 60\nTeamSize = 28\nTeamSize.hunt = 32\n"

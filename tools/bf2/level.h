@@ -15,8 +15,8 @@ namespace swbfo::bf2 {
 // A Battlefront II map (`<map>.lvl`, e.g. dag/dag1.lvl): terrain, world
 // layers of object instances and regions, and paths. Sublevels ("lvl_"
 // chunks) hold the game modes' layers (conquest, CTF, ...) and era props;
-// they're read too. Coordinates are Battlefront's (left-handed, Y up, like
-// Galaxies): game x = -x.
+// they're read too. Coordinates are Battlefront's (Y up), and the game's as
+// they stand: game x = x (model.h).
 
 // A terrain cutter ("CUTR" in the terrain's "CUTS"): a convex volume where
 // the terrain isn't (a bunker's door into a hill, a pit): a point is inside

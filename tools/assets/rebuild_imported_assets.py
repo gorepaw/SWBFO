@@ -474,8 +474,9 @@ def run(steps, log_dir):
 # where their own clips leave them out (they hopped along, legs still).
 # bf2tool export-character 4: bodies not mirrored (they held their rifles
 # left-handed: at the left of the view from their eyes).
-EXPORT_VERSIONS = {"bf2tool": 2, "bf2tool export-vehicle": 4, "bf2tool export-effects": 4,
-                   "bf2tool export-loadout": 3, "bf2tool export-character": 4, "swgtool": 1,
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-vehicle": 5, "bf2tool export-effects": 5,
+                   "bf2tool export-loadout": 4, "bf2tool export-character": 4, "bf2tool export-hud": 3,
+                   "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
                    "swgtool export-city": 4, "swgtool export-species": 7,
                    "swgtool export-vehicles": 2, "swgtool export-people": 2, "swgtool export-flora": 2}
 # Repo files a command reads without naming them.

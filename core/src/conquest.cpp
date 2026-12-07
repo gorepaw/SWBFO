@@ -18,14 +18,33 @@ bool iequals(std::string_view a, std::string_view b) {
                       [](char x, char y) { return std::tolower(uint8_t(x)) == std::tolower(uint8_t(y)); });
 }
 
-// Source-world "x z" (Galaxies or Battlefront) to game space.
-Vec3 source_point(const std::string& text, const std::string& what) {
+// Source-world "x z" (Galaxies or Battlefront: game x per source x is
+// `sx`, Battlefield::source_x) to game space.
+Vec3 source_point(const std::string& text, double sx, const std::string& what) {
     std::istringstream fields(text);
     double x = 0, z = 0;
     if (!(fields >> x >> z)) {
         throw std::runtime_error(what + ": expected \"x z\", got \"" + text + "\"");
     }
-    return {-x, 0, z};
+    return {sx * x, 0, z};
+}
+
+// A rotation's rows (source world) in game space: conjugated by the mirror,
+// where there is one.
+std::array<double, 9> source_basis(const std::array<double, 9>& m, double sx) {
+    const double sign[3] = {sx, 1, 1};
+    std::array<double, 9> out{};
+    for (size_t row = 0; row < 3; ++row) {
+        for (size_t column = 0; column < 3; ++column) {
+            out[row * 3 + column] = sign[row] * sign[column] * m[row * 3 + column];
+        }
+    }
+    return out;
+}
+
+// A source-world forward (x z) as a game yaw (0 faces -z).
+double source_yaw(double fx, double fz, double sx) {
+    return std::atan2(-sx * fx, -fz);
 }
 
 // Bounds = min_x min_z max_x max_z, in source-world coordinates.
@@ -35,8 +54,8 @@ void read_bounds(Battlefield& field, const std::string& text, const std::string&
     if (!(fields >> x0 >> z0 >> x1 >> z1) || x0 >= x1 || z0 >= z1) {
         throw std::runtime_error(where + ": Bounds is \"min_x min_z max_x max_z\"");
     }
-    field.min_x = -x1;  // x runs the other way in game space
-    field.max_x = -x0;
+    field.min_x = std::min(field.source_x * x0, field.source_x * x1);  // (mirrored, x runs the other way)
+    field.max_x = std::max(field.source_x * x0, field.source_x * x1);
     field.min_z = z0;
     field.max_z = z1;
 }
@@ -55,7 +74,7 @@ void read_barriers(Battlefield& field, const Ini::Section& section, const std::s
             if (!(fields >> x >> z)) {
                 throw std::runtime_error(where + ": Barrier is \"x1 z1 x2 z2 x3 z3 x4 z4\", got \"" + value + "\"");
             }
-            corner = {-x, 0, z};
+            corner = {field.source_x * x, 0, z};
         }
         field.barriers.push_back(barrier);
     }
@@ -70,7 +89,7 @@ void read_posts(Battlefield& field, const Ini& ini, const std::string& where) {
         }
         CommandPost post;
         post.name = s.get("Name").value_or("Post " + std::to_string(field.posts.size() + 1));
-        post.position = source_point(s.get("Position").value_or(""), where + ": post " + post.name);
+        post.position = source_point(s.get("Position").value_or(""), field.source_x, where + ": post " + post.name);
         post.radius = s.number("Radius", post.radius);
         post.neutralize_time = std::max(0.1, s.number("NeutralizeTime", post.neutralize_time));
         post.capture_time = std::max(0.1, s.number("CaptureTime", post.capture_time));
@@ -94,7 +113,7 @@ void read_posts(Battlefield& field, const Ini& ini, const std::string& where) {
             }
         }
         if (const auto console = s.get("Console")) {
-            post.console = source_point(*console, where + ": post " + post.name + " Console");
+            post.console = source_point(*console, field.source_x, where + ": post " + post.name + " Console");
             std::istringstream fields(*console);
             double x = 0, z = 0, y = 0;
             if (!(fields >> x >> z >> y)) {
@@ -105,7 +124,7 @@ void read_posts(Battlefield& field, const Ini& ini, const std::string& where) {
         size_t heights = 0;
         for (const auto& [key, value] : s.values) {
             if (iequals(key, "SpawnPoint")) {
-                Vec3 point = source_point(value, where + ": post " + post.name + " SpawnPoint");
+                Vec3 point = source_point(value, field.source_x, where + ": post " + post.name + " SpawnPoint");
                 std::istringstream fields(value);
                 double x = 0, z = 0, y = 0;
                 if (fields >> x >> z >> y) {
@@ -118,7 +137,7 @@ void read_posts(Battlefield& field, const Ini& ini, const std::string& where) {
         post.spawn_heights = heights > 0 && heights == post.spawn_points.size();
         for (const auto& [key, value] : s.values) {
             if (iequals(key, "AllySpawnPoint")) {
-                Vec3 point = source_point(value, where + ": post " + post.name + " AllySpawnPoint");
+                Vec3 point = source_point(value, field.source_x, where + ": post " + post.name + " AllySpawnPoint");
                 std::istringstream fields(value);
                 double x = 0, z = 0, y = 0;
                 if (!(fields >> x >> z >> y)) {
@@ -144,7 +163,7 @@ void read_regions(Battlefield& field, const Ini::Section& section, const std::st
             std::vector<Vec3> polygon;
             double x = 0, z = 0;
             while (fields >> x >> z) {
-                polygon.push_back({-x, 0, z});
+                polygon.push_back({field.source_x * x, 0, z});
             }
             if (polygon.size() < 3) {
                 throw std::runtime_error(where + ": Boundary is \"x1 z1 x2 z2 x3 z3 ...\", got \"" + value + "\"");
@@ -165,7 +184,7 @@ void read_regions(Battlefield& field, const Ini::Section& section, const std::st
                 }
                 station.max_health = max_hp;
             }
-            station.position.x = -station.position.x;
+            station.position.x *= field.source_x;
             field.powerups.push_back(station);
         } else if (iequals(key, "Destructible")) {
             std::istringstream fields(value);
@@ -178,7 +197,7 @@ void read_regions(Battlefield& field, const Ini::Section& section, const std::st
                                          "name\", got \"" + value + "\"");
             }
             std::getline(fields >> std::ws, d.name);
-            d.center.x = -d.center.x;
+            d.center.x *= field.source_x;
             field.destructibles.push_back(d);
         } else if (iequals(key, "Door")) {
             std::istringstream fields(value);
@@ -195,14 +214,9 @@ void read_regions(Battlefield& field, const Ini::Section& section, const std::st
                 throw std::runtime_error(where + ": Door is \"x y z radius open_time\" and a box, \"x y z sx sy sz\" "
                                          "and 9 rotation numbers, got \"" + value + "\"");
             }
-            door.trigger.x = -door.trigger.x;
-            door.box.center.x = -door.box.center.x;
-            const double sign[3] = {-1, 1, 1};
-            for (size_t row = 0; row < 3; ++row) {
-                for (size_t column = 0; column < 3; ++column) {
-                    door.box.basis[row * 3 + column] = sign[row] * sign[column] * m[row * 3 + column];
-                }
-            }
+            door.trigger.x *= field.source_x;
+            door.box.center.x *= field.source_x;
+            door.box.basis = source_basis(m, field.source_x);
             field.doors.push_back(door);
         } else if (iequals(key, "DeathRegion") || iequals(key, "DamageRegion") || iequals(key, "LandingRegion")) {
             std::istringstream fields(value);
@@ -230,15 +244,10 @@ void read_regions(Battlefield& field, const Ini::Section& section, const std::st
                                          "box|sphere|cylinder x y z sx sy sz\" and 9 rotation numbers, got \"" + value +
                                          "\"");
             }
-            // Mirrored like every source point (x negated): the rotation is
-            // conjugated by the mirror.
-            region.center.x = -region.center.x;
-            const double sign[3] = {-1, 1, 1};
-            for (size_t row = 0; row < 3; ++row) {
-                for (size_t column = 0; column < 3; ++column) {
-                    region.basis[row * 3 + column] = sign[row] * sign[column] * m[row * 3 + column];
-                }
-            }
+            // Mirrored like every source point (Galaxies': x negated), the
+            // rotation conjugated by the mirror.
+            region.center.x *= field.source_x;
+            region.basis = source_basis(m, field.source_x);
             // Then: `standing <n>` (or a bare n), `timed <first> <on> <off>`, `characters`.
             for (std::string word; !damage && !landing && fields >> word;) {
                 if (iequals(word, "timed")) {
@@ -516,12 +525,12 @@ void read_vehicle_spawns(Battlefield& field, const Ini& ini, const std::filesyst
             throw std::runtime_error(where + ": a [vehicle_spawn] needs Position = x z [y]");
         }
         at >> y;
-        spawn.position = {-x, y, z};
+        spawn.position = {field.source_x * x, y, z};
         std::istringstream forward(s.get("Forward").value_or("0 1"));
         double fx = 0, fz = 1;
         forward >> fx >> fz;
-        // Its +z, in game space (x mirrored): yaw 0 faces -z.
-        spawn.yaw = std::atan2(fx, -fz);
+        // Its +z, as a game yaw (0 faces -z).
+        spawn.yaw = source_yaw(fx, fz, field.source_x);
         if (const auto post = s.get("Post")) {
             for (size_t i = 0; i < field.posts.size(); ++i) {
                 if (iequals(field.posts[i].name, *post)) spawn.post = int(i);
@@ -572,11 +581,11 @@ void read_vehicle_spawns(Battlefield& field, const Ini& ini, const std::filesyst
             throw std::runtime_error(where + ": a [turret] needs Position = x z [y]");
         }
         at >> y;
-        spawn.position = {-x, y, z};
+        spawn.position = {field.source_x * x, y, z};
         std::istringstream forward(s.get("Forward").value_or("0 1"));
         double fx = 0, fz = 1;
         forward >> fx >> fz;
-        spawn.yaw = std::atan2(fx, -fz);
+        spawn.yaw = source_yaw(fx, fz, field.source_x);
         spawn.post = -1;
         spawn.respawn_time = 30;
         spawn.expire_time = 1e9;  // it doesn't wander off
@@ -663,7 +672,7 @@ void read_flags(Battlefield& field, const Ini::Section& section, const std::stri
                 throw std::runtime_error(where + ": Flag is \"<owner 0|1|2> x y z\", got \"" + value + "\"");
             }
             flag.owner = owner - 1;
-            flag.home.x = -flag.home.x;
+            flag.home.x *= field.source_x;
             field.flags.push_back(flag);
         } else if (iequals(key, "FlagCapture")) {
             std::istringstream fields(value);
@@ -677,6 +686,7 @@ void read_flags(Battlefield& field, const Ini::Section& section, const std::stri
             Ini::Section one;
             one.values.emplace_back("DeathRegion", rest);
             Battlefield scratch;
+            scratch.source_x = field.source_x;
             read_regions(scratch, one, where);
             field.flag_captures.push_back({team - 1, scratch.death_regions.at(0)});
         }
@@ -701,6 +711,10 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         throw std::runtime_error(where + ": no [battlefield] section");
     }
     field.name = main->get("Name").value_or(path.stem().string());
+    // A battlefield on a Battlefront map is in Battlefront's coordinates
+    // (its map files', and its own: Minimap, Bounds), the game's as they
+    // stand; one on Galaxies' terrain in Galaxies', mirrored.
+    field.source_x = main->get("Map") ? 1 : -1;
     // Its other modes: Mode = <id> <map file>.
     std::optional<std::filesystem::path> mode_map;
     for (const auto& [key, value] : main->values) {
@@ -740,7 +754,7 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         if (!(fields >> x0 >> z0 >> x1 >> z1) || x0 == x1 || z0 == z1) {
             throw std::runtime_error(where + ": Minimap is \"left_x top_z right_x bottom_z\"");
         }
-        field.minimap = {-x0, z0, -x1, z1};  // x runs the other way in game space
+        field.minimap = {field.source_x * x0, z0, field.source_x * x1, z1};
     }
 
     size_t team_count = 0;
@@ -831,11 +845,11 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
             if (const auto pos = section.get("Position"); !pos || !(std::istringstream(*pos) >> cx >> cz >> cy)) {
                 continue;
             }
-            chair.position = {-cx, cy, cz};
+            chair.position = {field.source_x * cx, cy, cz};
             if (const auto fwd = section.get("Forward")) {
                 double fx = 0, fz = 1;
                 if (std::istringstream(*fwd) >> fx >> fz && (fx != 0 || fz != 0)) {
-                    chair.yaw = std::atan2(fx, -fz);
+                    chair.yaw = source_yaw(fx, fz, field.source_x);
                 }
             }
             if (const auto t = section.get("Team")) {

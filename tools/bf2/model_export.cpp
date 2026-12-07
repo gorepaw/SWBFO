@@ -272,7 +272,7 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips,
                          const std::map<std::string, std::string>& bone_rename,
-                         std::string_view out_name, std::string_view override_texture, bool mirror) {
+                         std::string_view out_name, std::string_view override_texture) {
     const UcfbNode* modl = library.model(name);
     if (modl == nullptr) {
         throw std::runtime_error("no model " + std::string(name));
@@ -296,15 +296,6 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
     // With clips, a mesh per bone (segments left in their bone's space);
     // without, one mesh (index 0 here) in model space.
     const bool animated = !clips.empty() && !skeleton.bones.empty();
-    // A body isn't mirrored (mirror false, export-character): Battlefront's
-    // characters and their animations already have the right hand at -x
-    // facing +z, as a Galaxies body has once it's mirrored into game space
-    // (retarget.cpp's bf2_to_swg). Mirrored like the rest, every Battlefront
-    // body came out a mirror image: its rifle in its left hand, at the left
-    // of the view from its eyes. (A door's or a vehicle's clips don't make it
-    // a body: it stays mirrored with the map it stands in.)
-    const float side = mirror ? -1.0f : 1.0f;
-    const auto in_space = [&](const auto& value) { return mirror ? to_gltf(value) : value; };
     std::map<std::string, swg::Gltf::Mesh> bone_meshes;  // bone -> its segments
     swg::Gltf::Mesh mesh{lowercase(name), {}};
     swg::Gltf::Mesh skinned_mesh{lowercase(name) + "_skinned", {}};  // animated: skinned segments
@@ -320,7 +311,8 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
         const bool skinned = !segment.vertex_bones.empty() && !segment.bone_map.empty() && !skeleton.bones.empty();
         std::vector<std::array<uint16_t, 4>> joints;
         // Into model space through the segment's bone (unless it gets a
-        // node of its own), then mirror x.
+        // node of its own). Battlefront's coordinates are the game's, as they
+        // stand (model.h).
         const bool on_node = !skinned && animated &&
                              std::any_of(skeleton.bones.begin(), skeleton.bones.end(),
                                          [&](const ModelBone& b) { return b.name == segment.bone; });
@@ -339,19 +331,14 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
             const Transform turn{bone.rotation, {0, 0, 0}};
             const auto p = bone.apply(segment.positions[i]);
             const auto n = turn.apply(segment.normals[i]);
-            positions.push_back({side * p[0], p[1], p[2]});
-            normals.push_back({side * n[0], n[1], n[2]});
-            const std::array<float, 3> q{float(side * p[0]), float(p[1]), float(p[2])};
+            positions.push_back({p[0], p[1], p[2]});
+            normals.push_back({n[0], n[1], n[2]});
             for (size_t k = 0; k < 3; ++k) {
-                result.min[k] = std::min(result.min[k], q[k]);
-                result.max[k] = std::max(result.max[k], q[k]);
+                result.min[k] = std::min(result.min[k], float(p[k]));
+                result.max[k] = std::max(result.max[k], float(p[k]));
             }
         }
-        // Mirroring reverses the winding: swap two corners back.
-        std::vector<uint32_t> triangles = segment.triangles;
-        for (size_t i = 0; mirror && i + 2 < triangles.size(); i += 3) {
-            std::swap(triangles[i + 1], triangles[i + 2]);
-        }
+        const std::vector<uint32_t>& triangles = segment.triangles;
 
         swg::Gltf::Primitive primitive;
         primitive.attributes["POSITION"] = gltf.add_vec3(positions, true);
@@ -459,8 +446,8 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
             if (const auto r = bone_rename.find(b.name); r != bone_rename.end()) {
                 b.name = r->second;
             }
-            b.translation = in_space(Vec3{bone.position[0], bone.position[1], bone.position[2]});
-            b.rotation = in_space(matrix_quat(bone.rotation));
+            b.translation = Vec3{bone.position[0], bone.position[1], bone.position[2]};
+            b.rotation = matrix_quat(bone.rotation);
             if (const auto it = bone_meshes.find(bone.name); it != bone_meshes.end()) {
                 it->second.name = b.name;
                 b.mesh = int(gltf.meshes.size());
@@ -484,7 +471,7 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                 const Transform bind = skeleton.model_transform(bone.name);
                 const Mat4 global = Mat4::from_rotation_translation(
                     matrix_quat(bind.rotation), Vec3{bind.position[0], bind.position[1], bind.position[2]});
-                inverse_binds.push_back(in_space(global).inverse_rigid());
+                inverse_binds.push_back(global.inverse_rigid());
             }
             skin.inverse_bind_matrices = gltf.add_matrices(inverse_binds);
             gltf.skins.push_back(std::move(skin));
@@ -516,15 +503,14 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                 if (track->rotations.size() == times.size()) {
                     std::vector<std::array<float, 4>> rotations;
                     for (const Quat& r : track->rotations) {
-                        const Quat q = in_space(r);
-                        rotations.push_back({q.x, q.y, q.z, q.w});
+                        rotations.push_back({r.x, r.y, r.z, r.w});
                     }
                     animation.channels.push_back({target, "rotation", input, gltf.add_vec4(rotations, false)});
                 }
                 if (track->translations.size() == times.size()) {
                     std::vector<Vec3> translations;
                     for (const Vec3& t : track->translations) {
-                        translations.push_back(in_space(t));
+                        translations.push_back(t);
                     }
                     animation.channels.push_back(
                         {target, "translation", input, gltf.add_vec3(translations, false, false)});

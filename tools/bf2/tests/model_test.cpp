@@ -316,9 +316,9 @@ void test_model() {
     CHECK(json.find("COLOR_0") != std::string::npos);
     CHECK(json.find("KHR_materials_unlit") != std::string::npos);  // baked lighting
     // The quad sits at Battlefront x 2..3, z 0..1, through "child" (turned
-    // 90 degrees about y, at (2, 2, 3)): model x = 2 - z = 1..2 (mirrored to
-    // -2..-1), z = 3 + x = 5..6.
-    CHECK(json.find(R"("min":[-2,2.5,5],"max":[-1,2.5,6])") != std::string::npos);
+    // 90 degrees about y, at (2, 2, 3)): model x = 2 - z = 1..2 (Battlefront's
+    // x is the game's), z = 3 + x = 5..6.
+    CHECK(json.find(R"("min":[1,2.5,5],"max":[2,2.5,6])") != std::string::npos);
     std::filesystem::remove_all(dir);
 }
 

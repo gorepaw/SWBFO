@@ -12,8 +12,11 @@
 namespace swbfo::bf2 {
 
 // Munged models ("modl"), their skeletons ("skel"), textures ("tex_") and
-// collision ("coll", "prim"). Coordinates are Battlefront's, as stored
-// (left-handed; game x = -x).
+// collision ("coll", "prim"). Coordinates are Battlefront's, as stored,
+// and they're the game's as they stand (game x = x): a model, a map and a
+// body come out as Battlefront drew them, the Falcon's cockpit to starboard
+// and a trooper's rifle in the right hand. (Galaxies' are the mirror image,
+// game x = -x.) Until 2026-12 every Battlefront export was mirrored.
 //
 // Transforms (XFRM, here and in world layers) are a 3x3 rotation stored as
 // its three columns, i.e. the local axes, then a position: p' = R p + t with

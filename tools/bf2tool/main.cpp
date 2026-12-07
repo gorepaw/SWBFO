@@ -711,7 +711,7 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
         if (hash == odf_hash("SpawnPointLocation")) {
             double sx = 0, sy = 0, sz = 0;
             if (std::istringstream(value) >> sx >> sy >> sz) {
-                out << std::format("SpawnPoint = {:.3f} {:.3f} {:.3f}\n", -sx, sy, sz);
+                out << std::format("SpawnPoint = {:.3f} {:.3f} {:.3f}\n", sx, sy, sz);
             }
         }
     }
@@ -740,7 +740,7 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             for (const ModelBone& b : skeleton.bones) {
                 if (lowercase(b.name) == lowercase(first_token(*at))) {
                     const auto p = skeleton.model_transform(b.name).position;
-                    out << std::format("RiderSeat = {:.3f} {:.3f} {:.3f}\n", -p[0], p[1], p[2]);
+                    out << std::format("RiderSeat = {:.3f} {:.3f} {:.3f}\n", p[0], p[1], p[2]);
                 }
             }
         }
@@ -795,7 +795,7 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             for (const Thrust& t : thrusts) {
                 // (A node the skeleton hasn't: the offset alone.)
                 const auto p = skeleton.model_transform(t.node).apply(t.offset);
-                out << std::format("Thrust = {} {:.3f} {:.3f} {:.3f} {:g} {:g}\n", t.effect, -p[0], p[1], p[2], t.min,
+                out << std::format("Thrust = {} {:.3f} {:.3f} {:.3f} {:g} {:g}\n", t.effect, p[0], p[1], p[2], t.min,
                                    t.max);
             }
         }
@@ -943,7 +943,7 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
     // Its body, for walls and hits: the box round what's drawn (its
     // collision primitives can sit off it: the speeder bike's are 0.7 m
     // high), else round its collision (mesh and primitives), in game space
-    // (x mirrored).
+    // (Battlefront's as it stands).
     const std::vector<CollisionTriangle> collision = model_collision(library, geometry);
     if (model.segments > 0 && model.min[1] < model.max[1]) {
         out << std::format("Bounds = {:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f}\n", model.min[0], model.min[1],
@@ -958,7 +958,7 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
                 }
             }
         }
-        out << std::format("Bounds = {:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f}\n", -hi[0], lo[1], lo[2], -lo[0], hi[1],
+        out << std::format("Bounds = {:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f}\n", lo[0], lo[1], lo[2], hi[0], hi[1],
                            hi[2]);
     }
     // The pilot's weapons: WeaponName entries before the second section.
@@ -1019,7 +1019,7 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             }
             const auto p = skeleton.model_transform(bone).position;  // (its origin if no such hardpoint)
             out << std::format("\n[damage]\nEffect = {}\nStart = {:g}\nStop = {:g}\nAt = {:.3f} {:.3f} {:.3f}\n", d.effect,
-                               d.start, d.stop, -p[0], p[1], p[2]);
+                               d.start, d.stop, p[0], p[1], p[2]);
         }
     }
     // Its gunners' seats: each later section (the hover tank's TURRET1) with
@@ -1454,20 +1454,31 @@ int cmd_export_map(const std::vector<std::string>& args) {
 
     // Terrain bake, its texture layers (weights per sample in RGBA splat
     // maps, four layers each), baked lighting, and the map's sky and lights.
+    // The bake's grids are laid out as Galaxies' are (core::Heightfield: a
+    // row's columns run along game -x, column c at x = -(origin_x + c
+    // spacing)), and Battlefront's x is the game's: each row is written
+    // backwards. (Its origin is the middle of the map, so origin_x stays.)
+    const auto mirrored = [&](size_t p) {
+        const size_t row = p / size_t(samples), column = p % size_t(samples);
+        return row * size_t(samples) + (size_t(samples) - 1 - column);
+    };
     {
+        std::vector<float> heights(terrain.heights.size());
+        for (size_t p = 0; p < heights.size(); ++p) {
+            heights[p] = terrain.heights[mirrored(p)];
+        }
         std::ofstream r32(out_dir / (map + ".r32"), std::ios::binary);
-        r32.write(reinterpret_cast<const char*>(terrain.heights.data()), std::streamsize(terrain.heights.size() * 4));
-        // Its cutters, in game space (x mirrored: a plane's normal x
-        // negated), one per line: center x y z, radius, then each plane's
-        // nx ny nz d (core::load_bake).
+        r32.write(reinterpret_cast<const char*>(heights.data()), std::streamsize(heights.size() * 4));
+        // Its cutters, in game space, one per line: center x y z, radius,
+        // then each plane's nx ny nz d (core::load_bake).
         {
             std::ofstream cuts(out_dir / (map + ".cuts"), std::ios::binary);
             cuts << "# " << map << "'s terrain cutters: center x y z, radius, then planes (nx ny nz d), game space\n";
             for (const TerrainCut& cut : terrain.cuts) {
-                cuts << std::format("{:.3f} {:.3f} {:.3f} {:.3f}", -cut.center[0], cut.center[1], cut.center[2],
+                cuts << std::format("{:.3f} {:.3f} {:.3f} {:.3f}", cut.center[0], cut.center[1], cut.center[2],
                                     cut.radius);
                 for (const auto& plane : cut.planes) {
-                    cuts << std::format("  {:.5f} {:.5f} {:.5f} {:.4f}", -plane[0], plane[1], plane[2], plane[3]);
+                    cuts << std::format("  {:.5f} {:.5f} {:.5f} {:.4f}", plane[0], plane[1], plane[2], plane[3]);
                 }
                 cuts << "\n";
             }
@@ -1478,7 +1489,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
             swg::ImageRgba splat{uint32_t(samples), uint32_t(samples), std::vector<uint8_t>(points * 4, 0)};
             for (size_t p = 0; p < points; ++p) {
                 for (size_t c = 0; c < 4 && first + c < terrain.layer_weights.size(); ++c) {
-                    splat.pixels[p * 4 + c] = terrain.layer_weights[first + c][p];
+                    splat.pixels[p * 4 + c] = terrain.layer_weights[first + c][mirrored(p)];
                 }
             }
             splat_maps.push_back(std::format("{}.splat{}.png", map, first / 4));
@@ -1486,7 +1497,8 @@ int cmd_export_map(const std::vector<std::string>& args) {
         }
         swg::ImageRgba light{uint32_t(samples), uint32_t(samples), std::vector<uint8_t>(points * 4, 255)};
         for (size_t p = 0; p < points; ++p) {
-            std::copy(terrain.light[p].begin(), terrain.light[p].end(), light.pixels.begin() + std::ptrdiff_t(p * 4));
+            const auto& texel = terrain.light[mirrored(p)];
+            std::copy(texel.begin(), texel.end(), light.pixels.begin() + std::ptrdiff_t(p * 4));
         }
         swg::write_png(out_dir / (map + ".light.png"), light);
 
@@ -1499,12 +1511,12 @@ int cmd_export_map(const std::vector<std::string>& args) {
              << ",\n  \"spacing\": " << terrain.unit << ",\n  \"origin_x\": " << terrain.origin_x()
              << ",\n  \"origin_z\": " << terrain.origin_z() << ",\n  \"min_height\": " << *low
              << ",\n  \"max_height\": " << *high << (no_terrain ? ",\n  \"hidden\": true" : "")
-             << ",\n  \"format\": \"float32 little-endian, row-major, rows along +Z\",\n  \"texture_layers\": [";
+             << ",\n  \"format\": \"float32 little-endian, row-major, rows along +Z, columns along -X\",\n  \"texture_layers\": [";
         for (size_t i = 0; i < terrain.texture_layers.size(); ++i) {
             json << (i ? ", " : "") << json_string(terrain.texture_layers[i]);
         }
-        // Splat and light maps: one pixel per sample, rows along +Z, x
-        // (Battlefront's, not mirrored) along each row.
+        // Splat and light maps: one pixel per sample, laid out as the
+        // heights (rows along +Z, columns along game -x).
         json << "],\n  \"terrain_layers\": [";
         for (size_t i = 0; i < terrain.texture_layers.size(); ++i) {
             json << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_string(terrain.texture_layers[i])
@@ -1535,7 +1547,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
 
         // The sky and lights. The sun shines along its local +Z (ASSUMPTION),
         // turned by its rotation (w, x, y, z) in the paths' frame: negate z
-        // for the world layers', then x for the game's.
+        // for the world layers' (the game's).
         const LevelSky& sky = level.sky;
         json << ",\n  \"environment\": {\n    \"fog\": " << (sky.fog ? "true" : "false")
              << ",\n    \"fog_color\": " << color(sky.fog_color, 1 / 255.0f)
@@ -1577,7 +1589,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
             const auto [w, x, y, z] = l.rotation;
             // q * (0, 0, 1) * q^-1: the rotation matrix's third column.
             const std::array<float, 3> along{2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)};
-            return std::format("[{:.4f}, {:.4f}, {:.4f}]", -along[0], along[1], -along[2]);
+            return std::format("[{:.4f}, {:.4f}, {:.4f}]", along[0], along[1], -along[2]);
         };
         if (sun != nullptr) {
             json << std::format(",\n    \"sun\": {{\"direction\": {}, \"color\": {}, \"baked\": {}}}", direction(*sun),
@@ -1601,7 +1613,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
             }
             json << (lights++ ? ",\n      " : "\n      ")
                  << std::format("{{\"position\": [{:.3f}, {:.3f}, {:.3f}], \"color\": {}, \"range\": {}}}",
-                                -l.position[0], l.position[1], l.position[2], color(l.color, 1), l.range);
+                                l.position[0], l.position[1], l.position[2], color(l.color, 1), l.range);
         }
         json << "\n    ]";
 
@@ -1632,7 +1644,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
             json << ",\n    \"fog_cloud\": {\"texture\": " << json_string(texture_file(text_of(cloud, "Texture")))
                  << ", \"range\": " << number_list(numbers(cloud, "Range"), 1)
                  << ", \"color\": " << number_list(numbers(cloud, "Color"), 1 / 255.0f)
-                 << std::format(", \"velocity\": [{}, {}]", -velocity[0], velocity[1])
+                 << std::format(", \"velocity\": [{}, {}]", velocity[0], velocity[1])
                  << std::format(", \"rotation\": {}, \"height\": {}, \"particle_size\": {}, \"density\": {}}}",
                                 first("Rotation", 0), first("Height", 0), first("ParticleSize", 1),
                                 first("ParticleDensity", 0));
@@ -1715,7 +1727,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
                      << ", \"rectangles\": [";
                 size_t written = 0;
                 for (const Run& run : done) {
-                    // Battlefront x and z, clipped to the terrain; game x = -x.
+                    // Battlefront x and z (the game's), clipped to the terrain.
                     const double x0 = std::max(low_x, double(water.origin[0]) + run.first * double(water.cell_size));
                     const double x1 = std::min(high_x, double(water.origin[0]) + (run.last + 1) * double(water.cell_size));
                     const double z0 = std::max(low_z, double(water.origin[1]) + run.row_first * double(water.cell_size));
@@ -1724,7 +1736,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
                     if (x0 >= x1 || z0 >= z1) {
                         continue;
                     }
-                    json << (written++ ? ", " : "") << std::format("[{}, {}, {}, {}]", -x1, z0, -x0, z1);
+                    json << (written++ ? ", " : "") << std::format("[{}, {}, {}, {}]", x0, z0, x1, z1);
                     water_boxes.push_back({x0, z0, x1, z1, double(surface.height)});
                 }
                 json << "]}";
@@ -1912,7 +1924,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
         }
     }
 
-    // Objects, in game space (x mirrored; rotations conjugated by the mirror).
+    // Objects, in game space (Battlefront's as it stands).
     core::MapCollision collision;
     std::vector<std::string> powerups;  // the health and ammo droids' lines for the map file
     std::vector<std::string> doors;     // the doors' lines (core::Door)
@@ -1932,10 +1944,9 @@ int cmd_export_map(const std::vector<std::string>& args) {
                 ++left_open;
                 continue;
             }
-            // The rotation's stored triples are columns; mirroring x negates
-            // the entries that mix x with y or z. `basis` is row-major.
+            // The rotation's stored triples are columns; `basis` is row-major.
             const auto& r = object.rotation;
-            const std::array<float, 9> basis{r[0], -r[3], -r[6], -r[1], r[4], r[7], -r[2], r[5], r[8]};
+            const std::array<float, 9> basis{r[0], r[3], r[6], r[1], r[4], r[7], r[2], r[5], r[8]};
             // Where a world animation leaves it at a time: moved (game space)
             // and turned in its own axes (game space, row-major). Keys are
             // linear between, held past the ends; a rotation key's angles
@@ -1963,13 +1974,13 @@ int cmd_export_map(const std::vector<std::string>& args) {
                 };
                 Pose pose;
                 const auto o = sample(animation.positions);
-                const core::Vec3 m{-o[0], o[1], o[2]};
+                const core::Vec3 m{o[0], o[1], o[2]};
                 pose.offset = animation.local ? core::Vec3{basis[0] * m.x + basis[1] * m.y + basis[2] * m.z,
                                                            basis[3] * m.x + basis[4] * m.y + basis[5] * m.z,
                                                            basis[6] * m.x + basis[7] * m.y + basis[8] * m.z}
                                               : m;
                 const auto e = sample(animation.rotations);
-                const double ax = e[0], ay = -e[1], az = -e[2];  // mirrored
+                const double ax = e[0], ay = e[1], az = e[2];
                 const std::array<double, 9> rx{1, 0, 0, 0, std::cos(ax), -std::sin(ax), 0, std::sin(ax), std::cos(ax)};
                 const std::array<double, 9> ry{std::cos(ay), 0, std::sin(ay), 0, 1, 0, -std::sin(ay), 0, std::cos(ay)};
                 const std::array<double, 9> rz{std::cos(az), -std::sin(az), 0, std::sin(az), std::cos(az), 0, 0, 0, 1};
@@ -2022,14 +2033,14 @@ int cmd_export_map(const std::vector<std::string>& args) {
                     }
                 }
             }
-            const core::Vec3 rest_position = core::Vec3{-object.position[0], object.position[1], object.position[2]} + rest.offset;
+            const core::Vec3 rest_position = core::Vec3{object.position[0], object.position[1], object.position[2]} + rest.offset;
             // A model point (Battlefront's) in game space, posed.
             const auto posed = [&](const std::array<float, 3>& p, const Pose& pose) {
-                const double x = -p[0], y = p[1], z = p[2];
+                const double x = p[0], y = p[1], z = p[2];
                 const auto& t = pose.turn;
                 const double tx = t[0] * x + t[1] * y + t[2] * z, ty = t[3] * x + t[4] * y + t[5] * z,
                              tz = t[6] * x + t[7] * y + t[8] * z;
-                return core::Vec3{basis[0] * tx + basis[1] * ty + basis[2] * tz - object.position[0],
+                return core::Vec3{basis[0] * tx + basis[1] * ty + basis[2] * tz + object.position[0],
                                   basis[3] * tx + basis[4] * ty + basis[5] * tz + object.position[1],
                                   basis[6] * tx + basis[7] * ty + basis[8] * tz + object.position[2]} +
                        pose.offset;
@@ -2194,8 +2205,10 @@ int cmd_export_map(const std::vector<std::string>& args) {
                     const auto add = [&](const std::vector<CollisionTriangle>& triangles, int16_t as,
                                          const Pose& pose) {
                         for (const CollisionTriangle& t : triangles) {
+                            // Battlefront's collision winds the other way
+                            // round from the game's (facing out: core::World).
                             core::MapCollision::Triangle placed{
-                                posed(t.a, pose), posed(t.b, pose), posed(t.c, pose),
+                                posed(t.a, pose), posed(t.c, pose), posed(t.b, pose),
                                 uint8_t((t.soldiers ? core::blocks_characters : 0) |
                                         (t.ordnance ? core::blocks_shots : 0) |
                                         (t.vehicles ? core::blocks_vehicles : 0)),
@@ -2223,7 +2236,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
                         }
                         if (low.x > high.x) {
                             // No collision: a meter round where it stands.
-                            const core::Vec3 at{-object.position[0], object.position[1] + 1, object.position[2]};
+                            const core::Vec3 at{object.position[0], object.position[1] + 1, object.position[2]};
                             low = at - core::Vec3{1, 1, 1};
                             high = at + core::Vec3{1, 1, 1};
                         }
@@ -2300,7 +2313,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
                                 "{}{{\"effect\": {}, \"start\": {:g}, \"stop\": {:g}, \"scale\": {:g}, "
                                 "\"at\": [{:g}, {:g}, {:g}]}}",
                                 damage_effects.empty() ? "" : ", ", json_string(d.effect), d.start, d.stop, d.scale,
-                                -p[0], p[1], p[2]);
+                                p[0], p[1], p[2]);
                         }
                         for (const Chunk& c : chunk_list) {
                             if (!c.model.empty()) {
@@ -2318,16 +2331,15 @@ int cmd_export_map(const std::vector<std::string>& args) {
                         const auto regen = regens.find(lowercase(object.name));
                         destructibles.push_back(std::format(
                             "Destructible = {:g} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:.2f} {:g} {:g} {:g} {:g} {}",
-                            max_health, -center.x, center.y, center.z, std::max(0.05, half.x), std::max(0.05, half.y),
+                            max_health, center.x, center.y, center.z, std::max(0.05, half.x), std::max(0.05, half.y),
                             std::max(0.05, half.z), damage, inner, outer,
                             regen == regens.end() ? 0.0 : regen->second, object.name));
                     }
                 }
             }
-            // The world animations moving it: their keys in game space
-            // (positions x mirrored; rotations about x, y, z with y and z
-            // turned the other way), whether they play from the start, and
-            // the destructible that plays or stops them.
+            // The world animations moving it: their keys (game space, as
+            // Battlefront's), whether they play from the start, and the
+            // destructible that plays or stops them.
             if (const auto it = object_animations.find(lowercase(object.name)); it != object_animations.end()) {
                 animation_json = ", \"animations\": [";
                 size_t listed = 0;
@@ -2336,12 +2348,11 @@ int cmd_export_map(const std::vector<std::string>& args) {
                     if (a.mode == "start") {
                         continue;  // played at the start: it stands where that leaves it
                     }
-                    const auto keys = [](const std::vector<WorldAnimation::Key>& list, float sign_x, float sign_yz) {
+                    const auto keys = [](const std::vector<WorldAnimation::Key>& list) {
                         std::string out = "[";
                         for (size_t k = 0; k < list.size(); ++k) {
                             out += std::format("{}[{:g}, {:g}, {:g}, {:g}]", k ? ", " : "", list[k].time,
-                                               sign_x * list[k].value[0], sign_yz * list[k].value[1],
-                                               sign_yz * list[k].value[2]);
+                                               list[k].value[0], list[k].value[1], list[k].value[2]);
                         }
                         return out + "]";
                     };
@@ -2351,20 +2362,12 @@ int cmd_export_map(const std::vector<std::string>& args) {
                             length = std::max(length, key.time);
                         }
                     }
-                    // Positions: x mirrored. Rotations: y and z the other way.
-                    std::string positions = "[";
-                    for (size_t k = 0; k < a.animation->positions.size(); ++k) {
-                        const auto& key = a.animation->positions[k];
-                        positions += std::format("{}[{:g}, {:g}, {:g}, {:g}]", k ? ", " : "", key.time, -key.value[0],
-                                                 key.value[1], key.value[2]);
-                    }
-                    positions += "]";
                     animation_json += std::format(
                         "{}{{\"group\": {}, \"start\": {}, \"loop\": {}, \"local\": {}, \"length\": {:g}, "
                         "\"positions\": {}, \"rotations\": {}, \"destructible\": {}, \"mode\": {}}}",
                         listed++ ? ", " : "", json_string(a.group->name), a.group->play_at_start ? "true" : "false",
-                        a.animation->loop ? "true" : "false", a.animation->local ? "true" : "false", length, positions,
-                        keys(a.animation->rotations, 1, -1), a.trigger, json_string(a.mode));
+                        a.animation->loop ? "true" : "false", a.animation->local ? "true" : "false", length,
+                        keys(a.animation->positions), keys(a.animation->rotations), a.trigger, json_string(a.mode));
                 }
                 animation_json += "]";
             }
@@ -4063,7 +4066,7 @@ int cmd_export_character(const std::vector<std::string>& args) {
     const std::string out_name = opt_name.empty() ? target : lowercase(opt_name);
     std::set<std::string> textures_written;
     const ModelExport written = export_model(library, model_name, out_dir, out_dir, textures_written, clips,
-                                             bone_rename, out_name, override_texture, /*mirror=*/false);
+                                             bone_rename, out_name, override_texture);
     std::cout << std::format("exported {} -> {}/{}.gltf ({} segments, {} clips, {} textures)\n", model_name,
                              out_dir.string(), out_name, written.segments, clips.size(), textures_written.size());
     return 0;

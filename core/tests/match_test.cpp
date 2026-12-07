@@ -75,13 +75,13 @@ void test_battlefield_file() {
           mapped.allied(1, 1) && !mapped.allied(0, 1) && !mapped.allied(-1, -1));
     CHECK(mapped.min_x == -512 && mapped.max_z == 512);
     CHECK(mapped.posts[0].owner == 1 && mapped.posts[1].owner == 0 && mapped.posts[2].owner == -1);
-    CHECK(mapped.posts[0].spawn_points.size() == 2 && mapped.posts[0].spawn_points[1] == Vec3(-12, 0, 146));
-    CHECK(mapped.posts[0].position == Vec3(-35, 0, 141) && mapped.posts[2].spawn_points.empty());
-    // Its console's place, x the other way; none for the others.
-    CHECK(mapped.posts[0].console == Vec3(-33, 4.5, 140) && !mapped.posts[1].console);
-    // Its barrier, with x the other way.
-    CHECK(mapped.barriers.size() == 1 && mapped.barriers[0].corners[1] == Vec3(-3, 0, 1));
-    CHECK(mapped.barriers[0].contains({-2, 0, 1.5}) && !mapped.barriers[0].contains({-2, 0, 2.5}));
+    CHECK(mapped.posts[0].spawn_points.size() == 2 && mapped.posts[0].spawn_points[1] == Vec3(12, 0, 146));
+    CHECK(mapped.posts[0].position == Vec3(35, 0, 141) && mapped.posts[2].spawn_points.empty());
+    // Its console's place; none for the others.
+    CHECK(mapped.posts[0].console == Vec3(33, 4.5, 140) && !mapped.posts[1].console);
+    // Its barrier.
+    CHECK(mapped.barriers.size() == 1 && mapped.barriers[0].corners[1] == Vec3(3, 0, 1));
+    CHECK(mapped.barriers[0].contains({2, 0, 1.5}) && !mapped.barriers[0].contains({2, 0, 2.5}));
 
     // A boundary (a triangle: x + z < 100 in Battlefront's coordinates) and
     // a death region, a box turned a quarter: its x half size (2) runs
@@ -102,38 +102,38 @@ void test_battlefield_file() {
                                           "[team]\nName = Rebellion\nLoadout = loadouts/trooper.ini\n"
                                           "[team]\nName = Empire\nLoadout = loadouts/trooper.ini\n";
     const Battlefield bounded = load_battlefield(dir / "bounded.ini");
-    // The bounds shrink to the boundary; game x runs the other way.
-    CHECK(bounded.boundaries.size() == 1 && bounded.min_x == -100 && bounded.max_x == 0 && bounded.min_z == 0 &&
+    // The bounds shrink to the boundary (Battlefront's x is the game's).
+    CHECK(bounded.boundaries.size() == 1 && bounded.min_x == 0 && bounded.max_x == 100 && bounded.min_z == 0 &&
           bounded.max_z == 100);
-    CHECK(bounded.contains({-10, 0, 10}) && bounded.contains({-49, 0, 49}) && !bounded.contains({-60, 0, 60}));
-    CHECK(bounded.death_regions.size() == 3 && bounded.death_regions[0].center == Vec3(-10, 0, 20));
-    CHECK(bounded.deadly({-13.5, 0, 20}) && !bounded.deadly({-10, 0, 23.5}) && bounded.deadly({-10, 0, 21.5}));
+    CHECK(bounded.contains({10, 0, 10}) && bounded.contains({49, 0, 49}) && !bounded.contains({60, 0, 60}));
+    CHECK(bounded.death_regions.size() == 3 && bounded.death_regions[0].center == Vec3(10, 0, 20));
+    CHECK(bounded.deadly({13.5, 0, 20}) && !bounded.deadly({10, 0, 23.5}) && bounded.deadly({10, 0, 21.5}));
     // Feet below it, or the body in it; not standing on top of it.
-    CHECK(bounded.deadly({-10, -1.5, 20}) && !bounded.deadly({-10, 1.5, 20}));
-    // A damage region (game x the other way): it hurts, it doesn't kill;
+    CHECK(bounded.deadly({10, -1.5, 20}) && !bounded.deadly({10, 1.5, 20}));
+    // A damage region: it hurts, it doesn't kill;
     // bots keep out of it as out of a death region.
     CHECK(bounded.damage_regions.size() == 1 && bounded.damage_regions[0].rate == 50);
-    CHECK(bounded.damage_rate({-40, 0, 40}) == 50 && bounded.damage_rate({-40, 2.5, 40}) == 50 &&
-          bounded.damage_rate({40, 0, 40}) == 0 && bounded.damage_rate({-40, 0, 44}) == 0);
-    CHECK(!bounded.deadly({-40, 0, 40}) && bounded.harmful({-40, 0, 40}) && bounded.harmful({-10, 0, 20}) &&
-          !bounded.harmful({-20, 0, 20}));
-    // An ammo droid: every 2 s, a full refill, within 3 m (game x the other
-    // way), not a story above it.
-    CHECK(bounded.powerups.size() == 1 && bounded.powerups[0].position == Vec3(-20, 1, 30) &&
+    CHECK(bounded.damage_rate({40, 0, 40}) == 50 && bounded.damage_rate({40, 2.5, 40}) == 50 &&
+          bounded.damage_rate({-40, 0, 40}) == 0 && bounded.damage_rate({40, 0, 44}) == 0);
+    CHECK(!bounded.deadly({40, 0, 40}) && bounded.harmful({40, 0, 40}) && bounded.harmful({10, 0, 20}) &&
+          !bounded.harmful({20, 0, 20}));
+    // An ammo droid: every 2 s, a full refill, within 3 m, not a story
+    // above it.
+    CHECK(bounded.powerups.size() == 1 && bounded.powerups[0].position == Vec3(20, 1, 30) &&
           bounded.powerups[0].delay == 2 && bounded.powerups[0].health == 0 && bounded.powerups[0].ammo == 1);
-    CHECK(bounded.powerups[0].reaches({-22, 0, 31}) && !bounded.powerups[0].reaches({-24, 1, 30}) &&
-          !bounded.powerups[0].reaches({-20, 4, 30}));
-    // A door: its trigger and box, x the other way; a shot through the box
+    CHECK(bounded.powerups[0].reaches({22, 0, 31}) && !bounded.powerups[0].reaches({24, 1, 30}) &&
+          !bounded.powerups[0].reaches({20, 4, 30}));
+    // A door: its trigger and box; a shot through the box
     // meets it where it enters, one over it doesn't.
-    CHECK(bounded.doors.size() == 1 && bounded.doors[0].trigger == Vec3(-50, 0, 60) &&
-          bounded.doors[0].box.center == Vec3(-50, 1.5, 64) && bounded.doors[0].open_time == 1);
-    const auto through = bounded.doors[0].hit({-50, 1.5, 60}, {-50, 1.5, 70});
-    CHECK(through && near(*through, 0.38, 1e-6) && !bounded.doors[0].hit({-50, 3.5, 60}, {-50, 3.5, 70}));
-    CHECK(bounded.doors[0].triggered_by({-51, 0, 61}) && !bounded.doors[0].triggered_by({-50, 0, 56}));
-    // Something that can be destroyed: its health, bounds (x the other way),
-    // explosion and name (spaces and all).
+    CHECK(bounded.doors.size() == 1 && bounded.doors[0].trigger == Vec3(50, 0, 60) &&
+          bounded.doors[0].box.center == Vec3(50, 1.5, 64) && bounded.doors[0].open_time == 1);
+    const auto through = bounded.doors[0].hit({50, 1.5, 60}, {50, 1.5, 70});
+    CHECK(through && near(*through, 0.38, 1e-6) && !bounded.doors[0].hit({50, 3.5, 60}, {50, 3.5, 70}));
+    CHECK(bounded.doors[0].triggered_by({51, 0, 61}) && !bounded.doors[0].triggered_by({50, 0, 56}));
+    // Something that can be destroyed: its health, bounds, explosion and
+    // name (spaces and all).
     CHECK(bounded.destructibles.size() == 1 && bounded.destructibles[0].max_health == 850 &&
-          bounded.destructibles[0].center == Vec3(-10, 1, 40) && bounded.destructibles[0].half_size == Vec3(1.5, 1.3, 1.5) &&
+          bounded.destructibles[0].center == Vec3(10, 1, 40) && bounded.destructibles[0].half_size == Vec3(1.5, 1.3, 1.5) &&
           bounded.destructibles[0].explosion_outer == 2 && bounded.destructibles[0].regen == 3.5 &&
           bounded.destructibles[0].name == "comp 5");
     // A death region there only while it stands.
@@ -145,26 +145,26 @@ void test_battlefield_file() {
           timed.on_at(11.9) && !timed.on_at(12.1) && !timed.on_at(26.9) && timed.on_at(27.1));
     {
         Conquest match(bounded);
-        CHECK(match.deadly({-70, 0, 70}) && match.destructible_alive(0));
-        CHECK(match.damage_destructible(0, 1000) && !match.deadly({-70, 0, 70}) && bounded.deadly({-70, 0, 70}));
+        CHECK(match.deadly({70, 0, 70}) && match.destructible_alive(0));
+        CHECK(match.damage_destructible(0, 1000) && !match.deadly({70, 0, 70}) && bounded.deadly({70, 0, 70}));
         // It grows back: 850 at 3.5 a second, about 243 s; then the region's back.
         CHECK(match.state().destructibles[0] == -850.0f);
         for (int i = 0; i < 240 * 30; ++i) {
             match.step(1.0 / 30, {}, 0);
         }
-        CHECK(!match.destructible_alive(0) && !match.deadly({-70, 0, 70}));
+        CHECK(!match.destructible_alive(0) && !match.deadly({70, 0, 70}));
         for (int i = 0; i < 4 * 30; ++i) {
             match.step(1.0 / 30, {}, 0);
         }
-        CHECK(match.destructible_alive(0) && match.state().destructibles[0] == 850.0f && match.deadly({-70, 0, 70}));
+        CHECK(match.destructible_alive(0) && match.state().destructibles[0] == 850.0f && match.deadly({70, 0, 70}));
     }
-    CHECK(bounded.destructibles[0].nearest({0, 0, 40}) == Vec3(-8.5, 0, 40));
+    CHECK(bounded.destructibles[0].nearest({0, 0, 40}) == Vec3(8.5, 0, 40));
     // A post in a cellar: its middle height, taken from within it and not
     // from the ground over it; its spawn points' heights.
     const CommandPost& cellar = bounded.posts[0];
-    CHECK(cellar.position == Vec3(-10, -3.5, 10) && cellar.contains({-10, -6, 12}) && !cellar.contains({-10, 0, 12}));
-    CHECK(cellar.spawn_heights && cellar.spawn_points[0] == Vec3(-12, -5, 12) && !bounded.posts[1].spawn_heights);
-    CHECK(bounded.posts[1].contains({-30, 50, 30}));  // no altitude: any height
+    CHECK(cellar.position == Vec3(10, -3.5, 10) && cellar.contains({10, -6, 12}) && !cellar.contains({10, 0, 12}));
+    CHECK(cellar.spawn_heights && cellar.spawn_points[0] == Vec3(12, -5, 12) && !bounded.posts[1].spawn_heights);
+    CHECK(bounded.posts[1].contains({30, 50, 30}));  // no altitude: any height
 
     std::ofstream(dir / "bad.ini") << "[battlefield]\n[team]\nName = A\nLoadout = loadouts/missing.ini\n";
     bool threw = false;

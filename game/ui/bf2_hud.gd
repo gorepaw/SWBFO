@@ -956,8 +956,8 @@ func _texture(name: String) -> Texture2D:
 	return art.texture(name)
 
 
-# A HUD model flattened to 2D: Battlefront's models are flat in x, y (y up);
-# the export mirrored x for the game's 3D space, so it's mirrored back.
+# A HUD model flattened to 2D: Battlefront's models are flat in x, y (y up,
+# as exported: Battlefront's space is the game's).
 func _mesh(name: String) -> Dictionary:
 	if name == "":
 		return {}
@@ -987,7 +987,7 @@ func _mesh(name: String) -> Dictionary:
 		var arrays := source.surface_get_arrays(surface)
 		var flat := PackedVector2Array()
 		for v: Vector3 in arrays[Mesh.ARRAY_VERTEX]:
-			flat.append(Vector2(-v.x, -v.y))
+			flat.append(Vector2(v.x, -v.y))
 		var out := []
 		out.resize(Mesh.ARRAY_MAX)
 		out[Mesh.ARRAY_VERTEX] = flat
@@ -1043,11 +1043,11 @@ func _weapon_profile(path: String) -> Dictionary:
 				indices.resize(verts.size())
 				for i in verts.size():
 					indices[i] = i
-			# The far side (-x) first, the near side over it.
+			# The far side (+x: a model's right is -x) first, the near side over it.
 			var order: Array[Vector2] = []
 			for t in range(0, indices.size() - 2, 3):
 				order.append(Vector2((depth[indices[t]] + depth[indices[t + 1]] + depth[indices[t + 2]]) / 3.0, t))
-			order.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+			order.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x > b.x)
 			var sorted := PackedInt32Array()
 			for o in order:
 				var t := int(o.y)

@@ -345,6 +345,10 @@ struct Battlefield {
     // time_left counts down.
     double time_limit = 0;
     std::filesystem::path terrain;  // its heightfield bake prefix, if its map names one
+    // Game x per source-world x in its files: -1 Galaxies' (the game's
+    // mirror image), 1 Battlefront's (the game's as they stand), as it has a
+    // Map.
+    double source_x = -1;
     double min_x = -1e9, min_z = -1e9, max_x = 1e9, max_z = 1e9;  // game space
     // The playable area within those (Battlefront's boundary paths): inside
     // any of these polygons (game space, x and z). None: all of the bounds.
@@ -411,7 +415,8 @@ struct Battlefield {
 // their heights (`SpawnPoint = x z y`), as does its console's place
 // (`Console = x z y`). Positions in it are
 // source-world coordinates (x z): Galaxies', as the snapshot tools print
-// them, or Battlefront's (both are left-handed: game x = -x). Loadout files
+// them (game x = -x), or, in a battlefield with a Map, Battlefront's, as its
+// map files have them (game x = x: Battlefield::source_x). Loadout files
 // are relative to it. `Map = <file>` takes the bounds, terrain and command
 // posts from a map file written by `bf2tool export-map` (its posts name
 // their starting team by number: 1 is the first [team]), and its barriers
