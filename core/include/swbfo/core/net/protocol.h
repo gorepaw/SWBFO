@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 89;
+inline constexpr uint16_t protocol_version = 90;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -978,6 +978,33 @@ struct CareerAck {
     uint32_t revision = 0;
 };
 
+// Server -> client, repeated until acknowledged: every player structure
+// standing on the planet (docs/HOUSING.md), whole, as they're placed and
+// taken away. The client puts their collision and flattened ground into its
+// world as the server has (structures.h apply_structures). Positions are
+// floats on the wire, and the server keeps them as floats, so both have the
+// same.
+struct StructureEntry {
+    uint64_t id = 0;
+    std::string type;  // StructureType::id
+    Vec3 position;
+    uint8_t quarter = 0;  // quarter turns (structure_yaw)
+
+    friend bool operator==(const StructureEntry&, const StructureEntry&) = default;
+};
+struct StructureSync {
+    uint32_t revision = 0;
+    std::vector<StructureEntry> structures;  // at most max_structures_synced
+
+    friend bool operator==(const StructureSync&, const StructureSync&) = default;
+};
+inline constexpr size_t max_structures_synced = 3000;  // about 70 KB: one message's most
+
+// Client -> server: acknowledges StructureSync `revision`.
+struct StructureAck {
+    uint32_t revision = 0;
+};
+
 struct PackedSnapshot {
     uint32_t tick = 0;      // the packed snapshot's server tick
     uint32_t baseline = 0;  // the dictionary's server tick; 0: none
@@ -990,7 +1017,8 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              QuestSync, QuestAck, QuestRequest, ProfessionSync, ProfessionAck, CraftingSync,
                              CraftingAck, GatherRequest, CraftRequest, ServiceRequest, SpecialistRequest,
                              SpecialistSync, SpecialistAck, PackedSnapshot, ChatSend, ChatSync, ChatAck, SabaccSync,
-                             SabaccAck, BugReportSend, CareerSync, CareerAck>;
+                             SabaccAck, BugReportSend, CareerSync, CareerAck,
+                             StructureSync, StructureAck>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

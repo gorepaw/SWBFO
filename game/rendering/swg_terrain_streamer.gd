@@ -124,6 +124,32 @@ func update_focus(focus: Vector3, max_builds := 8) -> void:
 		_build_chunk(item["key"], int(item["lod"]), item["center"])
 
 
+# Player structures' flattened ground (SwbfoClient.get_terrain_patches):
+# the terrain takes them, and the chunks where it changed are built again at
+# the detail they have. Returns the game-space area changed (Rect2 of x, z;
+# empty if nothing did).
+func apply_patches(patches: Array) -> Rect2:
+	if _terrain == null:
+		return Rect2()
+	var area: Dictionary = _terrain.set_patches(patches)
+	if area.is_empty():
+		return Rect2()
+	var lo := Vector2(float(area["min_x"]), float(area["min_z"]))
+	var hi := Vector2(float(area["max_x"]), float(area["max_z"]))
+	# Columns run along game -x; a chunk's edge samples are its neighbour's too.
+	var c0 := floori((-hi.x - _origin.x) / _spacing) - 1
+	var c1 := ceili((-lo.x - _origin.x) / _spacing) + 1
+	var r0 := floori((lo.y - _origin.y) / _spacing) - 1
+	var r1 := ceili((hi.y - _origin.y) / _spacing) + 1
+	for key: Vector2i in _chunks.keys():
+		var k0 := key * CHUNK_CELLS
+		if k0.x > c1 or k0.x + CHUNK_CELLS < c0 or k0.y > r1 or k0.y + CHUNK_CELLS < r0:
+			continue
+		var entry: Dictionary = _chunks[key]
+		_build_chunk(key, int(entry["lod"]), entry["center"])
+	return Rect2(lo, hi - lo)
+
+
 func _chunk_center(cx: int, cz: int) -> Vector2:
 	var c0 := cx * CHUNK_CELLS
 	var r0 := cz * CHUNK_CELLS

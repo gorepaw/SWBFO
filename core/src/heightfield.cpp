@@ -18,6 +18,80 @@ Heightfield::Heightfield(int samples, double spacing, double origin_x, double or
     }
 }
 
+double terrain_patch_amount(const TerrainPatch& patch, double outside) {
+    if (outside <= 0) return 1;
+    if (patch.feather <= 0 || outside >= patch.feather) return 0;
+    const double t = 1 - outside / patch.feather;
+    switch (patch.feather_kind) {
+    case 1: return t * t;
+    case 2: return 1 - (1 - t) * (1 - t);
+    case 3: return t * t * (3 - 2 * t);
+    default: return t;
+    }
+}
+
+double Heightfield::baked_height(int column, int row) const {
+    const size_t i = size_t(row) * size_t(samples_) + size_t(column);
+    const auto it = baked_.find(i);
+    return it != baked_.end() ? it->second : heights_[i];
+}
+
+Heightfield::Area Heightfield::set_patches(std::vector<TerrainPatch> patches) const {
+    Area area;
+    const auto grow = [&](double x, double z) {
+        if (area.empty) {
+            area = {x, z, x, z, false};
+            return;
+        }
+        area.min_x = std::min(area.min_x, x), area.max_x = std::max(area.max_x, x);
+        area.min_z = std::min(area.min_z, z), area.max_z = std::max(area.max_z, z);
+    };
+    // Back to the bake.
+    for (const auto& [i, h] : baked_) {
+        heights_[i] = h;
+        grow(-(origin_x_ + double(i % size_t(samples_)) * spacing_), origin_z_ + double(i / size_t(samples_)) * spacing_);
+    }
+    baked_.clear();
+    if (empty()) {
+        patches_ = std::move(patches);
+        return area;
+    }
+    for (const TerrainPatch& p : patches) {
+        const double c = std::cos(p.yaw), s = std::sin(p.yaw);
+        // The box and its feather, into game space (Placement's turn).
+        double min_x = 1e300, max_x = -1e300, min_z = 1e300, max_z = -1e300;
+        for (const double lx : {p.min_x - p.feather, p.max_x + p.feather}) {
+            for (const double lz : {p.min_z - p.feather, p.max_z + p.feather}) {
+                const double wx = p.x + c * lx + s * lz, wz = p.z - s * lx + c * lz;
+                min_x = std::min(min_x, wx), max_x = std::max(max_x, wx);
+                min_z = std::min(min_z, wz), max_z = std::max(max_z, wz);
+            }
+        }
+        // Columns run along game -x.
+        const int c0 = std::max(0, int(std::floor((-max_x - origin_x_) / spacing_)));
+        const int c1 = std::min(samples_ - 1, int(std::ceil((-min_x - origin_x_) / spacing_)));
+        const int r0 = std::max(0, int(std::floor((min_z - origin_z_) / spacing_)));
+        const int r1 = std::min(samples_ - 1, int(std::ceil((max_z - origin_z_) / spacing_)));
+        for (int row = r0; row <= r1; ++row) {
+            for (int column = c0; column <= c1; ++column) {
+                const double wx = -(origin_x_ + column * spacing_), wz = origin_z_ + row * spacing_;
+                const double dx = wx - p.x, dz = wz - p.z;
+                const double lx = c * dx - s * dz, lz = s * dx + c * dz;  // into the structure's space
+                const double ox = std::max({p.min_x - lx, 0.0, lx - p.max_x});
+                const double oz = std::max({p.min_z - lz, 0.0, lz - p.max_z});
+                const double amount = terrain_patch_amount(p, std::hypot(ox, oz));
+                if (amount <= 0) continue;
+                const size_t i = size_t(row) * size_t(samples_) + size_t(column);
+                baked_.try_emplace(i, heights_[i]);
+                heights_[i] = float(heights_[i] + (p.height - heights_[i]) * amount);
+                grow(wx, wz);
+            }
+        }
+    }
+    patches_ = std::move(patches);
+    return area;
+}
+
 Vec3 Heightfield::point(int column, int row) const {
     return {-(origin_x_ + column * spacing_), heights_[size_t(row) * samples_ + column], origin_z_ + row * spacing_};
 }

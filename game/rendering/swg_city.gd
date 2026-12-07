@@ -16,6 +16,10 @@ const CantinaLights = preload("res://rendering/cantina_lights.gd")
 const Lighting = preload("res://rendering/lighting.gd")
 
 
+# The meta each object of a player structure carries (add_objects' `tag`).
+const STRUCTURE := &"structure"
+
+
 static func has_city(prefix: String) -> bool:
 	return FileAccess.file_exists(prefix + ".objects.json")
 
@@ -24,9 +28,12 @@ static func has_city(prefix: String) -> bool:
 # get physics collision for a camera to keep inside their rooms
 # (SwgBuilding.add_camera_collision), shared by their copies. With a
 # `radius`, only those within it of `center` (game x z), and with
-# `outdoors_only` none of what's inside buildings (a backdrop's).
+# `outdoors_only` none of what's inside buildings (a backdrop's). With
+# `placed_at`, every object is moved by it (a player structure's export,
+# around its own origin: rendering/structures_view.gd), and with a `tag`
+# each carries it as its STRUCTURE meta.
 static func add_objects(parent: Node, prefix: String, camera_collision := false, center := Vector2.ZERO,
-		radius := -1.0, outdoors_only := false) -> int:
+		radius := -1.0, outdoors_only := false, placed_at := Transform3D.IDENTITY, tag := "") -> int:
 	var path := prefix + ".objects.json"
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not parsed is Dictionary:
@@ -72,12 +79,15 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 		var p: Array = object["position"]
 		node.basis = Basis(Vector3(b[0], b[3], b[6]), Vector3(b[1], b[4], b[7]), Vector3(b[2], b[5], b[8]))
 		node.position = Vector3(p[0], p[1], p[2])
+		node.transform = placed_at * node.transform
+		if tag != "":
+			node.set_meta(STRUCTURE, tag)
 		if object.get("recruiter", false):
 			node.set_meta("recruiter", true)  # a hub's war terminal (export-city --hub)
 		if object.has("door"):
 			var door: Dictionary = object["door"]
 			var slide: Array = door["slide"]
-			node.set_meta("door", {"closed": node.position, "slide": Vector3(slide[0], slide[1], slide[2]),
+			node.set_meta("door", {"closed": node.position, "slide": placed_at.basis * Vector3(slide[0], slide[1], slide[2]),
 					"open_time": maxf(0.05, float(door["open"])), "close_time": maxf(0.05, float(door["close"])),
 					"radius": float(door["radius"]), "open": 0.0})
 			node.add_to_group(DOORS_GROUP)

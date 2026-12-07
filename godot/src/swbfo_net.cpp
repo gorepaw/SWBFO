@@ -764,6 +764,55 @@ godot::Array SwbfoClient::get_mission_terminals() const {
     return out;
 }
 
+godot::Error SwbfoClient::set_structures(const godot::String& structures_ini, const godot::String& export_dir) {
+    try {
+        structures_ = core::shared_structure_book(to_std(structures_ini), to_std(export_dir));
+    } catch (const std::exception& error) {
+        godot::UtilityFunctions::push_error("set_structures: ", error.what());
+        return godot::ERR_CANT_OPEN;
+    }
+    return godot::OK;
+}
+
+godot::Array SwbfoClient::get_structures() const {
+    godot::Array out;
+    if (!client()) return out;
+    for (const core::net::StructureEntry& e : client()->structures().structures) {
+        godot::Dictionary d;
+        d["id"] = int64_t(e.id);
+        d["type"] = godot::String::utf8(e.type.c_str());
+        d["position"] = godot::Vector3(e.position.x, e.position.y, e.position.z);
+        d["yaw"] = core::structure_yaw(e.quarter);
+        const core::StructureType* type = structures_ ? structures_->find(e.type) : nullptr;
+        d["clear_radius"] = type != nullptr ? type->clear_radius : 0.0;
+        out.append(d);
+    }
+    return out;
+}
+
+int64_t SwbfoClient::get_structure_revision() const {
+    return client() ? int64_t(client()->structures().revision) : 0;
+}
+
+godot::Array SwbfoClient::get_terrain_patches() const {
+    godot::Array out;
+    for (const core::TerrainPatch& p : ground_.patches()) {
+        godot::Dictionary d;
+        d["x"] = p.x;
+        d["z"] = p.z;
+        d["yaw"] = p.yaw;
+        d["min_x"] = p.min_x;
+        d["min_z"] = p.min_z;
+        d["max_x"] = p.max_x;
+        d["max_z"] = p.max_z;
+        d["feather"] = p.feather;
+        d["feather_kind"] = p.feather_kind;
+        d["height"] = p.height;
+        out.append(d);
+    }
+    return out;
+}
+
 godot::Dictionary SwbfoClient::get_career() const {
     const core::Career career = client() ? client()->career().career : core::Career{};
     godot::Dictionary stats;
@@ -1866,6 +1915,7 @@ godot::Error SwbfoClient::start(const godot::String& server, const godot::String
     config.appearance = appearance_;
     config.battlefield = battlefield_;
     config.world_vehicles = world_vehicles_;
+    config.structures = structures_;
     // Battles a hub sends us to: their battlefield file, by name.
     auto find_battlefield = [dir = battlefield_dir_](const std::string& id) -> std::optional<core::Battlefield> {
         if (dir.empty() || id.find_first_of("/\\.") != std::string::npos) {
@@ -2509,6 +2559,10 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_quests"), &SwbfoClient::get_quests);
     ClassDB::bind_method(D_METHOD("get_professions"), &SwbfoClient::get_professions);
     ClassDB::bind_method(D_METHOD("get_career"), &SwbfoClient::get_career);
+    ClassDB::bind_method(D_METHOD("set_structures", "structures_ini", "export_dir"), &SwbfoClient::set_structures);
+    ClassDB::bind_method(D_METHOD("get_structures"), &SwbfoClient::get_structures);
+    ClassDB::bind_method(D_METHOD("get_structure_revision"), &SwbfoClient::get_structure_revision);
+    ClassDB::bind_method(D_METHOD("get_terrain_patches"), &SwbfoClient::get_terrain_patches);
     ClassDB::bind_method(D_METHOD("get_bank"), &SwbfoClient::get_bank);
     ClassDB::bind_method(D_METHOD("service", "action", "id", "amount", "item_id"), &SwbfoClient::service);
     ClassDB::bind_method(D_METHOD("get_slot_spin"), &SwbfoClient::get_slot_spin);

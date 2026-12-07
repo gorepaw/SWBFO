@@ -931,6 +931,19 @@ float TerrainGrid::sample_world(double x, double z) const {
     return float(top + (bottom - top) * tz);
 }
 
+std::vector<TerrainLayer> parse_terrain_layer_file(std::span<const uint8_t> bytes) {
+    // Its groups (shaders, flora, radial, environment, fractals) and then its
+    // layers, each a top-level form of its own. Flora entries aren't kept.
+    std::vector<IffNode> roots = parse_iff(bytes);
+    std::vector<TerrainLayer> layers;
+    for (const IffNode& root : roots) {
+        if (root.form && root.tag == "LAYR") {
+            layers.push_back(parse_layer(root));
+        }
+    }
+    return layers;
+}
+
 ProceduralTerrain parse_procedural_terrain(std::span<const uint8_t> bytes) {
     const IffNode root = parse_iff_root(bytes);
     if (root.tag != "PTAT") {

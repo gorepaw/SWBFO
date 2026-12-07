@@ -1,0 +1,522 @@
+# Housing, Extractors & Player Cities
+
+**Status: plan (2026-12-06). Nothing here is built yet.** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+
+Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
+
+---
+
+## Decisions
+
+The user's choices (2026-12-06):
+
+1. **Decor is look-only.** Galaxies' furniture becomes the second look-only exception after bodysuits: placed only inside structures, never worn, no stats. Functional placeables (storage, private crafting stations, vendors, network terminals) are not decor and have jobs.
+2. **Upkeep: maintenance plus inactivity.** Every structure draws credits an hour from a pool its owner tops up from anywhere. An empty pool means decay, then condemned and locked. Separately, a structure whose owner has been gone **90 days** is packed up: its deed and everything in it go back to the owner.
+3. **Harvesters are never attacked.** The Roadmap's "must be defended" is dropped, as in Galaxies.
+4. **Player cities and the Politician are in scope** (Part 6).
+
+Already decided elsewhere, and kept:
+
+- Structures stand directly on the planet terrain ([Design](DESIGN.md), Housing and cities).
+- Resource spawns have visible stats, finite lifespans and planetary shifts (Roadmap, Stage 14).
+- One **Harvester Network terminal** manages harvesters remotely ([Professions](PROFESSIONS.md), Gathering 3).
+- Nobody extracts within a radius of a city or building, player cities included (Roadmap decision 6).
+- Every profession's level-1 perk is a licence; 10 non-combat perks at most; a profession adds at most 2 buttons.
+- Crafted output with no combat stats gets a grade that matters (Tailor clothing, Chef meals, Architect kits). Here: deeds and functional placeables.
+- No metered service is ever used past a hard cap ([no overage](#budgets-and-caps)).
+
+---
+
+## What exists today
+
+| Area | Today | Where |
+|---|---|---|
+| Architect | Licence at 1, A/B perks at 1/25/45/65/85. Three graded kits place temporary `Deployable`s for minutes: rest spot, barricade, field camp. | `game/crafting/schematics.ini` (Architect), `game/items/swg_catalog.ini` (`Structure =`), `core/specialist.h` (`DeployKind`, `structure_of`), [Perks](PERKS.md#architect) |
+| Resources | 16 fixed `ResourceDef`s, each one Gaussian peak near Mos Eisley. **Not planet-aware**: every planet reads the same fields. | `game/crafting/resources.ini`, `CraftingBook::concentration_at` |
+| Extraction | Manual only: 6 s standing still, 25 m between sites. Refused within 40 m of a structure (`World::near_structure`). | `server_crafting.cpp` (`handle_gather_request`, `finish_extraction`) |
+| Material Vault | Per character, `MaterialStack{resource_id, amount}`. | `material_vault` table |
+| World collision | `World` is built once from the bake (terrain, map collision, lifts, trees) and shared as `shared_ptr<const World>`. Its solids sit in a packed 4 m grid. `set_destroyed` is the one piece of mutable state on a const World. | `core/world.h` |
+| Buildings | `swgtool export-building` writes glTF + JSON + `.collision` from a `.pob`. The client instantiates any of them at runtime (`SwgBuilding.load_lit`). | `tools/swg/building_export.cpp`, `game/rendering/swg_building.gd` |
+| Terrain | Baked per planet. The client streams 512 m chunks from the bake (`SwgTerrainStreamer`). Flora is grown from tile hashes; collidable trunks come from `<bake>.trees`. | `heightfield.h`, `swg_terrain_streamer.gd`, `swg_flora.gd` |
+| Persistence | `CharacterStore` (memory + SQLite). World-wide state such as the bazaar is a blob in `get_extra(0, key)`. No structure tables, no last-login time, no mail, no inventory cap, no item wear. | `core/persistence.h`, `sqlite_store.cpp` |
+| Planets | `core::Galaxy` steps every planet's `GameServer` in one process; battles run on threads of their own. | `galaxy.cpp`, `hub.cpp` |
+| Datapad | Tabs: Kit, Companions, Lab, Droids, Slicing, Inspiration. | `game/ui/datapad_screen.gd` |
+
+What the baseline files offer (from `tools/manifests/swg-total-experience-2005.tsv`):
+
+- **Player buildings** (`object/building/player/`): houses in generic, Tatooine, Naboo and Corellia styles, small, medium and large, several with a second floorplan. Also guild halls, garages, two merchant tents, the city civic set (city hall/capitol, bank, cantina, cloning, hospital, shuttleport, theater, small/medium/large gardens for six planets), and a **construction-site model** for most of them (`construction/`).
+- **Installations** (`object/installation/`): mineral (`mining_ore` style 1, 2, heavy), chemical (`mining_liquid` style 1–3), gas (`mining_gas` style 1–3), water (moisture vaporators: personal, medium, heavy), flora (`mining_organic` flora farm, medium, heavy) and a creature farm. Generators: fusion, photo-bio, solar, wind. Factories: clothing, food, structure, weapon. Turrets.
+- **Footprints** (`footprint/building/player/*.sfp`, `footprint/installation/...`), and **terrain layers** that flatten ground under structures (`terrain/ply_tatt_house_*.lay`, `guildhall_*.lay`, `ins_all_*.lay`, ...).
+- **Deeds** (`object/tangible/deed/`): player house, guild, harvester, generator, factory and city deeds.
+- **329 furniture templates** (`object/tangible/furniture/`: all, modern, decorative, city, tatooine, elegant, ...).
+- **Rules and labels as text**: `string/en/player_structure.stf` (lots, maintenance pool, condition, condemned, the Entry/Ban/Admin/Hopper lists, residence, vendors, power), `string/en/city/city.stf` (ranks, founding, taxes, elections, militia, specializations), `string/en/harvester.stf`, `string/en/deed.stf`.
+- **The resource class tree** (`datatables/resource/resource_tree.iff`, 744 rows): Galaxies' class hierarchy down to planet classes ("Tatooinian Wild Meat"), each with min/max types, min/max pools, recycled/permanent flags, and per-attribute min/max.
+
+---
+
+## Part 1: Structures (the foundation)
+
+Everything else stands on this: a structure is a persistent object on a planet, with collision, terrain and flora changes, replication and ownership.
+
+### Structure types
+
+New data file `game/structures/structures.ini`, one `[structure]` each:
+
+```ini
+[structure]
+Id = house_tatooine_small_1
+Name = Small Tatooine House
+Kind = house              ; house | guildhall | merchant_tent | harvester | generator | factory | civic
+Template = object/building/player/shared_player_house_tatooine_small_style_01.iff
+Construction = object/building/player/construction/shared_construction_player_house_tatooine_small_style_01.iff
+Footprint = footprint/building/player/shared_player_house_tatooine_small_style_01.sfp
+TerrainLayer = terrain/ply_tatt_house_sml_s01.lay
+Style = tatooine          ; for the workbench and quartermasters only: any style goes on any planet
+Lots = 2
+Maintenance = 12          ; credits an hour at Standard grade
+DecorLimit = 150
+Storage = 0               ; built-in storage slots (containers add more)
+BuildSeconds = 45         ; construction site, then the building
+```
+
+Installation types add `Category` (the resource category harvested), `Rate` (units an hour at 100% concentration, Standard grade), `Hopper` (units), `Power` (units an hour drawn). Factories add `Station` (one of `station_for`'s kinds). Civic types add `CityRank` and `Function` (see Part 6).
+
+A loader in `core/structures.h` (`StructureBook`), like `CraftingBook`: pure data, unit-tested.
+
+### Lots
+
+Every character has **10 lots** (Galaxies' number; `player_structure.stf`'s `construction_complete` reports "lots remaining"). Civic structures take none: the city owns them.
+
+**Proposal**, lots per type: small house 2, medium 3, large 5, guild hall 5, merchant tent 1, any harvester, generator or factory 1.
+
+### Deeds and placement
+
+- A deed is a new item kind (`Kind = deed`, `Deed = <structure id>`). It carries the grade it was crafted at and its structure's crafted stats. Deeds trade on the bazaar like anything else.
+- **Anyone may own and place a deed**; only an Architect crafts them. A Politician's licence is needed for a city hall (Part 6).
+- Using a deed enters **placement mode** on the client: a translucent ghost of the exterior, the footprint outlined green or red, four rotations (Galaxies' footprints are grids, so placement turns in 90° steps), and the reason when it's red ("Too close to Anchorhead", "Too steep", "Water").
+- The server re-checks everything (`check_placement`, pure, in `structures.cpp`):
+  - inside the planet's bounds, not in water (`Heightfield::water_at`), not on a road (the bake's road map);
+  - outside every NPC town's radius plus a margin (`HubTown`; **proposal**: 300 m), landmark, lair, camp and travel point (**proposal**: 150 m);
+  - not overlapping another structure's footprint, at least 8 m between footprints (**proposal**);
+  - the ground across the footprint varies by no more than the terrain layer can flatten (**proposal**: 3 m);
+  - inside a player city's limits only where its zoning allows (Part 6);
+  - the owner has the lots, and the planet, its cell and the owner are under their caps (see [budgets](#budgets-and-caps)).
+- Placed, it stands as its **construction site** model for `BuildSeconds` and then becomes the structure (`player_structure.stf`: `construction_complete`).
+- **Any style on any planet** (the user's choice, 2026-12-06): a Naboo house may stand on Tatooine.
+
+### Terrain and flora
+
+Galaxies flattens the ground under a structure with the terrain layer its template names. We do the same:
+
+- **Export**: decode each structure's `.lay` (the same layer chunks the terrain evaluator reads in `.trn` files: boundaries and a flatten affector, to verify per file) into a flatten patch: a shape in structure space (rectangle or circle), a feather width, and how the height is chosen (the footprint's centre height when placed).
+- **Core**: `Heightfield` gets a small set of **terrain patches**, the same pattern as its hole patches: `height_at` blends toward each patch's height inside its feather. Server and clients apply the same patches, so movement still predicts exactly.
+- **Client terrain**: `SwgTerrainStreamer` rebuilds the chunks a patch touches when patches change. A 512 m chunk at LOD 0 is one rebuild.
+- **Flora**: `World`'s trunk queries skip trunks inside a structure's footprint plus a margin (a mutable mask beside `flora_`), and `SwgFlora` skips growing any kind there. The `<bake>.trees` file is never rewritten.
+- A structure leaves no holes in the terrain unless its export finds floors below ground (`pob-check` reports them). If any do, their hole patch joins the structure layer like a town's.
+
+### Collision: a structure layer on `World`
+
+`World` stays const and shared. Placed structures go into a **structure layer** it holds:
+
+- `StructureLayer`: each placed structure's floors and walls (a house's `BuildingCollision`) or solids (an installation's collision mesh), in game space, filed in its own small grid (16 m cells, a hash map: a planet holds hundreds, not millions).
+- Held as `std::atomic<std::shared_ptr<const StructureLayer>>` and replaced whole on every change, copy-on-write. Changes are rare (a placement, a removal), and readers (the server's tick, bots' threads, client prediction) never lock. `set_destroyed` is the precedent for mutable state on a const World.
+- Every query looks at it too: `ground_at`, `support_at`, `resolve_walls`, `overlaps_walls`, `raycast_hit`, `walk_blocked`, `floor_between`, `inside_solid`. So does `near_structure`, which gives player structures the no-extract radius for free (Roadmap decision 6).
+- **Navigation**: `NavGrid` builds cells lazily and shares them among bots. It gets `invalidate(box)` (or a version per region), called when the layer changes, so bots, creatures and the crowd route around a new house.
+- **Spawns**: wildlife lairs, bandit camps and mission spawns never pick a point inside a footprint plus a margin.
+- **Locked doors**: a building's doorways are crossable floor edges. Each structure's doorway edges are filed separately in the layer, tagged with the structure. `resolve_walls` takes an optional set of structures the mover may not enter, and treats their doorway edges as walls. The server passes each character's set; the client passes its own (sent with each structure as `locked_for_you`), so prediction agrees.
+
+### Replication
+
+Structures are drawn from far off (town buildings to 3 km), and almost never change. They don't ride in every snapshot.
+
+- **`StructureList`** (reliable, new message): the structures within 3 km of the client, sent when it comes into range and again when one changes (a revision number per structure, like `static_key`). Each entry: id, type index, position, yaw, state (construction, standing, condemned), owner name, its sign's name, city id, condition, `locked_for_you`.
+- **`StructureContents`** (reliable): a structure's placed decor and placeables, sent only to clients inside it or within 60 m, and again when they change. Each: item def, cell, transform, colors.
+- **Management** goes through request/reply messages, like the bazaar's (`SpecialistRequest`): the structure terminal, the datapad's Structures tab, the Harvester Network terminal.
+- The protocol version goes up once per phase that adds messages.
+
+The client draws houses with `SwgBuilding.load_lit` (lit cells and sliding doors, as in towns), installations as props from the city export's prop path, and signs with the structure's name.
+
+### Persistence
+
+A new **`StructureStore`** interface beside `CharacterStore` (memory and SQLite implementations). [Architecture](ARCHITECTURE.md) puts housing in the backend service later; this interface is what moves behind it then.
+
+| Table | Holds |
+|---|---|
+| `structures` | id (`PersistentId`), planet, type, owner, position, yaw, state, placed_at, grade and crafted stats (JSON), name, maintenance pool, condition, power pool, city, flags, revision, last accrual time |
+| `structure_permissions` | structure, list (`admin`, `entry`, `ban`, `hopper`, `vendor`), character |
+| `placed_items` | item id (an `items` row), structure, cell, position, rotation. Placed items are left out of their owner's inventory listing. |
+| `stored_items` | item id, structure, container item (storage) |
+| `hoppers` | structure, resource id, amount (an output hopper; a factory has input and output) |
+| `resource_spawns` | Part 3 |
+| `cities`, `city_citizens`, `city_militia`, `city_votes`, `city_bans` | Part 6 |
+| `characters.last_login` (new column) | for the inactivity rule. With accounts, the account's latest login across its characters, so an alt playing keeps a main's house. |
+
+Writes happen when something changes (placement, permissions, a decor move after the mover lets go). Pools and accruals are written by the hourly sweep. Nothing is saved per tick.
+
+### Ownership, permissions and residence
+
+Galaxies' lists, from `player_structure.stf`:
+
+- **Admin**: manages and decorates. The owner is always admin and can't be removed.
+- **Entry**: may enter a private building. **Ban**: may never enter, even a public one. Only buildings have these lists.
+- **Hopper**: may collect from an installation's hopper. Only installations have it.
+- **Vendor** (Part 7): may place a vendor here.
+- **Private or public**: a house's doors are locked to everyone not on Entry or Admin. Civic buildings are always public ("This structure is always public").
+- **Transfer**: to a character with the lots for it, never to a banned one.
+- **Residence**: declare one house as your residence, once every 24 hours. It decides city citizenship (Part 6).
+
+### Maintenance, condition and inactivity
+
+As decided:
+
+- Each structure has a maintenance rate (credits an hour: its type's, lowered by its grade, raised by city property tax). Its owner tops the pool up from their credits or bank, **from anywhere**: the structure's terminal, the datapad's Structures tab, or any Harvester Network terminal. Galaxies made you walk to it; we don't.
+- The **hourly sweep** (the server, every structure on its planet, loaded area or not; data only) takes maintenance from each pool.
+- **Pool empty**: condition falls (**proposal**: 5% a day), and the owner is warned at login and on the datapad (Galaxies mailed `mail_structure_damage`; we have no mail).
+- **Condition 0: condemned.** It still stands but is locked: no entry, no decorating, installations stop. Paying the arrears plus a repair charge (**proposal**: 10% of a week's maintenance per 10% of condition) unlocks it ("CONDEMNED STRUCTURE", `fix_condemned_title`).
+- **Inactivity**: an owner whose last login is over **90 days** ago has their structures **packed up** by the daily sweep: each one leaves the world, its deed (with its grade, condition reset) and every placed and stored item go to the owner's inventory, and its hopper to their Material Vault. Nothing is destroyed.
+- **Condemned for 30 days (proposal)**: packed up the same way, so an active player who stops paying can't block land forever. The user decided "condemned and locked"; this is my addition for their review.
+- **Admin removal** (moderation): `swbfo_server --structures <db> --remove <id>` packs up the same way.
+- Maintenance is the main credit sink these systems add. Size it with `swbfo_balance` against what a character at the relevant level earns an hour (**proposal**: a small house about 10 minutes of level-appropriate missions a day).
+
+### Redeeding
+
+The owner can turn a standing structure back into its deed when it's empty: no placed items, empty hopper, factory stopped ("You must first empty the harvester's hopper before you may destroy it or reclaim the deed", `destroy_empty_hopper`). The deed keeps its grade; the maintenance pool is refunded. This is how a player moves house.
+
+---
+
+## Part 2: Houses and decoration
+
+### Houses
+
+- Houses are the building types (with interior cells) from the table above: generic, Tatooine, Naboo and Corellia styles; small, medium and large; the second floorplans as their own types.
+- Inside, cells are lit by their own Galaxies lights through `swg_cell.gdshader`, as town buildings are. Large houses with elevator cells get lifts (`World::Lift`) from the export, as towns do.
+- Every house has a **structure terminal** by its door (management, permissions, maintenance, redeed, rename).
+- Grade (from the deed's craft) changes what a house costs and holds, never combat. **Proposal:** Flawed +15% maintenance; Standard as listed; Fine −10% maintenance and +10% decor limit; Exceptional −25% maintenance and +25% decor limit.
+- **Guild halls**: the templates exist, but player guilds don't. Until they do, a guild hall is a large house with a bigger decor limit. Guild ownership comes with guilds.
+- **Merchant tents**: a 1-lot structure for vendors (Part 7).
+
+### Decor (the look-only exception)
+
+- New item kind `Kind = decor`: a furniture template, a name (from Galaxies' string files), colors (dyeable with the existing dye system, `dye_values_ok`), and where it may go (`Placeable = indoor`; outdoor decor waits for city gardens and plazas).
+- No stats, no grade, never worn. It does nothing but look.
+- **Catalog**: generated from the 329 furniture templates by `rebuild_imported_assets.py` (all exports live there), each with its model exported. Their models already come through the city export's furniture path (Mos Eisley places 900 pieces).
+- **Where decor comes from:**
+  - **Architect** schematics (cheap, small materials; leveling filler, and decor orders at artisan terminals);
+  - **city quartermasters**: each town sells its own style (Tatooine furniture at Tatooine towns, `furniture/tatooine/`, ...), for credits at a reputation tier, as blueprints are ([city reputation](CRAFTING.md));
+  - rare **drops** (junk-dealer finds, named elites), and the **Legacy rewards** left out so far as decorations only: the infected egg and the dormant hanging egg ([Legacy](LEGACY.md));
+  - the bazaar.
+- **Decorate mode** (client): pick an item from inventory and it appears in your current cell at the crosshair, on the floor. Move it along x, y and z, turn it (yaw, plus pitch and roll as Galaxies' rotate commands allowed), snap on or off (0.25 m, 15°), drop to the floor, pick it back up. Admins only.
+- The server checks that the point is inside one of the structure's cells (over that cell's floor triangles, between its floor and ceiling) and that the house is under its decor limit.
+- Decor has no collision: people walk through it, as through furniture in town rooms. It never traps anyone, and needs nothing from `World`.
+
+### Functional placeables (not decor)
+
+These have jobs, so they aren't look-only:
+
+| Placeable | Does | Graded by its crafter |
+|---|---|---|
+| Storage container (chest, crate, cabinet models) | Holds items (`stored_items`), for admins | Capacity |
+| Private crafting station (the four kinds: Weapon & Droid, Armor & Clothing, Food & Chemical, Structure & Machinery) | A workbench (`station_makes`) for whoever may enter | Grade bonus on crafts made at it (**proposal**: Fine `grade` +0.05, Exceptional +0.1, below a perk's 0.15) |
+| Harvester Network terminal | Part 4 | None |
+| Vendor | Part 7 | None |
+| Structure terminal | Built in, one per structure | None |
+
+---
+
+## Part 3: Deep resources
+
+Harvesters need resources that move, or the first good spot is the only spot forever. The Roadmap already asks for spawns with lifespans and planetary shifts.
+
+### Spawns
+
+- **Classes** (new `game/crafting/resource_classes.ini`), drawn from Galaxies' `resource_tree.iff`: each class says its category, which planets it spawns on (the tree's planet classes, "Tatooinian ..."), how many of it may be active at once (the tree's min/max types and pools), and each stat's min and max.
+- Galaxies has up to 11 attributes; we have 5 plain-English stats. **Proposal**, mapping: overall quality → Quality, conductivity → Conductivity, unit toughness and shock resistance → Toughness, malleability → Malleability, decay resistance → Purity. Classes without an attribute roll ours in the middle third.
+- **`ResourceSpawner`** (core, deterministic from a galaxy seed and the time): keeps a set of active spawns per planet per category. **Proposal**: minerals 4, chemicals 3, gas 3, water 2, flora 3, energy 3 on each planet. Each lives **6–14 days**, staggered so something on every planet changes every day or two.
+- A spawn has a generated name (our own syllable generator, as Galaxies named them), its rolled stats, and a concentration field: **3–6 peaks** scattered across the planet's 16 km (each 300–900 m across, with the existing wave noise), so a good spot is worth looking for and is somewhere new each time.
+- **Organic and salvage** stay as they are: from corpses and wrecks, by creature and gang (Foraging, Salvaging).
+- **Energy** becomes an eighth category (`ResourceCategory::energy`; classes: radioactive, solar, wind, geothermal). Only generators harvest it, except radioactive, which a Surveyor can also extract by hand. The Multi-Scanner gets an Energy mode.
+
+### Registry and the old resources
+
+- **`ResourceRegistry`**: every spawn there has ever been, by id. A Material Vault stack's stats must outlive its spawn, so spawns are kept forever (a row each; small). `CraftingBook::find_resource` looks there.
+- One registry for the galaxy. All planets step on one thread now; when planets move to processes of their own, it moves to the backend.
+- The 16 static resources stay in the registry as "legacy" ones, so stacks already in vaults keep working. They stop being extractable.
+- Manual extraction, the Multi-Scanner, survey missions (`JobKind::survey`) and the Surveyor's Rare Finds all switch to the planet's active spawns. The scanner lists the active spawns of its mode on this planet, with stats.
+
+---
+
+## Part 4: Installations
+
+### Harvesters
+
+| Category | Templates (personal / medium / heavy) |
+|---|---|
+| Mineral | `mining_ore` style 1 / style 2 / heavy |
+| Chemical | `mining_liquid` style 1 / 2 / 3 |
+| Gas | `mining_gas` style 1 / 2 / 3 |
+| Water | moisture vaporator / medium / heavy |
+| Flora | flora farm / medium / heavy |
+
+(The creature farm stays out. Galaxies never finished it either.)
+
+- **Placing**: anywhere a structure may stand. After placing, its terminal lists the active spawns of its category at that spot with their concentration and stats, and the owner picks one. The Multi-Scanner is how you find the spot.
+- **Output**: `Rate × concentration × grade factor` units an hour, into its hopper until full. Galaxies had units per minute from base extraction rate × concentration. Our recipes use single and double digits (a median slot is 3 units, 14 at most, more for marks and focus), so ours are far smaller.
+  **Proposal** (Standard grade, an hour at 100%): personal 8, medium 16, heavy 28; hoppers 300, 600, 1,000. A heavy on an 80% spot makes about 540 a day. Grade: Flawed ×0.85, Fine ×1.15, Exceptional ×1.3 on rate and hopper.
+- **Spawns expire**: a harvester whose spawn is gone stops ("depleted") and says so on the datapad. Its owner points it at a new spawn there, or redeeds and moves it. That's the planetary shift working.
+- **Hoppers hold several resources**: re-targeting keeps what's in it.
+- **Worked out lazily**: no per-tick work. Each installation keeps its last accrual time; what it made since is worked out when it's looked at, collected from, or swept hourly: `min(rate × time, hopper room, power left, maintenance left, spawn's end)`. A thousand harvesters cost nothing between sweeps.
+- **No experience from harvesters**: income, not leveling. Experience stays with doing things.
+- **Never attacked** (decided).
+- **Collecting**: at the harvester, or remotely at a Harvester Network terminal. Collection goes into the Material Vault. The Hopper list lets friends collect too.
+
+### Generators and power
+
+Galaxies' harvesters burned power; generators made it. That's what makes energy a resource worth trading, so the loop stays, but without the walking:
+
+- Generators (fusion, solar, wind, photo-bio) harvest an energy spawn as a harvester does. Their output is power.
+- **The owner's planetary grid**: each planet totals its owner's generator output and draws each harvester's `Power` from it automatically. A shortfall is shared out evenly, and the datapad shows it.
+- Anyone can also deposit energy units from their vault straight into a harvester's power pool ("Deposit Power", `player_structure.stf`), so you can run harvesters without owning a generator.
+- **Proposal**: 1 power = 1 energy unit; personal 2 an hour, medium 4, heavy 6; generators make `Rate × concentration` like harvesters, at personal-harvester size.
+
+### Factories
+
+Galaxies' manufacturing schematics become our **Recipe Presets** ([Professions](PROFESSIONS.md), Crafting 3):
+
+- Four kinds, matching the crafting stations: weapon (Weapon & Droid), clothing (Armor & Clothing), food (Food & Chemical), structure (Structure & Machinery). A factory makes only its station's professions' schematics (`station_makes`).
+- **Loading**: the owner loads one of their Recipe Presets (schematic, resources, focus, mark), sets a count, and fills the input hopper from their vault. The factory snapshots the owner's crafter level and crafting perks at loading.
+- **Running**: one item every N minutes (**proposal**: 10 for Standard, faster with the factory's grade), rolled at the preset's odds like a hand craft, into the output hopper. It stops when the count is done, the input runs out, or the output hopper is full.
+- **No experience** for factory output (as harvesters).
+- It is what Merchants stock vendors from, and what lets one Architect supply a city's houses.
+
+### Harvester Network terminal and the Structures tab
+
+- **Datapad: a new Structures tab**: every structure you own or admin, on every planet. Per structure: condition, maintenance pool and hours left, power, hopper fill, its spawn and when it ends, its factory's progress. Actions: pay maintenance, deposit power, retarget a harvester, start or stop, rename, permissions.
+- **Collecting needs a Harvester Network terminal**: at every town's artisan terminals, in player city halls, or placed in your house. This is the one thing you go somewhere for, and it isn't a harvester.
+- Galaxy-wide: one terminal reaches harvesters on every planet ([Professions](PROFESSIONS.md): "instead of visiting every hopper across multiple planets").
+
+---
+
+## Part 5: The Architect overhaul
+
+### What an Architect makes
+
+| Workbench group | Schematics | Known by everyone (the basics) | From city quartermasters (blueprints) |
+|---|---|---|---|
+| Housing | Every house type, merchant tent, guild hall | Generic small house | Each style's houses at its own planet's towns (Tatooine style at Tatooine towns, ...) |
+| Installations | Harvesters (5 × 3 sizes), generators (4), factories (4) | Personal harvesters | Medium and heavy harvesters, generators, factories, spread across planets' hubs |
+| Civic | City hall and every civic structure (Part 6) | None | Planet hubs, at higher reputation tiers |
+| Furniture | Decor, storage containers, private crafting stations, the Harvester Network terminal | A starter set of decor and one container | Each town's own furniture style |
+| Field Kits | The three existing kits | As now | As now |
+
+- Deeds are big resource sinks: **proposal**, a small house about 60 mineral, 30 chemical and 20 flora at Standard, and harvesters about a third of that. That's what gives harvesters a market.
+- Every deed and functional placeable rolls a grade (the existing grade odds, perks and focus), and the grade sets the stats above (maintenance, decor limit, rate, hopper, capacity, station bonus). Loot and vendor copies are Standard, as for every crafter.
+- Experience: crafting (`base_xp` scaled up with the schematic's size), artisan orders (deeds and furniture join `craft_order` jobs) and supply runs. Placing earns nothing.
+
+### Perks (proposal, approved 2026-12-06)
+
+The current perks mostly serve field kits. Kits stay, but structures are now the profession. The two Field-Kit perks fold into the kits' baseline numbers, and Production Line is limited to furniture and kits (a free house is too much).
+
+| Level | A | B |
+|---|---|---|
+| 1 | **Structural Experimentation** (licence): better grades (`grade` 0.15) | **Thrifty Builder** (licence): 20% fewer materials (`materials`) |
+| 25 | **Efficient Design**: structures from your deeds cost 15% less maintenance | **Contract Builder**: orders and supply runs pay 50% more (`order_pay`) |
+| 45 | **Deep Bore**: harvesters and generators from your deeds extract 15% more | **Production Line**: 25% chance of one more furniture or kit (`extra_item`) |
+| 65 | **Focused Experimentation**: focus at half the extra (`focus_cost` 0.5) | **Seasoned Architect**: 25% more Architect experience |
+| 85 | **Masterwork Structures**: Exceptional twice as likely (`exceptional`) | **Master Planner**: houses from your deeds hold 50% more decor; factories from your deeds work 25% faster |
+
+No buttons, as now. "From your deeds" means the structure carries its crafter's id and their perk values at crafting, so a deed sold on the bazaar keeps its maker's perks.
+
+---
+
+## Part 6: Player cities and the Politician
+
+Galaxies' rules come from `string/en/city/city.stf` unless a source is given. Numbers its client files don't hold are marked.
+
+### Founding
+
+- A Politician (their licence at 1) places a **city hall** deed (an Architect's) at least 1 km from any NPC town (**proposal**; Galaxies says only "too close to", `city_too_close`) and far enough from other cities that their limits could never overlap at full size.
+- The city must gain **10 citizens within 24 hours** or its hall is removed ("you will need to acquire 10 citizens..."; `new_city_fail_body`). We return the deed rather than destroy it.
+- City names are unique per planet (`city_name_new_d`), with a profanity filter and the admin tool to rename.
+
+### Citizens and ranks
+
+- You're a **citizen** of the city your declared residence stands in. One residence per character, so one city.
+- The city's rank is worked out at a **weekly update**, one rank at most per update (the developer-era Scrapbook archive).
+
+| Rank (`city.stf`) | Citizens (Scrapbook) | Radius (Scrapbook) | Civic structures it allows (Fandom wiki) |
+|---|---|---|---|
+| 1 Outpost | 10 | 150 m | City hall, small gardens |
+| 2 Village | 20 | 200 m | Bank, garage, medium gardens, cantina |
+| 3 Township | 35 | 300 m | Cloning facility, large gardens, hospital; a specialization |
+| 4 City | 55 | 400 m | Shuttleport, theater |
+| 5 Metropolis | 85 | 450 m | |
+
+- These are Galaxies' numbers for a full server. **Proposal**: keep them in a data file with a `CitizenScale` multiplier, and run the alpha at 0.3 (3, 6, 11, 17, 26).
+- **Demotion**: a structure the new rank can't support gets a week's warning and is then removed (`structure_invalid_body`, `structure_destroyed_body`), as is anything outside a reduced radius (`structure_destroyed_radius_body`). We pack up rather than destroy: civic deeds go back to the mayor, players' structures to their owners.
+
+### Civic structures
+
+The mayor places them; the **treasury** pays their maintenance ("Civic structure: Maintenance handled by city", `player_structure.stf`). Each one does what its town equivalent does here:
+
+| Structure | Does |
+|---|---|
+| City hall | The city terminal (management, treasury, taxes, citizenship report, militia, voting), a Harvester Network terminal, and a structure terminal |
+| Bank | A bank terminal (`bank_screen.gd`) |
+| Cloning facility | A clone bay: bind here; the rescue beacon brings you here |
+| Shuttleport | A `[service] Type = travel` point joined to the planet's shuttle network, with the city's travel fee on top |
+| Cantina, theater | Entertainer venues, as town cantinas and theaters are |
+| Hospital | A Doctor venue, as town hospitals are |
+| Garage | A vehicle terminal: call and swap speeders and mounts (repairs too, once vehicles wear) |
+| Gardens | Outdoor decor: look only, civic |
+| Mission terminals (proposal: Village) | General, artisan, scout and bounty terminals with missions around the city |
+| War terminals (proposal: Township) | Ground and Space queues, as [Design](DESIGN.md) promises player cities |
+
+### Treasury and taxes
+
+From `city.stf`'s tax screens:
+
+- **Income tax**: a flat fee from each citizen every week, 0–2,000 credits.
+- **Property tax**: a percentage of the maintenance every structure in the city pays (**proposal**: 0–50%).
+- **Sales tax**: added to prices on vendors in the city (**proposal**: 0–20%).
+- **Travel fee**: the city's share on top of shuttleport tickets (**proposal**: 0–500 credits).
+- Anyone may deposit into the treasury. Each week the treasury pays the city's own maintenance (by rank, more for being **registered**, more for a specialization) and its civic structures'. Short of credits, civic structures decay as players' do (`structure_damaged_body`).
+- **Registered** cities show on the planetary map with their civic structures (`register_d`). Every city shows its limits on the map and says "Entering <city>" at its edge.
+- **Zoning**: the mayor decides whether only citizens (plus a permit list) may place structures inside the limits.
+
+### Mayor, elections and militia
+
+- **Elections** run continuously. Candidates must be citizens holding the Politician licence (`register_nonpolitician`); the incumbent is entered automatically (`register_incumbent`). Citizens vote and may change their vote any time (`mayoral_vote_d`). **Proposal**: a term is 3 weeks; at its end the leader becomes or stays mayor and a new race starts.
+- **Militia**: citizens the mayor appoints. They can ban visitors from the city's services (its terminals refuse them). Galaxies also let them make a visitor attackable within the limits (`city_warned`). That waits for open-world PvP rules.
+
+### Specializations
+
+Galaxies (rank 3 and up; one at a time, with a cooldown to change; each raises weekly city maintenance; the Politician learns which are available). Ours, with Galaxies' numbers where the effect maps onto our systems:
+
+| Specialization | Galaxies (`city.stf`) | Ours, inside the limits |
+|---|---|---|
+| Improved Job Market | Missions pay 15% more | Missions from the city's terminals pay 15% more |
+| Sample Rich | 20% bigger samples | Manual extraction yields 20% more |
+| Farming Community | "Not implemented yet" | Harvesters and generators extract 10% more (ours) |
+| Manufacturing Center | 10% assembly bonus | Crafting at stations and factories uses 10% fewer materials |
+| Research Center | 15% experimentation bonus | Crafts roll grades with `grade` +0.1 |
+| Medical Center | Medical healing 10% stronger | Doctor heals 10% more |
+| Entertainment District | Entertainer healing 10% stronger | Entertainer heals and buffs 10% more |
+| Clone Lab | Clone insurance 20% cheaper | Cloned at the city's facility: open-world death penalty 8% instead of 10% |
+| Stronghold | Militia defense bonus | Waits for open-world Civil War battles over cities |
+
+### The Politician (proposal, approved 2026-12-06)
+
+Non-combat; a licence at 1 (found a city, run for mayor, manage one); **no buttons**. Its perks are the specializations a city whose mayor knows them can choose:
+
+| Level | A | B |
+|---|---|---|
+| 1 | **Civic Planner** (licence): found cities, stand for mayor, manage a city; your city's civic structures cost the treasury 15% less | **Campaigner** (licence): the same; a city you found has 48 hours, not 24, to gain its citizens |
+| 25 | Improved Job Market | Sample Rich |
+| 45 | Medical Center | Entertainment District |
+| 65 | Manufacturing Center | Research Center |
+| 85 | Clone Lab | Farming Community |
+
+**Experience** comes from running a city: citizens joining, civic structures placed, the city ranking up, each week in office, and taxes spent on civic maintenance.
+
+[Professions](PROFESSIONS.md) and the Roadmap list the Politician as deferred to Stage 14; this replaces those notes.
+
+### Cities and the Civil War (later)
+
+[Design](DESIGN.md) says cities in faction zones can hold command posts and be contested. That belongs to the open-world Civil War (Roadmap, Stage 14 item 3). The `cities` table keeps a faction alignment field for it now; nothing uses it yet.
+
+---
+
+## Part 7: Vendors (Merchant)
+
+[Design](DESIGN.md) lists player-run shops. In short (a Merchant follow-up details it):
+
+- A **vendor** is a placeable (a terminal or an NPC, as Galaxies had) in a house, merchant tent or city building where you're on the Vendor list. A Merchant has more vendors with level (**proposal**: 1, plus one at 25, 50, 75 and 100).
+- Its listings show in the **bazaar's search** with the vendor's place and a waypoint ("Enable Vendor Search", `player_structure.stf`). Buying happens at the vendor, which is the reason to visit shops and cities. Sales tax applies inside a city.
+- Vendors have a small maintenance of their own.
+
+---
+
+## Server, protocol and performance
+
+### New code
+
+| Piece | Where |
+|---|---|
+| Types, placement checks, harvester and factory maths, city rules (pure, no networking) | `core/include/swbfo/core/structures.h`, `core/src/structures.cpp` |
+| Resource spawns and the registry | `core/include/swbfo/core/resources.h`, `core/src/resource_spawns.cpp` |
+| Structure layer in `World`, terrain patches in `Heightfield` | `world.h/.cpp`, `heightfield.h/.cpp` |
+| The server's side (placement, sweeps, management, replication) | `core/src/server_structures.cpp`, `core/src/server_cities.cpp` |
+| Store | `StructureStore` in `persistence.h`; SQLite in `sqlite_store.cpp` |
+| Protocol | `core/net/protocol.h`: `StructureList`, `StructureContents`, structure and city requests and replies |
+| Client | `game/rendering/player_structures.gd` (drawing, signs, ghosts), `game/ui/structure_screen.gd` (terminal), `game/ui/decorate_mode.gd`, the datapad's Structures tab, `game/ui/city_screen.gd` |
+| Exports | `tools/swg`: an `export-structures` command (buildings, installations, construction sites, footprints, terrain layers, furniture), run by `tools/assets/rebuild_imported_assets.py` |
+| Admin | `swbfo_server --structures <db>` (list, inspect, remove = pack up), as `--bugs` |
+
+### Tests
+
+- `core/tests/structures_test.cpp`: placement rules, lots, maintenance and condition over time, condemn and unlock, inactivity pack-up, lazy harvester accrual across expiries and full hoppers, power sharing, factory runs.
+- `core/tests/resource_spawn_test.cpp`: the spawner is deterministic, keeps its counts, staggers expiries, stats inside class ranges; old vault stacks still resolve.
+- `core/tests/world_test.cpp` additions: walking into, up and out of a placed house behaves like a town house; a locked door stops the right people only; flattened terrain agrees between server and client; nav routes round a new structure.
+- `core/tests/city_test.cpp`: founding deadline, rank changes one step a week, demotion warnings, taxes, elections.
+- A Godot end-to-end test in the style of `stage7_crafting_test.gd`: place a house, enter, decorate, redeed.
+- Run the test executables from the repo root, one suite at a time (`ctest` in parallel gives false failures), with the game DLL built Release.
+
+### Budgets and caps
+
+Nothing here uses a metered service: structures live in the VPS's database. Caps still keep the server and clients bounded, and refuse when hit rather than degrade:
+
+- Per character: 10 lots. Per structure: its decor limit (**proposal**: small 150, medium 250, large 400).
+- Per planet: **proposal** 4,000 structures; per 1 km cell: 60. Placement refuses past them.
+- Login-time warnings only; no email about structures. If email warnings are wanted later, they go through the accounts Worker's capped email budget ([Backend](BACKEND.md), caps), off by default.
+- Client: measure town-heavy spots with `game/tools/perf_probe.gd` once a test planet holds a few hundred structures. The open world is script-bound, so structures are drawn from lists built off the frame (`ClientLists.of`), not walked each frame.
+
+---
+
+## Phases
+
+Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extractors; H8 makes cities.
+
+**Progress (2026-12-06):**
+- **H0 done.** `swgtool export-structures` writes all 132 types in `game/structures/structures.ini` (the rebuild script's "structures" step). The viewer scene was skipped: H1's live test draws them in game instead.
+- **H1 done except locked doorways**, which move to H2: door blockers only mean something once there are owners and Entry lists.
+  - **Core:** `structures.h` (StructureBook, boxes, collision, patches, `apply_structures`); `World::set_structures` (a hashed layer, swapped atomically, that also clears trees); `Heightfield::set_patches`.
+  - **Server:** an admin `/place <type> [quarter turns]` and `/unplace`, logged. A join token's admin role grants these; on a server without accounts, every player has them.
+  - **Sync:** `StructureSync` / `StructureAck` (protocol 90). After a change, the hub's street nav forgets the area.
+  - **Client:** `rendering/structures_view.gd` draws each structure through `SwgCity.add_objects` (its doors and rooms work like the town's), rebuilds the terrain chunks under it, and clears flora in its circle.
+  - **Tests:** `structures_test`; `game/tests/structures_live_test.gd`, which places a Tatooine house in the desert by Mos Eisley.
+  - Placed structures aren't saved yet: `StructureStore` is H2.
+
+| Phase | Builds | Done when |
+|---|---|---|
+| **H0** Assets | `structures.ini` for every template; `export-structures` (buildings, installations, construction sites, `.sfp` footprints, `.lay` flatten patches, furniture); a viewer scene to check each one | Every structure and furniture template exports and draws; footprints and patches look right over a test bake |
+| **H1** World | Structure layer on `World`; terrain patches; flora mask; nav invalidation; locked doorways; an admin `/place <type>` | World tests pass; a placed house walks like a town house on server and client; trees and grass are gone from under it |
+| **H2** Ownership | `StructureStore`, replication messages, deeds and placement mode with all the rules, lots, construction sites, structure terminal, permissions, residence, maintenance, condition, condemned, inactivity, redeed, admin tool | A player places, enters, locks, pays for and redeeds a house; a 90-day-old owner's house packs up |
+| **H3** Decor | Decor kind and catalog, decorate mode, storage, private crafting stations, dyes on decor, Legacy decorations | A house is furnished, others see it, a chest holds items, a station crafts |
+| **H4** Resources | Resource classes, spawner, registry, energy category, scanner and survey missions on spawns, legacy resources kept | Each planet has its own rotating spawns; old vault stacks still craft |
+| **H5** Installations | Harvesters, generators and the grid, hoppers, Harvester Network terminal, datapad Structures tab | A harvester fills while its owner is away, stops at a spawn's end, and is collected remotely |
+| **H6** Architect | Schematics for every deed and placeable, grades into structure stats, blueprints at quartermasters, artisan orders, perk rework (after sign-off) | An Architect levels 1–100 on structures; every deed is craftable or buyable |
+| **H7** Factories | Factory runs from Recipe Presets | A factory turns out graded items while its owner is away |
+| **H8** Cities | Founding, citizens, ranks, civic structures and their functions, treasury and taxes, zoning, elections, militia bans, specializations, map; the Politician profession | A city founds, grows a rank, collects taxes, elects a mayor, and uses a specialization |
+| **H9** Vendors | Merchant vendors in structures, bazaar search | Items sell from a house's vendor found through the bazaar |
+| **H10** Balance | `swbfo_balance` runs on maintenance against income, harvesters against manual extraction, deed costs against output; play-test | Numbers signed off |
+
+Order: H0 → H1 → H2 → H3. H4 can start beside H2 (it touches crafting, not the world). H5 needs H2 and H4; H6 needs H2 and H5; H7 needs H5; H8 needs H2 and H3; H9 needs H3.
+
+---
+
+## Open questions
+
+Settled 2026-12-06 (the user approved the plan's ideas): `CitizenScale` 0.3 for the alpha; harvesters may stand inside cities where zoning permits; condemned structures pack up after 30 days.
+
+1. **Guilds**: guild halls wait for a player guild system. Should one be planned next to cities?
+
+## Docs to change when this is built
+
+- [Roadmap](ROADMAP.md) Stage 14: link here; harvesters aren't attacked; the Politician isn't deferred.
+- [Professions](PROFESSIONS.md): Architect, Politician, Harvester Network wording.
+- [Perks](PERKS.md): the Architect and Politician tables.
+- [Crafting](CRAFTING.md): deeds, decor, placeables, resource spawns.
+- [Design](DESIGN.md), Housing and cities: decor is the second look-only exception (with bodysuits, [Armor](ARMOR.md)).
+- [Architecture](ARCHITECTURE.md): the structure layer, terrain patches, `StructureStore`.
+
+Sources beyond the game files: the SWG Scrapbook archive's city ranks and radii (via [swgemu.com's archive](https://www.swgemu.com/archive/scrapbookv51/data/20070127193158/index.html)) and the civic structures by rank ([SWG Wiki, Player city](https://swg.fandom.com/wiki/Player_city)).

@@ -989,6 +989,10 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         if (career_ack->revision == client->career_rev) {
             client->acked_career_rev = career_ack->revision;
         }
+    } else if (const auto* structure_ack = std::get_if<net::StructureAck>(&message)) {
+        if (structure_ack->revision == structures_rev_) {
+            client->acked_structures_rev = structure_ack->revision;
+        }
     } else if (const auto* profession_ack = std::get_if<net::ProfessionAck>(&message)) {
         if (profession_ack->revision == client->profession_rev) {
             client->acked_profession_rev = profession_ack->revision;
@@ -1415,6 +1419,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     }
     // Accounts: a join token signed for this server (docs/BACKEND.md).
     uint64_t account = 0;
+    bool admin = !config_.auth_key.has_value();
     // Processes on the server's own machine (the deploy probe, in-process bots)
     // join without one: only someone already on the machine can come from there.
     constexpr uint32_t loopback = 0x7F000001;
@@ -1447,6 +1452,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             return refuse("that character belongs to another account");
         }
         account = checked.token->account;
+        admin = checked.token->admin;
         known_accounts_[name] = {account, unix_now + 12 * 3600};
     }
     std::optional<int> admitted_team = -1;
@@ -1462,6 +1468,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     joined.bot = bot_ticket != 0 && ticket == bot_ticket && from.address == 0x7F000001;
     joined.bot_ticketed = bot_ticket != 0 && ticket == bot_ticket;
     joined.account = account;
+    joined.admin = admin && !joined.bot && !joined.bot_ticketed;
     joined.entity = next_entity_++;
 
     if (conquest_) {
@@ -2213,6 +2220,10 @@ void GameServer::step() {
         if (client.career_rev != client.acked_career_rev &&
             (client.career_sync_tick == 0 || tick_ - client.career_sync_tick >= 8)) {
             send_career_sync(client);
+        }
+        if (config_.structures && !client.bot && client.acked_structures_rev != structures_rev_ &&
+            (client.structures_sync_tick == 0 || tick_ - client.structures_sync_tick >= 8)) {
+            send_structure_sync(client);
         }
         if (client.sabacc_rev != client.acked_sabacc_rev &&
             (client.sabacc_sync_tick == 0 || tick_ - client.sabacc_sync_tick >= 8)) {
@@ -4116,6 +4127,10 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
     const auto tell = [&](const std::string& line) { chat_->notice(client.name, line); };
     const Social* social = nullptr;
     switch (command.kind) {
+    case K::place:
+    case K::unplace:
+        structure_command(client, command);
+        return;
     case K::help:
         tell("Chat: what you type goes to everyone. Commands:");
         tell(std::format("/say (/s) <text>: those near you hear it ({:.0f} m), over your head. "

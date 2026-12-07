@@ -51,6 +51,8 @@ enum class Type : uint8_t {
     bug_report,
     career_sync,
     career_ack,
+    structure_sync,
+    structure_ack,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -1775,6 +1777,35 @@ struct Encoder {
         out.put(uint8_t(Type::career_ack));
         out.put(m.revision);
     }
+    void operator()(const StructureSync& m) {
+        out.put(uint8_t(Type::structure_sync));
+        out.put(m.revision);
+        // The types named once, in a table; each structure by its index there.
+        const size_t count = std::min(m.structures.size(), max_structures_synced);
+        std::vector<std::string> types;
+        std::vector<uint16_t> type_of(count);
+        for (size_t i = 0; i < count; ++i) {
+            const auto it = std::find(types.begin(), types.end(), m.structures[i].type);
+            type_of[i] = uint16_t(it - types.begin());
+            if (it == types.end()) types.push_back(m.structures[i].type);
+        }
+        out.put(uint16_t(types.size()));
+        for (const std::string& t : types) out.put_string(t);
+        out.put(uint16_t(count));
+        for (size_t i = 0; i < count; ++i) {
+            const StructureEntry& e = m.structures[i];
+            out.put(e.id);
+            out.put(type_of[i]);
+            out.put(float(e.position.x));
+            out.put(float(e.position.y));
+            out.put(float(e.position.z));
+            out.put(uint8_t(e.quarter & 3));
+        }
+    }
+    void operator()(const StructureAck& m) {
+        out.put(uint8_t(Type::structure_ack));
+        out.put(m.revision);
+    }
     void operator()(const PackedSnapshot& m) {
         out.put(uint8_t(Type::packed_snapshot));
         out.put(m.tick);
@@ -2634,6 +2665,33 @@ Message decode(std::span<const uint8_t> packet) {
     }
     case Type::career_ack:
         message = CareerAck{in.get<uint32_t>()};
+        break;
+    case Type::structure_sync: {
+        StructureSync m;
+        m.revision = in.get<uint32_t>();
+        const size_t type_count = in.get<uint16_t>();
+        std::vector<std::string> types;
+        for (size_t i = 0; i < type_count; ++i) types.push_back(in.get_string());
+        const size_t count = in.get<uint16_t>();
+        if (count > max_structures_synced) throw PacketError("too many structures");
+        m.structures.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            StructureEntry e;
+            e.id = in.get<uint64_t>();
+            const size_t type = in.get<uint16_t>();
+            if (type >= types.size()) throw PacketError("bad structure type");
+            e.type = types[type];
+            e.position.x = in.get<float>();
+            e.position.y = in.get<float>();
+            e.position.z = in.get<float>();
+            e.quarter = uint8_t(in.get<uint8_t>() & 3);
+            m.structures.push_back(std::move(e));
+        }
+        message = std::move(m);
+        break;
+    }
+    case Type::structure_ack:
+        message = StructureAck{in.get<uint32_t>()};
         break;
     case Type::bug_report: {
         BugReportSend m;

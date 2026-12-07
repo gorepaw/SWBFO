@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <vector>
@@ -95,6 +96,19 @@ struct Placement {
 // A placement from Galaxies coordinates and yaw in degrees, as the world
 // snapshot lists buildings (`swgtool snapshot`).
 Placement placement_from_galaxies(double x, double y, double z, double yaw_degrees);
+// A point in a placed thing's space, into game space.
+Vec3 place_point(const Placement& placement, Vec3 v);
+
+// A placed player structure's collision (docs/HOUSING.md), in game space:
+// its triangles (as a map's props': floors, walls, solids); the box it
+// stands in (its footprint and its collision's bounds), which near_structure
+// counts; and the circle round it where trees and rocks are gone.
+struct StructureCollision {
+    uint64_t id = 0;
+    std::vector<MapCollision::Triangle> triangles;
+    double min_x = 0, min_z = 0, max_x = 0, max_z = 0;
+    double clear_x = 0, clear_z = 0, clear_radius = 0;
+};
 
 // Everything characters collide with: the terrain, placed buildings and a
 // map's props.
@@ -204,6 +218,16 @@ public:
     // world. It's state on a const World, deliberately: everyone sharing a
     // world (a battle's server and its bots) shares the battle.
     void set_destroyed(size_t index, bool destroyed) const;
+
+    // Player structures standing (StructureCollision): replaced whole, as
+    // they're placed and taken away. Every query sees them as it sees a map's
+    // props (ground_at, resolve_walls, raycasts, walk_blocked, ...), trees and
+    // rocks in their clear circles are gone, and near_structure counts their
+    // boxes. State on a const World, as set_destroyed is: the server and each
+    // client set the same. Readers on other threads see the old set or the new
+    // one, never half of either (the old is kept a few seconds after).
+    void set_structures(std::vector<StructureCollision> structures) const;
+    size_t structure_count() const;
     bool destroyed(size_t index) const {
         return index < destroyed_.size() && destroyed_[index].load(std::memory_order_relaxed);
     }
@@ -211,10 +235,15 @@ public:
 
     Vec3 clamp(Vec3 position) const { return terrain_.clamp(position); }
     // The highest point of any building or map triangle (-inf with none).
-    double top() const { return top_; }
+    double top() const;
     const Heightfield& terrain() const { return terrain_; }
 
+    World(const World&) = delete;
+    World& operator=(const World&) = delete;
+    ~World();
+
 private:
+    struct StructureLayer;  // world.cpp
     std::vector<Lift> lifts_;
     std::optional<RayHit> cast(Vec3 a, Vec3 b, uint8_t blocks, bool front_only) const;
     struct Floor {
@@ -274,6 +303,15 @@ private:
 
     const Heightfield& terrain_;
     std::shared_ptr<const FloraTrunks> flora_;
+    // The structures standing (set_structures): read through the pointer;
+    // owned, with the sets replaced lately (kept a while for readers still in
+    // them), under the mutex.
+    mutable std::atomic<const StructureLayer*> structures_{nullptr};
+    mutable std::mutex structures_mutex_;
+    mutable std::shared_ptr<const StructureLayer> structures_owned_;
+    mutable std::vector<std::pair<double, std::shared_ptr<const StructureLayer>>> structures_retired_;
+    // A map triangle as a solid; false if it's degenerate or stops nothing.
+    static bool make_solid(const MapCollision::Triangle& t, Solid& out);
     std::vector<Building> buildings_;
     std::vector<Solid> solids_;
     // Per destructible: set by the battle's server, read by its bots on

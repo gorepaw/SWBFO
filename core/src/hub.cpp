@@ -483,6 +483,12 @@ HubConfig load_hub(const std::filesystem::path& path) {
     }
     hub.socials = shared_socials(path.parent_path() /
                                  main->get("Socials").value_or("../imported_assets/chat/socials.tsv"));
+    if (const auto structures =
+            path.parent_path() / main->get("Structures").value_or("../structures/structures.ini");
+        std::filesystem::exists(structures)) {
+        hub.structures = shared_structure_book(
+            structures, path.parent_path() / main->get("StructureExport").value_or("../imported_assets/structures"));
+    }
     if (const auto res = main->get("Resources")) {
         hub.crafting.load_resources(path.parent_path() / *res);
     }
@@ -541,6 +547,9 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     server_.set_pvp_enabled(false);
     if (config_.socials) {
         server_.set_socials(config_.socials);
+    }
+    if (config_.structures) {
+        server_.set_structure_book(config_.structures);
     }
     if (config_.cloning_facility) {
         server_.set_cloning_facility(*config_.cloning_facility);
@@ -1586,6 +1595,10 @@ void Hub::update(double now) {
         if (population_) {
             population_->update(now);
         }
+    }
+    // Player structures placed or taken away: routes over them worked out anew.
+    if (const auto changed = server_.take_structure_changes(); changed && streets_) {
+        streets_->forget(changed->min_x - 2, changed->max_x + 2, changed->min_z - 2, changed->max_z + 2);
     }
     // Players who left the hub leave the queue.
     std::vector<QueueKey> active_keys;

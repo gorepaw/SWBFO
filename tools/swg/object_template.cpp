@@ -42,32 +42,42 @@ ObjectTemplates::Read ObjectTemplates::read(const std::string& path) {
         }
         IffReader r(parameter->data);
         const std::string name = r.cstring();
-        if (name != "appearanceFilename" && name != "portalLayoutFilename" && name != "clientDataFile" &&
-            name != "collisionRadius" && name != "collisionHeight") {
+        // A file name parameter: where it goes, and its flag.
+        std::string* file = nullptr;
+        bool* has_file = nullptr;
+        float* number = nullptr;
+        bool* has_number = nullptr;
+        if (name == "appearanceFilename") {
+            file = &out.values.appearance, has_file = &out.has_appearance;
+        } else if (name == "portalLayoutFilename") {
+            file = &out.values.portal_layout, has_file = &out.has_portal_layout;
+        } else if (name == "clientDataFile") {
+            file = &out.values.client_data, has_file = &out.has_client_data;
+        } else if (name == "structureFootprintFileName") {
+            file = &out.values.footprint, has_file = &out.has_footprint;
+        } else if (name == "terrainModificationFileName") {
+            file = &out.values.terrain_layer, has_file = &out.has_terrain_layer;
+        } else if (name == "collisionRadius") {
+            number = &out.values.collision_radius, has_number = &out.has_radius;
+        } else if (name == "collisionHeight") {
+            number = &out.values.collision_height, has_number = &out.has_height;
+        } else if (name == "clearFloraRadius") {
+            number = &out.values.clear_flora_radius, has_number = &out.has_clear_flora;
+        } else {
             continue;
         }
         if (r.remaining() == 0 || r.u8() == 0) {
             continue;  // not set here
         }
-        if (name == "collisionRadius" || name == "collisionHeight") {
+        if (number != nullptr) {
             if (r.remaining() >= 5 && r.u8() == ' ') {
-                const bool radius = name == "collisionRadius";
-                (radius ? out.values.collision_radius : out.values.collision_height) = r.f32();
-                (radius ? out.has_radius : out.has_height) = true;
+                *number = r.f32();
+                *has_number = true;
             }
             continue;
         }
-        const std::string value = normalize_path(r.cstring());
-        if (name == "appearanceFilename") {
-            out.values.appearance = value;
-            out.has_appearance = true;
-        } else if (name == "clientDataFile") {
-            out.values.client_data = value;
-            out.has_client_data = true;
-        } else {
-            out.values.portal_layout = value;
-            out.has_portal_layout = true;
-        }
+        *file = normalize_path(r.cstring());
+        *has_file = true;
     }
     return out;
 }
@@ -80,36 +90,26 @@ const SharedObjectTemplate& ObjectTemplates::shared(const std::string& path_in) 
     Read r = read(path);
     SharedObjectTemplate values = r.values;
     // What this template leaves unset comes from its base, and so on.
+    const auto take = [](bool& has, auto& value, bool base_has, const auto& base_value) {
+        if (!has && base_has) {
+            value = base_value;
+            has = true;
+        }
+    };
     std::string base = r.base;
-    for (int depth = 0;
-         !base.empty() && (!r.has_appearance || !r.has_portal_layout || !r.has_client_data || !r.has_radius ||
-                           !r.has_height) &&
-         depth < 16;
-         ++depth) {
+    for (int depth = 0; !base.empty() && depth < 16; ++depth) {
         if (!library_.contains(normalize_path(base))) {
             break;
         }
         const Read b = read(normalize_path(base));
-        if (!r.has_appearance && b.has_appearance) {
-            values.appearance = b.values.appearance;
-            r.has_appearance = true;
-        }
-        if (!r.has_portal_layout && b.has_portal_layout) {
-            values.portal_layout = b.values.portal_layout;
-            r.has_portal_layout = true;
-        }
-        if (!r.has_client_data && b.has_client_data) {
-            values.client_data = b.values.client_data;
-            r.has_client_data = true;
-        }
-        if (!r.has_radius && b.has_radius) {
-            values.collision_radius = b.values.collision_radius;
-            r.has_radius = true;
-        }
-        if (!r.has_height && b.has_height) {
-            values.collision_height = b.values.collision_height;
-            r.has_height = true;
-        }
+        take(r.has_appearance, values.appearance, b.has_appearance, b.values.appearance);
+        take(r.has_portal_layout, values.portal_layout, b.has_portal_layout, b.values.portal_layout);
+        take(r.has_client_data, values.client_data, b.has_client_data, b.values.client_data);
+        take(r.has_radius, values.collision_radius, b.has_radius, b.values.collision_radius);
+        take(r.has_height, values.collision_height, b.has_height, b.values.collision_height);
+        take(r.has_footprint, values.footprint, b.has_footprint, b.values.footprint);
+        take(r.has_terrain_layer, values.terrain_layer, b.has_terrain_layer, b.values.terrain_layer);
+        take(r.has_clear_flora, values.clear_flora_radius, b.has_clear_flora, b.values.clear_flora_radius);
         base = b.base;
     }
     return cache_.emplace(path, values).first->second;

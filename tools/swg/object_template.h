@@ -20,6 +20,12 @@ struct SharedObjectTemplate {
     // A creature's (SCOT) body: the radius and height it collides with,
     // meters; 0 if no template in its chain sets one.
     float collision_radius = 0, collision_height = 0;
+    // A structure's (a player building's, an installation's): its footprint
+    // (.sfp), the terrain layer that shapes the ground under it (.lay), and
+    // how far round it Galaxies cleared flora (meters; 0 if none set).
+    std::string footprint;
+    std::string terrain_layer;
+    float clear_flora_radius = 0;
 };
 
 // What a client data file (.cdf, CLDF) says a person wears: the meshes in
@@ -46,7 +52,7 @@ private:
     struct Read {
         SharedObjectTemplate values;
         bool has_appearance = false, has_portal_layout = false, has_client_data = false, has_radius = false,
-             has_height = false;
+             has_height = false, has_footprint = false, has_terrain_layer = false, has_clear_flora = false;
         std::string base;
     };
     Read read(const std::string& path);

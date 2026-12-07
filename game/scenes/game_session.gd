@@ -19,6 +19,7 @@ const Bf2Map = preload("res://rendering/bf2_map.gd")
 const Weather = preload("res://rendering/weather.gd")  # Stage 11: rain, sand, snow, ash, mist
 const Lighting = preload("res://rendering/lighting.gd")  # shadows, occlusion, haze (docs/LIGHTING.md)
 const SwgCity = preload("res://rendering/swg_city.gd")
+const StructuresView = preload("res://rendering/structures_view.gd")  # player structures (docs/HOUSING.md)
 const SwgWater = preload("res://rendering/swg_water.gd")
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const NATIVES_TEAM := 2  # a battlefield's natives (core::natives_team)
@@ -164,6 +165,7 @@ var _map_meta := {}
 var _world: Node3D
 var _terrain_streamer: SwgTerrainStreamer
 var _flora: SwgFlora  # the planet's ground cover (null: none exported, or it's off)
+var _structures := StructuresView.new()
 var _action_looks: ActionLooks  # what characters near are seen doing: Galaxies' animations and effects
 var _world_bake := ""
 var _start_bake := ""
@@ -338,6 +340,9 @@ func start_session(config: Dictionary) -> bool:
 	# Outside a match, the world's vehicles (Galaxies' personal ones), as the server has them.
 	if DirAccess.dir_exists_absolute(_os_path("vehicles")):
 		_client.set_world_vehicles(_os_path("vehicles"))
+	# Player structures' types, to put those the server sends into the world.
+	if FileAccess.file_exists("res://structures/structures.ini"):
+		_client.set_structures(_os_path("structures/structures.ini"), _os_path("imported_assets/structures"))
 	_refresh_weapons()
 	var player_name := str(_config.get("name", "player"))
 	# Accounts (docs/BACKEND.md): a server started with --auth wants a join token.
@@ -586,6 +591,8 @@ func step_frame(delta: float) -> void:
 		_terrain_streamer.update_focus(focus)
 		if _flora != null:
 			_flora.update_focus(focus)
+	if _client != null and _world != null and _structures.update(_client, _world, _terrain_streamer, _flora):
+		_gather_doors_and_rooms()
 
 	if _pending_shot != "":
 		_shot_delay -= 1
@@ -2348,6 +2355,28 @@ func _planet_look(planet: String) -> Dictionary:
 	return look
 
 
+# The world's doors and rooms again, after player structures were placed or
+# taken away (StructuresView): theirs open and light as the town's do.
+func _gather_doors_and_rooms() -> void:
+	_doors.clear()
+	for door in SwgCity.doors_in(_world):
+		if not door.is_queued_for_deletion():
+			_doors.append(door)
+	_buildings_with_rooms.clear()
+	for building in SwgBuilding.with_rooms(_world):
+		if not building.is_queued_for_deletion():
+			_buildings_with_rooms.append(building)
+	_door_spots = PackedVector3Array()
+	for door in _doors:
+		_door_spots.append(door.position)
+	_room_spots = PackedVector3Array()
+	_room_reaches = PackedFloat32Array()
+	for building in _buildings_with_rooms:
+		_room_spots.append(building.position)
+		_room_reaches.append(float(building.get_meta(SwgBuilding.ROOMS_REACH, 1e9)))
+	_near_wait = 0.0  # (picked again before they're next moved: the gone ones dropped)
+
+
 func _build_world(bake: String) -> bool:
 	var meta: Variant = JSON.parse_string(FileAccess.get_file_as_string(bake + ".json"))
 	if meta == null:
@@ -2359,6 +2388,7 @@ func _build_world(bake: String) -> bool:
 	_sky_dome = null
 	_terrain_streamer = null
 	_flora = null
+	_structures.reset()
 	_world = Node3D.new()
 	_world.name = "World"
 	add_child(_world)

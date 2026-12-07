@@ -329,10 +329,10 @@ Deliver the full persistent MMO sandbox layered onto working battles and towns: 
 
 1. **Deep Resources & Harvester Network:**
    - Spawning resource concentrations with visible rated stats, finite lifespans, and planetary shifts.
-   - Physical open-world harvesters that must be defended, fueled, and maintained, paired with a centralized **Harvester Network terminal** for management.
+   - Physical open-world harvesters that must be fueled and maintained (never attacked, as in Galaxies), paired with a centralized **Harvester Network terminal** for management. Plan: [Housing, Extractors & Player Cities](HOUSING.md).
 2. **Housing, Player Cities & Politician:**
    - Place Galaxies structures (houses, shops, guild halls, factories, civic buildings) directly onto planet terrain with full free-placement interior decoration.
-   - Implement the **Politician** profession (city founding, zoning, civic structures, taxation/upkeep).
+   - Implement the **Politician** profession (city founding, zoning, civic structures, taxation/upkeep). Plan: [Housing, Extractors & Player Cities](HOUSING.md), Part 6.
    - Player cities host their own Ground/Space War Terminals and automatically establish a **no-resource-extraction radius** around placed buildings.
 3. **Open-World Galactic Civil War & High-Risk Zones:**
    - Transition command-post battles from instanced BF2 maps into live contested open-world territory over faction bases and player cities built from Galaxies assets.

@@ -1,0 +1,246 @@
+#include "swbfo/core/structures.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <mutex>
+#include <numbers>
+#include <sstream>
+#include <stdexcept>
+
+#include "swbfo/core/ini.h"
+
+namespace swbfo::core {
+
+namespace {
+
+constexpr std::array<std::string_view, 7> kind_names = {"house",     "guildhall", "merchant_tent", "harvester",
+                                                         "generator", "factory",   "civic"};
+
+std::vector<double> numbers(const std::string& text) {
+    std::istringstream in(text);
+    std::vector<double> out;
+    for (double v; in >> v;) out.push_back(v);
+    return out;
+}
+
+void grow(StructureType& t, double min_x, double min_z, double max_x, double max_z, bool& any) {
+    if (!any) {
+        t.min_x = min_x, t.min_z = min_z, t.max_x = max_x, t.max_z = max_z;
+        any = true;
+        return;
+    }
+    t.min_x = std::min(t.min_x, min_x), t.min_z = std::min(t.min_z, min_z);
+    t.max_x = std::max(t.max_x, max_x), t.max_z = std::max(t.max_z, max_z);
+}
+
+} // namespace
+
+std::optional<StructureKind> structure_kind_from_name(std::string_view name) {
+    for (size_t i = 0; i < kind_names.size(); ++i) {
+        if (kind_names[i] == name) return StructureKind(i);
+    }
+    return std::nullopt;
+}
+
+std::string_view structure_kind_name(StructureKind kind) { return kind_names[size_t(kind)]; }
+
+bool is_installation(StructureKind kind) {
+    return kind == StructureKind::harvester || kind == StructureKind::generator || kind == StructureKind::factory;
+}
+
+void StructureBook::load(const std::filesystem::path& structures_ini, const std::filesystem::path& export_dir) {
+    parse(Ini::load(structures_ini), structures_ini.string());
+    if (!export_dir.empty()) {
+        for (StructureType& t : types_) load_export(t, export_dir);
+    }
+}
+
+void StructureBook::parse(const Ini& ini, const std::string& where) {
+    for (const Ini::Section& section : ini.sections()) {
+        if (section.name != "structure") continue;
+        StructureType t;
+        t.id = section.get("Id").value_or("");
+        t.template_name = section.get("Template").value_or("");
+        if (t.id.empty() || t.template_name.empty()) {
+            throw std::runtime_error(where + ": a [structure] needs Id and Template");
+        }
+        if (find(t.id) != nullptr) throw std::runtime_error(where + ": structure " + t.id + " listed twice");
+        t.name = section.get("Name").value_or(t.id);
+        const std::string kind = section.get("Kind").value_or("house");
+        const auto k = structure_kind_from_name(kind);
+        if (!k) throw std::runtime_error(where + ": structure " + t.id + ": unknown Kind " + kind);
+        t.kind = *k;
+        t.construction = section.get("Construction").value_or("");
+        t.style = section.get("Style").value_or("generic");
+        t.lots = int(section.number("Lots", 1));
+        t.maintenance = section.number("Maintenance", 0);
+        t.decor_limit = int(section.number("DecorLimit", 0));
+        t.build_seconds = section.number("BuildSeconds", 30);
+        t.category = section.get("Category").value_or("");
+        t.rate = section.number("Rate", 0);
+        t.hopper = section.number("Hopper", 0);
+        t.power = section.number("Power", 0);
+        t.station = section.get("Station").value_or("");
+        t.city_rank = int(section.number("CityRank", 0));
+        t.function = section.get("Function").value_or("");
+        types_.push_back(std::move(t));
+    }
+}
+
+bool StructureBook::load_export(StructureType& t, const std::filesystem::path& export_dir) const {
+    const std::filesystem::path sidecar = export_dir / (t.id + ".structure.ini");
+    if (!std::filesystem::exists(sidecar)) return false;
+    const Ini ini = Ini::load(sidecar);
+    bool any = false;
+    double flatten_feather = -1;
+    for (const Ini::Section& section : ini.sections()) {
+        if (section.name == "structure") {
+            t.building = section.get("Building").value_or("no") == "yes";
+            t.clear_radius = section.number("ClearFloraRadius", 0);
+            t.top = section.number("Top", 0);
+            if (const auto b = numbers(section.get("Bounds").value_or("")); b.size() == 4) {
+                grow(t, b[0], b[1], b[2], b[3], any);
+            }
+        } else if (section.name == "footprint") {
+            // Cell (column c, row r): x from -(c - pivot + 0.5) to -(c - pivot
+            // - 0.5) cell widths, z from (r - pivot - 0.5) to (r - pivot + 0.5)
+            // cell heights (swgtool's structure_export.h).
+            const auto pivot = numbers(section.get("Pivot").value_or(""));
+            const auto size = numbers(section.get("Cell").value_or(""));
+            if (pivot.size() != 2 || size.size() != 2) continue;
+            int row = 0;
+            for (const auto& [key, value] : section.values) {
+                if (key != "Row") continue;
+                for (int c = 0; c < int(value.size()); ++c) {
+                    if (value[size_t(c)] == '.') continue;
+                    const double x0 = -(c - pivot[0] + 0.5) * size[0], x1 = -(c - pivot[0] - 0.5) * size[0];
+                    const double z0 = (row - pivot[1] - 0.5) * size[1], z1 = (row - pivot[1] + 0.5) * size[1];
+                    grow(t, std::min(x0, x1), z0, std::max(x0, x1), z1, any);
+                }
+                ++row;
+            }
+        } else if (section.name == "flatten") {
+            const auto r = numbers(section.get("Rectangle").value_or(""));
+            const auto c = numbers(section.get("Circle").value_or(""));
+            double half = 0;
+            if (r.size() == 4) {
+                grow(t, r[0], r[1], r[2], r[3], any);
+                half = std::min(r[2] - r[0], r[3] - r[1]) * 0.5;
+            } else if (c.size() == 3) {
+                grow(t, c[0] - c[2], c[1] - c[2], c[0] + c[2], c[1] + c[2], any);
+                half = c[2];
+            }
+            t.feather_kind = int(section.number("Feather", 3));
+            flatten_feather = std::max(flatten_feather, section.number("Amount", 0) * half);
+        }
+    }
+    if (flatten_feather > 0) t.feather = std::clamp(flatten_feather, 2.0, 12.0);
+    if (t.clear_radius <= 0 && any) {
+        t.clear_radius = std::hypot(std::max(-t.min_x, t.max_x), std::max(-t.min_z, t.max_z)) + 2;
+    }
+    const std::filesystem::path collision = map_collision_path(export_dir / t.id);
+    if (std::filesystem::exists(collision)) {
+        t.collision = load_map_collision(collision);
+    }
+    t.exported = any;
+    return any;
+}
+
+void StructureBook::add(StructureType type) {
+    if (find(type.id) != nullptr) throw std::runtime_error("structure " + type.id + " listed twice");
+    types_.push_back(std::move(type));
+}
+
+const StructureType* StructureBook::find(std::string_view id) const {
+    const int i = index_of(id);
+    return i >= 0 ? &types_[size_t(i)] : nullptr;
+}
+
+int StructureBook::index_of(std::string_view id) const {
+    for (size_t i = 0; i < types_.size(); ++i) {
+        if (types_[i].id == id) return int(i);
+    }
+    return -1;
+}
+
+std::shared_ptr<const StructureBook> shared_structure_book(const std::filesystem::path& structures_ini,
+                                                           const std::filesystem::path& export_dir) {
+    static std::mutex mutex;
+    static std::map<std::string, std::weak_ptr<const StructureBook>> cache;
+    const std::lock_guard lock(mutex);
+    std::error_code ec;
+    const std::string key = std::filesystem::weakly_canonical(structures_ini, ec).string() + "|" +
+                            std::filesystem::weakly_canonical(export_dir, ec).string();
+    if (auto kept = cache[key].lock()) return kept;
+    auto book = std::make_shared<StructureBook>();
+    book->load(structures_ini, export_dir);
+    cache[key] = book;
+    return book;
+}
+
+double structure_yaw(int quarter) { return double(((quarter % 4) + 4) % 4) * std::numbers::pi / 2; }
+
+int structure_quarter(double yaw) {
+    const int q = int(std::lround(yaw / (std::numbers::pi / 2)));
+    return ((q % 4) + 4) % 4;
+}
+
+StructureBox structure_box(const StructureType& type, const Placement& placement) {
+    StructureBox box{1e300, 1e300, -1e300, -1e300};
+    for (const double x : {type.min_x, type.max_x}) {
+        for (const double z : {type.min_z, type.max_z}) {
+            const Vec3 w = place_point(placement, {x, 0, z});
+            box.min_x = std::min(box.min_x, w.x), box.max_x = std::max(box.max_x, w.x);
+            box.min_z = std::min(box.min_z, w.z), box.max_z = std::max(box.max_z, w.z);
+        }
+    }
+    return box;
+}
+
+StructureCollision structure_collision(const StructureType& type, const Placement& placement, uint64_t id) {
+    StructureCollision out;
+    out.id = id;
+    out.triangles.reserve(type.collision.triangles.size());
+    for (const MapCollision::Triangle& t : type.collision.triangles) {
+        out.triangles.push_back({place_point(placement, t.a), place_point(placement, t.b), place_point(placement, t.c),
+                                 t.blocks, 0});
+    }
+    const StructureBox box = structure_box(type, placement);
+    out.min_x = box.min_x, out.min_z = box.min_z, out.max_x = box.max_x, out.max_z = box.max_z;
+    out.clear_x = placement.position.x;
+    out.clear_z = placement.position.z;
+    out.clear_radius = type.clear_radius;
+    return out;
+}
+
+TerrainPatch structure_patch(const StructureType& type, const Placement& placement) {
+    TerrainPatch p;
+    p.x = placement.position.x;
+    p.z = placement.position.z;
+    p.yaw = placement.yaw;
+    p.min_x = type.min_x, p.min_z = type.min_z, p.max_x = type.max_x, p.max_z = type.max_z;
+    p.feather = type.feather;
+    p.feather_kind = type.feather_kind;
+    p.height = placement.position.y;
+    return p;
+}
+
+Heightfield::Area apply_structures(const World& world, const StructureBook& book,
+                                   const std::vector<PlacedStructure>& placed) {
+    std::vector<StructureCollision> collisions;
+    std::vector<TerrainPatch> patches;
+    collisions.reserve(placed.size());
+    patches.reserve(placed.size());
+    for (const PlacedStructure& s : placed) {
+        if (s.type < 0 || size_t(s.type) >= book.types().size()) continue;
+        const StructureType& type = book.types()[size_t(s.type)];
+        collisions.push_back(structure_collision(type, s.placement, s.id));
+        patches.push_back(structure_patch(type, s.placement));
+    }
+    world.set_structures(std::move(collisions));
+    return world.terrain().set_patches(std::move(patches));
+}
+
+} // namespace swbfo::core

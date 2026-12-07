@@ -10,6 +10,7 @@
 #include "common/math.h"
 #include "swg/character_export.h"
 #include "swg/tre_library.h"
+#include "swg/world_snapshot.h"
 #include "swbfo/core/heightfield.h"
 
 namespace swbfo::swg {
@@ -51,6 +52,14 @@ struct CityExport {
     // Optional.
     std::filesystem::path hub;
     std::vector<std::filesystem::path> more_hubs;  // the other towns' files, likewise
+    // Instead of a snapshot's: these objects (a player structure's, standing
+    // at the origin: export_structures). With them, the bake needn't exist:
+    // no terrain is read and no holes are written.
+    std::vector<SnapshotNode> nodes;
+    bool use_nodes = false;
+    // Where the models go, if not <bake>_city/ (a sibling of the bake's
+    // files, so model paths stay relative to the bake's directory).
+    std::filesystem::path models_dir;
 };
 
 // Exports the objects a world snapshot places around a point (a city's

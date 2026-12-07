@@ -81,6 +81,9 @@ var _last_focus := Vector2(INF, INF)
 # <bake>.trees (core::FloraTrunks), or {}: its bytes, grid and models, and
 # where its offsets and instances begin.
 var _trees := {}
+# Player structures' clear circles (Vector3(x, z, radius), game space): no
+# flora grows in them (set_clearings).
+var _clearings: Array[Vector3] = []
 # Only the trees and rocks that stop you (the trees file's), none of the rest:
 # Ground Cover off still shows what's in the way.
 var trees_only := false
@@ -128,6 +131,37 @@ static func _load_trees(path: String) -> Dictionary:
 	trees["offsets"] = at
 	trees["instances"] = at + (int(trees["w"]) * int(trees["h"]) + 1) * 4
 	return trees
+
+
+# Player structures' clear circles (Vector3(game x, game z, radius)), where
+# nothing grows (the core's World drops their trees and rocks alike), and
+# the area (Rect2 of game x, z) whose ground they changed: the blocks there
+# are grown again.
+func set_clearings(circles: Array[Vector3], changed := Rect2()) -> void:
+	var touched := changed
+	for c in _clearings + circles:
+		var box := Rect2(c.x - c.z, c.y - c.z, c.z * 2.0, c.z * 2.0)
+		touched = box if touched.size == Vector2.ZERO else touched.merge(box)
+	_clearings = circles
+	if touched.size == Vector2.ZERO:
+		return
+	for key: Vector3i in _blocks.keys():
+		var size: float = _block_size(key.x)
+		# A block's tiles are in Galaxies x (the game's mirrored).
+		var block := Rect2(-(key.y + 1) * size, key.z * size, size, size)
+		if block.intersects(touched.grow(1.0)):
+			var node: Node3D = _blocks[key]
+			if node != null:
+				node.queue_free()
+			_blocks.erase(key)
+	_last_focus = Vector2(INF, INF)  # (planned again: the blocks gone are wanted)
+
+
+func _cleared(game: Vector3) -> bool:
+	for c in _clearings:
+		if Vector2(game.x - c.x, game.z - c.y).length_squared() <= c.z * c.z:
+			return true
+	return false
 
 
 func block_count() -> int:
@@ -225,6 +259,8 @@ func _place_trees(bx: int, bz: int, placed: Dictionary) -> void:
 		var x := (bx + u / 65535.0) * cell
 		var z := (bz + v / 65535.0) * cell
 		var game := Vector3(-x, 0.0, z)
+		if not _clearings.is_empty() and _cleared(game):
+			continue
 		game.y = float(_terrain.height_at(game.x, game.z))
 		var basis := Basis(Vector3.UP, _rand(u, v, 7, 4) * TAU).scaled(Vector3.ONE * (bytes[at + 5] / 64.0))
 		var mesh_key := models[bytes[at + 4]]
@@ -266,6 +302,8 @@ func _build_block(key: Vector3i) -> Node3D:
 			var x := cx + (_rand(tx, tz, seed, 2) - 0.5) * tile * 0.9
 			var z := cz + (_rand(tx, tz, seed, 3) - 0.5) * tile * 0.9
 			var game := Vector3(-x, 0.0, z)
+			if not _clearings.is_empty() and _cleared(game):
+				continue
 			game.y = float(_terrain.height_at(game.x, game.z))
 			var yaw := _rand(tx, tz, seed, 4) * TAU
 			var basis := Basis(Vector3.UP, yaw)

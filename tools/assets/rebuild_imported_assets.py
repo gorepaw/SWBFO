@@ -255,6 +255,10 @@ def plan(bf2, swg, scratch):
     # Galaxies' emotes (/bow, /wave...), the chat's: core/socials.h.
     steps.append(Step("swg", "socials", [tool("swgtool"), "export-socials", swg,
                                          os.path.join(OUT, "chat", "socials.tsv")]))
+    # Player structures: houses, installations, civic buildings (docs/HOUSING.md).
+    steps.append(Step("swg", "structures", [tool("swgtool"), "export-structures", swg,
+                                            os.path.join("game", "structures", "structures.ini"),
+                                            os.path.join(OUT, "structures")]))
 
     # planets
     planets, cur = [], None

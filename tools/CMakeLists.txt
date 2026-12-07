@@ -6,6 +6,7 @@ add_library(swbfo_swg STATIC
   swg/character_export.cpp
   swg/city_export.cpp
   swg/datatable.cpp
+  swg/footprint.cpp
   swg/gltf.cpp
   swg/gltf_assets.cpp
   swg/iff.cpp
@@ -18,6 +19,7 @@ add_library(swbfo_swg STATIC
   swg/skeleton.cpp
   swg/skinned_mesh.cpp
   swg/string_table.cpp
+  swg/structure_export.cpp
   swg/texture_renderer.cpp
   swg/particle_effect.cpp
   swg/particle_export.cpp

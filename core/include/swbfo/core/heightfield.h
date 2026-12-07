@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "swbfo/core/vec3.h"
@@ -74,6 +75,26 @@ struct WaterTable {
 };
 std::vector<WaterTable> load_water_tables(const std::filesystem::path& path);
 
+// A placed structure's flattened ground (docs/HOUSING.md): inside its box
+// (in the structure's own space, around x z, turned by yaw as a Placement
+// is) the terrain is set to `height`, blending back to what was there over
+// `feather` meters outside it.
+struct TerrainPatch {
+    double x = 0, z = 0, yaw = 0;                    // where its structure stands (game space)
+    double min_x = 0, min_z = 0, max_x = 0, max_z = 0;  // its box, structure space
+    double feather = 4;                              // meters
+    // How the blend eases: Galaxies' feather functions (0 linear, 1 ease
+    // in, 2 ease out, 3 ease in and out).
+    int feather_kind = 3;
+    double height = 0;  // game space
+
+    friend bool operator==(const TerrainPatch&, const TerrainPatch&) = default;
+};
+
+// How much of a patch's height a point at `outside` meters beyond its box
+// takes (1 inside it, 0 at its feather's far edge).
+double terrain_patch_amount(const TerrainPatch& patch, double outside);
+
 class Heightfield {
 public:
     Heightfield() = default;
@@ -117,6 +138,23 @@ public:
     // at 3 m lies inside Naboo's ocean at -210), if the terrain is lower.
     std::optional<double> water_at(double x, double z) const;
 
+    // Player structures' flattened ground (TerrainPatch). Replacing them puts
+    // every sample they changed back to the bake's, then applies each patch in
+    // order to the samples it reaches, so the terrain is the bake plus these
+    // patches whatever came before. Changes are rare (a structure placed or
+    // taken away). The heights change in place: like World::set_destroyed,
+    // state on a const Heightfield, which the server and its clients each set
+    // alike. Returns the game-space area changed (empty if none), for whoever
+    // redraws it or forgets routes over it.
+    struct Area {
+        double min_x = 0, min_z = 0, max_x = 0, max_z = 0;
+        bool empty = true;
+    };
+    Area set_patches(std::vector<TerrainPatch> patches) const;
+    const std::vector<TerrainPatch>& patches() const { return patches_; }
+    // A sample's height as baked (before any patch).
+    double baked_height(int column, int row) const;
+
 private:
     struct Triangle {
         Vec3 a, b, c;  // game space
@@ -128,7 +166,9 @@ private:
     double spacing_ = 1;
     double origin_x_ = 0;
     double origin_z_ = 0;
-    std::vector<float> heights_;
+    mutable std::vector<float> heights_;  // patched in place (set_patches)
+    mutable std::unordered_map<size_t, float> baked_;  // samples a patch changed: their bake's heights
+    mutable std::vector<TerrainPatch> patches_;
     std::vector<TerrainCut> cuts_;
     std::vector<TerrainHoles> holes_;
     std::vector<WaterTable> water_;

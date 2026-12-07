@@ -20,8 +20,38 @@ void SwbfoTerrain::_bind_methods() {
     godot::ClassDB::bind_method(godot::D_METHOD("get_min_height"), &SwbfoTerrain::get_min_height);
     godot::ClassDB::bind_method(godot::D_METHOD("get_max_height"), &SwbfoTerrain::get_max_height);
     godot::ClassDB::bind_method(godot::D_METHOD("height_at", "game_x", "game_z"), &SwbfoTerrain::height_at);
+    godot::ClassDB::bind_method(godot::D_METHOD("set_patches", "patches"), &SwbfoTerrain::set_patches);
     godot::ClassDB::bind_method(godot::D_METHOD("build_chunk", "col0", "row0", "cells", "step", "skirt_depth"),
                                 &SwbfoTerrain::build_chunk);
+}
+
+godot::Dictionary SwbfoTerrain::set_patches(const godot::Array& patches) {
+    std::vector<core::TerrainPatch> list;
+    for (int64_t i = 0; i < patches.size(); ++i) {
+        const godot::Dictionary d = patches[i];
+        core::TerrainPatch p;
+        p.x = double(d.get("x", 0.0));
+        p.z = double(d.get("z", 0.0));
+        p.yaw = double(d.get("yaw", 0.0));
+        p.min_x = double(d.get("min_x", 0.0));
+        p.min_z = double(d.get("min_z", 0.0));
+        p.max_x = double(d.get("max_x", 0.0));
+        p.max_z = double(d.get("max_z", 0.0));
+        p.feather = double(d.get("feather", 4.0));
+        p.feather_kind = int(int64_t(d.get("feather_kind", 3)));
+        p.height = double(d.get("height", 0.0));
+        list.push_back(p);
+    }
+    godot::Dictionary out;
+    if (list == terrain_.patches()) return out;
+    const core::Heightfield::Area area = terrain_.set_patches(std::move(list));
+    if (!area.empty) {
+        out["min_x"] = area.min_x;
+        out["min_z"] = area.min_z;
+        out["max_x"] = area.max_x;
+        out["max_z"] = area.max_z;
+    }
+    return out;
 }
 
 godot::Error SwbfoTerrain::load_bake(const godot::String& prefix) {

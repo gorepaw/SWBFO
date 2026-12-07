@@ -522,7 +522,8 @@ std::vector<std::string> quest_looks(const CityExport& city) {
 } // namespace
 
 void export_city(TreLibrary& library, const CityExport& city, std::ostream& log) {
-    std::vector<SnapshotNode> nodes = parse_world_snapshot(library.read(normalize_path(city.snapshot)));
+    std::vector<SnapshotNode> nodes =
+        city.use_nodes ? city.nodes : parse_world_snapshot(library.read(normalize_path(city.snapshot)));
     // Each hub file (a town's) on its own, as if it were the only one.
     std::vector<CityExport> per_hub;
     for (const std::filesystem::path& hub : city.more_hubs) {
@@ -584,7 +585,9 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         return -1;
     };
     size_t area = 0;  // the town being placed
-    const std::filesystem::path out_dir = city.bake.parent_path() / (city.bake.filename().string() + "_city");
+    const std::filesystem::path out_dir = !city.models_dir.empty()
+                                              ? city.models_dir
+                                              : city.bake.parent_path() / (city.bake.filename().string() + "_city");
     const std::string out_name = out_dir.filename().string();
     std::filesystem::create_directories(out_dir);
 
@@ -1003,7 +1006,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     std::string holes_text;
     std::optional<core::Heightfield> ground;
     for (size_t i = 0; i < areas.size(); ++i) {
-        if (rooms[i].empty() && drawn_rooms[i].empty()) {
+        if (city.use_nodes || (rooms[i].empty() && drawn_rooms[i].empty())) {
             continue;
         }
         if (!ground) {

@@ -213,6 +213,18 @@ public:
     // need, weapon, times, level, next}] in Battlefront II's order (next: the
     // times the next level takes; 0 at Legendary)}.
     godot::Dictionary get_career() const;
+    // Player structures (docs/HOUSING.md): their types (game/structures/
+    // structures.ini and its export directory, OS paths), to put those the
+    // server sends into the world; call before start().
+    godot::Error set_structures(const godot::String& structures_ini, const godot::String& export_dir);
+    // The structures standing, as the server sent them: [{id, type, position,
+    // yaw, clear_radius}] (yaw in radians, about +Y; clear_radius: the trees
+    // and rocks gone around it), and a number that changes when they do.
+    godot::Array get_structures() const;
+    int64_t get_structure_revision() const;
+    // Their flattened ground, for SwbfoTerrain.set_patches: [{x, z, yaw,
+    // min_x, min_z, max_x, max_z, feather, feather_kind, height}].
+    godot::Array get_terrain_patches() const;
     // Outside a match: the world's vehicle classes (game/vehicles/, an OS
     // path), as the server has them; call before start().
     godot::Error set_world_vehicles(const godot::String& dir);
@@ -321,6 +333,7 @@ private:
     std::unique_ptr<core::Bot> bot_;
     int bot_generation_ = 0;
     std::shared_ptr<const core::NavGrid> navigation_;  // the bot's, for the current battlefield
+    std::shared_ptr<const core::StructureBook> structures_;
     std::string bake_;
     std::unique_ptr<core::World> world_;  // the hub's (or the only server's)
     std::unique_ptr<core::net::UdpLink> udp_;

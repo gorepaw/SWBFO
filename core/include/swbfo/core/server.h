@@ -33,6 +33,7 @@
 #include "swbfo/core/species.h"
 #include "swbfo/core/specialist.h"
 #include "swbfo/core/spatial.h"
+#include "swbfo/core/structures.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -114,6 +115,8 @@ struct ServerConfig {
     std::shared_ptr<ChatChannel> chat;
     // Galaxies' emotes its players may do (/bow, /wave...); none: no emotes.
     std::shared_ptr<const Socials> socials;
+    // Player structures' types (game/structures/; docs/HOUSING.md); none: no structures.
+    std::shared_ptr<const StructureBook> structures;
 };
 
 inline constexpr int hostile_npc_team = 100;
@@ -433,6 +436,21 @@ public:
     // Its emotes (a hub's, given once its file's read).
     const std::shared_ptr<const Socials>& socials() const { return config_.socials; }
     void set_socials(std::shared_ptr<const Socials> socials) { config_.socials = std::move(socials); }
+
+    // Player structures (docs/HOUSING.md; server_structures.cpp). Standing
+    // ones are in the world (apply_structures) and sent to every player
+    // (StructureSync).
+    void set_structure_book(std::shared_ptr<const StructureBook> book) { config_.structures = std::move(book); }
+    const std::shared_ptr<const StructureBook>& structure_book() const { return config_.structures; }
+    const std::vector<PlacedStructure>& structures() const { return structures_; }
+    // Places a structure of a type (its StructureBook index) at `at`, turned
+    // `quarter` quarter turns: on the ground there, which it flattens.
+    // Returns its id, or 0 and why not in `refusal`.
+    uint64_t place_structure(int type, Vec3 at, int quarter, std::string* refusal = nullptr);
+    bool remove_structure(uint64_t id);
+    // The area whose ground or walls structures changed since the last call,
+    // if any: what routes over it worked out (a hub's NavGrid) are stale.
+    std::optional<Heightfield::Area> take_structure_changes();
     const SpecialistState* specialist_state(uint32_t entity) const;
     std::optional<ActiveCompanion> companion_of(uint32_t owner) const;
     size_t deployable_count() const { return deployables_.size(); }
@@ -646,6 +664,11 @@ private:
         bool use_held = false;              // the use button, last input
         bool bot = false;                   // the hub's in-process bot (bot_ticket)
         bool bot_ticketed = false;          // joined with bot_ticket (from anywhere): may take a seat
+        // An admin: their join token says so, or (no accounts: a server on
+        // someone's own machine) anyone but bots.
+        bool admin = false;
+        uint32_t acked_structures_rev = 0;  // StructureSync's
+        uint32_t structures_sync_tick = 0;
         std::shared_ptr<BotSeat> seat;      // its seat, once it sat down (bot_seats)
         uint32_t seat_serial = 0;           // the seat's input_serial as of the last tick
         uint32_t bot_silent = 0;            // ticks in a row it was moved on without an input of its own
@@ -1241,6 +1264,13 @@ private:
     void award_vehicle_regen(Vehicle& vehicle, double dt);
     static bool has_award(const Client& client, Medal medal);
     void send_career_sync(Client& client);
+    void send_structure_sync(Client& client);
+    void structure_command(Client& client, const ChatCommand& command);
+    void structures_changed();
+    std::vector<PlacedStructure> structures_;
+    uint32_t structures_rev_ = 1;  // from 1: each player's told, even of none
+    uint64_t next_structure_id_ = 1;
+    std::optional<Heightfield::Area> structure_changes_;
     // Pilot experience for time riding on the move (vehicles, speeders, mounts).
     void ride_xp(Client& client, double dt);
     void break_cloak(Client& client);

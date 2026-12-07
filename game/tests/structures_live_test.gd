@@ -1,0 +1,133 @@
+# A player structure in a live Mos Eisley session (docs/HOUSING.md, H1): the
+# solo server's player (an admin: no accounts) places a house with /place;
+# the client gets it, draws its objects where it stands, and its ground and
+# walls are the server's (the terrain under it flat at its height, a ray
+# toward it stopped short of its middle). /unplace takes it away again.
+# With a path after `--`, a picture of it is saved there (run it windowed).
+extends SceneTree
+
+const GameSession = preload("res://scenes/game_session.gd")
+const SwgCity = preload("res://rendering/swg_city.gd")
+const TYPE := "house_tatooine_small_1"
+
+var _session: GameSession
+var _db := ""
+var _frames := 0
+var _step := 0
+var _wait := 0
+var _shot := ""
+var _placed := {}
+
+
+func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	_shot = args[0] if args.size() > 0 else ""
+	_db = ProjectSettings.globalize_path("res://structures_live_temp.sqlite")
+	_remove_db()
+	GameSession.pending_config = {
+		"bake": "imported_assets/terrain/tatooine" if FileAccess.file_exists("res://imported_assets/terrain/tatooine.json")
+				else "imported_assets/terrain/tatooine_mos_eisley",
+		"host": 0,
+		"db": _db,
+		"hub": "hubs/mos_eisley.ini",
+		"name": "Architect",
+		"species": "human",
+		"gender": "male",
+		"appearance": "{}",
+		"solo": true,
+		"spawn": Vector2(3100.0, -4700.0),  # (Galaxies x z: open desert west of Mos Eisley)
+	}
+	_session = (load("res://scenes/game_session.tscn") as PackedScene).instantiate() as GameSession
+	root.add_child(_session)
+
+
+func _process(_delta: float) -> bool:
+	_frames += 1
+	if _frames > 4000:
+		_fail("timed out at step %d" % _step)
+		return true
+	var client: Object = _session.get_client()
+	if client == null or not client.is_spawned():
+		return false
+	if _wait > 0:
+		_wait -= 1
+		return false
+	var world: Node3D = _session.get("_world")
+	match _step:
+		0:
+			_wait = 420 if _shot != "" else 60  # (settled on the ground; the loading screen gone, for pictures)
+			_step = 1
+		1:
+			if _shot != "":  # (and one of the ground before)
+				root.get_viewport().get_texture().get_image().save_png(_shot.get_basename() + "_before.png")
+			client.send_chat("/place " + TYPE)
+			_step = 2
+		2:
+			var standing: Array = client.get_structures()
+			if standing.is_empty():
+				return false
+			_placed = standing[0]
+			if str(_placed["type"]) != TYPE:
+				_fail("placed %s, not %s" % [_placed["type"], TYPE])
+				return true
+			var drawn := 0
+			for node: Node in world.get_children():
+				if node.has_meta(SwgCity.STRUCTURE) and str(node.get_meta(SwgCity.STRUCTURE)) == str(_placed["id"]):
+					drawn += 1
+			if drawn == 0:
+				_fail("the house wasn't drawn")
+				return true
+			var at: Vector3 = _placed["position"]
+			# Its ground: flat at its height, in the client's world and the drawn terrain.
+			var streamer: Object = _session.get("_terrain_streamer")
+			for offset: Vector2 in [Vector2.ZERO, Vector2(4, 0), Vector2(0, -4), Vector2(-4, 3)]:
+				var x := at.x + offset.x
+				var z := at.z + offset.y
+				var terrain := float(streamer.get_terrain().height_at(x, z)) if streamer != null else at.y
+				if absf(terrain - at.y) > 0.05:
+					_fail("the drawn terrain at %.1f %.1f is %.2f, not the house's %.2f" % [x, z, terrain, at.y])
+					return true
+			# Its walls: a ray from 40 m out toward its middle stops short of it.
+			var from := at + Vector3(0, 1.5, 40)
+			var t := float(client.raycast(from, at + Vector3(0, 1.5, 0)))
+			if t < 0.0 or t > 0.95:
+				_fail("nothing of the house stops a ray toward it (t %.2f)" % t)
+				return true
+			print("structures_live: %s (%d objects) at %s; ray stopped at %.1f m" % [TYPE, drawn, at, t * 40.0])
+			_wait = 120 if _shot != "" else 1
+			_step = 3
+		3:
+			if _shot != "":
+				var image := root.get_viewport().get_texture().get_image()
+				image.save_png(_shot)
+				print("structures_live: picture in ", _shot)
+			client.send_chat("/unplace")
+			_step = 4
+		4:
+			if not client.get_structures().is_empty():
+				return false
+			for node: Node in world.get_children():
+				if node.has_meta(SwgCity.STRUCTURE) and not node.is_queued_for_deletion():
+					_fail("the house's objects stayed")
+					return true
+			print("structures_live: all passed")
+			_finish(0)
+			return true
+	return false
+
+
+func _fail(why: String) -> void:
+	printerr("structures_live: FAIL ", why)
+	_finish(1)
+
+
+func _finish(code: int) -> void:
+	_session.queue_free()
+	_remove_db()
+	quit(code)
+
+
+func _remove_db() -> void:
+	for suffix in ["", "-wal", "-shm"]:
+		if FileAccess.file_exists(_db + suffix):
+			DirAccess.remove_absolute(_db + suffix)

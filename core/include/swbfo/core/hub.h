@@ -125,6 +125,11 @@ struct HubConfig {
     // Galaxies' emotes (Socials = the export's file; by default
     // ../imported_assets/chat/socials.tsv from the hub file): the server's.
     std::shared_ptr<const Socials> socials;
+    // Player structures' types (Structures = game/structures/structures.ini,
+    // StructureExport = its export; by default ../structures/structures.ini
+    // and ../imported_assets/structures from the hub file): none if the file
+    // isn't there.
+    std::shared_ptr<const StructureBook> structures;
 };
 
 // Reads a hub file (see game/hubs/): its war terminals (Galaxies x z), the

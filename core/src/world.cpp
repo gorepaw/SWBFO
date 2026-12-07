@@ -1,6 +1,7 @@
 #include "swbfo/core/world.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -8,6 +9,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 #include "swbfo/core/net/bytes.h"
 
@@ -360,6 +362,8 @@ std::optional<double> World::lift_stop(const Lift& lift, double y, int direction
     return at > 0 ? std::optional<double>(lift.levels[at - 1]) : std::nullopt;
 }
 
+Vec3 place_point(const Placement& placement, Vec3 v) { return transform(placement, v); }
+
 Placement placement_from_galaxies(double x, double y, double z, double yaw_degrees) {
     // Mirroring X turns a left-handed yaw into its negative.
     return {{-x, y, z}, -yaw_degrees * std::numbers::pi / 180};
@@ -402,25 +406,166 @@ void World::add_building(const BuildingCollision& collision, const Placement& pl
     buildings_.push_back(std::move(building));
 }
 
+bool World::make_solid(const MapCollision::Triangle& t, Solid& s) {
+    const Vec3 n = cross(t.b - t.a, t.c - t.a);
+    const double length = n.length();
+    if (length < 1e-9 || t.blocks == 0) {
+        return false;
+    }
+    s = Solid{t.a, t.b, t.c, n * (1 / length), 0, 0, 0, 0, 0, 0, t.blocks, false, false, t.part};
+    s.min_x = std::min({t.a.x, t.b.x, t.c.x});
+    s.max_x = std::max({t.a.x, t.b.x, t.c.x});
+    s.min_y = std::min({t.a.y, t.b.y, t.c.y});
+    s.max_y = std::max({t.a.y, t.b.y, t.c.y});
+    s.min_z = std::min({t.a.z, t.b.z, t.c.z});
+    s.max_z = std::max({t.a.z, t.b.z, t.c.z});
+    // Props' triangles face outward (Battlefront's do): a gentle one
+    // facing down is an underside, not ground to be lifted onto.
+    s.floor = s.normal.y >= walkable_normal_y;
+    s.ceiling = s.normal.y <= -walkable_normal_y;
+    return true;
+}
+
+// Player structures standing: their solids filed in 16 m cells (a hash map:
+// a planet holds hundreds of structures over 16 km), and which structures'
+// boxes and clear circles reach each cell.
+struct World::StructureLayer {
+    static constexpr double cell = 16;  // meters
+    std::vector<Solid> solids;
+    std::vector<StructureCollision> structures;  // boxes and clear circles (triangles dropped)
+    std::unordered_map<int64_t, std::vector<uint32_t>> solid_cells, box_cells, clear_cells;
+    double top = -std::numeric_limits<double>::infinity();
+
+    static int64_t key(int x, int z) { return (int64_t(x) << 32) ^ int64_t(uint32_t(z)); }
+    static int at(double v) { return int(std::floor(v / cell)); }
+    template <class F>
+    static void each_cell(double min_x, double max_x, double min_z, double max_z, F&& f) {
+        for (int z = at(min_z); z <= at(max_z); ++z) {
+            for (int x = at(min_x); x <= at(max_x); ++x) {
+                f(key(x, z));
+            }
+        }
+    }
+    template <class Visit>
+    void visit_box(double min_x, double max_x, double min_z, double max_z, Visit&& visit) const {
+        if (solid_cells.empty()) return;
+        each_cell(min_x, max_x, min_z, max_z, [&](int64_t k) {
+            if (const auto it = solid_cells.find(k); it != solid_cells.end()) {
+                for (const uint32_t i : it->second) visit(solids[i]);
+            }
+        });
+    }
+    // The cells the segment a..b's XZ shadow crosses.
+    template <class Visit>
+    void visit_along(Vec3 a, Vec3 b, Visit&& visit) const {
+        if (solid_cells.empty()) return;
+        const double fx = a.x / cell, fz = a.z / cell;
+        const double dx = (b.x - a.x) / cell, dz = (b.z - a.z) / cell;
+        int gx = int(std::floor(fx)), gz = int(std::floor(fz));
+        const int end_x = int(std::floor(fx + dx)), end_z = int(std::floor(fz + dz));
+        const int step_x = dx > 0 ? 1 : -1, step_z = dz > 0 ? 1 : -1;
+        constexpr double never = std::numeric_limits<double>::infinity();
+        const double delta_x = dx != 0 ? std::abs(1 / dx) : never, delta_z = dz != 0 ? std::abs(1 / dz) : never;
+        double next_x = dx != 0 ? ((dx > 0 ? std::floor(fx) + 1 - fx : fx - std::floor(fx)) * delta_x) : never;
+        double next_z = dz != 0 ? ((dz > 0 ? std::floor(fz) + 1 - fz : fz - std::floor(fz)) * delta_z) : never;
+        const int steps = std::abs(end_x - gx) + std::abs(end_z - gz);
+        for (int i = 0; i <= steps; ++i) {
+            if (const auto it = solid_cells.find(key(gx, gz)); it != solid_cells.end()) {
+                for (const uint32_t index : it->second) visit(solids[index]);
+            }
+            if (next_x < next_z) {
+                gx += step_x;
+                next_x += delta_x;
+            } else {
+                gz += step_z;
+                next_z += delta_z;
+            }
+        }
+    }
+    bool clears(double x, double z) const {
+        if (clear_cells.empty()) return false;
+        const auto it = clear_cells.find(key(at(x), at(z)));
+        if (it == clear_cells.end()) return false;
+        for (const uint32_t i : it->second) {
+            const StructureCollision& s = structures[i];
+            if (std::hypot(x - s.clear_x, z - s.clear_z) <= s.clear_radius) return true;
+        }
+        return false;
+    }
+    bool near(Vec3 p, double radius) const {
+        if (box_cells.empty()) return false;
+        bool hit = false;
+        each_cell(p.x - radius, p.x + radius, p.z - radius, p.z + radius, [&](int64_t k) {
+            if (hit) return;
+            const auto it = box_cells.find(k);
+            if (it == box_cells.end()) return;
+            for (const uint32_t i : it->second) {
+                const StructureCollision& s = structures[i];
+                const double dx = p.x < s.min_x ? s.min_x - p.x : (p.x > s.max_x ? p.x - s.max_x : 0.0);
+                const double dz = p.z < s.min_z ? s.min_z - p.z : (p.z > s.max_z ? p.z - s.max_z : 0.0);
+                if (dx * dx + dz * dz <= radius * radius) {
+                    hit = true;
+                    return;
+                }
+            }
+        });
+        return hit;
+    }
+};
+
+World::~World() = default;
+
+void World::set_structures(std::vector<StructureCollision> structures) const {
+    auto layer = std::make_shared<StructureLayer>();
+    for (StructureCollision& sc : structures) {
+        const uint32_t index = uint32_t(layer->structures.size());
+        for (const MapCollision::Triangle& t : sc.triangles) {
+            Solid solid;
+            if (!make_solid(t, solid)) continue;
+            const uint32_t si = uint32_t(layer->solids.size());
+            layer->top = std::max(layer->top, solid.max_y);
+            layer->solids.push_back(solid);
+            StructureLayer::each_cell(solid.min_x, solid.max_x, solid.min_z, solid.max_z,
+                                      [&](int64_t k) { layer->solid_cells[k].push_back(si); });
+        }
+        StructureLayer::each_cell(sc.min_x, sc.max_x, sc.min_z, sc.max_z,
+                                  [&](int64_t k) { layer->box_cells[k].push_back(index); });
+        if (sc.clear_radius > 0) {
+            StructureLayer::each_cell(sc.clear_x - sc.clear_radius, sc.clear_x + sc.clear_radius,
+                                      sc.clear_z - sc.clear_radius, sc.clear_z + sc.clear_radius,
+                                      [&](int64_t k) { layer->clear_cells[k].push_back(index); });
+        }
+        sc.triangles.clear();
+        sc.triangles.shrink_to_fit();
+        layer->structures.push_back(std::move(sc));
+    }
+    const double now =
+        std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    std::lock_guard lock(structures_mutex_);
+    // Sets replaced more than a few seconds ago: no query is still in them.
+    std::erase_if(structures_retired_, [&](const auto& r) { return now - r.first > 5.0; });
+    if (structures_owned_) structures_retired_.emplace_back(now, std::move(structures_owned_));
+    structures_owned_ = layer->structures.empty() ? nullptr : std::shared_ptr<const StructureLayer>(layer);
+    structures_.store(structures_owned_.get(), std::memory_order_release);
+}
+
+size_t World::structure_count() const {
+    const StructureLayer* layer = structures_.load(std::memory_order_acquire);
+    return layer != nullptr ? layer->structures.size() : 0;
+}
+
+double World::top() const {
+    const StructureLayer* layer = structures_.load(std::memory_order_acquire);
+    return layer != nullptr ? std::max(top_, layer->top) : top_;
+}
+
 void World::add_map_collision(const MapCollision& collision) {
     for (const auto& t : collision.triangles) {
-        const Vec3 n = cross(t.b - t.a, t.c - t.a);
-        const double length = n.length();
-        if (length < 1e-9 || t.blocks == 0) {
+        Solid s;
+        if (!make_solid(t, s)) {
             continue;  // degenerate, or stops nothing
         }
-        Solid s{t.a, t.b, t.c, n * (1 / length), 0, 0, 0, 0, 0, 0, t.blocks, false, false, t.part};
-        s.min_x = std::min({t.a.x, t.b.x, t.c.x});
-        s.max_x = std::max({t.a.x, t.b.x, t.c.x});
-        s.min_y = std::min({t.a.y, t.b.y, t.c.y});
-        s.max_y = std::max({t.a.y, t.b.y, t.c.y});
-        s.min_z = std::min({t.a.z, t.b.z, t.c.z});
-        s.max_z = std::max({t.a.z, t.b.z, t.c.z});
         top_ = std::max(top_, s.max_y);
-        // Props' triangles face outward (Battlefront's do): a gentle one
-        // facing down is an underside, not ground to be lifted onto.
-        s.floor = s.normal.y >= walkable_normal_y;
-        s.ceiling = s.normal.y <= -walkable_normal_y;
         solids_.push_back(s);
     }
     // Rebuild the grid over every solid.
@@ -497,6 +642,7 @@ void World::for_trunks(double min_x, double max_x, double min_z, double max_z, V
         return;
     }
     const FloraTrunks& f = *flora_;
+    const StructureLayer* layer = structures_.load(std::memory_order_acquire);
     // (In Galaxies x, which is the game's mirrored; a cell further each way,
     // for trunks standing near its edge.)
     constexpr double widest = 4.0;
@@ -519,6 +665,9 @@ void World::for_trunks(double min_x, double max_x, double min_z, double max_z, V
                 if (x + r < min_x || x - r > max_x || z + r < min_z || z - r > max_z) {
                     continue;
                 }
+                if (layer != nullptr && layer->clears(x, z)) {
+                    continue;  // a player structure's ground
+                }
                 visit(Trunk{x, z, r, model.height * scale});
             }
         }
@@ -527,6 +676,9 @@ void World::for_trunks(double min_x, double max_x, double min_z, double max_z, V
 
 template <class Visit>
 void World::for_solids(double min_x, double max_x, double min_z, double max_z, Visit&& visit) const {
+    if (const StructureLayer* layer = structures_.load(std::memory_order_acquire)) {
+        layer->visit_box(min_x, max_x, min_z, max_z, visit);
+    }
     if (grid_start_.empty()) {
         return;
     }
@@ -547,6 +699,9 @@ void World::for_solids(double min_x, double max_x, double min_z, double max_z, V
 
 template <class Visit>
 void World::for_solids_along(Vec3 a, Vec3 b, Visit&& visit) const {
+    if (const StructureLayer* layer = structures_.load(std::memory_order_acquire)) {
+        layer->visit_along(a, b, visit);
+    }
     if (grid_start_.empty()) {
         return;
     }
@@ -1095,6 +1250,9 @@ Vec3 World::push_out(Vec3 from, Vec3 position, double radius, double height, dou
 bool World::near_structure(Vec3 point, double radius) const {
     if (radius <= 0) {
         return false;
+    }
+    if (const StructureLayer* layer = structures_.load(std::memory_order_acquire); layer && layer->near(point, radius)) {
+        return true;
     }
     const double r2 = radius * radius;
     for (const Building& b : buildings_) {

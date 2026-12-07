@@ -23,6 +23,7 @@
 #include "swg/building_export.h"
 #include "swg/character_export.h"
 #include "swg/city_export.h"
+#include "swg/structure_export.h"
 #include "swg/datatable.h"
 #include "swg/keyframe_animation.h"
 #include "swg/object_template.h"
@@ -82,6 +83,7 @@ files byte-identical to the reference's are read.
   swgtool export-building <dir> <out_dir> --pob <path.pob> --name <name>
   swgtool pob-check <dir>
   swgtool snapshot <dir> <path.ws> [--match <text>] [--near <x> <z> <radius>] [--inside <id>]
+  swgtool export-structures <dir> <structures.ini> <out_dir>
   swgtool export-city <dir> <bake_prefix> --snapshot <path.ws> --center <x> <z> --radius <m> [--hub <hub.ini>]...
   swgtool export-city <dir> <bake_prefix> --snapshot <path.ws> --area <name> <x> <z> <radius>...
                      [--site <name> <x> <z> <radius>]... [--hub <hub.ini>]...
@@ -1050,6 +1052,16 @@ int cmd_terrain_trace(const std::vector<std::string>& args) {
         std::cout << line << "\n";
     }
     return 0;
+}
+
+// Every player structure a structures file lists (docs/HOUSING.md).
+int cmd_export_structures(const std::vector<std::string>& args) {
+    if (args.size() < 3) {
+        std::cerr << usage;
+        return 2;
+    }
+    TreLibrary library(args[0]);
+    return export_structures(library, args[1], args[2], std::cerr) > 0 ? 0 : 1;
 }
 
 int cmd_export_building(const std::vector<std::string>& args) {
@@ -2628,6 +2640,9 @@ int main(int argc, char** argv) {
         }
         if (command == "snapshot") {
             return cmd_snapshot(args);
+        }
+        if (command == "export-structures") {
+            return cmd_export_structures(args);
         }
         if (command == "export-city") {
             return cmd_export_city(args);

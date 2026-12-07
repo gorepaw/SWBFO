@@ -13,6 +13,7 @@
 
 #include "swbfo/core/world.h"
 #include "swbfo/core/bot_seat.h"
+#include "swbfo/core/structures.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/movement.h"
@@ -44,6 +45,9 @@ struct ClientConfig {
     int team = -1;                     // asked for: -1 any; natives_team, a battlefield's natives (bots)
     // Outside a match: the world's vehicle classes (the server's, in its order).
     std::vector<VehicleClass> world_vehicles;
+    // Player structures' types (the server's structures.ini and export), to
+    // put the structures it sends into the world; none: they aren't.
+    std::shared_ptr<const StructureBook> structures;
 };
 
 // Game client. Predicts its own character by running each input locally as
@@ -204,6 +208,11 @@ public:
     const net::ProfessionSync& professions() const { return professions_; }
     // Our character's career: battles, kills, medals (CareerSync; awards.h Career).
     const net::CareerSync& career() const { return career_; }
+    // The player structures standing (StructureSync), in the world as the
+    // server has them; and the area whose ground they changed since the last
+    // call, if any (for whoever draws the terrain).
+    const net::StructureSync& structures() const { return structures_; }
+    std::optional<Heightfield::Area> take_structure_changes();
     // Stage 12: our kit, effects, datapad and bazaar page
     // (SpecialistSync), what specialists have put in the field (each
     // snapshot's), and asking to do something with them.
@@ -350,6 +359,8 @@ private:
     std::vector<net::QuestComm> new_comms_;
     net::ProfessionSync professions_;
     net::CareerSync career_;
+    net::StructureSync structures_;
+    std::optional<Heightfield::Area> structure_changes_;
     net::SpecialistSync specialist_;
     net::FieldState field_;
     net::CraftingSync crafting_;

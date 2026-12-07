@@ -47,6 +47,12 @@ MoveState lerp_state(const MoveState& a, const MoveState& b, double t) {
 GameClient::GameClient(net::Link& link, const World& world, ClientConfig config)
     : link_(link), world_(world), config_(std::move(config)), character_stats_(stats_for(config_.loadout, config_.base_stats)) {}
 
+std::optional<Heightfield::Area> GameClient::take_structure_changes() {
+    std::optional<Heightfield::Area> changes;
+    changes.swap(structure_changes_);
+    return changes;
+}
+
 const Loadout& GameClient::loadout() const {
     if (!custom_loadouts_.empty()) {
         return custom_loadouts_[std::min<size_t>(self_.loadout, custom_loadouts_.size() - 1)];
@@ -539,6 +545,35 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         if (status_ == Status::connected) {
             if (sync->revision >= career_.revision) career_ = *sync;
             link_.send(config_.server, net::encode(net::CareerAck{sync->revision}));
+        }
+        return;
+    }
+    if (const auto* sync = std::get_if<net::StructureSync>(&message)) {
+        if (status_ == Status::connected) {
+            if (sync->revision > structures_.revision) {
+                structures_ = *sync;
+                if (config_.structures) {
+                    std::vector<PlacedStructure> placed;
+                    placed.reserve(structures_.structures.size());
+                    for (const net::StructureEntry& e : structures_.structures) {
+                        const int type = config_.structures->index_of(e.type);
+                        if (type < 0) continue;  // a type this build doesn't know
+                        placed.push_back({e.id, type, {e.position, structure_yaw(e.quarter)}});
+                    }
+                    const Heightfield::Area changed = apply_structures(world_, *config_.structures, placed);
+                    if (!changed.empty) {
+                        if (structure_changes_) {
+                            structure_changes_->min_x = std::min(structure_changes_->min_x, changed.min_x);
+                            structure_changes_->min_z = std::min(structure_changes_->min_z, changed.min_z);
+                            structure_changes_->max_x = std::max(structure_changes_->max_x, changed.max_x);
+                            structure_changes_->max_z = std::max(structure_changes_->max_z, changed.max_z);
+                        } else {
+                            structure_changes_ = changed;
+                        }
+                    }
+                }
+            }
+            link_.send(config_.server, net::encode(net::StructureAck{sync->revision}));
         }
         return;
     }

@@ -265,6 +265,10 @@ struct ProceduralTerrain {
 };
 
 ProceduralTerrain parse_procedural_terrain(std::span<const uint8_t> bytes);
+// A standalone terrain layer file (terrain/*.lay: a structure's terrain
+// modification, its template's terrainModificationFileName): its top-level
+// layers (LAYR), in structure space. Throws on malformed data.
+std::vector<TerrainLayer> parse_terrain_layer_file(std::span<const uint8_t> bytes);
 
 // A baked square region centered at (center_x, center_z), `samples` per
 // side, `spacing` meters apart. Row-major, rows along +Z.

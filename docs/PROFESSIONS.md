@@ -23,7 +23,7 @@ SWG's resource-stat economy and experimentation stay intact, while the repetitiv
 ### Gathering
 1. **Unified Multi-Scanner:** One scanner gadget/key switches between Mineral, Chemical, Gas, Flora, and Water (scroll wheel or tabs). Instead of opening a modal survey window every 50 m, it projects **3D holographic contour lines and directional pings** onto the terrain in-world.
 2. **Active Field Extraction:** Manual gathering uses quick, physical interactions on visible nodes, vents, wrecks, and corpses (laser cutter, core sampler, field skinning) with skill-based yield bonuses—no AFK kneeling macros.
-3. **Harvester Network (Stage 10+):** Automated harvesters are still placed and defended physically in the open world, but fueling, maintenance, and hopper collection can be managed from a **centralized Harvester Network terminal** instead of visiting every hopper across multiple planets.
+3. **Harvester Network (Stage 14, [plan](HOUSING.md)):** Automated harvesters are still placed physically in the open world (never attacked), but fueling, maintenance, and hopper collection can be managed from a **centralized Harvester Network terminal** instead of visiting every hopper across multiple planets.
 4. **Dedicated Material Vault:** Harvested resources go into a separate **Material Vault / Resource Bin** rather than gear inventory. Resources are grouped by class and sortable by plain-English stat names (e.g., *Conductivity*, *Quality*, *Decay Resistance*) instead of cryptic two-letter codes.
 
 ### Crafting
