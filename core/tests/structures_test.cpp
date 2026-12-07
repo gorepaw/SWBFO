@@ -761,7 +761,8 @@ void test_real_data() {
     catalog.load("game/items/swg_catalog.ini");
     for (const StructureType& t : book.types()) {
         const ItemDef* deed = catalog.find("deed_" + t.id);
-        if (t.kind == StructureKind::civic) {
+        // Of the civic types, city halls only (H8a); the rest with H8b.
+        if (t.kind == StructureKind::civic && t.function != "city_hall") {
             CHECK(deed == nullptr);
             continue;
         }

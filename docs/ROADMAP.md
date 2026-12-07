@@ -243,7 +243,7 @@ Complete the remaining 14 professions from [Professions](PROFESSIONS.md) (specia
 - [x] **Droid Engineer:** Assemble six chassis (MSE-6, probe, R2, 2-1B, B1, droideka) from Material Vault resources, with core, primary-function and utility modules (8). Droids are sellable items. Droid repair kits are a schematic.
 - [x] **Droid Operations:** Register droids into the datapad and field them by certification level. Remote repair and overcharge. Recon droids spot enemies, support droids heal their side, and combat droids fight. Droids take 50% more `DamageType::electro` damage. They share the 1-active-companion limit.
 
-*Deferred / Parked:* **Politician** waits for Stage 14 (Housing & Player Cities); **Jedi / Force** remains parked per [Design](DESIGN.md#open-questions).
+*Parked:* **Jedi / Force** remains parked per [Design](DESIGN.md#open-questions). (The **Politician** came with Stage 14's player cities: [Housing](HOUSING.md), Part 6.)
 
 **Still to do (found while building Stage 12)**
 - [x] Re-run `swgtool export-people` so it exports the companion looks: it now reads `specialists.ini` too, including the droid chassis. All 16 export for Tatooine (Mos Eisley's hub) and Naboo (Theed's). The MSE-6's template is `shared_mouse_droid.iff`.

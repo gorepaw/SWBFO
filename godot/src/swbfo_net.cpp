@@ -1059,6 +1059,26 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
         }
         e["output"] = output;
         e["output_capacity"] = int64_t(s.output_capacity);
+        // H8: the city it stands in, and a city hall's city.
+        e["city"] = godot::String::utf8(s.city.c_str());
+        e["is_city_hall"] = s.is_city_hall;
+        if (s.is_city_hall) {
+            const auto& h = s.city_hall;
+            godot::Dictionary c;
+            c["id"] = int64_t(h.id);
+            c["name"] = godot::String::utf8(h.name.c_str());
+            c["mayor"] = godot::String::utf8(h.mayor.c_str());
+            c["is_mayor"] = h.is_mayor;
+            c["rank"] = int64_t(h.rank);  // 0: founding
+            c["rank_name"] = godot::String::utf8(h.rank_name.c_str());
+            c["citizens"] = int64_t(h.citizens);
+            c["next_citizens"] = int64_t(h.next_citizens);
+            c["radius"] = double(h.radius);
+            c["deadline_in"] = int64_t(h.deadline_in);
+            c["update_in"] = int64_t(h.update_in);
+            c["citizen_names"] = names(h.citizen_names);
+            e["city_hall"] = c;
+        }
         structures.append(e);
     }
     d["structures"] = structures;

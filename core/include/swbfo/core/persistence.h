@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "swbfo/core/cities.h"
 #include "swbfo/core/crafting.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/profession.h"
@@ -87,6 +88,12 @@ public:
     virtual StructureItem add_structure_item(const StructureItem& item) = 0;
     virtual void save_structure_item(const StructureItem& item) = 0;
     virtual bool remove_structure_item(PersistentId id) = 0;
+    // Player cities (docs/HOUSING.md, Part 6; H8): a planet's.
+    virtual std::vector<City> list_cities(const std::string& planet) = 0;
+    // Saves a new one, giving it its id (never reused, never 0).
+    virtual City create_city(const City& city) = 0;
+    virtual void save_city(const City& city) = 0;
+    virtual bool remove_city(PersistentId id) = 0;
 };
 
 // Keeps structures in memory, for tests.
@@ -101,12 +108,18 @@ public:
     StructureItem add_structure_item(const StructureItem& item) override;
     void save_structure_item(const StructureItem& item) override;
     bool remove_structure_item(PersistentId id) override;
+    std::vector<City> list_cities(const std::string& planet) override;
+    City create_city(const City& city) override;
+    void save_city(const City& city) override;
+    bool remove_city(PersistentId id) override;
 
 private:
     std::map<PersistentId, StructureRecord> structures_;
     std::map<PersistentId, StructureItem> items_;
+    std::map<PersistentId, City> cities_;
     PersistentId next_id_ = 1;
     PersistentId next_item_ = 1;
+    PersistentId next_city_ = 1;
 };
 
 // Durable storage for characters. Game code talks only to this interface,

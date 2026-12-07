@@ -1,0 +1,134 @@
+# A city hall's terminal (game/ui/structure_screen.gd; docs/HOUSING.md, H8a),
+# fed StructureReplys as SwbfoClient.take_structure_reply() gives them:
+# 1. The mayor at a founding city's hall: it opens on its City page (rank
+#    Founding, citizens of those needed, time left, limits), and Name the
+#    city sends StructureRequest city_rename (25) with the name typed.
+# 2. A visitor at a Village's hall: its City page beside the terminal, no
+#    renaming.
+# 3. A house in the city says it's in it.
+# Pass a path prefix as the first user argument to save screenshots
+# (<prefix>_mayor.png, <prefix>_visitor.png).
+extends SceneTree
+
+const Bf2Art = preload("res://ui/bf2_art.gd")
+const StructureScreen = preload("res://ui/structure_screen.gd")
+
+
+class FakeClient extends RefCounted:
+	var asked: Array = []
+	var replies: Array = []
+
+	func structure_request(id: int, action: int, text: String, amount: int) -> void:
+		asked.append([id, action, text, amount])
+
+	func take_structure_reply() -> Dictionary:
+		return replies.pop_front() if not replies.is_empty() else {}
+
+	func get_player_status() -> Dictionary:
+		return {"credits": 5000}
+
+
+var _screen: StructureScreen
+var _client := FakeClient.new()
+var _shot := ""
+var _frames := 0
+var _step := 0
+
+
+func _detail(id: int, kind: String, manage: bool, hall: Dictionary, city := "") -> Dictionary:
+	var d := {"id": id, "name": "", "type_name": "Tatooine City Hall" if not hall.is_empty() else "Small House",
+			"kind": kind, "owner": "Mara", "can_manage": manage, "is_owner": manage, "state": "standing",
+			"building": true, "is_public": true, "residence": false, "condition": 100, "maintenance": 40.0,
+			"pool": 5000.0, "repair": 0, "installation": false, "entry": PackedStringArray(),
+			"bans": PackedStringArray(), "admins": PackedStringArray(), "city": city,
+			"is_city_hall": not hall.is_empty()}
+	if not hall.is_empty():
+		d["city_hall"] = hall
+	return d
+
+
+func _hall(rank: int, mayor: bool) -> Dictionary:
+	return {"id": 3, "name": "Dune Sea Haven", "mayor": "Mara", "is_mayor": mayor, "rank": rank,
+			"rank_name": "Founding" if rank == 0 else "Village", "citizens": 1 if rank == 0 else 7,
+			"next_citizens": 3 if rank == 0 else 11, "radius": 150.0 if rank == 0 else 200.0,
+			"deadline_in": 20 * 3600 if rank == 0 else 0, "update_in": 0 if rank == 0 else 3 * 86400,
+			"citizen_names": PackedStringArray(["Ann"]) if rank == 0 else PackedStringArray(["Ann", "Bo", "Cy"])}
+
+
+func _reply(detail: Dictionary) -> Dictionary:
+	return {"serial": 1, "ok": true, "message": "", "lots_used": 0, "lots": 10, "structures": [detail]}
+
+
+func _has_region(id: String) -> bool:
+	for r: Dictionary in _screen._regions:
+		if str(r["id"]) == id:
+			return true
+	return false
+
+
+func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	_shot = args[0] if args.size() > 0 else ""
+	DisplayServer.window_set_size(Vector2i(1280, 720))
+	var art := Bf2Art.load_from("res://imported_assets/hud")
+	assert(art != null, "missing hud art")
+	_screen = StructureScreen.new(art)
+	_screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(_screen)
+	_screen.open_structure(_client, 7, "City Hall")
+	assert(_client.asked == [[7, 0, "", 0]], "asked: %s" % [_client.asked])
+	_client.replies.append(_reply(_detail(7, "civic", true, _hall(0, true))))
+	_screen.step(_client, 0.1)
+	assert(_screen._list == "civic", "opened on %s" % _screen._list)
+
+
+func _save(name: String) -> void:
+	if _shot == "":
+		return
+	var image := root.get_texture().get_image()
+	image.save_png("%s_%s.png" % [_shot, name])
+
+
+func _process(_delta: float) -> bool:
+	_frames += 1
+	if _frames > 600:
+		printerr("city_page: FAIL timed out at step %d" % _step)
+		quit(1)
+		return true
+	if _frames % 5 != 0:
+		return false
+	match _step:
+		0:
+			# The mayor's page: Name the city, and what's typed goes as action 25.
+			if not _has_region("city_rename"):
+				return false
+			_save("mayor")
+			_screen._on_click("city_rename", Vector2.ZERO)
+			assert(_screen._editing == "city_rename")
+			_screen._on_submitted("Dune Sea Haven")
+			assert(_client.asked[-1] == [7, 25, "Dune Sea Haven", 0], "asked: %s" % [_client.asked[-1]])
+			# A visitor at a Village's hall: its page, no renaming.
+			_screen.open_structure(_client, 8, "City Hall")
+			_client.replies.append(_reply(_detail(8, "civic", false, _hall(2, false))))
+			_screen.step(_client, 0.1)
+			_screen.queue_redraw()
+			_step = 1
+		1:
+			if _screen.detail.is_empty() or not _has_region("close"):
+				return false
+			assert(not _has_region("city_rename"), "a visitor may rename it")
+			_save("visitor")
+			# A house in the city.
+			_screen.open_structure(_client, 9, "House")
+			_client.replies.append(_reply(_detail(9, "house", true, {}, "Dune Sea Haven")))
+			_screen.step(_client, 0.1)
+			_screen.queue_redraw()
+			assert(_screen._list == "entry", "a house opened on %s" % _screen._list)
+			_step = 2
+		2:
+			if not _has_region("residence"):
+				return false
+			print("city_page: all passed")
+			quit(0)
+			return true
+	return false

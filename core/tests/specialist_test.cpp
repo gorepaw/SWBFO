@@ -67,7 +67,7 @@ void test_shipped_data(const SpecialistBook& book, const ProfessionBook& profess
             for (const std::string& id : p.abilities) CHECK(book.ability(id) != nullptr);
         }
     }
-    // All 12 Wave 7B/7C professions are live (Image Designer and Combat Medic are gone); 29 in all.
+    // All 13 Wave 7B/7C professions are live (Image Designer and Combat Medic are gone; the Politician came with H8a).
     int live = 0;
     for (const ProfessionDef& def : professions.all()) {
         if (def.wave == "7B" || def.wave == "7C") {
@@ -75,8 +75,8 @@ void test_shipped_data(const SpecialistBook& book, const ProfessionBook& profess
             ++live;
         }
     }
-    CHECK(live == 12);
-    CHECK(professions.all().size() == 31);
+    CHECK(live == 13);
+    CHECK(professions.all().size() == 32);
     // Companions: creatures by their wildlife look, droids with bays; mounts with items in the catalog.
     const CompanionTemplate* dewback = book.companion_for_look("object/mobile/shared_dewback.iff");
     CHECK(dewback && dewback->id == "dewback" && dewback->mountable && !dewback->tactical());

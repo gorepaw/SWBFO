@@ -2000,6 +2000,25 @@ struct Encoder {
                 out.put(d.output[k].count);
             }
             out.put(d.output_capacity);
+            out.put_string(d.city);
+            out.put(uint8_t(d.is_city_hall));
+            if (d.is_city_hall) {
+                const StructureDetail::CityHall& c = d.city_hall;
+                out.put(c.id);
+                out.put_string(c.name);
+                out.put_string(c.mayor);
+                out.put(uint8_t(c.is_mayor));
+                out.put(c.rank);
+                out.put_string(c.rank_name);
+                out.put(c.citizens);
+                out.put(c.next_citizens);
+                out.put(c.radius);
+                out.put(c.deadline_in);
+                out.put(c.update_in);
+                const size_t citizens = std::min(c.citizen_names.size(), max_city_citizen_names);
+                out.put(uint8_t(citizens));
+                for (size_t k = 0; k < citizens; ++k) out.put_string(c.citizen_names[k]);
+            }
         }
         out.put(uint8_t(m.at_network));
         const size_t resources = std::min(m.resources.size(), max_resource_active);
@@ -3245,6 +3264,25 @@ Message decode(std::span<const uint8_t> packet) {
                 d.output.push_back(std::move(o));
             }
             d.output_capacity = in.get<uint16_t>();
+            d.city = in.get_string();
+            d.is_city_hall = in.get<uint8_t>() != 0;
+            if (d.is_city_hall) {
+                StructureDetail::CityHall& c = d.city_hall;
+                c.id = in.get<uint64_t>();
+                c.name = in.get_string();
+                c.mayor = in.get_string();
+                c.is_mayor = in.get<uint8_t>() != 0;
+                c.rank = in.get<uint8_t>();
+                c.rank_name = in.get_string();
+                c.citizens = in.get<uint16_t>();
+                c.next_citizens = in.get<uint16_t>();
+                c.radius = in.get<float>();
+                c.deadline_in = in.get<uint32_t>();
+                c.update_in = in.get<uint32_t>();
+                const size_t citizens = in.get<uint8_t>();
+                if (citizens > max_city_citizen_names) throw PacketError("too many citizen names");
+                for (size_t k = 0; k < citizens; ++k) c.citizen_names.push_back(in.get_string());
+            }
             m.structures.push_back(std::move(d));
         }
         m.at_network = in.get<uint8_t>() != 0;

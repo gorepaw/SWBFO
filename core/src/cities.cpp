@@ -1,0 +1,122 @@
+// Player cities' rules (docs/HOUSING.md, Part 6; H8a): ranks by citizens,
+// limits by rank, a week's rank update, city names.
+
+#include "swbfo/core/cities.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <map>
+#include <mutex>
+#include <stdexcept>
+
+namespace swbfo::core {
+
+void CityRules::load(const std::filesystem::path& file) { parse(Ini::load(file), file.string()); }
+
+void CityRules::parse(const Ini& ini, const std::string& where) {
+    if (const Ini::Section* city = ini.section("city")) {
+        citizen_scale = city->number("CitizenScale", citizen_scale);
+        founding_hours = city->number("FoundingHours", founding_hours);
+        campaigner_hours = city->number("CampaignerHours", campaigner_hours);
+        town_distance = city->number("TownDistance", town_distance);
+        update_seconds = int64_t(city->number("UpdateDays", double(update_seconds) / 86400) * 86400);
+    }
+    std::vector<CityRank> read;
+    for (const Ini::Section& section : ini.sections()) {
+        if (section.name != "rank") continue;
+        CityRank r;
+        r.name = section.get("Name").value_or("");
+        r.citizens = int(section.number("Citizens", 0));
+        r.radius = section.number("Radius", 0);
+        if (r.name.empty() || r.citizens <= 0 || r.radius <= 0) {
+            throw std::runtime_error(where + ": a [rank] needs Name, Citizens and Radius");
+        }
+        if (!read.empty() && (r.citizens <= read.back().citizens || r.radius < read.back().radius)) {
+            throw std::runtime_error(where + ": [rank]s go up in Citizens and Radius");
+        }
+        read.push_back(std::move(r));
+    }
+    if (!read.empty()) ranks = std::move(read);
+    if (citizen_scale <= 0 || founding_hours <= 0 || campaigner_hours <= 0 || update_seconds <= 0) {
+        throw std::runtime_error(where + ": [city] CitizenScale, FoundingHours, CampaignerHours and UpdateDays are > 0");
+    }
+}
+
+int CityRules::citizens_for(int rank) const {
+    if (rank <= 0 || ranks.empty()) return 0;
+    const CityRank& r = ranks[size_t(std::min(rank, max_rank()) - 1)];
+    // (Rounded up, but 3.0000001 is 3.)
+    return std::max(1, int(std::ceil(r.citizens * citizen_scale - 1e-6)));
+}
+
+double CityRules::radius(int rank) const {
+    if (ranks.empty()) return 0;
+    return ranks[size_t(std::clamp(rank, 1, max_rank()) - 1)].radius;
+}
+
+std::string CityRules::rank_name(int rank) const {
+    if (rank < 1 || rank > max_rank()) return "Founding";
+    return ranks[size_t(rank - 1)].name;
+}
+
+std::shared_ptr<const CityRules> shared_city_rules(const std::filesystem::path& file) {
+    static std::mutex mutex;
+    static std::map<std::string, std::weak_ptr<const CityRules>> cache;
+    const std::lock_guard lock(mutex);
+    std::error_code ec;
+    const std::string key = std::filesystem::weakly_canonical(file, ec).string();
+    if (auto kept = cache[key].lock()) return kept;
+    auto rules = std::make_shared<CityRules>();
+    rules->load(file);
+    cache[key] = rules;
+    return rules;
+}
+
+int supported_rank(const CityRules& rules, int citizens) {
+    int rank = 0;
+    for (int r = 1; r <= rules.max_rank(); ++r) {
+        if (citizens >= rules.citizens_for(r)) rank = r;
+    }
+    return rank;
+}
+
+int next_city_rank(const CityRules& rules, int rank, int citizens) {
+    const int want = std::max(1, supported_rank(rules, citizens));
+    if (want > rank) return std::min(rank + 1, rules.max_rank());
+    if (want < rank) return std::max(rank - 1, 1);
+    return rank;
+}
+
+bool in_city(const CityRules& rules, const City& city, Vec3 point) {
+    return std::hypot(point.x - city.center.x, point.z - city.center.z) <= rules.radius(city.rank);
+}
+
+std::string city_name_problem(std::string_view name) {
+    if (name.size() < 3 || name.size() > 24) return "A city's name is 3 to 24 characters.";
+    if (!std::isalpha(static_cast<unsigned char>(name.front()))) return "A city's name starts with a letter.";
+    if (name.back() == ' ') return "A city's name doesn't end in a space.";
+    char last = 0;
+    for (const char c : name) {
+        const auto u = static_cast<unsigned char>(c);
+        if (!std::isalpha(u) && c != ' ' && c != '\'' && c != '-') {
+            return "A city's name takes letters, spaces, apostrophes and hyphens.";
+        }
+        if (c == ' ' && last == ' ') return "A city's name has one space between words.";
+        last = c;
+    }
+    return {};
+}
+
+bool same_city_name(std::string_view a, std::string_view b) {
+    const auto squash = [](std::string_view s) {
+        std::string out;
+        for (const char c : s) {
+            if (c != ' ') out += char(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return out;
+    };
+    return squash(a) == squash(b);
+}
+
+} // namespace swbfo::core

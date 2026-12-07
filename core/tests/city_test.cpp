@@ -1,0 +1,447 @@
+// Player cities (docs/HOUSING.md, Part 6; H8a): the rules (cities.ini's
+// ranks scaled, one rank a week toward what the citizens support, limits by
+// rank, names); the store (memory and SQLite) and the wire; and a session:
+// only a Politician founds a city, past a town and clear of another city's
+// limits, one at a time; its hall founds it with a deadline; citizens are
+// the owners of houses in its limits who live there; the first come in time
+// found it, the week's updates grow and shrink it a rank at a time, the
+// mayor names it, a missed deadline packs the hall up (its deed given back),
+// and redeeding the hall ends the city.
+
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "swbfo/core/cities.h"
+#include "swbfo/core/client.h"
+#include "swbfo/core/heightfield.h"
+#include "swbfo/core/items.h"
+#include "swbfo/core/net/link.h"
+#include "swbfo/core/net/protocol.h"
+#include "swbfo/core/persistence.h"
+#include "swbfo/core/profession.h"
+#include "swbfo/core/server.h"
+#include "swbfo/core/sqlite_store.h"
+#include "swbfo/core/structures.h"
+#include "swbfo/core/world.h"
+#include "test.h"
+
+using namespace swbfo::core;
+
+namespace {
+
+void test_rules() {
+    CityRules rules;
+    if (std::filesystem::exists("game/structures/cities.ini")) rules.load("game/structures/cities.ini");
+    CHECK(rules.max_rank() == 5 && rules.citizen_scale == 0.3);
+    // Galaxies' 10/20/35/55/85, at the alpha's 0.3.
+    CHECK(rules.citizens_for(1) == 3 && rules.citizens_for(2) == 6 && rules.citizens_for(3) == 11 &&
+          rules.citizens_for(4) == 17 && rules.citizens_for(5) == 26 && rules.citizens_for(0) == 0);
+    CHECK(rules.radius(1) == 150 && rules.radius(3) == 300 && rules.max_radius() == 450 && rules.radius(0) == 150);
+    CHECK(rules.rank_name(1) == "Outpost" && rules.rank_name(5) == "Metropolis" && rules.rank_name(0) == "Founding");
+    CHECK(rules.founding_hours == 24 && rules.campaigner_hours == 48 && rules.town_distance == 1000 &&
+          rules.update_seconds == 7 * 86400);
+    CHECK(supported_rank(rules, 2) == 0 && supported_rank(rules, 3) == 1 && supported_rank(rules, 10) == 2 &&
+          supported_rank(rules, 11) == 3 && supported_rank(rules, 100) == 5);
+    // A rank a week, up or down; never below an Outpost.
+    CHECK(next_city_rank(rules, 1, 26) == 2 && next_city_rank(rules, 2, 26) == 3);
+    CHECK(next_city_rank(rules, 4, 0) == 3 && next_city_rank(rules, 1, 0) == 1 && next_city_rank(rules, 3, 11) == 3);
+    CHECK(next_city_rank(rules, 5, 100) == 5);
+    City c;
+    c.center = {100, 0, 100};
+    c.rank = 1;
+    CHECK(in_city(rules, c, {240, 50, 100}) && !in_city(rules, c, {260, 0, 100}));
+    c.rank = 2;
+    CHECK(in_city(rules, c, {260, 0, 100}));
+    // Names.
+    CHECK(city_name_problem("Dune Sea Haven").empty() && city_name_problem("Mos-Kar'ra").empty());
+    CHECK(!city_name_problem("Ab").empty() && !city_name_problem("1st City").empty() &&
+          !city_name_problem("Twin  Suns").empty() && !city_name_problem("City!").empty() &&
+          !city_name_problem("A very long city name indeed").empty());
+    CHECK(same_city_name("Dune Sea", "dunesea") && !same_city_name("Dune Sea", "Dune Sea Haven"));
+    // A bad file says so.
+    CityRules bad;
+    bool threw = false;
+    try {
+        bad.parse(Ini::parse("[rank]\nName = A\nCitizens = 10\nRadius = 100\n[rank]\nName = B\nCitizens = 5\nRadius = 200\n"),
+                  "test");
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+void check_store(StructureStore& store) {
+    City a;
+    a.planet = "tatooine";
+    a.name = "Dune Sea Haven";
+    a.hall = 7;
+    a.center = {-400, 5.5, 400};
+    a.mayor = 3;
+    a.mayor_name = "Mara";
+    a.rank = 2;
+    a.founded_at = 1000;
+    a.deadline = 0;
+    a.ranked_at = 2000;
+    const City saved = store.create_city(a);
+    CHECK(saved.id != 0);
+    City b = a;
+    b.planet = "naboo";
+    b.name = "Lake Retreat";
+    const City other = store.create_city(b);
+    CHECK(other.id != saved.id);
+    std::vector<City> listed = store.list_cities("tatooine");
+    CHECK(listed.size() == 1 && listed[0] == saved);
+    City changed = saved;
+    changed.rank = 3;
+    changed.name = "Haven";
+    store.save_city(changed);
+    listed = store.list_cities("tatooine");
+    CHECK(listed.size() == 1 && listed[0] == changed);
+    CHECK(store.remove_city(saved.id) && !store.remove_city(saved.id));
+    CHECK(store.list_cities("tatooine").empty() && store.list_cities("naboo").size() == 1);
+}
+
+void test_store() {
+    MemoryStructureStore memory;
+    check_store(memory);
+    const std::filesystem::path db = std::filesystem::temp_directory_path() / "swbfo_city_test.db";
+    std::filesystem::remove(db);
+    {
+        SqliteCharacterStore sqlite(db);
+        check_store(*sqlite.structures());
+    }
+    {
+        SqliteCharacterStore again(db);
+        CHECK(again.structures()->list_cities("naboo").size() == 1);
+    }
+    std::filesystem::remove(db);
+}
+
+void test_wire() {
+    net::StructureReply r;
+    r.serial = 4;
+    net::StructureDetail d;
+    d.id = 9;
+    d.city = "Dune Sea Haven";
+    d.is_city_hall = true;
+    d.city_hall = {12, "Dune Sea Haven", "Mara", true, 2, "Village", 7, 11, 200, 0, 3600, {"Ann", "Bo"}};
+    r.structures = {d, net::StructureDetail{}};
+    r.structures[1].city = "Dune Sea Haven";
+    CHECK(std::get<net::StructureReply>(net::decode(net::encode(r))) == r);
+    net::StructureRequest q;
+    q.structure = 9;
+    q.action = net::StructureRequest::city_rename;
+    q.text = "Haven";
+    CHECK(std::get<net::StructureRequest>(net::decode(net::encode(q))) == q);
+}
+
+StructureType box_type(const char* id, StructureKind kind, double half, int lots, const char* function = "") {
+    StructureType t;
+    t.id = id;
+    t.name = id;
+    t.kind = kind;
+    t.template_name = "t.iff";
+    t.exported = true;
+    t.min_x = -half, t.max_x = half, t.min_z = -half, t.max_z = half;
+    t.lots = lots;
+    t.maintenance = 10;
+    t.build_seconds = 10;
+    t.function = function;
+    if (kind == StructureKind::civic) t.city_rank = 1;
+    return t;
+}
+
+void test_session() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini") || !std::filesystem::exists("game/professions/professions.ini")) {
+        return;
+    }
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    ProfessionBook professions;
+    professions.load("game/professions/professions.ini");
+    CHECK(professions.find("politician") != nullptr);
+    auto book = std::make_shared<StructureBook>();
+    book->add(box_type("house_generic_small_1", StructureKind::house, 4, 2));
+    book->add(box_type("civic_cityhall_tatooine", StructureKind::civic, 6, 0, "city_hall"));
+    // A smaller scale, so a few citizens show every step: 2, 3, 6, 9, 13.
+    auto rules = std::make_shared<CityRules>();
+    rules->citizen_scale = 0.15;
+    CHECK(rules->citizens_for(1) == 2 && rules->citizens_for(2) == 3 && rules->citizens_for(3) == 6);
+
+    // 2 km square (game x from -2048 to 0, z from 0 to 2048), flat.
+    const int samples = 1025;
+    const Heightfield ground(samples, 2, 0, 0, std::vector<float>(size_t(samples) * samples, 5.0f));
+    const Heightfield c_ground(samples, 2, 0, 0, std::vector<float>(size_t(samples) * samples, 5.0f));
+    const World world(ground), c_world(c_ground);
+    const Vec3 center{-400, 5, 400};
+    MemoryCharacterStore store;
+    const auto politician = [&](const char* name, const char* licence) {
+        const CharacterRecord who = store.create(name, center, 0);
+        store.save_professions(who.id, std::vector<ProfessionProgress>{{"politician", professions.xp_for_level(5), 0}});
+        store.set_extra(who.id, std::string("perks:politician"), licence);
+        return who;
+    };
+    const CharacterRecord mara = politician("Mara", "pol_civic_planner");
+    const CharacterRecord vel = politician("Vel", "pol_campaigner");
+    const CharacterRecord pell = store.create("Pell", center, 0);
+    std::vector<CharacterRecord> folk;
+    for (const char* name : {"Ann", "Bo", "Cy"}) folk.push_back(store.create(name, center, 0));
+    const ItemInstance hall_deed = store.grant_item({0, mara.id, "deed_civic_cityhall_tatooine"});
+    const ItemInstance spare_deed = store.grant_item({0, mara.id, "deed_civic_cityhall_tatooine"});
+    const ItemInstance vel_deed = store.grant_item({0, vel.id, "deed_civic_cityhall_tatooine"});
+    const ItemInstance pell_deed = store.grant_item({0, pell.id, "deed_civic_cityhall_tatooine"});
+    std::vector<ItemInstance> house_deeds;
+    for (const CharacterRecord& f : folk) {
+        house_deeds.push_back(store.grant_item({0, f.id, "deed_house_generic_small_1"}));
+        store.update_economy(f.id, 10000, 0, 0, 0);
+    }
+    store.update_economy(mara.id, 10000, 0, 0, 0);
+
+    int64_t clock = 1796169600;
+    net::LoopbackHub hub;
+    net::LoopbackLink s_link(hub, {1, 1});
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.spawn = center;
+    config.planet = "tatooine";
+    config.pvp_enabled = false;
+    GameServer server(s_link, world, config, &store);
+    server.set_unix_clock([&] { return clock; });
+    server.set_city_rules(rules);
+    server.set_towns({{"testtown", "Testtown", {-400, 0, 1700}, 100}});
+    server.set_structure_book(book);
+    struct Player {
+        std::unique_ptr<net::LoopbackLink> link;
+        std::unique_ptr<GameClient> client;
+    };
+    std::vector<Player> players;
+    uint32_t port = 2;
+    for (const char* name : {"Mara", "Vel", "Pell", "Ann", "Bo", "Cy"}) {
+        Player p;
+        p.link = std::make_unique<net::LoopbackLink>(hub, net::Endpoint{port++, 1});
+        p.client = std::make_unique<GameClient>(*p.link, c_world,
+                                                ClientConfig{.server = {1, 1}, .name = name, .structures = book});
+        players.push_back(std::move(p));
+    }
+    GameClient& m = *players[0].client;
+    GameClient& v = *players[1].client;
+    GameClient& p = *players[2].client;
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            for (Player& pl : players) pl.client->update(now);
+            server.update(now);
+        }
+    };
+    run(2.0);
+    for (Player& pl : players) CHECK(pl.client->status() == GameClient::Status::connected);
+    const auto place = [&](GameClient& who, uint64_t item, Vec3 at, bool check_only) {
+        const uint16_t serial = who.place_structure(item, at, 0, check_only);
+        std::optional<net::StructurePlaceReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = who.take_place_reply();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::StructurePlaceReply{});
+    };
+    // (A deed's structure goes up within 64 m of its owner.)
+    const auto move_to = [&](GameClient& who, Vec3 at) {
+        MoveState st = *server.state_of(who.entity_id());
+        st.position = {at.x, 5, at.z};
+        server.set_state(who.entity_id(), st);
+        run(0.5);
+    };
+    using A = net::StructureRequest;
+    const auto ask = [&](GameClient& who, uint8_t action, uint64_t id, const std::string& text = {},
+                         int64_t amount = 0) {
+        (void)who.take_structure_reply();
+        who.structure_request(id, action, text, amount);
+        run(0.5);
+        return who.take_structure_reply();
+    };
+    const auto politician_xp = [&](GameClient& who) {
+        for (const ProfessionProgress& pr : who.professions().professions) {
+            if (pr.id == "politician") return pr.xp;
+        }
+        return int64_t(0);
+    };
+    const auto hall_of = [&](uint64_t mayor) -> uint64_t {
+        for (const PlacedStructure& s : server.structures()) {
+            if (s.owner == mayor && book->types()[size_t(s.type)].function == "city_hall") return s.id;
+        }
+        return 0;
+    };
+
+    // Only a Politician; not too near a town.
+    net::StructurePlaceReply placed = place(p, pell_deed.id, center, true);
+    CHECK(!placed.ok && placed.reason.find("Politician") != std::string::npos);
+    move_to(v, {-400, 0, 1000});
+    placed = place(v, vel_deed.id, {-400, 0, 1000}, true);
+    CHECK(!placed.ok && placed.reason.find("Testtown") != std::string::npos);
+    move_to(v, {-1600, 0, 1600});
+    CHECK(place(v, vel_deed.id, {-1600, 0, 1600}, true).ok);
+
+    // Mara founds one: due its first 2 citizens in 24 hours.
+    placed = place(m, hall_deed.id, center, false);
+    CHECK(placed.ok && placed.placed);
+    CHECK(server.cities().size() == 1);
+    if (server.cities().size() != 1) return;
+    const uint64_t hall = hall_of(mara.id);
+    CHECK(hall != 0 && server.cities()[0].hall == hall);
+    CHECK(server.cities()[0].mayor == mara.id && server.cities()[0].name == "Mara's City");
+    CHECK(server.cities()[0].deadline == clock + 24 * 3600 && server.cities()[0].rank == 1);
+    // One city at a time; none whose limits could meet hers.
+    placed = place(m, spare_deed.id, {-400, 0, 450}, true);
+    CHECK(!placed.ok && placed.reason.find("mayor") != std::string::npos);
+    // (Clear of Testtown, but too near her city.)
+    move_to(v, {-1100, 0, 400});
+    placed = place(v, vel_deed.id, {-1100, 0, 400}, true);
+    CHECK(!placed.ok && placed.reason.find("Mara's City") != std::string::npos);
+
+    // Its name: the mayor's to give, a good one, not a town's.
+    std::optional<net::StructureReply> reply = ask(m, A::city_rename, hall, "X");
+    CHECK(reply && !reply->ok);
+    reply = ask(m, A::city_rename, hall, "testtown");
+    CHECK(reply && !reply->ok && reply->message.find("town") != std::string::npos);
+    reply = ask(p, A::city_rename, hall, "Pell Town");
+    CHECK(reply && !reply->ok && reply->message.find("mayor") != std::string::npos);
+    reply = ask(m, A::city_rename, hall, "Dune Sea Haven");
+    CHECK(reply && reply->ok && server.cities()[0].name == "Dune Sea Haven");
+    CHECK(reply && !reply->structures.empty() && reply->structures[0].is_city_hall);
+    if (reply && !reply->structures.empty()) {
+        const net::StructureDetail::CityHall& h = reply->structures[0].city_hall;
+        CHECK(h.name == "Dune Sea Haven" && h.mayor == "Mara" && h.is_mayor && h.rank == 0 && h.rank_name == "Founding");
+        CHECK(h.citizens == 0 && h.next_citizens == 2 && h.radius == 150 && h.deadline_in == 24 * 3600);
+    }
+
+    // Houses in its limits, built; their owners move in.
+    std::vector<uint64_t> houses;
+    const Vec3 spots[] = {{-370, 0, 400}, {-400, 0, 430}, {-430, 0, 400}};
+    for (size_t i = 0; i < folk.size(); ++i) {
+        GameClient& f = *players[3 + i].client;
+        CHECK(place(f, house_deeds[i].id, spots[i], false).placed);
+        for (const PlacedStructure& s : server.structures()) {
+            if (s.owner == folk[i].id) houses.push_back(s.id);
+        }
+    }
+    CHECK(houses.size() == 3);
+    if (houses.size() != 3) return;
+    clock += 11;
+    run(1.5);
+    const int64_t xp0 = politician_xp(m);
+    reply = ask(*players[3].client, A::residence, houses[0]);
+    CHECK(reply && reply->ok && reply->message.find("Dune Sea Haven") != std::string::npos);
+    CHECK(reply && !reply->structures.empty() && reply->structures[0].city == "Dune Sea Haven");
+    run(1.0);
+    CHECK(politician_xp(m) > xp0);  // (a citizen moving in)
+    CHECK(server.cities()[0].deadline != 0);
+    // The second: it stands, an Outpost.
+    reply = ask(*players[4].client, A::residence, houses[1]);
+    CHECK(reply && reply->ok);
+    CHECK(server.cities()[0].deadline == 0 && server.cities()[0].rank == 1);
+    CHECK(server.city_citizens(server.cities()[0]) == (std::vector<std::string>{"Ann", "Bo"}));
+    reply = ask(*players[5].client, A::residence, houses[2]);
+    CHECK(reply && reply->ok);
+    reply = ask(m, A::info, hall);
+    if (reply && !reply->structures.empty()) {
+        const net::StructureDetail::CityHall& h = reply->structures[0].city_hall;
+        CHECK(h.rank == 1 && h.rank_name == "Outpost" && h.citizens == 3 && h.next_citizens == 3 && h.deadline_in == 0);
+        CHECK(h.update_in == 7 * 86400 && h.citizen_names == (std::vector<std::string>{"Ann", "Bo", "Cy"}));
+    }
+
+    // Vel's city, far off, gains nobody: at its deadline (48 hours, a
+    // Campaigner's) its hall is packed up, its deed back with Vel.
+    move_to(v, {-1600, 0, 1600});
+    placed = place(v, vel_deed.id, {-1600, 0, 1600}, false);
+    CHECK(placed.placed && server.cities().size() == 2);
+    const uint64_t vel_hall = hall_of(vel.id);
+    CHECK(server.cities().size() == 2 && server.cities()[1].deadline == clock + 48 * 3600);
+    clock += 30 * 3600;
+    run(1.0);
+    CHECK(server.cities().size() == 2 && hall_of(vel.id) == vel_hall);
+
+    // A week: three citizens make a Village.
+    const int64_t xp1 = politician_xp(m);
+    clock += 7 * 86400 - 30 * 3600 + 60;
+    run(1.0);
+    CHECK(server.cities().size() == 1 && hall_of(vel.id) == 0);
+    bool deed_back = false;
+    for (const ItemInstance& i : store.list_items(vel.id)) deed_back = deed_back || i.def_id == "deed_civic_cityhall_tatooine";
+    CHECK(deed_back);
+    CHECK(server.cities()[0].rank == 2);
+    CHECK(politician_xp(m) > xp1);
+    // Another: still three, still a Village (a Township needs 6).
+    clock += 7 * 86400;
+    run(1.0);
+    CHECK(server.cities()[0].rank == 2);
+    // Cy takes their house back to its deed: two citizens, an Outpost a week on.
+    reply = ask(*players[5].client, A::redeed, houses[2]);
+    CHECK(reply && reply->ok);
+    CHECK(server.city_citizens(server.cities()[0]).size() == 2);
+    clock += 7 * 86400;
+    run(1.0);
+    CHECK(server.cities()[0].rank == 1);
+
+    // The mayor offline: experience saved to the store all the same.
+    const auto stored_xp = [&] {
+        for (const ProfessionProgress& pr : store.list_professions(mara.id)) {
+            if (pr.id == "politician") return pr.xp;
+        }
+        return int64_t(0);
+    };
+    players[0].client->disconnect();
+    run(2.0);
+    const int64_t xp2 = stored_xp();
+    CHECK(xp2 > 0);
+    // Cy builds again and moves back in: Mara, away, earns for it.
+    const ItemInstance again = [&] {
+        for (const ItemInstance& i : store.list_items(folk[2].id)) {
+            if (i.def_id == "deed_house_generic_small_1") return i;
+        }
+        return ItemInstance{};
+    }();
+    CHECK(again.id != 0 && place(*players[5].client, again.id, spots[2], false).placed);
+    clock += 11;
+    run(1.5);
+    uint64_t rebuilt = 0;
+    for (const PlacedStructure& s : server.structures()) {
+        if (s.owner == folk[2].id) rebuilt = s.id;
+    }
+    reply = ask(*players[5].client, A::residence, rebuilt);
+    CHECK(reply && reply->ok);
+    CHECK(stored_xp() > xp2);
+
+    // Its hall redeeded (Mara back), the city is no more. (The memory
+    // store's save keeps no credits: hers again.)
+    store.update_economy(mara.id, 10000, 0, 0, 0);
+    players[0].link = std::make_unique<net::LoopbackLink>(hub, net::Endpoint{port++, 1});
+    players[0].client = std::make_unique<GameClient>(*players[0].link, c_world,
+                                                     ClientConfig{.server = {1, 1}, .name = "Mara", .structures = book});
+    run(2.0);
+    CHECK(players[0].client->status() == GameClient::Status::connected);
+    // (Its upkeep unpaid these weeks, it's condemned: its repairs first.)
+    reply = ask(*players[0].client, A::redeed, hall);
+    CHECK(reply && !reply->ok && reply->message.find("condemned") != std::string::npos);
+    reply = ask(*players[0].client, A::pay, hall, {}, 9000);
+    CHECK(reply && reply->ok);
+    reply = ask(*players[0].client, A::redeed, hall);
+    CHECK(reply && reply->ok);
+    CHECK(server.cities().empty());
+}
+
+} // namespace
+
+int main() {
+    test_rules();
+    test_store();
+    test_wire();
+    test_session();
+    return swbfo::test::finish("city_test");
+}

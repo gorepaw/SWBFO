@@ -489,6 +489,10 @@ HubConfig load_hub(const std::filesystem::path& path) {
         hub.structures = shared_structure_book(
             structures, path.parent_path() / main->get("StructureExport").value_or("../imported_assets/structures"));
     }
+    if (const auto cities = path.parent_path() / main->get("Cities").value_or("../structures/cities.ini");
+        std::filesystem::exists(cities)) {
+        hub.cities = shared_city_rules(cities);
+    }
     if (const auto res = main->get("Resources")) {
         hub.crafting.load_resources(path.parent_path() / *res);
     }
@@ -548,6 +552,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     if (config_.socials) {
         server_.set_socials(config_.socials);
     }
+    server_.set_city_rules(config_.cities);
     if (config_.structures) {
         server_.set_structure_book(config_.structures);
         // Players' structures keep clear of lairs and camps (docs/HOUSING.md).

@@ -330,6 +330,18 @@ Tiers from 5: anyone sells on the bazaar, so there's no licence. No buttons.
 | 65 | **Bazaar Network**: the bazaar from anywhere | **Merchant's Ledger**: 25% more Merchant experience |
 | 85 | **Tycoon**: fees halved (`fee_halved`) | **Trade Empire**: 15 more listings |
 
+### Politician
+
+A licence at 1 (found a city, stand for mayor, manage one); no buttons. Its other perks are the specializations a city whose mayor knows them may take ([Housing](HOUSING.md), Specializations); they wait for H8f (`Needs = mechanic`).
+
+| Level | A | B |
+|---|---|---|
+| 1 | **Civic Planner** (licence): your city's civic structures cost its treasury 15% less (`civic_upkeep`) | **Campaigner** (licence): a city you found has 48 hours, not 24, for its first citizens (`campaigner`) |
+| 25 | **Improved Job Market** | **Sample Rich** |
+| 45 | **Medical Center** | **Entertainment District** |
+| 65 | **Manufacturing Center** | **Research Center** |
+| 85 | **Clone Lab** | **Farming Community** |
+
 ### Pilot
 
 Tiers from 5: anyone drives, so there's no licence. Two buttons at most: one at 25, one at 65. Pilot experience comes from riding on the move (6 a minute: `GameServer::ride_xp`), kills from a vehicle in battle, and the buttons.

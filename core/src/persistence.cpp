@@ -337,4 +337,25 @@ void MemoryStructureStore::save_structure_item(const StructureItem& item) {
 
 bool MemoryStructureStore::remove_structure_item(PersistentId id) { return items_.erase(id) > 0; }
 
+std::vector<City> MemoryStructureStore::list_cities(const std::string& planet) {
+    std::vector<City> out;
+    for (const auto& [id, city] : cities_) {
+        if (city.planet == planet) out.push_back(city);
+    }
+    return out;
+}
+
+City MemoryStructureStore::create_city(const City& city) {
+    City saved = city;
+    saved.id = next_city_++;
+    cities_[saved.id] = saved;
+    return saved;
+}
+
+void MemoryStructureStore::save_city(const City& city) {
+    if (cities_.contains(city.id)) cities_[city.id] = city;
+}
+
+bool MemoryStructureStore::remove_city(PersistentId id) { return cities_.erase(id) > 0; }
+
 } // namespace swbfo::core

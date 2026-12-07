@@ -449,6 +449,24 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " run TEXT NOT NULL,"
              " output TEXT NOT NULL"
              ") STRICT");
+        // Player cities (docs/HOUSING.md, Part 6; H8).
+        exec("CREATE TABLE IF NOT EXISTS cities ("
+             " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+             " planet TEXT NOT NULL,"
+             " name TEXT NOT NULL,"
+             " hall INTEGER NOT NULL,"
+             " x REAL NOT NULL,"
+             " y REAL NOT NULL,"
+             " z REAL NOT NULL,"
+             " mayor INTEGER NOT NULL,"
+             " mayor_name TEXT NOT NULL,"
+             " rank INTEGER NOT NULL,"
+             " founded_at INTEGER NOT NULL,"
+             " deadline INTEGER NOT NULL,"
+             " ranked_at INTEGER NOT NULL,"
+             " faction TEXT NOT NULL"
+             ") STRICT");
+        exec("CREATE INDEX IF NOT EXISTS cities_planet ON cities(planet)");
         // Its decor and the items kept in its containers (docs/HOUSING.md, Part 2).
         exec("CREATE TABLE IF NOT EXISTS structure_items ("
              " id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -1671,6 +1689,81 @@ void SqliteCharacterStore::save_structure(const StructureRecord& record) {
         exec("ROLLBACK");
         throw;
     }
+}
+
+namespace {
+
+constexpr const char* city_columns =
+    "id, planet, name, hall, x, y, z, mayor, mayor_name, rank, founded_at, deadline, ranked_at, faction";
+
+// Binds a city's columns after its id, from `first`.
+void bind_city(sqlite3_stmt* st, int first, const City& c) {
+    bind_text(st, first, c.planet);
+    bind_text(st, first + 1, c.name);
+    sqlite3_bind_int64(st, first + 2, sqlite3_int64(c.hall));
+    sqlite3_bind_double(st, first + 3, c.center.x);
+    sqlite3_bind_double(st, first + 4, c.center.y);
+    sqlite3_bind_double(st, first + 5, c.center.z);
+    sqlite3_bind_int64(st, first + 6, sqlite3_int64(c.mayor));
+    bind_text(st, first + 7, c.mayor_name);
+    sqlite3_bind_int64(st, first + 8, c.rank);
+    sqlite3_bind_int64(st, first + 9, c.founded_at);
+    sqlite3_bind_int64(st, first + 10, c.deadline);
+    sqlite3_bind_int64(st, first + 11, c.ranked_at);
+    bind_text(st, first + 12, c.faction);
+}
+
+} // namespace
+
+std::vector<City> SqliteCharacterStore::list_cities(const std::string& planet) {
+    Statement q{prepare(db_, (std::string("SELECT ") + city_columns + " FROM cities WHERE planet = ? ORDER BY id").c_str())};
+    bind_text(q.st, 1, planet);
+    std::vector<City> out;
+    int rc;
+    while ((rc = sqlite3_step(q.st)) == SQLITE_ROW) {
+        City c;
+        c.id = PersistentId(sqlite3_column_int64(q.st, 0));
+        c.planet = text_column(q.st, 1);
+        c.name = text_column(q.st, 2);
+        c.hall = PersistentId(sqlite3_column_int64(q.st, 3));
+        c.center = {sqlite3_column_double(q.st, 4), sqlite3_column_double(q.st, 5), sqlite3_column_double(q.st, 6)};
+        c.mayor = PersistentId(sqlite3_column_int64(q.st, 7));
+        c.mayor_name = text_column(q.st, 8);
+        c.rank = int(sqlite3_column_int64(q.st, 9));
+        c.founded_at = sqlite3_column_int64(q.st, 10);
+        c.deadline = sqlite3_column_int64(q.st, 11);
+        c.ranked_at = sqlite3_column_int64(q.st, 12);
+        c.faction = text_column(q.st, 13);
+        out.push_back(std::move(c));
+    }
+    if (rc != SQLITE_DONE) fail(db_, "list cities");
+    return out;
+}
+
+City SqliteCharacterStore::create_city(const City& city) {
+    Statement st{prepare(db_, "INSERT INTO cities (planet, name, hall, x, y, z, mayor, mayor_name, rank, founded_at, "
+                              "deadline, ranked_at, faction) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
+    bind_city(st.st, 1, city);
+    if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "create city");
+    City saved = city;
+    saved.id = PersistentId(sqlite3_last_insert_rowid(db_));
+    return saved;
+}
+
+void SqliteCharacterStore::save_city(const City& city) {
+    Statement st{prepare(db_, "UPDATE cities SET planet = ?, name = ?, hall = ?, x = ?, y = ?, z = ?, mayor = ?, "
+                              "mayor_name = ?, rank = ?, founded_at = ?, deadline = ?, ranked_at = ?, faction = ? "
+                              "WHERE id = ?")};
+    bind_city(st.st, 1, city);
+    sqlite3_bind_int64(st.st, 14, sqlite3_int64(city.id));
+    if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "save city");
+}
+
+bool SqliteCharacterStore::remove_city(PersistentId id) {
+    Statement st{prepare(db_, "DELETE FROM cities WHERE id = ?")};
+    sqlite3_bind_int64(st.st, 1, sqlite3_int64(id));
+    if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "remove city");
+    return sqlite3_changes(db_) > 0;
 }
 
 bool SqliteCharacterStore::remove_structure(PersistentId id) {

@@ -1,6 +1,7 @@
 """Writes game/items/deeds.ini: a deed item for every player structure type
 in game/structures/structures.ini that a character places (docs/HOUSING.md,
-Deeds and placement). Civic types are left out: a city puts those up (H8).
+Deeds and placement). Of the civic types, city halls only (a Politician's,
+founding a city: H8a); the rest come with H8b.
 
 Run from the repo root after structures.ini changes:
 
@@ -52,9 +53,9 @@ def main():
         "; don't edit by hand. Read with the item catalog (swg_catalog.ini's",
         "; [include]). Each [item] is a deed (Kind = deed): used, its owner places",
         "; the structure it names (Deed) on open ground, taking its lots of their 10.",
-        "; Redeeding a standing structure gives the deed back. Civic deeds come with",
-        "; player cities (H8). Architects craft deeds from H6; until then admins",
-        "; hand them out (/deed).",
+        "; Redeeding a standing structure gives the deed back. Of the civic deeds,",
+        "; city halls only (H8a: a Politician founds a city); the rest come with H8b.",
+        "; Architects craft them; admins hand them out too (/deed).",
         "",
     ]
     count = 0
@@ -62,6 +63,21 @@ def main():
         if s["__name__"] != "structure":
             continue
         kind = s.get("Kind", "house")
+        if kind == "civic" and s.get("Function") == "city_hall":
+            name = s.get("Name", s["Id"])
+            out += [
+                "[item]",
+                f"Id = deed_{s['Id']}",
+                f"Name = Deed: {name}",
+                f"Description = The deed to a city hall ({name}): a Politician places it on open ground at "
+                "least 1 km past any town, and founds a city round it. It takes none of your lots.",
+                "Kind = deed",
+                f"Deed = {s['Id']}",
+                "SellValue = 250",
+                "",
+            ]
+            count += 1
+            continue
         if kind not in KIND_WORD:
             continue
         lots = int(float(s.get("Lots", "1")))

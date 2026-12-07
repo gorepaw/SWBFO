@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 105;
+inline constexpr uint16_t protocol_version = 106;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -1100,6 +1100,8 @@ struct StructureRequest {
         factory_load = 22,    // the owner: their Recipe Preset `text`, `amount` crafts; its materials from their vault
         factory_fill = 23,    // owner and admins: materials for the rest of its run from our vault
         factory_unload = 24,  // the owner: its run cleared, its input hopper back into their vault
+        // H8, cities (docs/HOUSING.md, Part 6).
+        city_rename = 25,     // its city's mayor, at its city hall: `text` the city's new name
     };
     uint64_t structure = 0;
     uint8_t action = info;
@@ -1183,6 +1185,25 @@ struct StructureDetail {
     };
     std::vector<Output> output;     // its output hopper (collectors only), at most max_factory_outputs
     uint16_t output_capacity = 0;
+    // H8: the city it stands in ("": none), and a city hall's city.
+    std::string city;
+    struct CityHall {
+        uint64_t id = 0;
+        std::string name;
+        std::string mayor;
+        bool is_mayor = false;     // the asker
+        uint8_t rank = 0;          // 0: founding (its first citizens not yet come)
+        std::string rank_name;
+        uint16_t citizens = 0;
+        uint16_t next_citizens = 0;  // the next rank's (or the first's, founding; 0 at the top)
+        float radius = 0;            // its limits, meters
+        uint32_t deadline_in = 0;    // founding: seconds left to gain its first citizens
+        uint32_t update_in = 0;      // seconds to its next rank update
+        std::vector<std::string> citizen_names;  // at most max_city_citizen_names
+        friend bool operator==(const CityHall&, const CityHall&) = default;
+    };
+    bool is_city_hall = false;
+    CityHall city_hall;
 
     friend bool operator==(const StructureDetail&, const StructureDetail&) = default;
 };
@@ -1190,6 +1211,7 @@ inline constexpr size_t max_hopper_entries = 32;
 inline constexpr size_t max_structure_choices = 8;
 inline constexpr size_t max_factory_outputs = 16;
 inline constexpr size_t max_factory_modules = 4;
+inline constexpr size_t max_city_citizen_names = 100;
 
 // Server -> client: a StructureRequest's answer: what was done (or why not),
 // and the structures it's about (one, or all ours for `mine`).

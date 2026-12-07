@@ -3,7 +3,9 @@
 # repairs), and for its owner and admins its door lists, its sign, paying
 # in, and for its owner its admins, home, handing over and redeeding. An
 # installation's (H5) adds what it harvests, its hopper and power
-# (ui/installation_panel.gd) and its Hopper list ("Collectors").
+# (ui/installation_panel.gd) and its Hopper list ("Collectors"). A city
+# hall's (H8a) opens on its City page: the city's rank, citizens, limits and
+# what's next, for anyone, and its name for the mayor to give.
 #
 #   screen.open_structure(client, id, sign)   # at one of its doors
 #   screen.step(client, delta)                # each frame while open: its answers, a fresh look every 2 s
@@ -32,13 +34,14 @@ const PAY := 13
 const REDEED := 14
 const HOPPER_ADD := 20
 const HOPPER_REMOVE := 21
+const CITY_RENAME := 25
 
 const REFRESH_SECONDS := 2.0
 const ROWS := 8
 const LISTS := ["entry", "bans", "admins"]
 const INSTALLATION_TABS := ["harvest", "hopper", "hoppers", "admins"]
 const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "harvest": "Harvest",
-		"hopper": "Hopper", "hoppers": "Collectors"}
+		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City"}
 const LIST_ADD := {"entry": ENTRY_ADD, "bans": BAN_ADD, "admins": ADMIN_ADD, "hoppers": HOPPER_ADD}
 const LIST_REMOVE := {"entry": ENTRY_REMOVE, "bans": BAN_REMOVE, "admins": ADMIN_REMOVE, "hoppers": HOPPER_REMOVE}
 const FACTORY_TITLES := {"harvest": "Run", "hopper": "Output"}  # (a factory's pages, H7)
@@ -57,8 +60,9 @@ var _list := "entry"
 var _scroll := 0
 var _since := 0.0
 var _edit: LineEdit           # a name being typed: for _editing
-var _editing := ""            # "rename", "transfer", or a list's name ("entry", ...)
+var _editing := ""            # "rename", "transfer", "city_rename", or a list's name ("entry", ...)
 var _confirm_redeed := false  # the first press asks; the second does it
+var _city_opened := false     # a city hall's City page shown first, once
 var _panel := InstallationPanel.new()
 
 
@@ -83,6 +87,7 @@ func open_structure(client: Object, id: int, sign: String) -> void:
 	_list = "entry"
 	_scroll = 0
 	_confirm_redeed = false
+	_city_opened = false
 	_stop_editing()
 	visible = true
 	_ask(INFO)
@@ -119,6 +124,9 @@ func step(client: Object, delta: float) -> void:
 				found = true
 				if bool(s.get("installation", false)) and not _list in INSTALLATION_TABS:
 					_list = "harvest" if bool(s.get("can_manage", false)) else "hopper"
+				if bool(s.get("is_city_hall", false)) and not _city_opened:
+					_city_opened = true
+					_list = "civic"
 		if not found and bool(reply.get("ok", false)) and not detail.is_empty():
 			detail = {}  # redeeded (or given up): nothing left to show
 			_sign = ""
@@ -158,6 +166,9 @@ func _on_submitted(value: String) -> void:
 	match what:
 		"rename":
 			_ask(RENAME, cleaned)
+		"city_rename":
+			if cleaned != "":
+				_ask(CITY_RENAME, cleaned)
 		"transfer":
 			if cleaned != "":
 				_ask(TRANSFER, cleaned)
@@ -217,6 +228,8 @@ func _paint() -> void:
 		facts.append("Open to everyone" if bool(detail["is_public"]) else "Private")
 	if bool(detail["residence"]):
 		facts.append("%s's home" % str(detail["owner"]))
+	if str(detail.get("city", "")) != "" and not bool(detail.get("is_city_hall", false)):
+		facts.append("In %s" % str(detail["city"]))
 	if owner:
 		facts.append("Your lots: %d of %d" % [lots_used, lots])
 	text("gamefont_small", "   ".join(facts), Vector2(left_x, y), "Left", DIM)
@@ -289,6 +302,10 @@ func _paint() -> void:
 	# Its lists, on the right: who comes in, who's kept out, who manages it;
 	# an installation's harvest, hopper and collectors.
 	var installation := bool(detail.get("installation", false))
+	var hall := bool(detail.get("is_city_hall", false))
+	if hall and not manage:
+		var vx := box.position.x + box.size.x * 0.5 + 20 * u
+		_paint_city(Rect2(vx, box.position.y + 74 * u, box.end.x - 20 * u - vx, box.end.y - 124 * u - box.position.y))
 	if installation and not manage and bool(detail.get("can_collect", false)):
 		var cx := box.position.x + box.size.x * 0.5 + 20 * u
 		_panel.paint(self, Rect2(cx, box.position.y + 74 * u, box.end.x - 20 * u - cx, 320 * u), detail, "hopper", true, _client)
@@ -296,7 +313,7 @@ func _paint() -> void:
 		var right_x := box.position.x + box.size.x * 0.5 + 20 * u
 		var right_w := box.end.x - 20 * u - right_x
 		var ly := box.position.y + 74 * u
-		var tabs: Array = INSTALLATION_TABS if installation else LISTS
+		var tabs: Array = INSTALLATION_TABS if installation else (["civic"] + LISTS if hall else LISTS)
 		var tw := (right_w - 6 * u * (tabs.size() - 1)) / float(tabs.size())
 		for i in tabs.size():
 			var l: String = tabs[i]
@@ -307,6 +324,11 @@ func _paint() -> void:
 				label = "%s (%d)" % [label, (detail.get(l, []) as Array).size()]
 			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), label, "list:" + l, _list == l)
 		ly += 34 * u
+		if _list == "civic":
+			_paint_city(Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly))
+			if feedback != "":
+				feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 22 * u), "Center", ACCENT, box.size.x - 24 * u)
+			return
 		if _list == "harvest" or _list == "hopper":
 			_panel.paint(self, Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly), detail, _list, true, _client)
 			if feedback != "":
@@ -341,6 +363,50 @@ func _paint() -> void:
 		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 22 * u), "Center", ACCENT, box.size.x - 24 * u)
 
 
+# A city hall's city (docs/HOUSING.md, Part 6): its rank, citizens, limits,
+# what's next, and the mayor's Rename.
+func _paint_city(rect: Rect2) -> void:
+	var c: Dictionary = detail.get("city_hall", {})
+	if c.is_empty():
+		return
+	var x := rect.position.x
+	var y := rect.position.y
+	var w := rect.size.x
+	text("gamefont_medium", fit_text("gamefont_medium", str(c["name"]), w), Vector2(x, y), "Left", ACCENT)
+	y += 28 * u
+	var founding := int(c["rank"]) == 0
+	var rows := [["Rank", str(c["rank_name"])], ["Mayor", str(c["mayor"])]]
+	if founding:
+		rows.append(["Citizens", "%d of %d needed" % [int(c["citizens"]), int(c["next_citizens"])]])
+		rows.append(["Time left", InstallationPanel.duration(int(c["deadline_in"]))])
+	else:
+		var next := int(c["next_citizens"])
+		rows.append(["Citizens", "%d%s" % [int(c["citizens"]), "   (%d for the next rank)" % next if next > 0 else ""]])
+		rows.append(["Next update", "in " + InstallationPanel.duration(int(c["update_in"]))])
+	rows.append(["Limits", "%d m round its hall" % int(c["radius"])])
+	for row: Array in rows:
+		text("gamefont_small", str(row[0]), Vector2(x, y), "Left", DIM)
+		text("gamefont_small", fit_text("gamefont_small", str(row[1]), w - 120 * u), Vector2(x + 120 * u, y), "Left", TEXT)
+		y += 22 * u
+	y += 30 * u  # (feedback_text's lines centre on y)
+	var hint := "Its first citizens found it: characters who make a house within its limits their home." if founding \
+			else "A citizen lives in a house within its limits. Its rank moves one step a week, as its citizens allow."
+	feedback_text("gamefont_tiny", hint, Vector2(x + w * 0.5, y), "Center", DIM, w)
+	y += 44 * u
+	var names: Array = Array(c.get("citizen_names", []))
+	if not names.is_empty():
+		var shown := ", ".join(names.slice(0, 12))
+		if names.size() > 12:
+			shown += ", and %d more" % (names.size() - 12)
+		feedback_text("gamefont_tiny", "Citizens: " + shown, Vector2(x + w * 0.5, y), "Center", TEXT, w)
+		y += 40 * u
+	if bool(c.get("is_mayor", false)):
+		button(Rect2(x, y, 130 * u, 26 * u), "Name the city", "city_rename", _editing == "city_rename")
+		if _editing == "city_rename":
+			_edit.position = Vector2(x + 136 * u, y)
+			_edit.size = Vector2(w - 136 * u, 26 * u)
+
+
 func _on_click(id: String, _at: Vector2) -> void:
 	if id != "redeed":
 		_confirm_redeed = false
@@ -360,6 +426,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_start_editing("rename", "Its sign (blank: its kind), then Enter", str(detail.get("name", "")))
 	elif id == "residence":
 		_ask(RESIDENCE)
+	elif id == "city_rename":
+		_start_editing("city_rename", "The city's name, then Enter", str((detail.get("city_hall", {}) as Dictionary).get("name", "")))
 	elif id == "transfer":
 		_start_editing("transfer", "Give it to (a player's name), then Enter")
 	elif id == "redeed":

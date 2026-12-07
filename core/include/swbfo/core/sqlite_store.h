@@ -67,6 +67,10 @@ public:
     StructureItem add_structure_item(const StructureItem& item) override;
     void save_structure_item(const StructureItem& item) override;
     bool remove_structure_item(PersistentId id) override;
+    std::vector<City> list_cities(const std::string& planet) override;
+    City create_city(const City& city) override;
+    void save_city(const City& city) override;
+    bool remove_city(PersistentId id) override;
 
     // The schema version this build writes (PRAGMA user_version).
     // 11: profession experience times 8, for the 8x curve (2026-11-28):

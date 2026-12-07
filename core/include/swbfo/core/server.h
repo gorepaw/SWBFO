@@ -34,6 +34,7 @@
 #include "swbfo/core/species.h"
 #include "swbfo/core/specialist.h"
 #include "swbfo/core/spatial.h"
+#include "swbfo/core/cities.h"
 #include "swbfo/core/structures.h"
 #include "swbfo/core/world.h"
 
@@ -457,6 +458,18 @@ public:
     // store's StructureStore, config planet).
     void set_structure_book(std::shared_ptr<const StructureBook> book);
     const std::shared_ptr<const StructureBook>& structure_book() const { return config_.structures; }
+    // Player cities (docs/HOUSING.md, Part 6; server_cities.cpp): this
+    // planet's, brought back with its structures (set_structure_book), under
+    // game/structures/cities.ini's rules (its defaults until they're set).
+    void set_city_rules(std::shared_ptr<const CityRules> rules);
+    const CityRules& city_rules() const { return *city_rules_; }
+    const std::vector<City>& cities() const { return cities_; }
+    // The city whose limits hold a point (the nearest hall's, if two
+    // meet), or nullptr.
+    const City* city_at(Vec3 at) const;
+    // Its citizens: the owners of houses and guild halls standing within
+    // its limits who declared one their residence (names, sorted).
+    std::vector<std::string> city_citizens(const City& city) const;
     const std::vector<PlacedStructure>& structures() const { return structures_; }
     // Where players may not put a structure near, besides the towns
     // (set_towns) and travel points (set_vendors): lairs, camps (the hub's).
@@ -1485,6 +1498,30 @@ private:
     bool empty_output_to_owner(PlacedStructure& structure);
     // Whether a client stands by a structure (its ground, within `reach`), on this planet.
     bool near_structure(const Client& client, const PlacedStructure& s, double reach) const;
+    // Cities (H8a, server_cities.cpp): brought back from the store; the one
+    // a city hall founded; why a client can't found one where they would put
+    // its hall ("" if they can); founding one with a hall just placed;
+    // deadlines and weekly ranks (each sweep, and when someone moves home);
+    // a city's end with its hall (pack_up); a detail's city part; the
+    // mayor's rename; experience for a character wherever they are (saved
+    // to the store if they're offline).
+    void load_cities();
+    City* city_of_hall(uint64_t hall);
+    const City* city_of_hall(uint64_t hall) const;
+    std::string city_founding_problem(const Client& client, const Placement& placement);
+    void found_city(Client& client, const PlacedStructure& hall);
+    // (`pack`: a missed deadline packs its hall up; not mid-request.)
+    void update_cities(int64_t now, bool pack = true);
+    void save_city(const City& city);
+    void dissolve_city(uint64_t hall, const std::string& why);
+    void city_detail(net::StructureDetail& detail, const PlacedStructure& structure, const Client& client) const;
+    std::string city_rename(const Client& client, const PlacedStructure& hall, const std::string& text,
+                            std::string& message);
+    void tell_character(uint64_t character, const std::string& text);
+    void earn_xp_anywhere(uint64_t character, const std::string& profession, int64_t xp);
+    std::shared_ptr<const CityRules> city_rules_ = std::make_shared<CityRules>();
+    std::vector<City> cities_;
+    uint64_t next_city_id_ = 1;  // with no store
     int64_t structures_swept_at_ = 0;  // unix seconds (0: at the first update)
     uint32_t structure_reply_serial_ = 0;
     std::vector<PlacedStructure> structures_;

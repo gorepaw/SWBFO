@@ -56,6 +56,7 @@ void GameServer::set_structure_book(std::shared_ptr<const StructureBook> book) {
         structures_changed();
     }
     load_decor();
+    load_cities();
 }
 
 std::vector<PlacementKeepout> GameServer::placement_keepouts() const {
@@ -179,7 +180,9 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
     const int type = book.index_of(def->deed);
     if (type < 0) return "that deed's structure isn't known here";
     const StructureType& t = book.types()[size_t(type)];
-    if (t.kind == StructureKind::civic) return "a city puts that up";
+    // A city hall founds a city (H8a); the other civic buildings come with H8b.
+    const bool hall = t.kind == StructureKind::civic && t.function == "city_hall";
+    if (t.kind == StructureKind::civic && !hall) return "a city puts that up";
     if (client.life != Life::alive) return "not while you're down";
     const Vec3 me = client.state.position;
     if (std::hypot(at.x - me.x, at.z - me.z) > place_reach) return "too far from you";
@@ -192,6 +195,9 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
     if (std::string why = check_placement(book, t, placement, world_, structures_, placement_keepouts());
         !why.empty()) {
         return why;
+    }
+    if (hall) {
+        if (std::string why = city_founding_problem(client, placement); !why.empty()) return why;
     }
     if (check_only) return {};
 
@@ -232,6 +238,7 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
                     placement.position.x, placement.position.y, placement.position.z));
     notify(client.entity, std::format("Your {} is going up: {} lot{} of your {} used", t.name, used + t.lots,
                                       used + t.lots == 1 ? "" : "s", character_lots));
+    if (hall) found_city(client, placed);
     return {};
 }
 
@@ -310,6 +317,7 @@ bool GameServer::pack_up(uint64_t id, const std::string& why) {
     structures_.erase(std::find_if(structures_.begin(), structures_.end(),
                                    [&](const PlacedStructure& s) { return s.id == id; }));
     structures_changed();
+    dissolve_city(id, why);  // (a city hall's: its city with it)
     if (owner != nullptr) {
         notify(owner->entity, std::format("Your {} was packed up ({}): its deed{} in your inventory", type_name, why,
                                           had_decor ? " and everything in it are" : " is"));
@@ -418,6 +426,7 @@ void GameServer::sweep_structures(int64_t now) {
         }
     }
     for (const auto& [id, why] : pack) pack_up(id, why);
+    update_cities(now);
     if (changed) {
         ++structures_rev_;
         for (Client& c : clients_) c.structures_sync_tick = 0;
@@ -490,6 +499,7 @@ net::StructureDetail GameServer::structure_detail(const PlacedStructure& s, cons
     }
     installation_detail(d, s, client);
     factory_detail(d, s, client);
+    city_detail(d, s, client);
     return d;
 }
 
@@ -660,6 +670,11 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         s.name = name;
         return done(name.empty() ? "Its sign shows its kind again." : "Its sign reads \"" + name + "\".");
     }
+    case A::city_rename: {
+        std::string message;
+        if (std::string why = home->city_rename(client, s, request.text, message); !why.empty()) return refuse(why);
+        return done(message);
+    }
     case A::set_public:
     case A::set_private:
         if (!admin) return refuse("Only its owner and admins may open or close it.");
@@ -715,6 +730,13 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         }
         store_->set_extra(client.character, "residence", std::to_string(s.id));
         store_->set_extra(client.character, "residence_at", std::to_string(now));
+        // Within a city's limits: its citizen now (H8a), its mayor's experience.
+        if (const City* city = city_at(s.placement.position)) {
+            const std::string name = city->name;
+            earn_xp_anywhere(city->mayor, "politician", city_citizen_xp);
+            update_cities(now, false);  // (founded, perhaps; nothing packed up under `s`)
+            return done(std::format("{} is your home: you're a citizen of {}.", sign, name));
+        }
         return done(sign + " is your home.");
     }
     case A::pay: {
@@ -866,7 +888,7 @@ void GameServer::structure_command(Client& client, const ChatCommand& command) {
     const bool deeds = command.kind == ChatCommand::Kind::deed;
     std::vector<const StructureType*> matches;
     for (const StructureType& t : book.types()) {
-        if (deeds && t.kind == StructureKind::civic) continue;
+        if (deeds && t.kind == StructureKind::civic && t.function != "city_hall") continue;
         if (t.id == word) {
             matches = {&t};
             break;

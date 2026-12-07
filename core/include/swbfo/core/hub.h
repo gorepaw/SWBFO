@@ -130,6 +130,10 @@ struct HubConfig {
     // and ../imported_assets/structures from the hub file): none if the file
     // isn't there.
     std::shared_ptr<const StructureBook> structures;
+    // Player cities' rules (Cities = game/structures/cities.ini; by default
+    // ../structures/cities.ini from the hub file): CityRules' defaults if
+    // there's no file.
+    std::shared_ptr<const CityRules> cities;
 };
 
 // Reads a hub file (see game/hubs/): its war terminals (Galaxies x z), the

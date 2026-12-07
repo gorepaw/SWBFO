@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H7 done (H4 to H7 not yet released; H5 ships with H6); H8 next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a done, not yet released; H8b next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -654,6 +654,71 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - A Merchant's vendors stocked from a factory (H9).
     - A warning at login when a run is done or waiting.
     - The numbers, with `swbfo_balance` (H10).
+- **H8 plan (2026-12-07).** Cities are built in steps, each playable and tested:
+  - **H8a: founding, citizens and ranks, and the Politician.**
+    - The Merchant trainers teach the Politician (`Profession = merchant,politician`): Pool noncombat, its licence at 1.
+    - Its specialization perks are learnable from the start but marked `Needs = city_specializations` until H8f.
+    - Rank numbers live in `game/structures/cities.ini`.
+    - City hall deeds are an Architect's (level 45, as the factory deeds).
+  - **H8b: civic structures.** The rest of the civic deeds (an Architect's), placed by the mayor within the limits and allowed by rank, each doing its job (Part 6, Civic structures). Demotion's week of warning, then the pack-up.
+  - **H8c: treasury and taxes.** Deposits, the four taxes, civic maintenance from the treasury, registration.
+  - **H8d: elections, the mayor and the militia.** Including the militia's bans from the city's services.
+  - **H8e: zoning.** Only citizens and a permit list may place structures inside the limits.
+  - **H8f: specializations.** The Politician's perks take effect.
+  - **H8g: the map.** Cities on the planetary map, and "Entering <city>" at their limits.
+- **H8a done: founding, citizens and ranks, and the Politician.**
+  - **Rules** (`cities.h`, `game/structures/cities.ini`):
+    - Galaxies' five ranks (10/20/35/55/85 citizens; 150/200/300/400/450 m). `CitizenScale` 0.3 makes them 3, 6, 11, 17 and 26.
+    - A new city has 24 hours to gain its first rank's citizens (48 for a Campaigner's). A hall stands at least 1 km past an NPC town's edge.
+    - `next_city_rank` moves a rank one step a week toward what its citizens support, never below Outpost. `in_city` tells whether a point is within its limits.
+    - Names (`city_name_problem`): 3 to 24 letters, spaces, apostrophes and hyphens, unique on the planet (case and spaces aside) and no town's.
+  - **Founding** (`server_cities.cpp`): a city hall deed is placed under the usual rules, plus:
+    - The Politician licence.
+    - Not already a mayor (any planet).
+    - At least `TownDistance` past every town.
+    - Two of the largest radius (900 m) from any other city, so their limits never meet.
+    - The hall founds the city: `City` (store table `cities`), named "<mayor>'s City" until the mayor names it.
+    - The hall takes no lots. Its upkeep is its own pool, as a house's, until H8c moves civic upkeep to the treasury.
+  - **Citizens** (`city_citizens`, worked out when asked): owners of houses and guild halls in the limits (not condemned) who declared one their residence. Where two cities' limits would meet, the nearest hall's.
+  - **The city's life:**
+    - **Founding:** declaring residence in a city checks it at once. When its first citizens come, the city stands, as an Outpost.
+    - **Missed deadline:** the hourly sweep packs the hall up (its deed back to the mayor) and the city with it.
+    - **Weekly update:** from when it stood, a rank up or down (weeks missed while the server was down count one each).
+    - **Ending:** a hall packed up or redeeded ends its city.
+  - **Mayor's experience** (Politician; paced like the rest):
+    - 50 for each citizen moving in;
+    - 250 when the city stands;
+    - 250 times the rank it grows to.
+    - When the mayor is offline, it goes to the store (`earn_xp_anywhere`).
+  - **The Politician** (`professions.ini`):
+    - Specialist category, Pool noncombat, licence at 1. The Merchant trainers teach it (all 20).
+    - Civic Planner (`civic_upkeep` 0.15, used from H8c) or Campaigner (`campaigner`: 48 hours).
+    - The eight specializations at 25 to 85 can be learned now, marked `Needs = mechanic` until H8f.
+  - **Deeds:** `make_deeds.py` writes city hall deeds (three styles). They're an Architect's `deed_civic_cityhall_*` family (level 45, 800 base experience).
+    - Blueprints sell at Honored for 12,000: Tatooine's at Mos Eisley, Naboo's at Theed, Corellia's at Coronet.
+    - `/deed` hands out city halls too.
+  - **Protocol 106:**
+    - `StructureRequest::city_rename` (25), the mayor's.
+    - `StructureDetail` gains `city` (the city it stands in) and a city hall's `CityHall`: id, name, mayor, is_mayor, rank (0 founding) and its name, citizens, the next rank's citizens, radius, time to its deadline or next update, and citizens' names (at most 100).
+  - **Client** (`structure_screen.gd`):
+    - A city hall's terminal opens on its **City** page: rank, mayor, citizens (of those needed, or for the next rank), the time left or to the next update, limits and citizens. The mayor gets Name the city.
+    - Visitors see the page beside the terminal.
+    - Any structure in a city says "In <city>".
+  - **Tests:**
+    - `city_test`:
+      - the rules from the file; the store (memory, SQLite, reopened); the wire.
+      - A session (scale 0.15):
+        - Refused: a non-Politician; a spot too near a town; a mayor's second city; a city whose limits could meet hers.
+        - Mara founds one (24-hour deadline). Renaming: refused for a bad name, a town's name and a non-mayor, then done.
+        - Three houses are built in the limits and their owners move in. The first earns her experience; the second founds the city.
+        - Vel's Campaigner city (48 hours) gains nobody and is packed up, its deed back with Vel.
+        - Weekly updates: Village, then still Village, then Outpost once a citizen redeeds.
+        - Experience earned while she's offline is saved. Her hall, condemned by weeks unpaid, is repaired and redeeded, which ends the city.
+    - `structures_test` (city hall deeds) and `profession_test` (32 professions) are updated.
+    - `city_page_test.gd`: the mayor's founding page and its rename (action 25), a visitor's Village page, and a house "In" the city.
+  - **Left for later:**
+    - The other civic structures, and demotion's consequences (H8b).
+    - What becomes of a standing city whose citizens fall below an Outpost's: it stays an Outpost for now.
 
 | Phase | Builds | Done when |
 |---|---|---|
