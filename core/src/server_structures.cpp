@@ -340,7 +340,22 @@ bool GameServer::pack_up(uint64_t id, const std::string& why) {
 
 double GameServer::maintenance_rate(const PlacedStructure& s) const {
     if (!config_.structures || s.type < 0 || s.owner == 0) return 0;
-    return structure_maintenance(config_.structures->types()[size_t(s.type)], s);
+    const StructureType& t = config_.structures->types()[size_t(s.type)];
+    double rate = structure_maintenance(t, s);
+    // In a city (H8c).
+    if (t.kind == StructureKind::civic) {
+        if (const City* city = civic_city(s)) {
+            rate *= std::max(0.0, 1.0 - civic_upkeep_bonus(*city));
+            if (city->hall == s.id && city->deadline == 0) {
+                rate += double(city_rules_->weekly_upkeep(city->rank, city->registered)) / (7 * 24);
+            }
+        }
+        return rate;
+    }
+    if (const City* in = city_at(s.placement.position); in != nullptr && in->property_tax > 0) {
+        rate *= 1.0 + in->property_tax / 100.0;
+    }
+    return rate;
 }
 
 void GameServer::update_structures() {
@@ -422,7 +437,7 @@ void GameServer::sweep_structures(int64_t now) {
     for (PlacedStructure& s : structures_) {
         if (s.owner == 0) continue;
         const StructureState was = s.state;
-        if (accrue_upkeep(s, maintenance_rate(s), now)) {
+        if (accrue(s, now)) {
             save_structure(s);
             changed = changed || s.state != was;
             if (s.state == StructureState::condemned && was != StructureState::condemned) {
@@ -439,6 +454,7 @@ void GameServer::sweep_structures(int64_t now) {
     }
     for (const auto& [id, why] : pack) pack_up(id, why);
     update_cities(now);
+    award_upkeep_xp();
     if (changed) {
         ++structures_rev_;
         for (Client& c : clients_) c.structures_sync_tick = 0;
@@ -687,6 +703,13 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         if (std::string why = home->city_rename(client, s, request.text, message); !why.empty()) return refuse(why);
         return done(message);
     }
+    case A::city_deposit:
+    case A::city_tax:
+    case A::city_register: {
+        std::string message;
+        if (std::string why = home->city_treasury_request(client, s, request, message); !why.empty()) return refuse(why);
+        return done(message);
+    }
     case A::set_public:
     case A::set_private:
         if (!admin) return refuse("Only its owner and admins may open or close it.");
@@ -757,7 +780,7 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
         if (!admin) return refuse("Only its owner and admins pay into it.");
         const int64_t amount = std::min(request.amount, client.credits);
         if (amount <= 0) return refuse(client.credits <= 0 ? "You have no credits." : "Pay how much?");
-        accrue_upkeep(s, home->maintenance_rate(s), unix_now());  // (up to now first; installations were)
+        home->accrue(s, unix_now());  // (up to now first; installations were)
         const int64_t room = int64_t(max_structure_pool - s.pool + repair_cost(maintenance_rate(s), s.condition));
         const int64_t paid = std::min(amount, std::max<int64_t>(0, room));
         if (paid <= 0) return refuse("Its pool is full.");
@@ -783,7 +806,7 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
             return refuse("Collect its output and unload it first.");
         }
         if (hopper_total(s.installation) >= 1.0) return refuse("Collect what's in its hopper first.");
-        accrue_upkeep(s, maintenance_rate(s), unix_now());
+        home->accrue(s, unix_now());
         const uint64_t id = s.id;
         if (!pack_up(id, "redeeded")) return refuse("It couldn't be packed up.");
         answer(true, sign + " is a deed again, in your inventory; its pool is back in your credits.");

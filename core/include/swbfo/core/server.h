@@ -1468,7 +1468,14 @@ private:
     void handle_structure_request(Client& client, const net::StructureRequest& request);
     net::StructureDetail structure_detail(const PlacedStructure& structure, const std::string& planet,
                                           const Client& client) const;
+    // Credits an hour it draws: its type's at its grade and marks; in a city
+    // (H8c), a home's with the city's property tax on top, a civic one's less
+    // its mayor's Civic Planner, and a city hall's with its city's own upkeep.
     double maintenance_rate(const PlacedStructure& structure) const;
+    // Its upkeep drawn to `now` (accrue_upkeep): a civic building's pool
+    // topped up from its city's treasury first, and repaired from it after;
+    // a home's property tax into its city's treasury.
+    bool accrue(PlacedStructure& structure, int64_t now);
     // Hourly: maintenance drawn, condition lost, the condemned and the
     // inactive's structures packed up.
     void sweep_structures(int64_t now);
@@ -1534,6 +1541,24 @@ private:
     std::string civic_placement_problem(const Client& client, const StructureType& type, const Placement& placement);
     std::vector<const PlacedStructure*> civic_buildings(const City& city) const;
     void refresh_city_services();
+    // H8c: a city by id; its mayor's Civic Planner (civic_upkeep); its
+    // citizens' ids and names; a week's income tax from each; what its
+    // maintenance costs a week; a treasury action at its hall (deposit, a
+    // tax, registration: why not, or ""); the mayor's experience for the
+    // treasury spent on upkeep (each sweep).
+    City* city_by_id(uint64_t id);
+    double civic_upkeep_bonus(const City& city) const;
+    std::vector<std::pair<uint64_t, std::string>> city_citizen_list(const City& city) const;
+    void collect_income_tax(City& city);
+    int64_t city_weekly_upkeep(const City& city) const;
+    std::string city_treasury_request(Client& client, const PlacedStructure& hall, const net::StructureRequest& request,
+                                      std::string& message);
+    void award_upkeep_xp();
+    // A city's sales tax on a price paid at a vendor where `at` stands (0
+    // outside cities), and credits into the treasury of the city at `at`.
+    int64_t sales_tax_on(Vec3 at, int64_t price) const;
+    void city_income(Vec3 at, int64_t credits);
+    std::map<uint64_t, double> city_upkeep_spent_;  // city id -> treasury credits spent, not yet experience
     // Its mayor's experience for one just put up (the first of its kind in
     // their city, or garden beyond those it had: not for putting one up again).
     void civic_placed(Client& client, const PlacedStructure& building);

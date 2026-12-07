@@ -320,16 +320,245 @@ const City* GameServer::city_at(Vec3 at) const {
 
 std::vector<std::string> GameServer::city_citizens(const City& city) const {
     std::set<std::string> names;
-    if (store_ == nullptr || !config_.structures) return {};
+    for (const auto& [id, name] : city_citizen_list(city)) names.insert(name);
+    return {names.begin(), names.end()};
+}
+
+std::vector<std::pair<uint64_t, std::string>> GameServer::city_citizen_list(const City& city) const {
+    std::vector<std::pair<uint64_t, std::string>> out;
+    if (store_ == nullptr || !config_.structures) return out;
     for (const PlacedStructure& s : structures_) {
         if (s.owner == 0 || s.state == StructureState::condemned) continue;
         if (!lives_in(config_.structures->types()[size_t(s.type)].kind)) continue;
         if (!in_city(*city_rules_, city, s.placement.position)) continue;
         // (A citizen of the nearest city, where two meet.)
         if (const City* home = city_at(s.placement.position); home != nullptr && home->id != city.id) continue;
-        if (store_->get_extra(s.owner, "residence") == std::to_string(s.id)) names.insert(s.owner_name);
+        if (store_->get_extra(s.owner, "residence") != std::to_string(s.id)) continue;
+        if (std::none_of(out.begin(), out.end(), [&](const auto& c) { return c.first == s.owner; })) {
+            out.emplace_back(s.owner, s.owner_name);
+        }
     }
-    return {names.begin(), names.end()};
+    return out;
+}
+
+City* GameServer::city_by_id(uint64_t id) {
+    for (City& c : cities_) {
+        if (c.id == id) return &c;
+    }
+    return nullptr;
+}
+
+double GameServer::civic_upkeep_bonus(const City& city) const {
+    if (config_.professions == nullptr || city.mayor == 0) return 0;
+    for (GameServer* g : const_cast<GameServer*>(this)->all_servers()) {
+        for (const Client& c : g->clients_) {
+            if (c.character == city.mayor) {
+                return perk_bonus(*config_.professions, c.professions, "politician", "civic_upkeep");
+            }
+        }
+    }
+    // Away: their perks as saved.
+    if (store_ == nullptr) return 0;
+    std::vector<std::string> perks;
+    std::string item;
+    for (const char ch : store_->get_extra(city.mayor, "perks:politician") + ",") {
+        if (ch == ',') {
+            if (!item.empty()) perks.push_back(std::move(item));
+            item.clear();
+        } else {
+            item += ch;
+        }
+    }
+    return perk_bonus(*config_.professions, std::span<const std::string>(perks), "civic_upkeep");
+}
+
+bool GameServer::accrue(PlacedStructure& s, int64_t now) {
+    const double rate = maintenance_rate(s);
+    if (!config_.structures || s.owner == 0 || s.type < 0) return accrue_upkeep(s, rate, now);
+    const StructureType& t = config_.structures->types()[size_t(s.type)];
+    City* paying = nullptr;  // a civic building's city: its treasury pays
+    City* taxing = nullptr;  // a home's city, with a property tax
+    if (t.kind == StructureKind::civic) {
+        if (const City* c = civic_city(s)) paying = city_by_id(c->id);
+    } else if (const City* in = city_at(s.placement.position); in != nullptr && in->property_tax > 0) {
+        taxing = city_by_id(in->id);
+    }
+    bool treasury_changed = false;
+    if (paying != nullptr && s.state != StructureState::building && now > s.accrued_at && rate > 0) {
+        const double due = rate * double(now - s.accrued_at) / 3600.0;
+        const double take = std::min(std::max(0.0, due - s.pool), paying->treasury);
+        if (take > 0) {
+            s.pool += take;
+            paying->treasury -= take;
+            city_upkeep_spent_[paying->id] += take;
+            treasury_changed = true;
+        }
+    }
+    const double before = s.pool;
+    bool changed = accrue_upkeep(s, rate, now);
+    if (taxing != nullptr && before > s.pool) {
+        const double share = (before - s.pool) * taxing->property_tax / (100.0 + taxing->property_tax);
+        taxing->treasury = std::min(max_city_treasury, taxing->treasury + share);
+        treasury_changed = true;
+    }
+    // A civic building run down is repaired from the treasury when it can be.
+    if (paying != nullptr && s.condition < 1 && paying->treasury >= 1 && s.state != StructureState::building) {
+        const double spend = std::min(repair_cost(rate, s.condition), paying->treasury);
+        if (spend > 0) {
+            pay_upkeep(s, rate, spend);
+            paying->treasury -= spend;
+            city_upkeep_spent_[paying->id] += spend;
+            treasury_changed = changed = true;
+        }
+    }
+    if (treasury_changed) save_city(paying != nullptr ? *paying : *taxing);
+    return changed;
+}
+
+void GameServer::award_upkeep_xp() {
+    for (auto& [id, spent] : city_upkeep_spent_) {
+        const City* city = city_by_id(id);
+        if (city == nullptr || spent < city_upkeep_xp_credits) continue;
+        const int64_t xp = int64_t(spent / city_upkeep_xp_credits);
+        spent -= double(xp) * city_upkeep_xp_credits;
+        earn_xp_anywhere(city->mayor, "politician", xp);
+    }
+    std::erase_if(city_upkeep_spent_, [&](const auto& e) { return city_by_id(e.first) == nullptr; });
+}
+
+void GameServer::collect_income_tax(City& city) {
+    if (city.income_tax <= 0 || store_ == nullptr) return;
+    double collected = 0;
+    for (const auto& [id, name] : city_citizen_list(city)) {
+        const auto pay = [&](int64_t credits) { return std::min<int64_t>(city.income_tax, std::max<int64_t>(0, credits)); };
+        int64_t paid = 0;
+        bool online = false;
+        for (GameServer* g : all_servers()) {
+            for (Client& c : g->clients_) {
+                if (c.character != id) continue;
+                online = true;
+                paid = pay(c.credits);
+                c.credits -= paid;
+                store_->update_economy(c.character, c.credits, c.faction_points, c.experience, int(c.loadout));
+                c.last_sync_tick = 0;
+                g->notify(c.entity, std::format("{} Cr income tax to {}", paid, city.name));
+            }
+        }
+        if (!online) {
+            try {
+                if (const auto record = store_->find(id)) {
+                    paid = pay(record->credits);
+                    if (paid > 0) {
+                        store_->update_economy(id, record->credits - paid, record->faction_points, record->experience,
+                                               record->active_loadout);
+                    }
+                }
+            } catch (const std::exception& error) {
+                say(std::format("income tax error for {}: {}", name, error.what()));
+            }
+        }
+        collected += double(paid);
+    }
+    city.treasury = std::min(max_city_treasury, city.treasury + collected);
+    if (collected > 0) say(std::format("city {} ({}) collected {:.0f} Cr income tax", city.id, city.name, collected));
+}
+
+int64_t GameServer::sales_tax_on(Vec3 at, int64_t price) const {
+    const City* city = city_at(at);
+    if (city == nullptr || city->sales_tax <= 0 || price <= 0) return 0;
+    return int64_t(std::ceil(double(price) * city->sales_tax / 100.0));
+}
+
+void GameServer::city_income(Vec3 at, int64_t credits) {
+    const City* in = city_at(at);
+    if (in == nullptr || credits <= 0) return;
+    City* city = city_by_id(in->id);
+    city->treasury = std::min(max_city_treasury, city->treasury + double(credits));
+    save_city(*city);
+}
+
+int64_t GameServer::city_weekly_upkeep(const City& city) const {
+    double hourly = 0;
+    if (const PlacedStructure* hall = [&]() -> const PlacedStructure* {
+            for (const PlacedStructure& s : structures_) {
+                if (s.id == city.hall) return &s;
+            }
+            return nullptr;
+        }()) {
+        hourly += maintenance_rate(*hall);
+    }
+    for (const PlacedStructure* b : civic_buildings(city)) hourly += maintenance_rate(*b);
+    return int64_t(std::llround(hourly * 7 * 24));
+}
+
+std::string GameServer::city_treasury_request(Client& client, const PlacedStructure& hall,
+                                              const net::StructureRequest& request, std::string& message) {
+    using A = net::StructureRequest;
+    City* city = city_of_hall(hall.id);
+    if (city == nullptr) return "It isn't a city hall.";
+    const CityRules& rules = *city_rules_;
+    if (request.action == A::city_deposit) {
+        // Anyone's credits into it.
+        const int64_t room = int64_t(max_city_treasury - city->treasury);
+        const int64_t amount = std::min({request.amount, client.credits, room});
+        if (amount <= 0) return client.credits <= 0 ? "You have no credits." : room <= 0 ? "Its treasury is full." : "Deposit how much?";
+        client.credits -= amount;
+        if (store_ != nullptr) {
+            store_->update_economy(client.character, client.credits, client.faction_points, client.experience,
+                                   int(client.loadout));
+        }
+        client.last_sync_tick = 0;
+        city->treasury += double(amount);
+        save_city(*city);
+        say(std::format("{} deposited {} Cr into {}'s treasury", client.name, amount, city->name));
+        message = std::format("{} credits into {}'s treasury.", amount, city->name);
+        return {};
+    }
+    if (city->mayor != client.character) return "Only its mayor does that.";
+    if (request.action == A::city_register) {
+        if (city->deadline != 0) return std::format("{} must stand first.", city->name);
+        city->registered = request.amount != 0;
+        save_city(*city);
+        message = city->registered
+                      ? std::format("{} is registered: it'll show on the planetary map; {} Cr a week more upkeep.",
+                                    city->name, rules.registered_upkeep)
+                      : std::format("{} is no longer registered.", city->name);
+        return {};
+    }
+    // A tax.
+    const std::string tax = request.text;
+    const int most = rules.max_tax(tax);
+    if (most < 0) return "No such tax.";
+    if (request.amount < 0 || request.amount > most) {
+        return std::format("Its {} {} is 0 to {}{}.", tax, tax == "travel" ? "fee" : "tax", most,
+                           tax == "property" || tax == "sales" ? "%" : " credits");
+    }
+    const int value = int(request.amount);
+    if (tax == "property") {
+        // (What its homes owe under the old rate first.)
+        const int64_t now = unix_now();
+        for (PlacedStructure& s : structures_) {
+            if (s.owner == 0 || config_.structures->types()[size_t(s.type)].kind == StructureKind::civic) continue;
+            if (const City* in = city_at(s.placement.position); in != nullptr && in->id == city->id && accrue(s, now)) {
+                save_structure(s);
+            }
+        }
+        city = city_of_hall(hall.id);
+        city->property_tax = value;
+    } else if (tax == "income") {
+        city->income_tax = value;
+    } else if (tax == "sales") {
+        city->sales_tax = value;
+    } else {
+        city->travel_fee = value;
+    }
+    save_city(*city);
+    say(std::format("city {} ({}): {} {} set to {} by {}", city->id, city->name, tax, tax == "travel" ? "fee" : "tax",
+                    value, client.name));
+    message = tax == "income"   ? std::format("Income tax: {} credits a week from each citizen.", value)
+              : tax == "travel" ? std::format("Travel fee: {} credits on each ticket from its shuttleport.", value)
+                                : std::format("{} tax: {}%.", tax == "property" ? "Property" : "Sales", value);
+    return {};
 }
 
 void GameServer::tell_character(uint64_t character, const std::string& text) {
@@ -486,7 +715,10 @@ void GameServer::update_cities(int64_t now, bool pack) {
                                                 rules.radius(next)));
             if (up) earn_xp_anywhere(c.mayor, "politician", city_rank_xp * next);
         }
-        if (changed) save_city(c);
+        if (changed) {
+            collect_income_tax(c);  // (H8c: the week's; once, however many weeks the server missed)
+            save_city(c);
+        }
         check_city_warnings(c, now, pack, before, pack_list);
     }
     // Civic buildings whose city is gone (its hall went while the server was down).
@@ -572,6 +804,13 @@ void GameServer::city_detail(net::StructureDetail& d, const PlacedStructure& s, 
     if (city->warned_at != 0) {
         h.warning_in = uint32_t(std::clamp<int64_t>(city->warned_at + rules.warning_seconds - now, 0, UINT32_MAX));
     }
+    h.treasury = int64_t(std::floor(city->treasury));
+    h.income_tax = uint16_t(std::clamp(city->income_tax, 0, 65535));
+    h.property_tax = uint8_t(std::clamp(city->property_tax, 0, 255));
+    h.sales_tax = uint8_t(std::clamp(city->sales_tax, 0, 255));
+    h.travel_fee = uint16_t(std::clamp(city->travel_fee, 0, 65535));
+    h.registered = city->registered;
+    h.weekly_upkeep = city_weekly_upkeep(*city);
 }
 
 std::string GameServer::city_rename(const Client& client, const PlacedStructure& hall, const std::string& text,

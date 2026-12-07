@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a and H8b done, not yet released; H8c next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a and H8b done and released (2026.12.7.3); H8c done, not yet released; H8d next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -678,7 +678,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - At least `TownDistance` past every town.
     - Two of the largest radius (900 m) from any other city, so their limits never meet.
     - The hall founds the city: `City` (store table `cities`), named "<mayor>'s City" until the mayor names it.
-    - The hall takes no lots. Its upkeep is its own pool, as a house's, until H8c moves civic upkeep to the treasury.
+    - The hall takes no lots. Its upkeep is its own pool, as a house's (from H8c, the treasury's).
   - **Citizens** (`city_citizens`, worked out when asked): owners of houses and guild halls in the limits (not condemned) who declared one their residence. Where two cities' limits would meet, the nearest hall's.
   - **The city's life:**
     - **Founding:** declaring residence in a city checks it at once. When its first citizens come, the city stands, as an Outpost.
@@ -729,7 +729,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - It goes up within the city's present limits.
     - The city's rank is at least the type's `CityRank`: a Village for a bank, cantina or garage; a Township for a cloning facility or medical center; a City for a shuttleport or theater; an Outpost for small gardens (medium: Village; large: Township).
     - Not past the limit.
-    - The mayor owns it; it takes no lots. Its upkeep is its own pool until H8c. It can't be given away.
+    - The mayor owns it; it takes no lots. Its upkeep is its own pool (from H8c, topped up from the treasury). It can't be given away.
     - The mayor earns 100 Politician experience the first time for each kind in a city (and each garden past the count before). Putting one up again earns nothing.
   - **Its city** (`civic_city`): the nearest hall within the largest limits (cities' limits never meet).
     - **Supported** (`civic_problem`): its city stands, it's the mayor's, within the limits, the rank is high enough, and it's not over the limit (the latest go first when a rank's limit drops).
@@ -777,10 +777,50 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - `structures_test`: every civic type has a deed and a job.
     - `city_page_test.gd`: the Village page's civic list and warning, and a cantina that isn't working.
   - **Left for later:**
-    - The travel fee (H8c), and the treasury paying civic upkeep (H8c).
     - A garage's vehicle terminal, calling and swapping speeders (waits for vehicles to wear).
     - Mission and war terminals at a Village and Township: they need mission terminals that come and go on a live server (the client's list is by index).
     - Where each building's service point stands, to check in play (`civic_spot`).
+- **H8c done: treasury and taxes.**
+  - **Rules** (`cities.ini`, all proposals to tune with `swbfo_balance`):
+    - Each rank's own upkeep, credits a week from the treasury (`[rank] Upkeep`): 500, 1,000, 2,000, 3,000 and 5,000.
+    - `RegisteredUpkeep` 1,000 a week more for a registered city.
+    - The most each tax may be: `MaxIncomeTax` 2,000 credits a week from each citizen, `MaxPropertyTax` 50%, `MaxSalesTax` 20%, `MaxTravelFee` 500 credits.
+  - **The treasury** (`City::treasury`, at most 100 million):
+    - Anyone deposits at the hall (`city_deposit`). Nothing comes out but upkeep: no withdrawals.
+    - It's saved whenever it changes.
+  - **Upkeep from the treasury** (`maintenance_rate`, `accrue`):
+    - A civic building's rate is its type's less the mayor's Civic Planner (`civic_upkeep` 0.15). The perk is read from the mayor's client, or from the saved `perks:politician` when they're away.
+    - The hall's rate adds the city's own weekly upkeep (and registration's) once the city stands.
+    - Each sweep tops a civic building's pool up from the treasury for what's due, then pays its repairs from it.
+    - Short of credits, it decays as a player's building does, and a later deposit repairs it.
+    - The mayor earns a Politician experience point for every 10 credits the treasury spends, away or not.
+  - **Taxes**, the mayor's to set at the hall (`city_tax`), within the limits:
+    - **Income:** at each weekly update, from each citizen, as much as they carry up to the tax. Citizens away pay from their saved credits. Weeks the server missed are charged once.
+    - **Property:** a percent on top of the upkeep of every structure in the limits but civic ones, the extra paid into the treasury as it's drawn. A change first settles what's owed at the old rate.
+    - **Sales:** a percent on top of what's bought for credits at a vendor while standing in the city (rounded up).
+    - **Travel:** credits on top of a ticket from the city's shuttleport.
+  - **Registration** (`city_register`): the mayor's toggle once the city stands. It adds upkeep; its showing on the planetary map comes with H8g.
+  - **Protocol 107:**
+    - `StructureRequest` `city_deposit` (26, anyone: amount), `city_tax` (27, the mayor: the tax's name and amount), `city_register` (28, the mayor: 1 or 0).
+    - `CityHall` gains the treasury, the four taxes, `registered` and `weekly_upkeep` (the hall's and its civic buildings' rates for a week).
+  - **Store:** the `cities` columns `treasury`, `income_tax`, `property_tax`, `sales_tax`, `travel_fee` and `registered`, added where they aren't yet.
+  - **Client** (`structure_screen.gd`): a city hall's **Treasury** page, beside City, for anyone:
+    - The balance, the weekly upkeep and how many weeks the balance covers, the taxes, and registration.
+    - Deposit buttons (1,000, 10,000, 100,000).
+    - For the mayor, Set beside each tax (a number typed) and Register or Unregister.
+  - **Tests:**
+    - `city_test`: the rules (upkeep, limits), the store's new columns, the wire.
+    - `test_treasury`, a session:
+      - Pell, no citizen, deposits; a deposit of nothing, his taxing and his registering are refused.
+      - Mara's taxes: refused past a limit, below zero, or for no such tax; then set. The hall reports them and a weekly upkeep of 500 + 1,428 (the shuttleport's 1,680 less 15%).
+      - Ann pays the sales tax at a vendor in the city, and the travel fee from its shuttleport.
+      - A week: the treasury pays the hall's and the shuttleport's upkeep, gets 168 of property tax per house and 100 of income tax from Ann and Bo (Bo away); Cy, not a citizen, pays no income tax. Mara earns her experience.
+      - Registered and short, the buildings decay. A deposit, and the next hour repairs them.
+    - `test_civic` runs with no rank upkeep (it has no treasury).
+    - `city_page_test.gd`: a visitor's Treasury page and deposit (26); the mayor's tax (27) and Register (28).
+  - **Left for later:**
+    - A city's ledger (what came in and went out, and from whom).
+    - Tax notices to citizens beyond the income tax's message.
 
 | Phase | Builds | Done when |
 |---|---|---|

@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 106;
+inline constexpr uint16_t protocol_version = 107;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -1107,6 +1107,10 @@ struct StructureRequest {
         factory_unload = 24,  // the owner: its run cleared, its input hopper back into their vault
         // H8, cities (docs/HOUSING.md, Part 6).
         city_rename = 25,     // its city's mayor, at its city hall: `text` the city's new name
+        // H8c, at a city hall:
+        city_deposit = 26,    // anyone: `amount` credits into its city's treasury
+        city_tax = 27,        // its mayor: tax `text` ("income", "property", "sales", "travel") set to `amount`
+        city_register = 28,   // its mayor: registered (`amount` 1) or not (0)
     };
     uint64_t structure = 0;
     uint8_t action = info;
@@ -1216,6 +1220,15 @@ struct StructureDetail {
         };
         std::vector<Civic> civic;  // at most max_city_civic
         uint32_t warning_in = 0;
+        // H8c: its treasury, taxes and registration; and what its
+        // maintenance (its own and its civic buildings') costs a week.
+        int64_t treasury = 0;
+        uint16_t income_tax = 0;   // credits a week from each citizen
+        uint8_t property_tax = 0;  // percent
+        uint8_t sales_tax = 0;     // percent
+        uint16_t travel_fee = 0;   // credits
+        bool registered = false;
+        int64_t weekly_upkeep = 0;
         friend bool operator==(const CityHall&, const CityHall&) = default;
     };
     bool is_city_hall = false;

@@ -6,10 +6,15 @@
 # 2. A visitor at a Village's hall: its City page beside the terminal, no
 #    renaming; its civic buildings, one no longer supported (H8b) and when
 #    it's packed up.
-# 3. A civic building's terminal: why it isn't working (H8b).
-# 4. A house in the city says it's in it.
+#    Its Treasury page (H8c): the balance and weekly upkeep, its taxes, and
+#    Deposit buttons that send city_deposit (26); no tax setting.
+# 3. The mayor's Treasury page: Set sends city_tax (27) with the tax's name
+#    and the number typed; Register sends city_register (28).
+# 4. A civic building's terminal: why it isn't working (H8b).
+# 5. A house in the city says it's in it.
 # Pass a path prefix as the first user argument to save screenshots
-# (<prefix>_mayor.png, <prefix>_visitor.png, <prefix>_civic.png).
+# (<prefix>_mayor.png, <prefix>_visitor.png, <prefix>_visitor_treasury.png,
+# <prefix>_treasury.png, <prefix>_civic.png).
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -59,7 +64,10 @@ func _hall(rank: int, mayor: bool) -> Dictionary:
 			"civic": [] if rank == 0 else [{"name": "Small Tatooine Garden", "problem": ""},
 				{"name": "Tatooine Bank", "problem": ""},
 				{"name": "Tatooine Cantina", "problem": "Dune Sea Haven must be a Village to keep a cantina"}],
-			"warning_in": 0 if rank == 0 else 5 * 86400 + 3 * 3600}
+			"warning_in": 0 if rank == 0 else 5 * 86400 + 3 * 3600,
+			"treasury": 0 if rank == 0 else 48250, "income_tax": 0 if rank == 0 else 100,
+			"property_tax": 0 if rank == 0 else 10, "sales_tax": 0, "travel_fee": 0 if rank == 0 else 25,
+			"registered": false, "weekly_upkeep": 0 if rank == 0 else 2428}
 
 
 func _reply(detail: Dictionary) -> Dictionary:
@@ -125,6 +133,34 @@ func _process(_delta: float) -> bool:
 				return false
 			assert(not _has_region("city_rename"), "a visitor may rename it")
 			_save("visitor")
+			# Its treasury: anyone deposits.
+			_screen._on_click("list:treasury", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 4
+		4:
+			if not _has_region("deposit:1000"):
+				return false
+			assert(not _has_region("tax:income") and not _has_region("city_register"), "a visitor may tax")
+			_save("visitor_treasury")
+			_screen._on_click("deposit:1000", Vector2.ZERO)
+			assert(_client.asked[-1] == [8, 26, "", 1000], "asked: %s" % [_client.asked[-1]])
+			# The mayor's treasury.
+			_screen.open_structure(_client, 7, "City Hall")
+			_client.replies.append(_reply(_detail(7, "civic", true, _hall(2, true))))
+			_screen.step(_client, 0.1)
+			_screen._on_click("list:treasury", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 5
+		5:
+			if not _has_region("tax:income") or not _has_region("city_register"):
+				return false
+			_save("treasury")
+			_screen._on_click("tax:sales", Vector2.ZERO)
+			assert(_screen._editing == "tax:sales")
+			_screen._on_submitted("12")
+			assert(_client.asked[-1] == [7, 27, "sales", 12], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("city_register", Vector2.ZERO)
+			assert(_client.asked[-1] == [7, 28, "", 1], "asked: %s" % [_client.asked[-1]])
 			# A civic building that isn't working.
 			_screen.open_structure(_client, 10, "Tatooine Cantina")
 			_client.replies.append(_reply(_detail(10, "civic", true, {}, "Dune Sea Haven", "Tatooine Cantina",

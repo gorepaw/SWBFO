@@ -5,7 +5,9 @@
 # installation's (H5) adds what it harvests, its hopper and power
 # (ui/installation_panel.gd) and its Hopper list ("Collectors"). A city
 # hall's (H8a) opens on its City page: the city's rank, citizens, limits and
-# what's next, for anyone, and its name for the mayor to give.
+# what's next, for anyone, and its name for the mayor to give; its Treasury
+# page (H8c) its balance, upkeep and taxes, deposits from anyone, and the
+# mayor's taxes and registration.
 #
 #   screen.open_structure(client, id, sign)   # at one of its doors
 #   screen.step(client, delta)                # each frame while open: its answers, a fresh look every 2 s
@@ -35,13 +37,20 @@ const REDEED := 14
 const HOPPER_ADD := 20
 const HOPPER_REMOVE := 21
 const CITY_RENAME := 25
+const CITY_DEPOSIT := 26
+const CITY_TAX := 27
+const CITY_REGISTER := 28
 
 const REFRESH_SECONDS := 2.0
 const ROWS := 8
 const LISTS := ["entry", "bans", "admins"]
 const INSTALLATION_TABS := ["harvest", "hopper", "hoppers", "admins"]
 const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "harvest": "Harvest",
-		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City"}
+		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City", "treasury": "Treasury"}
+const CITY_TABS := ["civic", "treasury"]
+# The taxes a mayor sets (H8c): the server's names, what each is, its unit.
+const TAXES := [["income", "Income tax", " Cr a citizen a week"], ["property", "Property tax", "% on homes' upkeep"],
+		["sales", "Sales tax", "% at its vendors"], ["travel", "Travel fee", " Cr a shuttle ticket"]]
 const LIST_ADD := {"entry": ENTRY_ADD, "bans": BAN_ADD, "admins": ADMIN_ADD, "hoppers": HOPPER_ADD}
 const LIST_REMOVE := {"entry": ENTRY_REMOVE, "bans": BAN_REMOVE, "admins": ADMIN_REMOVE, "hoppers": HOPPER_REMOVE}
 const FACTORY_TITLES := {"harvest": "Run", "hopper": "Output"}  # (a factory's pages, H7)
@@ -60,7 +69,7 @@ var _list := "entry"
 var _scroll := 0
 var _since := 0.0
 var _edit: LineEdit           # a name being typed: for _editing
-var _editing := ""            # "rename", "transfer", "city_rename", or a list's name ("entry", ...)
+var _editing := ""            # "rename", "transfer", "city_rename", "tax:<name>", or a list's name ("entry", ...)
 var _confirm_redeed := false  # the first press asks; the second does it
 var _city_opened := false     # a city hall's City page shown first, once
 var _panel := InstallationPanel.new()
@@ -169,6 +178,9 @@ func _on_submitted(value: String) -> void:
 		"city_rename":
 			if cleaned != "":
 				_ask(CITY_RENAME, cleaned)
+		"tax:income", "tax:property", "tax:sales", "tax:travel":
+			if cleaned.is_valid_int():
+				_ask(CITY_TAX, what.substr(4), int(cleaned))
 		"transfer":
 			if cleaned != "":
 				_ask(TRANSFER, cleaned)
@@ -310,7 +322,19 @@ func _paint() -> void:
 	var hall := bool(detail.get("is_city_hall", false))
 	if hall and not manage:
 		var vx := box.position.x + box.size.x * 0.5 + 20 * u
-		_paint_city(Rect2(vx, box.position.y + 74 * u, box.end.x - 20 * u - vx, box.end.y - 124 * u - box.position.y))
+		var vy := box.position.y + 74 * u
+		var vw := box.end.x - 20 * u - vx
+		if not _list in CITY_TABS:
+			_list = "civic"
+		var vtw := (vw - 6 * u) / 2.0
+		for i in CITY_TABS.size():
+			button(Rect2(vx + i * (vtw + 6 * u), vy, vtw, 26 * u), LIST_TITLES[CITY_TABS[i]], "list:" + CITY_TABS[i], _list == CITY_TABS[i])
+		vy += 34 * u
+		var vrect := Rect2(vx, vy, vw, box.end.y - 50 * u - vy)
+		if _list == "treasury":
+			_paint_treasury(vrect)
+		else:
+			_paint_city(vrect)
 	if installation and not manage and bool(detail.get("can_collect", false)):
 		var cx := box.position.x + box.size.x * 0.5 + 20 * u
 		_panel.paint(self, Rect2(cx, box.position.y + 74 * u, box.end.x - 20 * u - cx, 320 * u), detail, "hopper", true, _client)
@@ -318,7 +342,7 @@ func _paint() -> void:
 		var right_x := box.position.x + box.size.x * 0.5 + 20 * u
 		var right_w := box.end.x - 20 * u - right_x
 		var ly := box.position.y + 74 * u
-		var tabs: Array = INSTALLATION_TABS if installation else (["civic"] + LISTS if hall else LISTS)
+		var tabs: Array = INSTALLATION_TABS if installation else (CITY_TABS + LISTS if hall else LISTS)
 		var tw := (right_w - 6 * u * (tabs.size() - 1)) / float(tabs.size())
 		for i in tabs.size():
 			var l: String = tabs[i]
@@ -329,8 +353,11 @@ func _paint() -> void:
 				label = "%s (%d)" % [label, (detail.get(l, []) as Array).size()]
 			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), label, "list:" + l, _list == l)
 		ly += 34 * u
-		if _list == "civic":
-			_paint_city(Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly))
+		if _list in CITY_TABS:
+			if _list == "treasury":
+				_paint_treasury(Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly))
+			else:
+				_paint_city(Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly))
 			if feedback != "":
 				feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 22 * u), "Center", ACCENT, box.size.x - 24 * u)
 			return
@@ -435,6 +462,67 @@ func _paint_city(rect: Rect2) -> void:
 			_edit.size = Vector2(w - 136 * u, 26 * u)
 
 
+# A city's treasury (H8c): its balance and what comes out of it each week,
+# its taxes and registration (the mayor's to set), and deposits from anyone.
+func _paint_treasury(rect: Rect2) -> void:
+	var c: Dictionary = detail.get("city_hall", {})
+	if c.is_empty():
+		return
+	var x := rect.position.x
+	var y := rect.position.y
+	var w := rect.size.x
+	var mayor := bool(c.get("is_mayor", false))
+	var balance := int(c.get("treasury", 0))
+	var upkeep := int(c.get("weekly_upkeep", 0))
+	text("gamefont_medium", fit_text("gamefont_medium", "%s's treasury" % str(c["name"]), w), Vector2(x, y), "Left", ACCENT)
+	y += 28 * u
+	var lasts := ""
+	if upkeep > 0:
+		var weeks := float(balance) / float(upkeep)
+		lasts = "   (%s)" % ("short: its buildings decay" if balance <= 0 else "%.1f weeks" % weeks if weeks < 52.0 else "over a year")
+	var rows := [["Balance", "%s Cr" % _credits(balance)], ["Upkeep", "%s Cr a week%s" % [_credits(upkeep), lasts]]]
+	for row: Array in rows:
+		text("gamefont_small", str(row[0]), Vector2(x, y), "Left", DIM)
+		text("gamefont_small", fit_text("gamefont_small", str(row[1]), w - 120 * u), Vector2(x + 120 * u, y), "Left",
+				Color(1.0, 0.6, 0.35) if str(row[0]) == "Upkeep" and upkeep > balance else TEXT)
+		y += 22 * u
+	y += 6 * u
+	var set_w := 56.0 * u
+	for tax: Array in TAXES:
+		var value := int(c.get(str(tax[0]) + ("_fee" if tax[0] == "travel" else "_tax"), 0))
+		text("gamefont_small", str(tax[1]), Vector2(x, y), "Left", DIM)
+		var shown := "None" if value == 0 else (_credits(value) if str(tax[2]).begins_with(" Cr") else str(value)) + str(tax[2])
+		text("gamefont_small", fit_text("gamefont_small", shown, w - 120 * u - (set_w + 6 * u if mayor else 0.0)),
+				Vector2(x + 120 * u, y), "Left", TEXT)
+		if mayor:
+			var editing_this := _editing == "tax:" + str(tax[0])
+			button(Rect2(x + w - set_w, y - 3 * u, set_w, 22 * u), "Set", "tax:" + str(tax[0]), editing_this)
+			if editing_this:
+				_edit.position = Vector2(x + 120 * u, y - 3 * u)
+				_edit.size = Vector2(w - 126 * u - set_w, 22 * u)
+		y += 24 * u
+	var registered := bool(c.get("registered", false))
+	text("gamefont_small", "Registered", Vector2(x, y), "Left", DIM)
+	text("gamefont_small", "Yes: on the planetary map" if registered else "No", Vector2(x + 120 * u, y), "Left", TEXT)
+	if mayor:
+		button(Rect2(x + w - 110 * u, y - 3 * u, 110 * u, 22 * u), "Unregister" if registered else "Register",
+				"city_register", false, false, int(c["rank"]) > 0)
+	y += 32 * u
+	# Deposits: anyone's.
+	text("gamefont_small", "Deposit   (you carry %s Cr)" % _credits(credits), Vector2(x, y), "Left", DIM)
+	y += 22 * u
+	var bw := (w - 12 * u) / 3.0
+	var amounts := [1000, 10000, 100000]
+	for i in amounts.size():
+		button(Rect2(x + i * (bw + 6 * u), y, bw, 26 * u), _credits(amounts[i]), "deposit:%d" % amounts[i],
+				false, false, credits > 0)
+	y += 34 * u
+	var hint := "Anyone may deposit; nothing comes out but upkeep. The city's own upkeep and its civic buildings' are paid from here: short, they decay until it can pay for their repairs."
+	if mayor:
+		hint += " Its taxes pay in: income tax from each citizen each week, property tax with its homes' upkeep, sales tax at its vendors, and the travel fee."
+	_paragraph(hint, Vector2(x, y), w, DIM)
+
+
 # Small text wrapped to `width`, from `at` down (feedback_text grows up from
 # its last line); where the next line goes.
 func _paragraph(value: String, at: Vector2, width: float, color: Color) -> float:
@@ -465,6 +553,14 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_start_editing("rename", "Its sign (blank: its kind), then Enter", str(detail.get("name", "")))
 	elif id == "residence":
 		_ask(RESIDENCE)
+	elif id.begins_with("deposit:"):
+		_ask(CITY_DEPOSIT, "", int(id.substr(8)))
+	elif id.begins_with("tax:"):
+		for tax: Array in TAXES:
+			if "tax:" + str(tax[0]) == id:
+				_start_editing(id, "%s: a number (%s), then Enter" % [str(tax[1]), str(tax[2]).strip_edges()])
+	elif id == "city_register":
+		_ask(CITY_REGISTER, "", 0 if bool((detail.get("city_hall", {}) as Dictionary).get("registered", false)) else 1)
 	elif id == "city_rename":
 		_start_editing("city_rename", "The city's name, then Enter", str((detail.get("city_hall", {}) as Dictionary).get("name", "")))
 	elif id == "transfer":
@@ -479,7 +575,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id.begins_with("list:"):
 		_list = id.substr(5)
 		_scroll = 0
-		if LIST_ADD.has(_editing):
+		if LIST_ADD.has(_editing) or _editing.begins_with("tax:") or _editing == "city_rename":
 			_stop_editing()
 	elif id == "add":
 		_start_editing(_list, "A player's name, then Enter")

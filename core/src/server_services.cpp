@@ -470,13 +470,18 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
             notify(client.entity, "Put your vehicle away before boarding.");
             return;
         }
-        const int64_t fare = travel_fare;
+        // A city's shuttleport adds its travel fee, for its treasury (H8c).
+        const bool civic_port = size_t(from - vendors_.data()) >= town_vendors_;
+        const City* port_city = civic_port ? city_at(from->position) : nullptr;
+        const int64_t fee = port_city != nullptr ? std::max(0, port_city->travel_fee) : 0;
+        const int64_t fare = travel_fare + fee;
         if (client.credits < fare) {
             notify(client.entity, std::format("A ticket to {} is {} Cr.", to->name, fare));
             return;
         }
         client.credits -= fare;
         save_economy_now();
+        if (fee > 0) city_income(from->position, fee);
         // Off the shuttle at the far end, spread out a little.
         const uint32_t slot = client.entity > 0 ? client.entity - 1 : 0;
         Vec3 pos = world_.clamp(to->position + Vec3{1.5 * double(slot % 4) - 2.25, 0, 1.5 * double((slot / 4) % 3)});

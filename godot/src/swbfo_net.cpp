@@ -1089,6 +1089,14 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
             }
             c["civic"] = civic;
             c["warning_in"] = int64_t(h.warning_in);
+            // H8c: its treasury, taxes, registration and weekly upkeep.
+            c["treasury"] = h.treasury;
+            c["income_tax"] = int64_t(h.income_tax);
+            c["property_tax"] = int64_t(h.property_tax);
+            c["sales_tax"] = int64_t(h.sales_tax);
+            c["travel_fee"] = int64_t(h.travel_fee);
+            c["registered"] = h.registered;
+            c["weekly_upkeep"] = h.weekly_upkeep;
             e["city_hall"] = c;
         }
         structures.append(e);

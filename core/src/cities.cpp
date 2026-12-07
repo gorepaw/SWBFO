@@ -23,6 +23,11 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
         update_seconds = int64_t(city->number("UpdateDays", double(update_seconds) / 86400) * 86400);
         civic_limit = int(city->number("CivicLimit", civic_limit));
         warning_seconds = int64_t(city->number("WarningDays", double(warning_seconds) / 86400) * 86400);
+        registered_upkeep = int64_t(city->number("RegisteredUpkeep", double(registered_upkeep)));
+        max_income_tax = int(city->number("MaxIncomeTax", max_income_tax));
+        max_property_tax = int(city->number("MaxPropertyTax", max_property_tax));
+        max_sales_tax = int(city->number("MaxSalesTax", max_sales_tax));
+        max_travel_fee = int(city->number("MaxTravelFee", max_travel_fee));
     }
     std::vector<CityRank> read;
     for (const Ini::Section& section : ini.sections()) {
@@ -32,6 +37,7 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
         r.citizens = int(section.number("Citizens", 0));
         r.radius = section.number("Radius", 0);
         r.gardens = int(section.number("Gardens", 0));
+        r.upkeep = int64_t(section.number("Upkeep", 0));
         if (r.name.empty() || r.citizens <= 0 || r.radius <= 0) {
             throw std::runtime_error(where + ": a [rank] needs Name, Citizens and Radius");
         }
@@ -63,6 +69,19 @@ double CityRules::radius(int rank) const {
 std::string CityRules::rank_name(int rank) const {
     if (rank < 1 || rank > max_rank()) return "Founding";
     return ranks[size_t(rank - 1)].name;
+}
+
+int64_t CityRules::weekly_upkeep(int rank, bool registered) const {
+    if (ranks.empty()) return 0;
+    return ranks[size_t(std::clamp(rank, 1, max_rank()) - 1)].upkeep + (registered ? registered_upkeep : 0);
+}
+
+int CityRules::max_tax(std::string_view tax) const {
+    if (tax == "income") return max_income_tax;
+    if (tax == "property") return max_property_tax;
+    if (tax == "sales") return max_sales_tax;
+    if (tax == "travel") return max_travel_fee;
+    return -1;
 }
 
 int CityRules::gardens(int rank) const {

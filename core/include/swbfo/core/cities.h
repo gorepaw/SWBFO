@@ -24,13 +24,15 @@ struct CityRank {
     int citizens = 0;   // to reach it (before CitizenScale)
     double radius = 0;  // meters from its city hall
     int gardens = 0;    // gardens it keeps (H8b)
+    int64_t upkeep = 0; // H8c: the city's own maintenance, credits a week from its treasury
 };
 
 // game/structures/cities.ini. The defaults are its values, so a server
 // without the file still has cities.
 struct CityRules {
-    std::vector<CityRank> ranks{{"Outpost", 10, 150, 2}, {"Village", 20, 200, 4}, {"Township", 35, 300, 6},
-                                {"City", 55, 400, 8}, {"Metropolis", 85, 450, 10}};
+    std::vector<CityRank> ranks{{"Outpost", 10, 150, 2, 500}, {"Village", 20, 200, 4, 1000},
+                                {"Township", 35, 300, 6, 2000}, {"City", 55, 400, 8, 3000},
+                                {"Metropolis", 85, 450, 10, 5000}};
     // Every rank's citizens are multiplied by this (rounded up): 0.3 for the
     // alpha (3, 6, 11, 17, 26).
     double citizen_scale = 0.3;
@@ -47,6 +49,17 @@ struct CityRules {
     // (a rank lost), before it's packed up.
     int civic_limit = 1;
     int64_t warning_seconds = 7 * 86400;
+    // H8c: a registered city's extra weekly maintenance, and the most each
+    // tax may be (city.stf's tax screens; the last three are proposals):
+    // income, credits a week from each citizen; property, percent on top of
+    // the maintenance of every structure in the limits; sales, percent on
+    // top of what its vendors sell; travel, credits on top of a ticket from
+    // its shuttleport.
+    int64_t registered_upkeep = 1000;
+    int max_income_tax = 2000;
+    int max_property_tax = 50;
+    int max_sales_tax = 20;
+    int max_travel_fee = 500;
 
     // Throws std::runtime_error on a malformed file.
     void load(const std::filesystem::path& file);
@@ -61,6 +74,10 @@ struct CityRules {
     std::string rank_name(int rank) const;
     // Gardens a rank keeps (0 below the first).
     int gardens(int rank) const;
+    // H8c: a city's own maintenance, credits a week, at a rank (registered or not).
+    int64_t weekly_upkeep(int rank, bool registered) const;
+    // The most a tax ("income", "property", "sales", "travel") may be; -1 for no such tax.
+    int max_tax(std::string_view tax) const;
 };
 
 // The rules for a file, loaded once and shared while anyone holds them (as
@@ -87,6 +104,15 @@ struct City {
     // of its civic buildings (0: it supports them all). A warning's time
     // past, those still unsupported are packed up.
     int64_t warned_at = 0;
+    // H8c: its treasury (credits: anyone deposits; its maintenance and its
+    // civic buildings' come out of it), its taxes, and whether it's registered
+    // (on the planetary map, H8g; more maintenance).
+    double treasury = 0;
+    int income_tax = 0;    // credits a week from each citizen
+    int property_tax = 0;  // percent
+    int sales_tax = 0;     // percent
+    int travel_fee = 0;    // credits
+    bool registered = false;
 
     friend bool operator==(const City&, const City&) = default;
 };
@@ -98,6 +124,10 @@ inline constexpr int64_t city_citizen_xp = 50;
 inline constexpr int64_t city_founded_xp = 250;
 inline constexpr int64_t city_rank_xp = 250;
 inline constexpr int64_t city_civic_xp = 100;  // each civic building put up (H8b)
+// H8c: a Politician experience point for every this many credits of the
+// treasury spent on the city's maintenance.
+inline constexpr double city_upkeep_xp_credits = 10;
+inline constexpr double max_city_treasury = 100'000'000;
 
 // What a civic building does (StructureType::function, H8b), as a service
 // point (net::Vendor) its city's people use: its kind ("bank", "cloning",

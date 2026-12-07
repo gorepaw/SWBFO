@@ -2036,6 +2036,13 @@ struct Encoder {
                     out.put_string(c.civic[k].problem);
                 }
                 out.put(c.warning_in);
+                out.put(c.treasury);
+                out.put(c.income_tax);
+                out.put(c.property_tax);
+                out.put(c.sales_tax);
+                out.put(c.travel_fee);
+                out.put(uint8_t(c.registered));
+                out.put(c.weekly_upkeep);
             }
         }
         out.put(uint8_t(m.at_network));
@@ -3320,6 +3327,13 @@ Message decode(std::span<const uint8_t> packet) {
                     c.civic.push_back(std::move(b));
                 }
                 c.warning_in = in.get<uint32_t>();
+                c.treasury = in.get<int64_t>();
+                c.income_tax = in.get<uint16_t>();
+                c.property_tax = in.get<uint8_t>();
+                c.sales_tax = in.get<uint8_t>();
+                c.travel_fee = in.get<uint16_t>();
+                c.registered = in.get<uint8_t>() != 0;
+                c.weekly_upkeep = in.get<int64_t>();
             }
             m.structures.push_back(std::move(d));
         }

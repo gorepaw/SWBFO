@@ -13,12 +13,22 @@
 // cantina's Sabacc table where its room is) sent to clients; a rank lost
 // warns the mayor, a rank regained in time keeps them, a week unsupported
 // packs them up (deeds back); the city's end packs up the rest.
+//
+// H8c (test_treasury): anyone deposits into a city's treasury; its mayor
+// sets its taxes, within their limits, and registers it; its own upkeep
+// and its civic buildings' (less the Civic Planner's 15%) come out of the
+// treasury, which a home's property tax, a vendor's sales tax, a ticket's
+// travel fee and the week's income tax (from citizens online or away) pay
+// into; short, its buildings decay, and a deposit repairs them; the mayor
+// earns experience for what the treasury spends.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -76,6 +86,11 @@ void test_rules() {
           civic_service("shuttleport").kind == "travel" && civic_service("cantina").kind == "gambling" &&
           civic_service("theater").kind.empty() && civic_service("garden").kind.empty());
     CHECK(civic_venue("cantina") && civic_venue("theater") && !civic_venue("bank"));
+    // H8c: each rank's upkeep, registration's, and the taxes' limits.
+    CHECK(rules.weekly_upkeep(1, false) == 500 && rules.weekly_upkeep(5, true) == 6000 &&
+          rules.weekly_upkeep(0, false) == 500);
+    CHECK(rules.max_tax("income") == 2000 && rules.max_tax("property") == 50 && rules.max_tax("sales") == 20 &&
+          rules.max_tax("travel") == 500 && rules.max_tax("customs") == -1);
     // A bad file says so.
     CityRules bad;
     bool threw = false;
@@ -101,6 +116,12 @@ void check_store(StructureStore& store) {
     a.deadline = 0;
     a.ranked_at = 2000;
     a.warned_at = 1500;
+    a.treasury = 1234.5;
+    a.income_tax = 100;
+    a.property_tax = 10;
+    a.sales_tax = 5;
+    a.travel_fee = 25;
+    a.registered = true;
     const City saved = store.create_city(a);
     CHECK(saved.id != 0);
     City b = a;
@@ -113,6 +134,8 @@ void check_store(StructureStore& store) {
     City changed = saved;
     changed.rank = 3;
     changed.name = "Haven";
+    changed.treasury = 99.25;
+    changed.registered = false;
     store.save_city(changed);
     listed = store.list_cities("tatooine");
     CHECK(listed.size() == 1 && listed[0] == changed);
@@ -146,6 +169,13 @@ void test_wire() {
     d.city_hall = {12, "Dune Sea Haven", "Mara", true, 2, "Village", 7, 11, 200, 0, 3600, {"Ann", "Bo"},
                    {{"Tatooine Bank", ""}, {"Tatooine Cantina", "Dune Sea Haven must be a Village to keep a cantina"}},
                    5000};
+    d.city_hall.treasury = 123456;
+    d.city_hall.income_tax = 2000;
+    d.city_hall.property_tax = 50;
+    d.city_hall.sales_tax = 20;
+    d.city_hall.travel_fee = 500;
+    d.city_hall.registered = true;
+    d.city_hall.weekly_upkeep = 2928;
     r.structures = {d, net::StructureDetail{}};
     r.structures[1].city = "Dune Sea Haven";
     r.structures[1].civic_note = "Dune Sea Haven's bank: anyone may bank here.";
@@ -161,6 +191,10 @@ void test_wire() {
     q.structure = 9;
     q.action = net::StructureRequest::city_rename;
     q.text = "Haven";
+    CHECK(std::get<net::StructureRequest>(net::decode(net::encode(q))) == q);
+    q.action = net::StructureRequest::city_tax;
+    q.text = "sales";
+    q.amount = 10;
     CHECK(std::get<net::StructureRequest>(net::decode(net::encode(q))) == q);
 }
 
@@ -491,6 +525,7 @@ void test_civic() {
     book->add(civic("garden_tatooine_sml_1", 3, "garden", 1));
     auto rules = std::make_shared<CityRules>();
     rules->citizen_scale = 0.15;  // 2, 3, 6...
+    for (CityRank& rank : rules->ranks) rank.upkeep = 0;  // (no treasury here: test_treasury's)
 
     const int samples = 1025;
     const Heightfield ground(samples, 2, 0, 0, std::vector<float>(size_t(samples) * samples, 5.0f));
@@ -747,6 +782,277 @@ void test_civic() {
     CHECK(has_deed(mara.id, "deed_civic_cityhall_tatooine") == 1);
 }
 
+// The memory store, its save keeping each character's credits (the SQLite
+// store's saves position, look and place only).
+struct EconomyKeepingStore : MemoryCharacterStore {
+    void save(std::span<const CharacterRecord> characters) override {
+        std::vector<CharacterRecord> kept(characters.begin(), characters.end());
+        for (CharacterRecord& c : kept) {
+            if (const auto was = find(c.id)) {
+                c.credits = was->credits;
+                c.faction_points = was->faction_points;
+                c.experience = was->experience;
+                c.active_loadout = was->active_loadout;
+            }
+        }
+        MemoryCharacterStore::save(kept);
+    }
+};
+
+void test_treasury() {
+    if (!std::filesystem::exists("game/items/swg_catalog.ini") || !std::filesystem::exists("game/professions/professions.ini")) {
+        return;
+    }
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    ProfessionBook professions;
+    professions.load("game/professions/professions.ini");
+    auto book = std::make_shared<StructureBook>();
+    StructureType hall_type = box_type("civic_cityhall_tatooine", StructureKind::civic, 6, 0, "city_hall");
+    hall_type.maintenance = 0;  // (the city's own upkeep only)
+    book->add(hall_type);
+    book->add(box_type("civic_shuttleport_tatooine", StructureKind::civic, 8, 0, "shuttleport"));  // 10 an hour
+    book->add(box_type("house_generic_small_1", StructureKind::house, 4, 2));                     // 10 an hour
+    auto rules = std::make_shared<CityRules>();
+    rules->citizen_scale = 0.15;  // 2, 3, 6...
+
+    const int samples = 1025;
+    const Heightfield ground(samples, 2, 0, 0, std::vector<float>(size_t(samples) * samples, 5.0f));
+    const Heightfield c_ground(samples, 2, 0, 0, std::vector<float>(size_t(samples) * samples, 5.0f));
+    const World world(ground), c_world(c_ground);
+    const Vec3 center{-400, 5, 400};
+    EconomyKeepingStore store;
+    const CharacterRecord mara = store.create("Mara", center, 0);
+    store.save_professions(mara.id, std::vector<ProfessionProgress>{{"politician", professions.xp_for_level(5), 0}});
+    store.set_extra(mara.id, std::string("perks:politician"), "pol_civic_planner");
+    store.update_economy(mara.id, 10000, 0, 0, 0);
+    const CharacterRecord pell = store.create("Pell", center, 0);
+    store.update_economy(pell.id, 10000, 0, 0, 0);
+    std::vector<CharacterRecord> folk;
+    for (const char* name : {"Ann", "Bo", "Cy"}) {
+        folk.push_back(store.create(name, center, 0));
+        store.update_economy(folk.back().id, 20000, 0, 0, 0);
+    }
+    const auto deed = [&](uint64_t owner, const char* def) { return store.grant_item({0, owner, def}).id; };
+    const uint64_t hall_deed = deed(mara.id, "deed_civic_cityhall_tatooine");
+    const uint64_t port_deed = deed(mara.id, "deed_civic_shuttleport_tatooine");
+    std::vector<uint64_t> house_deeds;
+    for (const CharacterRecord& f : folk) house_deeds.push_back(deed(f.id, "deed_house_generic_small_1"));
+
+    int64_t clock = 1796169600;
+    net::LoopbackHub hub;
+    net::LoopbackLink s_link(hub, {1, 1});
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.spawn = center;
+    config.planet = "tatooine";
+    config.pvp_enabled = false;
+    GameServer server(s_link, world, config, &store);
+    server.set_unix_clock([&] { return clock; });
+    server.set_city_rules(rules);
+    const net::Vendor testtown_port{"Testtown Shuttleport", "travel", {-400, 5, 1700}, 4, ""};
+    server.set_vendors({testtown_port});
+    server.set_structure_book(book);
+    struct Player {
+        std::unique_ptr<net::LoopbackLink> link;
+        std::unique_ptr<GameClient> client;
+    };
+    std::vector<Player> players;
+    uint32_t port = 2;
+    for (const char* name : {"Mara", "Pell", "Ann", "Bo", "Cy"}) {
+        Player p;
+        p.link = std::make_unique<net::LoopbackLink>(hub, net::Endpoint{port++, 1});
+        p.client = std::make_unique<GameClient>(*p.link, c_world,
+                                                ClientConfig{.server = {1, 1}, .name = name, .structures = book});
+        players.push_back(std::move(p));
+    }
+    GameClient& m = *players[0].client;
+    GameClient& p = *players[1].client;
+    GameClient& ann = *players[2].client;
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            for (Player& pl : players) pl.client->update(now);
+            server.update(now);
+        }
+    };
+    run(2.0);
+    for (Player& pl : players) CHECK(pl.client->status() == GameClient::Status::connected);
+    const auto move_to = [&](GameClient& who, Vec3 at) {
+        MoveState st = *server.state_of(who.entity_id());
+        st.position = {at.x, 5, at.z};
+        server.set_state(who.entity_id(), st);
+        run(0.5);
+    };
+    const auto place = [&](GameClient& who, uint64_t item, Vec3 at) {
+        move_to(who, at);
+        const uint16_t serial = who.place_structure(item, at, 0, false);
+        std::optional<net::StructurePlaceReply> reply;
+        for (int i = 0; i < 60 && !reply; ++i) {
+            run(1.0 / 30.0);
+            reply = who.take_place_reply();
+        }
+        CHECK(reply && reply->serial == serial);
+        return reply.value_or(net::StructurePlaceReply{});
+    };
+    using A = net::StructureRequest;
+    const auto ask = [&](GameClient& who, uint8_t action, uint64_t id, const std::string& text = {}, int64_t amount = 0) {
+        (void)who.take_structure_reply();
+        who.structure_request(id, action, text, amount);
+        run(0.5);
+        return who.take_structure_reply().value_or(net::StructureReply{});
+    };
+    const auto id_of = [&](uint64_t owner, const char* type) -> uint64_t {
+        for (const PlacedStructure& s : server.structures()) {
+            if (s.owner == owner && book->types()[size_t(s.type)].id == type) return s.id;
+        }
+        return 0;
+    };
+    const auto politician_xp = [&] {
+        for (const ProfessionProgress& pr : m.professions().professions) {
+            if (pr.id == "politician") return pr.xp;
+        }
+        return int64_t(0);
+    };
+    const auto credits = [&](uint64_t id) { return store.find(id).value_or(CharacterRecord{}).credits; };
+    const auto treasury = [&] { return server.cities().empty() ? -1.0 : server.cities()[0].treasury; };
+    const auto near = [](double a, double b, double within) { return std::abs(a - b) <= within; };
+
+    // Mara's city, standing with Ann and Bo; Cy's house in its limits too.
+    CHECK(place(m, hall_deed, center).placed);
+    const uint64_t hall = id_of(mara.id, "civic_cityhall_tatooine");
+    CHECK(hall != 0 && server.cities().size() == 1);
+    if (server.cities().size() != 1) return;
+    CHECK(ask(m, A::city_rename, hall, "Dune Sea Haven").ok);
+    const Vec3 spots[] = {{-370, 0, 440}, {-400, 0, 430}, {-430, 0, 440}};
+    std::vector<uint64_t> houses;
+    for (size_t i = 0; i < folk.size(); ++i) {
+        CHECK(place(*players[2 + i].client, house_deeds[i], spots[i]).placed);
+        houses.push_back(id_of(folk[i].id, "house_generic_small_1"));
+    }
+    clock += 11;
+    run(1.5);
+    for (size_t i = 0; i < folk.size(); ++i) {
+        CHECK(ask(*players[2 + i].client, A::pay, houses[i], "", 8000).ok);
+    }
+    for (size_t i = 0; i < 2; ++i) CHECK(ask(*players[2 + i].client, A::residence, houses[i]).ok);
+    CHECK(server.cities()[0].deadline == 0 && server.cities()[0].rank == 1);
+    // A shuttleport, up; a gear vendor in the city.
+    CHECK(place(m, port_deed, {-330, 0, 400}).placed);
+    const uint64_t port_id = id_of(mara.id, "civic_shuttleport_tatooine");
+    clock += 11;
+    run(1.5);
+    const Vec3 gear_at{-380, 5, 380};
+    server.set_vendors({testtown_port, {"Haven Gear", "gear_vendor", gear_at, 4, ""}});
+    run(0.5);
+
+    // Anyone deposits; only the mayor taxes.
+    CHECK(treasury() == 0);
+    CHECK(!ask(p, A::city_deposit, hall, "", 0).ok);
+    CHECK(ask(p, A::city_deposit, hall, "", 3000).ok);
+    CHECK(treasury() == 3000 && credits(pell.id) == 7000);
+    CHECK(!ask(p, A::city_tax, hall, "income", 100).ok);
+    CHECK(!ask(p, A::city_register, hall, "", 1).ok);
+    // Within their limits.
+    net::StructureReply r = ask(m, A::city_tax, hall, "income", 2001);
+    CHECK(!r.ok && r.message.find("2000") != std::string::npos);
+    CHECK(!ask(m, A::city_tax, hall, "customs", 5).ok);
+    CHECK(!ask(m, A::city_tax, hall, "sales", -1).ok);
+    CHECK(ask(m, A::city_tax, hall, "income", 100).ok);
+    CHECK(ask(m, A::city_tax, hall, "property", 10).ok);
+    CHECK(ask(m, A::city_tax, hall, "sales", 10).ok);
+    CHECK(ask(m, A::city_tax, hall, "travel", 20).ok);
+    // The hall says so: its upkeep an Outpost's, and the shuttleport's less 15%.
+    const auto hall_info = [&] {
+        net::StructureReply info = ask(m, A::info, hall);
+        return info.structures.empty() ? net::StructureDetail::CityHall{} : info.structures[0].city_hall;
+    };
+    net::StructureDetail::CityHall h = hall_info();
+    CHECK(h.treasury == 3000 && h.income_tax == 100 && h.property_tax == 10 && h.sales_tax == 10 && h.travel_fee == 20 &&
+          !h.registered);
+    CHECK(h.weekly_upkeep == 500 + 1428);
+    // Pell sees the treasury too.
+    r = ask(p, A::info, hall);
+    CHECK(!r.structures.empty() && r.structures[0].city_hall.treasury == 3000);
+
+    // Sales tax at a vendor in the city.
+    const ItemDef* buy = nullptr;
+    for (const ItemDef& d : catalog.all()) {
+        if (gear_vendor_sells(d) && d.kind != ItemKind::ammo && d.cost_credits >= 100) {
+            buy = &d;
+            break;
+        }
+    }
+    CHECK(buy != nullptr);
+    if (buy != nullptr) {
+        move_to(ann, gear_at);
+        const int64_t before = credits(folk[0].id);
+        const double t = treasury();
+        ann.buy_item(buy->id, false);
+        run(0.5);
+        const int64_t tax = int64_t(std::ceil(double(buy->cost_credits) * 0.1));
+        CHECK(credits(folk[0].id) == before - buy->cost_credits - tax);
+        CHECK(near(treasury(), t + double(tax), 0.01));
+    }
+    // A ticket from its shuttleport: the fare and its fee.
+    {
+        const net::Vendor* from = nullptr;
+        for (const net::Vendor& v : server.civic_services()) {
+            if (v.kind == "travel") from = &v;
+        }
+        CHECK(from != nullptr);
+        if (from != nullptr) {
+            move_to(ann, from->position);
+            const int64_t before = credits(folk[0].id);
+            const double t = treasury();
+            ann.service(net::ServiceRequest::travel, testtown_port.name, 0, 0);
+            run(0.5);
+            CHECK(credits(folk[0].id) == before - 120);
+            CHECK(near(treasury(), t + 20, 0.01));
+            CHECK(server.state_of(ann.entity_id())->position.z > 1600);
+        }
+    }
+
+    // A week: the city's upkeep and the shuttleport's from the treasury; each
+    // house's property tax and each citizen's income tax into it (Bo's while
+    // away).
+    players[3].client->disconnect();
+    run(1.0);
+    const double t0 = treasury();
+    const int64_t ann0 = credits(folk[0].id), bo0 = credits(folk[1].id), cy0 = credits(folk[2].id);
+    const double pool0 = server.find_structure(houses[0])->pool;
+    const int64_t xp0 = politician_xp();
+    clock += 7 * 86400;
+    run(1.0);
+    CHECK(credits(folk[0].id) == ann0 - 100 && credits(folk[1].id) == bo0 - 100 && credits(folk[2].id) == cy0);
+    CHECK(near(pool0 - server.find_structure(houses[0])->pool, 11 * 168, 1));
+    // + 200 income, + 3 x 168 property, - 500 hall, - 1428 shuttleport.
+    CHECK(near(treasury(), t0 + 200 + 504 - 500 - 1428, 2));
+    CHECK(server.find_structure(port_id)->condition == 1 && server.find_structure(hall)->condition == 1);
+    CHECK(politician_xp() >= xp0 + 190);
+    // Kept.
+    CHECK(near(store.structures()->list_cities("tatooine")[0].treasury, treasury(), 0.01));
+
+    // Registered: 1000 a week more; short now, its buildings decay.
+    CHECK(ask(m, A::city_register, hall, "", 1).ok);
+    h = hall_info();
+    CHECK(h.registered && h.weekly_upkeep == 1500 + 1428);
+    clock += 7 * 86400;
+    run(1.0);
+    const double worn = std::min(server.find_structure(port_id)->condition, server.find_structure(hall)->condition);
+    CHECK(worn < 1);
+    // A deposit, and the next hour repairs them.
+    CHECK(ask(p, A::city_deposit, hall, "", 5000).ok);
+    const double t1 = treasury();
+    clock += 3600;
+    run(1.0);
+    CHECK(server.find_structure(port_id)->condition == 1 && server.find_structure(hall)->condition == 1);
+    CHECK(treasury() < t1);
+    // No longer registered.
+    CHECK(ask(m, A::city_register, hall, "", 0).ok && !server.cities()[0].registered);
+}
+
 } // namespace
 
 int main() {
@@ -755,5 +1061,6 @@ int main() {
     test_wire();
     test_session();
     test_civic();
+    test_treasury();
     return swbfo::test::finish("city_test");
 }
