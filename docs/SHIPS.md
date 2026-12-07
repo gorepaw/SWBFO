@@ -1,6 +1,6 @@
 # Ships: Loadouts, Chassis & the Shipwright
 
-**Status: being built (2026-12-07): S1 to S4 done, S5 (tuning) waits on S4's numbers; see [Phases](#phases).** This is the ships overhaul. Space battles stop handing out Battlefront II's hangar ships. Each player keeps up to **5 ship loadouts**, the way they keep 5 ground loadouts. A ship is a **chassis** bought from a faction quartermaster, which gives the frame and the base stats, fitted with **parts** the **Shipwright** crafts, which give the weapons and the stats above base. Bots fly flat, unfitted ships, so players keep the edge in a fight that is already hard. Builds on [Design](DESIGN.md), [Professions](PROFESSIONS.md), [Perks](PERKS.md#shipwright), [Crafting](CRAFTING.md) and the space battles of Stage 11 ([Roadmap](ROADMAP.md)).
+**Status: being built (2026-12-07): S1 to S4 done; S5's turret parts done, its tuning waits on S4's numbers; see [Phases](#phases).** This is the ships overhaul. Space battles stop handing out Battlefront II's hangar ships. Each player keeps up to **5 ship loadouts**, the way they keep 5 ground loadouts. A ship is a **chassis** bought from a faction quartermaster, which gives the frame and the base stats, fitted with **parts** the **Shipwright** crafts, which give the weapons and the stats above base. Bots fly flat, unfitted ships, so players keep the edge in a fight that is already hard. Builds on [Design](DESIGN.md), [Professions](PROFESSIONS.md), [Perks](PERKS.md#shipwright), [Crafting](CRAFTING.md) and the space battles of Stage 11 ([Roadmap](ROADMAP.md)).
 
 Anything marked **proposal** is a number or rule of ours, a starting value to be tuned in play and with `swbfo_balance`.
 
@@ -83,6 +83,7 @@ A chassis isn't graded: the parts carry the quality.
 | **Booster** | Boost speed and energy. | +0% | +15% boost, +30% energy regained |
 | **Shield** | A shield over the hull: takes damage first, comes back after 4 s unhurt. Bots and loaners have none. | 15% of hull | 30% of hull, faster recharge |
 | **Armor** | Hull. | +5% | +20% |
+| **Turret** | The gunner seats' guns: damage, fire rate and heat, on the transports' turrets and the TIE Bomber's tail gun. None: the chassis's own guns there. A ship without gunner seats gains nothing. | +5% damage | +20% damage |
 
 All values are **proposals**. Mk I to IV unlock at Shipwright 1, 25, 50 and 75, like the speeders' tiers.
 
@@ -92,11 +93,11 @@ The items are in `game/items/ships.ini` (one item per part and Mk, `ship_<slot>_
 
 **Grade** scales a part's bonus over stock: Flawed ×0.5, Standard ×1, Fine ×1.25, Exceptional ×1.5, Legendary ×1.75. Only the improvements scale; a variant's trade-off stays as it is. A Mk I weapon is stock at any grade, so the basic loadout matches a bot's weapons. The new pilot's edge is the shield.
 
-Transports' gunner seats keep their class's stock guns (a later phase can add turret parts).
+Gunner seats are the transports' (the Rebel and Republic gunships and the Droid Gunship have 3, the Imperial transport 2) and the TIE Bomber's tail gun. Unlike the pilot's guns, a seat without a Turret part keeps its stock guns, so a loaner's or a bot's gunners still fire. That's also why a Turret Mk I already improves on stock (S5).
 
 ## Part 3: Ship loadouts
 
-`ShipLoadout { slot_index 0..4, name, chassis_id, part_ids{weapon, ordnance, engine, booster, shield, armor} }`, kept with the character (its `ship_loadouts` extra, one line a ship). Parts and chassis in a ship loadout count as equipped, as gear in a ground loadout does: they can't be salvaged, banked, put in house storage, used as enhancements or handed in for orders, and one sold, traded, deleted or listed on the bazaar (after its confirm) leaves the ship loadout too. A ship loadout whose chassis is gone flies nothing; a missing part is just left out.
+`ShipLoadout { slot_index 0..4, name, chassis_id, part_ids{weapon, ordnance, engine, booster, shield, armor, turret} }`, kept with the character (its `ship_loadouts` extra, one line a ship). Parts and chassis in a ship loadout count as equipped, as gear in a ground loadout does: they can't be salvaged, banked, put in house storage, used as enhancements or handed in for orders, and one sold, traded, deleted or listed on the bazaar (after its confirm) leaves the ship loadout too. A ship loadout whose chassis is gone flies nothing; a missing part is just left out.
 
 The hub resolves each queued player's ship loadouts (`ShipSpec`: chassis class, faction, the parts' modifiers) and hands them to the battle with the ground loadouts.
 
@@ -180,5 +181,5 @@ Battlefront's hangars held 4 to 8 ships a side, each replaced 5 s after it flew 
 | **S2** | Content: 16 chassis items, faction quartermasters' stock, part items and Shipwright schematics, perk updates, the Wings quest. | done |
 | **S3** | Client: a Ships tab in Gear & Loadouts (5 slots: chassis plus 6 parts, the ship's stats), pads drawn in hangars, the summon picker (the Mount key on a pad), a shield bar on the flight HUD; a summoned ship drawn as its base class. | done |
 | **S4** | Monitoring: telemetry's space fields and report, the balance simulator's space fields and report. | done |
-| **S5** | Tuning from S4's numbers; turret parts for transports' gunner seats. | |
+| **S5** | Tuning from S4's numbers; turret parts for the gunner seats. | turret parts done (Turret Guns Mk I to IV; protocol 105); tuning waits on the S4 campaign |
 | **S6** | Galaxies' starships: a composite-ship exporter (body, wings, engines, boosters, weapons on their hardpoints) and the chassis Battlefront lacks: B-wing, Z-95, TIE Advanced, TIE Aggressor and Oppressor, Decimator, Firespray, YT-1300, the Hutt and Black Sun fighters, with stats borrowed from a Battlefront class of the same role. | later |

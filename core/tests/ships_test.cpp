@@ -135,11 +135,38 @@ void test_part_mods_and_derived_class() {
     CHECK(s.loadout.weapons[0] && s.loadout.weapons[1]);
     CHECK(near(s.loadout.weapons[1]->damage, 1600));
 
+    // Gunner seats: their guns are the chassis's own without a turret part,
+    // a turret part's with one (the pilot's guns stay the Weapon part's).
+    const VehicleClass transport = flyer("test_transport", 6, 9, true);
+    CHECK(near(derive_ship_class(transport, m).seats[0].loadout.weapons[0]->damage, 250));
+    ItemDef turret;
+    turret.kind = ItemKind::ship_part;
+    turret.slot = "turret";
+    turret.ship.turret_damage = 1.2;
+    turret.ship.turret_fire_rate = 1.1;
+    turret.ship.turret_heat = 0.9;
+    inst.grade = ItemGrade::exceptional;
+    const ShipMods tm = ship_part_mods(turret, inst);
+    CHECK(near(tm.turret_damage, 1.3) && near(tm.turret_fire_rate, 1.15) && near(tm.turret_heat, 0.85));
+    CHECK(!tm.cannons && !tm.ordnance);
+    ShipMods with = m;
+    with.turret_damage = 1.2;
+    with.turret_fire_rate = 1.1;
+    with.turret_heat = 0.9;
+    const VehicleClass dt = derive_ship_class(transport, with);
+    CHECK(near(dt.seats[0].loadout.weapons[0]->damage, 300));
+    CHECK(near(dt.seats[0].loadout.weapons[0]->shot_delay, 0.2 / 1.1));
+    CHECK(near(dt.seats[0].loadout.weapons[0]->heat_per_shot, 0.045));
+    CHECK(near(dt.loadout.weapons[0]->damage, 287.5));
+
     // Sent as uint16s: what both sides derive from is exactly the same.
     const ShipMods q = quantize_ship_mods(m);
     CHECK(quantize_ship_mods(q) == q);
     CHECK(near(q.speed, 1.1, 1.0 / 4096));
     CHECK(q.cannons && !q.ordnance);
+    const ShipMods qt = quantize_ship_mods(with);
+    CHECK(near(qt.turret_damage, 1.2, 1.0 / 4096) && near(qt.turret_fire_rate, 1.1, 1.0 / 4096) &&
+          near(qt.turret_heat, 0.9, 1.0 / 4096));
 }
 
 void test_loadouts_kept_and_sent() {
@@ -636,7 +663,16 @@ void test_ship_catalog() {
         }
     }
     CHECK(chassis == 16 && roles.size() == 16);
-    CHECK(parts >= 24);
+    CHECK(parts >= 28);
+    // Turret parts: each Mk better than the last, every one over stock.
+    double last = 1.0;
+    for (const char* id : {"ship_turret_guns_mk1", "ship_turret_guns_mk2", "ship_turret_guns_mk3", "ship_turret_guns_mk4"}) {
+        const ItemDef* t = catalog.find(id);
+        CHECK(t != nullptr && t->slot == "turret");
+        if (t == nullptr) continue;
+        CHECK(t->ship.turret_damage > last);
+        last = t->ship.turret_damage;
+    }
     // A Mk I cannon is stock at any grade (a starter ship shoots as a bot's).
     const ItemDef* cannon = catalog.find("ship_weapon_cannon_mk1");
     CHECK(cannon != nullptr);

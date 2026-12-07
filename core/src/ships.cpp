@@ -43,6 +43,9 @@ void combine(ShipMods& into, const ShipMods& part) {
     into.hull *= part.hull;
     into.shield = std::max(into.shield, part.shield);
     into.shield_recharge *= part.shield_recharge;
+    into.turret_damage *= part.turret_damage;
+    into.turret_fire_rate *= part.turret_fire_rate;
+    into.turret_heat *= part.turret_heat;
     into.cannons = into.cannons || part.cannons;
     into.ordnance = into.ordnance || part.ordnance;
 }
@@ -87,6 +90,9 @@ ShipMods ship_part_mods(const ItemDef& def, const ItemInstance& inst) {
     m.hull = scale_more(m.hull, g);
     m.shield = std::clamp(m.shield * g, 0.0, 1.0);
     m.shield_recharge = scale_more(m.shield_recharge, g);
+    m.turret_damage = scale_more(m.turret_damage, g);
+    m.turret_fire_rate = scale_more(m.turret_fire_rate, g);
+    m.turret_heat = scale_less(m.turret_heat, g);
     // Built with Reinforced Hulls (its "hull" field: the damage a speeder
     // takes, 0.9): an Armor part gives that much more hull.
     if (def.slot == "armor") {
@@ -229,7 +235,7 @@ std::array<uint16_t, ship_mods_packed> pack_ship_mods(const ShipMods& m) {
     return {q(m.damage),  q(m.fire_rate), q(m.heat),   q(m.ordnance_damage), q(m.ordnance_reload),
             uint16_t(std::clamp(m.rounds, 0, 255) | (m.cannons ? 0x100 : 0) | (m.ordnance ? 0x200 : 0)),
             q(m.speed),   q(m.turn),      q(m.boost),  q(m.energy),          q(m.hull),
-            q(m.shield),  q(m.shield_recharge)};
+            q(m.shield),  q(m.shield_recharge), q(m.turret_damage), q(m.turret_fire_rate), q(m.turret_heat)};
 }
 
 ShipMods unpack_ship_mods(const std::array<uint16_t, ship_mods_packed>& p) {
@@ -250,6 +256,9 @@ ShipMods unpack_ship_mods(const std::array<uint16_t, ship_mods_packed>& p) {
     m.hull = d(p[10]);
     m.shield = d(p[11]);
     m.shield_recharge = d(p[12]);
+    m.turret_damage = d(p[13]);
+    m.turret_fire_rate = d(p[14]);
+    m.turret_heat = d(p[15]);
     return m;
 }
 
@@ -284,6 +293,16 @@ VehicleClass derive_ship_class(const VehicleClass& base, const ShipMods& m) {
         ordnance->explosion_damage *= m.ordnance_damage;
         ordnance->reload_time *= m.ordnance_reload;
         if (ordnance->rounds_per_clip > 0) ordnance->rounds_per_clip += m.rounds;
+    }
+    // The gunner seats' guns: a turret part's (without one, the chassis's own).
+    for (VehicleSeat& seat : c.seats) {
+        for (auto& gun : seat.loadout.weapons) {
+            if (!gun) continue;
+            gun->damage *= m.turret_damage;
+            gun->explosion_damage *= m.turret_damage;
+            gun->shot_delay /= std::max(0.1, m.turret_fire_rate);
+            gun->heat_per_shot *= m.turret_heat;
+        }
     }
     return c;
 }

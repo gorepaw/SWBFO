@@ -305,6 +305,9 @@ godot::Dictionary ship_mods_to_dict(const core::ShipMods& m) {
     out["hull"] = m.hull;
     out["shield"] = m.shield;
     out["shield_recharge"] = m.shield_recharge;
+    out["turret_damage"] = m.turret_damage;  // the gunner seats' guns
+    out["turret_fire_rate"] = m.turret_fire_rate;
+    out["turret_heat"] = m.turret_heat;
     out["cannons"] = m.cannons;
     out["ordnance"] = m.ordnance;
     return out;

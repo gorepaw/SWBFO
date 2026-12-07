@@ -167,9 +167,10 @@ std::string_view item_kind_name(ItemKind k);
 
 // Ships (docs/SHIPS.md). A ship loadout's part slots, in order: the pilot's
 // guns, the second weapon (torpedoes, missiles or bombs: the chassis's
-// kind), speed and turning, boost and energy, a shield over the hull, hull.
-inline constexpr std::array<std::string_view, 6> ship_part_slots{"weapon", "ordnance", "engine",
-                                                                 "booster", "shield", "armor"};
+// kind), speed and turning, boost and energy, a shield over the hull, hull,
+// and the gunner seats' guns (a transport's, the TIE Bomber's tail gun).
+inline constexpr std::array<std::string_view, 7> ship_part_slots{"weapon", "ordnance", "engine", "booster",
+                                                                 "shield", "armor",   "turret"};
 inline constexpr int ship_loadout_count = 5;
 // What a chassis is: its Battlefront class's role on its side.
 inline constexpr std::array<std::string_view, 4> ship_roles{"fighter", "interceptor", "bomber", "transport"};
@@ -178,10 +179,12 @@ inline constexpr std::array<std::string_view, 4> ship_roles{"fighter", "intercep
 // multiplier (1: as Battlefront has it) but `shield`, the shield's share of
 // the hull (0: none), and `rounds`, ordnance rounds added a clip. `cannons`
 // and `ordnance`: whether the pilot's guns and the second weapon are fitted
-// (a part in those slots); without, the chassis has none. A part's own
-// (ItemDef::ship) is its Standard grade's; combined, a loadout's.
+// (a part in those slots); without, the chassis has none. The gunner
+// seats' guns are the chassis's own without a turret part (`turret_*`, 1).
+// A part's own (ItemDef::ship) is its Standard grade's; combined, a loadout's.
 struct ShipMods {
     double damage = 1, fire_rate = 1, heat = 1;      // the guns (fire_rate >1: faster)
+    double turret_damage = 1, turret_fire_rate = 1, turret_heat = 1;  // the gunner seats' guns
     double ordnance_damage = 1, ordnance_reload = 1;  // the second weapon (reload >1: slower)
     int rounds = 0;
     double speed = 1, turn = 1, boost = 1, energy = 1, hull = 1;
@@ -267,8 +270,9 @@ struct ItemDef {
     // A ship chassis's role (ship_roles), and a ship part's modifiers (its
     // Slot is a ship_part_slots name): Damage, FireRate, Heat,
     // OrdnanceDamage, OrdnanceReload, Rounds, Speed, Turn, Boost, Energy,
-    // Hull, Shield, ShieldRecharge. A weapon part fits the guns, an
-    // ordnance part the second weapon.
+    // Hull, Shield, ShieldRecharge, TurretDamage, TurretFireRate,
+    // TurretHeat. A weapon part fits the guns, an ordnance part the second
+    // weapon, a turret part the gunner seats' guns.
     std::string ship_role;
     ShipMods ship;
     std::string model_path;  // relative to game/imported_assets/, may contain {g} for m/f; worn pieces may list several, comma-separated

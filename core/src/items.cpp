@@ -1039,7 +1039,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             } else if (def.kind == ItemKind::ship_part &&
                        std::find(ship_part_slots.begin(), ship_part_slots.end(), def.slot) == ship_part_slots.end()) {
                 throw std::runtime_error(where + " (" + def.id +
-                                         "): a ship part's Slot is weapon, ordnance, engine, booster, shield or armor");
+                                         "): a ship part's Slot is weapon, ordnance, engine, booster, shield, armor or turret");
             }
         }
 
@@ -1100,6 +1100,9 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             m.hull = s.number("Hull", 1);
             m.shield = std::clamp(s.number("Shield", 0), 0.0, 1.0);
             m.shield_recharge = s.number("ShieldRecharge", 1);
+            m.turret_damage = s.number("TurretDamage", 1);
+            m.turret_fire_rate = s.number("TurretFireRate", 1);
+            m.turret_heat = s.number("TurretHeat", 1);
             m.cannons = def.slot == "weapon";
             m.ordnance = def.slot == "ordnance";
         }

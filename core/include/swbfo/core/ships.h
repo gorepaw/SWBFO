@@ -66,7 +66,7 @@ std::vector<ShipLoadout> decode_ship_loadouts(std::string_view text);
 // Modifiers as they're sent (each a uint16, 1/4096 steps up to 16). The
 // server rounds a ship's to these before deriving its class, so every
 // client derives exactly the same.
-inline constexpr int ship_mods_packed = 13;
+inline constexpr int ship_mods_packed = 16;
 std::array<uint16_t, ship_mods_packed> pack_ship_mods(const ShipMods& mods);
 ShipMods unpack_ship_mods(const std::array<uint16_t, ship_mods_packed>& packed);
 inline ShipMods quantize_ship_mods(const ShipMods& mods) { return unpack_ship_mods(pack_ship_mods(mods)); }

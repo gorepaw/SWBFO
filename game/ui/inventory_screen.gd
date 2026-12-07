@@ -68,6 +68,7 @@ const SHIP_SLOTS := [
 	["booster", "Booster"],
 	["shield", "Shield"],
 	["armor", "Hull Plating"],
+	["turret", "Turrets"],
 ]
 const SHIP_ROLES := {"fighter": "Fighter", "interceptor": "Interceptor", "bomber": "Bomber", "transport": "Transport"}
 
@@ -680,6 +681,13 @@ func _paint_ship(box: Rect2, x: float, top: float) -> void:
 		lines.append(["Shield", ("%d%% of the hull, recharge %s" % [roundi(shield * 100.0), _pct(m, "shield_recharge")])
 				if shield > 0.0 else "none"])
 		lines.append(["Hull", _pct(m, "hull")])
+		# Gunner seats: a transport's turrets, the TIE Bomber's tail gun.
+		var turret_bits := []
+		for key: Array in [["turret_damage", "damage"], ["turret_fire_rate", "fire rate"], ["turret_heat", "heat"]]:
+			if _pct(m, key[0]) != "stock":
+				turret_bits.append("%s %s" % [key[1], _pct(m, key[0])])
+		lines.append(["Turrets", ", ".join(turret_bits) + " (gunner seats)" if not turret_bits.is_empty()
+				else "stock (gunner seats)"])
 		for i in lines.size():
 			var ly := sy + (i + 2.5) * line_h
 			text("gamefont_tiny", str(lines[i][0]), Vector2(sx, ly), "Left", DIM)
