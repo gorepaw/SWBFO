@@ -1114,6 +1114,10 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
             c["is_militia"] = h.is_militia;
             c["militia"] = names(h.militia);
             c["bans"] = names(h.bans);
+            // H8e: its zoning and permit list.
+            c["zoned"] = h.zoned;
+            c["may_build"] = h.may_build;
+            c["permits"] = names(h.permits);
             e["city_hall"] = c;
         }
         structures.append(e);

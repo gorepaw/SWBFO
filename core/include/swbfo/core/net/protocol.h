@@ -1118,6 +1118,10 @@ struct StructureRequest {
         city_militia_remove = 32, // its mayor: `text` leaves it
         city_ban_add = 33,        // its mayor or militia: `text` (no citizen) banned from its services
         city_ban_remove = 34,     // its mayor or militia: `text` no longer
+        // H8e, at a city hall:
+        city_zoning = 35,         // its mayor: zoned (`amount` 1) or not (0)
+        city_permit_add = 36,     // its mayor or militia: `text` may put up structures within its limits
+        city_permit_remove = 37,  // its mayor or militia: `text` no longer
     };
     uint64_t structure = 0;
     uint8_t action = info;
@@ -1253,6 +1257,11 @@ struct StructureDetail {
         bool is_militia = false;  // in its militia (bans)
         std::vector<std::string> militia;  // at most max_city_people
         std::vector<std::string> bans;     // at most max_city_people
+        // H8e: whether it's zoned, its permit list, and whether the asker
+        // may put up structures within its limits.
+        bool zoned = false;
+        bool may_build = false;
+        std::vector<std::string> permits;  // at most max_city_people
         friend bool operator==(const CityHall&, const CityHall&) = default;
     };
     bool is_city_hall = false;

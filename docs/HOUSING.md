@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a and H8b done and released (2026.12.7.3); H8c and H8d done, not yet released; H8e next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a and H8b done and released (2026.12.7.3); H8c, H8d and H8e done, not yet released; H8f next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -855,6 +855,19 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
   - **Left for later:**
     - Making a banned visitor attackable within the limits (`city_warned`): waits for open-world PvP rules.
     - Banning from a city's vendors and housing, as well as its service points.
+- **H8e done: zoning.**
+  - **Rules** (`cities.ini`): `MaxPermits` 50, the most on a city's permit list.
+  - **Zoning** (`city_zoning`): the mayor zones the city or lifts it. Zoned, only its mayor, its citizens and those on its permit list put up structures within its limits (`zoning_problem`, after `check_placement`, for every structure but civic buildings, which are the mayor's already). The ghost shows the reason too ("<city> is zoned: ...").
+    - What stands already stays. A permit only matters when a structure is put up.
+  - **Permits** (`city_permit_add`, `city_permit_remove`): the mayor or the militia give a character a permit by name (exactly, as bans), never a citizen (they need none). They're told when it's given or withdrawn. A permit lasts until it's withdrawn.
+  - **Protocol** (still 107: H8c isn't released): `StructureRequest` `city_zoning` (35), `city_permit_add` (36), `city_permit_remove` (37). `CityHall` gains `zoned`, the asker's `may_build`, and the permit names (at most 64).
+  - **Store:** `cities.zoned`, added where it isn't yet; permits in `city_people` (role `permit`).
+  - **Client** (`structure_screen.gd`): a fifth city hall tab, **Zoning**: whether it's zoned (the mayor's Zone it / Unzone it), whether the asker may build there, and the latest permits (the mayor and militia give and withdraw them).
+  - **Tests:**
+    - `city_test`: the store's zoning and permits; the wire.
+    - The end of `test_politics`: Bo (no mayor) can't zone; Ann zones. Mara and Pell (no citizens) can't build within the limits, Bo (a citizen) can. Bo (no militia) can't give a permit; Cy (militia) can't give one to a citizen or nobody, and gives Mara one: she builds. Kept. Withdrawn, then unzoned: Pell builds.
+    - `city_page_test.gd`: the Zoning page, Unzone it (35), Permit (36), a permit's Remove (37).
+  - **Decided here** (easy to change): permits last until withdrawn (Galaxies' zoning rights lasted a day); the militia may give them as well as the mayor; a structure counts as within the limits where it's centred.
 
 | Phase | Builds | Done when |
 |---|---|---|

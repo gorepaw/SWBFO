@@ -67,6 +67,9 @@ struct CityRules {
     int max_candidates = 20;
     int max_militia = 20;
     int max_bans = 50;
+    // H8e: the most on its permit list (those, besides its citizens, who may
+    // put up structures within a zoned city's limits).
+    int max_permits = 50;
 
     // Throws std::runtime_error on a malformed file.
     void load(const std::filesystem::path& file);
@@ -92,7 +95,8 @@ struct CityRules {
 std::shared_ptr<const CityRules> shared_city_rules(const std::filesystem::path& file);
 
 // A city (one planet's).
-// H8d: a character a city keeps a list of (candidates, militia, bans), and
+// H8d: a character a city keeps a list of (candidates, militia, bans; H8e
+// permits), and
 // a citizen's vote.
 struct CityPerson {
     uint64_t id = 0;
@@ -142,6 +146,11 @@ struct City {
     std::vector<CityPerson> militia;
     std::vector<CityPerson> bans;
     int64_t term_ends = 0;  // unix seconds (0: not standing yet)
+    // H8e: zoned (its mayor's choice), only its mayor, its citizens and
+    // those on its permit list (by the mayor or its militia) put up
+    // structures within its limits.
+    bool zoned = false;
+    std::vector<CityPerson> permits;
 
     friend bool operator==(const City&, const City&) = default;
 };

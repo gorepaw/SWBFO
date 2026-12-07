@@ -844,6 +844,12 @@ void GameServer::city_detail(net::StructureDetail& d, const PlacedStructure& s, 
     for (const CityPerson& p : city->bans) {
         if (h.bans.size() < net::max_city_people) h.bans.push_back(p.name);
     }
+    // H8e: its zoning, its permits, and whether the asker may build here.
+    h.zoned = city->zoned;
+    h.may_build = !city->zoned || city->mayor == client.character || h.is_citizen || has(city->permits, client.character);
+    for (const CityPerson& p : city->permits) {
+        if (h.permits.size() < net::max_city_people) h.permits.push_back(p.name);
+    }
 }
 
 namespace {
@@ -880,6 +886,27 @@ bool GameServer::barred_from(const Client& client, const net::Vendor& v) const {
     const City* city = city_at(v.position);
     return city != nullptr && std::any_of(city->bans.begin(), city->bans.end(),
                                           [&](const CityPerson& p) { return p.id == client.character; });
+}
+
+bool GameServer::may_build_in(const City& city, uint64_t character) const {
+    if (!city.zoned || (character != 0 && city.mayor == character)) return true;
+    if (character == 0) return false;
+    if (std::any_of(city.permits.begin(), city.permits.end(), [&](const CityPerson& p) { return p.id == character; })) {
+        return true;
+    }
+    const auto citizens = city_citizen_list(city);
+    return std::any_of(citizens.begin(), citizens.end(), [&](const auto& c) { return c.first == character; });
+}
+
+std::string GameServer::zoning_problem(const Client& client, Vec3 at) const {
+    if (cities_.empty()) return {};
+    for (const City& c : cities_) {
+        if (!c.zoned || !in_city(*city_rules_, c, at) || may_build_in(c, client.character)) continue;
+        return std::format("{} is zoned: only its citizens, and those on its permit list, build within its limits "
+                           "(ask at its city hall)",
+                           c.name);
+    }
+    return {};
 }
 
 void GameServer::change_mayor(City& city, uint64_t character, const std::string& name) {
@@ -1073,6 +1100,49 @@ std::string GameServer::city_politics_request(Client& client, const PlacedStruct
         say(std::format("{} banned {} from city {} ({})", client.name, character->name, city->id, city->name));
         tell_character(character->id, std::format("{}'s militia has banned you from its services.", city->name));
         message = std::format("{} is banned from {}'s services.", character->name, city->name);
+        break;
+    }
+    case A::city_zoning: {
+        if (!mayor) return "Only its mayor zones the city.";
+        const bool zoned = request.amount != 0;
+        if (city->zoned == zoned) return zoned ? "It's zoned already." : "It isn't zoned.";
+        city->zoned = zoned;
+        say(std::format("{} {} city {} ({})", client.name, zoned ? "zoned" : "unzoned", city->id, city->name));
+        message = zoned ? std::format("{} is zoned: only its citizens, and those on its permit list, build within its "
+                                      "limits now.",
+                                      city->name)
+                        : std::format("{} isn't zoned: anyone may build within its limits.", city->name);
+        break;
+    }
+    case A::city_permit_add:
+    case A::city_permit_remove: {
+        if (!mayor && !militia) return "Only its mayor and militia give permits.";
+        if (request.action == A::city_permit_remove) {
+            const auto it = find(city->permits, [&](const CityPerson& p) { return same_name(p.name, who); });
+            if (it == city->permits.end()) return std::format("{} has no permit.", who);
+            const CityPerson gone = *it;
+            city->permits.erase(it);
+            tell_character(gone.id, std::format("Your permit to build in {} is withdrawn.", city->name));
+            message = std::format("{}'s permit is withdrawn.", gone.name);
+            break;
+        }
+        if (store_ == nullptr) return "Nobody can be given a permit here.";
+        const auto character = who.empty() ? std::nullopt : store_->find_by_name(who);
+        if (!character) return std::format("Nobody is called \"{}\".", who);
+        if (character->id == city->mayor || citizen_named(character->name) != nullptr) {
+            return std::format("{} is a citizen of {}: citizens build without one.", character->name, city->name);
+        }
+        if (find(city->permits, [&](const CityPerson& p) { return p.id == character->id; }) != city->permits.end()) {
+            return std::format("{} has a permit already.", character->name);
+        }
+        if (int(city->permits.size()) >= rules.max_permits) {
+            return std::format("{} has given {} permits already.", city->name, city->permits.size());
+        }
+        city->permits.push_back({character->id, character->name});
+        say(std::format("{} gave {} a permit for city {} ({})", client.name, character->name, city->id, city->name));
+        tell_character(character->id, std::format("You may build within {}'s limits now: its {} has given you a permit.",
+                                                  city->name, mayor ? "mayor" : "militia"));
+        message = std::format("{} may build within {}'s limits.", character->name, city->name);
         break;
     }
     default:

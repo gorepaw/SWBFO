@@ -2052,8 +2052,8 @@ struct Encoder {
                 out.put(c.term_in);
                 out.put_string(c.my_vote);
                 out.put(uint8_t((c.is_citizen ? 1 : 0) | (c.standing ? 2 : 0) | (c.may_stand ? 4 : 0) |
-                                (c.is_militia ? 8 : 0)));
-                for (const std::vector<std::string>* list : {&c.militia, &c.bans}) {
+                                (c.is_militia ? 8 : 0) | (c.zoned ? 16 : 0) | (c.may_build ? 32 : 0)));
+                for (const std::vector<std::string>* list : {&c.militia, &c.bans, &c.permits}) {
                     const size_t n = std::min(list->size(), max_city_people);
                     out.put(uint8_t(n));
                     for (size_t k = 0; k < n; ++k) out.put_string((*list)[k]);
@@ -3359,12 +3359,14 @@ Message decode(std::span<const uint8_t> packet) {
                 }
                 c.term_in = in.get<uint32_t>();
                 c.my_vote = in.get_string();
-                const uint8_t flags = in.get<uint8_t>();
-                c.is_citizen = (flags & 1) != 0;
-                c.standing = (flags & 2) != 0;
-                c.may_stand = (flags & 4) != 0;
-                c.is_militia = (flags & 8) != 0;
-                for (std::vector<std::string>* list : {&c.militia, &c.bans}) {
+                const uint8_t hall_flags = in.get<uint8_t>();
+                c.is_citizen = (hall_flags & 1) != 0;
+                c.standing = (hall_flags & 2) != 0;
+                c.may_stand = (hall_flags & 4) != 0;
+                c.is_militia = (hall_flags & 8) != 0;
+                c.zoned = (hall_flags & 16) != 0;
+                c.may_build = (hall_flags & 32) != 0;
+                for (std::vector<std::string>* list : {&c.militia, &c.bans, &c.permits}) {
                     const size_t n = in.get<uint8_t>();
                     if (n > max_city_people) throw PacketError("too many city people");
                     for (size_t k = 0; k < n; ++k) list->push_back(in.get_string());

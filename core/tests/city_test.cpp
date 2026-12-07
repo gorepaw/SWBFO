@@ -27,6 +27,10 @@
 // term's end the leader is mayor (the hall and civic buildings theirs) and
 // a new race begins; the mayor names citizens to the militia, who with the
 // mayor ban visitors (never citizens) from the city's services.
+//
+// H8e (the end of test_politics): the mayor zones the city; then only its
+// mayor, citizens and those on its permit list (given by the mayor or the
+// militia, never to a citizen) build within its limits; unzoned, anyone.
 
 #include <algorithm>
 #include <cmath>
@@ -169,6 +173,8 @@ void check_store(StructureStore& store) {
     changed.registered = false;
     changed.votes = {{4, 3}};
     changed.bans.push_back({9, "Vel"});
+    changed.zoned = true;
+    changed.permits.push_back({11, "Kel"});
     store.save_city(changed);
     listed = store.list_cities("tatooine");
     CHECK(listed.size() == 1 && listed[0] == changed);
@@ -218,6 +224,9 @@ void test_wire() {
     d.city_hall.is_militia = true;
     d.city_hall.militia = {"Cy"};
     d.city_hall.bans = {"Pell", "Vel"};
+    d.city_hall.zoned = true;
+    d.city_hall.may_build = true;
+    d.city_hall.permits = {"Kel"};
     r.structures = {d, net::StructureDetail{}};
     r.structures[1].city = "Dune Sea Haven";
     r.structures[1].civic_note = "Dune Sea Haven's bank: anyone may bank here.";
@@ -1139,6 +1148,10 @@ void test_politics() {
     const uint64_t bank_deed = deed(mara.id, "deed_civic_bank_tatooine");
     std::vector<uint64_t> house_deeds;
     for (const CharacterRecord& f : folk) house_deeds.push_back(deed(f.id, "deed_house_generic_small_1"));
+    // (Zoning's, H8e.)
+    const uint64_t mara_house = deed(mara.id, "deed_house_generic_small_1");
+    const uint64_t pell_house = deed(pell.id, "deed_house_generic_small_1");
+    const uint64_t bo_house = deed(folk[1].id, "deed_house_generic_small_1");
 
     int64_t clock = 1796169600;
     net::LoopbackHub hub;
@@ -1323,6 +1336,39 @@ void test_politics() {
     clock = server.cities()[0].term_ends + 1;
     run(1.5);
     CHECK(server.cities()[0].mayor == folk[0].id);
+
+    // H8e, zoning: only the mayor zones.
+    CHECK(!ask(bo, A::city_zoning, hall, "", 1).ok);
+    CHECK(ask(ann, A::city_zoning, hall, "", 1).ok && server.cities()[0].zoned);
+    CHECK(!ask(ann, A::city_zoning, hall, "", 1).ok);
+    h = hall_of(p);
+    CHECK(h.zoned && !h.may_build);
+    CHECK(hall_of(bo).may_build && hall_of(ann).may_build);
+    // Mara and Pell, no citizens, may not build within its limits; Bo may.
+    net::StructurePlaceReply placed = place(m, mara_house, {-340, 0, 380});
+    CHECK(!placed.placed && placed.reason.find("zoned") != std::string::npos);
+    CHECK(!place(p, pell_house, {-460, 0, 380}).placed);
+    CHECK(place(bo, bo_house, {-400, 0, 480}).placed);
+    // Permits: the mayor or militia give them, never to a citizen.
+    CHECK(!ask(bo, A::city_permit_add, hall, "Mara").ok);
+    CHECK(ask(ann, A::city_militia_add, hall, "Cy").ok);
+    r = ask(cy, A::city_permit_add, hall, "Bo");
+    CHECK(!r.ok && r.message.find("citizen") != std::string::npos);
+    CHECK(!ask(cy, A::city_permit_add, hall, "Nobody Here").ok);
+    CHECK(ask(cy, A::city_permit_add, hall, "Mara").ok);
+    CHECK(!ask(cy, A::city_permit_add, hall, "mara").ok);
+    CHECK(hall_of(m).may_build && hall_of(ann).permits == std::vector<std::string>{"Mara"});
+    CHECK(place(m, mara_house, {-340, 0, 380}).placed);
+    // Kept.
+    const std::vector<City> zoned = store.structures()->list_cities("tatooine");
+    CHECK(zoned.size() == 1 && zoned[0].zoned && zoned[0].permits.size() == 1 && zoned[0].permits[0].name == "Mara");
+    // Withdrawn; then unzoned, anyone builds.
+    CHECK(!ask(bo, A::city_permit_remove, hall, "Mara").ok);
+    CHECK(ask(ann, A::city_permit_remove, hall, "Mara").ok && server.cities()[0].permits.empty());
+    CHECK(!ask(ann, A::city_permit_remove, hall, "Mara").ok);
+    CHECK(ask(ann, A::city_zoning, hall, "", 0).ok && !server.cities()[0].zoned);
+    CHECK(hall_of(p).may_build);
+    CHECK(place(p, pell_house, {-460, 0, 380}).placed);
 }
 
 } // namespace

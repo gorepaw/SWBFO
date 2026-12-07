@@ -32,6 +32,7 @@ void CityRules::parse(const Ini& ini, const std::string& where) {
         max_candidates = int(city->number("MaxCandidates", max_candidates));
         max_militia = int(city->number("MaxMilitia", max_militia));
         max_bans = int(city->number("MaxBans", max_bans));
+        max_permits = int(city->number("MaxPermits", max_permits));
     }
     std::vector<CityRank> read;
     for (const Ini::Section& section : ini.sections()) {

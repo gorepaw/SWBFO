@@ -201,6 +201,8 @@ std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 a
         if (std::string why = city_founding_problem(client, placement); !why.empty()) return why;
     } else if (civic) {
         if (std::string why = civic_placement_problem(client, t, placement); !why.empty()) return why;
+    } else if (std::string why = zoning_problem(client, placement.position); !why.empty()) {
+        return why;  // a zoned city's (H8e)
     }
     if (check_only) return {};
 
@@ -708,7 +710,10 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     case A::city_militia_add:
     case A::city_militia_remove:
     case A::city_ban_add:
-    case A::city_ban_remove: {
+    case A::city_ban_remove:
+    case A::city_zoning:
+    case A::city_permit_add:
+    case A::city_permit_remove: {
         std::string message;
         if (std::string why = home->city_politics_request(client, s, request, message); !why.empty()) return refuse(why);
         return done(message);

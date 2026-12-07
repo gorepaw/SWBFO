@@ -9,7 +9,8 @@
 # page (H8c) its balance, upkeep and taxes, deposits from anyone, and the
 # mayor's taxes and registration; its Election page (H8d) the race for
 # mayor, citizens' votes and standing; its Militia page the mayor's militia
-# and the visitors it bans from the city's services.
+# and the visitors it bans from the city's services; its Zoning page (H8e)
+# whether only citizens and its permit list build within its limits.
 #
 #   screen.open_structure(client, id, sign)   # at one of its doors
 #   screen.step(client, delta)                # each frame while open: its answers, a fresh look every 2 s
@@ -48,7 +49,10 @@ const CITY_MILITIA_ADD := 31
 const CITY_MILITIA_REMOVE := 32
 const CITY_BAN_ADD := 33
 const CITY_BAN_REMOVE := 34
-const CITY_LIST_ROWS := 5  # each Militia page list's rows (the latest)
+const CITY_ZONING := 35
+const CITY_PERMIT_ADD := 36
+const CITY_PERMIT_REMOVE := 37
+const CITY_LIST_ROWS := 5  # each Militia (and Zoning) page list's rows (the latest)
 
 const REFRESH_SECONDS := 2.0
 const ROWS := 8
@@ -56,8 +60,8 @@ const LISTS := ["entry", "bans", "admins"]
 const INSTALLATION_TABS := ["harvest", "hopper", "hoppers", "admins"]
 const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "harvest": "Harvest",
 		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City", "treasury": "Treasury",
-		"election": "Election", "militia": "Militia"}
-const CITY_TABS := ["civic", "treasury", "election", "militia"]
+		"election": "Election", "militia": "Militia", "zoning": "Zoning"}
+const CITY_TABS := ["civic", "treasury", "election", "militia", "zoning"]
 # The taxes a mayor sets (H8c): the server's names, what each is, its unit.
 const TAXES := [["income", "Income tax", " Cr a citizen a week"], ["property", "Property tax", "% on homes' upkeep"],
 		["sales", "Sales tax", "% at its vendors"], ["travel", "Travel fee", " Cr a shuttle ticket"]]
@@ -79,7 +83,7 @@ var _list := "entry"
 var _scroll := 0
 var _since := 0.0
 var _edit: LineEdit           # a name being typed: for _editing
-var _editing := ""            # "rename", "transfer", "city_rename", "tax:<name>", "militia", "city_bans", or a list's name ("entry", ...)
+var _editing := ""            # "rename", "transfer", "city_rename", "tax:<name>", "militia", "city_bans", "city_permits", or a list's name ("entry", ...)
 var _confirm_redeed := false  # the first press asks; the second does it
 var _city_opened := false     # a city hall's City page shown first, once
 var _panel := InstallationPanel.new()
@@ -194,6 +198,9 @@ func _on_submitted(value: String) -> void:
 		"city_bans":
 			if cleaned != "":
 				_ask(CITY_BAN_ADD, cleaned)
+		"city_permits":
+			if cleaned != "":
+				_ask(CITY_PERMIT_ADD, cleaned)
 		"tax:income", "tax:property", "tax:sales", "tax:travel":
 			if cleaned.is_valid_int():
 				_ask(CITY_TAX, what.substr(4), int(cleaned))
@@ -492,6 +499,8 @@ func _paint_city_page(rect: Rect2) -> void:
 			_paint_election(rect)
 		"militia":
 			_paint_militia(rect)
+		"zoning":
+			_paint_zoning(rect)
 		_:
 			_paint_city(rect)
 
@@ -577,6 +586,43 @@ func _paint_militia(rect: Rect2) -> void:
 			_edit.size = Vector2(w - 96 * u, 24 * u)
 		y += 30 * u
 	_paragraph("Its mayor names citizens to its militia. They and the mayor may ban visitors from the city's services: its bank, clinic, cloning, shuttleport, garage and Sabacc table refuse them.",
+			Vector2(x, y + 4 * u), w, DIM)
+
+
+# A city's zoning (H8e): zoned (the mayor's choice), only its mayor,
+# citizens and those on its permit list (by the mayor or militia) put up
+# structures within its limits.
+func _paint_zoning(rect: Rect2) -> void:
+	var c: Dictionary = detail.get("city_hall", {})
+	if c.is_empty():
+		return
+	var x := rect.position.x
+	var y := rect.position.y
+	var w := rect.size.x
+	var mayor := bool(c.get("is_mayor", false))
+	var permitting := mayor or bool(c.get("is_militia", false))
+	var zoned := bool(c.get("zoned", false))
+	text("gamefont_medium", fit_text("gamefont_medium", "%s's zoning" % str(c["name"]), w), Vector2(x, y), "Left", ACCENT)
+	y += 28 * u
+	text("gamefont_small", "Zoned", Vector2(x, y), "Left", DIM)
+	text("gamefont_small", "Yes" if zoned else "No", Vector2(x + 120 * u, y), "Left", ACCENT if zoned else TEXT)
+	if mayor:
+		button(Rect2(x + w - 130 * u, y - 2 * u, 130 * u, 24 * u), "Unzone it" if zoned else "Zone it", "city_zoning")
+	y += 26 * u
+	text("gamefont_small", "You", Vector2(x, y), "Left", DIM)
+	var may := bool(c.get("may_build", true))
+	text("gamefont_small", "may build here" if may else "may not build here", Vector2(x + 120 * u, y), "Left", TEXT if may else ACCENT)
+	y += 32 * u
+	text("gamefont_small", "Permits", Vector2(x, y), "Left", DIM)
+	y += 24 * u
+	y = _city_list(Array(c.get("permits", [])), "Nobody holds a permit.", permitting, "permit", Vector2(x, y), w)
+	if permitting:
+		button(Rect2(x, y, 90 * u, 24 * u), "Permit", "permit_add", _editing == "city_permits")
+		if _editing == "city_permits":
+			_edit.position = Vector2(x + 96 * u, y)
+			_edit.size = Vector2(w - 96 * u, 24 * u)
+		y += 30 * u
+	_paragraph("Zoned, only its mayor, its citizens and those on its permit list put up structures within its limits; what stands already stays. The mayor zones it; the mayor and militia give permits.",
 			Vector2(x, y + 4 * u), w, DIM)
 
 
@@ -705,6 +751,12 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_ask(CITY_MILITIA_REMOVE, id.substr(15))
 	elif id.begins_with("ban_remove:"):
 		_ask(CITY_BAN_REMOVE, id.substr(11))
+	elif id == "city_zoning":
+		_ask(CITY_ZONING, "", 0 if bool((detail.get("city_hall", {}) as Dictionary).get("zoned", false)) else 1)
+	elif id == "permit_add":
+		_start_editing("city_permits", "A player's name, then Enter")
+	elif id.begins_with("permit_remove:"):
+		_ask(CITY_PERMIT_REMOVE, id.substr(14))
 	elif id.begins_with("deposit:"):
 		_ask(CITY_DEPOSIT, "", int(id.substr(8)))
 	elif id.begins_with("tax:"):
@@ -727,7 +779,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id.begins_with("list:"):
 		_list = id.substr(5)
 		_scroll = 0
-		if LIST_ADD.has(_editing) or _editing.begins_with("tax:") or _editing in ["city_rename", "militia", "city_bans"]:
+		if LIST_ADD.has(_editing) or _editing.begins_with("tax:") or _editing in ["city_rename", "militia", "city_bans", "city_permits"]:
 			_stop_editing()
 	elif id == "add":
 		_start_editing(_list, "A player's name, then Enter")

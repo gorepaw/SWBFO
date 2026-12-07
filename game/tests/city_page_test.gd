@@ -12,13 +12,15 @@
 #    and the number typed; Register sends city_register (28). Her Election
 #    page (H8d): the ballot and votes, Vote sends city_vote (30); her
 #    Militia page: Add sends city_militia_add (31), a ban's Remove
-#    city_ban_remove (34), Ban city_ban_add (33).
+#    city_ban_remove (34), Ban city_ban_add (33). Her Zoning page (H8e):
+#    Unzone it sends city_zoning (35) with 0, Permit city_permit_add (36),
+#    a permit's Remove city_permit_remove (37).
 # 4. A civic building's terminal: why it isn't working (H8b).
 # 5. A house in the city says it's in it.
 # Pass a path prefix as the first user argument to save screenshots
 # (<prefix>_mayor.png, <prefix>_visitor.png, <prefix>_visitor_treasury.png,
 # <prefix>_treasury.png, <prefix>_election.png, <prefix>_militia.png,
-# <prefix>_doors.png, <prefix>_civic.png).
+# <prefix>_zoning.png, <prefix>_doors.png, <prefix>_civic.png).
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
@@ -74,7 +76,8 @@ func _hall(rank: int, mayor: bool) -> Dictionary:
 			"registered": false, "weekly_upkeep": 0 if rank == 0 else 2428,
 			"ballot": [{"name": "Mara", "votes": 2}, {"name": "Ann", "votes": 3}], "term_in": 9 * 86400 + 4 * 3600,
 			"my_vote": "", "is_citizen": mayor, "standing": false, "may_stand": false, "is_militia": false,
-			"militia": PackedStringArray(["Bo"]), "bans": PackedStringArray(["Pell"])}
+			"militia": PackedStringArray(["Bo"]), "bans": PackedStringArray(["Pell"]),
+			"zoned": true, "may_build": true, "permits": PackedStringArray(["Kel", "Tam"])}
 
 
 func _reply(detail: Dictionary) -> Dictionary:
@@ -194,6 +197,21 @@ func _process(_delta: float) -> bool:
 			_screen._on_click("ban_add", Vector2.ZERO)
 			_screen._on_submitted("Vel")
 			assert(_client.asked[-1] == [7, 33, "Vel", 0], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("list:zoning", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 9
+		9:
+			if not _has_region("city_zoning") or not _has_region("permit_remove:Kel"):
+				return false
+			_save("zoning")
+			_screen._on_click("city_zoning", Vector2.ZERO)
+			assert(_client.asked[-1] == [7, 35, "", 0], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("permit_add", Vector2.ZERO)
+			assert(_screen._editing == "city_permits")
+			_screen._on_submitted("Vel")
+			assert(_client.asked[-1] == [7, 36, "Vel", 0], "asked: %s" % [_client.asked[-1]])
+			_screen._on_click("permit_remove:Kel", Vector2.ZERO)
+			assert(_client.asked[-1] == [7, 37, "Kel", 0], "asked: %s" % [_client.asked[-1]])
 			# Its doors' lists, from the left.
 			_screen._on_click("list:entry", Vector2.ZERO)
 			_screen.queue_redraw()
