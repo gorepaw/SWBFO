@@ -28,6 +28,8 @@ const ACTIONS := [
 	["sidearm", "Sidearm", KEY_2],
 	["stow_weapon", "Stow / Draw Weapon", KEY_B],
 	["toggle_view", "First / Third Person", KEY_V],
+	# Battlefront's: tapped, lock the enemy ship ahead (or the next); held, clear it.
+	["lock_target", "Lock Target (Starfighters)", KEY_Q],
 	["scores", "Show Scores", KEY_TAB],
 	["interact", "Use", KEY_E],
 	["leave_queue", "Leave the Queue", KEY_X],
@@ -59,6 +61,9 @@ const ACTIONS := [
 var bindings := {}           # action -> physical keycode (int) or "mouse:<button>"
 var mouse_sensitivity := 1.0 # times the base sensitivity
 var invert_mouse := false
+# Battlefront's Auto Target: in a starfighter, the first enemy ship you hit is
+# locked as your target when none is.
+var auto_target := true
 var field_of_view := 65.0    # degrees, vertical
 var first_person := false
 var fullscreen := false
@@ -87,6 +92,7 @@ func load_file() -> void:
 	if file.load(PATH) == OK:
 		mouse_sensitivity = float(file.get_value("mouse", "sensitivity", mouse_sensitivity))
 		invert_mouse = bool(file.get_value("mouse", "invert", invert_mouse))
+		auto_target = bool(file.get_value("controls_options", "auto_target", auto_target))
 		field_of_view = float(file.get_value("view", "field_of_view", field_of_view))
 		first_person = bool(file.get_value("view", "first_person", first_person))
 		fullscreen = bool(file.get_value("display", "fullscreen", fullscreen))
@@ -111,6 +117,7 @@ func save_file() -> void:
 	var file := ConfigFile.new()
 	file.set_value("mouse", "sensitivity", mouse_sensitivity)
 	file.set_value("mouse", "invert", invert_mouse)
+	file.set_value("controls_options", "auto_target", auto_target)
 	file.set_value("view", "field_of_view", field_of_view)
 	file.set_value("view", "first_person", first_person)
 	file.set_value("display", "fullscreen", fullscreen)

@@ -277,6 +277,19 @@ struct WeaponDef {
     double lock_on_range = 0;
     double turn_rate = 0;
     bool guided = false;
+    // In a space battle (server_targeting.cpp), a starfighter's missile locks
+    // as Battlefront's do: on a vehicle within `lock_on_angle` degrees of its
+    // aim and `lock_on_range` m, held for `lock_time` s, lost past
+    // `lock_off_angle` (LockOnAngle, LockOffAngle, LockTime). Fired unlocked,
+    // it flies straight.
+    double lock_time = 0;
+    double lock_on_angle = 0;
+    double lock_off_angle = 0;
+    // A target can be locked (the Lock Target key, Auto Target) within
+    // `target_lock_distance` m, and is kept to `target_lock_lose` m
+    // (TargetLockMaxDistance, TargetLockMaxDistanceLose): 0 for none.
+    double target_lock_distance = 0;
+    double target_lock_lose = 0;
     // A cone (Projectile::cone): it hits up to `max_targets` within
     // `cone_length` m and `cone_angle` degrees of its aim, `damage` each
     // (`cone_max_damage` fully charged).

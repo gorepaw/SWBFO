@@ -92,6 +92,11 @@ var map_range := MAP_RANGE  # meters to the small map's edge (a hub's open world
 var map_markers: Array = []  # [{position: Vector2 (game x, z), color, kind: "post" | "soldier" | "droid", label, icon}]
 var map_structures: Array = []  # [PackedVector2Array]: buildings' outlines (game x, z) near the player, drawn on the radar
 var map_player := {}      # {position: Vector2, yaw}
+# The ship locked as the target (a space battle), drawn by the layout's Target
+# element: {on_screen: true, rect: Rect2 (pixels round it)} or {on_screen:
+# false, at: Vector2 (pixels, by the screen's edge), angle (radians: its way
+# from the middle, 0 up)}; {} for none.
+var locked_target := {}
 var messages: Array = []  # [{text, color, age}], newest last
 var perks: Array = []     # triggered perks to show (docs/PERKS.md): [{name, time (s left; < 0 held), flash (1..0)}]
 # Our adjustments to Battlefront's placements: element name -> offset, in
@@ -292,6 +297,10 @@ func _draw_perks(screen: Vector2) -> void:
 
 func _element(node: Dictionary, parent: Transform2D, tint: Color, parent_z: float, top: bool, screen: Vector2) -> void:
 	var kind: String = node["keyword"]
+	if kind == "Target":
+		# (Shown by locked_target: its enable events are the spawn's and death's.)
+		_target(node, parent_z, screen)
+		return
 	if not kind in ["Group", "Bitmap", BAR_BITMAP, "Text", "Model3D", SEGMENT_BAR, MESSAGE_LIST, "Map"]:
 		return
 	if not _enabled(node):
@@ -358,10 +367,16 @@ func _local(node: Dictionary, top: bool, screen: Vector2) -> Transform2D:
 	var s := _prop(node, "Scale")
 	if not s.is_empty():
 		scale = Vector2(s["values"][0], s["values"][1])
+	var event_scale := _prop(node, "EventScale")
+	if not event_scale.is_empty() and bindings.get(str(event_scale["text"])) is float:
+		scale *= float(bindings[str(event_scale["text"])])
 	var rotation := 0.0
 	var r := _prop(node, "Rotation")
 	if not r.is_empty() and r["values"].size() >= 3:
 		rotation = deg_to_rad(float(r["values"][2]))
+	var event_rotation := _prop(node, "EventRotation")
+	if not event_rotation.is_empty() and bindings.get(str(event_rotation["text"])) is float:
+		rotation += float(bindings[str(event_rotation["text"])])  # (radians, ours)
 	return Transform2D(rotation, scale, 0.0, position)
 
 
@@ -868,6 +883,53 @@ static func _add_fan(points: PackedVector2Array, indices: PackedInt32Array, outl
 
 
 # --- drawing helpers ----------------------------------------------------------
+
+# The layout's Target element: Battlefront draws what's tracked through it
+# (objectives, flags, attackers, the locked target), each state a child by
+# its name. Ours draws the locked target: LockedOnScreen's corner (its
+# bitmap's top-left quarter; the bitmap holds all four) at each corner round
+# it, or LockedOffScreen's pointer at the screen's edge, turned its way.
+# ASSUMPTION: their MinScale and MaxScale are a size by distance; ours keeps
+# the BitmapRect's size.
+func _target(node: Dictionary, z: float, screen: Vector2) -> void:
+	if locked_target.is_empty():
+		return
+	var on_screen := bool(locked_target.get("on_screen", false))
+	var state := "LockedOnScreen" if on_screen else "LockedOffScreen"
+	var child: Dictionary = {}
+	for c: Dictionary in node.get("children", []):
+		if str(c.get("text", "")) == state:
+			child = c
+			break
+	if child.is_empty():
+		return
+	var texture := _texture(str(_prop(child, "Bitmap").get("text", "")))
+	if texture == null:
+		return
+	var color := _color(child)
+	var size := _rect(child, "BitmapRect", screen).size
+	var tex := texture.get_size()
+	if on_screen:
+		var around: Rect2 = locked_target["rect"]
+		var corners := [
+			[around.position, Vector2(0, 0), Vector2(-1, -1)],
+			[Vector2(around.end.x, around.position.y), Vector2(0.5, 0), Vector2(0, -1)],
+			[Vector2(around.position.x, around.end.y), Vector2(0, 0.5), Vector2(-1, 0)],
+			[around.end, Vector2(0.5, 0.5), Vector2(0, 0)],
+		]
+		_add(z, func() -> void:
+			draw_set_transform_matrix(Transform2D.IDENTITY)
+			for corner: Array in corners:
+				var region := Rect2((corner[1] as Vector2) * tex, tex * 0.5)
+				draw_texture_rect_region(texture, Rect2((corner[0] as Vector2) + (corner[2] as Vector2) * size, size),
+						region, color))
+	else:
+		var at: Vector2 = locked_target["at"]
+		var xf := Transform2D(float(locked_target.get("angle", 0.0)), at)
+		_add(z, func() -> void:
+			draw_set_transform_matrix(xf)
+			draw_texture_rect(texture, Rect2(-size * 0.5, size), false, color))
+
 
 func _add(z: float, call: Callable) -> void:
 	_draws.append({"z": z, "order": _draws.size(), "call": call})

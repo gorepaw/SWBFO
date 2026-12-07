@@ -194,6 +194,8 @@ public:
     // Types a line into the server's chat (plain, or a command: /say,
     // /whisper...); `target` the entity aimed at (an emote's, typed without a name).
     void send_chat(const std::string& text, uint32_t target = 0);
+    // A space battle's Lock Target key, or Auto Target (net::TargetRequest).
+    void send_target_request(net::TargetRequest::Action action, uint32_t vehicle = 0);
     // Sends a bug report (net::BugReportSend): each part cut to 2048 bytes;
     // false when not connected (nothing sent). The server answers with a notice.
     bool send_bug_report(const std::string& text, const std::string& context);

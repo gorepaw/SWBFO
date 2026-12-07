@@ -522,7 +522,12 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
         w.lock_on_range = std::max(0.0, s.number("LockOnRange", 0));
         w.turn_rate = std::max(0.0, s.number("TurnRate", 0));
         w.guided = s.number("Guided", 0) != 0;
+        w.lock_time = std::max(0.0, s.number("LockTime", 0));
+        w.lock_on_angle = std::clamp(s.number("LockOnAngle", 0), 0.0, 90.0);
+        w.lock_off_angle = std::clamp(s.number("LockOffAngle", w.lock_on_angle), w.lock_on_angle, 90.0);
     }
+    w.target_lock_distance = std::max(0.0, s.number("TargetLockMaxDistance", 0));
+    w.target_lock_lose = std::max(w.target_lock_distance, s.number("TargetLockMaxDistanceLose", 0));
     w.zoom_min = std::max(1.0, s.number("ZoomMin", w.zoom_min));
     w.zoom_max = std::max(w.zoom_min, s.number("ZoomMax", w.zoom_min));
     w.zoom_first_person = s.number("ZoomFirstPerson", 0) != 0;

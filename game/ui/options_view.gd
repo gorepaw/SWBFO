@@ -30,6 +30,8 @@ static func paint_settings(s: Control, box: Rect2, settings: Settings) -> void:
 			"%.1f" % settings.mouse_sensitivity)
 	y += 36 * u
 	_toggle(s, Vector2(x, y), "Invert Mouse", "invert", settings.invert_mouse)
+	y += 36 * u
+	_toggle(s, Vector2(x, y), "Auto Target", "auto_target", settings.auto_target)
 	y += 46 * u
 	s.text("gamefont_medium", "View", Vector2(x, y), "Left", Bf2Screen.ACCENT)
 	y += 30 * u
@@ -128,6 +130,7 @@ static func click(s: Control, id: String, at: Vector2, settings: Settings) -> bo
 	if id.begins_with("toggle:"):
 		match id.substr(7):
 			"invert": settings.invert_mouse = not settings.invert_mouse
+			"auto_target": settings.auto_target = not settings.auto_target
 			"first_person": settings.first_person = not settings.first_person
 			"fullscreen": settings.fullscreen = not settings.fullscreen
 			"vsync": settings.vsync = not settings.vsync

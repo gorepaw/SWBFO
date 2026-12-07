@@ -126,6 +126,12 @@ void GameClient::send_chat(const std::string& text, uint32_t target) {
     }
 }
 
+void GameClient::send_target_request(net::TargetRequest::Action action, uint32_t vehicle) {
+    if (status_ == Status::connected) {
+        link_.send(config_.server, net::encode(net::TargetRequest{action, vehicle}));
+    }
+}
+
 bool GameClient::send_bug_report(const std::string& text, const std::string& context) {
     if (status_ != Status::connected || text.empty()) {
         return false;

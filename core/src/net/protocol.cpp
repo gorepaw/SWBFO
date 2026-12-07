@@ -65,6 +65,7 @@ enum class Type : uint8_t {
     container_sync,
     resource_request,
     resource_reply,
+    target_request,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -703,7 +704,8 @@ void put_weapon_def(ByteWriter& out, const WeaponDef& w) {
     // Battlefront II's: bursts, charging, homing, cones, gadgets.
     out.put(uint8_t(std::clamp(w.salvo_count, 1, 255)));
     for (const double v : {w.salvo_delay, w.max_pressed_time, w.lock_on_range, w.turn_rate, w.cone_length, w.cone_angle,
-                           w.cone_max_damage, w.cloak_drain, w.deploy_health}) {
+                           w.cone_max_damage, w.cloak_drain, w.deploy_health, w.lock_time, w.lock_on_angle,
+                           w.lock_off_angle, w.target_lock_distance, w.target_lock_lose}) {
         out.put(v);
     }
     out.put(uint8_t(std::clamp(w.max_targets, 0, 255)));
@@ -836,7 +838,8 @@ WeaponDef get_weapon_def(ByteReader& in) {
     }
     w.salvo_count = std::max<int>(1, in.get<uint8_t>());
     for (double* v : {&w.salvo_delay, &w.max_pressed_time, &w.lock_on_range, &w.turn_rate, &w.cone_length,
-                      &w.cone_angle, &w.cone_max_damage, &w.cloak_drain, &w.deploy_health}) {
+                      &w.cone_angle, &w.cone_max_damage, &w.cloak_drain, &w.deploy_health, &w.lock_time,
+                      &w.lock_on_angle, &w.lock_off_angle, &w.target_lock_distance, &w.target_lock_lose}) {
         *v = in.get<double>();
     }
     w.max_targets = in.get<uint8_t>();
@@ -1378,6 +1381,9 @@ struct Encoder {
         out.put(m.you.extract_progress);
         out.put(m.you.inventory_rev);
         out.put(m.you.tactical_next);
+        out.put(m.you.target);
+        out.put(m.you.missile_target);
+        out.put(m.you.missile_lock);
         put_field(out, m.field);
     }
     void operator()(const Goodbye&) { out.put(uint8_t(Type::goodbye)); }
@@ -2042,6 +2048,11 @@ struct Encoder {
         out.put(uint8_t(infos));
         for (size_t i = 0; i < infos; ++i) put_resource(m.infos[i]);
     }
+    void operator()(const TargetRequest& m) {
+        out.put(uint8_t(Type::target_request));
+        out.put(uint8_t(m.action));
+        out.put(m.vehicle);
+    }
     void operator()(const PackedSnapshot& m) {
         out.put(uint8_t(Type::packed_snapshot));
         out.put(m.tick);
@@ -2380,6 +2391,9 @@ Message decode(std::span<const uint8_t> packet) {
         m.you.extract_progress = in.get<float>();
         m.you.inventory_rev = in.get<uint32_t>();
         m.you.tactical_next = in.get<uint8_t>();
+        m.you.target = in.get<uint32_t>();
+        m.you.missile_target = in.get<uint32_t>();
+        m.you.missile_lock = in.get<float>();
         m.field = get_field(in);
         message = std::move(m);
         break;
@@ -3108,6 +3122,15 @@ Message decode(std::span<const uint8_t> packet) {
             m.items.push_back(std::move(inst));
         }
         message = std::move(m);
+        break;
+    }
+    case Type::target_request: {
+        TargetRequest m;
+        const uint8_t action = in.get<uint8_t>();
+        if (action > TargetRequest::lock) throw PacketError("bad target action");
+        m.action = TargetRequest::Action(action);
+        m.vehicle = in.get<uint32_t>();
+        message = m;
         break;
     }
     case Type::resource_request: {

@@ -82,6 +82,7 @@ var _map_meta: Dictionary = {}
 var hub_ui_ref: Object      # the hub's UI, for its practice targets' readouts (null in a match)
 var hub_markers: Array = []  # a hub's radar markers (HubUI.radar_markers), set before each update
 var driving := {}            # the vehicle we drive ({label, health, max_health, ...}), set before each update
+var _lock_spin := 0.0        # radians the torpedoes' lock circle has turned while locking
 var _world_bake := ""
 var _battlefield: Dictionary = {}
 var _display_names: Dictionary = {}
@@ -616,6 +617,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 	var b := _bf2_hud.bindings
 	b.clear()
 	_bf2_hud.map_markers.clear()
+	_bf2_hud.locked_target = {}
 	_bf2_hud.map_player = {}
 	if not client.is_spawned():
 		_bf2_hud.queue_redraw()
@@ -662,6 +664,14 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 				if str(c["key"]) == _shot_target:
 					target = c
 					break
+		# A space battle's locked target: its readout while nothing else is
+		# under the reticle (Battlefront's: type, health, distance).
+		var locked_key := "v%d" % int(client.get_player_status().get("target", 0))
+		if target.is_empty() and locked_key != "v0":
+			for c: Dictionary in candidates:
+				if str(c["key"]) == locked_key:
+					target = c
+					break
 		var tint := Color8(220, 220, 220)
 		if not target.is_empty():
 			tint = FRIEND_COLOR if bool(target["friend"]) else (ENEMY_COLOR if bool(target["hostile"]) else tint)
@@ -678,6 +688,10 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 			if bool(target["hostile"]) and float(target["max_health"]) > 0.0:
 				b["player1.weapon1.target.healthFraction"] = maxf(0.001,
 						clampf(float(target["health"]) / float(target["max_health"]), 0.0, 1.0))
+		if not target.is_empty() and str(target["key"]) == locked_key:
+			b["player1.weapon1.target.className.suffix"] = "  %d m" % roundi(
+					(own["position"] as Vector3).distance_to(target["at"] as Vector3))
+			b["player1.weapon1.target.className.suffixColor"] = Color(0.85, 0.85, 0.85)
 		b["player1.weapon1.target.teamColor"] = tint
 		b["player1.weapon1.target.teamColorBright"] = tint.lightened(0.3)
 		if _hit_flash > 0:
@@ -718,6 +732,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 				and slots.size() >= 2:
 			_vehicle_weapon_bindings(b, "player1.weapon1", weapons[0], slots[0])
 			_vehicle_weapon_bindings(b, "player1.weapon2", weapons[1], slots[1])
+		_targeting_bindings(b, client, camera, own, delta)
 		var secondary: Dictionary = client.get_secondary() if driving.is_empty() else {}
 		if not secondary.is_empty():
 			b["player1.weapon2.name"] = _display_name(str(secondary["name"]))
@@ -1283,6 +1298,74 @@ func _flyer_aim_point(own: Dictionary, camera: Camera3D) -> Vector2:
 	if view.x <= 0.0 or view.y <= 0.0:
 		return Vector2(-1, -1)
 	return Vector2(clampf(screen.x / view.x, 0.02, 0.98), clampf(screen.y / view.y, 0.02, 0.98))
+
+
+# A space battle's targeting (core/src/server_targeting.cpp), for a
+# starfighter's pilot: the locked ship's brackets (an arrow at the screen's
+# edge when it's off it), and over the ship the torpedoes are locking on,
+# their lock circle (Battlefront's rocket lock-on): shrinking and turning as
+# the lock builds, red once locked. ASSUMPTION: how the circle shrinks and
+# turns (Battlefront's chargeScale, chargeRotate are fed by its engine).
+const LOCKED_COLOR := Color8(255, 50, 50)
+const LOCK_SPIN := 4.0       # radians a second
+const MARKER_INSET := 0.06   # of the screen: how far in from its edge the arrow sits
+
+
+func _targeting_bindings(b: Dictionary, client: Object, camera: Camera3D, own: Dictionary, delta: float) -> void:
+	if driving.is_empty() or str(driving.get("kind", "")) != "flyer" or int(own.get("seat", 0)) != 0 or camera == null:
+		return
+	var status: Dictionary = client.get_player_status()
+	var locked := int(status.get("target", 0))
+	var tracking := int(status.get("missile_target", 0))
+	if locked == 0 and tracking == 0:
+		return
+	var view := camera.get_viewport().get_visible_rect().size
+	if view.x <= 0.0 or view.y <= 0.0:
+		return
+	var classes: Array = _battlefield.get("vehicles", [])
+	for v: Dictionary in client.get_vehicles():
+		var id := int(v.get("id", 0))
+		if id == 0 or (id != locked and id != tracking):
+			continue
+		var at: Vector3 = (v["position"] as Vector3) + Vector3.UP  # (where the server's lock aims)
+		if id == locked:
+			var radius := 5.0
+			var cls_idx := int(v.get("vehicle", -1))
+			if cls_idx >= 0 and cls_idx < classes.size():
+				var cls: Dictionary = classes[cls_idx]
+				var bmin: Vector3 = cls.get("bounds_min", Vector3(-2, -1, -3))
+				var bmax: Vector3 = cls.get("bounds_max", Vector3(2, 1, 3))
+				radius = maxf(1.0, (bmax - bmin).length() * 0.5)
+			_bf2_hud.locked_target = _locked_marker(camera, at, radius, view)
+		if id == tracking and not camera.is_position_behind(at):
+			var p := camera.unproject_position(at)
+			var lock := clampf(float(status.get("missile_lock", 0.0)), 0.0, 1.0)
+			_lock_spin = 0.0 if lock >= 1.0 else _lock_spin + LOCK_SPIN * delta
+			b["player1.weapon2.lockOnPosition"] = Vector2(p.x / view.x, p.y / view.y)
+			b["player1.weapon2.chargeScale"] = lerpf(2.0, 1.0, lock)
+			b["player1.weapon2.chargeRotate"] = _lock_spin
+			b["player1.weapon2.chargeColor"] = LOCKED_COLOR if lock >= 1.0 else Color.WHITE
+
+
+# Bf2Hud.locked_target for a ship at `at` (`radius` m round): brackets round
+# it on the screen, else an arrow by the edge pointing its way.
+static func _locked_marker(camera: Camera3D, at: Vector3, radius: float, view: Vector2) -> Dictionary:
+	var middle := view * 0.5
+	var behind := camera.is_position_behind(at)
+	var p := camera.unproject_position(at)
+	if not behind and Rect2(Vector2.ZERO, view).has_point(p):
+		var side := camera.unproject_position(at + camera.global_basis.x * radius)
+		var r := clampf(p.distance_to(side), 10.0, view.y * 0.4)
+		return {"on_screen": true, "rect": Rect2(p - Vector2(r, r), Vector2(r, r) * 2.0)}
+	var way := p - middle
+	if behind:
+		way = -way  # (projected through the camera: the other way round)
+	if way.length() < 1e-3:
+		way = Vector2(0, 1)
+	way = way.normalized()
+	var half := middle * (1.0 - 2.0 * MARKER_INSET)
+	var reach := minf(half.x / maxf(absf(way.x), 1e-4), half.y / maxf(absf(way.y), 1e-4))
+	return {"on_screen": false, "at": middle + way * reach, "angle": atan2(way.x, -way.y)}
 
 
 # A vehicle weapon's HUD panel (weapon1 or weapon2): its name, model, and

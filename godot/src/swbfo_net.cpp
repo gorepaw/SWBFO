@@ -348,6 +348,9 @@ godot::Dictionary SwbfoClient::get_player_status() const {
         out["combat_level"] = int64_t(status.combat_level);
         out["inventory_rev"] = int64_t(status.inventory_rev);
         out["tactical_next"] = int64_t(status.tactical_next);
+        out["target"] = int64_t(status.target);
+        out["missile_target"] = int64_t(status.missile_target);
+        out["missile_lock"] = double(status.missile_lock);
     }
     return out;
 }
@@ -640,6 +643,15 @@ void SwbfoClient::send_chat(const godot::String& text, int64_t target) {
     if (client()) {
         client()->send_chat(text.utf8().get_data(), uint32_t(std::max<int64_t>(0, target)));
     }
+}
+
+void SwbfoClient::send_target_request(const godot::String& action, int64_t vehicle) {
+    if (!client()) return;
+    using core::net::TargetRequest;
+    const TargetRequest::Action a = action == "clear" ? TargetRequest::clear
+                                    : action == "lock" ? TargetRequest::lock
+                                                       : TargetRequest::next;
+    client()->send_target_request(a, uint32_t(std::clamp<int64_t>(vehicle, 0, UINT32_MAX)));
 }
 
 bool SwbfoClient::send_bug_report(const godot::String& text, const godot::String& context) {
@@ -2914,6 +2926,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("take_impacts"), &SwbfoClient::take_impacts);
     ClassDB::bind_method(D_METHOD("take_chat"), &SwbfoClient::take_chat);
     ClassDB::bind_method(D_METHOD("send_chat", "text", "target"), &SwbfoClient::send_chat, DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("send_target_request", "action", "vehicle"), &SwbfoClient::send_target_request,
+                         DEFVAL(0));
     ClassDB::bind_method(D_METHOD("send_bug_report", "text", "context"), &SwbfoClient::send_bug_report);
     ClassDB::bind_method(D_METHOD("get_pickups"), &SwbfoClient::get_pickups);
     ClassDB::bind_method(D_METHOD("get_secondary"), &SwbfoClient::get_secondary);

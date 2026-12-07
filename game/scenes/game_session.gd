@@ -95,6 +95,11 @@ var _seconds := 0.0
 var _shots := ""
 var _shots_taken := 0
 var _elapsed := 0.0
+# The Lock Target key: when it went down (-1: up), and whether holding it
+# has cleared the target already.
+const LOCK_HOLD_SECONDS := 0.5
+var _lock_pressed_at := -1.0
+var _lock_cleared := false
 var _yaw := 0.0
 var _pitch := -0.2
 var _mouse_captured := false
@@ -412,6 +417,11 @@ func _process(delta: float) -> void:
 func step_frame(delta: float) -> void:
 	_elapsed += delta
 	_delta = delta
+	# Lock Target held: the target cleared (Battlefront's "hold to clear").
+	if _lock_pressed_at >= 0.0 and not _lock_cleared and _elapsed - _lock_pressed_at >= LOCK_HOLD_SECONDS \
+			and _client != null:
+		_client.send_target_request("clear")
+		_lock_cleared = true
 	if _chat != null and _client != null:
 		var said: Array = _client.take_chat()
 		_chat.add(said)
@@ -839,6 +849,14 @@ func _input(event: InputEvent) -> void:
 		_client.queue(0 if (event as InputEventKey).physical_keycode == KEY_F else 1)
 	elif event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_F3 and not event.echo:
 		_show_stats = not _show_stats
+	elif event.is_action_pressed("lock_target") and not event.is_echo() and not _client.get_match().is_empty():
+		_lock_pressed_at = _elapsed
+		_lock_cleared = false
+	elif event.is_action_released("lock_target") and _lock_pressed_at >= 0.0:
+		# A tap: the enemy ship ahead, or the next (held, it was cleared).
+		if not _lock_cleared:
+			_client.send_target_request("next")
+		_lock_pressed_at = -1.0
 	elif event.is_action_pressed("toggle_view") and not event.is_echo():
 		_first_person = not _first_person
 		_view_after_ride = false  # chosen while riding: kept after
@@ -2145,6 +2163,13 @@ func _update_own_audio(own: Dictionary, _game: Dictionary) -> void:
 	_prev_pickups = cur_pickups
 
 
+func _is_vehicle(id: int) -> bool:
+	for v: Dictionary in _client.get_vehicles():
+		if int(v.get("id", 0)) == id:
+			return true
+	return false
+
+
 func _update_events() -> void:
 	var me: int = _client.get_entity_id()
 	var own_team := int(_client.get_presented().get("team", -1)) if _client.is_spawned() else -1
@@ -2178,6 +2203,11 @@ func _update_events() -> void:
 		if event["kind"] == "hit" and mine:
 			_hits += 1
 			_battle_ui.note_hit()
+			# Auto Target: the first enemy ship hit, locked when none is (the
+			# server keeps it to a starfighter's pilot in a space battle).
+			if _settings.auto_target and int(_client.get_player_status().get("target", 0)) == 0 \
+					and _is_vehicle(int(event["victim"])):
+				_client.send_target_request("lock", int(event["victim"]))
 		elif event["kind"] == "kill":
 			var vid := int(event["victim"])
 			_kills += 1 if mine and vid != me else 0

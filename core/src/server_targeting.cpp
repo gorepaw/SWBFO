@@ -1,0 +1,207 @@
+// Space battles' targeting, as Battlefront II's: a starfighter's pilot locks
+// an enemy ship as its target (the Lock Target key, or Auto Target on the
+// first one hit), kept within TargetLockMaxDistanceLose; and its missiles
+// lock on the ship held within LockOnAngle of its aim and LockOnRange for
+// LockTime, lost past LockOffAngle, and home only when locked. Ground
+// battles and the open world keep their instant lock (missile_lock).
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+#include "swbfo/core/server.h"
+
+namespace swbfo::core {
+
+namespace {
+
+constexpr double degrees = std::numbers::pi / 180.0;
+
+// Where a lock aims at on a vehicle (missile_lock's and steer_missile's).
+Vec3 lock_point(const MoveState& state) { return state.position + Vec3{0, 1.0, 0}; }
+
+// The angle between `direction` (unit) and `to`, degrees.
+double angle_to(Vec3 direction, Vec3 to) {
+    const double length = to.length();
+    if (length < 1e-6) return 0;
+    return std::acos(std::clamp(direction.dot(to) * (1.0 / length), -1.0, 1.0)) / degrees;
+}
+
+// ASSUMPTION: a tap of Lock Target takes the enemy ship nearest the aim
+// within this many degrees of it (Battlefront: "when your fighter is pointed
+// at it"); the next tap the one after it, by angle.
+constexpr double lock_key_cone = 30;
+// Every Battlefront starfighter weapon's TargetLockMaxDistance and
+// ...Lose (the V-wing's 2500, 3500): for a ship exported before they were.
+constexpr double default_target_lock = 20000;
+constexpr double default_target_lose = 25000;
+
+} // namespace
+
+const VehicleClass* GameServer::piloted_starfighter(const Client& client) const {
+    if (!conquest_ || !conquest_->battlefield().is_space() || client.life != Life::alive) return nullptr;
+    const auto classes = vehicle_classes();
+    if (client.state.vehicle < 0 || size_t(client.state.vehicle) >= classes.size() || client.state.seat != 0) {
+        return nullptr;
+    }
+    const VehicleClass& cls = classes[size_t(client.state.vehicle)];
+    return cls.kind == VehicleKind::flyer ? &cls : nullptr;
+}
+
+bool GameServer::targetable(const Client& client, const Vehicle& v) const {
+    // An enemy's, alive, held by a side (as missile_lock: never an empty
+    // ship no side holds). (Only in a battle: a ship called there is fought.)
+    return v.dead_for < 0 && !allied(client.team, v.team) && !(v.team < 0 && v.driver == 0);
+}
+
+void GameServer::clear_targeting(Client& client) {
+    client.target = 0;
+    client.missile_target = 0;
+    client.missile_slot = -1;
+    client.missile_lock = 0;
+}
+
+void GameServer::handle_target_request(Client& client, const net::TargetRequest& request) {
+    const VehicleClass* ship = piloted_starfighter(client);
+    if (ship == nullptr) return;
+    if (request.action == net::TargetRequest::clear) {
+        client.target = 0;
+        return;
+    }
+    double reach = 0;
+    for (int slot = 0; slot < hand_slots; ++slot) {
+        if (const WeaponDef* w = weapon_in_slot(ship->loadout, slot)) reach = std::max(reach, w->target_lock_distance);
+    }
+    if (reach <= 0) reach = default_target_lock;
+    const Vec3 at = client.state.position;
+    if (request.action == net::TargetRequest::lock) {
+        // Auto Target: the ship just hit, when none is locked.
+        if (client.target != 0) return;
+        for (const Vehicle& v : vehicles_) {
+            if (v.id == request.vehicle && targetable(client, v) && (v.state.position - at).length() <= reach) {
+                client.target = v.id;
+            }
+        }
+        return;
+    }
+    // A tap: those ahead within the cone, nearest the aim first; the one
+    // after the locked one (the first again after the last).
+    const Vec3 aim = client.target_aim;
+    std::vector<std::pair<double, uint32_t>> ahead;
+    for (const Vehicle& v : vehicles_) {
+        if (!targetable(client, v)) continue;
+        const Vec3 to = lock_point(v.state) - at;
+        if (to.length() > reach) continue;
+        if (const double angle = angle_to(aim, to); angle <= lock_key_cone) ahead.emplace_back(angle, v.id);
+    }
+    if (ahead.empty()) return;  // (Battlefront: "No possible target.")
+    std::sort(ahead.begin(), ahead.end());
+    size_t next = 0;
+    for (size_t i = 0; i < ahead.size(); ++i) {
+        if (ahead[i].second == client.target) next = (i + 1) % ahead.size();
+    }
+    client.target = ahead[next].second;
+}
+
+void GameServer::update_targeting(Client& client, const MoveInput& input, double dt) {
+    const VehicleClass* ship = piloted_starfighter(client);
+    if (ship == nullptr) {
+        clear_targeting(client);
+        return;
+    }
+    const Vec3 at = client.state.position;
+    // Where its guns aim (a tap of Lock Target looks there too).
+    const auto [yaw, pitch] = vehicle_aim(client.state, input, *ship);
+    client.target_aim = aim_direction(yaw, pitch);
+    const auto find_vehicle = [&](uint32_t id) -> const Vehicle* {
+        for (const Vehicle& v : vehicles_) {
+            if (v.id == id) return &v;
+        }
+        return nullptr;
+    };
+
+    // The locked target: kept to its weapons' TargetLockMaxDistanceLose.
+    if (client.target != 0) {
+        double lose = 0;
+        for (int slot = 0; slot < hand_slots; ++slot) {
+            if (const WeaponDef* w = weapon_in_slot(ship->loadout, slot)) lose = std::max(lose, w->target_lock_lose);
+        }
+        if (lose <= 0) lose = default_target_lose;
+        const Vehicle* v = find_vehicle(client.target);
+        if (v == nullptr || !targetable(client, *v) || (v->state.position - at).length() > lose) {
+            client.target = 0;
+        }
+    }
+
+    // Its missiles' lock: the first of its weapons that locks so.
+    int slot = -1;
+    const WeaponDef* missile = nullptr;
+    for (int s = 0; s < hand_slots && missile == nullptr; ++s) {
+        const WeaponDef* w = weapon_in_slot(ship->loadout, s);
+        if (w != nullptr && locks_in_space(*w)) {
+            slot = s;
+            missile = w;
+        }
+    }
+    if (missile == nullptr) {
+        client.missile_target = 0;
+        client.missile_slot = -1;
+        client.missile_lock = 0;
+        return;
+    }
+    if (slot != client.missile_slot) {
+        client.missile_target = 0;
+        client.missile_lock = 0;
+    }
+    client.missile_slot = slot;
+    const Vec3 aim = client.target_aim;
+    const Vec3 muzzle = vehicle_muzzle(client.state, *ship);
+    // Within `cone` degrees of its aim and LockOnRange, in sight.
+    const auto holds = [&](const Vehicle& v, double cone) {
+        if (!targetable(client, v)) return false;
+        const Vec3 to = lock_point(v.state) - muzzle;
+        return to.length() <= missile->lock_on_range && angle_to(aim, to) <= cone &&
+               !shot_hit(muzzle, lock_point(v.state));
+    };
+    if (client.missile_target != 0) {
+        const Vehicle* v = find_vehicle(client.missile_target);
+        if (v == nullptr || !holds(*v, missile->lock_off_angle)) {
+            client.missile_target = 0;
+            client.missile_lock = 0;
+        }
+    }
+    if (client.missile_target == 0) {
+        // The locked target, if it's in the cone; else the ship nearest the aim.
+        // ASSUMPTION: Battlefront's tutorial locks the target first ("Tap
+        // {btnmisc} to lock onto an enemy fighter ... wait until the small
+        // circle turns red"); its PC players' launchers lock what's under the
+        // reticle without it. Both do here.
+        double best = missile->lock_on_angle;
+        for (const Vehicle& v : vehicles_) {
+            if (!holds(v, missile->lock_on_angle)) continue;
+            const double angle = angle_to(aim, lock_point(v.state) - muzzle);
+            if (v.id == client.target) {
+                client.missile_target = v.id;
+                break;
+            }
+            if (angle <= best) {
+                best = angle;
+                client.missile_target = v.id;
+            }
+        }
+        client.missile_lock = 0;
+    }
+    if (client.missile_target != 0) {
+        client.missile_lock =
+            missile->lock_time > 0 ? std::min(1.0, client.missile_lock + dt / missile->lock_time) : 1.0;
+    }
+}
+
+bool GameServer::locks_in_space(const WeaponDef& weapon) const {
+    // A missile that locks over time (exported with its LockOnAngle), in a
+    // space battle.
+    return conquest_ && conquest_->battlefield().is_space() && weapon.projectile == Projectile::missile &&
+           weapon.lock_on_range > 0 && !weapon.guided && weapon.lock_on_angle > 0;
+}
+
+} // namespace swbfo::core

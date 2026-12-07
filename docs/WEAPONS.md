@@ -281,7 +281,13 @@ What Battlefront's weapons brought that ours didn't have:
 
 - **Bursts** (`SalvoCount`, `SalvoDelay`): one pull fires the salvo, that far apart. The award rifles fire three; Han's DL-44 two. Twin-linked vehicle guns now fire both barrels.
 - **Charging** (`MaxPressedTime`): held, the shot builds; let go, it fires. A charged spread fires more pellets (the bowcaster, 1 to 7), a charged mortar throws farther (40% to 100%), a charged cone hits harder.
-- **Homing** (`LockOnRange`, `TurnRate`): a launcher's missile follows the enemy vehicle nearest its aim, within 12°. **Guided** missiles (Battlefront's "remote" rockets: the award launchers, Chewbacca's) follow the firer's aim instead.
+- **Homing** (`LockOnRange`, `TurnRate`): a launcher's missile follows the enemy vehicle nearest its aim, within 5°. **Guided** missiles (Battlefront's "remote" rockets: the award launchers, Chewbacca's) follow the firer's aim instead.
+- **Space targeting** (`core/src/server_targeting.cpp`, space battles only, a starfighter's pilot):
+  - A starfighter's torpedoes and missiles lock as Battlefront's do. They lock on the enemy ship held within `LockOnAngle` (6°) of the guns' aim and within `LockOnRange` for `LockTime`: 3 s for torpedoes, 0.1 s for concussion missiles. Past `LockOffAngle` (10°) the lock is lost.
+  - Only a locked shot homes; one fired unlocked flies straight. Over the ship being locked, the HUD shows Battlefront's rocket lock-on circle, shrinking and turning as the lock builds and red once locked.
+  - **Lock Target** (Q, rebindable): a tap locks the enemy ship nearest the aim (within 30°), or the next one; holding it clears the lock. **Auto Target** (an option, on by default as at Battlefront's Normal difficulty) locks the first enemy ship you hit when none is locked.
+  - The locked ship is bracketed, or pointed to from the screen's edge. Its name, health and distance stay in the target readout, and it's kept within `TargetLockMaxDistanceLose` (25 km; the V-wing's 3.5 km).
+  - The ship's torpedoes lock on the locked target first when it's in the cone. The aim assist for lasers (`AutoAimSize`, leading the target) is next.
 - **Cones** (`ConeLength`, `ConeAngle`, `MaxTargets`): the Jawa and Imperial arccasters strike up to that many targets in front, in sight, at once, drawn as brief streaks. So are the flamethrowers: the incinerator, and with it every `flamer`, and Jango's and Boba's (their own: 20 lighter bursts to a pull, a quicker reload).
 - **Wrist weapons** (`Model = none`): Jango's and Boba's flamethrowers and rockets show no gun in hand.
 

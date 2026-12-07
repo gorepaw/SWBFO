@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 97;
+inline constexpr uint16_t protocol_version = 99;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -291,6 +291,12 @@ struct PlayerStatus {
     // has none. (Whole seconds: the status changes once a second; the
     // client counts down between.)
     uint8_t tactical_next = 0;
+    // A space battle (server_targeting.cpp): the vehicle it has locked as its
+    // target (0: none), and the one its ship's missiles are locking on (0:
+    // none) and how far along that lock is (0..1; 1 locked: they home).
+    uint32_t target = 0;
+    uint32_t missile_target = 0;
+    float missile_lock = 0;
 
     friend bool operator==(const PlayerStatus&, const PlayerStatus&) = default;
 };
@@ -1228,6 +1234,18 @@ struct PackedSnapshot {
     std::vector<uint8_t> data;
 };
 
+// Client -> server, in a space battle: Battlefront's Lock Target key, a tap
+// (`next`: the enemy ship nearest the aim, or the one after the locked one)
+// or held (`clear`), and its Auto Target option (`lock`: the enemy ship just
+// hit, `vehicle`, when none is locked).
+struct TargetRequest {
+    enum Action : uint8_t { next = 0, clear = 1, lock = 2 };
+    Action action = next;
+    uint32_t vehicle = 0;
+
+    friend bool operator==(const TargetRequest&, const TargetRequest&) = default;
+};
+
 using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Goodbye, SpawnRequest, QueueRequest,
                              Transfer, InventorySync, InventoryAck, SaveLoadoutRequest, SwitchLoadoutRequest,
                              ShopBuyRequest, DestroyItemRequest, LootTakeRequest, VendorSellRequest, UseItemRequest,
@@ -1237,7 +1255,7 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              SabaccAck, BugReportSend, CareerSync, CareerAck,
                              StructureSync, StructureAck, StructurePlaceRequest, StructurePlaceReply,
                              StructureRequest, StructureReply, DecorRequest, DecorSync, DecorEdit, DecorReply,
-                             ContainerRequest, ContainerSync, ResourceRequest, ResourceReply>;
+                             ContainerRequest, ContainerSync, ResourceRequest, ResourceReply, TargetRequest>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

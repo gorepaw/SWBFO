@@ -17,6 +17,8 @@
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/hub.h"
 #include "swbfo/core/net/link.h"
+#include "swbfo/core/net/bytes.h"
+#include "swbfo/core/net/protocol.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/vehicle.h"
 #include "swbfo/core/world.h"
@@ -609,6 +611,149 @@ void test_vehicle_collision_bit() {
     std::filesystem::remove(path);
 }
 
+// Battlefront's targeting in space: a starfighter's torpedoes lock on the
+// ship held within LockOnAngle for LockTime and home only then; the Lock
+// Target key takes the ship nearest the aim and clears it held.
+void test_space_targeting() {
+    Battlefield field;
+    field.name = "Targeting";
+    field.score_limit = 180;
+    field.warmup = 0;
+    field.results = 5;
+    field.min_players = 1;
+    field.min_x = -1000;
+    field.max_x = 1000;
+    field.min_z = -1000;
+    field.max_z = 1000;
+    field.min_fly_y = -500;
+    field.max_fly_y = 500;
+    field.teams[0] = {"Rebellion", {marine_loadout()}};
+    field.teams[1] = {"Empire", {marine_loadout()}};
+    VehicleClass fighter = space_fighter();
+    WeaponDef torpedo;
+    torpedo.name = "torpedo";
+    torpedo.projectile = Projectile::missile;
+    torpedo.damage = 300;
+    torpedo.bolt_speed = 200;
+    torpedo.bolt_life = 4;
+    torpedo.shot_delay = 0.5;
+    torpedo.lock_on_range = 550;
+    torpedo.turn_rate = 3;
+    torpedo.lock_on_angle = 6;
+    torpedo.lock_off_angle = 10;
+    torpedo.lock_time = 1.0;
+    torpedo.target_lock_distance = 20000;
+    torpedo.target_lock_lose = 25000;
+    fighter.loadout.weapons[1] = torpedo;
+    VehicleClass target = space_turret();
+    target.loadout = Loadout{};  // (it doesn't shoot back)
+    field.vehicles = {fighter, target};
+    DeathRegion hangar;
+    hangar.shape = DeathRegion::Shape::box;
+    hangar.center = {0, 0, 0};
+    hangar.size = {80, 30, 80};
+    field.landing_regions.push_back(hangar);
+    CommandPost cp0{.name = "AllHangar", .position = {0, 0, 10}, .owner = 0, .capturable = false};
+    cp0.spawn_points = {{0, 0, 0}};
+    cp0.spawn_heights = true;
+    CommandPost cp1{.name = "ImpHangar", .position = {0, 0, 500}, .owner = 1, .capturable = false};
+    cp1.spawn_points = {{0, 0, 500}};
+    cp1.spawn_heights = true;
+    field.posts = {cp0, cp1};
+    VehicleSpawn ship;
+    ship.name = "fighter";
+    ship.position = {2, 0.5, 0};
+    ship.post = 0;
+    ship.vehicle = {0, -1};
+    field.vehicle_spawns.push_back(ship);
+    // An enemy turret 300 m ahead, 4 degrees off its nose: within
+    // LockOnAngle, but a torpedo flying straight passes it by.
+    VehicleSpawn turret;
+    turret.name = "imp_turret";
+    turret.position = {2 + 300 * std::tan(4 * 3.14159265 / 180), 6, -300};
+    turret.post = 1;
+    turret.vehicle = {-1, 1};
+    turret.turret_team = 1;
+    field.vehicle_spawns.push_back(turret);
+
+    SpaceRig rig(field);
+    auto& pilot = rig.join("Pilot");
+    rig.step(0.2);
+    pilot.request_spawn(0, 0);
+    rig.step(0.5, 0.2);
+    CHECK(pilot.spawned());
+    GameClient::Controls use;
+    use.use = true;
+    pilot.set_input(use);
+    rig.step(0.15, 0.7);
+    CHECK(pilot.predicted().vehicle == 0);
+    uint32_t turret_id = 0;
+    for (const net::VehicleState& v : pilot.vehicles()) {
+        if (v.vehicle == 1) turret_id = v.id;
+    }
+    CHECK(turret_id != 0);
+    const auto turret_health = [&] {
+        for (const net::VehicleState& v : pilot.vehicles()) {
+            if (v.id == turret_id) return double(v.health);
+        }
+        return -1.0;
+    };
+    const double full = turret_health();
+
+    // Held in the cone, its torpedoes lock over LockTime.
+    pilot.set_input(GameClient::Controls{});
+    rig.step(0.4, 0.85);
+    CHECK(pilot.player_status().missile_target == turret_id);
+    CHECK(pilot.player_status().missile_lock > 0.2f && pilot.player_status().missile_lock < 0.6f);
+    // Fired before it's locked, a torpedo flies straight by.
+    GameClient::Controls fire;
+    fire.secondary = true;
+    pilot.set_input(fire);
+    rig.step(1.0 / 60.0, 1.25);
+    pilot.set_input(GameClient::Controls{});
+    rig.step(2.5, 1.27);
+    CHECK(pilot.player_status().missile_lock >= 1.0f);
+    CHECK(turret_health() == full);
+    // Locked, it homes.
+    pilot.set_input(fire);
+    rig.step(1.0 / 60.0, 3.8);
+    pilot.set_input(GameClient::Controls{});
+    rig.step(2.5, 3.82);
+    CHECK(turret_health() < full);
+
+    // The Lock Target key: a tap takes the ship ahead; held, it's cleared.
+    CHECK(pilot.player_status().target == 0);
+    pilot.send_target_request(net::TargetRequest::next);
+    rig.step(0.1, 6.4);
+    CHECK(pilot.player_status().target == turret_id);
+    pilot.send_target_request(net::TargetRequest::clear);
+    rig.step(0.1, 6.5);
+    CHECK(pilot.player_status().target == 0);
+    // Auto Target: the ship hit, locked when none is.
+    pilot.send_target_request(net::TargetRequest::lock, turret_id);
+    rig.step(0.1, 6.6);
+    CHECK(pilot.player_status().target == turret_id);
+    // Out of the ship, no targets.
+    pilot.set_input(use);
+    rig.step(0.15, 6.7);
+    CHECK(pilot.predicted().vehicle < 0);
+    CHECK(pilot.player_status().target == 0 && pilot.player_status().missile_target == 0);
+
+    // On the wire.
+    const net::TargetRequest request{net::TargetRequest::lock, 0xDEADBEEF};
+    const net::Message back = net::decode(net::encode(request));
+    CHECK(std::get_if<net::TargetRequest>(&back) != nullptr && *std::get_if<net::TargetRequest>(&back) == request);
+    std::vector<uint8_t> bad = net::encode(request);
+    bad[bad.size() - 5] = 7;  // no such action
+    bool refused = false;
+    try {
+        net::decode(bad);
+    } catch (const net::PacketError&) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
 } // namespace
 } // namespace swbfo::core
 
@@ -616,6 +761,7 @@ int main() {
     swbfo::core::test_space_flight_and_hangar_landing();
     swbfo::core::test_space_systems_and_scoring();
     swbfo::core::test_turret_chair_and_mobile_transport();
+    swbfo::core::test_space_targeting();
     swbfo::core::test_vehicle_collision_bit();
     swbfo::core::test_exported_space_assets();
     return swbfo::test::finish("space_test");

@@ -1006,6 +1006,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         if (!client->bot) handle_container_request(*client, *container);
     } else if (const auto* resources = std::get_if<net::ResourceRequest>(&message)) {
         if (!client->bot) handle_resource_request(*client, *resources);
+    } else if (const auto* targeting = std::get_if<net::TargetRequest>(&message)) {
+        handle_target_request(*client, *targeting);
     } else if (const auto* place = std::get_if<net::StructurePlaceRequest>(&message)) {
         // A deed used: checked as its ghost moves, then put up.
         if (!client->bot) {
@@ -1797,6 +1799,7 @@ void GameServer::step() {
             const auto shot = simulate_character(client.state, input, client.life == Life::alive, world_,
                                                  loadout_of(client), client.stats, dt, vehicle_classes(), field);
             client.stats.move.locked_structures = {};
+            update_targeting(client, input, dt);
             if (shot) {
                 fire(client, *shot, input.view_tick);
             }
@@ -2074,6 +2077,9 @@ void GameServer::step() {
                 ? float(std::clamp(1.0 - client.switch_remaining / loadout_switch_time, 0.0, 1.0))
                 : 0.0f;
         client.status.tactical_next = 0;
+        client.status.target = client.target;
+        client.status.missile_target = client.missile_target;
+        client.status.missile_lock = float(client.missile_lock);
         if (!conquest_ && client.state.vehicle < 0) {
             if (const WeaponDef* sec = weapon_in_slot(loadout_of(client), secondary_slot); sec && sec->ammo > 0) {
                 const WeaponState& sw = client.state.combat.weapons[secondary_slot];
@@ -2893,7 +2899,10 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
             mines_.push_back(bolt);
             continue;
         }
-        if (weapon.projectile == Projectile::missile && weapon.lock_on_range > 0 && !weapon.guided) {
+        if (driving && locks_in_space(weapon)) {
+            // A space battle's: it homes on what it's locked (held LockTime).
+            bolt.homing = shooter.missile_slot == shot.weapon && shooter.missile_lock >= 1 ? shooter.missile_target : 0;
+        } else if (weapon.projectile == Projectile::missile && weapon.lock_on_range > 0 && !weapon.guided) {
             bolt.homing = missile_lock(shooter, shot.origin, direction, weapon.lock_on_range);
         }
         // A grenade timed from where it lands flies at most this long first.

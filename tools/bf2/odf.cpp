@@ -84,6 +84,10 @@ constexpr std::array known_names = {
     "LevelFilter", "PitchFilterDecel", "TurnFilterDecel",
     // Space combat, capital ships, transports, and turrets.
     "DestroyedGeometryName", "ExplosionDestruct", "ContrailEffect", "ControlRegion", "SpawnPointLocation",
+    // Weapons' targeting, by the same hashing.
+    "LockOnAngle", "LockOffAngle", "TargetLockMaxDistanceLose", "TargetPerson", "TargetAnimal", "TargetDroid",
+    "TargetVehicle", "TargetBuilding", "AITargetAnimal", "AITargetDroid", "MinSpread", "MaxSpread", "SalvoTime",
+    "FireSoundStop",
 };
 
 const std::map<uint32_t, std::string_view>& name_table() {

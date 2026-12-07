@@ -119,6 +119,9 @@ public:
     // (`target`: the entity aimed at, 0 none).
     godot::Array take_chat();
     void send_chat(const godot::String& text, int64_t target = 0);
+    // A space battle's targeting: "next" (Lock Target tapped), "clear" (held),
+    // or "lock" `vehicle` (Auto Target: the ship just hit).
+    void send_target_request(const godot::String& action, int64_t vehicle = 0);
     // A bug report (the pause menu's): false when not connected.
     bool send_bug_report(const godot::String& text, const godot::String& context);
     // Dropped health, ammo, dual and energy canisters on the ground:

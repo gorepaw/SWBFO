@@ -688,6 +688,15 @@ private:
         uint32_t comm_serial = 0;
         uint32_t notice_tick = UINT32_MAX;  // when the notice was last set
         bool use_held = false;              // the use button, last input
+        // A space battle's targeting (server_targeting.cpp): the ship it has
+        // locked as its target (0: none); the one its missiles (slot
+        // `missile_slot`) are locking on and how far along (0..1: 1 locked);
+        // where its guns aimed last.
+        uint32_t target = 0;
+        uint32_t missile_target = 0;
+        int missile_slot = -1;
+        double missile_lock = 0;
+        Vec3 target_aim{0, 0, -1};
         bool bot = false;                   // the hub's in-process bot (bot_ticket)
         bool bot_ticketed = false;          // joined with bot_ticket (from anywhere): may take a seat
         // An admin: their join token says so, or (no accounts: a server on
@@ -941,6 +950,15 @@ private:
     void release_gadget(Client& shooter, int slot, const WeaponDef& weapon);
     void sync_gadgets(Client& client);
     uint32_t missile_lock(const Client& shooter, Vec3 origin, Vec3 direction, double range) const;
+    // Space battles' targeting (server_targeting.cpp): the starfighter a
+    // client pilots in one (else null), whether it may lock a vehicle, and
+    // its target and missile lock, kept each input.
+    const VehicleClass* piloted_starfighter(const Client& client) const;
+    bool targetable(const Client& client, const Vehicle& v) const;
+    bool locks_in_space(const WeaponDef& weapon) const;
+    void clear_targeting(Client& client);
+    void handle_target_request(Client& client, const net::TargetRequest& request);
+    void update_targeting(Client& client, const MoveInput& input, double dt);
     void steer_missile(Bolt& bolt, double dt) const;
     void advance_drone(Bolt& drone, double dt);
     void fire_npc(const Npc& shooter, const Shot& shot);

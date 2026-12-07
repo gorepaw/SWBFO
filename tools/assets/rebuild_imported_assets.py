@@ -519,7 +519,9 @@ def run(steps, log_dir):
 # decor may stand). swgtool export-city 5: lit lamps and other models whose
 # components hold a particle, or name a part whole, export (their glow left
 # out) instead of failing.
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 5, "bf2tool export-effects": 5,
+# bf2tool export-vehicle 6: weapons' targeting (LockOnAngle, LockOffAngle,
+# TargetLockMaxDistance, ...Lose): space battles' missile locks.
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 6, "bf2tool export-effects": 5,
                    "bf2tool export-loadout": 4, "bf2tool export-character": 4, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
                    "swgtool export-city": 5, "swgtool export-species": 7,
