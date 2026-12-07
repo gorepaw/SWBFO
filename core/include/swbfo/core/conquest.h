@@ -365,7 +365,7 @@ struct Battlefield {
     // Its vehicles' classes (each once), and where they spawn.
     std::vector<VehicleClass> vehicles;
     std::vector<VehicleSpawn> vehicle_spawns;
-    double tickets = 150;          // reinforcements per team: each death costs one
+    double tickets = 250;          // reinforcements per team: each death costs one
     double warmup = 15;            // seconds of practice before the match goes live
     double results = 15;           // seconds the results show before the next match
     double victory_time = 20;      // seconds a team must hold every post to win
