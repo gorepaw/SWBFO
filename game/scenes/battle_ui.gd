@@ -11,6 +11,7 @@ const Bf2Map = preload("res://rendering/bf2_map.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const ScopeOverlay = preload("res://ui/scope_overlay.gd")
 const SpawnScreen = preload("res://ui/spawn_screen.gd")
+const ShipPicker = preload("res://ui/ship_picker.gd")
 const ScoreScreen = preload("res://ui/score_screen.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
 const QuestScreen = preload("res://ui/quest_screen.gd")  # its level colors
@@ -33,6 +34,8 @@ const POST_BEAM_HEIGHT := 30.0
 const HOLO_LENS_HEIGHT := 0.32
 const HOLO_LENS_RADIUS := 0.15
 
+signal ship_picked(slot: int)  # a ship loadout to summon (docs/SHIPS.md)
+signal ship_picker_toggled(open: bool)
 signal spawn_requested(loadout: int, post: int)
 signal loadout_selected(idx: int)
 signal post_selected(idx: int)
@@ -42,6 +45,7 @@ var _audio: Bf2Audio
 var _bf2_hud: Bf2Hud
 var _scope: ScopeOverlay
 var _spawn_screen: SpawnScreen
+var _ship_picker: Control  # the summon picker (ship_picker.gd)
 var _score_screen: ScoreScreen
 var return_hint := ""  # on the results: how to go back to the terminal (a hub's battle)
 
@@ -122,6 +126,14 @@ func setup(layer: CanvasLayer, world_root: Node3D, audio: Bf2Audio, hud_dir: Str
 		_spawn_screen.spawn_requested.connect(func() -> void: spawn_requested.emit(spawn_loadout, spawn_post))
 		_score_screen = ScoreScreen.new(_bf2_hud.art)
 		_score_screen.visible = false
+		# The summon picker (docs/SHIPS.md): the Mount key on a space hangar's pad.
+		_ship_picker = ShipPicker.new(_bf2_hud.art)
+		_ship_picker.visible = false
+		_ship_picker.picked.connect(func(slot: int) -> void:
+			close_ship_picker()
+			ship_picked.emit(slot))
+		_ship_picker.closed.connect(close_ship_picker)
+		layer.add_child(_ship_picker)
 	else:
 		_bf2_hud = null
 
@@ -189,7 +201,29 @@ func has_bf2_hud() -> bool:
 
 # The results or the spawn screen is up: nothing of the HUD's under it (the ability bar).
 func is_screen_up() -> bool:
-	return (_score_screen != null and _score_screen.visible) or (_spawn_screen != null and _spawn_screen.visible)
+	return (_score_screen != null and _score_screen.visible) or (_spawn_screen != null and _spawn_screen.visible) \
+			or is_ship_picker_open()
+
+
+# The summon picker: `choices` as ship_picker.gd has them.
+func open_ship_picker(choices: Array) -> void:
+	if _ship_picker == null:
+		return
+	_ship_picker.choices = choices
+	_ship_picker.visible = true
+	_ship_picker.grab_focus()
+	_ship_picker.queue_redraw()
+	ship_picker_toggled.emit(true)
+
+
+func close_ship_picker() -> void:
+	if _ship_picker != null and _ship_picker.visible:
+		_ship_picker.visible = false
+		ship_picker_toggled.emit(false)
+
+
+func is_ship_picker_open() -> bool:
+	return _ship_picker != null and _ship_picker.visible
 
 
 func art() -> RefCounted:
@@ -646,6 +680,9 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 		var max_shield := maxf(float(own.get("max_shield", 0.0)), float(client.get_max_shield()))
 		_bf2_hud.shield_fraction = clampf(float(own.get("shield", 0.0)) / max_shield, 0.0, 1.0) \
 				if max_shield > 0.0 and driving.is_empty() else -1.0
+		# Flying a ship with a Shield part (docs/SHIPS.md): its shield, over its hull.
+		if not driving.is_empty() and float(driving.get("max_shield", 0.0)) > 0.0:
+			_bf2_hud.shield_fraction = clampf(float(driving.get("shield", 0.0)) / float(driving["max_shield"]), 0.0, 1.0)
 		var next := int(client.get_player_status().get("tactical_next", 0))
 		if next > 0 and client.get_match().is_empty() and driving.is_empty():
 			_tactical_left = maxf(0.0, _tactical_left - delta)

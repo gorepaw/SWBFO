@@ -438,7 +438,9 @@ godot::Array SwbfoClient::get_vehicles() const {
                 gunners.push_back(int64_t(g));
             }
             entry["gunners"] = gunners;
-            entry["owner"] = int64_t(v.owner);  // in the world: whose it is (0 in a match)
+            entry["owner"] = int64_t(v.owner);  // whose it is: in the world, or a ship summoned in a match (0: anyone's)
+            entry["shield"] = double(v.shield);  // a ship's shield (docs/SHIPS.md; max 0: none)
+            entry["max_shield"] = double(v.max_shield);
             entry["towing"] = int64_t(v.towing);  // Stage 11: the walker its tow cable holds (0: none)
             entry["tow_wraps"] = double(v.tow_wraps);
             out.push_back(entry);
@@ -544,6 +546,59 @@ godot::Array SwbfoClient::get_character_loadouts() const {
         }
     }
     return out;
+}
+
+godot::Array SwbfoClient::get_ship_loadouts() const {
+    godot::Array out;
+    if (client()) {
+        for (const core::ShipLoadout& lo : client()->ship_loadouts()) out.push_back(ship_loadout_to_dict(lo));
+    }
+    return out;
+}
+
+void SwbfoClient::save_ship_loadout(const godot::Dictionary& loadout) {
+    if (client()) client()->save_ship_loadout(ship_loadout_from_dict(loadout));
+}
+
+void SwbfoClient::summon_ship(int64_t slot) {
+    if (client()) client()->summon_ship(slot);
+}
+
+godot::Array SwbfoClient::get_hangar_pads() {
+    godot::Array out;
+    if (!client()) return out;
+    if (const core::HangarPlan* plan = client()->hangar_plan()) {
+        for (const core::ShipPad& pad : plan->pads) {
+            godot::Dictionary entry;
+            entry["position"] = to_godot(pad.position);
+            entry["yaw"] = pad.yaw;
+            entry["half_width"] = pad.half_width;
+            entry["half_length"] = pad.half_length;
+            entry["team"] = int64_t(pad.team);
+            out.push_back(entry);
+        }
+    }
+    return out;
+}
+
+// A space battle's summoned ships: derived class index -> the battlefield
+// class it's built on (its model, seats and camera are that one's).
+godot::Dictionary SwbfoClient::get_ship_classes() const {
+    godot::Dictionary out;
+    if (client()) {
+        for (const core::net::Snapshot::ShipClass& c : client()->ship_classes()) {
+            out[int64_t(c.index)] = int64_t(c.base);
+        }
+    }
+    return out;
+}
+
+int64_t SwbfoClient::get_pad_here() {
+    if (!client() || !client()->match()) return -1;
+    const core::HangarPlan* plan = client()->hangar_plan();
+    if (plan == nullptr) return -1;
+    const auto pad = core::pad_at(*plan, client()->predicted().position, client()->self().team);
+    return pad ? int64_t(*pad) : -1;
 }
 
 godot::Array SwbfoClient::get_custom_loadouts() const {
@@ -2886,6 +2941,12 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_character_loadouts"), &SwbfoClient::get_character_loadouts);
     ClassDB::bind_method(D_METHOD("get_custom_loadouts"), &SwbfoClient::get_custom_loadouts);
     ClassDB::bind_method(D_METHOD("save_loadout", "slot_index", "loadout"), &SwbfoClient::save_loadout);
+    ClassDB::bind_method(D_METHOD("get_ship_loadouts"), &SwbfoClient::get_ship_loadouts);
+    ClassDB::bind_method(D_METHOD("save_ship_loadout", "loadout"), &SwbfoClient::save_ship_loadout);
+    ClassDB::bind_method(D_METHOD("summon_ship", "slot"), &SwbfoClient::summon_ship);
+    ClassDB::bind_method(D_METHOD("get_hangar_pads"), &SwbfoClient::get_hangar_pads);
+    ClassDB::bind_method(D_METHOD("get_pad_here"), &SwbfoClient::get_pad_here);
+    ClassDB::bind_method(D_METHOD("get_ship_classes"), &SwbfoClient::get_ship_classes);
     ClassDB::bind_method(D_METHOD("switch_loadout", "slot_index"), &SwbfoClient::switch_loadout);
     ClassDB::bind_method(D_METHOD("buy_item", "def_id", "use_faction_points"), &SwbfoClient::buy_item, DEFVAL(true));
     ClassDB::bind_method(D_METHOD("destroy_item", "item_id"), &SwbfoClient::destroy_item);

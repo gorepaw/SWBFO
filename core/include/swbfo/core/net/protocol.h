@@ -452,7 +452,7 @@ struct VehicleState {
     bool alive = true;
     uint8_t flags = 0;    // bit 0: landed/grounded; bit 1: active mobile spawn
     std::vector<uint32_t> gunners;  // per gunner's seat: who sits there (0: no one)
-    uint32_t owner = 0;             // in the world: whose it is (only they ride it); 0 in a match
+    uint32_t owner = 0;             // whose it is (only they ride it): in the world, or a ship summoned in a match
     uint32_t towing = 0;            // Stage 11: the walker its tow cable holds (0: none)
     float tow_wraps = 0;            // ...and how many times round its legs so far
     float shield = 0;               // a ship's shield (docs/SHIPS.md), and its most

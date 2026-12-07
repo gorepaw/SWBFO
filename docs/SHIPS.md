@@ -1,6 +1,6 @@
 # Ships: Loadouts, Chassis & the Shipwright
 
-**Status: being built (2026-12-07): S1 under way; see [Phases](#phases).** This is the ships overhaul. Space battles stop handing out Battlefront II's hangar ships. Each player keeps up to **5 ship loadouts**, the way they keep 5 ground loadouts. A ship is a **chassis** bought from a faction quartermaster, which gives the frame and the base stats, fitted with **parts** the **Shipwright** crafts, which give the weapons and the stats above base. Bots fly flat, unfitted ships, so players keep the edge in a fight that is already hard. Builds on [Design](DESIGN.md), [Professions](PROFESSIONS.md), [Perks](PERKS.md#shipwright), [Crafting](CRAFTING.md) and the space battles of Stage 11 ([Roadmap](ROADMAP.md)).
+**Status: being built (2026-12-07): S1 to S3 done, S4 next; see [Phases](#phases).** This is the ships overhaul. Space battles stop handing out Battlefront II's hangar ships. Each player keeps up to **5 ship loadouts**, the way they keep 5 ground loadouts. A ship is a **chassis** bought from a faction quartermaster, which gives the frame and the base stats, fitted with **parts** the **Shipwright** crafts, which give the weapons and the stats above base. Bots fly flat, unfitted ships, so players keep the edge in a fight that is already hard. Builds on [Design](DESIGN.md), [Professions](PROFESSIONS.md), [Perks](PERKS.md#shipwright), [Crafting](CRAFTING.md) and the space battles of Stage 11 ([Roadmap](ROADMAP.md)).
 
 Anything marked **proposal** is a number or rule of ours, a starting value to be tuned in play and with `swbfo_balance`.
 
@@ -169,9 +169,9 @@ Battlefront's hangars held 4 to 8 ships a side, each replaced 5 s after it flew 
 
 | Phase | What | Status |
 |---|---|---|
-| **S1** | Core: chassis and part kinds, `ShipLoadout` (a character extra), `ShipSpec` hand-off, derived classes and their snapshot list, shields, hangar planner (loaners plus ship-shaped pads), summoning, flat bot ships, a protocol bump. Tests. | under way |
-| **S2** | Content: 16 chassis items, faction quartermasters' stock, part items and Shipwright schematics, perk updates, the Wings quest. | |
-| **S3** | Client: a Ships tab in Gear & Loadouts (5 slots: chassis plus 6 parts, the ship's stats), pads drawn in hangars, the summon picker, a shield bar on the flight HUD. | |
+| **S1** | Core: chassis and part kinds, `ShipLoadout` (a character extra), `ShipSpec` hand-off, derived classes and their snapshot list, shields, hangar planner (loaners plus ship-shaped pads), summoning, flat bot ships, a protocol bump. Tests. | done |
+| **S2** | Content: 16 chassis items, faction quartermasters' stock, part items and Shipwright schematics, perk updates, the Wings quest. | done |
+| **S3** | Client: a Ships tab in Gear & Loadouts (5 slots: chassis plus 6 parts, the ship's stats), pads drawn in hangars, the summon picker (the Mount key on a pad), a shield bar on the flight HUD; a summoned ship drawn as its base class. | done |
 | **S4** | Monitoring: telemetry's space fields and report, the balance simulator's space scenario. | |
 | **S5** | Tuning from S4's numbers; turret parts for transports' gunner seats. | |
 | **S6** | Galaxies' starships: a composite-ship exporter (body, wings, engines, boosters, weapons on their hardpoints) and the chassis Battlefront lacks: B-wing, Z-95, TIE Advanced, TIE Aggressor and Oppressor, Decimator, Firespray, YT-1300, the Hutt and Black Sun fighters, with stats borrowed from a Battlefront class of the same role. | later |

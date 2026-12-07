@@ -23,6 +23,12 @@ namespace swbfo::godot_bindings {
 godot::Dictionary resource_to_dict(const core::ResourceDef& r, int64_t now = 0);
 // A scan (core::scan_resources) as multi_scanner.gd reads it.
 godot::Dictionary scan_to_dict(const core::ScanResult& res);
+// A ship loadout (docs/SHIPS.md) as the front end has it: {slot_index, name,
+// chassis_id, part_ids: {slot: item id}}; and back.
+godot::Dictionary ship_loadout_to_dict(const core::ShipLoadout& lo);
+core::ShipLoadout ship_loadout_from_dict(const godot::Dictionary& d);
+// Ship modifiers (core::ShipMods) as a dictionary of their names.
+godot::Dictionary ship_mods_to_dict(const core::ShipMods& m);
 
 // Exposes core::SqliteCharacterStore and core::all_species() to the Godot
 // front-end menus (Load Character, Character Creator).
@@ -75,6 +81,10 @@ public:
     // (its gear, its cosmetic override, a bodysuit, a species' own armor).
     godot::String worn_models(const godot::String& species, const godot::String& gender,
                               const godot::Dictionary& loadout, const godot::Array& items) const;
+    // A ship loadout (ship_loadout_to_dict's) as it would fly (core
+    // resolve_ship): {vehicle, faction, role, name, mods: ship_mods_to_dict};
+    // {} without an owned chassis.
+    godot::Dictionary ship_loadout_stats(const godot::Dictionary& loadout, const godot::Array& items) const;
 
     // The profession roster, for the planner: load it, then its professions
     // (each with its milestones or perks and what they do, in words), and where

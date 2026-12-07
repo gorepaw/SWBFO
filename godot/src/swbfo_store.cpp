@@ -7,6 +7,7 @@
 #include <godot_cpp/core/class_db.hpp>
 
 #include "swbfo/core/sabacc.h"
+#include "swbfo/core/ships.h"
 #include "swbfo/core/species.h"
 
 namespace swbfo::godot_bindings {
@@ -207,6 +208,14 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     if (d.kind == core::ItemKind::deed) {
         out["deed"] = godot::String::utf8(d.deed.c_str());  // the structure type it puts up
     }
+    if (d.kind == core::ItemKind::ship_chassis) {
+        // A ship's frame (docs/SHIPS.md): its Battlefront class and role.
+        out["vehicle"] = godot::String::utf8(d.vehicle.c_str());
+        out["ship_role"] = godot::String::utf8(d.ship_role.c_str());
+    }
+    if (d.kind == core::ItemKind::ship_part) {
+        out["ship"] = ship_mods_to_dict(d.ship);  // its Standard grade's modifiers
+    }
     if (d.kind == core::ItemKind::decor) {
         // Decor (docs/HOUSING.md, Part 2): its look (game/imported_assets/
         // decor/<id>.objects.json), and a container's capacity or a
@@ -280,6 +289,53 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
 }
 
 } // namespace
+
+godot::Dictionary ship_mods_to_dict(const core::ShipMods& m) {
+    godot::Dictionary out;
+    out["damage"] = m.damage;
+    out["fire_rate"] = m.fire_rate;
+    out["heat"] = m.heat;
+    out["ordnance_damage"] = m.ordnance_damage;
+    out["ordnance_reload"] = m.ordnance_reload;
+    out["rounds"] = int64_t(m.rounds);
+    out["speed"] = m.speed;
+    out["turn"] = m.turn;
+    out["boost"] = m.boost;
+    out["energy"] = m.energy;
+    out["hull"] = m.hull;
+    out["shield"] = m.shield;
+    out["shield_recharge"] = m.shield_recharge;
+    out["cannons"] = m.cannons;
+    out["ordnance"] = m.ordnance;
+    return out;
+}
+
+godot::Dictionary ship_loadout_to_dict(const core::ShipLoadout& lo) {
+    godot::Dictionary out;
+    out["slot_index"] = int64_t(lo.slot_index);
+    out["name"] = godot::String::utf8(lo.name.c_str());
+    out["chassis_id"] = int64_t(lo.chassis_id);
+    godot::Dictionary parts;
+    for (const auto& [slot, id] : lo.part_ids) parts[godot::String::utf8(slot.c_str())] = int64_t(id);
+    out["part_ids"] = parts;
+    return out;
+}
+
+core::ShipLoadout ship_loadout_from_dict(const godot::Dictionary& d) {
+    core::ShipLoadout lo;
+    lo.slot_index = d.has("slot_index") ? int(int64_t(d["slot_index"])) : 0;
+    lo.name = d.has("name") ? std::string(godot::String(d["name"]).utf8().get_data()) : std::string();
+    lo.chassis_id = d.has("chassis_id") ? uint64_t(int64_t(d["chassis_id"])) : 0;
+    if (d.has("part_ids")) {
+        const godot::Dictionary parts = d["part_ids"];
+        const godot::Array keys = parts.keys();
+        for (int i = 0; i < keys.size(); ++i) {
+            const uint64_t id = uint64_t(int64_t(parts[keys[i]]));
+            if (id != 0) lo.part_ids[std::string(godot::String(keys[i]).utf8().get_data())] = id;
+        }
+    }
+    return lo;
+}
 
 godot::Error SwbfoCharacterStore::open(const godot::String& path) {
     last_error_.clear();
@@ -836,6 +892,29 @@ godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& d
     return out;
 }
 
+godot::Dictionary SwbfoCharacterStore::ship_loadout_stats(const godot::Dictionary& loadout, const godot::Array& items) const {
+    std::vector<core::ItemInstance> inv;
+    inv.reserve(size_t(items.size()));
+    for (int i = 0; i < items.size(); ++i) {
+        const godot::Dictionary d = items[i];
+        core::ItemInstance inst;
+        inst.id = d.has("id") ? uint64_t(int64_t(d["id"])) : 0;
+        inst.def_id = d.has("def_id") ? to_std(d["def_id"]) : "";
+        inst.grade = d.has("grade") ? core::clamp_grade(int(int64_t(d["grade"]))) : core::ItemGrade::standard;
+        inst.color_json = d.has("color_json") ? to_std(d["color_json"]) : "";  // (Reinforced Hulls' "hull")
+        inv.push_back(std::move(inst));
+    }
+    godot::Dictionary out;
+    const auto spec = core::resolve_ship(ship_loadout_from_dict(loadout), inv, catalog_);
+    if (!spec) return out;
+    out["vehicle"] = godot::String::utf8(spec->vehicle.c_str());
+    out["faction"] = godot::String::utf8(spec->faction.c_str());
+    out["role"] = godot::String::utf8(spec->role.c_str());
+    out["name"] = godot::String::utf8(spec->name.c_str());
+    out["mods"] = ship_mods_to_dict(spec->mods);
+    return out;
+}
+
 godot::Dictionary SwbfoCharacterStore::compute_loadout_stats(const godot::String& species, const godot::Dictionary& loadout,
                                                            const godot::Array& items) const {
     core::CharacterLoadout cl;
@@ -1058,6 +1137,7 @@ void SwbfoCharacterStore::_bind_methods() {
     ClassDB::bind_method(D_METHOD("mark_requirement", "def_id", "mark"), &SwbfoCharacterStore::mark_requirement);
     ClassDB::bind_method(D_METHOD("compute_loadout_stats", "species", "loadout", "items"),
                          &SwbfoCharacterStore::compute_loadout_stats);
+    ClassDB::bind_method(D_METHOD("ship_loadout_stats", "loadout", "items"), &SwbfoCharacterStore::ship_loadout_stats);
     ClassDB::bind_method(D_METHOD("worn_models", "species", "gender", "loadout", "items"),
                          &SwbfoCharacterStore::worn_models);
     ClassDB::bind_method(D_METHOD("load_professions", "path"), &SwbfoCharacterStore::load_professions);

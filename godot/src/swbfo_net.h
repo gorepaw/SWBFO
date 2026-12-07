@@ -189,6 +189,18 @@ public:
     godot::Array get_character_loadouts() const;
     godot::Array get_custom_loadouts() const;
     void save_loadout(int64_t slot_index, const godot::Dictionary& loadout);
+    // Ships (docs/SHIPS.md): the ship loadouts ([{slot_index, name,
+    // chassis_id, part_ids: {slot: item id}}]); save one (in a hub); summon
+    // ship loadout `slot` onto the pad we stand on (a space battle's).
+    godot::Array get_ship_loadouts() const;
+    void save_ship_loadout(const godot::Dictionary& loadout);
+    void summon_ship(int64_t slot);
+    // A space battle's summon pads ([{position, yaw, half_width,
+    // half_length, team}]; [] elsewhere), and the one we stand on (an index
+    // into them, -1: none).
+    godot::Array get_hangar_pads();
+    godot::Dictionary get_ship_classes() const;
+    int64_t get_pad_here();
     void switch_loadout(int64_t slot_index);
     void buy_item(const godot::String& def_id, bool use_faction_points = true);
     void destroy_item(int64_t item_id);

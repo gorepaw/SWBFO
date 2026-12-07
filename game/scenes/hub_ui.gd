@@ -70,6 +70,7 @@ const TARGET_HOLO_ID := 1 << 40  # practice targets' hologram ids, past any enti
 signal queue_requested(side: int, mode: String)
 signal item_bought(def_id: String, use_fp: bool)
 signal loadout_saved(slot_index: int, loadout: Dictionary)
+signal ship_loadout_saved(loadout: Dictionary)  # docs/SHIPS.md
 signal loadout_activated(slot_index: int)
 signal item_destroyed(item_id: int)
 signal item_used(item_id: int)
@@ -215,6 +216,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_inv_screen = InventoryScreen.new(art)
 	_inv_screen.visible = false
 	_inv_screen.loadout_saved.connect(func(slot: int, lo: Dictionary) -> void: loadout_saved.emit(slot, lo))
+	_inv_screen.ship_loadout_saved.connect(func(lo: Dictionary) -> void: ship_loadout_saved.emit(lo))
 	_inv_screen.loadout_activated.connect(func(slot: int) -> void:
 		loadout_activated.emit(slot)
 		close_all_screens())
@@ -2302,6 +2304,8 @@ func _sync_screen_data(client: Object) -> void:
 		_inv_screen.active_loadout_idx = active
 		_inv_screen.inventory = inv
 		_inv_screen.loadouts = los
+		if client.has_method("get_ship_loadouts"):
+			_inv_screen.ship_loadouts = client.get_ship_loadouts()
 		_inv_screen.refresh_data()
 	if _qm_screen != null:
 		_qm_screen.credits = int(status.get("credits", 0))

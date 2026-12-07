@@ -196,6 +196,8 @@ public:
     void save_ship_loadout(const ShipLoadout& loadout);
     void summon_ship(int64_t which);
     const HangarPlan* hangar_plan();
+    // The summoned ships' derived classes, as last applied ({index, base, mods}).
+    const std::vector<net::Snapshot::ShipClass>& ship_classes() const { return ship_classes_; }
     void switch_loadout(int slot);
     void buy_item(const std::string& def_id, bool use_faction_points = true);
     void destroy_item(uint64_t item_id);

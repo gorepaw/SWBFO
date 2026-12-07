@@ -27,6 +27,7 @@ var classes: Array = []      # the battlefield's "vehicles" (SwbfoClient.get_bat
 var _root: Node3D
 var _effects: RefCounted     # the game's Bf2Effects (null: none)
 var _audio: RefCounted       # the game's Bf2Audio (null: none)
+var derived := {}            # a summoned ship's class index -> the class it's built on (SwbfoClient.get_ship_classes)
 var _templates := {}         # class index -> Node3D (a loaded model, kept out of the tree)
 var _nodes := {}             # vehicle id -> {node, class, alive}
 var _cables := {}            # Stage 11: snowspeeder id -> its tow cable's MeshInstance3D
@@ -56,7 +57,10 @@ func clear() -> void:
 	_templates.clear()
 
 
+# A summoned ship (docs/SHIPS.md) is drawn, seated and viewed as the class
+# it's built on; its stats are the server's and the client's own.
 func class_of(index: int) -> Dictionary:
+	index = int(derived.get(index, index))
 	return classes[index] if index >= 0 and index < classes.size() else {}
 
 
@@ -67,6 +71,7 @@ static func to_world(position: Vector3, yaw: float, local: Vector3) -> Vector3:
 
 
 func _template(index: int) -> Node3D:
+	index = int(derived.get(index, index))
 	if _templates.has(index):
 		return _templates[index]
 	var model := str(class_of(index).get("model", ""))

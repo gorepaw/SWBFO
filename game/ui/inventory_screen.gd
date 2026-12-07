@@ -1,6 +1,8 @@
 # MMO-style Inventory, 3D Equipment Paperdoll, and 3-Loadout editor in
 # Battlefront II's style: drag-to-equip, sort, filter, destroy with confirm,
 # species-blocked slot indicators, and full stat tooltips with comparisons.
+# Its Ships mode edits the five ship loadouts (docs/SHIPS.md): a chassis and
+# a Shipwright's part in each ship slot.
 extends "res://ui/bf2_screen.gd"
 
 const CharacterStage = preload("res://rendering/character_stage.gd")
@@ -8,6 +10,7 @@ const ItemTooltip = preload("res://ui/item_tooltip.gd")
 const ItemGrade = preload("res://ui/item_grade.gd")
 
 signal loadout_saved(slot_index: int, loadout: Dictionary)
+signal ship_loadout_saved(loadout: Dictionary)  # {slot_index, name, chassis_id, part_ids}
 signal loadout_activated(slot_index: int)
 signal item_destroyed(item_id: int)
 signal item_used(item_id: int)
@@ -55,6 +58,19 @@ const APPEARANCE_SLOTS := [
 	["full_body", "Bodysuit"],
 ]
 
+# A ship loadout's slots (docs/SHIPS.md): the chassis, then core
+# ship_part_slots in order.
+const SHIP_SLOTS := [
+	["chassis", "Chassis"],
+	["weapon", "Guns"],
+	["ordnance", "Ordnance"],
+	["engine", "Engine"],
+	["booster", "Booster"],
+	["shield", "Shield"],
+	["armor", "Hull Plating"],
+]
+const SHIP_ROLES := {"fighter": "Fighter", "interceptor": "Interceptor", "bomber": "Bomber", "transport": "Transport"}
+
 const CATEGORIES := [
 	["all", "All"],
 	["weapon", "Weapons"],
@@ -63,6 +79,7 @@ const CATEGORIES := [
 	["ammo", "Ammo"],
 	["clothing", "Clothing"],
 	["vehicle", "Mounts"],
+	["ship", "Ships"],
 	["jewelry", "Jewelry"],
 	["instrument", "Instruments"],
 	["sabacc_card", "Sabacc"],
@@ -84,10 +101,12 @@ var active_loadout_idx := 0
 var catalog: Array = []
 var inventory: Array = []
 var loadouts: Array = []
+var ship_loadouts: Array = []  # [{slot_index, name, chassis_id, part_ids}]
 var store: Object = null
 
 var _edit_slot := 0
-var _paperdoll_mode := "gear"  # "gear" or "appearance"
+var _ship_slot := 0            # the ship loadout being edited (Ships mode)
+var _paperdoll_mode := "gear"  # "gear", "appearance" or "ships"
 var _category := "all"
 var _sort_by := "name"         # "name", "kind", "slot", "grade"
 var _scroll := 0
@@ -148,6 +167,12 @@ func _ready() -> void:
 func _on_rename_submitted(new_name: String) -> void:
 	_name_edit.visible = false
 	_name_edit.release_focus()
+	if _paperdoll_mode == "ships":
+		var ship := _current_ship().duplicate(true)
+		var named := new_name.strip_edges()
+		ship["name"] = named if named != "" else "Ship %d" % (_ship_slot + 1)
+		_save_ship(ship)
+		return
 	var lo := _current_loadout().duplicate(true)
 	var cleaned := new_name.strip_edges()
 	lo["name"] = cleaned if cleaned != "" else "Loadout %d" % (_edit_slot + 1)
@@ -171,6 +196,45 @@ func _tab_label(slot: int) -> String:
 	while named.length() > 1 and art.text_width("gamefont_small", named + suffix, u) > 70.0 * u:
 		named = named.left(named.length() - 1)
 	return named + suffix
+
+
+# A ship loadout's name for its tab: "S1" until it's named.
+func _ship_tab_label(slot: int) -> String:
+	var named := ""
+	for lo: Dictionary in ship_loadouts:
+		if int(lo.get("slot_index", -1)) == slot:
+			named = str(lo.get("name", ""))
+	if named == "" or named == "Ship %d" % (slot + 1):
+		named = "S%d" % (slot + 1)
+	while named.length() > 1 and art.text_width("gamefont_small", named, u) > 70.0 * u:
+		named = named.left(named.length() - 1)
+	return named
+
+
+func _current_ship() -> Dictionary:
+	for lo: Dictionary in ship_loadouts:
+		if int(lo.get("slot_index", -1)) == _ship_slot:
+			return lo
+	return {"slot_index": _ship_slot, "name": "Ship %d" % (_ship_slot + 1), "chassis_id": 0, "part_ids": {}}
+
+
+# Sent to the server, and shown at once (its copy follows).
+func _save_ship(ship: Dictionary) -> void:
+	var found := false
+	for i in ship_loadouts.size():
+		if int((ship_loadouts[i] as Dictionary).get("slot_index", -1)) == int(ship.get("slot_index", -1)):
+			ship_loadouts[i] = ship
+			found = true
+	if not found:
+		ship_loadouts.append(ship)
+	ship_loadout_saved.emit(ship)
+	queue_redraw()
+
+
+func _ship_item_in(ship: Dictionary, slot: String) -> int:
+	if slot == "chassis":
+		return int(ship.get("chassis_id", 0))
+	return int((ship.get("part_ids", {}) as Dictionary).get(slot, 0))
 
 
 func _setup_viewport() -> void:
@@ -393,12 +457,17 @@ func _paint() -> void:
 
 	var x := box.position.x + 16 * u
 	var y := box.position.y + 12 * u
+	var ships := _paperdoll_mode == "ships"
 	for s in 5:
-		button(Rect2(x + s * 86 * u, y, 80 * u, 28 * u), _tab_label(s), "tab:%d" % s, _edit_slot == s)
+		if ships:
+			button(Rect2(x + s * 86 * u, y, 80 * u, 28 * u), _ship_tab_label(s), "stab:%d" % s, _ship_slot == s)
+		else:
+			button(Rect2(x + s * 86 * u, y, 80 * u, 28 * u), _tab_label(s), "tab:%d" % s, _edit_slot == s)
 
-	button(Rect2(x + 438 * u, y, 134 * u, 28 * u),
-			"Active" if _edit_slot == active_loadout_idx else "Activate Loadout",
-			"activate", false, false, _edit_slot != active_loadout_idx)
+	if not ships:
+		button(Rect2(x + 438 * u, y, 134 * u, 28 * u),
+				"Active" if _edit_slot == active_loadout_idx else "Activate Loadout",
+				"activate", false, false, _edit_slot != active_loadout_idx)
 	text("gamefont_small", "%d FP  |  %d Cr  |  %d XP" % [faction_points, credits, experience],
 			Vector2(box.end.x - 8 * u, box.position.y - 22 * u), "Right", ACCENT)
 	button(Rect2(box.end.x - 254 * u, y, 142 * u, 28 * u), "Material Vault", "vault")
@@ -428,16 +497,23 @@ func _paint_paperdoll(box: Rect2) -> void:
 	var x := box.position.x + 10 * u
 	var y := box.position.y + 10 * u
 	var lo := _current_loadout()
+	var shown_name := str(_current_ship().get("name", "Ship")) if _paperdoll_mode == "ships" \
+			else str(lo.get("name", "Loadout"))
 	if _name_edit.visible:
 		_name_edit.position = Vector2(x, y)
-		_name_edit.size = Vector2(box.size.x - 340 * u, 24 * u)
+		_name_edit.size = Vector2(box.size.x - 414 * u, 24 * u)
 	else:
-		text("gamefont_small", str(lo.get("name", "Loadout")), Vector2(x, y + 4 * u), "Left", ACCENT)
-	button(Rect2(box.end.x - 320 * u, y, 68 * u, 24 * u), "Rename", "rename", _name_edit.visible)
+		text("gamefont_small", fit_text("gamefont_small", shown_name, box.size.x - 420 * u), Vector2(x, y + 4 * u),
+				"Left", ACCENT)
+	button(Rect2(box.end.x - 394 * u, y, 68 * u, 24 * u), "Rename", "rename", _name_edit.visible)
+	button(Rect2(box.end.x - 320 * u, y, 70 * u, 24 * u), "Ships", "pmode:ships", _paperdoll_mode == "ships")
 	button(Rect2(box.end.x - 246 * u, y, 108 * u, 24 * u), "Gear (Combat)", "pmode:gear", _paperdoll_mode == "gear")
 	button(Rect2(box.end.x - 134 * u, y, 130 * u, 24 * u), "Cosmetic Override", "pmode:appearance", _paperdoll_mode == "appearance")
 
 	var slots_y := y + 32 * u
+	if _paperdoll_mode == "ships":
+		_paint_ship(box, x, slots_y)
+		return
 	_slot_rects.clear()
 	var slot_list := GEAR_SLOTS if _paperdoll_mode == "gear" else APPEARANCE_SLOTS
 	var col_w := 148.0 * u
@@ -531,6 +607,97 @@ func _paint_paperdoll(box: Rect2) -> void:
 			Vector2(x, box.end.y - 24 * u), "Left", DIM)
 
 
+# Ships mode: the ship loadout's slots down the left, what it makes of its
+# chassis beside them.
+func _paint_ship(box: Rect2, x: float, top: float) -> void:
+	_slot_rects.clear()
+	_stage_rect = Rect2()
+	var ship := _current_ship()
+	var col_w := 170.0 * u
+	var step := minf(40.0 * u, (box.end.y - 70 * u - top) / float(SHIP_SLOTS.size()))
+	var slot_h := step - 6.0 * u
+	var drag_def: Dictionary = _def_by_id.get(str(_dragging_inst.get("def_id", "")), {}) if _drag_active else {}
+	for i in SHIP_SLOTS.size():
+		var s_id: String = SHIP_SLOTS[i][0]
+		var r := Rect2(x, top + i * step, col_w, slot_h)
+		var tint := Color(0.65, 1.0, 0.7) if _drag_active and _is_compatible(drag_def, "ship:" + s_id, false) \
+				else Color.WHITE
+		frame(r, "border_3_pieces", tint)
+		_slot_rects.append({"rect": r, "slot": "ship:" + s_id, "is_app": false})
+		var eq_inst := _inst_by_id(_ship_item_in(ship, s_id))
+		var pad := maxf(2.0 * u, (slot_h - 30.0 * u) * 0.5)
+		text("gamefont_tiny", SHIP_SLOTS[i][1], Vector2(r.position.x + 6 * u, r.position.y + pad), "Left", DIM)
+		if eq_inst.is_empty():
+			text("gamefont_tiny", "(None)" if s_id != "chassis" else "(Empty)",
+					Vector2(r.position.x + 6 * u, r.position.y + pad + 15 * u), "Left", DIM)
+		else:
+			var edef: Dictionary = _def_by_id.get(str(eq_inst.get("def_id", "")), {})
+			text("gamefont_tiny", fit_text("gamefont_tiny", ItemTooltip.item_name(edef, eq_inst), col_w - 32 * u),
+					Vector2(r.position.x + 6 * u, r.position.y + pad + 15 * u), "Left",
+					ItemTooltip.name_color(edef, eq_inst))
+			button(Rect2(r.end.x - 20 * u, r.position.y + pad, 16 * u, 16 * u), "x", "sunequip:" + s_id)
+
+	# What it flies as.
+	var sx := x + col_w + 16 * u
+	var sw := box.end.x - sx - 10 * u
+	var sy := top
+	var line_h := 18.0 * u
+	var stats: Dictionary = store.ship_loadout_stats(ship, inventory) \
+			if store != null and store.has_method("ship_loadout_stats") else {}
+	if stats.is_empty():
+		text("gamefont_small", "No chassis", Vector2(sx, sy), "Left", DIM)
+		for i in 5:
+			var hint: String = [
+				"A chassis is a ship's frame and its stats: a faction",
+				"quartermaster sells them. It flies only for its side.",
+				"Parts come from a Shipwright. Without Guns or",
+				"Ordnance a ship has none; a Shield part puts a",
+				"shield over its hull.",
+			][i]
+			text("gamefont_tiny", hint, Vector2(sx, sy + (i + 1.5) * line_h), "Left", DIM)
+	else:
+		var chassis_def: Dictionary = _def_by_id.get(str(_inst_by_id(_ship_item_in(ship, "chassis")).get("def_id", "")), {})
+		text("gamefont_small", fit_text("gamefont_small", str(chassis_def.get("name", "Chassis")), sw), Vector2(sx, sy),
+				"Left", ACCENT)
+		text("gamefont_tiny", "%s  |  flies for the %s" % [SHIP_ROLES.get(str(stats.get("role", "")), "Ship"),
+				str(stats.get("faction", "")).capitalize()], Vector2(sx, sy + line_h), "Left", TEXT)
+		var m: Dictionary = stats.get("mods", {})
+		var lines: Array = []
+		if bool(m.get("cannons", false)):
+			lines.append(["Guns", "damage %s, fire rate %s, heat %s" % [_pct(m, "damage"), _pct(m, "fire_rate"),
+					_pct(m, "heat")]])
+		else:
+			lines.append(["Guns", "none fitted"])
+		if bool(m.get("ordnance", false)):
+			var rounds := int(m.get("rounds", 0))
+			lines.append(["Ordnance", "damage %s, reload %s%s" % [_pct(m, "ordnance_damage"), _pct(m, "ordnance_reload"),
+					(", +%d rounds" % rounds) if rounds > 0 else ""]])
+		else:
+			lines.append(["Ordnance", "none fitted"])
+		lines.append(["Engine", "speed %s, turning %s" % [_pct(m, "speed"), _pct(m, "turn")]])
+		lines.append(["Booster", "boost %s, energy %s" % [_pct(m, "boost"), _pct(m, "energy")]])
+		var shield := float(m.get("shield", 0.0))
+		lines.append(["Shield", ("%d%% of the hull, recharge %s" % [roundi(shield * 100.0), _pct(m, "shield_recharge")])
+				if shield > 0.0 else "none"])
+		lines.append(["Hull", _pct(m, "hull")])
+		for i in lines.size():
+			var ly := sy + (i + 2.5) * line_h
+			text("gamefont_tiny", str(lines[i][0]), Vector2(sx, ly), "Left", DIM)
+			text("gamefont_tiny", fit_text("gamefont_tiny", str(lines[i][1]), sw - 80 * u), Vector2(sx + 80 * u, ly),
+					"Left", TEXT)
+	text("gamefont_tiny", "Drag a chassis and parts onto the slots (or double-click).",
+			Vector2(x, box.end.y - 42 * u), "Left", DIM)
+	text("gamefont_tiny", "In a space battle, stand on a summon pad and press the Mount key.",
+			Vector2(x, box.end.y - 24 * u), "Left", DIM)
+
+
+# A modifier as a change from stock: "+5%", "-15%", "stock".
+func _pct(m: Dictionary, key: String) -> String:
+	var v := float(m.get(key, 1.0))
+	var d := roundi((v - 1.0) * 100.0)
+	return "stock" if d == 0 else ("%+d%%" % d)
+
+
 func _paint_inventory(box: Rect2) -> void:
 	frame(box)
 	var x := box.position.x + 10 * u
@@ -577,6 +744,9 @@ func _paint_inventory(box: Rect2) -> void:
 				continue
 		elif _category == "clothing":
 			if k != "clothing" and k != "bodysuit":  # (bodysuits with the clothes)
+				continue
+		elif _category == "ship":
+			if k != "ship_chassis" and k != "ship_part":
 				continue
 		elif _category != "all" and k != _category:
 			continue
@@ -642,6 +812,16 @@ func _paint_inventory(box: Rect2) -> void:
 			sub_txt = "Sabacc card %s | Put it in your side deck at a Sabacc table" % str(def.get("card_label", ""))
 		elif kind == "vehicle":
 			sub_txt = "Vehicle | Use to call it, again to put it away"
+		elif kind == "ship_chassis":
+			sub_txt = "Ship chassis | %s | %s %s" % [SHIP_ROLES.get(str(def.get("ship_role", "")), "Ship"),
+					str(def.get("faction", "")).capitalize(), used_in]
+		elif kind == "ship_part":
+			var part_grade := ItemGrade.label(def, inst)
+			var part_slot := str(def.get("slot", ""))
+			for entry: Array in SHIP_SLOTS:
+				if entry[0] == part_slot:
+					part_slot = entry[1]
+			sub_txt = "Ship part | %s%s %s" % [part_slot, " | " + part_grade if part_grade != "" else "", used_in]
 		elif kind == "deed":
 			sub_txt = "Deed | Use to choose where it stands"
 		elif kind == "decor":
@@ -697,6 +877,12 @@ func _loadout_badges(item_id: int) -> String:
 					break
 		if used:
 			tags.append("L%d" % s)
+	for ship: Dictionary in ship_loadouts:
+		var used_ship := int(ship.get("chassis_id", 0)) == item_id
+		for v: Variant in (ship.get("part_ids", {}) as Dictionary).values():
+			used_ship = used_ship or int(v) == item_id
+		if used_ship:
+			tags.append("S%d" % (int(ship.get("slot_index", 0)) + 1))
 	return ("[" + ",".join(tags) + "]") if not tags.is_empty() else ""
 
 
@@ -716,6 +902,13 @@ func _is_compatible(def: Dictionary, slot: String, is_app: bool) -> bool:
 	# only in the gear.
 	var kind := str(def.get("kind", ""))
 	var dslot := str(def.get("slot", ""))
+	if slot.begins_with("ship:"):
+		var ship_slot := slot.substr(5)
+		if ship_slot == "chassis":
+			return kind == "ship_chassis"
+		return kind == "ship_part" and dslot == ship_slot
+	if kind == "ship_chassis" or kind == "ship_part":
+		return false
 	if kind == "armor" or kind == "clothing":
 		return WORN_SLOTS.has(slot) and dslot == slot
 	if kind == "bodysuit":  # the one look-only item
@@ -740,6 +933,17 @@ func _is_compatible(def: Dictionary, slot: String, is_app: bool) -> bool:
 func _try_equip_into(inst: Dictionary, slot: String, is_app: bool) -> void:
 	var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
 	if not _is_compatible(def, slot, is_app):
+		return
+	if slot.begins_with("ship:"):
+		var ship := _current_ship().duplicate(true)
+		var ship_slot := slot.substr(5)
+		if ship_slot == "chassis":
+			ship["chassis_id"] = int(inst.get("id", 0))
+		else:
+			var parts: Dictionary = (ship.get("part_ids", {}) as Dictionary).duplicate()
+			parts[ship_slot] = int(inst.get("id", 0))
+			ship["part_ids"] = parts
+		_save_ship(ship)
 		return
 	var lo := _current_loadout().duplicate(true)
 	var iid := int(inst.get("id", 0))
@@ -786,6 +990,10 @@ func _quick_equip(inst: Dictionary) -> void:
 		_paperdoll_mode = "gear"
 		_try_equip_into(inst, "mount", false)
 		return
+	if kind == "ship_chassis" or kind == "ship_part":
+		_paperdoll_mode = "ships"
+		_try_equip_into(inst, "ship:" + ("chassis" if kind == "ship_chassis" else slot), false)
+		return
 	if kind == "instrument":
 		_paperdoll_mode = "gear"
 		_try_equip_into(inst, "instrument", false)
@@ -814,6 +1022,17 @@ func _quick_equip(inst: Dictionary) -> void:
 
 
 func _unequip_slot(slot: String, is_app: bool) -> void:
+	if slot.begins_with("ship:"):
+		var ship := _current_ship().duplicate(true)
+		var ship_slot := slot.substr(5)
+		if ship_slot == "chassis":
+			ship["chassis_id"] = 0
+		else:
+			var parts: Dictionary = (ship.get("part_ids", {}) as Dictionary).duplicate()
+			parts.erase(ship_slot)
+			ship["part_ids"] = parts
+		_save_ship(ship)
+		return
 	var lo := _current_loadout().duplicate(true)
 	if is_app:
 		var app: Dictionary = (lo.get("appearance_ids", {}) as Dictionary).duplicate()
@@ -847,7 +1066,7 @@ func _find_equipped_for_def(def: Dictionary) -> Dictionary:
 
 func _on_click(id: String, _at: Vector2) -> void:
 	if id == "rename":
-		_name_edit.text = str(_current_loadout().get("name", ""))
+		_name_edit.text = str((_current_ship() if _paperdoll_mode == "ships" else _current_loadout()).get("name", ""))
 		_name_edit.visible = true
 		_name_edit.grab_focus()
 		_name_edit.select_all()
@@ -856,8 +1075,14 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_confirm_destroy_id = 0
 		_name_edit.visible = false
 		_sync_stage()
+	elif id.begins_with("stab:"):
+		_ship_slot = int(id.substr(5))
+		_name_edit.visible = false
+	elif id.begins_with("sunequip:"):
+		_unequip_slot("ship:" + id.substr(9), false)
 	elif id.begins_with("pmode:"):
 		_paperdoll_mode = id.substr(6)
+		_name_edit.visible = false
 	elif id.begins_with("icat:"):
 		_category = id.substr(5)
 		_scroll = 0

@@ -167,6 +167,14 @@ var _chat_bubbles: ChatBubbles  # what's said aloud (/say, /yell), over the spea
 var _battle_ui: BattleUI
 var _catalog_store: Object
 var _catalog: Array = []
+# Ships (docs/SHIPS.md): the ship loadouts as the hub had them ([{slot, name,
+# chassis, role, faction}]: a battle's client has no inventory to resolve
+# them), when they were last read, and a space battle's summon pads, drawn.
+var _ship_choices: Array = []
+var _ship_choices_at := -10.0
+var _ship_names := {}  # a chassis's def id -> its name
+var _pad_root: Node3D
+var _pad_team := -2
 var _view_setting := false
 var _show_stats := false
 var _map_meta := {}
@@ -389,6 +397,7 @@ func start_session(config: Dictionary) -> bool:
 	_battle_ui.add_posts()
 	_bind_powerups()
 	_vehicles.setup(_world, _vehicle_classes(), _effects, _audio)
+	_clear_pads()
 	if _bot == "" and not DisplayServer.get_name().to_lower().contains("headless"):
 		DisplayServer.window_set_size(Vector2i(1280, 720))
 		_capture_mouse(true)
@@ -417,6 +426,7 @@ func _process(delta: float) -> void:
 func step_frame(delta: float) -> void:
 	_elapsed += delta
 	_delta = delta
+	_update_ships()
 	# Lock Target held: the target cleared (Battlefront's "hold to clear").
 	if _lock_pressed_at >= 0.0 and not _lock_cleared and _elapsed - _lock_pressed_at >= LOCK_HOLD_SECONDS \
 			and _client != null:
@@ -518,6 +528,8 @@ func step_frame(delta: float) -> void:
 			shown[int(remote["id"])] = {"position": remote["position"], "yaw": float(remote["yaw"]),
 					"pitch": float(remote.get("pitch", 0.0)), "roll": float(remote.get("roll", 0.0)),
 					"aim_yaw": float(remote.get("roll_yaw", 0.0))}
+		if _client.has_method("get_ship_classes"):
+			_vehicles.derived = _client.get_ship_classes()
 		_vehicles.update(_client.get_vehicles(), shown, delta)
 		var game: Dictionary = _client.get_match()
 		_battle_ui.update_posts(game, int(own["team"]), _elapsed)
@@ -726,6 +738,8 @@ func _input(event: InputEvent) -> void:
 			_pause_menu.visible = false
 			_resume()
 		return
+	if _battle_ui != null and _battle_ui.is_ship_picker_open():
+		return  # the summon picker: its keys and clicks (ship_picker.gd)
 	# At a gambling table Enter talks (Space plays): the chat's docked beside it.
 	if _hub_ui != null and _hub_ui.is_gambling_open() and _chat != null and not _chat.is_open() \
 			and event is InputEventKey and event.pressed and not event.echo \
@@ -838,6 +852,8 @@ func _input(event: InputEvent) -> void:
 		_client.switch_loadout(4)
 	elif event.is_action_pressed("summon_mount") and not event.is_echo() and _client.get_match().is_empty():
 		_toggle_equipped_mount()
+	elif event.is_action_pressed("summon_mount") and not event.is_echo() and bool(_battlefield.get("is_space", false)):
+		_open_ship_picker()
 	elif event.is_action_pressed("interact") and not event.is_echo() and _hub_ui != null:
 		if _hub_ui.try_open_terminal(_client):
 			_capture_mouse(false)
@@ -941,6 +957,131 @@ func _refresh_weapons() -> void:
 func _play_stow_sound() -> void:
 	if _audio != null and _weapon < _weapons.size():
 		_audio.play_2d(str((_weapons[_weapon] as Dictionary).get("weapon_change_sound", "")))
+
+
+const SHIP_SIDES := {"rebel": "rebellion", "rebellion": "rebellion", "alliance": "rebellion", "imp": "empire",
+		"empire": "empire", "imperial": "empire", "rep": "republic", "republic": "republic", "cis": "separatists",
+		"sep": "separatists", "separatist": "separatists", "separatists": "separatists"}
+
+
+# Ships (docs/SHIPS.md): in the hub, the ship loadouts resolved now and then
+# (a battle's client has no inventory: the picker lists these); in a space
+# battle, our side's summon pads drawn on the hangar floors.
+func _update_ships() -> void:
+	if _client == null:
+		return
+	if _battlefield.is_empty():
+		if _elapsed - _ship_choices_at >= 2.0 and _catalog_store != null and _client.has_method("get_ship_loadouts") \
+				and _catalog_store.has_method("ship_loadout_stats"):
+			_ship_choices_at = _elapsed
+			_ship_choices = _resolve_ship_choices()
+		_clear_pads()
+		return
+	if not bool(_battlefield.get("is_space", false)) or not _client.has_method("get_hangar_pads"):
+		return
+	var team := int(_client.get_presented().get("team", -1)) if _client.is_spawned() else -1
+	if _pad_root == null or not is_instance_valid(_pad_root):
+		var pads: Array = _client.get_hangar_pads()
+		if pads.is_empty():
+			return
+		_pad_root = _build_pads(pads)
+		_pad_team = -2
+	if team != _pad_team:
+		_pad_team = team
+		for node: Node3D in _pad_root.get_children():
+			node.visible = int(node.get_meta("team", -1)) == team
+
+
+func _resolve_ship_choices() -> Array:
+	var out: Array = []
+	var items: Array = _client.get_inventory()
+	if _ship_names.is_empty():
+		for def: Dictionary in _catalog:
+			if str(def.get("kind", "")) == "ship_chassis":
+				_ship_names[str(def.get("id", ""))] = str(def.get("name", ""))
+	for lo: Dictionary in _client.get_ship_loadouts():
+		var spec: Dictionary = _catalog_store.ship_loadout_stats(lo, items)
+		if spec.is_empty():
+			continue
+		var chassis := ""
+		for item: Dictionary in items:
+			if int(item.get("id", 0)) == int(lo.get("chassis_id", 0)):
+				chassis = str(_ship_names.get(str(item.get("def_id", "")), ""))
+		out.append({"slot": int(lo.get("slot_index", 0)), "name": str(spec.get("name", "")),
+				"chassis": chassis if chassis != "" else str(spec.get("vehicle", "")), "role": str(spec.get("role", "")),
+				"faction": str(spec.get("faction", ""))})
+	return out
+
+
+# The Mount key in a space battle: on our side's pad, on foot, the picker.
+func _open_ship_picker() -> void:
+	if not _client.is_spawned() or int(_client.get_presented().get("vehicle", -1)) >= 0:
+		return
+	if not _client.has_method("get_pad_here") or _client.get_pad_here() < 0:
+		_battle_ui.add_feed_line("Stand on a summon pad in your hangar to summon a ship.")
+		return
+	var team := int(_client.get_presented().get("team", -1))
+	var teams: Array = _battlefield.get("teams", [])
+	var side := ""
+	if team >= 0 and team < teams.size():
+		var team_name := str((teams[team] as Dictionary).get("name", "")).to_lower()
+		side = str(SHIP_SIDES.get(team_name, team_name))
+	var choices: Array = []
+	for c: Dictionary in _ship_choices:
+		var choice := c.duplicate()
+		choice["ok"] = str(c.get("faction", "")) == side
+		choices.append(choice)
+	_battle_ui.open_ship_picker(choices)
+
+
+# A new battle: its own hangars.
+func _clear_pads() -> void:
+	if _pad_root != null and is_instance_valid(_pad_root):
+		_pad_root.queue_free()
+	_pad_root = null
+	_pad_team = -2
+
+
+# Each pad: a faint plate the size of the ships it takes, edged brighter.
+func _build_pads(pads: Array) -> Node3D:
+	var root := Node3D.new()
+	root.name = "SummonPads"
+	_world.add_child(root)
+	var fill := StandardMaterial3D.new()
+	fill.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fill.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fill.albedo_color = Color(0.45, 0.75, 1.0, 0.12)
+	fill.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var edge := fill.duplicate() as StandardMaterial3D
+	edge.albedo_color = Color(0.55, 0.85, 1.0, 0.55)
+	const T := 0.25  # m: an edge's width
+	for pad: Dictionary in pads:
+		var hw := float(pad.get("half_width", 1.0))
+		var hl := float(pad.get("half_length", 1.0))
+		var node := Node3D.new()
+		node.set_meta("team", int(pad.get("team", -1)))
+		node.position = (pad["position"] as Vector3) + Vector3(0, 0.06, 0)
+		node.rotation.y = float(pad.get("yaw", 0.0))
+		node.visible = false
+		root.add_child(node)
+		var plate := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2(hw * 2.0, hl * 2.0)
+		plane.material = fill
+		plate.mesh = plane
+		plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(plate)
+		for side: Array in [[Vector3(0, 0, hl), Vector2(hw * 2.0, T)], [Vector3(0, 0, -hl), Vector2(hw * 2.0, T)],
+				[Vector3(hw, 0, 0), Vector2(T, hl * 2.0)], [Vector3(-hw, 0, 0), Vector2(T, hl * 2.0)]]:
+			var line := MeshInstance3D.new()
+			var strip := PlaneMesh.new()
+			strip.size = side[1]
+			strip.material = edge
+			line.mesh = strip
+			line.position = side[0] + Vector3(0, 0.01, 0)
+			line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.add_child(line)
+	return root
 
 
 func _toggle_equipped_mount() -> void:
@@ -1263,6 +1404,8 @@ func _driven_vehicle() -> Dictionary:
 		if int(v["driver"]) == me or (v.get("gunners", []) as Array).has(me):
 			out["health"] = v["health"]
 			out["max_health"] = v["max_health"]
+			out["shield"] = v.get("shield", 0.0)  # a ship's (docs/SHIPS.md)
+			out["max_shield"] = v.get("max_shield", 0.0)
 	return out
 
 
@@ -2699,6 +2842,8 @@ func _setup_scene() -> void:
 	_battle_ui.setup(layer, self, _audio, HUD_DIR)
 	Bf2Art.apply_cursor(_battle_ui.art())
 	_battle_ui.spawn_requested.connect(func(_l: int, _p: int) -> void: _request_spawn())
+	_battle_ui.ship_picked.connect(func(slot: int) -> void: _client.summon_ship(slot))
+	_battle_ui.ship_picker_toggled.connect(func(open: bool) -> void: _capture_mouse(not open))
 
 	if _battle_ui.has_bf2_hud():
 		_pause_menu = PauseMenu.new(_battle_ui.art())
@@ -2745,6 +2890,7 @@ func _setup_scene() -> void:
 		_client.queue(side, mode if mode != "" else "conquest"))
 	_hub_ui.item_bought.connect(func(def_id: String, use_fp: bool) -> void: _client.buy_item(def_id, use_fp))
 	_hub_ui.loadout_saved.connect(func(slot: int, lo: Dictionary) -> void: _client.save_loadout(slot, lo))
+	_hub_ui.ship_loadout_saved.connect(func(lo: Dictionary) -> void: _client.save_ship_loadout(lo))
 	_hub_ui.loadout_activated.connect(func(slot: int) -> void: _client.switch_loadout(slot))
 	_hub_ui.item_destroyed.connect(func(iid: int) -> void: _client.destroy_item(iid))
 	_hub_ui.item_used.connect(func(iid: int) -> void: _client.use_item(iid))
@@ -2835,6 +2981,7 @@ func _arrive() -> void:
 	_battle_ui.add_posts()
 	_bind_powerups()
 	_vehicles.setup(_world, _vehicle_classes(), _effects, _audio)
+	_clear_pads()
 	_was_alive = false
 	print("transferred to ", "the battle on " + str(_battlefield["name"]) if not _battlefield.is_empty() else "the hub")
 

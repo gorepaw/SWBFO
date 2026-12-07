@@ -124,7 +124,7 @@ void GameServer::release_ship_classes() {
 }
 
 void GameServer::put_ship_classes(net::Snapshot& snapshot) {
-    if (!config_.battlefield) return;
+    if (!config_.battlefield || !config_.battlefield->is_space()) return;  // (ships fly only in space)
     const double now = perk_clock();
     const double since = now - ship_classes_changed_at_;
     const double period_ticks = std::max(1.0, ship_classes_interval * std::max(1.0, config_.tick_rate));
