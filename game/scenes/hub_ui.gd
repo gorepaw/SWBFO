@@ -26,6 +26,7 @@ const RouletteScreen = preload("res://ui/roulette_screen.gd")
 const SabaccScreen = preload("res://ui/sabacc_screen.gd")
 const TravelScreen = preload("res://ui/travel_screen.gd")
 const StructureScreen = preload("res://ui/structure_screen.gd")
+const ContainerScreen = preload("res://ui/container_screen.gd")
 const MultiScanner3D = preload("res://rendering/multi_scanner.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
@@ -73,6 +74,8 @@ signal loadout_activated(slot_index: int)
 signal item_destroyed(item_id: int)
 signal item_used(item_id: int)
 signal deed_used(item_id: int, structure: String)
+signal decor_used(item_id: int, def_id: String)  # decor from the inventory, to place (docs/HOUSING.md, Part 2)
+signal decorate_requested(structure: int)  # a structure's terminal's Decorate
 signal loot_taken(corpse_entity: int, slot: int)
 signal item_sold(item_id: int)
 signal all_junk_sold
@@ -110,6 +113,7 @@ var _roulette_screen: RouletteScreen  # the Jubilee Wheel (a "Roulette Wheel" ga
 var _sabacc_screen: SabaccScreen  # Sabacc (a "Sabacc Table" gambling service)
 var _travel_screen: TravelScreen
 var _structure_screen: StructureScreen  # a player structure's terminal (docs/HOUSING.md)
+var _container_screen: ContainerScreen  # a storage container placed in a structure
 var _structure_door := Vector3.INF      # where its terminal was opened (walk off: it closes)
 var _professions: Array = []       # the professions' defs (set_professions), for the trainers
 var _trained_by := ""              # the trainer (their name) whose screen is open
@@ -217,6 +221,9 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_inv_screen.deed_used.connect(func(iid: int, structure: String) -> void:
 		close_all_screens()
 		deed_used.emit(iid, structure))
+	_inv_screen.decor_used.connect(func(iid: int, def_id: String) -> void:
+		close_all_screens()
+		decor_used.emit(iid, def_id))
 	_inv_screen.closed.connect(close_all_screens)
 	_inv_screen.vault_requested.connect(func() -> void:
 		if _inv_client != null:
@@ -338,7 +345,14 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_structure_screen = StructureScreen.new(art)
 	_structure_screen.visible = false
 	_structure_screen.closed.connect(close_all_screens)
+	_structure_screen.decorate_requested.connect(func(structure: int) -> void:
+		close_all_screens()
+		decorate_requested.emit(structure))
 	layer.add_child(_structure_screen)
+	_container_screen = ContainerScreen.new(art)
+	_container_screen.visible = false
+	_container_screen.closed.connect(close_all_screens)
+	layer.add_child(_container_screen)
 
 	if world_root != null:
 		_scanner = MultiScanner3D.new()
@@ -378,6 +392,8 @@ func set_catalog(catalog: Array, store: Object, species: String, gender: String,
 	if _workbench_screen != null:
 		_workbench_screen.catalog = catalog
 		_inv_screen.appearance_json = appearance
+	if _container_screen != null:
+		_container_screen.catalog = catalog
 	if _loot_screen != null:
 		_loot_screen.catalog = catalog
 		_loot_screen.store = store
@@ -442,6 +458,7 @@ func is_any_screen_open() -> bool:
 			or (_sabacc_screen != null and _sabacc_screen.visible) \
 			or (_travel_screen != null and _travel_screen.visible) \
 			or (_structure_screen != null and _structure_screen.visible) \
+			or (_container_screen != null and _container_screen.visible) \
 			or (_map_screen != null and _map_screen.visible)
 
 
@@ -576,6 +593,10 @@ func try_open_terminal(client: Object) -> bool:
 	if _vendor_screen != null and not vendor.is_empty():
 		_sync_screen_data(client)
 		_vendor_screen.open_vendor(str(vendor.get("name", "Vendor")), str(vendor.get("kind", "gear_vendor")))
+		return true
+	var box: Dictionary = picks["container"] if aimed == "container" else {}
+	if _container_screen != null and not box.is_empty():
+		_container_screen.open_container(client, int(box["structure"]), int(box["piece"]), str(box["name"]))
 		return true
 	var wb: Dictionary = picks["wb"] if aimed == "wb" else {}
 	if _workbench_screen != null and not wb.is_empty():
@@ -930,6 +951,8 @@ func _hide_all_screens() -> bool:
 		_travel_screen.visible = false
 	if _structure_screen != null and _structure_screen.visible:
 		_structure_screen.close_screen()
+	if _container_screen != null and _container_screen.visible:
+		_container_screen.close_screen()
 	_offer_serial = -1
 	return was_open
 
@@ -1018,7 +1041,8 @@ func _interact_picks(client: Object) -> Dictionary:
 	return {"quest_object": at_quest_object(client), "apply": at_apply_target(client), "lift": at_lift(client),
 			"recruiter": at_recruiter(client), "qm": at_quartermaster(client), "service": at_service(client),
 			"vendor": at_vendor(client), "wb": at_workbench(client), "npc": at_quest_npc(client),
-			"terminal": at_mission_terminal(client), "corpse": at_lootable_corpse(client)}
+			"terminal": at_mission_terminal(client), "corpse": at_lootable_corpse(client),
+			"container": at_container(client)}
 
 
 # Which kind's pick the interact key uses: the one most nearly where you're
@@ -1207,13 +1231,71 @@ func at_workbench(client: Object) -> Dictionary:
 	var position: Vector3 = client.get_presented()["position"]
 	var best: Dictionary = {}
 	var best_d := INF
-	for wb: Dictionary in _near_list(client, &"get_workbenches"):
+	for wb: Dictionary in _near_list(client, &"get_workbenches") + placed_stations(client):
 		var at: Vector3 = wb["position"]
 		var d := Vector2(position.x - at.x, position.z - at.z).length()
 		if d <= float(wb["radius"]) and _aim_cost(client, at) < best_d:  # the one aimed at, where stations stand together
 			best = wb
 			best_d = _aim_cost(client, at)
 	return best
+
+
+# Private crafting stations placed in structures near you that aren't
+# locked to you (docs/HOUSING.md, Part 2), as get_workbenches' entries: the
+# server counts them as it does the world's.
+const PLACED_STATION_REACH := 3.0
+func placed_stations(client: Object) -> Array:
+	var out: Array = []
+	if not client.has_method("get_decor"):
+		return out
+	var locked := {}
+	for s: Dictionary in ClientLists.of(client, &"get_structures"):
+		if bool(s.get("locked", false)) or str(s.get("state", "")) != "standing":
+			locked[int(s["id"])] = true
+	for s: Dictionary in ClientLists.of(client, &"get_decor"):
+		if locked.has(int(s["structure"])):
+			continue
+		for piece: Dictionary in s["pieces"]:
+			var def := _item_def(str(piece["def_id"]))
+			if str(def.get("station", "")) == "":
+				continue
+			out.append({"name": str(def.get("name", "Crafting Station")), "kind": str(def["station"]),
+					"position": piece["position"], "radius": PLACED_STATION_REACH})
+	return out
+
+
+# A storage container placed in a structure, in reach: the one aimed at
+# ({position, structure, piece, name}; {} if none).
+const CONTAINER_REACH := 2.5
+func at_container(client: Object) -> Dictionary:
+	if client == null or not client.is_spawned() or not client.has_method("get_decor"):
+		return {}
+	var position: Vector3 = client.get_presented()["position"]
+	var best := {}
+	var best_cost := INF
+	for s: Dictionary in ClientLists.of(client, &"get_decor"):
+		for piece: Dictionary in s["pieces"]:
+			var def := _item_def(str(piece["def_id"]))
+			if int(def.get("container", 0)) <= 0:
+				continue
+			var at: Vector3 = piece["position"]
+			if Vector2(position.x - at.x, position.z - at.z).length() > CONTAINER_REACH or absf(position.y - at.y) > 2.5:
+				continue
+			var cost := _aim_cost(client, at)
+			if cost < best_cost:
+				best_cost = cost
+				var name := str(piece.get("name", ""))
+				best = {"position": at, "structure": int(s["structure"]), "piece": int(piece["id"]),
+						"name": name if name != "" else str(def.get("name", "Storage"))}
+	return best
+
+
+func _item_def(def_id: String) -> Dictionary:
+	if _catalog_by_id.size() != _catalog.size():
+		_catalog_by_id.clear()
+		for d: Dictionary in _catalog:
+			_catalog_by_id[str(d.get("id", ""))] = d
+	return _catalog_by_id.get(def_id, {})
 
 
 # The nearest of the people quests name, within talking reach.
@@ -2455,6 +2537,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 			_feed_hud.visible = false
 		return
 	add_recruiters(client, world)
+	if _container_screen != null and _container_screen.visible:
+		_container_screen.step(client, delta)
 	if _structure_screen != null and _structure_screen.visible:
 		_structure_screen.step(client, delta)
 		var own: Vector3 = client.get_presented()["position"]
@@ -2524,6 +2608,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	var vendor: Dictionary = at_vendor(client) if reach else {}
 	var service: Dictionary = at_service(client) if reach else {}
 	var wb: Dictionary = at_workbench(client) if reach else {}
+	var box: Dictionary = at_container(client) if reach else {}
 	var corpse: Dictionary = at_lootable_corpse(client) if reach else {}
 	var quest_npc: Dictionary = at_quest_npc(client) if reach else {}
 	var mission_terminal: Dictionary = at_mission_terminal(client) if reach else {}
@@ -2579,7 +2664,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	# The prompt is for what the interact key would use: the one aimed at.
 	var aimed := _aim_pick(client, {"quest_object": quest_object, "apply": apply, "lift": lift,
 			"recruiter": terminal, "qm": qm, "service": service, "vendor": vendor, "wb": wb, "npc": quest_npc,
-			"terminal": mission_terminal, "corpse": corpse}) if reach else ""
+			"terminal": mission_terminal, "corpse": corpse, "container": box}) if reach else ""
 	if aimed != "quest_object": quest_object = {}
 	if aimed != "apply": apply = {}
 	if aimed != "lift": lift = {}
@@ -2588,6 +2673,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	if aimed != "vendor": vendor = {}
 	if aimed != "service": service = {}
 	if aimed != "wb": wb = {}
+	if aimed != "container": box = {}
 	if aimed != "npc": quest_npc = {}
 	if aimed != "terminal": mission_terminal = {}
 	if aimed != "corpse": corpse = {}
@@ -2613,6 +2699,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		tip = "Press %s to %s %s" % [_key_name("interact"), verb.get(str(service["kind"]), "use"), service["name"]]
 	elif not wb.is_empty():
 		tip = "Press %s to use %s" % [_key_name("interact"), wb["name"]]
+	elif not box.is_empty():
+		tip = "Press %s to open %s" % [_key_name("interact"), box["name"]]
 	elif not quest_npc.is_empty():
 		tip = "Press %s to talk to %s" % [_key_name("interact"), quest_npc["name"]]
 	elif not mission_terminal.is_empty():

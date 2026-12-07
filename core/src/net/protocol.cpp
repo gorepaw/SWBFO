@@ -57,6 +57,12 @@ enum class Type : uint8_t {
     structure_place_reply,
     structure_request,
     structure_reply,
+    decor_request,
+    decor_sync,
+    decor_edit,
+    decor_reply,
+    container_request,
+    container_sync,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -1833,6 +1839,7 @@ struct Encoder {
             out.put(e.ready_in);
             out.put(e.condition);
             out.put(uint8_t(e.locked));
+            out.put(e.decor_rev);
         }
     }
     void operator()(const StructureAck& m) {
@@ -1897,6 +1904,90 @@ struct Encoder {
         out.put(uint8_t(m.ok));
         out.put(uint8_t(m.placed));
         out.put_string(m.reason);
+    }
+    void operator()(const DecorRequest& m) {
+        out.put(uint8_t(Type::decor_request));
+        out.put(m.structure);
+    }
+    void operator()(const DecorSync& m) {
+        out.put(uint8_t(Type::decor_sync));
+        out.put(m.structure);
+        out.put(m.rev);
+        // Item ids named once, in a table; each piece by its index there.
+        const size_t count = std::min(m.pieces.size(), max_decor_synced);
+        std::vector<std::string> defs;
+        std::vector<uint16_t> def_of(count);
+        for (size_t i = 0; i < count; ++i) {
+            const auto it = std::find(defs.begin(), defs.end(), m.pieces[i].def_id);
+            def_of[i] = uint16_t(it - defs.begin());
+            if (it == defs.end()) defs.push_back(m.pieces[i].def_id);
+        }
+        out.put(uint16_t(defs.size()));
+        for (const std::string& d : defs) out.put_string(d);
+        out.put(uint16_t(count));
+        for (size_t i = 0; i < count; ++i) {
+            const DecorPiece& p = m.pieces[i];
+            out.put(p.id);
+            out.put(def_of[i]);
+            out.put(p.grade);
+            out.put_string(p.name);
+            out.put(p.cell);
+            out.put(float(p.position.x));
+            out.put(float(p.position.y));
+            out.put(float(p.position.z));
+            out.put(p.yaw);
+            out.put(p.pitch);
+            out.put(p.roll);
+        }
+    }
+    void operator()(const DecorEdit& m) {
+        out.put(uint8_t(Type::decor_edit));
+        out.put(m.serial);
+        out.put(m.structure);
+        out.put(m.action);
+        out.put(m.id);
+        out.put(float(m.position.x));
+        out.put(float(m.position.y));
+        out.put(float(m.position.z));
+        out.put(m.yaw);
+        out.put(m.pitch);
+        out.put(m.roll);
+    }
+    void operator()(const DecorReply& m) {
+        out.put(uint8_t(Type::decor_reply));
+        out.put(m.serial);
+        out.put(uint8_t(m.ok));
+        out.put(m.piece);
+        out.put_string(m.message);
+    }
+    void operator()(const ContainerRequest& m) {
+        out.put(uint8_t(Type::container_request));
+        out.put(m.serial);
+        out.put(m.structure);
+        out.put(m.piece);
+        out.put(m.action);
+        out.put(m.item);
+    }
+    void operator()(const ContainerSync& m) {
+        out.put(uint8_t(Type::container_sync));
+        out.put(m.serial);
+        out.put(m.structure);
+        out.put(m.piece);
+        out.put(uint8_t(m.ok));
+        out.put_string(m.message);
+        out.put(m.capacity);
+        const size_t count = std::min(m.items.size(), max_container_items);
+        out.put(uint16_t(count));
+        for (size_t i = 0; i < count; ++i) {
+            const ItemInstance& inst = m.items[i];
+            out.put(inst.id);
+            out.put_string(inst.def_id);
+            out.put(uint8_t(inst.grade));
+            out.put(uint8_t(clamp_mark(inst.mark)));
+            out.put(uint16_t(std::clamp(inst.quantity, 1, 65535)));
+            out.put_string(inst.custom_name);
+            out.put_string(inst.color_json);
+        }
     }
     void operator()(const PackedSnapshot& m) {
         out.put(uint8_t(Type::packed_snapshot));
@@ -2793,6 +2884,7 @@ Message decode(std::span<const uint8_t> packet) {
             e.ready_in = in.get<uint16_t>();
             e.condition = in.get<uint8_t>();
             e.locked = in.get<uint8_t>() != 0;
+            e.decor_rev = in.get<uint16_t>();
             m.structures.push_back(std::move(e));
         }
         message = std::move(m);
@@ -2869,6 +2961,98 @@ Message decode(std::span<const uint8_t> packet) {
         m.ok = in.get<uint8_t>() != 0;
         m.placed = in.get<uint8_t>() != 0;
         m.reason = in.get_string();
+        message = std::move(m);
+        break;
+    }
+    case Type::decor_request:
+        message = DecorRequest{in.get<uint64_t>()};
+        break;
+    case Type::decor_sync: {
+        DecorSync m;
+        m.structure = in.get<uint64_t>();
+        m.rev = in.get<uint16_t>();
+        const size_t def_count = in.get<uint16_t>();
+        if (def_count > max_decor_synced) throw PacketError("too many decor items");
+        std::vector<std::string> defs;
+        for (size_t i = 0; i < def_count; ++i) defs.push_back(in.get_string());
+        const size_t count = in.get<uint16_t>();
+        if (count > max_decor_synced) throw PacketError("too many decor pieces");
+        m.pieces.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            DecorPiece p;
+            p.id = in.get<uint64_t>();
+            const size_t def = in.get<uint16_t>();
+            if (def >= defs.size()) throw PacketError("bad decor item");
+            p.def_id = defs[def];
+            p.grade = in.get<uint8_t>();
+            p.name = in.get_string();
+            p.cell = in.get<uint8_t>();
+            p.position.x = in.get<float>();
+            p.position.y = in.get<float>();
+            p.position.z = in.get<float>();
+            p.yaw = in.get<float>();
+            p.pitch = in.get<float>();
+            p.roll = in.get<float>();
+            m.pieces.push_back(std::move(p));
+        }
+        message = std::move(m);
+        break;
+    }
+    case Type::decor_edit: {
+        DecorEdit m;
+        m.serial = in.get<uint16_t>();
+        m.structure = in.get<uint64_t>();
+        m.action = in.get<uint8_t>();
+        m.id = in.get<uint64_t>();
+        m.position.x = in.get<float>();
+        m.position.y = in.get<float>();
+        m.position.z = in.get<float>();
+        m.yaw = in.get<float>();
+        m.pitch = in.get<float>();
+        m.roll = in.get<float>();
+        message = m;
+        break;
+    }
+    case Type::decor_reply: {
+        DecorReply m;
+        m.serial = in.get<uint16_t>();
+        m.ok = in.get<uint8_t>() != 0;
+        m.piece = in.get<uint64_t>();
+        m.message = in.get_string();
+        message = std::move(m);
+        break;
+    }
+    case Type::container_request: {
+        ContainerRequest m;
+        m.serial = in.get<uint16_t>();
+        m.structure = in.get<uint64_t>();
+        m.piece = in.get<uint64_t>();
+        m.action = in.get<uint8_t>();
+        m.item = in.get<uint64_t>();
+        message = m;
+        break;
+    }
+    case Type::container_sync: {
+        ContainerSync m;
+        m.serial = in.get<uint16_t>();
+        m.structure = in.get<uint64_t>();
+        m.piece = in.get<uint64_t>();
+        m.ok = in.get<uint8_t>() != 0;
+        m.message = in.get_string();
+        m.capacity = in.get<uint16_t>();
+        const size_t count = in.get<uint16_t>();
+        if (count > max_container_items) throw PacketError("too many stored items");
+        for (size_t i = 0; i < count; ++i) {
+            ItemInstance inst;
+            inst.id = in.get<uint64_t>();
+            inst.def_id = in.get_string();
+            inst.grade = clamp_grade(in.get<uint8_t>());
+            inst.mark = clamp_mark(in.get<uint8_t>());
+            inst.quantity = std::max<int>(1, in.get<uint16_t>());
+            inst.custom_name = in.get_string();
+            inst.color_json = in.get_string();
+            m.items.push_back(std::move(inst));
+        }
         message = std::move(m);
         break;
     }

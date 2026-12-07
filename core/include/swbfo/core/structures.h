@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -10,6 +11,7 @@
 
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/ini.h"
+#include "swbfo/core/items.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -63,6 +65,14 @@ struct StructureType {
     // cell, [door] Quad in the export), its own space: shut to whoever it's
     // locked to.
     std::vector<std::vector<Vec3>> doors;
+    // Its rooms (a building's cells inside, [room] in the export): where
+    // decor may stand, on their floors (its own space).
+    struct Room {
+        int cell = 0;
+        std::string name;
+        std::vector<std::array<Vec3, 3>> floor;
+    };
+    std::vector<Room> rooms;
 };
 
 class StructureBook {
@@ -205,6 +215,38 @@ std::string check_placement(const StructureBook& book, const StructureType& type
 // The lots a character's structures take (of character_lots), from a list
 // of structures (one planet's or every planet's).
 int lots_used(const StructureBook& book, const std::vector<PlacedStructure>& structures, uint64_t owner);
+
+// A point in a structure's own space, from game space (place_point's inverse).
+Vec3 structure_local(const Placement& placement, Vec3 world_point);
+
+// Decor (docs/HOUSING.md, Part 2): furniture placed in a structure's rooms.
+// A type takes DecorLimit pieces at Standard grade: Fine +10%, Exceptional
+// (and Legendary) +25%, Flawed -10%.
+int decor_limit(const StructureType& type, int grade);
+// A storage container's capacity (its item's Container) at its grade, the same way.
+int container_capacity(int container, int grade);
+// The room a piece of decor at `local` (its own space) stands in: the cell
+// of a floor under it (from just above its feet down to decor_floor_reach
+// below), or -1 if there's none (outside, or in the air).
+inline constexpr double decor_floor_reach = 4.0;
+int decor_cell(const StructureType& type, Vec3 local);
+// The floor's height under `local` in a room (its highest at or below
+// local.y + 0.25), or nothing.
+std::optional<double> decor_floor(const StructureType& type, Vec3 local);
+
+// A piece of decor in a structure, or an item kept in one of its storage
+// containers (docs/HOUSING.md, Part 2).
+struct StructureItem {
+    uint64_t id = 0;          // PersistentId: the store's (never reused)
+    uint64_t structure = 0;   // PlacedStructure::id
+    uint64_t container = 0;   // 0: placed in a room; else the placed container piece it's kept in
+    ItemInstance item;        // what it is (its id and owner_id unused)
+    int cell = 0;             // its room's cell (placed)
+    Vec3 position;            // the structure's own space (placed)
+    double yaw = 0, pitch = 0, roll = 0;  // radians (placed)
+
+    friend bool operator==(const StructureItem&, const StructureItem&) = default;
+};
 
 // Every standing structure's collision and patches, into a world and its
 // terrain (both const, set alike on the server and its clients). Returns

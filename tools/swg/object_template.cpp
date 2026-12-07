@@ -47,6 +47,33 @@ ObjectTemplates::Read ObjectTemplates::read(const std::string& path) {
         bool* has_file = nullptr;
         float* number = nullptr;
         bool* has_number = nullptr;
+        // A string id (table and key) or a whole number: set here or not.
+        if (name == "objectName" || name == "detailedDescription") {
+            if (r.remaining() == 0 || r.u8() == 0 || r.remaining() < 1) continue;
+            r.u8();
+            std::string table = r.cstring();
+            if (r.remaining() == 0) continue;
+            r.u8();
+            std::string key = r.cstring();
+            if (name == "objectName") {
+                out.values.name_table = std::move(table), out.values.name_key = std::move(key);
+                out.has_name = true;
+            } else {
+                out.values.description_table = std::move(table), out.values.description_key = std::move(key);
+                out.has_description = true;
+            }
+            continue;
+        }
+        if (name == "containerType" || name == "containerVolumeLimit") {
+            if (r.remaining() < 6 || r.u8() == 0 || r.u8() != ' ') continue;
+            const int value = r.i32();
+            if (name == "containerType") {
+                out.values.container_type = value, out.has_container_type = true;
+            } else {
+                out.values.container_volume = value, out.has_container_volume = true;
+            }
+            continue;
+        }
         if (name == "appearanceFilename") {
             file = &out.values.appearance, has_file = &out.has_appearance;
         } else if (name == "portalLayoutFilename") {
@@ -110,6 +137,17 @@ const SharedObjectTemplate& ObjectTemplates::shared(const std::string& path_in) 
         take(r.has_footprint, values.footprint, b.has_footprint, b.values.footprint);
         take(r.has_terrain_layer, values.terrain_layer, b.has_terrain_layer, b.values.terrain_layer);
         take(r.has_clear_flora, values.clear_flora_radius, b.has_clear_flora, b.values.clear_flora_radius);
+        if (!r.has_name && b.has_name) {
+            values.name_table = b.values.name_table, values.name_key = b.values.name_key;
+            r.has_name = true;
+        }
+        if (!r.has_description && b.has_description) {
+            values.description_table = b.values.description_table;
+            values.description_key = b.values.description_key;
+            r.has_description = true;
+        }
+        take(r.has_container_type, values.container_type, b.has_container_type, b.values.container_type);
+        take(r.has_container_volume, values.container_volume, b.has_container_volume, b.values.container_volume);
         base = b.base;
     }
     return cache_.emplace(path, values).first->second;

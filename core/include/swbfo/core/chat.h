@@ -137,6 +137,7 @@ struct ChatCommand {
         place,    // /place: `text` a structure type and quarter turns (admins: docs/HOUSING.md)
         unplace,  // /unplace: the nearest structure taken away (admins)
         deed,     // /deed: `text` a structure type, whose deed is given (admins)
+        decor,    // /decor: `text` a decor item (its id or the start of one), given (admins)
         social,   // any other /word: `name` the word (lowercase), `text` whom at
     };
     Kind kind = Kind::global;

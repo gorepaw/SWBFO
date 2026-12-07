@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 94;
+inline constexpr uint16_t protocol_version = 95;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -1000,6 +1000,9 @@ struct StructureEntry {
     uint16_t ready_in = 0;  // building: seconds until it stands
     uint8_t condition = 100;  // percent
     bool locked = false;  // its doors are shut to this player (docs/HOUSING.md, Locked doors)
+    // H3: goes up (wrapping) as its decor changes: ask again (DecorRequest)
+    // when it isn't what our DecorSync said.
+    uint16_t decor_rev = 0;
 
     friend bool operator==(const StructureEntry&, const StructureEntry&) = default;
 };
@@ -1111,6 +1114,88 @@ struct StructurePlaceReply {
     friend bool operator==(const StructurePlaceReply&, const StructurePlaceReply&) = default;
 };
 
+// Client -> server: a structure's decor, please (answered with DecorSync).
+struct DecorRequest {
+    uint64_t structure = 0;
+
+    friend bool operator==(const DecorRequest&, const DecorRequest&) = default;
+};
+
+// A piece of decor placed in a structure (docs/HOUSING.md, Part 2).
+struct DecorPiece {
+    uint64_t id = 0;
+    std::string def_id;  // ItemDef id
+    uint8_t grade = 1;   // ItemGrade
+    std::string name;    // its own name ("" for its item's)
+    uint8_t cell = 0;    // its room's cell
+    Vec3 position;       // the structure's own space
+    float yaw = 0, pitch = 0, roll = 0;  // radians
+
+    friend bool operator==(const DecorPiece&, const DecorPiece&) = default;
+};
+
+// Server -> client: a DecorRequest's answer: every piece placed in a
+// structure, and the decor_rev that's as of.
+struct DecorSync {
+    uint64_t structure = 0;
+    uint16_t rev = 0;
+    std::vector<DecorPiece> pieces;  // at most max_decor_synced
+
+    friend bool operator==(const DecorSync&, const DecorSync&) = default;
+};
+inline constexpr size_t max_decor_synced = 600;  // past any structure's decor limit (about 30 KB at worst)
+
+// Client -> server: decorating (an admin of the structure, inside it): an
+// inventory item placed (`id` the item's), a placed piece moved or picked
+// back up (`id` the piece's). Position and turns are in the structure's own
+// space. Answered with DecorReply, the same serial (sent again for a
+// repeated serial).
+struct DecorEdit {
+    enum Action : uint8_t { place = 0, move = 1, pickup = 2 };
+    uint16_t serial = 0;
+    uint64_t structure = 0;
+    uint8_t action = place;
+    uint64_t id = 0;
+    Vec3 position;
+    float yaw = 0, pitch = 0, roll = 0;
+
+    friend bool operator==(const DecorEdit&, const DecorEdit&) = default;
+};
+struct DecorReply {
+    uint16_t serial = 0;
+    bool ok = false;
+    uint64_t piece = 0;  // the piece placed or moved
+    std::string message;
+
+    friend bool operator==(const DecorReply&, const DecorReply&) = default;
+};
+
+// Client -> server: a storage container placed in a structure: a look in
+// it, an inventory item put in (`item` the item's), or one taken out
+// (`item` the stored one's). Answered with ContainerSync, the same serial.
+struct ContainerRequest {
+    enum Action : uint8_t { open = 0, put = 1, take = 2 };
+    uint16_t serial = 0;
+    uint64_t structure = 0;
+    uint64_t piece = 0;
+    uint8_t action = open;
+    uint64_t item = 0;
+
+    friend bool operator==(const ContainerRequest&, const ContainerRequest&) = default;
+};
+struct ContainerSync {
+    uint16_t serial = 0;
+    uint64_t structure = 0;
+    uint64_t piece = 0;
+    bool ok = false;
+    std::string message;
+    uint16_t capacity = 0;
+    std::vector<ItemInstance> items;  // what's in it: their ids are the stored items'
+
+    friend bool operator==(const ContainerSync&, const ContainerSync&) = default;
+};
+inline constexpr size_t max_container_items = 500;  // ItemDef::decor_container's most
+
 struct PackedSnapshot {
     uint32_t tick = 0;      // the packed snapshot's server tick
     uint32_t baseline = 0;  // the dictionary's server tick; 0: none
@@ -1125,7 +1210,8 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              SpecialistSync, SpecialistAck, PackedSnapshot, ChatSend, ChatSync, ChatAck, SabaccSync,
                              SabaccAck, BugReportSend, CareerSync, CareerAck,
                              StructureSync, StructureAck, StructurePlaceRequest, StructurePlaceReply,
-                             StructureRequest, StructureReply>;
+                             StructureRequest, StructureReply, DecorRequest, DecorSync, DecorEdit, DecorReply,
+                             ContainerRequest, ContainerSync>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

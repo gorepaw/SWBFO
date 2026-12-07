@@ -21,6 +21,7 @@ add_library(swbfo_swg STATIC
   swg/skinned_mesh.cpp
   swg/string_table.cpp
   swg/structure_export.cpp
+  swg/decor_export.cpp
   swg/texture_renderer.cpp
   swg/particle_effect.cpp
   swg/particle_export.cpp

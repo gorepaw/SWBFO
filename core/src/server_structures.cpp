@@ -55,6 +55,7 @@ void GameServer::set_structure_book(std::shared_ptr<const StructureBook> book) {
                         config_.planet.empty() ? "this world" : config_.planet));
         structures_changed();
     }
+    load_decor();
 }
 
 std::vector<PlacementKeepout> GameServer::placement_keepouts() const {
@@ -238,11 +239,18 @@ bool GameServer::pack_up(uint64_t id, const std::string& why) {
                                  [&](const PlacedStructure& s) { return s.id == id; });
     if (it == structures_.end()) return false;
     const PlacedStructure gone = *it;
+    const bool had_decor = !structure_items(id).empty();
     const std::string type_name =
         config_.structures ? config_.structures->types()[size_t(gone.type)].name : std::string("structure");
     Client* owner = nullptr;
     for (Client& c : clients_) {
         if (gone.owner != 0 && c.character == gone.owner) owner = &c;
+    }
+    // An owner's: its decor and stored items back to them first (nothing is
+    // lost: if they can't be, it stays standing).
+    if (!return_decor(gone)) {
+        say(std::format("structure {}: its decor couldn't all be given back; left standing", id));
+        return false;
     }
     // An owner's: its deed back to them, wherever they are, and its pool.
     if (gone.owner != 0 && store_ != nullptr) {
@@ -286,7 +294,8 @@ bool GameServer::pack_up(uint64_t id, const std::string& why) {
                                    [&](const PlacedStructure& s) { return s.id == id; }));
     structures_changed();
     if (owner != nullptr) {
-        notify(owner->entity, std::format("Your {} was packed up ({}): its deed is in your inventory", type_name, why));
+        notify(owner->entity, std::format("Your {} was packed up ({}): its deed{} in your inventory", type_name, why,
+                                          had_decor ? " and everything in it are" : " is"));
     }
     say(std::format("structure {} packed up ({}){}", id, why,
                     gone.owner != 0 ? ", its deed back to " + gone.owner_name : ""));
@@ -317,8 +326,10 @@ void GameServer::update_structures() {
             }
         }
     }
-    if (changed) {
-        // Its walls and ground haven't moved: only what's sent.
+    if (changed || decor_dirty_) {
+        // Its walls and ground haven't moved: only what's sent (and decor's
+        // revisions, a second's changes at once).
+        decor_dirty_ = false;
         ++structures_rev_;
         for (Client& c : clients_) c.structures_sync_tick = 0;
     }
@@ -643,6 +654,7 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     case A::redeed: {
         if (!owner) return refuse("Only its owner may take it back to its deed.");
         if (s.state == StructureState::condemned) return refuse("It's condemned: pay its repairs first.");
+        if (!structure_items(s.id).empty()) return refuse("Pick up its decor and empty its storage first.");
         accrue_upkeep(s, maintenance_rate(s), unix_now());
         const uint64_t id = s.id;
         if (!pack_up(id, "redeeded")) return refuse("It couldn't be packed up.");
@@ -703,6 +715,7 @@ void GameServer::send_structure_sync(Client& client) {
             if (s.state == StructureState::building) e.ready_in = uint16_t(std::clamp<int64_t>(s.ready_at - now, 0, 65535));
             e.condition = uint8_t(std::clamp(std::lround(s.condition * 100), 0L, 100L));
             e.locked = locked_to(s, client.name);
+            e.decor_rev = decor_rev(s.id);
             sync.structures.push_back(std::move(e));
         }
     }

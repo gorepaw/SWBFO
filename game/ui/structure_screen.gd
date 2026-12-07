@@ -11,6 +11,7 @@
 extends "res://ui/bf2_screen.gd"
 
 signal closed
+signal decorate_requested(structure: int)  # its Decorate button (docs/HOUSING.md, Part 2)
 
 # net::StructureRequest's actions.
 const INFO := 0
@@ -254,6 +255,9 @@ func _paint() -> void:
 			button(Rect2(left_x, y, aw, 26 * u), "Make private" if bool(detail["is_public"]) else "Make public",
 					"privacy", false, false, state != "condemned")
 		button(Rect2(left_x + aw + 6 * u, y, aw, 26 * u), "Rename", "rename", _editing == "rename")
+		if bool(detail["building"]):
+			button(Rect2(left_x + 2 * (aw + 6 * u), y, aw, 26 * u), "Decorate", "decorate", false, false,
+					state == "standing")
 		y += 32 * u
 		if owner:
 			var home_ok := str(detail["kind"]) in ["house", "guildhall"] and not bool(detail["residence"])
@@ -316,6 +320,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_ask(PAY, "", int(id.substr(4)))
 	elif id == "privacy":
 		_ask(SET_PRIVATE if bool(detail.get("is_public", false)) else SET_PUBLIC)
+	elif id == "decorate":
+		decorate_requested.emit(structure_id)
 	elif id == "rename":
 		_start_editing("rename", "Its sign (blank: its kind), then Enter", str(detail.get("name", "")))
 	elif id == "residence":

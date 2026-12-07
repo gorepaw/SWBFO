@@ -227,6 +227,9 @@ StaticMesh load_appearance(TreLibrary& library, const std::string& path, int dep
     if (root.tag == "MESH") {
         return parse_static_mesh(bytes);
     }
+    if (root.tag == "NRND") {
+        return {};  // Galaxies' "no render" (a far detail level drawn as nothing, a hologram's base)
+    }
     if (root.tag == "APT ") {
         // Redirect: FORM APT -> 0000 -> NAME (full path of another appearance).
         for (const IffNode& version : root.children) {
@@ -237,9 +240,13 @@ StaticMesh load_appearance(TreLibrary& library, const std::string& path, int dep
         throw std::runtime_error(path + ": redirect has no NAME");
     }
     if (root.tag == "DTLA") {
-        return load_appearance(library,
-                               "appearance/" + (lowest ? lod_lowest_detail(bytes) : lod_highest_detail(bytes)),
-                               depth + 1, lowest);
+        // Its detail level's appearance, relative to appearance/ (or named
+        // whole). One there isn't (no_render.apt: a hologram's or a wind
+        // chime's base, drawn by its particles) draws nothing.
+        const std::string child = lowest ? lod_lowest_detail(bytes) : lod_highest_detail(bytes);
+        const std::string child_path = child.starts_with("appearance/") ? child : "appearance/" + child;
+        if (!library.contains(child_path)) return {};
+        return load_appearance(library, child_path, depth + 1, lowest);
     }
     if (root.tag == "CMPA") {
         // Component appearance: PART chunks, each a child appearance path
@@ -258,7 +265,12 @@ StaticMesh load_appearance(TreLibrary& library, const std::string& path, int dep
                         transform.at(row, column) = r.f32();
                     }
                 }
-                append_transformed(load_appearance(library, "appearance/" + child, depth + 1, lowest), transform, combined);
+                // A particle part (a lit lamp's glow, pt_*.prt) isn't a mesh:
+                // left out. Some parts name their path whole.
+                if (child.ends_with(".prt")) continue;
+                const std::string child_path = child.starts_with("appearance/") ? child : "appearance/" + child;
+                if (!library.contains(child_path)) continue;  // (no_render.apt: a hologram's empty base)
+                append_transformed(load_appearance(library, child_path, depth + 1, lowest), transform, combined);
             }
         }
         return combined;

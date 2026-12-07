@@ -24,6 +24,7 @@
 #include "swg/character_export.h"
 #include "swg/city_export.h"
 #include "swg/structure_export.h"
+#include "swg/decor_export.h"
 #include "swg/datatable.h"
 #include "swg/body_clips.h"
 #include "swg/keyframe_animation.h"
@@ -86,6 +87,8 @@ files byte-identical to the reference's are read.
   swgtool pob-check <dir>
   swgtool snapshot <dir> <path.ws> [--match <text>] [--near <x> <z> <radius>] [--inside <id>]
   swgtool export-structures <dir> <structures.ini> <out_dir>
+  swgtool decor-catalog <dir> <decor.ini>
+  swgtool export-decor <dir> <catalog.ini> <out_dir>
   swgtool export-city <dir> <bake_prefix> --snapshot <path.ws> --center <x> <z> --radius <m> [--hub <hub.ini>]...
   swgtool export-city <dir> <bake_prefix> --snapshot <path.ws> --area <name> <x> <z> <radius>...
                      [--site <name> <x> <z> <radius>]... [--hub <hub.ini>]...
@@ -1081,6 +1084,25 @@ int cmd_export_structures(const std::vector<std::string>& args) {
     }
     TreLibrary library(args[0]);
     return export_structures(library, args[1], args[2], std::cerr) > 0 ? 0 : 1;
+}
+
+// Decor (docs/HOUSING.md, Part 2): the furniture as items, and their models.
+int cmd_decor_catalog(const std::vector<std::string>& args) {
+    if (args.size() < 2) {
+        std::cerr << usage;
+        return 2;
+    }
+    TreLibrary library(args[0]);
+    return write_decor_catalog(library, args[1], std::cerr) > 0 ? 0 : 1;
+}
+
+int cmd_export_decor(const std::vector<std::string>& args) {
+    if (args.size() < 3) {
+        std::cerr << usage;
+        return 2;
+    }
+    TreLibrary library(args[0]);
+    return export_decor(library, args[1], args[2], std::cerr) > 0 ? 0 : 1;
 }
 
 int cmd_export_building(const std::vector<std::string>& args) {
@@ -2696,6 +2718,12 @@ int main(int argc, char** argv) {
         }
         if (command == "export-structures") {
             return cmd_export_structures(args);
+        }
+        if (command == "decor-catalog") {
+            return cmd_decor_catalog(args);
+        }
+        if (command == "export-decor") {
+            return cmd_export_decor(args);
         }
         if (command == "export-city") {
             return cmd_export_city(args);

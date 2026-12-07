@@ -247,6 +247,32 @@ public:
     // maintenance, repair, admins, entry, bans}]}, or {}.
     bool structure_request(int64_t structure, int64_t action, const godot::String& text = {}, int64_t amount = 0);
     godot::Dictionary take_structure_reply();
+    // Decor (docs/HOUSING.md, Part 2): the pieces placed in structures near
+    // us, [{structure, position, yaw (the structure's), pieces: [{id,
+    // def_id, grade, name (its own, else ""), cell, local (its own space),
+    // position (game space), yaw, pitch, roll}]}]; a piece turns by
+    // Basis.from_euler(Vector3(pitch, yaw, roll)) (YXZ) in its structure's
+    // space. And a number that changes when any does.
+    godot::Array get_decor() const;
+    int64_t get_decor_revision() const;
+    // A game-space point in a structure: {local (its own space), cell (its
+    // room's; -1 outside them), floor (the floor's height under it in its
+    // own space, if cell isn't -1)}; {} if there's no such structure.
+    godot::Dictionary decor_point(int64_t structure, const godot::Vector3& at) const;
+    // Decorating (net::DecorEdit: `action` 0 place an inventory item, 1
+    // move a piece, 2 pick it up; `local` its own space). Returns the
+    // serial; take_decor_reply gives the newest answer once: {serial, ok,
+    // piece, message}, or {}.
+    int64_t decor_edit(int64_t structure, int64_t action, int64_t id, const godot::Vector3& local, double yaw,
+                       double pitch, double roll);
+    godot::Dictionary take_decor_reply();
+    // A storage container (net::ContainerRequest: `action` 0 open, 1 put an
+    // inventory item in, 2 take a stored one out). Returns the serial;
+    // take_container_sync gives the newest answer once: {serial, structure,
+    // piece, ok, message, capacity, items: [{id, def_id, grade, mark,
+    // quantity, custom_name}]}, or {}.
+    int64_t container_request(int64_t structure, int64_t piece, int64_t action, int64_t item);
+    godot::Dictionary take_container_sync();
     // Their flattened ground, for SwbfoTerrain.set_patches: [{x, z, yaw,
     // min_x, min_z, max_x, max_z, feather, feather_kind, height}].
     godot::Array get_terrain_patches() const;

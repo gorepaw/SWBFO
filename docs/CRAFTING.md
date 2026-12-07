@@ -140,7 +140,7 @@ ASSUMPTION: the amounts are a starting point, to tune in play. A town's quest ch
 **The quartermaster:**
 
 - A `[quartermaster]` with no `Faction` in a town's file is that town's (`Quartermaster::town`, `town_name`).
-- It sells only the town's blueprints, for credits, each at a standing with the town (`buy_city_blueprint`), and the town's `[offer]`s: the same, for something else (Town or Group, Rank, Items, Cost: by default the item's credits, else a blueprint's at that standing). Four towns sell Battlefront's natives' bodysuits so ([ARMOR.md](ARMOR.md), Bodysuits); `[sabacc_offer]` is the Sabacc cards' kind of it.
+- It sells only the town's blueprints, for credits, each at a standing with the town (`buy_city_blueprint`), and the town's `[offer]`s: the same, for something else (Town or Group, Rank, Items, Cost: by default the item's credits, else a blueprint's at that standing). Four towns sell Battlefront's natives' bodysuits so ([ARMOR.md](ARMOR.md), Bodysuits); `[sabacc_offer]` is the Sabacc cards' kind of it. Towns sell decor so too (H3, [HOUSING.md](HOUSING.md), Part 2): household basics and private crafting stations at each planet's main towns, and each town's own furniture style.
 - A faction quartermaster (`Faction = empire`) sells, besides its faction's gear, the `[blueprint]`s with that `Faction`, for Faction Points at a standing with the faction (its Requisitions screen has a Blueprints tab). The Imperial quartermaster's are the three trooper sets', whole, at Honored: Stormtrooper Armor 1,500 FP, Scout Trooper and Shock Trooper Armor 1,300 FP. The Rebel quartermaster's are the Rebel Battle (medium) and Rebel Assault (heavy) sets', at Honored, 1,200 FP each: Galaxies' files have no Rebel light set (its Rebel snow and SpecForce armor came later). The Republic's and the Separatists' have none: Galaxies' only clone trooper armor is the Katarn's model. Their pieces aren't sold.
 - Weapons: every faction weapon's blueprint is at its faction's quartermaster (`game/items/bf2_weapons.ini`): standard issue at Friendly or Honored (200 to 700 FP), Battlefront II's award weapons at Revered (1,200 FP) and its heroes' at Exalted (2,000 FP). The Galaxies faction weapons (the E-11, DC-15, E-5, DL-44 and the rest) left the vendors for these. Gadgets (detpacks, turrets, droids, dispensers, repair tools, the cloak) are made from Grenades & Mines.
 - Guild factions have quartermasters too (Jabba's, the swoop racers', the RSF's: [LEGACY.md](LEGACY.md), Guild factions). A `[quartermaster]` with `Group =` sells the `[blueprint]`s with that `Group` (not a `Town`), for standing with the group (`group:<id>`); six blueprints moved to them from Tatooine's towns and Theed.
@@ -216,7 +216,7 @@ A module that doesn't fit the schematic's output is refused, not wasted.
 
 ## Dyes ✅
 
-**Who:** a Tailor dyes clothing (and a bodysuit) and an Armorsmith dyes armor, at an Armor & Clothing station; each takes its profession's licence. A Tailor's Master Dyer dyes for nothing.
+**Who:** a Tailor dyes clothing (and a bodysuit) and an Armorsmith dyes armor, at an Armor & Clothing station; each takes its profession's licence. A Tailor's Master Dyer dyes for nothing. Decor takes no dye: none of Galaxies' 329 furniture templates has a palette to color.
 
 **What a dye is:**
 

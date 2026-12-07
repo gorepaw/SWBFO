@@ -61,6 +61,10 @@ public:
     StructureRecord create_structure(const StructureRecord& record) override;
     void save_structure(const StructureRecord& record) override;
     bool remove_structure(PersistentId id) override;
+    std::vector<StructureItem> list_structure_items(PersistentId structure) override;
+    StructureItem add_structure_item(const StructureItem& item) override;
+    void save_structure_item(const StructureItem& item) override;
+    bool remove_structure_item(PersistentId id) override;
 
     // The schema version this build writes (PRAGMA user_version).
     // 11: profession experience times 8, for the 8x curve (2026-11-28):

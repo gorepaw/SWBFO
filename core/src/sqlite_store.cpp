@@ -392,6 +392,26 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " name TEXT NOT NULL,"
              " PRIMARY KEY (structure, list, name)"
              ") STRICT");
+        // Its decor and the items kept in its containers (docs/HOUSING.md, Part 2).
+        exec("CREATE TABLE IF NOT EXISTS structure_items ("
+             " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+             " structure INTEGER NOT NULL,"
+             " container INTEGER NOT NULL,"
+             " def_id TEXT NOT NULL,"
+             " grade INTEGER NOT NULL,"
+             " custom_name TEXT NOT NULL,"
+             " color_json TEXT NOT NULL,"
+             " quantity INTEGER NOT NULL,"
+             " mark INTEGER NOT NULL,"
+             " cell INTEGER NOT NULL,"
+             " x REAL NOT NULL,"
+             " y REAL NOT NULL,"
+             " z REAL NOT NULL,"
+             " yaw REAL NOT NULL,"
+             " pitch REAL NOT NULL,"
+             " roll REAL NOT NULL"
+             ") STRICT");
+        exec("CREATE INDEX IF NOT EXISTS structure_items_structure ON structure_items(structure)");
 
         constexpr const char* cols =
             "id, name, x, y, z, yaw, species, gender, location, appearance, credits, faction_points, experience, active_loadout";
@@ -1425,9 +1445,97 @@ bool SqliteCharacterStore::remove_structure(PersistentId id) {
         sqlite3_bind_int64(lists.st, 1, sqlite3_int64(id));
         if (sqlite3_step(lists.st) != SQLITE_DONE) fail(db_, "remove structure permissions");
     }
+    {
+        Statement items{prepare(db_, "DELETE FROM structure_items WHERE structure = ?")};
+        sqlite3_bind_int64(items.st, 1, sqlite3_int64(id));
+        if (sqlite3_step(items.st) != SQLITE_DONE) fail(db_, "remove structure items");
+    }
     Statement st{prepare(db_, "DELETE FROM structures WHERE id = ?")};
     sqlite3_bind_int64(st.st, 1, sqlite3_int64(id));
     if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "remove structure");
+    return sqlite3_changes(db_) > 0;
+}
+
+namespace {
+
+constexpr const char* structure_item_columns =
+    "id, structure, container, def_id, grade, custom_name, color_json, quantity, mark, cell, x, y, z, yaw, pitch, roll";
+
+// The columns after id, in structure_item_columns' order, bound from index 1.
+void bind_structure_item(sqlite3_stmt* st, const StructureItem& i) {
+    sqlite3_bind_int64(st, 1, sqlite3_int64(i.structure));
+    sqlite3_bind_int64(st, 2, sqlite3_int64(i.container));
+    bind_text(st, 3, i.item.def_id);
+    sqlite3_bind_int(st, 4, int(i.item.grade));
+    bind_text(st, 5, i.item.custom_name);
+    bind_text(st, 6, i.item.color_json);
+    sqlite3_bind_int(st, 7, i.item.quantity);
+    sqlite3_bind_int(st, 8, i.item.mark);
+    sqlite3_bind_int(st, 9, i.cell);
+    sqlite3_bind_double(st, 10, i.position.x);
+    sqlite3_bind_double(st, 11, i.position.y);
+    sqlite3_bind_double(st, 12, i.position.z);
+    sqlite3_bind_double(st, 13, i.yaw);
+    sqlite3_bind_double(st, 14, i.pitch);
+    sqlite3_bind_double(st, 15, i.roll);
+}
+
+} // namespace
+
+std::vector<StructureItem> SqliteCharacterStore::list_structure_items(PersistentId structure) {
+    std::vector<StructureItem> out;
+    Statement q{prepare(db_, (std::string("SELECT ") + structure_item_columns +
+                              " FROM structure_items WHERE structure = ? ORDER BY id ASC")
+                                 .c_str())};
+    sqlite3_bind_int64(q.st, 1, sqlite3_int64(structure));
+    for (;;) {
+        const int step = sqlite3_step(q.st);
+        if (step == SQLITE_DONE) break;
+        if (step != SQLITE_ROW) fail(db_, "list structure items");
+        StructureItem i;
+        i.id = uint64_t(sqlite3_column_int64(q.st, 0));
+        i.structure = uint64_t(sqlite3_column_int64(q.st, 1));
+        i.container = uint64_t(sqlite3_column_int64(q.st, 2));
+        i.item.def_id = text_column(q.st, 3);
+        i.item.grade = clamp_grade(sqlite3_column_int(q.st, 4));
+        i.item.custom_name = text_column(q.st, 5);
+        i.item.color_json = text_column(q.st, 6);
+        i.item.quantity = sqlite3_column_int(q.st, 7);
+        i.item.mark = sqlite3_column_int(q.st, 8);
+        i.cell = sqlite3_column_int(q.st, 9);
+        i.position = {sqlite3_column_double(q.st, 10), sqlite3_column_double(q.st, 11), sqlite3_column_double(q.st, 12)};
+        i.yaw = sqlite3_column_double(q.st, 13);
+        i.pitch = sqlite3_column_double(q.st, 14);
+        i.roll = sqlite3_column_double(q.st, 15);
+        out.push_back(std::move(i));
+    }
+    return out;
+}
+
+StructureItem SqliteCharacterStore::add_structure_item(const StructureItem& item) {
+    Statement st{prepare(db_, "INSERT INTO structure_items (structure, container, def_id, grade, custom_name, "
+                              "color_json, quantity, mark, cell, x, y, z, yaw, pitch, roll) "
+                              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
+    bind_structure_item(st.st, item);
+    if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "add structure item");
+    StructureItem saved = item;
+    saved.id = uint64_t(sqlite3_last_insert_rowid(db_));
+    return saved;
+}
+
+void SqliteCharacterStore::save_structure_item(const StructureItem& item) {
+    Statement st{prepare(db_, "UPDATE structure_items SET structure = ?, container = ?, def_id = ?, grade = ?, "
+                              "custom_name = ?, color_json = ?, quantity = ?, mark = ?, cell = ?, x = ?, y = ?, "
+                              "z = ?, yaw = ?, pitch = ?, roll = ? WHERE id = ?")};
+    bind_structure_item(st.st, item);
+    sqlite3_bind_int64(st.st, 16, sqlite3_int64(item.id));
+    if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "save structure item");
+}
+
+bool SqliteCharacterStore::remove_structure_item(PersistentId id) {
+    Statement st{prepare(db_, "DELETE FROM structure_items WHERE id = ?")};
+    sqlite3_bind_int64(st.st, 1, sqlite3_int64(id));
+    if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "remove structure item");
     return sqlite3_changes(db_) > 0;
 }
 

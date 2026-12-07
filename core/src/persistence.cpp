@@ -304,6 +304,30 @@ void MemoryStructureStore::save_structure(const StructureRecord& record) {
     if (structures_.contains(record.placed.id)) structures_[record.placed.id] = record;
 }
 
-bool MemoryStructureStore::remove_structure(PersistentId id) { return structures_.erase(id) > 0; }
+bool MemoryStructureStore::remove_structure(PersistentId id) {
+    std::erase_if(items_, [&](const auto& entry) { return entry.second.structure == id; });
+    return structures_.erase(id) > 0;
+}
+
+std::vector<StructureItem> MemoryStructureStore::list_structure_items(PersistentId structure) {
+    std::vector<StructureItem> out;
+    for (const auto& [id, item] : items_) {
+        if (item.structure == structure) out.push_back(item);
+    }
+    return out;
+}
+
+StructureItem MemoryStructureStore::add_structure_item(const StructureItem& item) {
+    StructureItem saved = item;
+    saved.id = next_item_++;
+    items_[saved.id] = saved;
+    return saved;
+}
+
+void MemoryStructureStore::save_structure_item(const StructureItem& item) {
+    if (items_.contains(item.id)) items_[item.id] = item;
+}
+
+bool MemoryStructureStore::remove_structure_item(PersistentId id) { return items_.erase(id) > 0; }
 
 } // namespace swbfo::core

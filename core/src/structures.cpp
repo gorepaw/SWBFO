@@ -128,6 +128,17 @@ bool StructureBook::load_export(StructureType& t, const std::filesystem::path& e
                 for (size_t i = 0; i + 2 < q.size(); i += 3) polygon.push_back({q[i], q[i + 1], q[i + 2]});
                 t.doors.push_back(std::move(polygon));
             }
+        } else if (section.name == "room") {
+            StructureType::Room room;
+            room.cell = int(section.number("Cell", 0));
+            room.name = section.get("Name").value_or("");
+            for (const auto& [key, value] : section.values) {
+                if (key != "Triangle") continue;
+                const auto v = numbers(value);
+                if (v.size() != 9) continue;
+                room.floor.push_back({Vec3{v[0], v[1], v[2]}, Vec3{v[3], v[4], v[5]}, Vec3{v[6], v[7], v[8]}});
+            }
+            if (!room.floor.empty()) t.rooms.push_back(std::move(room));
         } else if (section.name == "flatten") {
             const auto r = numbers(section.get("Rectangle").value_or(""));
             const auto c = numbers(section.get("Circle").value_or(""));
@@ -316,6 +327,59 @@ std::string check_placement(const StructureBook& book, const StructureType& type
     if (world.near_structure(placement.position, 2.0)) return "there's a building there";
     return {};
 }
+
+Vec3 structure_local(const Placement& placement, Vec3 w) {
+    const double c = std::cos(placement.yaw), s = std::sin(placement.yaw);
+    const double dx = w.x - placement.position.x, dz = w.z - placement.position.z;
+    return {c * dx - s * dz, w.y - placement.position.y, s * dx + c * dz};
+}
+
+int decor_limit(const StructureType& type, int grade) {
+    constexpr double by_grade[] = {0.9, 1.0, 1.1, 1.25, 1.25};
+    return int(std::floor(type.decor_limit * by_grade[std::clamp(grade, 0, 4)] + 1e-9));
+}
+
+int container_capacity(int container, int grade) {
+    constexpr double by_grade[] = {0.9, 1.0, 1.1, 1.25, 1.25};
+    return int(std::floor(container * by_grade[std::clamp(grade, 0, 4)] + 1e-9));
+}
+
+namespace {
+
+// The floor under `p` in a room: its highest point at or below p.y + 0.25
+// and no more than decor_floor_reach below; the room's cell through `cell`.
+std::optional<double> floor_under(const StructureType& type, Vec3 p, int* cell) {
+    std::optional<double> best;
+    for (const StructureType::Room& room : type.rooms) {
+        for (const auto& t : room.floor) {
+            const Vec3 a = t[0], b = t[1], c = t[2];
+            // Barycentric in XZ.
+            const double d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+            if (std::abs(d) < 1e-12) continue;
+            const double u = ((b.z - c.z) * (p.x - c.x) + (c.x - b.x) * (p.z - c.z)) / d;
+            const double v = ((c.z - a.z) * (p.x - c.x) + (a.x - c.x) * (p.z - c.z)) / d;
+            const double w = 1 - u - v;
+            constexpr double e = -1e-6;
+            if (u < e || v < e || w < e) continue;
+            const double y = u * a.y + v * b.y + w * c.y;
+            if (y > p.y + 0.25 || y < p.y - decor_floor_reach) continue;
+            if (!best || y > *best) {
+                best = y;
+                if (cell) *cell = room.cell;
+            }
+        }
+    }
+    return best;
+}
+
+} // namespace
+
+int decor_cell(const StructureType& type, Vec3 local) {
+    int cell = -1;
+    return floor_under(type, local, &cell) ? cell : -1;
+}
+
+std::optional<double> decor_floor(const StructureType& type, Vec3 local) { return floor_under(type, local, nullptr); }
 
 double structure_maintenance(const StructureType& type, int grade) {
     constexpr double by_grade[] = {1.15, 1.0, 0.9, 0.75, 0.75};

@@ -915,6 +915,119 @@ int64_t SwbfoClient::get_structure_revision() const {
     return client() ? int64_t(client()->structures().revision) : 0;
 }
 
+godot::Array SwbfoClient::get_decor() const {
+    godot::Array out;
+    if (!client()) return out;
+    for (const auto& [id, sync] : client()->decor()) {
+        const auto& standing = client()->structures().structures;
+        const auto it = std::find_if(standing.begin(), standing.end(),
+                                     [&](const core::net::StructureEntry& e) { return e.id == id; });
+        if (it == standing.end()) continue;
+        const core::Placement placement{it->position, core::structure_yaw(it->quarter)};
+        godot::Dictionary d;
+        d["structure"] = int64_t(id);
+        d["position"] = godot::Vector3(placement.position.x, placement.position.y, placement.position.z);
+        d["yaw"] = placement.yaw;
+        godot::Array pieces;
+        for (const core::net::DecorPiece& p : sync.pieces) {
+            godot::Dictionary e;
+            e["id"] = int64_t(p.id);
+            e["def_id"] = godot::String::utf8(p.def_id.c_str());
+            e["grade"] = int64_t(p.grade);
+            e["name"] = godot::String::utf8(p.name.c_str());
+            e["cell"] = int64_t(p.cell);
+            e["local"] = godot::Vector3(p.position.x, p.position.y, p.position.z);
+            const core::Vec3 w = core::place_point(placement, p.position);
+            e["position"] = godot::Vector3(w.x, w.y, w.z);
+            e["yaw"] = double(p.yaw);
+            e["pitch"] = double(p.pitch);
+            e["roll"] = double(p.roll);
+            pieces.append(e);
+        }
+        d["pieces"] = pieces;
+        out.append(d);
+    }
+    return out;
+}
+
+int64_t SwbfoClient::get_decor_revision() const { return client() ? int64_t(client()->decor_version()) : 0; }
+
+godot::Dictionary SwbfoClient::decor_point(int64_t structure, const godot::Vector3& at) const {
+    godot::Dictionary d;
+    if (!client() || !structures_) return d;
+    for (const core::net::StructureEntry& e : client()->structures().structures) {
+        if (e.id != uint64_t(structure)) continue;
+        const core::StructureType* type = structures_->find(e.type);
+        if (type == nullptr) return d;
+        const core::Vec3 local =
+            core::structure_local({e.position, core::structure_yaw(e.quarter)}, {at.x, at.y, at.z});
+        d["local"] = godot::Vector3(local.x, local.y, local.z);
+        const int cell = core::decor_cell(*type, local);
+        d["cell"] = int64_t(cell);
+        if (cell >= 0) d["floor"] = core::decor_floor(*type, local).value_or(local.y);
+        return d;
+    }
+    return d;
+}
+
+int64_t SwbfoClient::decor_edit(int64_t structure, int64_t action, int64_t id, const godot::Vector3& local, double yaw,
+                                double pitch, double roll) {
+    if (!client()) return 0;
+    core::net::DecorEdit edit;
+    edit.structure = uint64_t(structure);
+    edit.action = uint8_t(std::clamp<int64_t>(action, 0, 255));
+    edit.id = uint64_t(id);
+    edit.position = {local.x, local.y, local.z};
+    edit.yaw = float(yaw);
+    edit.pitch = float(pitch);
+    edit.roll = float(roll);
+    return client()->decor_edit(edit);
+}
+
+godot::Dictionary SwbfoClient::take_decor_reply() {
+    godot::Dictionary d;
+    if (!client()) return d;
+    if (const auto reply = client()->take_decor_reply()) {
+        d["serial"] = int64_t(reply->serial);
+        d["ok"] = reply->ok;
+        d["piece"] = int64_t(reply->piece);
+        d["message"] = godot::String::utf8(reply->message.c_str());
+    }
+    return d;
+}
+
+int64_t SwbfoClient::container_request(int64_t structure, int64_t piece, int64_t action, int64_t item) {
+    if (!client()) return 0;
+    return client()->container_request(uint64_t(structure), uint64_t(piece), uint8_t(std::clamp<int64_t>(action, 0, 255)),
+                                       uint64_t(item));
+}
+
+godot::Dictionary SwbfoClient::take_container_sync() {
+    godot::Dictionary d;
+    if (!client()) return d;
+    const auto sync = client()->take_container_sync();
+    if (!sync) return d;
+    d["serial"] = int64_t(sync->serial);
+    d["structure"] = int64_t(sync->structure);
+    d["piece"] = int64_t(sync->piece);
+    d["ok"] = sync->ok;
+    d["message"] = godot::String::utf8(sync->message.c_str());
+    d["capacity"] = int64_t(sync->capacity);
+    godot::Array items;
+    for (const core::ItemInstance& inst : sync->items) {
+        godot::Dictionary e;
+        e["id"] = int64_t(inst.id);
+        e["def_id"] = godot::String::utf8(inst.def_id.c_str());
+        e["grade"] = int64_t(inst.grade);
+        e["mark"] = int64_t(inst.mark);
+        e["quantity"] = int64_t(inst.quantity);
+        e["custom_name"] = godot::String::utf8(inst.custom_name.c_str());
+        items.append(e);
+    }
+    d["items"] = items;
+    return d;
+}
+
 godot::Array SwbfoClient::get_terrain_patches() const {
     godot::Array out;
     for (const core::TerrainPatch& p : ground_.patches()) {
@@ -2694,6 +2807,15 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("structure_request", "structure", "action", "text", "amount"),
                          &SwbfoClient::structure_request, DEFVAL(godot::String()), DEFVAL(0));
     ClassDB::bind_method(D_METHOD("take_structure_reply"), &SwbfoClient::take_structure_reply);
+    ClassDB::bind_method(D_METHOD("get_decor"), &SwbfoClient::get_decor);
+    ClassDB::bind_method(D_METHOD("get_decor_revision"), &SwbfoClient::get_decor_revision);
+    ClassDB::bind_method(D_METHOD("decor_point", "structure", "at"), &SwbfoClient::decor_point);
+    ClassDB::bind_method(D_METHOD("decor_edit", "structure", "action", "id", "local", "yaw", "pitch", "roll"),
+                         &SwbfoClient::decor_edit);
+    ClassDB::bind_method(D_METHOD("take_decor_reply"), &SwbfoClient::take_decor_reply);
+    ClassDB::bind_method(D_METHOD("container_request", "structure", "piece", "action", "item"),
+                         &SwbfoClient::container_request);
+    ClassDB::bind_method(D_METHOD("take_container_sync"), &SwbfoClient::take_container_sync);
     ClassDB::bind_method(D_METHOD("get_terrain_patches"), &SwbfoClient::get_terrain_patches);
     ClassDB::bind_method(D_METHOD("get_bank"), &SwbfoClient::get_bank);
     ClassDB::bind_method(D_METHOD("service", "action", "id", "amount", "item_id"), &SwbfoClient::service);

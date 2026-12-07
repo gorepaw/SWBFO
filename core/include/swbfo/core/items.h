@@ -21,7 +21,9 @@ enum class ItemKind : uint8_t {
     sabacc_card,  // a side-deck card for the casinos' Sabacc tables (sabacc.h): its Card says which
     jewelry,      // a necklace, bracelet or ring (Slot = neck, wrist or ring): its Modifier lines, in the gear only
     instrument,   // a Musician's (the gear's Instrument slot): played when they perform (ItemDef's instrument keys)
-    deed          // a player structure's deed (docs/HOUSING.md): used, it's placed (its Deed: a StructureType id)
+    deed,         // a player structure's deed (docs/HOUSING.md): used, it's placed (its Deed: a StructureType id)
+    decor         // furniture placed in a house (docs/HOUSING.md, Part 2): its Template's look, or a
+                  // storage container (Container) or private crafting station (Station)
 };
 
 // Item grades (docs/DESIGN.md, Grades): an owned weapon's, armor piece's or
@@ -204,6 +206,12 @@ struct ItemDef {
     std::string sabacc_card;
     // A deed (Kind = deed): the structure it puts up (Deed = <StructureType id>, game/structures/).
     std::string deed;
+    // Decor (Kind = decor; its look: Template). A storage container holds
+    // Container items (whatever its grade); a private
+    // crafting station (Station = weapon, clothing, food or structure) is a
+    // workbench of that kind for whoever may come in.
+    int decor_container = 0;
+    std::string decor_station;
     // Where else it's sold ([sabacc_offer]): quartermasters of these towns
     // (or guild factions, "group:<id>") sell it for Cost credits at Rank
     // standing with them. Each card is sold by a few, scattered.

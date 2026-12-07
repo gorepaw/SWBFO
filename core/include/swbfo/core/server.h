@@ -464,6 +464,10 @@ public:
     // The area whose ground or walls structures changed since the last call,
     // if any: what routes over it worked out (a hub's NavGrid) are stale.
     std::optional<Heightfield::Area> take_structure_changes();
+    // Decor (docs/HOUSING.md, Part 2; server_decor.cpp): a structure's placed
+    // pieces and the items kept in its containers, and its decor's revision.
+    std::vector<StructureItem> structure_items(uint64_t structure) const;
+    uint16_t decor_rev(uint64_t structure) const;
     const SpecialistState* specialist_state(uint32_t entity) const;
     std::optional<ActiveCompanion> companion_of(uint32_t owner) const;
     size_t deployable_count() const { return deployables_.size(); }
@@ -686,6 +690,9 @@ private:
         // structures_rev_ locks_rev: walls only they meet (MoveParams).
         std::vector<uint64_t> locked_structures;
         uint32_t locks_rev = 0;
+        // The last DecorReply and ContainerSync, sent again for a repeated serial.
+        std::optional<net::DecorReply> decor_reply;
+        std::optional<net::ContainerSync> container_reply;
         std::shared_ptr<BotSeat> seat;      // its seat, once it sat down (bot_seats)
         uint32_t seat_serial = 0;           // the seat's input_serial as of the last tick
         uint32_t bot_silent = 0;            // ticks in a row it was moved on without an input of its own
@@ -1328,6 +1335,34 @@ private:
     uint64_t next_structure_id_ = 1;  // with no store
     uint32_t structures_tick_ = 0;    // update_structures' last tick
     std::optional<Heightfield::Area> structure_changes_;
+    // Decor (server_decor.cpp): each structure's pieces and stored items,
+    // and a revision that goes up as they change.
+    struct StructureDecor {
+        uint16_t rev = 1;
+        std::vector<StructureItem> items;
+    };
+    std::map<uint64_t, StructureDecor> decor_;
+    bool decor_dirty_ = false;  // a rev went up: everyone's StructureSync at the next update
+    uint64_t next_structure_item_ = 1;  // with no store
+    void load_decor();
+    // A structure's decor changed: its rev up, and sent to those near.
+    void decor_changed(const PlacedStructure& structure);
+    void send_decor_sync(Client& client, uint64_t structure);
+    void handle_decor_request(Client& client, const net::DecorRequest& request);
+    void handle_decor_edit(Client& client, const net::DecorEdit& edit);
+    void handle_container_request(Client& client, const net::ContainerRequest& request);
+    // Whether a client may decorate a structure (an admin of it, standing or
+    // not condemned); why not through `why`.
+    bool may_decorate(const Client& client, const PlacedStructure& structure, std::string* why) const;
+    // Every piece and stored item back to the owner's inventory (packing
+    // up). False if one couldn't be (the rest are left in the structure).
+    bool return_decor(const PlacedStructure& structure);
+    size_t placed_decor(uint64_t structure) const;
+    // The private crafting stations placed in structures near a client
+    // that aren't locked to them, as workbenches (game space).
+    std::vector<net::Workbench> placed_stations(const Client& client) const;
+    // /decor <item>: an admin given a decor item (its id, or the start of one only it has).
+    void decor_command(Client& client, const std::string& text);
     // Pilot experience for time riding on the move (vehicles, speeders, mounts).
     void ride_xp(Client& client, double dt);
     void break_cloak(Client& client);

@@ -18,6 +18,7 @@ const Lighting = preload("res://rendering/lighting.gd")
 
 # The meta each object of a player structure carries (add_objects' `tag`).
 const STRUCTURE := &"structure"
+const BUILDING_FILE := &"building_file"  # a player structure's building: its model's file
 
 
 static func has_city(prefix: String) -> bool:
@@ -82,6 +83,8 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 		node.transform = placed_at * node.transform
 		if tag != "":
 			node.set_meta(STRUCTURE, tag)
+			if object.get("building", false):
+				node.set_meta(BUILDING_FILE, dir.path_join(model))  # (its cells light decor: rendering/decor_view.gd)
 		if object.get("recruiter", false):
 			node.set_meta("recruiter", true)  # a hub's war terminal (export-city --hub)
 		if object.has("door"):

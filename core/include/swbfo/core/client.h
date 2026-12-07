@@ -227,6 +227,20 @@ public:
     // gives the newest StructureReply once.
     bool structure_request(uint64_t structure, uint8_t action, const std::string& text = {}, int64_t amount = 0);
     std::optional<net::StructureReply> take_structure_reply();
+    // Decor (docs/HOUSING.md, Part 2): each structure near us's placed
+    // pieces (DecorSync, asked for as we come within decor_range and as
+    // its StructureEntry::decor_rev moves), and a count that goes up as any
+    // changes (for whoever draws them).
+    static constexpr double decor_range = 100.0;
+    const std::map<uint64_t, net::DecorSync>& decor() const { return decor_; }
+    uint32_t decor_version() const { return decor_version_; }
+    // Decorating (DecorEdit: its serial filled in, and returned; 0 if not
+    // connected). take_decor_reply gives the newest edit's answer once.
+    uint16_t decor_edit(net::DecorEdit edit);
+    std::optional<net::DecorReply> take_decor_reply();
+    // A storage container (ContainerRequest), likewise.
+    uint16_t container_request(uint64_t structure, uint64_t piece, uint8_t action, uint64_t item = 0);
+    std::optional<net::ContainerSync> take_container_sync();
     // Stage 12: our kit, effects, datapad and bazaar page
     // (SpecialistSync), what specialists have put in the field (each
     // snapshot's), and asking to do something with them.
@@ -380,6 +394,15 @@ private:
     uint16_t place_serial_ = 0;
     std::optional<net::StructurePlaceReply> place_reply_;
     std::optional<net::StructureReply> structure_reply_;
+    std::map<uint64_t, net::DecorSync> decor_;
+    std::map<uint64_t, double> decor_asked_;  // when we last asked for a structure's (update's clock)
+    uint32_t decor_version_ = 0;
+    uint16_t decor_serial_ = 0;
+    std::optional<net::DecorReply> decor_reply_;
+    uint16_t container_serial_ = 0;
+    std::optional<net::ContainerSync> container_sync_;
+    // Asks for the decor of structures in range that we haven't, or whose rev moved.
+    void request_decor(double now);
     net::SpecialistSync specialist_;
     net::FieldState field_;
     net::CraftingSync crafting_;

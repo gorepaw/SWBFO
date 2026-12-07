@@ -592,7 +592,10 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         if (workbenches_.empty()) return true;
         bool near_one = false;
         bool fits = false;
-        for (const net::Workbench& wb : workbenches_) {
+        // The world's, and private stations placed in structures (docs/HOUSING.md, Part 2).
+        std::vector<net::Workbench> benches = workbenches_;
+        for (net::Workbench& wb : placed_stations(client)) benches.push_back(std::move(wb));
+        for (const net::Workbench& wb : benches) {
             const Vec3 d = client.state.position - wb.position;
             if (std::hypot(d.x, d.z) > wb.radius + 1.0) continue;
             near_one = true;

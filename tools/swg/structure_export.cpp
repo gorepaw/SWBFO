@@ -78,8 +78,8 @@ std::string area_section(const char* name, const StructureArea& a) {
     return out + std::format("Feather = {}\nAmount = {}\nHeight = {}\n", int(a.feather), a.feather_amount, a.height);
 }
 
-// Exports one object template standing at the origin as `name` (its
-// objects, collision and lifts); false if nothing was placed.
+} // namespace
+
 bool export_alone(TreLibrary& library, const std::string& template_name, const std::filesystem::path& out_dir,
                   const std::string& name, std::ostream& log) {
     CityExport city;
@@ -100,15 +100,14 @@ bool export_alone(TreLibrary& library, const std::string& template_name, const s
     std::string line;
     bool placed = false;
     while (std::getline(lines, line)) {
-        if (line.starts_with("  building ") || line.starts_with("  model ") || line.starts_with("  not placed")) {
+        if (line.starts_with("  building ") || line.starts_with("  model ") || line.starts_with("  not placed") ||
+            line.starts_with("  appearance/")) {  // (a model's error)
             log << "  " << line << "\n";
         }
         if (line.starts_with("placed ") && !line.starts_with("placed 0 objects")) placed = true;
     }
     return placed;
 }
-
-} // namespace
 
 StructureTerrain structure_terrain(const std::vector<TerrainLayer>& layers) {
     StructureTerrain out;
@@ -185,7 +184,7 @@ size_t export_structures(TreLibrary& library, const std::filesystem::path& struc
             for (const StructureArea& a : terrain.clear) out << area_section("clear", a);
             // Its doorways from outside: the portals out of its outdoor
             // cell (cell 0), game axes, the building at its origin.
-            size_t doors = 0;
+            size_t doors = 0, rooms = 0;
             if (!shared.portal_layout.empty() && library.contains(shared.portal_layout)) {
                 const PortalLayout layout = parse_portal_layout(library.read(shared.portal_layout));
                 if (!layout.cells.empty()) {
@@ -202,12 +201,34 @@ size_t export_structures(TreLibrary& library, const std::filesystem::path& struc
                         ++doors;
                     }
                 }
+                // Its rooms' floors (H3, decor): each cell's walkable
+                // triangles, game axes, where decor may stand.
+                for (size_t c = 1; c < layout.cells.size(); ++c) {
+                    const PortalLayout::Cell& cell = layout.cells[c];
+                    if (cell.floor.empty() || !library.contains(cell.floor)) continue;
+                    const FloorMesh floor = parse_floor(library.read(cell.floor));
+                    if (floor.triangles.empty()) continue;
+                    out << std::format("\n[room]\nCell = {}\nName = {}\n", c, cell.name);
+                    for (const FloorMesh::Triangle& t : floor.triangles) {
+                        if (t.corners[0] >= floor.vertices.size() || t.corners[1] >= floor.vertices.size() ||
+                            t.corners[2] >= floor.vertices.size()) {
+                            continue;
+                        }
+                        out << "Triangle =";
+                        for (const uint32_t corner : t.corners) {
+                            const Vec3 g = to_gltf(floor.vertices[corner]);
+                            out << std::format(" {} {} {}", g.x, g.y, g.z);
+                        }
+                        out << "\n";
+                    }
+                    ++rooms;
+                }
             }
             std::ofstream(out_dir / (id + ".structure.ini"), std::ios::binary) << out.str();
-            log << std::format("  {} collision triangles, bounds x {:.1f}..{:.1f} z {:.1f}..{:.1f}; layer {} ({} flatten, {} clear); {} doors\n",
+            log << std::format("  {} collision triangles, bounds x {:.1f}..{:.1f} z {:.1f}..{:.1f}; layer {} ({} flatten, {} clear); {} doors, {} rooms\n",
                                collision.triangles.size(), min_x, max_x, min_z, max_z,
                                layer.empty() ? "none" : layer, terrain.flatten.size(),
-                               terrain.clear.size(), doors);
+                               terrain.clear.size(), doors, rooms);
             ++done;
         } catch (const std::exception& error) {
             log << std::format("  FAILED: {}\n", error.what());

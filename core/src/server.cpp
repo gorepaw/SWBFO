@@ -996,6 +996,12 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         }
     } else if (const auto* manage = std::get_if<net::StructureRequest>(&message)) {
         if (!client->bot) handle_structure_request(*client, *manage);
+    } else if (const auto* decor_request = std::get_if<net::DecorRequest>(&message)) {
+        if (!client->bot) handle_decor_request(*client, *decor_request);
+    } else if (const auto* decor_edit = std::get_if<net::DecorEdit>(&message)) {
+        if (!client->bot) handle_decor_edit(*client, *decor_edit);
+    } else if (const auto* container = std::get_if<net::ContainerRequest>(&message)) {
+        if (!client->bot) handle_container_request(*client, *container);
     } else if (const auto* place = std::get_if<net::StructurePlaceRequest>(&message)) {
         // A deed used: checked as its ghost moves, then put up.
         if (!client->bot) {
@@ -4150,6 +4156,9 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
     case K::unplace:
     case K::deed:
         structure_command(client, command);
+        return;
+    case K::decor:
+        decor_command(client, command.text);
         return;
     case K::help:
         tell("Chat: what you type goes to everyone. Commands:");

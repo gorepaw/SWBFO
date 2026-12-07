@@ -12,6 +12,7 @@ signal loadout_activated(slot_index: int)
 signal item_destroyed(item_id: int)
 signal item_used(item_id: int)
 signal deed_used(item_id: int, structure: String)  # a deed to place (docs/HOUSING.md)
+signal decor_used(item_id: int, def_id: String)  # decor to place in a structure (docs/HOUSING.md, Part 2)
 signal vault_requested  # its Material Vault page
 signal closed
 
@@ -66,6 +67,7 @@ const CATEGORIES := [
 	["instrument", "Instruments"],
 	["sabacc_card", "Sabacc"],
 	["deed", "Deeds"],
+	["decor", "Decor"],
 	["misc", "Junk/Med"],
 ]
 # Always at the top of every list it's in, whatever the sort: the Rescue
@@ -642,6 +644,13 @@ func _paint_inventory(box: Rect2) -> void:
 			sub_txt = "Vehicle | Use to call it, again to put it away"
 		elif kind == "deed":
 			sub_txt = "Deed | Use to choose where it stands"
+		elif kind == "decor":
+			var job := ""
+			if int(def.get("container", 0)) > 0:
+				job = " | Storage, %d items" % int(def.get("container", 0))
+			elif str(def.get("station", "")) != "":
+				job = " | Crafting station"
+			sub_txt = "Decor%s | Place it inside a structure of yours" % job
 		else:
 			var grade_label := ItemGrade.label(def, inst)
 			sub_txt = "%s%s %s" % [ItemTooltip.slot_label(str(def.get("slot", ""))),
@@ -663,7 +672,7 @@ func _paint_inventory(box: Rect2) -> void:
 			button(Rect2(x + 142 * u, foot_y, 112 * u, 26 * u), "Use Supply", "use_supply")
 		elif str(sel_def.get("kind", "")) == "vehicle":
 			button(Rect2(x + 142 * u, foot_y, 150 * u, 26 * u), "Call / Put Away", "use_supply")
-		elif str(sel_def.get("kind", "")) == "deed":
+		elif str(sel_def.get("kind", "")) == "deed" or str(sel_def.get("kind", "")) == "decor":
 			button(Rect2(x + 142 * u, foot_y, 112 * u, 26 * u), "Place", "use_supply")
 	if _filtered.size() > _rows_visible:
 		text("gamefont_tiny", "%d-%d of %d" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
@@ -770,6 +779,9 @@ func _quick_equip(inst: Dictionary) -> void:
 	if kind == "deed":
 		deed_used.emit(int(inst.get("id", 0)), str(def.get("deed", "")))
 		return
+	if kind == "decor":
+		decor_used.emit(int(inst.get("id", 0)), str(def.get("id", "")))
+		return
 	if kind == "vehicle":
 		_paperdoll_mode = "gear"
 		_try_equip_into(inst, "mount", false)
@@ -861,6 +873,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 		var sel_def: Dictionary = _def_by_id.get(str(_inst_by_id(_selected_item_id).get("def_id", "")), {})
 		if str(sel_def.get("kind", "")) == "deed":
 			deed_used.emit(_selected_item_id, str(sel_def.get("deed", "")))
+		elif str(sel_def.get("kind", "")) == "decor":
+			decor_used.emit(_selected_item_id, str(sel_def.get("id", "")))
 		else:
 			item_used.emit(_selected_item_id)
 	elif id == "destroy" and _selected_item_id > 0:

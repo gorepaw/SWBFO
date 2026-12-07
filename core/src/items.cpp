@@ -638,6 +638,7 @@ std::optional<ItemKind> item_kind_from_name(std::string_view name) {
     if (name == "jewelry") return ItemKind::jewelry;
     if (name == "instrument") return ItemKind::instrument;
     if (name == "deed") return ItemKind::deed;
+    if (name == "decor") return ItemKind::decor;
     return std::nullopt;
 }
 
@@ -658,6 +659,7 @@ std::string_view item_kind_name(ItemKind k) {
     case ItemKind::jewelry: return "jewelry";
     case ItemKind::instrument: return "instrument";
     case ItemKind::deed: return "deed";
+    case ItemKind::decor: return "decor";
     }
     return "weapon";
 }
@@ -1013,6 +1015,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             else if (def.kind == ItemKind::sabacc_card) default_slot = "sabacc";
             else if (def.kind == ItemKind::instrument) default_slot = "instrument";
             else if (def.kind == ItemKind::deed) default_slot = "deed";
+            else if (def.kind == ItemKind::decor) default_slot = "decor";
             else if (def.kind == ItemKind::ammo) {
                 if (def.ammo_class == AmmoClass::none) def.ammo_class = AmmoClass::standard;
                 default_slot = def.ammo_class == AmmoClass::heavy ? "ammo_heavy" : "ammo_standard";
@@ -1168,6 +1171,20 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         if (def.kind == ItemKind::deed) {
             def.deed = s.get("Deed").value_or("");
             if (def.deed.empty()) throw std::runtime_error(where + " (" + def.id + "): a deed needs Deed = a structure type");
+        }
+        if (def.kind == ItemKind::decor) {
+            if (def.swg_template.empty()) {
+                throw std::runtime_error(where + " (" + def.id + "): decor needs Template = its look");
+            }
+            def.decor_container = std::clamp(int(s.number("Container", 0)), 0, 500);
+            def.decor_station = s.get("Station").value_or("");
+            if (!def.decor_station.empty() && def.decor_station != "weapon" && def.decor_station != "clothing" &&
+                def.decor_station != "food" && def.decor_station != "structure") {
+                throw std::runtime_error(where + " (" + def.id + "): Station is weapon, clothing, food or structure");
+            }
+            if (def.decor_container > 0 && !def.decor_station.empty()) {
+                throw std::runtime_error(where + " (" + def.id + "): decor is a container or a station, not both");
+            }
         }
         // What drops from foes: an instrument, or a boss's jewelry.
         if (def.kind == ItemKind::instrument || def.kind == ItemKind::jewelry) {

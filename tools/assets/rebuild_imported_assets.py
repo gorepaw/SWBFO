@@ -273,6 +273,14 @@ def plan(bf2, swg, scratch):
     steps.append(Step("swg", "structures", [tool("swgtool"), "export-structures", swg,
                                             os.path.join("game", "structures", "structures.ini"),
                                             os.path.join(OUT, "structures")]))
+    # Decor (docs/HOUSING.md, Part 2): game/items/decor.ini from the furniture
+    # templates (a tracked file: commit what changes), then every decor
+    # item's model.
+    steps.append(Step("swg", "decor catalog", [tool("swgtool"), "decor-catalog", swg,
+                                               os.path.join("game", "items", "decor.ini")]))
+    steps.append(Step("swg", "decor", [tool("swgtool"), "export-decor", swg,
+                                       os.path.join("game", "items", "swg_catalog.ini"),
+                                       os.path.join(OUT, "decor")]))
 
     # planets
     planets, cur = [], None
@@ -502,15 +510,21 @@ def run(steps, log_dir):
 # left-handed: at the left of the view from their eyes).
 # bf2tool export-map 4: a space map's turrets drawn only as the vehicles the
 # server places (their map models stayed, floating, when a frigate died).
+# swgtool export-structures 2: each building's rooms' floors ([room], where
+# decor may stand). swgtool export-city 5: lit lamps and other models whose
+# components hold a particle, or name a part whole, export (their glow left
+# out) instead of failing.
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 4, "bf2tool export-vehicle": 5, "bf2tool export-effects": 5,
                    "bf2tool export-loadout": 4, "bf2tool export-character": 4, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
-                   "swgtool export-city": 4, "swgtool export-species": 7,
-                   "swgtool export-vehicles": 2, "swgtool export-people": 2, "swgtool export-flora": 3}
+                   "swgtool export-city": 5, "swgtool export-species": 7,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 2, "swgtool export-flora": 3}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini"),
                                      os.path.join("game", "items", "instruments.ini"),
-                                     os.path.join("game", "items", "held_props.ini")]}
+                                     os.path.join("game", "items", "held_props.ini")],
+                   "export-decor": [os.path.join("game", "items", "decor.ini"),
+                                    os.path.join("game", "items", "placeables.ini")]}
 
 
 def step_key(argv, copy):

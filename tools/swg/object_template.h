@@ -26,6 +26,14 @@ struct SharedObjectTemplate {
     std::string footprint;
     std::string terrain_layer;
     float clear_flora_radius = 0;
+    // Its name and description: string table entries (objectName,
+    // detailedDescription: "frn_n" / "frn_bed_large"); empty where unset.
+    std::string name_table, name_key, description_table, description_key;
+    // A container's kind (containerType: 0 none, 1 slotted, 2 volume) and,
+    // for a volume container, how much it holds (containerVolumeLimit:
+    // Galaxies' furniture chests 50).
+    int container_type = 0;
+    int container_volume = 0;
 };
 
 // What a client data file (.cdf, CLDF) says a person wears: the meshes in
@@ -52,7 +60,8 @@ private:
     struct Read {
         SharedObjectTemplate values;
         bool has_appearance = false, has_portal_layout = false, has_client_data = false, has_radius = false,
-             has_height = false, has_footprint = false, has_terrain_layer = false, has_clear_flora = false;
+             has_height = false, has_footprint = false, has_terrain_layer = false, has_clear_flora = false,
+             has_name = false, has_description = false, has_container_type = false, has_container_volume = false;
         std::string base;
     };
     Read read(const std::string& path);

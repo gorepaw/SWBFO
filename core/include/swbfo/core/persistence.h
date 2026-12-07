@@ -79,7 +79,14 @@ public:
     // Saves a new one, giving it its id (never reused, never 0).
     virtual StructureRecord create_structure(const StructureRecord& record) = 0;
     virtual void save_structure(const StructureRecord& record) = 0;
+    // Removes its decor and stored items too.
     virtual bool remove_structure(PersistentId id) = 0;
+    // Its decor and the items in its containers (docs/HOUSING.md, Part 2).
+    virtual std::vector<StructureItem> list_structure_items(PersistentId structure) = 0;
+    // Saves a new one, giving it its id (never reused, never 0).
+    virtual StructureItem add_structure_item(const StructureItem& item) = 0;
+    virtual void save_structure_item(const StructureItem& item) = 0;
+    virtual bool remove_structure_item(PersistentId id) = 0;
 };
 
 // Keeps structures in memory, for tests.
@@ -90,10 +97,16 @@ public:
     StructureRecord create_structure(const StructureRecord& record) override;
     void save_structure(const StructureRecord& record) override;
     bool remove_structure(PersistentId id) override;
+    std::vector<StructureItem> list_structure_items(PersistentId structure) override;
+    StructureItem add_structure_item(const StructureItem& item) override;
+    void save_structure_item(const StructureItem& item) override;
+    bool remove_structure_item(PersistentId id) override;
 
 private:
     std::map<PersistentId, StructureRecord> structures_;
+    std::map<PersistentId, StructureItem> items_;
     PersistentId next_id_ = 1;
+    PersistentId next_item_ = 1;
 };
 
 // Durable storage for characters. Game code talks only to this interface,

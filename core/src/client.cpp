@@ -164,6 +164,51 @@ bool GameClient::structure_request(uint64_t structure, uint8_t action, const std
 
 std::optional<net::StructureReply> GameClient::take_structure_reply() { return std::exchange(structure_reply_, {}); }
 
+uint16_t GameClient::decor_edit(net::DecorEdit edit) {
+    if (status_ != Status::connected) return 0;
+    if (++decor_serial_ == 0) ++decor_serial_;
+    edit.serial = decor_serial_;
+    link_.send(config_.server, net::encode(edit));
+    return decor_serial_;
+}
+
+std::optional<net::DecorReply> GameClient::take_decor_reply() { return std::exchange(decor_reply_, {}); }
+
+uint16_t GameClient::container_request(uint64_t structure, uint64_t piece, uint8_t action, uint64_t item) {
+    if (status_ != Status::connected) return 0;
+    if (++container_serial_ == 0) ++container_serial_;
+    link_.send(config_.server,
+               net::encode(net::ContainerRequest{container_serial_, structure, piece, action, item}));
+    return container_serial_;
+}
+
+std::optional<net::ContainerSync> GameClient::take_container_sync() { return std::exchange(container_sync_, {}); }
+
+void GameClient::request_decor(double now) {
+    // Structures gone: their decor forgotten.
+    for (auto it = decor_.begin(); it != decor_.end();) {
+        const bool standing = std::any_of(structures_.structures.begin(), structures_.structures.end(),
+                                          [&](const net::StructureEntry& e) { return e.id == it->first; });
+        if (standing) {
+            ++it;
+        } else {
+            it = decor_.erase(it);
+            ++decor_version_;
+        }
+    }
+    const Vec3 me = spawned_ ? current_.position : self_.state.position;
+    for (const net::StructureEntry& e : structures_.structures) {
+        if (e.decor_rev == 0) continue;  // nothing ever placed
+        const auto have = decor_.find(e.id);
+        if (have != decor_.end() && have->second.rev == e.decor_rev) continue;
+        if (std::hypot(e.position.x - me.x, e.position.z - me.z) > decor_range) continue;
+        double& asked = decor_asked_[e.id];
+        if (asked > 0 && now - asked < 1.5) continue;
+        asked = now;
+        link_.send(config_.server, net::encode(net::DecorRequest{e.id}));
+    }
+}
+
 double GameClient::structures_age() const {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - structures_at_).count();
 }
@@ -439,6 +484,7 @@ void GameClient::update(double now) {
             ++queue_attempts_;
         }
     }
+    if (status_ == Status::connected) request_decor(now);
     if (spawned_ && !seat_) {  // (seated: the server moves it, with the controls in the seat)
         const double dt = 1 / tick_rate_;
         if (now - next_tick_time_ > 0.25) {
@@ -579,6 +625,22 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
     }
     if (auto* reply = std::get_if<net::StructureReply>(&message)) {
         structure_reply_ = std::move(*reply);
+        return;
+    }
+    if (auto* sync = std::get_if<net::DecorSync>(&message)) {
+        auto& have = decor_[sync->structure];
+        if (!(have == *sync)) {
+            have = std::move(*sync);
+            ++decor_version_;
+        }
+        return;
+    }
+    if (const auto* reply = std::get_if<net::DecorReply>(&message)) {
+        if (reply->serial == decor_serial_) decor_reply_ = *reply;
+        return;
+    }
+    if (auto* sync = std::get_if<net::ContainerSync>(&message)) {
+        if (sync->serial == container_serial_) container_sync_ = std::move(*sync);
         return;
     }
     if (const auto* sync = std::get_if<net::StructureSync>(&message)) {

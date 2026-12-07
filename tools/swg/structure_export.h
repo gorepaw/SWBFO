@@ -59,4 +59,18 @@ StructureTerrain structure_terrain(const std::vector<TerrainLayer>& layers);
 size_t export_structures(TreLibrary& library, const std::filesystem::path& structures_ini,
                          const std::filesystem::path& out_dir, std::ostream& log);
 
+// Exports one object template standing at the origin as `name`: its
+// <name>.objects.json, .collision and .lifts in out_dir, its models in
+// out_dir/models/ (export_city's, for it alone). False if nothing was
+// placed. (A structure's export, and a decor piece's.)
+bool export_alone(TreLibrary& library, const std::string& template_name, const std::filesystem::path& out_dir,
+                  const std::string& name, std::ostream& log);
+
+// Exports one object template standing at the origin as `name`: its
+// <name>.objects.json, .collision and .lifts in out_dir, its models in
+// out_dir/models/ (export_city's, for it alone). False if nothing was
+// placed. (A structure's export, and a decor piece's.)
+bool export_alone(TreLibrary& library, const std::string& template_name, const std::filesystem::path& out_dir,
+                  const std::string& name, std::ostream& log);
+
 } // namespace swbfo::swg

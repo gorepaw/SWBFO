@@ -185,11 +185,14 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["town"] = godot::String::utf8(d.town.c_str());  // a city quartermaster's blueprint: its town's id
     out["basic"] = d.basic;
     if (d.kind == core::ItemKind::sabacc_card) {
-        // A Sabacc card: its spec and face, and the quartermasters that sell it.
+        // A Sabacc card: its spec and face.
         out["card"] = godot::String::utf8(d.sabacc_card.c_str());
         if (const auto card = core::sabacc_card_from_spec(d.sabacc_card)) {
             out["card_label"] = godot::String::utf8(core::sabacc_card_label(*card).c_str());
         }
+    }
+    if (!d.offers.empty()) {
+        // The city quartermasters that sell it ([sabacc_offer], [offer]: cards, bodysuits, decor).
         godot::Array offers;
         for (const core::ItemDef::Offer& o : d.offers) {
             godot::Dictionary od;
@@ -203,6 +206,14 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     }
     if (d.kind == core::ItemKind::deed) {
         out["deed"] = godot::String::utf8(d.deed.c_str());  // the structure type it puts up
+    }
+    if (d.kind == core::ItemKind::decor) {
+        // Decor (docs/HOUSING.md, Part 2): its look (game/imported_assets/
+        // decor/<id>.objects.json), and a container's capacity or a
+        // station's kind.
+        out["template"] = godot::String::utf8(d.swg_template.c_str());
+        out["container"] = int64_t(d.decor_container);
+        out["station"] = godot::String::utf8(d.decor_station.c_str());
     }
     if (d.kind == core::ItemKind::instrument) {
         // An instrument: the clip it's played with, whether it stands on the

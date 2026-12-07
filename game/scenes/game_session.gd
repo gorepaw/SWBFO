@@ -21,6 +21,8 @@ const Lighting = preload("res://rendering/lighting.gd")  # shadows, occlusion, h
 const SwgCity = preload("res://rendering/swg_city.gd")
 const StructuresView = preload("res://rendering/structures_view.gd")  # player structures (docs/HOUSING.md)
 const PlacementMode = preload("res://ui/placement_mode.gd")  # a deed being placed
+const DecorView = preload("res://rendering/decor_view.gd")  # decor in player structures (docs/HOUSING.md, Part 2)
+const DecorateMode = preload("res://ui/decorate_mode.gd")  # decorating one
 const SwgWater = preload("res://rendering/swg_water.gd")
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const NATIVES_TEAM := 2  # a battlefield's natives (core::natives_team)
@@ -168,6 +170,8 @@ var _terrain_streamer: SwgTerrainStreamer
 var _flora: SwgFlora  # the planet's ground cover (null: none exported, or it's off)
 var _structures := StructuresView.new()
 var _placement := PlacementMode.new()
+var _decor := DecorView.new()
+var _decorate := DecorateMode.new()
 var _action_looks: ActionLooks  # what characters near are seen doing: Galaxies' animations and effects
 var _world_bake := ""
 var _start_bake := ""
@@ -595,6 +599,15 @@ func step_frame(delta: float) -> void:
 			_flora.update_focus(focus)
 	if _client != null and _world != null and _structures.update(_client, _world, _terrain_streamer, _flora):
 		_gather_doors_and_rooms()
+	if _client != null and _world != null:
+		_decor.update(_client, _world)
+	if _decorate.active():
+		if _client == null or not _client.is_spawned() or not bool(_client.get_presented().get("alive", true)) 				or (_hub_ui != null and _hub_ui.is_any_screen_open()):
+			_decorate.cancel()
+		else:
+			var said: String = _decorate.update(_client, _camera, _client.get_presented()["position"])
+			if said != "" and _hub_ui != null:
+				_hub_ui.show_local_notice(said)
 	if _placement.active():
 		if _client == null or not _client.is_spawned() or not bool(_client.get_presented().get("alive", true)):
 			_placement.cancel()
@@ -728,6 +741,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if _placement.active() and _placement_input(event, escape):
 		return  # a deed being placed: its keys and clicks
+	if _decorate.active() and _decorate_input(event, escape):
+		return  # decorating: its keys and clicks
 	if _specialist_ui != null and _specialist_ui.handle_input(event, _client, _camera, _battle_ui.spawn_loadout):
 		return  # Stage 12: its keys, and everything while its screens are open
 	# Enter: talk on the chat (the mouse free while typing; movement stops).
@@ -1060,6 +1075,80 @@ func _begin_placement(item_id: int, structure: String) -> void:
 	_wait_fire_release = true  # (the click that chose it isn't the one that places it)
 
 
+# Decor from the inventory (docs/HOUSING.md, Part 2): its ghost at the
+# crosshair inside the structure we stand in (ui/decorate_mode.gd).
+func _begin_decor(item_id: int, def_id: String) -> void:
+	if _client == null or _world == null or not _battlefield.is_empty() or not _client.is_spawned():
+		return
+	var structure := DecorateMode.structure_at(_client, _client.get_presented()["position"])
+	if structure == 0:
+		_hub_ui.show_local_notice("Stand inside a structure of yours to place decor.")
+		return
+	_placement.cancel()
+	_decorate.begin(_world, _client, structure, item_id, def_id, _yaw)
+	_capture_mouse(true)
+	_wait_fire_release = true  # (the click that chose it isn't the one that places it)
+
+
+# A structure's terminal's Decorate: arranging what's in it.
+func _begin_decorating(structure: int) -> void:
+	if _client == null or _world == null or not _battlefield.is_empty():
+		return
+	_placement.cancel()
+	_decorate.begin(_world, _client, structure)
+	_capture_mouse(true)
+	_wait_fire_release = true
+	_hub_ui.show_local_notice("Decorating: aim at a piece and click to move it, X to pick it up; place more from your inventory's Decor tab. Esc when done.")
+
+
+# Decorating's input: true when it took the event.
+func _decorate_input(event: InputEvent, escape: bool) -> bool:
+	var right_click := event is InputEventMouseButton and (event as InputEventMouseButton).pressed 			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT
+	if escape or right_click:
+		var was_holding: bool = _decorate.holding()
+		_decorate.back_out()
+		if not was_holding:
+			_hub_ui.show_local_notice("Done decorating.")
+		get_viewport().set_input_as_handled()
+		return true
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key := (event as InputEventKey).physical_keycode
+		var shift := (event as InputEventKey).shift_pressed
+		match key:
+			KEY_R:
+				_decorate.turn(0, shift)
+				return true
+			KEY_T:
+				_decorate.turn(1, shift)
+				return true
+			KEY_Y:
+				_decorate.turn(2, shift)
+				return true
+			KEY_G:
+				_hub_ui.show_local_notice(_decorate.toggle_snap())
+				return true
+			KEY_F:
+				_decorate.drop_to_floor()
+				return true
+			KEY_X:
+				var said: String = _decorate.pick_up(_client)
+				if said != "":
+					_hub_ui.show_local_notice(said)
+				return true
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed and _mouse_captured:
+		var button := (event as InputEventMouseButton).button_index
+		if (button == MOUSE_BUTTON_WHEEL_UP or button == MOUSE_BUTTON_WHEEL_DOWN) and _decorate.holding():
+			_decorate.lift(button == MOUSE_BUTTON_WHEEL_UP)
+			return true
+		if button == MOUSE_BUTTON_LEFT:
+			_wait_fire_release = true  # (no shot)
+			var said: String = _decorate.click(_client, _decor)
+			if said != "":
+				_hub_ui.show_local_notice(said)
+			return true
+	return false
+
+
 # Placement's input: true when it took the event.
 func _placement_input(event: InputEvent, escape: bool) -> bool:
 	var right_click := event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
@@ -1113,7 +1202,7 @@ func _controls() -> Dictionary:
 	var right := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
 	var aim := _aim()
 	var can_fire := _fire_lockout <= 0.0 and not _wait_fire_release and not _battle_ui.aiming_at_peaceful() \
-			and not _placement.active()
+			and not _placement.active() and not _decorate.active()
 	if _scanner_code() != 0 and Input.is_action_just_pressed("fire"):
 		var key := Settings.binding_name(_settings.bindings["scanner"]) if _settings.bindings.has("scanner") else "G"
 		_hub_ui.show_local_notice("Scanner in hand: press %s to put it away and draw your weapon." % key)
@@ -2465,6 +2554,8 @@ func _build_world(bake: String) -> bool:
 	_terrain_streamer = null
 	_flora = null
 	_structures.reset()
+	_decor.reset()
+	_decorate.cancel()
 	_world = Node3D.new()
 	_world.name = "World"
 	add_child(_world)
@@ -2628,6 +2719,8 @@ func _setup_scene() -> void:
 	_hub_ui.item_destroyed.connect(func(iid: int) -> void: _client.destroy_item(iid))
 	_hub_ui.item_used.connect(func(iid: int) -> void: _client.use_item(iid))
 	_hub_ui.deed_used.connect(_begin_placement)
+	_hub_ui.decor_used.connect(_begin_decor)
+	_hub_ui.decorate_requested.connect(_begin_decorating)
 	_hub_ui.loot_taken.connect(func(cid: int, slot: int) -> void: _client.take_loot(cid, slot))
 	_hub_ui.item_sold.connect(func(iid: int) -> void: _client.sell_item(iid))
 	_hub_ui.all_junk_sold.connect(func() -> void: _client.sell_all_junk())

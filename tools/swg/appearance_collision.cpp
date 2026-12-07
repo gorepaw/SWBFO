@@ -129,7 +129,12 @@ void AppearanceCollisions::collect(const std::string& path, const Mat4& transfor
                     placed.at(row, column) = r.f32();
                 }
             }
-            collect("appearance/" + child, transform * placed, depth + 1, out);
+            // A particle part (a lamp's glow) collides with nothing; some
+            // parts name their path whole, and some name nothing there is.
+            if (child.ends_with(".prt")) continue;
+            const std::string child_path = child.starts_with("appearance/") ? child : "appearance/" + child;
+            if (!library_.contains(child_path)) continue;
+            collect(child_path, transform * placed, depth + 1, out);
         }
     } else if (root.tag != "MESH" && root.tag != "DTLA") {
         ++skipped_["appearance " + root.tag];
