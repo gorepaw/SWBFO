@@ -2006,9 +2006,23 @@ void GameServer::update_specialists(double dt) {
         } else {
             if (!spec.channel.empty()) {
                 spec.channel_remaining -= dt;
+                // A creature channel (sampling, taming) fails the moment its creature
+                // wanders out of reach (the same reach finish_channel allows), not at the end.
+                bool lost = false;
+                if (spec.channel != wreck_channel) {
+                    const AbilityDef* a = config_.specialists ? config_.specialists->ability(spec.channel) : nullptr;
+                    const Npc* n = find_npc(uint32_t(spec.channel_target));
+                    lost = a == nullptr || n == nullptr || n->hidden ||
+                           flat_distance(n->state.position, client.state.position) > a->range * 1.5 + 2;
+                }
                 if (flat_distance(client.state.position, spec.channel_from) > 1.0 || client.state.vehicle >= 0) {
                     spec.channel.clear();
                     notify(client.entity, "Interrupted");
+                    ++spec.revision;
+                    spec.sync_tick = 0;
+                } else if (lost) {
+                    spec.channel.clear();
+                    notify(client.entity, "It got away");
                     ++spec.revision;
                     spec.sync_tick = 0;
                 } else if (spec.channel_remaining <= 0) {

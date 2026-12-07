@@ -509,6 +509,16 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     CHECK(spec && spec->companions.size() == 1 && spec->companions[0].template_id == "womp_rat");
     const auto tamed = server.npc_info(rat);
     CHECK(tamed && tamed->hidden);
+    // A creature that wanders out of reach mid-sample ends it then and there, not when the bar fills.
+    server.respawn_npc(target, {4, 0, 0}, 0);
+    use("bio_sample", target, {});
+    run(1.0);
+    CHECK(spec && spec->channel == "bio_sample");
+    server.respawn_npc(target, {20, 0, 0}, 0);
+    run(0.1);
+    CHECK(spec && spec->channel.empty() && spec->samples.size() == 1);
+    run(2.5);
+    CHECK(spec && spec->samples.size() == 1);
 
     // Fielded: one companion, an NPC at our side; our own shots don't hurt it.
     act(vet_client, net::SpecialistRequest::companion_summon, int64_t(spec ? spec->companions[0].id : 0));
