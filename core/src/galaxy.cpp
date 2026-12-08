@@ -101,10 +101,13 @@ Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const 
         planets_.push_back(std::move(planet));
     }
     // Every planet's starports, offered at every other planet's that has a route there.
+    // A starport with several travel terminals (Mos Eisley's concourse) has one per
+    // terminal, all named alike: offered once.
     for (const auto& to : planets_) {
         std::vector<net::Vendor> starports;
         for (const net::Vendor& v : to->server->vendors()) {
-            if (v.kind == "starport") {
+            if (v.kind == "starport" &&
+                std::none_of(starports.begin(), starports.end(), [&](const net::Vendor& s) { return s.name == v.name; })) {
                 starports.push_back(v);
             }
         }

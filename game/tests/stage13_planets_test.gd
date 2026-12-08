@@ -11,7 +11,7 @@ extends SceneTree
 
 const GameSession = preload("res://scenes/game_session.gd")
 
-const MOS_EISLEY_STARPORT := Vector2(3570.54, -4839.95)
+const MOS_EISLEY_STARPORT := Vector2(3557.12, -4802.09)  # the first of its concourse's three
 const THEED_SPACEPORT := Vector2(-4873.09, 4210.13)
 
 var _session: GameSession
