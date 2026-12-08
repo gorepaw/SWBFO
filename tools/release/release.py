@@ -2,6 +2,7 @@
 
   python -I tools/release/release.py --host <server> [--ref HEAD] [--version <v>]
                                      [--no-server] [--server-assets] [--no-portable] [--portable-zip]
+                                     [--no-site]
 
 Clients and server speak one protocol version and drop each other's packets on
 any other, so they ship from the same commit, together:
@@ -20,6 +21,10 @@ any other, so they ship from the same commit, together:
      each publish first deletes the blobs neither the live release nor the
      new one uses, so the portable build's GBs fit the storage budget every
      time (publish.py)
+  5. the website's wiki (swbfo.com/wiki/) is rebuilt from the commit's game
+     data (tools/wiki/build_wiki.py) and the site deployed (wrangler, in
+     web/api), unless web/ has uncommitted changes: the deploy sends web/ as
+     it stands, so then the wiki's data is written and the deploy left to you
 
 --no-portable skips the portable build (a quick fix that only players
 need; a portable copy then stays on its release, and can't join a server on
@@ -142,6 +147,21 @@ def stage_all(commit, portable=True):
             f.write(commit + "\n")
 
 
+def deploy_site(commit):
+    """Step 5: the wiki at the released commit, and the site deployed if web/ is as committed."""
+    run([sys.executable, "-I", os.path.join(ROOT, "tools", "wiki", "build_wiki.py"), "--ref", commit])
+    if git("status", "--porcelain", "--", "web"):
+        print("web/ has uncommitted changes: the wiki's data is written, but deploy the site yourself "
+              "(npx wrangler deploy, in web/api) once they're settled")
+        return "not deployed (web/ has uncommitted changes)"
+    npx = shutil.which("npx") or shutil.which("npx.cmd")
+    if not npx:
+        print("npx not found: the wiki's data is written; deploy the site with npx wrangler deploy, in web/api")
+        return "not deployed (no npx)"
+    run([npx, "wrangler", "deploy"], cwd=os.path.join(ROOT, "web", "api"))
+    return "deployed with the wiki"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--ref", default="HEAD", help="the commit to release")
@@ -152,6 +172,7 @@ def main():
     ap.add_argument("--no-portable", action="store_true", help="don't stage or publish the portable channel")
     ap.add_argument("--portable-zip", action="store_true",
                     help="also write SWBFO-portable-full.zip (for a new portable copy; existing ones self-update)")
+    ap.add_argument("--no-site", action="store_true", help="don't rebuild the website's wiki or deploy the site")
     args = ap.parse_args()
     args.portable = not args.no_portable
     if args.portable_zip and not args.portable:
@@ -186,9 +207,10 @@ def main():
     if args.portable:
         run(publish + ["--stage", os.path.join(STAGES, "portable"), "--channel", "portable"]
             + (["--full-zip"] if args.portable_zip else []), env=env)
-    print("released %s as %s (protocol %s): server%s, stable%s" %
+    site = "skipped" if args.no_site else deploy_site(commit)
+    print("released %s as %s (protocol %s): server%s, stable%s, website %s" %
           (commit, version, proto, " skipped" if args.no_server else " deployed",
-           ", portable" if args.portable else " (portable skipped)"))
+           ", portable" if args.portable else " (portable skipped)", site))
     if args.portable_zip:
         print("portable zip: %s" % os.path.join(STAGES, "SWBFO-portable-full.zip"))
     print("if the launcher changed: copy SWBFO-Setup.exe to web/site/download/ and deploy web/api")

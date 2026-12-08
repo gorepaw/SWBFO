@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wiki · SWBFO</title>
+  <meta name="description" content="SWBFO's wiki: every item, quest, creature, profession, schematic, town, vendor and battle in the game, straight from the game's own data.">
+  <link rel="canonical" href="https://swbfo.com/wiki/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SWBFO">
+  <meta property="og:url" content="https://swbfo.com/wiki/">
+  <meta property="og:title" content="SWBFO wiki">
+  <meta property="og:description" content="Every item, quest, creature, profession, schematic, town, vendor and battle in SWBFO, straight from the game's own data.">
+  <meta name="theme-color" content="#03050b">
+  <link rel="icon" href="/emblem.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/michroma-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/wiki/data.json" as="fetch" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/wiki/wiki.css">
+</head>
+<body>
+  <canvas id="stars" aria-hidden="true"></canvas>
+  <header>
+    <a class="brand" href="/" aria-label="SWBFO, home"><img src="/emblem.svg" alt="" width="30" height="30">SWBFO</a>
+    <nav><a href="/#play">Play</a><a href="/wiki/" aria-current="page">Wiki</a><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a><a href="https://discord.gg/8amYCakcZR" rel="noopener">Discord</a><a href="https://github.com/gorepaw/SWBFO" rel="noopener">GitHub</a></nav>
+  </header>
+
+  <main class="wiki">
+    <div class="wiki-bar">
+      <a class="wiki-home" href="#/">Wiki</a>
+      <form class="wiki-search" role="search" id="search">
+        <input type="search" id="q" placeholder="Search items, quests, creatures, towns…" aria-label="Search the wiki" autocomplete="off">
+      </form>
+    </div>
+    <div class="wiki-body">
+      <nav class="wiki-nav" id="nav" aria-label="Wiki sections"></nav>
+      <div class="wiki-main" id="view" aria-live="polite"><p class="wiki-loading">Loading the galaxy's records…</p></div>
+    </div>
+  </main>
+
+  <footer>
+    <span>SWBFO &middot; a fan project</span>
+    <nav><a href="/wiki/">Wiki</a><a href="/account.html">Account</a><a href="/privacy.html">Privacy</a><a href="/download/SWBFO-Setup.exe">Download</a><a href="https://discord.gg/8amYCakcZR" rel="noopener">Discord</a><a href="https://github.com/gorepaw/SWBFO" rel="noopener">GitHub</a></nav>
+  </footer>
+  <script src="/stars.js" defer></script>
+  <script src="/wiki/wiki.js" defer></script>
+</body>
+</html>

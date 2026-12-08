@@ -93,3 +93,5 @@ __pycache__/
 /web/site/download/
 # Screenshots show the games' art: deployed to the site, never in the (public) repo.
 /web/site/shots/
+# The wiki's data: written from the game's data at each release (tools/wiki/build_wiki.py).
+/web/site/wiki/data.json
