@@ -809,8 +809,10 @@ func toggle_map(client: Object) -> bool:
 	_map_screen.planet = map_planet
 	_map_screen.player_position = own["position"]
 	_map_screen.player_yaw = float(own.get("yaw", 0.0))
-	_map_screen.places = map_places(client)
-	_map_screen.towns = map_towns(client)
+	var cities: Array = map_cities(client)
+	_map_screen.cities = cities
+	_map_screen.towns = map_towns(client, cities)
+	_map_screen.places = map_places(client, Vector2.ZERO, 0.0, true, cities)
 	var quest := tracked_quest(client)
 	_map_screen.waypoint = {"position": quest["waypoint"], "name": str(quest.get("title", ""))} \
 			if quest.has("waypoint") else {}
@@ -824,13 +826,17 @@ func toggle_map(client: Object) -> bool:
 # terminal), and workbenches. With a `reach`, only those within it (m) of
 # `near` (game x z); without `quests_too`, no quest givers or mission
 # terminals (the radar lists its own).
-func map_places(client: Object, near := Vector2.ZERO, reach := 0.0, quests_too := true) -> Array:
+# (With `cities`, map_cities': an unregistered city's service points
+# aren't on the planetary map, H8g.)
+func map_places(client: Object, near := Vector2.ZERO, reach := 0.0, quests_too := true, cities: Array = []) -> Array:
 	var out: Array = []
 	var far := func(at: Vector3) -> bool:
 		return reach > 0.0 and Vector2(at.x, at.z).distance_squared_to(near) > reach * reach
 	for v: Dictionary in ClientLists.of(client, &"get_vendors"):
 		if str(v["kind"]) == "travel_offworld" or far.call(v["position"]):
 			continue  # another planet's starport (Stage 13), or out of reach
+		if _in_unregistered_city(v["position"], cities):
+			continue
 		if is_shop(str(v["kind"])):
 			out.append({"position": v["position"], "name": str(v["name"]), "kind": "shop", "color": WorldMapScreen.SHOP})
 		else:
@@ -857,14 +863,35 @@ func map_places(client: Object, near := Vector2.ZERO, reach := 0.0, quests_too :
 	return out
 
 
+# The planet's players' cities (H8g; SwbfoClient.get_cities), for the map.
+func map_cities(client: Object) -> Array:
+	return client.get_cities() if client != null and client.has_method("get_cities") else []
+
+
+# Whether a point is within the limits of a city that isn't registered.
+static func _in_unregistered_city(at: Vector3, cities: Array) -> bool:
+	for c: Dictionary in cities:
+		if bool(c.get("registered", false)):
+			continue
+		var p: Vector3 = c["position"]
+		var r := float(c.get("radius", 0.0))
+		if Vector2(at.x - p.x, at.z - p.z).length_squared() <= r * r:
+			return true
+	return false
+
+
 # The planet's towns for the map: each named by its travel points (a
-# shuttleport's or starport's Detail is its town), at their middle.
-func map_towns(client: Object) -> Array:
+# shuttleport's or starport's Detail is its town), at their middle. (A
+# city's shuttleport names its city: cities are named on their own, H8g.)
+func map_towns(client: Object, cities: Array = []) -> Array:
+	var city_names := {}
+	for c: Dictionary in cities:
+		city_names[str(c.get("name", ""))] = true
 	var sums := {}  # name -> [position sum, count]
 	for v: Dictionary in client.get_vendors():
 		var kind := str(v.get("kind", ""))
 		var name := str(v.get("detail", ""))
-		if (kind != "travel" and kind != "starport") or name == "":
+		if (kind != "travel" and kind != "starport") or name == "" or city_names.has(name):
 			continue
 		if not sums.has(name):
 			sums[name] = [Vector3.ZERO, 0]

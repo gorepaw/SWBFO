@@ -890,6 +890,7 @@ void GameServer::send_structure_sync(Client& client) {
             sync.structures.push_back(std::move(e));
         }
         sync.services = civic_services_;
+        sync.cities = city_marks_;
     }
     link_.send(client.endpoint, net::encode(sync));
     client.structures_sync_tick = tick_;

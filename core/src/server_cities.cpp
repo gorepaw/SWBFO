@@ -239,7 +239,15 @@ void GameServer::refresh_city_services() {
         }
     }
     civic_venues_ = std::move(venues);
-    if (services == civic_services_) return;
+    // H8g: the cities as the map shows them.
+    std::vector<net::CityMark> marks;
+    for (const City& c : cities_) {
+        if (marks.size() >= net::max_city_marks) break;
+        marks.push_back({c.name, c.center, float(city_rules_->radius(c.rank)),
+                         uint8_t(c.deadline != 0 ? 0 : std::clamp(c.rank, 0, 255)), c.registered});
+    }
+    if (services == civic_services_ && marks == city_marks_) return;
+    city_marks_ = std::move(marks);
     civic_services_ = std::move(services);
     vendors_.resize(town_vendors_);
     vendors_.insert(vendors_.end(), civic_services_.begin(), civic_services_.end());
@@ -558,6 +566,7 @@ std::string GameServer::city_treasury_request(Client& client, const PlacedStruct
         if (city->deadline != 0) return std::format("{} must stand first.", city->name);
         city->registered = request.amount != 0;
         save_city(*city);
+        refresh_city_services();  // (H8g: named on the map, or not)
         message = city->registered
                       ? std::format("{} is registered: it'll show on the planetary map; {} Cr a week more upkeep.",
                                     city->name, rules.registered_upkeep)
@@ -700,6 +709,7 @@ void GameServer::found_city(Client& client, const PlacedStructure& hall) {
         city.id = next_city_id_++;
     }
     cities_.push_back(city);
+    refresh_city_services();  // (H8g: on the map)
     say(std::format("{} founded city {} ({}) at {:.1f} {:.1f}", client.name, city.id, city.name, city.center.x,
                     city.center.z));
     const int need = rules.citizens_for(1);
@@ -911,6 +921,12 @@ bool same_name(std::string_view a, std::string_view b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
                return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
            });
+}
+
+// "Entering Dune Sea Haven, an Outpost" (H8g).
+std::string entering_words(const std::string& city, const std::string& rank) {
+    const bool vowel = !rank.empty() && std::string_view("AEIOUaeiou").find(rank[0]) != std::string_view::npos;
+    return std::format("Entering {}, {} {}", city, vowel ? "an" : "a", rank);
 }
 
 std::string in_words(int64_t seconds) {
@@ -1257,9 +1273,33 @@ std::string GameServer::city_rename(const Client& client, const PlacedStructure&
     const std::string was = city->name;
     city->name = name;
     save_city(*city);
+    refresh_city_services();  // (its service points and map mark take the new name)
     say(std::format("city {} renamed by {}: {} -> {}", city->id, client.name, was, name));
     message = std::format("The city is {} now.", name);
     return {};
+}
+
+void GameServer::update_city_crossings() {
+    for (Client& c : clients_) {
+        if (c.character == 0 || c.life != Life::alive) continue;
+        const City* city = cities_.empty() ? nullptr : city_at(c.state.position);
+        const uint64_t id = city != nullptr ? city->id : 0;
+        if (!c.city_looked) {
+            // (Where they came in: nothing to tell.)
+            c.city_looked = true;
+            c.city_here = id;
+            c.city_here_name = city != nullptr ? city->name : std::string();
+            continue;
+        }
+        if (id == c.city_here) continue;
+        if (c.city_here != 0) notify(c.entity, std::format("Leaving {}", c.city_here_name));
+        if (city != nullptr) {
+            notify(c.entity, city->deadline != 0 ? std::format("Entering {} (being founded)", city->name)
+                                                 : entering_words(city->name, city_rules_->rank_name(city->rank)));
+        }
+        c.city_here = id;
+        c.city_here_name = city != nullptr ? city->name : std::string();
+    }
 }
 
 } // namespace swbfo::core

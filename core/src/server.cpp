@@ -2000,6 +2000,7 @@ void GameServer::step() {
         check_quest_positions();
     }
     update_extractions(now_);
+    if (tick_ % uint32_t(std::max(1.0, config_.tick_rate)) == 0) update_city_crossings();
     update_specialists(1 / config_.tick_rate);
     update_sabacc();
 

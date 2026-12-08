@@ -705,9 +705,14 @@ func _map_title() -> String:
 				town = line.get_slice("=", 1).strip_edges()
 				break
 	# Stage 13: the planet has several towns; the one whose travel point
-	# (shuttleport, starport) is nearest, within a couple of kilometers.
+	# (shuttleport, starport) is nearest, within a couple of kilometers. (A
+	# player's city whose limits you're within, first: H8g.)
 	if _client != null and _client.is_spawned():
 		var at: Vector3 = _client.get_presented()["position"]
+		for c: Dictionary in _client.get_cities():
+			var p: Vector3 = c["position"]
+			if Vector2(at.x - p.x, at.z - p.z).length() <= float(c["radius"]):
+				return "%s, %s" % [str(c["name"]), planet] if planet != "" else str(c["name"])
 		var best := 2500.0
 		for v: Dictionary in _client.get_vendors():
 			if str(v.get("kind", "")) != "travel" or str(v.get("detail", "")) == "":

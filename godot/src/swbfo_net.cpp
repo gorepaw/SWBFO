@@ -850,6 +850,21 @@ godot::Error SwbfoClient::set_structures(const godot::String& structures_ini, co
     return godot::OK;
 }
 
+godot::Array SwbfoClient::get_cities() const {
+    godot::Array out;
+    if (!client()) return out;
+    for (const core::net::CityMark& c : client()->structures().cities) {
+        godot::Dictionary d;
+        d["name"] = godot::String::utf8(c.name.c_str());
+        d["position"] = godot::Vector3(c.center.x, c.center.y, c.center.z);
+        d["radius"] = double(c.radius);
+        d["rank"] = int64_t(c.rank);
+        d["registered"] = c.registered;
+        out.append(d);
+    }
+    return out;
+}
+
 godot::Array SwbfoClient::get_structures() const {
     godot::Array out;
     if (!client()) return out;
@@ -3058,6 +3073,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_recruiters"), &SwbfoClient::get_recruiters);
     ClassDB::bind_method(D_METHOD("get_quartermasters"), &SwbfoClient::get_quartermasters);
     ClassDB::bind_method(D_METHOD("get_vendors"), &SwbfoClient::get_vendors);
+    ClassDB::bind_method(D_METHOD("get_cities"), &SwbfoClient::get_cities);
     ClassDB::bind_method(D_METHOD("get_targets"), &SwbfoClient::get_targets);
     ClassDB::bind_method(D_METHOD("get_vehicles"), &SwbfoClient::get_vehicles);
     ClassDB::bind_method(D_METHOD("get_corpses"), &SwbfoClient::get_corpses);

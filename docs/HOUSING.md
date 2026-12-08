@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8 being built: H8a and H8b done and released (2026.12.7.3); H8c to H8f done, not yet released; H8g next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8: H8a and H8b done and released (2026.12.7.3); H8c to H8g done, not yet released (H8 complete but for Improved Job Market, which waits for city mission terminals); H9 next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -890,6 +890,20 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - In `test_politics`: none while founding; not Ann's (no mayor), not one Mara doesn't know, nor none such; the four she knows; Research Center taken, its upkeep, working within the limits and not outside; the cooldown refusing Clone Lab, giving it up, then Clone Lab a week on, kept; Ann elected (no Clone Lab perk): the city loses it.
     - `city_page_test.gd`: the Specialty page, Choose (38 with the id) and Give it up (38 with "").
   - **Not tested end to end:** each effect's one line in its system (extraction, heals, inspiration, crafting, factories, the death penalty, installations) goes through `specialization_at`, which is tested. A full test of each would need those systems' own setups in a city.
+- **H8g done: the map.**
+  - **On the wire:** `StructureSync` carries the planet's cities (`CityMark`: name, its hall's position, the limits' radius, rank (0 while founding), registered; at most 64). They're worked out in `refresh_city_services`, which now runs when a city is founded, renamed or registered as well. The revision moves only when a mark or a service point changes. A rename now renames the city's service points straight away, too.
+  - **The planetary map** (`world_map_screen.gd`, `hub_ui.gd`):
+    - Every city's limits are ringed, a registered one's brighter.
+    - A registered city is named as a town is (zoomed out), and its civic buildings' service points are marked and listed. An unregistered city's aren't on the map (they work as before).
+    - A city's shuttleport no longer makes it a "town" on the map; its own label names it.
+    - The map's title names the city you're within ("Dune Sea Haven, Tatooine").
+  - **Its edge:** each second the server tells a player who crosses a city's limits "Leaving Dune Sea Haven" or "Entering Dune Sea Haven, a Village" ("being founded" for a founding city). Nothing is said where they came in (login, a transfer).
+  - **Client:** `SwbfoClient.get_cities()`.
+  - **Protocol:** still 107 (unreleased): `StructureSync`'s cities.
+  - **Tests:**
+    - `city_test`: the wire; in `test_politics`, the mark (name, rank, limits, unregistered), and Pell walking out ("Leaving") and back ("Entering ..., an Outpost").
+    - `world_map_cities_test.gd` (new): the hub's lists (no city as a town, an unregistered city's bank unmarked, a registered one's marked) and the map painted with both cities (`<prefix>_map.png`).
+  - **Left for later:** the radar doesn't ring cities.
 
 | Phase | Builds | Done when |
 |---|---|---|

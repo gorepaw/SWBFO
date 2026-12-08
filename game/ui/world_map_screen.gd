@@ -12,6 +12,8 @@
 #   map.player_position = ...; map.player_yaw = ...; map.waypoint = {position, name}
 #   map.planet = {texture, left_x, top_z, right_x, bottom_z}   # the radar's minimap
 #   map.towns = [{name, position}]   # the planet's towns, named on the map zoomed out
+#   map.cities = [{name, position, radius, rank, registered}]   # players' cities (H8g): their
+#                                    # limits ringed; a registered one's named
 #   map.open_map()
 extends "res://ui/bf2_screen.gd"
 
@@ -27,6 +29,7 @@ const QUEST := Color(1.0, 0.8, 0.35)
 const CRAFT := Color(0.75, 0.5, 1.0)
 const TERMINAL := Color(0.55, 0.85, 1.0)
 const BATTLE := Color(1.0, 0.45, 0.4)
+const CITY := Color(0.45, 0.85, 1.0)  # a player city's limits (H8g)
 const KINDS := [["battle", "Battle Terminals"], ["quest", "Quests"], ["shop", "Shops"], ["craft", "Crafting"],
 		["service", "Services"], ["terminal", "Terminals"]]
 # How far from you the list reaches (the slider by Close): its stops, in
@@ -43,6 +46,7 @@ var player_yaw := 0.0
 var waypoint := {}
 var planet := {}
 var towns: Array = []
+var cities: Array = []
 
 var _zoom := 0
 var _list_scroll := 0      # the list's first line shown (it scrolls with the wheel)
@@ -169,6 +173,20 @@ func _paint() -> void:
 		text("gamefont_small", "Surveying...", map_rect.get_center() - Vector2(0, 8) * u, "Center", DIM)
 	draw_rect(map_rect, Color(0.55, 0.62, 0.75, 0.6), false, maxf(1.0, u))
 
+	# Players' cities (H8g): every one's limits ringed; a registered one's
+	# name as a town's, zoomed out.
+	var per_meter := map_rect.size.x / float(view["extent"])
+	for city: Dictionary in cities:
+		var at := _to_map(city["position"], view, map_rect)
+		var r := float(city.get("radius", 0.0)) * per_meter
+		if not map_rect.grow(r).has_point(at):
+			continue
+		var registered := bool(city.get("registered", false))
+		var ring := Color(CITY, 0.85 if registered else 0.45)
+		_clipped_ring(at, maxf(r, 3.0 * u), ring, map_rect)
+		if registered and (planet_view or _zoom >= ZOOMS.size() - 1) and map_rect.grow(-12 * u).has_point(at):
+			_town_label(at, str(city.get("name", "")), planet_view)
+
 	# The towns' names, zoomed out (the planet, or 1.6 km across), under the markers.
 	if planet_view or _zoom >= ZOOMS.size() - 1:
 		for town: Dictionary in towns:
@@ -279,6 +297,18 @@ func _paint() -> void:
 				kind_label = str(kind[1])
 		_tooltip(str(place.get("name", "")), "%s  -  %s" % [kind_label,
 				"%d m" % roundi(meters) if meters < 1000 else "%.1f km" % (meters / 1000.0)], place.get("color", TEXT))
+
+
+# A ring round `at`, drawn only where it's inside `clip` (its points outside skipped).
+func _clipped_ring(at: Vector2, radius: float, color: Color, clip: Rect2) -> void:
+	var steps := 72
+	var last := at + Vector2(radius, 0)
+	for i in range(1, steps + 1):
+		var a := TAU * float(i) / float(steps)
+		var next := at + Vector2(cos(a), sin(a)) * radius
+		if clip.has_point(last) and clip.has_point(next):
+			draw_line(last, next, color, maxf(1.5, 1.5 * u))
+		last = next
 
 
 # A town's name, in white over a dark shadow; on the planet a dot marks it.

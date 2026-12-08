@@ -1034,6 +1034,18 @@ struct StructureEntry {
 
     friend bool operator==(const StructureEntry&, const StructureEntry&) = default;
 };
+// H8g: a city as the planetary map shows it: its name, its hall (the
+// middle of its limits), the limits' radius, its rank (0 founding) and
+// whether it's registered (named on the map, its civic buildings marked).
+struct CityMark {
+    std::string name;
+    Vec3 center;
+    float radius = 0;
+    uint8_t rank = 0;
+    bool registered = false;
+    friend bool operator==(const CityMark&, const CityMark&) = default;
+};
+
 struct StructureSync {
     uint32_t revision = 0;
     std::vector<StructureEntry> structures;  // at most max_structures_synced
@@ -1041,6 +1053,8 @@ struct StructureSync {
     // facility, a shuttleport...), used as a town's are (Welcome::vendors):
     // those whose city supports them, standing. At most max_city_services.
     std::vector<Vendor> services;
+    // H8g: the planet's cities (at most max_city_marks).
+    std::vector<CityMark> cities;
 
     friend bool operator==(const StructureSync&, const StructureSync&) = default;
 };
@@ -1049,6 +1063,7 @@ struct StructureSync {
 // until structures are sent by range.
 inline constexpr size_t max_structures_synced = 1000;
 inline constexpr size_t max_city_services = 255;
+inline constexpr size_t max_city_marks = 64;
 inline constexpr size_t max_structure_name = 24;  // a sign's most characters
 
 // Client -> server: acknowledges StructureSync `revision`.

@@ -242,6 +242,8 @@ public:
     // (percent), locked (its doors shut to us) and doors ([Vector3]: each
     // doorway's middle at its sill, where its terminal answers).
     godot::Array get_structures() const;
+    // H8g: the planet's cities for the map: [{name, position, radius, rank (0 founding), registered}].
+    godot::Array get_cities() const;
     int64_t get_structure_revision() const;
     // A structure type: {id, name, kind, lots, build_seconds, exported,
     // min_x, min_z, max_x, max_z, top} (its ground in its own space, facing

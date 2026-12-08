@@ -1898,6 +1898,16 @@ struct Encoder {
             out.put(v.radius);
             out.put_string(v.detail);
         }
+        const size_t cities = std::min(m.cities.size(), max_city_marks);
+        out.put(uint8_t(cities));
+        for (size_t i = 0; i < cities; ++i) {
+            const CityMark& c = m.cities[i];
+            out.put_string(c.name);
+            put_vec3(out, c.center);
+            out.put(c.radius);
+            out.put(c.rank);
+            out.put(uint8_t(c.registered));
+        }
     }
     void operator()(const StructureAck& m) {
         out.put(uint8_t(Type::structure_ack));
@@ -3197,6 +3207,17 @@ Message decode(std::span<const uint8_t> packet) {
             v.radius = in.get<double>();
             v.detail = in.get_string();
             m.services.push_back(std::move(v));
+        }
+        const size_t cities = in.get<uint8_t>();
+        if (cities > max_city_marks) throw PacketError("too many cities");
+        for (size_t i = 0; i < cities; ++i) {
+            CityMark c;
+            c.name = in.get_string();
+            c.center = get_vec3(in);
+            c.radius = in.get<float>();
+            c.rank = in.get<uint8_t>();
+            c.registered = in.get<uint8_t>() != 0;
+            m.cities.push_back(std::move(c));
         }
         message = std::move(m);
         break;

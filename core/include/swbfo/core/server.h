@@ -814,6 +814,11 @@ private:
         std::vector<ItemInstance> bank_items;  // ids are the bank's own
         uint64_t next_bank_id = 1;
         std::optional<Vec3> bound;      // where their clone is kept (cloning terminals), else the hub's facility
+        // H8g: the city they're within (0 none) and its name, told when it
+        // changes ("Entering ...", "Leaving ..."); not until first looked.
+        uint64_t city_here = 0;
+        std::string city_here_name;
+        bool city_looked = false;
         net::SlotSpin slot_spin;        // their last Lugjack spin (InventorySync)
         double next_slot_spin = 0;      // when they may spin again (slot_spin_interval)
         net::RouletteSpin roulette_spin;  // their last Jubilee Wheel spin (InventorySync)
@@ -1715,6 +1720,9 @@ private:
     std::vector<net::Vendor> vendors_;
     size_t town_vendors_ = 0;  // vendors_' first: the towns' (Welcome's); then civic_services_
     std::vector<net::Vendor> civic_services_;
+    std::vector<net::CityMark> city_marks_;  // H8g: the planet's cities, for the map (sent with the structures)
+    // H8g: each second, tells a player crossing a city's limits.
+    void update_city_crossings();
     std::vector<std::pair<std::string, Vec3>> civic_venues_;  // cities' cantinas and theaters (gigs)
     const QuestBook* quest_book_ = nullptr;
     std::string space_standing_group_;

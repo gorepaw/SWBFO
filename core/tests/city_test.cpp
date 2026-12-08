@@ -37,6 +37,10 @@
 // after the cooldown (given up any time); its upkeep comes from the
 // treasury; it works within the limits only; a new mayor without the perk
 // loses it at the hour's check.
+//
+// H8g (test_politics too): the planet's cities ride with the structures
+// (name, middle, limits, rank, registered) for the map; a player crossing
+// a city's limits is told "Leaving ..." and "Entering ..., an Outpost".
 
 #include <algorithm>
 #include <cmath>
@@ -268,6 +272,7 @@ void test_wire() {
     sync.structures = {{4, "civic_bank_tatooine", {1, 2, 3}, 1, "Mara", "", 1, 0, 100, false, 0}};
     sync.services = {{"Dune Sea Haven Bank", "bank", {1, 2, 3}, 11.5, ""},
                      {"Dune Sea Haven Shuttleport", "travel", {4, 5, 6}, 20, "Dune Sea Haven"}};
+    sync.cities = {{"Dune Sea Haven", {1, 2, 3}, 150, 1, true}, {"Lake Retreat", {-4, 0, 9}, 450, 0, false}};
     CHECK(std::get<net::StructureSync>(net::decode(net::encode(sync))) == sync);
     net::StructureRequest q;
     q.structure = 9;
@@ -1289,6 +1294,19 @@ void test_politics() {
     clock += 11;
     run(1.5);
     CHECK(server.civic_services().size() == 1);
+
+    // H8g: the city on the map; "Leaving" and "Entering" at its limits.
+    {
+        const auto& marks = p.structures().cities;
+        CHECK(marks.size() == 1 && marks[0].name == "Dune Sea Haven" && marks[0].rank == 1 && !marks[0].registered &&
+              marks[0].radius == float(rules->radius(1)) && std::abs(marks[0].center.z - 400) < 1);
+        move_to(p, {-400, 5, 1400});
+        run(1.2);
+        CHECK(p.player_status().notice.find("Leaving Dune Sea Haven") != std::string::npos);
+        move_to(p, {-400, 5, 420});
+        run(1.2);
+        CHECK(p.player_status().notice.find("Entering Dune Sea Haven, an Outpost") != std::string::npos);
+    }
 
     // Standing: Ann (a Politician); not Bo, Pell (no citizen) or the mayor.
     net::StructureReply r = ask(bo, A::city_stand, hall, "", 1);
