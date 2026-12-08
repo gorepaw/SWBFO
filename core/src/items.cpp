@@ -1226,8 +1226,8 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
                 throw std::runtime_error(where + " (" + def.id + "): decor is a container or a station, not both");
             }
             def.decor_terminal = s.get("Terminal").value_or("");
-            if (!def.decor_terminal.empty() && def.decor_terminal != "network") {
-                throw std::runtime_error(where + " (" + def.id + "): Terminal is network");
+            if (!def.decor_terminal.empty() && def.decor_terminal != "network" && def.decor_terminal != "vendor") {
+                throw std::runtime_error(where + " (" + def.id + "): Terminal is network or vendor");
             }
         }
         // What drops from foes: an instrument, or a boss's jewelry.

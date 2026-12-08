@@ -524,6 +524,12 @@ public:
     // included): structure terminals reach structures on all of them.
     // Unset: only this one.
     std::function<std::vector<GameServer*>()> galaxy_servers;
+    // Vendors (docs/HOUSING.md, Part 7, H9; server_vendors.cpp): the stock of
+    // this planet's selling vendors whose name, seller or vendor's name
+    // matches `query` (listing_matches), as bazaar listings with their
+    // vendor's place; and the vendors a character has out here.
+    std::vector<BazaarListing> vendor_listings(std::string_view query) const;
+    int vendors_owned(uint64_t character) const;
     // Puts resources into a character's Material Vault if they're on this
     // planet (true), as anything else that fills it does.
     bool give_materials_here(uint64_t character, const std::vector<MaterialStack>& materials);
@@ -777,6 +783,7 @@ private:
         // The last DecorReply and ContainerSync, sent again for a repeated serial.
         std::optional<net::DecorReply> decor_reply;
         std::optional<net::ContainerSync> container_reply;
+        std::optional<net::VendorSync> vendor_reply;  // (H9) likewise
         double resources_asked = -1.0;  // its last ResourceRequest answered (server time)
         std::shared_ptr<BotSeat> seat;      // its seat, once it sat down (bot_seats)
         uint32_t seat_serial = 0;           // the seat's input_serial as of the last tick
@@ -1629,6 +1636,7 @@ private:
     std::map<uint64_t, StructureDecor> decor_;
     bool decor_dirty_ = false;  // a rev went up: everyone's StructureSync at the next update
     uint64_t next_structure_item_ = 1;  // with no store
+    int64_t vendors_accrued_at_ = 0;    // H9: vendors' maintenance drawn up to then (0: from the first pass)
     void load_decor();
     // Resource spawns (server_resources.cpp): this planet's now (the
     // registry's), when the soonest ends, and a revision for clients.
@@ -1649,6 +1657,17 @@ private:
     void handle_decor_request(Client& client, const net::DecorRequest& request);
     void handle_decor_edit(Client& client, const net::DecorEdit& edit);
     void handle_container_request(Client& client, const net::ContainerRequest& request);
+    // H9 (server_vendors.cpp): a vendor's stock, bought, stocked, its pool
+    // paid; whether a piece is a vendor; its name ("Lyra's Vendor", or its
+    // own); its hourly maintenance from its pool (the structures' hourly pass).
+    void handle_vendor_request(Client& client, const net::VendorRequest& request);
+    bool is_vendor(const StructureItem& piece) const;
+    std::string vendor_name(const StructureItem& vendor) const;
+    std::string character_name(uint64_t character) const;
+    void accrue_vendors(int64_t now);
+    // A vendor and its stock back to the vendor's owner (wherever they are),
+    // its pool with them; false if they couldn't be (left where they were).
+    bool return_vendor(StructureDecor& decor, uint64_t vendor);
     // Whether a client may decorate a structure (an admin of it, standing or
     // not condemned); why not through `why`.
     bool may_decorate(const Client& client, const PlacedStructure& structure, std::string* why) const;

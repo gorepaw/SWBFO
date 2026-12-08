@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 108;
+inline constexpr uint16_t protocol_version = 109;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -1151,6 +1151,9 @@ struct StructureRequest {
         city_permit_remove = 37,  // its mayor or militia: `text` no longer
         // H8f, at a city hall:
         city_specialize = 38,     // its mayor: specialization `text` (an id; "" none)
+        // H9, its Vendor list (owner and admins): `text` may put a vendor in it.
+        vendor_add = 39,
+        vendor_remove = 40,
     };
     uint64_t structure = 0;
     uint8_t action = info;
@@ -1197,6 +1200,7 @@ struct StructureDetail {
     };
     std::vector<Hopper> hopper;      // at most max_hopper_entries
     std::vector<std::string> hoppers;  // its Hopper list (managers only)
+    std::vector<std::string> vendors;  // H9: its Vendor list (managers only)
     // Its owner's grid on its planet, an hour: what their generators make
     // and what their harvesters draw from it.
     float grid_supply = 0, grid_demand = 0;
@@ -1435,6 +1439,50 @@ struct ContainerSync {
 };
 inline constexpr size_t max_container_items = 500;  // ItemDef::decor_container's most
 
+// Client -> server: a Merchant's vendor placed in a structure (docs/HOUSING.md,
+// Part 7, H9). Anyone: a look at its stock (open), or a stocked item bought
+// (`item` the stock's id, at its price and the city's sales tax there). Its
+// owner: an inventory item stocked (`item`, `amount` its price), a stocked
+// one taken back (`item`), credits paid into its maintenance pool
+// (`amount`), or a name for it (`text`, "" its own). Answered with
+// VendorSync, the same serial.
+struct VendorRequest {
+    enum Action : uint8_t { open = 0, stock = 1, unstock = 2, buy = 3, pay = 4, rename = 5 };
+    uint16_t serial = 0;
+    uint64_t structure = 0;
+    uint64_t piece = 0;
+    uint8_t action = open;
+    uint64_t item = 0;
+    int64_t amount = 0;
+    std::string text;
+
+    friend bool operator==(const VendorRequest&, const VendorRequest&) = default;
+};
+struct VendorSync {
+    uint16_t serial = 0;
+    uint64_t structure = 0;
+    uint64_t piece = 0;
+    bool ok = false;
+    std::string message;
+    std::string name;        // "Lyra's Vendor", or the name its owner gave it
+    std::string owner;
+    bool mine = false;       // the asker owns it
+    bool selling = false;    // its pool isn't empty
+    uint8_t sales_tax = 0;   // percent: the city's it stands in
+    int32_t pool = 0;        // credits (its owner's view; 0 for others)
+    float upkeep = 0;        // credits an hour
+    uint16_t capacity = 0;
+    struct Stock {
+        ItemInstance item;   // its id the stock's
+        int64_t price = 0;
+        friend bool operator==(const Stock&, const Stock&) = default;
+    };
+    std::vector<Stock> stock;
+
+    friend bool operator==(const VendorSync&, const VendorSync&) = default;
+};
+inline constexpr size_t max_vendor_stock = 100;
+
 // Resources (docs/HOUSING.md, Part 3, H4). Client -> server every 10 s, and
 // sooner while its vault or presets name resources it hasn't been told of:
 // the planet's spawns when `active_rev` isn't the server's, and the named
@@ -1487,7 +1535,8 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              SabaccAck, BugReportSend, CareerSync, CareerAck,
                              StructureSync, StructureAck, StructurePlaceRequest, StructurePlaceReply,
                              StructureRequest, StructureReply, DecorRequest, DecorSync, DecorEdit, DecorReply,
-                             ContainerRequest, ContainerSync, ResourceRequest, ResourceReply, TargetRequest>;
+                             ContainerRequest, ContainerSync, ResourceRequest, ResourceReply, TargetRequest,
+                             VendorRequest, VendorSync>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

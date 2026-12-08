@@ -216,6 +216,8 @@ struct PlacedStructure {
     // besides its owner and admins may collect from it).
     InstallationState installation;
     std::vector<std::string> hoppers;
+    // Its Vendor list (H9): who besides its owner and admins may put a vendor in it.
+    std::vector<std::string> vendors;
     // A factory's (H7): its run, and its output hopper. (Its input hopper
     // is installation.hopper; installation.running and harvested_at too.)
     FactoryRun factory;
@@ -323,6 +325,17 @@ int decor_limit(const StructureType& type, int grade);
 int decor_limit(const StructureType& type, const PlacedStructure& s);
 // A storage container's capacity (its item's Container) at its grade, the same way.
 int container_capacity(int container, int grade);
+// Vendors (docs/HOUSING.md, Part 7, H9; proposals to tune with
+// swbfo_balance). A vendor holds vendor_stock items at Standard grade (by
+// grade as a container); its maintenance, vendor_upkeep credits an hour, is
+// drawn from its own pool, and a vendor whose pool is empty doesn't sell
+// (its stock waits). Anyone may have vendor_count vendors out: one, and one
+// more at Merchant levels 25, 50, 75 and 100.
+inline constexpr int vendor_stock = 25;
+inline constexpr double vendor_upkeep = 4;
+inline constexpr double max_vendor_pool = 100'000;
+int vendor_count(int merchant_level);
+int vendor_capacity(int grade);
 // A private crafting station's grade (H6): what crafting at it adds to the
 // crafter's grade odds (as a perk's `grade`): Flawed -0.05, Standard 0,
 // Fine +0.05, Exceptional (and Legendary) +0.1. A town's stations are Standard.
@@ -341,11 +354,17 @@ std::optional<double> decor_floor(const StructureType& type, Vec3 local);
 struct StructureItem {
     uint64_t id = 0;          // PersistentId: the store's (never reused)
     uint64_t structure = 0;   // PlacedStructure::id
-    uint64_t container = 0;   // 0: placed in a room; else the placed container piece it's kept in
+    uint64_t container = 0;   // 0: placed in a room; else the placed container (or vendor) piece it's kept in
     ItemInstance item;        // what it is (its id and owner_id unused)
     int cell = 0;             // its room's cell (placed)
     Vec3 position;            // the structure's own space (placed)
     double yaw = 0, pitch = 0, roll = 0;  // radians (placed)
+    // A vendor's (H9, Part 7): whose it is (a character; 0 the structure
+    // owner's, as all other decor), on the vendor and its stock both; a
+    // stocked item's price (credits); the vendor's maintenance pool.
+    uint64_t owner = 0;
+    int64_t price = 0;
+    double pool = 0;
 
     friend bool operator==(const StructureItem&, const StructureItem&) = default;
 };

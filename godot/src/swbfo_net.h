@@ -305,6 +305,16 @@ public:
     // quantity, custom_name}]}, or {}.
     int64_t container_request(int64_t structure, int64_t piece, int64_t action, int64_t item);
     godot::Dictionary take_container_sync();
+    // A vendor (net::VendorRequest, H9: `action` 0 open, 1 stock an
+    // inventory `item` at `amount` credits, 2 take a stocked `item` back,
+    // 3 buy a stocked `item`, 4 pay `amount` into its pool, 5 name it
+    // `text`). Returns the serial; take_vendor_sync gives the newest answer
+    // once: {serial, structure, piece, ok, message, name, owner, mine,
+    // selling, sales_tax, pool, upkeep, capacity, stock: [{id, def_id,
+    // grade, mark, quantity, custom_name, color_json, price}]}, or {}.
+    int64_t vendor_request(int64_t structure, int64_t piece, int64_t action, int64_t item, int64_t amount,
+                           const godot::String& text);
+    godot::Dictionary take_vendor_sync();
     // Their flattened ground, for SwbfoTerrain.set_patches: [{x, z, yaw,
     // min_x, min_z, max_x, max_z, feather, feather_kind, height}].
     godot::Array get_terrain_patches() const;

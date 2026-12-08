@@ -218,11 +218,12 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     }
     if (d.kind == core::ItemKind::decor) {
         // Decor (docs/HOUSING.md, Part 2): its look (game/imported_assets/
-        // decor/<id>.objects.json), and a container's capacity or a
-        // station's kind.
+        // decor/<id>.objects.json), and a container's capacity, a
+        // station's kind or a terminal's ("network", or "vendor": H9).
         out["template"] = godot::String::utf8(d.swg_template.c_str());
         out["container"] = int64_t(d.decor_container);
         out["station"] = godot::String::utf8(d.decor_station.c_str());
+        out["terminal"] = godot::String::utf8(d.decor_terminal.c_str());
     }
     if (d.kind == core::ItemKind::instrument) {
         // An instrument: the clip it's played with, whether it stands on the

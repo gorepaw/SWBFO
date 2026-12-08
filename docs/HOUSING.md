@@ -1,6 +1,6 @@
 # Housing, Extractors & Player Cities
 
-**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8: H8a and H8b done and released (2026.12.7.3); H8c to H8g done, not yet released (H8 complete but for Improved Job Market, which waits for city mission terminals); H9 next; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
+**Status: being built (2026-12-07): H0 to H7 done and released (2026.12.7.2); H8: H8a and H8b done and released (2026.12.7.3); H8c to H8g done, not yet released (H8 complete but for Improved Job Market, which waits for city mission terminals); H9 done, not yet released; see [Phases](#phases).** This is the Architect overhaul: player structures on the planets (houses, harvesters, generators, factories), decorating them, the shifting resource spawns that make harvesters worth owning, and player cities with the Politician. It builds on [Design](DESIGN.md) (Housing and cities), [Roadmap](ROADMAP.md) Stage 14, [Professions](PROFESSIONS.md), [Perks](PERKS.md) and [Crafting](CRAFTING.md).
 
 Every Galaxies fact quoted here comes from the baseline files (manifest paths, `string/en/*.stf`, `datatables/*`) or is marked with its source. Anything marked **proposal** is a number or rule of ours; the user approved them all on 2026-12-06 as starting values, to be tuned in play and with `swbfo_balance`.
 
@@ -433,6 +433,7 @@ Non-combat; a licence at 1 (found a city, run for mayor, manage one); **no butto
 - A **vendor** is a placeable (a terminal or an NPC, as Galaxies had) in a house, merchant tent or city building where you're on the Vendor list. A Merchant has more vendors with level (**proposal**: 1, plus one at 25, 50, 75 and 100).
 - Its listings show in the **bazaar's search** with the vendor's place and a waypoint ("Enable Vendor Search", `player_structure.stf`). Buying happens at the vendor, which is the reason to visit shops and cities. Sales tax applies inside a city.
 - Vendors have a small maintenance of their own.
+- As built (H9): a terminal for now (Galaxies' standard vendor terminal); NPC vendors are later. Anyone may put out one vendor (Merchant has no licence, so everyone is at least level 1); Merchant levels 25, 50, 75 and 100 add one each.
 
 ---
 
@@ -904,6 +905,36 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - `city_test`: the wire; in `test_politics`, the mark (name, rank, limits, unregistered), and Pell walking out ("Leaving") and back ("Entering ..., an Outpost").
     - `world_map_cities_test.gd` (new): the hub's lists (no city as a town, an unregistered city's bank unmarked, a registered one's marked) and the map painted with both cities (`<prefix>_map.png`).
   - **Left for later:** the radar doesn't ring cities.
+- **H9 done: vendors** (Part 7; the numbers are proposals, to tune with `swbfo_balance`).
+  - **The item:** `decor_vendor_terminal`, a Vendor Terminal (`Terminal = vendor` in `placeables.ini`; Galaxies' `shared_vendor_terminal_standard.iff`, exported as the bazaar kiosk). Architects make it from level 20 (blueprints at Mos Eisley, Theed and Coronet, Neutral, 2,000 Cr). Those towns' quartermasters sell it for 5,000 Cr until then.
+  - **Putting one out:**
+    - A structure's owner, admins and its new **Vendor list** (`StructureRequest` 39 and 40, a building's Vendors tab on its terminal) put vendors in it. It counts against the decor limit.
+    - A vendor is its placer's (`StructureItem::owner`). Anyone may have `vendor_count(merchant level)` out across every planet: 1, plus one at 25, 50, 75 and 100.
+    - Its owner moves it and picks it up. The structure's owner and admins may pick up anyone's vendor: it, its stock and its pool go back to the vendor's owner wherever they are (credits at the next login if they aren't here). The same happens when the structure packs up.
+  - **Its stock:**
+    - It's kept as the structure's items inside the vendor (as a container's), each with its price, so it stays with the structure. It isn't in the bazaar's own saved listings.
+    - It holds 25 items at Standard grade, by grade as a container.
+    - Its owner stocks anything they carry that isn't a quest item, the rescue beacon or in a loadout, at a price (at most the bazaar's), and takes it back.
+  - **Buying** happens at the vendor (`VendorRequest`/`VendorSync`, within 4 m; not for anyone on its structure's Ban list):
+    - The buyer pays the price plus the city's sales tax where the vendor stands, and the tax goes to the city's treasury.
+    - The price goes to the seller with no bazaar fee: straight away if they're on its planet, else at their next login ("from your vendors' sales").
+    - The seller earns Merchant XP as for a bazaar sale, and the sale counts in the bazaar's price history.
+  - **Maintenance:** 4 Cr an hour from the vendor's own pool (at most 100,000 Cr), which its owner pays into at the vendor. It's drawn in the structures' hourly sweep (none while the server is down, nor in the first sweep after a start). A vendor whose pool is empty is closed: its stock waits, it isn't found in the bazaar's search, and nothing is sold.
+  - **Its name:** "<owner>'s Vendor", or a name its owner gives it (40 letters). The decor sent round carries it.
+  - **The bazaar's search:** every planet's open vendors' stock that matches (the item, the vendor's name, the seller), among the listings with its place: "Lyra's Vendor, Dune Sea Haven, Tatooine" (its city, or its structure's name). Its button sets a waypoint there (on another planet: "Off-world"). The waypoint shows on the HUD and the map while no quest is tracked, and clears within 4 m.
+  - **Client:**
+    - The vendor's screen (`vendor_stall_screen.gd`, "Press E to shop at ..."): its stock at prices with the tax added, Buy; for its owner, Take back, stocking what they carry at a price, paying its pool, and naming it.
+    - `SwbfoClient.vendor_request`/`take_vendor_sync`; the catalog's decor carries `terminal`; listings carry `vendor`, `place`, `position` and `other_planet`.
+  - **Store:** `structure_items` gains `owner`, `price` and `pool` (added where they aren't yet); `structure_permissions` gains the `vendor` list.
+  - **Protocol:** 109 (from 108): `VendorRequest`, `VendorSync`, a listing's vendor fields, `StructureDetail::vendors`.
+  - **Tests:**
+    - `vendor_test` (new): counts and capacity; the fields in both stores; the wire; and through a server:
+      - Ann's own vendor, and no second; Lyra refused until she's on the Vendor list, then her two (level 30) and no third.
+      - Stocking; closed while unpaid; paid; found by the bazaar's search with its place and position, not by another search.
+      - Ann buys (her credits down, Lyra's up); renamed; maintenance drawn hourly; saved; Ann picks up Lyra's vendor (its pool back with Lyra); the house packs up (the other back with Lyra).
+    - `vendor_stall_test.gd` (new): the hub finds the vendor in reach; the screen for a buyer and its owner; the bazaar row's waypoint (`<prefix>_buyer.png`, `_owner.png`, `_bazaar.png`).
+  - **Not tested end to end:** the sales tax at a vendor (it's the gear vendors' `sales_tax_on`, tested in H8c).
+  - **Left for later:** NPC vendors and the other Galaxies terminal looks; vendors stocked from a factory's output (Part 4); the bazaar's own saved listings are still one per process, last planet's save wins (as before H9).
 
 | Phase | Builds | Done when |
 |---|---|---|

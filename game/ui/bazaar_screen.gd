@@ -2,9 +2,12 @@
 # II's frame. Left: everyone's listings, searched, cheapest first, with price
 # trends for a Merchant with Market Analytics. Right: your listings, and what
 # you carry to list at a price (a Merchant's shop slots and fees apply).
+# Players' vendors' stock (H9) shows among the listings with the vendor's
+# place: it's bought at the vendor, so its button sets a waypoint there.
 extends "res://ui/bf2_screen.gd"
 
 signal request(action: int, id: String, target: int, position: Vector3, amount: int, item_id: int, text: String)
+signal waypoint(position: Vector3, name: String)
 signal closed
 
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
@@ -143,6 +146,9 @@ func _paint() -> void:
 				"  (" + lgrade + ")" if lgrade != "" else ""],
 				Vector2(rect.position.x + 8 * u, rect.position.y + 3 * u), "Left", ItemGrade.color(ldef, l))
 		var who := str(l.get("shop", "")) if str(l.get("shop", "")) != "" else str(l.get("seller", ""))
+		var at_vendor := int(l.get("vendor", 0)) != 0
+		if at_vendor:
+			who = "At " + str(l.get("place", who))
 		var trend := ""
 		if prices.has(str(l["def_id"])):
 			var p: Dictionary = prices[str(l["def_id"])]
@@ -150,8 +156,15 @@ func _paint() -> void:
 					if int(p["count"]) > 0 else "  ·  no sales yet"
 		text("gamefont_tiny", who + trend, Vector2(rect.position.x + 8 * u, rect.position.y + 20 * u), "Left", DIM, 0.85)
 		var affordable := credits >= int(l["price"])
-		button(Rect2(rect.end.x - 120 * u, rect.position.y + 5 * u, 114 * u, 26 * u), "%d Cr" % int(l["price"]),
-				"buy:%d" % int(l["id"]), false, false, affordable)
+		if at_vendor:
+			# Bought there: its price, and a waypoint to it (this planet's).
+			text("gamefont_tiny", "%d Cr" % int(l["price"]), Vector2(rect.end.x - 126 * u, rect.position.y + 3 * u), "Right", TEXT)
+			var here := not bool(l.get("other_planet", false))
+			button(Rect2(rect.end.x - 120 * u, rect.position.y + 5 * u, 114 * u, 26 * u), "Waypoint" if here else "Off-world",
+					"way:%d" % int(l["id"]), false, false, here)
+		else:
+			button(Rect2(rect.end.x - 120 * u, rect.position.y + 5 * u, 114 * u, 26 * u), "%d Cr" % int(l["price"]),
+					"buy:%d" % int(l["id"]), false, false, affordable)
 	scrollbar(Rect2(lx + half + 5 * u, y, 8 * u, ROWS * 38 * u - 2 * u), "_scroll", ROWS, listings.size())
 	# Your listings and what you carry.
 	var ry := box.position.y + 80 * u
@@ -206,6 +219,12 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_browse()
 	elif id.begins_with("buy:"):
 		request.emit(BUY, "", 0, Vector3.ZERO, int(id.substr(4)), 0, "")
+	elif id.begins_with("way:"):
+		for l: Dictionary in spec.get("bazaar", []):
+			if int(l.get("vendor", 0)) != 0 and int(l["id"]) == int(id.substr(4)):
+				var place := str(l.get("place", "Vendor"))
+				waypoint.emit(l["position"], place)
+				feedback = "Waypoint set: %s" % place
 	elif id.begins_with("cancel:"):
 		request.emit(CANCEL, "", 0, Vector3.ZERO, int(id.substr(7)), 0, "")
 	elif id.begins_with("pick:"):

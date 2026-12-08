@@ -191,6 +191,16 @@ uint16_t GameClient::container_request(uint64_t structure, uint64_t piece, uint8
 
 std::optional<net::ContainerSync> GameClient::take_container_sync() { return std::exchange(container_sync_, {}); }
 
+uint16_t GameClient::vendor_request(net::VendorRequest request) {
+    if (status_ != Status::connected) return 0;
+    if (++vendor_serial_ == 0) ++vendor_serial_;
+    request.serial = vendor_serial_;
+    link_.send(config_.server, net::encode(request));
+    return vendor_serial_;
+}
+
+std::optional<net::VendorSync> GameClient::take_vendor_sync() { return std::exchange(vendor_sync_, {}); }
+
 void GameClient::request_decor(double now) {
     // Structures gone: their decor forgotten.
     for (auto it = decor_.begin(); it != decor_.end();) {
@@ -734,6 +744,10 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
     }
     if (auto* sync = std::get_if<net::ContainerSync>(&message)) {
         if (sync->serial == container_serial_) container_sync_ = std::move(*sync);
+        return;
+    }
+    if (auto* sync = std::get_if<net::VendorSync>(&message)) {
+        if (sync->serial == vendor_serial_) vendor_sync_ = std::move(*sync);
         return;
     }
     if (const auto* sync = std::get_if<net::StructureSync>(&message)) {

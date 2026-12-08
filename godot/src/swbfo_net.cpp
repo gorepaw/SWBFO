@@ -1027,6 +1027,7 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
         }
         e["hopper"] = hopper;
         e["hoppers"] = names(s.hoppers);
+        e["vendors"] = names(s.vendors);
         e["grid_supply"] = double(s.grid_supply);
         e["grid_demand"] = double(s.grid_demand);
         godot::Array choices;
@@ -1334,6 +1335,54 @@ godot::Dictionary SwbfoClient::take_container_sync() {
     return d;
 }
 
+int64_t SwbfoClient::vendor_request(int64_t structure, int64_t piece, int64_t action, int64_t item, int64_t amount,
+                                    const godot::String& text) {
+    if (!client()) return 0;
+    core::net::VendorRequest r;
+    r.structure = uint64_t(structure);
+    r.piece = uint64_t(piece);
+    r.action = uint8_t(std::clamp<int64_t>(action, 0, 255));
+    r.item = uint64_t(item);
+    r.amount = amount;
+    r.text = text.utf8().get_data();
+    return client()->vendor_request(std::move(r));
+}
+
+godot::Dictionary SwbfoClient::take_vendor_sync() {
+    godot::Dictionary d;
+    if (!client()) return d;
+    const auto sync = client()->take_vendor_sync();
+    if (!sync) return d;
+    d["serial"] = int64_t(sync->serial);
+    d["structure"] = int64_t(sync->structure);
+    d["piece"] = int64_t(sync->piece);
+    d["ok"] = sync->ok;
+    d["message"] = godot::String::utf8(sync->message.c_str());
+    d["name"] = godot::String::utf8(sync->name.c_str());
+    d["owner"] = godot::String::utf8(sync->owner.c_str());
+    d["mine"] = sync->mine;
+    d["selling"] = sync->selling;
+    d["sales_tax"] = int64_t(sync->sales_tax);
+    d["pool"] = int64_t(sync->pool);
+    d["upkeep"] = double(sync->upkeep);
+    d["capacity"] = int64_t(sync->capacity);
+    godot::Array stock;
+    for (const core::net::VendorSync::Stock& s : sync->stock) {
+        godot::Dictionary e;
+        e["id"] = int64_t(s.item.id);
+        e["def_id"] = godot::String::utf8(s.item.def_id.c_str());
+        e["grade"] = int64_t(s.item.grade);
+        e["mark"] = int64_t(s.item.mark);
+        e["quantity"] = int64_t(s.item.quantity);
+        e["custom_name"] = godot::String::utf8(s.item.custom_name.c_str());
+        e["color_json"] = godot::String::utf8(s.item.color_json.c_str());
+        e["price"] = int64_t(s.price);
+        stock.append(e);
+    }
+    d["stock"] = stock;
+    return d;
+}
+
 godot::Array SwbfoClient::get_terrain_patches() const {
     godot::Array out;
     for (const core::TerrainPatch& p : ground_.patches()) {
@@ -1614,6 +1663,11 @@ godot::Dictionary listing_dictionary(const core::BazaarListing& l) {
     d["color_json"] = godot::String::utf8(l.item.color_json.c_str());
     d["price"] = int64_t(l.price);
     d["listed_at"] = int64_t(l.listed_at);
+    // A vendor's stock (H9): bought at the vendor, found by its place.
+    d["vendor"] = int64_t(l.vendor);
+    d["place"] = godot::String::utf8(l.place.c_str());
+    d["position"] = godot::Vector3(l.position.x, l.position.y, l.position.z);
+    d["other_planet"] = l.other_planet;
     return d;
 }
 
@@ -3144,6 +3198,9 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("container_request", "structure", "piece", "action", "item"),
                          &SwbfoClient::container_request);
     ClassDB::bind_method(D_METHOD("take_container_sync"), &SwbfoClient::take_container_sync);
+    ClassDB::bind_method(D_METHOD("vendor_request", "structure", "piece", "action", "item", "amount", "text"),
+                         &SwbfoClient::vendor_request);
+    ClassDB::bind_method(D_METHOD("take_vendor_sync"), &SwbfoClient::take_vendor_sync);
     ClassDB::bind_method(D_METHOD("get_terrain_patches"), &SwbfoClient::get_terrain_patches);
     ClassDB::bind_method(D_METHOD("get_bank"), &SwbfoClient::get_bank);
     ClassDB::bind_method(D_METHOD("service", "action", "id", "amount", "item_id"), &SwbfoClient::service);

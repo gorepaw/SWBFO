@@ -37,6 +37,7 @@ const CURVE_PER_LEVEL := 15
 
 signal screen_opened
 signal screen_closed
+signal waypoint_requested(position: Vector3, name: String)  # a vendor found through the bazaar (H9)
 
 const BLINDED := 1 << 8  # effect_flag::blinded
 var _blind: ColorRect
@@ -84,6 +85,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Re
 	_bazaar = BazaarScreen.new(art)
 	_bazaar.visible = false
 	_bazaar.request.connect(_on_request)
+	_bazaar.waypoint.connect(func(at: Vector3, name: String) -> void: waypoint_requested.emit(at, name))
 	_bazaar.closed.connect(close_screens)
 	layer.add_child(_bazaar)
 

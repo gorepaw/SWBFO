@@ -3387,6 +3387,17 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         for (const BazaarListing& l : store_listings) {
             if (listing_matches(l, item_name(l.item), spec.bazaar_query)) spec.bazaar_view.push_back(l);
         }
+        // Vendors' stock (H9), every planet's: found here, bought at the vendor.
+        if (galaxy_servers) {
+            for (const GameServer* g : galaxy_servers()) {
+                for (BazaarListing& l : g->vendor_listings(spec.bazaar_query)) {
+                    l.other_planet = g != this;
+                    spec.bazaar_view.push_back(std::move(l));
+                }
+            }
+        } else {
+            for (BazaarListing& l : vendor_listings(spec.bazaar_query)) spec.bazaar_view.push_back(std::move(l));
+        }
         // Cheapest first; at a price, a player's before the store's.
         std::stable_sort(spec.bazaar_view.begin(), spec.bazaar_view.end(),
                          [](const BazaarListing& a, const BazaarListing& b) { return a.price < b.price; });

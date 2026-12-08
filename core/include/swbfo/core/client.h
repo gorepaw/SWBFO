@@ -260,6 +260,9 @@ public:
     // A storage container (ContainerRequest), likewise.
     uint16_t container_request(uint64_t structure, uint64_t piece, uint8_t action, uint64_t item = 0);
     std::optional<net::ContainerSync> take_container_sync();
+    // A vendor (VendorRequest, H9), likewise.
+    uint16_t vendor_request(net::VendorRequest request);
+    std::optional<net::VendorSync> take_vendor_sync();
     // Stage 12: our kit, effects, datapad and bazaar page
     // (SpecialistSync), what specialists have put in the field (each
     // snapshot's), and asking to do something with them.
@@ -438,6 +441,8 @@ private:
     std::optional<net::DecorReply> decor_reply_;
     uint16_t container_serial_ = 0;
     std::optional<net::ContainerSync> container_sync_;
+    uint16_t vendor_serial_ = 0;
+    std::optional<net::VendorSync> vendor_sync_;
     // Asks for the decor of structures in range that we haven't, or whose rev moved.
     void request_decor(double now);
     std::vector<ResourceDef> planet_resources_;

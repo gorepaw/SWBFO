@@ -66,6 +66,8 @@ enum class Type : uint8_t {
     resource_request,
     resource_reply,
     target_request,
+    vendor_request,
+    vendor_sync,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -991,6 +993,10 @@ void put_listing(ByteWriter& out, const BazaarListing& l) {
     out.put_long_string(l.item.color_json);
     out.put(l.price);
     out.put(l.listed_at);
+    out.put(l.vendor);
+    out.put_string(l.place);
+    put_vec3(out, l.position);
+    out.put(uint8_t(l.other_planet));
 }
 
 BazaarListing get_listing(ByteReader& in) {
@@ -1008,6 +1014,10 @@ BazaarListing get_listing(ByteReader& in) {
     l.item.color_json = in.get_long_string();
     l.price = in.get<int64_t>();
     l.listed_at = in.get<int64_t>();
+    l.vendor = in.get<uint64_t>();
+    l.place = in.get_string();
+    l.position = get_vec3(in);
+    l.other_planet = in.get<uint8_t>() != 0;
     return l;
 }
 
@@ -1984,6 +1994,7 @@ struct Encoder {
                 out.put(d.hopper[k].amount);
             }
             names(d.hoppers);
+            names(d.vendors);
             out.put(d.grid_supply);
             out.put(d.grid_demand);
             const size_t choices = std::min({d.choices.size(), d.choice_concentration.size(), max_structure_choices});
@@ -2181,6 +2192,44 @@ struct Encoder {
             out.put(uint16_t(std::clamp(inst.quantity, 1, 65535)));
             out.put_string(inst.custom_name);
             out.put_string(inst.color_json);
+        }
+    }
+    void operator()(const VendorRequest& m) {
+        out.put(uint8_t(Type::vendor_request));
+        out.put(m.serial);
+        out.put(m.structure);
+        out.put(m.piece);
+        out.put(m.action);
+        out.put(m.item);
+        out.put(m.amount);
+        out.put_string(m.text);
+    }
+    void operator()(const VendorSync& m) {
+        out.put(uint8_t(Type::vendor_sync));
+        out.put(m.serial);
+        out.put(m.structure);
+        out.put(m.piece);
+        out.put(uint8_t(m.ok));
+        out.put_string(m.message);
+        out.put_string(m.name);
+        out.put_string(m.owner);
+        out.put(uint8_t(uint8_t(m.mine) | (uint8_t(m.selling) << 1)));
+        out.put(m.sales_tax);
+        out.put(m.pool);
+        out.put(m.upkeep);
+        out.put(m.capacity);
+        const size_t count = std::min(m.stock.size(), max_vendor_stock);
+        out.put(uint16_t(count));
+        for (size_t i = 0; i < count; ++i) {
+            const ItemInstance& inst = m.stock[i].item;
+            out.put(inst.id);
+            out.put_string(inst.def_id);
+            out.put(uint8_t(inst.grade));
+            out.put(uint8_t(clamp_mark(inst.mark)));
+            out.put(uint16_t(std::clamp(inst.quantity, 1, 65535)));
+            out.put_string(inst.custom_name);
+            out.put_string(inst.color_json);
+            out.put(m.stock[i].price);
         }
     }
     void put_resource(const ResourceDef& r) {
@@ -3310,6 +3359,7 @@ Message decode(std::span<const uint8_t> packet) {
                 d.hopper.push_back(std::move(h));
             }
             names(d.hoppers);
+            names(d.vendors);
             d.grid_supply = in.get<float>();
             d.grid_demand = in.get<float>();
             const size_t choices = in.get<uint8_t>();
@@ -3534,6 +3584,51 @@ Message decode(std::span<const uint8_t> packet) {
             inst.custom_name = in.get_string();
             inst.color_json = in.get_string();
             m.items.push_back(std::move(inst));
+        }
+        message = std::move(m);
+        break;
+    }
+    case Type::vendor_request: {
+        VendorRequest m;
+        m.serial = in.get<uint16_t>();
+        m.structure = in.get<uint64_t>();
+        m.piece = in.get<uint64_t>();
+        m.action = in.get<uint8_t>();
+        m.item = in.get<uint64_t>();
+        m.amount = in.get<int64_t>();
+        m.text = in.get_string();
+        message = std::move(m);
+        break;
+    }
+    case Type::vendor_sync: {
+        VendorSync m;
+        m.serial = in.get<uint16_t>();
+        m.structure = in.get<uint64_t>();
+        m.piece = in.get<uint64_t>();
+        m.ok = in.get<uint8_t>() != 0;
+        m.message = in.get_string();
+        m.name = in.get_string();
+        m.owner = in.get_string();
+        const uint8_t flags = in.get<uint8_t>();
+        m.mine = (flags & 1) != 0;
+        m.selling = (flags & 2) != 0;
+        m.sales_tax = in.get<uint8_t>();
+        m.pool = in.get<int32_t>();
+        m.upkeep = in.get<float>();
+        m.capacity = in.get<uint16_t>();
+        const size_t count = in.get<uint16_t>();
+        if (count > max_vendor_stock) throw PacketError("too many stocked items");
+        for (size_t i = 0; i < count; ++i) {
+            VendorSync::Stock s;
+            s.item.id = in.get<uint64_t>();
+            s.item.def_id = in.get_string();
+            s.item.grade = clamp_grade(in.get<uint8_t>());
+            s.item.mark = clamp_mark(in.get<uint8_t>());
+            s.item.quantity = std::max<int>(1, in.get<uint16_t>());
+            s.item.custom_name = in.get_string();
+            s.item.color_json = in.get_string();
+            s.price = in.get<int64_t>();
+            m.stock.push_back(std::move(s));
         }
         message = std::move(m);
         break;

@@ -459,6 +459,7 @@ void GameServer::sweep_structures(int64_t now) {
         }
     }
     for (const auto& [id, why] : pack) pack_up(id, why);
+    accrue_vendors(now);  // H9
     update_cities(now);
     award_upkeep_xp();
     if (changed) {
@@ -480,6 +481,14 @@ void GameServer::structure_login(Client& client) {
             chat_->notice(client.name, std::format("{} credits from your structures' maintenance pools, packed up "
                                                    "while you were away.",
                                                    owed));
+        }
+        // H9: what their vendors sold while they were away (or on another planet).
+        if (const int64_t sold = std::atoll(store_->get_extra(client.character, "vendor_sales").c_str()); sold > 0) {
+            client.credits += sold;
+            store_->update_economy(client.character, client.credits, client.faction_points, client.experience,
+                                   int(client.loadout));
+            store_->set_extra(client.character, "vendor_sales", "");
+            chat_->notice(client.name, std::format("{} credits from your vendors' sales while you were away.", sold));
         }
         StructureStore* store = structure_store();
         if (store == nullptr || !config_.structures) return;
@@ -527,6 +536,7 @@ net::StructureDetail GameServer::structure_detail(const PlacedStructure& s, cons
         d.admins = s.admins;
         d.entry = s.entry;
         d.bans = s.bans;
+        d.vendors = s.vendors;
     }
     if (store_ != nullptr && s.owner != 0) {
         d.residence = store_->get_extra(s.owner, "residence") == std::to_string(s.id);
@@ -748,6 +758,11 @@ void GameServer::handle_structure_request(Client& client, const net::StructureRe
     case A::hopper_remove:
         if (!is_installation(t.kind)) return refuse("It has no hopper.");
         return list_edit(s.hoppers, request.action == A::hopper_add, "Hopper");
+    case A::vendor_add:
+    case A::vendor_remove:
+        // (A vendor already in it stays: its owner, or an admin, picks it up.)
+        if (!t.building) return refuse("Vendors go inside a building.");
+        return list_edit(s.vendors, request.action == A::vendor_add, "Vendor");
     case A::transfer: {
         if (!owner) return refuse("Only its owner may give it away.");
         // (A city's are its mayor's while they're mayor: H8b.)

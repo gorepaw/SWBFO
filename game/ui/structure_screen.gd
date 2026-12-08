@@ -41,6 +41,8 @@ const PAY := 13
 const REDEED := 14
 const HOPPER_ADD := 20
 const HOPPER_REMOVE := 21
+const VENDOR_ADD := 39     # H9: its Vendor list (who besides its owner and admins puts a vendor in it)
+const VENDOR_REMOVE := 40
 const CITY_RENAME := 25
 const CITY_DEPOSIT := 26
 const CITY_TAX := 27
@@ -60,16 +62,20 @@ const CITY_LIST_ROWS := 5  # each Militia (and Zoning) page list's rows (the lat
 const REFRESH_SECONDS := 2.0
 const ROWS := 8
 const LISTS := ["entry", "bans", "admins"]
+const BUILDING_LISTS := ["entry", "bans", "admins", "vendors"]  # (a building's: its Vendor list too, H9)
 const INSTALLATION_TABS := ["harvest", "hopper", "hoppers", "admins"]
 const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "harvest": "Harvest",
 		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City", "treasury": "Treasury",
-		"election": "Election", "militia": "Militia", "zoning": "Zoning", "specialty": "Specialty"}
+		"election": "Election", "militia": "Militia", "zoning": "Zoning", "specialty": "Specialty",
+		"vendors": "Vendors"}
 const CITY_TABS := ["civic", "treasury", "election", "militia", "zoning", "specialty"]
 # The taxes a mayor sets (H8c): the server's names, what each is, its unit.
 const TAXES := [["income", "Income tax", " Cr a citizen a week"], ["property", "Property tax", "% on homes' upkeep"],
 		["sales", "Sales tax", "% at its vendors"], ["travel", "Travel fee", " Cr a shuttle ticket"]]
-const LIST_ADD := {"entry": ENTRY_ADD, "bans": BAN_ADD, "admins": ADMIN_ADD, "hoppers": HOPPER_ADD}
-const LIST_REMOVE := {"entry": ENTRY_REMOVE, "bans": BAN_REMOVE, "admins": ADMIN_REMOVE, "hoppers": HOPPER_REMOVE}
+const LIST_ADD := {"entry": ENTRY_ADD, "bans": BAN_ADD, "admins": ADMIN_ADD, "hoppers": HOPPER_ADD,
+		"vendors": VENDOR_ADD}
+const LIST_REMOVE := {"entry": ENTRY_REMOVE, "bans": BAN_REMOVE, "admins": ADMIN_REMOVE, "hoppers": HOPPER_REMOVE,
+		"vendors": VENDOR_REMOVE}
 const FACTORY_TITLES := {"harvest": "Run", "hopper": "Output"}  # (a factory's pages, H7)
 const InstallationPanel := preload("res://ui/installation_panel.gd")
 
@@ -364,7 +370,7 @@ func _paint() -> void:
 		var right_x := box.position.x + box.size.x * 0.5 + 20 * u
 		var right_w := box.end.x - 20 * u - right_x
 		var ly := box.position.y + 74 * u
-		var tabs: Array = INSTALLATION_TABS if installation else (CITY_TABS if hall else LISTS)
+		var tabs: Array = INSTALLATION_TABS if installation else (CITY_TABS if hall 				else (BUILDING_LISTS if bool(detail.get("building", false)) else LISTS))
 		var tw := (right_w - 6 * u * (tabs.size() - 1)) / float(tabs.size())
 		for i in tabs.size():
 			var l: String = tabs[i]
@@ -393,7 +399,8 @@ func _paint() -> void:
 		if names.is_empty():
 			text("gamefont_small", {"entry": "Nobody listed: only its owner and admins come in." if not bool(detail["is_public"]) else "Nobody listed (it's public).",
 					"bans": "Nobody banned.", "admins": "No admins but its owner.",
-					"hoppers": "Nobody else collects from it."}[_list],
+					"hoppers": "Nobody else collects from it.",
+					"vendors": "Nobody else puts a vendor in it."}[_list],
 					Vector2(right_x, ly + 6 * u), "Left", DIM)
 		var may_change := owner or _list != "admins"
 		for i in ROWS:

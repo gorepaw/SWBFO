@@ -530,6 +530,15 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " roll REAL NOT NULL"
              ") STRICT");
         exec("CREATE INDEX IF NOT EXISTS structure_items_structure ON structure_items(structure)");
+        // A vendor's (H9): whose it is, a stocked item's price, the vendor's pool.
+        for (const auto& [column, kind] : {std::pair<const char*, const char*>{"owner", "INTEGER"}, {"price", "INTEGER"},
+                                           {"pool", "REAL"}}) {
+            sqlite3_stmt* has = prepare(db_, "SELECT 1 FROM pragma_table_info('structure_items') WHERE name = ?");
+            sqlite3_bind_text(has, 1, column, -1, SQLITE_STATIC);
+            const bool had = sqlite3_step(has) == SQLITE_ROW;
+            sqlite3_finalize(has);
+            if (!had) exec((std::string("ALTER TABLE structure_items ADD COLUMN ") + column + " " + kind + " NOT NULL DEFAULT 0").c_str());
+        }
         // Every resource spawn there's been (docs/HOUSING.md, Part 3): a vault
         // stack's stats outlive its spawn. Peaks: "x z radius" for each, ';' between.
         exec("CREATE TABLE IF NOT EXISTS resource_spawns ("
@@ -1577,6 +1586,7 @@ std::vector<StructureRecord> SqliteCharacterStore::list_where(const char* where,
             else if (list == "entry") r.placed.entry.push_back(std::move(name));
             else if (list == "ban") r.placed.bans.push_back(std::move(name));
             else if (list == "hopper") r.placed.hoppers.push_back(std::move(name));
+            else if (list == "vendor") r.placed.vendors.push_back(std::move(name));
         }
     }
     Statement inst{prepare(db_, "SELECT resource, running, power, harvested_at, hopper FROM structure_installations "
@@ -1651,6 +1661,7 @@ void SqliteCharacterStore::save_permissions(const StructureRecord& record) {
     put("entry", record.placed.entry);
     put("ban", record.placed.bans);
     put("hopper", record.placed.hoppers);
+    put("vendor", record.placed.vendors);
     // Its maker's marks: kept only when there are any.
     if (record.placed.marks.empty()) {
         Statement clear{prepare(db_, "DELETE FROM structure_marks WHERE structure = ?")};
@@ -1924,7 +1935,8 @@ bool SqliteCharacterStore::remove_structure(PersistentId id) {
 namespace {
 
 constexpr const char* structure_item_columns =
-    "id, structure, container, def_id, grade, custom_name, color_json, quantity, mark, cell, x, y, z, yaw, pitch, roll";
+    "id, structure, container, def_id, grade, custom_name, color_json, quantity, mark, cell, x, y, z, yaw, pitch, roll, "
+    "owner, price, pool";
 
 // The columns after id, in structure_item_columns' order, bound from index 1.
 void bind_structure_item(sqlite3_stmt* st, const StructureItem& i) {
@@ -1943,6 +1955,9 @@ void bind_structure_item(sqlite3_stmt* st, const StructureItem& i) {
     sqlite3_bind_double(st, 13, i.yaw);
     sqlite3_bind_double(st, 14, i.pitch);
     sqlite3_bind_double(st, 15, i.roll);
+    sqlite3_bind_int64(st, 16, sqlite3_int64(i.owner));
+    sqlite3_bind_int64(st, 17, sqlite3_int64(i.price));
+    sqlite3_bind_double(st, 18, i.pool);
 }
 
 } // namespace
@@ -1972,6 +1987,9 @@ std::vector<StructureItem> SqliteCharacterStore::list_structure_items(Persistent
         i.yaw = sqlite3_column_double(q.st, 13);
         i.pitch = sqlite3_column_double(q.st, 14);
         i.roll = sqlite3_column_double(q.st, 15);
+        i.owner = uint64_t(sqlite3_column_int64(q.st, 16));
+        i.price = sqlite3_column_int64(q.st, 17);
+        i.pool = sqlite3_column_double(q.st, 18);
         out.push_back(std::move(i));
     }
     return out;
@@ -1979,8 +1997,8 @@ std::vector<StructureItem> SqliteCharacterStore::list_structure_items(Persistent
 
 StructureItem SqliteCharacterStore::add_structure_item(const StructureItem& item) {
     Statement st{prepare(db_, "INSERT INTO structure_items (structure, container, def_id, grade, custom_name, "
-                              "color_json, quantity, mark, cell, x, y, z, yaw, pitch, roll) "
-                              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
+                              "color_json, quantity, mark, cell, x, y, z, yaw, pitch, roll, owner, price, pool) "
+                              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")};
     bind_structure_item(st.st, item);
     if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "add structure item");
     StructureItem saved = item;
@@ -1991,9 +2009,9 @@ StructureItem SqliteCharacterStore::add_structure_item(const StructureItem& item
 void SqliteCharacterStore::save_structure_item(const StructureItem& item) {
     Statement st{prepare(db_, "UPDATE structure_items SET structure = ?, container = ?, def_id = ?, grade = ?, "
                               "custom_name = ?, color_json = ?, quantity = ?, mark = ?, cell = ?, x = ?, y = ?, "
-                              "z = ?, yaw = ?, pitch = ?, roll = ? WHERE id = ?")};
+                              "z = ?, yaw = ?, pitch = ?, roll = ?, owner = ?, price = ?, pool = ? WHERE id = ?")};
     bind_structure_item(st.st, item);
-    sqlite3_bind_int64(st.st, 16, sqlite3_int64(item.id));
+    sqlite3_bind_int64(st.st, 19, sqlite3_int64(item.id));
     if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "save structure item");
 }
 

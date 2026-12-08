@@ -97,7 +97,7 @@ void GameServer::send_decor_sync(Client& client, uint64_t structure) {
             p.id = i.id;
             p.def_id = i.item.def_id;
             p.grade = uint8_t(i.item.grade);
-            p.name = i.item.custom_name;
+            p.name = is_vendor(i) ? vendor_name(i) : i.item.custom_name;  // (a vendor's: H9)
             p.cell = uint8_t(std::clamp(i.cell, 0, 255));
             p.position = i.position;
             p.yaw = float(i.yaw);
@@ -153,10 +153,32 @@ void GameServer::handle_decor_edit(Client& client, const net::DecorEdit& edit) {
     if (sit == structures_.end()) return answer(false, "That structure isn't here.");
     PlacedStructure& s = *sit;
     const StructureType& type = config_.structures->types()[size_t(s.type)];
-    if (std::string why; !may_decorate(client, s, &why)) return answer(false, why);
+    std::string refusal;
+    const bool admin = may_decorate(client, s, &refusal);
+    StructureDecor& decor = decor_[s.id];
+    // A vendor (H9): put in by those on its Vendor list too, and moved or
+    // picked up by its own owner.
+    if (!admin) {
+        bool allowed = false;
+        if (edit.action == net::DecorEdit::place) {
+            const auto item = std::find_if(client.items.begin(), client.items.end(),
+                                           [&](const ItemInstance& i) { return i.id == edit.id; });
+            const ItemDef* def = item == client.items.end() ? nullptr : config_.catalog->find(item->def_id);
+            allowed = def != nullptr && def->decor_terminal == "vendor" && s.owner != 0 &&
+                      s.state == StructureState::standing &&
+                      std::find(s.vendors.begin(), s.vendors.end(), client.name) != s.vendors.end();
+            if (def != nullptr && def->decor_terminal == "vendor" && !allowed) {
+                refusal = "Only its owner, admins and its Vendor list put a vendor in it.";
+            }
+        } else {
+            allowed = std::any_of(decor.items.begin(), decor.items.end(), [&](const StructureItem& i) {
+                return i.id == edit.id && i.owner == client.character && is_vendor(i);
+            });
+        }
+        if (!allowed) return answer(false, refusal);
+    }
     const Vec3 me = structure_local(s.placement, client.state.position);
     if (decor_cell(type, me) < 0) return answer(false, "Stand inside it to decorate.");
-    StructureDecor& decor = decor_[s.id];
     StructureStore* store = structure_store();
 
     // Where it goes: in a room, in reach.
@@ -188,6 +210,24 @@ void GameServer::handle_decor_edit(Client& client, const net::DecorEdit& edit) {
                                              [](const StructureItem& i) { return i.container == 0; }));
         const int limit = decor_limit(type, s);
         if (placed >= limit) return answer(false, std::format("It holds {} pieces of decor, no more.", limit));
+        // A vendor: as many out (every planet's) as their Merchant level allows.
+        const bool vendor = def->decor_terminal == "vendor";
+        if (vendor) {
+            const int level = config_.professions
+                                  ? profession_standing(*config_.professions, client.professions, "merchant").level
+                                  : 0;
+            const int most = vendor_count(level);
+            int out = 0;
+            if (galaxy_servers) {
+                for (const GameServer* g : galaxy_servers()) out += g->vendors_owned(client.character);
+            } else {
+                out = vendors_owned(client.character);
+            }
+            if (out >= most) {
+                return answer(false, std::format("You have {} vendor{} out, as many as a level {} Merchant may.", out,
+                                                 out == 1 ? "" : "s", level));
+            }
+        }
         int cell = -1;
         if (std::string why = where(cell); !why.empty()) return answer(false, why);
         StructureItem piece;
@@ -196,6 +236,7 @@ void GameServer::handle_decor_edit(Client& client, const net::DecorEdit& edit) {
         piece.item.id = 0;
         piece.item.owner_id = 0;
         piece.item.quantity = 1;
+        if (vendor) piece.owner = client.character;
         set_pose(piece, cell);
         try {
             if (store != nullptr) piece = store->add_structure_item(piece);
@@ -241,6 +282,19 @@ void GameServer::handle_decor_edit(Client& client, const net::DecorEdit& edit) {
             return answer(true, "", moved.id);
         }
         const uint64_t id = it->id;
+        // A vendor (H9): it and its stock back to its owner, wherever they
+        // are, with its maintenance pool (an admin may pick up anyone's).
+        if (it->owner != 0 && is_vendor(*it)) {
+            const uint64_t owner = it->owner;
+            const std::string name = vendor_name(*it);
+            if (!return_vendor(decor, id)) return answer(false, "That couldn't be picked up.");
+            decor_changed(s);
+            return answer(true,
+                          owner == client.character
+                              ? name + " picked up, its stock with it."
+                              : std::format("{} picked up: it and its stock are back with {}.", name, character_name(owner)),
+                          id);
+        }
         if (std::any_of(decor.items.begin(), decor.items.end(), [&](const StructureItem& i) { return i.container == id; })) {
             return answer(false, "Empty it first.");
         }
@@ -402,9 +456,20 @@ bool GameServer::return_decor(const PlacedStructure& s) {
         decor_.erase(s.id);
         return true;
     }
+    std::vector<StructureItem>& items = it->second.items;
+    // Vendors (H9), with their stock, back to their own owners.
+    for (;;) {
+        const auto v = std::find_if(items.begin(), items.end(),
+                                    [&](const StructureItem& i) { return i.owner != 0 && is_vendor(i); });
+        if (v == items.end()) break;
+        if (!return_vendor(it->second, v->id)) return false;
+    }
+    if (items.empty()) {
+        decor_.erase(it);
+        return true;
+    }
     if (s.owner == 0 || store_ == nullptr) return false;
     StructureStore* store = structure_store();
-    std::vector<StructureItem>& items = it->second.items;
     // One by one: what's given back leaves the structure at once, so a
     // failure part way leaves the rest where they were, nothing twice.
     while (!items.empty()) {

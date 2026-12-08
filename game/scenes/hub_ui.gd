@@ -28,6 +28,7 @@ const TravelScreen = preload("res://ui/travel_screen.gd")
 const StructureScreen = preload("res://ui/structure_screen.gd")
 const InstallationPanel = preload("res://ui/installation_panel.gd")
 const ContainerScreen = preload("res://ui/container_screen.gd")
+const VendorStallScreen = preload("res://ui/vendor_stall_screen.gd")
 const MultiScanner3D = preload("res://rendering/multi_scanner.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
@@ -117,6 +118,8 @@ var _sabacc_screen: SabaccScreen  # Sabacc (a "Sabacc Table" gambling service)
 var _travel_screen: TravelScreen
 var _structure_screen: StructureScreen  # a player structure's terminal (docs/HOUSING.md)
 var _container_screen: ContainerScreen  # a storage container placed in a structure
+var _stall_screen: VendorStallScreen  # a player's vendor placed in a structure (H9)
+var _own_waypoint := {}  # a waypoint set from the bazaar's search (H9): {position, name}
 var _structure_door := Vector3.INF      # where its terminal was opened (walk off: it closes)
 var _professions: Array = []       # the professions' defs (set_professions), for the trainers
 var _trained_by := ""              # the trainer (their name) whose screen is open
@@ -360,6 +363,10 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_container_screen.visible = false
 	_container_screen.closed.connect(close_all_screens)
 	layer.add_child(_container_screen)
+	_stall_screen = VendorStallScreen.new(art)
+	_stall_screen.visible = false
+	_stall_screen.closed.connect(close_all_screens)
+	layer.add_child(_stall_screen)
 
 	if world_root != null:
 		_scanner = MultiScanner3D.new()
@@ -406,6 +413,8 @@ func set_catalog(catalog: Array, store: Object, species: String, gender: String,
 		_inv_screen.appearance_json = appearance
 	if _container_screen != null:
 		_container_screen.catalog = catalog
+	if _stall_screen != null:
+		_stall_screen.catalog = catalog
 	if _loot_screen != null:
 		_loot_screen.catalog = catalog
 		_loot_screen.store = store
@@ -470,7 +479,7 @@ func is_any_screen_open() -> bool:
 			or (_sabacc_screen != null and _sabacc_screen.visible) \
 			or (_travel_screen != null and _travel_screen.visible) \
 			or (_structure_screen != null and _structure_screen.visible) \
-			or (_container_screen != null and _container_screen.visible) \
+			or (_container_screen != null and _container_screen.visible) 			or (_stall_screen != null and _stall_screen.visible) \
 			or (_map_screen != null and _map_screen.visible)
 
 
@@ -610,6 +619,10 @@ func try_open_terminal(client: Object) -> bool:
 	var box: Dictionary = picks["container"] if aimed == "container" else {}
 	if _container_screen != null and not box.is_empty():
 		_container_screen.open_container(client, int(box["structure"]), int(box["piece"]), str(box["name"]))
+		return true
+	var stall: Dictionary = picks["stall"] if aimed == "stall" else {}
+	if _stall_screen != null and not stall.is_empty():
+		_stall_screen.open_vendor(client, int(stall["structure"]), int(stall["piece"]), str(stall["name"]))
 		return true
 	var wb: Dictionary = picks["wb"] if aimed == "wb" else {}
 	if _workbench_screen != null and not wb.is_empty():
@@ -818,7 +831,7 @@ func toggle_map(client: Object) -> bool:
 	_map_screen.places = map_places(client, Vector2.ZERO, 0.0, true, cities)
 	var quest := tracked_quest(client)
 	_map_screen.waypoint = {"position": quest["waypoint"], "name": str(quest.get("title", ""))} \
-			if quest.has("waypoint") else {}
+			if quest.has("waypoint") else _own_waypoint.duplicate()
 	_map_screen.open_map()
 	_report_opened(client, "map")
 	return true
@@ -993,6 +1006,8 @@ func _hide_all_screens() -> bool:
 		_structure_screen.close_screen()
 	if _container_screen != null and _container_screen.visible:
 		_container_screen.close_screen()
+	if _stall_screen != null and _stall_screen.visible:
+		_stall_screen.close_screen()
 	_offer_serial = -1
 	return was_open
 
@@ -1082,7 +1097,7 @@ func _interact_picks(client: Object) -> Dictionary:
 			"recruiter": at_recruiter(client), "qm": at_quartermaster(client), "service": at_service(client),
 			"vendor": at_vendor(client), "wb": at_workbench(client), "npc": at_quest_npc(client),
 			"terminal": at_mission_terminal(client), "corpse": at_lootable_corpse(client),
-			"container": at_container(client)}
+			"container": at_container(client), "stall": at_player_vendor(client)}
 
 
 # Which kind's pick the interact key uses: the one most nearly where you're
@@ -1328,6 +1343,39 @@ func at_container(client: Object) -> Dictionary:
 				best = {"position": at, "structure": int(s["structure"]), "piece": int(piece["id"]),
 						"name": name if name != "" else str(def.get("name", "Storage"))}
 	return best
+
+
+# A player's vendor placed in a structure (H9), in reach: the one aimed at
+# ({position, structure, piece, name}; {} if none).
+const STALL_REACH := 3.0
+func at_player_vendor(client: Object) -> Dictionary:
+	if client == null or not client.is_spawned() or not client.has_method("get_decor"):
+		return {}
+	var position: Vector3 = client.get_presented()["position"]
+	var best := {}
+	var best_cost := INF
+	for s: Dictionary in ClientLists.of(client, &"get_decor"):
+		for piece: Dictionary in s["pieces"]:
+			var def := _item_def(str(piece["def_id"]))
+			if str(def.get("terminal", "")) != "vendor":
+				continue
+			var at: Vector3 = piece["position"]
+			if Vector2(position.x - at.x, position.z - at.z).length() > STALL_REACH or absf(position.y - at.y) > 2.5:
+				continue
+			var cost := _aim_cost(client, at)
+			if cost < best_cost:
+				best_cost = cost
+				var name := str(piece.get("name", ""))
+				best = {"position": at, "structure": int(s["structure"]), "piece": int(piece["id"]),
+						"name": name if name != "" else str(def.get("name", "Vendor"))}
+	return best
+
+
+# A waypoint of your own (H9: a vendor found through the bazaar's search),
+# shown while no quest is tracked, and on the planetary map; cleared once
+# you're there, or by setting another.
+func set_waypoint(position: Vector3, name: String) -> void:
+	_own_waypoint = {"position": position, "name": name}
 
 
 func _item_def(def_id: String) -> Dictionary:
@@ -1605,6 +1653,7 @@ func _update_quest_hud(client: Object) -> void:
 	if quest.is_empty():
 		_hub_hud.tracker = {}
 		_hub_hud.waypoint = {}
+		_show_own_waypoint(client)
 		return
 	var steps: Array = quest.get("steps", [])
 	var progress := ""
@@ -1635,6 +1684,25 @@ func _update_quest_hud(client: Object) -> void:
 	_hub_hud.tracker = {"title": str(quest.get("title", "")), "step": step_text, "line": str(quest.get("line", "")),
 			"progress": progress, "distance": distance, "log_key": _key_name("quest_log"), "timer": timer}
 	_hub_hud.waypoint = waypoint
+
+
+# Your own waypoint (set_waypoint) on the HUD while no quest is tracked:
+# its marker, and a line naming it; gone once you're within a few meters.
+func _show_own_waypoint(client: Object) -> void:
+	if _own_waypoint.is_empty():
+		return
+	var own: Vector3 = client.get_presented()["position"]
+	var at: Vector3 = _own_waypoint["position"]
+	var meters := Vector2(at.x - own.x, at.z - own.z).length()
+	if meters < 4.0:
+		_own_waypoint = {}
+		return
+	var distance := "%d m" % roundi(meters) if meters < 1000 else "%.1f km" % (meters / 1000.0)
+	_hub_hud.tracker = {"title": "Waypoint", "step": str(_own_waypoint["name"]), "line": "", "progress": "",
+			"distance": distance, "log_key": _key_name("quest_log"), "timer": {}}
+	var camera := _world_root.get_viewport().get_camera_3d() if _world_root != null else null
+	if camera != null:
+		_hub_hud.waypoint = _screen_marker(camera, _waypoint_marker(client, at, own), distance)
 
 
 # "4:05", "0:09": a quest's clock.
@@ -2586,6 +2654,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	add_recruiters(client, world)
 	if _container_screen != null and _container_screen.visible:
 		_container_screen.step(client, delta)
+	if _stall_screen != null and _stall_screen.visible:
+		_stall_screen.step(client, delta)
 	if _structure_screen != null and _structure_screen.visible:
 		_structure_screen.step(client, delta)
 		var own: Vector3 = client.get_presented()["position"]
@@ -2656,6 +2726,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	var service: Dictionary = at_service(client) if reach else {}
 	var wb: Dictionary = at_workbench(client) if reach else {}
 	var box: Dictionary = at_container(client) if reach else {}
+	var stall: Dictionary = at_player_vendor(client) if reach else {}
 	var corpse: Dictionary = at_lootable_corpse(client) if reach else {}
 	var quest_npc: Dictionary = at_quest_npc(client) if reach else {}
 	var mission_terminal: Dictionary = at_mission_terminal(client) if reach else {}
@@ -2711,7 +2782,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	# The prompt is for what the interact key would use: the one aimed at.
 	var aimed := _aim_pick(client, {"quest_object": quest_object, "apply": apply, "lift": lift,
 			"recruiter": terminal, "qm": qm, "service": service, "vendor": vendor, "wb": wb, "npc": quest_npc,
-			"terminal": mission_terminal, "corpse": corpse, "container": box}) if reach else ""
+			"terminal": mission_terminal, "corpse": corpse, "container": box, "stall": stall}) if reach else ""
 	if aimed != "quest_object": quest_object = {}
 	if aimed != "apply": apply = {}
 	if aimed != "lift": lift = {}
@@ -2721,6 +2792,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	if aimed != "service": service = {}
 	if aimed != "wb": wb = {}
 	if aimed != "container": box = {}
+	if aimed != "stall": stall = {}
 	if aimed != "npc": quest_npc = {}
 	if aimed != "terminal": mission_terminal = {}
 	if aimed != "corpse": corpse = {}
@@ -2748,6 +2820,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		tip = "Press %s to use %s" % [_key_name("interact"), wb["name"]]
 	elif not box.is_empty():
 		tip = "Press %s to open %s" % [_key_name("interact"), box["name"]]
+	elif not stall.is_empty():
+		tip = "Press %s to shop at %s" % [_key_name("interact"), stall["name"]]
 	elif not quest_npc.is_empty():
 		tip = "Press %s to talk to %s" % [_key_name("interact"), quest_npc["name"]]
 	elif not mission_terminal.is_empty():

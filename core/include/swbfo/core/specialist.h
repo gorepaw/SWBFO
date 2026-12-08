@@ -501,6 +501,15 @@ struct BazaarListing {
     ItemInstance item;
     int64_t price = 0;
     int64_t listed_at = 0;      // seconds since the epoch
+    // A vendor's stock (docs/HOUSING.md, Part 7, H9), found by the bazaar's
+    // search but bought at the vendor: the vendor piece, where it is ("Lyra's
+    // Vendor, Dune Sea Haven, Tatooine") and its place in the world (for a
+    // waypoint: on another planet, other_planet). `id` is the stocked item's.
+    // Never saved with the bazaar's own listings.
+    uint64_t vendor = 0;
+    std::string place;
+    Vec3 position;
+    bool other_planet = false;
 
     friend bool operator==(const BazaarListing&, const BazaarListing&) = default;
 };

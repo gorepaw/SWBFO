@@ -363,6 +363,10 @@ int container_capacity(int container, int grade) {
     return int(std::floor(container * by_grade[std::clamp(grade, 0, 4)] + 1e-9));
 }
 
+int vendor_count(int merchant_level) { return 1 + std::clamp(merchant_level / 25, 0, 4); }
+
+int vendor_capacity(int grade) { return container_capacity(vendor_stock, grade); }
+
 namespace {
 
 // The floor under `p` in a room: its highest point at or below p.y + 0.25
