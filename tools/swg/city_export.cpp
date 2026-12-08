@@ -15,6 +15,7 @@
 #include "swg/appearance.h"
 #include "swg/appearance_collision.h"
 #include "swg/building_export.h"
+#include "swg/building_patch.h"
 #include "swg/character_export.h"
 #include "swg/keyframe_animation.h"
 #include "swg/datatable.h"
@@ -60,6 +61,14 @@ struct Model {
         Mat4 transform;  // SWG building space
     };
     std::vector<Door> doors;
+    // A patched building's doors (swg/building_patch.h): their models, where
+    // they stand in it (SWG building space) and how they slide.
+    struct PatchedDoor {
+        std::string file;
+        Vec3 origin, slide;
+        float open_time = 1, close_time = 1, radius = 3;
+    };
+    std::vector<PatchedDoor> patched_doors;
 };
 
 std::string stem_of(const std::string& path) {
@@ -649,6 +658,8 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     std::ostringstream quiet;
                     export_building(library, source, stem_of(source), out_dir, quiet);
                     const PortalLayout layout = parse_portal_layout(library.read(source));
+                    // SWBFO's changes to it (the starport's back gates), as export_building drew them.
+                    const std::optional<BuildingPatch> patch = patch_building(library, source, layout, log);
                     std::set<int32_t> doorways;
                     for (size_t c = 0; c < layout.cells.size(); ++c) {
                         const PortalLayout::Cell& cell_layout = layout.cells[c];
@@ -657,8 +668,14 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                             model.collision.floors.clear();  // its own floors come with the cells below
                             model.collision.walls.clear();
                         }
-                        if (!cell_layout.floor.empty()) {
-                            const FloorMesh floor = parse_floor(library.read(cell_layout.floor));
+                        std::optional<FloorMesh> patched_floor;
+                        if (c == 0 && patch) {
+                            patched_floor = patch->outside_floor;
+                        } else if (!cell_layout.floor.empty()) {
+                            patched_floor = parse_floor(library.read(cell_layout.floor));
+                        }
+                        if (patched_floor) {
+                            const FloorMesh& floor = *patched_floor;
                             add_floor_collision(floor, Mat4{}, model.collision);
                             if (c == 0) {
                                 AppearanceCollision outside;
@@ -674,7 +691,8 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                 }
                             }
                         }
-                        add_drawn_floors(load_static_appearance(library, cell_layout.appearance),
+                        add_drawn_floors(c == 0 && patch ? patch->outside
+                                                         : load_static_appearance(library, cell_layout.appearance),
                                          c > 0 ? model.drawn_rooms : model.drawn_outside);
                         // A doorway's door, named on either side: once.
                         for (const PortalLayout::CellPortal& link : cell_layout.portals) {
@@ -684,6 +702,22 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                             } else if (!link.door_style.empty() && !link.has_door_hardpoint) {
                                 ++skipped["door without a hardpoint"];
                             }
+                        }
+                    }
+                    if (patch) {
+                        // Its added cells are rooms like Galaxies' own.
+                        for (const BuildingPatch::Cell& cell : patch->cells) {
+                            add_floor_collision(cell.floor, Mat4{}, model.collision);
+                            AppearanceCollision room;
+                            add_floor_collision(cell.floor, Mat4{}, room);
+                            model.rooms.insert(model.rooms.end(), room.floors.begin(), room.floors.end());
+                            add_drawn_floors(cell.mesh, model.drawn_rooms);
+                        }
+                        for (size_t i = 0; i < patch->doors.size(); ++i) {
+                            const BuildingPatch::Door& door = patch->doors[i];
+                            model.patched_doors.push_back({out_name + "/" + patched_door_name(stem_of(source), i) + ".gltf",
+                                                           door.origin, door.slide, door.open_time, door.close_time,
+                                                           door.radius});
                         }
                     }
                     model.building = true;
@@ -930,6 +964,22 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
             continue;
         }
         const Mat4 at = Mat4::from_rotation_translation(normalized(node.rotation), node.position);
+        // A door: its model placed at `world` (SWG), sliding by `move` in its own space.
+        const auto add_door = [&](const std::string& name, const std::string& file, int cell, const Mat4& world, Vec3 move,
+                                  float open_time, float close_time, float radius) {
+            const Placed p = placed(world);
+            // The slide, from the door's own space to the world's (game).
+            const Vec3 slide = to_gltf(transform_point(world, move) - transform_point(world, Vec3{}));
+            objects << ",\n"
+                    << std::format("    {{\"template\": \"door:{}\", \"model\": \"{}\", \"inside\": {}, \"cell\": {}, "
+                                   "\"door\": {{\"slide\": [{}, {}, {}], \"open\": {}, \"close\": {}, \"radius\": {}}}, "
+                                   "\"position\": [{}, {}, {}], \"basis\": [{}, {}, {}, {}, {}, {}, {}, {}, {}]}}",
+                                   name, file, index, cell, slide.x, slide.y, slide.z, open_time, close_time, radius,
+                                   p.position.x, p.position.y, p.position.z, p.basis[0], p.basis[1], p.basis[2],
+                                   p.basis[3], p.basis[4], p.basis[5], p.basis[6], p.basis[7], p.basis[8]);
+            ++placed_count;
+            ++doors;
+        };
         for (const Model::Door& door : building->doors) {
             const auto style = door_styles.find(door.style);
             if (style == door_styles.end() || style->second.appearance.empty()) {
@@ -941,21 +991,13 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                 ++skipped["door model failed"];
                 continue;
             }
-            const Mat4 world = at * door.transform;
-            const Placed p = placed(world);
-            // The slide, from the door's own space to the world's (game).
-            const Vec3 m = style->second.move;
-            const Vec3 slide = to_gltf(transform_point(world, m) - transform_point(world, Vec3{}));
-            objects << ",\n"
-                    << std::format("    {{\"template\": \"door:{}\", \"model\": \"{}\", \"inside\": {}, \"cell\": {}, "
-                                   "\"door\": {{\"slide\": [{}, {}, {}], \"open\": {}, \"close\": {}, \"radius\": {}}}, "
-                                   "\"position\": [{}, {}, {}], \"basis\": [{}, {}, {}, {}, {}, {}, {}, {}, {}]}}",
-                                   door.style, model->file, index, door.cell, slide.x, slide.y, slide.z,
-                                   style->second.open_time, style->second.close_time, style->second.radius,
-                                   p.position.x, p.position.y, p.position.z, p.basis[0], p.basis[1], p.basis[2],
-                                   p.basis[3], p.basis[4], p.basis[5], p.basis[6], p.basis[7], p.basis[8]);
-            ++placed_count;
-            ++doors;
+            add_door(door.style, model->file, door.cell, at * door.transform, style->second.move, style->second.open_time,
+                     style->second.close_time, style->second.radius);
+        }
+        // And SWBFO's (the starport's back gates), in the outside's light.
+        for (const Model::PatchedDoor& door : building->patched_doors) {
+            add_door("swbfo_gate", door.file, 0, at * Mat4::from_rotation_translation({1, 0, 0, 0}, door.origin),
+                     door.slide, door.open_time, door.close_time, door.radius);
         }
     }
     objects << "\n  ]";

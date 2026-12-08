@@ -5,6 +5,7 @@
 #include <ostream>
 #include <stdexcept>
 
+#include "swg/building_patch.h"
 #include "swg/gltf_assets.h"
 #include "swg/portal_layout.h"
 #include "swbfo/core/world.h"
@@ -93,7 +94,21 @@ void add_collision(core::BuildingCollision& collision, const FloorMesh& floor, i
     }
 }
 
-std::string sidecar_json(const PortalLayout& layout, const std::string& pob_path) {
+// The layout's portals and cells, and a patch's cells after them (each
+// opening a portal of its own, linked from the outside too).
+std::string sidecar_json(PortalLayout layout, const std::string& pob_path, const BuildingPatch* patch) {
+    if (patch != nullptr) {
+        for (const BuildingPatch::Cell& added : patch->cells) {
+            PortalLayout::Cell cell{.name = added.name, .can_see_parent = true, .lights = added.lights};
+            for (const std::vector<Vec3>& opening : added.openings) {
+                const int32_t portal = int32_t(layout.portals.size());
+                layout.portals.push_back(opening);
+                cell.portals.push_back({.portal = portal, .target_cell = 0});
+                layout.cells[0].portals.push_back({.portal = portal, .target_cell = int32_t(layout.cells.size())});
+            }
+            layout.cells.push_back(std::move(cell));
+        }
+    }
     std::string json = std::format("{{\n  \"source\": {},\n  \"portals\": [", json_string(pob_path));
     for (size_t p = 0; p < layout.portals.size(); ++p) {
         json += p ? ",\n    [" : "\n    [";
@@ -136,38 +151,73 @@ std::string sidecar_json(const PortalLayout& layout, const std::string& pob_path
 
 } // namespace
 
+std::string patched_door_name(const std::string& name, size_t index) {
+    return std::format("{}_door{}", name, index);
+}
+
 void export_building(TreLibrary& library, const std::string& pob_path, const std::string& name,
                      const std::filesystem::path& out_dir, std::ostream& log) {
     const PortalLayout layout = parse_portal_layout(library.read(pob_path));
     log << std::format("  {}: {} cells, {} portals\n", pob_path, layout.cells.size(), layout.portals.size());
     std::filesystem::create_directories(out_dir);
 
+    // SWBFO's changes to it, if any (swg/building_patch.h): its outside cut
+    // open, cells added, doors made.
+    const std::optional<BuildingPatch> patch = patch_building(library, pob_path, layout, log);
+
     Gltf gltf;
     GltfAssets assets(library, gltf, out_dir, log);
     core::BuildingCollision collision;
     gltf.nodes.push_back({.name = name});
-    for (size_t c = 0; c < layout.cells.size(); ++c) {
-        const PortalLayout::Cell& cell = layout.cells[c];
+    const auto add_cell = [&](const std::string& cell_name, const StaticMesh& drawn, const FloorMesh* floor, int c) {
         const int cell_node = int(gltf.nodes.size());
-        gltf.nodes.push_back({.name = cell.name});
+        gltf.nodes.push_back({.name = cell_name});
         gltf.nodes[0].children.push_back(cell_node);
 
-        const int mesh = assets.add_static_mesh(load_static_appearance(library, cell.appearance), cell.name);
-        gltf.nodes.push_back({.name = cell.name + "_mesh", .mesh = mesh});
+        const int mesh = assets.add_static_mesh(drawn, cell_name);
+        gltf.nodes.push_back({.name = cell_name + "_mesh", .mesh = mesh});
         gltf.nodes[size_t(cell_node)].children.push_back(int(gltf.nodes.size() - 1));
 
-        if (!cell.floor.empty()) {
-            const FloorMesh floor = parse_floor(library.read(cell.floor));
-            add_collision(collision, floor, int(c));
-            gltf.nodes.push_back({.name = cell.name + "_floor", .mesh = add_floor_mesh(gltf, floor, cell.name + "_floor")});
+        if (floor != nullptr) {
+            add_collision(collision, *floor, c);
+            gltf.nodes.push_back({.name = cell_name + "_floor", .mesh = add_floor_mesh(gltf, *floor, cell_name + "_floor")});
             gltf.nodes[size_t(cell_node)].children.push_back(int(gltf.nodes.size() - 1));
-            if (const int walls = add_wall_mesh(gltf, floor, cell.name + "_walls"); walls >= 0) {
-                gltf.nodes.push_back({.name = cell.name + "_walls", .mesh = walls});
+            if (const int walls = add_wall_mesh(gltf, *floor, cell_name + "_walls"); walls >= 0) {
+                gltf.nodes.push_back({.name = cell_name + "_walls", .mesh = walls});
                 gltf.nodes[size_t(cell_node)].children.push_back(int(gltf.nodes.size() - 1));
             }
         }
+    };
+    for (size_t c = 0; c < layout.cells.size(); ++c) {
+        const PortalLayout::Cell& cell = layout.cells[c];
+        const bool patched = c == 0 && patch.has_value();
+        std::optional<FloorMesh> floor;
+        if (patched) {
+            floor = patch->outside_floor;
+        } else if (!cell.floor.empty()) {
+            floor = parse_floor(library.read(cell.floor));
+        }
+        add_cell(cell.name, patched ? patch->outside : load_static_appearance(library, cell.appearance),
+                 floor ? &*floor : nullptr, int(c));
         log << std::format("    {}: {} ({} lights, {} portals)\n", cell.name, cell.appearance, cell.lights.size(),
                            cell.portals.size());
+    }
+    if (patch) {
+        for (size_t i = 0; i < patch->cells.size(); ++i) {
+            const BuildingPatch::Cell& cell = patch->cells[i];
+            add_cell(cell.name, cell.mesh, &cell.floor, int(layout.cells.size() + i));
+            log << std::format("    {}: added ({} lights, {} openings)\n", cell.name, cell.lights.size(),
+                               cell.openings.size());
+        }
+        // Its doors, each a model of its own, as Galaxies' door styles' are.
+        for (size_t i = 0; i < patch->doors.size(); ++i) {
+            Gltf door_gltf;
+            GltfAssets door_assets(library, door_gltf, out_dir, log);
+            const std::string door_name = patched_door_name(name, i);
+            door_gltf.nodes.push_back({.name = door_name, .mesh = door_assets.add_static_mesh(patch->doors[i].mesh, door_name)});
+            door_gltf.scene_nodes = {0};
+            door_gltf.write(out_dir / (door_name + ".gltf"));
+        }
     }
     gltf.scene_nodes = {0};
     gltf.write(out_dir / (name + ".gltf"));
@@ -175,7 +225,7 @@ void export_building(TreLibrary& library, const std::string& pob_path, const std
     log << std::format("  collision: {} floor triangles, {} walls\n", collision.floors.size(), collision.walls.size());
 
     std::ofstream sidecar(out_dir / (name + ".json"), std::ios::binary);
-    sidecar << sidecar_json(layout, pob_path);
+    sidecar << sidecar_json(layout, pob_path, patch ? &*patch : nullptr);
     if (!sidecar) {
         throw std::runtime_error("cannot write " + (out_dir / (name + ".json")).string());
     }
