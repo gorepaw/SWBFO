@@ -366,6 +366,26 @@ struct ObjectFit {
 
 void fit_to_objects(TerrainGrid& grid, const std::vector<GroundMark>& marks, ObjectFit& fit);
 
+// A trail laid where the stand-in noise leaves a place no one can walk to
+// (the Droid Factory's bunker, which Galaxies' servers spawned on what our
+// noise makes a knoll ringed by 55-70 degree slopes): a polyline (x, z, and
+// a height, NaN for the ground's there) `width` m wide, level across, its
+// height along it the ground's but rising and falling no steeper than
+// `degrees`, pinned at the points given a height (and between two such
+// points a straight run from one to the other: a causeway, as from Endor's
+// Gondula Lakeside Village's pier over the water our noise widens to its
+// shore); the land beside it banked no steeper than `bank_degrees`, out to
+// `reach` m. Last, after the fit.
+struct TerrainTrail {
+    std::vector<std::array<double, 3>> points;
+    double width = 6;
+};
+struct TrailLay {
+    double degrees = 30, bank_degrees = 35, reach = 60;
+    size_t laid = 0, banked = 0;  // samples set to a trail's bed, and moved by its banks
+};
+void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, TrailLay& lay);
+
 // For debugging: every layer and affector that touches the point (x, z), in
 // order, with the layer's amount there and the resulting height and texture.
 std::vector<std::string> trace_terrain(const ProceduralTerrain& terrain, double x, double z);

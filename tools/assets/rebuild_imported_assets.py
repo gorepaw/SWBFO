@@ -342,6 +342,7 @@ def plan(bf2, swg, scratch):
             bake += ["--pad-ramps", str(PAD_RAMP_PLANETS[slug])]
         if slug in FIT_OBJECT_PLANETS:
             bake += ["--fit-objects", "snapshot/%s.ws" % slug]
+        bake_at = len(steps)
         steps.append(Step("planets", "bake " + slug, bake))
         hub = os.path.join("game", "hubs", p["Hub"])
         hv = first_section(hub, "hub")
@@ -372,6 +373,12 @@ def plan(bf2, swg, scratch):
                 hubs.append(sites)
         for h in hubs:
             city += ["--hub", h]
+            # Trails its hub files lay up to places our noise rings with
+            # cliffs or water (the Droid Factory's bunker on Corellia, a
+            # village's pier on Endor).
+            if all_sections(h, "trail"):
+                bake += ["--trails", h]
+        steps[bake_at] = Step("planets", "bake " + slug, bake)
         steps.append(Step("planets", "city " + slug, city))
         steps.append(Step("planets", "people " + slug, [tool("swgtool"), "export-people", swg, prefix, "--hub", hub,
                                                         "--bf2-lvl", ingame]))

@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 #include "swg/terrain.h"
 
@@ -319,6 +320,52 @@ void test_span_landing() {
     CHECK(near(padded.sample_world(-38, 0), 9.7 - rise * 10, 0.1));
 }
 
+// A trail over a 40 m wall: its bed climbs no steeper than 30 degrees and is
+// level across, the wall beside it banked at 35 degrees and standing farther
+// off; an end given a height is held to it.
+void test_trail() {
+    TerrainGrid grid = level_grid(201, 0);
+    for (int row = 0; row < 201; ++row) {
+        for (int column = 0; column < 201; ++column) {
+            if (std::abs(grid.origin_x + column) < 10) grid.heights[size_t(row) * 201 + size_t(column)] = 40;
+        }
+    }
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    TerrainTrail trail;
+    trail.points = {{-80, 0, nan}, {80, 0, nan}};
+    TrailLay lay;
+    lay_trails(grid, {trail}, lay);
+    CHECK(lay.laid > 0 && lay.banked > 0);
+    const double rise = std::tan(30 * 3.14159265358979323846 / 180), bank = std::tan(35 * 3.14159265358979323846 / 180);
+    bool along = true, across = true, banks = true;
+    for (int x = -80; x < 80; ++x) {
+        along = along && std::abs(grid.sample_world(x + 1, 0) - grid.sample_world(x, 0)) <= rise + 0.01;
+        across = across && near(grid.sample_world(x, 2), grid.sample_world(x, 0), 0.01);
+    }
+    for (int z = 3; z < 60; ++z) {
+        banks = banks && std::abs(grid.sample_world(0, z + 1) - grid.sample_world(0, z)) <= bank + 0.01;
+    }
+    CHECK(along && across && banks);
+    CHECK(grid.sample_world(0, 0) < 7 && near(grid.sample_world(-80, 0), 0) && near(grid.sample_world(0, 90), 40));
+
+    TerrainGrid pinned = level_grid(201, 0);
+    trail.points = {{-80, 0, nan}, {0, 0, 20}};
+    TrailLay pinned_lay;
+    lay_trails(pinned, {trail}, pinned_lay);
+    CHECK(near(pinned.sample_world(0, 0), 20, 0.01) && near(pinned.sample_world(-80, 0), 0, 0.01));
+    CHECK(near(pinned.sample_world(-10, 0), 20 - rise * 10, 0.1) && near(pinned.sample_world(-40, 0), 0, 0.01));
+
+    // Between two heights given, a straight run over the dip between them
+    // (a causeway), the ground beyond its ends its own.
+    TerrainGrid causeway = level_grid(201, -10);
+    trail.points = {{-40, 0, 1}, {20, 0, 4}, {60, 0, nan}};
+    TrailLay causeway_lay;
+    lay_trails(causeway, {trail}, causeway_lay);
+    CHECK(near(causeway.sample_world(-40, 0), 1, 0.01) && near(causeway.sample_world(-10, 0), 2.5, 0.01) &&
+          near(causeway.sample_world(20, 0), 4, 0.01));
+    CHECK(near(causeway.sample_world(60, 0), -10, 0.01) && causeway.sample_world(30, 0) < 4 - rise * 9);
+}
+
 } // namespace
 
 // terrain-trace on a terrain that grows flora: its 3 x 3 grid has flora
@@ -350,6 +397,7 @@ int main() {
     test_object_fit();
     test_span_cut();
     test_span_landing();
+    test_trail();
 
     if (failures == 0) {
         std::printf("terrain_test: all passed\n");

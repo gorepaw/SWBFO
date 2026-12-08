@@ -43,6 +43,7 @@
 #include "swg/tre_archive.h"
 #include "swg/tre_scan.h"
 #include "swbfo/core/flora.h"
+#include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/species.h"
 #include "swbfo/core/world.h"
@@ -79,7 +80,7 @@ files byte-identical to the reference's are read.
   swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
                        [--snapshot <path.ws>] [--lake-beds <path.ws>] [--pad-ramps <degrees>]
-                       [--fit-objects <path.ws>]
+                       [--fit-objects <path.ws>] [--trails <hub.ini>]...
   swgtool export-flora <dir> <bake_prefix> --trn <path.trn>
   swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
   swgtool export-water <dir> <out_prefix> --trn <path.trn>
@@ -1028,6 +1029,39 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
                                  "{} ramped\n",
                                  fit.used, fit.marks, fit.spans_used, fit.spans, fit.ends, fit.raised, fit.lowered,
                                  fit.landed, fit.cut, fit.ramped);
+    }
+    // Trails the [trail]s in hub files name (a town's, a Legacy site's):
+    // Points = x z[ y], x z[ y], ... (Galaxies x z; y pins its height
+    // there), Width. --trails repeats.
+    if (const std::vector<std::string> trail_files = options(args, "--trails"); !trail_files.empty()) {
+        std::vector<TerrainTrail> trails;
+        for (const std::string& trails_path : trail_files) {
+            const swbfo::core::Ini sites = swbfo::core::Ini::load(trails_path);
+            for (const swbfo::core::Ini::Section& section : sites.sections()) {
+                if (section.name != "trail") continue;
+                TerrainTrail trail;
+                std::istringstream points(section.get("Points").value_or(""));
+                std::string point;
+                while (std::getline(points, point, ',')) {
+                    std::istringstream fields(point);
+                    std::array<double, 3> p{0, 0, std::numeric_limits<double>::quiet_NaN()};
+                    if (!(fields >> p[0] >> p[1])) {
+                        throw std::runtime_error(trails_path + ": a [trail]'s Points are x z[ y], comma-separated");
+                    }
+                    if (double y = 0; fields >> y) p[2] = y;
+                    trail.points.push_back(p);
+                }
+                if (const auto width = section.get("Width")) trail.width = std::stod(*width);
+                if (trail.points.size() < 2) {
+                    throw std::runtime_error(trails_path + ": a [trail] needs two Points or more");
+                }
+                trails.push_back(std::move(trail));
+            }
+        }
+        TrailLay lay;
+        lay_trails(grid, trails, lay);
+        std::cerr << std::format("trails: {} laid, {} samples on their beds, {} banked\n", trails.size(), lay.laid,
+                                 lay.banked);
     }
     const auto [lo, hi] = std::minmax_element(grid.heights.begin(), grid.heights.end());
 

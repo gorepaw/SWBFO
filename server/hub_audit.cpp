@@ -1,11 +1,14 @@
 // Checks that a player can walk to everyone a galaxy's hubs place: each
 // standing [npc] and each mission terminal, from where players come into its
-// town (its travel point, else its center), over the planet's walkable ground
+// town (its travel point, else the open ground nearest its center that leads
+// out), over the planet's walkable ground; one past its town's area, out in
+// the country, from round it, as --quests walks to a quest's spot
 // (the grid bots and the hubs' crowds walk on, sized for a player: a body's
 // radius from walls, no more; bots keep 0.15 m farther, which shut Watto's
 // narrow shop door). One that can't be reached (stood in a walled yard, inside a solid model) is
 // reported with how close a player gets. A terminal passes if a player can
-// stand where it's used from (its radius + 1.5 m, as the server allows). Look
+// stand where it's used from (its radius + 1.5 m, as the server allows).
+// Buildings' lifts within 300 m of one not walked to are ridden. Look
 // before moving anyone: people in a building's rooms can read as shut in
 // behind its doors.
 //
@@ -29,14 +32,16 @@
 // walked to from somewhere about 40 m round it, so nothing waits inside rock,
 // a solid model, up a cliff or under a lake. Reported: WATER, NO GROUND
 // (nothing walkable within its reach), SHUT IN (walkable, but nothing round
-// it leads there). In a placed building's rooms that's worth a look, not
-// proof: a room behind its doors reads as shut in.
+// it leads there; lifts within 300 m are ridden). In a placed building's
+// rooms that's worth a look, not proof: a room behind its doors reads as
+// shut in.
 // Exit code 0 if everything is reachable, 1 if not, 2 on bad arguments.
 
 #include <cmath>
 #include <cstdlib>
 #include <format>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -162,10 +167,15 @@ int main(int argc, char** argv) {
                 return best;
             };
             // Walked from where players come into it: its travel point (its
-            // shuttleport or starport; the one nearest its center), else its
-            // center. A center is only the middle of the town's area, and can
-            // be in a walled garden (Bestine's).
+            // shuttleport or starport; the one nearest its center), else (no
+            // shuttle: they walk in) the open ground nearest its center that
+            // leads out, 25 m or more toward a spot 50 m farther off. A center
+            // is only the middle of the town's area: in a walled garden
+            // (Bestine's), a shut room or courtyard (Dathomir's Imperial
+            // Prison's station).
+            std::map<const core::HubTown*, core::Vec3> arrivals;
             const auto arrival = [&](const core::HubTown& town) {
+                if (const auto found = arrivals.find(&town); found != arrivals.end()) return found->second;
                 const core::Vec3* best = nullptr;
                 double nearest = town.radius;
                 for (const auto& v : hub.vendors) {
@@ -176,7 +186,104 @@ int main(int argc, char** argv) {
                         best = &v.position;
                     }
                 }
-                return on_ground(*world, best ? core::Vec3{best->x, 0, best->z} : town.center);
+                core::Vec3 from = on_ground(*world, best ? core::Vec3{best->x, 0, best->z} : town.center);
+                for (double r = 0; !best && r <= town.radius; r += 4) {
+                    bool found = false;
+                    for (int k = 0; k < (r == 0 ? 1 : 16) && !found; ++k) {
+                        const double a = k * std::numbers::pi / 8;
+                        const double x = town.center.x + std::cos(a) * r, z = town.center.z + std::sin(a) * r;
+                        const double terrain = world->terrain().height_at(x, z);
+                        if (world->ground_at(x, z, terrain + 60, 0.5).on_floor) continue;  // under a roof or on a floor
+                        const core::Vec3 p{x, terrain, z};
+                        if (!grid.walkable(p) || world->swim_floor_at(x, z)) continue;
+                        const double out = r + 50;
+                        const core::Vec3 far = on_ground(
+                            *world, {town.center.x + std::cos(a) * out, 0.0, town.center.z + std::sin(a) * out});
+                        const std::vector<core::Vec3> path = grid.find_path(p, far);
+                        if (!path.empty() && std::hypot(path.back().x - p.x, path.back().z - p.z) >= 25) {
+                            from = p;
+                            found = true;
+                        }
+                    }
+                    if (found) break;
+                }
+                arrivals[&town] = from;
+                return from;
+            };
+            // Walked to all the way (to within 0.4 m, on its floor).
+            const auto walked = [&](core::Vec3 from, core::Vec3 to) {
+                const std::vector<core::Vec3> path = grid.find_path(from, to);
+                return !path.empty() && std::hypot(path.back().x - to.x, path.back().z - to.z) < 0.4 &&
+                       std::abs(path.back().y - to.y) <= 2.5;
+            };
+            // Lifts (buildings' elevators, ridden from any of their levels to
+            // the others): the grid walks one level at a time, so where a spot
+            // isn't walked to from town, the lifts within 300 m of it are
+            // ridden, each from a level walked to from town or from a level
+            // of one already ridden, and the spot walked to from their levels
+            // (the Slave Bunker's captives, on its lower level).
+            const auto stop_of = [&](const core::Lift& lift, double level) {
+                return on_ground(*world, {(lift.min_x + lift.max_x) / 2, level + 0.5, (lift.min_z + lift.max_z) / 2});
+            };
+            const auto ridden_near = [&](core::Vec3 from, core::Vec3 at) {
+                std::vector<const core::Lift*> near;
+                for (const core::Lift& lift : world->lifts()) {
+                    if (std::hypot((lift.min_x + lift.max_x) / 2 - at.x, (lift.min_z + lift.max_z) / 2 - at.z) <= 300) {
+                        near.push_back(&lift);
+                    }
+                }
+                std::vector<core::Vec3> sources{from}, stops;
+                std::vector<bool> ridden(near.size(), false);
+                for (bool more = true; more;) {
+                    more = false;
+                    for (size_t i = 0; i < near.size(); ++i) {
+                        if (ridden[i]) continue;
+                        for (const double level : near[i]->levels) {
+                            const core::Vec3 stop = stop_of(*near[i], level);
+                            bool got = false;
+                            for (const core::Vec3& source : sources) {
+                                if (walked(source, stop)) {
+                                    got = true;
+                                    break;
+                                }
+                            }
+                            if (!got) continue;
+                            ridden[i] = more = true;
+                            for (const double other : near[i]->levels) {
+                                sources.push_back(stop_of(*near[i], other));
+                                stops.push_back(sources.back());
+                            }
+                            break;
+                        }
+                    }
+                }
+                return stops;
+            };
+            // Walked to from round a spot out in the country (the first
+            // walkable starts on rings 40, 60 and 25 m out, a few each, then
+            // the lifts near it ridden from the first two), `there` saying
+            // whether a way ends close enough: how many starts were tried,
+            // and whether one got there.
+            const auto walk_in = [&](core::Vec3 target, const auto& there) {
+                int tried = 0;
+                std::vector<core::Vec3> starts;
+                for (const double ring : {40.0, 60.0, 25.0}) {
+                    for (int k = 0; k < 12 && tried < 6; ++k) {
+                        const double a = k * std::numbers::pi / 6;
+                        const core::Vec3 from =
+                            on_ground(*world, {target.x + std::cos(a) * ring, 0.0, target.z + std::sin(a) * ring});
+                        if (!grid.walkable(from) || world->swim_floor_at(from.x, from.z)) continue;
+                        ++tried;
+                        if (starts.size() < 2) starts.push_back(from);
+                        if (there(grid.find_path(from, target))) return std::pair{tried, true};
+                    }
+                }
+                for (const core::Vec3& start : starts) {
+                    for (const core::Vec3& stop : ridden_near(start, target)) {
+                        if (there(grid.find_path(stop, target))) return std::pair{tried, true};
+                    }
+                }
+                return std::pair{tried, false};
             };
             if (map) {
                 const core::HubTown* town = start_for({map_x, 0, map_z});
@@ -253,26 +360,15 @@ int main(int argc, char** argv) {
                             return;
                         }
                     }
-                    // Walked to from round it (the first walkable starts on
-                    // rings 40, 60 and 25 m out, a few each): to within its
-                    // reach (a use step's radius, a camp's or lair's spread),
-                    // on its floor if it has a height.
-                    int tried = 0;
-                    for (const double ring : {40.0, 60.0, 25.0}) {
-                        for (int k = 0; k < 12 && tried < 6; ++k) {
-                            const double a = k * std::numbers::pi / 6;
-                            const core::Vec3 from = on_ground(
-                                *world, {target.x + std::cos(a) * ring, 0.0, target.z + std::sin(a) * ring});
-                            if (!grid.walkable(from) || world->swim_floor_at(from.x, from.z)) continue;
-                            ++tried;
-                            const std::vector<core::Vec3> path = grid.find_path(from, target);
-                            if (!path.empty() &&
-                                std::hypot(path.back().x - feet.x, path.back().z - feet.z) <= std::max(spot_reach, 1.5) &&
-                                (!has_height || std::abs(path.back().y - target.y) <= 2.5)) {
-                                return;
-                            }
-                        }
-                    }
+                    // Walked to from round it: to within its reach (a use
+                    // step's radius, a camp's or lair's spread), on its floor
+                    // if it has a height.
+                    const auto [tried, in] = walk_in(target, [&](const std::vector<core::Vec3>& path) {
+                        return !path.empty() &&
+                               std::hypot(path.back().x - feet.x, path.back().z - feet.z) <= std::max(spot_reach, 1.5) &&
+                               (!has_height || std::abs(path.back().y - target.y) <= 2.5);
+                    });
+                    if (in) return;
                     say(tried == 0 ? "NO WAY IN (nothing walkable round it)" : "SHUT IN");
                 };
                 for (const core::QuestDef& def : hub.quests.quests()) {
@@ -315,6 +411,25 @@ int main(int argc, char** argv) {
                 const core::HubTown* town = start_for(at);
                 if (!town || (!only_town.empty() && !same_name(only_town, town->name))) return;
                 at = use_range > 0 ? on_terminal_floor(*world, at) : on_ground(*world, at);
+                // Out in the country, past its town's area (Boss Nass at the
+                // Gungan ruins, kept in Moenia's file 3.5 km off): walked to
+                // from round it, as a quest's spot is; a way from town is
+                // longer than the search goes.
+                if (std::hypot(at.x - town->center.x, at.z - town->center.z) > town->radius) {
+                    const auto [tried, in] = walk_in(at, [&](const std::vector<core::Vec3>& path) {
+                        return !path.empty() &&
+                               std::hypot(path.back().x - at.x, path.back().z - at.z) <= std::max(reach, use_range) &&
+                               std::abs(path.back().y - at.y) <= 2.5;
+                    });
+                    if (in) return;
+                    ++unreachable;
+                    std::cout << std::format("  UNREACHABLE {} at {:.0f} {:.0f} (out in the country, {} m from {}): "
+                                             "{}\n",
+                                             what, -at.x, at.z,
+                                             int(std::hypot(at.x - town->center.x, at.z - town->center.z)),
+                                             town->name, tried == 0 ? "nothing walkable round it" : "shut in");
+                    return;
+                }
                 const core::Vec3 from = arrival(*town);
                 const std::vector<core::Vec3> path = grid.find_path(from, at);
                 const core::Vec3 end = path.empty() ? from : path.back();
@@ -322,10 +437,16 @@ int main(int argc, char** argv) {
                 // Where the way there ends within the use range (flat, as
                 // the server checks) it's used from there: Bela Vistal's
                 // artisan terminal from 1.9 m off on its platform.
-                const auto fine = [&] {
-                    return !path.empty() && off <= std::max(reach, use_range) && std::abs(end.y - at.y) <= 2.5;
+                const auto ends_in_range = [&](const std::vector<core::Vec3>& way) {
+                    if (way.empty()) return false;
+                    const core::Vec3 last = way.back();
+                    return std::hypot(last.x - at.x, last.z - at.z) <= std::max(reach, use_range) &&
+                           std::abs(last.y - at.y) <= 2.5;
                 };
-                if (!fine() && use_range > reach) {
+                // Else, 16 ways round a terminal, the farthest walkable spot
+                // in its use range on its floor, walked to all the way.
+                const auto used_from = [&](core::Vec3 source) {
+                    if (use_range <= reach) return false;
                     for (int k = 0; k < 16; ++k) {
                         const double a = k * std::numbers::pi / 8;
                         std::optional<core::Vec3> spot;
@@ -334,15 +455,15 @@ int main(int argc, char** argv) {
                                 on_ground(*world, {at.x + std::cos(a) * r, at.y, at.z + std::sin(a) * r});
                             if (std::abs(p.y - at.y) <= 2.5 && grid.walkable(p)) spot = p;
                         }
-                        if (!spot) continue;
-                        const std::vector<core::Vec3> to = grid.find_path(from, *spot);
-                        if (!to.empty() && std::hypot(to.back().x - spot->x, to.back().z - spot->z) < 0.4 &&
-                            std::abs(to.back().y - spot->y) <= 2.5) {
-                            return;
-                        }
+                        if (spot && walked(source, *spot)) return true;
                     }
+                    return false;
+                };
+                if (ends_in_range(path) || used_from(from)) return;
+                for (const core::Vec3& stop : ridden_near(from, at)) {
+                    if (ends_in_range(grid.find_path(stop, at)) || used_from(stop)) return;
                 }
-                if (!fine()) {
+                {
                     ++unreachable;
                     // Galaxies coordinates (x z), as the hub files give them.
                     std::cout << std::format("  UNREACHABLE {} at {:.0f} {:.0f} ({}): closest {:.1f} m away at {:.1f} "

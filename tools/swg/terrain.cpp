@@ -1699,6 +1699,102 @@ void fit_to_objects(TerrainGrid& grid, const std::vector<GroundMark>& marks, Obj
     }
 }
 
+void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, TrailLay& lay) {
+    const int n = int(grid.samples);
+    const double s = grid.spacing;
+    const size_t size = grid.heights.size();
+    const double rise = std::tan(lay.degrees * pi / 180);
+    std::vector<float> bed(size, unbounded);
+    for (const TerrainTrail& trail : trails) {
+        if (trail.points.size() < 2) continue;
+        // Its line every half sample, the ground's height along it (or the
+        // points' own, and between two points given heights a straight run
+        // from one to the other: a causeway), then no steeper than
+        // `degrees`: each way in turn, the heights given held.
+        struct Stop {
+            double x, z, at, h;
+            bool held;
+        };
+        std::vector<Stop> line;
+        double at = 0;
+        for (size_t k = 0; k + 1 < trail.points.size(); ++k) {
+            const auto& a = trail.points[k];
+            const auto& b = trail.points[k + 1];
+            const double length = std::hypot(b[0] - a[0], b[1] - a[1]);
+            const int steps = std::max(1, int(std::ceil(length / (s * 0.5))));
+            const bool run = !std::isnan(a[2]) && !std::isnan(b[2]);
+            for (int i = (k == 0 ? 0 : 1); i <= steps; ++i) {
+                const double t = double(i) / steps;
+                const double x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t;
+                const bool end = (i == 0 && !std::isnan(a[2])) || (i == steps && !std::isnan(b[2]));
+                const double h = run ? a[2] + (b[2] - a[2]) * t : end ? (i == 0 ? a[2] : b[2]) : grid.sample_world(x, z);
+                line.push_back({x, z, at + length * t, h, run || end});
+            }
+            at += length;
+        }
+        for (int pass = 0; pass < 3; ++pass) {
+            for (size_t i = 1; i < line.size(); ++i) {
+                Stop& p = line[i];
+                const double d = (p.at - line[i - 1].at) * rise;
+                if (!p.held) p.h = std::clamp(p.h, line[i - 1].h - d, line[i - 1].h + d);
+            }
+            for (size_t i = line.size() - 1; i-- > 0;) {
+                Stop& p = line[i];
+                const double d = (line[i + 1].at - p.at) * rise;
+                if (!p.held) p.h = std::clamp(p.h, line[i + 1].h - d, line[i + 1].h + d);
+            }
+        }
+        // Its bed: each sample within half its width (and a sample's
+        // diagonal, so the ground between samples is level too) at the
+        // height of the nearest stop.
+        const double half = trail.width * 0.5 + s * std::numbers::sqrt2;
+        double x0 = 1e300, x1 = -1e300, z0 = 1e300, z1 = -1e300;
+        for (const Stop& p : line) x0 = std::min(x0, p.x), x1 = std::max(x1, p.x), z0 = std::min(z0, p.z), z1 = std::max(z1, p.z);
+        const int c0 = std::max(0, int(std::ceil((x0 - half - grid.origin_x) / s)));
+        const int c1 = std::min(n - 1, int(std::floor((x1 + half - grid.origin_x) / s)));
+        const int r0 = std::max(0, int(std::ceil((z0 - half - grid.origin_z) / s)));
+        const int r1 = std::min(n - 1, int(std::floor((z1 + half - grid.origin_z) / s)));
+        for (int row = r0; row <= r1; ++row) {
+            for (int column = c0; column <= c1; ++column) {
+                const double px = grid.origin_x + column * s, pz = grid.origin_z + row * s;
+                const Stop* nearest = nullptr;
+                double best = half;
+                for (const Stop& p : line) {
+                    const double d = std::hypot(p.x - px, p.z - pz);
+                    if (d <= best) best = d, nearest = &p;
+                }
+                if (nearest) bed[grid.index(column, row)] = float(nearest->h);
+            }
+        }
+    }
+    std::vector<float> lower(size, -unbounded), upper(size, unbounded);
+    bool any = false;
+    for (size_t i = 0; i < size; ++i) {
+        if (!std::isfinite(bed[i])) continue;
+        grid.heights[i] = bed[i];
+        lower[i] = upper[i] = bed[i];
+        ++lay.laid;
+        any = true;
+    }
+    if (!any) return;
+    // Banks: beside it no steeper than `bank_degrees` up or down; where both
+    // can't hold, halfway.
+    const double bank = std::tan(lay.bank_degrees * pi / 180);
+    carry_bounds(n, s, bank, lay.reach, true, lower);
+    carry_bounds(n, s, bank, lay.reach, false, upper);
+    for (size_t i = 0; i < size; ++i) {
+        if (std::isfinite(bed[i])) continue;
+        const float lo = lower[i], hi = upper[i];
+        if (!std::isfinite(lo) && !std::isfinite(hi)) continue;
+        float& h = grid.heights[i];
+        const float to = lo <= hi ? std::clamp(h, lo, hi) : (lo + hi) * 0.5f;
+        if (std::abs(to - h) > 0.01f) {
+            h = to;
+            ++lay.banked;
+        }
+    }
+}
+
 std::vector<std::string> trace_terrain(const ProceduralTerrain& terrain, double x, double z) {
     // A 3 x 3 grid at 1 m spacing, so slope and direction filters see neighbors.
     TerrainGrid grid;
