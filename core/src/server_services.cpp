@@ -485,13 +485,31 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         client.credits -= fare;
         save_economy_now();
         if (fee > 0) city_income(from->position, fee);
-        // Off the shuttle at the far end, spread out a little.
+        // Off the shuttle at the far end, spread out a little: beside its stop,
+        // on the same floor and in the same room. A starport's stop is
+        // indoors (a side room's terminal): a spot through its wall stood
+        // arrivals on the terrain under the building, below its floor.
+        const MoveParams& move = client.stats.move;
+        const auto stand_at = [&](Vec3 at) {
+            at = world_.clamp(at);
+            const double ground = world_.terrain().height_at(at.x, at.z);
+            const double reach = to->position.y > ground + 0.5 ? to->position.y + 1.0 : ground + 1.0;
+            at.y = world_.support_at(at.x, at.z, reach, move.step_up).height;
+            return at;
+        };
+        Vec3 pos = stand_at(to->position);
+        if (pos.y < -1e8) pos.y = world_.terrain().height_at(pos.x, pos.z);
         const uint32_t slot = client.entity > 0 ? client.entity - 1 : 0;
-        Vec3 pos = world_.clamp(to->position + Vec3{1.5 * double(slot % 4) - 2.25, 0, 1.5 * double((slot / 4) % 3)});
-        const double ground = world_.terrain().height_at(pos.x, pos.z);
-        const double reach = to->position.y > ground + 0.5 ? to->position.y + 1.0 : ground + 1.0;
-        pos.y = world_.support_at(pos.x, pos.z, reach, client.stats.move.step_up).height;
-        if (pos.y < -1e8) pos.y = ground;
+        for (uint32_t k = 0; k < 12; ++k) {
+            const uint32_t s = (slot + k) % 12;
+            const Vec3 spot = stand_at(to->position + Vec3{1.5 * double(s % 4) - 2.25, 0, 1.5 * double(s / 4)});
+            const Vec3 up{0, 1.0, 0};
+            if (spot.y > -1e8 && std::abs(spot.y - pos.y) < 0.6 && !world_.walk_blocked(pos + up, spot + up) &&
+                !world_.overlaps_walls(spot, move.radius, move.height, move.step_up)) {
+                pos = spot;
+                break;
+            }
+        }
         client.state.position = pos;  // weapons and all as they were
         client.state.velocity = {};
         client.history.clear();
