@@ -1,7 +1,7 @@
 // Checks that a player can walk to everyone a galaxy's hubs place: each
-// standing [npc] and each mission terminal, from its town's center, over the
-// planet's walkable ground (the grid bots and the hubs' crowds walk on). One
-// that can't be reached (stood in a walled yard, inside a solid model) is
+// standing [npc] and each mission terminal, from where players come into its
+// town (its travel point, else its center), over the planet's walkable ground
+// (the grid bots and the hubs' crowds walk on). One that can't be reached (stood in a walled yard, inside a solid model) is
 // reported with how close a player gets. A terminal passes if a player can
 // stand where it's used from (its radius + 1.5 m, as the server allows). Look
 // before moving anyone: people in a building's rooms can read as shut in
@@ -13,9 +13,9 @@
 // farther, and the nearest a player gets may be the far side of a wall). Needs the planets' terrain bakes (game/imported_assets).
 //
 // --map <x> <z> <r> draws, instead, the ground r m around Galaxies x z, a
-// character a meter: '.' reached from the town's center, 'x' walkable but
-// not reached (shut in), ' ' not walkable, '~' deep water (a swim floor);
-// its people as the letters listed.
+// character a meter: '.' reached from where players come into the town, 'x'
+// walkable but not reached (shut in), ' ' not walkable, '~' deep water (a swim
+// floor); its people as the letters listed.
 //
 // --quests checks, instead, what the planet's quests and spawns place out
 // in the country (the Legacy's "still to check in game"): each use step's
@@ -140,8 +140,8 @@ int main(int argc, char** argv) {
             settings.max_expansions = 2'000'000;
             const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
 
-            // From the nearest town's center (or, if that's in something,
-            // the nearest walkable place to it the grid finds).
+            // The nearest town (from where players come into it, or, if that's
+            // in something, the nearest walkable place to it the grid finds).
             const auto start_for = [&](core::Vec3 at) {
                 const core::HubTown* best = nullptr;
                 for (const core::HubTown& t : hub.towns) {
@@ -152,10 +152,27 @@ int main(int argc, char** argv) {
                 }
                 return best;
             };
+            // Walked from where players come into it: its travel point (its
+            // shuttleport or starport; the one nearest its center), else its
+            // center. A center is only the middle of the town's area, and can
+            // be in a walled garden (Bestine's).
+            const auto arrival = [&](const core::HubTown& town) {
+                const core::Vec3* best = nullptr;
+                double nearest = town.radius;
+                for (const auto& v : hub.vendors) {
+                    if (v.kind != "travel") continue;
+                    const double d = std::hypot(v.position.x - town.center.x, v.position.z - town.center.z);
+                    if (d <= nearest) {
+                        nearest = d;
+                        best = &v.position;
+                    }
+                }
+                return on_ground(*world, best ? core::Vec3{best->x, 0, best->z} : town.center);
+            };
             if (map) {
                 const core::HubTown* town = start_for({map_x, 0, map_z});
                 if (!town) continue;
-                const core::Vec3 from = on_ground(*world, town->center);
+                const core::Vec3 from = arrival(*town);
                 const core::NavGrid local(*world, field);
                 std::vector<std::pair<char, const core::HubPerson*>> marks;
                 for (const core::HubPerson& p : hub.people) {
@@ -289,7 +306,7 @@ int main(int argc, char** argv) {
                 const core::HubTown* town = start_for(at);
                 if (!town || (!only_town.empty() && !same_name(only_town, town->name))) return;
                 at = use_range > 0 ? on_terminal_floor(*world, at) : on_ground(*world, at);
-                const core::Vec3 from = on_ground(*world, town->center);
+                const core::Vec3 from = arrival(*town);
                 const std::vector<core::Vec3> path = grid.find_path(from, at);
                 const core::Vec3 end = path.empty() ? from : path.back();
                 const double off = std::hypot(end.x - at.x, end.z - at.z);
