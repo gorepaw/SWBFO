@@ -6,7 +6,9 @@
 # 2. The vendor's screen for a buyer: its stock at its prices with the
 #    city's sales tax on top; a click buys (VendorRequest 3).
 # 3. For its owner: Take back, stocking what they carry at a price, paying
-#    its pool, naming it.
+#    its pool, naming it, and Change its look to the next vendor item
+#    (VendorRequest 6, after H9); Factories' stocks what their factories
+#    made at the price typed (7).
 # 4. The bazaar: a vendor's stock among the listings with its place, and a
 #    Waypoint button (Off-world on another planet) that sets the waypoint.
 # Pass a path prefix as the first user argument to save screenshots
@@ -20,6 +22,7 @@ const HubUIScript = preload("res://scenes/hub_ui.gd")
 
 const CATALOG := [
 	{"id": "decor_vendor_terminal", "name": "Vendor Terminal", "kind": "decor", "terminal": "vendor", "container": 0},
+	{"id": "decor_vendor_terminal_small", "name": "Small Vendor Terminal", "kind": "decor", "terminal": "vendor", "container": 0},
 	{"id": "decor_all_toolchest_med_s01", "name": "Tool Chest", "kind": "decor", "terminal": "", "container": 50},
 	{"id": "wp_pistol_d18", "name": "DL-18 Pistol", "kind": "weapon"},
 	{"id": "meal", "name": "Meal", "kind": "food"}]
@@ -46,7 +49,7 @@ class FakeClient extends RefCounted:
 		requests.append([structure, piece, action, item, amount, text])
 		replies.append({"serial": requests.size(), "structure": structure, "piece": piece, "ok": true, "message": "",
 				"name": "Lyra's Wares", "owner": "Lyra", "mine": mine, "selling": true, "sales_tax": 5,
-				"pool": 360 if mine else 0, "upkeep": 4.0, "capacity": 25, "stock": [
+				"pool": 360 if mine else 0, "upkeep": 4.0, "capacity": 25, "look": "decor_vendor_terminal", "stock": [
 					{"id": 101, "def_id": "wp_pistol_d18", "grade": 3, "mark": 2, "quantity": 1, "custom_name": "", "price": 12000},
 					{"id": 102, "def_id": "meal", "grade": 1, "mark": 0, "quantity": 5, "custom_name": "", "price": 90}]})
 		return requests.size()
@@ -129,12 +132,20 @@ func _process(_delta: float) -> bool:
 			_stall._on_click("stock", Vector2.ZERO)
 			var last: Array = _client.requests.back()
 			assert(last[2] == VendorStallScreen.STOCK and last[3] == 502 and last[4] == 4500, "stock: %s" % [last])
+			# What her factories made, each at the price typed (after H9).
+			_stall._on_click("stock_factory", Vector2.ZERO)
+			last = _client.requests.back()
+			assert(last[2] == VendorStallScreen.STOCK_FACTORY and last[3] == 0 and last[4] == 4500, "factory: %s" % [last])
 			_stall._pay.text = "200"
 			_stall._on_click("pay", Vector2.ZERO)
 			assert(_client.requests.back()[2] == VendorStallScreen.PAY and _client.requests.back()[4] == 200)
 			_stall._rename.text = "Lyra's Wares"
 			_stall._on_click("rename", Vector2.ZERO)
 			assert(_client.requests.back()[2] == VendorStallScreen.RENAME and _client.requests.back()[5] == "Lyra's Wares")
+			assert(_stall.looks() == ["decor_vendor_terminal", "decor_vendor_terminal_small"])
+			_stall._on_click("look", Vector2.ZERO)
+			var asked: Array = _client.requests.back()
+			assert(asked[2] == VendorStallScreen.LOOK and asked[5] == "decor_vendor_terminal_small", "look: %s" % [asked])
 			_stall._on_click("pick:501", Vector2.ZERO)
 			_stall._price.text = "90"
 			_stall.queue_redraw()

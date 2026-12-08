@@ -652,8 +652,8 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
       - starting it, and loading without the licence, are refused with reasons;
       - its Output page draws.
   - **Warnings at login:** a run that's done while its goods wait (how many), or one held up: its output hopper full, or out of materials or modules (`installation_warning`).
+  - **Its goods to a vendor** (after H9): see H9's "Stocked from factories".
   - **Left for later:**
-    - A Merchant's vendors stocked from a factory (H9).
     - The numbers, with `swbfo_balance` (H10).
 - **H8 plan (2026-12-07).** Cities are built in steps, each playable and tested:
   - **H8a: founding, citizens and ranks, and the Politician.**
@@ -934,7 +934,9 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
       - Ann buys (her credits down, Lyra's up); renamed; maintenance drawn hourly; saved; Ann picks up Lyra's vendor (its pool back with Lyra); the house packs up (the other back with Lyra).
     - `vendor_stall_test.gd` (new): the hub finds the vendor in reach; the screen for a buyer and its owner; the bazaar row's waypoint (`<prefix>_buyer.png`, `_owner.png`, `_bazaar.png`).
   - **Not tested end to end:** the sales tax at a vendor (it's the gear vendors' `sales_tax_on`, tested in H8c).
-  - **Left for later:** NPC vendors and the other Galaxies terminal looks; vendors stocked from a factory's output (Part 4). (The bazaar's saved listings, one record that each planet's server saved over the others', are now one bazaar kept by the galaxy's first server: `bazaar_home`.)
+  - **Its look** (after H9; `VendorRequest` look, 6): its owner gives it another of Galaxies' vendor terminals' looks at the vendor (Change): the small (a bank kiosk), fancy (travel), slim (mission) and bulky (shipping) terminals, items of their own (`decor_vendor_terminal_*`, made and sold nowhere) that the vendor becomes; its stock, name and pool stay. `VendorSync::look` says which.
+  - **Stocked from factories** (after H9; `VendorRequest` stock_factory, 7; Factories' on the vendor): what its owner's factories have made, wherever they stand, goes into the vendor at the price typed, each piece one stocked item, as many as it holds; the rest stay in the factories' output hoppers.
+  - **Left for later:** NPC vendors and Galaxies' vendor droids (skeletal models: they need the character export). (The bazaar's saved listings, one record that each planet's server saved over the others', are now one bazaar kept by the galaxy's first server: `bazaar_home`.)
 - **Architect sourcing rework (2026-12-07, the user's call).** Quartermasters were flooded with generic furniture, Mos Eisley sold Candle 'Theed', and core industry was sold as finished deeds. Now:
   - **No quartermaster sells a finished deed, piece of furniture or terminal.** The decor, deed and terminal `[offer]`s are gone (the natives' bodysuits are the only `[offer]`s left). Players buy those from Architects, at their vendors or the bazaar.
   - **What's generic is learned by level, no blueprint:** the generic medium and large houses (35, 55), the merchant tents (20) and the generic guild hall (75), and every piece of furniture without a place in its name or a theme of its own, each style a few levels on: plain, household and rustic (1), plants and storage (5), curios and the generic decor (15 to 20), technical (25), modern and the better storage (30), the city set of fountains, statues and streetlamps (35), elegant (40).

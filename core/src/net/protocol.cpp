@@ -2227,6 +2227,7 @@ struct Encoder {
         out.put(m.pool);
         out.put(m.upkeep);
         out.put(m.capacity);
+        out.put_string(m.look);
         const size_t count = std::min(m.stock.size(), max_vendor_stock);
         out.put(uint16_t(count));
         for (size_t i = 0; i < count; ++i) {
@@ -3635,6 +3636,7 @@ Message decode(std::span<const uint8_t> packet) {
         m.pool = in.get<int32_t>();
         m.upkeep = in.get<float>();
         m.capacity = in.get<uint16_t>();
+        m.look = in.get_string();
         const size_t count = in.get<uint16_t>();
         if (count > max_vendor_stock) throw PacketError("too many stocked items");
         for (size_t i = 0; i < count; ++i) {

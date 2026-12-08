@@ -21,6 +21,8 @@ const UNSTOCK := 2
 const BUY := 3
 const PAY := 4
 const RENAME := 5
+const LOOK := 6  # (after H9: another vendor item's look, `text` its id)
+const STOCK_FACTORY := 7  # (after H9: what the owner's factories made, each at `amount`)
 const ROWS := 9
 const CARRIED_ROWS := 5
 const ASK_EVERY := 2.0
@@ -233,8 +235,9 @@ func _paint() -> void:
 		scrollbar(Rect2(rx + half + 5 * u, ry, 8 * u, CARRIED_ROWS * 28 * u - 2 * u), "_scroll_carried", CARRIED_ROWS, carried.size())
 		ry += CARRIED_ROWS * 28 * u + 6 * u
 		_price.position = Vector2(rx, ry)
-		_price.size = Vector2(half - 126 * u, 26 * u)
-		button(Rect2(rx + half - 120 * u, ry, 120 * u, 26 * u), "Stock it", "stock", false, false, _selected >= 0)
+		_price.size = Vector2(half - 252 * u, 26 * u)
+		button(Rect2(rx + half - 246 * u, ry, 120 * u, 26 * u), "Stock it", "stock", false, false, _selected >= 0)
+		button(Rect2(rx + half - 120 * u, ry, 120 * u, 26 * u), "Factories'", "stock_factory")
 		ry += 44 * u
 		var pool := int(vendor.get("pool", 0))
 		var upkeep := maxf(0.01, float(vendor.get("upkeep", 1.0)))
@@ -251,8 +254,24 @@ func _paint() -> void:
 		_rename.position = Vector2(rx, ry)
 		_rename.size = Vector2(half - 126 * u, 26 * u)
 		button(Rect2(rx + half - 120 * u, ry, 120 * u, 26 * u), "Name it", "rename")
+		# Its look: Galaxies' vendor terminals, in turn.
+		ry += 38 * u
+		var look := str(vendor.get("look", ""))
+		var look_name := str(_defs.get(look, {}).get("name", look))
+		text("gamefont_small", "Its look", Vector2(rx, ry + 4 * u), "Left", TEXT)
+		text("gamefont_tiny", look_name, Vector2(rx + 90 * u, ry + 7 * u), "Left", DIM, 0.9)
+		button(Rect2(rx + half - 120 * u, ry, 120 * u, 26 * u), "Change", "look", false, false, looks().size() > 1)
 	if feedback != "":
 		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 26 * u), "Center", ACCENT, box.size.x - 24 * u)
+
+
+# The vendor items' ids (their catalog's Terminal = vendor), its looks.
+func looks() -> Array:
+	var out: Array = []
+	for d: Dictionary in catalog:
+		if str(d.get("terminal", "")) == "vendor":
+			out.append(str(d["id"]))
+	return out
 
 
 func _on_click(id: String, _at: Vector2) -> void:
@@ -275,6 +294,12 @@ func _on_click(id: String, _at: Vector2) -> void:
 		else:
 			_client.vendor_request(structure, piece, STOCK, _selected, price, "")
 			_selected = -1
+	elif id == "stock_factory":
+		var each := int(_price.text.strip_edges())
+		if each <= 0:
+			feedback = "Set a price first"
+		else:
+			_client.vendor_request(structure, piece, STOCK_FACTORY, 0, each, "")
 	elif id == "pay":
 		var amount := int(_pay.text.strip_edges())
 		if amount <= 0:
@@ -284,5 +309,10 @@ func _on_click(id: String, _at: Vector2) -> void:
 			_pay.text = ""
 	elif id == "rename":
 		_client.vendor_request(structure, piece, RENAME, 0, 0, _rename.text.strip_edges())
+	elif id == "look":
+		var all := looks()
+		if all.size() > 1:
+			var next: String = all[(all.find(str(vendor.get("look", ""))) + 1) % all.size()]
+			_client.vendor_request(structure, piece, LOOK, 0, 0, next)
 	_ask_cd = ASK_EVERY
 	queue_redraw()

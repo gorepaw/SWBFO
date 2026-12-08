@@ -1377,6 +1377,7 @@ godot::Dictionary SwbfoClient::take_vendor_sync() {
     d["pool"] = int64_t(sync->pool);
     d["upkeep"] = double(sync->upkeep);
     d["capacity"] = int64_t(sync->capacity);
+    d["look"] = godot::String::utf8(sync->look.c_str());
     godot::Array stock;
     for (const core::net::VendorSync::Stock& s : sync->stock) {
         godot::Dictionary e;

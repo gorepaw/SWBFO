@@ -170,6 +170,16 @@ void test_vendor() {
     house.rooms = {foyer};
     auto book = std::make_shared<StructureBook>();
     book->add(house);
+    StructureType factory_type;
+    factory_type.id = "factory_weapon";
+    factory_type.name = "Weapon Factory";
+    factory_type.kind = StructureKind::factory;
+    factory_type.template_name = "f.iff";
+    factory_type.exported = true;
+    factory_type.min_x = -4, factory_type.max_x = 4, factory_type.min_z = -4, factory_type.max_z = 4;
+    factory_type.hopper = 50;
+    factory_type.station = "weapon";
+    book->add(factory_type);
     const Heightfield ground = flat(5), a_ground = flat(5), l_ground = flat(5);
     const World world(ground), a_world(a_ground), l_world(l_ground);
     MemoryCharacterStore store;
@@ -179,6 +189,17 @@ void test_vendor() {
     const CharacterRecord lyra_rec = store.create("Lyra", {-128, 5, 100}, 0);
     store.save_professions(lyra_rec.id, std::vector<ProfessionProgress>{{"merchant", professions.xp_for_level(30), 0}});
     store.update_economy(lyra_rec.id, 1'000, 0, 0, 0);
+    // Lyra's factory, its run done: thirty statues waiting (after H9).
+    uint64_t lyras_factory = 0;
+    {
+        PlacedStructure f;
+        f.owner = lyra_rec.id;
+        f.owner_name = "Lyra";
+        f.pool = 1e6;
+        f.placement.position = {-40, 5, 40};
+        f.output = {{"decor_all_bestine_quest_statue", 1, 0, 1, "{}", 30}};
+        lyras_factory = store.structures()->create_structure({"Tatooine", "factory_weapon", f}).placed.id;
+    }
     int64_t clock = 1'000'000;
     net::LoopbackHub hub;
     net::LoopbackLink server_link(hub, {1, 1});
@@ -228,9 +249,11 @@ void test_vendor() {
     run(1.0);
     clock += 11;
     run(1.5);
-    CHECK(server.structures().size() == 1);
-    if (server.structures().size() != 1) return;
-    const uint64_t id = server.structures()[0].id;
+    CHECK(server.structures().size() == 2);  // (and Lyra's factory)
+    const auto house_it = std::find_if(server.structures().begin(), server.structures().end(),
+                                       [&](const PlacedStructure& p) { return p.owner == ann_rec.id; });
+    if (house_it == server.structures().end()) return;
+    const uint64_t id = house_it->id;
     CHECK(count_of(l, "decor_vendor_terminal") == 3 && count_of(l, "decor_all_bestine_quest_statue") == 1);
 
     const auto edit = [&](GameClient& who, uint8_t action, uint64_t what, Vec3 at) {
@@ -287,7 +310,7 @@ void test_vendor() {
     CHECK(!r.ok && r.message == "Only its owner and admins decorate it.");
     net::StructureReply sr = manage(a, S::vendor_add, "Lyra");
     CHECK(sr.ok);
-    CHECK(server.structures()[0].vendors == std::vector<std::string>{"Lyra"});
+    CHECK(server.find_structure(id)->vendors == std::vector<std::string>{"Lyra"});
     sr = manage(a, S::info, "");
     CHECK(sr.ok && sr.structures.size() == 1 && sr.structures[0].vendors == std::vector<std::string>{"Lyra"});
     // Lyra's two (a level 30 Merchant's), and no third.
@@ -351,7 +374,7 @@ void test_vendor() {
     if (found != a.specialist().bazaar.end()) {
         CHECK(found->id == stock_id && found->vendor == piece && found->price == 4500 && found->seller_name == "Lyra");
         CHECK(found->place == "Lyra's Vendor, Small House, Tatooine" && !found->other_planet);
-        const Vec3 at = place_point(server.structures()[0].placement, {1, 0, 1});
+        const Vec3 at = place_point(server.find_structure(id)->placement, {1, 0, 1});
         CHECK(near(found->position.x, at.x, 1e-3) && near(found->position.z, at.z, 1e-3));
     }
     browse.text = "nothing like it";
@@ -368,7 +391,8 @@ void test_vendor() {
     v = vendor(a, piece, V::buy, stock_id);
     CHECK(!v.ok && v.message == "That's been sold.");
 
-    // Named; its maintenance drawn by the hour (from the second sweep on).
+    // Named; its maintenance drawn by the hour at each sweep: 11 hours of it, and
+    // a little more (Lyra's factory has the sweeps running from the start).
     v = vendor(l, piece, V::rename, 0, 0, "  Lyra's Wares ");
     CHECK(v.ok && v.name == "Lyra's Wares");
     clock += 3600;
@@ -376,7 +400,8 @@ void test_vendor() {
     clock += 10 * 3600;
     run(1.2);
     v = vendor(l, piece, V::open);
-    CHECK(v.pool == 400 - 40);
+    CHECK(v.pool <= 400 - 44 && v.pool >= 400 - 48);
+    const int64_t left = v.pool;
     // Lyra takes back what she stocks, and stocks again.
     v = vendor(l, second, V::stock, item_of(l, "decor_vendor_terminal"), 10);
     CHECK(v.ok && v.stock.size() == 1);
@@ -387,6 +412,19 @@ void test_vendor() {
     v = vendor(l, second, V::stock, item_of(l, "decor_vendor_terminal"), 10);
     CHECK(v.ok && v.stock.size() == 1);
 
+    // Its look (after H9): its owner gives it another vendor item's, nobody
+    // else; nor a look that isn't a vendor's.
+    v = vendor(a, second, V::look, 0, 0, "decor_vendor_terminal_fancy");
+    CHECK(!v.ok && v.message == "Only its owner chooses its look.");
+    v = vendor(l, second, V::look, 0, 0, "decor_all_bestine_quest_statue");
+    CHECK(!v.ok && v.message == "That isn't a vendor's look.");
+    v = vendor(l, second, V::look, 0, 0, "decor_vendor_terminal_fancy");
+    CHECK(v.ok && v.message == "It's a Fancy Vendor Terminal now." && v.look == "decor_vendor_terminal_fancy");
+    CHECK(v.stock.size() == 1);  // (what it holds stays)
+    v = vendor(l, second, V::look, 0, 0, "decor_vendor_terminal_fancy");
+    CHECK(!v.ok);
+    CHECK(vendor(l, second, V::look, 0, 0, "decor_vendor_terminal").ok);
+
     // Saved: a new server on the store has them, owner, price and pool.
     net::LoopbackLink server_link2(hub, {1, 2});
     {
@@ -395,19 +433,34 @@ void test_vendor() {
         const std::vector<StructureItem> items = again.structure_items(id);
         CHECK(items.size() == 3);
         CHECK(std::any_of(items.begin(), items.end(), [&](const StructureItem& i) {
-            return i.id == piece && i.owner == lyra_rec.id && near(i.pool, 360) && i.item.custom_name == "Lyra's Wares";
+            return i.id == piece && i.owner == lyra_rec.id && std::abs(i.pool - double(left)) < 1 && i.item.custom_name == "Lyra's Wares";
         }));
         CHECK(std::any_of(items.begin(), items.end(),
                           [&](const StructureItem& i) { return i.container == second && i.price == 10; }));
         CHECK(again.vendors_owned(lyra_rec.id) == 2);
     }
 
+    // Stocked from her factory (after H9): as many as it holds, each at the
+    // price; the rest stay in the factory. Not Ann's to do; nor without a price.
+    CHECK(!vendor(a, second, V::stock_factory, 0, 100).ok);
+    CHECK(!vendor(l, second, V::stock_factory, 0, 0).ok);
+    v = vendor(l, second, V::stock_factory, 0, 250);
+    const int room = int(v.capacity) - 1;  // (one stocked already)
+    CHECK(v.ok && v.message == std::format("{} pieces from your factories stocked at 250 credits each (it's full).", room));
+    CHECK(int(v.stock.size()) == room + 1 && v.stock.back().price == 250 &&
+          v.stock.back().item.def_id == "decor_all_bestine_quest_statue");
+    const PlacedStructure* f = server.find_structure(lyras_factory);
+    CHECK(f != nullptr && f->output.size() == 1 && f->output[0].count == 30 - room);
+    CHECK(store.structures()->list_structures("Tatooine").size() == 2);
+    v = vendor(l, second, V::stock_factory, 0, 250);
+    CHECK(!v.ok && v.message == std::format("It holds {} items, no more.", v.capacity));
+
     // Ann (its owner) picks up Lyra's first: it and its pool back with Lyra.
     const int64_t before = l.player_status().credits;
     r = edit(a, E::pickup, piece, {});
     CHECK(r.ok && r.message == "Lyra's Wares picked up: it and its stock are back with Lyra.");
     run(0.3);
-    CHECK(count_of(l, "decor_vendor_terminal") == 1 && l.player_status().credits == before + 360);
+    CHECK(count_of(l, "decor_vendor_terminal") == 1 && l.player_status().credits == before + left);
     // The house packs up: the second, and its stock, back with Lyra too.
     CHECK(server.remove_structure(id));
     run(0.5);

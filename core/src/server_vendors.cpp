@@ -224,6 +224,7 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
             reply.pool = reply.mine ? int32_t(std::clamp(std::floor(v->pool), 0.0, 2e9)) : 0;
             reply.upkeep = float(vendor_upkeep);
             reply.capacity = uint16_t(vendor_capacity(int(v->item.grade)));
+            reply.look = v->item.def_id;
             for (const StructureItem& i : decor->items) {
                 if (i.container != v->id || reply.stock.size() >= net::max_vendor_stock) continue;
                 net::VendorSync::Stock s;
@@ -436,6 +437,80 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
         }
         decor_changed(*sit);
         return answer(true, std::format("It's {} now.", vendor_name(*v)));
+    }
+    case V::stock_factory: {
+        // (After H9: what its owner's factories have made, wherever they
+        // stand, each piece at the price; as many as it holds.)
+        if (!mine) return answer(false, "Only its owner stocks it.");
+        if (request.amount < 1) return answer(false, "Set a price first.");
+        const int64_t price = std::clamp<int64_t>(request.amount, 1, bazaar_max_price);
+        const int capacity = vendor_capacity(int(v->item.grade));
+        auto stocked = std::count_if(decor->items.begin(), decor->items.end(),
+                                     [&](const StructureItem& i) { return i.container == vendor_id; });
+        if (stocked >= capacity) return answer(false, std::format("It holds {} items, no more.", capacity));
+        int moved = 0;
+        bool had = false;
+        try {
+            for (GameServer* g : all_servers()) {
+                if (g->config_.structures == nullptr) continue;
+                for (PlacedStructure& f : g->structures_) {
+                    if (f.owner != client.character || f.output.empty() || (request.item != 0 && f.id != request.item) ||
+                        g->config_.structures->types()[size_t(f.type)].kind != StructureKind::factory) {
+                        continue;
+                    }
+                    had = true;
+                    const int before = moved;
+                    for (FactoryOutput& o : f.output) {
+                        const ItemDef* def = config_.catalog->find(o.item);
+                        if (def == nullptr || def->kind == ItemKind::quest) continue;
+                        for (; o.count > 0 && stocked < capacity; --o.count, ++stocked, ++moved) {
+                            StructureItem stock;
+                            stock.structure = s.id;
+                            stock.container = vendor_id;
+                            stock.item = {0, 0, o.item, clamp_grade(o.grade), "", o.json, std::max(1, o.quantity), o.mark};
+                            stock.owner = client.character;
+                            stock.price = price;
+                            if (store != nullptr) stock = store->add_structure_item(stock);
+                            else stock.id = next_structure_item_++;
+                            decor->items.push_back(stock);
+                        }
+                    }
+                    std::erase_if(f.output, [](const FactoryOutput& o) { return o.count <= 0; });
+                    if (moved > before) g->save_structure(f);
+                }
+            }
+        } catch (const std::exception& error) {
+            say(std::format("vendor factory stock error for {}: {}", client.name, error.what()));
+            return answer(false, "Its factories' goods couldn't be stocked.");
+        }
+        if (moved == 0) {
+            return answer(false, had ? "Nothing your factories made can be sold here."
+                                     : "Your factories have nothing made to stock.");
+        }
+        decor_changed(*sit);
+        return answer(true, std::format("{} piece{} from your factories stocked at {} credits each{}.", moved,
+                                        moved == 1 ? "" : "s", price, stocked >= capacity ? " (it's full)" : ""));
+    }
+    case V::look: {
+        // (After H9: Galaxies' vendor terminals, one item each; its owner
+        // chooses. What it holds and its name stay.)
+        if (!mine) return answer(false, "Only its owner chooses its look.");
+        const ItemDef* look = config_.catalog->find(request.text);
+        if (look == nullptr || look->kind != ItemKind::decor || look->decor_terminal != "vendor") {
+            return answer(false, "That isn't a vendor's look.");
+        }
+        if (look->id == v->item.def_id) return answer(false, std::format("It's a {} already.", look->display_name));
+        const std::string was = v->item.def_id;
+        v->item.def_id = look->id;
+        try {
+            if (store != nullptr) store->save_structure_item(*v);
+        } catch (const std::exception& error) {
+            v->item.def_id = was;
+            say(std::format("vendor look error for {}: {}", client.name, error.what()));
+            return answer(false, "Its look couldn't be changed.");
+        }
+        decor_changed(*sit);
+        return answer(true, std::format("It's a {} now.", look->display_name));
     }
     default:
         return answer(false, "That isn't something a vendor does.");

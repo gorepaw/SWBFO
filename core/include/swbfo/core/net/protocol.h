@@ -1459,7 +1459,12 @@ inline constexpr size_t max_container_items = 500;  // ItemDef::decor_container'
 // (`amount`), or a name for it (`text`, "" its own). Answered with
 // VendorSync, the same serial.
 struct VendorRequest {
-    enum Action : uint8_t { open = 0, stock = 1, unstock = 2, buy = 3, pay = 4, rename = 5 };
+    // After H9: look, `text` another vendor item's id (a Terminal = vendor
+    // decor item), its look; stock_factory, what its owner's factories have
+    // made (`item` one factory's id, 0 all of theirs), each at `amount`.
+    enum Action : uint8_t {
+        open = 0, stock = 1, unstock = 2, buy = 3, pay = 4, rename = 5, look = 6, stock_factory = 7
+    };
     uint16_t serial = 0;
     uint64_t structure = 0;
     uint64_t piece = 0;
@@ -1484,6 +1489,7 @@ struct VendorSync {
     int32_t pool = 0;        // credits (its owner's view; 0 for others)
     float upkeep = 0;        // credits an hour
     uint16_t capacity = 0;
+    std::string look;        // its item's id (after H9: its owner chooses among the vendor items)
     struct Stock {
         ItemInstance item;   // its id the stock's
         int64_t price = 0;
