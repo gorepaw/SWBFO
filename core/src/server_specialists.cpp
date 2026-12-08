@@ -1079,6 +1079,18 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             return false;
         }
         mark_entity(target, conquest_ ? team : -1, me, a.duration, net::FieldMark::marked);
+        // Marked for Death (a Bounty Hunter's): its modifiers on the one marked
+        // too, a debuff a cleanse ends; on an NPC, the damage it takes.
+        if (!a.modifiers.empty()) {
+            if (Client* c = find(target)) {
+                TimedEffect e = buff_effect();
+                e.flags |= effect_flag::debuff;
+                give_effect(*c, std::move(e));
+            } else if (const double taken = modifier_multiply(a.modifiers, Stat::damage_taken); taken != 1) {
+                std::erase_if(npc_effects_, [&](const NpcEffect& e) { return e.entity == target && e.id == a.id; });
+                npc_effects_.push_back({target, a.id, std::max(0.5, a.duration), 1, 0, a.damage_type, me, false, taken});
+            }
+        }
         earn_specialist_xp(client, profession, a.xp);
         return true;
     }
@@ -1642,6 +1654,14 @@ double GameServer::companion_hit(uint32_t npc_entity, uint32_t attacker, double 
         return raw;
     }
     return raw;
+}
+
+double GameServer::npc_damage_taken(uint32_t npc_entity) const {
+    double taken = 1;
+    for (const NpcEffect& e : npc_effects_) {
+        if (e.entity == npc_entity) taken = std::max(taken, e.taken);
+    }
+    return taken;
 }
 
 void GameServer::update_companions(double dt) {

@@ -1444,6 +1444,8 @@ private:
     void companion_died(uint32_t npc_entity);
     // A hit on an NPC, if it's a companion: nothing from its owner's side, more from electro on a droid.
     double companion_hit(uint32_t npc_entity, uint32_t attacker, double raw, DamageType type) const;
+    // The damage an NPC takes times this, from what's on it (Marked for Death); 1: as dealt.
+    double npc_damage_taken(uint32_t npc_entity) const;
     void mark_entity(uint32_t entity, int team, uint32_t owner, double seconds, uint8_t kind);
     void specialist_kill(uint32_t victim, uint32_t killer, bool npc);
     bool bounty_pvp_allowed(uint32_t shooter, uint32_t victim) const;
@@ -1849,7 +1851,7 @@ private:
         double remaining = 0;
         uint8_t kind = 0;     // net::FieldMark::Kind
     };
-    // A snare, toxin or tranquilizer on an NPC (a creature or an outlaw).
+    // A snare, toxin, tranquilizer or Marked for Death on an NPC (a creature or an outlaw).
     struct NpcEffect {
         uint32_t entity = 0;
         std::string id;
@@ -1859,6 +1861,7 @@ private:
         DamageType type = DamageType::bio;
         uint32_t source = 0;
         bool tranquilized = false;
+        double taken = 1;       // the damage it takes times this (the most of any, not stacked)
     };
     std::vector<Deployable> deployables_;
     std::vector<Hazard> hazards_;

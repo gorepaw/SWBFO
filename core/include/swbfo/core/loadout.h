@@ -65,8 +65,10 @@ enum class Stat : uint8_t {
     // A Pilot's (docs/PERKS.md):
     vehicle_speed,        // times the speeds of a vehicle it drives (Hotshot)
     vehicle_boost_drain,  // times the energy a vehicle's boost burns (Afterburner: 0)
+    // A Bounty Hunter's Marked for Death (docs/PERKS.md):
+    damage_taken,  // times all damage taken, after mitigation (1: as dealt)
 };
-inline constexpr Stat last_stat = Stat::vehicle_boost_drain;
+inline constexpr Stat last_stat = Stat::damage_taken;
 
 std::optional<Stat> stat_from_name(std::string_view name);
 std::string_view stat_name(Stat stat);
@@ -110,6 +112,7 @@ struct CharacterStats {
     double faction_gain = 1;
     double vehicle_speed = 1;
     double vehicle_boost_drain = 1;
+    double damage_taken = 1;
 };
 
 // The most of any damage mitigation can absorb.

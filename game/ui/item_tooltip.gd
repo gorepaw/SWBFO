@@ -95,6 +95,7 @@ static func stat_label(stat_name: String) -> String:
 		"effect_resistance": return "Debuff Resist"
 		"xp_gain": return "Experience Gained"
 		"faction_gain": return "Faction Points Gained"
+		"damage_taken": return "Damage Taken"
 	return stat_name.replace("_", " ").capitalize()
 
 

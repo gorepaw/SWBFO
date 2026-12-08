@@ -55,7 +55,7 @@ static func _draw(image: Image, ability: String) -> bool:
 		"bh_seeker_probe": _probe(image, false)
 		"bh_recon_probe": _probe(image, true)
 		"bh_hvt", "bh_hvt_world": _crosshair(image)
-		"bh_wrist_rocket": _rocket(image)
+		"bh_marked_for_death": _dart(image, "reticle")
 		"bh_toxin_dart": _dart(image, "drop")
 		"smg_flashbang": _burst(image)
 		"smg_smoke": _cloud(image)
@@ -175,18 +175,6 @@ static func _crosshair(image: Image) -> void:
 	for d: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
 		_line(image, C + d * 20.0, C + d * 44.0, 5.0)
 	_solid(image, func(p: Vector2) -> float: return _circle(p, C, 6.0))
-
-
-static func _rocket(image: Image) -> void:
-	var turn := Transform2D(PI / 4.0, Vector2.ZERO)
-	_paint(image, func(p: Vector2) -> float:
-		var q := turn * (p - C) + C  # upright
-		var body := minf(_box(q, Vector2(48, 52), Vector2(10, 22), 4.0), _segment(q, Vector2(48, 18), Vector2(48, 36)) - 9.0)
-		var fins := maxf(_box(q, Vector2(48, 72), Vector2(20, 6), 2.0), -(q.y - 66.0))
-		return minf(body, fins))
-	_solid(image, func(p: Vector2) -> float:
-		var q := turn * (p - C) + C
-		return _segment(q, Vector2(48, 82), Vector2(48, 92)) - 4.0)
 
 
 static func _jump(image: Image) -> void:
@@ -350,6 +338,9 @@ static func _dart(image: Image, mark: String) -> void:
 		"moon":
 			_solid(image, func(p: Vector2) -> float:
 				return maxf(_circle(p, Vector2(24, 26), 13.0), -_circle(p, Vector2(31, 21), 11.0)))
+		"reticle":
+			_ring(image, Vector2(24, 26), 11.0, 3.0)
+			_solid(image, func(p: Vector2) -> float: return _circle(p, Vector2(24, 26), 3.5))
 
 
 static func _grenade(image: Image, mark: String) -> void:

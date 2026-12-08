@@ -137,7 +137,7 @@ void test_rules(const SpecialistBook& book, const ProfessionBook& professions) {
     }
     // A Bounty Hunter's two buttons: the probe (the world's or a battle's) and the dart.
     CHECK(has(world, "bh_seeker_probe") && !has(world, "bh_recon_probe") && has(world, "bh_toxin_dart"));
-    CHECK(!has(world, "bh_hvt_world") && !has(world, "bh_wrist_rocket"));
+    CHECK(!has(world, "bh_hvt_world") && !has(world, "bh_marked_for_death"));
     CHECK(!has(world, "doc_heal_dart"));  // not learned
     auto match = unlocked_abilities(book, professions, progress, true);
     CHECK(has(match, "bh_recon_probe") && !has(match, "bh_hvt") && !has(match, "bh_seeker_probe") && !has(match, "ent_perform"));
@@ -1870,6 +1870,90 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     CHECK(server.alive(el) && server.health_of(el) > 100);
 }
 
+// Marked for Death (a Bounty Hunter's 25B, which was the Wrist Rocket): a
+// saved Wrist Rocket pick loads as it; on an outlaw, a fifth more damage from
+// anyone for 10 s; on a player, a debuff that does the same and halves heals.
+void test_marked_for_death(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    // The player's side: the debuff's modifiers on their stats.
+    const AbilityDef* mark = book.ability("bh_marked_for_death");
+    CHECK(mark && mark->effect == AbilityEffect::mark && mark->target == AbilityTarget::enemy);
+    if (mark) {
+        const CharacterStats marked = with_modifiers(CharacterStats{}, mark->modifiers);
+        CHECK(std::abs(marked.damage_taken - 1.2) < 1e-9 && std::abs(marked.healing_received - 0.5) < 1e-9);
+        CHECK(std::abs(mitigated_damage(marked, 100, DamageType::laser) - 120) < 1e-9);
+    }
+    CHECK(std::abs(mitigated_damage(CharacterStats{}, 100, DamageType::laser) - 100) < 1e-9);
+
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    const CharacterRecord hunter_rec = store.create("Hunter", {0, 0, 0}, 0);
+    store.save_professions(hunter_rec.id, std::vector<ProfessionProgress>{{"bounty_hunter", professions.xp_for_level(30), 0},
+                                                                          {"smuggler", professions.xp_for_level(30), 0}});
+    store.set_extra(hunter_rec.id, "perks:bounty_hunter", "bh_perk_seeker,bh_perk_wrist_rocket");
+    store.set_extra(hunter_rec.id, "paid_perks:bounty_hunter", "bh_perk_seeker,bh_perk_wrist_rocket");
+    store.set_extra(hunter_rec.id, "perks:smuggler", "smg_perk_smoke,smg_perk_emp");  // (the EMP to hurt it with)
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink h_link{links, {2, 1}};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &book;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, &store);
+    GameServer::NpcCombatSpec spec;
+    spec.actor_kind = 3;
+    spec.passive = true;
+    spec.max_health = 2000;
+    const uint32_t outlaw = server.add_combat_npc("Outlaw", {10, 0, 0}, 0, 0, spec);
+    GameClient hunter(h_link, world, ClientConfig{.server = server_ep, .name = "Hunter"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            hunter.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(hunter.status() == GameClient::Status::connected);
+    const auto& kit = hunter.specialist().abilities;
+    const auto in_kit = [&](std::string_view id) {
+        return std::any_of(kit.begin(), kit.end(), [&](const net::AbilityStatus& a) { return a.id == id; });
+    };
+    CHECK(in_kit("bh_marked_for_death") && in_kit("smg_emp"));
+    const auto use = [&](const char* ability, uint32_t at_entity) {
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::use_ability;
+        r.id = ability;
+        r.target = at_entity;
+        if (const auto info = server.npc_info(outlaw)) r.position = info->state.position;
+        hunter.specialist_request(r);
+    };
+    const auto health = [&] { return server.npc_info(outlaw) ? server.npc_info(outlaw)->health : -1.0; };
+    // An EMP on it unmarked, then (its cooldown over) marked.
+    double before = health();
+    use("smg_emp", 0);
+    run(0.5);
+    const double plain = before - health();
+    CHECK(plain > 100);
+    run(46.0);
+    use("bh_marked_for_death", outlaw);
+    run(0.5);
+    before = health();
+    use("smg_emp", 0);
+    run(0.5);
+    const double marked = before - health();
+    CHECK(std::abs(marked - plain * 1.2) < 1.0);
+    // Ten seconds on, it's worn off (and the EMP ready again).
+    run(46.0);
+    before = health();
+    use("smg_emp", 0);
+    run(0.5);
+    CHECK(std::abs((before - health()) - plain) < 1.0);
+}
+
 // Bounties: marks of their own, spawned on accepting and gone after; Big
 // Game's harder one; players' posted bounties paid out on top, or given back
 // when the mark opts out or nobody collects in time.
@@ -3005,6 +3089,7 @@ int main() {
     test_architect(root, book, professions, catalog);
     test_bounties(book, professions, catalog);
     test_doctor_heals(book, professions, catalog);
+    test_marked_for_death(book, professions, catalog);
     test_smuggler(book, professions, catalog);
     test_ranger(book, professions, catalog);
     test_merchant(book, professions, catalog);

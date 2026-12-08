@@ -3859,7 +3859,7 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
         return;
     }
     raw *= gunnery(attacker) * level_factor(attacker, npc.entity) * award_damage_factor(attacker, nullptr);
-    raw = companion_hit(npc.entity, attacker, raw, type);  // Stage 12
+    raw = companion_hit(npc.entity, attacker, raw, type) * npc_damage_taken(npc.entity);  // Stage 12
     if (raw <= 0) {
         return;
     }

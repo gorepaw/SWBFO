@@ -144,12 +144,15 @@ void GameServer::load_services_data(Client& client) {
             p.paid = paid.empty() ? p.trained : clamp_level(paid);
             p.perks.clear();
             p.paid_perks.clear();
-            // Perks since replaced (aim speed: 2026-11-27; speeders: 2026-12-05) are their replacements, learned and paid for.
+            // Perks since replaced (aim speed: 2026-11-27; speeders: 2026-12-05; wrist rocket: 2026-12-07)
+            // are their replacements, learned and paid for.
             const auto renamed = [](std::string id) {
                 if (id == "rifles_quick_scope") return std::string("rifles_high_velocity");
                 if (id == "carbines_sprint_ready") return std::string("carbines_burst_control");
                 // (Speeders went to the Shipwright, 2026-12-05: its 65B is Field Kits.)
                 if (id == "de_perk_speeders") return std::string("de_perk_field_kits");
+                // (Wrist rockets became quartermaster weapons, 2026-12-07: its 25B is Marked for Death.)
+                if (id == "bh_perk_wrist_rocket") return std::string("bh_perk_marked_for_death");
                 return id;
             };
             for (std::string& id : split_commas(perks)) {

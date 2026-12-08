@@ -289,10 +289,12 @@ Tiers from 1 (taking bounties needs the licence).
 | Level | A | B |
 |---|---|---|
 | 1 | **Seeker Probe** (button): your marks on the map for 30 s; in a battle, a recon probe spotting within 25 m | **HVT Spotting** (button): in a battle, the enemy's deadliest marked for your side 15 s; in the world, your marks for 60 s |
-| 25 | **Toxin Dart** (button): 14 bio a second for 8 s, slower stamina | **Wrist Rocket** (button): 150 explosive within 3 m |
+| 25 | **Toxin Dart** (button): 14 bio a second for 8 s, slower stamina | **Marked for Death** (button): a dart; 10 s of 20% more damage taken from everyone, heals halved, shown to your side (`damage_taken`, `healing_received`; outlaws and creatures take the extra damage too) |
 | 45 | **Bloodhound**: marks within 150 m stay on your HUD; in a battle whoever shoots you shows to your side 5 s | **Relentless**: slows on you halved |
 | 65 | **Big Game**: also a tier-harder mark with a bigger gang, double pay | **Twin Charges**: your level-25 button holds two charges |
 | 85 | **Collector**: bounties pay half again, credits and experience | **Clean Getaway**: after a kill, 20% faster 4 s and the shield recharging at once |
+
+Marked for Death took the 25B's place on 2026-12-07, when wrist rockets became long-grind quartermaster weapons; a saved Wrist Rocket pick (`bh_perk_wrist_rocket`) loads as it, learned and paid for.
 
 ### Smuggler
 

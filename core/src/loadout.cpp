@@ -13,7 +13,7 @@ namespace swbfo::core {
 
 namespace {
 
-constexpr std::array<std::pair<std::string_view, Stat>, 41> stat_names{{
+constexpr std::array<std::pair<std::string_view, Stat>, 42> stat_names{{
     {"max_health", Stat::max_health},
     {"run_speed", Stat::run_speed},
     {"strafe_speed", Stat::strafe_speed},
@@ -55,6 +55,7 @@ constexpr std::array<std::pair<std::string_view, Stat>, 41> stat_names{{
     {"faction_gain", Stat::faction_gain},
     {"vehicle_speed", Stat::vehicle_speed},
     {"vehicle_boost_drain", Stat::vehicle_boost_drain},
+    {"damage_taken", Stat::damage_taken},
 }};
 
 constexpr std::array<std::string_view, damage_type_count> damage_type_names{"ballistic", "laser",     "electro",
@@ -98,6 +99,7 @@ double& stat_value(CharacterStats& stats, Stat stat, double& jump_height) {
     case Stat::faction_gain: return stats.faction_gain;
     case Stat::vehicle_speed: return stats.vehicle_speed;
     case Stat::vehicle_boost_drain: return stats.vehicle_boost_drain;
+    case Stat::damage_taken: return stats.damage_taken;
     default: return stats.mitigation_by_type[size_t(stat) - size_t(Stat::mitigation_ballistic)];
     }
 }
@@ -340,7 +342,7 @@ std::string_view damage_type_name(DamageType type) {
 double mitigated_damage(const CharacterStats& stats, double amount, DamageType type) {
     const double general = std::clamp(stats.mitigation, 0.0, max_mitigation);
     const double specific = std::clamp(stats.mitigation_by_type[size_t(type)], 0.0, max_mitigation);
-    return amount * (1 - general) * (1 - specific);
+    return amount * (1 - general) * (1 - specific) * std::max(0.0, stats.damage_taken);
 }
 
 const WeaponDef* weapon_in_slot(const Loadout& loadout, int slot) {
