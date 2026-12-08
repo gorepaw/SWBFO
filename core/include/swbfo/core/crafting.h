@@ -126,6 +126,20 @@ struct CraftPreview {
 
 enum class AutoFillMode : uint8_t { best_quality, best_stat, cheapest };
 
+// What an item breaks down into when salvaged (docs/PROFESSIONS.md,
+// Salvaging), before the salvager's level and perks: what it's made of,
+// about half what crafting it takes. A creature part gives 1 hide, bone or
+// meat; food 1-2 meat; gear alloy, circuits and power cells by what it is.
+// Empty: nothing in it to salvage (paper, drinks, medicine, blueprints,
+// deeds, decor, ammo, Sabacc cards, quest items, the rescue beacon).
+enum class SalvageRole : uint8_t { hide, bone, meat, alloy, circuit, power_cell };
+struct SalvagePart {
+    SalvageRole role = SalvageRole::alloy;
+    int amount = 1;
+};
+std::vector<SalvagePart> salvage_parts(const ItemDef& def);
+inline bool salvageable(const ItemDef& def) { return !salvage_parts(def).empty(); }
+
 class CraftingBook {
 public:
     void load_resources(const std::filesystem::path& path);
@@ -186,10 +200,12 @@ public:
     static ItemGrade roll_craft_grade(const CraftPreview& preview, double unit_roll);
 
     struct SalvageResult {
-        std::vector<MaterialStack> materials;
+        std::vector<MaterialStack> materials;  // empty: nothing in it to salvage
         int64_t xp = 0;
     };
-    // yield_bonus: a Salvaging perk's more from each salvage (0.2: 20%).
+    // salvage_parts' resources, each at least 1, more with the salvager's
+    // level (up to x1.75 at 100) and yield_bonus: a Salvaging perk's more from
+    // each salvage (0.2: 20%).
     SalvageResult salvage_yield(const ItemDef& def, int salvaging_level, double yield_bonus = 0.0) const;
 
 private:

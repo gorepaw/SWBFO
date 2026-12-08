@@ -705,13 +705,15 @@ func _paint_salvage(rect: Rect2) -> void:
 		if eq.has(iid):
 			continue
 		var def: Dictionary = _cat_by_id.get(str(inst.get("def_id", "")), {})
-		if str(def.get("kind", "")) != "quest":
+		# What has something in it to salvage (core salvage_parts): never the
+		# rescue beacon, quest items, paper, drinks, medicine, deeds or decor.
+		if bool(def.get("salvageable", false)):
 			list.append({"inst": inst, "def": def})
 	var rows := 9
 	var row_h := (rect.size.y - 12 * u) / rows
 	_salvage_scroll = clampi(_salvage_scroll, 0, maxi(0, list.size() - rows))
 	if list.is_empty():
-		text("gamefont_small", "No unequipped items available to salvage.", rect.get_center(), "Center", DIM)
+		text("gamefont_small", "Nothing unequipped with anything in it to salvage.", rect.get_center(), "Center", DIM)
 		return
 	scrollbar(Rect2(rect.end.x - 9 * u, rect.position.y + 6 * u, 7 * u, rows * row_h - 4 * u), "_salvage_scroll", rows, list.size())
 	for i in range(_salvage_scroll, mini(list.size(), _salvage_scroll + rows)):

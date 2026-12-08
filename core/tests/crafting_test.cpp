@@ -996,10 +996,70 @@ void test_extraction_rules() {
     }
 }
 
+// Salvaging gives back what an item's made of, about half its crafting cost:
+// a creature part 1 hide, bone or meat; food 1-2 meat; nothing from what has
+// nothing in it (paper, medicine, blueprints, the rescue beacon).
+void test_salvage_yields() {
+    const auto root = repo_root();
+    CraftingBook book;
+    book.load_resources(root / "game" / "crafting" / "resources.ini");
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    const auto yield = [&](std::string_view id, int level = 1) {
+        const ItemDef* d = catalog.find(id);
+        CHECK(d != nullptr);
+        return d != nullptr ? book.salvage_yield(*d, level) : CraftingBook::SalvageResult{};
+    };
+    const auto just = [&](std::string_view id, std::string_view resource, int64_t amount, int level = 1) {
+        const auto y = yield(id, level);
+        CHECK(y.materials.size() == 1);
+        if (y.materials.size() != 1) return;
+        if (y.materials[0].resource_id != resource || y.materials[0].amount != amount) {
+            std::printf("  %s -> %lldx %s (expected %lldx %s)\n", std::string(id).c_str(),
+                        static_cast<long long>(y.materials[0].amount), y.materials[0].resource_id.c_str(),
+                        static_cast<long long>(amount), std::string(resource).c_str());
+        }
+        CHECK(y.materials[0].resource_id == resource && y.materials[0].amount == amount);
+    };
+    // Creature parts: 1, of what they are, whatever the id says.
+    just("junk_bantha_fur", "org_tatooine_hide", 1);
+    just("junk_eopie_meat", "org_tatooine_hide", 1);  // "Tough Eopie Hide"
+    just("junk_ronto_bone", "org_creature_bone", 1);
+    just("junk_krayt_scale", "org_tatooine_hide", 1);
+    just("junk_thune_haunch", "org_desert_meat", 1);
+    just("junk_womp_rat_hide", "org_tatooine_hide", 1, 50);
+    just("junk_womp_rat_hide", "org_tatooine_hide", 2, 100);  // a master's x1.75
+    // Scrap: alloy and circuits; paper, nothing.
+    just("junk_broken_blaster", "salv_refined_alloy", 2);
+    just("junk_corsec_insignia", "salv_refined_alloy", 1);
+    just("junk_damaged_datapad", "salv_electronics", 1);
+    just("junk_meatlump_scrap", "salv_refined_alloy", 1);
+    CHECK(yield("junk_dissident_leaflet").materials.empty());
+    // Food: a little meat, never durasteel.
+    just("supply_field_rations", "org_desert_meat", 1);
+    just("supply_bantha_steak", "org_desert_meat", 2);
+    CHECK(yield("supply_spiced_tea").materials.empty());
+    CHECK(yield("doc_antidote").materials.empty());
+    CHECK(yield("rescue_beacon").materials.empty() && yield("rescue_beacon").xp == 0);
+    CHECK(!salvageable(*catalog.find("rescue_beacon")));
+    // Gear: alloy by size, under what crafting it takes.
+    just("wp_pistol_d18", "salv_refined_alloy", 2);
+    // Every junk item: at most 2 of one thing at level 1, an organic one for
+    // a creature's part; no blueprint has anything in it.
+    for (const ItemDef& d : catalog.all()) {
+        if (d.kind == ItemKind::supply && !d.teaches.empty()) CHECK(!salvageable(d));
+        if (d.kind != ItemKind::junk) continue;
+        const auto y = book.salvage_yield(d, 1);
+        CHECK(y.materials.size() <= 1);
+        for (const MaterialStack& m : y.materials) CHECK(m.amount >= 1 && m.amount <= 2);
+    }
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);  // (a crash keeps what's printed)
     test_extraction_rules();
     test_crafting_book();
+    test_salvage_yields();
     test_sqlite_v6_materials_and_presets();
     test_server_client_crafting_loopback();
     test_families();

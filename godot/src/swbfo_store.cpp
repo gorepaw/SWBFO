@@ -6,6 +6,7 @@
 
 #include <godot_cpp/core/class_db.hpp>
 
+#include "swbfo/core/crafting.h"
 #include "swbfo/core/sabacc.h"
 #include "swbfo/core/ships.h"
 #include "swbfo/core/species.h"
@@ -178,6 +179,7 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["cost_fp"] = int64_t(d.cost_faction_points);
     out["cost_credits"] = int64_t(d.cost_credits);
     out["sell_value"] = int64_t(d.sell_value);
+    out["salvageable"] = core::salvageable(d);  // the workbench's Salvage tab lists only these
     // Grades: whether its copies have one, and the grade its def fixes (-1: none).
     out["graded"] = core::item_takes_grade(d);
     out["grade"] = d.grade ? int64_t(*d.grade) : int64_t(-1);

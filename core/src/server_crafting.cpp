@@ -319,6 +319,10 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         const double bonus =
             config_.professions ? perk_bonus(*config_.professions, client.professions, "salvaging", "yield") : 0.0;
         auto yield = book.salvage_yield(*def, lv, bonus);
+        if (yield.materials.empty()) {
+            notify(client.entity, std::format("There's nothing in {} to salvage.", def->display_name));
+            return;
+        }
         const auto salvager = [&](std::string_view grant) {
             return config_.professions != nullptr && has_grant(*config_.professions, client.professions, "salvaging", grant);
         };

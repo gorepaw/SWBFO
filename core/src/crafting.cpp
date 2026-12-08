@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -523,34 +524,156 @@ ItemGrade CraftingBook::roll_craft_grade(const CraftPreview& preview, double uni
     return ItemGrade::flawed;
 }
 
-CraftingBook::SalvageResult CraftingBook::salvage_yield(const ItemDef& def, int salvaging_level, double yield_bonus) const {
-    SalvageResult res;
-    const double mult = (1.0 + std::clamp(double(salvaging_level - 1) / 99.0, 0.0, 1.0) * 0.75) * (1.0 + std::max(0.0, yield_bonus));
-    const int64_t base_qty = def.kind == ItemKind::junk ? 3 : 6;
-    const int64_t qty = std::max<int64_t>(2, int64_t(std::llround(double(base_qty) * mult)));
+namespace {
 
-    const ResourceCategory wanted =
-        (def.kind == ItemKind::junk && def.id.find("hide") != std::string::npos) ||
-                def.id.find("fur") != std::string::npos || def.id.find("bone") != std::string::npos ||
-                def.id.find("shell") != std::string::npos || def.id.find("scale") != std::string::npos ||
-                def.id.find("skull") != std::string::npos || def.id.find("meat") != std::string::npos
-            ? ResourceCategory::organic
-            : ResourceCategory::salvage;
-
-    const ResourceDef* chosen = nullptr;
-    for (const ResourceDef& r : resources_) {
-        if (r.category == wanted) {
-            chosen = &r;
-            break;
+// The words of an id or name, lowercased ("junk_bantha_fur": junk, bantha, fur).
+std::vector<std::string> salvage_words(std::string_view text) {
+    std::vector<std::string> out;
+    std::string w;
+    for (const char c : text) {
+        if (std::isalnum(static_cast<unsigned char>(c))) {
+            w += char(std::tolower(static_cast<unsigned char>(c)));
+        } else if (!w.empty()) {
+            out.push_back(std::move(w));
+            w.clear();
         }
     }
-    if (chosen == nullptr && !resources_.empty()) {
-        chosen = &resources_.front();
+    if (!w.empty()) out.push_back(std::move(w));
+    return out;
+}
+
+// Whether one of the words is one of these, or its plural.
+bool has_word(const std::vector<std::string>& words, std::initializer_list<std::string_view> wanted) {
+    for (const std::string& w : words) {
+        for (const std::string_view k : wanted) {
+            if (w == k || (w.size() == k.size() + 1 && w.back() == 's' && w.starts_with(k)) ||
+                (w.size() == k.size() + 2 && w.ends_with("es") && w.starts_with(k))) {
+                return true;
+            }
+        }
     }
-    if (chosen != nullptr) {
-        res.materials.push_back({chosen->id, qty});
+    return false;
+}
+
+using Parts = std::vector<SalvagePart>;
+
+// A junk item by the words of its name (or id): a creature's part, scrap, or paper.
+std::optional<Parts> junk_parts(const std::vector<std::string>& w) {
+    using R = SalvageRole;
+    if (has_word(w, {"hide", "fur", "pelt", "scale", "membrane", "wing", "feather", "plume", "silk"})) {
+        return Parts{{R::hide, 1}};
     }
-    res.xp = def.kind == ItemKind::junk ? 5 : 9;
+    if (has_word(w, {"bone", "tusk", "horn", "claw", "fang", "tooth", "talon", "skull", "shell", "carapace", "chitin",
+                     "pincer", "stinger", "spine", "quill", "pearl", "trophy", "totem", "charm", "talisman"})) {
+        return Parts{{R::bone, 1}};
+    }
+    if (has_word(w, {"meat", "haunch", "ration"})) return Parts{{R::meat, 1}};
+    if (has_word(w, {"leaflet", "scroll", "ledger", "scrip", "contract", "tally"})) return Parts{};
+    if (has_word(w, {"datapad", "cylinder"})) return Parts{{R::circuit, 1}};
+    if (has_word(w, {"blaster", "actuator"})) return Parts{{R::alloy, 2}};
+    if (has_word(w, {"ore", "key", "medal", "pin", "badge", "insignia", "tag", "token", "trinket", "sigil", "fragment",
+                     "scrap"})) {
+        return Parts{{R::alloy, 1}};
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+std::vector<SalvagePart> salvage_parts(const ItemDef& def) {
+    using R = SalvageRole;
+    using A = WeaponArchetype;
+    if (def.id == "rescue_beacon") return {};
+    const std::vector<std::string> name = salvage_words(def.display_name);
+    const std::vector<std::string> id = salvage_words(def.id);
+    std::vector<std::string> both = name;
+    both.insert(both.end(), id.begin(), id.end());
+    switch (def.kind) {
+    case ItemKind::junk:
+        // Its name first: "Tough Eopie Hide" is hide whatever its id says.
+        if (auto p = junk_parts(name)) return *p;
+        if (auto p = junk_parts(id)) return *p;
+        return {{R::alloy, 1}};
+    case ItemKind::supply:
+        if (!def.teaches.empty()) return {};  // a blueprint
+        if (has_word(both, {"companion"})) return {{R::alloy, 2}, {R::circuit, 2}, {R::power_cell, 1}};
+        if (has_word(both, {"repair"})) {
+            return has_word(both, {"advanced"}) ? Parts{{R::alloy, 1}, {R::circuit, 1}} : Parts{{R::alloy, 1}};
+        }
+        if (has_word(both, {"camp", "barricade", "cover"})) {
+            return has_word(both, {"furniture", "seating"}) ? Parts{{R::alloy, 1}} : Parts{{R::alloy, 2}};
+        }
+        if (has_word(both, {"binoculars", "electrobinoculars", "scope", "positioning", "bookchip"})) {
+            return {{R::circuit, 1}};
+        }
+        if (has_word(both, {"aqualung"})) return {{R::alloy, 1}};
+        if (has_word(both, {"steak", "stew"})) return {{R::meat, 2}};
+        if (has_word(both, {"ration", "pie", "pastry", "cake", "paste", "egg", "meat"})) return {{R::meat, 1}};
+        return {};  // drinks, medicine, sprays: nothing to get back
+    case ItemKind::weapon:
+        switch (def.archetype) {
+        case A::medpack: return {};
+        case A::grenade:
+        case A::placed:
+        case A::utility:
+        case A::gadget: return {{R::alloy, 1}};
+        case A::jump_pack: return {{R::alloy, 1}, {R::power_cell, 1}};
+        case A::pistol:
+        case A::scatter_pistol:
+        case A::melee:
+        case A::carbine_burst: return {{R::alloy, 2}};
+        case A::heavy_launcher:
+        case A::beam_cannon: return {{R::alloy, 4}, {R::power_cell, 1}};
+        default: return {{R::alloy, 3}};  // rifles, scatterguns, snipers, two-handers, beams, flamers
+        }
+    case ItemKind::armor:
+        if (def.armor_class == "light") return {{R::hide, 1}, {R::alloy, 1}};
+        if (def.armor_class == "heavy") return {{R::alloy, 3}};
+        return {{R::alloy, 2}};
+    case ItemKind::deflector_shield: return {{R::circuit, 1}, {R::power_cell, 1}};
+    case ItemKind::clothing:
+    case ItemKind::bodysuit: return {{R::hide, 1}};
+    case ItemKind::jewelry:
+    case ItemKind::instrument: return {{R::alloy, 1}};
+    case ItemKind::enhancement: return {{R::circuit, 1}};
+    case ItemKind::vehicle: return {{R::alloy, 3}, {R::circuit, 1}, {R::power_cell, 1}};
+    case ItemKind::ship_chassis: return {{R::alloy, 4}, {R::circuit, 2}, {R::power_cell, 1}};
+    case ItemKind::ship_part: return {{R::alloy, 2}, {R::circuit, 1}};
+    default: return {};  // quest items, ammo, Sabacc cards, deeds, decor
+    }
+}
+
+CraftingBook::SalvageResult CraftingBook::salvage_yield(const ItemDef& def, int salvaging_level, double yield_bonus) const {
+    SalvageResult res;
+    const std::vector<SalvagePart> parts = salvage_parts(def);
+    if (parts.empty()) return res;
+    const double mult = (1.0 + std::clamp(double(salvaging_level - 1) / 99.0, 0.0, 1.0) * 0.75) * (1.0 + std::max(0.0, yield_bonus));
+    // Each role's resource (resources.ini), else the first of its category.
+    const auto resource_for = [&](SalvageRole role) -> const ResourceDef* {
+        static constexpr std::array<std::string_view, 6> ids{"org_tatooine_hide", "org_creature_bone", "org_desert_meat",
+                                                             "salv_refined_alloy", "salv_electronics", "salv_power_cell"};
+        const std::string_view want = ids[size_t(role)];
+        const ResourceCategory cat = role <= SalvageRole::meat ? ResourceCategory::organic : ResourceCategory::salvage;
+        const ResourceDef* first = nullptr;
+        for (const ResourceDef& r : resources_) {
+            if (r.id == want) return &r;
+            if (first == nullptr && r.category == cat) first = &r;
+        }
+        return first;
+    };
+    for (const SalvagePart& p : parts) {
+        const ResourceDef* r = resource_for(p.role);
+        if (r == nullptr) continue;
+        const int64_t qty = std::max<int64_t>(1, std::llround(double(p.amount) * mult));
+        const auto have = std::find_if(res.materials.begin(), res.materials.end(),
+                                       [&](const MaterialStack& m) { return m.resource_id == r->id; });
+        if (have != res.materials.end()) {
+            have->amount += qty;
+        } else {
+            res.materials.push_back({r->id, qty});
+        }
+    }
+    if (!res.materials.empty()) res.xp = def.kind == ItemKind::junk ? 5 : 9;
     return res;
 }
 
