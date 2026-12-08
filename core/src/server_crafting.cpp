@@ -479,7 +479,7 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     if (const CitySpecialization* spec = specialization_at(client.state.position, "sample_rich")) {
         qty = std::max<int64_t>(1, int64_t(std::llround(double(qty) * (1.0 + spec->value))));
     }
-    add_material(client.materials, res->id, qty);
+    add_material(client.materials, res->material(), qty);
     std::string extra;
     // Core Sample: a quarter as much of the richest other resource here.
     if (surveyor("core_sample")) {
@@ -496,7 +496,7 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
         }
         if (other != nullptr) {
             const int64_t n = std::max<int64_t>(1, qty / 4);
-            add_material(client.materials, other->id, n);
+            add_material(client.materials, other->material(), n);
             extra += std::format(", {}x {}", n, other->name);
         }
     }
@@ -511,7 +511,7 @@ void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
         }
         if (finest != nullptr) {
             const int64_t n = 3 + lv / 25;
-            add_material(client.materials, finest->id, n);
+            add_material(client.materials, finest->material(), n);
             extra += std::format(", and a rare find: {}x {}", n, finest->name);
         }
     }

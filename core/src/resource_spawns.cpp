@@ -145,50 +145,28 @@ std::vector<ResourceClass> parse_resource_classes(const Ini& ini, const std::str
                 if (!(in >> lo >> hi)) throw std::runtime_error(where + " (" + c.id + "): " + std::string(label) + " isn't min max");
             }
             lo = std::clamp(lo, 1, 1000);
-            c.stats[i] = {lo, std::clamp(hi, lo, 1000)};
+            hi = std::clamp(hi, lo, 1000);
+            // (Its one roll in the range, from its Id: the same every time, everywhere.)
+            const uint64_t roll = mix(hash_text(c.id) ^ (0x5354ull << 8) ^ uint64_t(i));
+            c.stats[i] = std::clamp(lo + int(std::floor(unit(roll) * double(hi - lo + 1))), lo, hi);
         }
         out.push_back(std::move(c));
     }
     return out;
 }
 
-std::string resource_spawn_name(uint64_t hash, ResourceCategory category) {
-    static constexpr std::array<std::string_view, 30> onsets{
-        "b", "c", "d", "f", "g", "h", "j", "k", "l", "m", "n", "p", "r", "s", "t",
-        "v", "z", "br", "cr", "dr", "gr", "kr", "pr", "tr", "st", "th", "sh", "ch", "qu", "x"};
-    static constexpr std::array<std::string_view, 13> vowels{"a", "e", "i", "o", "u", "a", "e", "o",
-                                                             "ai", "ea", "io", "ou", "y"};
-    static constexpr std::array<std::string_view, 9> mineral{"ite", "ium", "ine", "ate", "ide", "yte", "ane", "ox", "um"};
-    static constexpr std::array<std::string_view, 8> chemical{"ol", "ene", "ide", "ex", "ane", "yl", "ine", "ate"};
-    static constexpr std::array<std::string_view, 6> gas{"on", "ium", "ane", "ox", "ene", "is"};
-    static constexpr std::array<std::string_view, 7> flora{"ia", "ana", "ella", "is", "ora", "um", "ae"};
-    static constexpr std::array<std::string_view, 5> water{"a", "ia", "ine", "ae", "is"};
-    static constexpr std::array<std::string_view, 5> energy{"ium", "on", "ex", "ite", "ar"};
-    std::span<const std::string_view> ends = mineral;
-    switch (category) {
-        case ResourceCategory::chemical: ends = chemical; break;
-        case ResourceCategory::gas: ends = gas; break;
-        case ResourceCategory::flora: ends = flora; break;
-        case ResourceCategory::water: ends = water; break;
-        case ResourceCategory::energy: ends = energy; break;
-        default: break;
-    }
-    uint64_t h = mix(hash ^ 0x6E616D65ull);
-    const auto pick = [&](size_t n) {
-        h = mix(h);
-        return size_t(h % n);
-    };
-    std::string name;
-    const size_t syllables = 1 + pick(2) + (pick(4) == 0 ? 1 : 0);
-    for (size_t i = 0; i < syllables; ++i) {
-        name += onsets[pick(onsets.size())];
-        name += vowels[pick(vowels.size())];
-    }
-    // (A consonant between the last vowel and the ending, most of the time.)
-    if (pick(3) != 0) name += onsets[pick(17)];
-    name += ends[pick(ends.size())];
-    name[0] = char(std::toupper(static_cast<unsigned char>(name[0])));
-    return name;
+ResourceDef resource_material(const ResourceClass& k) {
+    ResourceDef d;
+    d.id = k.id;
+    d.name = k.name;
+    d.category = k.category;
+    d.profession = k.category == ResourceCategory::flora ? "foraging" : "surveying";
+    d.stats = k.stats;
+    d.seed = uint32_t(hash_text(k.id)) | 1u;
+    d.class_id = k.id;
+    d.class_name = k.name;
+    d.generator = k.generator;
+    return d;
 }
 
 ActiveSpawns resource_spawns(std::span<const ResourceClass> classes, const SpawnRules& rules, uint64_t seed,
@@ -206,12 +184,30 @@ ActiveSpawns resource_spawns(std::span<const ResourceClass> classes, const Spawn
             if (k.category != category || (!k.planet.empty() && !same(k.planet, planet))) continue;
             (k.generator ? generators : hand).push_back(&k);
         }
+        // Each slot's pool. Energy: the first slot a Surveyor's (radioactive),
+        // the rest generators'.
+        std::vector<const std::vector<const ResourceClass*>*> pools(size_t(count), nullptr);
         for (int slot = 0; slot < count; ++slot) {
-            // Energy: the first slot a Surveyor's (radioactive), the rest generators'.
             const std::vector<const ResourceClass*>* pool = &hand;
             if (category == ResourceCategory::energy && slot > 0) pool = &generators;
             if (pool->empty()) pool = pool == &hand ? &generators : &hand;
-            if (pool->empty()) continue;
+            if (!pool->empty()) pools[size_t(slot)] = pool;
+        }
+        for (int slot = 0; slot < count; ++slot) {
+            if (pools[size_t(slot)] == nullptr) continue;
+            // The slots sharing a pool split it (every n-th class, from its place
+            // among them): a planet never has two spawns of one class at once.
+            // (Fewer classes than slots: the slots past them stay empty.)
+            size_t sharers = 0, place = 0;
+            for (int other = 0; other < count; ++other) {
+                if (pools[size_t(other)] != pools[size_t(slot)]) continue;
+                if (other == slot) place = sharers;
+                ++sharers;
+            }
+            std::vector<const ResourceClass*> share;
+            for (size_t i = place; i < pools[size_t(slot)]->size(); i += sharers) share.push_back((*pools[size_t(slot)])[i]);
+            if (share.empty()) continue;
+            const std::vector<const ResourceClass*>* pool = &share;
             const auto key = [&](uint64_t generation, uint64_t salt) {
                 return mix(seed ^ mix(planet_hash ^ mix((uint64_t(c) << 56) ^ (uint64_t(slot) << 48) ^
                                                        (generation << 8) ^ salt)));
@@ -232,14 +228,10 @@ ActiveSpawns resource_spawns(std::span<const ResourceClass> classes, const Spawn
             const ResourceClass& k = *(*pool)[size_t(key(generation, 3) % pool->size())];
             ResourceDef d;
             d.id = std::format("res_{:012x}", h & 0xFFFFFFFFFFFFull);
-            d.name = resource_spawn_name(h, category);
+            d.name = k.name;  // (its class's: "Culsion Inert Gas")
             d.category = category;
             d.profession = category == ResourceCategory::flora ? "foraging" : "surveying";
-            for (size_t i = 0; i < resource_stat_count; ++i) {
-                const auto [lo, hi] = k.stats[i];
-                d.stats[i] = lo + int(std::floor(unit(key(generation, 10 + i)) * double(hi - lo + 1)));
-                d.stats[i] = std::clamp(d.stats[i], lo, hi);
-            }
+            d.stats = k.stats;
             d.seed = uint32_t(h) | 1u;
             d.class_id = k.id;
             d.class_name = k.name;

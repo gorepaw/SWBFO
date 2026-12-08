@@ -58,7 +58,10 @@ void test_classes() {
     for (const ResourceClass& c : book.resource_classes()) {
         ++per[c.category];
         CHECK(!c.name.empty());
-        for (const auto& [lo, hi] : c.stats) CHECK(lo >= 1 && lo <= hi && hi <= 1000);
+        for (const int v : c.stats) CHECK(v >= 1 && v <= 1000);
+        // Its material: its name and its one set of stats.
+        const ResourceDef* m = book.find_resource(c.id);
+        CHECK(m != nullptr && m->name == c.name && m->stats == c.stats && !m->spawned() && m->material() == c.id);
         // Wind, solar and geothermal are generators'; radioactives a Surveyor's.
         if (c.generator) CHECK(c.category == ResourceCategory::energy && !c.planet.empty());
     }
@@ -67,13 +70,19 @@ void test_classes() {
         CHECK(per[c] > 0);
     }
     CHECK(per[ResourceCategory::organic] == 0 && per[ResourceCategory::salvage] == 0);
+    // A class's stats are the same every load (from its Id, not the galaxy's seed).
+    const CraftingBook again = load_book();
+    CHECK(again.resource_classes().size() == book.resource_classes().size());
+    for (size_t i = 0; i < book.resource_classes().size() && i < again.resource_classes().size(); ++i) {
+        CHECK(again.resource_classes()[i].stats == book.resource_classes()[i].stats);
+    }
     const ResourceClass* water = class_of(book, "water_vapor_tatooine");
     CHECK(water != nullptr && water->planet == "Tatooine" && water->category == ResourceCategory::water);
     const ResourceClass* radioactive = class_of(book, "radioactive_type1");
     CHECK(radioactive != nullptr && radioactive->category == ResourceCategory::energy && !radioactive->generator);
-    // Each planet keeps 4 minerals, 3 chemicals, 3 gases, 2 waters, 3 flora, 3 energy.
+    // Each planet keeps 4 minerals, 3 chemicals, 3 gases, 1 water, 3 flora, 3 energy.
     const SpawnRules& rules = book.spawn_rules();
-    CHECK(rules.counts[size_t(ResourceCategory::mineral)] == 4 && rules.counts[size_t(ResourceCategory::water)] == 2);
+    CHECK(rules.counts[size_t(ResourceCategory::mineral)] == 4 && rules.counts[size_t(ResourceCategory::water)] == 1);
     CHECK(rules.counts[size_t(ResourceCategory::organic)] == 0);
     CHECK(rules.min_days == 6 && rules.max_days == 14);
     // The 10 old ground resources are legacy now; the corpses' and wrecks' aren't.
@@ -94,13 +103,12 @@ void test_spawner() {
     const SpawnRules& rules = book.spawn_rules();
     const ActiveSpawns a = resource_spawns(classes, rules, 1234, "Tatooine", start);
     const ActiveSpawns again = resource_spawns(classes, rules, 1234, "Tatooine", start);
-    CHECK(a.spawns.size() == 18);
+    CHECK(a.spawns.size() == 17);
     CHECK(a.spawns == again.spawns && a.next_change == again.next_change);
-    std::set<std::string> ids, names;
+    std::set<std::string> ids;
     std::map<ResourceCategory, int> per;
     for (const ResourceDef& s : a.spawns) {
         ids.insert(s.id);
-        names.insert(s.name);
         ++per[s.category];
         CHECK(s.spawned() && s.planet == "Tatooine" && !s.legacy);
         CHECK(s.starts <= start && start < s.ends);
@@ -117,20 +125,18 @@ void test_spawner() {
         if (c != nullptr) {
             CHECK(c->category == s.category && s.class_name == c->name);
             CHECK(c->planet.empty() || c->planet == "Tatooine");
-            for (size_t i = 0; i < resource_stat_count; ++i) {
-                CHECK(s.stats[i] >= c->stats[i].first && s.stats[i] <= c->stats[i].second);
-            }
+            CHECK(s.stats == c->stats);  // (its class's, always)
+            CHECK(s.material() == c->id);
         }
-        // A name of letters, capitalised.
-        CHECK(s.name.size() >= 3 && std::isupper(static_cast<unsigned char>(s.name[0])));
-        CHECK(std::all_of(s.name.begin(), s.name.end(), [](char ch) { return std::isalpha(static_cast<unsigned char>(ch)); }));
+        // Named for its class.
+        CHECK(s.name == s.class_name && !s.name.empty());
         // Rich at its peaks, thin elsewhere.
         CHECK(resource_richest(s) > 0.7);
         CHECK(resource_concentration(s, s.peaks[0].x, s.peaks[0].z) > 0.7);
     }
-    CHECK(ids.size() == 18);
+    CHECK(ids.size() == 17);
     CHECK(per[ResourceCategory::mineral] == 4 && per[ResourceCategory::chemical] == 3 && per[ResourceCategory::gas] == 3 &&
-          per[ResourceCategory::water] == 2 && per[ResourceCategory::flora] == 3 && per[ResourceCategory::energy] == 3);
+          per[ResourceCategory::water] == 1 && per[ResourceCategory::flora] == 3 && per[ResourceCategory::energy] == 3);
     // Energy: the first a Surveyor's, the others generators'.
     std::vector<const ResourceDef*> energy;
     for (const ResourceDef& s : a.spawns) {
@@ -156,7 +162,7 @@ void test_spawner() {
     std::vector<ResourceDef> previous = a.spawns;
     for (int64_t t = start + 3600; t <= start + 60 * day; t += 3600) {
         const ActiveSpawns now = resource_spawns(classes, rules, 1234, "Tatooine", t);
-        CHECK(now.spawns.size() == 18);
+        CHECK(now.spawns.size() == 17);
         if (now.spawns != previous) {
             longest_gap = std::max(longest_gap, t - last_change);
             last_change = t;
@@ -166,9 +172,16 @@ void test_spawner() {
             previous = now.spawns;
         }
         for (const ResourceDef& s : now.spawns) seen.insert(s.id);
+        // Never two spawns of one class on a planet at once (any planet).
+        for (const char* planet : {"Tatooine", "Naboo", "Corellia", "Yavin 4", "Dathomir"}) {
+            const ActiveSpawns here = std::string_view(planet) == "Tatooine" ? now : resource_spawns(classes, rules, 1234, planet, t);
+            std::set<std::string> kinds;
+            for (const ResourceDef& s : here.spawns) kinds.insert(s.class_id);
+            CHECK(kinds.size() == here.spawns.size());
+        }
     }
     CHECK(longest_gap <= 3 * day);
-    CHECK(seen.size() > 18 + 60);  // (18 slots, about 10 days each: ~108 more in 60 days)
+    CHECK(seen.size() > 17 + 60);  // (17 slots, about 10 days each: ~100 more in 60 days)
 }
 
 void test_registry() {
@@ -231,6 +244,17 @@ void test_store() {
     {
         SqliteCharacterStore again(db);  // (kept across opening)
         CHECK(again.list_resource_spawns().size() == 1);
+        // A vault stack kept under the spawn's id, beside one of its class's.
+        const std::vector<MaterialStack> kept{{"res_00000000beef", 30}, {"gas_reactive_eleton", 5}, {"min_beskar_trace", 7}};
+        again.save_materials(42, kept);
+    }
+    {
+        // Opened again: the spawn's stack is its class's, merged.
+        SqliteCharacterStore merged(db);
+        const std::vector<MaterialStack> vault = merged.list_materials(42);
+        CHECK(vault.size() == 2);
+        CHECK(material_amount(vault, "gas_reactive_eleton") == 35 && material_amount(vault, "min_beskar_trace") == 7);
+        CHECK(material_amount(vault, "res_00000000beef") == 0);
     }
     std::filesystem::remove(db);
 }
@@ -314,11 +338,11 @@ void test_planet() {
     // The planet's spawns: the seed's, kept in the store, told to the client.
     CHECK(server.resource_seed() == 4242);
     const std::vector<const ResourceDef*> first = server.planet_resources();
-    CHECK(first.size() == 18);
+    CHECK(first.size() == 17);
     const ActiveSpawns expected = resource_spawns(crafting.resource_classes(), crafting.spawn_rules(), 4242, "Tatooine", start);
     CHECK(first.size() == expected.spawns.size() && !first.empty() && first[0]->id == expected.spawns[0].id);
-    CHECK(store.list_resource_spawns().size() == 18);
-    CHECK(client.planet_resources().size() == 18);
+    CHECK(store.list_resource_spawns().size() == 17);
+    CHECK(client.planet_resources().size() == 17);
     CHECK(client.resources_version() > 0);
     // Not the old ground resources.
     for (const ResourceDef& r : client.planet_resources()) CHECK(r.spawned() && !r.legacy);
@@ -331,7 +355,7 @@ void test_planet() {
     std::string mined;
     for (const MaterialStack& m : prospector.crafting().materials) {
         for (const ResourceDef* r : first) {
-            if (r->id == m.resource_id && r->category == ResourceCategory::mineral) mined = r->id;
+            if (r->material() == m.resource_id && r->category == ResourceCategory::mineral) mined = r->material();
         }
     }
     CHECK(!mined.empty());
@@ -346,7 +370,7 @@ void test_planet() {
     bool radioactive = false;
     for (const MaterialStack& m : prospector.crafting().materials) {
         for (const ResourceDef* r : first) {
-            if (r->id == m.resource_id && r->category == ResourceCategory::energy) {
+            if (r->material() == m.resource_id && r->category == ResourceCategory::energy) {
                 CHECK(!r->generator);
                 radioactive = true;
             }
@@ -354,20 +378,19 @@ void test_planet() {
     }
     CHECK(radioactive);
 
-    // Weeks later: new spawns; the old one's still known, by the server and the client.
+    // Weeks later: new spawns; what was mined is still known (its class's material), by the server and the client.
     clock += 30 * day;
     run2(12.0);
     const std::vector<const ResourceDef*> later = server.planet_resources();
-    CHECK(later.size() == 18);
-    CHECK(std::none_of(later.begin(), later.end(), [&](const ResourceDef* r) { return r->id == mined; }));
+    CHECK(later.size() == 17);
     if (!mined.empty()) {
         CHECK(crafting.find_resource(mined) != nullptr);
         CHECK(prospector.resource(mined) != nullptr);
     }
-    CHECK(prospector.planet_resources().size() == 18 && prospector.planet_resources()[0].id == later[0]->id);
-    CHECK(store.list_resource_spawns().size() > 18);
+    CHECK(prospector.planet_resources().size() == 17 && prospector.planet_resources()[0].id == later[0]->id);
+    CHECK(store.list_resource_spawns().size() > 17);
 
-    // Old vault stacks still craft: the legacy ore and an ended spawn fill a pistol's slots.
+    // Old vault stacks still craft: the legacy ore and the mined material fill a pistol's slots.
     const SchematicDef* pistol = crafting.find_schematic("sch_wp_pistol_d18");
     CHECK(pistol != nullptr);
     if (pistol != nullptr && !mined.empty()) {

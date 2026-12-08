@@ -122,17 +122,17 @@ void test_maths() {
         PlacedStructure h = standing(ore.id, 20);
         std::vector<InstallationRun> runs{{&h, &harv, &ore, 0.5, 4}};
         run_installations(runs, t0 + 5 * hour);
-        CHECK(near(hopper_amount(h.installation, ore.id), 20, 1e-6) && near(h.installation.power, 10, 1e-6));
+        CHECK(near(hopper_amount(h.installation, ore.material()), 20, 1e-6) && near(h.installation.power, 10, 1e-6));
         CHECK(h.installation.harvested_at == t0 + 5 * hour && near(h.installation.powered, 1, 1e-9));
         run_installations(runs, t0 + 15 * hour);  // its power runs out half way
-        CHECK(near(hopper_amount(h.installation, ore.id), 40, 1e-6) && near(h.installation.power, 0, 1e-9));
+        CHECK(near(hopper_amount(h.installation, ore.material()), 40, 1e-6) && near(h.installation.power, 0, 1e-9));
         CHECK(h.installation.powered == 0);
         CHECK(installation_status(h, harv, &ore, 4, t0 + 15 * hour) == "No power");
         // Stopped: nothing more, and its clock still moves on.
         h.installation.running = false;
         h.installation.power = 100;
         run_installations(runs, t0 + 20 * hour);
-        CHECK(near(hopper_amount(h.installation, ore.id), 40, 1e-6) && h.installation.harvested_at == t0 + 20 * hour);
+        CHECK(near(hopper_amount(h.installation, ore.material()), 40, 1e-6) && h.installation.harvested_at == t0 + 20 * hour);
         CHECK(installation_status(h, harv, &ore, 4, t0 + 20 * hour) == "Stopped");
     }
     // A hopper fills: no power drawn for what can't go in.
@@ -141,7 +141,7 @@ void test_maths() {
         hopper_add(h.installation, "res_old", 295);
         std::vector<InstallationRun> runs{{&h, &harv, &ore, 1.0, 4}};
         run_installations(runs, t0 + 5 * hour);
-        CHECK(near(hopper_total(h.installation), 300, 1e-6) && near(hopper_amount(h.installation, ore.id), 5, 1e-6));
+        CHECK(near(hopper_total(h.installation), 300, 1e-6) && near(hopper_amount(h.installation, ore.material()), 5, 1e-6));
         CHECK(near(h.installation.power, 100 - 2 * 5.0 / 8.0, 1e-6));
         CHECK(installation_status(h, harv, &ore, 4, t0 + 5 * hour) == "Hopper full");
     }
@@ -151,7 +151,7 @@ void test_maths() {
         PlacedStructure h = standing(brief.id, 100);
         std::vector<InstallationRun> runs{{&h, &harv, &brief, 1.0, 4}};
         run_installations(runs, t0 + 6 * hour);
-        CHECK(near(hopper_amount(h.installation, brief.id), 20, 1e-6));
+        CHECK(near(hopper_amount(h.installation, brief.material()), 20, 1e-6));
         CHECK(installation_status(h, harv, &brief, 4, t0 + 6 * hour) == "Its spawn has ended");
     }
     // Maintenance for 3 hours (12 credits at 4 an hour).
@@ -160,7 +160,7 @@ void test_maths() {
         h.pool = 12;
         std::vector<InstallationRun> runs{{&h, &harv, &ore, 1.0, 4}};
         run_installations(runs, t0 + 10 * hour);
-        CHECK(near(hopper_amount(h.installation, ore.id), 24, 1e-6));
+        CHECK(near(hopper_amount(h.installation, ore.material()), 24, 1e-6));
         h.pool = 0;
         CHECK(installation_status(h, harv, &ore, 4, t0 + 10 * hour) == "Out of maintenance");
     }
@@ -170,8 +170,8 @@ void test_maths() {
         PlacedStructure g = standing(sun.id), a = standing(ore.id), b = standing(ore.id);
         std::vector<InstallationRun> runs{{&g, &gen, &sun, 1.0, 6}, {&a, &harv, &ore, 1.0, 4}, {&b, &harv, &ore, 1.0, 4}};
         run_installations(runs, t0 + 10 * hour);
-        CHECK(near(hopper_amount(a.installation, ore.id), 80, 1e-6) && near(hopper_amount(b.installation, ore.id), 80, 1e-6));
-        CHECK(near(hopper_amount(g.installation, sun.id), 40, 1e-6));
+        CHECK(near(hopper_amount(a.installation, ore.material()), 80, 1e-6) && near(hopper_amount(b.installation, ore.material()), 80, 1e-6));
+        CHECK(near(hopper_amount(g.installation, sun.material()), 40, 1e-6));
         CHECK(near(a.installation.powered, 1, 1e-9) && installation_status(a, harv, &ore, 4, t0 + 10 * hour).empty());
     }
     // A shortfall, shared evenly: 2 an hour for 4 wanted.
@@ -179,7 +179,7 @@ void test_maths() {
         PlacedStructure g = standing(sun.id), a = standing(ore.id), b = standing(ore.id);
         std::vector<InstallationRun> runs{{&g, &gen, &sun, 0.25, 6}, {&a, &harv, &ore, 1.0, 4}, {&b, &harv, &ore, 1.0, 4}};
         run_installations(runs, t0 + 10 * hour);
-        CHECK(near(hopper_amount(a.installation, ore.id), 40, 1e-6) && near(hopper_amount(b.installation, ore.id), 40, 1e-6));
+        CHECK(near(hopper_amount(a.installation, ore.material()), 40, 1e-6) && near(hopper_amount(b.installation, ore.material()), 40, 1e-6));
         CHECK(hopper_total(g.installation) < 1e-6 && near(a.installation.powered, 0.5, 1e-9));
         CHECK(installation_status(a, harv, &ore, 4, t0 + 10 * hour) == "Low power");
     }
@@ -190,7 +190,7 @@ void test_maths() {
         b.ready_at = t0 + 6 * hour;
         std::vector<InstallationRun> runs{{&a, &harv, &ore, 1.0, 4}, {&b, &harv, &ore, 1.0, 4}};
         run_installations(runs, t0 + 10 * hour);
-        CHECK(near(hopper_amount(a.installation, ore.id), 80, 1e-6) && near(hopper_amount(b.installation, ore.id), 32, 1e-6));
+        CHECK(near(hopper_amount(a.installation, ore.material()), 80, 1e-6) && near(hopper_amount(b.installation, ore.material()), 32, 1e-6));
     }
     // Nothing chosen.
     PlacedStructure idle = standing("");
@@ -378,6 +378,8 @@ void test_session() {
         CHECK(client.resource(c) != nullptr && client.resource(c)->category == ResourceCategory::mineral);
     }
     const std::string ore = d.choices[0];
+    // (What it yields: the spawn's class, its material.)
+    const std::string ore_material = client.resource(ore) ? client.resource(ore)->material() : ore;
     CHECK(!ask(harvester, A::start).ok);  // (nothing to harvest)
     CHECK(!ask(harvester, A::retarget, "res_nonsense").ok);
     CHECK(ask(harvester, A::retarget, ore).ok);
@@ -390,7 +392,7 @@ void test_session() {
     CHECK(ask(generator, A::retarget, d.choices[0]).ok && ask(generator, A::start).ok);
     // Maintenance paid, and power deposited from her vault's energy.
     CHECK(ask(harvester, A::pay, {}, 1000).ok && ask(generator, A::pay, {}, 1000).ok);
-    const std::string energy = d.choices[0];
+    const std::string energy = client.resource(d.choices[0]) ? client.resource(d.choices[0])->material() : d.choices[0];
     CHECK(tatooine.give_materials_here(padme.id, {{energy, 150}}));
     run(0.5);
     r = ask(harvester, A::deposit_power, energy, 100);
@@ -402,7 +404,7 @@ void test_session() {
     d = one(ask(harvester, A::info));
     const double ch = d.concentration;
     CHECK(d.status.empty() && d.running && near(d.power, 80, 0.01) && d.hopper.size() == 1);
-    if (d.hopper.size() == 1) CHECK(d.hopper[0].resource == ore && near(d.hopper[0].amount, 80 * ch, 0.01));
+    if (d.hopper.size() == 1) CHECK(d.hopper[0].resource == ore_material && near(d.hopper[0].amount, 80 * ch, 0.01));
     CHECK(near(d.rate, 8 * ch, 1e-3) && d.spawn_ends_in > 0);
     net::StructureDetail g = one(ask(generator, A::info));
     CHECK(g.hopper.size() == 1);
@@ -419,7 +421,7 @@ void test_session() {
     r = ask(harvester, A::collect);
     CHECK(r.ok == (whole > 0));
     run(0.5);
-    CHECK(material_amount(client.crafting().materials, ore) == whole);
+    CHECK(material_amount(client.crafting().materials, ore_material) == whole);
     d = one(r);
     CHECK(d.hopper.empty() || d.hopper[0].amount < 1);
     // Another planet's: listed with hers, collected only at a network terminal.

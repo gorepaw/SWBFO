@@ -394,8 +394,7 @@ func _paint_spawns(box: Rect2) -> void:
 			when = "%dd left" % int(left / 86400.0)
 		elif left >= 0:
 			when = "%dh left" % maxi(1, int(left / 3600.0))
-		var kind := str(r.get("class_name", ""))
-		var label := "%s  (%s)" % [str(r.get("name", "")), kind if kind != "" else str(r.get("category_label", ""))]
+		var label := str(r.get("name", ""))
 		var generator := bool(r.get("generator", false))
 		if generator:
 			label += "  generators only"

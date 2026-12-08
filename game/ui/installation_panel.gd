@@ -123,7 +123,7 @@ func paint(s: Object, rect: Rect2, d: Dictionary, page: String, may_collect: boo
 			y += 22 * u
 		else:
 			var r: Dictionary = resources.get(res, {})
-			s.text("gamefont_small", s.fit_text("gamefont_small", "%s  (%s)" % [name_of(res), str(r.get("class_name", r.get("category_label", "")))], w),
+			s.text("gamefont_small", s.fit_text("gamefont_small", name_of(res), w),
 					Vector2(x, y), "Left", s.TEXT)
 			y += 20 * u
 			var ends := int(d.get("spawn_ends_in", -1))

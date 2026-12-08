@@ -59,8 +59,15 @@ void GameServer::update_resource_spawns() {
     if (spawns_ready_ && now < spawns_next_) return;
     ResourceRegistry& registry = ResourceRegistry::shared();
     if (!spawns_ready_ && store_ != nullptr && spawns_rev_ == 0) {
-        // Every spawn there's been, for the stacks in vaults.
-        for (ResourceDef& def : store_->list_resource_spawns()) registry.add(std::move(def));
+        // Every spawn there's been (a harvester's may have ended), with its
+        // class's stats and name: those kept before a class had one set.
+        for (ResourceDef& def : store_->list_resource_spawns()) {
+            if (const ResourceDef* m = config_.crafting->find_resource(def.material()); m != nullptr && m != &def) {
+                def.stats = m->stats;
+                def.name = m->name;
+            }
+            registry.add(std::move(def));
+        }
     }
     const CraftingBook& book = *config_.crafting;
     const ActiveSpawns active =

@@ -510,7 +510,7 @@ void run_installations(std::vector<InstallationRun>& runs, int64_t now) {
                 const double room = std::max(0.0, hopper_capacity(*r.type, r.structure->grade) - hopper_total(st));
                 const double made = std::min(room, installation_rate(*r.type, *r.structure) * r.rate_mult *
                                                        std::clamp(r.concentration, 0.0, 1.0) * hours);
-                if (made > 0) hopper_add(st, r.spawn->id, made);
+                if (made > 0) hopper_add(st, r.spawn->material(), made);
             }
             for (const HopperStack& h : st.hopper) grid += h.amount;
         }
@@ -556,7 +556,7 @@ void run_installations(std::vector<InstallationRun>& runs, int64_t now) {
             const double powered = need > 0 ? (own + from_grid) / need : 1.0;
             st.powered = std::clamp(powered, 0.0, 1.0);
             const double made = could * fill * st.powered;
-            if (made > 0) hopper_add(st, r.spawn->id, made);
+            if (made > 0) hopper_add(st, r.spawn->material(), made);
         }
         // What the harvesters drew, from the generators' hoppers in proportion.
         if (drawn > 0 && grid > 0) {

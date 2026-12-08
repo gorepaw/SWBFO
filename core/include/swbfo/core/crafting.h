@@ -141,8 +141,10 @@ public:
     void parse_schematics(const Ini& ini, const std::string& where, const ItemCatalog* catalog = nullptr);
 
     const std::vector<ResourceDef>& resources() const { return resources_; }
-    // A static one, or a spawn the process's registry has (ResourceRegistry::shared).
+    // A static one, a class's material (what its spawns yield), or a spawn
+    // the process's registry has (ResourceRegistry::shared).
     const ResourceDef* find_resource(std::string_view id) const;
+    const std::vector<ResourceDef>& materials() const { return materials_; }
     // The classes spawns come from, and how; no classes: no spawns (the
     // static ones are a planet's resources, as before them).
     const std::vector<ResourceClass>& resource_classes() const { return classes_; }
@@ -193,6 +195,7 @@ public:
 private:
     std::vector<ResourceDef> resources_;
     std::vector<ResourceClass> classes_;
+    std::vector<ResourceDef> materials_;  // classes_' (resource_material), by id
     SpawnRules spawn_rules_;
     std::vector<SchematicDef> schematics_;
 };

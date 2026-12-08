@@ -65,7 +65,10 @@ struct ResourceDef {
     std::vector<ResourcePeak> peaks;
     bool generator = false;  // only generators harvest it (wind, solar, geothermal)
 
-    bool spawned() const { return !class_id.empty(); }
+    bool spawned() const { return ends != 0; }
+    // What it puts in a vault or hopper: a spawn's class (its material, the
+    // same stats wherever and whenever it spawns), else itself.
+    const std::string& material() const { return class_id.empty() ? id : class_id; }
     friend bool operator==(const ResourceDef&, const ResourceDef&) = default;
 };
 
@@ -103,8 +106,13 @@ struct ResourceClass {
     std::string planet;  // the one planet it spawns on; empty: any
     ResourceCategory category = ResourceCategory::mineral;
     bool generator = false;
-    std::array<std::pair<int, int>, resource_stat_count> stats{};  // min, max (1..1000)
+    // Its stats, always the same: rolled once from its Id within the file's
+    // min and max (1..1000).
+    std::array<int, resource_stat_count> stats{};
 };
+
+// A class's material: what every spawn of it yields (its id the class's).
+ResourceDef resource_material(const ResourceClass& k);
 
 class Ini;
 // resource_classes.ini's [class]es.
@@ -136,9 +144,6 @@ struct ActiveSpawns {
 // Surveyor extracts by hand (radioactive), its others generators'.
 ActiveSpawns resource_spawns(std::span<const ResourceClass> classes, const SpawnRules& rules, uint64_t seed,
                              std::string_view planet, int64_t now);
-
-// A spawn's generated name (our own syllables, as Galaxies named them).
-std::string resource_spawn_name(uint64_t hash, ResourceCategory category);
 
 // Every spawn there's been, by id: a vault stack's stats outlive its spawn.
 // One for the process (every planet's server, and the client's from what the

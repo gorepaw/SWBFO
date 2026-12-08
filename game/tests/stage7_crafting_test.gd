@@ -165,17 +165,17 @@ func _process(delta: float) -> bool:
 					_cleanup(1)
 				return false
 			var rid := str(mats[0]["resource_id"])
-			# A spawn of the planet's (docs/HOUSING.md, Part 3), told to the client with its class.
+			# A spawn's class, its material (docs/HOUSING.md, Part 3), told to the client.
 			var spawn := {}
 			for r: Dictionary in client.get_known_resources():
 				if str(r.get("id", "")) == rid:
 					spawn = r
 			if spawn.is_empty() or str(spawn.get("class_name", "")) == "":
 				if _phase_sec > 10.0:
-					printerr("FAIL: the extracted %s isn't a spawn the client knows" % rid)
+					printerr("FAIL: the extracted %s isn't a material the client knows" % rid)
 					_cleanup(1)
 				return false
-			print("Stage 7: extracted %s (%s, %s)" % [spawn["name"], spawn["class_name"], spawn["planet"]])
+			print("Stage 7: extracted %s (%s)" % [spawn["name"], spawn["category_label"]])
 			_spawn_id = rid
 			client.save_recipe_preset("Solo Preset", "sch_wp_pistol_d18", PackedStringArray([rid]), PackedStringArray(), 65)
 			_next("preset")

@@ -105,7 +105,7 @@ def main():
         f.write("; Resource classes (docs/HOUSING.md, Part 3): written by tools/assets/make_resource_classes.py\n"
                 "; from Galaxies' datatables/resource/resource_tree.iff. Don't edit by hand: run it again.\n"
                 ";\n; Planet: the one planet it spawns on (empty: any). Kind: its branch of the tree.\n"
-                "; Generator: only generators harvest it. Stats: min and max, 1..1000.\n")
+                "; Generator: only generators harvest it. Stats: min and max, 1..1000; a class's own stats are rolled once in them from its Id.\n")
         for c in classes:
             f.write("\n[class]\nId = %s\nName = %s\nCategory = %s\n" % (c["id"], c["name"], c["category"]))
             if c["planet"]:

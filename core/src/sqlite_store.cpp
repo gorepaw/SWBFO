@@ -7,6 +7,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <unordered_map>
 
 #include <sqlite3.h>
 
@@ -551,6 +553,8 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              ") STRICT");
         // A spawn goes by its class's name now (the generated ones are gone).
         exec("UPDATE resource_spawns SET name = class_name WHERE class_name != '' AND name != class_name");
+        // A spawn yields its class's material now (one set of stats for the class).
+        stack_materials_by_class();
 
         constexpr const char* cols =
             "id, name, x, y, z, yaw, species, gender, location, appearance, credits, faction_points, experience, active_loadout";
@@ -2064,6 +2068,84 @@ void SqliteCharacterStore::add_resource_spawn(const ResourceDef& d) {
     sqlite3_bind_int(st.st, 16, d.generator ? 1 : 0);
     text(17, peaks);
     if (sqlite3_step(st.st) != SQLITE_DONE) fail(db_, "add resource spawn");
+}
+
+void SqliteCharacterStore::stack_materials_by_class() {
+    std::unordered_map<std::string, std::string> class_of;
+    {
+        Statement q{prepare(db_, "SELECT id, class_id FROM resource_spawns WHERE class_id != ''")};
+        while (sqlite3_step(q.st) == SQLITE_ROW) class_of.emplace(text_column(q.st, 0), text_column(q.st, 1));
+    }
+    if (class_of.empty()) return;
+    const auto material = [&](const std::string& id) {
+        const auto it = class_of.find(id);
+        return it == class_of.end() ? id : it->second;
+    };
+    exec("BEGIN");
+    try {
+        // Vaults: each owner's stacks of a class's spawns, summed onto the class's.
+        exec("INSERT INTO material_vault (owner_id, resource_id, amount) "
+             "SELECT v.owner_id, s.class_id, SUM(v.amount) FROM material_vault v "
+             "JOIN resource_spawns s ON s.id = v.resource_id WHERE s.class_id != '' "
+             "GROUP BY v.owner_id, s.class_id "
+             "ON CONFLICT(owner_id, resource_id) DO UPDATE SET amount = amount + excluded.amount");
+        exec("DELETE FROM material_vault WHERE resource_id IN (SELECT id FROM resource_spawns WHERE class_id != '')");
+        // Hoppers ("resource amount" for each, ';' between): merged in their order.
+        std::vector<std::pair<int64_t, std::string>> hoppers;
+        {
+            Statement q{prepare(db_, "SELECT structure, hopper FROM structure_installations WHERE hopper != ''")};
+            while (sqlite3_step(q.st) == SQLITE_ROW) {
+                const std::string was = text_column(q.st, 1);
+                std::vector<HopperStack> stacks;
+                std::istringstream in(was);
+                for (std::string entry; std::getline(in, entry, ';');) {
+                    std::istringstream fields(entry);
+                    HopperStack h;
+                    if (!(fields >> h.resource >> h.amount) || h.amount <= 0) continue;
+                    h.resource = material(h.resource);
+                    auto same = std::find_if(stacks.begin(), stacks.end(),
+                                             [&](const HopperStack& k) { return k.resource == h.resource; });
+                    if (same != stacks.end()) same->amount += h.amount;
+                    else stacks.push_back(std::move(h));
+                }
+                std::string now;
+                for (const HopperStack& h : stacks) {
+                    if (!now.empty()) now += ';';
+                    now += std::format("{} {}", h.resource, h.amount);
+                }
+                if (now != was) hoppers.emplace_back(sqlite3_column_int64(q.st, 0), std::move(now));
+            }
+        }
+        for (const auto& [structure, hopper] : hoppers) {
+            Statement u{prepare(db_, "UPDATE structure_installations SET hopper = ? WHERE structure = ?")};
+            bind_text(u.st, 1, hopper);
+            sqlite3_bind_int64(u.st, 2, sqlite3_int64(structure));
+            if (sqlite3_step(u.st) != SQLITE_DONE) fail(db_, "restack a hopper");
+        }
+        // Recipe presets' chosen resources.
+        std::vector<std::tuple<int64_t, std::string, std::string>> presets;
+        {
+            Statement q{prepare(db_, "SELECT owner_id, name, resource_ids FROM recipe_presets WHERE resource_ids != ''")};
+            while (sqlite3_step(q.st) == SQLITE_ROW) {
+                const std::string was = text_column(q.st, 2);
+                std::vector<std::string> ids = split_csv(was.c_str());
+                for (std::string& id : ids) id = material(id);
+                std::string now = join_csv(ids);
+                if (now != was) presets.emplace_back(sqlite3_column_int64(q.st, 0), text_column(q.st, 1), std::move(now));
+            }
+        }
+        for (const auto& [owner, name, ids] : presets) {
+            Statement u{prepare(db_, "UPDATE recipe_presets SET resource_ids = ? WHERE owner_id = ? AND name = ?")};
+            bind_text(u.st, 1, ids);
+            sqlite3_bind_int64(u.st, 2, sqlite3_int64(owner));
+            bind_text(u.st, 3, name);
+            if (sqlite3_step(u.st) != SQLITE_DONE) fail(db_, "restack a recipe preset");
+        }
+        exec("COMMIT");
+    } catch (...) {
+        sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
 }
 
 } // namespace swbfo::core

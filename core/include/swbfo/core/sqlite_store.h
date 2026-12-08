@@ -83,6 +83,9 @@ public:
 private:
     void close();
     void exec(const char* sql);
+    // Stacks kept under a resource spawn's id go under its class's (merged):
+    // vaults, hoppers and recipe presets. Nothing to do once done.
+    void stack_materials_by_class();
     std::vector<StructureRecord> list_where(const char* where, const std::string& text, int64_t number);
     void save_permissions(const StructureRecord& record);
     std::optional<CharacterRecord> find_one(sqlite3_stmt* statement);

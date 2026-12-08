@@ -85,6 +85,7 @@ void CraftingBook::load_schematics(const std::filesystem::path& path) {
 void CraftingBook::parse_resources(const Ini& ini, const std::string& where, const std::filesystem::path& dir) {
     resources_.clear();
     classes_.clear();
+    materials_.clear();
     spawn_rules_ = {};
     for (const Ini::Section& s : ini.sections()) {
         if (s.name.empty() && s.values.empty()) continue;
@@ -95,7 +96,13 @@ void CraftingBook::parse_resources(const Ini& ini, const std::string& where, con
             }
             spawn_rules_.min_days = std::max(0.5, s.number("MinDays", spawn_rules_.min_days));
             spawn_rules_.max_days = std::max(spawn_rules_.min_days, s.number("MaxDays", spawn_rules_.max_days));
-            if (const auto classes = s.get("Classes")) classes_ = parse_resource_classes(Ini::load(dir / *classes), (dir / *classes).string());
+            if (const auto classes = s.get("Classes")) {
+                classes_ = parse_resource_classes(Ini::load(dir / *classes), (dir / *classes).string());
+                materials_.clear();
+                for (const ResourceClass& k : classes_) materials_.push_back(resource_material(k));
+                std::sort(materials_.begin(), materials_.end(),
+                          [](const ResourceDef& a, const ResourceDef& b) { return a.id < b.id; });
+            }
             continue;
         }
         if (!same(s.name, "resource")) {
@@ -347,6 +354,9 @@ const ResourceDef* CraftingBook::find_resource(std::string_view id) const {
     for (const ResourceDef& r : resources_) {
         if (r.id == id) return &r;
     }
+    const auto m = std::lower_bound(materials_.begin(), materials_.end(), id,
+                                    [](const ResourceDef& r, std::string_view want) { return r.id < want; });
+    if (m != materials_.end() && m->id == id) return &*m;
     return ResourceRegistry::shared().find(id);
 }
 
