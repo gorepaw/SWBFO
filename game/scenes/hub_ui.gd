@@ -520,6 +520,7 @@ func try_open_terminal(client: Object) -> bool:
 		_qm_screen.town = str(qm.get("town", ""))
 		_qm_screen.town_name = str(qm.get("town_name", ""))
 		_qm_screen._scroll = 0
+		_qm_screen._category = "all"
 		_qm_screen.feedback = ""
 		_qm_screen.visible = true
 		_qm_screen.queue_redraw()

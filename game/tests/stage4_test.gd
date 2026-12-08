@@ -160,12 +160,23 @@ func _initialize() -> void:
 	qm_scr.store = store
 	# A city quartermaster's stock, and the gear vendor's basics (docs/CRAFTING.md).
 	var anchorhead := catalog.filter(func(d: Dictionary) -> bool: return str(d.get("town", "")) == "anchorhead")
-	assert(anchorhead.size() == 3, "Anchorhead's quartermaster should sell 3 blueprints")
+	assert(anchorhead.size() == 5, "Anchorhead's quartermaster should sell 5 blueprints (4 weapons, its decor)")
 	for d: Dictionary in catalog:
 		if str(d.get("id", "")) == "wp_rifle_tusken":
 			assert(not bool(d["vendor_sells"]) and not bool(d["basic"]), "the Tusken rifle isn't a basic")
 		elif str(d.get("id", "")) == "wp_pistol_d18":
 			assert(bool(d["vendor_sells"]) and bool(d["basic"]), "the D-18 is the basic pistol")
+	# Its category tabs file a blueprint by what it teaches, an offer by itself.
+	qm_scr.town = "anchorhead"
+	for d: Dictionary in qm_scr._town_wares():
+		var cat := qm_scr._ware_category(d)
+		var teaches := str(d.get("teaches", ""))
+		if teaches.begins_with("sch_wp_"):
+			assert(cat == "weapon", "Anchorhead's %s isn't under Weapons (%s)" % [d["id"], cat])
+		elif teaches.begins_with("sch_decor_"):
+			assert(cat == "decor", "Anchorhead's %s isn't under Decor (%s)" % [d["id"], cat])
+		elif str(d["id"]) == "suit_nat_tusken":
+			assert(cat == "bodysuit", "the Tusken bodysuit isn't under Bodysuits (%s)" % cat)
 	qm_scr.free()
 	var wt_scr := WarTerminalScreen.new(art)
 	# An outpost's terminal doing both: Space Assault is one more mode.

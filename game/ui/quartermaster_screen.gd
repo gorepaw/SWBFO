@@ -18,6 +18,24 @@ const CATEGORIES := [
 	["body", "Armor & Clothing"],
 	["blueprint", "Blueprints"],
 ]
+# A city quartermaster's: nearly all its wares are blueprints, so they're
+# filed by what they give you (a blueprint by the item it teaches), named as
+# the inventory's tabs are.
+const TOWN_CATEGORIES := [
+	["all", "All"],
+	["weapon", "Weapons"],
+	["armor", "Armor"],
+	["deflector_shield", "Shields"],
+	["clothing", "Clothing"],
+	["bodysuit", "Bodysuits"],
+	["vehicle", "Mounts"],
+	["ship", "Ships"],
+	["jewelry", "Jewelry"],
+	["instrument", "Instruments"],
+	["sabacc_card", "Sabacc"],
+	["decor", "Decor"],
+	["misc", "Other"],
+]
 
 const REP_THRESHOLDS := [
 	["Hated", -42000],
@@ -51,6 +69,8 @@ var _rows_visible := 9
 var _hover_def: Dictionary = {}
 var _mouse_pos := Vector2.ZERO
 var _filtered: Array = []
+var _ware_cats: Dictionary = {}  # ware id -> its TOWN_CATEGORIES id (a catalog scan each)
+var _ware_cats_n := -1           # the catalog size they're for
 var _donate := FP_STEP           # Faction Points the Give button gives
 
 
@@ -125,6 +145,7 @@ func _paint() -> void:
 	if town != "":
 		_paint_town(box)
 		return
+	_rows_visible = 9
 	var x := box.position.x + 18 * u
 	var y := box.position.y + 14 * u
 	var rinfo := _rep_info(faction)
@@ -247,20 +268,32 @@ func _paint_town(box: Rect2) -> void:
 			rinfo["next_name"], int(rinfo["next_v"])], Vector2(x, y), "Left", DIM)
 	y += 16 * u
 	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
+	var wares := _town_wares()
+	# Only categories this town stocks; a chosen one it doesn't falls back to All.
+	var shown_cats: Array = []
+	for cat: Array in TOWN_CATEGORIES:
+		if cat[0] == "all" or wares.any(func(d: Dictionary) -> bool: return _ware_category(d) == cat[0]):
+			shown_cats.append(cat)
+	if not shown_cats.any(func(c: Array) -> bool: return c[0] == _category):
+		_category = "all"
+	var cx := x
+	var rows := 1
+	for cat: Array in shown_cats:
+		var bw := 96.0 * u if cat[0] != "instrument" else 112.0 * u
+		# As many to a row as fit before Close; the rest on the next.
+		if cx + bw > box.end.x - 118 * u and cx > x:
+			cx = x
+			y += 34 * u
+			rows += 1
+		button(Rect2(cx, y, bw, 28 * u), cat[1], "cat:" + cat[0], _category == cat[0])
+		cx += bw + 8 * u
 	y += 40 * u
+	_rows_visible = 10 - rows  # (each further row of tabs: one list row fewer)
 
 	_filtered.clear()
-	for def: Dictionary in catalog:
-		if str(def.get("town", "")) == town:
+	for def: Dictionary in wares:
+		if _category == "all" or _ware_category(def) == _category:
 			_filtered.append(def)
-			continue
-		# A Sabacc card this quartermaster offers: at the offer's standing and price.
-		for offer: Dictionary in def.get("offers", []):
-			if str(offer.get("town", "")) == town:
-				var sold := def.duplicate()
-				sold.merge(offer, true)
-				_filtered.append(sold)
-				break
 	_filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return int(a.get("required_rep", 0)) < int(b.get("required_rep", 0)))
 	var owned_counts := {}
@@ -334,6 +367,45 @@ func _paint_donate(right: float, y: float) -> float:
 	x -= bw + 4 * u
 	button(Rect2(x, y - 4 * u, bw, h), "-", "fp_less")
 	return x
+
+
+# What this city quartermaster sells: its town's blueprints and other wares,
+# and the Sabacc cards it offers (at the offer's standing and price).
+func _town_wares() -> Array:
+	var out: Array = []
+	for def: Dictionary in catalog:
+		if str(def.get("town", "")) == town:
+			out.append(def)
+			continue
+		for offer: Dictionary in def.get("offers", []):
+			if str(offer.get("town", "")) == town:
+				var sold := def.duplicate()
+				sold.merge(offer, true)
+				out.append(sold)
+				break
+	return out
+
+
+# A city ware's TOWN_CATEGORIES id: a blueprint's is the item it teaches'.
+func _ware_category(def: Dictionary) -> String:
+	if _ware_cats_n != catalog.size():
+		_ware_cats.clear()
+		_ware_cats_n = catalog.size()
+	var did := str(def.get("id", ""))
+	if not _ware_cats.has(did):
+		_ware_cats[did] = _ware_category_of(def)
+	return _ware_cats[did]
+
+
+func _ware_category_of(def: Dictionary) -> String:
+	var teaches := str(def.get("teaches", "")).split(",", false)
+	var kind := str((_taught_def(teaches) if teaches.size() > 0 else def).get("kind", ""))
+	if kind == "ship_chassis" or kind == "ship_part":
+		return "ship"
+	for cat: Array in TOWN_CATEGORIES:
+		if cat[0] == kind and kind != "all":
+			return kind
+	return "misc"
 
 
 # Whether every schematic a blueprint teaches is known (false: not a blueprint).
