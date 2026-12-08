@@ -340,14 +340,30 @@ func _paint_level_up() -> void:
 		ly += lh
 
 
+# The planet's spawn list sits at the bottom, the scanner just above it.
+# The scanner is as wide as its longest line needs (sized against every
+# spawn of its mode too, so it doesn't jump as the reading changes).
 func _paint_scanner() -> void:
-	var box := Rect2(Vector2(size.x * 0.5 - 190 * u, size.y - 178 * u), Vector2(380, 74) * u)
-	frame(box)
-	_paint_spawns(box)
 	var mode_str := str(scanner.get("mode_label", scanner.get("mode", "Mineral"))).to_upper()
 	var res_name := str(scanner.get("resource_name", ""))
 	if res_name == "":
 		res_name = "Scanning..."
+	var longest: float = art.text_width("gamefont_tiny", res_name, u)
+	for r in scanner.get("spawns", []):
+		longest = maxf(longest, art.text_width("gamefont_tiny", str((r as Dictionary).get("name", "")), u))
+	var head_w: float = art.text_width("gamefont_tiny", "SCANNER [%s]  " % mode_str, u) + longest \
+			+ art.text_width("gamefont_tiny", "100%  |  Peak 99999 m", u) + 24 * u
+	var hint_w := 0.0
+	for h in [str(scanner.get("hint", "")), "Too near buildings to extract  [Wheel] Mode  [G] Off",
+			"Ground worked out: move 999 m  [Wheel] Mode  [G] Off"]:
+		hint_w = maxf(hint_w, art.text_width("gamefont_tiny", h, u))
+	var box_w := minf(maxf(380 * u, maxf(head_w, hint_w) + 24 * u), size.x - 40 * u)
+	var bottom := size.y - 104 * u
+	var list_h := _paint_spawns(bottom)
+	if list_h > 0.0:
+		bottom -= list_h + 6 * u
+	var box := Rect2(Vector2((size.x - box_w) * 0.5, bottom - 74 * u), Vector2(box_w, 74 * u))
+	frame(box)
 	var conc := clampf(float(scanner.get("concentration", 0.0)), 0.0, 1.0)
 	var dist := float(scanner.get("peak_distance", 0.0))
 	var cd := float(scanner.get("cooldown", 0.0))
@@ -375,15 +391,24 @@ func _paint_scanner() -> void:
 	text("gamefont_tiny", hint, Vector2(box.get_center().x, box.position.y + 42 * u), "Center", DIM)
 
 
-# Above the scanner: the planet's resources of its mode (docs/HOUSING.md,
-# Part 3), best first, each with its class, stats and the time it has left.
-func _paint_spawns(box: Rect2) -> void:
+# Below the scanner, its bottom at `bottom`: the planet's resources of its
+# mode (docs/HOUSING.md, Part 3), best first, each with its class, stats and
+# the time it has left. As wide as its longest row needs. Returns its height
+# (0 when there is nothing to list).
+func _paint_spawns(bottom: float) -> float:
 	var spawns: Array = scanner.get("spawns", [])
 	if spawns.is_empty():
-		return
+		return 0.0
 	var shown := mini(spawns.size(), 5)
-	var list := Rect2(Vector2(size.x * 0.5 - 260 * u, box.position.y - (shown * 17 + 32) * u),
-			Vector2(520 * u, (shown * 17 + 26) * u))
+	var row_w := 0.0
+	for i in shown:
+		var r: Dictionary = spawns[i]
+		var label := str(r.get("name", "")) + ("  generators only" if bool(r.get("generator", false)) else "")
+		row_w = maxf(row_w, art.text_width("gamefont_tiny", label, u))
+	row_w += art.text_width("gamefont_tiny", "Q1000 C1000 T1000 M1000 P1000   99d left", u) + 20 * u
+	var list_w := minf(maxf(520 * u, row_w + 24 * u), size.x - 40 * u)
+	var list_h := (shown * 17 + 26) * u
+	var list := Rect2(Vector2((size.x - list_w) * 0.5, bottom - list_h), Vector2(list_w, list_h))
 	draw_rect(list, Color(0.03, 0.05, 0.07, 0.72))
 	frame(list)
 	text("gamefont_tiny", "%s ON THIS PLANET" % str(scanner.get("mode_label", "")).to_upper(),
@@ -407,3 +432,4 @@ func _paint_spawns(box: Rect2) -> void:
 				int(st.get("toughness", 0)), int(st.get("malleability", 0)), int(st.get("purity", 0)), when],
 				Vector2(list.end.x - 12 * u, y), "Right", DIM)
 		y += 17.0 * u
+	return list_h
