@@ -904,7 +904,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
   - **Tests:**
     - `city_test`: the wire; in `test_politics`, the mark (name, rank, limits, unregistered), and Pell walking out ("Leaving") and back ("Entering ..., an Outpost").
     - `world_map_cities_test.gd` (new): the hub's lists (no city as a town, an unregistered city's bank unmarked, a registered one's marked) and the map painted with both cities (`<prefix>_map.png`).
-  - **Left for later:** the radar doesn't ring cities.
+  - **The radar** (after H9; `Bf2Hud.city_rings`, `battle_ui.gd`): what of each city's limits is on its disc is ringed, as on the map, a registered city's brighter. (`world_map_cities_test.gd` checks the arcs.)
 - **H9 done: vendors** (Part 7; the numbers are proposals, to tune with `swbfo_balance`).
   - **The item:** `decor_vendor_terminal`, a Vendor Terminal (`Terminal = vendor` in `placeables.ini`; Galaxies' `shared_vendor_terminal_standard.iff`, exported as the bazaar kiosk). Architects make it from level 20 (blueprints at Mos Eisley, Theed and Coronet, Neutral, 2,000 Cr). Those towns' quartermasters sell it for 5,000 Cr until then.
   - **Putting one out:**

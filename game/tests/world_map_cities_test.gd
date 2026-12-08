@@ -5,6 +5,9 @@
 #    marked, a registered city's are; the towns' are.
 # 2. The map itself, 1.6 km across: every city's limits ringed, a registered
 #    one named; painted without errors.
+# 3. The radar (after H9; Bf2Hud.city_rings): what of a city's ring is on its
+#    disc, the whole ring for one within reach, part at its edge, none for
+#    one far off or round a player deep inside; a registered city's brighter.
 # Pass a path prefix as the first user argument to save a screenshot
 # (<prefix>_map.png).
 extends SceneTree
@@ -12,6 +15,7 @@ extends SceneTree
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const WorldMapScreen = preload("res://ui/world_map_screen.gd")
 const HubUIScript = preload("res://scenes/hub_ui.gd")
+const Bf2Hud = preload("res://ui/bf2_hud.gd")
 
 
 class FakeClient extends RefCounted:
@@ -61,6 +65,31 @@ func _names(list: Array) -> Array:
 	return out
 
 
+# 3. A radar 100 px to its rim, 400 m away there (0.25 px a meter).
+func _check_radar(cities: Array) -> void:
+	var meters := 100.0 / 400.0
+	# Beside Dune Sea Haven's edge (200 m from its hall): an arc of it, none of
+	# Lake Retreat (over 600 m off).
+	var rings := Bf2Hud.city_rings(cities, Vector2(-200, 300 + 250), 0.0, meters, 100.0, 400.0)
+	assert(rings.size() == 1, "rings: %d" % rings.size())
+	var arc: PackedVector2Array = rings[0][0]
+	assert(arc.size() > 10 and arc.size() < 128, "an arc: %d" % arc.size())
+	for p in arc:
+		assert(p.length() < 100.0)
+	assert((rings[0][1] as Color).a > 0.85, "registered: brighter")
+	# Further back, the whole ring, closed (Dune Sea Haven within reach).
+	rings = Bf2Hud.city_rings(cities, Vector2(-200, 300 + 150), 0.7, meters, 100.0, 400.0)
+	assert(rings.size() == 1 and (rings[0][0] as PackedVector2Array).size() == 129, "whole: %s" % [rings.size()])
+	# Deep inside a big city: its ring beyond the radar's reach.
+	var big := [{"position": Vector3(0, 0, 0), "radius": 900.0, "registered": false}]
+	assert(Bf2Hud.city_rings(big, Vector2(10, 10), 0.0, meters, 100.0, 400.0).is_empty())
+	# At Lake Retreat's edge, from the east: one arc whose run crosses the
+	# ring's start (east of its hall), joined, not two; unregistered: dimmer.
+	rings = Bf2Hud.city_rings(cities, Vector2(350 + 150 + 100, -250), 0.0, meters, 100.0, 400.0)
+	assert(rings.size() == 1, "joined: %d" % rings.size())
+	assert((rings[0][1] as Color).a < 0.7)
+
+
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	_shot = args[0] if args.size() > 0 else ""
@@ -69,6 +98,7 @@ func _initialize() -> void:
 	var hub: Node = HubUIScript.new()
 	var cities: Array = hub.map_cities(client)
 	assert(cities.size() == 2)
+	_check_radar(cities)
 	var towns := _names(hub.map_towns(client, cities))
 	assert(towns == ["Mos Eisley"], "towns: %s" % [towns])
 	var places := _names(hub.map_places(client, Vector2.ZERO, 0.0, true, cities))

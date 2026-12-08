@@ -91,6 +91,7 @@ var tactical_seconds := 0      # ... and the seconds left
 var minimap := {}         # {texture, left_x, top_z, right_x, bottom_z} (game space), or empty
 var map_range := MAP_RANGE  # meters to the small map's edge (a hub's open world shows further)
 var map_markers: Array = []  # [{position: Vector2 (game x, z), color, kind: "post" | "soldier" | "droid", label, icon}]
+var map_cities: Array = []  # [{position: Vector3, radius, registered}]: players' cities, their limits ringed (after H9)
 var map_structures: Array = []  # [PackedVector2Array]: buildings' outlines (game x, z) near the player, drawn on the radar
 var map_player := {}      # {position: Vector2, yaw}
 # The ship locked as the target (a space battle), drawn by the layout's Target
@@ -733,6 +734,15 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 			if not block_indices.is_empty():
 				draw_set_transform_matrix(xf)
 				RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), block_indices, block_points, block_colors))
+	# Players' cities' limits (after H9), as the planetary map rings them (a
+	# registered one's brighter): what of each ring is on the disc.
+	var rings := city_rings(map_cities, player, yaw, meters, radius, map_range, color.a)
+	if not rings.is_empty():
+		var ring_width := maxf(1.5, radius * 0.012)
+		_add(z - 0.7, func() -> void:
+			draw_set_transform_matrix(xf)
+			for ring: Array in rings:
+				draw_polyline(ring[0], ring[1], ring_width, true))
 	var backdrop := _child(node, "BackdropSmall")
 	var mask := _texture(str(_prop(backdrop, "Mask").get("text", "map_mask")))
 	if mask != null:
@@ -819,6 +829,49 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 			draw_set_transform_matrix(north_at)
 			draw_texture_rect(north, Rect2(-Vector2(north_size, north_size) * 0.5, Vector2(north_size, north_size)),
 					false, Color.WHITE))
+
+
+# The radar's rings for players' cities' limits: what of each is on its disc
+# (`radius` pixels, `map_range` m from `player`, turned by `yaw`), as runs of
+# points about its middle, each [PackedVector2Array, Color] (a registered
+# city's brighter).
+static func city_rings(cities: Array, player: Vector2, yaw: float, meters: float, radius: float, map_range: float,
+		alpha := 1.0) -> Array:
+	var rings: Array = []
+	for city: Dictionary in cities:
+		var c: Vector3 = city["position"]
+		var city_radius := float(city["radius"])
+		var center := Vector2(c.x, c.z)
+		if city_radius <= 0.0 or absf(center.distance_to(player) - city_radius) >= map_range:
+			continue
+		var ring_color := (Color(1.0, 0.8, 0.35, 0.9) if bool(city.get("registered", false))
+				else Color(0.85, 0.75, 0.55, 0.6)) * Color(1, 1, 1, alpha)
+		var runs: Array = []
+		var run := PackedVector2Array()
+		var steps := 128
+		var from_start := false  # (the first run begins at the ring's start)
+		for i in steps:
+			var at := (center + Vector2.from_angle(TAU * i / steps) * city_radius - player).rotated(yaw) * meters
+			if at.length() < radius * 0.97:
+				run.append(at)
+				from_start = from_start or i == 0
+			else:
+				if run.size() > 1:
+					runs.append(run)
+				run = PackedVector2Array()
+		# (Round the ring: a run through its start joins the one before it;
+		# a whole ring closes.)
+		if run.size() == steps:
+			run.append(run[0])
+			runs.append(run)
+		elif run.size() > 1 and from_start and not runs.is_empty():
+			run.append_array(runs[0])
+			runs[0] = run
+		elif run.size() > 1:
+			runs.append(run)
+		for r: PackedVector2Array in runs:
+			rings.append([r, ring_color])
+	return rings
 
 
 # A marker's dot: a white disc with a soft edge, DOT_PIXELS across (its edge

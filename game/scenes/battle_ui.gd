@@ -891,11 +891,13 @@ func _update_capture_ring(own: Dictionary, team: int, game: Dictionary) -> void:
 
 # A hub's radar: the planet's terrain (its bake's ground preview, north up)
 # under the quests' places, their givers and the mission terminals.
-func _update_hub_minimap() -> void:
+func _update_hub_minimap(client: Object) -> void:
 	var bake := str(_map_meta.get("bake", ""))
 	if bake == "" or _bf2_hud.map_player.is_empty():
 		return
 	_bf2_hud.map_structures = _structures_near(_bf2_hud.map_player["position"])
+	# Players' cities, ringed (after H9).
+	_bf2_hud.map_cities = ClientLists.of(client, &"get_cities") if client != null and client.has_method("get_cities") else []
 	var file := bake + "_ground_preview.png"
 	if _bf2_hud.minimap.get("file", "") != file:
 		var path := ProjectSettings.globalize_path(file if file.begins_with("res://") else "res://" + file)
@@ -941,9 +943,10 @@ func _structures_near(at: Vector2) -> Array:
 
 func _update_minimap(client: Object, team: int, game: Dictionary) -> void:
 	if _battlefield.is_empty():
-		_update_hub_minimap()
+		_update_hub_minimap(client)
 		return
 	_bf2_hud.map_structures = []
+	_bf2_hud.map_cities = []
 	_bf2_hud.map_range = Bf2Hud.MAP_RANGE
 	var file := str(_map_meta.get("minimap", ""))
 	if _bf2_hud.minimap.get("file", "") != file and file != "":
