@@ -753,7 +753,8 @@ void WorldPopulation::update_creatures(double now) {
                 mob.pose = 2;
                 mob.attack_pose_until = now + 0.45;
                 server_.set_npc_pose(mob.entity, 2);
-                server_.npc_melee(mob.entity, mob.target, arch.damage, DamageType::melee);
+                server_.npc_melee(mob.entity, mob.target, arch.damage * creature_bite_factor(arch.level),
+                                  DamageType::melee);
             }
             server_.steer_npc(mob.entity, input);
             continue;

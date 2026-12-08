@@ -118,6 +118,17 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path);
 // docs/LEGACY.md). A lair's or camp's mission suits its members' levels.
 inline int tier_level(int tier) { return 1 + 3 * (tier - 1); }
 
+// Open-world creature tuning (2026-12-07 playtest: early creatures' bites too
+// soft). A creature's bite is its type's Damage times creature_bite_factor(level):
+// twice it to level 10, easing to 1.25x by level 40 and on.
+inline double creature_bite_factor(int level) {
+    constexpr double low = 2.0, high = 1.25;
+    constexpr int from = 10, to = 40;
+    if (level <= from) return low;
+    if (level >= to) return high;
+    return low + (high - low) * double(level - from) / double(to - from);
+}
+
 // When a lair or camp is simulated (Stage 13). A whole planet's wildlife
 // can't think all the time for a few players: a group is asleep (its living
 // members out of the world, at home and healed; its dead waiting to come
