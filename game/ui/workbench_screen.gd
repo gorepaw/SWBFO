@@ -384,12 +384,14 @@ func _enhancement_items() -> Array:
 func _paint() -> void:
 	_rebuild_lookups()
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
-	var box := centered(940, 536, Vector2(0, -6))
+	# Low enough that the title above it stays on screen (its top was at -12),
+	# with tighter margins inside so the body keeps its 470 units.
+	var box := centered(940, 526, Vector2(0, 7))
 	var hdr := station_title if station_title != "" else "Crafting Station"
 	text("gamefont_large", hdr, Vector2(size.x * 0.5, box.position.y - 38 * u), "Center", ACCENT)
 	frame(box)
 	var x := box.position.x + 16 * u
-	var y := box.position.y + 14 * u
+	var y := box.position.y + 10 * u
 	var tx := x
 	if not vault_only and not _tabs().any(func(t: Array) -> bool: return t[0] == _tab):
 		_tab = "workbench"
@@ -398,9 +400,9 @@ func _paint() -> void:
 		button(Rect2(tx, y, w, 28 * u), tab[1], "tab:" + str(tab[0]), _tab == tab[0])
 		tx += w + 6 * u
 	button(Rect2(box.end.x - 108 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
-	y += 38 * u
+	y += 34 * u
 
-	var body := Rect2(x, y, box.size.x - 32 * u, box.end.y - y - 14 * u)
+	var body := Rect2(x, y, box.size.x - 32 * u, box.end.y - y - 12 * u)
 	match _tab:
 		"workbench":
 			_paint_workbench(body)
@@ -411,7 +413,7 @@ func _paint() -> void:
 		"dye":
 			_paint_dye(body)
 	if feedback != "":
-		var fb_y := box.end.y + 8 * u
+		var fb_y := box.end.y + 6 * u
 		var max_w := box.size.x - 24 * u
 		var line := ""
 		for w in feedback.split(" ", false):

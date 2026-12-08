@@ -453,7 +453,7 @@ func _gui_input(event: InputEvent) -> void:
 func _paint() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.6))
 	var box := centered(920, 540, Vector2(0, 8))
-	text("gamefont_large", "GEAR & LOADOUTS", Vector2(size.x * 0.5, box.position.y - 40 * u), "Center", ACCENT)
+	text("gamefont_large", "GEAR & LOADOUTS", Vector2(size.x * 0.5, box.position.y - 38 * u), "Center", ACCENT)
 	frame(box)
 
 	var x := box.position.x + 16 * u
