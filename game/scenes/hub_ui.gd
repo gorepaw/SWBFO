@@ -95,6 +95,7 @@ signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
 signal service_requested(action: int, id: String, amount: int, item_id: int)
 const SERVICE_LIFT := 11  # ServiceRequest::lift (amount: 1 up, -1 down)
+const SERVICE_DONATE_FP := 27  # ServiceRequest::donate_faction_points (amount: FP, in hundreds)
 
 var _hub_hud: HubHud
 var _feed_hud: HubHud  # the notice feed, over everything (screens included)
@@ -211,6 +212,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_qm_screen = QuartermasterScreen.new(art)
 	_qm_screen.visible = false
 	_qm_screen.item_bought.connect(func(def_id: String, use_fp: bool) -> void: item_bought.emit(def_id, use_fp))
+	_qm_screen.fp_donated.connect(func(amount: int) -> void: service_requested.emit(SERVICE_DONATE_FP, "", amount, 0))
 	_qm_screen.closed.connect(close_all_screens)
 	layer.add_child(_qm_screen)
 

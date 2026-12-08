@@ -132,6 +132,7 @@ Every town has a reputation and a quartermaster: the 10 planet hubs and their 34
 | A quest | the town nearest its giver | 150 + 50 x its level |
 | A mission | the town nearest its target (its lair or camp) | 75 + 15 x its level |
 | A profession terminal's job | the town of the terminal that offered it | 60 |
+| Faction Points given to its quartermaster | the quartermaster's town | 100 a 100 FP |
 
 The server knows each planet's towns (`GameServer::set_towns`, `town_at`: the nearest by its edge).
 
@@ -146,6 +147,7 @@ ASSUMPTION: the amounts are a starting point, to tune in play. A town's quest ch
 - Guild factions have quartermasters too (Jabba's, the swoop racers', the RSF's: [LEGACY.md](LEGACY.md), Guild factions). A `[quartermaster]` with `Group =` sells the `[blueprint]`s with that `Group` (not a `Town`), for standing with the group (`group:<id>`); six blueprints moved to them from Tatooine's towns and Theed.
 - Each stands 3 m to the right of the town's quest giver (or its bazaar terminal, where it has no quest giver), dressed like the town's crowd. Lok's Pirate Outpost and Endor's Research Outpost already had quartermasters (Jessa Tarn, Dessa Rook), so those NPCs are the city quartermasters there.
 - Its screen lists the blueprints from the lowest standing up, with the town's standing bar. Hovering one shows what it makes. A blueprint you know is marked Learned.
+- **Faction Points for standing:** every war faction's and city's quartermaster (guild factions' too) takes Faction Points in hundreds, 100 FP for 100 standing with its side or town (`ServiceRequest::donate_faction_points`, `net::fp_donation_step`). A side's standing so earned takes half off its enemy's, as all standing with a side does. Only what reaches the cap (42,999) is taken. Its screen's header has the giver: - and + step 100 (shift: 1,000), Give sends it. A neutral quartermaster (no side, no town) takes none.
 
 **The blueprints** (`game/items/city_quartermasters.ini`):
 

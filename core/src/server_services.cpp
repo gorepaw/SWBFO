@@ -2,6 +2,7 @@
 // milestones), the bank (credits and spare items, safe from death), clinics
 // (who patch you up for a fee) and cloning terminals (where your clone is kept).
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -561,6 +562,52 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         ++client.inventory_rev;  // (the result goes in InventorySync)
         client.last_sync_tick = 0;
         quest_event(client, "gamble", "roulette");
+        return;
+    }
+    case net::ServiceRequest::donate_faction_points: {
+        // Faction Points given to the quartermaster you stand at, in hundreds,
+        // for as much standing: a war faction's with its side (and half that
+        // off its enemy's, as any standing earned with a side), a city's (or a
+        // guild faction's) with its town. Only what reaches the cap is taken.
+        if (req.amount < net::fp_donation_step || req.amount % net::fp_donation_step != 0) return;
+        const net::Quartermaster* qm = nullptr;
+        for (const net::Quartermaster& q : quartermasters_) {
+            const Vec3 d = client.state.position - q.position;
+            if (std::hypot(d.x, d.z) > q.radius + 1.5) continue;
+            if (!q.town.empty() || normalize_faction(q.faction) != "neutral") {
+                qm = &q;
+                break;
+            }
+        }
+        if (qm == nullptr) {
+            notify(client.entity, "Stand at a faction or city quartermaster to give Faction Points.");
+            return;
+        }
+        const bool city = !qm->town.empty();
+        const std::string key = city ? town_reputation_key(qm->town) : normalize_faction(qm->faction);
+        std::string name = city ? (qm->town_name.empty() ? qm->name : qm->town_name) : key;
+        if (!city && !name.empty()) name[0] = char(std::toupper(static_cast<unsigned char>(name[0])));
+        const auto it = client.reputation.find(key);
+        const int64_t standing = it == client.reputation.end() ? 0 : it->second;
+        const int64_t gained = clamp_reputation(standing + req.amount) - standing;
+        if (gained <= 0) {
+            notify(client.entity, std::format("Your standing with {} is as high as it goes.", name));
+            return;
+        }
+        const int64_t cost = (gained + net::fp_donation_step - 1) / net::fp_donation_step * net::fp_donation_step;
+        if (client.faction_points < cost) {
+            notify(client.entity, std::format("You have only {} FP.", client.faction_points));
+            return;
+        }
+        client.faction_points -= cost;
+        save_economy_now();
+        if (!city) {
+            if (const std::string enemy = opposing_faction(key); !enemy.empty()) {
+                client.reputation[enemy] = clamp_reputation(client.reputation[enemy] - gained / 2);
+            }
+        }
+        notify(client.entity, std::format("Gave {} FP to {}", cost, qm->name));
+        earn_reputation(client, key, name, gained);  // (saves the standing, and says it)
         return;
     }
     default:

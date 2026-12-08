@@ -766,6 +766,32 @@ void test_marks_modules_and_dyes() {
         run(0.4);
         CHECK(owned("armor_stormtrooper_chest").empty() && owned(trooper.id).size() == 1);
         CHECK(client.player_status().faction_points == fp - trooper.cost_faction_points);
+        // Any war faction's or city's quartermaster takes Faction Points in
+        // hundreds, for as much standing (a side's: half that off its enemy's).
+        {
+            const auto rep = [&](const std::string& key) {
+                const auto it = client.reputation().find(key);
+                return it == client.reputation().end() ? int64_t(0) : it->second;
+            };
+            const auto donate = [&](int64_t amount) {
+                client.service(net::ServiceRequest::donate_faction_points, {}, amount, 0);
+                run(0.4);
+            };
+            const int64_t fp0 = client.player_status().faction_points;
+            const int64_t empire0 = rep("empire"), rebels0 = rep("rebellion");
+            donate(150);  // (not in hundreds)
+            CHECK(client.player_status().faction_points == fp0 && rep("empire") == empire0);
+            donate(300);
+            CHECK(client.player_status().faction_points == fp0 - 300);
+            CHECK(rep("empire") == empire0 + 300 && rep("rebellion") == rebels0 - 150);
+            server.set_quartermasters({{"Coronet Quartermaster", "neutral", {0, 0, 0}, 6, "coronet", "Coronet"}});
+            const int64_t coronet0 = rep("town:coronet");
+            donate(200);
+            CHECK(client.player_status().faction_points == fp0 - 500 && rep("town:coronet") == coronet0 + 200);
+            server.set_quartermasters({{"Quartermaster", "neutral", {0, 0, 0}, 6}});  // (no side, no town)
+            donate(100);
+            CHECK(client.player_status().faction_points == fp0 - 500);
+        }
         server.set_quartermasters({});
         const int64_t mineral_before = material_amount(client.crafting().materials, rids[0]);
 

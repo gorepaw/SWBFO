@@ -651,12 +651,17 @@ struct ServiceRequest {
         // Ships (docs/SHIPS.md):
         save_ship_loadout = 25,    // `id`: one ship loadout, as encode_ship_loadouts writes a line
         summon_ship = 26,          // in a space battle, on a pad: ship loadout `amount` (0..4)
+        // `amount` Faction Points (a multiple of fp_donation_step) to the war faction's
+        // or city's quartermaster you stand at, for as much standing with it.
+        donate_faction_points = 27,
     };
     uint8_t action = 0;
     std::string id;
     int64_t amount = 0;
     uint64_t item_id = 0;
 };
+// ServiceRequest::donate_faction_points: given in hundreds, 100 FP for 100 standing.
+inline constexpr int64_t fp_donation_step = 100;
 
 // Client -> server: acknowledges receipt of InventorySync `revision`.
 struct InventoryAck {

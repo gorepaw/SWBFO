@@ -6,7 +6,10 @@ extends "res://ui/bf2_screen.gd"
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
 
 signal item_bought(def_id: String, use_fp: bool)
+signal fp_donated(amount: int)  # Faction Points given for standing (ServiceRequest donate_faction_points)
 signal closed
+
+const FP_STEP := 100  # given in hundreds, 100 FP for 100 standing (net::fp_donation_step)
 
 const CATEGORIES := [
 	["all", "All"],
@@ -48,6 +51,7 @@ var _rows_visible := 9
 var _hover_def: Dictionary = {}
 var _mouse_pos := Vector2.ZERO
 var _filtered: Array = []
+var _donate := FP_STEP           # Faction Points the Give button gives
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -126,8 +130,12 @@ func _paint() -> void:
 	var rinfo := _rep_info(faction)
 	text("gamefont_medium", "Faction: %s   [%s: %d]" % [faction.capitalize(), rinfo["tier"], int(rinfo["val"])],
 			Vector2(x, y), "Left", TEXT)
-	text("gamefont_medium", "%d FP   |   Requisitions" % faction_points,
-			Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
+	if faction == "neutral":
+		text("gamefont_medium", "%d FP   |   Requisitions" % faction_points,
+				Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
+	else:
+		text("gamefont_medium", "%d FP" % faction_points, Vector2(_paint_donate(box.end.x - 18 * u, y) - 10 * u, y),
+				"Right", ACCENT)
 	y += 24 * u
 	var rep_bar := Rect2(x, y, box.size.x - 36 * u, 6 * u)
 	draw_rect(rep_bar, Color(0.08, 0.1, 0.14, 0.9))
@@ -228,13 +236,14 @@ func _paint_town(box: Rect2) -> void:
 	var rinfo := _rep_info(town if town.begins_with("group:") else "town:" + town)  # (a guild faction's: its key)
 	text("gamefont_medium", "%s   [%s: %d]" % [town_name, rinfo["tier"], int(rinfo["val"])],
 			Vector2(x, y), "Left", TEXT)
-	text("gamefont_medium", "%d Cr   |   Wares" % credits, Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
+	text("gamefont_medium", "%d Cr   |   %d FP" % [credits, faction_points],
+			Vector2(_paint_donate(box.end.x - 18 * u, y) - 10 * u, y), "Right", ACCENT)
 	y += 24 * u
 	var rep_bar := Rect2(x, y, box.size.x - 36 * u, 6 * u)
 	draw_rect(rep_bar, Color(0.08, 0.1, 0.14, 0.9))
 	draw_rect(Rect2(rep_bar.position, Vector2(rep_bar.size.x * float(rinfo["frac"]), rep_bar.size.y)), Color(0.35, 0.78, 0.98, 0.9))
 	y += 10 * u
-	text("gamefont_tiny", "Next: %s at %d.  The town's quests and mission terminals raise your standing." % [
+	text("gamefont_tiny", "Next: %s at %d.  The town's quests and mission terminals raise your standing, as do Faction Points given here." % [
 			rinfo["next_name"], int(rinfo["next_v"])], Vector2(x, y), "Left", DIM)
 	y += 16 * u
 	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
@@ -311,6 +320,22 @@ func _paint_town(box: Rect2) -> void:
 		ItemTooltip.draw(self, _mouse_pos, hover_name, lines)
 
 
+# The header's Faction Points giver, right-aligned at `right`: - (fewer), Give,
+# + (more); a shift-click steps ten times as far. Returns its left edge.
+func _paint_donate(right: float, y: float) -> float:
+	_donate = clampi(_donate, FP_STEP, maxi(FP_STEP, faction_points / FP_STEP * FP_STEP))
+	var h := 24.0 * u
+	var bw := 26.0 * u
+	var gw := 136.0 * u
+	var x := right - bw
+	button(Rect2(x, y - 4 * u, bw, h), "+", "fp_more")
+	x -= gw + 4 * u
+	button(Rect2(x, y - 4 * u, gw, h), "Give %d FP" % _donate, "fp_give", false, false, faction_points >= _donate)
+	x -= bw + 4 * u
+	button(Rect2(x, y - 4 * u, bw, h), "-", "fp_less")
+	return x
+
+
 # Whether every schematic a blueprint teaches is known (false: not a blueprint).
 func _learned(teaches: PackedStringArray) -> bool:
 	if teaches.is_empty():
@@ -361,5 +386,10 @@ func _on_click(id: String, _at: Vector2) -> void:
 		item_bought.emit(id.substr(7), true)
 	elif id.begins_with("buy_cr:"):  # a city quartermaster's blueprint
 		item_bought.emit(id.substr(7), false)
+	elif id == "fp_more" or id == "fp_less":
+		var step := FP_STEP * (10 if Input.is_key_pressed(KEY_SHIFT) else 1)
+		_donate += step if id == "fp_more" else -step
+	elif id == "fp_give":
+		fp_donated.emit(_donate)
 	elif id == "close":
 		closed.emit()
