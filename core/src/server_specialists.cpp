@@ -3319,7 +3319,25 @@ net::QuestInfo GameServer::describe_job(const Client& client, const Job& j, bool
 // ---------------------------------------------------------------------------
 // The bazaar
 
+// The galaxy's one bazaar, kept by its first planet's server: every planet's
+// reads and writes it there (each holding its own copy of the store's one
+// record, the last to save would undo the others' sales and listings).
+GameServer& GameServer::bazaar_home() {
+    if (galaxy_servers) {
+        const std::vector<GameServer*> all = galaxy_servers();
+        if (!all.empty() && all.front() != nullptr) return *all.front();
+    }
+    return *this;
+}
+
+const std::vector<BazaarListing>& GameServer::bazaar_listings() {
+    GameServer& home = bazaar_home();
+    home.load_bazaar();
+    return home.bazaar_;
+}
+
 void GameServer::load_bazaar() {
+    if (GameServer& home = bazaar_home(); &home != this) return home.load_bazaar();
     if (bazaar_loaded_) return;
     bazaar_loaded_ = true;
     if (store_ == nullptr) return;
@@ -3349,6 +3367,7 @@ void GameServer::load_bazaar() {
 }
 
 void GameServer::save_bazaar() {
+    if (GameServer& home = bazaar_home(); &home != this) return home.save_bazaar();
     if (store_ == nullptr) return;
     try {
         store_->set_extra(0, "bazaar_listings", format_listings(bazaar_));
@@ -3366,7 +3385,8 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         notify(client.entity, "You need to be at a bazaar terminal");
         return;
     }
-    load_bazaar();
+    GameServer& home = bazaar_home();
+    home.load_bazaar();
     SpecialistState& spec = client.spec;
     const ProfessionBook* professions = config_.professions;
     const ProfessionStanding merchant = professions ? profession_standing(*professions, client.professions, "merchant")
@@ -3381,7 +3401,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         config_.catalog ? general_store_listings(*config_.catalog) : std::vector<BazaarListing>{};
     const auto refresh_view = [&]() {
         spec.bazaar_view.clear();
-        for (const BazaarListing& l : bazaar_) {
+        for (const BazaarListing& l : home.bazaar_) {
             if (listing_matches(l, item_name(l.item), spec.bazaar_query)) spec.bazaar_view.push_back(l);
         }
         for (const BazaarListing& l : store_listings) {
@@ -3413,7 +3433,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             for (const BazaarListing& l : spec.bazaar_view) {
                 if (std::none_of(spec.bazaar_prices.begin(), spec.bazaar_prices.end(),
                                  [&](const auto& p) { return p.first == l.item.def_id; })) {
-                    spec.bazaar_prices.emplace_back(l.item.def_id, price_stats(bazaar_sales_, l.item.def_id));
+                    spec.bazaar_prices.emplace_back(l.item.def_id, price_stats(home.bazaar_sales_, l.item.def_id));
                 }
             }
         }
@@ -3449,7 +3469,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             return;
         }
         const int64_t price = std::clamp<int64_t>(request.amount, 1, bazaar_max_price);
-        const auto mine = std::count_if(bazaar_.begin(), bazaar_.end(),
+        const auto mine = std::count_if(home.bazaar_.begin(), home.bazaar_.end(),
                                         [&](const BazaarListing& l) { return l.seller == client.character; });
         const int limit = bazaar_listing_limit(merchant.level) +
                           int(professions ? perk_bonus(*professions, client.professions, "merchant", "listings") : 0.0);
@@ -3458,7 +3478,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             return;
         }
         BazaarListing l;
-        l.id = next_listing_++;
+        l.id = home.next_listing_++;
         l.seller = client.character;
         l.seller_name = client.name;
         l.shop = granted(client, "merchant", "shop_sign") ? client.name + "'s Shop" : std::string();
@@ -3478,9 +3498,9 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         }
         ++client.inventory_rev;
         client.last_sync_tick = 0;
-        bazaar_.push_back(std::move(l));
-        save_bazaar();
-        notify(client.entity, std::format("Listed {} for {} credits (fee on sale: {}%)", item_name(bazaar_.back().item), price,
+        home.bazaar_.push_back(std::move(l));
+        home.save_bazaar();
+        notify(client.entity, std::format("Listed {} for {} credits (fee on sale: {}%)", item_name(home.bazaar_.back().item), price,
                                           int(std::round(bazaar_fee_rate(merchant.level) * 100))));
         refresh_view();
         quest_event(client, "bazaar", "list");
@@ -3514,9 +3534,9 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             quest_event(client, "bazaar", "buy,store," + def->id);
             return;
         }
-        const auto it = std::find_if(bazaar_.begin(), bazaar_.end(),
+        const auto it = std::find_if(home.bazaar_.begin(), home.bazaar_.end(),
                                      [&](const BazaarListing& l) { return int64_t(l.id) == request.amount; });
-        if (it == bazaar_.end()) {
+        if (it == home.bazaar_.end()) {
             notify(client.entity, "That listing is gone");
             refresh_view();
             return;
@@ -3530,7 +3550,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             return;
         }
         const BazaarListing sold = *it;
-        bazaar_.erase(it);
+        home.bazaar_.erase(it);
         client.credits -= sold.price;
         quest_event(client, "bazaar", "buy,player," + sold.item.def_id);
         save_economy(client);
@@ -3587,29 +3607,29 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
                 say(std::format("bazaar payout error: {}", error.what()));
             }
         }
-        bazaar_sales_.push_back({sold.item.def_id, sold.price, epoch_seconds()});
-        if (bazaar_sales_.size() > bazaar_history) {
-            bazaar_sales_.erase(bazaar_sales_.begin(), bazaar_sales_.begin() + std::ptrdiff_t(bazaar_sales_.size() - bazaar_history));
+        home.bazaar_sales_.push_back({sold.item.def_id, sold.price, epoch_seconds()});
+        if (home.bazaar_sales_.size() > bazaar_history) {
+            home.bazaar_sales_.erase(home.bazaar_sales_.begin(), home.bazaar_sales_.begin() + std::ptrdiff_t(home.bazaar_sales_.size() - bazaar_history));
         }
-        save_bazaar();
+        home.save_bazaar();
         notify(client.entity, std::format("Bought {} for {} credits", item_name(sold.item), sold.price));
         refresh_view();
         return;
     }
     case R::bazaar_cancel: {
-        const auto it = std::find_if(bazaar_.begin(), bazaar_.end(), [&](const BazaarListing& l) {
+        const auto it = std::find_if(home.bazaar_.begin(), home.bazaar_.end(), [&](const BazaarListing& l) {
             return int64_t(l.id) == request.amount && l.seller == client.character;
         });
-        if (it == bazaar_.end()) return;
+        if (it == home.bazaar_.end()) return;
         ItemInstance back = it->item;
         back.id = 0;
         back.owner_id = client.character;
-        bazaar_.erase(it);
+        home.bazaar_.erase(it);
         store_->grant_item(back);
         client.items = store_->list_items(client.character);
         ++client.inventory_rev;
         client.last_sync_tick = 0;
-        save_bazaar();
+        home.save_bazaar();
         refresh_view();
         return;
     }
@@ -4123,7 +4143,7 @@ void GameServer::send_specialist_sync(Client& client) {
     sync.slice_jobs = spec.slice_jobs;
     for (SliceJob& j : sync.slice_jobs) j.expires = std::max(0.0, j.expires - specialist_clock_);
     sync.bazaar = spec.bazaar_view;
-    for (const BazaarListing& l : bazaar_) {
+    for (const BazaarListing& l : bazaar_home().bazaar_) {
         if (l.seller == client.character && client.character != 0) sync.my_listings.push_back(l);
     }
     sync.prices = spec.bazaar_prices;

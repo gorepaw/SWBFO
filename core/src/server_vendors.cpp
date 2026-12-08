@@ -385,13 +385,14 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
             }
         }
         // (The bazaar's price history counts it.)
-        load_bazaar();
-        bazaar_sales_.push_back({sold.item.def_id, sold.price, unix_now()});
-        if (bazaar_sales_.size() > bazaar_history) {
-            bazaar_sales_.erase(bazaar_sales_.begin(),
-                                bazaar_sales_.begin() + std::ptrdiff_t(bazaar_sales_.size() - bazaar_history));
+        GameServer& home = bazaar_home();
+        home.load_bazaar();
+        std::vector<BazaarSale>& sales = home.bazaar_sales_;
+        sales.push_back({sold.item.def_id, sold.price, unix_now()});
+        if (sales.size() > bazaar_history) {
+            sales.erase(sales.begin(), sales.begin() + std::ptrdiff_t(sales.size() - bazaar_history));
         }
-        save_bazaar();
+        home.save_bazaar();
         quest_event(client, "bazaar", "buy,vendor," + sold.item.def_id);
         return answer(true, tax > 0 ? std::format("Bought {} for {} credits ({} of it the city's tax).", name, cost, tax)
                                     : std::format("Bought {} for {} credits.", name, cost));

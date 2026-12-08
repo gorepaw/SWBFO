@@ -415,6 +415,96 @@ void test_vendor() {
     CHECK(server.vendors_owned(lyra_rec.id) == 0);
 }
 
+// The bazaar is the galaxy's: every planet's server reads and writes the one
+// kept by the first (bazaar_home), so a planet that loaded it before another's
+// listing can't undo that listing when it saves.
+void test_galaxy_bazaar() {
+    const std::filesystem::path root = ".";
+    if (!std::filesystem::exists(root / "game/items/swg_catalog.ini")) return;
+    ItemCatalog catalog;
+    catalog.load(root / "game/items/swg_catalog.ini");
+    ProfessionBook professions;
+    professions.load(root / "game/professions/professions.ini");
+    SpecialistBook specialists;
+    specialists.load(root / "game/professions/specialists.ini");
+    const Heightfield t_ground = flat(5), n_ground = flat(5), a_ground = flat(5), l_ground = flat(5);
+    const World t_world(t_ground), n_world(n_ground), a_world(a_ground), l_world(l_ground);
+    MemoryCharacterStore store;
+    store.create("Ann", {-128, 5, 100}, 0);
+    store.create("Lyra", {-128, 5, 100}, 0);
+    net::LoopbackHub hub;
+    net::LoopbackLink t_link(hub, {1, 1}), n_link(hub, {4, 1}), a_link(hub, {2, 1}), l_link(hub, {3, 1});
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.professions = &professions;
+    config.specialists = &specialists;
+    config.spawn = {-128, 5, 100};
+    config.planet = "Tatooine";
+    GameServer tatooine(t_link, t_world, config, &store);
+    config.planet = "Naboo";
+    GameServer naboo(n_link, n_world, config, &store);
+    for (GameServer* s : {&tatooine, &naboo}) {
+        s->set_vendors({{"Bazaar Terminal", "bazaar", {-128, 5, 100}, 50, ""}});
+        s->galaxy_servers = [&] { return std::vector<GameServer*>{&tatooine, &naboo}; };
+    }
+    GameClient a(a_link, a_world, ClientConfig{.server = {1, 1}, .name = "Ann"});
+    GameClient l(l_link, l_world, ClientConfig{.server = {4, 1}, .name = "Lyra"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            a.update(now);
+            l.update(now);
+            tatooine.update(now);
+            naboo.update(now);
+        }
+    };
+    const auto item_of = [](const GameClient& who, const std::string& def) -> uint64_t {
+        for (const ItemInstance& i : who.items()) {
+            if (i.def_id == def) return i.id;
+        }
+        return 0;
+    };
+    const auto ask = [&](GameClient& who, uint8_t action, uint64_t item = 0, int64_t amount = 0, std::string text = {}) {
+        net::SpecialistRequest request;
+        request.action = action;
+        request.item_id = item;
+        request.amount = amount;
+        request.text = std::move(text);
+        who.specialist_request(request);
+        run(0.5);
+    };
+    run(1.0);
+    CHECK(a.status() == GameClient::Status::connected && l.status() == GameClient::Status::connected);
+    a.send_chat("/decor decor_vendor_terminal");
+    l.send_chat("/decor decor_all_bestine_quest_statue");
+    run(1.0);
+    // Lyra browses on Naboo first: Naboo's server has looked at the bazaar.
+    ask(l, net::SpecialistRequest::bazaar_browse);
+    // Ann lists on Tatooine, then Lyra on Naboo: both stay listed.
+    ask(a, net::SpecialistRequest::bazaar_list, item_of(a, "decor_vendor_terminal"), 700);
+    ask(l, net::SpecialistRequest::bazaar_list, item_of(l, "decor_all_bestine_quest_statue"), 900);
+    CHECK(tatooine.bazaar_listings().size() == 2 && naboo.bazaar_listings().size() == 2);
+    CHECK(&tatooine.bazaar_listings() == &naboo.bazaar_listings());
+    CHECK(a.specialist().my_listings.size() == 1 && l.specialist().my_listings.size() == 1);
+    // Lyra, on Naboo, finds Ann's listing (Tatooine's) and buys it.
+    ask(l, net::SpecialistRequest::bazaar_browse, 0, 0, "Vendor Terminal");
+    uint64_t anns = 0;
+    for (const BazaarListing& x : l.specialist().bazaar) {
+        if (x.item.def_id == "decor_vendor_terminal" && x.vendor == 0) anns = x.id;
+    }
+    CHECK(anns != 0);
+    naboo.award_credits(l.entity_id(), 5'000);
+    run(0.2);
+    ask(l, net::SpecialistRequest::bazaar_buy, 0, int64_t(anns));
+    run(0.5);
+    CHECK(tatooine.bazaar_listings().size() == 1);
+    // Saved once: a new server on the store has the one left, Lyra's.
+    net::LoopbackLink again_link(hub, {5, 1});
+    GameServer again(again_link, t_world, config, &store);
+    CHECK(again.bazaar_listings().size() == 1 &&
+          again.bazaar_listings()[0].item.def_id == "decor_all_bestine_quest_statue");
+}
+
 } // namespace
 
 int main() {
@@ -422,5 +512,6 @@ int main() {
     test_store();
     test_wire();
     test_vendor();
+    test_galaxy_bazaar();
     return swbfo::test::finish("vendor_test");
 }

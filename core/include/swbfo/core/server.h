@@ -547,7 +547,8 @@ public:
     size_t deployable_count() const { return deployables_.size(); }
     size_t hazard_count() const { return hazards_.size(); }
     // A bazaar terminal's listings, everyone's (they're saved with the world).
-    const std::vector<BazaarListing>& bazaar_listings() const { return bazaar_; }
+    // The galaxy's bazaar (kept by its first planet's server: bazaar_home).
+    const std::vector<BazaarListing>& bazaar_listings();
     // Bounty marks (docs/PROFESSIONS.md, Bounty Hunter): the hub's population
     // spawns a job's outlaw and guards (their entities, the leader
     // first) and takes them away. Unset: lone outlaws without a gang's wits.
@@ -1700,6 +1701,7 @@ private:
     // The journal saved: its jobs left out (they're over when their character leaves).
     void save_journal(Client& client);
     void bazaar_action(Client& client, const net::SpecialistRequest& request);
+    GameServer& bazaar_home();
     void load_bazaar();
     void save_bazaar();
     void datapad_action(Client& client, const net::SpecialistRequest& request);
