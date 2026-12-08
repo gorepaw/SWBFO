@@ -12,6 +12,7 @@ const BazaarScreen = preload("res://ui/bazaar_screen.gd")
 const FieldEffects = preload("res://rendering/field_effects.gd")
 const SpecialistUI = preload("res://scenes/specialist_ui.gd")
 const ActionLooks = preload("res://rendering/action_looks.gd")
+const NpcSpecials = preload("res://rendering/npc_specials.gd")
 const CARRIER = preload("res://rendering/swg_particle_carrier.gd")
 # What the server reports besides abilities (net::FieldAction).
 const OTHER_ACTIONS := ["survey_mineral", "survey_chemical", "survey_gas", "survey_water", "forage", "harvest",
@@ -38,8 +39,19 @@ func _initialize() -> void:
 	# What others see done: every action looked up is one the server reports.
 	var looks := ActionLooks.load_looks(ActionLooks.LOOKS_PATH)
 	assert(looks.size() >= 40, "action looks: %d" % looks.size())
+	# (An NPC special's tell, "npc:<id>": a special npc_specials.ini has.)
+	var specials := NpcSpecials.special_ids()
+	assert(specials.size() >= 90, "npc specials: %d" % specials.size())
 	for id: String in looks:
-		assert(abilities.has(id) or OTHER_ACTIONS.has(id), "action_looks.ini: no action %s" % id)
+		var known := specials.has(id.trim_prefix("npc:")) if id.begins_with("npc:") \
+				else (abilities.has(id) or OTHER_ACTIONS.has(id))
+		assert(known, "action_looks.ini: no action %s" % id)
+	# The states' looks: each one npc_specials.gd draws (core/npc_special.h).
+	var states := NpcSpecials.load_sections(ActionLooks.LOOKS_PATH, "[state]")
+	assert(states.size() == NpcSpecials.STATE_BITS.size(), "action_looks.ini [state]s: %d" % states.size())
+	for s: Dictionary in states:
+		assert(NpcSpecials.STATE_BITS.has(str(s.get("id", ""))), "action_looks.ini: no state %s" % s.get("id", ""))
+	assert(NpcSpecials.load_sections(NpcSpecials.SPECIALS_PATH, "[spit]").size() >= 13)
 	assert(str((looks["doc_heal_dart"] as Dictionary)["animation"]) == "all_b_heal_other")
 	print("action looks: OK")
 
@@ -158,6 +170,27 @@ func _process(_delta: float) -> bool:
 			assert(_world.get_child_count() > before and actions.busy(), "no healing effect")
 			var effect: Node3D = _world.get_child(_world.get_child_count() - 1)
 			assert(effect.global_position.distance_to(Vector3(10, 1, 0)) < 0.01, "at %s" % effect.global_position)
+		# An NPC's special: its tell (a .prt alone too), a spit flying then
+		# gone, landing, and 2 stunned (Start, then Loop while it lasts).
+		actions.update({5: {"action": "npc:knockdownattack", "target": 1, "position": Vector3.ZERO, "serial": 1}},
+				{1: Vector3.ZERO, 5: Vector3(2, 0, 0)}, Vector3.ZERO, null, 0.016)
+		var specials := NpcSpecials.new(_world, actions)
+		var spit := {"id": 7, "spit": 0, "position": Vector3(2, 1, 0), "velocity": Vector3(-20, 0, 0)}
+		specials.update_spits([spit], Vector3.ZERO, null, 0.016)
+		assert(specials._flying.has(7))
+		specials.update_spits([], Vector3.ZERO, null, 0.016)
+		assert(not specials._flying.has(7))
+		specials.spit_landed({"spit": 0, "position": Vector3.ZERO, "normal": Vector3.UP, "hit_character": true},
+				Vector3.ZERO, null)
+		var flair := {2: NpcSpecials.STATE_BITS["stunned"] | 1}
+		assert(specials.any_state(flair) and not specials.any_state({2: 1}))
+		specials.update_states(flair, {2: Vector3(10, 0, 0)}, Vector3.ZERO, null)
+		assert(specials._on.has(Vector2i(2, NpcSpecials.STATE_BITS["stunned"])))
+		specials.update_states({}, {}, Vector3.ZERO, null)
+		assert(specials._on.is_empty())
+		if FileAccess.file_exists(NpcSpecials.DIR + "pt_state_stunned.json"):
+			assert(actions.busy(), "no stunned look")
+		print("npc specials: OK")
 		# A survey under way by 1: from their feet, carriers (not drawn
 		# themselves) each starting a geyser, all stopped when it stops.
 		if FileAccess.file_exists(ActionLooks.DIR + "pt_trailing_survey_mineral_sample_.json"):

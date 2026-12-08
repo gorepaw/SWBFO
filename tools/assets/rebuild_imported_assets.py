@@ -253,9 +253,22 @@ def plan(bf2, swg, scratch):
     # What actions play (abilities, gathering, crafting): action_looks.ini's
     # client effects.
     effects = sorted({v for v in ini_values(action_looks, "Effect")})
+    particles = sorted({v for v in ini_values(action_looks, "Particle")})  # (NPC specials' tells: .prt)
     steps.append(Step("swg", "action effects", [tool("swgtool"), "export-effects", swg,
                                                 os.path.join(OUT, "effects", "swg_actions")] +
-                      ["clienteffect/%s.cef" % e for e in effects]))
+                      ["clienteffect/%s.cef" % e for e in effects] + particles))
+    # NPC special attacks (docs/NPC_ABILITIES.md): creatures' spits (their
+    # bolts and hits, game/hubs/npc_specials.ini's [spit]s, and the client
+    # effects they fire and land with) and the states' looks on whom they
+    # land (action_looks.ini's [state]s), drawn by game/rendering/npc_specials.gd.
+    specials_ini = os.path.join("game", "hubs", "npc_specials.ini")
+    npc_named = ({v for key in ("FireEffect", "HitEffect", "Bolt", "Hit") for v in ini_values(specials_ini, key)} |
+                 {v for key in ("Start", "Loop") for v in ini_values(action_looks, key)})
+    npc_cefs = sorted(v for v in npc_named if not v.endswith(".prt"))
+    npc_prts = sorted(v for v in npc_named if v.endswith(".prt"))
+    steps.append(Step("swg", "npc special effects", [tool("swgtool"), "export-effects", swg,
+                                                     os.path.join(OUT, "effects", "swg_npc")] +
+                      ["clienteffect/%s.cef" % e for e in npc_cefs] + npc_prts))
     # Galaxies vehicles' ends and hurt sparks (game/rendering/vehicles.gd):
     # their files' SwgExplosion and SwgDamageEffect client effects.
     vehicle_dir = os.path.join("game", "vehicles")
@@ -537,11 +550,15 @@ def run(steps, log_dir):
 # and their chunks' smoke and landing bursts.
 # swgtool export-city 6: Tatooine's starport's back gates open (doors that
 # slide up) into tunnels to its courtyard (swg/building_patch.h).
+# swgtool export-people 3: creatures' special attack clips (special_1, _2,
+# ranged: core/npc_special.h's poses). swgtool export-effects 2: particle
+# emitters of version 0014 (the combat specials', creatures' spits).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 8, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 4, "bf2tool export-character": 4, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
                    "swgtool export-city": 6, "swgtool export-species": 7,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 2, "swgtool export-flora": 3}
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 3,
+                   "swgtool export-effects": 2, "swgtool export-flora": 3}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini"),
                                      os.path.join("game", "items", "instruments.ini"),

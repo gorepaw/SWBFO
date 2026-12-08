@@ -9,8 +9,12 @@ const Terrain3DBake = preload("res://tools/terrain3d_bake.gd")
 const SwgTerrainStreamer = preload("res://rendering/swg_terrain_streamer.gd")
 const SwgFlora = preload("res://rendering/swg_flora.gd")
 const ActionLooks = preload("res://rendering/action_looks.gd")
+const NpcSpecials = preload("res://rendering/npc_specials.gd")
 # A combat NPC that gave up (GameServer::surrendered_pose).
 const SURRENDERED_POSE := 3
+# A creature's special attacks (core/npc_special.h: pose_special_1, _2,
+# pose_ranged): the clip each plays (swgtool export-people).
+const CREATURE_SPECIAL_CLIPS := {4: "special_1", 5: "special_2", 6: "ranged"}
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const ChatPanel = preload("res://ui/chat_panel.gd")
@@ -188,6 +192,7 @@ var _placement := PlacementMode.new()
 var _decor := DecorView.new()
 var _decorate := DecorateMode.new()
 var _action_looks: ActionLooks  # what characters near are seen doing: Galaxies' animations and effects
+var _npc_specials: NpcSpecials  # NPC specials' spits and the states they leave (Galaxies' effects)
 var _world_bake := ""
 var _start_bake := ""
 var _people_bake := ""   # the Galaxies world drawn last (a planet's, not a battle's): its people's models
@@ -605,8 +610,15 @@ func step_frame(delta: float) -> void:
 		if not actions is Dictionary:
 			actions = {}
 		# (Where everyone is only when something's to be drawn.)
-		var busy := not (actions as Dictionary).is_empty() or _action_looks.busy()
-		_action_looks.update(actions, _entity_positions() if busy else {}, _camera.global_position, _audio, delta)
+		var flair: Variant = _client.get_field().get("flair", {}) if _client.is_spawned() else {}
+		if not flair is Dictionary:
+			flair = {}
+		var states := _npc_specials != null and _npc_specials.any_state(flair)
+		var busy := not (actions as Dictionary).is_empty() or _action_looks.busy() or states
+		var positions := _entity_positions() if busy else {}
+		if states:
+			_npc_specials.update_states(flair, positions, _camera.global_position, _audio)
+		_action_looks.update(actions, positions, _camera.global_position, _audio, delta)
 
 	if _audio != null:
 		_audio.update(delta, _camera.global_position)
@@ -1898,6 +1910,16 @@ func _update_person(id: int, state: Dictionary) -> void:
 		elif int(state.get("pose", 0)) == 2 and player.has_animation("attack"):
 			clip = "attack"
 			loop = Animation.LOOP_NONE
+		elif CREATURE_SPECIAL_CLIPS.has(int(state.get("pose", 0))):
+			# A special attack (core/npc_special.h's poses): Galaxies' clip for
+			# it where the creature has one, else its plain attack.
+			var special: String = CREATURE_SPECIAL_CLIPS[int(state.get("pose", 0))]
+			if player.has_animation(special):
+				clip = special
+				loop = Animation.LOOP_NONE
+			elif player.has_animation("attack"):
+				clip = "attack"
+				loop = Animation.LOOP_NONE
 		elif speed > 3.2 and player.has_animation("run"):
 			clip = "run"
 			spd = clampf(speed / 4.0, 0.8, 1.8)
@@ -1916,14 +1938,15 @@ func _update_person(id: int, state: Dictionary) -> void:
 		var moving := clip in ["walk", "run"]
 		if moving:
 			person["hit_until"] = 0.0
-		if alive and not moving and clip != "attack" and player.has_animation("hit") \
+		var attacking := clip == "attack" or clip in CREATURE_SPECIAL_CLIPS.values()
+		if alive and not moving and not attacking and player.has_animation("hit") \
 				and health < float(person.get("last_health", health)) - 0.5:
 			person["hit_until"] = now_s + player.get_animation("hit").length
 			player.get_animation("hit").loop_mode = Animation.LOOP_NONE
 			player.play("hit", 0.08)
 			player.seek(0.0, true)
 		person["last_health"] = health
-		if alive and clip != "attack" and now_s < float(person.get("hit_until", 0.0)):
+		if alive and not attacking and now_s < float(person.get("hit_until", 0.0)):
 			player.speed_scale = 1.0
 			return
 		if player.current_animation != clip and player.has_animation(clip):
@@ -2542,6 +2565,10 @@ func _update_bolts(delta: float) -> void:
 		_place_drawn_bolt(node, bolt, delta)
 
 	for impact: Dictionary in _client.take_impacts():
+		if impact.has("spit"):
+			if _npc_specials != null:
+				_npc_specials.spit_landed(impact, _camera.global_position, _audio)
+			continue
 		_effects.spawn_impact(impact["position"], impact["normal"], bool(impact["hit_character"]),
 				str(impact.get("effect", "")))
 		if _audio != null and not bool(impact["hit_character"]):
@@ -2557,7 +2584,11 @@ func _update_bolts(delta: float) -> void:
 	_effects.update(delta)
 
 	var seen := {}
+	var spits: Array = []
 	for bolt: Dictionary in _client.get_bolts():
+		if bolt.has("spit"):
+			spits.append(bolt)  # (a creature's: npc_specials.gd's)
+			continue
 		var id := int(bolt["id"])
 		seen[id] = true
 		if not _remote_bolts.has(id):
@@ -2582,6 +2613,8 @@ func _update_bolts(delta: float) -> void:
 		entry["prev_vel"] = bolt["velocity"]
 		_place_drawn_bolt(entry["node"], {"position": bolt["position"], "velocity": bolt["velocity"],
 				"origin": entry["origin"], "offset": entry["offset"]}, delta)
+	if _npc_specials != null:
+		_npc_specials.update_spits(spits, _camera.global_position, _audio, delta)
 	for id: int in _remote_bolts.keys():
 		if not seen.has(id):
 			var entry: Dictionary = _remote_bolts[id]
@@ -2931,6 +2964,7 @@ func _setup_scene() -> void:
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)
 	_action_looks = ActionLooks.new(self)
 	_vehicles.looks = _action_looks  # (Galaxies vehicles' client effects)
+	_npc_specials = NpcSpecials.new(self, _action_looks)
 	_chat_bubbles = ChatBubbles.new(_battle_ui.art())
 	layer.add_child(_chat_bubbles)
 	_chat = ChatPanel.new(_battle_ui.art())

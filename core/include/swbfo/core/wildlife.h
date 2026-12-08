@@ -9,6 +9,7 @@
 
 #include "swbfo/core/bot.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/npc_special.h"
 #include "swbfo/core/quest.h"
 #include "swbfo/core/vec3.h"
 
@@ -59,6 +60,13 @@ struct CreatureArchetype {
     // Boss = yes: a named elite or lair boss, who may carry rare jewelry
     // (roll_jewelry_drop, loot.h).
     bool boss = false;
+    // Specials = its Galaxies special attacks, as SWGEmu's mobiles name them
+    // (npc_special.h: knockdownattack, mildpoison, creatureareaattack...).
+    std::vector<std::string> specials;
+    // Spit = what it spits, Galaxies' creature weapon (spit_small_yellow,
+    // spit_spray_toxicgreen: npc_specials.ini's [spit]s), with its
+    // creaturerangedattack special; empty: none.
+    std::string spit;
 };
 
 struct LairSpawn {
@@ -89,6 +97,10 @@ struct BanditArchetype {
     bool surrenders = false;
     // Boss = yes: a named elite, who may carry rare jewelry (roll_jewelry_drop, loot.h).
     bool boss = false;
+    // Specials = its Galaxies special attacks (SWGEmu's names, ranked:
+    // headshot2, melee1hdizzyhit1, forcelightningcone1), those its weapon
+    // can use (npc_special.h: a shot's ride on its next shot).
+    std::vector<std::string> specials;
 };
 
 struct CampSpawn {
@@ -107,6 +119,8 @@ struct WorldSpawns {
     std::vector<LairSpawn> lairs;
     std::vector<BanditArchetype> bandits;
     std::vector<CampSpawn> camps;
+    // What the types' Specials name (game/hubs/npc_specials.ini, the hub's).
+    NpcSpecialBook specials;
 };
 
 WorldSpawns load_world_spawns(const std::filesystem::path& path);
@@ -230,6 +244,13 @@ private:
         double progress_since = 0;
         bool dormant = false;  // alive, out of the world while its lair sleeps
         bool gone = false;     // a retired quarry's: out of the world for good
+        // Its special attacks (npc_special.h): when it may use one next (0:
+        // not yet fighting), each one's own cooldown, and the one it's
+        // winding up (an index into its type's; -1: none), struck then.
+        double next_special = 0;
+        std::vector<double> special_ready;
+        int pending = -1;
+        double pending_at = 0;
     };
 
     struct LairState {
@@ -270,6 +291,8 @@ private:
         CombatBrain brain;
         bool dormant = false;
         bool gone = false;  // a retired mark's: out of the world for good
+        double next_special = 0;  // (as a creature's)
+        std::vector<double> special_ready;
     };
 
     struct CampState {
@@ -297,6 +320,11 @@ private:
     const BanditArchetype* find_bandit_type(const std::string& id, size_t& out_index) const;
     Loadout build_bandit_loadout(const BanditArchetype& arch) const;
     void update_creatures(double now);
+    // A creature in a fight, in reach of its target `dist` away: whether it
+    // starts (or strikes with) a special attack this update.
+    bool creature_special(CreatureMob& mob, const CreatureArchetype& arch, Vec3 pos, const MoveState& target,
+                          double dist, double now);
+    void bandit_special(BanditMob& mob, double dist, double now);
     void update_lairs(double now);
     void update_bandits(double now);
     void update_activity(double now);
@@ -315,6 +343,12 @@ private:
     std::vector<CreatureMob> creatures_;
     std::vector<CampState> camp_states_;
     std::vector<BanditMob> bandits_;
+    // Each type's specials (its Specials the book has), and a creature
+    // type's spit (an index into the book's spits).
+    std::vector<std::vector<SpecialUse>> creature_specials_;
+    std::vector<std::optional<size_t>> creature_spit_;
+    std::vector<std::vector<SpecialUse>> bandit_specials_;
+    NpcSpecial plain_spit_;  // a spitter's plain attack at range (the book's creaturerangedattack)
     uint64_t rng_ = 0x5441544F4F494E45ull;
     double last_update_ = 0;
     PopulationActivity activity_;

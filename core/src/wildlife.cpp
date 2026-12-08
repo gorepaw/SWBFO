@@ -27,6 +27,21 @@ double horiz_dist(Vec3 a, Vec3 b) {
     return std::hypot(a.x - b.x, a.z - b.z);
 }
 
+// "a, b,c" -> {"a", "b", "c"} (blanks left out).
+std::vector<std::string> split_list(std::string_view text) {
+    std::vector<std::string> out;
+    while (!text.empty()) {
+        const size_t comma = text.find(',');
+        std::string_view item = text.substr(0, comma);
+        while (!item.empty() && std::isspace(static_cast<unsigned char>(item.front()))) item.remove_prefix(1);
+        while (!item.empty() && std::isspace(static_cast<unsigned char>(item.back()))) item.remove_suffix(1);
+        if (!item.empty()) out.emplace_back(item);
+        if (comma == text.npos) break;
+        text.remove_prefix(comma + 1);
+    }
+    return out;
+}
+
 Vec3 parse_xz(std::string_view text, const std::string& what) {
     std::istringstream in{std::string(text)};
     double x = 0, z = 0;
@@ -111,6 +126,8 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
                 a.boss = yes == "yes" || yes == "true" || yes == "1";
             }
             a.lair_health = std::max(0.0, s.number("LairHealth", 0));
+            a.specials = split_list(s.get("Specials").value_or(""));
+            a.spit = s.get("Spit").value_or("");
             out.creatures.push_back(std::move(a));
         } else if (s.name == "lair") {
             LairSpawn l;
@@ -154,6 +171,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
                 const std::string yes = s.get("Boss").value_or("no");
                 b.boss = yes == "yes" || yes == "true" || yes == "1";
             }
+            b.specials = split_list(s.get("Specials").value_or(""));
             out.bandits.push_back(std::move(b));
         } else if (s.name == "camp") {
             CampSpawn c;
@@ -182,7 +200,126 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
 
 WorldPopulation::WorldPopulation(GameServer& server, const World& world, const NavGrid* nav, const WorldSpawns& spawns,
                                  const ItemCatalog* catalog, const std::map<std::string, uint16_t>& look_indices)
-    : server_(server), world_(world), nav_(nav), spawns_(spawns), catalog_(catalog), look_indices_(look_indices) {}
+    : server_(server), world_(world), nav_(nav), spawns_(spawns), catalog_(catalog), look_indices_(look_indices) {
+    for (const CreatureArchetype& a : spawns_.creatures) {
+        creature_specials_.push_back(spawns_.specials.resolve_all(a.specials));
+        creature_spit_.push_back(a.spit.empty() ? std::nullopt : spawns_.specials.spit_index(a.spit));
+    }
+    for (const BanditArchetype& b : spawns_.bandits) {
+        bandit_specials_.push_back(spawns_.specials.resolve_all(b.specials));
+    }
+    if (const NpcSpecial* s = spawns_.specials.find("creaturerangedattack")) {
+        plain_spit_ = *s;
+    } else {
+        plain_spit_.id = "creaturerangedattack";
+        plain_spit_.name = "Spit";
+        plain_spit_.delivery = SpecialDelivery::ranged;
+        plain_spit_.clip = pose_ranged;
+        plain_spit_.windup = 0.35;
+    }
+}
+
+bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype& arch, Vec3 pos, const MoveState& target,
+                                       double dist, double now) {
+    const std::vector<SpecialUse>& uses = creature_specials_[mob.archetype];
+    const std::optional<size_t> spit = creature_spit_[mob.archetype];
+    const double raw = arch.damage * creature_bite_factor(arch.level);
+    const Vec3 mouth = pos + Vec3{0, arch.height * 0.7, 0};
+    const Vec3 chest = target.position + Vec3{0, 1.0, 0};
+    const auto special_of = [&](int i) -> const NpcSpecial& {
+        return i < 0 ? plain_spit_ : spawns_.specials.specials()[uses[size_t(i)].special];
+    };
+    // Winding up: it stands, facing its target, until it strikes.
+    if (mob.pending != -1) {
+        if (now < mob.pending_at) return true;
+        const int index = mob.pending == -2 ? -1 : mob.pending;
+        const NpcSpecial& s = special_of(index);
+        const int rank = index < 0 ? 1 : uses[size_t(index)].rank;
+        mob.pending = -1;
+        mob.attack_pose_until = now + 0.5;
+        mob.next_attack = std::max(mob.next_attack, now + arch.attack_cooldown);
+        switch (s.delivery) {
+        case SpecialDelivery::melee:
+        case SpecialDelivery::shot:
+            // (Stepped or rolled out of its reach meanwhile: a miss.)
+            if (dist <= arch.attack_range + s.reach + 0.6) server_.npc_special_hit(mob.entity, mob.target, s, rank, raw);
+            break;
+        case SpecialDelivery::area:
+            server_.npc_special_area(mob.entity, s, rank, raw, arch.radius);
+            break;
+        case SpecialDelivery::ranged:
+            if (spit) server_.npc_special_spit(mob.entity, mouth, chest, s, rank, raw, *spit);
+            break;
+        }
+        return true;
+    }
+    if (mob.special_ready.size() != uses.size()) mob.special_ready.assign(uses.size(), 0.0);
+    if (mob.next_special <= 0) mob.next_special = now + 1.5 + random_unit() * 3.0;  // (not straight away)
+    const double spit_range = plain_spit_.reach > 0 ? plain_spit_.reach : 30.0;
+    const auto sees = [&] { return !world_.raycast(mouth, chest); };
+    const auto start = [&](int index) {
+        const NpcSpecial& s = special_of(index);
+        mob.pending = index < 0 ? -2 : index;
+        mob.pending_at = now + s.windup;
+        mob.pose = s.clip;
+        mob.attack_pose_until = mob.pending_at + 0.5;
+        server_.set_npc_pose(mob.entity, s.clip);
+        server_.npc_special_tell(mob.entity, s, mob.target, s.windup);
+    };
+    // One of its specials, now and then, each on its own cooldown.
+    if (now >= mob.next_special && !uses.empty()) {
+        std::vector<int> usable;
+        for (size_t i = 0; i < uses.size(); ++i) {
+            if (now < mob.special_ready[i]) continue;
+            const NpcSpecial& s = spawns_.specials.specials()[uses[i].special];
+            bool in_reach = false;
+            switch (s.delivery) {
+            case SpecialDelivery::melee:
+            case SpecialDelivery::shot: in_reach = dist <= arch.attack_range + s.reach; break;
+            case SpecialDelivery::area: in_reach = dist <= s.radius + arch.radius; break;
+            case SpecialDelivery::ranged:
+                in_reach = spit.has_value() && dist <= (s.reach > 0 ? s.reach : 30.0) && sees();
+                break;
+            }
+            if (in_reach) usable.push_back(int(i));
+        }
+        if (!usable.empty()) {
+            const int pick = usable[std::min(usable.size() - 1, size_t(random_unit() * double(usable.size())))];
+            mob.special_ready[size_t(pick)] = now + spawns_.specials.specials()[uses[size_t(pick)].special].cooldown;
+            mob.next_special = now + special_interval * (1.0 + 0.5 * random_unit());
+            start(pick);
+            return true;
+        }
+    }
+    // A spitter's plain attack beyond its bite's reach (Galaxies' creatures
+    // armed with a spit fought from range).
+    if (spit && dist > arch.attack_range && dist <= spit_range && now >= mob.next_attack && sees()) {
+        mob.next_attack = now + arch.attack_cooldown * 1.5;
+        start(-1);
+        return true;
+    }
+    return false;
+}
+
+void WorldPopulation::bandit_special(BanditMob& mob, double dist, double now) {
+    const std::vector<SpecialUse>& uses = bandit_specials_[mob.archetype];
+    if (uses.empty() || dist > spawns_.bandits[mob.archetype].skill.fire_range) return;
+    if (mob.special_ready.size() != uses.size()) mob.special_ready.assign(uses.size(), 0.0);
+    if (mob.next_special <= 0) mob.next_special = now + 2.0 + random_unit() * 4.0;
+    if (now < mob.next_special) return;
+    std::vector<size_t> usable;
+    for (size_t i = 0; i < uses.size(); ++i) {
+        if (now >= mob.special_ready[i]) usable.push_back(i);
+    }
+    if (usable.empty()) return;
+    const size_t pick = usable[std::min(usable.size() - 1, size_t(random_unit() * double(usable.size())))];
+    const NpcSpecial& s = spawns_.specials.specials()[uses[pick].special];
+    mob.special_ready[pick] = now + s.cooldown;
+    mob.next_special = now + special_interval * (1.0 + 0.5 * random_unit());
+    // Its next shot carries it; the tell shows while it's armed.
+    server_.arm_npc_special(mob.entity, s, uses[pick].rank);
+    server_.npc_special_tell(mob.entity, s, mob.target, std::min(1.0, s.windup));
+}
 
 double WorldPopulation::random_unit() {
     uint64_t z = (rng_ += 0x9E3779B97F4A7C15ull);
@@ -632,7 +769,7 @@ void WorldPopulation::update_creatures(double now) {
         MoveInput input;
         input.yaw = info->state.yaw;
 
-        if (now >= mob.attack_pose_until && mob.pose == 2) {
+        if (now >= mob.attack_pose_until && mob.pose >= pose_attack && mob.pending == -1) {
             mob.pose = 0;
             server_.set_npc_pose(mob.entity, 0);
         }
@@ -709,6 +846,8 @@ void WorldPopulation::update_creatures(double now) {
         if (mob.target != 0 && horiz_dist(pos, lair_states_[mob.lair].center) > arch.leash_radius) {
             mob.returning = true;
             mob.target = 0;
+            mob.pending = -1;
+            mob.next_special = 0;
             mob.pose = 0;
             server_.set_npc_pose(mob.entity, 0);
             server_.steer_npc(mob.entity, input);
@@ -734,6 +873,8 @@ void WorldPopulation::update_creatures(double now) {
             const MoveState* target_st = server_.state_of(mob.target);
             if (!target_st || !server_.alive(mob.target)) {
                 mob.target = 0;
+                mob.pending = -1;
+                mob.next_special = 0;
                 mob.returning = horiz_dist(pos, mob.home) > 12.0;
                 server_.steer_npc(mob.entity, input);
                 continue;
@@ -745,6 +886,21 @@ void WorldPopulation::update_creatures(double now) {
             const Vec3 d{target_st->position.x - pos.x, 0, target_st->position.z - pos.z};
             const double dist = (target_st->position - pos).length();
             input.yaw = float(std::atan2(-d.x, -d.z));
+            // Its specials (and a spitter's spit): winding up, it stands.
+            if (creature_special(mob, arch, pos, *target_st, dist, now)) {
+                server_.steer_npc(mob.entity, input);
+                continue;
+            }
+            // A spitter keeps its distance once in range (a third of its spit's
+            // reach and on), closing to bite only when it can't see its target.
+            const bool spitting = creature_spit_[mob.archetype].has_value() &&
+                                  dist <= (plain_spit_.reach > 0 ? plain_spit_.reach : 30.0) * 0.6 &&
+                                  dist > arch.attack_range * 3.0 &&
+                                  !world_.raycast(pos + Vec3{0, arch.height * 0.7, 0}, target_st->position + Vec3{0, 1.0, 0});
+            if (spitting) {
+                server_.steer_npc(mob.entity, input);
+                continue;
+            }
             if (dist > arch.attack_range) {
                 input.forward = 127;
                 input.buttons = MoveInput::sprint;
@@ -941,6 +1097,7 @@ void WorldPopulation::update_bandits(double now) {
                 skill.fire_range = std::max(skill.fire_range,
                                             std::min(120.0, (target_st->position - pos).length() + 5.0));
             }
+            if (los) bandit_special(mob, (target_st->position - pos).length(), now);
             mob.brain.route_budget = mob_route_budget;
             input = mob.brain.step_combat(info->state, info->health / std::max(1.0, info->max_health), mob.loadout,
                                           stats, mob.target, target_st->position, target_st->velocity, world_, nav_,

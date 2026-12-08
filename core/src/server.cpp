@@ -2963,12 +2963,23 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
     }
 }
 
-void GameServer::fire_npc(const Npc& shooter, const Shot& shot) {
+void GameServer::fire_npc(Npc& shooter, const Shot& shot) {
     const WeaponDef* def = weapon_in_slot(shooter.loadout, shot.weapon);
     if (def == nullptr) {
         return;
     }
-    const WeaponDef& weapon = *def;
+    WeaponDef weapon = *def;
+    // An armed special (arm_npc_special) rides on this shot: harder, and
+    // its states where it lands (each pellet).
+    std::shared_ptr<const BoltSpecial> special;
+    if (shooter.armed && perk_clock() <= shooter.armed_until) {
+        BoltSpecial b = *shooter.armed;
+        b.base = weapon.damage;
+        if (b.special.damage_type) weapon.damage_type = *b.special.damage_type;
+        weapon.damage *= special_damage(b.special, b.rank);
+        special = std::make_shared<const BoltSpecial>(std::move(b));
+    }
+    shooter.armed.reset();
     for (const Vec3& direction : shot.directions) {
         Bolt bolt;
         bolt.id = next_bolt_++;
@@ -2984,6 +2995,7 @@ void GameServer::fire_npc(const Npc& shooter, const Shot& shot) {
         bolt.gravity = weapon.bolt_gravity * config_.base_stats.move.gravity;
         bolt.rewind = 0;
         bolt.shots_left = weapon.trap_shots;
+        bolt.special = special;
         bolts_.push_back(bolt);
     }
 }
@@ -3389,6 +3401,7 @@ void GameServer::advance_bolts() {
                                     from_behind(bolt.velocity, victim->state.yaw)),
                    def.damage_type, bolt.owner, 0.0, def.shield_factor);
             give_hit_effect(def, bolt.owner, *victim);
+            bolt_special_hit(bolt, victim->entity, at);  // (an NPC special it carries)
             if (shooter != nullptr) {
                 award_hit(*shooter, *victim, def, headshot);
                 perk_hit(*shooter, bolt.weapon,
@@ -3420,6 +3433,7 @@ void GameServer::advance_bolts() {
                                         from_behind(bolt.velocity, hit_npc->state.yaw)),
                        def.damage_type, bolt.owner);
             give_hit_effect(def, bolt.owner, *hit_npc);
+            bolt_special_hit(bolt, hit_npc->entity, at);
             if (shooter != nullptr) {
                 perk_hit(*shooter, bolt.weapon,
                          {hit_npc->entity, nullptr, hit_npc,
@@ -3768,6 +3782,7 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
             const DamageType blast_type = def.damage_type == DamageType::electro ? DamageType::electro : DamageType::explosive;
             damage(target, amount, blast_type, bolt.owner, 0.0, def.shield_factor);
             give_hit_effect(def, bolt.owner, target);
+            if (bolt.special) special_states(target, bolt.special->special, bolt.special->base, bolt.owner, blast.at);
             if (Client* shooter = find(bolt.owner); shooter != nullptr && shooter != &target) {
                 perk_hit(*shooter, bolt.weapon,
                          {target.entity, &target, nullptr, (target.state.position - shooter->state.position).length(),
@@ -3858,7 +3873,8 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
     if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || raw <= 0) {
         return;
     }
-    raw *= gunnery(attacker) * level_factor(attacker, npc.entity) * award_damage_factor(attacker, nullptr);
+    raw *= gunnery(attacker) * level_factor(attacker, npc.entity) * award_damage_factor(attacker, nullptr) *
+           intimidated_factor(attacker);
     raw = companion_hit(npc.entity, attacker, raw, type) * npc_damage_taken(npc.entity);  // Stage 12
     if (raw <= 0) {
         return;
@@ -3905,7 +3921,8 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
     if (victim.life != Life::alive) {
         return;
     }
-    raw *= gunnery(attacker) * level_factor(attacker, victim.entity) * award_damage_factor(attacker, &victim);
+    raw *= gunnery(attacker) * level_factor(attacker, victim.entity) * award_damage_factor(attacker, &victim) *
+           intimidated_factor(attacker);
     const bool perks = !loadout_of(victim).triggered.empty();
     double amount = mitigated_damage(perks ? active_stats(victim) : victim.stats, raw, type);
     if (amount <= 0) {

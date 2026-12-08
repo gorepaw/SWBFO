@@ -14,6 +14,7 @@
 #include <godot_cpp/variant/vector3.hpp>
 
 #include "swbfo/core/awards.h"
+#include "swbfo/core/npc_special.h"
 #include "swbfo/core/roulette.h"
 #include "swbfo/core/sabacc.h"
 #include "swbfo/core/slots.h"
@@ -2699,6 +2700,18 @@ godot::Array SwbfoClient::get_bolts() const {
             godot::Dictionary entry;
             entry["id"] = int64_t(bolt.id);
             entry["owner"] = int64_t(bolt.owner);
+            // A creature's spit (npc_specials.ini's [spit]s, by index): drawn
+            // from Galaxies' particles, not a gun's bolt.
+            if (bolt.weapon >= core::spit_weapon_base && bolt.weapon < core::spit_weapon_base + core::max_spits) {
+                entry["spit"] = int64_t(bolt.weapon - core::spit_weapon_base);
+                entry["weapon"] = int64_t(0);
+                entry["trap"] = false;
+                entry["position"] = to_godot(bolt.position);
+                entry["velocity"] = to_godot(bolt.velocity);
+                entry["kind"] = "spit";
+                out.push_back(entry);
+                continue;
+            }
             // A placed trap's shot: drawn from the trap, not its owner's gun.
             const uint8_t slot = uint8_t(bolt.weapon & ~core::net::trap_shot_flag);
             entry["trap"] = (bolt.weapon & core::net::trap_shot_flag) != 0;
@@ -2909,6 +2922,16 @@ godot::Array SwbfoClient::take_impacts() {
     if (client()) {
         const auto remotes = client()->remotes();
         for (const core::net::Impact& imp : client()->take_impacts()) {
+            if (imp.weapon >= core::spit_weapon_base && imp.weapon < core::spit_weapon_base + core::max_spits) {
+                // A spit landing (its [spit]'s Hit, by index).
+                godot::Dictionary entry;
+                entry["position"] = to_godot(imp.position);
+                entry["normal"] = to_godot(imp.normal);
+                entry["hit_character"] = imp.hit_character;
+                entry["spit"] = int64_t(imp.weapon - core::spit_weapon_base);
+                out.push_back(entry);
+                continue;
+            }
             const core::Loadout* owner_def = &loadout();
             if (imp.owner != uint32_t(client()->entity_id())) {
                 int team = -1, loadout_index = 0;

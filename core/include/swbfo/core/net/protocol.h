@@ -21,9 +21,10 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 110;
+inline constexpr uint16_t protocol_version = 111;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
-// (drawn from the trap, not its owner's gun).
+// (drawn from the trap, not its owner's gun). From spit_weapon_base
+// (npc_special.h) up to the explosion sentinels, a creature's spit instead.
 inline constexpr uint8_t trap_shot_flag = 0x40;
 // Welcome::looks' most (EntityState::look is 16 bits; 0 is a player).
 inline constexpr size_t max_looks = 1024;
@@ -546,7 +547,9 @@ struct FieldState {
     std::vector<std::pair<uint32_t, uint32_t>> companions;  // companion entity, owner entity
     std::vector<FieldDeployable> deployables;
     std::vector<FieldHazard> hazards;
-    std::vector<std::pair<uint32_t, uint8_t>> flair;  // entity, effect flags worth drawing (holo flair, inspired)
+    // entity, what's worth drawing on it: 1 holo flair, 2 inspired, then a
+    // state's look (npc_special.h state_look: stunned, poisoned...).
+    std::vector<std::pair<uint32_t, uint16_t>> flair;
     std::vector<FieldAction> actions;
 
     friend bool operator==(const FieldState&, const FieldState&) = default;

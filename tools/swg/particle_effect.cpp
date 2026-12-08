@@ -38,12 +38,19 @@ float Waveform::high() const {
 
 namespace {
 
-// A WVFM form's points.
+// A WVFM form's points. (Version 0002, an 0014 emitter's, has two floats
+// more before them: the least and most its values may be, +-9999 mostly.)
 Waveform read_waveform(const IffNode& form) {
-    const IffNode& chunk = form.expect("0001");
-    IffReader r(chunk.data);
+    const IffNode* chunk = form.child("0002");
+    const bool clamped = chunk != nullptr;
+    if (chunk == nullptr) chunk = &form.expect("0001");
+    IffReader r(chunk->data);
     r.u32();
     r.u32();
+    if (clamped) {
+        r.f32();
+        r.f32();
+    }
     const uint32_t count = r.u32();
     if (r.remaining() < size_t(count) * 16) {
         throw std::runtime_error("waveform: truncated");
@@ -61,11 +68,14 @@ Waveform read_waveform(const IffNode& form) {
 }
 
 // (Versions 0009 to 0012 alike: the same 16 waveforms, read by position; an
-// entertainer's dazzle and spot light are 0009's. A mesh particle's emitter
-// (PTMH: the colored lights' disco ball) has no quad: none, not an error.)
+// entertainer's dazzle and spot light are 0009's. 0014 too, its waveforms
+// version 0002 and its particle 0003 (the combat specials' pt_special_attack_
+// and pt_special_hit_, creatures' spit bolts and their hits). A mesh
+// particle's emitter (PTMH: the colored lights' disco ball) has no quad:
+// none, not an error.)
 std::optional<ParticleEmitter> read_emitter(const IffNode& emitter) {
     const IffNode* version = nullptr;
-    for (const char* tag : {"0012", "0011", "0010", "0009"}) {
+    for (const char* tag : {"0014", "0012", "0011", "0010", "0009"}) {
         if (version == nullptr) {
             version = emitter.child(tag);
         }
@@ -93,7 +103,8 @@ std::optional<ParticleEmitter> read_emitter(const IffNode& emitter) {
     }
 
     const IffNode& quad = version->expect("PTQD");
-    const IffNode& particle = quad.expect("PTCL").expect("0002");
+    const IffNode& ptcl = quad.expect("PTCL");
+    const IffNode& particle = ptcl.child("0003") != nullptr ? *ptcl.child("0003") : ptcl.expect("0002");
     if (const IffNode* colors = particle.child("CLRR")) {
         IffReader r(colors->expect("0001").data);
         r.u32();

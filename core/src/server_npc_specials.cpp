@@ -1,0 +1,311 @@
+// NPC special attacks on the server (npc_special.h, docs/NPC_ABILITIES.md):
+// their tells, how each reaches its victims (a blow, an area, a spit, an
+// armed shot), and Galaxies' states as Battlefront's effects on whom they
+// land: knockdown, stun and posture down as a stagger (thrown, for a
+// knockdown), dizzy as stumbles when sprinting or rolling, blinded as a
+// flashbang's white, intimidated as softer hits, poisons, diseases, bleeds
+// and burns as damage over time.
+#include <algorithm>
+#include <cmath>
+
+#include "swbfo/core/server.h"
+
+namespace swbfo::core {
+
+namespace {
+
+double flat_distance(Vec3 a, Vec3 b) {
+    return std::hypot(a.x - b.x, a.z - b.z);
+}
+
+// What players read a dot as.
+std::string dot_name(std::string_view dot) {
+    if (dot == "poison") return "Poisoned";
+    if (dot == "disease") return "Diseased";
+    if (dot == "bleed") return "Bleeding";
+    if (dot == "fire") return "On Fire";
+    if (dot == "acid") return "Acid Burn";
+    return std::string(dot);
+}
+
+TimedEffect debuff(std::string id, std::string name, uint32_t source, double seconds, uint16_t flags = 0) {
+    TimedEffect e;
+    e.id = std::move(id);
+    e.name = std::move(name);
+    e.source = source;
+    e.remaining = seconds;
+    e.duration = seconds;
+    e.flags = uint16_t(effect_flag::debuff | flags);
+    return e;
+}
+
+}  // namespace
+
+void GameServer::npc_special_tell(uint32_t npc_entity, const NpcSpecial& special, uint32_t target, double seconds) {
+    const Npc* npc = find_npc(npc_entity);
+    if (npc == nullptr) return;
+    net::FieldAction a;
+    a.entity = npc_entity;
+    a.action = std::string(special_effect_prefix) + special.id;
+    a.target = target;
+    a.position = npc->state.position;
+    if (const Client* c = find(target)) {
+        a.position = c->state.position;
+    } else if (const Npc* n = find_npc(target)) {
+        a.position = n->state.position;
+    }
+    a.serial = ++npc_action_serials_[npc_entity];
+    a.ongoing = seconds > 0.3;
+    std::erase_if(npc_actions_, [&](const NpcAction& x) { return x.action.entity == npc_entity; });
+    npc_actions_.push_back({std::move(a), std::max(seconds, 0.5)});
+}
+
+void GameServer::update_npc_actions(double dt) {
+    for (NpcAction& a : npc_actions_) a.remaining -= dt;
+    std::erase_if(npc_actions_, [&](const NpcAction& a) {
+        const Npc* n = find_npc(a.action.entity);
+        return a.remaining <= 0 || n == nullptr || n->life != Life::alive || n->hidden;
+    });
+    // (Serials of NPCs gone: a new one starts again at 1, which plays.)
+    if (npc_action_serials_.size() > npcs_.size() + 64) {
+        std::erase_if(npc_action_serials_, [&](const auto& kv) { return find_npc(kv.first) == nullptr; });
+    }
+}
+
+std::vector<uint32_t> GameServer::special_victims(uint32_t attacker, Vec3 at, double radius) const {
+    std::vector<uint32_t> out;
+    for (const Client& c : clients_) {
+        if (c.entity == attacker || c.life != Life::alive || shielded_by_vehicle(c)) continue;
+        if (flat_distance(c.state.position, at) <= radius && std::abs(c.state.position.y - at.y) <= radius + 2) {
+            out.push_back(c.entity);
+        }
+    }
+    // Players' companions (a creature or droid fighting for them) too.
+    for (const ActiveCompanion& a : companions_) {
+        const Npc* n = find_npc(a.entity);
+        if (n == nullptr || n->entity == attacker || n->life != Life::alive || n->hidden) continue;
+        if (flat_distance(n->state.position, at) <= radius && std::abs(n->state.position.y - at.y) <= radius + 2) {
+            out.push_back(n->entity);
+        }
+    }
+    return out;
+}
+
+void GameServer::npc_special_hit(uint32_t attacker, uint32_t victim, const NpcSpecial& s, int rank, double raw) {
+    const Npc* me = find_npc(attacker);
+    if (me == nullptr) return;
+    const Vec3 from = me->state.position;
+    const DamageType type = s.damage_type.value_or(DamageType::melee);
+    const double amount = raw * special_damage(s, rank);
+    if (Client* c = find(victim); c != nullptr && c->life == Life::alive) {
+        if (amount > 0) damage(*c, amount, type, attacker);
+        special_states(*c, s, raw, attacker, from);
+    } else if (Npc* n = find_npc(victim); n != nullptr && n->life == Life::alive) {
+        if (amount > 0) damage_npc(*n, amount, type, attacker);
+        special_states(*n, s, raw, attacker, from);
+    }
+}
+
+int GameServer::npc_special_area(uint32_t attacker, const NpcSpecial& s, int rank, double raw, double body) {
+    const Npc* me = find_npc(attacker);
+    if (me == nullptr) return 0;
+    const Vec3 from = me->state.position;
+    const std::vector<uint32_t> hit = special_victims(attacker, from, s.radius + body);
+    for (const uint32_t v : hit) npc_special_hit(attacker, v, s, rank, raw);
+    return int(hit.size());
+}
+
+void GameServer::npc_special_spit(uint32_t attacker, Vec3 from, Vec3 at, const NpcSpecial& s, int rank, double raw,
+                                  size_t spit) {
+    Vec3 d = at - from;
+    const double length = d.length();
+    if (length < 1e-3 || spit >= max_spits) return;
+    d = d * (1.0 / length);
+    const double range = s.reach > 0 ? s.reach : 30.0;
+    Bolt bolt;
+    bolt.id = next_bolt_++;
+    bolt.owner = attacker;
+    bolt.team = hostile_npc_team;
+    bolt.weapon = uint8_t(spit_weapon_base + spit);
+    bolt.position = from;
+    bolt.def.name = "creature_spit";
+    bolt.def.projectile = Projectile::bolt;
+    bolt.def.damage = raw * special_damage(s, rank);
+    bolt.def.damage_type = s.damage_type.value_or(DamageType::bio);
+    bolt.def.bolt_speed = s.speed;
+    bolt.def.bolt_gravity = 0;
+    bolt.def.bolt_life = range / s.speed + 0.25;
+    bolt.def.explosion_damage = 0;
+    bolt.velocity = d * s.speed;
+    bolt.life = bolt.def.bolt_life;
+    bolt.special = std::make_shared<const BoltSpecial>(BoltSpecial{s, rank, raw});
+    bolts_.push_back(std::move(bolt));
+}
+
+void GameServer::arm_npc_special(uint32_t npc_entity, const NpcSpecial& s, int rank) {
+    Npc* npc = find_npc(npc_entity);
+    if (npc == nullptr || npc->life != Life::alive) return;
+    // (Its base, the plain hit a dot is a share of: its weapon's, at its first shot.)
+    npc->armed = std::make_shared<const BoltSpecial>(BoltSpecial{s, rank, 0});
+    npc->armed_until = perk_clock() + std::max(0.5, s.windup);
+}
+
+void GameServer::bolt_special_hit(const Bolt& bolt, uint32_t victim, Vec3 at) {
+    if (!bolt.special) return;
+    const BoltSpecial& b = *bolt.special;
+    const double base = b.base > 0 ? b.base : bolt.def.damage / std::max(0.05, special_damage(b.special, b.rank));
+    Vec3 from = at - bolt.velocity * 0.1;
+    if (const Npc* me = find_npc(bolt.owner)) from = me->state.position;
+    const auto land = [&](uint32_t who) {
+        if (Client* c = find(who)) {
+            special_states(*c, b.special, base, bolt.owner, from);
+        } else if (Npc* n = find_npc(who)) {
+            special_states(*n, b.special, base, bolt.owner, from);
+        }
+    };
+    if (victim != 0) land(victim);
+    // A splash (a cone's, an area shot's): the others near where it hit,
+    // hurt as its victim was.
+    if (b.special.radius > 0) {
+        for (const uint32_t other : special_victims(bolt.owner, at, b.special.radius)) {
+            if (other == victim) continue;
+            if (Client* c = find(other)) {
+                damage(*c, bolt.def.damage, bolt.def.damage_type, bolt.owner);
+            } else if (Npc* n = find_npc(other)) {
+                damage_npc(*n, bolt.def.damage, bolt.def.damage_type, bolt.owner);
+            }
+            land(other);
+        }
+    }
+}
+
+void GameServer::special_states(Client& v, const NpcSpecial& s, double base, uint32_t attacker, Vec3 from) {
+    if (v.life != Life::alive) return;
+    const double now = perk_clock();
+    const auto rested = [&](int kind) {
+        const auto it = special_rest_.find({v.entity, kind});
+        return it == special_rest_.end() || now >= it->second;
+    };
+    if (s.chance >= 1 || random_unit() < s.chance) {
+        if (s.knockback > 0) {
+            // Knocked down (thrown off its feet, staggered while it gets up),
+            // then spared another for a while (Galaxies' knockdownRecovery).
+            if (rested(rest_knockdown)) {
+                knock_back(v, from, s.knockback);
+                const double down = std::max(0.6, s.stagger);
+                stagger(v, down);
+                special_rest_[{v.entity, rest_knockdown}] = now + knockdown_immunity;
+                give_effect(v, debuff("npc:knockdown", "Knocked Down", attacker, down));
+            }
+        } else if (s.stagger > 0 && rested(rest_stagger)) {
+            // Stunned (a long one) or put off balance (posture down: a short one).
+            stagger(v, s.stagger);
+            special_rest_[{v.entity, rest_stagger}] = now + stagger_immunity;
+            give_effect(v, s.stagger >= 1.0 ? debuff("npc:stun", "Stunned", attacker, s.stagger)
+                                            : debuff("npc:stagger", "Off Balance", attacker, s.stagger));
+        }
+        if (s.dizzy > 0) give_effect(v, debuff("npc:dizzy", "Dizzy", attacker, s.dizzy));
+        if (s.blind > 0) give_effect(v, debuff("npc:blind", "Blinded", attacker, s.blind, effect_flag::blinded));
+        if (s.intimidate > 0) give_effect(v, debuff("npc:intimidate", "Intimidated", attacker, s.intimidate));
+        if (s.snare_time > 0 && s.snare < 1) {
+            TimedEffect e = debuff("npc:snare", "Slowed", attacker, s.snare_time);
+            e.modifiers.push_back({Stat::run_speed, 0, s.snare});
+            e.modifiers.push_back({Stat::sprint_factor, 0, std::sqrt(s.snare)});
+            give_effect(v, std::move(e));
+        }
+        if (s.energy > 0) v.state.energy = std::max(0.0, v.state.energy - s.energy);
+    }
+    // Its damage over time lands with the hit (a poison's potency is its
+    // strength here: what effect_resistance shortens).
+    if (!s.dot.empty() && s.dot_damage > 0 && s.dot_time > 0 && base > 0) {
+        TimedEffect e = debuff(std::string(special_effect_prefix) + s.dot, dot_name(s.dot), attacker, s.dot_time);
+        e.damage_per_second = base * s.dot_damage;
+        e.damage_type = s.dot_type;
+        if (s.max_health < 1) e.modifiers.push_back({Stat::max_health, 0, s.max_health});
+        give_effect(v, std::move(e));
+    }
+}
+
+void GameServer::special_states(Npc& v, const NpcSpecial& s, double base, uint32_t attacker, Vec3 from) {
+    if (v.life != Life::alive) return;
+    const auto effect = [&](std::string id, double seconds, double speed, double dps, DamageType type) {
+        if (speed < 1) npc_base_speed_.try_emplace(v.entity, v.walk_speed, v.run_speed);
+        for (NpcEffect& e : npc_effects_) {
+            if (e.entity == v.entity && e.id == id) {  // refreshed, never stacked
+                e.remaining = std::max(e.remaining, seconds);
+                e.dps = std::max(e.dps, dps);
+                e.source = attacker;
+                return;
+            }
+        }
+        npc_effects_.push_back({v.entity, std::move(id), seconds, speed, dps, type, attacker, false});
+    };
+    if (s.chance >= 1 || random_unit() < s.chance) {
+        if (s.knockback > 0) {
+            Vec3 away{v.state.position.x - from.x, 0, v.state.position.z - from.z};
+            const double l = std::hypot(away.x, away.z);
+            away = l > 1e-4 ? away * (1 / l) : Vec3{0, 0, 1};
+            away.y = 0.35;
+            v.state.velocity += away * s.knockback;
+            v.state.grounded = false;
+        }
+        const double down = s.knockback > 0 ? std::max(0.6, s.stagger) : s.stagger;
+        if (down > 0) {
+            v.state.stagger = std::max(v.state.stagger, float(down));
+            effect(s.knockback > 0 ? "npc:knockdown" : "npc:stun", down, 1, 0, DamageType::bio);
+        }
+        if (s.dizzy > 0) effect("npc:dizzy", s.dizzy, 1, 0, DamageType::bio);
+        if (s.intimidate > 0) effect("npc:intimidate", s.intimidate, 1, 0, DamageType::bio);
+        if (s.snare_time > 0 && s.snare < 1) effect("npc:snare", s.snare_time, s.snare, 0, DamageType::bio);
+    }
+    if (!s.dot.empty() && s.dot_damage > 0 && s.dot_time > 0 && base > 0) {
+        effect(std::string(special_effect_prefix) + s.dot, s.dot_time, 1, base * s.dot_damage, s.dot_type);
+    }
+}
+
+bool GameServer::has_special_state(uint32_t entity, std::string_view id) const {
+    if (const Client* c = find(entity)) {
+        return std::any_of(c->spec.effects.begin(), c->spec.effects.end(), [&](const TimedEffect& e) { return e.id == id; });
+    }
+    return std::any_of(npc_effects_.begin(), npc_effects_.end(),
+                       [&](const NpcEffect& e) { return e.entity == entity && e.id == id; });
+}
+
+double GameServer::intimidated_factor(uint32_t attacker) const {
+    if (attacker == 0) return 1;
+    if (const Client* c = find(attacker)) {
+        for (const TimedEffect& e : c->spec.effects) {
+            if (e.id == "npc:intimidate") return intimidate_damage_dealt;
+        }
+        return 1;
+    }
+    for (const NpcEffect& e : npc_effects_) {  // (an intimidated companion)
+        if (e.entity == attacker && e.id == "npc:intimidate") return intimidate_damage_dealt;
+    }
+    return 1;
+}
+
+void GameServer::update_dizzy(Client& client) {
+    if (client.life != Life::alive || (!client.state.sprinting && !client.state.rolling())) return;
+    if (!has_special_state(client.entity, "npc:dizzy")) return;
+    const double now = perk_clock();
+    double& rest = special_rest_[{client.entity, rest_stumble}];
+    if (now < rest) return;
+    // Galaxies' dizzy: on the move, it falls over. Here a stumble.
+    stagger(client, dizzy_stumble);
+    rest = now + dizzy_stumble_rest;
+}
+
+uint16_t GameServer::state_looks(uint32_t entity) const {
+    uint16_t bits = 0;
+    if (const Client* c = find(entity)) {
+        for (const TimedEffect& e : c->spec.effects) bits |= state_look_bits(e.id);
+        return bits;
+    }
+    for (const NpcEffect& e : npc_effects_) {
+        if (e.entity == entity) bits |= state_look_bits(e.id);
+    }
+    return bits;
+}
+
+}  // namespace swbfo::core

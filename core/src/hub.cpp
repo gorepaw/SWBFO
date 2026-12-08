@@ -460,6 +460,10 @@ HubConfig load_hub(const std::filesystem::path& path) {
         if (const auto troops = path.parent_path() / "faction_troops.ini"; std::filesystem::exists(troops)) {
             for (BanditArchetype& b : load_world_spawns(troops).bandits) hub.spawns->bandits.push_back(std::move(b));
         }
+        // Their special attacks (every planet's: npc_special.h).
+        if (const auto specials = path.parent_path() / "npc_specials.ini"; std::filesystem::exists(specials)) {
+            hub.spawns->specials = NpcSpecialBook::load(specials);
+        }
         for (const CreatureArchetype& c : hub.spawns->creatures) {
             look_of(c.template_path);
             look_of(c.lair_template);  // its lair's den

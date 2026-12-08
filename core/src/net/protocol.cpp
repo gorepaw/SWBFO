@@ -1130,7 +1130,7 @@ FieldState get_field(ByteReader& in) {
     }
     for (size_t i = 0, n = count("flair"); i < n; ++i) {
         const uint32_t entity = in.get<uint32_t>();
-        f.flair.emplace_back(entity, in.get<uint8_t>());
+        f.flair.emplace_back(entity, in.get<uint16_t>());
     }
     for (size_t i = 0, n = count("actions"); i < n; ++i) {
         FieldAction a;

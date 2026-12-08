@@ -24,6 +24,7 @@
 #include "swbfo/core/crafting.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/movement.h"
+#include "swbfo/core/npc_special.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/persistence.h"
@@ -396,6 +397,26 @@ public:
     void respawn_npc(uint32_t entity, Vec3 position, double yaw);
     void set_npc_hidden(uint32_t entity, bool hidden);
     void npc_melee(uint32_t attacker_entity, uint32_t victim_entity, double raw_damage, DamageType type);
+    // NPC special attacks (npc_special.h; server_npc_specials.cpp). `raw`:
+    // the attacker's plain hit, before the special's factor (its rank's).
+    // Its tell, for `seconds`: what clients see it wind up (a field action
+    // "npc:<id>" aimed at `target`, played with action_looks.ini's look).
+    void npc_special_tell(uint32_t npc_entity, const NpcSpecial& special, uint32_t target, double seconds);
+    // A melee special landing on `victim`: its damage, then its states.
+    void npc_special_hit(uint32_t attacker, uint32_t victim, const NpcSpecial& special, int rank, double raw);
+    // An area special: on everyone it's hostile to within its radius (plus
+    // `body`, the attacker's own) of the attacker. How many it hit.
+    int npc_special_area(uint32_t attacker, const NpcSpecial& special, int rank, double raw, double body);
+    // A spit (CreatureSpit `spit`, an index into its book's): a bolt from
+    // `from` at `at`, hurting and leaving its states on what it meets.
+    void npc_special_spit(uint32_t attacker, Vec3 from, Vec3 at, const NpcSpecial& special, int rank, double raw,
+                          size_t spit);
+    // A humanoid's: its next shot within the special's Windup carries it
+    // (each pellet, or its blow): harder, and its states where it lands.
+    void arm_npc_special(uint32_t npc_entity, const NpcSpecial& special, int rank);
+    // Whether a character or NPC has a special's state on it now (an
+    // effect id: "npc:dizzy"); for tests and the population's choices.
+    bool has_special_state(uint32_t entity, std::string_view effect_id) const;
     // `paced`: times the curve's Pace (ProfessionBook::xp_pace); the open
     // world's kills aren't.
     void award_xp(uint32_t entity, int64_t xp, bool paced = true);
@@ -934,6 +955,12 @@ private:
         double respawn_timer = 0;
         bool alive = true;
     };
+    // What a bolt carrying an NPC special leaves where it hits.
+    struct BoltSpecial {
+        NpcSpecial special;
+        int rank = 1;
+        double base = 0;  // the plain hit its damage over time is a share of
+    };
     struct Npc {
         uint32_t entity = 0;
         std::string name;
@@ -964,6 +991,10 @@ private:
         uint32_t last_damaged_tick = 0;
         bool hidden = false;
         bool surrenders = false;  // NpcCombatSpec::surrenders
+        // A humanoid's special riding on its next shot, until then
+        // (arm_npc_special).
+        std::shared_ptr<const BoltSpecial> armed;
+        double armed_until = 0;
     };
     struct Bolt {
         uint32_t id = 0;
@@ -992,6 +1023,9 @@ private:
         bool aimed = false;
         uint32_t homing = 0;  // a missile's locked-on vehicle (its id; 0: none)
         bool visual = false;  // drawn only: a cone's streak, harming nothing
+        // An NPC special it carries (a spit's, an armed shot's): its states
+        // and splash where it hits (server_npc_specials.cpp).
+        std::shared_ptr<const BoltSpecial> special;
     };
 
     struct Pickup {
@@ -1048,7 +1082,7 @@ private:
     double incoming_missile(const Client& client) const;
     void steer_missile(Bolt& bolt, double dt) const;
     void advance_drone(Bolt& drone, double dt);
-    void fire_npc(const Npc& shooter, const Shot& shot);
+    void fire_npc(Npc& shooter, const Shot& shot);
     void advance_bolts();
     void advance_pickups();
     void drop_pickup(Vec3 at);
@@ -1427,6 +1461,20 @@ private:
     void give_hit_effect(const WeaponDef& weapon, uint32_t attacker, Npc& victim);
     void update_effects(Client& client, double dt);
     void update_npc_effects(double dt);
+    // NPC specials (server_npc_specials.cpp): their states on a character
+    // or an NPC hit from `from` (`base`: the plain hit a dot is a share of),
+    // a bolt's carried one where it lands, whom an attacker's area takes in,
+    // what intimidation leaves of an attacker's damage, a dizzy character's
+    // stumbles, tells running out, and the state looks of `entity`
+    // (net::FieldState::flair's bits).
+    void special_states(Client& victim, const NpcSpecial& s, double base, uint32_t attacker, Vec3 from);
+    void special_states(Npc& victim, const NpcSpecial& s, double base, uint32_t attacker, Vec3 from);
+    void bolt_special_hit(const Bolt& bolt, uint32_t victim, Vec3 at);
+    std::vector<uint32_t> special_victims(uint32_t attacker, Vec3 at, double radius) const;
+    double intimidated_factor(uint32_t attacker) const;
+    void update_dizzy(Client& client);
+    void update_npc_actions(double dt);
+    uint16_t state_looks(uint32_t entity) const;
     // Heals by `amount` times the character's healing_received, up to full; returns how much.
     double heal(Client& client, double amount);
     int specialist_level(const Client& client, const std::string& profession) const;
@@ -1869,6 +1917,19 @@ private:
     std::vector<ActiveCompanion> companions_;
     std::vector<Mark> marks_;
     std::vector<NpcEffect> npc_effects_;
+    // NPC specials' tells (npc_special_tell): NPCs' field actions, each
+    // until it runs out, and the serial each NPC's last went out with.
+    struct NpcAction {
+        net::FieldAction action;
+        double remaining = 0;
+    };
+    std::vector<NpcAction> npc_actions_;
+    std::map<uint32_t, uint8_t> npc_action_serials_;
+    // Until when (perk_clock) an entity is spared another knockdown
+    // (rest_knockdown), another special's stagger (rest_stagger), or
+    // another dizzy stumble (rest_stumble).
+    enum SpecialRest : int { rest_knockdown = 0, rest_stagger = 1, rest_stumble = 2 };
+    std::map<std::pair<uint32_t, int>, double> special_rest_;
     std::map<uint32_t, std::pair<double, double>> npc_base_speed_;  // walk, run before effects
     std::vector<BazaarListing> bazaar_;
     std::vector<BazaarSale> bazaar_sales_;

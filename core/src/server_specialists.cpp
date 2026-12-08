@@ -234,10 +234,27 @@ net::FieldState GameServer::field_state_for(uint32_t entity) const {
             !hidden_from(entity, c.entity)) {
             field.actions.push_back(std::move(*action));
         }
-        uint8_t flags = 0;
+        uint16_t flags = state_looks(c.entity);  // (an NPC special's states, an ammo's burns: state_look)
         if (has_effect_flag(c.spec.effects, effect_flag::holo_flair)) flags |= 1;
         if (has_effect_flag(c.spec.effects, effect_flag::inspired)) flags |= 2;
         if (flags) field.flair.emplace_back(c.entity, flags);
+    }
+    // NPCs' special attacks winding up (npc_special_tell), and NPCs in a
+    // state (a poisoned companion, a creature on fire).
+    for (const NpcAction& a : npc_actions_) {
+        if (flat_distance(a.action.position, client->state.position) <= action_view_radius) {
+            field.actions.push_back(a.action);
+        }
+    }
+    {
+        std::vector<uint32_t> seen;
+        for (const NpcEffect& e : npc_effects_) {
+            if (state_look_bits(e.id) == 0 || std::find(seen.begin(), seen.end(), e.entity) != seen.end()) continue;
+            seen.push_back(e.entity);
+            const Npc* n = find_npc(e.entity);
+            if (n == nullptr || n->hidden || flat_distance(n->state.position, client->state.position) > action_view_radius) continue;
+            if (const uint16_t bits = state_looks(e.entity)) field.flair.emplace_back(e.entity, bits);
+        }
     }
     for (const ActiveCompanion& c : companions_) {
         field.companions.emplace_back(c.entity, c.owner);
@@ -1968,6 +1985,7 @@ void GameServer::update_effects(Client& client, double dt) {
         if (e.heal_per_second > 0 && (e.flags & effect_flag::vehicle_guard) == 0) heal(client, e.heal_per_second * dt);
     }
     if (client.life != Life::alive) return;
+    update_dizzy(client);  // (an NPC special's: dizzy, sprinting or rolling stumbles)
     const size_t before = spec.effects.size();
     if (tick_effects(spec.effects, dt)) refresh_effect_gear(client);
     if (spec.effects.size() != before) {
@@ -2018,6 +2036,7 @@ void GameServer::update_specialists(double dt) {
         // No abilities or companions here, but hits still leave their effects (an ammo's).
         for (Client& client : clients_) update_effects(client, dt);
         update_npc_effects(dt);
+        update_npc_actions(dt);
         return;
     }
     specialist_clock_ += dt;
@@ -2347,6 +2366,7 @@ void GameServer::update_specialists(double dt) {
     });
 
     update_npc_effects(dt);
+    update_npc_actions(dt);
 
     update_companions(dt);
 }

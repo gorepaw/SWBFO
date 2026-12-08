@@ -238,6 +238,11 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
                                            clip_prefix + "_rea_stand_get_hit_light.ans",
                                            clip_prefix + "_rea_std_get_hit_light.ans"}),
                            named({"get_hit"}))},
+            // Special attacks (core/npc_special.h: a creature's poses 4 to
+            // 6): Galaxies' special_1 and _2 and its ranged attack (a spit).
+            {"special_1", first_existing({clip_prefix + "_cbt_stand_combat_attack_special_1.ans"})},
+            {"special_2", first_existing({clip_prefix + "_cbt_stand_combat_attack_special_2.ans"})},
+            {"ranged", first_existing({clip_prefix + "_cbt_attack_ranged.ans"})},
         };
     }
     for (const auto& [name, path] : clips) {
