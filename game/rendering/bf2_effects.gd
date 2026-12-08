@@ -147,6 +147,18 @@ func make_projectile(look: Dictionary) -> Node3D:
 				pivot.add_child(light)
 			_parent.add_child(pivot)
 			return pivot
+	# A missile Battlefront gives no model (its starfighters' stingers, the
+	# tri-fighter's) is only its trail there: no bolt, just a pivot that
+	# turns along its flight for the trail to hang from. (Without a trail
+	# that loads, the bolt below stands in, so it's never unseen.)
+	if kind == "missile" and model_name == "":
+		var trail_name := str(look.get("trail_effect", ""))
+		if trail_name != "" and not _effect(trail_name).is_empty():
+			var bare := Node3D.new()
+			bare.set_meta("is_model", true)
+			bare.set_meta("kind", kind)
+			_parent.add_child(bare)
+			return bare
 	var pivot := Node3D.new()
 	var core := MeshInstance3D.new()
 	core.name = "Core"
