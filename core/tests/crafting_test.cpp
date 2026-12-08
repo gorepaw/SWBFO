@@ -708,6 +708,7 @@ void test_marks_modules_and_dyes() {
         store.set_extra(smith.id, "perks:tailor", "tailor_fine_stitching");
         std::vector<MaterialStack> vault;
         for (const ResourceDef& r : crafting.resources()) vault.push_back({r.id, 200});
+        vault.push_back({"gas_inert_culsion", 31});  // (a class's material: what extraction gives)
         store.save_materials(smith.id, vault);
         const ItemInstance barrel = store.grant_item({0, smith.id, "mod_precision_barrel"});
         const ItemInstance plating = store.grant_item({0, smith.id, "mod_armor_plating"});
@@ -748,6 +749,13 @@ void test_marks_modules_and_dyes() {
         run(0.5);
         CHECK(client.status() == GameClient::Status::connected);
         CHECK(client.items().size() == 5);  // (and the rescue beacon everyone's given on joining)
+        // The client asks what its vault's materials are: a class's too, so the
+        // workbench lists it for a gas slot.
+        run(2.0);
+        {
+            const auto it = client.known_resources().find("gas_inert_culsion");
+            CHECK(it != client.known_resources().end() && it->second.category == ResourceCategory::gas);
+        }
 
         const SchematicDef* sch = crafting.find_schematic("sch_wp_pistol_dh17");
         CHECK(sch != nullptr && sch->marks && sch->blueprint);

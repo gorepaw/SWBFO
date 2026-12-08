@@ -85,6 +85,8 @@ var _prof_filter := "all"
 var _selected_schematic := ""
 var _pinned: Dictionary = {}
 var _slot_resources: Array = []       # resource_id per schematic slot
+var _picking := -1  # the slot whose material is being chosen in the picker (-1: none open)
+var _pick_scroll := 0
 var _slot_enhancements: Array = []    # item_id (int) per enhancement slot
 var _exp_quality_pct := 0  # Experimentation Focus: better grade odds for up to 10x the materials
 var _sch_scroll := 0
@@ -344,6 +346,7 @@ static func _module_fits(module: Dictionary, item: Dictionary) -> bool:
 func _select_schematic(id: String) -> void:
 	_selected_schematic = id
 	_mark = -1
+	_picking = -1
 	var sch := _current_schematic()
 	var slots: Array = sch.get("slots", [])
 	_slot_resources.resize(slots.size())
@@ -533,11 +536,13 @@ func _paint_workbench(rect: Rect2) -> void:
 		var have := _vault_amount(rid) if rid != "" else 0
 		var need := _slot_need(sch, int(sl.get("amount", 1)), mark)
 		var sr := Rect2(cx, cy, center.size.x - 24 * u, 42 * u)
-		frame(sr, "border_3_pieces", Color(1, 1, 1, 0.85))
+		frame(sr, "border_3_pieces", ACCENT if _picking == i else Color(1, 1, 1, 0.85))
 		region(sr, "cslot:%d" % i)
 		text("gamefont_tiny", "%s (%d needed)" % [str(sl.get("category_label", "")), need],
 				sr.position + Vector2(8, 4) * u, "Left", DIM)
-		var rlabel := "%s (%d in vault)" % [str(r.get("name", rid)), have] if not r.is_empty() else "Click to choose material"
+		text("gamefont_tiny", "Change" if rid != "" else "Choose", sr.end - Vector2(8, 38) * u, "Right",
+				ACCENT if _picking == i or _hover == "cslot:%d" % i else DIM)
+		var rlabel := "%s (%d in vault)" % [str(r.get("name", rid)), have] if rid != "" else "Click to choose material"
 		text("gamefont_tiny", rlabel, sr.position + Vector2(8, 21) * u, "Left",
 				GOOD if have >= need else (BAD if rid != "" else WARN))
 		cy += 48 * u
@@ -635,6 +640,100 @@ func _paint_workbench(rect: Rect2) -> void:
 	button(Rect2(rx, by, 86 * u, 30 * u), "Craft x1", "craft:1", false, true, ready)
 	button(Rect2(rx + 92 * u, by, 86 * u, 30 * u), "Craft x3", "craft:3", false, false, ready)
 	button(Rect2(rx + 184 * u, by, 86 * u, 30 * u), "Craft x5", "craft:5", false, false, ready)
+	_paint_picker(right, sch, mark)
+
+
+# What the vault holds for a schematic's slot: [{id, r, have, match}], the
+# best match for the schematic's weighted stats first (as Auto-Fill's Best
+# Stat scores them, out of 1000).
+func _slot_choices(sch: Dictionary, idx: int) -> Array:
+	var slots: Array = sch.get("slots", [])
+	if idx < 0 or idx >= slots.size():
+		return []
+	var cat := str((slots[idx] as Dictionary).get("category", ""))
+	var out: Array = []
+	for m: Dictionary in materials:
+		var rid := str(m.get("resource_id", ""))
+		var r: Dictionary = _res_by_id.get(rid, {})
+		if int(m.get("amount", 0)) <= 0 or str(r.get("category", "")) != cat:
+			continue
+		out.append({"id": rid, "r": r, "have": int(m.get("amount", 0)), "match": _match(sch, r)})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a["match"] > b["match"] if a["match"] != b["match"] else a["have"] > b["have"])
+	return out
+
+
+static func _match(sch: Dictionary, r: Dictionary) -> float:
+	var stats: Dictionary = r.get("stats", {})
+	var total := 0.0
+	var wsum := 0.0
+	for w: Dictionary in sch.get("weights", []):
+		total += float(stats.get(str(w.get("stat", "")), 0)) * float(w.get("weight", 0.0))
+		wsum += float(w.get("weight", 0.0))
+	return clampf((total / wsum if wsum > 0.0 else float(stats.get("quality", 0))) / 1000.0, 0.0, 1.0)
+
+
+# The material picker: a slot clicked lists what the vault holds of its
+# kind, its amount, the stats the schematic weighs and how well it matches;
+# a row clicked fills the slot.
+func _paint_picker(area: Rect2, sch: Dictionary, mark: int) -> void:
+	var slots: Array = sch.get("slots", [])
+	if _picking < 0 or _picking >= slots.size():
+		_picking = -1
+		return
+	var sl: Dictionary = slots[_picking]
+	var label := str(sl.get("category_label", ""))
+	var need := _slot_need(sch, int(sl.get("amount", 1)), mark)
+	draw_rect(area, Color(0.03, 0.045, 0.07))
+	frame(area, "border_3_pieces", ACCENT)
+	region(area, "pick:none")  # (what's under it isn't clicked through it)
+	var x := area.position.x + 12 * u
+	var y := area.position.y + 10 * u
+	text("gamefont_small", "Choose %s" % label, Vector2(x, y), "Left", ACCENT)
+	button(Rect2(area.end.x - 80 * u, y - 2 * u, 68 * u, 22 * u), "Cancel", "pick:cancel")
+	y += 22 * u
+	text("gamefont_tiny", "%d needed. Best match for this schematic first." % need, Vector2(x, y),
+			"Left", DIM)
+	y += 20 * u
+	var choices := _slot_choices(sch, _picking)
+	var unknown := 0
+	for m: Dictionary in materials:
+		if int(m.get("amount", 0)) > 0 and not _res_by_id.has(str(m.get("resource_id", ""))):
+			unknown += 1
+	if choices.is_empty():
+		text("gamefont_tiny", "No %s in your Material Vault." % label.to_lower(), Vector2(x, y + 6 * u), "Left", WARN)
+		if unknown > 0:
+			text("gamefont_tiny", "(%d of its materials are still being looked up.)" % unknown, Vector2(x, y + 24 * u),
+					"Left", DIM)
+		return
+	var row_h := 40.0 * u
+	var rows := maxi(1, floori((area.end.y - y - 8 * u) / row_h))
+	_pick_scroll = clampi(_pick_scroll, 0, maxi(0, choices.size() - rows))
+	var wide := area.size.x - (34.0 if choices.size() > rows else 24.0) * u
+	if choices.size() > rows:
+		scrollbar(Rect2(area.end.x - 18 * u, y, 7 * u, rows * row_h - 3 * u), "_pick_scroll", rows, choices.size())
+	var current := str(_slot_resources[_picking]) if _picking < _slot_resources.size() else ""
+	for i in range(_pick_scroll, mini(choices.size(), _pick_scroll + rows)):
+		var c: Dictionary = choices[i]
+		var r: Dictionary = c["r"]
+		var row := Rect2(x - 4 * u, y + (i - _pick_scroll) * row_h, wide, row_h - 4 * u)
+		var id := "pick:" + str(c["id"])
+		var lit := _hover == id
+		draw_rect(row, Color(0.25, 0.34, 0.48, 0.6) if str(c["id"]) == current
+				else (Color(0.18, 0.24, 0.33, 0.6) if lit else Color(0.1, 0.13, 0.18, 0.45)))
+		region(row, id)
+		var have := int(c["have"])
+		text("gamefont_tiny", str(r.get("name", c["id"])), row.position + Vector2(6, 3) * u, "Left",
+				ACCENT if lit else TEXT)
+		text("gamefont_tiny", "%d in vault" % have, Vector2(row.end.x - 6 * u, row.position.y + 3 * u), "Right",
+				GOOD if have >= need else BAD)
+		var parts := PackedStringArray()
+		var stats: Dictionary = r.get("stats", {})
+		for w: Dictionary in sch.get("weights", []):
+			parts.append("%s %d" % [str(w.get("label", "")).left(4), int(stats.get(str(w.get("stat", "")), 0))])
+		text("gamefont_tiny", "  ".join(parts), row.position + Vector2(6, 19) * u, "Left", DIM, 0.9)
+		text("gamefont_tiny", "Match %d%%" % roundi(float(c["match"]) * 100.0),
+				Vector2(row.end.x - 6 * u, row.position.y + 19 * u), "Right", ACCENT, 0.9)
 
 
 func _paint_vault(rect: Rect2) -> void:
@@ -860,7 +959,10 @@ func _gui_input(event: InputEvent) -> void:
 		var step := -1 if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else 1
 		match _tab:
 			"workbench":
-				_sch_scroll = maxi(0, _sch_scroll + step)
+				if _picking >= 0:
+					_pick_scroll = maxi(0, _pick_scroll + step)
+				else:
+					_sch_scroll = maxi(0, _sch_scroll + step)
 			"vault":
 				_vault_scroll = maxi(0, _vault_scroll + step)
 			"salvage":
@@ -881,6 +983,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 			inventory_requested.emit()
 			return
 		_tab = id.substr(4)
+		_picking = -1
 	elif id.begins_with("pfilter:"):
 		_prof_filter = id.substr(8)
 		_group = ""
@@ -928,17 +1031,16 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_auto_fill(id.substr(5))
 	elif id.begins_with("cslot:"):
 		var idx := int(id.substr(6))
-		var sch := _current_schematic()
-		var slots: Array = sch.get("slots", [])
-		if idx >= 0 and idx < slots.size():
-			var cat := str((slots[idx] as Dictionary).get("category", ""))
-			var choices: Array = []
-			for r: Dictionary in resources:
-				if str(r.get("category", "")) == cat and _vault_amount(str(r.get("id", ""))) > 0:
-					choices.append(str(r.get("id", "")))
-			if not choices.is_empty():
-				var cur := choices.find(str(_slot_resources[idx]))
-				_slot_resources[idx] = choices[(cur + 1) % choices.size()]
+		_picking = -1 if _picking == idx else idx
+		_pick_scroll = 0
+	elif id == "pick:cancel":
+		_picking = -1
+	elif id == "pick:none":
+		pass
+	elif id.begins_with("pick:"):
+		if _picking >= 0 and _picking < _slot_resources.size():
+			_slot_resources[_picking] = id.substr(5)
+		_picking = -1
 	elif id.begins_with("eslot:"):
 		var ei := int(id.substr(6))
 		var choices: Array = [0]

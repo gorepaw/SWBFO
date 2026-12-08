@@ -1,0 +1,100 @@
+# The workbench's material picker: a slot clicked opens a list of what the
+# vault holds of its kind (a class's material too, as extraction gives it),
+# best match first; a row clicked fills the slot. Pass `-- <prefix>` (not
+# headless) for screenshots.
+extends SceneTree
+
+const Bf2Art = preload("res://ui/bf2_art.gd")
+const WorkbenchScreen = preload("res://ui/workbench_screen.gd")
+
+var _screen: WorkbenchScreen
+var _shot := ""
+var _frames := 0
+
+
+func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	_shot = args[0] if args.size() > 0 else ""
+	DisplayServer.window_set_size(Vector2i(1280, 720))
+	var art := Bf2Art.load_from("res://imported_assets/hud")
+	assert(art != null, "missing hud art")
+	var store: Object = ClassDB.instantiate("SwbfoCharacterStore")
+	assert(store.load_professions(ProjectSettings.globalize_path("res://professions/professions.ini")) == OK)
+	assert(store.load_catalog(ProjectSettings.globalize_path("res://items/swg_catalog.ini"),
+			ProjectSettings.globalize_path("res://imported_assets/items")) == OK)
+	assert(store.load_crafting(ProjectSettings.globalize_path("res://crafting/resources.ini"),
+			ProjectSettings.globalize_path("res://crafting/schematics.ini")) == OK)
+	var res: Array = store.get_resources()
+	# Culsion as the server describes it (get_known_resources).
+	res.append({"id": "gas_inert_culsion", "name": "Culsion Inert Gas", "category": "gas", "category_label": "Gas",
+			"stats": {"quality": 640, "conductivity": 610, "toughness": 500, "malleability": 500, "purity": 300}})
+	_screen = WorkbenchScreen.new(art)
+	root.add_child(_screen)
+	_screen.store = store
+	_screen.catalog = store.get_catalog()
+	_screen.resources = res
+	_screen.schematics = store.get_schematics()
+	_screen.materials = [{"resource_id": "min_tatooine_durasteel", "amount": 21},
+			{"resource_id": "gas_inert_argon", "amount": 2}, {"resource_id": "gas_inert_culsion", "amount": 31},
+			{"resource_id": "salv_electronics", "amount": 20}, {"resource_id": "gas_not_told_yet", "amount": 5}]
+	_screen.open_screen("weapon", "Weapon Crafting Station")
+	_screen._select_schematic("sch_wp_rifle_dlt20a")
+	var sch := _screen._current_schematic()
+	assert(str((sch["slots"][1] as Dictionary)["category"]) == "gas", "the sniper rifle's second slot is gas")
+	# Auto-Fill takes the class's gas (Argon's 2 are too few).
+	assert(_screen._slot_resources[1] == "gas_inert_culsion", "auto-fill: %s" % [_screen._slot_resources])
+
+	# The slot clicked opens the picker on it; its choices are the vault's gases, best match first.
+	_screen._on_click("cslot:1", Vector2.ZERO)
+	assert(_screen._picking == 1, "the picker didn't open")
+	var choices := _screen._slot_choices(sch, 1)
+	# (Argon's stats suit a sniper rifle better, though there's too little of it.)
+	assert(choices.size() == 2 and choices[0]["id"] == "gas_inert_argon" and choices[1]["id"] == "gas_inert_culsion",
+			"choices: %s" % [choices.map(func(c: Dictionary) -> String: return c["id"])])
+	_screen._on_click("pick:gas_inert_argon", Vector2.ZERO)
+	assert(_screen._picking == -1 and _screen._slot_resources[1] == "gas_inert_argon", "pick: %s" % [_screen._slot_resources])
+	_screen._on_click("cslot:1", Vector2.ZERO)
+	_screen._on_click("pick:gas_inert_culsion", Vector2.ZERO)
+	assert(_screen._slot_resources[1] == "gas_inert_culsion")
+	# Again, and Cancel leaves it as it was; the slot clicked twice closes it too.
+	_screen._on_click("cslot:1", Vector2.ZERO)
+	_screen._on_click("pick:cancel", Vector2.ZERO)
+	assert(_screen._picking == -1 and _screen._slot_resources[1] == "gas_inert_culsion")
+	_screen._on_click("cslot:0", Vector2.ZERO)
+	_screen._on_click("cslot:0", Vector2.ZERO)
+	assert(_screen._picking == -1)
+	# Another schematic closes it.
+	_screen._on_click("cslot:1", Vector2.ZERO)
+	_screen._select_schematic("sch_wp_pistol_d18")
+	assert(_screen._picking == -1)
+	_screen._select_schematic("sch_wp_rifle_dlt20a")
+	_screen._on_click("cslot:1", Vector2.ZERO)
+	_screen.queue_redraw()
+
+
+func _save(name: String) -> void:
+	if _shot == "":
+		return
+	root.get_texture().get_image().save_png("%s_%s.png" % [_shot, name])
+
+
+func _process(_delta: float) -> bool:
+	_frames += 1
+	if _frames == 4:
+		# (Drawn: its rows are clickable regions.)
+		var ids: Array = _screen._regions.map(func(r: Dictionary) -> String: return r["id"])
+		if not ids.has("pick:gas_inert_culsion") or not ids.has("pick:cancel"):
+			printerr("material_picker: FAIL the picker's rows weren't drawn: %s" % [ids.filter(
+					func(i: String) -> bool: return i.begins_with("pick"))])
+			quit(1)
+			return true
+		_save("gas")
+		# A slot with nothing to put in it says so.
+		_screen.materials = [{"resource_id": "min_tatooine_durasteel", "amount": 21}]
+		_screen.queue_redraw()
+	if _frames == 7:
+		_save("empty")
+		print("material_picker: OK")
+		quit(0)
+		return true
+	return false
