@@ -1726,8 +1726,8 @@ struct Encoder {
         out.put(m.companion_cooldown);
         out.put(m.companion_mode);
         out.put(m.companion_slot);
-        out.put(uint8_t(std::min<size_t>(m.samples.size(), 64)));
-        for (size_t i = 0; i < m.samples.size() && i < 64; ++i) {
+        out.put(uint8_t(std::min<size_t>(m.samples.size(), 128)));
+        for (size_t i = 0; i < m.samples.size() && i < 128; ++i) {
             out.put(m.samples[i].id);
             out.put_string(m.samples[i].template_id);
             out.put(float(m.samples[i].quality));
@@ -3057,7 +3057,7 @@ Message decode(std::span<const uint8_t> packet) {
         m.companion_mode = in.get<uint8_t>();
         m.companion_slot = in.get<uint64_t>();
         const size_t sn = in.get<uint8_t>();
-        if (sn > 64) throw PacketError("too many samples");
+        if (sn > 128) throw PacketError("too many samples");
         for (size_t i = 0; i < sn; ++i) {
             DnaSample d;
             d.id = in.get<uint64_t>();

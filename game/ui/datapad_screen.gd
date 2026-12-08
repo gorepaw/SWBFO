@@ -57,6 +57,7 @@ const STRUCTURE_PAY := 13
 const STRUCTURE_REFRESH := 1.5
 const InstallationPanel := preload("res://ui/installation_panel.gd")
 const ROWS := 8
+const MAX_SAMPLES := 100   # server_specialists.cpp max_samples: the Lab's sample case
 
 var spec := {}             # SwbfoClient.get_specialist()
 var book := {}             # SwbfoClient.get_specialist_book()
@@ -281,10 +282,15 @@ func _paint_lab(body: Rect2) -> void:
 	var half := (body.size.x - 18 * u) * 0.5
 	var x := body.position.x
 	var y := body.position.y
-	text("gamefont_small", "DNA samples (Bio-Engineer %d)" % _level("bio_engineer"), Vector2(x, y), "Left", TEXT)
+	text("gamefont_small", "DNA samples %d/%d (Bio-Engineer %d)" % [samples.size(), MAX_SAMPLES, _level("bio_engineer")],
+			Vector2(x, y), "Left", TEXT)
 	y += 26 * u
-	for i in mini(9, samples.size()):
-		var s: Dictionary = samples[i]
+	# The case holds up to MAX_SAMPLES: as many rows as fit above the button, the wheel scrolls.
+	var list_top := y
+	var shown := maxi(1, int((body.end.y - 62 * u - list_top) / (30 * u)))
+	_scroll = clampi(_scroll, 0, maxi(0, samples.size() - shown))
+	for i in mini(shown, samples.size() - _scroll):
+		var s: Dictionary = samples[_scroll + i]
 		var sid := int(s["id"])
 		var tpl := _companion_template(str(s.get("template", "")))
 		var rect := Rect2(x, y, half, 28 * u)
@@ -295,6 +301,8 @@ func _paint_lab(body: Rect2) -> void:
 		y += 30 * u
 	if samples.is_empty():
 		text("gamefont_tiny", "Sample creatures with your kit's Sample DNA.", Vector2(x + 8 * u, y + 6 * u), "Left", DIM)
+	elif samples.size() > shown:
+		scrollbar(Rect2(x + half + 5 * u, list_top, 8 * u, shown * 30 * u - 2 * u), "_scroll", shown, samples.size())
 	var by := body.end.y - 34 * u
 	button(Rect2(x, by, 150 * u, 28 * u), "Engineer egg", "egg", false, false, _sample_a >= 0)
 	text("gamefont_tiny", "Click a sample for A, another for B (optional: splices in its toughness).",

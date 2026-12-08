@@ -356,7 +356,7 @@ Tiers from 5: anyone drives, so there's no licence. Two buttons at most: one at 
 
 ### Bio-Engineer
 
-A licence at 1 (you can't do the profession without samples); one button at most. Eggs stay a level (25), not a perk; tissues and additives are a workbench's schematics now (the Lab's were dropped).
+A licence at 1 (you can't do the profession without samples); one button at most. Eggs come with the licence (no level, no perk), and the sample case holds 100; tissues and additives are a workbench's schematics now (the Lab's were dropped).
 
 | Level | A | B |
 |---|---|---|

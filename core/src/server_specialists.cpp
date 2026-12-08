@@ -20,7 +20,7 @@ constexpr double touch_range = 3.0;
 constexpr double cohesion_radius = 12;
 constexpr double reveal_radius = 4;     // a cloaked enemy this close shows anyway
 constexpr uint32_t sync_resend_ticks = 20;
-constexpr size_t max_samples = 24;
+constexpr size_t max_samples = 100;  // (SpecialistSync carries up to 128)
 constexpr size_t max_companions = 20;
 constexpr int64_t slice_cost = 250;
 
@@ -3712,8 +3712,8 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
     case R::engineer_egg: {
         if (!world) return;
         const ProfessionStanding bio = standing("bio_engineer");
-        if (professions == nullptr || !licensed(*professions, client.professions, "bio_engineer") || bio.level < 25) {
-            notify(client.entity, "Engineering eggs takes Bio-Engineer 25");
+        if (professions == nullptr || !licensed(*professions, client.professions, "bio_engineer")) {
+            notify(client.entity, "Engineering eggs takes the Bio-Engineer licence");
             return;
         }
         const auto sample = [&](int64_t id) -> const DnaSample* {
