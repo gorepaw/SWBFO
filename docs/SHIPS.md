@@ -73,7 +73,7 @@ A chassis isn't graded: the parts carry the quality.
 
 ## Part 2: Parts
 
-`Kind = ship_part`, crafted by the Shipwright at the Weapon & Droid Crafting Station. Each fits one **ship slot**; any part fits any chassis, so a pilot can move parts between ships.
+`Kind = ship_part`, crafted by the Shipwright at the Structure & Machinery Crafting Station. Each fits one **ship slot**; any part fits any chassis, so a pilot can move parts between ships.
 
 | Slot | Does | Mk I (level 1) | Mk IV (level 75), Standard grade |
 |---|---|---|---|

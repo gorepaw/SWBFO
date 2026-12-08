@@ -702,7 +702,7 @@ void add_material(std::vector<MaterialStack>& vault, std::string_view resource_i
 
 std::string_view station_for(std::string_view profession) {
     static constexpr std::array<std::pair<std::string_view, std::string_view>, 9> stations{{
-        {"weaponsmith", "weapon"},  {"droid_engineer", "weapon"}, {"shipwright", "weapon"},
+        {"weaponsmith", "weapon"},  {"droid_engineer", "weapon"}, {"shipwright", "structure"},
         {"armorsmith", "clothing"}, {"tailor", "clothing"},       {"chef", "food"},
         {"doctor", "food"},         {"bio_engineer", "food"},     {"architect", "structure"},
     }};

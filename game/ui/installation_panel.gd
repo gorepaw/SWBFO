@@ -23,7 +23,7 @@ const FACTORY_LOAD := 22
 const FACTORY_FILL := 23
 const FACTORY_UNLOAD := 24
 # The crafting stations' professions (crafting.h station_for), for a factory's presets.
-const STATION_OF := {"weaponsmith": "weapon", "droid_engineer": "weapon", "shipwright": "weapon",
+const STATION_OF := {"weaponsmith": "weapon", "droid_engineer": "weapon", "shipwright": "structure",
 		"armorsmith": "clothing", "tailor": "clothing", "chef": "food", "doctor": "food",
 		"bio_engineer": "food", "architect": "structure"}
 const MARKS := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]

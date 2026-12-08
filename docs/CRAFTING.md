@@ -16,7 +16,7 @@ and dyes.
 | Armor | Armorsmith | Armor & Clothing | the sets armorsmiths make in Galaxies (below) |
 | Deflector Shields, armor and shield modules | Armorsmith | Armor & Clothing | every neutral shield |
 | Clothing | Tailor | Armor & Clothing | Galaxies' clothing (below) |
-| Speeders | Shipwright | Weapon & Droid | bikes and swoops (1), landspeeders (25), the BARC (50) |
+| Speeders, ship parts | Shipwright | Structure & Machinery | bikes and swoops (1), landspeeders (25), the BARC (50); ship parts Mk I (1) to Mk IV (75) |
 | Mounts, bio modules | Bio-Engineer | Food & Chemical | every mount |
 | Food, medicine, camp kits, droid parts | Chef, Doctor, Architect, Droid Engineer | their own | hand-written schematics |
 

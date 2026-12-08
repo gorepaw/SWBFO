@@ -35,10 +35,10 @@ const CRAFTERS := [
 # stations each made their own professions' schematics); a "general" one
 # everything. The server holds to it.
 const STATION_MAKES := {
-	"weapon": ["weaponsmith", "droid_engineer", "shipwright"],
+	"weapon": ["weaponsmith", "droid_engineer"],
 	"clothing": ["armorsmith", "tailor"],
 	"food": ["chef", "doctor", "bio_engineer"],
-	"structure": ["architect"],
+	"structure": ["architect", "shipwright"],
 }
 const VAULT_CATS := [
 	["all", "All"],
