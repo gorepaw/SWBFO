@@ -81,9 +81,14 @@ def planet_of(rel, planets):
 
 
 def parse_file(rel, path):
-    """[section]s as records: kind, line, fields [[key, value]], children, the comment above it."""
     with open(path, encoding="utf-8", errors="replace") as f:
-        lines = f.read().splitlines()
+        return parse_text(rel, f.read())
+
+
+def parse_text(rel, text):
+    """[section]s as records: kind, line, fields [[key, value]], children, the comment above it.
+    (Also the website's wiki's reader: tools/wiki/build_wiki.py.)"""
+    lines = text.splitlines()
     doc, records, comments = [], [], []
     cur = None
     open_by_kind = {}
@@ -176,6 +181,9 @@ def finish(rel, label, doc, records, planets):
             name = "%s · %s" % (first(r, "Town") or first(r, "Faction") or first(r, "Group") or "?", first(r, "Rank") or "")
         elif r["k"] == "basic":
             name = "Basic blueprints"
+        elif r["k"] == "family" and not name:
+            what = first(r, "Match") or first(r, "Archetype") or first(r, "ArmorClass") or first(r, "Kind") or "?"
+            name = "%s: %s" % (first(r, "Group") or "?", what if len(what) <= 48 else what[:46] + "…")
         name = name or rid or "%s line %d" % (r["k"], r["l"])
         ctx = town or (first(r, "Planet")) or planet
         key = "%s:%s" % (r["k"], rid) if rid else "%s:%s#%d" % (r["k"], rel, r["l"])

@@ -102,6 +102,15 @@ td.clip { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-spa
 .filterbar input, .filterbar select { font: 13px var(--display); color: var(--text); background: rgba(0, 0, 0, .4); border: 1px solid var(--edge); padding: 6px 10px; outline: none; }
 .filterbar input:focus, .filterbar select:focus { border-color: var(--edge-hi); }
 .filterbar select option { background: var(--panel-solid); }
+.presets, .facet { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+.presets button, .fchip, .fmore { font: 12px var(--display); color: var(--text2); background: var(--panel2); border: 1px solid var(--edge); padding: 1px 8px; cursor: pointer; }
+.presets button:hover, .fchip:hover, .fmore:hover { border-color: var(--edge-hi); color: var(--text); }
+.presets button.on, .fchip.on { color: var(--bg); background: var(--edge-hi); border-color: var(--edge-hi); }
+.fchip.off { text-decoration: line-through; color: var(--warn); border-color: var(--warn); }
+.fchip span { color: var(--text3); font-variant-numeric: tabular-nums; } .fchip.on span { color: inherit; opacity: .7; }
+.facets { margin: 4px 0 8px; } .facet .fk { min-width: 92px; font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
+.facet .fk i { color: var(--text3); font-style: normal; margin-left: 2px; } .fmore { border-style: dashed; }
+.qhelp { font-size: 11.5px; margin-bottom: 8px; }
 
 /* ---------- pieces */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
@@ -234,7 +243,7 @@ const ctxChip = (r) => r.c ? `<span class="chip">${esc(r.c)}</span>` : "";
 let D = null, R = [], byFile = new Map(), byKey = new Map(), byId = new Map(), byName = new Map(), byKind = new Map(), loose = [], recentKeys = new Set();
 function index() {
   R = D.records;
-  byKey = new Map(); byId = new Map(); byName = new Map(); byKind = new Map(); byFile = new Map();
+  byKey = new Map(); byId = new Map(); byName = new Map(); byKind = new Map(); byFile = new Map(); globCache = new Map();
   for (const r of R) {
     byKey.set(r.key, r);
     (byFile.get(r.f) || byFile.set(r.f, []).get(r.f)).push(r);
@@ -255,6 +264,12 @@ function index() {
       if (whole) { const t = pick(whole, r); if (t !== r) t.refs.push({ r, k, where }); st.ok++; continue; }
       for (const tok of v.split(/[\s,]+/)) {
         if (!tok || /^-?[\d.]+%?$/.test(tok)) continue;
+        if (isGlob(tok)) {
+          const ms = globItems(tok);
+          if (ms.length) { for (const t of ms) if (t !== r) t.refs.push({ r, k, where }); st.ok++; }
+          else { st.bad++; st.misses.push({ tok, r, where }); }
+          continue;
+        }
         const path = pathTarget(r, tok);
         if (path) { if (path.r && path.r !== r) path.r.refs.push({ r, k, where }); st.ok++; continue; }
         const ts = byId.get(tok);
@@ -269,6 +284,9 @@ function index() {
     visit(r, r.v, null);
     (r.ch || []).forEach((c, i) => visit(r, c.v, `${c.k} ${i + 1}`));
   }
+  vendorStock();
+  crafting();
+  for (const r of R) { const v = VIRT[r.k]; r._v = v ? Object.fromEntries(Object.entries(v).map(([k, f]) => [k, f(r)])) : null; }
   loose = [];
   for (const st of stats.values()) {
     if (st.ok >= 3 && st.ok / (st.ok + st.bad) >= 0.5 && st.misses.length) loose.push({ ...st, list: st.misses });
@@ -288,6 +306,136 @@ function pathTarget(r, tok) {
   const recs = byFile.get(f) || [];
   return { f, r: recs.find((x) => MAIN.includes(x.k)) || (recs.length === 1 ? recs[0] : null) };
 }
+// An item id glob (a [blueprint]'s or [offer]'s Items = armor_bone_*): every item it names,
+// matched as id_glob_match in core/src/items.cpp does.
+const isGlob = (tok) => tok.includes("*") && /^[a-z0-9_*]+$/.test(tok) && tok.replace(/\*/g, "").length >= 2;
+let globCache = new Map();
+function globItems(g) {
+  if (globCache.has(g)) return globCache.get(g);
+  const re = new RegExp("^" + g.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");
+  const out = (byKind.get("item") || []).filter((x) => x.i && re.test(x.i));
+  globCache.set(g, out);
+  return out;
+}
+// No file lists a vendor's stock: the server chooses it by rule (gear_vendor_sells in
+// core/src/items.cpp, _on_sale in game/ui/vendor_screen.gd). The same rule here, as
+// references both ways: a vendor's "Sold here: <kind>", an item's "Sells" (or "Buys").
+function vendorStock() {
+  const items = (byKind.get("item") || []).filter((x) => x.i);
+  const vendors = byKind.get("vendor") || [];
+  if (!items.length || !vendors.length) return;
+  // What a city (or faction, or guild) blueprint teaches is a crafter's to make, not a vendor's to sell.
+  const taught = new Set();
+  for (const b of byKind.get("blueprint") || []) for (const v of vals(b, "Items")) for (const g of v.split(",")) {
+    const t = g.trim();
+    if (!t) continue;
+    if (t.includes("*")) globItems(t).forEach((x) => taught.add(x));
+    else (byId.get(t) || []).filter((x) => x.k === "item").forEach((x) => taught.add(x));
+  }
+  const kindOf = (x) => val(x, "Kind") || "weapon";
+  const price = (x) => parseFloat(val(x, "CostCredits")) || 0;
+  const sells = (x) => { const s = val(x, "SellValue"); return Math.max(1, s != null ? parseFloat(s) || 0 : Math.floor(price(x) / 4)); };
+  const RULES = {
+    gear_vendor: (x) => price(x) > 0 && !["junk", "quest", "sabacc_card"].includes(kindOf(x)) && !taught.has(x),
+    garage: (x) => kindOf(x) === "vehicle" && price(x) > 0,
+  };
+  for (const vd of vendors) {
+    const type = val(vd, "Type") || "gear_vendor";
+    if (type === "junk_dealer") {
+      for (const it of items) if (kindOf(it) === "junk") {
+        vd.refs.push({ r: it, k: "Bought here: junk", where: num(sells(it)) + " Cr" });
+        it.refs.push({ r: vd, k: "Buys", where: null });
+      }
+      continue;
+    }
+    const rule = RULES[type];
+    if (!rule) continue;
+    for (const it of items) if (rule(it)) {
+      vd.refs.push({ r: it, k: "Sold here: " + kindOf(it), where: num(price(it)) + " Cr" });
+      it.refs.push({ r: vd, k: "Sells", where: null });
+    }
+  }
+}
+// ------------------------------------------------------------ crafting: what makes each item
+// core/src/crafting.cpp parse_schematics, here: every [schematic] makes its Output; then each [family],
+// in file order, makes every item of its Kind (and Archetype, ArmorClass, ItemSlot, Match, not Exclude,
+// one of its Factions) that nothing made already. A blueprint recipe is learned from a [blueprint] that
+// teaches the item (items.cpp); a [basic] item anyone with the profession makes.
+let craftOf = new Map();
+const listOf = (s) => String(s || "").split(/[\s,]+/).filter(Boolean);
+const globRe = (g) => new RegExp("^" + g.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$", "i");
+const globTest = (gs) => { const res = gs.map(globRe); return (id) => res.some((re) => re.test(id)); };
+const FACTION = { rebel: "rebellion", alliance: "rebellion", imp: "empire", imperial: "empire", rep: "republic", cis: "separatists", sep: "separatists", separatist: "separatists" };
+const factionOf = (f) => { f = String(f || "neutral").toLowerCase(); return FACTION[f] || f; };
+const itemKind = (x) => val(x, "Kind") || "weapon";
+function crafting() {
+  craftOf = new Map();
+  const items = (byKind.get("item") || []).filter((x) => x.i);
+  const byItemId = new Map(items.map((x) => [x.i, x]));
+  const teach = (recs) => {
+    const m = new Map();
+    for (const b of recs) { const t = globTest(vals(b, "Items").flatMap(listOf)); for (const x of items) if (t(x.i)) (m.get(x) || m.set(x, []).get(x)).push(b); }
+    return m;
+  };
+  const taught = teach(byKind.get("blueprint") || []), basic = teach(byKind.get("basic") || []);
+  const made = (x, by, blueprint) => craftOf.set(x, { by, prof: val(by, "Profession") || "weaponsmith", level: parseInt(val(by, "RequiredLevel")) || 1,
+    blueprint: blueprint && !basic.has(x), basic: basic.has(x), taught: taught.get(x) || [] });
+  for (const s of byKind.get("schematic") || []) { const x = byItemId.get(val(s, "Output")); if (x && !craftOf.has(x)) made(x, s, val(s, "Blueprint") === "yes"); }
+  for (const f of byKind.get("family") || []) {
+    const kind = val(f, "Kind"), arch = listOf(val(f, "Archetype")), cls = listOf(val(f, "ArmorClass")), slots = listOf(val(f, "ItemSlot"));
+    const match = listOf(val(f, "Match")), inMatch = globTest(match), excluded = globTest(listOf(val(f, "Exclude"))), bpMatch = globTest(listOf(val(f, "BlueprintMatch")));
+    const facs = listOf(val(f, "Faction") || "neutral"), bp = val(f, "Blueprint") === "yes";
+    for (const x of items) {
+      const k = itemKind(x);
+      if (k !== kind || craftOf.has(x)) continue;
+      if (arch.length && !arch.includes(val(x, "Archetype") || "rifle_auto")) continue;
+      if (cls.length && !cls.includes(k === "armor" ? val(x, "ArmorClass") || "medium" : "")) continue;
+      if (slots.length && !slots.includes(val(x, "Slot") || "")) continue;
+      if (match.length && !inMatch(x.i)) continue;
+      if (excluded(x.i)) continue;
+      if (!facs.includes("any") && !facs.includes(factionOf(val(x, "Faction")))) continue;
+      made(x, f, bp || bpMatch(x.i));
+    }
+  }
+  // A family's Match globs name more than it makes (another Kind, an earlier family's): its exact items instead.
+  for (const x of items) x.refs = x.refs.filter((y) => !(y.r.k === "family" && ["Match", "Exclude", "BlueprintMatch"].includes(y.k)));
+  for (const [x, c] of craftOf) if (c.by.k === "family") { x.refs.push({ r: c.by, k: "Makes", where: null }); c.by.refs.push({ r: x, k: "Made by this family", where: null }); }
+}
+const PROF = (p) => String(p || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+// Where an item can be had: made (and, if it's a blueprint's, taught), sold, dropped, given.
+function itemSources(x) {
+  const s = new Set(), c = craftOf.get(x);
+  if (c && (!c.blueprint || c.taught.length)) s.add("crafted");
+  for (const y of x.refs) {
+    if (y.r.k === "vendor" && y.k === "Sells") s.add("vendor");
+    else if (y.r.k === "loot_table") s.add("drop");
+    else if (y.r.k === "quest" && ((y.k === "Item" && !y.where) || y.k === "Choice")) s.add("quest reward");
+    else if (y.r.k === "offer" || y.r.k === "sabacc_offer") s.add("city offer");
+  }
+  if ((parseFloat(val(x, "CostFactionPoints")) || 0) > 0) s.add("quartermaster");
+  // roll_instrument_drop / roll_jewelry_drop (core/src/loot.cpp): no loot table names these.
+  if (["instrument", "jewelry"].includes(itemKind(x)) && (parseInt(val(x, "DropLevel")) || 0) > 0) s.add("rare drop");
+  return s.size ? [...s] : ["none"];
+}
+// Worn or wielded: a gear slot's. The rest is carried, placed, ridden or used up.
+const EQUIP = new Set(["weapon", "ammo", "armor", "clothing", "bodysuit", "deflector_shield", "jewelry", "instrument"]);
+const ITEM_GROUP = { weapon: "Weapons", ammo: "Weapons", armor: "Armor & clothing", clothing: "Armor & clothing", bodysuit: "Armor & clothing",
+  deflector_shield: "Armor & clothing", jewelry: "Armor & clothing", instrument: "Instruments", enhancement: "Mods", supply: "Consumables",
+  vehicle: "Vehicles & ships", ship_chassis: "Vehicles & ships", ship_part: "Vehicles & ships", deed: "Housing", decor: "Housing",
+  sabacc_card: "Sabacc", junk: "Junk", quest: "Quest items" };
+// Computed fields: filterable (Field:value), faceted and shown as columns like a record's own.
+const VIRT = {
+  item: {
+    Group: (r) => ITEM_GROUP[itemKind(r)] || "Other",
+    Equipment: (r) => EQUIP.has(itemKind(r)) ? "yes" : "no",
+    Crafted: (r) => { const c = craftOf.get(r); return !c ? "no" : c.basic ? "basic" : c.blueprint ? (c.taught.length ? "blueprint" : "untaught blueprint") : "yes"; },
+    Crafter: (r) => { const c = craftOf.get(r); return c ? PROF(c.prof) : null; },
+    From: itemSources,
+  },
+  family: { Makes: (r) => String(r.refs.filter((y) => y.k === "Made by this family").length) },
+};
+const VIRT_COLS = { item: ["Crafted", "Crafter", "From"], family: ["Makes"] };
+
 // Among same-named records, prefer one in the referrer's town or planet.
 function pick(list, from) {
   return list.find((t) => from && t.c && t.c === from.c) || list[0];
@@ -299,6 +447,11 @@ function linkValue(r, k, v, opts = {}) {
   const whole = byName.get(v);
   if (whole) { const t = pick(whole, r); return t === r ? esc(v) : rlink(t, v) + (whole.length > 1 ? `<span class="faint"> +${whole.length - 1}</span>` : ""); }
   return v.split(/([\s,]+)/).map((tok) => {
+    if (isGlob(tok)) {
+      const ms = globItems(tok);
+      if (ms.length === 1) return `<a href="#/r/${enc(ms[0].key)}" title="${esc(ms[0].n)}">${esc(tok)}</a>`;
+      return `<span title="${esc(ms.slice(0, 40).map((x) => x.n).join(", "))}">${esc(tok)}</span><span class="faint"> (${ms.length ? ms.length + " items" : "matches nothing"})</span>`;
+    }
     const path = pathTarget(r, tok);
     if (path) return path.r ? `<a href="#/r/${enc(path.r.key)}" title="${esc(path.f)}">${esc(path.r.n)}</a> <span class="faint mono">${esc(tok.replace(/^.*\//, ""))}</span>` : `<a href="#/f/${enc(path.f)}">${esc(tok)}</a>`;
     const ts = byId.get(tok);
@@ -397,31 +550,129 @@ function columnsFor(kind, rows) {
   }
   return keys;
 }
+// ------------------------------------------------------------ filters: a kind table's query
+// Words match anywhere. Field:value matches a field (any of a,b,c; * wildcards; "quoted values"; a
+// list value matches by any of its entries), Field>n, <n, >=n, <=n, =n compare numbers, has:Field
+// wants it set, and a leading - turns any of them around. Fields are the record's keys and its
+// kind's computed ones (VIRT), any case.
+function parseQuery(q) {
+  const out = [];
+  for (let tok of String(q).match(/-?(?:[^\s"]+|"[^"]*")+/g) || []) {
+    const neg = tok.length > 1 && tok[0] === "-";
+    if (neg) tok = tok.slice(1);
+    const m = tok.match(/^([A-Za-z_]\w*)(:|>=|<=|>|<|=)(.*)$/);
+    const unq = (s) => s.replace(/"/g, "");
+    if (m && m[1].toLowerCase() === "has" && m[2] === ":") out.push({ neg, has: unq(m[3]).toLowerCase() });
+    else if (m) out.push({ neg, field: m[1].toLowerCase(), op: m[2], alts: m[2] === ":" ? unq(m[3]).split(",").filter(Boolean) : [unq(m[3])] });
+    else out.push({ neg, word: unq(tok).toLowerCase() });
+  }
+  return out;
+}
+function fieldVals(r, f) {
+  if (r._v) for (const k in r._v) if (k.toLowerCase() === f) { const v = r._v[k]; return v == null ? [] : [].concat(v); }
+  return r.v.filter(([k]) => k.toLowerCase() === f).map(([, v]) => v);
+}
+function condTest(c) {
+  if (c.word != null) return (r) => r._s.includes(c.word);
+  if (c.has != null) return (r) => fieldVals(r, c.has).some((v) => v !== "");
+  if (c.op === ":") {
+    const res = c.alts.map((a) => a.includes("*") ? globRe(a) : null);
+    const hit = (v) => c.alts.some((a, i) => res[i] ? res[i].test(v) || listOf(v).some((t) => res[i].test(t)) : v.toLowerCase() === a.toLowerCase() || listOf(v).some((t) => t.toLowerCase() === a.toLowerCase()));
+    return (r) => fieldVals(r, c.field).some(hit);
+  }
+  const n = parseFloat(c.alts[0]);
+  const cmp = { ">": (a) => a > n, "<": (a) => a < n, ">=": (a) => a >= n, "<=": (a) => a <= n, "=": (a) => a === n }[c.op];
+  return (r) => !isNaN(n) && fieldVals(r, c.field).some((v) => { const a = parseFloat(v); return !isNaN(a) && cmp(a); });
+}
+const queryTest = (conds) => { const ts = conds.map((c) => { const t = condTest(c); return c.neg ? (r) => !t(r) : t; }); return (r) => ts.every((t) => t(r)); };
+
+// Facets: the kind's fields with a handful of values, computed ones first.
+function facetFields(kind, rows) {
+  const cand = [...Object.keys(VIRT[kind] || {}), ...columnsFor(kind, rows)];
+  const cnt = new Map();
+  for (const r of rows) for (const [k] of r.v) cnt.set(k, (cnt.get(k) || 0) + 1);
+  for (const [k, n] of [...cnt.entries()].sort((a, b) => b[1] - a[1])) if (n >= rows.length * 0.2 && !PROSE.has(k) && !NOLINK.has(k)) cand.push(k);
+  const out = [];
+  for (const k of new Set(cand)) {
+    const seen = new Set();
+    for (const r of rows) { for (const v of fieldVals(r, k.toLowerCase())) seen.add(v); if (seen.size > 40) break; }
+    if (seen.size >= 2 && seen.size <= 40) out.push(k);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+const PRESETS = {
+  item: [["Everything", ""], ["Equipment", "equipment:yes"], ["Not equipment", "equipment:no"], ["Weapons", "kind:weapon"], ["Armor", "kind:armor"],
+    ["Clothing", "kind:clothing"], ["Craftable", "crafted:yes,basic,blueprint"], ["Not craftable", "crafted:no,\"untaught blueprint\" -kind:junk,quest"],
+    ["No way to get", "from:none"]],
+};
+// The query's tokens for a facet chip: toggle value in Field:… (or, with shift, -Field:…).
+function toggleChip(q, field, value, neg) {
+  const toks = String(q).match(/-?(?:[^\s"]+|"[^"]*")+/g) || [];
+  const f = field.toLowerCase(), qv = /[\s,]/.test(value) ? `"${value}"` : value;
+  const i = toks.findIndex((t) => (t[0] === "-") === neg && t.replace(/^-/, "").toLowerCase().startsWith(f + ":"));
+  if (i < 0) return [...toks, `${neg ? "-" : ""}${field}:${qv}`].join(" ");
+  const body = toks[i].replace(/^-/, "").slice(f.length + 1);
+  const alts = body.match(/(?:[^,"]+|"[^"]*")+/g) || [];
+  const j = alts.findIndex((a) => a.replace(/"/g, "").toLowerCase() === value.toLowerCase());
+  if (j >= 0) alts.splice(j, 1); else alts.push(qv);
+  if (alts.length) toks[i] = `${neg ? "-" : ""}${field}:${alts.join(",")}`; else toks.splice(i, 1);
+  return toks.join(" ");
+}
+const facetOpen = new Set();
 function viewKind(kind, filter = "") {
   const rows = byKind.get(kind) || [];
-  const keys = columnsFor(kind, rows);
+  const keys = columnsFor(kind, rows), vcols = VIRT_COLS[kind] || [];
   const ctxs = [...new Set(rows.map((r) => r.c).filter(Boolean))].sort();
+  const facets = facetFields(kind, rows);
   setTimeout(() => {
     const draw = () => {
-      const q = $("#kf").value.toLowerCase(), c = $("#kc")?.value || "";
-      const list = rows.filter((r) => (!c || r.c === c) && (!q || r._s.includes(q)));
+      const q = $("#kf").value, c = $("#kc")?.value || "";
+      const conds = parseQuery(q);
+      const base = rows.filter((r) => !c || r.c === c);
+      const list = base.filter(queryTest(conds));
       $("#kcount").textContent = `${num(list.length)} of ${num(rows.length)}`;
+      document.querySelectorAll("#kp button").forEach((b) => b.classList.toggle("on", b.dataset.q.trim() === q.trim()));
+      // Each facet counts under the rest of the query (its own field's conditions aside).
+      $("#kfacets").innerHTML = facets.map((f) => {
+        const fl = f.toLowerCase(), mine = conds.filter((x) => x.field === fl && x.op === ":");
+        const pos = new Set(mine.filter((x) => !x.neg).flatMap((x) => x.alts.map((a) => a.toLowerCase())));
+        const negs = new Set(mine.filter((x) => x.neg).flatMap((x) => x.alts.map((a) => a.toLowerCase())));
+        const t = queryTest(conds.filter((x) => !mine.includes(x)));
+        const cnt = new Map();
+        for (const r of base) if (t(r)) for (const v of new Set(fieldVals(r, fl))) cnt.set(v, (cnt.get(v) || 0) + 1);
+        for (const v of [...pos, ...negs]) if (![...cnt.keys()].some((k) => k.toLowerCase() === v)) cnt.set(v, 0);
+        const all = [...cnt.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), undefined, { numeric: true }));
+        const shown = facetOpen.has(kind + f) ? all : all.slice(0, 14);
+        return `<div class="facet"><span class="fk">${esc(f)}${VIRT[kind]?.[f] ? '<i title="computed by the pond">*</i>' : ""}</span>${shown.map(([v, n]) => {
+          const st = pos.has(String(v).toLowerCase()) ? "on" : negs.has(String(v).toLowerCase()) ? "off" : "";
+          return `<button class="fchip ${st}" data-f="${esc(f)}" data-v="${esc(v)}" title="click: only this · shift-click: all but this">${esc(v)} <span>${num(n)}</span></button>`;
+        }).join("")}${all.length > shown.length ? `<button class="fmore" data-f="${esc(f)}">+${all.length - shown.length} more</button>` : ""}</div>`;
+      }).join("");
+      $("#kfacets").querySelectorAll(".fchip").forEach((b) => b.onclick = (e) => setQ(toggleChip($("#kf").value, b.dataset.f, b.dataset.v, e.shiftKey)));
+      $("#kfacets").querySelectorAll(".fmore").forEach((b) => b.onclick = () => { facetOpen.add(kind + b.dataset.f); draw(); });
       table($("#kt"), "k:" + kind, [
         { label: "Name", get: (r) => r.n, fmt: (r) => rlink(r) + (r.i && r.i !== r.n ? ` <span class="faint mono">${esc(r.i)}</span>` : "") },
         ...(ctxs.length ? [{ label: "Where", get: (r) => r.c, fmt: (r) => esc(r.c || "") }] : []),
         ...keys.map((k) => ({ label: k, get: (r) => val(r, k), cls: "clip", fmt: (r) => vals(r, k).map((v) => linkValue(r, k, v, { short: true })).join("<br>") })),
+        ...vcols.map((k) => ({ label: k, get: (r) => [].concat(r._v[k] ?? "").join(", "), cls: "clip", num: k === "Makes", fmt: (r) => esc([].concat(r._v[k] ?? "").join(", ")) })),
         { label: "Refs", get: (r) => r.refs.length, num: true },
         { label: "File", get: (r) => r.f + ":" + String(r.l).padStart(6, "0"), fmt: (r) => `<span class="faint">${esc(r.f.replace(/^.*\//, ""))}:${r.l}</span>` },
       ], list, 0, false);
     };
+    const setQ = (q) => { $("#kf").value = q; $("#kf").oninput(); };
     $("#kf").oninput = () => { history.replaceState(null, "", `#/k/${kind}${$("#kf").value ? "/" + enc($("#kf").value) : ""}`); draw(); };
+    document.querySelectorAll("#kp button").forEach((b) => b.onclick = () => setQ(b.dataset.q));
     if ($("#kc")) $("#kc").onchange = draw;
     draw();
   });
+  const help = `Words match anywhere · Field:value (Kind:weapon, Faction:empire,rebellion, Id:wp_*) · -Field:value excludes · CostCredits>500 · has:Field · facet chips: click for only that, shift-click to exclude`;
   return `<div class="pagehead"><div><span class="kind">${esc(cat(kind))}</span><h2>${esc(LABEL[kind] || kind)}</h2></div></div>
-    <div class="card"><div class="filterbar"><input id="kf" placeholder="Filter ${esc((LABEL[kind] || kind).toLowerCase())}…" value="${esc(filter)}" style="min-width:280px">
+    <div class="card"><div class="filterbar"><input id="kf" placeholder="Filter ${esc((LABEL[kind] || kind).toLowerCase())}… e.g. Kind:weapon -Faction:empire" value="${esc(filter)}" style="min-width:360px;flex:1" title="${esc(help)}">
       ${ctxs.length ? `<select id="kc"><option value="">everywhere</option>${ctxs.map((c) => `<option>${esc(c)}</option>`).join("")}</select>` : ""}
-      <span class="faint" id="kcount"></span></div><div id="kt"></div></div>`;
+      <span class="faint" id="kcount"></span></div>
+      ${PRESETS[kind] ? `<div class="presets" id="kp">${PRESETS[kind].map(([l, q]) => `<button data-q="${esc(q)}" title="${esc(q || "no filter")}">${esc(l)}</button>`).join("")}</div>` : ""}
+      <div class="facets" id="kfacets"></div><div class="faint qhelp">${esc(help)}</div><div id="kt"></div></div>`;
 }
 const cat = (k) => (CATS.find((c) => c[1].includes(k)) || ["Other"])[0];
 
@@ -481,6 +732,8 @@ function special(r) {
   }
   if (r.k === "item") {
     const from = new Map();
+    if (r._v) from.set("In short", []);
+    from.set(craftOf.has(r) ? "Crafted" : "Not craftable", []);
     const add = (label, x, extra = "") => (from.get(label) || from.set(label, []).get(label)).push(`${rlink(x.r)}${x.r.c ? `<span class="via">${esc(x.r.c)}</span>` : ""}${extra}`);
     for (const x of r.refs) {
       if (x.r.k === "loot_table") {
@@ -489,9 +742,18 @@ function special(r) {
         add("Dropped (loot tables)", x, `${line ? `<span class="via">${esc(line[0].toLowerCase())} ×${esc(line[1].split(/\s+/)[1] || "")}</span>` : ""}${users.length ? `<span class="via">by ${users.slice(0, 6).map((u) => rlink(u)).join(", ")}${users.length > 6 ? " +" + (users.length - 6) : ""}</span>` : ""}`);
       } else if (x.r.k === "quest") add(x.k === "Item" && !x.where ? "Quest reward" : x.k === "Choice" ? "Quest reward (a choice)" : "Used in quests", x, x.where ? `<span class="via">${esc(x.where)}</span>` : "");
       else if (["blueprint", "offer", "sabacc_offer", "basic"].includes(x.r.k)) add("Sold / taught", x);
-      else if (["schematic", "family"].includes(x.r.k)) add("Crafted", x);
+      else if (x.r.k === "vendor" && x.k === "Sells") add(`Sold by vendors · ${num(parseFloat(val(r, "CostCredits")) || 0)} Cr`, x);
+      else if (["schematic", "family"].includes(x.r.k)) continue;  // (craftOf, below)
       else if (x.k === "Weapon") add("Wielded by", x);
     }
+    const c = craftOf.get(r);
+    if (c) {
+      const how = c.basic ? "a basic: anyone with the profession makes it" : !c.blueprint ? "no blueprint needed"
+        : c.taught.length ? `needs a blueprint, taught by ${c.taught.slice(0, 8).map((b) => rlink(b)).join(", ")}${c.taught.length > 8 ? ` +${c.taught.length - 8}` : ""}`
+        : `<b style="color:var(--warn)">needs a blueprint that nothing teaches</b>`;
+      from.set("Crafted", [`${rlink(c.by)}<span class="via">${esc(PROF(c.prof))}, level ${c.level}</span><span class="via">${how}</span>`, ...(from.get("Crafted") || [])]);
+    } else from.set("Not craftable", [`<span class="faint">no [schematic] or [family] in crafting/schematics.ini makes it</span>`]);
+    if (r._v) from.set("In short", [`<span class="faint">${esc(r._v.From.join(", "))} · ${r._v.Equipment === "yes" ? "equipment" : "not equipment"} · ${esc(r._v.Group)}</span>`, ...(from.get("In short") || [])]);
     if (from.size) h += `<div class="card"><h3>Where it comes from</h3>${[...from.entries()].map(([k, l]) => `<div class="refgroup"><div class="rk">${esc(k)}</div>${l.map((x) => `<span class="refline">${x}</span>`).join("")}</div>`).join("")}</div>`;
   }
   if (r.k === "profession") {
