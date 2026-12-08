@@ -155,6 +155,56 @@ void test_road() {
     CHECK(grid.shaders[grid.index(20, 30)] == -1);
 }
 
+// A pad flattened 10 m over level ground gets a ramp, not a cliff; another
+// pad's flat top and a road's bed keep their heights; between two pads too
+// close for the slope the ground goes halfway; and a mesa beside a pad, land
+// far off its height, stays.
+void test_pad_ramps() {
+    ProceduralTerrain terrain;
+    TerrainLayer base;
+    base.steps.push_back({.affector = {.kind = TerrainAffector::Kind::height_constant, .operation = 0, .value = 0}});
+    TerrainLayer high;  // flat top within 18 m of x 0 (its outer 2 m feathered)
+    high.boundaries.push_back(circle_at(0, 20, 0.1));
+    high.steps.push_back({.affector = {.kind = TerrainAffector::Kind::height_constant, .operation = 0, .value = 10}});
+    TerrainLayer low;  // a pad at ground level, its top 9 m off the high one's (x 27..37)
+    low.boundaries.push_back(circle_at(32, 6, 0));
+    low.steps.push_back({.affector = {.kind = TerrainAffector::Kind::height_constant, .operation = 0, .value = 0}});
+    TerrainLayer road_layer;  // 12 m off the high one's top
+    TerrainAffector road{.kind = TerrainAffector::Kind::road};
+    road.road.segments = {{{-80, 0, -30}, {80, 0, -30}}};
+    road.road.width = 4;
+    road_layer.steps.push_back({.affector = road});
+    terrain.layers = {base, high, low, road_layer};
+
+    const TerrainGrid cliff = bake_terrain(terrain, 0, 0, 161, 1.0);  // -80..80
+    CHECK(near(cliff.sample_world(-22, 0), 0));
+
+    PadRamps ramps{.degrees = 35};
+    const TerrainGrid grid = bake_terrain(terrain, 0, 0, 161, 1.0, &ramps);
+    const double slope = std::tan(35 * 3.14159265358979323846 / 180);
+    CHECK(near(grid.sample_world(10, 0), 10));                     // the top
+    CHECK(near(grid.sample_world(-24, 0), 10 - slope * 6, 0.05));  // 6 m down the ramp
+    CHECK(near(grid.sample_world(-40, 0), 0));                     // past the ramp's foot (32 m)
+    CHECK(near(grid.sample_world(32, 0), 0));                      // the low pad's top
+    CHECK(near(grid.sample_world(0, -30), 0));                     // the road
+    // 6 m from the high top, 3 m from the low (its top starts at 27: a
+    // circle's edge is outside it): halfway between the ramps.
+    CHECK(near(grid.sample_world(24, 0), (10 - slope * 6 + slope * 3) / 2, 0.05));
+    CHECK(ramps.pads == 2 && ramps.samples > 0 && ramps.left == 0);
+
+    // A pad 30 m under a mesa's top: the mesa (30 m off it) isn't cut down.
+    TerrainLayer mesa;
+    mesa.steps.push_back({.affector = {.kind = TerrainAffector::Kind::height_constant, .operation = 0, .value = 30}});
+    TerrainLayer floor;
+    floor.boundaries.push_back(circle_at(0, 10, 0));
+    floor.steps.push_back({.affector = {.kind = TerrainAffector::Kind::height_constant, .operation = 0, .value = 0}});
+    terrain.layers = {mesa, floor};
+    PadRamps none{.degrees = 35};
+    const TerrainGrid cut = bake_terrain(terrain, 0, 0, 161, 1.0, &none);
+    CHECK(near(cut.sample_world(12, 0), 30) && near(cut.sample_world(30, 0), 30));
+    CHECK(none.pads == 1 && none.samples == 0);
+}
+
 } // namespace
 
 // terrain-trace on a terrain that grows flora: its 3 x 3 grid has flora
@@ -182,6 +232,7 @@ int main() {
     test_layers();
     test_shaders();
     test_road();
+    test_pad_ramps();
 
     if (failures == 0) {
         std::printf("terrain_test: all passed\n");

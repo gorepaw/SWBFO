@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <numbers>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <thread>
@@ -451,9 +453,185 @@ public:
         for (const TerrainLayer& layer : terrain_.layers) {
             process(layer, everywhere);
         }
+        if (ramps_) {
+            ramp_pads();
+        }
+    }
+
+    // Records pads and road beds while running, then ramps up to the pads.
+    void ramp(PadRamps* ramps) {
+        ramps_ = ramps && ramps->degrees > 0 ? ramps : nullptr;
+        if (ramps_) {
+            pinned_.assign(grid_.heights.size(), 0);
+        }
     }
 
 private:
+    // What a pad's layer shapes, over the box [c0, c1] x [r0, r1]: its flat
+    // top (samples it fully covers) and its feathered edge; and its height.
+    struct Pad {
+        int c0 = 0, r0 = 0, c1 = 0, r1 = 0;
+        double height = 0;
+        std::vector<uint8_t> shape;  // row-major over the box: 2 flat top, 1 edge, 0 neither
+    };
+
+    void record_pad(double height, const std::vector<float>& amount) {
+        if (bounds_.empty() || !bounds_.back()) {
+            return;  // unbounded: not a pad
+        }
+        const Bounds& b = *bounds_.back();
+        if (b.max_x - b.min_x > 400 || b.max_z - b.min_z > 400 || !b.overlaps(region_)) {
+            return;
+        }
+        const int n = grid_.samples;
+        const int c0 = std::clamp(int(std::floor((b.min_x - grid_.origin_x) / grid_.spacing)), 0, n - 1);
+        const int c1 = std::clamp(int(std::ceil((b.max_x - grid_.origin_x) / grid_.spacing)), 0, n - 1);
+        const int r0 = std::clamp(int(std::floor((b.min_z - grid_.origin_z) / grid_.spacing)), 0, n - 1);
+        const int r1 = std::clamp(int(std::ceil((b.max_z - grid_.origin_z) / grid_.spacing)), 0, n - 1);
+        Pad pad{n, n, -1, -1, height, {}};
+        bool top = false;
+        for (int row = r0; row <= r1; ++row) {
+            for (int column = c0; column <= c1; ++column) {
+                const float a = amount[grid_.index(column, row)];
+                if (a > 0) {
+                    pad.c0 = std::min(pad.c0, column), pad.c1 = std::max(pad.c1, column);
+                    pad.r0 = std::min(pad.r0, row), pad.r1 = std::max(pad.r1, row);
+                    top = top || a >= 0.999f;
+                }
+            }
+        }
+        if (!top) {
+            return;  // no flat top in the region
+        }
+        const int w = pad.c1 - pad.c0 + 1;
+        pad.shape.assign(size_t(w) * size_t(pad.r1 - pad.r0 + 1), 0);
+        for (int row = pad.r0; row <= pad.r1; ++row) {
+            for (int column = pad.c0; column <= pad.c1; ++column) {
+                const float a = amount[grid_.index(column, row)];
+                if (a <= 0) continue;
+                pad.shape[size_t(row - pad.r0) * size_t(w) + size_t(column - pad.c0)] = a >= 0.999f ? 2 : 1;
+                if (a >= 0.999f) pinned_[grid_.index(column, row)] = 1;
+            }
+        }
+        pads_.push_back(std::move(pad));
+    }
+
+    void ramp_pads() {
+        const int n = grid_.samples;
+        const double spacing = grid_.spacing;
+        const double rise = std::tan(ramps_->degrees * pi / 180) * spacing;  // m a sample
+        const double rise_diagonal = rise * std::numbers::sqrt2;
+        const int reach = int(std::ceil(ramps_->reach / spacing));
+        ramps_->pads = pads_.size();
+        // Each pad bounds the samples round it: ground under its height no
+        // lower than what it shaped (its flat top and edge, as baked) less the
+        // slope over the way there, ground over it no higher than that plus
+        // it; so nothing it shaped falls away more steeply than the slope, its
+        // edge included. A sample is brought into
+        // every pad's bounds, whatever their order; where they don't meet
+        // (pads of different heights too close for the slope) it goes halfway
+        // between. Only land within `none` m of a pad's height is the pad's to
+        // ramp (in full within `full` m, less and less beyond: farther off is
+        // the land's own relief, not the noise's error), as the land lies
+        // round a sample (its height averaged over 5 x 5 samples, leaving out
+        // what the pad shaped): a trench a sample wide moves with its banks,
+        // and a mesa's rim by a pad cut into it still reads as the mesa.
+        const double full = ramps_->full, none = std::max(ramps_->none, full + 1e-6);
+        std::vector<float> lo(grid_.heights.size(), -1e30f), hi(grid_.heights.size(), 1e30f);
+        std::vector<float> weight(grid_.heights.size(), 0.0f);
+        std::vector<double> low, high;
+        for (const Pad& pad : pads_) {
+            const int c0 = std::max(pad.c0 - reach, 0), c1 = std::min(pad.c1 + reach, n - 1);
+            const int r0 = std::max(pad.r0 - reach, 0), r1 = std::min(pad.r1 + reach, n - 1);
+            const int w = c1 - c0 + 1, h = r1 - r0 + 1;
+            const int pw = pad.c1 - pad.c0 + 1;
+            low.assign(size_t(w) * size_t(h), -1e30);
+            high.assign(size_t(w) * size_t(h), 1e30);
+            const auto cell = [&](int column, int row) { return size_t(row - r0) * size_t(w) + size_t(column - c0); };
+            const auto shaped = [&](int column, int row) -> uint8_t {
+                if (column < pad.c0 || column > pad.c1 || row < pad.r0 || row > pad.r1) return 0;
+                return pad.shape[size_t(row - pad.r0) * size_t(pw) + size_t(column - pad.c0)];
+            };
+            const auto lie = [&](int column, int row) {
+                double sum = 0;
+                int count = 0;
+                for (int r = std::max(row - 2, 0); r <= std::min(row + 2, n - 1); ++r) {
+                    for (int c = std::max(column - 2, 0); c <= std::min(column + 2, n - 1); ++c) {
+                        if (shaped(c, r)) continue;
+                        sum += grid_.heights[grid_.index(c, r)];
+                        ++count;
+                    }
+                }
+                return count ? sum / count : double(grid_.heights[grid_.index(column, row)]);
+            };
+            for (int row = pad.r0; row <= pad.r1; ++row) {
+                for (int column = pad.c0; column <= pad.c1; ++column) {
+                    if (shaped(column, row)) {
+                        // (Up to the pad's height and down to it: an edge
+                        // that climbs a mesa's side raises nothing past it.)
+                        const double baked = grid_.heights[grid_.index(column, row)];
+                        low[cell(column, row)] = std::min(baked, pad.height);
+                        high[cell(column, row)] = std::max(baked, pad.height);
+                    }
+                }
+            }
+            // Two chamfer passes (8 neighbors) carry the bounds out.
+            const auto pull = [&](int column, int row, int from_column, int from_row, double step) {
+                const size_t i = cell(column, row), j = cell(from_column, from_row);
+                low[i] = std::max(low[i], low[j] - step);
+                high[i] = std::min(high[i], high[j] + step);
+            };
+            for (int row = r0; row <= r1; ++row) {
+                for (int column = c0; column <= c1; ++column) {
+                    if (column > c0) pull(column, row, column - 1, row, rise);
+                    if (row > r0) {
+                        pull(column, row, column, row - 1, rise);
+                        if (column > c0) pull(column, row, column - 1, row - 1, rise_diagonal);
+                        if (column < c1) pull(column, row, column + 1, row - 1, rise_diagonal);
+                    }
+                }
+            }
+            for (int row = r1; row >= r0; --row) {
+                for (int column = c1; column >= c0; --column) {
+                    if (column < c1) pull(column, row, column + 1, row, rise);
+                    if (row < r1) {
+                        pull(column, row, column, row + 1, rise);
+                        if (column < c1) pull(column, row, column + 1, row + 1, rise_diagonal);
+                        if (column > c0) pull(column, row, column - 1, row + 1, rise_diagonal);
+                    }
+                }
+            }
+            for (int row = r0; row <= r1; ++row) {
+                for (int column = c0; column <= c1; ++column) {
+                    const size_t i = grid_.index(column, row);
+                    if (pinned_[i] || low[cell(column, row)] <= -1e29) continue;
+                    const double off = std::abs(lie(column, row) - pad.height);
+                    if (off >= none) continue;
+                    // Ground under the pad is only raised, ground over it only lowered.
+                    if (grid_.heights[i] < pad.height) {
+                        lo[i] = std::max(lo[i], float(low[cell(column, row)]));
+                    } else {
+                        hi[i] = std::min(hi[i], float(high[cell(column, row)]));
+                    }
+                    weight[i] = std::max(weight[i], float(std::clamp((none - off) / (none - full), 0.0, 1.0)));
+                }
+            }
+        }
+        for (size_t i = 0; i < grid_.heights.size(); ++i) {
+            if (weight[i] <= 0) continue;
+            float& height = grid_.heights[i];
+            const float to = lo[i] <= hi[i] ? std::clamp(height, lo[i], hi[i]) : (lo[i] + hi[i]) * 0.5f;
+            const double move = (to - height) * weight[i];
+            if (weight[i] < 1 && std::abs(to - height) > 0.01f) {
+                ++ramps_->left;
+            }
+            if (std::abs(move) > 0.01) {
+                height = float(height + move);
+                ++ramps_->samples;
+            }
+        }
+    }
+
     double world_x(int column) const { return grid_.origin_x + column * grid_.spacing; }
     double world_z(int row) const { return grid_.origin_z + row * grid_.spacing; }
 
@@ -555,6 +733,25 @@ private:
         parallel_rows(n, trace_ == nullptr, eval_rows);
 
         path_.push_back(layer.name);
+        if (ramps_) {
+            // Where the layer can apply: its boundaries' box within its
+            // parent's (none: unbounded, as an inverted layer is).
+            std::optional<Bounds> b = bounds_.empty() ? std::nullopt : bounds_.back();
+            if (!layer.boundaries.empty() && !layer.invert_boundaries) {
+                Bounds own{1e30, 1e30, -1e30, -1e30};
+                for (const TerrainBoundary& boundary : layer.boundaries) {
+                    const Bounds e = bounds_of(boundary);
+                    own = {std::min(own.min_x, e.min_x), std::min(own.min_z, e.min_z), std::max(own.max_x, e.max_x),
+                           std::max(own.max_z, e.max_z)};
+                }
+                b = b ? Bounds{std::max(b->min_x, own.min_x), std::max(b->min_z, own.min_z),
+                               std::min(b->max_x, own.max_x), std::min(b->max_z, own.max_z)}
+                      : own;
+            } else if (layer.invert_boundaries) {
+                b = std::nullopt;
+            }
+            bounds_.push_back(b);
+        }
         if (trace_ && amount[trace_index_] > 0) {
             std::string path;
             for (const std::string& name : path_) {
@@ -573,6 +770,9 @@ private:
             }
         }
         path_.pop_back();
+        if (ramps_) {
+            bounds_.pop_back();
+        }
     }
 
     void trace_step(const TerrainAffector& affector) {
@@ -622,6 +822,9 @@ private:
                 if (amount[i] >= 0.5f) grid_.flora[k][i] = int16_t(affector.flora_entry);
             }
             return;
+        }
+        if (ramps_ && affector.kind == TerrainAffector::Kind::height_constant && affector.operation == 0) {
+            record_pad(affector.value, amount);
         }
         const int n = grid_.samples;
         const Fractal* f = affector.kind == TerrainAffector::Kind::height_fractal ? fractal(affector.fractal_id) : nullptr;
@@ -721,6 +924,9 @@ private:
                 if (!std::isnan(height)) {
                     const double w = amount[i] * edge_weight(road.height_feather, road.height_feather_amount, edge);
                     grid_.heights[i] = float(grid_.heights[i] + (height - grid_.heights[i]) * w);
+                    if (ramps_ && w >= 0.5) {
+                        pinned_[i] = 1;  // a road's bed: no ramp moves it
+                    }
                 }
                 set_shader(i, road.shader_family,
                            amount[i] * edge_weight(road.shader_feather, road.shader_feather_amount, edge), clamp);
@@ -734,6 +940,10 @@ private:
     size_t trace_index_ = 0;
     std::vector<std::string> path_;
     Bounds region_{};
+    PadRamps* ramps_ = nullptr;
+    std::vector<std::optional<Bounds>> bounds_;  // the layers being processed
+    std::vector<Pad> pads_;
+    std::vector<uint8_t> pinned_;  // flat tops and road beds
 };
 
 } // namespace
@@ -1085,7 +1295,7 @@ ProceduralTerrain parse_procedural_terrain(std::span<const uint8_t> bytes) {
 }
 
 TerrainGrid bake_terrain(const ProceduralTerrain& terrain, double center_x, double center_z, int samples,
-                         double spacing) {
+                         double spacing, PadRamps* ramps) {
     if (samples < 2) {
         throw std::runtime_error("terrain bake needs at least 2 samples per side");
     }
@@ -1099,7 +1309,9 @@ TerrainGrid bake_terrain(const ProceduralTerrain& terrain, double center_x, doub
     for (size_t k = 0; k < flora_kinds; ++k) {
         grid.flora[k].assign(size_t(samples) * size_t(samples), int16_t(-1));
     }
-    Evaluator(terrain, grid).run();
+    Evaluator evaluator(terrain, grid);
+    evaluator.ramp(ramps);
+    evaluator.run();
     return grid;
 }
 

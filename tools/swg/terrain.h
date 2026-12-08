@@ -286,8 +286,31 @@ struct TerrainGrid {
     float sample_world(double x, double z) const;  // bilinear height; clamps to the grid
 };
 
+// Ramps up to building pads. A pad is a layer under 400 m across that
+// flattens (a height constant, op 0): Galaxies' pads meet its ground about
+// level, but the fractal noise here only stands in for its own, so a pad's
+// feathered edge can be a cliff (Bestine's military outpost, flattened to
+// 98 m, over ground at 85-91 m: a 52-64 degree climb to its gate, which no
+// one walks up; the snapshot's gate columns stand at 95.7 m). With `degrees`
+// above 0, ground within `reach` m of a pad's flat top is brought to within
+// that slope of the pad's height; another pad's flat top and a road's bed keep
+// their heights. Only land about as far off the pad's height as the noise
+// errs is ramped: in full within `full` m of it, less and less beyond, not at
+// all from `none` m, so the plateaus, mesas and valleys beside towns (Bestine's
+// plateau, 170 m over it; the valley south of its outpost) stay as they are.
+// Where the ground already meets the pad, nothing changes.
+struct PadRamps {
+    double degrees = 0;  // 0: none
+    double reach = 60;   // m
+    double full = 12;    // m
+    double none = 24;    // m
+    // What the bake did: pads found, samples moved, and samples moved only
+    // part of the way (land more than `full` m off a pad's height).
+    size_t pads = 0, samples = 0, left = 0;
+};
+
 TerrainGrid bake_terrain(const ProceduralTerrain& terrain, double center_x, double center_z, int samples,
-                         double spacing);
+                         double spacing, PadRamps* ramps = nullptr);
 
 // For debugging: every layer and affector that touches the point (x, z), in
 // order, with the layer's amount there and the resulting height and texture.

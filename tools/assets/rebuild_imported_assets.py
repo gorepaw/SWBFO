@@ -83,6 +83,13 @@ PLANET_SAMPLES, PLANET_SPACING = 4097, 4
 # (swgtool bake-terrain --lake-beds): Endor's Gondula villages stand in lakes
 # the approximate fractal noise leaves out.
 LAKE_BED_PLANETS = {"endor"}
+# Planets whose bake ramps up to building pads the noise leaves on cliffs
+# (swgtool bake-terrain --pad-ramps, at this slope): Bestine's Imperial
+# outpost stood on a ledge no one walked up. Only where it brings the ground
+# closer to the snapshot's objects' feet: on Tatooine their median gap where it
+# moves the ground went from 6.8 to 2.8 m; on Talus and Dathomir, already
+# within 0.3 m, it would go wider.
+PAD_RAMP_PLANETS = {"tatooine": 35}
 
 
 def tool(name):
@@ -326,6 +333,8 @@ def plan(bf2, swg, scratch):
                 "--samples", str(PLANET_SAMPLES), "--spacing", str(PLANET_SPACING)]
         if slug in LAKE_BED_PLANETS:
             bake += ["--lake-beds", "snapshot/%s.ws" % slug]
+        if slug in PAD_RAMP_PLANETS:
+            bake += ["--pad-ramps", str(PAD_RAMP_PLANETS[slug])]
         steps.append(Step("planets", "bake " + slug, bake))
         hub = os.path.join("game", "hubs", p["Hub"])
         hv = first_section(hub, "hub")

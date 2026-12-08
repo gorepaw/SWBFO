@@ -78,7 +78,7 @@ files byte-identical to the reference's are read.
   swgtool export-vehicles <dir> <out_dir>
   swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
-                       [--snapshot <path.ws>] [--lake-beds <path.ws>]
+                       [--snapshot <path.ws>] [--lake-beds <path.ws>] [--pad-ramps <degrees>]
   swgtool export-flora <dir> <bake_prefix> --trn <path.trn>
   swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
   swgtool export-water <dir> <out_prefix> --trn <path.trn>
@@ -946,7 +946,16 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
     std::cerr << std::format("{}: {} top-level layers, {} fractals\n", trn, terrain.layers.size(),
                              terrain.fractals.size());
 
-    TerrainGrid grid = bake_terrain(terrain, cx, cz, std::stoi(samples), std::stod(spacing));
+    // Ramps up to building pads the stand-in noise leaves on cliffs (PadRamps, swg/terrain.h).
+    PadRamps ramps;
+    if (const std::string degrees = option(args, "--pad-ramps"); !degrees.empty()) {
+        ramps.degrees = std::stod(degrees);
+    }
+    TerrainGrid grid = bake_terrain(terrain, cx, cz, std::stoi(samples), std::stod(spacing), &ramps);
+    if (ramps.degrees > 0) {
+        std::cerr << std::format("pad ramps ({} degrees): {} pads, {} samples moved, {} moved part way (land over {} m off)\n",
+                                 ramps.degrees, ramps.pads, ramps.samples, ramps.left, ramps.full);
+    }
     if (const std::string lakes = option(args, "--lake-beds"); !lakes.empty()) {
         const size_t carved = carve_lake_beds(grid, parse_world_snapshot(library.read(lakes)));
         std::cerr << std::format("lake beds carved under {} lake-village objects\n", carved);

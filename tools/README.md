@@ -65,7 +65,7 @@ swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl>] [--species <id>]
 swgtool export-items <dir> <out_dir>
 swgtool export-vehicles <dir> <out_dir>
 swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
-                     [--snapshot <path.ws>]
+                     [--snapshot <path.ws>] [--lake-beds <path.ws>] [--pad-ramps <degrees>]
 swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
 swgtool export-water <dir> <out_prefix> --trn <path.trn>
 swgtool ground-preview <dir> <bake_prefix> --trn <path.trn>
@@ -134,6 +134,8 @@ Then every archive in every source is read, but only SOE originals are used: for
   ```
 
   The fractal noise is a stand-in for SWG's own, so dune-scale detail is approximate. The rule semantics that were inferred rather than read from the files are marked ASSUMPTION in `swg/terrain.h`.
+
+  With `--pad-ramps <degrees>`, ground beside a building pad (a layer under 400 m across that flattens) is ramped up or down to it, no steeper than that slope, out to 60 m: Galaxies' pads meet its ground about level, but the stand-in noise can leave one on a ledge (Bestine's Imperial outpost, flattened to 98 m over ground at 85-91 m, had a 52-64 degree climb to its gate). It ramps only land within 24 m of the pad's height (in full within 12 m), as the land lies over 5 x 5 samples, so mesas and valleys beside a town stay; other pads' flat tops and roads' beds keep their heights; where pads of different heights are too close for the slope, the ground goes halfway. The log gives the pads, samples moved, and samples moved part way (`swg/terrain.h`, `PadRamps`). Check a planet against the snapshot before turning it on: on Tatooine, objects standing where it moves the ground went from a median 6.8 m off it to 2.8 m; on Talus and Dathomir, already within 0.3 m, it widens the gap. `rebuild_imported_assets.py` uses it on the planets in `PAD_RAMP_PLANETS` (Tatooine, at 35 degrees).
 
 - **terrain-trace**: print every layer and affector that touches one point, in order, with the layer's amount there and the resulting height and ground texture. For working out what the rules do, e.g. `--trn terrain/tatooine.trn --at 3550 -4780` (central Mos Eisley).
 
