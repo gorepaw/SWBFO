@@ -531,6 +531,40 @@ void test_room_terrain_holes() {
     CHECK(room_terrain_holes({}, {}, flat(-1.0), 0, outside_walked, outside_drawn).empty());
 }
 
+// An outside floor over rooms: a 10 x 10 m sheet at y 0, a stairwell's
+// floor 1 m under its corner (x 0..2, z 0..2), a ground floor's 0.4 m over
+// it (x 6..8), a cellar's 3 m under it. Where it lies over the stairwell it
+// goes, nowhere else; over the higher floor, over the cellar (room to walk
+// under it) and with no rooms, it stays whole.
+void test_outside_floor_left() {
+    const std::array<Vec3, 3> sheet{Vec3{0, 0, 0}, Vec3{10, 0, 0}, Vec3{0, 0, 10}};
+    const auto square = [](float x0, float x1, float y) {
+        return std::vector<std::array<Vec3, 3>>{{Vec3{x0, y, 0}, Vec3{x1, y, 0}, Vec3{x1, y, 2}},
+                                                {Vec3{x0, y, 0}, Vec3{x1, y, 2}, Vec3{x0, y, 2}}};
+    };
+    const auto covers = [](const std::vector<std::array<Vec3, 3>>& pieces, double x, double z) {
+        for (const auto& t : pieces) {
+            const auto side = [&](Vec3 a, Vec3 b) { return (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x); };
+            const double a = side(t[0], t[1]), b = side(t[1], t[2]), c = side(t[2], t[0]);
+            if ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0)) return true;
+        }
+        return false;
+    };
+    CHECK(outside_floor_left(sheet, {}).size() == 1);
+    CHECK(outside_floor_left(sheet, square(6, 8, 0.4f)).size() == 1);
+    CHECK(outside_floor_left(sheet, square(0, 2, -3)).size() == 1);
+    size_t dropped = 0;
+    const auto left = outside_floor_left(sheet, square(0, 2, -1), &dropped);
+    CHECK(dropped > 0 && left.size() > 1);
+    CHECK(!covers(left, 1.0, 1.0) && !covers(left, 0.3, 1.7) && !covers(left, 1.7, 0.3));
+    CHECK(covers(left, 3.0, 1.0) && covers(left, 1.0, 3.0) && covers(left, 6.0, 2.0) && covers(left, 2.0, 6.0));
+    double area = 0;
+    for (const auto& t : left) {
+        area += std::abs((t[1].x - t[0].x) * (t[2].z - t[0].z) - (t[2].x - t[0].x) * (t[1].z - t[0].z)) / 2;
+    }
+    CHECK(area > 50 - 4 - 1 && area < 50 - 4 + 1);  // the sheet less the stairwell, give or take a piece's edge
+}
+
 // A particle effect: a fire's emitter, its waveforms in their places (the
 // 7th its radius, 8th shape size, 9th spread, 10th rate, 11th speed, 15th
 // lifetime, 16th gravity), its particle's colors, alpha, speed and size over
@@ -622,6 +656,7 @@ void test_particle_effect() {
 
 int main() {
     test_room_terrain_holes();
+    test_outside_floor_left();
     test_particle_effect();
     test_switching_shader();
     test_shader_colors();

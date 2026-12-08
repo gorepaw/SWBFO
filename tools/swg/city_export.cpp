@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_map>
 
 #include "swg/appearance.h"
 #include "swg/appearance_collision.h"
@@ -43,6 +44,10 @@ struct Model {
     bool creature = false;  // a skeletal appearance: a person's export, standing idle
     bool particles = false;  // a particle effect (.prt): its description, not a model
     AppearanceCollision collision;  // glTF space
+    // The first this many of collision.floors are outside floors (a
+    // building's cell 0's; all of a model's), which Galaxies collides only
+    // with characters outside.
+    size_t outside_floors = 0;
     // A prop Galaxies gave no collision extent (a harvester's pipes, a junk
     // pile, a tent): its lowest-detail drawn mesh, as solids facing as drawn.
     // Collides where it's placed outdoors; furniture in a building's rooms
@@ -686,6 +691,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                 AppearanceCollision outside;
                                 add_floor_collision(floor, Mat4{}, outside);
                                 model.outside = std::move(outside.floors);
+                                model.outside_floors = model.collision.floors.size();
                             }
                             if (c > 0) {
                                 AppearanceCollision room;
@@ -734,6 +740,9 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                     gltf.scene_nodes = {0};
                     gltf.write(out_dir / (name + ".gltf"));
                     model.collision = collisions.load(source);
+                    // A model stands outside: its floors are outside floors
+                    // (a filler building's yard reached 20 m into a house).
+                    model.outside_floors = model.collision.floors.size();
                     if (model.collision.solids.empty()) {
                         // Nothing to stop anyone (its extent none, or only a
                         // sphere bounding it): what it looks like, then, up
@@ -743,12 +752,21 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                         // (counter-clockwise from outside), so into glTF
                         // space as they go.
                         constexpr float overhead = 2.0f;  // m over its foot
+                        // A level patch at its foot (a debris pile's dirt,
+                        // drawn on the ground) is ground, which the terrain
+                        // is already: as a floor it reached through a
+                        // house's wall in Anchorhead, over the stairs to its
+                        // cellar.
+                        constexpr float foot = 0.15f;  // m
                         for (const StaticMesh::Part& part : load_lowest_detail_appearance(library, source).parts) {
                             for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
                                 const Vec3 a = to_gltf(part.positions[part.indices[i]]);
                                 const Vec3 b = to_gltf(part.positions[part.indices[i + 1]]);
                                 const Vec3 c = to_gltf(part.positions[part.indices[i + 2]]);
-                                if (std::min({a.y, b.y, c.y}) < overhead && length(cross(b - a, c - a)) > 1e-8) {
+                                const Vec3 n = cross(b - a, c - a);
+                                const bool patch = std::max({std::abs(a.y), std::abs(b.y), std::abs(c.y)}) < foot &&
+                                                   std::abs(n.y) > 0.95f * length(n);
+                                if (std::min({a.y, b.y, c.y}) < overhead && length(n) > 1e-8 && !patch) {
                                     model.stand_in.push_back({a, c, b});
                                 }
                             }
@@ -826,6 +844,36 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     };
 
     std::set<std::string> placed_looks;  // look_key of every template placed
+    // An outside floor's triangle (game space, placed) buried under the
+    // terrain and too steep to stand on: a cave's skirt reaching down under
+    // its hillside. Galaxies collides an outside floor only with characters
+    // outside, who walk the terrain over it, and a floor is never a wall
+    // there; ours would be one, through the rooms it cuts (the Darklighter
+    // cave's sloped skirt walled off its first tunnel). Left out.
+    std::optional<core::Heightfield> placed_ground;
+    size_t buried_outside = 0;
+    const auto buried_wall = [&](const std::array<Vec3, 3>& t) {
+        const Vec3 u = t[1] - t[0], v = t[2] - t[0];
+        const Vec3 n{u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x};
+        const double length = std::sqrt(double(n.x) * n.x + double(n.y) * n.y + double(n.z) * n.z);
+        if (length <= 0 || std::abs(n.y) / length >= std::cos(55 * std::numbers::pi / 180)) {
+            return false;  // stood on (or degenerate)
+        }
+        if (!placed_ground) placed_ground = core::load_bake(city.bake);
+        const double x = (t[0].x + t[1].x + t[2].x) / 3, y = (t[0].y + t[1].y + t[2].y) / 3,
+                     z = (t[0].z + t[1].z + t[2].z) / 3;
+        return placed_ground->height_at(x, z) - y > outside_floor_depth;
+    };
+    // An outside floor over a building's rooms (a house's flat outside floor
+    // across its footprint, over its stairwell and cellar; a neighbor's yard
+    // reaching in): left out there, for the same reason. Anchorhead's Rebel
+    // cellar was capped by its neighbor's: walked over, dropped into at its
+    // edge, its stairs never climbed back. Kept back till everything stands
+    // (outside_floors); then a triangle over a room's floor lower than it is
+    // split till its pieces are small, and each piece over one goes; the
+    // rest stays.
+    size_t over_rooms = 0;
+    std::vector<std::array<Vec3, 3>> outside_floors;  // placed, buried ones left out
     const auto place = [&](const SnapshotNode& node, bool recruiter, int inside, int cell) -> bool {
         SharedObjectTemplate look;
         try {
@@ -882,8 +930,17 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         static const std::vector<std::array<Vec3, 3>> none;
         for (const auto* list : {&model.collision.solids, &model.collision.floors, &model.collision.walls,
                                  inside < 0 ? &model.stand_in : &none}) {
-            for (const auto& t : *list) {
-                collision.triangles.push_back({to_core(p.apply(t[0])), to_core(p.apply(t[1])), to_core(p.apply(t[2]))});
+            for (size_t i = 0; i < list->size(); ++i) {
+                const std::array<Vec3, 3> t{p.apply((*list)[i][0]), p.apply((*list)[i][1]), p.apply((*list)[i][2])};
+                if (list == &model.collision.floors && i < model.outside_floors) {
+                    if (buried_wall(t)) {
+                        ++buried_outside;
+                    } else {
+                        outside_floors.push_back(t);
+                    }
+                    continue;
+                }
+                collision.triangles.push_back({to_core(t[0]), to_core(t[1]), to_core(t[2])});
             }
         }
         if (inside < 0 && !model.stand_in.empty()) {
@@ -1045,6 +1102,46 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     log << std::format("{} quest object look(s) named, {} exported for no town has them\n", wanted_looks.size(),
                        quest_models);
 
+    // The outside floors kept back, against every building's rooms.
+    {
+        std::vector<const std::array<Vec3, 3>*> all;
+        for (const auto& area_rooms : rooms) {
+            for (const auto& t : area_rooms) all.push_back(&t);
+        }
+        constexpr double cell = 16;  // m
+        std::unordered_map<int64_t, std::vector<size_t>> grid;
+        const auto key = [](int64_t i, int64_t j) { return (i << 32) ^ (j & 0xffffffff); };
+        const auto span = [&](const std::array<Vec3, 3>& t, auto&& visit) {
+            const double lo_x = std::min({t[0].x, t[1].x, t[2].x}), hi_x = std::max({t[0].x, t[1].x, t[2].x});
+            const double lo_z = std::min({t[0].z, t[1].z, t[2].z}), hi_z = std::max({t[0].z, t[1].z, t[2].z});
+            for (int64_t i = int64_t(std::floor(lo_x / cell)); i <= int64_t(std::floor(hi_x / cell)); ++i) {
+                for (int64_t j = int64_t(std::floor(lo_z / cell)); j <= int64_t(std::floor(hi_z / cell)); ++j) {
+                    visit(i, j);
+                }
+            }
+        };
+        for (size_t k = 0; k < all.size(); ++k) {
+            span(*all[k], [&](int64_t i, int64_t j) { grid[key(i, j)].push_back(k); });
+        }
+        std::vector<size_t> seen;
+        std::vector<std::array<Vec3, 3>> near;
+        for (const auto& t : outside_floors) {
+            seen.clear();
+            span(t, [&](int64_t i, int64_t j) {
+                if (const auto found = grid.find(key(i, j)); found != grid.end()) {
+                    seen.insert(seen.end(), found->second.begin(), found->second.end());
+                }
+            });
+            std::sort(seen.begin(), seen.end());
+            seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
+            near.clear();
+            for (const size_t k : seen) near.push_back(*all[k]);
+            for (const auto& piece : outside_floor_left(t, near, &over_rooms)) {
+                collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
+            }
+        }
+    }
+
     const std::filesystem::path objects_path = city.bake.string() + ".objects.json";
     std::ofstream(objects_path, std::ios::binary) << objects.str();
     core::save_map_collision(collision, core::map_collision_path(city.bake));
@@ -1068,9 +1165,10 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         core::save_terrain_hole_patches(patches, city.bake.string() + ".holes");
     }
     log << std::format("placed {} objects ({} inside buildings, {} doors, {} models, {} colliding as drawn) in {} "
-                       "town(s) in {}; {} collision triangles; {} lifts; terrain holes over the rooms{}\n",
+                       "town(s) in {}; {} collision triangles (outside floor left out: {} buried, {} pieces over "
+                       "rooms); {} lifts; terrain holes over the rooms{}\n",
                        placed_count, furniture, doors, models.size(), stood_in, areas.size(), out_dir.string(),
-                       collision.triangles.size(), lifts.size(),
+                       collision.triangles.size(), buried_outside, over_rooms, lifts.size(),
                        holes_text.empty() ? std::string(": none") : holes_text);
     for (const auto& [why, count] : skipped) {
         log << std::format("  not placed: {} ({})\n", why, count);
@@ -1088,6 +1186,78 @@ void export_hub_people(TreLibrary& library, const CityExport& city, std::ostream
     if (!city.hub.empty()) {
         export_people(library, city, std::filesystem::path(city.bake.string() + "_city"), log, bandit_clips);
     }
+}
+
+std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& whole,
+                                                    const std::vector<std::array<Vec3, 3>>& rooms, size_t* dropped) {
+    constexpr double under = 0.25;  // m a room's floor lies under the outside floor to count...
+    constexpr double headroom = 2.0;  // ...and less than this (under it, room to walk: a filler, harmless)
+    constexpr double piece = 0.5;   // m: the longest side a triangle is split down to
+    struct Room {
+        const std::array<Vec3, 3>* t;
+        double lo_x, hi_x, lo_y, hi_y, lo_z, hi_z;
+    };
+    std::vector<Room> near;
+    for (const auto& t : rooms) {
+        near.push_back({&t, std::min({t[0].x, t[1].x, t[2].x}), std::max({t[0].x, t[1].x, t[2].x}),
+                        std::min({t[0].y, t[1].y, t[2].y}), std::max({t[0].y, t[1].y, t[2].y}),
+                        std::min({t[0].z, t[1].z, t[2].z}),
+                        std::max({t[0].z, t[1].z, t[2].z})});
+    }
+    const auto side = [](double ax, double az, double bx, double bz, double px, double pz) {
+        return (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+    };
+    // Whether all of t stays; what stays of it goes into `kept` (t itself,
+    // not its pieces, when none of them goes).
+    std::vector<std::array<Vec3, 3>> kept;
+    std::function<bool(const std::array<Vec3, 3>&)> keep = [&](const std::array<Vec3, 3>& t) -> bool {
+        const double lo_x = std::min({t[0].x, t[1].x, t[2].x}), hi_x = std::max({t[0].x, t[1].x, t[2].x});
+        const double lo_z = std::min({t[0].z, t[1].z, t[2].z}), hi_z = std::max({t[0].z, t[1].z, t[2].z});
+        const double lo_y = std::min({t[0].y, t[1].y, t[2].y}), hi_y = std::max({t[0].y, t[1].y, t[2].y});
+        const bool any = std::any_of(near.begin(), near.end(), [&](const Room& r) {
+            return r.hi_x >= lo_x && r.lo_x <= hi_x && r.hi_z >= lo_z && r.lo_z <= hi_z && r.lo_y < hi_y - under &&
+                   r.hi_y > lo_y - headroom;
+        });
+        if (!any) {
+            kept.push_back(t);
+            return true;
+        }
+        const auto flat = [](Vec3 a, Vec3 b) { return std::hypot(double(a.x - b.x), double(a.z - b.z)); };
+        if (std::max({flat(t[0], t[1]), flat(t[1], t[2]), flat(t[2], t[0])}) > piece) {
+            const Vec3 ab = (t[0] + t[1]) * 0.5f, bc = (t[1] + t[2]) * 0.5f, ca = (t[2] + t[0]) * 0.5f;
+            const size_t from = kept.size();
+            bool all = true;
+            for (const std::array<Vec3, 3>& part : {std::array<Vec3, 3>{t[0], ab, ca}, std::array<Vec3, 3>{ab, t[1], bc},
+                                                    std::array<Vec3, 3>{ca, bc, t[2]}, std::array<Vec3, 3>{ab, bc, ca}}) {
+                all = keep(part) && all;
+            }
+            if (all) {
+                kept.resize(from);
+                kept.push_back(t);
+            }
+            return all;
+        }
+        const double cx = (t[0].x + t[1].x + t[2].x) / 3, cy = (t[0].y + t[1].y + t[2].y) / 3,
+                     cz = (t[0].z + t[1].z + t[2].z) / 3;
+        const bool over = std::any_of(near.begin(), near.end(), [&](const Room& r) {
+            if (cx < r.lo_x || cx > r.hi_x || cz < r.lo_z || cz > r.hi_z) return false;
+            const auto& q = *r.t;
+            const double a = side(q[0].x, q[0].z, q[1].x, q[1].z, cx, cz);
+            const double b = side(q[1].x, q[1].z, q[2].x, q[2].z, cx, cz);
+            const double c = side(q[2].x, q[2].z, q[0].x, q[0].z, cx, cz);
+            if (!((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))) return false;
+            const double h = plane_height(q, cx, cz);
+            return h < cy - under && h > cy - headroom;
+        });
+        if (over) {
+            if (dropped) ++*dropped;
+            return false;
+        }
+        kept.push_back(t);
+        return true;
+    };
+    keep(whole);
+    return kept;
 }
 
 core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& walked,

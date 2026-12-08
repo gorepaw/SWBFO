@@ -84,6 +84,11 @@ struct CityExport {
 //   on that bake loads): each model's collision extent (its collision mesh,
 //   boxes and cylinders) and its floors, with walls where floors can't be
 //   left. A building's: its outside's extent, and every cell's floor.
+//   Outside floors (a building's cell 0's, a model's) are left out where
+//   Galaxies wouldn't meet them inside: buried and too steep to stand on (a
+//   cave's skirt under its hillside), and over a building's room lower than
+//   them (outside_floor_left). A model with no collision extent stands in
+//   as drawn, but for a level patch at its foot (ground).
 // - <bake>.holes: where its rooms are (every cell's floor but the
 //   outside's), the terrain taken away or hidden (core::TerrainHoles,
 //   room_terrain_holes), as in Galaxies a room has no terrain in it.
@@ -121,5 +126,17 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                                       double keep_deeper = 0,
                                       const std::vector<std::array<Vec3, 3>>& outside_walked = {},
                                       const std::vector<std::array<Vec3, 3>>& outside_drawn = {});
+
+// What stays of an outside floor's triangle (game space) over rooms' floors
+// (any building's): Galaxies collides an outside floor only with characters
+// outside, so close over a room's floor (0.25 to 2 m over it: the top of
+// a stairwell) it would cap the room in ours. With room to walk under it,
+// it stays (where a building's cells' floors stop short of a doorway it was
+// what was walked on). All of it, if no room lies close under it; else what
+// isn't, as pieces (their sides down to 0.5 m). `dropped`, if given, counts
+// the pieces left out.
+std::vector<std::array<Vec3, 3>> outside_floor_left(const std::array<Vec3, 3>& whole,
+                                                    const std::vector<std::array<Vec3, 3>>& rooms,
+                                                    size_t* dropped = nullptr);
 
 } // namespace swbfo::swg

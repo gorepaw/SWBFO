@@ -1,16 +1,21 @@
 // Checks that a player can walk to everyone a galaxy's hubs place: each
 // standing [npc] and each mission terminal, from where players come into its
 // town (its travel point, else its center), over the planet's walkable ground
-// (the grid bots and the hubs' crowds walk on). One that can't be reached (stood in a walled yard, inside a solid model) is
+// (the grid bots and the hubs' crowds walk on, sized for a player: a body's
+// radius from walls, no more; bots keep 0.15 m farther, which shut Watto's
+// narrow shop door). One that can't be reached (stood in a walled yard, inside a solid model) is
 // reported with how close a player gets. A terminal passes if a player can
 // stand where it's used from (its radius + 1.5 m, as the server allows). Look
 // before moving anyone: people in a building's rooms can read as shut in
 // behind its doors.
 //
 //   swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]
+//                   [--clearance <m>]
 //
 // Defaults: game/hubs/galaxy.ini, every planet and town, 1.2 m (beside them:
-// farther, and the nearest a player gets may be the far side of a wall). Needs the planets' terrain bakes (game/imported_assets).
+// farther, and the nearest a player gets may be the far side of a wall),
+// clearance 0 (meters kept from walls beyond a body's radius: 0.15 checks
+// what bots and crowds get to). Needs the planets' terrain bakes (game/imported_assets).
 //
 // --map <x> <z> <r> draws, instead, the ground r m around Galaxies x z, a
 // character a meter: '.' reached from where players come into the town, 'x'
@@ -52,7 +57,7 @@ namespace core = swbfo::core;
 
 int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
-                 "                       [--map <x> <z> <r>] [--quests]\n";
+                 "                       [--clearance <m>] [--map <x> <z> <r>] [--quests]\n";
     return 2;
 }
 
@@ -101,6 +106,7 @@ int main(int argc, char** argv) {
     std::string galaxy_path = "game/hubs/galaxy.ini";
     std::string only, only_town;
     double reach = 1.2;
+    double clearance = 0;  // m kept from walls beyond a body's radius (NavGrid::Settings)
     bool map = false;
     bool quests = false;
     double map_x = 0, map_z = 0, map_r = 0;
@@ -119,6 +125,8 @@ int main(int argc, char** argv) {
             map_r = std::atof(argv[++i]);
         } else if (arg == "--reach" && i + 1 < argc) {
             reach = std::atof(argv[++i]);
+        } else if (arg == "--clearance" && i + 1 < argc) {
+            clearance = std::atof(argv[++i]);
         } else if (arg == "--quests") {
             quests = true;
         } else {
@@ -138,6 +146,7 @@ int main(int argc, char** argv) {
             field.name = hub.name + " audit";
             core::NavGrid::Settings settings;
             settings.max_expansions = 2'000'000;
+            settings.clearance = clearance;
             const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
 
             // The nearest town (from where players come into it, or, if that's
@@ -173,7 +182,7 @@ int main(int argc, char** argv) {
                 const core::HubTown* town = start_for({map_x, 0, map_z});
                 if (!town) continue;
                 const core::Vec3 from = arrival(*town);
-                const core::NavGrid local(*world, field);
+                const core::NavGrid local(*world, field, core::MoveParams{}, settings);
                 std::vector<std::pair<char, const core::HubPerson*>> marks;
                 for (const core::HubPerson& p : hub.people) {
                     if (std::abs(p.position.x - map_x) <= map_r && std::abs(p.position.z - map_z) <= map_r) {
