@@ -239,7 +239,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
 
     if (req.action == net::GatherRequest::extract_terrain) {
         if (client.extract_started >= 0.0) return;  // already at it
-        if (world_.near_structure(client.state.position, 40.0)) {
+        if (world_.near_structure(client.state.position, extract_structure_clearance)) {
             notify(client.entity, "Cannot extract resources inside a city or near buildings.");
             return;
         }
@@ -248,13 +248,7 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         if (client.has_extracted) {
             const Vec3 d = client.state.position - client.last_extract_site;
             const double apart = std::hypot(d.x, d.z);
-            // (A Surveyor's Close Spacing: 10 m.)
-            // (A Forager's Quick Hands, for flora: 10 m too.)
-            const bool close = config_.professions != nullptr &&
-                               (cat == ResourceCategory::flora
-                                    ? has_grant(*config_.professions, client.professions, "foraging", "quick_hands")
-                                    : has_grant(*config_.professions, client.professions, "surveying", "close_spacing"));
-            const double spacing = close ? std::min(10.0, config_.extract_spacing) : config_.extract_spacing;
+            const double spacing = extract_spacing_for(client, cat);
             if (apart < spacing) {
                 notify(client.entity, std::format("This ground is worked out: move {} m from where you last extracted.",
                                                   int(std::ceil(spacing - apart))));
@@ -560,6 +554,15 @@ double GameServer::extract_time_for(const Client& client) const {
                        has_grant(*config_.professions, client.professions, flora ? "foraging" : "surveying",
                                  flora ? "quick_hands" : "quick_extraction");
     return quick ? std::min(4.0, config_.extract_time) : config_.extract_time;
+}
+
+double GameServer::extract_spacing_for(const Client& client, ResourceCategory cat) const {
+    // (A Surveyor's Close Spacing: 10 m. A Forager's Quick Hands, for flora: 10 m too.)
+    const bool close = config_.professions != nullptr &&
+                       (cat == ResourceCategory::flora
+                            ? has_grant(*config_.professions, client.professions, "foraging", "quick_hands")
+                            : has_grant(*config_.professions, client.professions, "surveying", "close_spacing"));
+    return close ? std::min(10.0, config_.extract_spacing) : config_.extract_spacing;
 }
 
 void GameServer::handle_craft_request(Client& client, const net::CraftRequest& req) {

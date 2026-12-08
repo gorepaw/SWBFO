@@ -345,6 +345,11 @@ godot::Dictionary SwbfoClient::get_player_status() const {
         out["switching_loadout"] = int64_t(status.switching_loadout);
         out["switch_progress"] = double(status.switch_progress);
         out["extract_progress"] = double(status.extract_progress);
+        // The ground the last extraction worked out: its site and how far off the next must be (m; 0: none yet).
+        out["extract_site_x"] = double(status.extract_site_x);
+        out["extract_site_z"] = double(status.extract_site_z);
+        out["extract_spacing"] = double(status.extract_spacing);
+        out["forage_spacing"] = double(status.forage_spacing);
         out["combat_level"] = int64_t(status.combat_level);
         out["inventory_rev"] = int64_t(status.inventory_rev);
         out["tactical_next"] = int64_t(status.tactical_next);
@@ -1200,6 +1205,16 @@ godot::Dictionary SwbfoClient::scan_terrain(const godot::String& category, doubl
     std::vector<const core::ResourceDef*> candidates;
     for (const core::ResourceDef& r : client()->planet_resources()) candidates.push_back(&r);
     return scan_to_dict(core::scan_resources(candidates, *cat, x, z, radius, int(grid_n)));
+}
+
+godot::PackedByteArray SwbfoClient::no_extract_grid(double min_x, double min_z, double step, int64_t n) const {
+    godot::PackedByteArray out;
+    if (!world() || n <= 0 || n > 256) return out;
+    const std::vector<uint8_t> near =
+        world()->near_structure_grid(min_x, min_z, step, int(n), core::extract_structure_clearance);
+    out.resize(int64_t(near.size()));
+    std::copy(near.begin(), near.end(), out.ptrw());
+    return out;
 }
 
 int64_t SwbfoClient::get_structure_revision() const {
@@ -3120,6 +3135,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_resources_version"), &SwbfoClient::get_resources_version);
     ClassDB::bind_method(D_METHOD("scan_terrain", "category", "x", "z", "radius", "grid_n"), &SwbfoClient::scan_terrain,
                          DEFVAL(60.0), DEFVAL(17));
+    ClassDB::bind_method(D_METHOD("no_extract_grid", "min_x", "min_z", "step", "n"), &SwbfoClient::no_extract_grid);
     ClassDB::bind_method(D_METHOD("get_decor_revision"), &SwbfoClient::get_decor_revision);
     ClassDB::bind_method(D_METHOD("decor_point", "structure", "at"), &SwbfoClient::decor_point);
     ClassDB::bind_method(D_METHOD("decor_edit", "structure", "action", "id", "local", "yaw", "pitch", "roll"),

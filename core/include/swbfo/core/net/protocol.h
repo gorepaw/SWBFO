@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 107;
+inline constexpr uint16_t protocol_version = 108;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -285,6 +285,13 @@ struct PlayerStatus {
     float switch_progress = 0.0f;
     uint8_t combat_level = 1;        // the average of the levels of the carried weapon's and the worn armor's professions
     float extract_progress = -1.0f;  // an extraction under way: how far along it is (0..1); else -1
+    // The ground the last extraction worked out (server_crafting.cpp): where
+    // it finished (x, z) and how far from there the next must be (m), for
+    // flora and for the rest; 0: none yet. The Multi-Scanner's grid shades by it.
+    float extract_site_x = 0.0f;
+    float extract_site_z = 0.0f;
+    float extract_spacing = 0.0f;
+    float forage_spacing = 0.0f;
     uint32_t inventory_rev = 0;
     // The open world: whole seconds until the tactical slot's next charge
     // comes back (one each tactical_recharge_seconds), 0 when it's full or

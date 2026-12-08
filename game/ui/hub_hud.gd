@@ -366,6 +366,10 @@ func _paint_scanner() -> void:
 		var track := Rect2(Vector2(box.position.x + 12 * u, box.position.y + 60 * u), Vector2(box.size.x - 24 * u, 4 * u))
 		draw_rect(track, Color(0.12, 0.16, 0.2, 0.85))
 		draw_rect(Rect2(track.position, Vector2(track.size.x * extracting, track.size.y)), ACCENT)
+	elif bool(scanner.get("near_buildings", false)):
+		hint = "Too near buildings to extract  [Wheel] Mode  [G] Off"
+	elif int(scanner.get("worked_out_m", 0)) > 0:
+		hint = "Ground worked out: move %d m  [Wheel] Mode  [G] Off" % int(scanner.get("worked_out_m", 0))
 	elif cd > 0.05:
 		hint = "[E] Extract  [Wheel] Mode  [G] Off"
 	text("gamefont_tiny", hint, Vector2(box.get_center().x, box.position.y + 42 * u), "Center", DIM)

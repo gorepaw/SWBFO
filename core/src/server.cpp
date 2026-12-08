@@ -2118,6 +2118,12 @@ void GameServer::step() {
             client.extract_started >= 0.0 && extract_time_for(client) > 0.0
                 ? float(std::clamp((now_ - client.extract_started) / extract_time_for(client), 0.0, 1.0))
                 : -1.0f;
+        client.status.extract_site_x = float(client.last_extract_site.x);
+        client.status.extract_site_z = float(client.last_extract_site.z);
+        client.status.extract_spacing =
+            client.has_extracted ? float(extract_spacing_for(client, ResourceCategory::mineral)) : 0.0f;
+        client.status.forage_spacing =
+            client.has_extracted ? float(extract_spacing_for(client, ResourceCategory::flora)) : 0.0f;
         const uint8_t new_combat_level = uint8_t(std::clamp(combat_level_of(client), 1, 100));
         if (new_combat_level != client.status.combat_level) {
             client.status.combat_level = new_combat_level;

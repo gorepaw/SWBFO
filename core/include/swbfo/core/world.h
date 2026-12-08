@@ -216,6 +216,11 @@ public:
     bool inside_solid(Vec3 point, double reach) const;
     // True if `point` lies within `radius` (XZ) of any placed building or city structure solid.
     bool near_structure(Vec3 point, double radius) const;
+    // near_structure over a grid at once: for each of n x n points, `step`
+    // apart from (min_x, min_z), row by row (z, then x), 1 if it's within
+    // `radius` of a structure. What's there is gathered once for the lot
+    // (the Multi-Scanner's grid asks of 289 points a few times a second).
+    std::vector<uint8_t> near_structure_grid(double min_x, double min_z, double step, int n, double radius) const;
 
     // Destructible `index` destroyed (its triangles gone, its wreck's
     // there) or standing (as at first). The server sets this from its match
@@ -297,6 +302,10 @@ private:
         const double ground = terrain_.height_at(t.x, t.z);
         return {ground - 0.5, ground + t.top_over};
     }
+
+    // Whether a map solid counts as a structure for near_structure: tall, or
+    // a floor raised off the terrain, and stopping characters.
+    bool structure_solid(const Solid& s) const;
 
     // Calls visit(solid) for the solids in grid cells overlapping the XZ box
     // (a solid in several cells comes up once per cell).

@@ -1384,6 +1384,10 @@ struct Encoder {
         out.put(m.you.switch_progress);
         out.put(m.you.combat_level);
         out.put(m.you.extract_progress);
+        out.put(m.you.extract_site_x);
+        out.put(m.you.extract_site_z);
+        out.put(m.you.extract_spacing);
+        out.put(m.you.forage_spacing);
         out.put(m.you.inventory_rev);
         out.put(m.you.tactical_next);
         out.put(m.you.target);
@@ -2602,6 +2606,10 @@ Message decode(std::span<const uint8_t> packet) {
         m.you.switch_progress = in.get<float>();
         m.you.combat_level = in.get<uint8_t>();
         m.you.extract_progress = in.get<float>();
+        m.you.extract_site_x = in.get<float>();
+        m.you.extract_site_z = in.get<float>();
+        m.you.extract_spacing = in.get<float>();
+        m.you.forage_spacing = in.get<float>();
         m.you.inventory_rev = in.get<uint32_t>();
         m.you.tactical_next = in.get<uint8_t>();
         m.you.target = in.get<uint32_t>();

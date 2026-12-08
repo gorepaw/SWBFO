@@ -13,16 +13,12 @@ const MODE_LABELS := {
 	"water": "Water",
 	"energy": "Energy",
 }
-const MODE_COLORS := {
-	"mineral": Color(0.3, 0.85, 1.0, 0.85),
-	"chemical": Color(0.75, 0.4, 1.0, 0.85),
-	"gas": Color(0.95, 0.78, 0.25, 0.85),
-	"flora": Color(0.35, 0.95, 0.5, 0.85),
-	"water": Color(0.25, 0.6, 1.0, 0.85),
-	"energy": Color(1.0, 0.5, 0.2, 0.85),
-}
 const SCAN_RADIUS := 48.0
 const GRID_N := 17
+# The grid's shading by worked-out ground (ground_color).
+const FRESH_COLOR := Color(0.3, 1.0, 0.4)
+const TIRED_COLOR := Color(1.0, 0.85, 0.2)
+const SPENT_COLOR := Color(1.0, 0.25, 0.15)
 
 var active := false
 var mode_index := 0
@@ -36,6 +32,13 @@ var _rescan_timer := 0.0
 var _last_pos := Vector3(1e9, 0, 1e9)
 var _last_mode := ""
 var _spawns: Array = []  # the mode's (spawns_of), at the last scan
+# The ground the last extraction worked out (the server's player status):
+# where, and how far from there the next must be for this mode (0: none).
+var _site := Vector2.ZERO
+var _spacing := 0.0
+# The grid's points too near buildings to extract (client.no_extract_grid,
+# row by row as the scan's grid): 1 where so. Empty: none known.
+var _blocked := PackedByteArray()
 
 
 func _init() -> void:
@@ -80,17 +83,26 @@ func cycle(step: int) -> void:
 # The planet's resources (docs/HOUSING.md, Part 3: its spawns, as the
 # server tells of them) scanned where you stand, and those of the mode listed
 # best first. (`_store`: no longer read; the planet's are the client's.)
-func update_scanner(client: Object, _store: Object, player_pos: Vector3, delta: float) -> Dictionary:
+# `status`: the player status (get_player_status), for the worked-out ground.
+func update_scanner(client: Object, _store: Object, player_pos: Vector3, delta: float,
+		status: Dictionary = {}) -> Dictionary:
 	extract_cooldown = maxf(0.0, extract_cooldown - delta)
 	if not active or client == null:
 		return {}
 	_rescan_timer -= delta
 	var mode := current_mode()
+	_site = Vector2(float(status.get("extract_site_x", 0.0)), float(status.get("extract_site_z", 0.0)))
+	_spacing = float(status.get("forage_spacing" if mode == "flora" else "extract_spacing", 0.0))
 	if _rescan_timer <= 0.0 or mode != _last_mode or player_pos.distance_to(_last_pos) > 3.0:
 		_rescan_timer = 0.35
 		_last_pos = player_pos
 		_last_mode = mode
 		last_scan = client.scan_terrain(mode, player_pos.x, player_pos.z, SCAN_RADIUS, GRID_N)
+		_blocked = PackedByteArray()
+		var step := float(last_scan.get("step", 0.0))
+		var gn := int(last_scan.get("grid_n", 0))
+		if step > 0.0 and gn > 1 and client.has_method("no_extract_grid"):
+			_blocked = client.no_extract_grid(player_pos.x - SCAN_RADIUS, player_pos.z - SCAN_RADIUS, step, gn)
 		_spawns = spawns_of(client, mode)
 		_rebuild_mesh(client, player_pos, last_scan, mode)
 	if last_scan.is_empty():
@@ -98,6 +110,8 @@ func update_scanner(client: Object, _store: Object, player_pos: Vector3, delta: 
 	var peak := Vector2(float(last_scan.get("peak_x", player_pos.x)), float(last_scan.get("peak_z", player_pos.z)))
 	var dist := Vector2(player_pos.x, player_pos.z).distance_to(peak)
 	var conc := float(last_scan.get("concentration", 0.0))
+	var scan_n := int(last_scan.get("grid_n", 0))
+	var mid := scan_n >> 1
 	return {
 		"mode": mode,
 		"mode_label": current_mode_label(),
@@ -107,7 +121,37 @@ func update_scanner(client: Object, _store: Object, player_pos: Vector3, delta: 
 		"peak_distance": roundi(dist),
 		"cooldown": extract_cooldown,
 		"spawns": _spawns,
+		# Metres still to go before this spot can be extracted again; 0: it can.
+		"worked_out_m": worked_out_meters(Vector2(player_pos.x, player_pos.z)),
+		# Too near buildings to extract here (the grid's middle: where you stood at the scan).
+		"near_buildings": _blocked_at(mid, mid, scan_n),
 	}
+
+
+func _blocked_at(gx: int, gz: int, n: int) -> bool:
+	var idx := gz * n + gx
+	return idx >= 0 and idx < _blocked.size() and _blocked[idx] != 0
+
+
+# How far still to go from `at` before the ground is fresh (m; 0: it is).
+func worked_out_meters(at: Vector2) -> int:
+	if _spacing <= 0.0:
+		return 0
+	var apart := at.distance_to(_site)
+	return 0 if apart >= _spacing else maxi(1, ceili(_spacing - apart))
+
+
+# How spent the ground at `at` is, as the grid shows it: green where it can be
+# extracted, through yellow, to red at the last site. The server's rule is a
+# hard edge at the spacing; the grid eases toward it so it reads at a glance.
+# (Ground too near buildings is red too: _rebuild_mesh.)
+func ground_color(at: Vector2) -> Color:
+	if _spacing <= 0.0:
+		return FRESH_COLOR
+	var t := clampf(at.distance_to(_site) / _spacing, 0.0, 1.0)
+	if t < 0.5:
+		return SPENT_COLOR.lerp(TIRED_COLOR, t / 0.5)
+	return TIRED_COLOR.lerp(FRESH_COLOR, (t - 0.5) / 0.5)
 
 
 # The planet's resources of a mode, best quality first.
@@ -121,44 +165,60 @@ static func spawns_of(client: Object, mode: String) -> Array:
 	return out
 
 
-func _rebuild_mesh(client: Object, origin: Vector3, scan: Dictionary, mode: String) -> void:
+func _rebuild_mesh(client: Object, origin: Vector3, scan: Dictionary, _mode: String) -> void:
 	_mesh.clear_surfaces()
 	var grid: PackedFloat32Array = scan.get("grid", PackedFloat32Array())
 	var n := int(scan.get("grid_n", 0))
 	var step := float(scan.get("step", 0.0))
 	if n < 2 or grid.size() < n * n or step <= 0.0:
 		return
-	var base_col: Color = MODE_COLORS.get(mode, Color(0.3, 0.85, 1.0, 0.85))
 	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	var min_x := origin.x - SCAN_RADIUS
 	var min_z := origin.z - SCAN_RADIUS
-	# Holographic contour grid draped over terrain heights
+	# Each point once: where it lies on the ground, and its colour: how spent
+	# the ground is there (ground_color), as bright as the concentration.
+	var points := PackedVector3Array()
+	var colors := PackedColorArray()
+	points.resize(n * n)
+	colors.resize(n * n)
 	for gz in n:
 		for gx in n:
 			var idx := gz * n + gx
-			var c := float(grid[idx])
 			var wx := min_x + gx * step
 			var wz := min_z + gz * step
-			var wy: float = client.get_ground_height(wx, wz, origin.y + 8.0) + 0.28
-			var col := Color(base_col.r, base_col.g, base_col.b, clampf(0.18 + c * 0.72, 0.12, 0.9))
+			points[idx] = Vector3(wx, client.get_ground_height(wx, wz, origin.y + 8.0) + 0.28, wz)
+			var col := SPENT_COLOR if _blocked_at(gx, gz, n) else ground_color(Vector2(wx, wz))
+			col.a = clampf(0.18 + float(grid[idx]) * 0.72, 0.12, 0.9)
+			colors[idx] = col
+	# Holographic contour grid draped over terrain heights, its colours
+	# blended along each line.
+	for gz in n:
+		for gx in n:
+			var idx := gz * n + gx
 			if gx + 1 < n:
-				var nx := min_x + (gx + 1) * step
-				var ny: float = client.get_ground_height(nx, wz, origin.y + 8.0) + 0.28
-				_mesh.surface_set_color(col)
-				_mesh.surface_add_vertex(Vector3(wx, wy, wz))
-				_mesh.surface_add_vertex(Vector3(nx, ny, wz))
+				_add_line(points[idx], colors[idx], points[idx + 1], colors[idx + 1])
 			if gz + 1 < n:
-				var nz := min_z + (gz + 1) * step
-				var ny2: float = client.get_ground_height(wx, nz, origin.y + 8.0) + 0.28
-				_mesh.surface_set_color(col)
-				_mesh.surface_add_vertex(Vector3(wx, wy, wz))
-				_mesh.surface_add_vertex(Vector3(wx, ny2, nz))
+				_add_line(points[idx], colors[idx], points[idx + n], colors[idx + n])
 			# Vertical concentration ping on rich cells
+			var c := float(grid[idx])
 			if c >= 0.55:
 				var h := (c - 0.50) * 4.2
-				_mesh.surface_set_color(Color(1.0, 0.95, 0.5, 0.85))
-				_mesh.surface_add_vertex(Vector3(wx, wy, wz))
-				_mesh.surface_add_vertex(Vector3(wx, wy + h, wz))
+				var ping := Color(1.0, 0.95, 0.5, 0.85)
+				_add_line(points[idx], ping, points[idx] + Vector3(0, h, 0), ping)
+
+	# The worked-out ground's edge, where it turns fresh: a ring on the ground.
+	if _spacing > 0.0 and Vector2(origin.x, origin.z).distance_to(_site) < SCAN_RADIUS + _spacing:
+		var ring := Color(FRESH_COLOR.r, FRESH_COLOR.g, FRESH_COLOR.b, 0.75)
+		var segs := 48
+		var prev := Vector3.ZERO
+		for i in segs + 1:
+			var a := TAU * float(i) / float(segs)
+			var rx := _site.x + cos(a) * _spacing
+			var rz := _site.y + sin(a) * _spacing
+			var p := Vector3(rx, client.get_ground_height(rx, rz, origin.y + 8.0) + 0.32, rz)
+			if i > 0:
+				_add_line(prev, ring, p, ring)
+			prev = p
 
 	# Directional ping ray from player toward the resource peak
 	var px := float(scan.get("peak_x", origin.x))
@@ -169,7 +229,12 @@ func _rebuild_mesh(client: Object, origin: Vector3, scan: Dictionary, mode: Stri
 		var start_p := Vector3(origin.x + dn.x * 1.5, origin.y + 0.55, origin.z + dn.y * 1.5)
 		var end_p := Vector3(origin.x + dn.x * minf(12.0, dir.length()), origin.y + 0.55,
 				origin.z + dn.y * minf(12.0, dir.length()))
-		_mesh.surface_set_color(Color(1.0, 0.9, 0.3, 0.95))
-		_mesh.surface_add_vertex(start_p)
-		_mesh.surface_add_vertex(end_p)
+		_add_line(start_p, Color(1.0, 0.9, 0.3, 0.95), end_p, Color(1.0, 0.9, 0.3, 0.95))
 	_mesh.surface_end()
+
+
+func _add_line(a: Vector3, col_a: Color, b: Vector3, col_b: Color) -> void:
+	_mesh.surface_set_color(col_a)
+	_mesh.surface_add_vertex(a)
+	_mesh.surface_set_color(col_b)
+	_mesh.surface_add_vertex(b)

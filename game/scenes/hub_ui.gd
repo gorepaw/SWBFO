@@ -2806,7 +2806,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	}
 	if _scanner != null and _hub_hud != null:
 		if in_hub and _scanner.active:
-			var scan: Dictionary = _scanner.update_scanner(client, _crafting_store, client.get_presented()["position"], delta)
+			var scan: Dictionary = _scanner.update_scanner(client, _crafting_store, client.get_presented()["position"], delta, status)
 			if not scan.is_empty():
 				scan["extract_progress"] = float(status.get("extract_progress", -1.0))
 			_hub_hud.scanner = scan

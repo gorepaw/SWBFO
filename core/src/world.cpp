@@ -1294,6 +1294,78 @@ Vec3 World::push_out(Vec3 from, Vec3 position, double radius, double height, dou
     return position;
 }
 
+bool World::structure_solid(const Solid& s) const {
+    if (!(s.blocks & blocks_characters)) {
+        return false;
+    }
+    const double cx = (s.a.x + s.b.x + s.c.x) / 3.0;
+    const double cz = (s.a.z + s.b.z + s.c.z) / 3.0;
+    return (s.max_y - s.min_y > 3.5) || (s.floor && s.max_y > terrain_.height_at(cx, cz) + 0.5);
+}
+
+std::vector<uint8_t> World::near_structure_grid(double min_x, double min_z, double step, int n,
+                                                double radius) const {
+    std::vector<uint8_t> out(size_t(std::max(0, n)) * size_t(std::max(0, n)), 0);
+    if (n <= 0 || step <= 0 || radius <= 0) {
+        return out;
+    }
+    const double max_x = min_x + step * (n - 1), max_z = min_z + step * (n - 1);
+    // Every point within `radius` of the box, marked. (All marked: no more to ask.)
+    const double r2 = radius * radius;
+    size_t unmarked = out.size();
+    const auto mark = [&](double b_min_x, double b_max_x, double b_min_z, double b_max_z) {
+        if (unmarked == 0) return;
+        const int x0 = std::max(0, int(std::ceil((b_min_x - radius - min_x) / step)));
+        const int x1 = std::min(n - 1, int(std::floor((b_max_x + radius - min_x) / step)));
+        const int z0 = std::max(0, int(std::ceil((b_min_z - radius - min_z) / step)));
+        const int z1 = std::min(n - 1, int(std::floor((b_max_z + radius - min_z) / step)));
+        for (int gz = z0; gz <= z1; ++gz) {
+            const double pz = min_z + gz * step;
+            const double dz = pz < b_min_z ? b_min_z - pz : (pz > b_max_z ? pz - b_max_z : 0.0);
+            for (int gx = x0; gx <= x1; ++gx) {
+                uint8_t& cell = out[size_t(gz) * size_t(n) + size_t(gx)];
+                if (cell) {
+                    continue;
+                }
+                const double px = min_x + gx * step;
+                const double dx = px < b_min_x ? b_min_x - px : (px > b_max_x ? px - b_max_x : 0.0);
+                if (dx * dx + dz * dz <= r2) {
+                    cell = 1;
+                    --unmarked;
+                }
+            }
+        }
+    };
+    const double lo_x = min_x - radius, hi_x = max_x + radius, lo_z = min_z - radius, hi_z = max_z + radius;
+    // The same as near_structure counts: player structures' boxes, buildings,
+    // and a map's structure solids.
+    if (const StructureLayer* layer = structures_.load(std::memory_order_acquire); layer && !layer->box_cells.empty()) {
+        std::vector<bool> seen(layer->structures.size(), false);
+        StructureLayer::each_cell(lo_x, hi_x, lo_z, hi_z, [&](int64_t k) {
+            const auto it = layer->box_cells.find(k);
+            if (it == layer->box_cells.end()) return;
+            for (const uint32_t i : it->second) {
+                if (seen[i]) continue;
+                seen[i] = true;
+                const StructureCollision& s = layer->structures[i];
+                mark(s.min_x, s.max_x, s.min_z, s.max_z);
+            }
+        });
+    }
+    for (const Building& b : buildings_) {
+        if (b.max_x >= lo_x && b.min_x <= hi_x && b.max_z >= lo_z && b.min_z <= hi_z) {
+            mark(b.min_x, b.max_x, b.min_z, b.max_z);
+        }
+    }
+    if (unmarked == 0) return out;
+    for_solids(lo_x, hi_x, lo_z, hi_z, [&](const Solid& s) {
+        if (unmarked != 0 && structure_solid(s)) {
+            mark(s.min_x, s.max_x, s.min_z, s.max_z);
+        }
+    });
+    return out;
+}
+
 bool World::near_structure(Vec3 point, double radius) const {
     if (radius <= 0) {
         return false;
@@ -1311,14 +1383,7 @@ bool World::near_structure(Vec3 point, double radius) const {
     }
     bool hit = false;
     for_solids(point.x - radius, point.x + radius, point.z - radius, point.z + radius, [&](const Solid& s) {
-        if (hit || !(s.blocks & blocks_characters)) {
-            return;
-        }
-        const double cx = (s.a.x + s.b.x + s.c.x) / 3.0;
-        const double cz = (s.a.z + s.b.z + s.c.z) / 3.0;
-        const bool is_structure = (s.max_y - s.min_y > 3.5) ||
-                                  (s.floor && s.max_y > terrain_.height_at(cx, cz) + 0.5);
-        if (!is_structure) {
+        if (hit || !structure_solid(s)) {
             return;
         }
         const double dx = point.x < s.min_x ? s.min_x - point.x : (point.x > s.max_x ? point.x - s.max_x : 0.0);

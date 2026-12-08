@@ -51,6 +51,11 @@ struct PlayerProfile {
 inline constexpr double chat_burst = 4;
 inline constexpr double chat_refill = 1.5;
 
+// No extracting resources within this many meters of a structure (a town's
+// buildings, a player's): World::near_structure. The Multi-Scanner's grid
+// shades the same ground.
+inline constexpr double extract_structure_clearance = 40.0;
+
 struct ServerConfig {
     double tick_rate = 30;
     Vec3 spawn;                  // game space; y comes from the ground
@@ -1187,6 +1192,9 @@ private:
     void finish_extraction(Client& client, ResourceCategory category);
     // How long an extraction takes this character (a Surveyor's Quick Extraction: 4 s).
     double extract_time_for(const Client& client) const;
+    // How far from the last extraction the next must be (a Surveyor's Close
+    // Spacing, a Forager's Quick Hands for flora: 10 m).
+    double extract_spacing_for(const Client& client, ResourceCategory category) const;
     void handle_craft_request(Client& client, const net::CraftRequest& request);
     // A craft worked out (docs/CRAFTING.md): what one craft of a schematic
     // makes from its materials at a mark and focus, with its crafter's level

@@ -283,6 +283,10 @@ public:
     int64_t get_resources_version() const;
     godot::Dictionary scan_terrain(const godot::String& category, double x, double z, double radius,
                                    int64_t grid_n) const;
+    // Where no resources can be extracted for buildings near (within
+    // extract_structure_clearance, as the server judges it): for each of
+    // n x n points, `step` apart from (min_x, min_z), row by row, 1 if so.
+    godot::PackedByteArray no_extract_grid(double min_x, double min_z, double step, int64_t n) const;
     // A game-space point in a structure: {local (its own space), cell (its
     // room's; -1 outside them), floor (the floor's height under it in its
     // own space, if cell isn't -1)}; {} if there's no such structure.

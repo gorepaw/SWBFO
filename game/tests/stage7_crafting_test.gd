@@ -125,6 +125,16 @@ func _process(delta: float) -> bool:
 					printerr("FAIL: expected city extraction block notice, got '%s'" % notice)
 					_cleanup(1)
 				return false
+			# The scanner's grid shows the same: too near buildings where she stands.
+			var p: Vector3 = client.get_presented()["position"]
+			var t0 := Time.get_ticks_usec()
+			var blocked: PackedByteArray = client.no_extract_grid(p.x - 48.0, p.z - 48.0, 6.0, 17)
+			var took := Time.get_ticks_usec() - t0
+			if blocked.size() != 17 * 17 or blocked[8 * 17 + 8] == 0:
+				printerr("FAIL: the scanner's no-extract grid doesn't block the city where she stands")
+				_cleanup(1)
+				return false
+			print("Stage 7: no-extract grid in Mos Eisley: %d of 289 points blocked, %d us" % [blocked.count(1), took])
 			_session.leave_session()
 			_session.queue_free()
 			_session = null
@@ -153,6 +163,16 @@ func _process(delta: float) -> bool:
 					_cleanup(1)
 				return false
 			var hub_ui: Node = _session.get("_hub_ui")
+			# Out in the desert the scanner's grid finds no buildings where she stands.
+			var p: Vector3 = client.get_presented()["position"]
+			var t0 := Time.get_ticks_usec()
+			var blocked: PackedByteArray = client.no_extract_grid(p.x - 48.0, p.z - 48.0, 6.0, 17)
+			var took := Time.get_ticks_usec() - t0
+			if blocked.size() != 17 * 17 or blocked[8 * 17 + 8] != 0:
+				printerr("FAIL: the scanner's no-extract grid blocks the open desert")
+				_cleanup(1)
+				return false
+			print("Stage 7: no-extract grid in the desert: %d of 289 points blocked, %d us" % [blocked.count(1), took])
 			assert(hub_ui.toggle_scanner(), "desert scanner did not turn on")
 			assert(hub_ui.extract_scanner(client), "desert scanner extract failed")
 			_next("extracted")

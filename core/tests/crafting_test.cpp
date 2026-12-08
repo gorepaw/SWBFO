@@ -890,6 +890,7 @@ void test_extraction_rules() {
     run(0.5);
     CHECK(client.status() == GameClient::Status::connected);
     CHECK(client.player_status().extract_progress < 0);
+    CHECK(client.player_status().extract_spacing == 0.0f);  // no ground worked out yet
 
     // Under way, it takes its time; then it pays.
     client.gather_extract(ResourceCategory::mineral);
@@ -899,6 +900,11 @@ void test_extraction_rules() {
     run(5.0);
     CHECK(total() > 0);
     CHECK(client.player_status().extract_progress < 0);
+    // The ground it worked out, for the scanner's grid: here, 25 m around (flora too).
+    CHECK(std::abs(client.player_status().extract_site_x - float(client.predicted().position.x)) < 0.5f);
+    CHECK(std::abs(client.player_status().extract_site_z - float(client.predicted().position.z)) < 0.5f);
+    CHECK(client.player_status().extract_spacing == 25.0f);
+    CHECK(client.player_status().forage_spacing == 25.0f);
 
     // The same ground gives no more.
     const int64_t first = total();
@@ -925,6 +931,23 @@ void test_extraction_rules() {
     world.add_building(pad, {.position = {0, 0, 0}});
     CHECK(world.near_structure({10, 0, 10}, 40.0));
     CHECK(!world.near_structure({100, 0, 100}, 40.0));
+    // The scanner's grid asks the same of many points at once, and hears the same.
+    {
+        constexpr int n = 17;
+        const double step = 6.0, min_x = -48.0, min_z = -30.0;
+        const std::vector<uint8_t> grid = world.near_structure_grid(min_x, min_z, step, n, extract_structure_clearance);
+        CHECK(grid.size() == size_t(n * n));
+        int differ = 0, near = 0;
+        for (int gz = 0; gz < n; ++gz) {
+            for (int gx = 0; gx < n; ++gx) {
+                const bool one = world.near_structure({min_x + gx * step, 0, min_z + gz * step}, extract_structure_clearance);
+                differ += one != (grid[size_t(gz * n + gx)] != 0);
+                near += one;
+            }
+        }
+        CHECK(differ == 0);
+        CHECK(near > 0 && near < n * n);
+    }
 }
 
 int main() {
