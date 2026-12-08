@@ -717,9 +717,9 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
         - Experience earned while she's offline is saved. Her hall, condemned by weeks unpaid, is repaired and redeeded, which ends the city.
     - `structures_test` (city hall deeds) and `profession_test` (32 professions) are updated.
     - `city_page_test.gd`: the mayor's founding page and its rename (action 25), a visitor's Village page, and a house "In" the city.
+  - **Below an Outpost's citizens** (decided 2026-12-07): a standing city whose citizens fall below an Outpost's stays an Outpost. It isn't packed up and keeps its taxes and services.
   - **Left for later:**
     - The other civic structures, and demotion's consequences (H8b).
-    - What becomes of a standing city whose citizens fall below an Outpost's: it stays an Outpost for now.
 - **H8b done: civic structures.**
   - **Rules** (`cities.ini`):
     - `CivicLimit` 1: one of each civic building a city.
