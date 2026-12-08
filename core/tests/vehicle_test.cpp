@@ -190,9 +190,42 @@ TrackCenter = 0.0 9.25 -3.0
 TrackOffset = 0.0 0.0 13.0
 StrideSpeed = 6.806
 Bounds = -2.4 0 -2.5 2.4 8.5 3.6
+DeathSound = imp_weap_ord_exp_lg
+ExplosionOffset = 0.0 5.9058 0.1833
+FinalExplosionEffect = com_sfx_explosion_lg
+FinalExplosionSound = com_weap_obj_large_exp
+FinalExplosionOffset = 5.5808 1.9066 -0.8685
+DestroyedModel = test_walker_wreck.gltf
+
+[chunk]
+Model = test_walker_chunk1.gltf
+Speed = 10.0
+UpFactor = 6.00
+Omega = 2.0 2.0 1.5
+Trail = com_sfx_chunktrail_sm
+TerrainEffect = dirtspray
+Smoke = com_sfx_smokeplume
+SmokeAt = 0.1 0.2 0.3
+
+[chunk]
+Model = test_walker_chunk2.gltf
 )";
     const VehicleClass w = load_vehicle_class(dir / "test_walker" / "test_walker.ini");
     CHECK(w.kind == VehicleKind::walker && near(w.forward_speed, 5) && near(w.boost_speed, 10));
+    // Its end, for drawing: its sound, where it blows, its last explosion as
+    // its fall ends, its wreck, and its chunks (unset: thrown at 5 m/s, as
+    // much up as out, not spun).
+    CHECK(w.death_sound == "imp_weap_ord_exp_lg" && w.explosion_offset && near(w.explosion_offset->y, 5.9058));
+    CHECK(w.final_explosion_effect == "com_sfx_explosion_lg" && w.final_explosion_sound == "com_weap_obj_large_exp");
+    CHECK(near(w.final_explosion_offset.x, 5.5808) && w.destroyed_model == dir / "test_walker" / "test_walker_wreck.gltf");
+    CHECK(w.chunks.size() == 2 && w.chunks[0].model == dir / "test_walker" / "test_walker_chunk1.gltf");
+    CHECK(w.chunks.size() == 2 && near(w.chunks[0].speed, 10) && near(w.chunks[0].up_factor, 6) &&
+          near(w.chunks[0].omega.z, 1.5) && w.chunks[0].trail == "com_sfx_chunktrail_sm" &&
+          w.chunks[0].terrain_effect == "dirtspray" && w.chunks[0].smoke == "com_sfx_smokeplume" &&
+          near(w.chunks[0].smoke_at.z, 0.3));
+    CHECK(w.chunks.size() == 2 && near(w.chunks[1].speed, 5) && near(w.chunks[1].up_factor, 1) &&
+          w.chunks[1].omega.length() == 0 && w.chunks[1].smoke.empty());
+    CHECK(!v.explosion_offset && v.chunks.empty() && v.destroyed_model.empty());
     CHECK(near(w.boost_acceleration, 20) && near(w.energy_boost_drain, 20));  // no faster than twice its own
     CHECK(near(w.stride_speed, 6.806) && near(w.track_offset.z, 13));
     Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
@@ -703,6 +736,9 @@ void test_world_vehicles() {
     const auto bike_class = std::find_if(classes.begin(), classes.end(),
                                          [](const VehicleClass& c) { return c.name == "swg_speeder_bike"; });
     CHECK(bike_class != classes.end() && bike_class->kind == VehicleKind::hover && bike_class->label == "Speeder Bike");
+    // Destroyed, Galaxies' explosion; badly hurt, its sparks.
+    CHECK(bike_class != classes.end() && bike_class->swg_explosion == "e3_explode_atst" &&
+          bike_class->swg_damage_effect == "veh_thruster_damage_1");
 
     MemoryCharacterStore store;
     const PersistentId owner = store.create("Rider", {0, 0, 0}, 0).id;

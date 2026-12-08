@@ -152,6 +152,17 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
     v.explosion_inner = s.number("ExplosionRadiusInner", 0);
     v.explosion_outer = std::max(v.explosion_inner, s.number("ExplosionRadiusOuter", 0));
     v.explosion_effect = s.get("ExplosionEffect").value_or("");
+    v.death_sound = s.get("DeathSound").value_or("");
+    v.explosion_sound = s.get("ExplosionSound").value_or("");
+    if (s.get("ExplosionOffset")) v.explosion_offset = read_vec3(s, "ExplosionOffset", {});
+    v.final_explosion_effect = s.get("FinalExplosionEffect").value_or("");
+    v.final_explosion_sound = s.get("FinalExplosionSound").value_or("");
+    v.final_explosion_offset = read_vec3(s, "FinalExplosionOffset", {});
+    if (const auto wreck = s.get("DestroyedModel"); wreck && !wreck->empty()) {
+        v.destroyed_model = path.parent_path() / *wreck;
+    }
+    v.swg_explosion = s.get("SwgExplosion").value_or("");
+    v.swg_damage_effect = s.get("SwgDamageEffect").value_or("");
     v.engine_sound = s.get("EngineSound").value_or("");
     v.stride_speed = s.number("StrideSpeed", 0);
     v.rider_seat = read_vec3(s, "RiderSeat", v.rider_seat);
@@ -204,6 +215,21 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
         d.stop = section.number("Stop", 0);
         d.at = read_vec3(section, "At", {});
         if (!d.effect.empty()) v.damage_effects.push_back(d);
+    }
+    for (const Ini::Section& section : ini.sections()) {
+        if (section.name != "chunk") continue;
+        const auto model = section.get("Model");
+        if (!model || model->empty()) continue;
+        VehicleClass::Chunk c;
+        c.model = path.parent_path() / *model;
+        c.speed = std::max(0.0, section.number("Speed", c.speed));
+        c.up_factor = std::max(0.0, section.number("UpFactor", c.up_factor));
+        c.omega = read_vec3(section, "Omega", {});
+        c.trail = section.get("Trail").value_or("");
+        c.terrain_effect = section.get("TerrainEffect").value_or("");
+        c.smoke = section.get("Smoke").value_or("");
+        c.smoke_at = read_vec3(section, "SmokeAt", {});
+        v.chunks.push_back(std::move(c));
     }
     v.map_texture = s.get("MapTexture").value_or("");
     v.health_texture = s.get("HealthTexture").value_or("");

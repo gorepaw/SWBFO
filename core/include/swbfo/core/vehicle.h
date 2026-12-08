@@ -101,6 +101,31 @@ struct VehicleClass {
     // Destroyed: its explosion (whoever's near takes it), and its look.
     double explosion_damage = 0, explosion_inner = 0, explosion_outer = 0;
     std::string explosion_effect;
+    // Its end as it's drawn (the client's; bf2tool export-vehicle): the
+    // sound it dies with (DeathSound; else ExplosionSound, its explosion's),
+    // where its explosion goes off (ExplosionOffset, its model's space; none:
+    // its middle), a walker's last explosion as its fall (death01) ends
+    // (FinalExplosion*: where, in its model's space as it lies), the wreck
+    // left standing (DestroyedModel: a turret's), and the chunks it flies
+    // apart into ([chunk]s). A Galaxies vehicle plays a client effect instead
+    // (SwgExplosion), and badly hurt another now and then (SwgDamageEffect).
+    std::string death_sound, explosion_sound;
+    std::optional<Vec3> explosion_offset;
+    std::string final_explosion_effect, final_explosion_sound;
+    Vec3 final_explosion_offset;
+    std::filesystem::path destroyed_model;  // empty: none
+    struct Chunk {
+        std::filesystem::path model;  // in its model's space, where it sits on the vehicle
+        double speed = 5;             // m/s (ChunkSpeed; ASSUMPTION when none: 5)
+        double up_factor = 1;         // how much of its throw is upward (ChunkUpFactor; ASSUMPTION when none: 1)
+        Vec3 omega;                   // spin, radians a second about its x, y, z (ChunkOmega)
+        std::string trail;            // smoke as it flies
+        std::string terrain_effect;   // the burst as it lands
+        std::string smoke;            // smoke where it lies, from smoke_at (its own space)
+        Vec3 smoke_at;
+    };
+    std::vector<Chunk> chunks;
+    std::string swg_explosion, swg_damage_effect;
     std::string engine_sound;
     double stride_speed = 0;  // a walker's steps' own pace (m/s), to play them at its speed
     // Where a rider on an open vehicle (a speeder bike) is put, in its

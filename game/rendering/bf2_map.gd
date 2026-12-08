@@ -261,8 +261,9 @@ static func update_damage_effects(tree: SceneTree, health: PackedFloat32Array, e
 		node.set_meta("damage_running", running)
 
 
-static var _chunks: Array[Dictionary] = []  # flying: {node, velocity, age, resting}
+static var _chunks: Array[Dictionary] = []  # flying: {node, velocity, age, resting}, and a vehicle's extras
 static var _chunk_models := {}             # file -> template (null if it failed)
+static var _chunk_centers := {}            # file -> its model's middle (its parent's space)
 const CHUNK_GRAVITY := 9.8
 const CHUNK_LIFE := 15.0  # s before they're cleared away
 
@@ -297,28 +298,140 @@ static func spawn_chunks(parent: Node, blast: Dictionary) -> void:
 static func update_chunks(delta: float, raycast: Callable) -> void:
 	for i in range(_chunks.size() - 1, -1, -1):
 		var c: Dictionary = _chunks[i]
-		var node: Node3D = c["node"]
+		var held: Variant = c["node"]  # (freed with the world it was in)
 		c["age"] = float(c["age"]) + delta
-		if not is_instance_valid(node) or float(c["age"]) > CHUNK_LIFE:
-			if is_instance_valid(node):
-				node.queue_free()
+		if not is_instance_valid(held) or float(c["age"]) > CHUNK_LIFE:
+			_clear_chunk(c)
 			_chunks.remove_at(i)
 			continue
+		var node: Node3D = held
 		if bool(c["resting"]):
 			continue
 		var velocity: Vector3 = c["velocity"]
-		velocity.y -= CHUNK_GRAVITY * delta
+		if bool(c.get("gravity", true)):
+			velocity.y -= CHUNK_GRAVITY * delta
 		var from := node.global_position
 		var to := from + velocity * delta
 		var hit := float(raycast.call(from, to)) if raycast.is_valid() else -1.0
 		if hit >= 0.0:
 			node.global_position = from.lerp(to, hit)
 			c["resting"] = true
+			_land_chunk(c)
 		else:
 			node.global_position = to
 			var spin: Vector3 = c["spin"]
-			node.rotate(spin.normalized(), spin.length() * delta)
+			if spin.length_squared() > 1e-8:
+				if bool(c.get("local_spin", false)):
+					node.rotate_object_local(spin.normalized(), spin.length() * delta)
+				else:
+					node.rotate(spin.normalized(), spin.length() * delta)
 		c["velocity"] = velocity
+
+
+# A destroyed vehicle's chunks (its class's "chunks": vehicles.gd), each
+# starting where it sits on the vehicle (their models are in its space;
+# `xform` is the vehicle's as it went) and thrown out from its middle at its
+# speed, the more upward the bigger its up factor (ASSUMPTION: ChunkUpFactor
+# is the up part of the throw against 1 along the ground), on top of the
+# vehicle's own `velocity`, spinning at its omega (radians a second about
+# its own axes; none: not at all). Each trails its smoke as it flies; landing,
+# it bursts (its terrain effect) and smokes where it lies (its smoke, from
+# its hardpoint). Without `gravity` (space) they fly on outward, turning.
+# `effects`: the game's Bf2Effects (null: no smoke or bursts).
+static func spawn_vehicle_chunks(parent: Node, chunks: Array, xform: Transform3D, velocity: Vector3,
+		gravity: bool, effects: RefCounted) -> void:
+	for c: Dictionary in chunks:
+		var file := str(c.get("model", ""))
+		if not _chunk_models.has(file):
+			_chunk_models[file] = _load_model(file) if file != "" else null
+		if _chunk_models[file] == null:
+			continue
+		var template: Node3D = _chunk_models[file]
+		if not _chunk_centers.has(file):
+			_chunk_centers[file] = _model_box(template).get_center()
+		var center: Vector3 = _chunk_centers[file]
+		# Turning about its own middle: its model inside a pivot there.
+		var model := template.duplicate() as Node3D
+		model.transform = template.transform.translated(-center)
+		var pivot := Node3D.new()
+		parent.add_child(pivot)
+		pivot.add_child(model)
+		pivot.global_transform = Transform3D(xform.basis, xform * center)
+		var out := xform.basis * center
+		var dir: Vector3
+		if gravity:
+			var flat := Vector3(out.x, 0.0, out.z)
+			var heading := atan2(flat.z, flat.x) if flat.length() > 0.3 else randf() * TAU
+			heading += randf_range(-0.6, 0.6)
+			dir = (Vector3(cos(heading), 0.0, sin(heading)) + Vector3.UP * float(c.get("up_factor", 1.0))).normalized()
+		else:
+			var away := out.normalized() if out.length() > 0.3 else Vector3.ZERO
+			dir = (away + Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.6).normalized()
+		var trail_name := str(c.get("trail", ""))
+		var trail: Node3D = effects.attach_trail(pivot, trail_name) if effects != null and trail_name != "" else null
+		var smoke_at: Vector3 = c.get("smoke_at", Vector3.ZERO)
+		_chunks.append({"node": pivot, "velocity": velocity + dir * float(c.get("speed", 5.0)), "age": 0.0,
+				"resting": false, "spin": c.get("omega", Vector3.ZERO), "local_spin": true, "gravity": gravity,
+				"effects": effects, "trail": trail, "terrain_effect": str(c.get("terrain_effect", "")),
+				"smoke": str(c.get("smoke", "")), "smoke_at": model.transform * smoke_at})
+
+
+# A vehicle's chunk come to rest: its flying smoke left to fade, its burst,
+# and its smoke rising where it lies.
+static func _land_chunk(c: Dictionary) -> void:
+	var effects: RefCounted = c.get("effects")
+	if effects == null:
+		return
+	var node: Node3D = c["node"]
+	var trail: Variant = c.get("trail")
+	if trail != null and is_instance_valid(trail):
+		effects.detach_trail(trail)
+	c["trail"] = null
+	# (Most name "dirtspray", which no level export-effects reads holds:
+	# Battlefront's large dirt spray for those.)
+	if str(c.get("terrain_effect", "")) != "" and not effects.spawn_burst(str(c["terrain_effect"]), node.global_position):
+		effects.spawn_burst("com_sfx_dirtspray_lg", node.global_position)
+	if str(c.get("smoke", "")) != "":
+		var holder := Node3D.new()  # (upright, wherever the chunk lies)
+		node.get_parent().add_child(holder)
+		holder.global_position = node.global_transform * (c["smoke_at"] as Vector3)
+		c["smoke_holder"] = holder
+		c["smoke_trail"] = effects.attach_trail(holder, str(c["smoke"]))
+
+
+static func _clear_chunk(c: Dictionary) -> void:
+	var effects: RefCounted = c.get("effects")
+	for key: String in ["trail", "smoke_trail"]:
+		var trail: Variant = c.get(key)
+		if effects != null and trail != null and is_instance_valid(trail):
+			effects.detach_trail(trail)  # its smoke fades out where it was
+	for key: String in ["smoke_holder", "node"]:
+		var node: Variant = c.get(key)
+		if node != null and is_instance_valid(node):
+			(node as Node).queue_free()
+
+
+# The box round a model's meshes, in its parent's space (a template, out of
+# the tree).
+static func _model_box(root: Node3D) -> AABB:
+	var box := AABB()
+	var first := true
+	var meshes: Array = root.find_children("*", "MeshInstance3D", true, false)
+	if root is MeshInstance3D:
+		meshes.append(root)
+	for mesh: MeshInstance3D in meshes:
+		var xf := Transform3D.IDENTITY
+		var n: Node = mesh
+		while n != null:
+			if n is Node3D:
+				xf = (n as Node3D).transform * xf
+			if n == root:
+				break
+			n = n.get_parent()
+		var b := xf * mesh.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	return box
 
 
 # Objects moved by the map's world animations, `delta` seconds on (or at the

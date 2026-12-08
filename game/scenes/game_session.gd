@@ -397,6 +397,8 @@ func start_session(config: Dictionary) -> bool:
 	_battle_ui.add_posts()
 	_bind_powerups()
 	_vehicles.setup(_world, _vehicle_classes(), _effects, _audio)
+	_vehicles.looks = _action_looks
+	_vehicles.space = bool(_battlefield.get("is_space", false))
 	_clear_pads()
 	if _bot == "" and not DisplayServer.get_name().to_lower().contains("headless"):
 		DisplayServer.window_set_size(Vector2i(1280, 720))
@@ -1137,7 +1139,7 @@ func _finish(forced_exit: int, to_desktop := false) -> void:
 	var stats: Dictionary = _client.get_stats() if _client != null else {}
 	var at: Vector3 = _client.get_presented().get("position", Vector3.ZERO) if _client != null else Vector3.ZERO
 	print("left at Galaxies (%.2f, %.2f, %.2f)" % [-at.x, at.y, at.z])
-	print("combat: %d hits, %d kills, %d deaths, %d explosions seen" % [_hits, _kills, _deaths, _explosions_seen])
+	print("combat: %d hits, %d kills, %d deaths, %d explosions seen" % [_hits, _kills, _deaths, _explosions_seen + _vehicles.exploded])
 	var game: Dictionary = _client.get_match() if _client != null else {}
 	if not game.is_empty():
 		var own: Dictionary = _client.get_presented()
@@ -2882,6 +2884,7 @@ func _setup_scene() -> void:
 	add_child(_specialist_ui)
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)
 	_action_looks = ActionLooks.new(self)
+	_vehicles.looks = _action_looks  # (Galaxies vehicles' client effects)
 	_chat_bubbles = ChatBubbles.new(_battle_ui.art())
 	layer.add_child(_chat_bubbles)
 	_chat = ChatPanel.new(_battle_ui.art())
@@ -2994,6 +2997,8 @@ func _arrive() -> void:
 	_battle_ui.add_posts()
 	_bind_powerups()
 	_vehicles.setup(_world, _vehicle_classes(), _effects, _audio)
+	_vehicles.looks = _action_looks
+	_vehicles.space = bool(_battlefield.get("is_space", false))
 	_clear_pads()
 	_was_alive = false
 	print("transferred to ", "the battle on " + str(_battlefield["name"]) if not _battlefield.is_empty() else "the hub")

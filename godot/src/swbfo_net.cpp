@@ -2197,6 +2197,31 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes) {
         entry["bounds_min"] = to_godot(v.bounds_min);
         entry["bounds_max"] = to_godot(v.bounds_max);
         entry["explosion_effect"] = godot::String::utf8(v.explosion_effect.c_str());
+        entry["explosion_radius"] = v.explosion_outer;
+        // Its end (vehicles.gd draws it as it's seen to go).
+        entry["death_sound"] = godot::String::utf8(v.death_sound.c_str());
+        entry["explosion_sound"] = godot::String::utf8(v.explosion_sound.c_str());
+        if (v.explosion_offset) entry["explosion_offset"] = to_godot(*v.explosion_offset);
+        entry["final_explosion_effect"] = godot::String::utf8(v.final_explosion_effect.c_str());
+        entry["final_explosion_sound"] = godot::String::utf8(v.final_explosion_sound.c_str());
+        entry["final_explosion_offset"] = to_godot(v.final_explosion_offset);
+        entry["destroyed_model"] = godot::String::utf8(v.destroyed_model.generic_string().c_str());
+        godot::Array chunks;
+        for (const core::VehicleClass::Chunk& c : v.chunks) {
+            godot::Dictionary e;
+            e["model"] = godot::String::utf8(c.model.generic_string().c_str());
+            e["speed"] = c.speed;
+            e["up_factor"] = c.up_factor;
+            e["omega"] = to_godot(c.omega);
+            e["trail"] = godot::String::utf8(c.trail.c_str());
+            e["terrain_effect"] = godot::String::utf8(c.terrain_effect.c_str());
+            e["smoke"] = godot::String::utf8(c.smoke.c_str());
+            e["smoke_at"] = to_godot(c.smoke_at);
+            chunks.push_back(e);
+        }
+        entry["chunks"] = chunks;
+        entry["swg_explosion"] = godot::String::utf8(v.swg_explosion.c_str());
+        entry["swg_damage_effect"] = godot::String::utf8(v.swg_damage_effect.c_str());
         entry["engine_sound"] = godot::String::utf8(v.engine_sound.c_str());
         entry["stride_speed"] = v.stride_speed;
         // Its top speed ahead (not boosting): its engine's sound goes by it.
@@ -2844,24 +2869,7 @@ godot::Array SwbfoClient::take_explosions() {
                 continue;  // drawn from the object's own explosion as it's seen to go (Bf2Map)
             }
             if (e.weapon == core::net::vehicle_explosion_weapon) {
-                // A destroyed vehicle: its class's explosion (the wreck nearest it).
-                std::string effect = "com_sfx_explosion_lg";
-                double best = 1e9;
-                const auto classes = client()->vehicle_classes();
-                for (const core::net::VehicleState& v : client()->vehicles()) {
-                    const double d = (v.position - e.position).length();
-                    if (!v.alive && d < best && v.vehicle < classes.size() &&
-                        !classes[v.vehicle].explosion_effect.empty()) {
-                        best = d;
-                        effect = classes[v.vehicle].explosion_effect;
-                    }
-                }
-                entry["effect"] = godot::String::utf8(effect.c_str());
-                entry["sound"] = godot::String("com_weap_obj_large_exp");
-                entry["light_color"] = godot::Color(1.0f, 0.7f, 0.3f, 1.0f);
-                entry["light_radius"] = std::max(8.0, double(e.radius) * 2.0);
-                out.push_back(entry);
-                continue;
+                continue;  // drawn from the vehicle's own end as it's seen to go (vehicles.gd)
             }
             if (e.weapon == core::net::droid_explosion_weapon) {
                 entry["effect"] = godot::String("com_sfx_explosion_sm");

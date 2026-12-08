@@ -327,8 +327,9 @@ func spawn_burst(effect_name: String, position: Vector3, normal := Vector3.UP) -
 	return true
 
 
+# `scorch`: a mark where it went off (not for one in the air: a vehicle's).
 func spawn_explosion(position: Vector3, normal: Vector3, radius: float, effect_name: String,
-		light_color: Color, light_radius: float) -> void:
+		light_color: Color, light_radius: float, scorch := true) -> void:
 	var chosen := effect_name if effect_name != "" else "com_sfx_explosion_lg"
 	var spawned := spawn_burst(chosen, position, normal)
 	if not spawned and chosen != "com_sfx_explosion_lg":
@@ -341,7 +342,8 @@ func spawn_explosion(position: Vector3, normal: Vector3, radius: float, effect_n
 	_parent.add_child(light)
 	_flashes.append({"node": null, "light": light, "age": 0.0, "mesh_life": 0.0,
 			"light_life": 0.55, "light_energy": 6.0})
-	spawn_scorch(position, normal, clampf(radius * 0.45, 0.7, 2.8))
+	if scorch:
+		spawn_scorch(position, normal, clampf(radius * 0.45, 0.7, 2.8))
 
 
 func spawn_impact(position: Vector3, normal: Vector3, hit_character: bool, effect_name: String) -> void:

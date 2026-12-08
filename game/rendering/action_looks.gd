@@ -5,7 +5,8 @@
 # played with it, its particles and sounds (swgtool export-effects:
 # imported_assets/effects/swg_actions/<stem>.cef.json), on the one doing it,
 # on whom it's aimed at or where. An action under way (taming, surveying)
-# keeps its particles going until it stops; the rest play once.
+# keeps its particles going until it stops; the rest play once. play_at
+# plays one on no one (a mount blown up: vehicles.gd).
 #
 #   var looks := ActionLooks.new(world_root)
 #   looks.update(client.get_field().get("actions", {}), positions, camera_pos, audio, delta)
@@ -21,7 +22,7 @@ const SOUND_REACH := 40.0    # m
 
 var actions := {}            # the last update's: entity -> its FieldAction (get_field's)
 var _looks := {}             # action id -> {"animation", "effect", "at"}
-var _cefs := {}              # effect -> its .cef.json, parsed ({}: not exported)
+var _cefs := {}              # .cef.json path -> it, parsed ({}: not exported)
 var _seen := {}              # entity -> "<action>:<serial>" played last
 var _playing: Array = []     # {"node", "entity", "key", "follow", "lift", "stop", "free"}
 var _root: Node3D
@@ -134,14 +135,32 @@ func _play(entity: int, a: Dictionary, key: String, positions: Dictionary, camer
 		at = (positions[follow] as Vector3) + Vector3.UP * lift
 	if at.distance_to(camera_pos) > REACH:
 		return
-	var cef := _cef(effect)
+	_spawn(_cef(effect), DIR, at, camera_pos, audio, entity, key, follow, lift)
+
+
+# A client effect played once where `at` is, on no one (a mount blown up):
+# `dir` is the folder swgtool export-effects wrote it to; `longest` (s, > 0)
+# cuts its particles' emitting short (Galaxies' lair fireball, which a
+# vehicle's end borrows, burns 20 s). Returns whether it was there to play.
+func play_at(effect: String, at: Vector3, camera_pos: Vector3, audio: Object, dir := DIR,
+		longest := 0.0) -> bool:
+	var cef := _cef(effect, dir)
+	if cef.is_empty():
+		return false
+	if at.distance_to(camera_pos) <= REACH:
+		_spawn(cef, dir, at, camera_pos, audio, 0, "", 0, 0.0, longest)
+	return true
+
+
+func _spawn(cef: Dictionary, dir: String, at: Vector3, camera_pos: Vector3, audio: Object, entity: int,
+		key: String, follow: int, lift: float, longest := 0.0) -> void:
 	if cef.is_empty():
 		return
 	if audio != null and audio.has_method("play_file_3d"):
 		for sound: String in cef.get("sounds", []):
-			audio.play_file_3d(DIR + sound, at, camera_pos, 0.0, SOUND_REACH)
+			audio.play_file_3d(dir + sound, at, camera_pos, 0.0, SOUND_REACH)
 	for part: Dictionary in cef.get("particles", []):
-		var node := SwgParticles.load_effect(DIR + str(part.get("effect", "")))
+		var node := SwgParticles.load_effect(dir + str(part.get("effect", "")))
 		if node == null:
 			continue
 		var linger := 0.0
@@ -155,14 +174,16 @@ func _play(entity: int, a: Dictionary, key: String, positions: Dictionary, camer
 			if SwgParticles.is_emitter(child):
 				child.call("restart")
 		var duration := float(part.get("duration", 2.0))
+		if longest > 0.0:
+			duration = minf(duration, longest)
 		_playing.append({"node": node, "entity": entity, "key": key, "follow": follow, "lift": lift,
 				"stop": _clock + duration, "free": _clock + duration + linger + 0.2, "linger": linger + 0.2})
 
 
-func _cef(effect: String) -> Dictionary:
-	if _cefs.has(effect):
-		return _cefs[effect]
-	var path := DIR + effect.get_file() + ".cef.json"
+func _cef(effect: String, dir := DIR) -> Dictionary:
+	var path := dir + effect.get_file() + ".cef.json"
+	if _cefs.has(path):
+		return _cefs[path]
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
-	_cefs[effect] = parsed if parsed is Dictionary else {}
-	return _cefs[effect]
+	_cefs[path] = parsed if parsed is Dictionary else {}
+	return _cefs[path]

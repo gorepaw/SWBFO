@@ -840,6 +840,112 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
                 out << ours << " = " << *value << "\n";
             }
         }
+        if (const auto sound = explosion.get("SoundProperty"); sound && !sound->empty()) {
+            out << "ExplosionSound = " << lowercase(first_token(*sound)) << "\n";
+        }
+    }
+    // Its end, for drawing: the sound it dies with (DeathSound), where its
+    // explosion goes off (ExplosionOffset: an AT-ST's head), a walker's last
+    // explosion as its fall ends (FinalExplosion's effect and sound at
+    // FinalExplosionOffset, in its model's space as it lies), and what's
+    // left standing (DestroyedGeometryName: a turret's wreck).
+    // (DeathAnimationExplosion isn't written: none of the shipped walkers'
+    // names an explosion class their levels hold.)
+    std::set<std::string> textures_written;
+    if (const auto sound = vehicle.get("DeathSound"); sound && !sound->empty()) {
+        out << "DeathSound = " << lowercase(first_token(*sound)) << "\n";
+    }
+    if (const auto offset = vehicle.get("ExplosionOffset")) {
+        out << "ExplosionOffset = " << *offset << "\n";
+    }
+    if (const auto final_name = vehicle.get("FinalExplosion");
+        final_name && library.classes().find(lowercase(*final_name)) != nullptr) {
+        const OdfClass final_explosion = library.classes().resolve(lowercase(*final_name));
+        if (const auto effect = final_explosion.get("Effect"); effect && !effect->empty()) {
+            out << "FinalExplosionEffect = " << lowercase(*effect) << "\n";
+        }
+        if (const auto sound = final_explosion.get("SoundProperty"); sound && !sound->empty()) {
+            out << "FinalExplosionSound = " << lowercase(first_token(*sound)) << "\n";
+        }
+        out << "FinalExplosionOffset = " << vehicle.get("FinalExplosionOffset").value_or("0 0 0") << "\n";
+    }
+    if (const auto destroyed = vehicle.get("DestroyedGeometryName")) {
+        const std::string wreck = lowercase(*destroyed);
+        if (!wreck.empty() && wreck != lowercase(geometry) && library.model(wreck) != nullptr) {
+            try {
+                export_model(library, wreck, out_dir, out_dir / "textures", textures_written);
+                out << "DestroyedModel = " << wreck << ".gltf\n";
+            } catch (const std::exception& error) {
+                std::cerr << "  wreck " << wreck << ": " << error.what() << "\n";
+            }
+        }
+    }
+    // The pieces it flies apart into ([chunk]s, after the weapons): each
+    // ChunkSection's model (ChunkGeometryName, written next to its own), how
+    // fast it's thrown (ChunkSpeed; ChunkUpFactor) and spun (ChunkOmega,
+    // radians a second about its x, y, z), the smoke it trails flying
+    // (ChunkTrailEffect), the burst as it lands (ChunkTerrainEffect), and
+    // the smoke that rises from it where it lies (ChunkSmokeEffect at its
+    // ChunkSmokeNodeName hardpoint, in the chunk's space).
+    struct Chunk {
+        std::string model, omega, trail, terrain, smoke, smoke_node;
+        std::optional<std::string> speed, up;
+    };
+    std::vector<Chunk> chunks;
+    for (const auto& [hash, value] : vehicle.properties) {
+        if (hash == odf_hash("ChunkSection")) {
+            chunks.push_back({});
+            continue;
+        }
+        const bool chunk_key = hash == odf_hash("ChunkGeometryName") || hash == odf_hash("ChunkOmega") ||
+                               hash == odf_hash("ChunkSpeed") || hash == odf_hash("ChunkUpFactor") ||
+                               hash == odf_hash("ChunkTrailEffect") || hash == odf_hash("ChunkTerrainEffect") ||
+                               hash == odf_hash("ChunkSmokeEffect") || hash == odf_hash("ChunkSmokeNodeName");
+        if (!chunk_key) continue;
+        if (chunks.empty()) chunks.push_back({});
+        Chunk& c = chunks.back();
+        if (hash == odf_hash("ChunkGeometryName")) c.model = lowercase(first_token(value));
+        else if (hash == odf_hash("ChunkOmega")) c.omega = value;
+        else if (hash == odf_hash("ChunkSpeed")) c.speed = value;
+        else if (hash == odf_hash("ChunkUpFactor")) c.up = value;
+        else if (hash == odf_hash("ChunkTrailEffect")) c.trail = lowercase(first_token(value));
+        else if (hash == odf_hash("ChunkTerrainEffect")) c.terrain = lowercase(first_token(value));
+        else if (hash == odf_hash("ChunkSmokeEffect")) c.smoke = lowercase(first_token(value));
+        else c.smoke_node = first_token(value);
+    }
+    std::string chunk_sections;
+    int chunks_written = 0;
+    for (const Chunk& c : chunks) {
+        if (c.model.empty() || library.model(c.model) == nullptr) {
+            if (!c.model.empty()) std::cerr << "  no chunk model " << c.model << "\n";
+            continue;
+        }
+        try {
+            export_model(library, c.model, out_dir, out_dir / "textures", textures_written);
+        } catch (const std::exception& error) {
+            std::cerr << "  chunk " << c.model << ": " << error.what() << "\n";
+            continue;
+        }
+        chunk_sections += "\n[chunk]\nModel = " + c.model + ".gltf\n";
+        if (c.speed) chunk_sections += "Speed = " + *c.speed + "\n";
+        if (c.up) chunk_sections += "UpFactor = " + *c.up + "\n";
+        if (!c.omega.empty()) chunk_sections += "Omega = " + c.omega + "\n";
+        if (!c.trail.empty()) chunk_sections += "Trail = " + c.trail + "\n";
+        if (!c.terrain.empty()) chunk_sections += "TerrainEffect = " + c.terrain + "\n";
+        if (!c.smoke.empty()) {
+            chunk_sections += "Smoke = " + c.smoke + "\n";
+            if (!c.smoke_node.empty()) {
+                // (A hardpoint the chunk hasn't: its origin.)
+                const Skeleton skeleton = library.read_skeleton_of(c.model);
+                std::string bone = c.smoke_node;
+                for (const ModelBone& b : skeleton.bones) {
+                    if (lowercase(b.name) == lowercase(c.smoke_node)) bone = b.name;
+                }
+                const auto p = skeleton.model_transform(bone).position;
+                chunk_sections += std::format("SmokeAt = {:.3f} {:.3f} {:.3f}\n", p[0], p[1], p[2]);
+            }
+        }
+        ++chunks_written;
     }
     // A walker's clips (its AnimationName bank): its legs hang from its
     // skeleton, so it's written posed by them. Clip names are hashed; those
@@ -957,7 +1063,6 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
         rest.frame_count = 1;
         clips.push_back({"rest", std::move(rest)});
     }
-    std::set<std::string> textures_written;
     // Unposed first: its box (posed, segments sit in their bones' spaces).
     const ModelExport model = export_model(library, geometry, out_dir, out_dir / "textures", textures_written);
     if (!clips.empty()) {
@@ -1151,6 +1256,8 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
             std::cerr << std::format("  seat {} ({}): weapon {} ({})\n", seat_number, seat.name, weapon.name, projectile);
         }
     }
+    out << chunk_sections;
+    if (chunks_written > 0) std::cerr << std::format("  {} chunk(s)\n", chunks_written);
     if (!out) {
         throw std::runtime_error("cannot write " + (out_dir / (name + ".ini")).string());
     }
@@ -3442,18 +3549,24 @@ int cmd_export_effects(const std::vector<std::string>& args) {
                 for (const auto& [hash, value] : resolved.properties) {
                     if ((hash == odf_hash("DamageEffect") || hash == odf_hash("ChunkTrailEffect")) && !value.empty()) {
                         effect_names.insert(lowercase(value));
+                    } else if ((hash == odf_hash("ChunkSmokeEffect") || hash == odf_hash("ChunkTerrainEffect")) &&
+                               !value.empty()) {
+                        effect_names.insert(lowercase(first_token(value)));
                     }
                 }
             }
             // Vehicles' (and turrets'): smoking and burning as they're hurt,
-            // a hover vehicle's wake, a flyer's contrail and engines' glow, and
-            // a walker's footfalls.
+            // a hover vehicle's wake, a flyer's contrail and engines' glow,
+            // a walker's footfalls, and the chunks they fly apart into
+            // destroyed (trailing smoke, bursting as they land, smoking where
+            // they lie).
             if (base == "hover" || base == "walker" || base == "commandwalker" || base == "flyer" ||
                 base == "commandflyer" || base == "armedbuilding") {
                 for (const auto& [hash, value] : resolved.properties) {
                     if ((hash == odf_hash("DamageEffect") || hash == odf_hash("WakeEffect") ||
                          hash == odf_hash("ContrailEffect") || hash == odf_hash("ChunkTrailEffect") ||
-                         hash == odf_hash("StompEffect") || hash == odf_hash("ThrustEffect")) &&
+                         hash == odf_hash("StompEffect") || hash == odf_hash("ThrustEffect") ||
+                         hash == odf_hash("ChunkSmokeEffect") || hash == odf_hash("ChunkTerrainEffect")) &&
                         !value.empty()) {
                         effect_names.insert(lowercase(first_token(value)));
                     }

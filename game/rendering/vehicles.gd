@@ -16,12 +16,28 @@
 # Its engine runs while someone drives it (its class's EngineSound: loops
 # whose pitch and gain follow its speed, acceleration, health and how long
 # it's been on or off), and a walker's feet stomp as they land.
+# Destroyed (seen to go: not one already gone when first seen), it ends as
+# its class has it: its explosion where it goes off and the sound it dies
+# with; a walker (or a creature) falls (its death clip), a walker's last
+# explosion as it lands; then it flies apart into its chunks (Bf2Map's,
+# drifting in space), a turret leaving its wreck standing. A Galaxies
+# vehicle plays its client effect instead (SwgExplosion), and badly hurt
+# plays another now and then (SwgDamageEffect: its thruster sparking).
 extends RefCounted
+
+const Bf2Map = preload("res://rendering/bf2_map.gd")
 
 const EASE := 12.0  # 1/s: how fast an empty vehicle's drawn place catches up
 const WALKING := 0.4  # m/s: a walker going slower is standing
 const TURNING := 0.35  # rad/s: a standing walker turning faster turns on the spot
 const ENGINE_OFF := 4.0  # s: an engine turned off this long is silent
+const SWG_EFFECTS := "res://imported_assets/effects/swg_vehicles/"  # swgtool export-effects
+const SPARK_BELOW := 50.0  # % health: a Galaxies vehicle under it sparks (ASSUMPTION)
+const SPARK_WAIT := Vector2(1.5, 4.0)  # s between its sparks (ASSUMPTION)
+const SWG_BLAST_TIME := 1.5  # s its explosion's fireball keeps coming (its effect says 20: a lair's; ASSUMPTION)
+const SWG_SPARK_TIME := 0.6  # s each spark burst keeps coming (ASSUMPTION)
+const FALLEN_LINGER := 10.0  # s one fallen without a wreck or chunks lies there (a tauntaun; ASSUMPTION)
+const WRECK_CLEARED := 2.5  # m: a vehicle put this near a wreck (its turret back) takes it away
 
 var classes: Array = []      # the battlefield's "vehicles" (SwbfoClient.get_battlefield)
 var _root: Node3D
@@ -31,6 +47,13 @@ var derived := {}            # a summoned ship's class index -> the class it's b
 var _templates := {}         # class index -> Node3D (a loaded model, kept out of the tree)
 var _nodes := {}             # vehicle id -> {node, class, alive}
 var _cables := {}            # Stage 11: snowspeeder id -> its tow cable's MeshInstance3D
+var looks: RefCounted        # the game's ActionLooks (null: none), for Galaxies' client effects
+var space := false           # a space battle: chunks drift, and nothing scorches
+var exploded := 0            # vehicles seen blown up so far
+var _dying: Array = []       # fallen, falling: {node, class, age, until, landed, velocity}
+var _wrecks: Array = []      # turrets' wrecks left standing: Node3D
+var _wreck_templates := {}   # file -> Node3D (null: it failed)
+var _clock := 0.0
 
 
 func setup(root: Node3D, vehicle_classes: Array, effects: RefCounted = null, audio: RefCounted = null) -> void:
@@ -55,6 +78,18 @@ func clear() -> void:
 		if is_instance_valid(template):
 			template.free()
 	_templates.clear()
+	for d: Dictionary in _dying:
+		if is_instance_valid(d["node"]):
+			(d["node"] as Node).queue_free()
+	_dying.clear()
+	for wreck: Variant in _wrecks:
+		if is_instance_valid(wreck):
+			(wreck as Node).queue_free()
+	_wrecks.clear()
+	for template: Variant in _wreck_templates.values():
+		if template != null and is_instance_valid(template):
+			(template as Node).free()
+	_wreck_templates.clear()
 
 
 # A summoned ship (docs/SHIPS.md) is drawn, seated and viewed as the class
@@ -74,27 +109,36 @@ func _template(index: int) -> Node3D:
 	index = int(derived.get(index, index))
 	if _templates.has(index):
 		return _templates[index]
-	var model := str(class_of(index).get("model", ""))
-	var node: Node3D = null
-	if model != "" and FileAccess.file_exists(model):
-		var document := GLTFDocument.new()
-		var state := GLTFState.new()
-		if document.append_from_file(model, state) == OK:
-			node = document.generate_scene(state) as Node3D
+	var node := _load(str(class_of(index).get("model", "")))
 	_templates[index] = node
 	return node
+
+
+func _load(model: String) -> Node3D:
+	if model == "" or not FileAccess.file_exists(model):
+		return null
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(model, state) != OK:
+		return null
+	return document.generate_scene(state) as Node3D
 
 
 # `vehicles`: SwbfoClient.get_vehicles(); `shown`: entity id -> its drawn
 # {position, yaw} (the own character's predicted state, others' presented
 # ones), for driven vehicles.
 func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
+	_clock += delta
+	_update_dying(delta)
 	var seen := {}
 	for v: Dictionary in vehicles:
 		var id := int(v["id"])
 		seen[id] = true
 		var index := int(v["vehicle"])
 		if not _nodes.has(id):
+			if not bool(v["alive"]):
+				continue  # gone before it was seen (or its end is under way: _dying)
+			_clear_wrecks(v["position"])
 			var template := _template(index)
 			var node: Node3D = template.duplicate() if template != null else _stand_in(index)
 			_root.add_child(node)
@@ -107,8 +151,11 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 				"turrets": _find_turrets(node, index)}
 		var entry: Dictionary = _nodes[id]
 		entry["state"] = v
+		if not bool(v["alive"]):
+			_die(id, entry, v)
+			continue
 		var node: Node3D = entry["node"]
-		node.visible = bool(v["alive"])
+		node.visible = true
 		var driver := int(v["driver"])
 		var flyer := str(class_of(index).get("kind", "")) == "flyer"
 		if driver != 0 and shown.has(driver):
@@ -137,6 +184,7 @@ func update(vehicles: Array, shown: Dictionary, delta: float) -> void:
 			_gait(entry, bool(v["alive"]), delta)  # Stage 12: a creature mount
 		_aim_turrets(entry, v, shown)
 		_update_effects(entry, v)
+		_update_sparks(entry, v)
 		_update_engine(entry, v, delta)
 	_update_cables(vehicles)
 	for id: int in _nodes.keys():
@@ -633,3 +681,159 @@ func _stand_in(index: int) -> Node3D:
 	box.position = (hi + lo) * 0.5
 	root.add_child(box)
 	return root
+
+
+# --- its end -----------------------------------------------------------------
+
+# A vehicle seen destroyed just now: its smoke, glow and engine stop, and its
+# end plays out on its own (the server lists it a moment longer; its node is
+# no longer the vehicle's).
+func _die(id: int, entry: Dictionary, v: Dictionary) -> void:
+	_update_effects(entry, v)  # (not alive: its smoke left to fade, its glow off)
+	if _audio != null and not entry_engine(entry).is_empty():
+		_audio.stop_engine(entry_engine(entry))
+	_nodes.erase(id)
+	exploded += 1
+	var node: Node3D = entry["node"]
+	var c := class_of(int(entry["class"]))
+	var middle := node.global_transform * _middle(c)
+	var camera := _camera_position(middle)
+	# A Galaxies vehicle: its client effect, and it's gone (Battlefront's
+	# small explosion if that effect isn't exported).
+	var swg := str(c.get("swg_explosion", ""))
+	if swg != "":
+		if looks == null or not looks.play_at(swg, middle, camera, _audio, SWG_EFFECTS, SWG_BLAST_TIME):
+			if _effects != null:
+				_effects.spawn_explosion(middle, Vector3.UP, 2.0, "com_sfx_explosion_sm", Color(1.0, 0.7, 0.3), 6.0, false)
+			if _audio != null:
+				_audio.play_3d("com_weap_obj_small_exp", middle, camera)
+		node.queue_free()
+		return
+	var explodes := str(c.get("explosion_effect", "")) != "" or not (c.get("chunks", []) as Array).is_empty()
+	var at := node.global_transform * (c.get("explosion_offset", _middle(c)) as Vector3)
+	var radius := maxf(2.0, float(c.get("explosion_radius", 0.0)))
+	if explodes and _effects != null:
+		_effects.spawn_explosion(at, Vector3.UP, radius, str(c.get("explosion_effect", "")), Color(1.0, 0.7, 0.3),
+				maxf(8.0, radius * 2.0), false)
+		var flying := str(c.get("kind", "")) == "flyer" and not bool(v.get("grounded", false))
+		if not space and not flying:
+			var ground: Vector3 = node.global_position - Vector3.UP * float(c.get("altitude", 0.0)) \
+					if str(c.get("kind", "")) == "hover" else node.global_position
+			_effects.spawn_scorch(ground, Vector3.UP, clampf(radius * 0.45, 0.7, 2.8))
+	var sound := str(c.get("death_sound", ""))
+	if sound == "":
+		sound = str(c.get("explosion_sound", ""))
+	if sound == "" and explodes:
+		sound = "com_weap_obj_large_exp"
+	if sound != "" and _audio != null:
+		_audio.play_3d(sound, at, camera)
+	# A walker (or a creature) falls first.
+	var player: AnimationPlayer = entry["walk"]["player"]
+	for clip: String in ["death01", "die"]:
+		if player != null and player.has_animation(clip):
+			player.speed_scale = 1.0
+			player.play(clip)
+			_dying.append({"node": node, "class": c, "age": 0.0, "until": player.get_animation(clip).length,
+					"landed": false, "velocity": Vector3.ZERO})
+			return
+	if not _break_up(node, c, v["velocity"]):
+		_dying.append({"node": node, "class": c, "age": 0.0, "until": 0.0, "landed": true, "velocity": Vector3.ZERO})
+
+
+# Its end after any fall: a walker's last explosion (where it lies), its
+# chunks flung out, a turret's wreck left in its place. Returns whether its
+# model is gone (else it lies there a while: a creature, a tauntaun).
+func _break_up(node: Node3D, c: Dictionary, velocity: Vector3) -> bool:
+	var final_effect := str(c.get("final_explosion_effect", ""))
+	if final_effect != "":
+		var at := node.global_transform * (c.get("final_explosion_offset", Vector3.ZERO) as Vector3)
+		var radius := maxf(2.0, float(c.get("explosion_radius", 0.0)))
+		if _effects != null:
+			_effects.spawn_explosion(at, Vector3.UP, radius, final_effect, Color(1.0, 0.7, 0.3), maxf(8.0, radius * 2.0),
+					false)
+		var final_sound := str(c.get("final_explosion_sound", ""))
+		if final_sound != "" and _audio != null:
+			_audio.play_3d(final_sound, at, _camera_position(at))
+	var chunks: Array = c.get("chunks", [])
+	if not chunks.is_empty():
+		Bf2Map.spawn_vehicle_chunks(_root, chunks, node.global_transform, velocity, not space, _effects)
+	var wreck: Node3D = null
+	var wreck_file := str(c.get("destroyed_model", ""))
+	if wreck_file != "":
+		if not _wreck_templates.has(wreck_file):
+			_wreck_templates[wreck_file] = _load(wreck_file)
+		if _wreck_templates[wreck_file] != null:
+			wreck = (_wreck_templates[wreck_file] as Node3D).duplicate() as Node3D
+			_root.add_child(wreck)
+			wreck.global_transform = node.global_transform
+			_wrecks.append(wreck)
+	if wreck != null or not chunks.is_empty() or final_effect != "" or str(c.get("explosion_effect", "")) != "":
+		node.queue_free()
+		return true
+	return false
+
+
+# Falling, then lying there: each in turn breaks up as its fall ends.
+func _update_dying(delta: float) -> void:
+	for i in range(_dying.size() - 1, -1, -1):
+		var d: Dictionary = _dying[i]
+		var held: Variant = d["node"]
+		d["age"] = float(d["age"]) + delta
+		if not is_instance_valid(held):
+			_dying.remove_at(i)
+			continue
+		var node: Node3D = held
+		if not bool(d["landed"]) and float(d["age"]) >= float(d["until"]):
+			d["landed"] = true
+			if _break_up(node, d["class"], d["velocity"]):
+				_dying.remove_at(i)
+				continue
+		if bool(d["landed"]) and float(d["age"]) >= float(d["until"]) + FALLEN_LINGER:
+			node.queue_free()
+			_dying.remove_at(i)
+
+
+# A vehicle put where a wreck stands (a turret back): the wreck goes.
+func _clear_wrecks(position: Vector3) -> void:
+	for i in range(_wrecks.size() - 1, -1, -1):
+		var wreck: Variant = _wrecks[i]
+		if not is_instance_valid(wreck):
+			_wrecks.remove_at(i)
+		elif (wreck as Node3D).global_position.distance_to(position) < WRECK_CLEARED:
+			(wreck as Node).queue_free()
+			_wrecks.remove_at(i)
+
+
+# A Galaxies vehicle badly hurt: its damage effect (SwgDamageEffect) now and
+# then, from its back (its thruster: models face +z).
+func _update_sparks(entry: Dictionary, v: Dictionary) -> void:
+	var c := class_of(int(entry["class"]))
+	var effect := str(c.get("swg_damage_effect", ""))
+	if effect == "" or looks == null:
+		return
+	var percent := 100.0 * float(v["health"]) / maxf(1.0, float(v["max_health"]))
+	if percent >= SPARK_BELOW:
+		entry.erase("spark_at")
+		return
+	if not entry.has("spark_at"):
+		entry["spark_at"] = _clock + randf_range(0.0, SPARK_WAIT.x)
+	if _clock < float(entry["spark_at"]):
+		return
+	entry["spark_at"] = _clock + randf_range(SPARK_WAIT.x, SPARK_WAIT.y)
+	var lo: Vector3 = c.get("bounds_min", Vector3.ZERO)
+	var hi: Vector3 = c.get("bounds_max", Vector3.ZERO)
+	var node: Node3D = entry["node"]
+	var at := node.global_transform * Vector3(0.0, (lo.y + hi.y) * 0.5, lo.z * 0.8)
+	looks.play_at(effect, at, _camera_position(at), _audio, SWG_EFFECTS, SWG_SPARK_TIME)
+
+
+# The middle of its body (its model's space).
+static func _middle(c: Dictionary) -> Vector3:
+	var lo: Vector3 = c.get("bounds_min", Vector3.ZERO)
+	var hi: Vector3 = c.get("bounds_max", Vector3(0, 1, 0))
+	return (lo + hi) * 0.5
+
+
+func _camera_position(fallback: Vector3) -> Vector3:
+	var camera := _root.get_viewport().get_camera_3d() if _root != null and _root.is_inside_tree() else null
+	return camera.global_position if camera != null else fallback
