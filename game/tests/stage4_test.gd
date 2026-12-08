@@ -160,7 +160,7 @@ func _initialize() -> void:
 	qm_scr.store = store
 	# A city quartermaster's stock, and the gear vendor's basics (docs/CRAFTING.md).
 	var anchorhead := catalog.filter(func(d: Dictionary) -> bool: return str(d.get("town", "")) == "anchorhead")
-	assert(anchorhead.size() == 5, "Anchorhead's quartermaster should sell 5 blueprints (4 weapons, its decor)")
+	assert(anchorhead.size() == 4, "Anchorhead's quartermaster should sell 4 blueprints (its weapons; generic decor is learned)")
 	for d: Dictionary in catalog:
 		if str(d.get("id", "")) == "wp_rifle_tusken":
 			assert(not bool(d["vendor_sells"]) and not bool(d["basic"]), "the Tusken rifle isn't a basic")

@@ -367,11 +367,15 @@ void test_blueprints() {
     // gear vendors sell. Each blueprint is taught by exactly one city's (or
     // guild's, or faction's) quartermaster's blueprint item (docs/CRAFTING.md).
     std::map<std::string, int> taught_by;
+    std::map<std::string, std::string> taught_town;  // (the last blueprint's)
     for (const ItemDef& def : catalog.all()) {
         if (def.teaches.empty()) continue;
         CHECK(def.kind == ItemKind::supply && !gear_vendor_sells(def));
         CHECK(def.town.empty() ? def.cost_faction_points > 0 : def.cost_credits > 0);
-        for (const std::string& id : blueprint_teaches(def)) ++taught_by[id];
+        for (const std::string& id : blueprint_teaches(def)) {
+            ++taught_by[id];
+            taught_town[id] = def.town;
+        }
     }
     std::map<std::string, int> basics_in;  // crafting group -> its basics (an armor set's pieces count once)
     int architect_made = 0;
@@ -400,25 +404,45 @@ void test_blueprints() {
             ++species_clothing;
             continue;
         }
-        // An Architect's deeds and furniture (docs/HOUSING.md, Part 5): the
-        // generic small houses, personal harvesters, small gardens (H8b) and
-        // the plain set (its chest the one container) anyone makes; the rest are blueprints,
-        // each taught somewhere (the capitals' stations and furniture at more
-        // than one), and graded only where it has a job.
+        // An Architect's deeds and furniture (docs/HOUSING.md, Part 5): what's
+        // generic is learned by level (the generic houses, furniture with no
+        // place in its name or theme of its own, and the core industry, late);
+        // the rest are blueprints, each taught at one place. No quartermaster
+        // sells a finished deed or piece of furniture. Graded only where it
+        // has a job.
         if (s.profession == "architect" && out != nullptr &&
             (out->kind == ItemKind::deed || out->kind == ItemKind::decor)) {
-            const bool plain_storage = out->id.starts_with("decor_plain_armoire") ||
-                                       out->id.starts_with("decor_plain_bookcase") ||
-                                       out->id.starts_with("decor_plain_cabinet");
-            const bool basic = id_glob_match("deed_house_generic_small_*", out->id) ||
-                               id_glob_match("deed_harvester_*_personal", out->id) ||
-                               id_glob_match("deed_garden_*_sml*", out->id) ||
-                               (out->id.starts_with("decor_plain_") && !plain_storage);
-            if (s.blueprint == basic) std::printf("%s: blueprint %d\n", s.id.c_str(), int(s.blueprint));
-            CHECK(s.blueprint == !basic);
+            if (s.blueprint != (taught_by[s.id] == 1)) {
+                std::printf("%s: blueprint %d, taught by %d\n", s.id.c_str(), int(s.blueprint), taught_by[s.id]);
+            }
+            CHECK(s.blueprint == (taught_by[s.id] == 1));
             CHECK(out->blueprint_taught == s.blueprint);
-            if (s.blueprint && taught_by[s.id] < 1) std::printf("%s is taught by no blueprint\n", s.id.c_str());
-            CHECK(!s.blueprint || taught_by[s.id] >= 1);
+            if (!out->offers.empty()) std::printf("%s is sold finished\n", out->id.c_str());
+            CHECK(out->offers.empty());
+            const bool industry = id_glob_match("deed_harvester_*", out->id) ||
+                                  id_glob_match("deed_generator_*", out->id) ||
+                                  out->id == "decor_network_terminal" || out->id == "decor_vendor_terminal";
+            if (industry) CHECK(!s.blueprint && s.required_level >= 30);
+            const bool generic = id_glob_match("deed_house_generic_*", out->id) ||
+                                 id_glob_match("deed_guildhall_generic_*", out->id) ||
+                                 id_glob_match("deed_merchant_tent_*", out->id) ||
+                                 id_glob_match("decor_all_bed_*", out->id) ||
+                                 id_glob_match("decor_all_chair_*", out->id) ||
+                                 id_glob_match("decor_cheap_*", out->id) || id_glob_match("decor_plain_*", out->id) ||
+                                 id_glob_match("decor_elegant_*", out->id);
+            if (generic) CHECK(!s.blueprint);
+            // A place in a piece's name: that place's quartermaster's (a planet's
+            // at its capital-ish town).
+            for (const auto& [place, town] : {std::pair{"'Theed'", "theed"}, {"'Bestine'", "bestine"},
+                                              {"'Dearic'", "dearic"}, {"'Restuss'", "restuss"},
+                                              {"'Coronet'", "coronet"}, {"'Tatooine'", "mos_eisley"},
+                                              {"'Naboo'", "theed"}, {"'Corellia'", "coronet"}}) {
+                if (s.name.find(place) == std::string::npos) continue;
+                if (taught_town[s.id] != town) {
+                    std::printf("%s (%s) is taught at %s\n", s.id.c_str(), s.name.c_str(), taught_town[s.id].c_str());
+                }
+                CHECK(s.blueprint && taught_town[s.id] == town);
+            }
             CHECK(item_takes_grade(*out) == (out->kind == ItemKind::deed || is_graded_decor(*out)));
             ++architect_made;
             continue;

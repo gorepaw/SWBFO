@@ -3,7 +3,7 @@
 // extraction, Master Planner's decor), a private station's grade bonus,
 // the marks in the store (memory and SQLite), and a session: an Architect
 // with the reworked perks makes a harvester's and a house's deeds at a
-// station (graded, marked, no blueprint no medium harvester), puts the
+// station (graded, marked, no blueprint no Tatooine house), puts the
 // harvester up (its marks and maintenance), redeeds it (the marks back on
 // the deed); Production Line never doubles a deed; an artisan terminal's
 // orders for a deed ask for one.
@@ -219,10 +219,10 @@ void test_session() {
     // Deeds: the maker and their perks on them, graded.
     craft(client, "sch_deed_harvester_mineral_personal", 1);
     craft(client, "sch_deed_house_generic_small_1", 1);
-    craft(client, "sch_deed_harvester_mineral_medium", 1);  // (a blueprint she hasn't learned)
+    craft(client, "sch_deed_house_tatooine_medium_1", 1);  // (a blueprint she hasn't learned)
     const std::vector<ItemInstance> harvesters = of(client, "deed_harvester_mineral_personal");
     const std::vector<ItemInstance> houses = of(client, "deed_house_generic_small_1");
-    CHECK(harvesters.size() == 1 && houses.size() == 1 && of(client, "deed_harvester_mineral_medium").empty());
+    CHECK(harvesters.size() == 1 && houses.size() == 1 && of(client, "deed_house_tatooine_medium_1").empty());
     if (harvesters.empty() || houses.empty()) return;
     const ItemInstance& deed = harvesters[0];
     CHECK(item_json_field(deed.color_json, "maker") == "Kira");

@@ -202,7 +202,7 @@ The owner can turn a standing structure back into its deed when it's empty: no p
 - **Catalog**: generated from the 329 furniture templates by `rebuild_imported_assets.py` (all exports live there), each with its model exported. Their models already come through the city export's furniture path (Mos Eisley places 900 pieces).
 - **Where decor comes from:**
   - **Architect** schematics (cheap, small materials; leveling filler, and decor orders at artisan terminals);
-  - **city quartermasters**: each town sells its own style (Tatooine furniture at Tatooine towns, `furniture/tatooine/`, ...), for credits at a reputation tier, as blueprints are ([city reputation](CRAFTING.md));
+  - **city quartermasters**, blueprints only (no finished decor): furniture named for a place at that place (Candle 'Theed' at Theed) and the themed sets where their theme lives (Tatooine's at Mos Espa), for credits at a reputation tier ([city reputation](CRAFTING.md)); generic furniture Architects learn by level (Architect sourcing rework, below);
   - rare **drops** (junk-dealer finds, named elites), and the **Legacy rewards** left out so far as decorations only: the infected egg and the dormant hanging egg ([Legacy](LEGACY.md));
   - the bazaar.
 - **Decorate mode** (client): pick an item from inventory and it appears in your current cell at the crosshair, on the floor. Move it along x, y and z, turn it (yaw, plus pitch and roll as Galaxies' rotate commands allowed), snap on or off (0.25 m, 15°), drop to the floor, pick it back up. Admins only.
@@ -300,12 +300,12 @@ Galaxies' manufacturing schematics become our **Recipe Presets** ([Professions](
 
 ### What an Architect makes
 
-| Workbench group | Schematics | Known by everyone (the basics) | From city quartermasters (blueprints) |
+| Workbench group | Schematics | Learned by level (no blueprint) | From city quartermasters (blueprints) |
 |---|---|---|---|
-| Housing | Every house type, merchant tent, guild hall | Generic small house | Each style's houses at its own planet's towns (Tatooine style at Tatooine towns, ...) |
-| Installations | Harvesters (5 × 3 sizes), generators (4), factories (4) | Personal harvesters | Medium and heavy harvesters, generators, factories, spread across planets' hubs |
+| Housing | Every house type, merchant tent, guild hall | Generic houses, merchant tents, the generic guild hall | Each style's houses and guild halls at its own planet's towns (Tatooine style at Tatooine towns, ...) |
+| Installations | Harvesters (5 × 3 sizes), generators (4), factories (4) | Every harvester and generator, late (50 to 85) | Each factory with its crafting station, where that work is done |
 | Civic | City hall and every civic structure (Part 6) | None | Planet hubs, at higher reputation tiers |
-| Furniture | Decor, storage containers, private crafting stations, the Harvester Network terminal | A starter set of decor and one container | Each town's own furniture style |
+| Furniture | Decor, storage containers, private crafting stations, the Harvester Network and vendor terminals | Every generic piece and container, a style a few levels on; the terminals (30, 50) | Furniture named for a place, at that place; the themed sets (Tatooine, Imperial, Jedi, starship) |
 | Field Kits | The three existing kits | As now | As now |
 
 - Deeds are big resource sinks: **proposal**, a small house about 60 mineral, 30 chemical and 20 flora at Standard, and harvesters about a third of that. That's what gives harvesters a market.
@@ -935,6 +935,17 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - `vendor_stall_test.gd` (new): the hub finds the vendor in reach; the screen for a buyer and its owner; the bazaar row's waypoint (`<prefix>_buyer.png`, `_owner.png`, `_bazaar.png`).
   - **Not tested end to end:** the sales tax at a vendor (it's the gear vendors' `sales_tax_on`, tested in H8c).
   - **Left for later:** NPC vendors and the other Galaxies terminal looks; vendors stocked from a factory's output (Part 4). (The bazaar's saved listings, one record that each planet's server saved over the others', are now one bazaar kept by the galaxy's first server: `bazaar_home`.)
+- **Architect sourcing rework (2026-12-07, the user's call).** Quartermasters were flooded with generic furniture, Mos Eisley sold Candle 'Theed', and core industry was sold as finished deeds. Now:
+  - **No quartermaster sells a finished deed, piece of furniture or terminal.** The decor, deed and terminal `[offer]`s are gone (the natives' bodysuits are the only `[offer]`s left). Players buy those from Architects, at their vendors or the bazaar.
+  - **What's generic is learned by level, no blueprint:** the generic medium and large houses (35, 55), the merchant tents (20) and the generic guild hall (75), and every piece of furniture without a place in its name or a theme of its own, each style a few levels on: plain, household and rustic (1), plants and storage (5), curios and the generic decor (15 to 20), technical (25), modern and the better storage (30), the city set of fountains, statues and streetlamps (35), elegant (40).
+  - **The core industry is learned late, no blueprint:** the vendor terminal (30), the Harvester Network terminal and the personal harvesters (50), solar and wind generators (55), medium harvesters (65), photo-bio and fusion generators (75), heavy harvesters (85).
+  - **Blueprints are for what belongs somewhere:**
+    - Furniture named for a place, at that place: Candles 'Theed' (and the Jedi set's 'Theed' candle) and the Naboo lamps at Theed, 'Bestine' at Bestine, 'Dearic', 'Restuss' and 'Coronet' at their towns, the Tatooine lamp, sun symbol and tapestry at Mos Eisley, the Corellia lamps and flagpole at Coronet, the Gungan head at Moenia, the Death Watch light at Endor's smuggler outpost, and Bestine's own statue and rug at Bestine. Galaxies' 'Coruscant' lamp has no town here, and its creatures' and woods' names ('Bantha', 'Tallbirch') are no place, so those are generic.
+    - The Imperial and Rebel banners and control flags at the faction quartermasters (200 Faction Points, Friendly).
+    - The themed sets: Tatooine's at Mos Espa, Imperial at Talus's Imperial outpost, Jedi at Dantooine's agro outpost, starship at Endor's smuggler outpost.
+    - Each style's houses, guild halls, gardens, city halls and civic buildings, as before.
+    - Each factory with its private crafting station, where that work is done: weapon at Bestine, clothing at Keren, food at Dantooine's agro outpost, structure at Kor Vella (Honored; 10,000 and 3,000 credits).
+  - `crafting_test` checks a deed or piece of furniture is a blueprint exactly when one quartermaster teaches it, none is sold finished, the core industry is learned at 30 or later, the generic sets aren't blueprints, and a place in a piece's name puts it at that place's quartermaster. `architect_test`'s unlearned blueprint is now a Tatooine house.
 
 | Phase | Builds | Done when |
 |---|---|---|
