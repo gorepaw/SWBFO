@@ -312,6 +312,60 @@ struct PadRamps {
 TerrainGrid bake_terrain(const ProceduralTerrain& terrain, double center_x, double center_z, int samples,
                          double spacing, PadRamps* ramps = nullptr);
 
+// Where Galaxies' placed objects (its world snapshot) say its ground was:
+// an object standing on it (its origin at its foot), or a span over it (a
+// bridge, a walkway) with the triangles of its walked deck, SWG space.
+struct GroundMark {
+    double x = 0, z = 0, y = 0;
+    std::vector<std::array<std::array<double, 3>, 3>> deck;  // a span's; empty for an object on the ground
+};
+
+// Brings the bake to Galaxies' ground where its objects say the stand-in
+// noise put it elsewhere: Kor Vella's mesa holed down to 5 m under its
+// buildings at 84-86 m, Tyrena's west side in a valley 23 m under its
+// walls, Nym's Stronghold's walls buried in a hill 50-80 m high, a ridge
+// over Deeja Peak's walkway to its shuttleport. An object counts only
+// among others (`least` within `cluster` m, itself included) and only if
+// within `agree` m of their median height: a flagpole on a tower, plates on
+// a table or a pier sunk in a canyon tells nothing of the ground. Where
+// objects count, the ground's height is a plane through them (weighted
+// within `kernel` m); ground within `keep` m of it stays as baked, ground
+// `full` m or more off it is brought to it, and between, part of the way,
+// as is ground the objects only reach weakly (at the edge of a town) - and
+// only as far as the objects round it stand off the bake themselves, so
+// ground they already stand on stays however the plane runs (a terraced
+// town's plaza over the street beside it: Doaba Guerfel's fountain). Land
+// beside what moved is ramped no steeper than `degrees`, out to `reach` m.
+// Under a span's deck the ground is cut to `clearance` m beneath it, its
+// banks no steeper than `bank_degrees`, if another span (a walkway's next
+// piece) lies within `chain` m and 4 m of its height: walkways and bridges
+// come in chains, and a piece on its own (a pier fallen into a canyon) is
+// left out. Ahead of a chain's free end (no other deck within 3 m of it)
+// the ground is cut to rise from its deck no steeper than `degrees`, as wide
+// as the deck, `end_reach` m out, so the way off it climbs to the ground
+// beyond: Deeja Peak's walkway ends 20 m under its plaza's corner. And it
+// is raised to the deck, level for `land` m (or as far as the ground ahead,
+// within `end_reach`, comes back up to it) and then falling away no steeper
+// than `degrees` (beside it too), so the deck lands on ground: the same
+// walkway's other end stops 30 m short of its shuttleport's pad, over a dip
+// the stand-in noise sinks 10 m.
+struct ObjectFit {
+    double cluster = 16, agree = 3;
+    size_t least = 3;
+    double kernel = 24;
+    double keep = 1, full = 3;
+    double degrees = 35, reach = 80;
+    double clearance = 0.3, bank_degrees = 70, chain = 40, end_reach = 40, land = 8;
+    // What it did: ground objects given and counted, spans given and
+    // used, chains' free ends, samples raised and lowered to the objects,
+    // raised to free ends, cut under and ahead of spans, and moved by the
+    // ramps beside them.
+    size_t marks = 0, used = 0, spans = 0, spans_used = 0, ends = 0;
+    size_t raised = 0, lowered = 0, landed = 0, cut = 0, ramped = 0;
+};
+
+void fit_to_objects(TerrainGrid& grid, const std::vector<GroundMark>& marks, ObjectFit& fit);
+
 // For debugging: every layer and affector that touches the point (x, z), in
 // order, with the layer's amount there and the resulting height and texture.
 std::vector<std::string> trace_terrain(const ProceduralTerrain& terrain, double x, double z);

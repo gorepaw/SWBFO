@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <numeric>
 #include <optional>
 #include <random>
 #include <stdexcept>
 #include <thread>
+#include <unordered_map>
 
 #include "swg/iff.h"
 
@@ -1313,6 +1315,388 @@ TerrainGrid bake_terrain(const ProceduralTerrain& terrain, double center_x, doub
     evaluator.ramp(ramps);
     evaluator.run();
     return grid;
+}
+
+namespace {
+
+constexpr float unbounded = std::numeric_limits<float>::infinity();
+
+// Carries bounds out over the grid from the samples where `bound` is set
+// (finite): with `lower`, ground no lower than a source's height less
+// `slope` m a meter on the way there, else no higher than it plus that; no
+// farther than `reach` m from it. Two chamfer passes (8 neighbors).
+void carry_bounds(int n, double spacing, double slope, double reach, bool lower, std::vector<float>& bound) {
+    std::vector<float> way(bound.size(), unbounded);
+    for (size_t i = 0; i < bound.size(); ++i) {
+        if (std::isfinite(bound[i])) way[i] = 0;
+    }
+    const double diagonal = spacing * std::numbers::sqrt2;
+    const auto pull = [&](size_t i, size_t j, double step) {
+        if (!std::isfinite(bound[j]) || way[j] + step > reach) return;
+        const float v = float(lower ? bound[j] - slope * step : bound[j] + slope * step);
+        if (lower ? !(v <= bound[i]) : !(v >= bound[i])) {
+            bound[i] = v;
+            way[i] = float(way[j] + step);
+        }
+    };
+    const auto at = [n](int column, int row) { return size_t(row) * size_t(n) + size_t(column); };
+    for (int row = 0; row < n; ++row) {
+        for (int column = 0; column < n; ++column) {
+            const size_t i = at(column, row);
+            if (column > 0) pull(i, at(column - 1, row), spacing);
+            if (row > 0) {
+                pull(i, at(column, row - 1), spacing);
+                if (column > 0) pull(i, at(column - 1, row - 1), diagonal);
+                if (column < n - 1) pull(i, at(column + 1, row - 1), diagonal);
+            }
+        }
+    }
+    for (int row = n - 1; row >= 0; --row) {
+        for (int column = n - 1; column >= 0; --column) {
+            const size_t i = at(column, row);
+            if (column < n - 1) pull(i, at(column + 1, row), spacing);
+            if (row < n - 1) {
+                pull(i, at(column, row + 1), spacing);
+                if (column < n - 1) pull(i, at(column + 1, row + 1), diagonal);
+                if (column > 0) pull(i, at(column - 1, row + 1), diagonal);
+            }
+        }
+    }
+}
+
+// The point of triangle `t` (x, z) nearest (px, pz), and the triangle's
+// height there; nullopt if it stands on edge (no area seen from above).
+std::optional<std::array<double, 3>> nearest_on_deck(const std::array<std::array<double, 3>, 3>& t, double px,
+                                                     double pz) {
+    const double ax = t[0][0], az = t[0][2], bx = t[1][0], bz = t[1][2], cx = t[2][0], cz = t[2][2];
+    const double area = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
+    if (std::abs(area) < 1e-6) return std::nullopt;
+    const auto weights = [&](double x, double z) {
+        const double u = ((bx - x) * (cz - z) - (cx - x) * (bz - z)) / area;
+        const double v = ((cx - x) * (az - z) - (ax - x) * (cz - z)) / area;
+        return std::array<double, 3>{u, v, 1 - u - v};
+    };
+    double qx = px, qz = pz;
+    std::array<double, 3> w = weights(px, pz);
+    if (w[0] < 0 || w[1] < 0 || w[2] < 0) {
+        double best = 1e300;
+        for (int e = 0; e < 3; ++e) {
+            const auto& p = t[e];
+            const auto& q = t[(e + 1) % 3];
+            const double ex = q[0] - p[0], ez = q[2] - p[2];
+            const double len = ex * ex + ez * ez;
+            const double k = len > 0 ? std::clamp(((px - p[0]) * ex + (pz - p[2]) * ez) / len, 0.0, 1.0) : 0.0;
+            const double x = p[0] + ex * k, z = p[2] + ez * k;
+            const double d = (x - px) * (x - px) + (z - pz) * (z - pz);
+            if (d < best) best = d, qx = x, qz = z;
+        }
+        w = weights(qx, qz);
+    }
+    return std::array<double, 3>{qx, w[0] * t[0][1] + w[1] * t[1][1] + w[2] * t[2][1], qz};
+}
+
+} // namespace
+
+void fit_to_objects(TerrainGrid& grid, const std::vector<GroundMark>& marks, ObjectFit& fit) {
+    const int n = grid.samples;
+    const double s = grid.spacing;
+    std::vector<const GroundMark*> ground, spans;
+    for (const GroundMark& m : marks) {
+        (m.deck.empty() ? ground : spans).push_back(&m);
+    }
+    fit.marks = ground.size();
+    fit.spans = spans.size();
+
+    // Marks by square cells `size` m across.
+    using Cells = std::unordered_map<int64_t, std::vector<const GroundMark*>>;
+    const auto key = [](int64_t cx, int64_t cz) { return (cx << 32) ^ int64_t(uint32_t(int32_t(cz))); };
+    const auto bin = [&](const std::vector<const GroundMark*>& list, double size) {
+        Cells cells;
+        for (const GroundMark* m : list) {
+            cells[key(int64_t(std::floor(m->x / size)), int64_t(std::floor(m->z / size)))].push_back(m);
+        }
+        return cells;
+    };
+    const auto each_near = [&](const Cells& cells, double size, double x, double z, double radius, auto&& fn) {
+        for (int64_t cx = int64_t(std::floor((x - radius) / size)); cx <= int64_t(std::floor((x + radius) / size)); ++cx) {
+            for (int64_t cz = int64_t(std::floor((z - radius) / size)); cz <= int64_t(std::floor((z + radius) / size));
+                 ++cz) {
+                const auto it = cells.find(key(cx, cz));
+                if (it == cells.end()) continue;
+                for (const GroundMark* m : it->second) {
+                    const double d = std::hypot(m->x - x, m->z - z);
+                    if (d <= radius) fn(*m, d);
+                }
+            }
+        }
+    };
+
+    // The objects that count: among others, about at their height.
+    const Cells by_cluster = bin(ground, fit.cluster);
+    std::vector<const GroundMark*> used;
+    std::vector<double> heights;
+    for (const GroundMark* m : ground) {
+        heights.clear();
+        each_near(by_cluster, fit.cluster, m->x, m->z, fit.cluster,
+                  [&](const GroundMark& other, double) { heights.push_back(other.y); });
+        if (heights.size() < fit.least) continue;
+        std::nth_element(heights.begin(), heights.begin() + std::ptrdiff_t(heights.size() / 2), heights.end());
+        if (std::abs(m->y - heights[heights.size() / 2]) <= fit.agree) used.push_back(m);
+    }
+    fit.used = used.size();
+
+    // The ground brought to a plane through them (a slope only where they
+    // spread wider than `spread` m: a row of walls says nothing of one
+    // across it), and the samples moved kept as the ramps' sources.
+    constexpr double spread = 8;
+    const size_t size = grid.heights.size();
+    std::vector<float> lower, upper;
+    std::vector<uint8_t> seen(size, 0);
+    const Cells by_kernel = bin(used, fit.kernel);
+    // How far each stands off the bake: ground the objects round a sample
+    // already stand on stays, however a plane through them runs (a terraced
+    // town's plaza over the street beside it).
+    std::unordered_map<const GroundMark*, double> gaps;
+    for (const GroundMark* m : used) {
+        gaps[m] = std::abs(m->y - grid.sample_world(m->x, m->z));
+    }
+    const auto eased = [&](double off) {
+        const double t = std::clamp((off - fit.keep) / std::max(fit.full - fit.keep, 1e-6), 0.0, 1.0);
+        return t * t * (3 - 2 * t);
+    };
+    for (const GroundMark* m : used) {
+        const int c0 = std::max(0, int(std::ceil((m->x - fit.kernel - grid.origin_x) / s)));
+        const int c1 = std::min(n - 1, int(std::floor((m->x + fit.kernel - grid.origin_x) / s)));
+        const int r0 = std::max(0, int(std::ceil((m->z - fit.kernel - grid.origin_z) / s)));
+        const int r1 = std::min(n - 1, int(std::floor((m->z + fit.kernel - grid.origin_z) / s)));
+        for (int row = r0; row <= r1; ++row) {
+            for (int column = c0; column <= c1; ++column) {
+                const size_t i = grid.index(column, row);
+                if (seen[i]) continue;
+                seen[i] = 1;
+                const double px = grid.origin_x + column * s, pz = grid.origin_z + row * s;
+                double w0 = 0, sx = 0, sz = 0, sxx = 0, sxz = 0, szz = 0, sy = 0, sxy = 0, szy = 0, sg = 0;
+                each_near(by_kernel, fit.kernel, px, pz, fit.kernel, [&](const GroundMark& o, double d) {
+                    const double t = 1 - (d / fit.kernel) * (d / fit.kernel);
+                    const double w = t * t, dx = o.x - px, dz = o.z - pz;
+                    w0 += w, sx += w * dx, sz += w * dz, sxx += w * dx * dx, sxz += w * dx * dz, szz += w * dz * dz;
+                    sy += w * o.y, sxy += w * o.y * dx, szy += w * o.y * dz;
+                    sg += w * gaps.at(&o);
+                });
+                if (w0 <= 1e-9) continue;
+                double target = sy / w0;
+                const double m11 = sxx + w0 * spread * spread, m22 = szz + w0 * spread * spread;
+                const double det = w0 * (m11 * m22 - sxz * sxz) - sx * (sx * m22 - sxz * sz) + sz * (sx * sxz - m11 * sz);
+                if (std::abs(det) > 1e-12) {
+                    const double a = (sy * (m11 * m22 - sxz * sxz) - sx * (sxy * m22 - sxz * szy) +
+                                      sz * (sxy * sxz - m11 * szy)) / det;
+                    const double b = (w0 * (sxy * m22 - sxz * szy) - sy * (sx * m22 - sxz * sz) +
+                                      sz * (sx * szy - sxy * sz)) / det;
+                    const double c = (w0 * (m11 * szy - sxy * sxz) - sx * (sx * szy - sxy * sz) +
+                                      sy * (sx * sxz - m11 * sz)) / det;
+                    if (std::hypot(b, c) <= 1) target = a;  // steeper: the mean height
+                }
+                float& h = grid.heights[i];
+                const double delta = target - h;
+                const double move = delta * eased(std::abs(delta)) * eased(sg / w0) * std::min(1.0, w0);
+                if (std::abs(move) < 0.01) continue;
+                h = float(h + move);
+                if (lower.empty()) lower.assign(size, -unbounded), upper.assign(size, unbounded);
+                if (move > 0) {
+                    lower[i] = h;
+                    ++fit.raised;
+                } else {
+                    upper[i] = h;
+                    ++fit.lowered;
+                }
+            }
+        }
+    }
+    seen = {};
+
+    // Land beside it ramped; between ground raised and ground lowered too
+    // close for the slope, halfway.
+    const double slope = std::tan(fit.degrees * pi / 180);
+    if (!lower.empty()) {
+        carry_bounds(n, s, slope, fit.reach, true, lower);
+        carry_bounds(n, s, slope, fit.reach, false, upper);
+        for (size_t i = 0; i < size; ++i) {
+            const float lo = lower[i], hi = upper[i];
+            if (!std::isfinite(lo) && !std::isfinite(hi)) continue;
+            float& h = grid.heights[i];
+            const float to = lo <= hi ? std::clamp(h, lo, hi) : (lo + hi) * 0.5f;
+            if (std::abs(to - h) > 0.01f) {
+                h = to;
+                ++fit.ramped;
+            }
+        }
+    }
+    lower = {};
+    upper = {};
+
+    // Cuts under spans' decks, last, so no ramp fills them.
+    std::vector<const GroundMark*> chained;
+    for (const GroundMark* a : spans) {
+        for (const GroundMark* b : spans) {
+            if (a != b && std::hypot(a->x - b->x, a->z - b->z) <= fit.chain && std::abs(a->y - b->y) <= 4) {
+                chained.push_back(a);
+                break;
+            }
+        }
+    }
+    fit.spans_used = chained.size();
+    if (chained.empty()) return;
+    // A sample whose square of the grid meets the deck keeps under it, so
+    // the ground between samples does too.
+    const double margin = s * std::numbers::sqrt2;
+    std::vector<float> ceiling(size, unbounded);
+    for (const GroundMark* span : chained) {
+        for (const auto& t : span->deck) {
+            const double x0 = std::min({t[0][0], t[1][0], t[2][0]}) - margin;
+            const double x1 = std::max({t[0][0], t[1][0], t[2][0]}) + margin;
+            const double z0 = std::min({t[0][2], t[1][2], t[2][2]}) - margin;
+            const double z1 = std::max({t[0][2], t[1][2], t[2][2]}) + margin;
+            const int c0 = std::max(0, int(std::ceil((x0 - grid.origin_x) / s)));
+            const int c1 = std::min(n - 1, int(std::floor((x1 - grid.origin_x) / s)));
+            const int r0 = std::max(0, int(std::ceil((z0 - grid.origin_z) / s)));
+            const int r1 = std::min(n - 1, int(std::floor((z1 - grid.origin_z) / s)));
+            for (int row = r0; row <= r1; ++row) {
+                for (int column = c0; column <= c1; ++column) {
+                    const double px = grid.origin_x + column * s, pz = grid.origin_z + row * s;
+                    const auto q = nearest_on_deck(t, px, pz);
+                    if (!q || std::hypot((*q)[0] - px, (*q)[2] - pz) > margin) continue;
+                    float& c = ceiling[grid.index(column, row)];
+                    c = std::min(c, float((*q)[1] - fit.clearance));
+                }
+            }
+        }
+    }
+    // A chain's free ends (no other span's deck within 3 m): ahead of each
+    // a cut as wide as the deck, rising from it no steeper than `degrees`,
+    // `end_reach` m out, so the way off it climbs to the ground beyond (Deeja
+    // Peak's walkway ends 20 m under its plaza's corner), and a floor
+    // level with it for `land` m (or to where the ground ahead comes back up
+    // to it) and then falling away as steeply, so it lands on ground (its
+    // other end, 30 m short of the shuttleport's pad, over a dip in the
+    // stand-in noise). Which way is ahead
+    // is the chain's: its run over the span and those chained to it (a
+    // walkway's cap is wider than it is long).
+    const auto joined = [&](const GroundMark* a, const GroundMark* b) {
+        return a != b && std::hypot(a->x - b->x, a->z - b->z) <= fit.chain && std::abs(a->y - b->y) <= 4;
+    };
+    std::vector<float> floor(size, -unbounded);
+    for (const GroundMark* span : chained) {
+        double mx = 0, mz = 0, count = 0;
+        for (const GroundMark* part : chained) {
+            if (part != span && !joined(span, part)) continue;
+            for (const auto& t : part->deck) {
+                for (const auto& v : t) mx += v[0], mz += v[2], ++count;
+            }
+        }
+        if (count == 0) continue;
+        mx /= count, mz /= count;
+        double cxx = 0, cxz = 0, czz = 0;
+        for (const GroundMark* part : chained) {
+            if (part != span && !joined(span, part)) continue;
+            for (const auto& t : part->deck) {
+                for (const auto& v : t) {
+                    cxx += (v[0] - mx) * (v[0] - mx), cxz += (v[0] - mx) * (v[2] - mz), czz += (v[2] - mz) * (v[2] - mz);
+                }
+            }
+        }
+        const double angle = 0.5 * std::atan2(2 * cxz, cxx - czz);
+        const double ax = std::cos(angle), az = std::sin(angle);
+        double lo = 1e300, hi = -1e300, wide = 0;
+        for (const auto& t : span->deck) {
+            for (const auto& v : t) {
+                const double a = (v[0] - mx) * ax + (v[2] - mz) * az;
+                lo = std::min(lo, a), hi = std::max(hi, a);
+                wide = std::max(wide, std::abs(-(v[0] - mx) * az + (v[2] - mz) * ax));
+            }
+        }
+        // (`wide` from the chain's line: a piece off to one side reads wider.)
+        for (const int side : {-1, 1}) {
+            const double end = side < 0 ? lo : hi;
+            const double ex = mx + ax * end, ez = mz + az * end;
+            double ey = -1e300;
+            for (const auto& t : span->deck) {
+                for (const auto& v : t) {
+                    if (std::abs((v[0] - mx) * ax + (v[2] - mz) * az - end) <= 1) ey = std::max(ey, v[1]);
+                }
+            }
+            bool continued = false;
+            for (const GroundMark* other : chained) {
+                if (other == span) continue;
+                for (const auto& t : other->deck) {
+                    for (const auto& v : t) {
+                        continued = continued || (std::hypot(v[0] - ex, v[2] - ez) <= 3 && std::abs(v[1] - ey) <= 4);
+                    }
+                }
+            }
+            if (continued) continue;
+            ++fit.ends;
+            const double ox = ax * side, oz = az * side, half = wide + margin, far = fit.end_reach + half;
+            // Level as far as the ground ahead comes back up to the deck, so a
+            // dip between it and what it lands on fills (Deeja's pad).
+            double level = fit.land;
+            for (double along = 0; along <= fit.end_reach; along += s * 0.5) {
+                if (grid.sample_world(ex + ox * along, ez + oz * along) >= ey - fit.clearance - 1) level = std::max(level, along);
+            }
+            const int c0 = std::max(0, int(std::ceil((ex - far - grid.origin_x) / s)));
+            const int c1 = std::min(n - 1, int(std::floor((ex + far - grid.origin_x) / s)));
+            const int r0 = std::max(0, int(std::ceil((ez - far - grid.origin_z) / s)));
+            const int r1 = std::min(n - 1, int(std::floor((ez + far - grid.origin_z) / s)));
+            for (int row = r0; row <= r1; ++row) {
+                for (int column = c0; column <= c1; ++column) {
+                    const double px = grid.origin_x + column * s - ex, pz = grid.origin_z + row * s - ez;
+                    const double along = px * ox + pz * oz, across = std::abs(-px * oz + pz * ox);
+                    if (along < 0 || along > fit.end_reach || across > half) continue;
+                    const size_t i = grid.index(column, row);
+                    ceiling[i] = std::min(ceiling[i], float(ey - fit.clearance + slope * along));
+                    floor[i] = std::max(floor[i], float(ey - fit.clearance - slope * std::max(0.0, along - level)));
+                }
+            }
+        }
+    }
+    // Landings first, ramped down beside them, so the cuts keep under decks.
+    bool landed = false;
+    for (size_t i = 0; i < size; ++i) {
+        if (grid.heights[i] < floor[i] - 0.01f) {
+            grid.heights[i] = floor[i];
+            ++fit.landed;
+            landed = true;
+        } else {
+            floor[i] = -unbounded;  // only what was raised makes ramps
+        }
+    }
+    if (landed) {
+        carry_bounds(n, s, slope, fit.reach, true, floor);
+        for (size_t i = 0; i < size; ++i) {
+            if (grid.heights[i] < floor[i] - 0.01f) {
+                grid.heights[i] = floor[i];
+                ++fit.ramped;
+            }
+        }
+    }
+    floor = {};
+    bool any = false;
+    for (size_t i = 0; i < size; ++i) {
+        if (grid.heights[i] > ceiling[i]) {
+            grid.heights[i] = ceiling[i];
+            ++fit.cut;
+            any = true;
+        } else {
+            ceiling[i] = unbounded;  // only what was cut makes banks
+        }
+    }
+    if (!any) return;
+    carry_bounds(n, s, std::tan(fit.bank_degrees * pi / 180), fit.reach, false, ceiling);
+    for (size_t i = 0; i < size; ++i) {
+        if (grid.heights[i] > ceiling[i] + 0.01f) {
+            grid.heights[i] = ceiling[i];
+            ++fit.ramped;
+        }
+    }
 }
 
 std::vector<std::string> trace_terrain(const ProceduralTerrain& terrain, double x, double z) {

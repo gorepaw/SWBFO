@@ -90,6 +90,11 @@ LAKE_BED_PLANETS = {"endor"}
 # moves the ground went from 6.8 to 2.8 m; on Talus and Dathomir, already
 # within 0.3 m, it would go wider.
 PAD_RAMP_PLANETS = {"tatooine": 35}
+# Planets whose bake is brought to the ground Galaxies' placed objects stand
+# on (swgtool bake-terrain --fit-objects): the noise holed Kor Vella's mesa
+# under its buildings, sank Tyrena's west side and raised a hill over Nym's
+# Stronghold's walls and a ridge over Deeja Peak's walkway to its shuttleport.
+FIT_OBJECT_PLANETS = {"corellia", "naboo", "lok"}
 
 
 def tool(name):
@@ -335,6 +340,8 @@ def plan(bf2, swg, scratch):
             bake += ["--lake-beds", "snapshot/%s.ws" % slug]
         if slug in PAD_RAMP_PLANETS:
             bake += ["--pad-ramps", str(PAD_RAMP_PLANETS[slug])]
+        if slug in FIT_OBJECT_PLANETS:
+            bake += ["--fit-objects", "snapshot/%s.ws" % slug]
         steps.append(Step("planets", "bake " + slug, bake))
         hub = os.path.join("game", "hubs", p["Hub"])
         hv = first_section(hub, "hub")

@@ -79,6 +79,7 @@ files byte-identical to the reference's are read.
   swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
                        [--snapshot <path.ws>] [--lake-beds <path.ws>] [--pad-ramps <degrees>]
+                       [--fit-objects <path.ws>]
   swgtool export-flora <dir> <bake_prefix> --trn <path.trn>
   swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
   swgtool export-water <dir> <out_prefix> --trn <path.trn>
@@ -931,6 +932,64 @@ size_t carve_lake_beds(TerrainGrid& grid, const std::vector<SnapshotNode>& nodes
     return carved;
 }
 
+// What the snapshot's placed objects say of Galaxies' ground, for
+// fit_to_objects (swg/terrain.h): the world's objects in the grid, but for
+// those that don't stand on it (effects, waterfalls, sounds, cave walls,
+// wreckage and rocks set into it, lake villages' stilts) and spans (bridges,
+// walkways), which carry their walked decks instead (SWG space).
+std::vector<GroundMark> ground_marks(TreLibrary& library, const std::vector<SnapshotNode>& nodes,
+                                     const TerrainGrid& grid) {
+    static const char* const off_ground[] = {"particle", "waterfall", "sound", "cave", "debris", "wreck",
+                                             "/terrain/", "rock", "lake_", "skeleton"};
+    const double far_x = grid.origin_x + grid.spacing * (grid.samples - 1);
+    const double far_z = grid.origin_z + grid.spacing * (grid.samples - 1);
+    ObjectTemplates templates(library);
+    AppearanceCollisions collisions(library);
+    std::map<std::string, std::vector<std::array<Vec3, 3>>> decks;  // appearance -> floor, glTF space
+    std::vector<GroundMark> marks;
+    for (const SnapshotNode& node : nodes) {
+        if (node.parent_id != 0 || node.position.x < grid.origin_x || node.position.x > far_x ||
+            node.position.z < grid.origin_z || node.position.z > far_z) {
+            continue;
+        }
+        const std::string& name = node.template_name;
+        if (std::any_of(std::begin(off_ground), std::end(off_ground),
+                        [&](const char* part) { return name.find(part) != std::string::npos; })) {
+            continue;
+        }
+        GroundMark mark{node.position.x, node.position.z, node.position.y, {}};
+        if (name.find("bridge") != std::string::npos || name.find("walkway") != std::string::npos) {
+            std::string appearance;
+            try {
+                appearance = templates.shared(name).appearance;
+            } catch (const std::exception&) {
+            }
+            if (appearance.empty()) continue;
+            auto deck = decks.find(appearance);
+            if (deck == decks.end()) {
+                std::vector<std::array<Vec3, 3>> floors;
+                try {
+                    floors = collisions.load(appearance).floors;
+                } catch (const std::exception&) {
+                }
+                deck = decks.emplace(appearance, std::move(floors)).first;
+            }
+            if (deck->second.empty()) continue;  // nothing walked on: it tells nothing
+            const Quat q = normalized(node.rotation);
+            for (const auto& t : deck->second) {
+                std::array<std::array<double, 3>, 3> placed;
+                for (int k = 0; k < 3; ++k) {
+                    const Vec3 v = rotate(q, Vec3{-t[k].x, t[k].y, t[k].z}) + node.position;  // glTF to SWG: X mirrored
+                    placed[k] = {v.x, v.y, v.z};
+                }
+                mark.deck.push_back(placed);
+            }
+        }
+        marks.push_back(std::move(mark));
+    }
+    return marks;
+}
+
 int cmd_bake_terrain(const std::vector<std::string>& args) {
     const std::string trn = option(args, "--trn");
     const auto center = std::find(args.begin(), args.end(), "--center");
@@ -959,6 +1018,16 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
     if (const std::string lakes = option(args, "--lake-beds"); !lakes.empty()) {
         const size_t carved = carve_lake_beds(grid, parse_world_snapshot(library.read(lakes)));
         std::cerr << std::format("lake beds carved under {} lake-village objects\n", carved);
+    }
+    if (const std::string fit_path = option(args, "--fit-objects"); !fit_path.empty()) {
+        ObjectFit fit;
+        const std::vector<GroundMark> marks = ground_marks(library, parse_world_snapshot(library.read(fit_path)), grid);
+        fit_to_objects(grid, marks, fit);
+        std::cerr << std::format("object fit: {} of {} objects counted, {} of {} spans ({} free ends); {} samples "
+                                 "raised, {} lowered, {} raised to free ends, {} cut under and ahead of spans, "
+                                 "{} ramped\n",
+                                 fit.used, fit.marks, fit.spans_used, fit.spans, fit.ends, fit.raised, fit.lowered,
+                                 fit.landed, fit.cut, fit.ramped);
     }
     const auto [lo, hi] = std::minmax_element(grid.heights.begin(), grid.heights.end());
 

@@ -319,7 +319,12 @@ int main(int argc, char** argv) {
                 const std::vector<core::Vec3> path = grid.find_path(from, at);
                 const core::Vec3 end = path.empty() ? from : path.back();
                 const double off = std::hypot(end.x - at.x, end.z - at.z);
-                const auto fine = [&] { return !path.empty() && off <= reach && std::abs(end.y - at.y) <= 2.5; };
+                // Where the way there ends within the use range (flat, as
+                // the server checks) it's used from there: Bela Vistal's
+                // artisan terminal from 1.9 m off on its platform.
+                const auto fine = [&] {
+                    return !path.empty() && off <= std::max(reach, use_range) && std::abs(end.y - at.y) <= 2.5;
+                };
                 if (!fine() && use_range > reach) {
                     for (int k = 0; k < 16; ++k) {
                         const double a = k * std::numbers::pi / 8;

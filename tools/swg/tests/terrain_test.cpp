@@ -205,6 +205,120 @@ void test_pad_ramps() {
     CHECK(none.pads == 1 && none.samples == 0);
 }
 
+// A level grid `samples` x `samples`, 1 m apart round (0, 0), at `height`.
+TerrainGrid level_grid(int samples, float height) {
+    TerrainGrid grid;
+    grid.samples = samples;
+    grid.spacing = 1;
+    grid.origin_x = grid.origin_z = -(samples - 1) * 0.5;
+    grid.heights.assign(size_t(samples) * size_t(samples), height);
+    return grid;
+}
+
+// Objects standing 10 m over the bake (a mesa the noise left out) bring the
+// ground up to them, ramped down no steeper than 35 degrees; a flagpole on a
+// tower among them and an object on its own count for nothing.
+void test_object_fit() {
+    TerrainGrid grid = level_grid(201, 0);
+    std::vector<GroundMark> marks;
+    for (int i = -1; i <= 1; ++i) {
+        for (int j = -1; j <= 1; ++j) {
+            marks.push_back({i * 6.0, j * 6.0, 10, {}});
+        }
+    }
+    marks.push_back({1, 1, 30, {}});      // on a tower
+    marks.push_back({-80, -80, 50, {}});  // alone
+    ObjectFit fit;
+    fit_to_objects(grid, marks, fit);
+    CHECK(fit.marks == 11 && fit.used == 9 && fit.raised > 0 && fit.lowered == 0);
+    CHECK(near(grid.sample_world(0, 0), 10, 0.05));
+    CHECK(near(grid.sample_world(6, -6), 10, 0.05));
+    CHECK(near(grid.sample_world(90, 0), 0));
+    CHECK(near(grid.sample_world(-80, -80), 0));
+    const double slope = std::tan(35 * 3.14159265358979323846 / 180);
+    bool gentle = true, down = true;
+    for (int x = 0; x < 99; ++x) {
+        const double a = grid.sample_world(x, 0), b = grid.sample_world(x + 1, 0);
+        gentle = gentle && std::abs(b - a) <= slope + 0.01;
+        down = down && b <= a + 0.01;
+    }
+    CHECK(gentle && down);
+}
+
+// A walkway's two pieces under a ridge 10 m over their deck: the ground under
+// them is cut to just beneath it, its banks steep but not sheer; a piece on
+// its own (fallen into a canyon) cuts nothing.
+void test_span_cut() {
+    TerrainGrid grid = level_grid(101, 20);
+    const auto piece = [](double x0, double x1, double y) {
+        GroundMark mark{(x0 + x1) / 2, 0, y, {}};
+        mark.deck.push_back({{{x0, y, -2}, {x1, y, -2}, {x1, y, 2}}});
+        mark.deck.push_back({{{x0, y, -2}, {x1, y, 2}, {x0, y, 2}}});
+        return mark;
+    };
+    std::vector<GroundMark> marks = {piece(-20, 0, 10), piece(0, 20, 10), piece(35, 45, 5)};
+    ObjectFit fit;
+    fit_to_objects(grid, marks, fit);
+    CHECK(fit.spans == 3 && fit.spans_used == 2 && fit.cut > 0 && fit.ends == 2);
+    // Off its free ends (the pieces' meeting at x 0 isn't one), a cut rising at 35 degrees.
+    const double rise = std::tan(35 * 3.14159265358979323846 / 180);
+    CHECK(grid.sample_world(25, 0) <= 9.7 + rise * 5 + 0.05 && grid.sample_world(-25, 0) <= 9.7 + rise * 5 + 0.05);
+    CHECK(grid.sample_world(0, 0) <= 9.71 && grid.sample_world(-15, 1.5) <= 9.71 && grid.sample_world(19, -2) <= 9.71);
+    CHECK(near(grid.sample_world(0, 30), 20));
+    CHECK(grid.sample_world(0, 6) < 20);
+    CHECK(near(grid.sample_world(40, 0), 20));
+    const double bank = std::tan(70 * 3.14159265358979323846 / 180);
+    bool steady = true;
+    for (int z = 0; z < 30; ++z) {
+        steady = steady && grid.sample_world(0, z + 1) - grid.sample_world(0, z) <= bank + 0.01;
+    }
+    CHECK(steady);
+}
+
+// The same walkway 10 m over level ground: off each free end the ground comes
+// up to its deck, level for 8 m and then falling away (and to the sides) no
+// steeper than 35 degrees; under its middle it stays.
+void test_span_landing() {
+    TerrainGrid grid = level_grid(121, 0);
+    const auto piece = [](double x0, double x1, double y) {
+        GroundMark mark{(x0 + x1) / 2, 0, y, {}};
+        mark.deck.push_back({{{x0, y, -2}, {x1, y, -2}, {x1, y, 2}}});
+        mark.deck.push_back({{{x0, y, -2}, {x1, y, 2}, {x0, y, 2}}});
+        return mark;
+    };
+    std::vector<GroundMark> marks = {piece(-20, 0, 10), piece(0, 20, 10)};
+    ObjectFit fit;
+    fit_to_objects(grid, marks, fit);
+    CHECK(fit.ends == 2 && fit.landed > 0 && fit.ramped > 0);
+    const double rise = std::tan(35 * 3.14159265358979323846 / 180);
+    CHECK(near(grid.sample_world(24, 0), 9.7, 0.05) && near(grid.sample_world(-24, 0), 9.7, 0.05));
+    CHECK(near(grid.sample_world(38, 0), 9.7 - rise * 10, 0.1));
+    CHECK(near(grid.sample_world(0, 0), 0) && near(grid.sample_world(24, 30), 0));
+    CHECK(grid.sample_world(24, 8) < 9.7 && grid.sample_world(24, 8) > 0);
+    bool gentle = true;
+    for (int x = 20; x < 59; ++x) {
+        gentle = gentle && std::abs(grid.sample_world(x + 1, 0) - grid.sample_world(x, 0)) <= rise + 0.01;
+    }
+    for (int z = 0; z < 30; ++z) {
+        gentle = gentle && std::abs(grid.sample_world(24, z + 1) - grid.sample_world(24, z)) <= rise + 0.01;
+    }
+    CHECK(gentle);
+
+    // With a pad at the deck's height 25-40 m off one end, the dip between
+    // fills level; the other end still falls away.
+    TerrainGrid padded = level_grid(121, 0);
+    for (int row = 0; row < 121; ++row) {
+        for (int column = 0; column < 121; ++column) {
+            const double x = padded.origin_x + column, z = padded.origin_z + row;
+            if (x >= 45 && std::abs(z) <= 8) padded.heights[size_t(row) * 121 + size_t(column)] = 10;
+        }
+    }
+    ObjectFit pad_fit;
+    fit_to_objects(padded, marks, pad_fit);
+    CHECK(near(padded.sample_world(35, 0), 9.7, 0.05) && near(padded.sample_world(44, 0), 9.7, 0.05));
+    CHECK(near(padded.sample_world(-38, 0), 9.7 - rise * 10, 0.1));
+}
+
 } // namespace
 
 // terrain-trace on a terrain that grows flora: its 3 x 3 grid has flora
@@ -233,6 +347,9 @@ int main() {
     test_shaders();
     test_road();
     test_pad_ramps();
+    test_object_fit();
+    test_span_cut();
+    test_span_landing();
 
     if (failures == 0) {
         std::printf("terrain_test: all passed\n");
