@@ -1854,10 +1854,16 @@ func _update_person(id: int, state: Dictionary) -> void:
 		elif int(state.get("pose", 0)) == 1 and player.has_animation("sit"):
 			clip = "sit"
 		# Hurt (its health fell), it flinches (Galaxies' get_hit clip, where
-		# exported) unless it's attacking or dead, then carries on.
+		# exported) unless it's attacking, dead or on the move, then carries on.
+		# (One fleeing under fire was hit again and again: each flinch began
+		# anew and it slid away in that pose, its legs still. On the move it
+		# keeps its gait, and a flinch it was in breaks off.)
 		var health := float(state.get("health", 0.0))
 		var now_s := Time.get_ticks_msec() / 1000.0
-		if alive and clip != "attack" and player.has_animation("hit") \
+		var moving := clip in ["walk", "run"]
+		if moving:
+			person["hit_until"] = 0.0
+		if alive and not moving and clip != "attack" and player.has_animation("hit") \
 				and health < float(person.get("last_health", health)) - 0.5:
 			person["hit_until"] = now_s + player.get_animation("hit").length
 			player.get_animation("hit").loop_mode = Animation.LOOP_NONE
