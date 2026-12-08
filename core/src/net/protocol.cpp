@@ -2096,6 +2096,15 @@ struct Encoder {
                     out.put(s.upkeep);
                     out.put(uint8_t(s.known));
                 }
+                const size_t lines = std::min(c.ledger.size(), max_city_ledger_lines);
+                out.put(uint8_t(lines));
+                for (size_t k = c.ledger.size() - lines; k < c.ledger.size(); ++k) {
+                    const auto& l = c.ledger[k];
+                    out.put(l.days_ago);
+                    out.put_string(l.kind);
+                    out.put_string(l.who);
+                    out.put(l.amount);
+                }
             }
         }
         out.put(uint8_t(m.at_network));
@@ -3476,6 +3485,16 @@ Message decode(std::span<const uint8_t> packet) {
                     s.upkeep = in.get<int64_t>();
                     s.known = in.get<uint8_t>() != 0;
                     c.specializations.push_back(std::move(s));
+                }
+                const size_t lines = in.get<uint8_t>();
+                if (lines > max_city_ledger_lines) throw PacketError("too many ledger lines");
+                for (size_t k = 0; k < lines; ++k) {
+                    StructureDetail::CityHall::LedgerLine l;
+                    l.days_ago = in.get<uint16_t>();
+                    l.kind = in.get_string();
+                    l.who = in.get_string();
+                    l.amount = in.get<int64_t>();
+                    c.ledger.push_back(std::move(l));
                 }
             }
             m.structures.push_back(std::move(d));

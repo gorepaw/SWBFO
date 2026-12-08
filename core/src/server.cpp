@@ -1238,7 +1238,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                     const int64_t tax = sales_tax_on(client->state.position, price);  // a city's (H8c)
                     const int64_t cost = price + tax;
                     client->credits -= cost;
-                    city_income(client->state.position, tax);
+                    city_income(client->state.position, tax, "sales_tax", client->name);
                     vendor_trade_xp(*client, price);
                     store_->update_economy(client->character, client->credits, client->faction_points,
                                            client->experience, int(client->loadout));

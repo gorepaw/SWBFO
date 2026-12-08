@@ -362,7 +362,7 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
         decor->items.erase(it);
         client.credits -= cost;
         save_economy(client);
-        city_income(at, tax);
+        city_income(at, tax, "sales_tax", client.name);
         refresh_inventory();
         // The price to the seller: here, or kept for their next login.
         const uint64_t seller_id = v->owner;

@@ -438,6 +438,7 @@ bool GameServer::accrue(PlacedStructure& s, int64_t now) {
             s.pool += take;
             paying->treasury -= take;
             city_upkeep_spent_[paying->id] += take;
+            add_to_ledger(paying->ledger, now, "upkeep", s.name.empty() ? t.name : s.name, -take);
             treasury_changed = true;
         }
     }
@@ -446,6 +447,7 @@ bool GameServer::accrue(PlacedStructure& s, int64_t now) {
     if (taxing != nullptr && before > s.pool) {
         const double share = (before - s.pool) * taxing->property_tax / (100.0 + taxing->property_tax);
         taxing->treasury = std::min(max_city_treasury, taxing->treasury + share);
+        add_to_ledger(taxing->ledger, now, "property_tax", s.owner_name, share);
         treasury_changed = true;
     }
     // A civic building run down is repaired from the treasury when it can be.
@@ -455,6 +457,7 @@ bool GameServer::accrue(PlacedStructure& s, int64_t now) {
             pay_upkeep(s, rate, spend);
             paying->treasury -= spend;
             city_upkeep_spent_[paying->id] += spend;
+            add_to_ledger(paying->ledger, now, "repairs", s.name.empty() ? t.name : s.name, -spend);
             treasury_changed = changed = true;
         }
     }
@@ -475,6 +478,7 @@ void GameServer::award_upkeep_xp() {
 
 void GameServer::collect_income_tax(City& city) {
     if (city.income_tax <= 0 || store_ == nullptr) return;
+    const int64_t now = unix_now();
     double collected = 0;
     for (const auto& [id, name] : city_citizen_list(city)) {
         const auto pay = [&](int64_t credits) { return std::min<int64_t>(city.income_tax, std::max<int64_t>(0, credits)); };
@@ -498,6 +502,9 @@ void GameServer::collect_income_tax(City& city) {
                     if (paid > 0) {
                         store_->update_economy(id, record->credits - paid, record->faction_points, record->experience,
                                                record->active_loadout);
+                        // (Told at their next login.)
+                        add_city_notice(id, std::format("You paid {} Cr income tax to {} while you were away.", paid,
+                                                        city.name));
                     }
                 }
             } catch (const std::exception& error) {
@@ -505,6 +512,7 @@ void GameServer::collect_income_tax(City& city) {
             }
         }
         collected += double(paid);
+        add_to_ledger(city.ledger, now, "income_tax", name, double(paid));
     }
     city.treasury = std::min(max_city_treasury, city.treasury + collected);
     if (collected > 0) say(std::format("city {} ({}) collected {:.0f} Cr income tax", city.id, city.name, collected));
@@ -516,12 +524,49 @@ int64_t GameServer::sales_tax_on(Vec3 at, int64_t price) const {
     return int64_t(std::ceil(double(price) * city->sales_tax / 100.0));
 }
 
-void GameServer::city_income(Vec3 at, int64_t credits) {
+void GameServer::city_income(Vec3 at, int64_t credits, std::string_view kind, std::string_view who) {
     const City* in = city_at(at);
     if (in == nullptr || credits <= 0) return;
     City* city = city_by_id(in->id);
     city->treasury = std::min(max_city_treasury, city->treasury + double(credits));
+    add_to_ledger(city->ledger, unix_now(), kind, who, double(credits));
     save_city(*city);
+}
+
+void GameServer::add_city_notice(uint64_t character, const std::string& text) {
+    if (store_ == nullptr || character == 0) return;
+    try {
+        std::string notices = store_->get_extra(character, "city_notices");
+        notices += text + '\n';
+        // The newest few.
+        size_t lines = size_t(std::count(notices.begin(), notices.end(), '\n'));
+        while (lines > max_city_notices) {
+            notices.erase(0, notices.find('\n') + 1);
+            --lines;
+        }
+        store_->set_extra(character, "city_notices", notices);
+    } catch (const std::exception& error) {
+        say(std::format("city notice error: {}", error.what()));
+    }
+}
+
+void GameServer::tell_citizens(const City& city, const std::string& text) {
+    for (const auto& [id, name] : city_citizen_list(city)) {
+        if (online_anywhere(id)) {
+            tell_character(id, text);
+        } else {
+            add_city_notice(id, text);
+        }
+    }
+}
+
+bool GameServer::online_anywhere(uint64_t character) {
+    for (GameServer* g : all_servers()) {
+        for (const Client& c : g->clients_) {
+            if (c.character == character && character != 0) return true;
+        }
+    }
+    return false;
 }
 
 int64_t GameServer::city_weekly_upkeep(const City& city) const {
@@ -556,6 +601,7 @@ std::string GameServer::city_treasury_request(Client& client, const PlacedStruct
         }
         client.last_sync_tick = 0;
         city->treasury += double(amount);
+        add_to_ledger(city->ledger, unix_now(), "deposit", client.name, double(amount));
         save_city(*city);
         say(std::format("{} deposited {} Cr into {}'s treasury", client.name, amount, city->name));
         message = std::format("{} credits into {}'s treasury.", amount, city->name);
@@ -606,6 +652,14 @@ std::string GameServer::city_treasury_request(Client& client, const PlacedStruct
     message = tax == "income"   ? std::format("Income tax: {} credits a week from each citizen.", value)
               : tax == "travel" ? std::format("Travel fee: {} credits on each ticket from its shuttleport.", value)
                                 : std::format("{} tax: {}%.", tax == "property" ? "Property" : "Sales", value);
+    // Its citizens hear of it (those away at their next login).
+    const std::string what = tax == "income"   ? (value == 0 ? std::string("no income tax")
+                                                              : std::format("an income tax of {} credits a week", value))
+                             : tax == "travel" ? (value == 0 ? std::string("no travel fee")
+                                                              : std::format("a travel fee of {} credits a ticket", value))
+                             : value == 0      ? std::format("no {} tax", tax)
+                                               : std::format("a {} tax of {}%", tax, value);
+    tell_citizens(*city, std::format("{}'s mayor has set {} for the city.", city->name, what));
     return {};
 }
 
@@ -912,6 +966,17 @@ void GameServer::city_detail(net::StructureDetail& d, const PlacedStructure& s, 
         if (h.specializations.size() >= net::max_city_specializations) break;
         h.specializations.push_back({s.id, s.name, s.effect, s.upkeep,
                                      std::find(perks.begin(), perks.end(), s.perk) != perks.end()});
+    }
+    // After H9: its ledger, for its mayor and militia.
+    if (h.is_mayor || h.is_militia) {
+        const int64_t today = now / 86400;
+        const size_t from = city->ledger.size() - std::min(city->ledger.size(), net::max_city_ledger_lines);
+        for (size_t k = from; k < city->ledger.size(); ++k) {
+            const CityLedgerLine& l = city->ledger[k];
+            const int64_t credits = int64_t(l.amount < 0 ? -std::floor(-l.amount + 1e-6) : std::floor(l.amount + 1e-6));
+            if (credits == 0) continue;
+            h.ledger.push_back({uint16_t(std::clamp<int64_t>(today - l.day, 0, 65535)), l.kind, l.who, credits});
+        }
     }
 }
 

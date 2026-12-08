@@ -1583,7 +1583,14 @@ private:
     // A city's sales tax on a price paid at a vendor where `at` stands (0
     // outside cities), and credits into the treasury of the city at `at`.
     int64_t sales_tax_on(Vec3 at, int64_t price) const;
-    void city_income(Vec3 at, int64_t credits);
+    // A city's income at `at` (its ledger's kind, and whose).
+    void city_income(Vec3 at, int64_t credits, std::string_view kind, std::string_view who);
+    // After H9: a line for a character's next login (the newest
+    // max_city_notices kept); a city's news to each citizen, now or then.
+    static constexpr size_t max_city_notices = 8;
+    void add_city_notice(uint64_t character, const std::string& text);
+    void tell_citizens(const City& city, const std::string& text);
+    bool online_anywhere(uint64_t character);
     // H8d: a city's politics at its hall (standing for mayor, voting, its
     // militia, its bans; H8e its zoning and permits): why not, or "". Its term's end: the votes counted,
     // the winner its mayor (its hall and civic buildings theirs). The city

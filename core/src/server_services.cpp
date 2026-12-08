@@ -484,7 +484,7 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         }
         client.credits -= fare;
         save_economy_now();
-        if (fee > 0) city_income(from->position, fee);
+        if (fee > 0) city_income(from->position, fee, "travel_fee", client.name);
         // Off the shuttle at the far end, spread out a little: beside its stop,
         // on the same floor and in the same room. A starport's stop is
         // indoors (a side room's terminal): a spot through its wall stood

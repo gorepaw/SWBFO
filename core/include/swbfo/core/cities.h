@@ -140,6 +140,24 @@ struct CityVote {
     friend bool operator==(const CityVote&, const CityVote&) = default;
 };
 
+// A city's ledger (after H9): what came into its treasury and went out. A
+// line a day for each kind and whose (merged as they come), the newest last;
+// at most max_city_ledger lines and none older than city_ledger_days.
+struct CityLedgerLine {
+    int64_t day = 0;   // unix days
+    std::string kind;  // deposit, income_tax, property_tax, sales_tax, travel_fee, upkeep, repairs
+    std::string who;   // a character's or a building's name ("" none)
+    double amount = 0;  // credits: in above 0, out below
+    friend bool operator==(const CityLedgerLine&, const CityLedgerLine&) = default;
+};
+inline constexpr size_t max_city_ledger = 60;
+inline constexpr int64_t city_ledger_days = 30;
+void add_to_ledger(std::vector<CityLedgerLine>& ledger, int64_t now, std::string_view kind, std::string_view who,
+                   double amount);
+// As text for a store, and back (malformed lines are skipped).
+std::string city_ledger_text(const std::vector<CityLedgerLine>& ledger);
+std::vector<CityLedgerLine> parse_city_ledger(std::string_view text);
+
 struct City {
     uint64_t id = 0;           // PersistentId: the store's (never reused, never 0)
     std::string planet;
@@ -186,6 +204,8 @@ struct City {
     // know, from its specialization rank), and when it was last chosen.
     std::string specialization;
     int64_t specialized_at = 0;
+    // After H9: its ledger.
+    std::vector<CityLedgerLine> ledger;
 
     friend bool operator==(const City&, const City&) = default;
 };

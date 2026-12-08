@@ -1154,6 +1154,17 @@ godot::Dictionary SwbfoClient::take_structure_reply() {
                 specs.append(cs);
             }
             c["specializations"] = specs;
+            // After H9: its ledger (its mayor's and militia's).
+            godot::Array ledger;
+            for (const auto& l : h.ledger) {
+                godot::Dictionary cl;
+                cl["days_ago"] = int64_t(l.days_ago);
+                cl["kind"] = godot::String::utf8(l.kind.c_str());
+                cl["who"] = godot::String::utf8(l.who.c_str());
+                cl["amount"] = l.amount;
+                ledger.append(cl);
+            }
+            c["ledger"] = ledger;
             e["city_hall"] = c;
         }
         structures.append(e);

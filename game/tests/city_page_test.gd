@@ -16,12 +16,15 @@
 #    Unzone it sends city_zoning (35) with 0, Permit city_permit_add (36),
 #    a permit's Remove city_permit_remove (37). Her Specialty page (H8f):
 #    Choose sends city_specialize (38) with the id, Give it up with "".
+#    Her Ledger page from the Treasury page (after H9): the week's totals and
+#    the last 30 days' lines, newest first, paged Older and Newer; not a
+#    visitor's.
 # 4. A civic building's terminal: why it isn't working (H8b).
 # 5. A house in the city says it's in it.
 # Pass a path prefix as the first user argument to save screenshots
 # (<prefix>_mayor.png, <prefix>_visitor.png, <prefix>_visitor_treasury.png,
 # <prefix>_treasury.png, <prefix>_election.png, <prefix>_militia.png,
-# <prefix>_zoning.png, <prefix>_specialty.png, <prefix>_doors.png,
+# <prefix>_zoning.png, <prefix>_specialty.png, <prefix>_ledger.png, <prefix>_doors.png,
 # <prefix>_civic.png).
 extends SceneTree
 
@@ -88,7 +91,23 @@ func _hall(rank: int, mayor: bool) -> Dictionary:
 				{"id": "manufacturing_center", "name": "Manufacturing Center", "effect": "Crafting at stations and factories takes 10% fewer materials.", "upkeep": 1500, "known": false},
 				{"id": "research_center", "name": "Research Center", "effect": "Crafts roll their grades 0.1 better.", "upkeep": 1500, "known": true},
 				{"id": "clone_lab", "name": "Clone Lab", "effect": "Clone kept here: wild deaths cost 8%, not 10%.", "upkeep": 1500, "known": true},
-				{"id": "farming_community", "name": "Farming Community", "effect": "Harvesters and generators extract 10% more.", "upkeep": 1500, "known": false}]}
+				{"id": "farming_community", "name": "Farming Community", "effect": "Harvesters and generators extract 10% more.", "upkeep": 1500, "known": false}],
+			"ledger": _ledger() if mayor else []}
+
+
+# Twenty-odd lines over a fortnight, the oldest first (as the server sends them).
+func _ledger() -> Array:
+	var lines: Array = []
+	for d in range(14, -1, -1):
+		lines.append({"days_ago": d, "kind": "upkeep", "who": "Tatooine City Hall", "amount": -71})
+		if d % 7 == 0:
+			lines.append({"days_ago": d, "kind": "income_tax", "who": "Ann", "amount": 100})
+		if d % 5 == 0:
+			lines.append({"days_ago": d, "kind": "property_tax", "who": "Bo", "amount": 112})
+	lines.append({"days_ago": 0, "kind": "deposit", "who": "Pell", "amount": 3000})
+	lines.append({"days_ago": 0, "kind": "sales_tax", "who": "Cy", "amount": 45})
+	lines.append({"days_ago": 0, "kind": "travel_fee", "who": "Ann", "amount": 25})
+	return lines
 
 
 func _reply(detail: Dictionary) -> Dictionary:
@@ -162,6 +181,7 @@ func _process(_delta: float) -> bool:
 			if not _has_region("deposit:1000"):
 				return false
 			assert(not _has_region("tax:income") and not _has_region("city_register"), "a visitor may tax")
+			assert(not _has_region("list:ledger"), "a visitor sees its ledger")
 			_save("visitor_treasury")
 			_screen._on_click("deposit:1000", Vector2.ZERO)
 			assert(_client.asked[-1] == [8, 26, "", 1000], "asked: %s" % [_client.asked[-1]])
@@ -236,6 +256,25 @@ func _process(_delta: float) -> bool:
 			assert(_client.asked[-1] == [7, 38, "clone_lab", 0], "asked: %s" % [_client.asked[-1]])
 			_screen._on_click("specialize:", Vector2.ZERO)
 			assert(_client.asked[-1] == [7, 38, "", 0], "asked: %s" % [_client.asked[-1]])
+			# Her ledger, from her Treasury page.
+			_screen._on_click("list:treasury", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 12
+		12:
+			if not _has_region("list:ledger"):
+				return false
+			_screen._on_click("list:ledger", Vector2.ZERO)
+			_screen.queue_redraw()
+			_step = 11
+		11:
+			if not _has_region("ledger_older"):
+				return false
+			assert(_screen._ledger_from == 0)
+			_save("ledger")
+			_screen._on_click("ledger_older", Vector2.ZERO)
+			assert(_screen._ledger_from == 8)
+			_screen._on_click("ledger_newer", Vector2.ZERO)
+			assert(_screen._ledger_from == 0)
 			# Its doors' lists, from the left.
 			_screen._on_click("list:entry", Vector2.ZERO)
 			_screen.queue_redraw()

@@ -819,9 +819,9 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
       - Registered and short, the buildings decay. A deposit, and the next hour repairs them.
     - `test_civic` runs with no rank upkeep (it has no treasury).
     - `city_page_test.gd`: a visitor's Treasury page and deposit (26); the mayor's tax (27) and Register (28).
-  - **Left for later:**
-    - A city's ledger (what came in and went out, and from whom).
-    - Tax notices to citizens beyond the income tax's message.
+  - **Its ledger** (after H9; `CityLedgerLine`, the city's `ledger` column): what came into its treasury and went out, and from whom: deposits, each tax, its buildings' upkeep and repairs. A line a day for each kind and whose, merged as they come; the newest 60, none older than 30 days. Its mayor and militia see it from the Treasury page (Ledger), the week's totals above it.
+  - **Tax notices** (after H9): when the mayor sets a tax, each citizen hears of it, and a citizen away hears at their next login, as they do of the income tax they paid while away (the store's `city_notices`, the newest 8).
+  - Protocol 110 (from 109): `CityHall::ledger`, for its mayor and militia only.
 - **H8d done: elections, the mayor and the militia.**
   - **Rules** (`cities.ini`): `TermDays` 21 (a proposal), `MaxCandidates` 20 (besides the mayor), `MaxMilitia` 20, `MaxBans` 50.
   - **The race** (`city_stand`, `city_vote`):

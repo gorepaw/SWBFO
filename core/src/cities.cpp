@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <format>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -224,6 +225,61 @@ bool same_city_name(std::string_view a, std::string_view b) {
         return out;
     };
     return squash(a) == squash(b);
+}
+
+void add_to_ledger(std::vector<CityLedgerLine>& ledger, int64_t now, std::string_view kind, std::string_view who,
+                   double amount) {
+    if (std::abs(amount) < 1e-9) return;
+    const int64_t day = now / 86400;
+    std::erase_if(ledger, [&](const CityLedgerLine& l) { return l.day <= day - city_ledger_days; });
+    const auto same = std::find_if(ledger.rbegin(), ledger.rend(), [&](const CityLedgerLine& l) {
+        return l.day == day && l.kind == kind && l.who == who;
+    });
+    if (same != ledger.rend()) {
+        same->amount += amount;
+        return;
+    }
+    ledger.push_back({day, std::string(kind), std::string(who), amount});
+    if (ledger.size() > max_city_ledger) ledger.erase(ledger.begin(), ledger.end() - std::ptrdiff_t(max_city_ledger));
+}
+
+std::string city_ledger_text(const std::vector<CityLedgerLine>& ledger) {
+    std::string out;
+    for (const CityLedgerLine& l : ledger) {
+        std::string who = l.who;
+        for (char& c : who) {
+            if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+        }
+        out += std::to_string(l.day) + '\t' + l.kind + '\t' + who + '\t' + std::format("{:.4f}", l.amount) + '\n';
+    }
+    return out;
+}
+
+std::vector<CityLedgerLine> parse_city_ledger(std::string_view text) {
+    std::vector<CityLedgerLine> out;
+    while (!text.empty()) {
+        const size_t end = text.find('\n');
+        const std::string_view line = text.substr(0, end);
+        text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+        std::vector<std::string_view> fields;
+        for (size_t at = 0;;) {
+            const size_t tab = line.find('\t', at);
+            fields.push_back(line.substr(at, tab == std::string_view::npos ? std::string_view::npos : tab - at));
+            if (tab == std::string_view::npos) break;
+            at = tab + 1;
+        }
+        if (fields.size() != 4 || fields[1].empty()) continue;
+        try {
+            CityLedgerLine l;
+            l.day = std::stoll(std::string(fields[0]));
+            l.kind = std::string(fields[1]);
+            l.who = std::string(fields[2]);
+            l.amount = std::stod(std::string(fields[3]));
+            out.push_back(std::move(l));
+        } catch (const std::exception&) {
+        }
+    }
+    return out;
 }
 
 } // namespace swbfo::core

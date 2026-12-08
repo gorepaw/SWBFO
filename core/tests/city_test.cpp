@@ -185,6 +185,7 @@ void check_store(StructureStore& store) {
     a.militia = {{6, "Cy"}};
     a.bans = {{8, "Pell"}};
     a.term_ends = 2500;
+    a.ledger = {{20000, "deposit", "Pell", 3000}, {20001, "upkeep", "Tatooine City Hall", -71.4286}};
     const City saved = store.create_city(a);
     CHECK(saved.id != 0);
     City b = a;
@@ -210,6 +211,30 @@ void check_store(StructureStore& store) {
     CHECK(listed.size() == 1 && listed[0] == changed);
     CHECK(store.remove_city(saved.id) && !store.remove_city(saved.id));
     CHECK(store.list_cities("tatooine").empty() && store.list_cities("naboo").size() == 1);
+}
+
+// A city's ledger: a line a day for each kind and whose, merged; the newest
+// 60, none older than 30 days; as text and back.
+void test_ledger() {
+    std::vector<CityLedgerLine> ledger;
+    const int64_t day = 86400, t0 = 20000 * day;
+    add_to_ledger(ledger, t0, "deposit", "Pell", 3000);
+    add_to_ledger(ledger, t0 + 60, "deposit", "Pell", 500);
+    add_to_ledger(ledger, t0 + 60, "deposit", "Ann", 100);
+    add_to_ledger(ledger, t0 + 120, "upkeep", "Tatooine City Hall", -2.5);
+    add_to_ledger(ledger, t0 + 120, "upkeep", "Tatooine City Hall", 0);  // (nothing)
+    CHECK(ledger.size() == 3 && ledger[0].amount == 3500 && ledger[1].who == "Ann" && ledger[2].amount == -2.5);
+    add_to_ledger(ledger, t0 + day, "deposit", "Pell", 10);  // another day: another line
+    CHECK(ledger.size() == 4 && ledger.back().day == 20001);
+    CHECK(parse_city_ledger(city_ledger_text(ledger)) == ledger);
+    ledger.back().who = "Tab\there";
+    CHECK(parse_city_ledger(city_ledger_text(ledger)).back().who == "Tab here");
+    CHECK(parse_city_ledger("junk\n1\tdeposit\tPell\t5\n").size() == 1);
+    // A month on, the old lines are gone; never more than 60.
+    add_to_ledger(ledger, t0 + 31 * day, "deposit", "Bo", 1);
+    CHECK(ledger.size() == 1 && ledger[0].who == "Bo");
+    for (int i = 0; i < 70; ++i) add_to_ledger(ledger, t0 + 31 * day, "deposit", "P" + std::to_string(i), 1);
+    CHECK(ledger.size() == max_city_ledger && ledger.back().who == "P69");
 }
 
 void test_store() {
@@ -262,6 +287,7 @@ void test_wire() {
     d.city_hall.specialization_rank = 3;
     d.city_hall.specializations = {{"clone_lab", "Clone Lab", "Cheaper deaths.", 1500, true},
                                    {"sample_rich", "Sample Rich", "More samples.", 1500, false}};
+    d.city_hall.ledger = {{2, "deposit", "Pell", 3000}, {0, "upkeep", "Tatooine City Hall", -500}};
     r.structures = {d, net::StructureDetail{}};
     r.structures[1].city = "Dune Sea Haven";
     r.structures[1].civic_note = "Dune Sea Haven's bank: anyone may bank here.";
@@ -1120,6 +1146,29 @@ void test_treasury() {
     CHECK(politician_xp() >= xp0 + 190);
     // Kept.
     CHECK(near(store.structures()->list_cities("tatooine")[0].treasury, treasury(), 0.01));
+    // Its ledger, the mayor's to see (and its militia's), not Pell's: what came
+    // in and went out, and from whom.
+    h = hall_info();
+    const auto line = [&](const std::string& kind, const std::string& who) {
+        int64_t sum = 0;
+        for (const auto& l : h.ledger) {
+            if (l.kind == kind && (who.empty() || l.who == who)) sum += l.amount;
+        }
+        return sum;
+    };
+    CHECK(line("deposit", "Pell") == 3000 && line("travel_fee", "Ann") == 20 && line("sales_tax", "Ann") > 0);
+    CHECK(line("income_tax", "Ann") == 100 && line("income_tax", "Bo") == 100);
+    CHECK(std::abs(line("property_tax", "Cy") - 168) <= 2);
+    CHECK(std::abs(line("upkeep", "") + 500 + 1428) <= 4);
+    r = ask(p, A::info, hall);
+    CHECK(!r.structures.empty() && r.structures[0].city_hall.ledger.empty());
+    CHECK(store.structures()->list_cities("tatooine")[0].ledger == server.cities()[0].ledger);
+    // Bo, away, hears at his next login what he paid, and of a new tax.
+    CHECK(ask(m, A::city_tax, hall, "sales", 12).ok);
+    const std::string bo_notices = store.get_extra(folk[1].id, "city_notices");
+    CHECK(bo_notices.find("You paid 100 Cr income tax to Dune Sea Haven while you were away.") != std::string::npos);
+    CHECK(bo_notices.find("Dune Sea Haven's mayor has set a sales tax of 12% for the city.") != std::string::npos);
+    CHECK(store.get_extra(folk[0].id, "city_notices").empty());  // (Ann, here, was told then)
 
     // Registered: 1000 a week more; short now, its buildings decay.
     CHECK(ask(m, A::city_register, hall, "", 1).ok);
@@ -1477,6 +1526,7 @@ void test_politics() {
 
 int main() {
     test_rules();
+    test_ledger();
     test_store();
     test_wire();
     test_session();

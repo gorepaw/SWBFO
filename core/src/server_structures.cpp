@@ -491,6 +491,15 @@ void GameServer::structure_login(Client& client) {
             store_->set_extra(client.character, "vendor_sales", "");
             chat_->notice(client.name, std::format("{} credits from your vendors' sales while you were away.", sold));
         }
+        // After H9: what their cities told them while they were away.
+        if (const std::string notices = store_->get_extra(client.character, "city_notices"); !notices.empty()) {
+            store_->set_extra(client.character, "city_notices", "");
+            for (size_t at = 0; at < notices.size();) {
+                const size_t end = std::min(notices.find('\n', at), notices.size());
+                if (end > at) chat_->notice(client.name, notices.substr(at, end - at));
+                at = end + 1;
+            }
+        }
         StructureStore* store = structure_store();
         if (store == nullptr || !config_.structures) return;
         // Warnings: no mail, so at login.

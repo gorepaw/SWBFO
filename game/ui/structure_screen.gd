@@ -67,8 +67,11 @@ const INSTALLATION_TABS := ["harvest", "hopper", "hoppers", "admins"]
 const LIST_TITLES := {"entry": "Entry", "bans": "Banned", "admins": "Admins", "harvest": "Harvest",
 		"hopper": "Hopper", "hoppers": "Collectors", "civic": "City", "treasury": "Treasury",
 		"election": "Election", "militia": "Militia", "zoning": "Zoning", "specialty": "Specialty",
-		"vendors": "Vendors"}
+		"vendors": "Vendors", "ledger": "Ledger"}
 const CITY_TABS := ["civic", "treasury", "election", "militia", "zoning", "specialty"]
+# A ledger line's kind as the page names it.
+const LEDGER_KINDS := {"deposit": "Deposit", "income_tax": "Income tax", "property_tax": "Property tax",
+		"sales_tax": "Sales tax", "travel_fee": "Travel fee", "upkeep": "Upkeep", "repairs": "Repairs"}
 # The taxes a mayor sets (H8c): the server's names, what each is, its unit.
 const TAXES := [["income", "Income tax", " Cr a citizen a week"], ["property", "Property tax", "% on homes' upkeep"],
 		["sales", "Sales tax", "% at its vendors"], ["travel", "Travel fee", " Cr a shuttle ticket"]]
@@ -89,6 +92,7 @@ var feedback := ""
 var _client: Object
 var _sign := ""               # what to call it until its detail comes
 var _list := "entry"
+var _ledger_from := 0  # the Ledger page's first line shown (0: the newest)
 var _scroll := 0
 var _since := 0.0
 var _edit: LineEdit           # a name being typed: for _editing
@@ -356,11 +360,12 @@ func _paint() -> void:
 		var vx := box.position.x + box.size.x * 0.5 + 20 * u
 		var vy := box.position.y + 74 * u
 		var vw := box.end.x - 20 * u - vx
-		if not _list in CITY_TABS:
+		if not _city_page(_list):
 			_list = "civic"
 		var vtw := (vw - 6 * u * (CITY_TABS.size() - 1)) / float(CITY_TABS.size())
 		for i in CITY_TABS.size():
-			button(Rect2(vx + i * (vtw + 6 * u), vy, vtw, 26 * u), LIST_TITLES[CITY_TABS[i]], "list:" + CITY_TABS[i], _list == CITY_TABS[i])
+			button(Rect2(vx + i * (vtw + 6 * u), vy, vtw, 26 * u), LIST_TITLES[CITY_TABS[i]], "list:" + CITY_TABS[i],
+					_list == CITY_TABS[i] or (CITY_TABS[i] == "treasury" and _list == "ledger"))
 		vy += 34 * u
 		_paint_city_page(Rect2(vx, vy, vw, box.end.y - 50 * u - vy))
 	if installation and not manage and bool(detail.get("can_collect", false)):
@@ -374,7 +379,8 @@ func _paint() -> void:
 		var tw := (right_w - 6 * u * (tabs.size() - 1)) / float(tabs.size())
 		for i in tabs.size():
 			var l: String = tabs[i]
-			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), _tab_label(l), "list:" + l, _list == l)
+			button(Rect2(right_x + i * (tw + 6 * u), ly, tw, 26 * u), _tab_label(l), "list:" + l,
+					_list == l or (l == "treasury" and _list == "ledger"))
 		ly += 34 * u
 		# A hall's door lists (H8d): on the left, below its own buttons; shown on the right.
 		if hall:
@@ -383,7 +389,7 @@ func _paint() -> void:
 			text("gamefont_small", "Its doors", Vector2(left_x, dy - 24 * u), "Left", DIM)
 			for i in LISTS.size():
 				button(Rect2(left_x + i * (dw + 6 * u), dy, dw, 26 * u), _tab_label(LISTS[i]), "list:" + LISTS[i], _list == LISTS[i])
-		if _list in CITY_TABS:
+		if hall and _city_page(_list):
 			_paint_city_page(Rect2(right_x, ly, right_w, box.end.y - 50 * u - ly))
 			if feedback != "":
 				feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 22 * u), "Center", ACCENT, box.size.x - 24 * u)
@@ -516,8 +522,78 @@ func _paint_city_page(rect: Rect2) -> void:
 			_paint_zoning(rect)
 		"specialty":
 			_paint_specialty(rect)
+		"ledger":
+			_paint_ledger(rect)
 		_:
 			_paint_city(rect)
+
+
+# A city hall's pages: its tabs', and its Ledger (from the Treasury page) for
+# its mayor and militia (after H9).
+func _city_page(l: String) -> bool:
+	return l in CITY_TABS or (l == "ledger" and _sees_ledger())
+
+
+func _sees_ledger() -> bool:
+	var c: Dictionary = detail.get("city_hall", {})
+	return bool(c.get("is_mayor", false)) or bool(c.get("is_militia", false))
+
+
+# A city's ledger (after H9): what came into its treasury and went out over
+# the last 30 days, a line a day for each kind and whose, the newest first;
+# the week's totals above. Its mayor's and militia's.
+func _paint_ledger(rect: Rect2) -> void:
+	var c: Dictionary = detail.get("city_hall", {})
+	if c.is_empty():
+		return
+	var x := rect.position.x
+	var y := rect.position.y
+	var w := rect.size.x
+	text("gamefont_medium", fit_text("gamefont_medium", "%s's ledger" % str(c["name"]), w - 110 * u), Vector2(x, y), "Left", ACCENT)
+	button(Rect2(x + w - 104 * u, y - 2 * u, 104 * u, 24 * u), "Treasury", "list:treasury")
+	y += 28 * u
+	var lines: Array = (c.get("ledger", []) as Array).duplicate()
+	lines.reverse()
+	var week_in := 0
+	var week_out := 0
+	for l: Dictionary in lines:
+		if int(l["days_ago"]) < 7:
+			if int(l["amount"]) > 0:
+				week_in += int(l["amount"])
+			else:
+				week_out -= int(l["amount"])
+	text("gamefont_small", "This week", Vector2(x, y), "Left", DIM)
+	text("gamefont_small", fit_text("gamefont_small", "+%s Cr in,  -%s Cr out" % [_credits(week_in), _credits(week_out)], w - 120 * u),
+			Vector2(x + 120 * u, y), "Left", TEXT)
+	y += 28 * u
+	if lines.is_empty():
+		_paragraph("Nothing in or out yet.", Vector2(x, y), w, DIM)
+		return
+	var row_h := 22.0 * u
+	var rows := maxi(1, int((rect.end.y - 40 * u - y) / (row_h + 2 * u)))
+	_ledger_from = clampi(_ledger_from, 0, maxi(0, lines.size() - rows))
+	for i in range(_ledger_from, mini(lines.size(), _ledger_from + rows)):
+		var l: Dictionary = lines[i]
+		var r := Rect2(x, y, w, row_h)
+		draw_rect(r, Color(0.1, 0.13, 0.18, 0.4))
+		var days := int(l["days_ago"])
+		var when := "Today" if days == 0 else ("Yesterday" if days == 1 else "%d days ago" % days)
+		text("gamefont_tiny", when, Vector2(x + 6 * u, y + 4 * u), "Left", DIM)
+		var kind := str(LEDGER_KINDS.get(str(l["kind"]), str(l["kind"]).capitalize()))
+		text("gamefont_tiny", kind, Vector2(x + 88 * u, y + 4 * u), "Left", TEXT)
+		var amount := int(l["amount"])
+		var shown := ("+" if amount > 0 else "-") + _credits(absi(amount)) + " Cr"
+		text("gamefont_tiny", fit_text("gamefont_tiny", str(l["who"]), w - 270 * u), Vector2(x + 184 * u, y + 4 * u), "Left", TEXT)
+		text("gamefont_tiny", shown, Vector2(r.end.x - 8 * u, y + 4 * u), "Right",
+				Color(0.55, 0.9, 0.55) if amount > 0 else Color(1.0, 0.6, 0.35))
+		y += row_h + 2 * u
+	if lines.size() > rows:
+		var bw := 80.0 * u
+		var by := rect.end.y - 30 * u
+		button(Rect2(x, by, bw, 24 * u), "Newer", "ledger_newer", false, false, _ledger_from > 0)
+		button(Rect2(x + bw + 6 * u, by, bw, 24 * u), "Older", "ledger_older", false, false, _ledger_from + rows < lines.size())
+		text("gamefont_tiny", "%d-%d of %d" % [_ledger_from + 1, mini(lines.size(), _ledger_from + rows), lines.size()],
+				Vector2(x + w, by + 5 * u), "Right", DIM)
 
 
 # A city's race for mayor (H8d): who stands and their votes so far, the
@@ -738,7 +814,11 @@ func _paint_treasury(rect: Rect2) -> void:
 	var mayor := bool(c.get("is_mayor", false))
 	var balance := int(c.get("treasury", 0))
 	var upkeep := int(c.get("weekly_upkeep", 0))
-	text("gamefont_medium", fit_text("gamefont_medium", "%s's treasury" % str(c["name"]), w), Vector2(x, y), "Left", ACCENT)
+	var ledger := _sees_ledger()
+	text("gamefont_medium", fit_text("gamefont_medium", "%s's treasury" % str(c["name"]), w - (110 * u if ledger else 0.0)),
+			Vector2(x, y), "Left", ACCENT)
+	if ledger:
+		button(Rect2(x + w - 104 * u, y - 2 * u, 104 * u, 24 * u), "Ledger", "list:ledger")
 	y += 28 * u
 	var lasts := ""
 	if upkeep > 0:
@@ -817,6 +897,10 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_start_editing("rename", "Its sign (blank: its kind), then Enter", str(detail.get("name", "")))
 	elif id == "residence":
 		_ask(RESIDENCE)
+	elif id == "ledger_newer":
+		_ledger_from = maxi(0, _ledger_from - 8)
+	elif id == "ledger_older":
+		_ledger_from += 8
 	elif id.begins_with("vote:"):
 		_ask(CITY_VOTE, id.substr(5))
 	elif id == "stand" or id == "withdraw":

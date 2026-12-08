@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 109;
+inline constexpr uint16_t protocol_version = 110;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun).
 inline constexpr uint8_t trap_shot_flag = 0x40;
@@ -1310,6 +1310,17 @@ struct StructureDetail {
         uint32_t specialize_in = 0;
         uint8_t specialization_rank = 0;
         std::vector<Specialization> specializations;  // at most max_city_specializations
+        // After H9: its ledger, for its mayor and militia (empty for anyone
+        // else): the newest last, at most max_city_ledger_lines; amounts in
+        // whole credits (in above 0, out below).
+        struct LedgerLine {
+            uint16_t days_ago = 0;
+            std::string kind;
+            std::string who;
+            int64_t amount = 0;
+            friend bool operator==(const LedgerLine&, const LedgerLine&) = default;
+        };
+        std::vector<LedgerLine> ledger;
         friend bool operator==(const CityHall&, const CityHall&) = default;
     };
     bool is_city_hall = false;
@@ -1326,6 +1337,7 @@ inline constexpr size_t max_city_civic = 64;
 inline constexpr size_t max_city_candidates = 32;
 inline constexpr size_t max_city_people = 64;
 inline constexpr size_t max_city_specializations = 16;
+inline constexpr size_t max_city_ledger_lines = 60;
 
 // Server -> client: a StructureRequest's answer: what was done (or why not),
 // and the structures it's about (one, or all ours for `mine`).
