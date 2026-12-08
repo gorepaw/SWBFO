@@ -859,6 +859,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         if (length <= 0 || std::abs(n.y) / length >= std::cos(55 * std::numbers::pi / 180)) {
             return false;  // stood on (or degenerate)
         }
+        if (city.use_nodes) return false;  // a structure on its own: no terrain
         if (!placed_ground) placed_ground = core::load_bake(city.bake);
         const double x = (t[0].x + t[1].x + t[2].x) / 3, y = (t[0].y + t[1].y + t[2].y) / 3,
                      z = (t[0].z + t[1].z + t[2].z) / 3;

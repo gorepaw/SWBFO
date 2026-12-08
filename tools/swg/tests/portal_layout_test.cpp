@@ -139,16 +139,17 @@ void test_portal_layout() {
     CHECK(light.diffuse[1] == 0.5f && light.transform.at(1, 3) == 2 && light.attenuation[1] == 1);
 }
 
-// Two triangles sharing an edge; one boundary edge is a doorway.
-Bytes two_triangle_floor() {
+// Two triangles sharing an edge; one boundary edge is a doorway. `old`: a
+// version 0005 floor (no counts), its doorway marked by its portal id alone.
+Bytes two_triangle_floor(bool old = false) {
     Bytes vert, tris;
-    put<int32_t>(vert, 4);
+    if (!old) put<int32_t>(vert, 4);
     for (const Vec3 v : {Vec3{0, 0, 0}, Vec3{1, 0, 0}, Vec3{1, 0, 1}, Vec3{0, 0, 1}}) {
         put(vert, v.x);
         put(vert, v.y);
         put(vert, v.z);
     }
-    put<int32_t>(tris, 2);
+    if (!old) put<int32_t>(tris, 2);
     auto triangle = [&](std::array<int32_t, 3> corners, int32_t index, std::array<int32_t, 3> neighbors,
                         std::array<uint8_t, 3> crossable, std::array<int32_t, 3> portals) {
         for (const int32_t c : corners) {
@@ -171,10 +172,10 @@ Bytes two_triangle_floor() {
         }
     };
     // Triangle 0: 0-1-2; edge 0-1 is a doorway (portal 0), edge 1-2 a wall, edge 2-0 shared.
-    triangle({0, 1, 2}, 0, {-1, -1, 1}, {1, 0, 1}, {0, -1, -1});
+    triangle({0, 1, 2}, 0, {-1, -1, 1}, {uint8_t(old ? 0 : 1), 0, 1}, {0, -1, -1});
     // Triangle 1: 0-2-3; edges 2-3 and 3-0 are walls.
     triangle({0, 2, 3}, 1, {0, -1, -1}, {1, 0, 0}, {-1, -1, -1});
-    return form("FLOR", {form("0006", {chunk("VERT", vert), chunk("TRIS", tris)})});
+    return form("FLOR", {form(old ? "0005" : "0006", {chunk("VERT", vert), chunk("TRIS", tris)})});
 }
 
 void test_floor() {
@@ -190,6 +191,11 @@ void test_floor() {
         const bool doorway = (wall[0].x == 0 && wall[0].z == 0 && wall[1].x == 1 && wall[1].z == 0);
         CHECK(!doorway);
     }
+
+    // Before 0006 a doorway is marked by its portal id alone: still open.
+    const FloorMesh old = parse_floor(two_triangle_floor(true));
+    CHECK(old.triangles.size() == 2 && old.triangles[0].crossable[0] && !old.triangles[0].crossable[1]);
+    CHECK(floor_walls(old).size() == 3);
 }
 
 void test_rejects_bad_references() {

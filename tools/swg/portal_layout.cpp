@@ -226,6 +226,15 @@ FloorMesh parse_floor(std::span<const uint8_t> bytes) {
         for (int32_t& portal : triangle.portal) {
             portal = r.i32();
         }
+        // A doorway edge is crossable whatever its type says: versions
+        // before 0006 mark it by its portal id alone (of the archives'
+        // floors, 0006 flags all 13050 crossable; 0003-0005 42 of 2401, so
+        // the Corellia cantina's front door was a wall).
+        for (size_t k = 0; k < 3; ++k) {
+            if (triangle.neighbors[k] < 0 && triangle.portal[k] >= 0) {
+                triangle.crossable[k] = true;
+            }
+        }
         floor.triangles.push_back(triangle);
     }
     return floor;
