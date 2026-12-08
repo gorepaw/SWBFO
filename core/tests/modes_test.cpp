@@ -74,7 +74,9 @@ std::filesystem::path write_field() {
     std::ofstream(dir / "field_cw.ini")
         << "[battlefield]\nName = Plains\nMap = maps/m_conquest.ini\nWarmup = 1\nCaptureLimit = 2\nHuntLimit = 3\n"
         << "TimeLimit = 60\nTeamSize = 28\nTeamSize.hunt = 32\n"
-        << "Mode = ctf maps/m_ctf.ini\nMode = 1flag maps/m_1flag.ini\nMode = hunt maps/m_hunt.ini\n\n"
+        << "Mode = ctf maps/m_ctf.ini\nMode = 1flag maps/m_1flag.ini\nMode = hunt maps/m_hunt.ini\n"
+        // Names by where posts stand: CP2's and ctf's Base1 here, hunt's none.
+        << "PostName = 0 0 Old Well\nPostName = 110.3 0 Ridge Camp\n\n"
         << "[team]\nName = Separatists\nLoadout = loadouts/trooper.ini\n\n"
         << "[team]\nName = Republic\nLoadout = loadouts/trooper.ini\n\n"
         << "[natives]\nName = Locals\nCount = 7\nCount.1flag = 3\nCount.hunt = 0\nLoadout = loadouts/trooper.ini\n";
@@ -87,11 +89,16 @@ void test_loading_modes(const std::filesystem::path& dir) {
     CHECK(conquest.mode == GameMode::conquest && conquest.posts.size() == 3 && conquest.flags.empty());
     CHECK(conquest.modes.size() == 4 && conquest.modes[0] == GameMode::conquest && conquest.modes[1] == GameMode::ctf);
     CHECK(conquest.teams[0].side == "cis" && conquest.teams[1].side == "rep");
+    // A PostName labels the post at its place; the id stays (holograms and
+    // vehicle spawns go by it), and an unnamed post shows its id.
+    CHECK(conquest.posts[1].name == "CP2" && conquest.posts[1].label == "Old Well");
+    CHECK(conquest.posts[1].shown_name() == "Old Well" && conquest.posts[0].shown_name() == "CP1");
 
     const Battlefield ctf = load_battlefield(dir / "field_cw.ini", GameMode::ctf);
     CHECK(ctf.mode == GameMode::ctf && ctf.posts.size() == 2 && ctf.flags.size() == 2 && ctf.flag_captures.size() == 2);
     CHECK(ctf.flags[0].owner == 0 && ctf.flags[0].home == Vec3(100, 0, 0) && ctf.flags[1].owner == 1);
     CHECK(!ctf.posts[0].capturable && !ctf.posts[1].capturable);  // spawn points only
+    CHECK(ctf.posts[0].shown_name() == "Ridge Camp" && ctf.posts[1].label.empty());
     CHECK(ctf.capture_limit == 2 && ctf.time_limit == 60);
 
     // Team size and natives, per mode as the mission scripts have them.

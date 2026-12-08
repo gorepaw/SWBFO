@@ -2295,6 +2295,7 @@ godot::Dictionary SwbfoClient::get_battlefield() const {
     for (const core::CommandPost& post : field.posts) {
         godot::Dictionary entry;
         entry["name"] = godot::String::utf8(post.name.c_str());
+        entry["label"] = godot::String::utf8(post.shown_name().c_str());  // what players see it called
         core::Vec3 position = post.position;
         if (world()) {
             position.y = world()->terrain().height_at(position.x, position.z);

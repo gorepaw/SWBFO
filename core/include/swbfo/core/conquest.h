@@ -17,7 +17,8 @@ namespace swbfo::core {
 // A command post: a capture region that, while a team holds it, is where
 // that team's soldiers can spawn.
 struct CommandPost {
-    std::string name;
+    std::string name;   // its map's (Battlefront's object name): what holograms and vehicle spawns go by
+    std::string label;  // what players see it called (a battlefield's PostName), or empty: its name
     Vec3 position;              // game space; only x and z matter
     double radius = 10;         // m: the capture region, a circle on the ground
     int owner = -1;             // team holding it at the start, or -1: neutral
@@ -43,6 +44,7 @@ struct CommandPost {
     std::vector<Vec3> ally_spawn_points;
 
     bool contains(Vec3 point) const;
+    const std::string& shown_name() const { return label.empty() ? name : label; }
 };
 
 // An area bots keep out of when they can (Battlefront's AI barriers): a
@@ -443,7 +445,9 @@ struct Battlefield {
 // bounds' center and half extents, its explosion, how fast it mends, then
 // its name; see Destructible). A death region may end with `standing <n>`
 // (there only while destructible n stands) and `timed <first> <on> <off>`
-// (see DeathRegion). `Minimap = x0 z0
+// (see DeathRegion). `PostName = x z <name>` names the post standing at x
+// z (within a meter, the map's coordinates) for players, in whichever mode
+// has it; the others are ignored. `Minimap = x0 z0
 // x1 z1` is where the map's minimap image lies: the coordinates under its
 // left, top, right and bottom edges (north up). Throws
 // std::runtime_error if it, a map or a loadout can't be read or makes no

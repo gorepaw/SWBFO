@@ -2472,7 +2472,7 @@ void GameServer::run_match() {
                                                                    : net::CombatEvent::neutralized,
                                uint32_t(event.team), uint32_t(event.post), 0});
             say(std::format("{} {} {}", field.teams[size_t(event.team)].name,
-                            event.kind == MatchEvent::captured ? "captured" : "neutralized", post.name));
+                            event.kind == MatchEvent::captured ? "captured" : "neutralized", post.shown_name()));
             ++match_captures_;
             break;
         }
@@ -2611,7 +2611,7 @@ void GameServer::spawn_at_post(Client& client, size_t loadout_index, size_t post
         from_y = position.y;
     } else {
         const CommandPost& post = field.posts[post_index];
-        spawn_name = post.name;
+        spawn_name = post.shown_name();
         // At the post's spawn points in turn, or spread around it (golden-angle
         // steps); facing away from it.
         const double angle = double(slot) * 2.399963;

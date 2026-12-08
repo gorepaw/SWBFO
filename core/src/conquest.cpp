@@ -906,6 +906,25 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         throw std::runtime_error(where + ": a Mode needs the battlefield's Map");
     }
     read_posts(field, ini, where);
+    // What players see the posts called: PostName = x z <name>, by where a
+    // post stands (Battlefront's ids repeat within a mode, and mean other
+    // posts in another mode). Lines for another mode's posts match none.
+    for (const auto& [key, value] : main->values) {
+        if (!iequals(key, "PostName")) {
+            continue;
+        }
+        std::istringstream fields(value);
+        double x = 0, z = 0;
+        std::string label;
+        if (!(fields >> x >> z) || !std::getline(fields >> std::ws, label) || label.empty()) {
+            throw std::runtime_error(where + ": PostName is \"x z <name>\", got \"" + value + "\"");
+        }
+        for (CommandPost& post : field.posts) {
+            if (std::hypot(post.position.x - field.source_x * x, post.position.z - z) < 1.0) {
+                post.label = label;
+            }
+        }
+    }
     read_barriers(field, *main, where);
     read_regions(field, *main, where);
     if (const auto fly_h = main->get("FlyHeight")) {

@@ -274,6 +274,12 @@ func on_world_arrived(battlefield: Dictionary) -> void:
 	spawn_requested_flag = false
 
 
+# What players see post i called: its battlefield's PostName, or its map's id.
+func _post_label(i: int) -> String:
+	var post: Dictionary = _battlefield["posts"][i]
+	return str(post.get("label", post["name"]))
+
+
 func add_posts() -> void:
 	if _battlefield.is_empty():
 		return
@@ -485,7 +491,7 @@ func update_posts(game: Dictionary, own_team: int, elapsed: float) -> void:
 		var material: StandardMaterial3D = _posts[i]["material"]
 		material.albedo_color = Color(color, 0.75)
 		var label: Label3D = _posts[i]["label"]
-		var text: String = _battlefield["posts"][i]["name"]
+		var text: String = _post_label(i)
 		if bool(state["contested"]):
 			text += " (contested)"
 		elif float(state["charge"]) < 1.0 and int(state["holder"]) >= 0:
@@ -606,7 +612,7 @@ func handle_capture_event(event: Dictionary, own_team: int) -> void:
 				_audio.play_2d("com_blg_commandpost_lost")
 				if oside != "":
 					_audio.queue_vo(oside + "_off_com_report_lost_commandpost")
-	add_feed_line("%s %s %s" % [_team_name(att_team), event["kind"], _battlefield["posts"][post_idx]["name"]])
+	add_feed_line("%s %s %s" % [_team_name(att_team), event["kind"], _post_label(post_idx)])
 
 
 # Stage 11: a flag taken, dropped, returned or captured (attacker: the
@@ -821,7 +827,7 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 		var map_posts: Array = game["posts"]
 		for i in map_posts.size():
 			var at: Vector3 = _battlefield["posts"][i]["position"]
-			posts.append({"name": _battlefield["posts"][i]["name"], "position": Vector2(at.x, at.z),
+			posts.append({"name": _post_label(i), "position": Vector2(at.x, at.z),
 					"color": _post_color(int(map_posts[i]["owner"]), team), "ours": owned.has(i)})
 		var mobiles := mobile_spawns(client, team)
 		for m in mobiles.size():
@@ -1245,7 +1251,7 @@ func _update_match_hud(client: Object, delta: float, hub_ui: Node, generation: i
 	var names := PackedStringArray()
 	for i in (game["posts"] as Array).size():
 		names.append("[color=#%s]%s[/color]" % [_post_color(int(game["posts"][i]["owner"]), team).to_html(false),
-				_battlefield["posts"][i]["name"]])
+				_post_label(i)])
 	_match_label.text = text + "  ".join(names) + "[/center]"
 	if _bf2_hud != null:
 		var warmup: bool = game["phase"] == "warmup"
@@ -1506,7 +1512,7 @@ func _spawn_menu(game: Dictionary, team: int) -> String:
 	if spawn_post < 0:
 		lines.append("Your team holds no command posts")
 	elif spawn_post < post_count:
-		lines.append("Command post (Q / E):  < %s >" % _battlefield["posts"][spawn_post]["name"])
+		lines.append("Command post (Q / E):  < %s >" % _post_label(spawn_post))
 		lines.append("")
 		lines.append("Spawning..." if spawn_requested_flag else "Space or click to spawn")
 	else:
