@@ -104,6 +104,7 @@ void describe(godot::Dictionary& out, const core::net::EntityState& entity) {
     out["actor_kind"] = int64_t(entity.actor_kind);  // 0 player/bot, 1 citizen, 2 creature, 3 bandit
     out["passive"] = entity.passive;
     out["quiet"] = entity.quiet;
+    out["gm"] = entity.gm;  // a Game Master character (docs/GM.md)
     out["colors"] = int64_t(entity.colors);  // 0: the look's own colors; else a seed to vary them by
     out["scale"] = double(entity.scale) / 100.0;  // its drawn size (a Tactical Strain companion's smaller)
     out["species"] = godot::String::utf8(core::species_def(core::Species(entity.species)).id.c_str());
@@ -266,6 +267,10 @@ void SwbfoClient::set_character_look(const godot::String& species, const godot::
     appearance_ = to_std(appearance);
 }
 
+void SwbfoClient::set_game_master(bool gm) {
+    gm_ = gm;
+}
+
 int64_t SwbfoClient::get_generation() const {
     return session_ ? session_->generation() : 0;
 }
@@ -358,6 +363,8 @@ godot::Dictionary SwbfoClient::get_player_status() const {
         out["missile_target"] = int64_t(status.missile_target);
         out["missile_lock"] = double(status.missile_lock);
         out["incoming_missile"] = double(status.incoming_missile);  // m; -1: none
+        out["admin"] = status.admin;  // an admin account's character (docs/GM.md)
+        out["gm"] = status.gm;        // a Game Master character
         out["assist_target"] = int64_t(client()->assist_target());  // the ship the guns' aim assist holds
     }
     return out;
@@ -2558,6 +2565,7 @@ godot::Error SwbfoClient::start(const godot::String& server, const godot::String
     config.species = species_;
     config.gender = gender_;
     config.appearance = appearance_;
+    config.gm = gm_;
     config.battlefield = battlefield_;
     config.world_vehicles = world_vehicles_;
     config.structures = structures_;
@@ -3180,6 +3188,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_join_token", "token"), &SwbfoClient::set_join_token);
     ClassDB::bind_method(D_METHOD("set_character_look", "species", "gender", "appearance"),
                          &SwbfoClient::set_character_look);
+    ClassDB::bind_method(D_METHOD("set_game_master", "gm"), &SwbfoClient::set_game_master);
     ClassDB::bind_method(D_METHOD("get_generation"), &SwbfoClient::get_generation);
     ClassDB::bind_method(D_METHOD("get_bake"), &SwbfoClient::get_bake);
     ClassDB::bind_method(D_METHOD("get_session_error"), &SwbfoClient::get_session_error);

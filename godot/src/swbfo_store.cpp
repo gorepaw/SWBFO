@@ -379,7 +379,9 @@ godot::Array SwbfoCharacterStore::list_characters() {
     }
     try {
         for (const core::CharacterRecord& r : store_->list_all()) {
-            out.push_back(to_dict(r));
+            godot::Dictionary d = to_dict(r);
+            d["gm"] = store_->get_extra(r.id, "gm") == "1";  // a Game Master character (docs/GM.md)
+            out.push_back(d);
         }
     } catch (const std::exception& e) {
         last_error_ = e.what();
@@ -420,6 +422,21 @@ bool SwbfoCharacterStore::delete_character(int64_t id) {
     }
     try {
         return store_->remove(core::PersistentId(id));
+    } catch (const std::exception& e) {
+        last_error_ = e.what();
+        return false;
+    }
+}
+
+bool SwbfoCharacterStore::set_game_master(int64_t id, bool gm) {
+    last_error_.clear();
+    if (!store_) {
+        last_error_ = "database not open";
+        return false;
+    }
+    try {
+        store_->set_extra(core::PersistentId(id), "gm", gm ? "1" : "");
+        return true;
     } catch (const std::exception& e) {
         last_error_ = e.what();
         return false;
@@ -1144,6 +1161,7 @@ void SwbfoCharacterStore::_bind_methods() {
         D_METHOD("create_character", "name", "species", "gender", "appearance_json", "location", "position", "yaw"),
         &SwbfoCharacterStore::create_character);
     ClassDB::bind_method(D_METHOD("delete_character", "id"), &SwbfoCharacterStore::delete_character);
+    ClassDB::bind_method(D_METHOD("set_game_master", "id", "gm"), &SwbfoCharacterStore::set_game_master);
     ClassDB::bind_method(D_METHOD("get_last_error"), &SwbfoCharacterStore::get_last_error);
     ClassDB::bind_method(D_METHOD("load_catalog", "catalog_ini", "bf2_items_dir"), &SwbfoCharacterStore::load_catalog);
     ClassDB::bind_method(D_METHOD("get_catalog"), &SwbfoCharacterStore::get_catalog);

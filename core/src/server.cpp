@@ -805,6 +805,7 @@ net::EntityState GameServer::describe(const Client& c) const {
     out.appearance = c.appearance;
     out.quiet = c.stats.radar_quiet > 0;
     out.bot = c.bot || c.bot_ticketed;
+    out.gm = c.gm;
     if (!c.custom_loadouts.empty()) {
         const Loadout& lo = loadout_of(c);
         if (const WeaponDef* w = weapon_in_slot(lo, c.state.combat.weapon)) {
@@ -1210,13 +1211,15 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                         const int64_t rep_val = rep_faction != "neutral" && client->reputation.contains(rep_faction)
                                                     ? client->reputation.at(rep_faction)
                                                     : 0;
-                        if (reputation_tier(rep_val) < def->required_rank) {
+                        // A Game Master (docs/GM.md): any standing, for nothing.
+                        const bool gm = client->gm;
+                        if (!gm && reputation_tier(rep_val) < def->required_rank) {
                             notify(client->entity,
                                    std::format("Requires {} standing", reputation_tier_name(def->required_rank)));
-                        } else if (client->faction_points >= haggled(*client, def->cost_faction_points)) {
-                            const int64_t fp_cost = haggled(*client, def->cost_faction_points);
+                        } else if (gm || client->faction_points >= haggled(*client, def->cost_faction_points)) {
+                            const int64_t fp_cost = gm ? 0 : haggled(*client, def->cost_faction_points);
                             client->faction_points -= fp_cost;
-                            vendor_trade_xp(*client, fp_cost);
+                            if (!gm) vendor_trade_xp(*client, fp_cost);
                             store_->update_economy(client->character, client->credits, client->faction_points,
                                                    client->experience, int(client->loadout));
                             // In its quartermaster's faction's paint, if it has one (a Katarn).
@@ -1231,15 +1234,16 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                         }
                     }
                 } else if (!buy->use_faction_points && near_gear_vendor && def->cost_credits > 0 &&
-                           client->credits >= haggled(*client, def->cost_credits) +
-                                                  sales_tax_on(client->state.position, haggled(*client, def->cost_credits))) {
+                           (client->gm ||  // (a Game Master's are free: docs/GM.md)
+                            client->credits >= haggled(*client, def->cost_credits) +
+                                                   sales_tax_on(client->state.position, haggled(*client, def->cost_credits)))) {
                     sync_client_ammo(*client, true);
-                    const int64_t price = haggled(*client, def->cost_credits);
-                    const int64_t tax = sales_tax_on(client->state.position, price);  // a city's (H8c)
+                    const int64_t price = client->gm ? 0 : haggled(*client, def->cost_credits);
+                    const int64_t tax = client->gm ? 0 : sales_tax_on(client->state.position, price);  // a city's (H8c)
                     const int64_t cost = price + tax;
                     client->credits -= cost;
-                    city_income(client->state.position, tax, "sales_tax", client->name);
-                    vendor_trade_xp(*client, price);
+                    if (!client->gm) city_income(client->state.position, tax, "sales_tax", client->name);
+                    if (!client->gm) vendor_trade_xp(*client, price);
                     store_->update_economy(client->character, client->credits, client->faction_points,
                                            client->experience, int(client->loadout));
                     const int qty = def->kind == ItemKind::ammo ? def->ammo_batch : 1;
@@ -1598,7 +1602,14 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
                 if (account != 0) {
                     store_->set_extra(joined.character, "account", std::to_string(account));
                 }
+                // A Game Master (docs/GM.md): asked for when it's made, by an admin only.
+                if (hello.gm && joined.admin) {
+                    store_->set_extra(joined.character, "gm", "1");
+                    say(std::format("{} was made a Game Master character (account {})", name, account));
+                }
             }
+            // Its powers last only while its account is an admin's.
+            joined.gm = joined.admin && store_->get_extra(joined.character, "gm") == "1";
         } catch (const std::exception& error) {
             say(std::format("storage error: {}", error.what()));
             return refuse("the server can't load characters right now");
@@ -2096,6 +2107,8 @@ void GameServer::step() {
         client.status.credits = client.credits;
         client.status.faction_points = client.faction_points;
         client.status.experience = client.experience;
+        client.status.admin = client.admin;
+        client.status.gm = client.gm;
         client.status.active_loadout = uint8_t(client.loadout);
         client.status.switching_loadout = int8_t(client.switching_to);
         client.status.switch_progress =
@@ -3918,7 +3931,7 @@ void GameServer::damage_target(RangeTarget& target, double raw, DamageType, uint
 // active Deflector Shield before reaching health.
 void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t attacker, double shield_disrupt,
                         double shield_factor) {
-    if (victim.life != Life::alive) {
+    if (victim.life != Life::alive || victim.gm) {  // (a Game Master takes no harm)
         return;
     }
     raw *= gunnery(attacker) * level_factor(attacker, victim.entity) * award_damage_factor(attacker, &victim) *
@@ -4001,6 +4014,13 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
             is_flyer = true;
         }
         leave_vehicle(victim);
+    }
+    // A Game Master can't die (docs/GM.md): whatever would have killed it
+    // (its vehicle blowing up, say) leaves it whole.
+    if (victim.gm) {
+        victim.health = victim.stats.max_health;
+        victim.shield = victim.stats.shield_capacity;
+        return;
     }
     // Monitoring (docs/SHIPS.md): a player's death aloft (its pilot or gunner).
     if (is_flyer && !victim.bot && conquest_ && conquest_->battlefield().is_space() && victim.team >= 0 &&

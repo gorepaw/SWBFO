@@ -1157,6 +1157,7 @@ struct Encoder {
         out.put_string(m.species);
         out.put_string(m.gender);
         out.put_long_string(m.appearance);
+        out.put(uint8_t(m.gm));
     }
     void operator()(const Welcome& m) {
         out.put(uint8_t(Type::welcome));
@@ -1270,7 +1271,8 @@ struct Encoder {
             }
             out.put(entity.pose);
             out.put(entity.actor_kind);
-            out.put(uint8_t(uint8_t(entity.passive) | (uint8_t(entity.quiet) << 1) | (uint8_t(entity.bot) << 2)));
+            out.put(uint8_t(uint8_t(entity.passive) | (uint8_t(entity.quiet) << 1) | (uint8_t(entity.bot) << 2) |
+                            (uint8_t(entity.gm) << 3)));
             out.put(entity.colors);
             out.put(entity.scale);
             out.put(entity.species);
@@ -1404,6 +1406,7 @@ struct Encoder {
         out.put(m.you.missile_target);
         out.put(m.you.missile_lock);
         out.put(m.you.incoming_missile);
+        out.put(uint8_t(uint8_t(m.you.admin) | (uint8_t(m.you.gm) << 1)));
         put_field(out, m.field);
         out.put(uint8_t(m.ship_classes_sent));
         if (m.ship_classes_sent) {
@@ -2366,6 +2369,7 @@ Message decode(std::span<const uint8_t> packet) {
         m.species = in.get_string();
         m.gender = in.get_string();
         m.appearance = in.get_long_string();
+        m.gm = in.get<uint8_t>() != 0;
         message = m;
         break;
     }
@@ -2499,6 +2503,7 @@ Message decode(std::span<const uint8_t> packet) {
                 entity.passive = (flags & 1) != 0;
                 entity.quiet = (flags & 2) != 0;
                 entity.bot = (flags & 4) != 0;
+                entity.gm = (flags & 8) != 0;
             }
             entity.colors = in.get<uint16_t>();
             entity.scale = std::max<uint8_t>(1, in.get<uint8_t>());
@@ -2675,6 +2680,11 @@ Message decode(std::span<const uint8_t> packet) {
         m.you.missile_target = in.get<uint32_t>();
         m.you.missile_lock = in.get<float>();
         m.you.incoming_missile = in.get<float>();
+        {
+            const uint8_t privileges = in.get<uint8_t>();
+            m.you.admin = (privileges & 1) != 0;
+            m.you.gm = (privileges & 2) != 0;
+        }
         m.field = get_field(in);
         m.ship_classes_sent = in.get<uint8_t>() != 0;
         if (m.ship_classes_sent) {

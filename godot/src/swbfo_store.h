@@ -44,6 +44,10 @@ public:
                                        const godot::String& gender, const godot::String& appearance_json,
                                        const godot::String& location, const godot::Vector3& position, double yaw);
     bool delete_character(int64_t id);
+    // Marks a character a Game Master (docs/GM.md): a server playing this
+    // database honors it for an admin; one that hasn't seen the character is
+    // asked to make it one (net::Hello::gm). list_characters' "gm" says so.
+    bool set_game_master(int64_t id, bool gm);
     godot::String get_last_error() const;
 
     godot::Error load_catalog(const godot::String& catalog_ini, const godot::String& bf2_items_dir);

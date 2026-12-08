@@ -43,6 +43,11 @@ var _allow_bald := true
 var _char_name := ""
 var _error_msg := ""
 var _camera_face := false
+# A Game Master character (docs/GM.md), offered to an admin account only (the
+# menu sets gm_allowed; the server decides): it can't die, buys from NPC
+# vendors for nothing and wears a GM mark. Kept apart from normal characters.
+var gm_allowed := false
+var _gm := false
 var _turntable_dragging := false
 var _clothed := true                 # the plain clothes a new character starts in, on the stage
 var _clothes: Dictionary = {}        # item id -> model path ("{g}" for the gender)
@@ -69,6 +74,7 @@ func open(store: Object, stage: CharacterStage) -> void:
 	_char_name = _random_name()
 	_error_msg = ""
 	_camera_face = false
+	_gm = false
 	_load_clothes()
 	_reload_species()
 	visible = true
@@ -338,9 +344,17 @@ func _paint() -> void:
 	text("gamefont_small", _char_name + "_", name_box.position + Vector2(8, 7) * u, "Left", TEXT)
 	button(Rect2(bar.position + Vector2(296, 12) * u, Vector2(124, 32) * u), "Random Name", "rand_name")
 	button(Rect2(bar.position + Vector2(430, 12) * u, Vector2(116, 32) * u), "Randomize", "rand_look")
+	var msg_x := 560.0
+	if gm_allowed:
+		button(Rect2(bar.position + Vector2(556, 12) * u, Vector2(150, 32) * u),
+				"Game Master: On" if _gm else "Game Master: Off", "gm", _gm)
+		msg_x = 716.0
 	if _error_msg != "":
-		text("gamefont_small", _error_msg, Vector2(bar.position.x + 560 * u, bar.position.y + 19 * u),
+		text("gamefont_small", _error_msg, Vector2(bar.position.x + msg_x * u, bar.position.y + 19 * u),
 				"Left", Color(1.0, 0.35, 0.3))
+	elif _gm:
+		text("gamefont_tiny", "Can't die, buys from vendors for free, marked GM",
+				Vector2(bar.position.x + msg_x * u, bar.position.y + 21 * u), "Left", ACCENT)
 	button(Rect2(Vector2(bar.end.x - 280 * u, bar.position.y + 12 * u), Vector2(148, 32) * u),
 			"Create", "create")
 	button(Rect2(Vector2(bar.end.x - 122 * u, bar.position.y + 12 * u), Vector2(106, 32) * u),
@@ -560,6 +574,8 @@ func _on_click(id: String, at: Vector2) -> void:
 		_char_name = _random_name()
 	elif id == "rand_look":
 		_randomize_look()
+	elif id == "gm":
+		_gm = gm_allowed and not _gm
 	elif id == "create":
 		_submit()
 	elif id == "back":
@@ -618,6 +634,9 @@ func _submit() -> void:
 	if rec.is_empty():
 		_error_msg = _store.get_last_error()
 		return
+	if _gm and gm_allowed:
+		_store.set_game_master(int(rec["id"]), true)
+		rec["gm"] = true
 	visible = false
 	character_created.emit(rec)
 

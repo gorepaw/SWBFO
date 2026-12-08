@@ -92,6 +92,8 @@ func _paint() -> void:
 					ACCENT if sel else TEXT)
 			var info := "%s %s  -  %s" % [str(rec["species"]).capitalize(), str(rec["gender"]).capitalize(),
 					str(rec["location"])]
+			if bool(rec.get("gm", false)):
+				info = "Game Master  -  " + info  # (docs/GM.md)
 			text("gamefont_small", info, Vector2(row.end.x - 12 * u, row.position.y + 10 * u), "Right", DIM)
 
 	var by := box.end.y - 56 * u

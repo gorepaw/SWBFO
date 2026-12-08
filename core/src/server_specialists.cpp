@@ -3392,7 +3392,7 @@ void GameServer::load_bazaar() {
     const int64_t now = epoch_seconds();
     bool expired = false;
     std::erase_if(bazaar_, [&](const BazaarListing& l) {
-        if (now - l.listed_at < bazaar_listing_days * 86400) return false;
+        if (now - l.listed_at < bazaar_listing_days * 86400 || posted_as_store(l)) return false;
         ItemInstance back = l.item;
         back.id = 0;
         back.owner_id = l.seller;
@@ -3436,6 +3436,18 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         const ItemDef* def = config_.catalog ? config_.catalog->find(item.def_id) : nullptr;
         return def ? def->display_name : item.def_id;
     };
+    // An admin's character (docs/GM.md) asks to act as the general store
+    // (its request's text has "as_store" among its comma-separated words):
+    // listing in Galactic Supply's name, buying with the server's credits.
+    const auto asked = [&](std::string_view word) {
+        for (size_t a = 0; a <= request.text.size();) {
+            const size_t b = std::min(request.text.find(',', a), request.text.size());
+            if (std::string_view(request.text).substr(a, b - a) == word) return true;
+            a = b + 1;
+        }
+        return false;
+    };
+    const bool as_store = client.admin && asked("as_store");
     // The general store's standing listings (the basics), with the players'.
     const std::vector<BazaarListing> store_listings =
         config_.catalog ? general_store_listings(*config_.catalog) : std::vector<BazaarListing>{};
@@ -3500,7 +3512,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         // In a loadout: listed only once the seller's confirmed it (the
         // client asks; its text "from_loadout"), and it leaves the loadouts.
         const bool in_loadout = equipped(it->id);
-        if (in_loadout && request.text != "from_loadout") {
+        if (in_loadout && !asked("from_loadout")) {
             notify(client.entity, "It's in a loadout: confirm to list it anyway");
             return;
         }
@@ -3513,15 +3525,16 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
                                         [&](const BazaarListing& l) { return l.seller == client.character; });
         const int limit = bazaar_listing_limit(merchant.level) +
                           int(professions ? perk_bonus(*professions, client.professions, "merchant", "listings") : 0.0);
-        if (mine >= limit) {
+        if (mine >= limit && !client.admin) {  // (an admin's characters have no limit: docs/GM.md)
             notify(client.entity, std::format("You have {} listings up, all your shop slots", mine));
             return;
         }
         BazaarListing l;
         l.id = home.next_listing_++;
         l.seller = client.character;
-        l.seller_name = client.name;
-        l.shop = granted(client, "merchant", "shop_sign") ? client.name + "'s Shop" : std::string();
+        l.seller_name = as_store ? std::string(general_store_seller) : client.name;
+        l.shop = as_store ? std::string(general_store_shop)
+                          : granted(client, "merchant", "shop_sign") ? client.name + "'s Shop" : std::string();
         l.item = *it;
         l.price = price;
         l.listed_at = epoch_seconds();
@@ -3540,8 +3553,15 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         client.last_sync_tick = 0;
         home.bazaar_.push_back(std::move(l));
         home.save_bazaar();
-        notify(client.entity, std::format("Listed {} for {} credits (fee on sale: {}%)", item_name(home.bazaar_.back().item), price,
-                                          int(std::round(bazaar_fee_rate(merchant.level) * 100))));
+        if (as_store) {
+            say(std::format("admin {} listed {} for {} as {}", client.name, home.bazaar_.back().item.def_id, price,
+                            general_store_seller));
+            notify(client.entity, std::format("Listed {} for {} credits as {} (no fee, paid to you)",
+                                              item_name(home.bazaar_.back().item), price, general_store_seller));
+        } else {
+            notify(client.entity, std::format("Listed {} for {} credits (fee on sale: {}%)", item_name(home.bazaar_.back().item),
+                                              price, int(std::round(bazaar_fee_rate(merchant.level) * 100))));
+        }
         refresh_view();
         quest_event(client, "bazaar", "list");
         return;
@@ -3559,18 +3579,22 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
                 refresh_view();
                 return;
             }
-            if (client.credits < sit->price) {
+            // The store buying from itself, or a Game Master (an NPC vendor's
+            // goods): for nothing (docs/GM.md).
+            const int64_t price = as_store || client.gm ? 0 : sit->price;
+            if (client.credits < price) {
                 notify(client.entity, "Not enough credits");
                 return;
             }
-            client.credits -= sit->price;
+            client.credits -= price;
             save_economy(client);
             store_->grant_item({0, client.character, def->id, ItemGrade::standard, "", "{}", 1});
             client.items = store_->list_items(client.character);
             ++client.inventory_rev;
             client.last_sync_tick = 0;
-            notify(client.entity, std::format("Bought {} from {} (-{} credits)", def->display_name,
-                                              general_store_seller, sit->price));
+            notify(client.entity, price > 0 ? std::format("Bought {} from {} (-{} credits)", def->display_name,
+                                                          general_store_seller, price)
+                                            : std::format("Took {} from {}'s stock", def->display_name, general_store_seller));
             quest_event(client, "bazaar", "buy,store," + def->id);
             return;
         }
@@ -3585,13 +3609,20 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             notify(client.entity, "That's your own listing");
             return;
         }
-        if (client.credits < it->price) {
+        // Bought as the general store (an admin's, docs/GM.md): the server
+        // pays the seller, not the buyer.
+        if (!as_store && client.credits < it->price) {
             notify(client.entity, "Not enough credits");
             return;
         }
         const BazaarListing sold = *it;
         home.bazaar_.erase(it);
-        client.credits -= sold.price;
+        if (as_store) {
+            say(std::format("admin {} bought listing {} ({}, {} credits) as {}", client.name, sold.id, sold.item.def_id,
+                            sold.price, general_store_seller));
+        } else {
+            client.credits -= sold.price;
+        }
         quest_event(client, "bazaar", "buy,player," + sold.item.def_id);
         save_economy(client);
         ItemInstance bought = sold.item;
@@ -3629,19 +3660,21 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             } catch (const std::exception&) {
             }
         }
-        const int64_t share = sold.price - bazaar_fee(sold.price, seller_level, fee_cut, fee_halved);
-        const int64_t xp = std::max<int64_t>(5, sold.price / 20);
+        // Posted as the general store: all of it, and no Merchant experience.
+        const bool store_post = posted_as_store(sold);
+        const int64_t share = store_post ? sold.price : sold.price - bazaar_fee(sold.price, seller_level, fee_cut, fee_halved);
+        const int64_t xp = store_post ? 0 : std::max<int64_t>(5, sold.price / 20);
         if (seller != nullptr) {
             seller->credits += share;
             save_economy(*seller);
             notify(seller->entity, std::format("Sold {} to {} (+{} credits)", item_name(sold.item), client.name, share));
-            earn_specialist_xp(*seller, "merchant", xp);
+            if (xp > 0) earn_specialist_xp(*seller, "merchant", xp);
         } else {
             try {
                 if (auto record = store_->find(sold.seller)) {
                     store_->update_economy(record->id, record->credits + share, record->faction_points, record->experience,
                                            record->active_loadout);
-                    award_profession_xp(record->name, {{"merchant", xp}}, 0);
+                    if (xp > 0) award_profession_xp(record->name, {{"merchant", xp}}, 0);
                 }
             } catch (const std::exception& error) {
                 say(std::format("bazaar payout error: {}", error.what()));
@@ -3652,7 +3685,9 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
             home.bazaar_sales_.erase(home.bazaar_sales_.begin(), home.bazaar_sales_.begin() + std::ptrdiff_t(home.bazaar_sales_.size() - bazaar_history));
         }
         home.save_bazaar();
-        notify(client.entity, std::format("Bought {} for {} credits", item_name(sold.item), sold.price));
+        notify(client.entity, as_store ? std::format("Bought {} as {} (the server paid {} credits)", item_name(sold.item),
+                                                     general_store_seller, sold.price)
+                                       : std::format("Bought {} for {} credits", item_name(sold.item), sold.price));
         refresh_view();
         return;
     }

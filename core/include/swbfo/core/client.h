@@ -43,6 +43,7 @@ struct ClientConfig {
     std::string join_token;            // from the accounts API, for a server that wants one (auth.h)
     // The character's look (net::Hello), for a server that hasn't seen it yet.
     std::string species, gender, appearance;
+    bool gm = false;                   // made as a Game Master (net::Hello; an admin account's only)
     int team = -1;                     // asked for: -1 any; natives_team, a battlefield's natives (bots)
     // Outside a match: the world's vehicle classes (the server's, in its order).
     std::vector<VehicleClass> world_vehicles;

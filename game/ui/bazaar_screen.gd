@@ -4,6 +4,10 @@
 # you carry to list at a price (a Merchant's shop slots and fees apply).
 # Players' vendors' stock (H9) shows among the listings with the vendor's
 # place: it's bought at the vendor, so its button sets a waypoint there.
+# An admin account's character (docs/GM.md) lists without a limit, and with
+# "As Galactic Supply" on lists in the general store's name (paid to them)
+# and buys with the server's credits; a Game Master takes the store's own
+# stock for nothing.
 extends "res://ui/bf2_screen.gd"
 
 signal request(action: int, id: String, target: int, position: Vector3, amount: int, item_id: int, text: String)
@@ -18,6 +22,7 @@ const LIST := 16
 const BUY := 17
 const CANCEL := 18
 const ROWS := 10
+const STORE_LISTING_BASE := 1 << 62  # the general store's standing listings' ids (general_store_listing_base)
 
 var title := "Galactic Bazaar"
 var spec := {}           # SwbfoClient.get_specialist()
@@ -29,6 +34,9 @@ var credits := 0
 var merchant_level := 0
 var merchant_perks: Array = []  # the Merchant perks known (professions.ini: listings, fees)
 var feedback := ""
+var admin := false       # an admin account's character (PlayerStatus)
+var gm := false          # a Game Master character
+var _as_store := false   # acting as the general store (admins)
 
 var _scroll := 0
 var _scroll_right := 0
@@ -125,8 +133,12 @@ func _paint() -> void:
 		fee = maxf(0.0, fee - 2.0)
 	if "mer_perk_tycoon" in merchant_perks:
 		fee *= 0.5
-	text("gamefont_tiny", "Merchant %d: %d shop slots, %.1f%% fee on sales" % [merchant_level, limit, fee],
-			Vector2(rx + half, y + 5 * u), "Right", DIM, 0.9)
+	if admin and _as_store:
+		text("gamefont_tiny", "As Galactic Supply: no fee, the server pays for what you buy",
+				Vector2(rx + half, y + 5 * u), "Right", ACCENT, 0.9)
+	else:
+		text("gamefont_tiny", "Merchant %d: %s shop slots, %.1f%% fee on sales" % [merchant_level,
+				"unlimited" if admin else str(limit), fee], Vector2(rx + half, y + 5 * u), "Right", DIM, 0.9)
 	y += 36 * u
 	# Everyone's listings.
 	var listings: Array = spec.get("bazaar", [])
@@ -155,7 +167,10 @@ func _paint() -> void:
 			trend = "  ·  sold %d, avg %d (%d-%d)" % [int(p["count"]), int(p["average"]), int(p["low"]), int(p["high"])] \
 					if int(p["count"]) > 0 else "  ·  no sales yet"
 		text("gamefont_tiny", who + trend, Vector2(rect.position.x + 8 * u, rect.position.y + 20 * u), "Left", DIM, 0.85)
-		var affordable := credits >= int(l["price"])
+		# The server pays for an admin acting as the store; the store's own
+		# stock is free to a Game Master.
+		var affordable := credits >= int(l["price"]) or (admin and _as_store) \
+				or (gm and int(l["id"]) >= STORE_LISTING_BASE)
 		if at_vendor:
 			# Bought there: its price, and a waypoint to it (this planet's).
 			text("gamefont_tiny", "%d Cr" % int(l["price"]), Vector2(rect.end.x - 126 * u, rect.position.y + 3 * u), "Right", TEXT)
@@ -169,7 +184,11 @@ func _paint() -> void:
 	# Your listings and what you carry.
 	var ry := box.position.y + 80 * u
 	var mine: Array = spec.get("my_listings", [])
-	text("gamefont_small", "Your listings (%d of %d)" % [mine.size(), limit], Vector2(rx, ry), "Left", TEXT)
+	text("gamefont_small", "Your listings (%d)" % mine.size() if admin else "Your listings (%d of %d)" % [mine.size(), limit],
+			Vector2(rx, ry), "Left", TEXT)
+	if admin:
+		button(Rect2(rx + half - 190 * u, ry - 4 * u, 190 * u, 24 * u),
+				"As Galactic Supply: On" if _as_store else "As Galactic Supply: Off", "as_store", _as_store)
 	ry += 24 * u
 	for l: Dictionary in mine:
 		if ry > box.position.y + 230 * u:
@@ -217,8 +236,10 @@ func _on_click(id: String, _at: Vector2) -> void:
 		closed.emit()
 	elif id == "search":
 		_browse()
+	elif id == "as_store":
+		_as_store = admin and not _as_store
 	elif id.begins_with("buy:"):
-		request.emit(BUY, "", 0, Vector3.ZERO, int(id.substr(4)), 0, "")
+		request.emit(BUY, "", 0, Vector3.ZERO, int(id.substr(4)), 0, "as_store" if admin and _as_store else "")
 	elif id.begins_with("way:"):
 		for l: Dictionary in spec.get("bazaar", []):
 			if int(l.get("vendor", 0)) != 0 and int(l["id"]) == int(id.substr(4)):
@@ -239,8 +260,12 @@ func _on_click(id: String, _at: Vector2) -> void:
 			_confirm_list = _selected
 			feedback = "That's in a loadout: listing it takes it out of your loadouts. Click Confirm List."
 		else:
-			request.emit(LIST, "", 0, Vector3.ZERO, price, _selected,
-					"from_loadout" if equipped.has(_selected) else "")
+			var flags := PackedStringArray()
+			if equipped.has(_selected):
+				flags.append("from_loadout")
+			if admin and _as_store:
+				flags.append("as_store")
+			request.emit(LIST, "", 0, Vector3.ZERO, price, _selected, ",".join(flags))
 			_selected = -1
 			_confirm_list = -1
 	queue_redraw()

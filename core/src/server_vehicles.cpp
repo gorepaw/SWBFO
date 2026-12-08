@@ -658,6 +658,10 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     if (v.dead_for >= 0 || amount <= 0) {
         return;
     }
+    // A Game Master's (docs/GM.md): what it drives isn't hurt either.
+    if (const Client* driver = v.driver != 0 ? find(v.driver) : nullptr; driver != nullptr && driver->gm) {
+        return;
+    }
     // A Pilot's Flares: explosives do nothing for a moment.
     if (const Client* driver = explosive && v.driver != 0 ? find(v.driver) : nullptr) {
         for (const TimedEffect& e : driver->spec.effects) {

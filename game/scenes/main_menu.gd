@@ -266,6 +266,22 @@ func _setup_ui() -> void:
 	layer.add_child(_loading_screen)
 
 
+# Whether this account may make a Game Master character (docs/GM.md), to
+# offer it in the creator: an admin's join token (its role byte, read here
+# unchecked; the server checks the signature and decides), or no token at
+# all (playing on your own machine, or a server without accounts, where
+# everyone is an admin).
+func _admin_account() -> bool:
+	if _join_token == "":
+		return true
+	var b64 := _join_token.replace("-", "+").replace("_", "/")
+	while b64.length() % 4 != 0:
+		b64 += "="
+	var raw := Marshalls.base64_to_raw(b64)
+	# u8 version, u64 account, u64 expires, 16 B nonce, then u8 role (1: admin).
+	return raw.size() > 33 and raw[0] == 1 and raw[33] == 1
+
+
 func _show_mode(mode: String) -> void:
 	_mode = mode
 	_menu_overlay.visible = mode == "main"
@@ -284,6 +300,7 @@ func _show_mode(mode: String) -> void:
 			_load_screen.open(_store)
 		"create":
 			_camera.global_position = Vector3(0.0, 1.1, 2.75)
+			_creator_screen.set("gm_allowed", _admin_account())
 			_creator_screen.open(_store, _stage)
 		"settings":
 			_settings_screen.open(_settings)
@@ -328,6 +345,7 @@ func _launch_character(record: Dictionary) -> void:
 		"species": sp,
 		"gender": gen,
 		"appearance": str(record.get("appearance", "{}")),
+		"gm": bool(record.get("gm", false)),  # made as a Game Master (docs/GM.md)
 		"return_to_menu": true,
 	}
 	var subtitle := "Entering as %s..." % char_name

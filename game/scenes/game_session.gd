@@ -377,6 +377,10 @@ func start_session(config: Dictionary) -> bool:
 	# A server that hasn't seen this character makes it as the creator did.
 	_client.set_character_look(str(_config.get("species", "human")), str(_config.get("gender", "male")),
 			str(_config.get("appearance", "{}")))
+	# Made as a Game Master (docs/GM.md): the server makes it one if it's new
+	# and the account is an admin's.
+	if _client.has_method("set_game_master"):
+		_client.set_game_master(bool(_config.get("gm", false)))
 	if _client.start(server_addr, bake_path, player_name) != OK:
 		_emit_or_menu(1)
 		return false
@@ -1773,6 +1777,7 @@ func _update_remotes(own_team: int) -> void:
 			var rname := str(remote.get("name", ""))
 			tag.text = rname if rname != "" else "player %d" % id
 			tag.modulate = BattleUI.FRIEND_COLOR if friend else BattleUI.ENEMY_COLOR
+		_gm_tag(_remotes[id], bool(remote.get("gm", false)), holo_height + 0.45)
 	for id: int in _remotes.keys():
 		if not seen.has(id):
 			(_remotes[id]["model"] as Node).queue_free()
@@ -1799,6 +1804,36 @@ func _name_tag(character: Dictionary) -> Label3D:
 	(character["model"] as Node3D).add_child(made)
 	character["tag"] = made
 	return made
+
+
+# A Game Master's mark (docs/GM.md): a gold "GM" over its head, above its
+# name or its side's hologram, for everyone to see; made the first time one
+# shows, hidden while the player isn't one.
+const GM_COLOR := Color(1.0, 0.82, 0.25)
+
+
+func _gm_tag(character: Dictionary, gm: bool, height: float) -> void:
+	var mark: Variant = character.get("gm_tag")
+	if not gm:
+		if is_instance_valid(mark):
+			(mark as Label3D).visible = false
+		return
+	if not (is_instance_valid(mark) and mark is Label3D):
+		var made := Label3D.new()
+		made.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		made.fixed_size = true
+		made.pixel_size = 0.0012
+		made.font_size = 30
+		made.outline_size = 8
+		made.outline_modulate = Color(0.2, 0.1, 0.0)
+		made.no_depth_test = true
+		made.text = "GM"
+		made.modulate = GM_COLOR
+		(character["model"] as Node3D).add_child(made)
+		character["gm_tag"] = made
+		mark = made
+	(mark as Label3D).position = Vector3.UP * height
+	(mark as Label3D).visible = true
 
 
 func _update_person(id: int, state: Dictionary) -> void:

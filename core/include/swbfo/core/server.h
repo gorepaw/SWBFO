@@ -796,6 +796,10 @@ private:
         // An admin: their join token says so, or (no accounts: a server on
         // someone's own machine) anyone but bots.
         bool admin = false;
+        // A Game Master character (docs/GM.md): an admin's, made as one
+        // (extra "gm"). It can't die, buys from NPC vendors for nothing, and
+        // is marked over its head. Out in the world only (not in matches).
+        bool gm = false;
         uint32_t acked_structures_rev = 0;  // StructureSync's
         uint32_t structures_sync_tick = 0;
         // The structures whose doors are shut to them (locked_to), as of

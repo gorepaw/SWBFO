@@ -521,7 +521,7 @@ void GameClient::update(double now) {
     if (status_ == Status::connecting && now - last_hello_ >= config_.hello_interval) {
         link_.send(config_.server, net::encode(net::Hello{config_.name, config_.ticket, int8_t(config_.team),
                                                           config_.join_token, config_.species, config_.gender,
-                                                          config_.appearance}));
+                                                          config_.appearance, config_.gm}));
         last_hello_ = now;
     }
     if (status_ == Status::connected && spawn_request_ && self_.life == Life::waiting &&

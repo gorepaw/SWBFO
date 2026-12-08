@@ -63,6 +63,9 @@ public:
     // The character's look, for a server that hasn't seen it yet (net::Hello).
     void set_character_look(const godot::String& species, const godot::String& gender,
                             const godot::String& appearance);
+    // Whether a character the server hasn't seen is made as a Game Master
+    // (docs/GM.md; the server honors it for an admin account only).
+    void set_game_master(bool gm);
     // Lets a bot (core::Bot) drive the character instead of set_input.
     void set_bot(bool enabled);
     // `server` is "a.b.c.d:port". `bake_prefix` is an OS path to the terrain
@@ -424,6 +427,7 @@ private:
     std::string battlefield_dir_;
     std::string join_token_;
     std::string species_, gender_, appearance_;
+    bool gm_ = false;  // a new character made as a Game Master (net::Hello::gm)
     std::unique_ptr<core::Bot> bot_;
     int bot_generation_ = 0;
     std::shared_ptr<const core::NavGrid> navigation_;  // the bot's, for the current battlefield

@@ -65,13 +65,14 @@ struct Signer {
         for (int i = 0; i < 32; ++i) seed[i] = uint8_t(i * 7 + 3);
         crypto_ed25519_key_pair(secret, key.data(), seed);
     }
-    std::string sign(uint64_t account, const std::string& name, const std::string& server, uint64_t expires) {
+    std::string sign(uint64_t account, const std::string& name, const std::string& server, uint64_t expires,
+                     bool admin = false) {
         std::vector<uint8_t> body{1};
         for (int i = 0; i < 8; ++i) body.push_back(uint8_t(account >> (8 * i)));
         for (int i = 0; i < 8; ++i) body.push_back(uint8_t(expires >> (8 * i)));
         ++nonce;
         for (int i = 0; i < 16; ++i) body.push_back(uint8_t(i < 8 ? nonce >> (8 * i) : 0));
-        body.push_back(0);
+        body.push_back(admin ? 1 : 0);
         body.push_back(uint8_t(name.size()));
         body.insert(body.end(), name.begin(), name.end());
         body.push_back(uint8_t(server.size()));
@@ -198,11 +199,61 @@ void test_server_admits_token_holders() {
     CHECK(alt_saved && store.get_extra(alt_saved->id, "account") == "4242");
 }
 
+// Game Masters (docs/GM.md): an admin account's character made as one is
+// one; a player account's asking is made a normal character.
+void test_game_masters_need_an_admin() {
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    Signer signer;
+    MemoryCharacterStore store;
+    LoopbackHub hub;
+    const Endpoint server_at{1, 1};
+    LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.auth_key = signer.key;
+    config.server_id = "galaxy-1";
+    GameServer server{server_link, world, config, &store};
+    double now = 0;
+    auto run = [&](std::vector<GameClient*> clients, double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60) {
+            server.update(now);
+            for (GameClient* c : clients) c->update(now);
+        }
+    };
+    LoopbackLink admin_link{hub, {2, 1}};
+    ClientConfig admin_config{.server = server_at, .name = "Overseer"};
+    admin_config.join_token = signer.sign(4242, "Kyle", "galaxy-1", unix_now() + 600, true);
+    admin_config.gm = true;
+    GameClient admin{admin_link, world, admin_config};
+    LoopbackLink player_link{hub, {3, 1}};
+    ClientConfig player_config{.server = server_at, .name = "Pretender"};
+    player_config.join_token = signer.sign(7, "Jan", "galaxy-1", unix_now() + 600);
+    player_config.gm = true;
+    GameClient player{player_link, world, player_config};
+    run({&admin, &player}, 0.5);
+    CHECK(admin.status() == GameClient::Status::connected && player.status() == GameClient::Status::connected);
+    CHECK(admin.player_status().admin && admin.player_status().gm);
+    CHECK(!player.player_status().admin && !player.player_status().gm);
+    const auto overseer = store.find_by_name("Overseer");
+    const auto pretender = store.find_by_name("Pretender");
+    CHECK(overseer && store.get_extra(overseer->id, "gm") == "1");
+    CHECK(pretender && store.get_extra(pretender->id, "gm").empty());
+    // The same account's normal character (not asked for as a Game Master)
+    // is an admin's, but no Game Master.
+    LoopbackLink alt_link{hub, {4, 1}};
+    ClientConfig alt_config{.server = server_at, .name = "Kyle"};
+    alt_config.join_token = signer.sign(4242, "Kyle", "galaxy-1", unix_now() + 600, true);
+    GameClient alt{alt_link, world, alt_config};
+    run({&admin, &player, &alt}, 0.5);
+    CHECK(alt.status() == GameClient::Status::connected && alt.player_status().admin && !alt.player_status().gm);
+}
+
 } // namespace
 
 int main() {
     test_reading_tokens();
     test_checking_tokens();
     test_server_admits_token_holders();
+    test_game_masters_need_an_admin();
     return swbfo::test::finish("auth_test");
 }

@@ -57,6 +57,7 @@ var town_name := ""
 var known: PackedStringArray = []  # schematics learned (a blueprint all known is "Learned")
 var faction_points := 0
 var credits := 0
+var gm := false  # a Game Master (docs/GM.md): anything here, for nothing
 var reputation: Dictionary = {}    # faction_id -> int rep
 var catalog: Array = []          # from SwbfoCharacterStore.get_catalog()
 var inventory: Array = []        # owned items
@@ -232,8 +233,8 @@ func _paint() -> void:
 				Vector2(x + 370 * u, ry + 11 * u), "Left", DIM if rank_ok else Color(1.0, 0.45, 0.35))
 
 		var cost_fp := int(def.get("cost_fp", 0))
-		var can_fp := rank_ok and faction_points >= cost_fp
-		var btn_label := ("Buy %d FP" % cost_fp) if rank_ok else ("Need %s" % req_rank)
+		var can_fp := gm or (rank_ok and faction_points >= cost_fp)
+		var btn_label := "Take (GM)" if gm else ("Buy %d FP" % cost_fp) if rank_ok else ("Need %s" % req_rank)
 		button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u),
 				btn_label, "buy_fp:" + did, false, false, can_fp)
 
@@ -337,9 +338,9 @@ func _paint_town(box: Rect2) -> void:
 		text("gamefont_tiny", "Req: %s" % req_rank, Vector2(x + 400 * u, ry + 11 * u), "Left",
 				DIM if rank_ok else Color(1.0, 0.45, 0.35))
 		var cost := int(def.get("cost_credits", 0))
-		var btn_label := ("Buy %d Cr" % cost) if rank_ok else ("Need %s" % req_rank)
+		var btn_label := "Take (GM)" if gm else ("Buy %d Cr" % cost) if rank_ok else ("Need %s" % req_rank)
 		button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u),
-				btn_label, "buy_cr:" + did, false, false, rank_ok and credits >= cost)
+				btn_label, "buy_cr:" + did, false, false, gm or (rank_ok and credits >= cost))
 	if _filtered.is_empty():
 		text("gamefont_small", "Nothing to sell yet.", Vector2(box.get_center().x, y + 20 * u), "Center", DIM)
 	scrollbar(Rect2(x + list_w + 5 * u, y, 8 * u, _rows_visible * (row_h + 4 * u) - 4 * u), "_scroll",

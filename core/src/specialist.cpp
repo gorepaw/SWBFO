@@ -798,7 +798,7 @@ std::vector<BazaarListing> general_store_listings(const ItemCatalog& catalog) {
         BazaarListing l;
         l.id = general_store_listing_base + out.size();
         l.seller_name = std::string(general_store_seller);
-        l.shop = "General Store";
+        l.shop = std::string(general_store_shop);
         l.item.def_id = def.id;
         l.price = def.cost_credits;
         out.push_back(std::move(l));

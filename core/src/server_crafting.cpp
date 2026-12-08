@@ -221,11 +221,12 @@ void GameServer::buy_city_blueprint(Client& client, const net::Quartermaster& qm
         return;
     }
     const RepTier rank = offer ? offer->rank : def.required_rank;
-    const int64_t cost = offer ? offer->cost : def.cost_credits;
+    // A Game Master (docs/GM.md): any standing, for nothing.
+    const int64_t cost = client.gm ? 0 : offer ? offer->cost : def.cost_credits;
     // (A city's standing is "town:<id>"; a guild faction's, its group key.)
     const auto it = client.reputation.find(town_reputation_key(qm.town));
     const int64_t standing = it == client.reputation.end() ? 0 : it->second;
-    if (reputation_tier(standing) < rank) {
+    if (!client.gm && reputation_tier(standing) < rank) {
         notify(client.entity, std::format("Requires {} standing with {}", reputation_tier_name(rank), qm.town_name));
         return;
     }

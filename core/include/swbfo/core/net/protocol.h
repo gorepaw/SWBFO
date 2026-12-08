@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 111;
+inline constexpr uint16_t protocol_version = 112;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -51,6 +51,9 @@ struct Hello {
     std::string species;
     std::string gender;
     std::string appearance;
+    // Made as a Game Master (docs/GM.md): honored only when the server
+    // creates the character, and only for an admin account's.
+    bool gm = false;
 };
 
 // A hub's war terminal: standing within `radius` of it, a player can queue
@@ -309,6 +312,11 @@ struct PlayerStatus {
     // missile homing on the one it's in is (m; -1: none): Battlefront's
     // "Incoming Missile!".
     float incoming_missile = -1;
+    // Its account's privileges (docs/GM.md): an admin's characters post and
+    // buy as the Bazaar's general store, without a listing limit; a Game
+    // Master character also can't die and buys from NPC vendors for nothing.
+    bool admin = false;
+    bool gm = false;
 
     friend bool operator==(const PlayerStatus&, const PlayerStatus&) = default;
 };
@@ -355,6 +363,7 @@ struct EntityState {
     bool passive = false;     // a creature that leaves you be unless you hit it
     bool quiet = false;       // its shots don't show it on enemies' radar (a perk's: Low Profile)
     bool bot = false;         // a hub's bot (actor_kind 0), not a player: bots look like players now
+    bool gm = false;          // a Game Master character (docs/GM.md): marked over its head
     uint16_t colors = 0;      // a look's colors: 0 its own; else a seed the client varies them by
     uint8_t scale = 100;      // percent of its look's size it's drawn at (a Tactical Strain companion: smaller)
     uint8_t species = 0;      // index into core::all_species() (0 = human .. 9 = ithorian)

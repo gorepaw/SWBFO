@@ -2413,6 +2413,7 @@ func _sync_screen_data(client: Object) -> void:
 		_inv_screen.refresh_data()
 	if _qm_screen != null:
 		_qm_screen.credits = int(status.get("credits", 0))
+		_qm_screen.gm = bool(status.get("gm", false))  # (docs/GM.md)
 		_qm_screen.faction_points = int(status.get("faction_points", 0))
 		_qm_screen.reputation = client.get_reputation()
 		if client.has_method("get_blueprints"):
@@ -2428,6 +2429,7 @@ func _sync_screen_data(client: Object) -> void:
 			_qm_screen.queue_redraw()
 	if _vendor_screen != null:
 		_vendor_screen.credits = int(status.get("credits", 0))
+		_vendor_screen.gm = bool(status.get("gm", false))
 		_vendor_screen.inventory = inv
 		var cur_lo: Dictionary = {}
 		for lo: Dictionary in los:

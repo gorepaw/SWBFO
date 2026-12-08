@@ -27,6 +27,7 @@ const BUY_CATEGORIES := [
 var title := "Vendor"
 var vendor_kind := "gear_vendor"  # "junk_dealer" or "gear_vendor"
 var credits := 0
+var gm := false  # a Game Master (docs/GM.md): anything here, for nothing
 var catalog: Array = []
 var inventory: Array = []
 var active_loadout: Dictionary = {}
@@ -209,7 +210,7 @@ func _paint() -> void:
 					Vector2(x + 390 * u, ry + 11 * u), "Left", DIM)
 			var cost := int(def.get("cost_credits", 0))
 			button(Rect2(box.end.x - 164 * u, ry + 4 * u, 136 * u, 28 * u),
-					"Buy %d Cr" % cost, "buy_cr:" + did, false, false, credits >= cost)
+					"Buy %d Cr" % cost, "buy_cr:" + did, false, false, gm or credits >= cost)
 	else:
 		for inst: Dictionary in inventory:
 			var def: Dictionary = _def_by_id.get(str(inst.get("def_id", "")), {})
