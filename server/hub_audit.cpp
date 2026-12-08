@@ -2,9 +2,10 @@
 // standing [npc] and each mission terminal, from its town's center, over the
 // planet's walkable ground (the grid bots and the hubs' crowds walk on). One
 // that can't be reached (stood in a walled yard, inside a solid model) is
-// reported with how close a player gets. Look before moving anyone: a
-// terminal is a solid model (1-3 m is its side), and people in a building's
-// rooms can read as shut in behind its doors.
+// reported with how close a player gets. A terminal passes if a player can
+// stand where it's used from (its radius + 1.5 m, as the server allows). Look
+// before moving anyone: people in a building's rooms can read as shut in
+// behind its doors.
 //
 //   swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]
 //
@@ -35,6 +36,7 @@
 #include <vector>
 
 #include <numbers>
+#include <optional>
 
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/galaxy.h"
@@ -67,6 +69,29 @@ core::Vec3 on_ground(const core::World& world, core::Vec3 p) {
     const double reach = p.y != 0.0 ? p.y : terrain >= 0 && terrain < 6.0 ? 7.8 : terrain + 1.8;
     const core::World::Ground g = world.ground_at(p.x, p.z, reach, 0.5);
     p.y = g.on_floor ? g.height : world.terrain().height_at(p.x, p.z);
+    return p;
+}
+
+// A terminal's floor, as the hub snaps it (Hub's snap_floor): one set against
+// a wall has its middle in the wall, and where the floor under it is a storey
+// or more down (Mos Eisley's Imperial mission terminal, over a house's cellar),
+// it stands on the floor it's against.
+core::Vec3 on_terminal_floor(const core::World& world, core::Vec3 p) {
+    const double terrain = world.terrain().height_at(p.x, p.z);
+    const double reach = p.y != 0.0 ? p.y : terrain >= 0 && terrain < 6.0 ? 7.8 : terrain + 1.8;
+    const core::World::Ground g = world.ground_at(p.x, p.z, reach, 0.5);
+    p = on_ground(world, p);
+    if (g.on_floor && p.y < reach - 3.0) {
+        constexpr double against = 0.5;  // m
+        double best = p.y;
+        for (int i = 0; i < 8; ++i) {
+            const double a = i * std::numbers::pi / 4;
+            const core::World::Ground near =
+                world.ground_at(p.x + against * std::cos(a), p.z + against * std::sin(a), reach, 0.5);
+            if (near.on_floor && near.height > best + 2.5) best = near.height;
+        }
+        p.y = best;
+    }
     return p;
 }
 
@@ -253,15 +278,40 @@ int main(int argc, char** argv) {
                 std::cout << std::format("  {} spots checked\n", checked);
                 continue;
             }
-            const auto check = [&](const std::string& what, core::Vec3 at) {
+            // use_range: for a terminal, how far off it can be used (the
+            // server's radius + 1.5 m, flat). It's a solid model, so its own
+            // spot can't be walked to, and a search that fails ends wherever
+            // it gave up, not at the nearest spot beside it: then, 16 ways
+            // round it, the farthest walkable spot in that range on its floor
+            // is tried (nearer ones can be a pocket inside its model), and one
+            // walked to all the way passes.
+            const auto check = [&](const std::string& what, core::Vec3 at, double use_range) {
                 const core::HubTown* town = start_for(at);
                 if (!town || (!only_town.empty() && !same_name(only_town, town->name))) return;
-                at = on_ground(*world, at);
+                at = use_range > 0 ? on_terminal_floor(*world, at) : on_ground(*world, at);
                 const core::Vec3 from = on_ground(*world, town->center);
                 const std::vector<core::Vec3> path = grid.find_path(from, at);
                 const core::Vec3 end = path.empty() ? from : path.back();
                 const double off = std::hypot(end.x - at.x, end.z - at.z);
-                if (path.empty() || off > reach || std::abs(end.y - at.y) > 2.5) {
+                const auto fine = [&] { return !path.empty() && off <= reach && std::abs(end.y - at.y) <= 2.5; };
+                if (!fine() && use_range > reach) {
+                    for (int k = 0; k < 16; ++k) {
+                        const double a = k * std::numbers::pi / 8;
+                        std::optional<core::Vec3> spot;
+                        for (double r = use_range; r >= 0.5 && !spot; r -= 0.5) {
+                            const core::Vec3 p =
+                                on_ground(*world, {at.x + std::cos(a) * r, at.y, at.z + std::sin(a) * r});
+                            if (std::abs(p.y - at.y) <= 2.5 && grid.walkable(p)) spot = p;
+                        }
+                        if (!spot) continue;
+                        const std::vector<core::Vec3> to = grid.find_path(from, *spot);
+                        if (!to.empty() && std::hypot(to.back().x - spot->x, to.back().z - spot->z) < 0.4 &&
+                            std::abs(to.back().y - spot->y) <= 2.5) {
+                            return;
+                        }
+                    }
+                }
+                if (!fine()) {
                     ++unreachable;
                     // Galaxies coordinates (x z), as the hub files give them.
                     std::cout << std::format("  UNREACHABLE {} at {:.0f} {:.0f} ({}): closest {:.1f} m away at {:.1f} "
@@ -271,9 +321,9 @@ int main(int argc, char** argv) {
                 }
             };
             for (const core::HubPerson& p : hub.people) {
-                if (p.route.empty()) check(p.name, p.position);
+                if (p.route.empty()) check(p.name, p.position, 0);
             }
-            for (const auto& t : hub.mission_terminals) check(t.name, t.position);
+            for (const auto& t : hub.mission_terminals) check(t.name, t.position, t.radius + 1.5);
         }
     } catch (const std::exception& e) {
         std::cerr << "swbfo_hub_audit: " << e.what() << '\n';
