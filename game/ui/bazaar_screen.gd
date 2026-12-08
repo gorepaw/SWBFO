@@ -83,6 +83,18 @@ func _name(def_id: String, custom := "", mark := 0) -> String:
 	return ItemTooltip.item_name(_defs.get(def_id, {"name": def_id}), {"mark": mark})
 
 
+# Typed in Battlefront's own font, like the listings beside it (as the
+# inventory's search box does).
+func _game_font(edit: LineEdit) -> void:
+	var font: Font = art.godot_font("gamefont_small") if art != null else null
+	if font != null:
+		if not edit.has_theme_font_override("font"):
+			edit.add_theme_font_override("font", font)
+		edit.add_theme_font_size_override("font_size", roundi(art.line_height("gamefont_small", u)))
+	else:
+		edit.add_theme_font_size_override("font_size", roundi(13 * u))
+
+
 func _paint() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
 	var box := centered(900, 520, Vector2(0, 12))
@@ -177,6 +189,8 @@ func _paint() -> void:
 	scrollbar(Rect2(rx + half + 5 * u, box.position.y + 264 * u, 8 * u, 5 * 28 * u - 2 * u), "_scroll_right", 5, listable.size())
 	_price.position = Vector2(rx, box.end.y - 70 * u)
 	_price.size = Vector2(half - 130 * u, 26 * u)
+	_game_font(_search)
+	_game_font(_price)
 	var confirming := _confirm_list >= 0 and _confirm_list == _selected
 	button(Rect2(rx + half - 120 * u, box.end.y - 70 * u, 120 * u, 26 * u), "Confirm List" if confirming else "List it",
 			"list", confirming, false, _selected >= 0)
