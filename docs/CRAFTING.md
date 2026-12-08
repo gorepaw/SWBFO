@@ -227,6 +227,20 @@ A module that doesn't fit the schematic's output is refused, not wasted.
 
 **How it's stored:** the owned copy keeps its dye in its `color_json` (`"dye"`, a query string like a paint's). `resolve_worn_models` writes it after the piece's paint, so a dye wins over a paint scheme. Removing the dye restores the piece's own colors (or its paint).
 
+**Dye colors are learned** (2026-12-07, the user's choice):
+
+- `game/items/dyes.ini` has 27 colors (`[dye]`: Id, Name, a reference Color). 10 are neutrals (whites, greys, black, the browns, olive) and 17 are colors.
+- Every palette entry counts as one of them. `tools/assets/dye_palettes.py` writes `game/items/dye_palettes.ini` with each palette's colors and each dyeable item's variables. It classifies by hue and lightness rather than nearest color, because Galaxies' palettes are tinted greys. The file holds only ids and indices.
+- A dyer may use an entry only once they know its color. The piece's own default colors are always allowed (`dye_allowed`). Bone and Slate (`Known = yes`) every dyer knows from the start.
+- **Dye Formulas:** the catalog makes one for each color: `dye_<id>`, "Dye Formula: <Name>", a supply that teaches `dye:<id>`. Using it adds the color to the character's learned list, the same list blueprints use (`client.blueprints`, synced as blueprints are).
+  - The Dye tab crosses out and dims the swatches you don't know and won't let you pick them. The server refuses them as well ("You don't know how to dye with …").
+- **Where formulas come from:**
+  - **Faction quartermasters:** a `[dye]` with a Faction is sold there for Faction Points. Empire sells Navy and Crimson, Rebellion Olive and Flight Orange, Republic Clone Yellow and Legion Blue, Separatists Rust and Plum. These are the factions' own colors, at Neutral (300 FP) or Friendly (750 FP).
+  - **City quartermasters:** 21 `[offer]`s in `city_quartermasters.ini`, each suited to its town: Theed Rose and Royal Gold, Coronet Corellian Red, Moenia and Narmle Swamp Teal, Bestine Snow White, Mos Espa and Lok's Pirate Outpost Jet Black, Endor's Panshee village Forest Green, and others. The quartermaster screen lists them under a Dyes tab. No blueprint left a quartermaster for these.
+  - **Drops:** every color drops from at least four loot tables (Drops, below). Neutrals are common, at 1.2% from creatures and 0.8% from humanoids, two per table. Colors are rare, at 0.2 to 0.3% (twice that from bosses), from foes whose look or home suits them. Umber only drops.
+
+ASSUMPTION: the color set, the prices and the sources are a starting point, to tune in play.
+
 ## The Tailor's clothing ✅
 
 The Tailor has 152 pieces of Galaxies' clothing to make, in addition to the original four:
@@ -255,9 +269,29 @@ Wookiee goods sell where the smugglers bring them (Dathomir's Trade Outpost alre
 - **Selling:** none of them is sold at a vendor (`CostCredits = 0`), so only Tailors make them.
 - **Robes:** Galaxies' robes and cloaks are worn over trousers, like a coat. Its long robes on the dress pattern take the trousers' slots, so they cover the legs (`Covers = leggings`): what's worn on the legs isn't drawn under one. Its stats still count, so a robe in the cosmetic override can go over armor.
 
+## Drops ✅
+
+The loot pass of 2026-12-07 matched every foe's loot to its raised level and gave each one something rare to hunt for. The data is in the planets' `game/hubs/<planet>_loot.ini` (each hub reads only its own planet's file).
+
+- **Mk by level:** gear that drops takes the Mk of the level of what dropped it (`loot_mark_for_level`, `WorldPopulation::mob_level`). A table with `GearMarkMin`/`GearMarkMax` keeps those marks.
+  - `settle_loot` drops the mark from anything that takes none, so only weapons, armor, shields and clothing carry one.
+  - It sets an ungraded or crafted-only item to Standard, and a Sabacc card to its own grade.
+- **Gear pools by theme:** creatures drop by kind (critter, beast, predator, chitin) and humanoids by who they are: Imperial and Rebel troops, pirates, cultists, gangs, droids and so on, plus regional pieces.
+- **Rare lines:** `Rare = <item> <chance>` (0 < chance ≤ 1, each rolled on its own). They include:
+  - City blueprints, up to three a table (four for a boss), from the foe's own planet's towns first and themed to the foe. The odds go by the blueprint's standing: Neutral 0.6%, Friendly 0.4%, Honored 0.3%, Revered 0.2% and Exalted 0.1%, twice that from a boss. A quartermaster still sells every one of them: a drop is a second way to get it, not a move.
+  - Sabacc cards above Flawed: silvered 0.5%, gilded 0.2%, and prismatic 0.06% from level 40 or a boss, twice that from a boss.
+  - Tanning hides, Kashyyyk trophies (Trandoshans and corsairs), decor blueprints, and Dye Formulas (Dyes, above).
+- **Jewelry:** `JewelryChance` rolls one piece of jewelry for the foe's level (`roll_jewelry_piece`). It is 0.2 to 0.5% from creatures, 0.4 to 0.8% from humanoids and 1.5% from bosses, on top of the bosses' existing jewelry roll.
+- **Sabacc base odds:** 3% to 10% by level (`0.03 + 0.07 × t`), up from before.
+- **Every foe has a table:** the spawn files had 72 foes with no `LootTable` or a table missing on their planet. They now have one, several of them new tables (Corellia's engineered creatures and syndicate, Talus' droids and arachne queen, Rori's gangs, Lok's gunmen and the faction troops' Imperial and Rebel tables on every planet). `loot_test` checks that every foe on every hub resolves to a table and that every table has gear, a rare and jewelry.
+
+- **Credits:** only humanoids drop them. Creature and droid tables have `CreditsMin = CreditsMax = 0`, and `loot_test` fails if a creature's table drops any. A humanoid table's range is its old one times (24 + 6 × L) / 84, mission pay's curve, where L is the median level of the foes that use it. Nothing went down: the old ranges were tuned for Tatooine's level-10 foes, so a level-50 table pays about 3.9 times what it did and a level-80 one 6 times (a Nightsister initiate 195 to 365, a Lok outlaw boss 790 to 1,380). The faction troopers fight at each planet's level ([PROFESSIONS.md](PROFESSIONS.md), Faction terminals), so each planet's `loot_faction_*` tables pay for its troopers: 25 to 55 on Tatooine up to 150 to 330 on Dathomir (officers 60 to 120 up to 370 to 735).
+
+ASSUMPTION: every rate here is a starting point, to tune in play.
+
 ## Open
 
 - City quartermasters' spots are 3 m off each town's quest giver (or bazaar terminal), a measured offset rather than a placement checked in the city; some may stand in a wall or off an Ewok platform. Check each in play and move it.
-- Blueprints from loot drops, and city reputation from more sources (supplying the quartermaster, hunting nearby).
+- City reputation from more sources (supplying the quartermaster, hunting nearby).
 - Female-only clothing (gowns, skirts) wants a gender rule for items.
 - Tuning: levels, material amounts and the module trade-offs, in play.

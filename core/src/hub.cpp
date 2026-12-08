@@ -458,7 +458,10 @@ HubConfig load_hub(const std::filesystem::path& path) {
     if (hub.spawns) {
         // Faction troopers (every planet's): only the faction terminals' squads.
         if (const auto troops = path.parent_path() / "faction_troops.ini"; std::filesystem::exists(troops)) {
-            for (BanditArchetype& b : load_world_spawns(troops).bandits) hub.spawns->bandits.push_back(std::move(b));
+            // Brought up to the planet's outlaws' levels (scale_troops_to_planet).
+            std::vector<BanditArchetype> squad = load_world_spawns(troops).bandits;
+            scale_troops_to_planet(squad, hub.spawns->bandits);
+            for (BanditArchetype& b : squad) hub.spawns->bandits.push_back(std::move(b));
         }
         // Their special attacks (every planet's: npc_special.h).
         if (const auto specials = path.parent_path() / "npc_specials.ini"; std::filesystem::exists(specials)) {
@@ -721,9 +724,17 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         // One who gives up (Surrenders) has nothing to loot.
         const bool gave_up = population_->surrenders(npc_entity);
         const std::string table_id = gave_up ? std::string() : population_->loot_table_for(npc_entity);
-        RolledLoot rolled = table_id.empty() ? RolledLoot{} : config_.loot_tables.roll(table_id, loot_rng_);
-        // An outlaw or trooper may carry a fine Sabacc card (docs/SABACC.md).
+        // Its gear's Mk follows its level (Mk V from level 50: loot_mark_for_level).
+        const int level = population_->mob_level(npc_entity);
+        RolledLoot rolled = table_id.empty() ? RolledLoot{} : config_.loot_tables.roll(table_id, loot_rng_, level);
         if (const ItemCatalog* catalog = gave_up ? nullptr : server_.catalog()) {
+            // Its table's jewelry, for anyone (JewelryChance; a boss rolls its own below too).
+            if (const LootTable* table = config_.loot_tables.find(table_id)) {
+                if (auto jewel = roll_jewelry_piece(*catalog, level, table->jewelry_chance, loot_rng_)) {
+                    rolled.items.push_back(std::move(*jewel));
+                }
+            }
+            // An outlaw or trooper may carry a fine Sabacc card (docs/SABACC.md).
             if (auto card = roll_sabacc_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_)) {
                 rolled.items.push_back(std::move(*card));
             }
@@ -735,6 +746,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             if (auto jewel = roll_jewelry_drop(*catalog, population_->boss_level(npc_entity), loot_rng_)) {
                 rolled.items.push_back(std::move(*jewel));
             }
+            settle_loot(*catalog, rolled);
         }
         if (rolled.credits > 0) {
             server_.award_credits(killer_entity, rolled.credits);

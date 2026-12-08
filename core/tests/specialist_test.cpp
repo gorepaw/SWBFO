@@ -1424,12 +1424,12 @@ void test_tailor(const std::filesystem::path& root, const SpecialistBook& book, 
     // Master Dyer: dyed, nothing spent.
     const int64_t before = vault();
     const uint64_t dyed = best->id;
-    client.dye_item(dyed, "index_color_1=5");
+    client.dye_item(dyed, "index_color_1=3");  // (Slate: every dyer knows it)
     run(0.5);
     CHECK(vault() == before);
     const auto it = std::find_if(client.items().begin(), client.items().end(),
                                  [&](const ItemInstance& i) { return i.id == dyed; });
-    CHECK(it != client.items().end() && item_json_field(it->color_json, "dye") == "index_color_1=5" &&
+    CHECK(it != client.items().end() && item_json_field(it->color_json, "dye") == "index_color_1=3" &&
           item_json_field(it->color_json, "couture") == "1");
 
     bool ordered = false, supplied = false;

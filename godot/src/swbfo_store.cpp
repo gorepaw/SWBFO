@@ -187,6 +187,19 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["teaches"] = godot::String::utf8(d.teaches.c_str());
     out["town"] = godot::String::utf8(d.town.c_str());  // a city quartermaster's blueprint: its town's id
     out["basic"] = d.basic;
+    if (!d.dye_variables.empty()) {
+        // Dyes (docs/CRAFTING.md): which dye color each of its palettes'
+        // entries is ({variable: [color ids]}), for the Dye tab's locks.
+        godot::Dictionary colors;
+        for (const core::DyeVariable& v : d.dye_variables) {
+            godot::PackedStringArray ids;
+            if (const std::vector<std::string>* palette = catalog.dye_palette(v.palette)) {
+                for (const std::string& id : *palette) ids.push_back(godot::String::utf8(id.c_str()));
+            }
+            colors[godot::String::utf8(v.variable.c_str())] = ids;
+        }
+        out["dye_colors"] = colors;
+    }
     if (d.kind == core::ItemKind::sabacc_card) {
         // A Sabacc card: its spec and face.
         out["card"] = godot::String::utf8(d.sabacc_card.c_str());
@@ -432,6 +445,22 @@ godot::Array SwbfoCharacterStore::get_catalog() const {
     godot::Array out;
     for (const core::ItemDef& d : catalog_.all()) {
         out.push_back(to_dict(d, catalog_));
+    }
+    return out;
+}
+
+godot::Array SwbfoCharacterStore::get_dyes() const {
+    godot::Array out;
+    for (const core::DyeColor& c : catalog_.dyes()) {
+        godot::Dictionary d;
+        d["id"] = godot::String::utf8(c.id.c_str());
+        d["name"] = godot::String::utf8(c.name.c_str());
+        d["color"] = godot::Color::from_rgba8(c.rgb[0], c.rgb[1], c.rgb[2]);
+        d["neutral"] = c.neutral;
+        d["known"] = c.known;  // every dyer knows it
+        d["learned_id"] = godot::String::utf8(core::dye_learned_id(c.id).c_str());
+        d["formula"] = godot::String::utf8(core::dye_item_id(c.id).c_str());
+        out.push_back(d);
     }
     return out;
 }
@@ -1118,6 +1147,7 @@ void SwbfoCharacterStore::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_last_error"), &SwbfoCharacterStore::get_last_error);
     ClassDB::bind_method(D_METHOD("load_catalog", "catalog_ini", "bf2_items_dir"), &SwbfoCharacterStore::load_catalog);
     ClassDB::bind_method(D_METHOD("get_catalog"), &SwbfoCharacterStore::get_catalog);
+    ClassDB::bind_method(D_METHOD("get_dyes"), &SwbfoCharacterStore::get_dyes);
     ClassDB::bind_method(D_METHOD("get_reputation_groups"), &SwbfoCharacterStore::get_reputation_groups);
     ClassDB::bind_method(D_METHOD("list_items", "char_id"), &SwbfoCharacterStore::list_items);
     ClassDB::bind_method(D_METHOD("get_reputation", "char_id"), &SwbfoCharacterStore::get_reputation);

@@ -803,6 +803,8 @@ func _paint_inventory(box: Rect2) -> void:
 		var sub_txt := ""
 		if kind == "junk":
 			sub_txt = "Junk | Sell: %d Cr" % int(def.get("sell_value", 0))
+		elif kind == "supply" and str(def.get("teaches", "")).begins_with("dye:"):
+			sub_txt = "Dye Formula | Use to learn its color"
 		elif kind == "supply" and str(def.get("teaches", "")) != "":
 			sub_txt = "Blueprint | Use to learn its schematic"
 		elif kind == "supply" and str(def.get("id", "")) == "rescue_beacon":

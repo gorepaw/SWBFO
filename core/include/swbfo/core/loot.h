@@ -29,10 +29,27 @@ struct LootTable {
     // Its gear's grade odds (GearGrades): Flawed, Standard, Fine, Exceptional
     // weights. Legendary never drops from a table.
     std::array<double, 4> gear_grade_weights{30, 50, 17, 3};
-    int gear_mark_min = 0;  // its gear's Mk tiers (items.h), rolled evenly between
+    // Its gear's Mk tiers (items.h): with GearMarkMin or GearMarkMax, rolled
+    // evenly between them; with neither (mark_by_level), the killed foe's
+    // level's (loot_mark_for_level: Mk V from level 50 to 59).
+    bool mark_by_level = true;
+    int gear_mark_min = 0;
     int gear_mark_max = 0;
     std::vector<LootEntry> gear_pool;
+    // Rare finds (`Rare = <item id> <chance>`): each its own roll, its weight
+    // the chance a kill (0.004: one kill in 250) - a town quartermaster's
+    // blueprint the foe's sort would carry, a graded Sabacc card, a house
+    // decoration. Gear among them is graded and marked as the gear pool's.
+    std::vector<LootEntry> rare_pool;
+    // JewelryChance: the chance a kill drops one of jewelry_drops.ini's
+    // pieces (roll_jewelry_piece), for anyone it's on; a boss's own roll
+    // (roll_jewelry_drop) is on top.
+    double jewelry_chance = 0.0;
 };
+
+// A dropped item's Mk for a foe of `level`: its level's tens (level 1-9 Mk 0,
+// 50-59 Mk V), as high as the foe's level lets a player wear it.
+int loot_mark_for_level(int level);
 
 struct RolledLootItem {
     std::string def_id;
@@ -48,8 +65,9 @@ struct RolledLoot {
 // Sabacc cards from the open world (docs/SABACC.md): a humanoid foe's (an
 // outlaw's or trooper's, not a creature's) kill may drop a card's finer
 // copy (sabacc_finishes: Silvered, Gilded, Prismatic), more often and finer
-// the higher its level. ASSUMPTIONs, to tune in play: 2% a kill at level 1
-// to 8% at sabacc_drop_top_level; Gilded 10% of them at level 1 to about
+// the higher its level. ASSUMPTIONs, to tune in play: 3% a kill at level 1
+// to 10% at sabacc_drop_top_level (2% to 8% before the 2026-12-07 loot
+// pass; a gang's own loot table may add its signature cards, Rare); Gilded 10% of them at level 1 to about
 // 40% at the top, Prismatic none below level 20 to about 27% at the top,
 // the rest Silvered. Which card: any, the dearer ones (the gold cards)
 // rarer, by 1 / sqrt(its CostCredits).
@@ -77,14 +95,26 @@ std::optional<RolledLootItem> roll_instrument_drop(const ItemCatalog& catalog, i
 // tiers likelier, by DropLevel squared. Nothing for level 0 (not a boss).
 double jewelry_drop_chance(int level);
 std::optional<RolledLootItem> roll_jewelry_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state);
+// A loot table's jewelry (LootTable::jewelry_chance): `chance` a kill, then
+// the piece as a boss's (roll_jewelry_drop's tiers for `level`).
+std::optional<RolledLootItem> roll_jewelry_piece(const ItemCatalog& catalog, int level, double chance,
+                                                 uint64_t& rng_state);
+
+// Puts a roll's items in order by what they are: a graded Sabacc card takes
+// its copy's grade (Silvered, Gilded, Prismatic), only gear (weapons, armor,
+// Deflector Shields, clothing) keeps a Mk, and only what's graded when it
+// drops (item_takes_grade, not crafted_grade_only) keeps a grade.
+void settle_loot(const ItemCatalog& catalog, RolledLoot& loot);
 
 class LootTableSet {
 public:
     void load(const std::filesystem::path& ini_path);
     const LootTable* find(std::string_view id) const;
     size_t size() const { return tables_.size(); }
+    const std::vector<LootTable>& all() const { return tables_; }
 
-    RolledLoot roll(std::string_view table_id, uint64_t& rng_state) const;
+    // `level`: the killed foe's, which its gear's Mk follows (mark_by_level).
+    RolledLoot roll(std::string_view table_id, uint64_t& rng_state, int level = 0) const;
 
 private:
     std::vector<LootTable> tables_;

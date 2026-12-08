@@ -881,6 +881,8 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
     bf2_bases_.clear();
     hit_effects_.clear();
     species_looks_.clear();
+    dyes_.clear();
+    dye_palettes_.clear();
 
     // The file, then each [include]d one after it, read as one.
     const std::string where = catalog_ini.string();
@@ -902,9 +904,28 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         text += more;
     }
     const Ini ini = Ini::parse(text);
-    std::vector<const Ini::Section*> basics, blueprints, card_offers;
+    std::vector<const Ini::Section*> basics, blueprints, card_offers, dye_sections, dye_items;
 
     for (const Ini::Section& s : ini.sections()) {
+        // Dyes (docs/CRAFTING.md, Dyes): the colors, which palette entry is
+        // which, and each dyeable item's own colors (after the items).
+        if (s.name == "dye") {
+            dye_sections.push_back(&s);
+            continue;
+        }
+        if (s.name == "dye_item") {
+            dye_items.push_back(&s);
+            continue;
+        }
+        if (s.name == "dye_palette") {
+            const std::string path = s.get("Path").value_or("");
+            std::vector<std::string> ids;
+            std::istringstream in(s.get("Colors").value_or(""));
+            for (std::string id; in >> id;) ids.push_back(std::move(id));
+            if (path.empty() || ids.empty()) throw std::runtime_error(where + ": a [dye_palette] needs a Path and Colors");
+            dye_palettes_[path] = std::move(ids);
+            continue;
+        }
         if (s.name == "basic") {
             basics.push_back(&s);
             continue;
@@ -1407,6 +1428,71 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         index_[def.id] = items_.size();
         items_.push_back(std::move(def));
     }
+    // Dye colors, and each one's formula (dye_item_id): a supply that teaches
+    // it (dye_learned_id), its faction quartermaster's if it has a Faction.
+    for (const Ini::Section* s : dye_sections) {
+        DyeColor dye;
+        dye.id = s->get("Id").value_or("");
+        dye.name = s->get("Name").value_or(dye.id);
+        std::istringstream rgb(s->get("Color").value_or(""));
+        int r = -1, g = -1, b = -1;
+        rgb >> r >> g >> b;
+        if (dye.id.empty() || r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255 || this->dye(dye.id)) {
+            throw std::runtime_error(where + ": a [dye] needs an Id of its own and a Color (r g b, 0-255)");
+        }
+        dye.rgb = {uint8_t(r), uint8_t(g), uint8_t(b)};
+        const auto yes = [&](std::string_view key) {
+            const std::string v = s->get(key).value_or("no");
+            return v == "yes" || v == "Yes" || v == "true" || v == "1";
+        };
+        dye.neutral = yes("Neutral");
+        dye.known = yes("Known");
+        ItemDef def;
+        def.id = dye_item_id(dye.id);
+        if (index_.contains(def.id)) throw std::runtime_error(where + ": " + def.id + " is made by the [dye] " + dye.id);
+        def.display_name = "Dye Formula: " + dye.name;
+        def.description = std::format("Teaches a Tailor or an Armorsmith to dye with {}{}.", dye.name,
+                                      dye.neutral ? ", a plain shade" : "");
+        def.kind = ItemKind::supply;
+        def.slot = "supply";
+        def.anim_set.clear();
+        def.teaches = dye_learned_id(dye.id);
+        def.sell_value = dye.neutral ? 15 : 60;
+        if (const auto faction = s->get("Faction")) {
+            def.faction = normalize_faction(*faction);
+            def.cost_faction_points = int64_t(s->number("CostFactionPoints", 0));
+            const auto rank = reputation_tier_from_name(s->get("Rank").value_or("neutral"));
+            if (def.faction == "neutral" || def.cost_faction_points <= 0 || !rank) {
+                throw std::runtime_error(where + ": the [dye] " + dye.id +
+                                         " needs a playable Faction, a CostFactionPoints and a known Rank");
+            }
+            def.required_rank = *rank;
+        }
+        index_[def.id] = items_.size();
+        items_.push_back(std::move(def));
+        dyes_.push_back(std::move(dye));
+    }
+    for (const auto& [path, ids] : dye_palettes_) {
+        for (const std::string& id : ids) {
+            if (!dye(id)) throw std::runtime_error(where + ": [dye_palette] " + path + " names " + id + ", no [dye]");
+        }
+    }
+    for (const Ini::Section* s : dye_items) {
+        const std::string id = s->get("Item").value_or("");
+        const auto it = index_.find(id);
+        if (it == index_.end()) continue;  // (an item since taken out: tools/assets/dye_palettes.py rewrites it)
+        ItemDef& item = items_[it->second];
+        item.dye_variables.clear();
+        for (const auto& [k, v] : s->values) {
+            if (k != "Variable") continue;
+            std::istringstream in(v);
+            DyeVariable var;
+            if (!(in >> var.variable >> var.palette >> var.default_index)) {
+                throw std::runtime_error(where + ": [dye_item] " + id + "'s Variable takes a variable, a palette and an index");
+            }
+            item.dye_variables.push_back(std::move(var));
+        }
+    }
     // City (or guild) quartermasters' wares besides blueprints: Town (or
     // Group), Rank, optionally Cost. A [sabacc_offer]'s Cards (id globs) are
     // Sabacc cards (default Cost: the card's CostCredits); an [offer]'s Items
@@ -1473,6 +1559,51 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             throw std::runtime_error(where + ": " + def.id + " has OnHit = " + def.hit_effect + ", no [hit_effect] of that Id");
         }
     }
+}
+
+std::string dye_learned_id(std::string_view dye_id) { return std::string(dye_learned_prefix) + std::string(dye_id); }
+
+std::string dye_item_id(std::string_view dye_id) { return "dye_" + std::string(dye_id); }
+
+const DyeColor* ItemCatalog::dye(std::string_view id) const {
+    for (const DyeColor& d : dyes_) {
+        if (d.id == id) return &d;
+    }
+    return nullptr;
+}
+
+const std::vector<std::string>* ItemCatalog::dye_palette(std::string_view palette) const {
+    const auto it = dye_palettes_.find(palette);
+    return it == dye_palettes_.end() ? nullptr : &it->second;
+}
+
+const DyeColor* ItemCatalog::dye_at(std::string_view palette, int index) const {
+    const std::vector<std::string>* ids = dye_palette(palette);
+    if (ids == nullptr || index < 0 || size_t(index) >= ids->size()) return nullptr;
+    return dye((*ids)[size_t(index)]);
+}
+
+bool dye_allowed(const ItemCatalog& catalog, const ItemDef& piece, std::string_view dye,
+                 std::span<const std::string> learned, const DyeColor** refused) {
+    for (size_t at = 0; at < dye.size();) {
+        const size_t amp = std::min(dye.find('&', at), dye.size());
+        const std::string_view pair = dye.substr(at, amp - at);
+        at = amp + 1;
+        const size_t eq = pair.find('=');
+        if (eq == std::string_view::npos) continue;
+        const std::string_view variable = pair.substr(0, eq);
+        const int index = std::atoi(std::string(pair.substr(eq + 1)).c_str());
+        const auto var = std::find_if(piece.dye_variables.begin(), piece.dye_variables.end(),
+                                      [&](const DyeVariable& v) { return v.variable == variable; });
+        if (var == piece.dye_variables.end() || index == var->default_index) continue;
+        const DyeColor* color = catalog.dye_at(var->palette, index);
+        if (color == nullptr || color->known) continue;
+        const std::string id = dye_learned_id(color->id);
+        if (std::find(learned.begin(), learned.end(), id) != learned.end()) continue;
+        if (refused != nullptr) *refused = color;
+        return false;
+    }
+    return true;
 }
 
 const ReputationGroup* ItemCatalog::group(std::string_view id) const {

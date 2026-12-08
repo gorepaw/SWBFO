@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <map>
 #include <string>
@@ -129,7 +130,8 @@ void test_loot_marks() {
     LootTableSet tables;
     tables.load(ini);
     std::filesystem::remove(ini);
-    CHECK(tables.find("plain")->gear_mark_max == max_mark);
+    CHECK(tables.find("plain")->gear_mark_max == max_mark && !tables.find("plain")->mark_by_level);
+    CHECK(tables.find("fine")->mark_by_level && !tables.find("marked")->mark_by_level);
     uint64_t rng = 99;
     std::array<int, max_mark + 1> seen{};
     for (int i = 0; i < 200; ++i) {
@@ -139,6 +141,14 @@ void test_loot_marks() {
         CHECK(tables.roll("mk7", rng).items[0].mark == 7);
     }
     CHECK(seen[3] > 0 && seen[4] > 0 && seen[5] > 0);
+    // A table naming no marks drops its foe's level's (Mk V from 50 to 59);
+    // one that names them ignores the level.
+    CHECK(loot_mark_for_level(0) == 0 && loot_mark_for_level(9) == 0 && loot_mark_for_level(10) == 1);
+    CHECK(loot_mark_for_level(55) == 5 && loot_mark_for_level(59) == 5 && loot_mark_for_level(100) == max_mark);
+    for (const auto& [level, mark] : std::array<std::pair<int, int>, 5>{{{0, 0}, {1, 0}, {50, 5}, {59, 5}, {90, 9}}}) {
+        CHECK(tables.roll("fine", rng, level).items[0].mark == mark);
+        CHECK(tables.roll("mk7", rng, level).items[0].mark == 7);
+    }
 
     // GearGrades weighs Flawed, Standard, Fine, Exceptional.
     std::array<int, item_grade_count> grades{};
@@ -147,19 +157,77 @@ void test_loot_marks() {
         ++grades[size_t(tables.roll("split", rng).items[0].grade)];
     }
     CHECK(grades[0] > 50 && grades[3] > 50 && grades[0] + grades[3] == 200);
+    const auto throws = [&](const std::string& text) {
+        {
+            std::ofstream out(ini);
+            out << text;
+        }
+        bool threw = false;
+        try {
+            LootTableSet bad;
+            bad.load(ini);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        std::filesystem::remove(ini);
+        return threw;
+    };
+    CHECK(throws("[loot_table]\nId = bad\nGearGrades = 1 2\n"));
+    // Rare takes an item and a chance above 0, up to 1.
+    CHECK(throws("[loot_table]\nId = bad\nRare = bp_wp_rifle_e11\n"));
+    CHECK(throws("[loot_table]\nId = bad\nRare = bp_wp_rifle_e11 0\n"));
+    CHECK(throws("[loot_table]\nId = bad\nRare = bp_wp_rifle_e11 1.5\n"));
+}
+
+// Rare finds are each their own roll; gear among them is graded and marked as
+// the gear pool's; settle_loot puts each item in order by what it is.
+void test_loot_rares() {
+    const std::filesystem::path ini = "swbfo_loot_rares_test.ini";
     {
         std::ofstream out(ini);
-        out << "[loot_table]\nId = bad\nGearGrades = 1 2\n";
+        out << "[loot_table]\nId = rares\nJunkMin = 0\nGearGrades = 0 0 1 0\nJewelryChance = 0.25\n"
+            << "Rare = bp_wp_rifle_e11 1\nRare = wp_rifle_e11 1\nRare = sabacc_double_gilded 1\n"
+            << "Rare = supply_field_rations 1\nRare = junk_krayt_pearl 0.1\n";
     }
-    bool threw = false;
-    try {
-        LootTableSet bad;
-        bad.load(ini);
-    } catch (const std::exception&) {
-        threw = true;
-    }
+    LootTableSet tables;
+    tables.load(ini);
     std::filesystem::remove(ini);
-    CHECK(threw);
+    const LootTable* t = tables.find("rares");
+    CHECK(t != nullptr && t->rare_pool.size() == 5 && std::abs(t->jewelry_chance - 0.25) < 1e-9);
+    CHECK(std::abs(t->rare_pool[4].weight - 0.1) < 1e-9);
+
+    ItemCatalog catalog;
+    catalog.load(repo_root() / "game" / "items" / "swg_catalog.ini");
+    uint64_t rng = 31337;
+    int pearls = 0;
+    for (int i = 0; i < 2000; ++i) {
+        RolledLoot r = tables.roll("rares", rng, 64);
+        settle_loot(catalog, r);
+        CHECK(r.items.size() >= 4);
+        std::map<std::string, RolledLootItem> got;
+        for (const RolledLootItem& it : r.items) got[it.def_id] = it;
+        CHECK(got.contains("bp_wp_rifle_e11") && got.at("bp_wp_rifle_e11").mark == 0 &&
+              got.at("bp_wp_rifle_e11").grade == ItemGrade::standard);
+        CHECK(got.contains("wp_rifle_e11") && got.at("wp_rifle_e11").mark == 6 &&
+              got.at("wp_rifle_e11").grade == ItemGrade::fine);
+        CHECK(got.contains("sabacc_double_gilded") && got.at("sabacc_double_gilded").grade == ItemGrade::fine &&
+              got.at("sabacc_double_gilded").mark == 0);
+        CHECK(got.contains("supply_field_rations") && got.at("supply_field_rations").mark == 0);
+        pearls += got.contains("junk_krayt_pearl");
+    }
+    CHECK(pearls > 140 && pearls < 270);  // ~10%
+
+    // A table's jewelry: its chance, the piece for the level's tiers.
+    int jewels = 0;
+    for (int i = 0; i < 4000; ++i) {
+        CHECK(!roll_jewelry_piece(catalog, 30, 0.0, rng) && !roll_jewelry_piece(catalog, 0, 1.0, rng));
+        if (const auto j = roll_jewelry_piece(catalog, 30, 0.25, rng)) {
+            const ItemDef* def = catalog.find(j->def_id);
+            CHECK(def && def->kind == ItemKind::jewelry && def->drop_level > 0 && def->drop_level <= 30);
+            ++jewels;
+        }
+    }
+    CHECK(jewels > 850 && jewels < 1150);
 }
 
 // Every item a hub's data names is in the catalog: an unknown id drops loot with
@@ -186,6 +254,7 @@ void test_hub_data_names_known_items() {
                 if (t == nullptr) continue;
                 for (const LootEntry& e : t->junk_pool) CHECK(known(e.item_id, name));
                 for (const LootEntry& e : t->gear_pool) CHECK(known(e.item_id, name));
+                for (const LootEntry& e : t->rare_pool) CHECK(known(e.item_id, name));
             }
         } else if (name.ends_with("_spawns.ini")) {
             for (const BanditArchetype& b : load_world_spawns(entry.path()).bandits) CHECK(known(b.weapon_id, name));
@@ -206,7 +275,102 @@ void test_hub_data_names_known_items() {
         ++files;
     }
     CHECK(files >= 30);
+
+    // Every creature and outlaw a planet's hub spawns (its Spawns, and the
+    // faction terminals' troopers) names a table in the hub's own LootTables
+    // (a hub loads only its planet's), and every table has something to
+    // grind for: gear (its Mk the foe's level's), a rare find and jewelry.
+    int hubs = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(root / "game" / "hubs")) {
+        if (entry.path().extension() != ".ini") continue;
+        const Ini ini = Ini::load(entry.path());
+        const Ini::Section* hub = ini.section("hub");
+        const auto loot_file = hub ? hub->get("LootTables") : std::nullopt;
+        if (!loot_file) continue;
+        ++hubs;
+        const std::string name = entry.path().filename().string();
+        LootTableSet tables;
+        tables.load(entry.path().parent_path() / *loot_file);
+        WorldSpawns spawns;
+        for (const auto& [k, v] : hub->values) {
+            if (k != "Spawns") continue;
+            WorldSpawns more = load_world_spawns(entry.path().parent_path() / v);
+            spawns.creatures.insert(spawns.creatures.end(), more.creatures.begin(), more.creatures.end());
+            spawns.bandits.insert(spawns.bandits.end(), more.bandits.begin(), more.bandits.end());
+        }
+        // The faction troopers, brought up to the planet as the hub does: none
+        // below its lowest outlaw.
+        {
+            int floor = 0;
+            for (const BanditArchetype& b : spawns.bandits) {
+                if (!b.boss) floor = floor == 0 ? b.level : std::min(floor, b.level);
+            }
+            std::vector<BanditArchetype> troops = load_world_spawns(root / "game" / "hubs" / "faction_troops.ini").bandits;
+            scale_troops_to_planet(troops, spawns.bandits);
+            for (const BanditArchetype& t : troops) {
+                if (t.level < floor) std::fprintf(stderr, "%s: %s fights at %d, under %d\n", name.c_str(), t.id.c_str(), t.level, floor);
+                CHECK(t.level >= floor);
+            }
+            spawns.bandits.insert(spawns.bandits.end(), troops.begin(), troops.end());
+        }
+        const auto has_table = [&](const std::string& type, const std::string& table) {
+            const bool found = tables.find(table) != nullptr;
+            if (!found) std::fprintf(stderr, "%s: %s's loot table '%s' isn't in %s\n", name.c_str(), type.c_str(),
+                                     table.c_str(), loot_file->c_str());
+            return found;
+        };
+        for (const CreatureArchetype& c : spawns.creatures) {
+            CHECK(has_table(c.id, c.loot_table));
+            // Only humanoids carry credits: a creature's (or a droid's) table has none.
+            const LootTable* t = tables.find(c.loot_table);
+            if (t && t->credits_max > 0) {
+                std::fprintf(stderr, "%s: %s drops credits (%s)\n", name.c_str(), c.id.c_str(), t->id.c_str());
+                CHECK(false);
+            }
+        }
+        for (const BanditArchetype& b : spawns.bandits) CHECK(has_table(b.id, b.loot_table));
+        for (const LootTable& t : tables.all()) {
+            const bool grind = !t.gear_pool.empty() && t.gear_chance > 0 && t.mark_by_level && !t.rare_pool.empty() &&
+                               t.jewelry_chance > 0;
+            if (!grind) std::fprintf(stderr, "%s: %s has nothing to grind for\n", loot_file->c_str(), t.id.c_str());
+            CHECK(grind);
+        }
+    }
+    CHECK(hubs == 10);
     CHECK(BanditArchetype{}.weapon_id == "wp_rifle_e11" && catalog.find(BanditArchetype{}.weapon_id) != nullptr);
+
+    // Troopers on a level-79 planet: the stormtrooper (tier 1, level 1, 240
+    // health, 60 XP) fights at 79, health and XP times 94 / 19; the squad
+    // leader (tier 4) at 82. On a planet whose outlaws start at 3, nothing
+    // grows, though the stormtrooper fights at 3. A boss or another trooper
+    // doesn't set the floor.
+    {
+        BanditArchetype trooper;
+        trooper.faction = "imperial";
+        trooper.level = 1;
+        trooper.health = 240;
+        trooper.xp_reward = 60;
+        BanditArchetype leader = trooper;
+        leader.tier = 4;
+        leader.level = 10;
+        leader.health = 450;
+        BanditArchetype outlaw, boss;
+        outlaw.level = 79;
+        boss.level = 40;
+        boss.boss = true;
+        std::vector<BanditArchetype> troops{trooper, leader};
+        scale_troops_to_planet(troops, {outlaw, boss, trooper});
+        CHECK(troops[0].level == 79 && troops[0].health == 1190 && troops[0].xp_reward == 295);
+        CHECK(troops[1].level == 82 && troops[1].health > 1700 && troops[1].health < 1800);
+        outlaw.level = 3;
+        troops = {trooper, leader};
+        scale_troops_to_planet(troops, {outlaw});
+        CHECK(troops[0].level == 3 && troops[0].health == 240 && troops[0].xp_reward == 60);
+        CHECK(troops[1].level == 10 && troops[1].health == 450);
+        troops = {trooper};
+        scale_troops_to_planet(troops, {});
+        CHECK(troops[0].level == 1);
+    }
 }
 
 void test_corpse_loot_vendor_and_credit_persistence() {
@@ -368,7 +532,7 @@ void test_sabacc_drops() {
     ItemCatalog catalog;
     catalog.load(repo_root() / "game" / "items" / "swg_catalog.ini");
     CHECK(sabacc_drop_chance(0) == 0.0);
-    CHECK(std::abs(sabacc_drop_chance(1) - 0.02) < 1e-9 && std::abs(sabacc_drop_chance(100) - 0.08) < 1e-9);
+    CHECK(std::abs(sabacc_drop_chance(1) - 0.03) < 1e-9 && std::abs(sabacc_drop_chance(100) - 0.10) < 1e-9);
     const auto low = sabacc_drop_finish_odds(1), high = sabacc_drop_finish_odds(100);
     CHECK(low[2] == 0.0 && sabacc_drop_finish_odds(20)[2] == 0.0 && high[2] > 0.2);
     CHECK(high[1] > low[1] && high[0] < low[0]);
@@ -394,8 +558,8 @@ void test_sabacc_drops() {
     const auto [lows, d1, p1] = count(5, 100000);
     const auto [highs, d2, p2] = count(95, 100000);
     const int low_total = lows[1] + lows[2] + lows[3], high_total = highs[1] + highs[2] + highs[3];
-    CHECK(low_total > 1600 && low_total < 3000);    // ~2.2%
-    CHECK(high_total > 6800 && high_total < 8800);  // ~7.7%
+    CHECK(low_total > 2800 && low_total < 3800);     // ~3.3%
+    CHECK(high_total > 8800 && high_total < 10500);  // ~9.6%
     CHECK(lows[3] == 0 && highs[3] > lows[3] && highs[2] > 3 * lows[2]);
     CHECK(p2 > d2);  // the gold cards are rarer
 }
@@ -475,12 +639,86 @@ void test_jewelry_drops() {
     CHECK(tier["corusca"] > tier["phrik"] && tier["phrik"] > tier["duralloy"] && tier["duralloy"] > tier["chromium"]);
 }
 
+// Dyes (docs/CRAFTING.md, Dyes): each [dye]'s formula, the palettes'
+// colors, and what a dyer may use. Every color has somewhere to come from: a
+// loot table drops each one's formula (the neutrals from many), and every
+// colored formula a town or faction quartermaster sells is a dye.
+void test_dyes() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    CHECK(catalog.dyes().size() >= 20);
+    int known = 0, neutral = 0;
+    for (const DyeColor& d : catalog.dyes()) {
+        known += d.known;
+        neutral += d.neutral;
+        const ItemDef* formula = catalog.find(dye_item_id(d.id));
+        CHECK(formula && formula->kind == ItemKind::supply && formula->teaches == dye_learned_id(d.id));
+        CHECK(formula && formula->display_name == "Dye Formula: " + d.name);
+        // A faction's formula isn't a town's too (the quartermasters would disagree).
+        CHECK(formula && !(formula->cost_faction_points > 0 && !formula->offers.empty()));
+    }
+    CHECK(known == 2 && neutral >= 8);
+    const ItemDef* crimson = catalog.find("dye_crimson");
+    CHECK(crimson && crimson->faction == "empire" && crimson->cost_faction_points > 0);
+    const ItemDef* rose = catalog.find("dye_rose");
+    CHECK(rose && find_offer(*rose, "theed") != nullptr && rose->cost_faction_points == 0);
+
+    // The palettes' entries all name colors; the shirt's is Galaxies' cloth palette.
+    const ItemDef* shirt = catalog.find("cloth_shirt_s04");
+    CHECK(shirt && shirt->dye_variables.size() == 1);
+    if (!shirt || shirt->dye_variables.empty()) return;
+    const DyeVariable& var = shirt->dye_variables[0];
+    CHECK(var.variable == "index_color_1" && var.palette == "palette/wr_cloth_general.pal");
+    const auto* palette = catalog.dye_palette(var.palette);
+    CHECK(palette && palette->size() == 96);
+    CHECK(catalog.dye_at(var.palette, 12) && catalog.dye_at(var.palette, 12)->id == "crimson");
+    CHECK(catalog.dye_at(var.palette, 3) && catalog.dye_at(var.palette, 3)->known);  // Slate
+    CHECK(catalog.dye_at(var.palette, 999) == nullptr && catalog.dye_at("palette/none.pal", 1) == nullptr);
+
+    // What a dyer may use: the piece's own, a known color, a learned one; a
+    // variable without dye data takes anything.
+    const std::vector<std::string> none, learned{"dye:crimson"};
+    const DyeColor* refused = nullptr;
+    CHECK(dye_allowed(catalog, *shirt, "", none));
+    CHECK(dye_allowed(catalog, *shirt, std::format("index_color_1={}", var.default_index), none));
+    CHECK(dye_allowed(catalog, *shirt, "index_color_1=3&index_color_9=200", none));
+    CHECK(!dye_allowed(catalog, *shirt, "index_color_1=3&index_color_1=12", none, &refused));
+    CHECK(refused && refused->id == "crimson");
+    CHECK(dye_allowed(catalog, *shirt, "index_color_1=12", learned));
+    CHECK(dye_allowed(catalog, *shirt, "index_color_1=500", none));  // (past the listed entries: no color)
+
+    // Every color's formula drops somewhere; neutrals from many tables.
+    std::map<std::string, int> dropped;
+    for (const auto& entry : std::filesystem::directory_iterator(root / "game" / "hubs")) {
+        if (!entry.path().filename().string().ends_with("_loot.ini")) continue;
+        LootTableSet tables;
+        tables.load(entry.path());
+        for (const LootTable& t : tables.all()) {
+            for (const LootEntry& e : t.rare_pool) {
+                if (e.item_id.starts_with("dye_")) ++dropped[e.item_id];
+            }
+        }
+    }
+    for (const DyeColor& d : catalog.dyes()) {
+        const int n = dropped[dye_item_id(d.id)];
+        if (d.known) {
+            CHECK(n == 0);  // (nobody needs one)
+        } else {
+            if (n < (d.neutral ? 20 : 3)) std::fprintf(stderr, "dye %s drops from only %d tables\n", d.id.c_str(), n);
+            CHECK(n >= (d.neutral ? 20 : 3));
+        }
+    }
+}
+
 } // namespace
 
 int main() {
     test_catalog_junk_and_supplies();
     test_tatooine_loot_tables();
     test_loot_marks();
+    test_loot_rares();
+    test_dyes();
     test_sabacc_drops();
     test_instrument_drops();
     test_jewelry_drops();

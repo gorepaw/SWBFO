@@ -198,6 +198,22 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
     return out;
 }
 
+void scale_troops_to_planet(std::vector<BanditArchetype>& troops,
+                            const std::vector<BanditArchetype>& planet_bandits) {
+    int floor = 0;
+    for (const BanditArchetype& b : planet_bandits) {
+        if (!b.boss && b.faction.empty()) floor = floor == 0 ? b.level : std::min(floor, b.level);
+    }
+    if (floor == 0) return;
+    for (BanditArchetype& t : troops) {
+        const int level = std::clamp(std::max(t.level, floor + t.tier - 1), 1, 100);
+        const double grow = std::max(1.0, (15.0 + level) / (15.0 + std::max(t.level, 4)));
+        t.level = level;
+        t.health = std::round(t.health * grow / 10.0) * 10.0;
+        t.xp_reward = int64_t(std::llround(double(t.xp_reward) * grow / 5.0) * 5);
+    }
+}
+
 WorldPopulation::WorldPopulation(GameServer& server, const World& world, const NavGrid* nav, const WorldSpawns& spawns,
                                  const ItemCatalog* catalog, const std::map<std::string, uint16_t>& look_indices)
     : server_(server), world_(world), nav_(nav), spawns_(spawns), catalog_(catalog), look_indices_(look_indices) {
@@ -1397,6 +1413,14 @@ int WorldPopulation::bandit_level(uint32_t entity) const {
     const auto it = by_entity_.find(entity);
     if (it == by_entity_.end() || !it->second.first) return 0;
     return std::max(1, spawns_.bandits[bandits_[it->second.second].archetype].level);
+}
+
+int WorldPopulation::mob_level(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    if (it == by_entity_.end()) return 0;
+    const auto [bandit, index] = it->second;
+    return std::max(1, bandit ? spawns_.bandits[bandits_[index].archetype].level
+                              : spawns_.creatures[creatures_[index].archetype].level);
 }
 
 int WorldPopulation::boss_level(uint32_t entity) const {

@@ -34,6 +34,7 @@ const TOWN_CATEGORIES := [
 	["instrument", "Instruments"],
 	["sabacc_card", "Sabacc"],
 	["decor", "Decor"],
+	["dye", "Dyes"],
 	["misc", "Other"],
 ]
 
@@ -208,7 +209,7 @@ func _paint() -> void:
 		if hovered:
 			_hover_def = def
 			hover_name = str(def.get("name", ""))
-			if teaches.size() > 0:  # a blueprint: what it makes (a set's first piece)
+			if teaches.size() > 0 and not teaches[0].begins_with("dye:"):  # a blueprint: what it makes (a set's first piece)
 				_hover_def = _taught_def(teaches)
 		frame(row_rect, "border_3_pieces", Color(0.75, 0.88, 1.0) if hovered else Color(0.85, 0.85, 0.9))
 		var did := str(def.get("id", ""))
@@ -225,7 +226,8 @@ func _paint() -> void:
 		var req_rank := str(def.get("required_rank", "Neutral"))
 		var req_rep := int(def.get("required_rep", 0))
 		var rank_ok := cur_rep >= req_rep
-		var slot_label := "Blueprint" if teaches.size() > 0 else ItemTooltip.slot_label(str(def.get("slot", "")))
+		var slot_label := ("Dye Formula" if teaches[0].begins_with("dye:") else "Blueprint") if teaches.size() > 0 \
+				else ItemTooltip.slot_label(str(def.get("slot", "")))
 		text("gamefont_tiny", "%s  |  Req: %s" % [slot_label, req_rank],
 				Vector2(x + 370 * u, ry + 11 * u), "Left", DIM if rank_ok else Color(1.0, 0.45, 0.35))
 
@@ -398,6 +400,8 @@ func _ware_category(def: Dictionary) -> String:
 
 
 func _ware_category_of(def: Dictionary) -> String:
+	if str(def.get("teaches", "")).begins_with("dye:"):
+		return "dye"  # a Dye Formula (docs/CRAFTING.md, Dyes)
 	var teaches := str(def.get("teaches", "")).split(",", false)
 	var kind := str((_taught_def(teaches) if teaches.size() > 0 else def).get("kind", ""))
 	if kind == "ship_chassis" or kind == "ship_part":

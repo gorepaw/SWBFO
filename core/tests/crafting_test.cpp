@@ -389,7 +389,8 @@ void test_blueprints() {
     std::map<std::string, int> taught_by;
     std::map<std::string, std::string> taught_town;  // (the last blueprint's)
     for (const ItemDef& def : catalog.all()) {
-        if (def.teaches.empty()) continue;
+        // (Dye Formulas teach colors, and some only drop: test_dyes in loot_test.)
+        if (def.teaches.empty() || def.teaches.starts_with(dye_learned_prefix)) continue;
         CHECK(def.kind == ItemKind::supply && !gear_vendor_sells(def));
         CHECK(def.town.empty() ? def.cost_faction_points > 0 : def.cost_credits > 0);
         for (const std::string& id : blueprint_teaches(def)) {
@@ -541,7 +542,9 @@ void test_blueprints() {
     // A blueprint's name says it is one.
     CHECK(catalog.find("bp_armor_scout_trooper")->display_name == "Blueprint: Scout Trooper Armor");
     for (const ItemDef& d : catalog.all()) {
-        if (!d.teaches.empty() && !d.display_name.starts_with("Blueprint: ")) {
+        // (A Dye Formula teaches a dye color, not a schematic: it is named for that.)
+        if (!d.teaches.empty() && !d.teaches.starts_with(dye_learned_prefix) &&
+            !d.display_name.starts_with("Blueprint: ")) {
             std::printf("%s is named %s\n", d.id.c_str(), d.display_name.c_str());
             CHECK(false);
         }
@@ -713,6 +716,8 @@ void test_marks_modules_and_dyes() {
         const ItemInstance barrel = store.grant_item({0, smith.id, "mod_precision_barrel"});
         const ItemInstance plating = store.grant_item({0, smith.id, "mod_armor_plating"});
         const ItemInstance shirt = store.grant_item({0, smith.id, "cloth_shirt_s04"});
+        // Its palette's entry 12 is Crimson: a color dyed with once its formula's learned.
+        const ItemInstance crimson = store.grant_item({0, smith.id, "dye_crimson"});
         // The DH-17 is a blueprint (Coronet's quartermaster sells it).
         const ItemInstance dh17_blueprint = store.grant_item({0, smith.id, "bp_wp_pistol_dh17"});
         store.save_reputation(smith.id, {{town_reputation_key("coronet"), 3000},     // Friendly with Coronet
@@ -748,7 +753,7 @@ void test_marks_modules_and_dyes() {
         };
         run(0.5);
         CHECK(client.status() == GameClient::Status::connected);
-        CHECK(client.items().size() == 5);  // (and the rescue beacon everyone's given on joining)
+        CHECK(client.items().size() == 6);  // (and the rescue beacon everyone's given on joining)
         // The client asks what its vault's materials are: a class's too, so the
         // workbench lists it for a gas slot.
         run(2.0);
@@ -880,6 +885,17 @@ void test_marks_modules_and_dyes() {
         for (const MaterialStack& st : client.crafting().materials) {
             if (crafting.find_resource(st.resource_id)->category == ResourceCategory::chemical) chemical += st.amount;
         }
+        // Not Crimson before its Dye Formula's learned (docs/CRAFTING.md, Dyes)...
+        client.dye_item(shirt.id, "index_color_1=12&index_color_2=3");
+        run(0.4);
+        CHECK(item_json_field(owned("cloth_shirt_s04")[0].color_json, "dye").empty());
+        CHECK(client.player_status().notice.find("Crimson") != std::string::npos);
+        // ...using it teaches it and spends it; a second copy isn't spent.
+        client.use_item(crimson.id);
+        run(0.4);
+        CHECK(owned("dye_crimson").empty());
+        CHECK(std::find(client.crafting().blueprints.begin(), client.crafting().blueprints.end(), "dye:crimson") !=
+              client.crafting().blueprints.end());
         client.dye_item(shirt.id, "index_color_1=12&index_color_2=3");
         run(0.4);
         CHECK(item_json_field(owned("cloth_shirt_s04")[0].color_json, "dye") == "index_color_1=12&index_color_2=3");

@@ -20,7 +20,7 @@ Every quest may name its questline with `Line = legacy|starter`. The quest log s
 - every profession (it watches the profession's own XP, ability, craft or learn events);
 - every vendor, service, crafting station, mission terminal kind, battle terminal, quartermaster and range target in the city.
 
-Early on, the player surveys and extracts materials, then picks one weapon type (pistol, carbine, rifle, heavy or melee) and one armor weight (light, medium, heavy or unarmored with a shield). They gather the materials for both, craft them and wear them. Licences and perks are paid as usual. The specialist quests come after *Pests at the Gate*, by which point the player can earn credits by hunting or in battles.
+Early on, the player surveys and extracts materials, then picks one weapon type (pistol, carbine, rifle, heavy or melee) and one armor weight (light, medium, heavy or unarmored with a shield). They gather the materials for both, craft them and wear them. Licences and perks are paid as usual. The specialist quests come after *Pests at the Gate*, by which point the player can earn credits from outlaws, missions, the junk that hunting drops, or battles.
 
 `quest_test` fails if a profession or a kind of place in Mos Eisley has no starter step, so a new one needs a quest. The event names and their details are documented at the top of the starter file.
 

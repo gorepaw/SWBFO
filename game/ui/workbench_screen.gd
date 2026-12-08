@@ -70,7 +70,8 @@ var resources: Array = []
 var schematics: Array = []
 var materials: Array = []
 var presets: Array = []
-var blueprints: PackedStringArray = []  # `Blueprint = yes` schematics learned (the rest stay hidden)
+var blueprints: PackedStringArray = []  # `Blueprint = yes` schematics learned (the rest stay hidden), and dyes ("dye:<id>")
+var dyes: Array = []  # the dye colors (SwbfoCharacterStore.get_dyes): a swatch is locked until its color is known
 var inventory: Array = []
 var loadouts: Array = []
 var professions: Dictionary = {}
@@ -880,8 +881,28 @@ func _dye_variables(def: Dictionary) -> Array:
 				continue
 			seen[variable] = true
 			out.append({"variable": variable, "default": int(factor.get("index", 0)),
-					"palette": (colors["palettes"] as Dictionary).get(str(factor["palette"]), PackedByteArray())})
+					"palette": (colors["palettes"] as Dictionary).get(str(factor["palette"]), PackedByteArray()),
+					"colors": (def.get("dye_colors", {}) as Dictionary).get(variable, PackedStringArray())})
 	return out
+
+
+# A dye color (dyes' entry) by id; {} if it's none.
+func _dye_color(id: String) -> Dictionary:
+	for d: Dictionary in dyes:
+		if str(d.get("id", "")) == id:
+			return d
+	return {}
+
+
+# Whether a variable's palette entry may be dyed with: the piece's own color,
+# an entry of no color, or a color every dyer knows or this one has learned
+# (its Dye Formula: docs/CRAFTING.md, Dyes). The server checks the same.
+func _swatch_open(v: Dictionary, i: int) -> bool:
+	var ids: PackedStringArray = v.get("colors", PackedStringArray())
+	if i == int(v["default"]) or i >= ids.size():
+		return true
+	var d := _dye_color(ids[i])
+	return d.is_empty() or bool(d.get("known", false)) or blueprints.has(str(d.get("learned_id", "")))
 
 
 func _paint_dye(rect: Rect2) -> void:
@@ -934,15 +955,28 @@ func _paint_dye(rect: Rect2) -> void:
 		var palette: PackedByteArray = v["palette"]
 		var count := mini(palette.size() / 3, DYE_SWATCHES)
 		var chosen := int(_dye_choice.get(str(v["variable"]), v["default"]))
-		text("gamefont_tiny", "Color %d" % (vi + 1), Vector2(rx, ry), "Left", TEXT)
+		var ids: PackedStringArray = v.get("colors", PackedStringArray())
+		var named := _dye_color(ids[chosen]) if chosen < ids.size() else {}
+		text("gamefont_tiny", "Color %d%s" % [vi + 1, ("   " + str(named.get("name", ""))) if not named.is_empty() else ""],
+				Vector2(rx, ry), "Left", TEXT)
 		ry += 16 * u
 		for i in count:
 			var at := Rect2(rx + (i % per_row) * sw, ry + (i / per_row) * sw, sw - 2 * u, sw - 2 * u)
 			if i == chosen:
 				draw_rect(at.grow(1.5 * u), ACCENT)
 			draw_rect(at, Color8(palette[3 * i], palette[3 * i + 1], palette[3 * i + 2]))
-			region(at, "swatch:%d:%d" % [vi, i])
+			if _swatch_open(v, i):
+				region(at, "swatch:%d:%d" % [vi, i])
+			else:
+				# Locked: its color's Dye Formula isn't known.
+				draw_rect(at, Color(0.02, 0.03, 0.05, 0.72))
+				draw_line(at.position + Vector2(3, 3) * u, at.end - Vector2(3, 3) * u, DIM, maxf(1.0, u))
 		ry += ceili(float(count) / per_row) * sw + 8 * u
+	if not dyes.is_empty():
+		var learned := dyes.filter(func(d: Dictionary) -> bool:
+				return bool(d.get("known", false)) or blueprints.has(str(d.get("learned_id", "")))).size()
+		text("gamefont_tiny", "%d of %d dye colors known; a crossed-out swatch needs its Dye Formula." % [
+				learned, dyes.size()], Vector2(rx, ry), "Left", DIM)
 	var can := station_kind in ["clothing", "general"]
 	var by := right.end.y - 42 * u
 	button(Rect2(rx, by, 150 * u, 30 * u), "Apply Dye", "dye:apply", false, true, can and not _dye_choice.is_empty())
@@ -1012,7 +1046,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 	elif id.begins_with("swatch:"):
 		var parts := id.split(":")
 		var variables := _dye_variables(_dye_entry().get("def", {}))
-		if int(parts[1]) < variables.size():
+		if int(parts[1]) < variables.size() and _swatch_open(variables[int(parts[1])], int(parts[2])):
 			_dye_choice[str((variables[int(parts[1])] as Dictionary)["variable"])] = int(parts[2])
 	elif id == "dye:apply" or id == "dye:clear":
 		var pairs := PackedStringArray()

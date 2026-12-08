@@ -125,6 +125,16 @@ struct WorldSpawns {
 
 WorldSpawns load_world_spawns(const std::filesystem::path& path);
 
+// Faction troopers (faction_troops.ini, which every planet's hub loads) come up
+// to the planet they're sent at (2026-12-07). A trooper of tier t fights at
+// the planet's lowest outlaw level + t - 1 (planet_bandits: the planet's own,
+// bosses aside), never below its own Level. Its health and XP grow with it as
+// the planets' outlaws' do, in proportion to 15 + level, measured from level 4
+// at least (Tatooine's, which the troopers were made for). A planet with no
+// outlaws leaves them as they are.
+void scale_troops_to_planet(std::vector<BanditArchetype>& troops,
+                            const std::vector<BanditArchetype>& planet_bandits);
+
 // The combat level a tier's creatures and bandits fight at when their type
 // gives no Level: tier 1 level 1, tier 4 level 10, about what the towns'
 // quests ask of their planets' tiers. A type a quest sends players after has
@@ -181,6 +191,9 @@ public:
     // A humanoid foe's (an outlaw's or trooper's) combat level; 0 for a
     // creature, a lair or anything else (roll_sabacc_drop's).
     int bandit_level(uint32_t entity) const;
+    // Any creature's or bandit's combat level (its type's); 0 for a lair or
+    // anything else. Its loot's Mk follows it (LootTableSet::roll).
+    int mob_level(uint32_t entity) const;
     // A boss's (Boss = yes on its type, creature or humanoid) combat level;
     // 0 for anyone else (roll_jewelry_drop's).
     int boss_level(uint32_t entity) const;

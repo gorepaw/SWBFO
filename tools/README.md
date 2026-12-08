@@ -44,6 +44,8 @@ Where its commands come from, so a new asset is added by recording it, not by re
 
 [`tools/assets/bf2_lua.py`](assets/bf2_lua.py) decodes Battlefront's compiled mission scripts (`mission.lvl`, Lua 5.0), including their tables. It's how the mode and Space Assault options are read: `python -I tools\assets\bf2_lua.py <_lvl_pc>\mission.lvl spa8g_ass` prints the Hoth space mission's calls.
 
+[`tools/assets/dye_palettes.py`](assets/dye_palettes.py) writes `game/items/dye_palettes.ini`: which dye color ([Crafting](../docs/CRAFTING.md), Dyes) each exported palette entry counts as, and each dyeable item's colors. Run `python -I tools\assets\dye_palettes.py` from the repo root after the `swg` phase exports armor or clothing, or when `game/items/dyes.ini` changes, then commit the file. It holds only ids and indices.
+
 ## swgtool
 
 ```

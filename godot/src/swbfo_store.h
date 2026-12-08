@@ -48,6 +48,8 @@ public:
 
     godot::Error load_catalog(const godot::String& catalog_ini, const godot::String& bf2_items_dir);
     godot::Array get_catalog() const;
+    // Dye colors (docs/CRAFTING.md, Dyes): id, name, color, neutral, known, learned_id, formula.
+    godot::Array get_dyes() const;
     // The guild factions (the catalog's [group]s): {id, name, description, ranks}.
     godot::Array get_reputation_groups() const;
     godot::Array list_items(int64_t char_id);

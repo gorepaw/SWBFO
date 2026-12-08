@@ -410,6 +410,8 @@ func set_catalog(catalog: Array, store: Object, species: String, gender: String,
 		_inv_screen.gender = gender
 	if _workbench_screen != null:
 		_workbench_screen.catalog = catalog
+		if store != null and store.has_method("get_dyes"):
+			_workbench_screen.dyes = store.get_dyes()
 		_inv_screen.appearance_json = appearance
 	if _container_screen != null:
 		_container_screen.catalog = catalog

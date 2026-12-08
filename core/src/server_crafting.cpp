@@ -76,6 +76,32 @@ void GameServer::send_crafting_sync(Client& client) {
 
 bool GameServer::learn_blueprint(Client& client, const ItemDef& def, uint64_t item_id) {
     if (def.teaches.empty() || store_ == nullptr || client.character == 0) return false;
+    // A Dye Formula (docs/CRAFTING.md, Dyes): its color joins the learned list.
+    if (def.teaches.starts_with(dye_learned_prefix)) {
+        const DyeColor* color =
+            config_.catalog ? config_.catalog->dye(std::string_view(def.teaches).substr(dye_learned_prefix.size()))
+                            : nullptr;
+        if (color == nullptr) {
+            notify(client.entity, def.display_name + " teaches nothing anyone can dye with.");
+            return true;
+        }
+        if (color->known ||
+            std::find(client.blueprints.begin(), client.blueprints.end(), def.teaches) != client.blueprints.end()) {
+            notify(client.entity, std::format("You already know how to dye with {}.", color->name));
+            return true;
+        }
+        if (!store_->remove_item(item_id)) return true;
+        client.blueprints.push_back(def.teaches);
+        std::string list;
+        for (const std::string& id : client.blueprints) list += (list.empty() ? "" : ",") + id;
+        store_->set_extra(client.character, "blueprints", list);
+        client.items = store_->list_items(client.character);
+        ++client.inventory_rev;
+        client.last_sync_tick = 0;
+        ++client.crafting_rev;
+        notify(client.entity, std::format("Learned a dye: {}", color->name));
+        return true;
+    }
     // Its schematics (a whole armor set's, from a city blueprint): those
     // still hidden from this crafter.
     std::vector<const SchematicDef*> taught, fresh;
@@ -642,6 +668,13 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             return;
         }
         if (!dye_values_ok(req.dye_values)) return;
+        // Only the colors they know (a Dye Formula's), besides the piece's own.
+        if (const DyeColor* refused = nullptr;
+            !dye_allowed(*config_.catalog, *def, req.dye_values, client.blueprints, &refused)) {
+            notify(client.entity, std::format("You don't know how to dye with {}: its Dye Formula teaches it.",
+                                              refused ? refused->name : std::string("that color")));
+            return;
+        }
         const std::string profession = def->kind == ItemKind::armor ? "armorsmith" : "tailor";
         if (!at_station(profession, "Dyeing " + def->display_name)) return;
         // Dyeing is a Tailor's (armor an Armorsmith's): it takes the licence.

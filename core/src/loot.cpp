@@ -63,7 +63,7 @@ const LootEntry* pick_weighted(const std::vector<LootEntry>& pool, uint64_t& rng
 double sabacc_drop_chance(int level) {
     if (level <= 0) return 0.0;
     const double t = std::clamp(double(level - 1) / double(sabacc_drop_top_level - 1), 0.0, 1.0);
-    return 0.02 + 0.06 * t;
+    return 0.03 + 0.07 * t;
 }
 
 std::array<double, 3> sabacc_drop_finish_odds(int level) {
@@ -125,7 +125,12 @@ double jewelry_drop_chance(int level) {
 }
 
 std::optional<RolledLootItem> roll_jewelry_drop(const ItemCatalog& catalog, int level, uint64_t& rng_state) {
-    if (level <= 0 || next_unit(rng_state) >= jewelry_drop_chance(level)) return std::nullopt;
+    return roll_jewelry_piece(catalog, level, jewelry_drop_chance(level), rng_state);
+}
+
+std::optional<RolledLootItem> roll_jewelry_piece(const ItemCatalog& catalog, int level, double chance,
+                                                 uint64_t& rng_state) {
+    if (level <= 0 || chance <= 0.0 || next_unit(rng_state) >= chance) return std::nullopt;
     std::vector<LootEntry> pool;
     for (const ItemDef& def : catalog.all()) {
         if (def.kind == ItemKind::jewelry && def.drop_level > 0 && level >= def.drop_level) {
@@ -135,6 +140,24 @@ std::optional<RolledLootItem> roll_jewelry_drop(const ItemCatalog& catalog, int 
     const LootEntry* e = pick_weighted(pool, rng_state);
     if (e == nullptr) return std::nullopt;
     return RolledLootItem{e->item_id, ItemGrade::standard, 0};
+}
+
+int loot_mark_for_level(int level) { return clamp_mark(std::max(0, level) / 10); }
+
+void settle_loot(const ItemCatalog& catalog, RolledLoot& loot) {
+    for (RolledLootItem& item : loot.items) {
+        const ItemDef* def = catalog.find(item.def_id);
+        if (def == nullptr) continue;
+        if (def->kind == ItemKind::sabacc_card) {
+            item.grade = def->grade.value_or(ItemGrade::standard);
+            item.mark = 0;
+            continue;
+        }
+        const bool gear = def->kind == ItemKind::weapon || def->kind == ItemKind::armor ||
+                          def->kind == ItemKind::deflector_shield || def->kind == ItemKind::clothing;
+        if (!gear) item.mark = 0;
+        if (!item_takes_grade(*def) || crafted_grade_only(*def)) item.grade = ItemGrade::standard;
+    }
 }
 
 void LootTableSet::load(const std::filesystem::path& ini_path) {
@@ -166,6 +189,8 @@ void LootTableSet::load(const std::filesystem::path& ini_path) {
             }
             if (total <= 0.0) throw std::runtime_error(where + " (" + t.id + "): GearGrades weighs nothing");
         }
+        t.mark_by_level = !s.get("GearMarkMin") && !s.get("GearMarkMax");
+        t.jewelry_chance = std::clamp(s.number("JewelryChance", 0.0), 0.0, 1.0);
         t.gear_mark_min = clamp_mark(int(s.number("GearMarkMin", 0)));
         t.gear_mark_max = std::max(t.gear_mark_min, clamp_mark(int(s.number("GearMarkMax", double(t.gear_mark_min)))));
         for (const auto& [k, v] : s.values) {
@@ -173,6 +198,16 @@ void LootTableSet::load(const std::filesystem::path& ini_path) {
                 t.junk_pool.push_back(parse_entry(v, where + " (" + t.id + ")"));
             } else if (same_ci(k, "Gear")) {
                 t.gear_pool.push_back(parse_entry(v, where + " (" + t.id + ")"));
+            } else if (same_ci(k, "Rare")) {
+                LootEntry e = parse_entry(v, where + " (" + t.id + ")");
+                std::istringstream in(v);
+                std::string id;
+                double chance = 0.0;
+                if (!(in >> id >> chance) || chance <= 0.0 || chance > 1.0) {
+                    throw std::runtime_error(where + " (" + t.id + "): Rare takes an item id and a chance, 0 to 1");
+                }
+                e.weight = chance;
+                t.rare_pool.push_back(std::move(e));
             }
         }
         index_[t.id] = tables_.size();
@@ -185,7 +220,7 @@ const LootTable* LootTableSet::find(std::string_view id) const {
     return it == index_.end() ? nullptr : &tables_[it->second];
 }
 
-RolledLoot LootTableSet::roll(std::string_view table_id, uint64_t& rng_state) const {
+RolledLoot LootTableSet::roll(std::string_view table_id, uint64_t& rng_state, int level) const {
     RolledLoot out;
     const LootTable* t = find(table_id);
     if (!t) return out;
@@ -201,24 +236,31 @@ RolledLoot LootTableSet::roll(std::string_view table_id, uint64_t& rng_state) co
         }
     }
 
+    const auto graded = [&](const std::string& id) {
+        const auto& w = t->gear_grade_weights;
+        double r = next_unit(rng_state) * (w[0] + w[1] + w[2] + w[3]);
+        ItemGrade grade = ItemGrade::exceptional;
+        for (size_t g = 0; g < w.size(); ++g) {
+            if (r < w[g]) {
+                grade = ItemGrade(g);
+                break;
+            }
+            r -= w[g];
+        }
+        // A range of marks takes one more roll (none for a single mark).
+        const int mark = t->mark_by_level ? loot_mark_for_level(level)
+                         : t->gear_mark_max > t->gear_mark_min
+                             ? int(roll_int_range(t->gear_mark_min, t->gear_mark_max, rng_state))
+                             : t->gear_mark_min;
+        return RolledLootItem{id, grade, mark};
+    };
     if (!t->gear_pool.empty() && t->gear_chance > 0.0 && next_unit(rng_state) < t->gear_chance) {
         if (const LootEntry* e = pick_weighted(t->gear_pool, rng_state)) {
-            const auto& w = t->gear_grade_weights;
-            double r = next_unit(rng_state) * (w[0] + w[1] + w[2] + w[3]);
-            ItemGrade grade = ItemGrade::exceptional;
-            for (size_t g = 0; g < w.size(); ++g) {
-                if (r < w[g]) {
-                    grade = ItemGrade(g);
-                    break;
-                }
-                r -= w[g];
-            }
-            // A range of marks takes one more roll (none for a single mark).
-            const int mark = t->gear_mark_max > t->gear_mark_min
-                                 ? int(roll_int_range(t->gear_mark_min, t->gear_mark_max, rng_state))
-                                 : t->gear_mark_min;
-            out.items.push_back({e->item_id, grade, mark});
+            out.items.push_back(graded(e->item_id));
         }
+    }
+    for (const LootEntry& e : t->rare_pool) {
+        if (next_unit(rng_state) < e.weight) out.items.push_back(graded(e.item_id));
     }
     return out;
 }

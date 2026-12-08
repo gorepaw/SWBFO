@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -194,6 +195,13 @@ struct ShipMods {
     friend bool operator==(const ShipMods&, const ShipMods&) = default;
 };
 
+// A dyeable piece's customization variable (ItemDef::dye_variables).
+struct DyeVariable {
+    std::string variable;  // "index_color_1"
+    std::string palette;   // "palette/wr_cloth_general.pal"
+    int default_index = 0;
+};
+
 // Static item definition loaded from game/items/swg_catalog.ini. Weapon
 // keys (multipliers over the archetype's Battlefront weapon): DamageMult,
 // RateMult, HeatMult, SpreadMult, RangeMult, ClipMult, ReloadMult,
@@ -227,6 +235,10 @@ struct ItemDef {
     // owner learns those `Blueprint = yes` schematics (docs/CRAFTING.md). A
     // [blueprint] section makes one (a city or faction quartermaster's).
     std::string teaches;
+    // A dyeable piece's own colors (game/items/dye_palettes.ini's [dye_item]):
+    // each customization variable the Dye tab offers, its palette and its
+    // default entry. Empty: no dye data (its model wasn't exported), any dye goes.
+    std::vector<DyeVariable> dye_variables;
     // A city quartermaster's blueprint: the town that sells it (its hub or
     // town file's stem, "anchorhead"), for CostCredits at RequiredRank with
     // that town (town_reputation_key); a guild faction's: "group:<id>". A
@@ -625,6 +637,26 @@ std::vector<std::string> blueprint_teaches(const ItemDef& def);
 // twice as much).
 int64_t city_blueprint_cost(RepTier rank, bool armor_set);
 
+// Dyes (docs/CRAFTING.md, Dyes; game/items/dyes.ini): a color a dyer learns
+// from its Dye Formula (an item the catalog makes, dye_item_id), which
+// unlocks every palette entry that counts as it (dye_palettes.ini). Known:
+// every dyer knows it. A Faction's formula is its faction quartermaster's,
+// for CostFactionPoints at Rank.
+struct DyeColor {
+    std::string id;
+    std::string name;
+    std::array<uint8_t, 3> rgb{};
+    bool neutral = false;
+    bool known = false;
+};
+// A learned color's entry in the crafter's learned list (beside the
+// blueprints' schematics, CraftingSync's): "dye:crimson". A formula's
+// Teaches is it.
+inline constexpr std::string_view dye_learned_prefix = "dye:";
+std::string dye_learned_id(std::string_view dye_id);
+// A color's formula: "dye_crimson".
+std::string dye_item_id(std::string_view dye_id);
+
 class ItemCatalog {
 public:
     // A catalog file; its [include] Path = <file> sections (relative to it)
@@ -647,6 +679,13 @@ public:
     const std::vector<SpeciesArmorLook>& species_looks() const { return species_looks_; }
     // A species' own piece for a slot and an armor class; nullptr if it has none.
     const SpeciesArmorLook* species_look(Species species, std::string_view armor_class, std::string_view slot) const;
+    // Dye colors ([dye]s, in file order), one by id, and the color a palette's
+    // entry counts as (nullptr: none, or past the entries [dye_palette] lists).
+    const std::vector<DyeColor>& dyes() const { return dyes_; }
+    const DyeColor* dye(std::string_view id) const;
+    const DyeColor* dye_at(std::string_view palette, int index) const;
+    // A palette's entries' color ids ([dye_palette] Colors); nullptr if it has none.
+    const std::vector<std::string>* dye_palette(std::string_view palette) const;
 
     WeaponDef resolve_weapon(const ItemDef& def, ItemGrade grade = ItemGrade::standard, int mark = 0) const;
     Gear resolve_gear(const ItemDef& def, ItemGrade grade = ItemGrade::standard, int mark = 0) const;
@@ -666,7 +705,17 @@ private:
     std::vector<ReputationGroup> groups_;
     std::vector<SpeciesArmorLook> species_looks_;
     std::map<std::string, WeaponDef, std::less<>> bf2_bases_;
+    std::vector<DyeColor> dyes_;
+    std::map<std::string, std::vector<std::string>, std::less<>> dye_palettes_;
 };
+
+// Whether a dyer may put `dye` (a query string, dye_values_ok's) on `piece`:
+// each value its piece's own default, or an entry of a color they know (a
+// Known one, or one `learned` lists, dye_learned_id). A variable or piece the
+// catalog has no dye data for takes anything. `refused`: the first color
+// they don't know.
+bool dye_allowed(const ItemCatalog& catalog, const ItemDef& piece, std::string_view dye,
+                 std::span<const std::string> learned, const DyeColor** refused = nullptr);
 
 // The models a loadout shows (comma-separated, game/imported_assets/-relative;
 // "override:<path>" for a bodysuit): its gear's worn slots, each shown as
