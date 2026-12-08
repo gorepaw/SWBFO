@@ -173,6 +173,8 @@ var _catalog: Array = []
 var _ship_choices: Array = []
 var _ship_choices_at := -10.0
 var _ship_names := {}  # a chassis's def id -> its name
+var _ship_models := {}  # a Battlefront vehicle -> its glTF (res://), for the summon carousel
+var _def_models := {}   # an item def id -> its model, for the spawn carousel's weapons
 var _pad_root: Node3D
 var _pad_team := -2
 var _view_setting := false
@@ -816,9 +818,12 @@ func _input(event: InputEvent) -> void:
 		_request_spawn()
 	elif event is InputEventKey and event.pressed and choosing and (event as InputEventKey).physical_keycode != KEY_ESCAPE:
 		var key: int = (event as InputEventKey).physical_keycode
-		var loadouts: Array = _battlefield["teams"][int(_client.get_presented()["team"])]["loadouts"]
+		var custom_lo: Array = _client.get_custom_loadouts()
+		var loadouts: Array = custom_lo if not custom_lo.is_empty() 				else _battlefield["teams"][int(_client.get_presented()["team"])]["loadouts"]
 		if key >= KEY_1 and key <= KEY_9:
 			_battle_ui.spawn_loadout = mini(key - KEY_1, loadouts.size() - 1)
+		elif key in [KEY_A, KEY_D] and loadouts.size() > 1:  # the spawn carousel
+			_battle_ui.spawn_loadout = posmod(_battle_ui.spawn_loadout + (1 if key == KEY_D else -1), loadouts.size())
 		elif key in [KEY_Q, KEY_LEFT]:
 			_battle_ui.cycle_post(_client, -1)
 		elif key in [KEY_E, KEY_RIGHT]:
@@ -983,6 +988,7 @@ func _update_ships() -> void:
 				and _catalog_store.has_method("ship_loadout_stats"):
 			_ship_choices_at = _elapsed
 			_ship_choices = _resolve_ship_choices()
+			_battle_ui.loadout_looks = _resolve_loadout_looks()
 		_clear_pads()
 		return
 	if not bool(_battlefield.get("is_space", false)) or not _client.has_method("get_hangar_pads"):
@@ -1017,7 +1023,47 @@ func _resolve_ship_choices() -> Array:
 				chassis = str(_ship_names.get(str(item.get("def_id", "")), ""))
 		out.append({"slot": int(lo.get("slot_index", 0)), "name": str(spec.get("name", "")),
 				"chassis": chassis if chassis != "" else str(spec.get("vehicle", "")), "role": str(spec.get("role", "")),
-				"faction": str(spec.get("faction", ""))})
+				"faction": str(spec.get("faction", "")), "model": _ship_model(str(spec.get("vehicle", "")))})
+	return out
+
+
+# A Battlefront vehicle's model, from its export's ini (its first Model).
+func _ship_model(vehicle: String) -> String:
+	if _ship_models.has(vehicle):
+		return _ship_models[vehicle]
+	var dir := "res://imported_assets/vehicles/" + vehicle
+	var model := ""
+	var ini := FileAccess.open(dir.path_join(vehicle + ".ini"), FileAccess.READ) if vehicle != "" else null
+	while ini != null and not ini.eof_reached():
+		var line := ini.get_line().strip_edges()
+		if line.begins_with("Model") and line.contains("="):
+			model = dir.path_join(line.get_slice("=", 1).strip_edges())
+			break
+	_ship_models[vehicle] = model
+	return model
+
+
+# The character loadouts as the spawn carousel draws them (battle_ui
+# loadout_looks), in the order the server builds them: what each shows, as
+# the world shows it (core resolve_worn_models), and its primary's model.
+func _resolve_loadout_looks() -> Array:
+	if not _catalog_store.has_method("worn_models"):
+		return []
+	if _def_models.is_empty():
+		for def: Dictionary in _catalog:
+			_def_models[str(def.get("id", ""))] = str(def.get("model", ""))
+	var species := str(_config.get("species", "human"))
+	var gender := str(_config.get("gender", "male"))
+	var items: Array = _client.get_inventory()
+	var out: Array = []
+	for lo: Dictionary in _client.get_character_loadouts():
+		var weapon := ""
+		for item: Dictionary in items:
+			if int(item.get("id", 0)) == int(lo.get("primary_id", 0)):
+				weapon = str(_def_models.get(str(item.get("def_id", "")), ""))
+		out.append({"name": str(lo.get("name", "")), "species": species, "gender": gender,
+				"appearance": str(_config.get("appearance", "{}")),
+				"worn": str(_catalog_store.worn_models(species, gender, lo, items)), "weapon": weapon})
 	return out
 
 

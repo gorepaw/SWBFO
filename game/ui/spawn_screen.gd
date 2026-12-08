@@ -1,8 +1,13 @@
 # Choosing how and where to spawn in a match, in Battlefront II's style (its
-# PC spawn screen): the side's units on the left, the battlefield's map on
-# the right with the command posts (click one your side holds), and a Spawn
-# button. Keys still work: 1-9 pick a unit, Q / E cycle posts, Space spawns.
+# PC spawn screen): the side's loadouts as a carousel on the left (the
+# chosen one turning in 3D, as Battlefront's unit select showed the unit),
+# the battlefield's map on the right with the command posts (click one your
+# side holds), and a Spawn button. Keys still work: 1-9 pick a loadout, A / D
+# turn the carousel, Q / E cycle posts, Space spawns; the wheel over the
+# carousel turns it, and a drag spins the model.
 extends "res://ui/bf2_screen.gd"
+
+const CarouselStage = preload("res://ui/carousel_stage.gd")
 
 signal spawn_requested
 signal loadout_chosen(index: int)
@@ -11,13 +16,34 @@ signal post_chosen(index: int)
 # Set by the game before each redraw:
 var title := ""            # e.g. "Dagobah"
 var side := {}             # {name, icon, color}
-var loadouts: Array = []   # [{name, weapons: [String], max_health}]
+var loadouts: Array = []   # [{name, weapons: [String], max_health, look: {} (carousel_stage.gd show_character)}]
 var loadout := 0
 var posts: Array = []      # [{name, position: Vector2 (game x, z), color, ours}]
 var post := -1             # chosen, or -1 if the side holds none
 var minimap := {}          # {texture, left_x, top_z, right_x, bottom_z}; empty: posts on a plain panel
 var waiting := false       # asked to spawn, not spawned yet
 var notice := ""           # e.g. "No reinforcements left"
+
+var _stage: CarouselStage
+var _view := Rect2()       # where the model was drawn
+var _spin_from := 0.0      # the drag's last x
+
+
+func _ready() -> void:
+	_stage = CarouselStage.new()
+	add_child(_stage)
+	_stage.set_active(is_visible_in_tree())
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and _stage != null:
+		_stage.set_active(is_visible_in_tree())
+
+
+# The next or previous loadout, round the carousel.
+func cycle(step: int) -> void:
+	if loadouts.size() > 1:
+		loadout_chosen.emit(posmod(loadout + step, loadouts.size()))
 
 
 func _paint() -> void:
@@ -35,25 +61,46 @@ func _paint_units(box: Rect2) -> void:
 	frame(box)
 	var x := box.position.x + 16 * u
 	var y := box.position.y + 12 * u
+	var w := box.size.x - 32 * u
 	art.draw_icon(self, str(side.get("icon", "")), Rect2(Vector2(x, y), Vector2(30, 30) * u), side.get("color", Color.WHITE))
 	text("gamefont_medium", str(side.get("name", "")), Vector2(x + 40 * u, y + 5 * u), "Left", side.get("color", TEXT))
 	y += 42 * u
-	for i in loadouts.size():
-		var entry: Dictionary = loadouts[i]
-		button(Rect2(Vector2(x, y), Vector2(box.size.x - 32 * u, 28 * u)), "%d  %s" % [i + 1, entry["name"]],
-				"unit:%d" % i, i == loadout)
-		y += 32 * u
-	if loadout < loadouts.size():
-		var chosen: Dictionary = loadouts[loadout]
-		y += 6 * u
+	var chosen: Dictionary = loadouts[loadout] if loadout >= 0 and loadout < loadouts.size() else {}
+	carousel_row(Rect2(x, y, w, 28 * u), "%d  %s" % [loadout + 1, chosen.get("name", "")] if not chosen.is_empty() else "",
+			"unit", loadouts.size())
+	y += 34 * u
+	_view = Rect2(x, y, w, 190 * u)
+	_paint_model(_view, chosen)
+	region(_view, "unit:view")
+	y += _view.size.y + 8 * u
+	carousel_pips(Vector2(box.get_center().x, y), "unit", loadouts.size(), loadout)
+	y += 14 * u
+	if not chosen.is_empty():
 		for weapon: String in chosen["weapons"]:
-			text("gamefont_small", weapon, Vector2(x + 6 * u, y), "Left", DIM)
+			text("gamefont_small", fit_text("gamefont_small", weapon, w - 12 * u), Vector2(x + 6 * u, y), "Left", DIM)
 			y += 18 * u
 		text("gamefont_small", "Health %d" % roundi(float(chosen["max_health"])), Vector2(x + 6 * u, y), "Left", DIM)
-	var spawn_rect := Rect2(Vector2(x, box.end.y - 52 * u), Vector2(box.size.x - 32 * u, 38 * u))
+	var spawn_rect := Rect2(Vector2(x, box.end.y - 52 * u), Vector2(w, 38 * u))
 	if notice != "":
 		text("gamefont_small", notice, Vector2(box.get_center().x, spawn_rect.position.y - 26 * u), "Center", Color(1, 0.4, 0.35))
 	button(spawn_rect, "Spawning..." if waiting else "Spawn", "spawn", false, true, post >= 0 and not waiting)
+
+
+# The chosen loadout on the turntable; a Battlefront test loadout (no look),
+# the side's emblem in its place.
+func _paint_model(view: Rect2, chosen: Dictionary) -> void:
+	draw_rect(view, Color(0, 0, 0, 0.35))
+	var look: Dictionary = chosen.get("look", {})
+	if _stage == null or look.is_empty():
+		var s := minf(view.size.x, view.size.y) * 0.55
+		art.draw_icon(self, str(side.get("icon", "")), Rect2(view.get_center() - Vector2(s, s) * 0.5, Vector2(s, s)),
+				Color(side.get("color", Color.WHITE), 0.35))
+		return
+	var want := Vector2i(maxi(64, int(view.size.x)), maxi(64, int(view.size.y)))
+	if _stage.size != want:
+		_stage.size = want
+	_stage.show_character(look)
+	draw_texture_rect(_stage.texture(), view, false)
 
 
 func _paint_map(box: Rect2) -> void:
@@ -99,10 +146,37 @@ func _paint_map(box: Rect2) -> void:
 			region(Rect2(at - Vector2(r, r) * 1.6, Vector2(r, r) * 3.2), "post:%d" % i)
 
 
-func _on_click(id: String, _at: Vector2) -> void:
-	if id.begins_with("unit:"):
-		loadout_chosen.emit(int(id.substr(5)))
+func _on_click(id: String, at: Vector2) -> void:
+	if id == "unit:prev":
+		cycle(-1)
+	elif id == "unit:next":
+		cycle(1)
+	elif id.begins_with("unit:pip:"):
+		loadout_chosen.emit(int(id.substr(9)))
+	elif id == "unit:view":
+		_spin_from = at.x
+		if _stage != null:
+			_stage.turning = false
 	elif id.begins_with("post:"):
 		post_chosen.emit(int(id.substr(5)))
 	elif id == "spawn":
 		spawn_requested.emit()
+
+
+func _on_drag(id: String, at: Vector2) -> void:
+	if id == "unit:view" and _stage != null:
+		_stage.rotate_by((at.x - _spin_from) * 0.012)
+		_spin_from = at.x
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] \
+				and _view.grow(30 * u).has_point(mb.position):
+			cycle(-1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
+			accept_event()
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _stage != null:
+			_stage.turning = true
+	super._gui_input(event)

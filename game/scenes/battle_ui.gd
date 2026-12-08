@@ -93,6 +93,9 @@ var _display_names: Dictionary = {}
 
 var spawn_loadout := 0
 var spawn_post := -1
+# The character loadouts' looks for the spawn carousel, resolved in the hub:
+# [{name, species, gender, appearance, worn, weapon}] (carousel_stage.gd).
+var loadout_looks: Array = []
 var spawn_requested_flag := false
 
 
@@ -205,11 +208,23 @@ func is_screen_up() -> bool:
 			or is_ship_picker_open()
 
 
+# The spawn carousel's model for our `index`th loadout, named `name`: its
+# look as the hub resolved it (loadout_looks; a battle's client has no
+# inventory), matched by name when the order differs. {} if none.
+func _loadout_look(index: int, name: String) -> Dictionary:
+	if index < loadout_looks.size() and str((loadout_looks[index] as Dictionary).get("name", "")) == name:
+		return loadout_looks[index]
+	for look: Dictionary in loadout_looks:
+		if str(look.get("name", "")) == name:
+			return look
+	return {}
+
+
 # The summon picker: `choices` as ship_picker.gd has them.
 func open_ship_picker(choices: Array) -> void:
 	if _ship_picker == null:
 		return
-	_ship_picker.choices = choices
+	_ship_picker.set_choices(choices)
 	_ship_picker.visible = true
 	_ship_picker.grab_focus()
 	_ship_picker.queue_redraw()
@@ -821,7 +836,8 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 			for weapon: String in entry["weapons"] + ([entry["secondary"]] if entry["secondary"] != "" else []):
 				weapons.append(_display_name(weapon))
 			loadouts.append({"name": str(entry["name"]) if not custom_lo.is_empty() else _unit_name(str(entry["name"])),
-					"weapons": weapons, "max_health": entry["max_health"]})
+					"weapons": weapons, "max_health": entry["max_health"],
+					"look": _loadout_look(loadouts.size(), str(entry["name"])) if not custom_lo.is_empty() else {}})
 		var posts: Array = []
 		var owned := owned_posts(game, team, client)
 		var map_posts: Array = game["posts"]

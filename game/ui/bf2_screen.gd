@@ -174,6 +174,44 @@ func centered(w: float, h: float, offset := Vector2.ZERO) -> Rect2:
 	return Rect2((size - s) * 0.5 + offset * u, s)
 
 
+# A carousel's name row across `row` (Battlefront II's unit select): the
+# chosen entry's `label` between a back and a forward arrow, clickable as
+# "<id>:prev" and "<id>:next" when there's more than one.
+func carousel_row(row: Rect2, label: String, id: String, count: int, color := TEXT) -> void:
+	var arrow: Texture2D = art.texture("small_arrow")
+	var aw := row.size.y * 1.1
+	var left := Rect2(row.position, Vector2(aw, row.size.y))
+	var right := Rect2(row.end.x - aw, row.position.y, aw, row.size.y)
+	if count > 1:
+		for side: Array in [[left, ":prev", true], [right, ":next", false]]:
+			var r: Rect2 = side[0]
+			var tint := Color.WHITE if _hover == id + side[1] else Color(1, 1, 1, 0.7)
+			var at := Rect2(r.position + Vector2(0, r.size.y * 0.2), Vector2(r.size.x, r.size.y * 0.6))
+			if arrow == null:
+				text("gamefont_medium", "<" if side[2] else ">", r.get_center() - Vector2(0, 8 * u), "Center", ACCENT)
+			elif side[2]:
+				draw_texture_rect(arrow, Rect2(at.position + Vector2(at.size.x, 0), Vector2(-at.size.x, at.size.y)),
+						false, tint)
+			else:
+				draw_texture_rect(arrow, at, false, tint)
+			region(r, id + side[1])
+	text("gamefont_medium", fit_text("gamefont_medium", label, row.size.x - aw * 2.2),
+			Vector2(row.get_center().x, row.position.y + (row.size.y - 18 * u) * 0.5), "Center", color)
+
+
+# A carousel's place: a pip per entry under `center`, the chosen one lit,
+# each clickable as "<id>:pip:<n>".
+func carousel_pips(center: Vector2, id: String, count: int, chosen: int, dimmed: Array = []) -> void:
+	var step := 16.0 * u
+	var x0 := center.x - step * (count - 1) * 0.5
+	for i in count:
+		var at := Vector2(x0 + i * step, center.y)
+		var lit := i == chosen
+		var color := ACCENT if lit else (DIM.darkened(0.45) if dimmed.has(i) else DIM)
+		draw_circle(at, (4.5 if lit else 3.0) * u, color)
+		region(Rect2(at - Vector2(step, step) * 0.5, Vector2(step, step)), "%s:pip:%d" % [id, i])
+
+
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		var id := _region_at(event.position)
