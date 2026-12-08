@@ -508,6 +508,10 @@ void GameServer::structure_login(Client& client) {
                 chat_->notice(client.name, std::format("{} has {} hours of maintenance left.", what,
                                                        int(r.placed.pool / rate)));
             }
+            if (const std::string why = installation_warning(*t, r.placed, installation_spawn(r.placed), unix_now());
+                !why.empty()) {
+                chat_->notice(client.name, std::format("{} {}", what, why));
+            }
         }
     } catch (const std::exception& error) {
         say(std::format("structure login error for {}: {}", client.name, error.what()));

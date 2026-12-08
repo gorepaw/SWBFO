@@ -560,7 +560,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - the maths: grades, own power running out, a full hopper, a spawn ending mid-hour, maintenance running out, a grid with surplus, a shortfall shared out, one placed later;
     - the store in memory and SQLite, and the wire;
     - a two-planet session: a harvester and a generator put up from deeds, pointed at spawns and started, paid for and powered from the vault, ten hours by the clock; collected by it (refused 26 m off); Naboo's harvester listed and collected only at an artisan terminal; the Hopper list; redeeding refused with a full hopper; the sweep's save; the generator's hopper packed up into her vault.
-  - **Left for later:** a warning at login when an installation stops. (Medium and heavy deeds and graded deeds came with H6, factories with H7.)
+  - **Warnings at login** (no mail): a harvester or generator its owner left running that has stopped, its hopper full, its spawn ended or without power (`installation_warning`). Stopped by hand, it says nothing. (Medium and heavy deeds and graded deeds came with H6, factories with H7.)
 - **H6 done: the Architect.** It ships with H5.
   - **Schematics** (`schematics.ini`, Architect: deeds and furniture): `[family]`s with `Kind = deed` and `Kind = decor` make 355 schematics: 50 deeds (every one but the 4 factories', which wait for H7 and what factories do) and 305 pieces of furniture (every one but Kashyyyk's 24 rewards and the 2 Legacy eggs), beside the 3 field kits. Each is called `sch_<item>`.
     - **Housing:** small houses (level 10; 60 mineral, 30 chemical, 20 flora), merchant tents (20), medium houses (35; x1.5), large houses (55; x2.5) and guild halls (75; x4 and 10 salvage).
@@ -651,9 +651,9 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
       - its Run page lists only her weapon preset;
       - starting it, and loading without the licence, are refused with reasons;
       - its Output page draws.
+  - **Warnings at login:** a run that's done while its goods wait (how many), or one held up: its output hopper full, or out of materials or modules (`installation_warning`).
   - **Left for later:**
     - A Merchant's vendors stocked from a factory (H9).
-    - A warning at login when a run is done or waiting.
     - The numbers, with `swbfo_balance` (H10).
 - **H8 plan (2026-12-07).** Cities are built in steps, each playable and tested:
   - **H8a: founding, citizens and ranks, and the Politician.**
@@ -934,7 +934,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
       - Ann buys (her credits down, Lyra's up); renamed; maintenance drawn hourly; saved; Ann picks up Lyra's vendor (its pool back with Lyra); the house packs up (the other back with Lyra).
     - `vendor_stall_test.gd` (new): the hub finds the vendor in reach; the screen for a buyer and its owner; the bazaar row's waypoint (`<prefix>_buyer.png`, `_owner.png`, `_bazaar.png`).
   - **Not tested end to end:** the sales tax at a vendor (it's the gear vendors' `sales_tax_on`, tested in H8c).
-  - **Left for later:** NPC vendors and the other Galaxies terminal looks; vendors stocked from a factory's output (Part 4); the bazaar's own saved listings are still one per process, last planet's save wins (as before H9).
+  - **Left for later:** NPC vendors and the other Galaxies terminal looks; vendors stocked from a factory's output (Part 4). (The bazaar's saved listings, one record that each planet's server saved over the others', are now one bazaar kept by the galaxy's first server: `bazaar_home`.)
 
 | Phase | Builds | Done when |
 |---|---|---|

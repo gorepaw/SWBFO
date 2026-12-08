@@ -106,6 +106,7 @@ void test_maths() {
     // Two hours on: out of materials at 5, a craft's time banked, no more.
     run_factory(s, t, 10, t0 + 2 * hour + hour / 2);
     CHECK(s.factory.made == 5 && factory_status(s, t, 10) == "Out of materials" && s.installation.running);
+    CHECK(installation_warning(t, s, nullptr, t0) == "is waiting for materials for its run.");
     CHECK(s.factory.progress <= 1.0 + 1e-9);
     // Filled again: one at once, then on.
     hopper_add(s.installation, "ore", 400);
@@ -114,6 +115,9 @@ void test_maths() {
     CHECK(s.factory.made == 6);
     run_factory(s, t, 10, t0 + 4 * hour);
     CHECK(s.factory.made == 10 && !s.installation.running && factory_status(s, t, 10) == "Run done");
+    // Warned of at its owner's login while its goods wait (none: nothing to say).
+    CHECK(installation_warning(t, s, nullptr, t0) ==
+          std::format("has finished its run: {} waiting in its output hopper.", factory_output_count(s)));
     int sum = 0;
     for (const FactoryOutput& o : s.output) {
         sum += o.count;
@@ -145,6 +149,7 @@ void test_maths() {
     full.installation.harvested_at = full.accrued_at = t0;
     run_factory(full, t, 10, t0 + 20 * hour);
     CHECK(full.factory.made == 50 && factory_status(full, t, 10) == "Output hopper full");
+    CHECK(installation_warning(t, full, nullptr, t0) == "has stopped: its output hopper is full.");
     full.output.clear();
     run_factory(full, t, 10, t0 + 20 * hour);
     CHECK(full.factory.made == 51);  // (the banked craft)
@@ -161,6 +166,7 @@ void test_maths() {
     stopped.installation.harvested_at = t0;
     run_factory(stopped, t, 10, t0 + hour);
     CHECK(stopped.factory.made == 0 && factory_status(stopped, t, 10) == "Stopped");
+    CHECK(installation_warning(t, stopped, nullptr, t0).empty());  // (stopped by hand)
     PlacedStructure empty;
     CHECK(factory_status(empty, t, 10) == "Nothing loaded");
 
@@ -172,6 +178,7 @@ void test_maths() {
     modded.installation.harvested_at = modded.accrued_at = t0;
     run_factory(modded, t, 10, t0 + hour);
     CHECK(modded.factory.made == 2 && factory_status(modded, t, 10) == "Out of modules");
+    CHECK(installation_warning(t, modded, nullptr, t0) == "is waiting for modules for its run.");
     CHECK(factory_module_count(modded.factory, "mod_a") == 1 && factory_module_count(modded.factory, "mod_b") == 2);
 
     // A perk's extra: twice its copies, sometimes.

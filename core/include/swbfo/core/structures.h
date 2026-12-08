@@ -452,6 +452,13 @@ void run_factory(PlacedStructure& s, const StructureType& type, double maintenan
 // loaded", "Run done", "Stopped", "Output hopper full", "Out of modules",
 // "Out of materials", "Out of maintenance".
 std::string factory_status(const PlacedStructure& s, const StructureType& type, double maintenance);
+// What an installation or factory its owner left running has come to, for
+// the warnings at login (no mail): a harvester or generator stopped short
+// (its hopper full, its spawn ended, no power), a factory's run done with
+// its goods waiting, or held up. "" when it's working, or was stopped by
+// hand. (Out of maintenance has the decay warning.)
+std::string installation_warning(const StructureType& type, const PlacedStructure& s, const ResourceDef* spawn,
+                                 int64_t now);
 // A run and an output hopper as text, for a store (and back; malformed
 // lines are skipped).
 std::string factory_run_text(const FactoryRun& run);

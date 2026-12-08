@@ -128,12 +128,14 @@ void test_maths() {
         CHECK(near(hopper_amount(h.installation, ore.material()), 40, 1e-6) && near(h.installation.power, 0, 1e-9));
         CHECK(h.installation.powered == 0);
         CHECK(installation_status(h, harv, &ore, 4, t0 + 15 * hour) == "No power");
+        CHECK(installation_warning(harv, h, &ore, t0 + 15 * hour) == "has stopped: it has no power.");
         // Stopped: nothing more, and its clock still moves on.
         h.installation.running = false;
         h.installation.power = 100;
         run_installations(runs, t0 + 20 * hour);
         CHECK(near(hopper_amount(h.installation, ore.material()), 40, 1e-6) && h.installation.harvested_at == t0 + 20 * hour);
         CHECK(installation_status(h, harv, &ore, 4, t0 + 20 * hour) == "Stopped");
+        CHECK(installation_warning(harv, h, &ore, t0 + 20 * hour).empty());  // (stopped by hand)
     }
     // A hopper fills: no power drawn for what can't go in.
     {
@@ -144,6 +146,7 @@ void test_maths() {
         CHECK(near(hopper_total(h.installation), 300, 1e-6) && near(hopper_amount(h.installation, ore.material()), 5, 1e-6));
         CHECK(near(h.installation.power, 100 - 2 * 5.0 / 8.0, 1e-6));
         CHECK(installation_status(h, harv, &ore, 4, t0 + 5 * hour) == "Hopper full");
+        CHECK(installation_warning(harv, h, &ore, t0 + 5 * hour) == "has stopped: its hopper is full.");
     }
     // Its spawn ends part way through an hour.
     {

@@ -745,6 +745,31 @@ std::string factory_status(const PlacedStructure& s, const StructureType& type, 
     return {};
 }
 
+std::string installation_warning(const StructureType& t, const PlacedStructure& s, const ResourceDef* spawn,
+                                 int64_t now) {
+    if (s.state != StructureState::standing) return {};
+    if (t.kind == StructureKind::factory) {
+        const std::string status = factory_status(s, t, 0);
+        const int waiting = factory_output_count(s);
+        if (status == "Run done") {
+            return waiting > 0 ? std::format("has finished its run: {} waiting in its output hopper.", waiting)
+                               : std::string();
+        }
+        if (!s.installation.running) return {};
+        if (status == "Output hopper full") return "has stopped: its output hopper is full.";
+        if (status == "Out of materials") return "is waiting for materials for its run.";
+        if (status == "Out of modules") return "is waiting for modules for its run.";
+        return {};
+    }
+    const bool installation = t.kind == StructureKind::harvester || t.kind == StructureKind::generator;
+    if (!installation || !s.installation.running) return {};
+    const std::string status = installation_status(s, t, spawn, 0, now);
+    if (status == "Hopper full") return "has stopped: its hopper is full.";
+    if (status == "Its spawn has ended") return "has stopped: its spawn has ended. Choose another at its terminal.";
+    if (status == "No power") return "has stopped: it has no power.";
+    return {};
+}
+
 namespace {
 
 // A field for a line: no tabs or line breaks.
