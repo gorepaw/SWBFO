@@ -100,6 +100,7 @@ bool GameServer::locked_to(const PlacedStructure& s, const std::string& name) co
     if (s.state == StructureState::condemned) return true;
     if (name == s.owner_name || std::find(s.admins.begin(), s.admins.end(), name) != s.admins.end()) return false;
     if (std::find(s.bans.begin(), s.bans.end(), name) != s.bans.end()) return true;
+    if (city_banning(s.placement.position, 0, name) != nullptr) return true;  // its city's ban (H8d)
     if (s.is_public) return false;
     return std::find(s.entry.begin(), s.entry.end(), name) == s.entry.end();
 }

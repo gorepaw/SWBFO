@@ -853,9 +853,9 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
       - The mayor names Bo to the militia (not Pell); Bo can't ban Ann (a citizen) or nobody, and bans Pell. Pell can't bank at the city's bank until unbanned.
       - At the count, Ann is mayor: the hall and bank are hers, the bank still works, she earns her experience, and the militia and bans carry on, saved. Mara, no citizen, can't stand. Nobody votes next term: Ann stays.
     - `city_page_test.gd`: the Election page and a vote (30); the Militia page, adding (31), unbanning (34) and banning (33); the door lists from the left.
+  - **Bans reach further** (after H9; `city_banning`): a banned visitor is also refused at its players' vendors (but their own), its houses lock to them (but their own and those that make them an admin; a ban beats an Entry list or a public house), and they can't build within its limits, zoned or not.
   - **Left for later:**
     - Making a banned visitor attackable within the limits (`city_warned`): waits for open-world PvP rules.
-    - Banning from a city's vendors and housing, as well as its service points.
 - **H8e done: zoning.**
   - **Rules** (`cities.ini`): `MaxPermits` 50, the most on a city's permit list.
   - **Zoning** (`city_zoning`): the mayor zones the city or lifts it. Zoned, only its mayor, its citizens and those on its permit list put up structures within its limits (`zoning_problem`, after `check_placement`, for every structure but civic buildings, which are the mayor's already). The ghost shows the reason too ("<city> is zoned: ...").

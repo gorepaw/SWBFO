@@ -952,9 +952,17 @@ bool GameServer::barred_from(const Client& client, const net::Vendor& v) const {
     if (cities_.empty() || client.character == 0 || vendors_.empty()) return false;
     // (A city's service points follow the towns' in vendors_.)
     if (&v < vendors_.data() + town_vendors_ || &v >= vendors_.data() + vendors_.size()) return false;
-    const City* city = city_at(v.position);
-    return city != nullptr && std::any_of(city->bans.begin(), city->bans.end(),
-                                          [&](const CityPerson& p) { return p.id == client.character; });
+    return city_banning(v.position, client.character) != nullptr;
+}
+
+const City* GameServer::city_banning(Vec3 at, uint64_t character, std::string_view name) const {
+    if (cities_.empty() || (character == 0 && name.empty())) return nullptr;
+    const City* city = city_at(at);
+    if (city == nullptr) return nullptr;
+    for (const CityPerson& p : city->bans) {
+        if (character != 0 ? p.id == character : same_name(p.name, name)) return city;
+    }
+    return nullptr;
 }
 
 bool GameServer::may_build_in(const City& city, uint64_t character) const {
@@ -969,6 +977,9 @@ bool GameServer::may_build_in(const City& city, uint64_t character) const {
 
 std::string GameServer::zoning_problem(const Client& client, Vec3 at) const {
     if (cities_.empty()) return {};
+    if (const City* c = city_banning(at, client.character)) {
+        return std::format("{}'s militia has banned you: you can't build within its limits", c->name);
+    }
     for (const City& c : cities_) {
         if (!c.zoned || !in_city(*city_rules_, c, at) || may_build_in(c, client.character)) continue;
         return std::format("{} is zoned: only its citizens, and those on its permit list, build within its limits "
@@ -1151,8 +1162,9 @@ std::string GameServer::city_politics_request(Client& client, const PlacedStruct
             if (it == city->bans.end()) return std::format("{} isn't banned.", who);
             const CityPerson gone = *it;
             city->bans.erase(it);
-            tell_character(gone.id, std::format("You may use {}'s services again.", city->name));
-            message = std::format("{} may use its services again.", gone.name);
+            ++structures_rev_;  // (its houses open to them again)
+            tell_character(gone.id, std::format("You may use {}'s services, vendors and houses again.", city->name));
+            message = std::format("{} may use its services, vendors and houses again.", gone.name);
             break;
         }
         if (store_ == nullptr) return "Nobody can be banned here.";
@@ -1166,9 +1178,12 @@ std::string GameServer::city_politics_request(Client& client, const PlacedStruct
         }
         if (int(city->bans.size()) >= rules.max_bans) return std::format("{} bans {} people already.", city->name, city->bans.size());
         city->bans.push_back({character->id, character->name});
+        ++structures_rev_;  // (its houses lock to them)
         say(std::format("{} banned {} from city {} ({})", client.name, character->name, city->id, city->name));
-        tell_character(character->id, std::format("{}'s militia has banned you from its services.", city->name));
-        message = std::format("{} is banned from {}'s services.", character->name, city->name);
+        tell_character(character->id, std::format("{}'s militia has banned you from its services, vendors and houses, "
+                                                  "and from building within its limits.",
+                                                  city->name));
+        message = std::format("{} is banned from {}'s services, vendors and houses.", character->name, city->name);
         break;
     }
     case A::city_zoning: {

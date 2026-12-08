@@ -257,6 +257,9 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
         return answer(false, "You're banned from here.");
     }
     const bool mine = v->owner == client.character;
+    if (const City* city = mine ? nullptr : city_banning(s.placement.position, client.character)) {
+        return answer(false, std::format("{}'s militia has banned you from its vendors.", city->name));
+    }
     const uint64_t vendor_id = v->id;
     StructureStore* store = structure_store();
     const auto refresh_inventory = [&] {

@@ -1454,6 +1454,22 @@ void test_politics() {
     CHECK(!ask(ann, A::city_permit_remove, hall, "Mara").ok);
     CHECK(ask(ann, A::city_zoning, hall, "", 0).ok && !server.cities()[0].zoned);
     CHECK(hall_of(p).may_build);
+    // Pell is still banned: the city's houses lock to him, even one whose Entry
+    // list has him, and he can't build within its limits; unbanned, he may.
+    const uint64_t anns_house = id_of(folk[0].id, "house_generic_small_1");
+    const auto pell_locked_out = [&] {
+        run(0.5);
+        for (const net::StructureEntry& e : p.structures().structures) {
+            if (e.id == anns_house) return e.locked;
+        }
+        return false;
+    };
+    CHECK(anns_house != 0);
+    CHECK(ask(ann, A::entry_add, anns_house, "Pell").ok);
+    CHECK(pell_locked_out());
+    placed = place(p, pell_house, {-460, 0, 380});
+    CHECK(!placed.placed && placed.reason.find("banned") != std::string::npos);
+    CHECK(ask(ann, A::city_ban_remove, hall, "Pell").ok && !pell_locked_out());
     CHECK(place(p, pell_house, {-460, 0, 380}).placed);
 }
 

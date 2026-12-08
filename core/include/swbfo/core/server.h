@@ -1595,6 +1595,10 @@ private:
     void change_mayor(City& city, uint64_t character, const std::string& name);
     std::string mayor_elsewhere(uint64_t character, uint64_t except) const;
     bool barred_from(const Client& client, const net::Vendor& vendor) const;
+    // The city at `at` if it bans a character (by id; by name when 0), else
+    // none: barred from its service points, its players' vendors and its
+    // houses (but their own, and those that list them), and from building.
+    const City* city_banning(Vec3 at, uint64_t character, std::string_view name = {}) const;
     // H8e: whether `character` may put up structures within a city's limits
     // (it isn't zoned, or they're its mayor, a citizen or on its permit
     // list), and why a client may not put one up at `at` ("" they may).
