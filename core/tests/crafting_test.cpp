@@ -66,6 +66,26 @@ void test_crafting_book() {
     CHECK(best_q.size() == 2 && !best_q[0].empty() && !best_q[1].empty());
     CHECK(best_s.size() == 2 && !best_s[0].empty() && !best_s[1].empty());
     CHECK(cheap.size() == 2 && !cheap[0].empty() && !cheap[1].empty());
+    {
+        // What extraction gives is a class's material (gas_inert_culsion, not
+        // resources.ini's): auto-fill takes it, here into a sniper rifle's gas
+        // slot, where a static gas too little for it is passed over.
+        const SchematicDef* sniper = book.find_schematic("sch_wp_rifle_dlt20a");
+        CHECK(sniper != nullptr && sniper->slots.size() == 3);
+        CHECK(sniper->slots[1].category == ResourceCategory::gas);
+        std::vector<MaterialStack> mine;
+        add_material(mine, "min_tatooine_durasteel", 21);
+        add_material(mine, "gas_inert_argon", 2);
+        add_material(mine, "gas_inert_culsion", 31);
+        add_material(mine, "salv_electronics", 20);
+        for (const AutoFillMode m : {AutoFillMode::best_quality, AutoFillMode::best_stat, AutoFillMode::cheapest}) {
+            const auto got = book.auto_fill(*sniper, mine, m);
+            CHECK(got.size() == 3 && got[0] == "min_tatooine_durasteel" && got[1] == "gas_inert_culsion" &&
+                  got[2] == "salv_electronics");
+        }
+        const ResourceDef* culsion = book.find_resource("gas_inert_culsion");
+        CHECK(culsion != nullptr && culsion->category == ResourceCategory::gas);
+    }
 
     const CraftPreview preview = book.preview_craft(*pistol, best_s, 1, 25, 65);
     CHECK(preview.material_score > 0.0 && preview.material_score <= 1.0);

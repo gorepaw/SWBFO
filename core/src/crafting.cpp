@@ -425,12 +425,21 @@ std::vector<std::string> CraftingBook::auto_fill(const SchematicDef& schematic, 
         return wsum > 0.0 ? total / wsum : double(r.stats[size_t(ResourceStat::quality)]);
     };
 
+    // What the vault holds, whatever it is: resources.ini's, a class's material
+    // (what extraction and harvesters give since resources became classes) or
+    // a spawn the registry knows of.
+    std::vector<const ResourceDef*> candidates;
+    for (const auto& [rid, amt] : available) {
+        if (const ResourceDef* r = find_resource(rid)) candidates.push_back(r);
+    }
+
     for (size_t i = 0; i < schematic.slots.size(); ++i) {
         const SchematicSlot& slot = schematic.slots[i];
         const int amount = craft_material_amount(slot.amount, mark, focus_pct);
         const ResourceDef* best = nullptr;
         double best_score = -1e18;
-        for (const ResourceDef& r : resources_) {
+        for (const ResourceDef* rp : candidates) {
+            const ResourceDef& r = *rp;
             if (r.category != slot.category) continue;
             const int64_t stock = avail_of(r.id);
             if (stock < amount) continue;
