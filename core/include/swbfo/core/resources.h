@@ -93,7 +93,7 @@ struct ScanResult {
 std::pair<const ResourceDef*, double> best_resource_at(std::span<const ResourceDef* const> candidates,
                                                        ResourceCategory category, double x, double z);
 // The best there, and a centered grid_n x grid_n patch of radius `radius`
-// of its concentration; `peak` is its nearest peak.
+// of its concentration; `peak` is the nearest peak of any of `category`'s.
 ScanResult scan_resources(std::span<const ResourceDef* const> candidates, ResourceCategory category, double x,
                           double z, double radius = 60.0, int grid_n = 17);
 

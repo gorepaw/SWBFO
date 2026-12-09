@@ -1222,8 +1222,13 @@ godot::Dictionary SwbfoClient::scan_terrain(const godot::String& category, doubl
                                             int64_t grid_n) const {
     const auto cat = core::resource_category_from_name(to_std(category));
     if (!client() || !cat) return {};
+    // What a hand extraction takes (GameServer::resource_here): never a
+    // generator's (solar, wind, geothermal), else the scanner read one and
+    // [E] gave another.
     std::vector<const core::ResourceDef*> candidates;
-    for (const core::ResourceDef& r : client()->planet_resources()) candidates.push_back(&r);
+    for (const core::ResourceDef& r : client()->planet_resources()) {
+        if (!r.generator) candidates.push_back(&r);
+    }
     return scan_to_dict(core::scan_resources(candidates, *cat, x, z, radius, int(grid_n)));
 }
 

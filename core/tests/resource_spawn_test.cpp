@@ -144,6 +144,26 @@ void test_spawner() {
     }
     CHECK(energy.size() == 3 && !energy[0]->generator && energy[1]->generator && energy[2]->generator);
 
+    // The scanner's peak is the nearest of any of the kind's, not only the
+    // best one's here: A is best at (1000, 0) (a broad peak 2 km off), B's
+    // narrow peak is 400 m off and points the way.
+    {
+        ResourceDef wide, narrow, gas;
+        wide.id = "wide";
+        wide.seed = 3;
+        wide.peaks = {{3000.0, 0.0, 3000.0}};
+        narrow.id = "narrow";
+        narrow.seed = 5;
+        narrow.peaks = {{1400.0, 0.0, 150.0}, {-6000.0, 0.0, 300.0}};
+        gas.id = "gas";
+        gas.category = ResourceCategory::gas;
+        gas.peaks = {{1010.0, 0.0, 300.0}};
+        const std::vector<const ResourceDef*> kinds{&wide, &narrow, &gas};
+        const ScanResult scan = scan_resources(kinds, ResourceCategory::mineral, 1000.0, 0.0);
+        CHECK(scan.best_resource_id == "wide");
+        CHECK(scan.peak_x == 1400.0 && scan.peak_z == 0.0);
+    }
+
     // Another planet, another seed: other spawns.
     const ActiveSpawns naboo = resource_spawns(classes, rules, 1234, "Naboo", start);
     const ActiveSpawns other = resource_spawns(classes, rules, 99, "Tatooine", start);

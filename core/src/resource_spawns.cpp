@@ -96,16 +96,23 @@ ScanResult scan_resources(std::span<const ResourceDef* const> candidates, Resour
     out.best_resource_id = best->id;
     out.best_resource_name = best->name;
     out.concentration = conc;
-    out.peak_x = best->peak_x;
-    out.peak_z = best->peak_z;
+    // The nearest rich place of any of the kind's resources, not only the
+    // best one here: which is best away from every peak is the wave noise's
+    // pick, it flips every few steps, and its nearest peak can be kilometres
+    // past another's (following it went in circles).
     double nearest = std::numeric_limits<double>::max();
-    for (const ResourcePeak& p : best->peaks) {
-        const double d = std::hypot(p.x - x, p.z - z);
+    const auto consider = [&](double px, double pz) {
+        const double d = std::hypot(px - x, pz - z);
         if (d < nearest) {
             nearest = d;
-            out.peak_x = p.x;
-            out.peak_z = p.z;
+            out.peak_x = px;
+            out.peak_z = pz;
         }
+    };
+    for (const ResourceDef* r : candidates) {
+        if (r == nullptr || r->category != category) continue;
+        if (r->peaks.empty()) consider(r->peak_x, r->peak_z);
+        for (const ResourcePeak& p : r->peaks) consider(p.x, p.z);
     }
     out.grid.reserve(size_t(grid_n * grid_n));
     for (int gz = 0; gz < grid_n; ++gz) {
