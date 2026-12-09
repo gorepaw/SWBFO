@@ -263,6 +263,11 @@ private:
 // Grants the standard-issue starter kit and Loadout 0 if the character has no items yet.
 void ensure_starter_kit(CharacterStore& store, PersistentId char_id);
 
+// A character's max_character_loadouts loadouts, each at its slot_index: a
+// slot never saved is an empty loadout ("Loadout N", empty hands), so every
+// slot can be equipped and a slot number is always its place in the list.
+std::vector<CharacterLoadout> loadout_slots(CharacterStore& store, PersistentId char_id);
+
 // The rescue beacon everyone carries: used, it takes its owner to their
 // clone bay, once every rescue_beacon_cooldown seconds; never used up, sold
 // or listed.

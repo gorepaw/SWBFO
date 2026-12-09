@@ -378,11 +378,17 @@ func _sync_stage() -> void:
 		_stage_worn_key = ""
 
 	var worn: Array = [] if ov_rel != "" else Array(worn_csv.split(",", false))
+	# In the hand: the primary, else the sidearm (as the world draws a real
+	# weapon first); neither, empty hands.
 	var weapon_model := ""
-	var prim := _inst_by_id(int(lo.get("primary_id", 0)))
-	if not prim.is_empty():
-		var def: Dictionary = _def_by_id.get(str(prim.get("def_id", "")), {})
-		weapon_model = str(def.get("model", ""))
+	for hand_key in ["primary_id", "sidearm_id"]:
+		var held := _inst_by_id(int(lo.get(hand_key, 0)))
+		if not held.is_empty():
+			var def: Dictionary = _def_by_id.get(str(held.get("def_id", "")), {})
+			weapon_model = str(def.get("model", ""))
+			break
+	if weapon_model == "none":
+		weapon_model = ""
 	var wkey := "|".join(worn) + "::" + weapon_model
 	if wkey != _stage_worn_key:
 		_stage_worn_key = wkey

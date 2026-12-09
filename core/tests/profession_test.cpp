@@ -1593,7 +1593,8 @@ void test_server_professions() {
         lo.companion = "a rancor";
         client.save_loadout(lo);
         run(0.3);
-        CHECK(client.char_loadouts().size() == 1 && client.char_loadouts()[0].companion.empty());
+        CHECK(client.char_loadouts().size() == size_t(max_character_loadouts) &&
+              client.char_loadouts()[0].companion.empty());
         const auto& resolved = client.custom_loadouts();
         CHECK(!resolved.empty() && resolved[0].weapons[0] && resolved[0].weapons[0]->archetype == "carbine_burst");
         const WeaponDef e11 = catalog.resolve_weapon(*catalog.find("wp_rifle_e11"));

@@ -276,7 +276,7 @@ void GameServer::apply_match_ammo_consumption(const std::string& name, int remai
         }
         if (const auto saved = store_->find_by_name(name)) {
             auto items = store_->list_items(saved->id);
-            auto los = store_->list_loadouts(saved->id);
+            auto los = loadout_slots(*store_, saved->id);
             bool scrubbed = false;
             apply_ammo_quantities(store_, saved->id, items, los, size_t(std::max(0, saved->active_loadout)),
                                   remaining_std_ammo, remaining_hvy_ammo, scrubbed);
@@ -1137,7 +1137,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             }
             sync_client_ammo(*client, true);
             store_->save_loadout(client->character, clean);
-            client->char_loadouts = store_->list_loadouts(client->character);
+            client->char_loadouts = loadout_slots(*store_, client->character);
             rebuild_client_loadouts(*client);
             ++client->inventory_rev;
             client->last_sync_tick = 0;
@@ -1266,7 +1266,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             if (it != client->items.end() && store_->remove_item(del->item_id)) {
                 scrub_item_from_loadouts(*client, del->item_id);
                 client->items = store_->list_items(client->character);
-                client->char_loadouts = store_->list_loadouts(client->character);
+                client->char_loadouts = loadout_slots(*store_, client->character);
                 rebuild_client_loadouts(*client);
                 ++client->inventory_rev;
                 client->last_sync_tick = 0;
@@ -1369,7 +1369,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                             store_->update_economy(client->character, client->credits, client->faction_points,
                                                    client->experience, int(client->loadout));
                             client->items = store_->list_items(client->character);
-                            client->char_loadouts = store_->list_loadouts(client->character);
+                            client->char_loadouts = loadout_slots(*store_, client->character);
                             rebuild_client_loadouts(*client);
                             ++client->inventory_rev;
                             client->last_sync_tick = 0;
@@ -1632,7 +1632,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             for (const std::string_view pf : playable_factions) {
                 joined.reputation.try_emplace(std::string(pf), 0);
             }
-            joined.char_loadouts = store_->list_loadouts(joined.character);
+            joined.char_loadouts = loadout_slots(*store_, joined.character);
             joined.ship_loadouts = decode_ship_loadouts(store_->get_extra(joined.character, "ship_loadouts"));
             rebuild_client_loadouts(joined);
             joined.inventory_rev = 1;

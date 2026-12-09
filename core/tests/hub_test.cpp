@@ -745,7 +745,19 @@ void test_stage4_hub_loop() {
     lo1.primary_id = hq_t21.id;
     session.client().save_loadout(lo1);
     step_for(0.35);
-    CHECK(session.client().char_loadouts().size() == 2);
+    // Every slot is there, each at its own place: the unsaved ones empty.
+    CHECK(session.client().char_loadouts().size() == size_t(max_character_loadouts));
+    CHECK(session.client().char_loadouts()[1].name == "Heavy");
+    CHECK(session.client().char_loadouts()[4].slot_index == 4 && session.client().char_loadouts()[4].primary_id == 0);
+    // A slot never saved can be equipped: empty hands (fists).
+    session.client().switch_loadout(4);
+    step_for(3.2);
+    CHECK(session.client().player_status().active_loadout == 4);
+    CHECK(session.client().loadout().name == "Loadout 5");
+    {
+        const auto* fists = weapon_in_slot(session.client().loadout(), primary_slot);
+        CHECK(fists != nullptr && fists->name == unarmed_weapon_name);
+    }
     session.client().switch_loadout(1);
     step_for(3.2);
     CHECK(session.client().player_status().active_loadout == 1);
@@ -760,7 +772,7 @@ void test_stage4_hub_loop() {
         hub_server.update(now);
         hub.update(now);
         if (session.generation() == 1 && session.client().spawned() && !checked_gear) {
-            CHECK(session.client().custom_loadouts().size() == 2);
+            CHECK(session.client().custom_loadouts().size() == size_t(max_character_loadouts));
             const auto* w = weapon_in_slot(session.client().custom_loadouts()[1], primary_slot);
             CHECK(w != nullptr && w->damage > 60.0 * 1.25 * 1.05);
             checked_gear = true;

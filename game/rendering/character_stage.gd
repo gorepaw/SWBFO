@@ -314,6 +314,12 @@ func clear() -> void:
 func _index_meshes() -> void:
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
+		# The E-11 every species was exported holding (soldier.gd's baked
+		# weapon): never shown here; set_worn_models attaches the loadout's
+		# own weapon, and an empty hand holds nothing.
+		if str(mi.name).begins_with("wp_"):
+			mi.visible = false
+			continue
 		if mi.mesh == null:
 			continue
 		_meshes.append(mi)

@@ -242,6 +242,20 @@ void ensure_starter_kit(CharacterStore& store, PersistentId char_id) {
     }
 }
 
+std::vector<CharacterLoadout> loadout_slots(CharacterStore& store, PersistentId char_id) {
+    std::vector<CharacterLoadout> out(static_cast<size_t>(max_character_loadouts));
+    for (int i = 0; i < max_character_loadouts; ++i) {
+        out[size_t(i)].slot_index = i;
+        out[size_t(i)].name = "Loadout " + std::to_string(i + 1);
+    }
+    for (CharacterLoadout& saved : store.list_loadouts(char_id)) {
+        if (saved.slot_index >= 0 && saved.slot_index < max_character_loadouts) {
+            out[size_t(saved.slot_index)] = std::move(saved);
+        }
+    }
+    return out;
+}
+
 void ensure_rescue_beacon(CharacterStore& store, PersistentId char_id) {
     const std::vector<ItemInstance> items = store.list_items(char_id);
     if (std::none_of(items.begin(), items.end(), [](const ItemInstance& i) { return i.def_id == rescue_beacon_item; })) {

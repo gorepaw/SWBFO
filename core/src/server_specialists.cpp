@@ -3543,7 +3543,7 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
         client.items = store_->list_items(client.character);
         if (in_loadout) {
             scrub_item_from_loadouts(client, listed_id);
-            client.char_loadouts = store_->list_loadouts(client.character);
+            client.char_loadouts = loadout_slots(*store_, client.character);
             rebuild_client_loadouts(client);
             client.stats = stats_for(loadout_of(client), client.species, config_.base_stats);
             client.health = std::min(client.health, client.stats.max_health);
