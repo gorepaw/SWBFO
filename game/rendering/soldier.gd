@@ -116,12 +116,12 @@ const HELD_TURNS := {
 # Empty-handed (its weapon stowed): Galaxies' own standing, running, walking
 # back and crouched clips (swgtool export-species adds them), by the
 # Battlefront clip each stands in for, legs and all. The run is Galaxies'
-# second one (run_a1): its plain all_b_loc_run carries a weapon, the right
-# arm hung stiff and out from the side while only the left swung (and
-# Battlefront's run is the rifle's).
+# jog (both forearms up, both swinging): its plain all_b_loc_run carries a
+# weapon, the right arm hung stiff and out from the side while only the left
+# swung (and Battlefront's run is the rifle's).
 const STOWED_SET := {
 	IDLE: &"all_b_idl_breathe_normally",
-	RUN: &"all_b_loc_run_a1",
+	RUN: &"all_b_loc_jog",
 	RUN_BACK: &"all_b_loc_walk_backwards",
 	CROUCH_IDLE: &"all_b_idl_crouched_idle1",
 	CROUCH_WALK: &"all_b_loc_crouched_walk",
@@ -129,8 +129,11 @@ const STOWED_SET := {
 	SHOOT: &"all_b_idl_breathe_normally",
 	CROUCH_SHOOT: &"all_b_idl_crouched_idle1",
 }
-# A body exported before run_a1 was: the weapon-carrying run, at its pace.
-const STOWED_RUN_OLD := &"all_b_loc_run"
+# The empty-handed runs, first the body has first, with the pace each plays
+# at its own speed (m/s: see GALAXIES_BACK_SPEED): the jog's planted foot
+# 2.51 m/s, so 2x (GALAXIES_MAX_RATE) at a full run's 7; bodies exported
+# before it have run_a1 (3.16 m/s) or, before that, the plain run (2.78).
+const STOWED_RUNS := {&"all_b_loc_jog": 3.5, &"all_b_loc_run_a1": 4.0, &"all_b_loc_run": 3.6}
 # Galaxies' melee, by the weapon's kind (its catalog Template's folder,
 # MELEE_FOLDERS): its ready stance (standing still), its swings (taken in
 # turn), its block (held at BLOCK_HOLD of the clip), and how long a swing
@@ -213,11 +216,10 @@ const MELEE_FOLDERS := {"sword": "sword_1h", "knife": "sword_1h", "baton": "swor
 		"axe": "sword_2h", "polearm": "pole", "special": "unarmed"}
 const BLOCK_HOLD := 0.4   # of the block clip: where its guard is up
 const BLOCK_BLEND := 10.0  # per second, the guard going up or down
-# m/s Galaxies' run, walk back and crouch walk play at their own pace
+# m/s Galaxies' walk back and crouch walk play at their own pace (the run's:
+# STOWED_RUNS)
 # (measured from the planted foot, with the same allowance as RUN_SPEED's
 # by-eye tuning); sped up to at most GALAXIES_MAX_RATE.
-const GALAXIES_RUN_SPEED := 4.0      # run_a1 (its planted foot 3.16 m/s)
-const GALAXIES_OLD_RUN_SPEED := 3.6  # all_b_loc_run (2.78 m/s)
 const GALAXIES_BACK_SPEED := 2.0
 const GALAXIES_CROUCH_SPEED := 2.6
 const GALAXIES_MAX_RATE := 2.0
@@ -328,7 +330,8 @@ var _wanted_set := "rifle"
 var _style := ""             # Galaxies' clips in play: "" (Battlefront's), "stowed", or a MELEE_KINDS key
 var _kind := {}              # the melee kind's clips in play (BF2_MELEE_KINDS' or MELEE_KINDS'), with a melee style
 var _melee_kind := ""        # the held weapon's Galaxies melee kind, if any
-var _stowed_set: Dictionary = STOWED_SET  # its empty-handed clips (the old run on an older export)
+var _stowed_set: Dictionary = STOWED_SET  # its empty-handed clips (an older run on an older export)
+var _stowed_run_pace: float = STOWED_RUNS[STOWED_SET[RUN]]
 var _melee_forward := 0      # how its model was laid forward (ModelForward: +1, -1, 0), undone for Galaxies' clips
 var _leg_nodes: Array[Dictionary] = []  # {node, role}: the legs' clips (the rifle's, or Galaxies' whole-body ones)
 var _swing_clip: AnimationNodeAnimation
@@ -570,9 +573,13 @@ func _init(scene: Node3D) -> void:
 	_hold_body_still()
 	if _player == null or not _player.has_animation(SHOOT):
 		return  # an older export without the firing clips: run and idle only
-	if not _player.has_animation(STOWED_SET[RUN]):
-		_stowed_set = STOWED_SET.duplicate()
-		_stowed_set[RUN] = STOWED_RUN_OLD
+	for run: StringName in STOWED_RUNS:
+		if _player.has_animation(run):
+			if run != STOWED_SET[RUN]:
+				_stowed_set = STOWED_SET.duplicate()
+				_stowed_set[RUN] = run
+			_stowed_run_pace = STOWED_RUNS[run]
+			break
 	_can_swim = _player.has_animation(SWIM) and _player.has_animation(TREAD)
 	_can_perform = _player.has_animation(DANCE) and _player.has_animation(MUSIC)
 	for clip: StringName in DANCE_CLIPS.values() + MUSIC_CLIPS.values():
@@ -962,8 +969,7 @@ func pose(state: Dictionary, delta: float) -> void:
 	_leg_yaw = lerp_angle(_leg_yaw, leg_yaw, minf(1.0, 10.0 * delta))
 	# Galaxies' clips (stowed, melee) play at their own paces.
 	var galaxies := _style != ""
-	var galaxies_run := GALAXIES_OLD_RUN_SPEED if _stowed_set[RUN] == STOWED_RUN_OLD else GALAXIES_RUN_SPEED
-	var run_pace := (GALAXIES_BACK_SPEED if blend < 0.0 else galaxies_run) if galaxies else RUN_SPEED
+	var run_pace := (GALAXIES_BACK_SPEED if blend < 0.0 else _stowed_run_pace) if galaxies else RUN_SPEED
 	var crouch_pace := GALAXIES_CROUCH_SPEED if galaxies else CROUCH_WALK_SPEED
 	var top_rate := GALAXIES_MAX_RATE if galaxies else 1.5
 	for prefix: String in ["", "legs_"]:
