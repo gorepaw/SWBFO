@@ -576,10 +576,13 @@ def run(steps, log_dir):
 # swgtool export-people 3: creatures' special attack clips (special_1, _2,
 # ranged: core/npc_special.h's poses). swgtool export-effects 2: particle
 # emitters of version 0014 (the combat specials', creatures' spits).
+# swgtool export-species 8, export-character 2 (--body-clips), bf2tool
+# export-character 5: the empty-handed run is Galaxies' run_a1 (its plain run
+# carries a weapon: the right arm hung stiff and out from the side).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 8, "bf2tool export-effects": 6,
-                   "bf2tool export-loadout": 4, "bf2tool export-character": 4, "bf2tool export-hud": 3,
+                   "bf2tool export-loadout": 4, "bf2tool export-character": 5, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
-                   "swgtool export-city": 6, "swgtool export-species": 7,
+                   "swgtool export-city": 6, "swgtool export-species": 8, "swgtool export-character": 2,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 3,
                    "swgtool export-effects": 2, "swgtool export-flora": 3}
 # Repo files a command reads without naming them.

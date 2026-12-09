@@ -28,10 +28,11 @@ const std::vector<std::string>& galaxies_body_clips() {
         "all_b_dnc_musician_sax_loop",
         "all_b_dnc_musician_ommni_box_loop",
         "all_b_dnc_musician_organ_loop",
-        // empty-handed (its weapon stowed): standing, running, walking back,
-        // crouched;
+        // empty-handed (its weapon stowed): standing, running (run_a1: the
+        // plain run carries a weapon, its right arm hung stiff), walking
+        // back, crouched;
         "all_b_idl_breathe_normally",
-        "all_b_loc_run",
+        "all_b_loc_run_a1",
         "all_b_loc_walk_backwards",
         "all_b_idl_crouched_idle1",
         "all_b_loc_crouched_walk",
