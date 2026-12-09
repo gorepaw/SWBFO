@@ -604,6 +604,7 @@ func step_frame(delta: float) -> void:
 
 	_battle_ui.hub_markers = _hub_ui.radar_markers(_client) if _hub_ui != null else []
 	_battle_ui.hub_ui_ref = _hub_ui
+	_battle_ui.remotes_ref = _remotes
 	_battle_ui.driving = _driven_vehicle()
 	_battle_ui.update_hud(_client, _weapons, _remotes.size(), _client.get_max_health(),
 			_show_stats, delta, _pause_menu != null and _pause_menu.visible,
@@ -1881,11 +1882,18 @@ func _update_person(id: int, state: Dictionary) -> void:
 				top_y = maxf(top_y, box.position.y + box.size.y)
 		# How tall it's drawn (its meshes' tops, as placed in the model and at
 		# its scale): what a chevron over it stands on (an eopie's is tall).
+		# Its whole drawn body (in the model's own space) is what the reticle
+		# names it over (battle_ui._ray_body): an eopie's 5.7 m, not a point
+		# by its legs.
 		var drawn_top := 0.0
+		var body := AABB()
+		var first := true
 		for mesh: Node in model.find_children("*", "MeshInstance3D", true, false):
 			var mi := mesh as MeshInstance3D
 			var box := (model.global_transform.affine_inverse() * mi.global_transform) * mi.get_aabb()
 			drawn_top = maxf(drawn_top, box.end.y)
+			body = box if first else body.merge(box)
+			first = false
 		drawn_top *= model.scale.y
 		if actor_kind == 3 and player != null and player.has_animation("human_rifle_stand_idle_emote_full"):
 			var soldier := Soldier.new(model)
@@ -1896,6 +1904,8 @@ func _update_person(id: int, state: Dictionary) -> void:
 		else:
 			_remotes[id] = {"model": model, "person": true, "actor_kind": actor_kind,
 					"player": player, "tag": tag, "holo_height": top_y + 0.45, "top": drawn_top}
+		if not first:
+			_remotes[id]["body"] = body
 	var person: Dictionary = _remotes[id]
 	if actor_kind == 3 and _hub_ui != null:
 		var alive_now := bool(state.get("alive", true)) and str(state.get("life", "alive")) == "alive"

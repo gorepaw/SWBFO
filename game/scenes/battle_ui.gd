@@ -86,6 +86,7 @@ var _was_choosing := false
 
 var _map_meta: Dictionary = {}
 var hub_ui_ref: Object      # the hub's UI, for its practice targets' readouts (null in a match)
+var remotes_ref: Dictionary = {}  # game_session's drawn people and creatures by id ({model, body: its AABB})
 var hub_markers: Array = []  # a hub's radar markers (HubUI.radar_markers), set before each update
 var driving := {}            # the vehicle we drive ({label, health, max_health, ...}), set before each update
 var _lock_spin := 0.0        # radians the torpedoes' lock circle has turned while locking
@@ -1062,6 +1063,16 @@ static func _ray_box(origin: Vector3, dir: Vector3, center: Vector3, half: Vecto
 	return maxf(t_near, 0.0)
 
 
+# Where a ray (from `origin`, unit `dir`) enters a drawn body (`box`, in
+# `model`'s own space, turned and scaled as the model is drawn): its distance
+# in the world, -1 if it misses or starts inside it.
+static func _ray_body(origin: Vector3, dir: Vector3, model: Node3D, box: AABB) -> float:
+	var to_local := model.global_transform.affine_inverse()
+	# (The local ray isn't unit length, so its distances stay the world's.)
+	var t := _ray_box(to_local * origin, to_local.basis * dir, box.get_center(), box.size * 0.5)
+	return t if t > 0.0 else -1.0
+
+
 # The entity the reticle's on (a character: player, NPC, creature), else 0.
 func aimed_entity() -> int:
 	var key := str(_aimed.get("key", ""))
@@ -1088,17 +1099,28 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 		if person and (not in_world or str(remote.get("name", "")) == ""):
 			continue  # (a shop's keeper is named by their shop, below)
 		var kind := int(remote.get("actor_kind", 0))
+		# Its drawn body, in the world (a creature's whole length, not a point by its legs).
+		var drawn: Dictionary = remotes_ref.get(int(remote["id"]), {}) if in_world else {}
+		var model: Node3D = drawn.get("model") if drawn.has("body") else null
+		if model != null and not is_instance_valid(model):
+			model = null
 		if not _can_aim(from, forward, (remote["position"] as Vector3) + Vector3.UP * (0.7 if kind == 2 else 1.1), in_world) \
-				and not (_shot_time > 0.0 and _shot_target == "e%d" % int(remote["id"])):
+				and not (_shot_time > 0.0 and _shot_target == "e%d" % int(remote["id"])) \
+				and not (model != null and from.distance_to(remote["position"]) < TARGET_RANGE + 10.0 \
+						and _ray_body(from, forward, model, drawn["body"]) >= 0.0):
 			continue
 		var friend: bool = not person and team >= 0 and client.is_allied(team, int(remote["team"]))
 		# A creature's, bandit's or lair's combat level, shown by its name (the open world's).
 		var level := int(remote.get("level", 0)) if in_world and kind in [2, 3, 5] else 0
-		out.append({"key": "e%d" % int(remote["id"]), "name": str(remote.get("name", "")), "level": level,
+		var entry := {"key": "e%d" % int(remote["id"]), "name": str(remote.get("name", "")), "level": level,
 				"at": (remote["position"] as Vector3) + Vector3.UP * (0.7 if kind == 2 else 1.1),
 				"team": int(remote["team"]), "friend": friend,
 				"hostile": kind >= 2 or (not person and not friend), "peaceful": person and kind < 2,
-				"health": float(remote.get("health", 0.0)), "max_health": float(remote.get("max_health", 0.0))})
+				"health": float(remote.get("health", 0.0)), "max_health": float(remote.get("max_health", 0.0))}
+		if model != null:
+			entry["body_model"] = model
+			entry["body"] = drawn["body"]
+		out.append(entry)
 	if not in_world:
 		var classes: Array = _battlefield.get("vehicles", [])
 		var own_id := int(client.get_entity_id())
@@ -1227,11 +1249,32 @@ func _aimed_at(client: Object, camera: Camera3D, candidates: Array) -> Dictionar
 	if not box_hit.is_empty():
 		best = box_hit
 		best_angle = TARGET_CONE * 0.5
+	# A person or creature whose drawn body the reticle's ray goes into, the
+	# nearest such, is aimed at wherever on it (an eopie by its head as by
+	# its legs); only something nearer, under the reticle within its own
+	# cone, wins over it.
+	var body_t := INF
+	var body_key := ""
+	for c: Dictionary in candidates:
+		var model: Node3D = c.get("body_model")
+		if model == null or not is_instance_valid(model):
+			continue
+		var t := _ray_body(from, forward, model, c["body"])
+		if t >= 0.0 and t < body_t and t <= float(c.get("range", TARGET_RANGE)) and (box_hit.is_empty() or t < box_t):
+			body_t = t
+			body_key = str(c["key"])
+			best = c.duplicate()
+			best["at"] = from + forward * maxf(t, 0.5)
+			best_angle = 0.0
 	for c: Dictionary in candidates:
 		if c.has("box") and c["box"] != Vector3.ZERO:
 			continue
+		if body_key != "" and str(c["key"]) == body_key:
+			continue
 		var to: Vector3 = (c["at"] as Vector3) - from
 		var distance := to.length()
+		if distance >= body_t:
+			continue  # behind the body the reticle's on
 		var max_range := float(c.get("range", TARGET_RANGE))
 		if distance > max_range or distance < 0.5:
 			continue
