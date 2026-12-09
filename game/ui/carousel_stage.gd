@@ -136,6 +136,18 @@ func texture() -> Texture2D:
 	return get_texture()
 
 
+# A Battlefront vehicle's model (res:// glTF), from its export's ini (its
+# first Model); "" if it has none.
+static func vehicle_model(vehicle: String) -> String:
+	var dir := "res://imported_assets/vehicles/" + vehicle
+	var ini := FileAccess.open(dir.path_join(vehicle + ".ini"), FileAccess.READ) if vehicle != "" else null
+	while ini != null and not ini.eof_reached():
+		var line := ini.get_line().strip_edges()
+		if line.begins_with("Model") and line.contains("="):
+			return dir.path_join(line.get_slice("=", 1).strip_edges())
+	return ""
+
+
 func _ship_model(model: String) -> Node3D:
 	if _ships.has(model):
 		return _ships[model]

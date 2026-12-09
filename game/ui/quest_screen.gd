@@ -3,7 +3,8 @@
 #   chosen one's story, steps and reward, and Accept);
 # - log: the quest journal (active quests with their progress, Track and
 #   Abandon, and the completed ones). A quest whose steps are done and that
-#   offers a choice of rewards waits here for it: pick one, Claim Reward.
+#   offers a choice of rewards waits here for it: Choose Reward opens the
+#   choice's popup (reward_choice_screen.gd), as finishing the steps did.
 #   A quest on a battle step can skip it (Skip Battle, confirmed): it passes,
 #   or the quest gives way to its ground version. Its Standing tab: your
 #   standing and rank with each guild faction (Jabba, the RSF, ...). Its
@@ -25,7 +26,7 @@ const QuestLines = preload("res://ui/quest_lines.gd")
 signal quest_accepted(id: String)
 signal quest_abandoned(id: String)
 signal quest_tracked(id: String)
-signal reward_chosen(id: String, index: int)
+signal choice_requested(id: String)  # Choose Reward: the popup for it
 signal quest_skipped(id: String)
 signal bounty_posted(target: String, amount: int)
 signal closed
@@ -57,7 +58,6 @@ var _medal := 0              # statistics: the medal described (clicked; hoverin
 var _filter := "all"         # log: the questline shown (QuestLines.FILTERS)
 var _selected := 0
 var _confirm_abandon := ""
-var _picked := -1            # log: the reward choice picked (of the selected quest)
 var _confirm_skip := ""      # log: the quest whose Skip Battle was clicked once
 var _scroll := 0
 var _names: Dictionary = {}
@@ -82,7 +82,6 @@ func open_log() -> void:
 	_selected = 0
 	_scroll = 0
 	_confirm_abandon = ""
-	_picked = -1
 	visible = true
 	queue_redraw()
 
@@ -521,12 +520,9 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 		var col_w := (rect.size.x - 8 * u) * 0.5
 		for i in choices.size():
 			var cell := Rect2(x + (i % 2) * (col_w + 8 * u), y + (i >> 1) * 28 * u, col_w, 24 * u)
-			var label := _fit(_item_name(str(choices[i])), col_w - 16 * u)
-			if choosing:
-				button(cell, label, "pick:%d" % i, _picked == i)
-			else:
-				draw_rect(cell, Color(0.1, 0.13, 0.18, 0.5))
-				text("gamefont_tiny", label, cell.position + Vector2(8, 5) * u, "Left", TEXT)
+			draw_rect(cell, Color(0.1, 0.13, 0.18, 0.5))
+			text("gamefont_tiny", _fit(_item_name(str(choices[i])), col_w - 16 * u), cell.position + Vector2(8, 5) * u,
+					"Left", TEXT)
 		y += ceili(choices.size() / 2.0) * 28 * u
 
 	var buttons_y := rect.end.y - 30 * u
@@ -555,8 +551,7 @@ func _paint_detail(quest: Dictionary, rect: Rect2) -> void:
 			button(Rect2(x + 138 * u, buttons_y, 150 * u, 30 * u), "Confirm Skip" if sure else "Skip Battle",
 					"skip:" + id, sure)
 		if choosing:
-			button(Rect2(rect.end.x - 170 * u, buttons_y, 170 * u, 30 * u), "Claim Reward", "claim:" + id, false, true,
-					_picked >= 0 and _picked < choices.size())
+			button(Rect2(rect.end.x - 170 * u, buttons_y, 170 * u, 30 * u), "Choose Reward", "choose:" + id, false, true)
 		else:
 			var confirming := _confirm_abandon == id
 			button(Rect2(rect.end.x - 170 * u, buttons_y, 170 * u, 30 * u),
@@ -584,20 +579,17 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_selected = 0
 		_scroll = 0
 		_confirm_abandon = ""
-		_picked = -1
 	elif id.begins_with("tab:"):
 		_tab = id.substr(4)
 		_selected = 0
 		_scroll = 0
 		_confirm_abandon = ""
-		_picked = -1
 	elif id.begins_with("medal:"):
 		_medal = int(id.substr(6))
 	elif id.begins_with("row:"):
 		_selected = int(id.substr(4))
 		_confirm_abandon = ""
 		_confirm_skip = ""
-		_picked = -1
 	elif id.begins_with("skip:"):
 		var skipped := id.substr(5)
 		if _confirm_skip == skipped:
@@ -605,12 +597,8 @@ func _on_click(id: String, _at: Vector2) -> void:
 			quest_skipped.emit(skipped)
 		else:
 			_confirm_skip = skipped
-	elif id.begins_with("pick:"):
-		_picked = int(id.substr(5))
-	elif id.begins_with("claim:"):
-		if _picked >= 0:
-			reward_chosen.emit(id.substr(6), _picked)
-			_picked = -1
+	elif id.begins_with("choose:"):
+		choice_requested.emit(id.substr(7))
 	elif id.begins_with("accept:"):
 		quest_accepted.emit(id.substr(7))
 	elif id.begins_with("post:"):

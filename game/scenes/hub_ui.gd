@@ -14,6 +14,7 @@ const LootScreen = preload("res://ui/loot_screen.gd")
 const VendorScreen = preload("res://ui/vendor_screen.gd")
 const HubHud = preload("res://ui/hub_hud.gd")
 const QuestScreen = preload("res://ui/quest_screen.gd")
+const RewardChoiceScreen = preload("res://ui/reward_choice_screen.gd")
 const QuestLines = preload("res://ui/quest_lines.gd")
 const ProfessionScreen = preload("res://ui/profession_screen.gd")
 const WorkbenchScreen = preload("res://ui/workbench_screen.gd")
@@ -83,6 +84,7 @@ signal loot_taken(corpse_entity: int, slot: int)
 signal item_sold(item_id: int)
 signal all_junk_sold
 signal terminal_closed
+signal screen_popped  # a screen opened on its own (a quest's reward choice): the mouse is freed
 signal quest_accepted(id: String)
 signal quest_abandoned(id: String)
 signal reward_chosen(id: String, index: int)
@@ -106,6 +108,7 @@ var _inv_screen: InventoryScreen
 var _loot_screen: LootScreen
 var _vendor_screen: VendorScreen
 var _quest_screen: QuestScreen
+var _reward_screen: RewardChoiceScreen  # a finished quest's choice of rewards
 var _profession_screen: ProfessionScreen
 var _workbench_screen: WorkbenchScreen
 var _map_screen: WorldMapScreen
@@ -175,6 +178,7 @@ var _static_resources: Array = []  # the store's (resources.ini), with the spawn
 var _resources_version := -1
 var _tracked := ""                 # the tracked quest's id
 var _known_quests := {}            # active quest ids last seen (a new one is tracked)
+var _choices_shown := {}           # quests whose reward choice has popped up (once each; then from the log)
 var _offer_serial := -1            # the offer serial when we asked; -1: not waiting
 var _offers_from_person := false   # the offers are a person's (taking one ends the talk), not a terminal's
 var _offer_at := Vector3.ZERO      # where the offer was asked for
@@ -267,7 +271,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		if _offers_from_person:
 			close_all_screens())
 	_quest_screen.quest_abandoned.connect(func(id: String) -> void: quest_abandoned.emit(id))
-	_quest_screen.reward_chosen.connect(func(id: String, index: int) -> void: reward_chosen.emit(id, index))
+	_quest_screen.choice_requested.connect(func(id: String) -> void: _open_reward_choice(id))
 	_quest_screen.quest_skipped.connect(func(id: String) -> void: quest_skipped.emit(id))
 	_quest_screen.bounty_posted.connect(func(target: String, amount: int) -> void: bounty_posted.emit(target, amount))
 	_quest_screen.quest_tracked.connect(func(id: String) -> void:
@@ -276,6 +280,14 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		_quest_screen.queue_redraw())
 	_quest_screen.closed.connect(close_all_screens)
 	layer.add_child(_quest_screen)
+
+	_reward_screen = RewardChoiceScreen.new(art)
+	_reward_screen.visible = false
+	_reward_screen.chosen.connect(func(id: String, index: int) -> void:
+		reward_chosen.emit(id, index)
+		close_all_screens())
+	_reward_screen.closed.connect(close_all_screens)
+	layer.add_child(_reward_screen)
 
 	_profession_screen = ProfessionScreen.new(art)
 	_profession_screen.visible = false
@@ -423,6 +435,8 @@ func set_catalog(catalog: Array, store: Object, species: String, gender: String,
 	if _vendor_screen != null:
 		_vendor_screen.catalog = catalog
 		_vendor_screen.store = store
+	if _reward_screen != null:
+		_reward_screen.catalog = catalog
 	if _quest_screen != null:
 		_quest_screen.catalog = catalog
 		if store != null and store.has_method("get_reputation_groups"):
@@ -471,6 +485,7 @@ func is_any_screen_open() -> bool:
 			or (_loot_screen != null and _loot_screen.visible) \
 			or (_vendor_screen != null and _vendor_screen.visible) \
 			or (_quest_screen != null and _quest_screen.visible) \
+			or (_reward_screen != null and _reward_screen.visible) \
 			or (_profession_screen != null and _profession_screen.visible) \
 			or (_workbench_screen != null and _workbench_screen.visible) \
 			or (_trainer_screen != null and _trainer_screen.visible) \
@@ -983,6 +998,8 @@ func _hide_all_screens() -> bool:
 		_vendor_screen.visible = false
 	if _quest_screen != null:
 		_quest_screen.visible = false
+	if _reward_screen != null:
+		_reward_screen.visible = false
 	if _profession_screen != null:
 		_profession_screen.visible = false
 	if _workbench_screen != null:
@@ -1646,6 +1663,7 @@ func _radar_markers_near(client: Object, own: Vector2) -> Array:
 
 func _update_quest_hud(client: Object) -> void:
 	var quests := _sync_quests(client)
+	_pop_reward_choice(quests.get("active", []))
 	if _quest_screen.visible and _quest_screen.mode == "offers":
 		var here: Vector3 = client.get_presented()["position"]
 		if Vector2(here.x - _offer_at.x, here.z - _offer_at.z).length() > OFFER_REACH:
@@ -1666,7 +1684,7 @@ func _update_quest_hud(client: Object) -> void:
 	var waypoint := {}
 	var step_text := str(steps.back()) if not steps.is_empty() else ""
 	if bool(quest.get("choosing", false)):
-		step_text = "Done: choose your reward in the quest log"
+		step_text = "Done: choose your reward (in the quest log)"
 	elif bool(quest.get("can_skip", false)):
 		step_text += " (or skip it in the quest log)"
 	if quest.has("waypoint"):
@@ -1686,6 +1704,29 @@ func _update_quest_hud(client: Object) -> void:
 	_hub_hud.tracker = {"title": str(quest.get("title", "")), "step": step_text, "line": str(quest.get("line", "")),
 			"progress": progress, "distance": distance, "log_key": _key_name("quest_log"), "timer": timer}
 	_hub_hud.waypoint = waypoint
+
+
+# A quest whose steps were just done and that offers a choice of rewards:
+# its popup, once (Later puts it away; the log's Choose Reward brings it back).
+func _pop_reward_choice(active: Array) -> void:
+	if _reward_screen == null or _reward_screen.visible:
+		return
+	for quest: Dictionary in active:
+		var id := str(quest.get("id", ""))
+		if bool(quest.get("choosing", false)) and not _choices_shown.has(id):
+			_open_reward_choice(id)
+			screen_popped.emit()
+			return
+
+
+# The reward choice's popup for the active quest `id`, in place of any screen.
+func _open_reward_choice(id: String) -> void:
+	for quest: Dictionary in _quest_screen.active:
+		if str(quest.get("id", "")) == id and bool(quest.get("choosing", false)):
+			_choices_shown[id] = true
+			_hide_all_screens()
+			_reward_screen.open_for(quest)
+			return
 
 
 # Your own waypoint (set_waypoint) on the HUD while no quest is tracked:

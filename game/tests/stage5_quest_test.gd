@@ -9,6 +9,7 @@ extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const QuestScreen = preload("res://ui/quest_screen.gd")
+const RewardChoiceScreen = preload("res://ui/reward_choice_screen.gd")
 const HubHud = preload("res://ui/hub_hud.gd")
 const GameSession = preload("res://scenes/game_session.gd")
 const HubUi = preload("res://scenes/hub_ui.gd")
@@ -46,20 +47,32 @@ func _initialize() -> void:
 	screen._on_click("abandon:q", Vector2.ZERO)
 	assert(abandoned == ["q"], "abandon didn't emit")
 	screen.queue_redraw()  # drawn with the frames below, in the log
-	# Legacy 1c: a quest waiting on a reward choice: pick one, claim it.
-	var chosen := []
-	screen.reward_chosen.connect(func(id: String, index: int) -> void: chosen.append([id, index]))
+	# Legacy 1c: a quest waiting on a reward choice: the log's Choose Reward
+	# asks for its popup, which shows each choice and claims the one shown.
+	var requested := []
+	screen.choice_requested.connect(func(id: String) -> void: requested.append(id))
 	var done_quest := quest.duplicate()
 	done_quest["id"] = "r"
 	done_quest["choosing"] = true
 	done_quest["choices"] = PackedStringArray(["supply_bacta_stim", "junk_data_disk"])
 	screen.active = [quest, done_quest]
 	screen.open_choice()
-	screen._on_click("claim:r", Vector2.ZERO)
-	assert(chosen.is_empty(), "claimed with nothing picked")
-	screen._on_click("pick:1", Vector2.ZERO)
-	screen._on_click("claim:r", Vector2.ZERO)
+	assert(screen._selected == 1, "the log didn't open on the quest waiting on a choice")
+	screen._on_click("choose:r", Vector2.ZERO)
+	assert(requested == ["r"], "Choose Reward didn't ask for the popup")
+	var popup := RewardChoiceScreen.new(art)
+	root.add_child(popup)
+	var chosen := []
+	popup.chosen.connect(func(id: String, index: int) -> void: chosen.append([id, index]))
+	popup.catalog = [{"id": "supply_bacta_stim", "name": "Bacta Stim", "kind": "supply", "description": "Heals."}]
+	popup.open_for(done_quest)
+	assert(popup.visible and popup.choices.size() == 2, "the popup didn't open on the choices")
+	assert(str(popup.choices[0]["name"]) == "Bacta Stim" and str(popup.choices[0]["kind"]) == "Supply", "a choice's look")
+	assert(popup.besides.contains("300 Credits") and popup.besides.contains("Bacta Stim"), "what comes with it")
+	popup._on_click("pick:next", Vector2.ZERO)
+	popup._on_click("claim", Vector2.ZERO)
 	assert(chosen == [["r", 1]], "the reward choice didn't emit")
+	popup.queue_redraw()
 	# Legacy 1d: a battle step's Skip Battle, confirmed.
 	var skipped := []
 	screen.quest_skipped.connect(func(id: String) -> void: skipped.append(id))

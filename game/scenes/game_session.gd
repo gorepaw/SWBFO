@@ -1083,14 +1083,7 @@ func _resolve_ship_choices() -> Array:
 func _ship_model(vehicle: String) -> String:
 	if _ship_models.has(vehicle):
 		return _ship_models[vehicle]
-	var dir := "res://imported_assets/vehicles/" + vehicle
-	var model := ""
-	var ini := FileAccess.open(dir.path_join(vehicle + ".ini"), FileAccess.READ) if vehicle != "" else null
-	while ini != null and not ini.eof_reached():
-		var line := ini.get_line().strip_edges()
-		if line.begins_with("Model") and line.contains("="):
-			model = dir.path_join(line.get_slice("=", 1).strip_edges())
-			break
+	var model: String = preload("res://ui/carousel_stage.gd").vehicle_model(vehicle)
 	_ship_models[vehicle] = model
 	return model
 
@@ -3087,6 +3080,7 @@ func _setup_scene() -> void:
 	_hub_ui.quest_abandoned.connect(func(id: String) -> void: _client.abandon_quest(id))
 	_hub_ui.reward_chosen.connect(func(id: String, index: int) -> void: _client.choose_reward(id, index))
 	_hub_ui.quest_skipped.connect(func(id: String) -> void: _client.skip_quest_step(id))
+	_hub_ui.screen_popped.connect(func() -> void: _capture_mouse(false))
 	_hub_ui.terminal_closed.connect(func() -> void:
 		if _bot == "" and (_pause_menu == null or not _pause_menu.visible):
 			_capture_mouse(true))
