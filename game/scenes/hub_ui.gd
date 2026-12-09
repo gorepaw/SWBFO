@@ -96,9 +96,12 @@ signal dye_requested(item_id: int, dye: String)
 signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStringArray, enhancement_defs: PackedStringArray, exp_quality_pct: int, mark: int)
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
+# A station's Gene Lab egg, or Droids assembly or refit (net::SpecialistRequest).
+signal specialist_requested(action: int, id: String, amount: int, item_id: int, text: String)
 signal service_requested(action: int, id: String, amount: int, item_id: int)
 const SERVICE_LIFT := 11  # ServiceRequest::lift (amount: 1 up, -1 down)
 const SERVICE_DONATE_FP := 27  # ServiceRequest::donate_faction_points (amount: FP, in hundreds)
+const SPECIALIST_BOOK := "professions/specialists.ini"  # (as SpecialistUI's BOOK_PATH)
 
 var _hub_hud: HubHud
 var _feed_hud: HubHud  # the notice feed, over everything (screens included)
@@ -303,6 +306,8 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		preset_saved.emit(pname, sid, rids, edefs, qpct, mark))
 	_workbench_screen.preset_deleted.connect(func(pname: String) -> void: preset_deleted.emit(pname))
 	_workbench_screen.item_salvaged.connect(func(iid: int) -> void: item_salvaged.emit(iid))
+	_workbench_screen.specialist_requested.connect(func(action: int, id: String, amount: int, iid: int, text: String) -> void:
+			specialist_requested.emit(action, id, amount, iid, text))
 	_workbench_screen.closed.connect(close_all_screens)
 	_workbench_screen.inventory_requested.connect(func() -> void:
 		if _inv_client != null:
@@ -2546,6 +2551,11 @@ func _sync_screen_data(client: Object) -> void:
 			prof_perks[str(p["id"])] = PackedStringArray(p.get("perks", []))
 		_workbench_screen.professions = prof_xp
 		_workbench_screen.perks = prof_perks
+		# The Gene Lab's samples and the Droids' chassis and modules (specialists.ini).
+		if _workbench_screen.visible and client.has_method("get_specialist"):
+			_workbench_screen.spec = client.get_specialist()
+			if _workbench_screen.book.is_empty() and FileAccess.file_exists("res://" + SPECIALIST_BOOK):
+				_workbench_screen.book = client.get_specialist_book(ProjectSettings.globalize_path("res://" + SPECIALIST_BOOK))
 		if _workbench_screen.visible:
 			_workbench_screen.queue_redraw()
 

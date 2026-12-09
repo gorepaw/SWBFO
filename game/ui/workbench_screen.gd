@@ -2,6 +2,12 @@
 # Battlefront II's frames, fonts and colors: its schematics, the Material
 # Vault, salvage, and dye (at a clothing station, where dyeing is done). The
 # vault alone is also the inventory's second page (open_vault).
+#
+# Two more, each at its profession's station (the server holds to it):
+#   Gene Lab  a Bio-Engineer's eggs from DNA samples (Food & Chemical)
+#   Droids    a Droid Engineer's droids, a chassis and modules from the
+#             Material Vault, and Refit (Weapon & Droid)
+# Hatching an egg and registering a droid stay the datapad's, anywhere.
 extends "res://ui/bf2_screen.gd"
 
 signal craft_requested(schematic_id: String, resource_ids: PackedStringArray, enhancement_ids: PackedInt64Array, exp_quality_pct: int, batch_count: int, mark: int)
@@ -10,6 +16,8 @@ signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStri
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
 signal inventory_requested  # the vault page's "Inventory & Loadouts" tab
+# An egg engineered, or a droid assembled or refitted (net::SpecialistRequest).
+signal specialist_requested(action: int, id: String, amount: int, item_id: int, text: String)
 signal closed
 
 const TABS := [
@@ -17,7 +25,16 @@ const TABS := [
 	["vault", "Material Vault"],
 	["salvage", "Salvage"],
 	["dye", "Dye"],
+	["lab", "Gene Lab"],
+	["droids", "Droids"],
 ]
+# The stations each of those two is at (as core's station_for: a "general" one does all).
+const TAB_STATIONS := {"dye": ["clothing", "general"], "lab": ["food", "general"], "droids": ["weapon", "general"]}
+# net::SpecialistRequest::Action
+const ENGINEER_EGG := 7
+const ASSEMBLE := 10
+const REFIT := 31
+const MAX_SAMPLES := 100   # server_specialists.cpp max_samples: the Lab's sample case
 const NUMERALS := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 const DYE_SWATCHES := 96  # a palette's first entries offered (its plain colors, then dyes)
 const CRAFTERS := [
@@ -80,6 +97,17 @@ var feedback := ""
 var station_kind := "general"  # a station's kind; "none" away from one (nothing is made)
 var station_title := ""
 var vault_only := false  # the inventory's Material Vault page: the vault, nothing else
+var spec := {}  # SwbfoClient.get_specialist(): the DNA samples
+var book := {}  # SwbfoClient.get_specialist_book(): chassis and modules
+
+# The Gene Lab and Droids tabs.
+var _sample_a := -1
+var _sample_b := -1
+var _lab_scroll := 0
+var _chassis := ""
+var _modules: Array = []
+var _refit := 0            # a carried droid being refitted (its item id; 0: assembling)
+var _refit_extra := false  # whether it has an Extra Bay
 
 var _tab := "workbench"
 var _prof_filter := "all"
@@ -116,14 +144,14 @@ func open_vault() -> void:
 	queue_redraw()
 
 
-# The tabs shown: a station's own (Dye only where dyeing is done), or the
-# vault page's two (back to the inventory, the vault).
+# The tabs shown: a station's own (Dye, the Gene Lab and Droids only where
+# that's done), or the vault page's two (back to the inventory, the vault).
 func _tabs() -> Array:
 	if vault_only:
 		return [["inventory", "Inventory & Loadouts"], ["vault", "Material Vault"]]
 	var out: Array = []
 	for tab: Array in TABS:
-		if tab[0] == "dye" and not station_kind in ["clothing", "general"]:
+		if TAB_STATIONS.has(tab[0]) and not station_kind in TAB_STATIONS[tab[0]]:
 			continue
 		out.append(tab)
 	return out
@@ -416,6 +444,10 @@ func _paint() -> void:
 			_paint_salvage(body)
 		"dye":
 			_paint_dye(body)
+		"lab":
+			_paint_lab(body)
+		"droids":
+			_paint_droids(body)
 	if feedback != "":
 		var fb_y := box.end.y + 6 * u
 		var max_w := box.size.x - 24 * u
@@ -986,6 +1018,161 @@ func _paint_dye(rect: Rect2) -> void:
 		text("gamefont_tiny", "Dye at an Armor & Clothing station", Vector2(rx + 300 * u, by + 8 * u), "Left", WARN)
 
 
+# A companion template (a creature, or a droid chassis) from the book.
+func _companion_template(id: String) -> Dictionary:
+	return (book.get("companions", {}) as Dictionary).get(id, {})
+
+
+func _item_name(item: Dictionary) -> String:
+	var custom := str(item.get("custom_name", ""))
+	if custom != "":
+		return custom
+	return str((_cat_by_id.get(str(item.get("def_id", "")), {}) as Dictionary).get("name", item.get("def_id", "?")))
+
+
+func _pick_row(rect: Rect2, id: String, selected := false) -> void:
+	var hot := _hover == id or selected
+	draw_rect(rect, Color(0.18, 0.22, 0.3, 0.55) if hot else Color(0.1, 0.13, 0.18, 0.4))
+	if id != "":
+		region(rect, id)
+
+
+# The Gene Lab (a Food & Chemical station): a Bio-Engineer engineers an egg
+# from a DNA sample (A), another's toughness spliced in (B, optional).
+func _paint_lab(body: Rect2) -> void:
+	var samples: Array = spec.get("samples", [])
+	var half := (body.size.x - 18 * u) * 0.5
+	var x := body.position.x
+	var y := body.position.y
+	text("gamefont_small", "DNA samples %d/%d (Bio-Engineer %d)" % [samples.size(), MAX_SAMPLES, _prof_level("bio_engineer")],
+			Vector2(x, y), "Left", TEXT)
+	y += 26 * u
+	# The case holds up to MAX_SAMPLES: as many rows as fit above the button, the wheel scrolls.
+	var list_top := y
+	var shown := maxi(1, int((body.end.y - 62 * u - list_top) / (30 * u)))
+	_lab_scroll = clampi(_lab_scroll, 0, maxi(0, samples.size() - shown))
+	for i in mini(shown, samples.size() - _lab_scroll):
+		var s: Dictionary = samples[_lab_scroll + i]
+		var sid := int(s["id"])
+		var tpl := _companion_template(str(s.get("template", "")))
+		var rect := Rect2(x, y, half, 28 * u)
+		var tag := " [A]" if sid == _sample_a else (" [B]" if sid == _sample_b else "")
+		_pick_row(rect, "sample:%d" % sid, tag != "")
+		text("gamefont_tiny", "%s  Q%d%s" % [str(tpl.get("name", s.get("template", ""))), roundi(float(s.get("quality", 0.0)) * 100), tag],
+				Vector2(rect.position.x + 8 * u, y + 7 * u), "Left", ACCENT if tag != "" else TEXT)
+		y += 30 * u
+	if samples.is_empty():
+		text("gamefont_tiny", "Sample creatures with your kit's Sample DNA.", Vector2(x + 8 * u, y + 6 * u), "Left", DIM)
+	elif samples.size() > shown:
+		scrollbar(Rect2(x + half + 5 * u, list_top, 8 * u, shown * 30 * u - 2 * u), "_lab_scroll", shown, samples.size())
+	var by := body.end.y - 34 * u
+	button(Rect2(x, by, 150 * u, 28 * u), "Engineer egg", "egg", false, false, _sample_a >= 0)
+	text("gamefont_tiny", "Click a sample for A, another for B (optional: splices in its toughness).",
+			Vector2(x, by - 20 * u), "Left", DIM, 0.85)
+	# The eggs carried, to hatch from the datapad.
+	x += half + 18 * u
+	y = body.position.y
+	text("gamefont_small", "Eggs you carry", Vector2(x, y), "Left", TEXT)
+	y += 26 * u
+	var any := false
+	for item: Dictionary in inventory:
+		if str(item.get("def_id", "")) != "bio_creature_egg":
+			continue
+		any = true
+		_pick_row(Rect2(x, y, half, 28 * u), "")
+		text("gamefont_tiny", _item_name(item), Vector2(x + 8 * u, y + 7 * u), "Left", TEXT)
+		y += 30 * u
+		if y > body.end.y - 60 * u:
+			break
+	if not any:
+		text("gamefont_tiny", "None yet.", Vector2(x + 8 * u, y + 6 * u), "Left", DIM)
+	text("gamefont_tiny", "A Creature Handler hatches them from the datapad's Lab.", Vector2(x, body.end.y - 26 * u), "Left", DIM, 0.9)
+
+
+# A droid item's companion record, split: [id, template, name, origin,
+# quality, health, damage, speed, colors, modules, mount, tactical, extra_bay, hardened].
+func _droid_record(item: Dictionary) -> PackedStringArray:
+	var parsed: Variant = JSON.parse_string(str(item.get("color_json", "")))
+	if not parsed is Dictionary:
+		return PackedStringArray()
+	return str((parsed as Dictionary).get("companion", "")).split("|")
+
+
+# How many modules the droid on the bench takes: its chassis's bays, and an
+# Extra Bay's (the engineer's when assembling, the droid's own when refitting).
+func _bays() -> int:
+	var extra := _refit_extra if _refit != 0 else _de_perk("de_perk_extra_bay")
+	return int(_companion_template(_chassis).get("bays", 0)) + (1 if extra else 0)
+
+
+func _de_perk(id: String) -> bool:
+	return perks.get("droid_engineer", PackedStringArray()).has(id)
+
+
+# Droids (a Weapon & Droid station): a Droid Engineer assembles a chassis with
+# modules from the Material Vault, or (Refit) changes a carried droid's.
+func _paint_droids(body: Rect2) -> void:
+	var x := body.position.x
+	var y := body.position.y
+	var level := _prof_level("droid_engineer")
+	text("gamefont_small", "Chassis (Droid Engineer %d)" % level, Vector2(x, y), "Left", TEXT)
+	y += 26 * u
+	var col := 300.0 * u
+	for c: Dictionary in (book.get("companions", {}) as Dictionary).values():
+		if str(c.get("kind", "")) != "droid":
+			continue
+		var cid := str(c["id"])
+		var rect := Rect2(x, y, col, 40 * u)
+		var ok := int(c.get("build_level", 1)) <= level
+		_pick_row(rect, "chassis:" + cid if ok else "", cid == _chassis and _refit == 0)
+		text("gamefont_tiny", "%s  (%s, %d bays)" % [str(c.get("name", cid)), str(c.get("role", "")), int(c.get("bays", 0))],
+				Vector2(rect.position.x + 8 * u, y + 3 * u), "Left", TEXT if ok else DIM)
+		text("gamefont_tiny", "DE %d  ·  %s" % [int(c.get("build_level", 1)), ", ".join(c.get("materials", []))],
+				Vector2(rect.position.x + 8 * u, y + 21 * u), "Left", DIM, 0.85)
+		y += 44 * u
+	# A Droid Engineer's Refit: the droids you carry, to change the modules of.
+	if _de_perk("de_perk_refit"):
+		y += 6 * u
+		text("gamefont_small", "Refit a droid you carry", Vector2(x, y), "Left", TEXT)
+		y += 24 * u
+		var shown := 0
+		for item: Dictionary in inventory:
+			if str(item.get("def_id", "")) != "companion_droid" or shown >= 4:
+				continue
+			var record := _droid_record(item)
+			if record.size() < 10:
+				continue
+			shown += 1
+			var iid := int(item["id"])
+			var rect := Rect2(x, y, col, 28 * u)
+			_pick_row(rect, "refit:%d" % iid, iid == _refit)
+			text("gamefont_tiny", _item_name(item) + ("  [%s]" % record[9] if record[9] != "" else ""),
+					Vector2(rect.position.x + 8 * u, y + 7 * u), "Left", ACCENT if iid == _refit else TEXT)
+			y += 30 * u
+		if shown == 0:
+			text("gamefont_tiny", "None carried.", Vector2(x + 8 * u, y + 4 * u), "Left", DIM)
+	# Modules for the chosen chassis.
+	x += col + 18 * u
+	y = body.position.y
+	var chassis := _companion_template(_chassis)
+	text("gamefont_small", "Modules%s" % ("" if chassis.is_empty() else " (%d of %d bays)" % [_modules.size(), _bays()]),
+			Vector2(x, y), "Left", TEXT)
+	y += 26 * u
+	for m: Dictionary in book.get("modules", []):
+		var mid := str(m["id"])
+		var ok := int(m.get("level", 1)) <= level and not chassis.is_empty()
+		var rect := Rect2(x, y, body.end.x - x, 34 * u)
+		_pick_row(rect, "module:" + mid if ok else "", _modules.has(mid))
+		text("gamefont_tiny", "%s [%s, DE %d]  %s" % [str(m.get("name", mid)), str(m.get("bay", "")), int(m.get("level", 1)),
+				str(m.get("description", ""))], Vector2(rect.position.x + 8 * u, y + 9 * u), "Left",
+				ACCENT if _modules.has(mid) else (TEXT if ok else DIM), 0.85)
+		y += 36 * u
+	text("gamefont_tiny", "A Droid Operator registers what you build from the datapad's Lab.",
+			Vector2(x, body.end.y - 26 * u), "Left", DIM, 0.9)
+	button(Rect2(body.end.x - 200 * u, body.end.y - 30 * u, 200 * u, 28 * u), "Refit" if _refit != 0 else "Assemble",
+			"assemble", false, false, _chassis != "")
+
+
 func _gui_input(event: InputEvent) -> void:
 	# The wheel scrolls the tab's list.
 	if event is InputEventMouseButton and event.pressed \
@@ -1003,6 +1190,8 @@ func _gui_input(event: InputEvent) -> void:
 				_salvage_scroll = maxi(0, _salvage_scroll + step)
 			"dye":
 				_dye_scroll = maxi(0, _dye_scroll + step)
+			"lab":
+				_lab_scroll = maxi(0, _lab_scroll + step)
 		queue_redraw()
 		accept_event()
 		return
@@ -1135,4 +1324,41 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_vault_sort = id.substr(6)
 	elif id.begins_with("salvage:"):
 		item_salvaged.emit(int(id.substr(8)))
+	elif id.begins_with("sample:"):
+		var sid := int(id.substr(7))
+		if _sample_a == sid:
+			_sample_a = -1
+		elif _sample_b == sid:
+			_sample_b = -1
+		elif _sample_a < 0:
+			_sample_a = sid
+		else:
+			_sample_b = sid
+	elif id == "egg":
+		specialist_requested.emit(ENGINEER_EGG, "", _sample_a, maxi(0, _sample_b), "")
+		_sample_a = -1
+		_sample_b = -1
+	elif id.begins_with("chassis:"):
+		_chassis = id.substr(8)
+		_modules.clear()
+		_refit = 0
+	elif id.begins_with("refit:"):
+		_refit = int(id.substr(6))
+		for item: Dictionary in inventory:
+			if int(item.get("id", 0)) == _refit:
+				var record := _droid_record(item)
+				_chassis = record[1] if record.size() > 1 else ""
+				_modules = Array(record[9].split(",", false)) if record.size() > 9 else []
+				_refit_extra = record.size() > 12 and record[12] == "1"
+	elif id.begins_with("module:"):
+		var mid := id.substr(7)
+		if _modules.has(mid):
+			_modules.erase(mid)
+		elif _modules.size() < _bays():
+			_modules.append(mid)
+	elif id == "assemble":
+		if _refit != 0:
+			specialist_requested.emit(REFIT, "", 0, _refit, ",".join(_modules))
+		else:
+			specialist_requested.emit(ASSEMBLE, _chassis, 0, 0, ",".join(_modules))
 	queue_redraw()

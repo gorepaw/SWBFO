@@ -8,6 +8,7 @@ extends SceneTree
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const AbilityBar = preload("res://ui/ability_bar.gd")
 const DatapadScreen = preload("res://ui/datapad_screen.gd")
+const WorkbenchScreen = preload("res://ui/workbench_screen.gd")
 const BazaarScreen = preload("res://ui/bazaar_screen.gd")
 const FieldEffects = preload("res://rendering/field_effects.gd")
 const SpecialistUI = preload("res://scenes/specialist_ui.gd")
@@ -95,6 +96,35 @@ func _initialize() -> void:
 		layer.add_child(pad)
 		pad.open_datapad(tab)
 		_screens.append(pad)
+	# Eggs and droids are made at stations, not in the datapad: the Gene Lab at
+	# a Food & Chemical one, Droids at a Weapon & Droid one, neither elsewhere.
+	assert(not DatapadScreen.TABS.has("Droids"))
+	var tab_ids := func(bench: Object) -> Array:
+		return bench._tabs().map(func(t: Array) -> String: return str(t[0]))
+	for station: Array in [["food", "lab"], ["weapon", "droids"], ["clothing", ""], ["structure", ""], ["general", "lab"]]:
+		var bench := WorkbenchScreen.new(art)
+		bench.spec = spec
+		bench.book = book
+		bench.inventory = items + [{"id": 13, "def_id": "companion_droid", "grade": 1, "custom_name": "Probe",
+				"color_json": JSON.stringify({"companion": "0|droid_probe|Probe|assembled|0.6|1|1|1|0|dmod_blaster|0|0|1|0"})}]
+		bench.catalog = catalog
+		bench.perks = {"droid_engineer": PackedStringArray(["de_perk_refit", "de_perk_extra_bay"])}
+		layer.add_child(bench)
+		bench.open_screen(str(station[0]), "Station")
+		var shown: Array = tab_ids.call(bench)
+		assert(shown.has("lab") == (station[0] in ["food", "general"]), "%s: %s" % [station[0], shown])
+		assert(shown.has("droids") == (station[0] in ["weapon", "general"]), "%s: %s" % [station[0], shown])
+		if str(station[1]) != "":
+			bench._tab = str(station[1])
+		# Picking samples A and B, a chassis and a carried droid to refit.
+		if station[0] == "food":
+			bench._on_click("sample:4", Vector2.ZERO)
+			assert(bench._sample_a == 4)
+		if station[0] == "weapon":
+			bench._on_click("refit:13", Vector2.ZERO)
+			assert(bench._chassis == "droid_probe" and bench._modules == ["dmod_blaster"] and bench._refit_extra)
+		_screens.append(bench)
+	print("station gene lab and droids: OK")
 	var bazaar := BazaarScreen.new(art)
 	bazaar.spec = spec
 	bazaar.items = items

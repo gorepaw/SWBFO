@@ -3811,6 +3811,8 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
             notify(client.entity, "Engineering eggs takes the Bio-Engineer licence");
             return;
         }
+        // At a Food & Chemical station, as the Bio-Engineer's other work.
+        if (!at_crafting_station(client, "bio_engineer", "Engineering an egg")) return;
         const auto sample = [&](int64_t id) -> const DnaSample* {
             for (const DnaSample& s : spec.samples) if (int64_t(s.id) == id) return &s;
             return nullptr;
@@ -3913,6 +3915,8 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
             notify(client.entity, "Refitting droids takes the Droid Engineer's Refit");
             return;
         }
+        // At a Weapon & Droid station, as the Droid Engineer's modules.
+        if (!at_crafting_station(client, "droid_engineer", refit ? "Refitting a droid" : "Assembling a droid")) return;
         // A Droid Engineer's Extra Bay: theirs, and kept by a droid they built.
         const bool extra_bay = refit ? old->extra_bay : granted(client, "droid_engineer", "extra_bay");
         std::vector<std::string> modules;

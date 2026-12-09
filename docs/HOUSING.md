@@ -40,7 +40,7 @@ Already decided elsewhere, and kept:
 | Terrain | Baked per planet. The client streams 512 m chunks from the bake (`SwgTerrainStreamer`). Flora is grown from tile hashes; collidable trunks come from `<bake>.trees`. | `heightfield.h`, `swg_terrain_streamer.gd`, `swg_flora.gd` |
 | Persistence | `CharacterStore` (memory + SQLite). World-wide state such as the bazaar is a blob in `get_extra(0, key)`. No structure tables, no last-login time, no mail, no inventory cap, no item wear. | `core/persistence.h`, `sqlite_store.cpp` |
 | Planets | `core::Galaxy` steps every planet's `GameServer` in one process; battles run on threads of their own. | `galaxy.cpp`, `hub.cpp` |
-| Datapad | Tabs: Kit, Companions, Lab, Droids, Slicing, Inspiration. | `game/ui/datapad_screen.gd` |
+| Datapad | Tabs: Kit, Companions, Lab, Slicing, Inspiration, Structures. (Eggs and droids are made at crafting stations: `workbench_screen.gd`.) | `game/ui/datapad_screen.gd` |
 
 What the baseline files offer (from `tools/manifests/swg-total-experience-2005.tsv`):
 

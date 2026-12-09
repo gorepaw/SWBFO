@@ -2539,6 +2539,15 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     int64_t expected = cost(probe->materials);
     for (const char* m : {"dmod_blaster", "dmod_armor_plating", "dmod_scanner"}) expected += cost(book.module(m)->materials);
     const int64_t before = vault_total();
+    // Droids are built at a Weapon & Droid station: not at another kind, nor away from one.
+    server.set_crafting(&crafting, {{"Structure & Machinery Crafting Station", {0, 0, 0}, 6.0, "structure"}});
+    request(net::SpecialistRequest::assemble_droid, "droid_probe", 0, "dmod_blaster,dmod_armor_plating,dmod_scanner");
+    CHECK(!droid_item() && vault_total() == before);
+    CHECK(client.player_status().notice == "Assembling a droid is done at a Weapon & Droid Crafting Station.");
+    server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {60, 0, 60}, 6.0, "weapon"}});
+    request(net::SpecialistRequest::assemble_droid, "droid_probe", 0, "dmod_blaster,dmod_armor_plating,dmod_scanner");
+    CHECK(!droid_item() && vault_total() == before);
+    server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {0, 0, 0}, 6.0, "weapon"}});
     request(net::SpecialistRequest::assemble_droid, "droid_probe", 0, "dmod_blaster,dmod_armor_plating,dmod_scanner");
     const auto item = droid_item();
     CHECK(item.has_value());
@@ -2812,10 +2821,24 @@ void test_bio_engineer(const SpecialistBook& book, const ProfessionBook& profess
     CHECK(bio_xp() > xp0);
     if (spec == nullptr || spec->samples.empty()) return;
     CHECK(spec->samples[0].template_id == "bantha");
-    // A Tactical Strain egg, hatched: a bantha bred small.
+    // A Tactical Strain egg, hatched: a bantha bred small. Eggs are engineered
+    // at a Food & Chemical station: not at a Weapon & Droid one (the sample kept).
+    const size_t samples_held = spec->samples.size();
+    CraftingBook crafting;
+    server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", client.predicted().position, 6.0, "weapon"}});
     net::SpecialistRequest egg_request;
     egg_request.action = net::SpecialistRequest::engineer_egg;
     egg_request.amount = int64_t(spec->samples[0].id);
+    client.specialist_request(egg_request);
+    run(0.5, [] {});
+    const auto has_egg = [&] {
+        return std::any_of(client.items().begin(), client.items().end(),
+                           [](const ItemInstance& i) { return i.def_id == "bio_creature_egg"; });
+    };
+    spec = server.specialist_state(client.entity_id());
+    CHECK(!has_egg() && spec && spec->samples.size() == samples_held);
+    CHECK(client.player_status().notice == "Engineering an egg is done at a Food & Chemical Crafting Station.");
+    server.set_crafting(&crafting, {{"Food & Chemical Crafting Station", client.predicted().position, 6.0, "food"}});
     client.specialist_request(egg_request);
     run(0.5, [] {});
     const auto egg = std::find_if(client.items().begin(), client.items().end(),

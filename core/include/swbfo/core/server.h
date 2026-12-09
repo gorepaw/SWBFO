@@ -1752,6 +1752,13 @@ private:
     // that aren't locked to them, as workbenches (game space); and each
     // one's grade (ItemGrade) through `grades` (H6: station_grade_bonus).
     std::vector<net::Workbench> placed_stations(const Client& client, std::vector<int>* grades = nullptr) const;
+    // Whether a client stands at a crafting station that does a profession's
+    // work (station_makes; always, where the world has no stations). If not,
+    // tells them where `what` is done. `bonus` takes the best fitting
+    // station's grade bonus (station_grade_bonus). Crafting and dyeing go by
+    // it, and so do a Bio-Engineer's eggs and a Droid Engineer's droids.
+    bool at_crafting_station(const Client& client, std::string_view profession, std::string_view what,
+                             std::optional<double>* bonus = nullptr);
     // /decor <item>: an admin given a decor item (its id, or the start of one only it has).
     void decor_command(Client& client, const std::string& text);
     // Pilot experience for time riding on the move (vehicles, speeders, mounts).

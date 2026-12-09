@@ -605,6 +605,34 @@ double GameServer::extract_spacing_for(const Client& client, ResourceCategory ca
     return close ? std::min(10.0, config_.extract_spacing) : config_.extract_spacing;
 }
 
+bool GameServer::at_crafting_station(const Client& client, std::string_view profession, std::string_view what,
+                                     std::optional<double>* bonus) {
+    if (workbenches_.empty()) return true;
+    bool near_one = false;
+    bool fits = false;
+    // The world's, and private stations placed in structures (docs/HOUSING.md, Part 2).
+    std::vector<net::Workbench> benches = workbenches_;
+    std::vector<int> grades(benches.size(), int(ItemGrade::standard));
+    for (net::Workbench& wb : placed_stations(client, &grades)) benches.push_back(std::move(wb));
+    for (size_t i = 0; i < benches.size(); ++i) {
+        const net::Workbench& wb = benches[i];
+        const Vec3 d = client.state.position - wb.position;
+        if (std::hypot(d.x, d.z) > wb.radius + 1.0) continue;
+        near_one = true;
+        if (!station_makes(wb.kind, profession)) continue;
+        fits = true;
+        if (bonus != nullptr) {
+            const double b = station_grade_bonus(i < grades.size() ? grades[i] : int(ItemGrade::standard));
+            *bonus = std::max(bonus->value_or(b), b);
+        }
+    }
+    if (!fits) {
+        notify(client.entity, near_one ? std::format("{} is done at a {}.", what, station_name(station_for(profession)))
+                                       : std::string("Stand at a crafting station to craft."));
+    }
+    return fits;
+}
+
 void GameServer::handle_craft_request(Client& client, const net::CraftRequest& req) {
     if (config_.crafting == nullptr) return;
     const CraftingBook& book = *config_.crafting;
@@ -640,28 +668,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
     // (The best one's grade: a private station's, docs/HOUSING.md, Part 5.)
     std::optional<double> station_bonus;
     const auto at_station = [&](std::string_view profession, std::string_view what) {
-        if (workbenches_.empty()) return true;
-        bool near_one = false;
-        bool fits = false;
-        // The world's, and private stations placed in structures (docs/HOUSING.md, Part 2).
-        std::vector<net::Workbench> benches = workbenches_;
-        std::vector<int> grades(benches.size(), int(ItemGrade::standard));
-        for (net::Workbench& wb : placed_stations(client, &grades)) benches.push_back(std::move(wb));
-        for (size_t i = 0; i < benches.size(); ++i) {
-            const net::Workbench& wb = benches[i];
-            const Vec3 d = client.state.position - wb.position;
-            if (std::hypot(d.x, d.z) > wb.radius + 1.0) continue;
-            near_one = true;
-            if (!station_makes(wb.kind, profession)) continue;
-            fits = true;
-            const double b = station_grade_bonus(i < grades.size() ? grades[i] : int(ItemGrade::standard));
-            station_bonus = std::max(station_bonus.value_or(b), b);
-        }
-        if (!fits) {
-            notify(client.entity, near_one ? std::format("{} is done at a {}.", what, station_name(station_for(profession)))
-                                           : std::string("Stand at a crafting station to craft."));
-        }
-        return fits;
+        return at_crafting_station(client, profession, what, &station_bonus);
     };
 
     if (req.action == net::CraftRequest::dye) {

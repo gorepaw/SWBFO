@@ -5,10 +5,10 @@
 #   Companions  tamed, hatched and registered creatures and droids: field or
 #               store one, put it in the loadout's Companion Slot, train a
 #               mount, rename, release
-#   Lab         DNA samples: engineer eggs (tissues and additives are a workbench's); hatch
-#               eggs and register droids you carry
-#   Droids      assemble a chassis with modules from the Material Vault;
-#               a Droid Engineer's Refit changes a carried droid's modules
+#   Lab         the DNA samples you hold; hatch eggs and register droids you
+#               carry. (Eggs are engineered at a Food & Chemical station's
+#               Gene Lab, droids assembled and refitted at a Weapon & Droid
+#               station's Droids: workbench_screen.gd.)
 #   Slicing     a Smuggler's permanent sidegrades on weapons and armor
 #   Inspiration what to build in an Entertainer's audience, and what you have
 #   Structures  every structure you own, admin or collect from, every
@@ -35,10 +35,7 @@ const DISMISS := 2
 const RENAME := 4
 const RELEASE := 5
 const MOUNT := 6
-const ENGINEER_EGG := 7
 const HATCH_EGG := 8
-const GROW_TISSUE := 9
-const ASSEMBLE := 10
 const REGISTER := 11
 const SLICE := 21
 const BOUNTY_FLAG := 23
@@ -46,10 +43,9 @@ const COMPANION_SLOT := 25
 const CHOOSE_INSPIRATION := 27
 const SLICE_REQUEST := 29
 const SLICE_ANSWER := 30
-const REFIT := 31
 
-const TABS := ["Kit", "Companions", "Lab", "Droids", "Slicing", "Inspiration", "Structures"]
-const STRUCTURES_TAB := 6
+const TABS := ["Kit", "Companions", "Lab", "Slicing", "Inspiration", "Structures"]
+const STRUCTURES_TAB := 5
 # net::StructureRequest's actions (the Structures tab asks the server itself).
 const STRUCTURE_INFO := 0
 const STRUCTURE_MINE := 1
@@ -72,12 +68,6 @@ var bar_ids: Array = []    # the ability on each of the bar's six keys now ("" e
 
 var _tab := 0
 var _scroll := 0
-var _sample_a := -1
-var _sample_b := -1
-var _chassis := ""
-var _modules: Array = []
-var _refit := 0            # a carried droid being refitted (its item id; 0: assembling)
-var _refit_extra := false  # whether it has an Extra Bay
 var _slice_item := -1
 var _slice := ""
 var _confirm_release := -1
@@ -177,10 +167,9 @@ func _paint() -> void:
 		0: _paint_kit(body)
 		1: _paint_companions(body)
 		2: _paint_lab(body)
-		3: _paint_droids(body)
-		4: _paint_slicing(body)
-		5: _paint_inspiration(body)
-		6: _paint_structures(body)
+		3: _paint_slicing(body)
+		4: _paint_inspiration(body)
+		5: _paint_structures(body)
 	if feedback != "":
 		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 30 * u), "Center", ACCENT, box.size.x - 24 * u)
 
@@ -285,28 +274,24 @@ func _paint_lab(body: Rect2) -> void:
 	text("gamefont_small", "DNA samples %d/%d (Bio-Engineer %d)" % [samples.size(), MAX_SAMPLES, _level("bio_engineer")],
 			Vector2(x, y), "Left", TEXT)
 	y += 26 * u
-	# The case holds up to MAX_SAMPLES: as many rows as fit above the button, the wheel scrolls.
+	# The case holds up to MAX_SAMPLES: as many rows as fit above the note, the wheel scrolls.
 	var list_top := y
-	var shown := maxi(1, int((body.end.y - 62 * u - list_top) / (30 * u)))
+	var shown := maxi(1, int((body.end.y - 34 * u - list_top) / (30 * u)))
 	_scroll = clampi(_scroll, 0, maxi(0, samples.size() - shown))
 	for i in mini(shown, samples.size() - _scroll):
 		var s: Dictionary = samples[_scroll + i]
-		var sid := int(s["id"])
 		var tpl := _companion_template(str(s.get("template", "")))
 		var rect := Rect2(x, y, half, 28 * u)
-		var tag := " [A]" if sid == _sample_a else (" [B]" if sid == _sample_b else "")
-		_row(rect, "sample:%d" % sid, tag != "")
-		text("gamefont_tiny", "%s  Q%d%s" % [str(tpl.get("name", s.get("template", ""))), roundi(float(s.get("quality", 0.0)) * 100), tag],
-				Vector2(rect.position.x + 8 * u, y + 7 * u), "Left", ACCENT if tag != "" else TEXT)
+		_row(rect, "")
+		text("gamefont_tiny", "%s  Q%d" % [str(tpl.get("name", s.get("template", ""))), roundi(float(s.get("quality", 0.0)) * 100)],
+				Vector2(rect.position.x + 8 * u, y + 7 * u), "Left", TEXT)
 		y += 30 * u
 	if samples.is_empty():
 		text("gamefont_tiny", "Sample creatures with your kit's Sample DNA.", Vector2(x + 8 * u, y + 6 * u), "Left", DIM)
 	elif samples.size() > shown:
 		scrollbar(Rect2(x + half + 5 * u, list_top, 8 * u, shown * 30 * u - 2 * u), "_scroll", shown, samples.size())
-	var by := body.end.y - 34 * u
-	button(Rect2(x, by, 150 * u, 28 * u), "Engineer egg", "egg", false, false, _sample_a >= 0)
-	text("gamefont_tiny", "Click a sample for A, another for B (optional: splices in its toughness).",
-			Vector2(x, by - 20 * u), "Left", DIM, 0.85)
+	text("gamefont_tiny", "Engineer eggs from them at a Food & Chemical Crafting Station's Gene Lab.",
+			Vector2(x, body.end.y - 22 * u), "Left", DIM, 0.85)
 	# Eggs and droids carried.
 	x += half + 18 * u
 	y = body.position.y
@@ -326,83 +311,8 @@ func _paint_lab(body: Rect2) -> void:
 				("hatch:%d" if egg else "register:%d") % int(item["id"]))
 		y += 34 * u
 	if not any:
-		text("gamefont_tiny", "None. Engineer an egg, or buy a droid from a Droid Engineer.", Vector2(x + 8 * u, y + 6 * u), "Left", DIM)
-
-
-# A droid item's companion record, split: [id, template, name, origin,
-# quality, health, damage, speed, colors, modules, mount, tactical, extra_bay, hardened].
-func _droid_record(item: Dictionary) -> PackedStringArray:
-	var parsed: Variant = JSON.parse_string(str(item.get("color_json", "")))
-	if not parsed is Dictionary:
-		return PackedStringArray()
-	return str((parsed as Dictionary).get("companion", "")).split("|")
-
-
-# How many modules the droid on the bench takes: its chassis's bays, and an
-# Extra Bay's (the engineer's when assembling, the droid's own when refitting).
-func _bays() -> int:
-	var extra := _refit_extra if _refit != 0 else perks.has("de_perk_extra_bay")
-	return int(_companion_template(_chassis).get("bays", 0)) + (1 if extra else 0)
-
-
-func _paint_droids(body: Rect2) -> void:
-	var x := body.position.x
-	var y := body.position.y
-	var level := _level("droid_engineer")
-	text("gamefont_small", "Chassis (Droid Engineer %d)" % level, Vector2(x, y), "Left", TEXT)
-	y += 26 * u
-	var col := 300.0 * u
-	for c: Dictionary in (book.get("companions", {}) as Dictionary).values():
-		if str(c.get("kind", "")) != "droid":
-			continue
-		var cid := str(c["id"])
-		var rect := Rect2(x, y, col, 40 * u)
-		var ok := int(c.get("build_level", 1)) <= level
-		_row(rect, "chassis:" + cid if ok else "", cid == _chassis and _refit == 0)
-		text("gamefont_tiny", "%s  (%s, %d bays)" % [str(c.get("name", cid)), str(c.get("role", "")), int(c.get("bays", 0))],
-				Vector2(rect.position.x + 8 * u, y + 3 * u), "Left", TEXT if ok else DIM)
-		text("gamefont_tiny", "DE %d  ·  %s" % [int(c.get("build_level", 1)), ", ".join(c.get("materials", []))],
-				Vector2(rect.position.x + 8 * u, y + 21 * u), "Left", DIM, 0.85)
-		y += 44 * u
-	# A Droid Engineer's Refit: the droids you carry, to change the modules of.
-	if perks.has("de_perk_refit"):
-		y += 6 * u
-		text("gamefont_small", "Refit a droid you carry", Vector2(x, y), "Left", TEXT)
-		y += 24 * u
-		var shown := 0
-		for item: Dictionary in items:
-			if str(item.get("def_id", "")) != "companion_droid" or shown >= 4:
-				continue
-			var record := _droid_record(item)
-			if record.size() < 10:
-				continue
-			shown += 1
-			var iid := int(item["id"])
-			var rect := Rect2(x, y, col, 28 * u)
-			_row(rect, "refit:%d" % iid, iid == _refit)
-			text("gamefont_tiny", _item_name(item) + ("  [%s]" % record[9] if record[9] != "" else ""),
-					Vector2(rect.position.x + 8 * u, y + 7 * u), "Left", ACCENT if iid == _refit else TEXT)
-			y += 30 * u
-		if shown == 0:
-			text("gamefont_tiny", "None carried.", Vector2(x + 8 * u, y + 4 * u), "Left", DIM)
-	# Modules for the chosen chassis.
-	x += col + 18 * u
-	y = body.position.y
-	var chassis := _companion_template(_chassis)
-	text("gamefont_small", "Modules%s" % ("" if chassis.is_empty() else " (%d of %d bays)" % [_modules.size(), _bays()]),
-			Vector2(x, y), "Left", TEXT)
-	y += 26 * u
-	for m: Dictionary in book.get("modules", []):
-		var mid := str(m["id"])
-		var ok := int(m.get("level", 1)) <= level and not chassis.is_empty()
-		var rect := Rect2(x, y, body.end.x - x, 34 * u)
-		_row(rect, "module:" + mid if ok else "", _modules.has(mid))
-		text("gamefont_tiny", "%s [%s, DE %d]  %s" % [str(m.get("name", mid)), str(m.get("bay", "")), int(m.get("level", 1)),
-				str(m.get("description", ""))], Vector2(rect.position.x + 8 * u, y + 9 * u), "Left",
-				ACCENT if _modules.has(mid) else (TEXT if ok else DIM), 0.85)
-		y += 36 * u
-	button(Rect2(body.end.x - 200 * u, body.end.y - 30 * u, 200 * u, 28 * u), "Refit" if _refit != 0 else "Assemble",
-			"assemble", false, false, _chassis != "")
+		text("gamefont_tiny", "None. Eggs are engineered at a Food & Chemical station, droids built at a Weapon & Droid one.",
+				Vector2(x + 8 * u, y + 6 * u), "Left", DIM, 0.85)
 
 
 func _paint_slicing(body: Rect2) -> void:
@@ -696,47 +606,10 @@ func _on_click(id: String, _at: Vector2) -> void:
 			_confirm_release = -1
 		else:
 			_confirm_release = cid
-	elif id.begins_with("sample:"):
-		var sid := int(id.substr(7))
-		if _sample_a == sid:
-			_sample_a = -1
-		elif _sample_b == sid:
-			_sample_b = -1
-		elif _sample_a < 0:
-			_sample_a = sid
-		else:
-			_sample_b = sid
-	elif id == "egg":
-		_send(ENGINEER_EGG, _sample_a, maxi(0, _sample_b))
-		_sample_a = -1
-		_sample_b = -1
 	elif id.begins_with("hatch:"):
 		_send(HATCH_EGG, 0, int(id.substr(6)))
 	elif id.begins_with("register:"):
 		_send(REGISTER, 0, int(id.substr(9)))
-	elif id.begins_with("chassis:"):
-		_chassis = id.substr(8)
-		_modules.clear()
-		_refit = 0
-	elif id.begins_with("refit:"):
-		_refit = int(id.substr(6))
-		for item: Dictionary in items:
-			if int(item.get("id", 0)) == _refit:
-				var record := _droid_record(item)
-				_chassis = record[1] if record.size() > 1 else ""
-				_modules = Array(record[9].split(",", false)) if record.size() > 9 else []
-				_refit_extra = record.size() > 12 and record[12] == "1"
-	elif id.begins_with("module:"):
-		var mid := id.substr(7)
-		if _modules.has(mid):
-			_modules.erase(mid)
-		elif _modules.size() < _bays():
-			_modules.append(mid)
-	elif id == "assemble":
-		if _refit != 0:
-			_send(REFIT, 0, _refit, "", ",".join(_modules))
-		else:
-			_send(ASSEMBLE, 0, 0, _chassis, ",".join(_modules))
 	elif id.begins_with("sliceitem:"):
 		_slice_item = int(id.substr(10))
 	elif id.begins_with("slice:"):

@@ -3083,6 +3083,8 @@ func _setup_scene() -> void:
 		_client.save_recipe_preset(pname, sid, rids, edefs, qpct, mark))
 	_hub_ui.preset_deleted.connect(func(pname: String) -> void: _client.delete_recipe_preset(pname))
 	_hub_ui.item_salvaged.connect(func(iid: int) -> void: _client.salvage_item(iid))
+	_hub_ui.specialist_requested.connect(func(action: int, id: String, amount: int, iid: int, text: String) -> void:
+		_client.specialist(action, id, 0, Vector3.ZERO, amount, iid, text))
 	_hub_ui.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
 		_client.service(action, id, amount, item_id))
 	_hub_ui.quest_accepted.connect(func(id: String) -> void: _client.accept_quest(id))
