@@ -56,8 +56,8 @@ struct SchematicDef {
     bool blueprint = false;
 };
 
-// Mk tiers from crafting (docs/CRAFTING.md): a weapon, armor or a Deflector
-// Shield is made at any mark up to its crafter's level's (Mk I at 10 ... Mk X
+// Mk tiers from crafting (docs/CRAFTING.md): a weapon, armor, a Deflector
+// Shield or a ship part is made at any mark up to its crafter's level's (Mk I at 10 ... Mk X
 // at 100), costing more materials and giving more XP the higher it is.
 bool item_takes_marks(const ItemDef& def);
 // A Tailor's Lining Specialist: the Armor-Weave Lining from this level (not

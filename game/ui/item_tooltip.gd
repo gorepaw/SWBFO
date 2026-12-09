@@ -118,6 +118,35 @@ static func format_modifier(m: Dictionary) -> String:
 	return "%s: %s" % [sname, ", ".join(parts)] if not parts.is_empty() else sname
 
 
+# A ship part's modifiers (SwbfoCharacterStore.ship_part_stats, at its grade
+# and Mk), each against a stock ship's: [stat, label, more is better].
+const SHIP_STATS := [["damage", "Cannon Damage", true], ["fire_rate", "Fire Rate", true],
+		["heat", "Heat / Shot", false], ["ordnance_damage", "Ordnance Damage", true],
+		["ordnance_reload", "Ordnance Reload Time", false], ["speed", "Top Speed", true], ["turn", "Turning", true],
+		["boost", "Boost Speed", true], ["energy", "Energy Regained", true], ["hull", "Hull", true],
+		["shield_recharge", "Shield Recharge", true], ["turret_damage", "Turret Damage", true],
+		["turret_fire_rate", "Turret Fire Rate", true], ["turret_heat", "Turret Heat / Shot", false]]
+
+
+static func ship_part_lines(stats: Dictionary) -> Array:
+	var lines: Array = []
+	if stats.is_empty():
+		return lines
+	var shield := float(stats.get("shield", 0.0))
+	if shield > 0.0:
+		lines.append({"text": "Shield: %d%% of the hull" % roundi(shield * 100.0), "color": GOOD})
+	if int(stats.get("rounds", 0)) != 0:
+		lines.append({"text": "Ordnance Rounds: %+d a clip" % int(stats["rounds"]), "color": GOOD})
+	for s: Array in SHIP_STATS:
+		var v := float(stats.get(s[0], 1.0))
+		if absf(v - 1.0) > 1e-3:
+			var good: bool = (v > 1.0) == bool(s[2])
+			lines.append({"text": "%s: %+d%%" % [s[1], roundi((v - 1.0) * 100.0)], "color": GOOD if good else BAD})
+	if lines.is_empty():
+		lines.append({"text": "Stock: as a Battlefront ship flies", "color": Bf2Screen.DIM})
+	return lines
+
+
 static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipped_def: Dictionary = {},
 		equipped_inst: Dictionary = {}) -> Array:
 	var lines: Array = []
@@ -156,6 +185,8 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 		var health := float(req.get("health", 0.0))
 		if health > 0.0:
 			lines.append({"text": "Max Health: +%d%% (with a full kit)" % roundi(health * 100.0), "color": GOOD})
+	if kind == "ship_part" and store != null and store.has_method("ship_part_stats"):
+		lines.append_array(ship_part_lines(store.ship_part_stats(def_id, grade, mark, str(inst.get("color_json", "")))))
 	if kind == "ammo":
 		var ac := str(def.get("ammo_class", "standard")).capitalize()
 		var cap := 99 if ac == "Heavy" else 999

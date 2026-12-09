@@ -954,6 +954,7 @@ godot::Dictionary SwbfoCharacterStore::ship_loadout_stats(const godot::Dictionar
         inst.def_id = d.has("def_id") ? to_std(d["def_id"]) : "";
         inst.grade = d.has("grade") ? core::clamp_grade(int(int64_t(d["grade"]))) : core::ItemGrade::standard;
         inst.color_json = d.has("color_json") ? to_std(d["color_json"]) : "";  // (Reinforced Hulls' "hull")
+        inst.mark = d.has("mark") ? core::clamp_mark(int(int64_t(d["mark"]))) : 0;  // a part's Mk
         inv.push_back(std::move(inst));
     }
     godot::Dictionary out;
@@ -965,6 +966,18 @@ godot::Dictionary SwbfoCharacterStore::ship_loadout_stats(const godot::Dictionar
     out["name"] = godot::String::utf8(spec->name.c_str());
     out["mods"] = ship_mods_to_dict(spec->mods);
     return out;
+}
+
+godot::Dictionary SwbfoCharacterStore::ship_part_stats(const godot::String& def_id, int64_t grade, int64_t mark,
+                                                     const godot::String& color_json) const {
+    const core::ItemDef* def = catalog_.find(to_std(def_id));
+    if (def == nullptr || def->kind != core::ItemKind::ship_part) return {};
+    core::ItemInstance inst;
+    inst.def_id = def->id;
+    inst.grade = core::clamp_grade(int(grade));
+    inst.mark = core::clamp_mark(int(mark));
+    inst.color_json = to_std(color_json);
+    return ship_mods_to_dict(core::ship_part_mods(*def, inst));
 }
 
 godot::Dictionary SwbfoCharacterStore::compute_loadout_stats(const godot::String& species, const godot::Dictionary& loadout,
@@ -1192,6 +1205,8 @@ void SwbfoCharacterStore::_bind_methods() {
     ClassDB::bind_method(D_METHOD("compute_loadout_stats", "species", "loadout", "items"),
                          &SwbfoCharacterStore::compute_loadout_stats);
     ClassDB::bind_method(D_METHOD("ship_loadout_stats", "loadout", "items"), &SwbfoCharacterStore::ship_loadout_stats);
+    ClassDB::bind_method(D_METHOD("ship_part_stats", "def_id", "grade", "mark", "color_json"),
+                         &SwbfoCharacterStore::ship_part_stats);
     ClassDB::bind_method(D_METHOD("worn_models", "species", "gender", "loadout", "items"),
                          &SwbfoCharacterStore::worn_models);
     ClassDB::bind_method(D_METHOD("load_professions", "path"), &SwbfoCharacterStore::load_professions);

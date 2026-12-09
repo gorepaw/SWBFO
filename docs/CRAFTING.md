@@ -16,7 +16,7 @@ and dyes.
 | Armor | Armorsmith | Armor & Clothing | the sets armorsmiths make in Galaxies (below) |
 | Deflector Shields, armor and shield modules | Armorsmith | Armor & Clothing | every neutral shield |
 | Clothing | Tailor | Armor & Clothing | Galaxies' clothing (below) |
-| Speeders, ship parts | Shipwright | Structure & Machinery | bikes and swoops (1), landspeeders (25), the BARC (50); ship parts Mk I (1) to Mk IV (75) |
+| Speeders, ship parts | Shipwright | Structure & Machinery | bikes and swoops (1), landspeeders (25), the BARC (50); ship parts at any Mk up to the crafter's (1), their variants (50) |
 | Mounts, bio modules | Bio-Engineer | Food & Chemical | every mount |
 | Food, medicine, camp kits, droid parts | Chef, Doctor, Architect, Droid Engineer | their own | hand-written schematics |
 
@@ -170,7 +170,7 @@ ASSUMPTION: the standings, prices and which town sells what are a starting point
 
 ## Mk tiers ✅
 
-A crafted weapon, armor piece or Deflector Shield can be made at any Mk up to its crafter's level's:
+A crafted weapon, armor piece, Deflector Shield or ship part can be made at any Mk up to its crafter's level's:
 
 - **Ladder:** Mk I at 10 up to Mk X at 100 (`craft_max_mark`), the same tiers loot and vendors have ([DESIGN.md](DESIGN.md), Power curve).
 - **Materials:** each mark costs a quarter more (`mark_material_amount`; Mk X is 3.5 times Mk 0), 15% with Efficient Tooling (`mark_cost`). Ahead of the Curve crafts one Mk past the level's (`mark_above`).

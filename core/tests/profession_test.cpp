@@ -350,6 +350,12 @@ void test_perks() {
         CHECK(can_use_mark(book, light_item, 0, mine) && !can_use_mark(book, light_item, 1, mine));
         CHECK(can_use_mark(book, shield_item, 6, mine) && !can_use_mark(book, shield_item, 7, mine));
         CHECK(can_use_mark(book, shield_item, 0, {}) && !can_use_mark(book, shield_item, 1, {}));
+        // A ship part asks for Pilot's (docs/SHIPS.md, Part 2).
+        ItemDef part_item;
+        part_item.kind = ItemKind::ship_part;
+        CHECK(mark_profession(book, part_item) && mark_profession(book, part_item)->id == "pilot");
+        const std::vector<ProfessionProgress> pilot{{"pilot", book.xp_for_level(25)}, {"rifles", book.xp_for_level(80)}};
+        CHECK(can_use_mark(book, part_item, 2, pilot) && !can_use_mark(book, part_item, 3, pilot));
     }
 
     // Armor classes: the most pieces, the heavier on a tie.

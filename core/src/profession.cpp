@@ -616,6 +616,7 @@ double level_damage_factor(int attacker_level, int victim_level) {
 const ProfessionDef* mark_profession(const ProfessionBook& book, const ItemDef& def) {
     if (def.kind == ItemKind::weapon) return book.for_archetype(weapon_archetype_info(def.archetype).id);
     if (def.kind == ItemKind::armor) return book.for_armor(def.armor_class);
+    if (def.kind == ItemKind::ship_part) return book.find("pilot");  // a ship part's: its pilot's
     return nullptr;
 }
 

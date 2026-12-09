@@ -21,7 +21,21 @@ constexpr double wreck_time = 3;               // as server_vehicles.cpp's: a ve
 std::vector<ShipSpec> GameServer::build_player_ships(uint32_t entity) const {
     const Client* client = find(entity);
     if (client == nullptr || config_.catalog == nullptr) return {};
-    return resolve_ships(client->ship_loadouts, client->items, *config_.catalog);
+    if (config_.professions == nullptr) return resolve_ships(client->ship_loadouts, client->items, *config_.catalog);
+    // A part whose Mk is past its pilot's level stays home (one fitted before
+    // parts took marks: the tiers became Mk II, V and VII).
+    std::vector<ShipLoadout> flown = client->ship_loadouts;
+    for (ShipLoadout& lo : flown) {
+        std::erase_if(lo.part_ids, [&](const auto& part) {
+            for (const ItemInstance& inst : client->items) {
+                if (inst.id != part.second) continue;
+                const ItemDef* def = config_.catalog->find(inst.def_id);
+                return def != nullptr && !can_use_mark(*config_.professions, *def, inst.mark, client->professions);
+            }
+            return false;
+        });
+    }
+    return resolve_ships(flown, client->items, *config_.catalog);
 }
 
 void GameServer::set_player_ships(uint32_t entity, std::vector<ShipSpec> ships) {
@@ -36,6 +50,21 @@ void GameServer::save_ship_loadout(Client& client, std::string_view encoded) {
     const std::vector<ShipLoadout> got = decode_ship_loadouts(encoded);
     if (got.size() != 1) return;
     const ShipLoadout clean = clean_ship_loadout(got.front(), client.items, *config_.catalog);
+    // A part's Mk needs its Pilot level, as a weapon's needs its own
+    // profession's (the ground loadouts' check): refused whole, as they are.
+    if (config_.professions != nullptr) {
+        for (const auto& [slot, id] : clean.part_ids) {
+            for (const ItemInstance& inst : client.items) {
+                if (inst.id != id) continue;
+                const ItemDef* def = config_.catalog->find(inst.def_id);
+                if (def != nullptr && !can_use_mark(*config_.professions, *def, inst.mark, client.professions)) {
+                    notify(client.entity, std::format("{} needs Pilot level {}.", item_display_name(*def, inst.mark),
+                                                      mark_level(inst.mark)));
+                    return;
+                }
+            }
+        }
+    }
     std::erase_if(client.ship_loadouts, [&](const ShipLoadout& lo) { return lo.slot_index == clean.slot_index; });
     client.ship_loadouts.push_back(clean);
     std::sort(client.ship_loadouts.begin(), client.ship_loadouts.end(),

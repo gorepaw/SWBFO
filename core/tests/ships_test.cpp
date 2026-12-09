@@ -69,7 +69,7 @@ VehicleClass flyer(const std::string& name, double half_width, double half_lengt
 
 void test_part_mods_and_derived_class() {
     ItemDef engine;
-    engine.id = "ship_engine_mk4";
+    engine.id = "ship_engine";
     engine.kind = ItemKind::ship_part;
     engine.slot = "engine";
     engine.ship.speed = 1.09;
@@ -106,6 +106,55 @@ void test_part_mods_and_derived_class() {
     inst.color_json = R"({"hull":"0.9"})";
     CHECK(near(ship_part_mods(armor, inst).hull, 1.2 / 0.9));
     inst.color_json = "{}";
+
+    // Marks (docs/SHIPS.md, Part 2): power times the mark's scale, a tenth a
+    // mark; handling's gain over stock likewise; sidegrades as they are. Then
+    // the grade scales what that improves over stock.
+    ItemDef cannon;
+    cannon.kind = ItemKind::ship_part;
+    cannon.slot = "weapon";
+    cannon.ship.damage = 1.0;
+    cannon.ship.cannons = true;
+    ItemInstance marked;
+    marked.mark = 7;
+    CHECK(near(ship_part_mods(cannon, marked).damage, 1.7));
+    marked.grade = ItemGrade::flawed;
+    CHECK(near(ship_part_mods(cannon, marked).damage, 1.35));  // half of the 70% over stock
+    marked.grade = ItemGrade::standard;
+    marked.mark = 0;
+    CHECK(near(ship_part_mods(cannon, marked).damage, 1.0));
+    marked.mark = 10;
+    const ShipMods hx = ship_part_mods(heavy, marked);
+    CHECK(near(hx.damage, 2.3) && near(hx.fire_rate, 0.87));
+    CHECK(near(ship_part_mods(engine, marked).speed, 1.18) && near(ship_part_mods(engine, marked).turn, 1.24));
+    // Only its slot's: a Mk X engine's guns, hull and shield are stock.
+    const ShipMods em = ship_part_mods(engine, marked);
+    CHECK(near(em.damage, 1.0) && near(em.ordnance_damage, 1.0) && near(em.turret_damage, 1.0) && near(em.hull, 1.0) &&
+          near(em.shield_recharge, 1.0) && near(em.shield, 0.0));
+    CHECK(near(hx.hull, 1.0) && near(hx.speed, 1.0) && near(hx.ordnance_damage, 1.0));
+    ItemDef shield_gen;
+    shield_gen.kind = ItemKind::ship_part;
+    shield_gen.slot = "shield";
+    shield_gen.ship.shield = 0.15;
+    marked.mark = 5;
+    CHECK(near(ship_part_mods(shield_gen, marked).shield, 0.225) &&
+          near(ship_part_mods(shield_gen, marked).shield_recharge, 1.5));
+    ItemDef plating = armor;
+    plating.ship.hull = 1.05;
+    CHECK(near(ship_part_mods(plating, marked).hull, 1.575));
+
+    // Parts kept from before marks: each tier becomes the part at its level's Mk.
+    ItemInstance old{.id = 9, .def_id = "ship_engine_mk3", .mark = 0};
+    CHECK(move_ship_part_tier(old) && old.def_id == "ship_engine" && old.mark == 5);
+    old.def_id = "ship_turret_guns_mk4";
+    CHECK(move_ship_part_tier(old) && old.def_id == "ship_turret_guns" && old.mark == 7);
+    old.def_id = "ship_weapon_cannon_mk1";
+    old.mark = 3;
+    CHECK(move_ship_part_tier(old) && old.def_id == "ship_weapon_cannon" && old.mark == 0);
+    old.def_id = "ship_weapon_cannon_heavy";
+    CHECK(!move_ship_part_tier(old) && old.def_id == "ship_weapon_cannon_heavy");
+    old.def_id = "ship_engine_mk5";
+    CHECK(!move_ship_part_tier(old));
 
     // Derived: hull, speeds, turning and shield scale; unfitted guns go.
     const VehicleClass base = flyer("test_fighter", 3, 4);
@@ -266,6 +315,9 @@ void test_ship_loadout_items() {
     }
     ItemCatalog catalog;
     catalog.load(dir / "catalog.ini");
+    ProfessionBook professions;
+    const bool have_professions = std::filesystem::exists("game/professions/professions.ini");
+    if (have_professions) professions.load("game/professions/professions.ini");
     Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
     World world{ground};
     uint64_t character = 0;
@@ -276,6 +328,9 @@ void test_ship_loadout_items() {
         const ItemInstance chassis = store.grant_item({0, pilot.id, "chassis_xwing"});
         const ItemInstance cannon = store.grant_item({0, pilot.id, "part_cannon"});
         const ItemInstance shield = store.grant_item({0, pilot.id, "part_shield"});
+        ItemInstance mk3{0, pilot.id, "part_cannon"};
+        mk3.mark = 3;
+        const ItemInstance cannon_mk3 = store.grant_item(mk3);
 
         net::LoopbackHub links;
         net::Endpoint server_ep{1, 1}, client_ep{2, 1};
@@ -283,6 +338,7 @@ void test_ship_loadout_items() {
         net::LoopbackLink cli_link{links, client_ep};
         ServerConfig config;
         config.catalog = &catalog;
+        if (have_professions) config.professions = &professions;
         config.pvp_enabled = false;
         config.spawn = {0, 0, 0};
         GameServer server(srv_link, world, config, &store);
@@ -305,6 +361,13 @@ void test_ship_loadout_items() {
         lo.slot_index = 0;
         lo.name = "Red Five";
         lo.chassis_id = chassis.id;
+        // A Mk III cannon needs Pilot level 30, as a Mk III rifle needs Rifles 30: refused.
+        if (have_professions) {
+            lo.part_ids = {{"weapon", cannon_mk3.id}, {"shield", shield.id}};
+            client.save_ship_loadout(lo);
+            run(0.3);
+            CHECK(client.ship_loadouts().empty());
+        }
         lo.part_ids = {{"weapon", cannon.id}, {"shield", shield.id}};
         client.save_ship_loadout(lo);
         run(0.3);
@@ -687,18 +750,20 @@ void test_ship_catalog() {
         }
     }
     CHECK(chassis == 16 && roles.size() == 16);
-    CHECK(parts >= 28);
-    // Turret parts: each Mk better than the last, every one over stock.
-    double last = 1.0;
-    for (const char* id : {"ship_turret_guns_mk1", "ship_turret_guns_mk2", "ship_turret_guns_mk3", "ship_turret_guns_mk4"}) {
-        const ItemDef* t = catalog.find(id);
-        CHECK(t != nullptr && t->slot == "turret");
-        if (t == nullptr) continue;
-        CHECK(t->ship.turret_damage > last);
-        last = t->ship.turret_damage;
+    // One item a part (each slot's, and the four variants), every one at any Mk:
+    // its schematic made at a Mk up to its crafter's level's, as a weapon's.
+    CHECK(parts == 11);
+    for (const char* id : {"ship_weapon_cannon", "ship_ordnance_launcher", "ship_engine", "ship_booster", "ship_shield",
+                           "ship_armor", "ship_turret_guns"}) {
+        const ItemDef* part = catalog.find(id);
+        CHECK(part != nullptr && item_takes_marks(*part));
+        const SchematicDef* sch = crafting.find_schematic(std::string("sch_") + id);
+        CHECK(sch != nullptr && sch->marks && sch->required_level == 1);
     }
-    // A Mk I cannon is stock at any grade (a starter ship shoots as a bot's).
-    const ItemDef* cannon = catalog.find("ship_weapon_cannon_mk1");
+    const SchematicDef* heavy_sch = crafting.find_schematic("sch_ship_weapon_cannon_heavy");
+    CHECK(heavy_sch != nullptr && heavy_sch->required_level == 50);
+    // A basic cannon at Mk 0 is stock at any grade (a starter ship shoots as a bot's).
+    const ItemDef* cannon = catalog.find("ship_weapon_cannon");
     CHECK(cannon != nullptr);
     if (cannon != nullptr) {
         ItemInstance best{.id = 1, .def_id = cannon->id, .grade = ItemGrade::legendary};

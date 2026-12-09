@@ -541,6 +541,26 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
             sqlite3_finalize(has);
             if (!had) exec((std::string("ALTER TABLE structure_items ADD COLUMN ") + column + " " + kind + " NOT NULL DEFAULT 0").c_str());
         }
+        // Ship parts take marks (docs/SHIPS.md, Part 2): the four tiers that
+        // were items of their own (_mk1 to _mk4, made at Shipwright 1, 25, 50
+        // and 75) are the one part at those levels' Mk (0, II, V, VII). No
+        // schema version: nothing matches once they're moved.
+        {
+            static constexpr std::array<const char*, 7> parts{"ship_weapon_cannon", "ship_ordnance_launcher",
+                                                              "ship_engine",        "ship_booster",
+                                                              "ship_shield",        "ship_armor",
+                                                              "ship_turret_guns"};
+            static constexpr std::array<int, 4> tier_mark{0, 2, 5, 7};
+            for (const char* table : {"items", "structure_items"}) {
+                for (const char* part : parts) {
+                    for (size_t t = 0; t < tier_mark.size(); ++t) {
+                        exec(std::format("UPDATE {} SET def_id = '{}', mark = {} WHERE def_id = '{}_mk{}'", table, part,
+                                         tier_mark[t], part, t + 1)
+                                 .c_str());
+                    }
+                }
+            }
+        }
         // Every resource spawn there's been (docs/HOUSING.md, Part 3): a vault
         // stack's stats outlive its spawn. Peaks: "x z radius" for each, ';' between.
         exec("CREATE TABLE IF NOT EXISTS resource_spawns ("

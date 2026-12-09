@@ -74,8 +74,55 @@ double ship_part_grade_scale(ItemGrade grade) {
     return 1.0;
 }
 
+bool move_ship_part_tier(ItemInstance& item) {
+    static constexpr std::array<std::string_view, 7> parts{"ship_weapon_cannon", "ship_ordnance_launcher",
+                                                           "ship_engine",        "ship_booster",
+                                                           "ship_shield",        "ship_armor",
+                                                           "ship_turret_guns"};
+    static constexpr std::array<int, 4> tier_mark{0, 2, 5, 7};
+    const std::string_view id = item.def_id;
+    if (id.size() < 4 || id.substr(id.size() - 4, 3) != "_mk") return false;
+    const int tier = id.back() - '1';
+    if (tier < 0 || tier >= int(tier_mark.size())) return false;
+    const std::string_view base = id.substr(0, id.size() - 4);
+    if (std::find(parts.begin(), parts.end(), base) == parts.end()) return false;
+    item.def_id = std::string(base);
+    item.mark = tier_mark[size_t(tier)];
+    return true;
+}
+
+ShipMods ship_part_mark_mods(ShipMods m, std::string_view slot, int mark) {
+    const double s = mark_scale(mark);
+    const auto gain = [s](double& x) { x = 1 + (x - 1) * s; };
+    // Only the slot's own stats (the rest stand at stock, 1, and a loadout
+    // multiplies its parts': an engine's mark is no cannon's). Power, as a
+    // weapon's damage and worn gear's health, times the mark's; handling,
+    // its gain over stock times the mark's (a ship twice as fast would fly
+    // off its maps). Fire rate, heat, reload and rounds are sidegrade
+    // stats: no mark changes them.
+    if (slot == "weapon") {
+        m.damage *= s;
+    } else if (slot == "ordnance") {
+        m.ordnance_damage *= s;
+    } else if (slot == "turret") {
+        m.turret_damage *= s;
+    } else if (slot == "armor") {
+        m.hull *= s;
+    } else if (slot == "shield") {
+        m.shield *= s;  // capacity and recharge, as a Deflector Shield's
+        m.shield_recharge *= s;
+    } else if (slot == "engine") {
+        gain(m.speed);
+        gain(m.turn);
+    } else if (slot == "booster") {
+        gain(m.boost);
+        gain(m.energy);
+    }
+    return m;
+}
+
 ShipMods ship_part_mods(const ItemDef& def, const ItemInstance& inst) {
-    ShipMods m = def.ship;
+    ShipMods m = ship_part_mark_mods(def.ship, def.slot, inst.mark);
     const double g = ship_part_grade_scale(def.grade ? *def.grade : inst.grade);
     m.damage = scale_more(m.damage, g);
     m.fire_rate = scale_more(m.fire_rate, g);

@@ -91,6 +91,10 @@ public:
     // resolve_ship): {vehicle, faction, role, name, mods: ship_mods_to_dict};
     // {} without an owned chassis.
     godot::Dictionary ship_loadout_stats(const godot::Dictionary& loadout, const godot::Array& items) const;
+    // A ship part's modifiers at a grade and Mk (core ship_part_mods), as
+    // ship_mods_to_dict; {} for anything but a part.
+    godot::Dictionary ship_part_stats(const godot::String& def_id, int64_t grade, int64_t mark,
+                                      const godot::String& color_json) const;
 
     // The profession roster, for the planner: load it, then its professions
     // (each with its milestones or perks and what they do, in words), and where

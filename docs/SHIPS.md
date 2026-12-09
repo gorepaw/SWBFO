@@ -75,25 +75,27 @@ A chassis isn't graded: the parts carry the quality.
 
 `Kind = ship_part`, crafted by the Shipwright at the Structure & Machinery Crafting Station. Each fits one **ship slot**; any part fits any chassis, so a pilot can move parts between ships.
 
-| Slot | Does | Mk I (level 1) | Mk IV (level 75), Standard grade |
-|---|---|---|---|
-| **Weapon** | The pilot's guns. None: no guns. Its damage, fire rate and heat apply to the chassis's own cannon (look, sound and hardpoints stay the chassis's). | Stock damage | +15% damage |
-| **Ordnance** | The second weapon: torpedoes, missiles or bombs, whichever the chassis carries. None: no ordnance. | Stock | +15% damage, +2 rounds |
-| **Engine** | Top speed and turning. | +0% | +9% speed, +12% turn and pitch |
-| **Booster** | Boost speed and energy. | +0% | +15% boost, +30% energy regained |
-| **Shield** | A shield over the hull: takes damage first, comes back after 4 s unhurt. Bots and loaners have none. | 15% of hull | 30% of hull, faster recharge |
-| **Armor** | Hull. | +5% | +20% |
-| **Turret** | The gunner seats' guns: damage, fire rate and heat, on the transports' turrets and the TIE Bomber's tail gun. None: the chassis's own guns there. A ship without gunner seats gains nothing. | +5% damage | +20% damage |
+| Slot | Does | Mk 0 (level 1) | Mk V (level 50) | Mk X (level 100) |
+|---|---|---|---|---|
+| **Weapon** | The pilot's guns. None: no guns. Its damage, fire rate and heat apply to the chassis's own cannon (look, sound and hardpoints stay the chassis's). | Stock damage | +50% damage | +100% damage |
+| **Ordnance** | The second weapon: torpedoes, missiles or bombs, whichever the chassis carries. None: no ordnance. | Stock | +50% damage | +100% damage |
+| **Engine** | Top speed and turning. | +4.5% speed, +6% turn and pitch | +6.75%, +9% | +9%, +12% |
+| **Booster** | Boost speed and energy. | +7.5% boost, +15% energy regained | +11.25%, +22.5% | +15%, +30% |
+| **Shield** | A shield over the hull: takes damage first, comes back after 4 s unhurt. Bots and loaners have none. | 15% of hull | 22.5% of hull, recharging 1.5 times as fast | 30%, twice as fast |
+| **Armor** | Hull. | +5% | +57.5% | +110% |
+| **Turret** | The gunner seats' guns: damage, fire rate and heat, on the transports' turrets and the TIE Bomber's tail gun. None: the chassis's own guns there. A ship without gunner seats gains nothing. | +5% damage | +57.5% damage | +110% damage |
 
-All values are **proposals**. Mk I to IV unlock at Shipwright 1, 25, 50 and 75, like the speeders' tiers.
+All values are at Standard grade, and **proposals**.
 
-**Variants** (proposal, level 50) let a part trade one stat for another: Heavy Laser Cannon (+15% damage, 15% slower fire, +10% heat), Rapid Laser Cannon (−15% damage, 15% faster fire); Heavy Ordnance Rack (+25% damage, 25% slower reload), Extended Ordnance Magazine (+3 rounds).
+**Marks.** A part is one item at every Mk, as a weapon or armor is (the Mk ladder in [Design](DESIGN.md)): a copy's Mk needs that **Pilot** level (Mk I at 10 ... Mk X at 100), checked when a ship loadout is saved and again when a battle takes its ships (a part above its pilot's level stays home). A Shipwright crafts a part at any Mk up to their own level's, a mark costing more materials and earning more experience, and a part that drops is the Mk of the level of what dropped it. Each mark adds a tenth of the part's power: its guns', ordnance's and turrets' damage, its hull, its shield's capacity and recharge (`mark_scale`, as a weapon's damage and worn gear's health). Engines and boosters gain a tenth of their gain over stock a mark instead (a ship twice as fast would fly off its maps). Fire rate, heat, reload and rounds are sidegrade stats, which no mark changes (`ship_part_mark_mods`).
 
-The items are in `game/items/ships.ini` (one item per part and Mk, `ship_<slot>_..._mk1` to `mk4`), and their schematics are the "Ship Parts" families in `schematics.ini`.
+**Variants** (proposal, Shipwright 50) let a part trade one stat for another: Heavy Laser Cannon (+15% damage, 15% slower fire, +10% heat), Rapid Laser Cannon (−15% damage, 15% faster fire); Heavy Ordnance Rack (+25% damage, 25% slower reload), Extended Ordnance Magazine (+3 rounds). They take marks too, their damage scaling as the plain part's.
 
-**Grade** scales a part's bonus over stock: Flawed ×0.5, Standard ×1, Fine ×1.25, Exceptional ×1.5, Legendary ×1.75. Only the improvements scale; a variant's trade-off stays as it is. A Mk I weapon is stock at any grade, so the basic loadout matches a bot's weapons. The new pilot's edge is the shield.
+The items are in `game/items/ships.ini` (one a part: `ship_weapon_cannon`, `ship_ordnance_launcher`, `ship_engine`, `ship_booster`, `ship_shield`, `ship_armor`, `ship_turret_guns`, and the variants), and their schematics are the "Ship Parts" families in `schematics.ini`. Until 2026-12-08 the parts came in four tiers, items of their own (`_mk1` to `_mk4`, made at Shipwright 1, 25, 50 and 75); the store moves those over to the part at Mk 0, II, V and VII (`sqlite_store.cpp`; bazaar listings by `move_ship_part_tier`).
 
-Gunner seats are the transports' (the Rebel and Republic gunships and the Droid Gunship have 3, the Imperial transport 2) and the TIE Bomber's tail gun. Unlike the pilot's guns, a seat without a Turret part keeps its stock guns, so a loaner's or a bot's gunners still fire. That's also why a Turret Mk I already improves on stock (S5).
+**Grade** scales a part's bonus over stock, after its Mk: Flawed ×0.5, Standard ×1, Fine ×1.25, Exceptional ×1.5, Legendary ×1.75. Only the improvements scale; a variant's trade-off stays as it is. A Laser Cannon at Mk 0 is stock at any grade, so the basic loadout matches a bot's weapons. The new pilot's edge is the shield.
+
+Gunner seats are the transports' (the Rebel and Republic gunships and the Droid Gunship have 3, the Imperial transport 2) and the TIE Bomber's tail gun. Unlike the pilot's guns, a seat without a Turret part keeps its stock guns, so a loaner's or a bot's gunners still fire. That's also why a basic Turret already improves on stock (S5).
 
 ## Part 3: Ship loadouts
 
@@ -128,7 +130,7 @@ Server and clients run the same planner on the same map, so they agree. Clients 
 
 ## Part 5: The Shipwright
 
-Shipwright keeps speeders and gains ship parts. Schematics in `schematics.ini`: one per slot and Mk (plus variants), from metal, minerals, gas and salvage. Experimentation and grade work as for speeders.
+Shipwright keeps speeders and gains ship parts. Schematics in `schematics.ini`: one per part, made at any Mk up to the crafter's level's (plus the variants, from 50), from metal, minerals, gas and salvage. Experimentation and grade work as for speeders.
 
 Perks are renamed and widened, never removed (**proposal**):
 
@@ -142,7 +144,7 @@ Perks are renamed and widened, never removed (**proposal**):
 
 ## Part 6: Getting Started
 
-A new quest early in the line, **Wings**, given by the starport's flight instructor (Vargan, who teaches Pilot): choose a starter fighter, one of the four factions' fighters (TIE Fighter, X-wing, ARC-170, Droid Starfighter), and get a basic Mk I Laser Cannon and Ordnance Launcher with it. Steps: put them in a ship loadout and save it, then queue for a space battle. The existing Pilot quest keeps its space step.
+A new quest early in the line, **Wings**, given by the starport's flight instructor (Vargan, who teaches Pilot): choose a starter fighter, one of the four factions' fighters (TIE Fighter, X-wing, ARC-170, Droid Starfighter), and get a basic Laser Cannon and Ordnance Launcher with it. Steps: put them in a ship loadout and save it, then queue for a space battle. The existing Pilot quest keeps its space step.
 
 The quest isn't required. A player who skips it flies loaners until they buy a chassis.
 
@@ -191,5 +193,5 @@ So the first tuning is (S5) **ScoreLimit = 500** and **SystemPoints = 50**. Syst
 | **S2** | Content: 16 chassis items, faction quartermasters' stock, part items and Shipwright schematics, perk updates, the Wings quest. | done |
 | **S3** | Client: a Ships tab in Gear & Loadouts (5 slots: chassis plus 6 parts, the ship's stats), pads drawn in hangars, the summon picker (the Mount key on a pad), a shield bar on the flight HUD; a summoned ship drawn as its base class. | done |
 | **S4** | Monitoring: telemetry's space fields and report, the balance simulator's space fields and report. | done |
-| **S5** | Tuning from S4's numbers; turret parts for the gunner seats. | turret parts done (Turret Guns Mk I to IV; protocol 105). First tuning: 500 points to win, 50 a system or frigate ([findings](#monitoring-the-bottleneck)). The next release is playtested by hand. |
+| **S5** | Tuning from S4's numbers; turret parts for the gunner seats. | turret parts done (Turret Guns; protocol 105). First tuning: 500 points to win, 50 a system or frigate ([findings](#monitoring-the-bottleneck)). The next release is playtested by hand. |
 | **S6** | Galaxies' starships: a composite-ship exporter (body, wings, engines, boosters, weapons on their hardpoints) and the chassis Battlefront lacks: B-wing, Z-95, TIE Advanced, TIE Aggressor and Oppressor, Decimator, Firespray, YT-1300, the Hutt and Black Sun fighters, with stats borrowed from a Battlefront class of the same role. | later |

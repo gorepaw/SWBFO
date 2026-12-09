@@ -172,7 +172,8 @@ bool any_glob(const std::vector<std::string>& patterns, std::string_view text) {
 } // namespace
 
 bool item_takes_marks(const ItemDef& def) {
-    return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield;
+    return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield ||
+           def.kind == ItemKind::ship_part;
 }
 
 ExperimentOdds raise_grade_odds(ExperimentOdds odds, int steps) {

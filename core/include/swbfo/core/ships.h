@@ -25,8 +25,21 @@ class World;
 // x1.25, Exceptional x1.5, Legendary x1.75 (proposal). Only improvements
 // scale; a variant's trade-off (a Heavy Cannon's slower fire) stays.
 double ship_part_grade_scale(ItemGrade grade);
-// An owned part's modifiers: its def's, at its grade (and an Armor part
-// built with Reinforced Hulls: its "hull" json field, more hull).
+// A part's modifiers at a Mk (docs/SHIPS.md, Part 2; the Mk ladder of
+// docs/DESIGN.md, as for any gear), its slot's own stats only: power times
+// mark_scale (a weapon's damage, ordnance's, a turret's, armor's hull, a
+// shield's capacity and recharge); handling's gain over stock times
+// mark_scale (an engine's speed and turning, a booster's boost and energy);
+// sidegrade stats as they are (fire rate, heat, reload, rounds).
+ShipMods ship_part_mark_mods(ShipMods mods, std::string_view slot, int mark);
+// A part kept from before parts took marks: its tier's id (ship_engine_mk3)
+// becomes the part's (ship_engine) at that tier's level's Mk (_mk1 to _mk4,
+// made at Shipwright 1, 25, 50 and 75: Mk 0, II, V, VII). True if it moved.
+// (The store moves its own tables in SQL; this is for text kept elsewhere.)
+bool move_ship_part_tier(ItemInstance& item);
+// An owned part's modifiers: its def's at its Mk, then its grade scaling
+// what that improves over stock (and an Armor part built with Reinforced
+// Hulls: its "hull" json field, more hull).
 ShipMods ship_part_mods(const ItemDef& def, const ItemInstance& inst);
 // The stock ship: a Battlefront class as it is, guns and ordnance fitted, no
 // shield (bots' and the loaners').

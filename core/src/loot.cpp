@@ -154,7 +154,8 @@ void settle_loot(const ItemCatalog& catalog, RolledLoot& loot) {
             continue;
         }
         const bool gear = def->kind == ItemKind::weapon || def->kind == ItemKind::armor ||
-                          def->kind == ItemKind::deflector_shield || def->kind == ItemKind::clothing;
+                          def->kind == ItemKind::deflector_shield || def->kind == ItemKind::clothing ||
+                          def->kind == ItemKind::ship_part;
         if (!gear) item.mark = 0;
         if (!item_takes_grade(*def) || crafted_grade_only(*def)) item.grade = ItemGrade::standard;
     }

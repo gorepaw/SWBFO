@@ -211,7 +211,7 @@ inline constexpr double level_damage_floor = 0.1;
 double level_damage_factor(int attacker_level, int victim_level);
 
 // The profession whose level a marked item asks for: a weapon's archetype's,
-// armor's class's; nullptr for anything else (a Deflector Shield, ammo),
+// armor's class's, a ship part's Pilot; nullptr for anything else (a Deflector Shield, ammo),
 // which asks for the character's highest profession level.
 const ProfessionDef* mark_profession(const ProfessionBook& book, const ItemDef& def);
 // A character's level for an item's mark: mark_profession's, else their highest.

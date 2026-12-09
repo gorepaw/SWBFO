@@ -9,6 +9,8 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "swbfo/core/ships.h"
+
 namespace swbfo::core {
 
 namespace {
@@ -767,6 +769,7 @@ std::vector<BazaarListing> parse_listings(std::string_view text) {
         l.price = std::clamp<int64_t>(to_int(f[10]), 1, bazaar_max_price);
         l.listed_at = to_int(f[11]);
         if (f.size() > 12) l.item.mark = clamp_mark(int(to_int(f[12])));
+        move_ship_part_tier(l.item);  // (a part listed before parts took marks)
         if (l.id == 0 || l.item.def_id.empty()) continue;
         out.push_back(std::move(l));
     }
