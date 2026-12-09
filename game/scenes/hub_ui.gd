@@ -2038,8 +2038,10 @@ func _world_holograms() -> TeamTags:
 		var models := "maps/%s/models/" % map_name
 		if FileAccess.file_exists("res://imported_assets/" + models + "com_icon_alliance.gltf") \
 				and FileAccess.file_exists("res://imported_assets/" + models + "com_icon_imperial.gltf"):
+			# (The clone-war sides' too: the Republic's and Separatists' quartermasters wear them.)
 			var tags := TeamTags.new("res://imported_assets", {"images": {
 					"alliance": models + "com_icon_alliance.gltf", "empire": models + "com_icon_imperial.gltf",
+					"republic": models + "com_icon_republic.gltf", "cis": models + "com_icon_cis.gltf",
 					"neutral": "hud/textures/hud_flag_icon.png", "quest": "gen:quest", "coins": "gen:coins",
 					"chest": "gen:chest", "star": "gen:star", "cross": "gen:cross", "clone": "gen:clone",
 					"wrench": "gen:wrench", "shuttle": "gen:shuttle", "fighter": "gen:fighter", "news": "gen:news"}})
