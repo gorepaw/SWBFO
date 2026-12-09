@@ -35,6 +35,11 @@
 // it leads there, nor any spot within 250 m that was walked to; lifts
 // within 300 m are ridden). In a placed building's rooms that's worth a
 // look, not proof: a room behind its doors reads as shut in.
+//
+// --kills checks, instead (no terrain needed), that clearing where each
+// quest step sends players is enough, never a wait on respawns: what the
+// hub's fitting grows (QuestBook::fit_spawns) and what it can't fix (see
+// audit_kills).
 // Exit code 0 if everything is reachable, 1 if not, 2 on bad arguments.
 
 #include <algorithm>
@@ -63,7 +68,7 @@ namespace core = swbfo::core;
 
 int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
-                 "                       [--clearance <m>] [--map <x> <z> <r>] [--quests]\n";
+                 "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n";
     return 2;
 }
 
@@ -106,6 +111,133 @@ core::Vec3 on_terminal_floor(const core::World& world, core::Vec3 p) {
     return p;
 }
 
+// --kills: whether clearing the foes where a quest sends players is enough
+// (no waiting on respawns). The planet's lairs and camps are fitted to its
+// quests as the hub fits them (QuestBook::fit_spawns: what grew is listed,
+// GROWN, and BIG past 12 at once); then each step that takes foes
+// (quest_step_prey: a kill step's, an apply step's that defeats, a collect
+// step's DropFrom or Track, a use step's DropFrom) is checked against them:
+// with an area, the matching foes of the camps and lairs reaching into it;
+// without one, the place holding the most (the waypoint goes to the nearest
+// holding enough). Reported: SHORT (fewer than QuestBook::clear_need, even
+// fitted: only bosses of the kind there, or none in its area), NONE (no camp
+// or lair has them, and no ambush brings enough), LOOT (a Track step whose
+// item isn't in every kill's loot).
+int audit_kills(const core::HubConfig& hub, const std::string& slug) {
+    if (!hub.spawns) return 0;
+    core::QuestBook book = hub.quests;
+    book.set_planet(slug);
+    core::WorldSpawns spawns = *hub.spawns;
+    std::vector<std::string> grown = hub.spawns_grown;
+    book.fit_spawns(spawns, &grown);
+    for (const std::string& g : grown) {
+        const size_t arrow = g.rfind("-> ");
+        const int now = arrow == std::string::npos ? 0 : std::atoi(g.c_str() + arrow + 3);
+        std::cout << std::format("  {} {}\n", now > 12 ? "BIG  " : "GROWN", g);
+    }
+    const auto tags_of = [&](const std::string& id) -> std::optional<core::KillTags> {
+        for (const core::CreatureArchetype& c : spawns.creatures) {
+            if (c.id == id) return core::KillTags{c.id, "", false};
+        }
+        for (const core::BanditArchetype& b : spawns.bandits) {
+            if (b.id == id) return core::KillTags{b.id, b.gang, true};
+        }
+        return std::nullopt;
+    };
+    struct Site {
+        std::string name;
+        core::Vec3 at;
+        double radius;
+        std::vector<core::KillTags> members;
+    };
+    std::vector<Site> sites;
+    for (const core::LairSpawn& lair : spawns.lairs) {
+        if (const auto tags = tags_of(lair.type_id)) {
+            sites.push_back({"lair of " + lair.type_id, lair.position, lair.radius,
+                             std::vector<core::KillTags>(size_t(std::max(0, lair.count)), *tags)});
+        }
+    }
+    for (const core::CampSpawn& camp : spawns.camps) {
+        Site site{"camp " + camp.name, camp.position, camp.radius, {}};
+        for (const std::string& m : camp.members) {
+            if (const auto tags = tags_of(m)) site.members.push_back(*tags);
+        }
+        sites.push_back(std::move(site));
+    }
+    int problems = 0;
+    for (const core::QuestDef& def : book.quests()) {
+        for (size_t s = 0; s < def.steps.size(); ++s) {
+            const core::QuestStep& step = def.steps[s];
+            if (!book.here(step) || (step.planet.empty() && !def.planet.empty() && def.planet != slug)) continue;
+            const std::string& prey = core::quest_step_prey(step);
+            if (prey.empty()) continue;
+            const std::string label = std::format("{} step {} ({} x{})", def.id, s + 1, prey, core::quest_step_foes(step));
+            // Items from loot tables: every kill must carry one.
+            if (step.kind == core::QuestStepKind::collect && step.drop_from.empty()) {
+                for (const core::CreatureArchetype& c : spawns.creatures) {
+                    if (!core::target_matches(prey, {c.id, "", false})) continue;
+                    double total = 0, mine = 0;
+                    int rolls = 0;
+                    if (const core::LootTable* t = hub.loot_tables.find(c.loot_table)) {
+                        for (const core::LootEntry& e : t->junk_pool) {
+                            total += e.weight;
+                            if (e.item_id == step.target) mine += e.weight;
+                        }
+                        rolls = t->junk_rolls_min;
+                    }
+                    if (total <= 0 || mine < total || rolls < 1) {
+                        ++problems;
+                        std::cout << std::format("  LOOT {}: {} isn't in every {}'s loot ({:.0f}% a roll)\n", label,
+                                                 step.target, c.id, total > 0 ? 100 * mine / total : 0.0);
+                    }
+                }
+            }
+            const int need = core::QuestBook::clear_need(def, s, &spawns);
+            if (need <= 0) continue;
+            const auto matching = [&](const Site& site) {
+                return int(std::count_if(site.members.begin(), site.members.end(),
+                                         [&](const core::KillTags& t) { return core::target_matches(prey, t); }));
+            };
+            if (step.where && step.kind != core::QuestStepKind::use) {
+                int there = 0;
+                for (const Site& site : sites) {
+                    if (std::hypot(site.at.x - step.where->x, site.at.z - step.where->z) <= step.radius + site.radius) {
+                        there += matching(site);
+                    }
+                }
+                if (there < need) {
+                    ++problems;
+                    std::cout << std::format("  {} {}: {} of {} in its area ({:.0f} m round {:.0f} {:.0f})\n",
+                                             there == 0 ? "NONE " : "SHORT", label, there, need, step.radius,
+                                             -step.where->x, step.where->z);
+                }
+                continue;
+            }
+            if (prey == "any" || prey == "creature" || prey == "bandit") continue;
+            int most = 0;
+            for (const Site& site : sites) {
+                int n = matching(site);
+                if (n > 0 && site.name.starts_with("camp ")) {  // with its neighbours (quest_camp_reach)
+                    n = 0;
+                    for (const Site& other : sites) {
+                        if (other.name.starts_with("camp ") &&
+                            std::hypot(other.at.x - site.at.x, other.at.z - site.at.z) <= core::quest_camp_reach) {
+                            n += matching(other);
+                        }
+                    }
+                }
+                most = std::max(most, n);
+            }
+            if (most < need) {
+                ++problems;
+                std::cout << std::format("  {} {}: {} of {} at the most{}\n", most == 0 ? "NONE " : "SHORT", label,
+                                         most, need, most == 0 ? " (no camp or lair has them)" : "");
+            }
+        }
+    }
+    return problems;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -115,6 +247,7 @@ int main(int argc, char** argv) {
     double clearance = 0;  // m kept from walls beyond a body's radius (NavGrid::Settings)
     bool map = false;
     bool quests = false;
+    bool kills = false;
     double map_x = 0, map_z = 0, map_r = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -135,6 +268,8 @@ int main(int argc, char** argv) {
             clearance = std::atof(argv[++i]);
         } else if (arg == "--quests") {
             quests = true;
+        } else if (arg == "--kills") {
+            kills = true;
         } else {
             return usage();
         }
@@ -145,6 +280,11 @@ int main(int argc, char** argv) {
         for (const core::PlanetConfig& planet : galaxy.planets) {
             if (!only.empty() && !same_name(only, planet.name)) continue;
             const core::HubConfig hub = core::load_hub(planet.hub);
+            if (kills) {
+                std::cout << std::format("{} ({}):\n", planet.name, hub.name);
+                unreachable += audit_kills(hub, core::normalize_planet(hub.planet.empty() ? planet.name : hub.planet));
+                continue;
+            }
             const auto world = core::load_world(planet.bake);
             std::cout << std::format("{} ({}): {} people, {} terminals, {} towns\n", planet.name, hub.name,
                                      hub.people.size(), hub.mission_terminals.size(), hub.towns.size());
@@ -549,6 +689,6 @@ int main(int argc, char** argv) {
         std::cerr << "swbfo_hub_audit: " << e.what() << '\n';
         return 2;
     }
-    std::cout << std::format("{} unreachable\n", unreachable);
+    std::cout << (kills ? std::format("{} to look at\n", unreachable) : std::format("{} unreachable\n", unreachable));
     return unreachable > 0 ? 1 : 0;
 }

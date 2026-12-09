@@ -60,7 +60,6 @@ QuestDef hunt_quest() {
     collect.target = "trophy";
     collect.count = 1;
     collect.drop_from = "Rat Gang";
-    collect.drop_chance = 1;
     QuestStep deliver;
     deliver.kind = QuestStepKind::deliver;
     deliver.target = "trophy";
@@ -103,21 +102,28 @@ void test_book_steps() {
     CHECK(arrived.changed && journal[0].step == 1);
 
     // Kill: the wrong kind, and the right kind outside the area, don't count.
-    const auto never = [] { return 0.99; };
-    CHECK(!book.on_kill(journal, {"worrt", "", false}, {100, 0, 0}, never).changed);
-    CHECK(!book.on_kill(journal, {"womp_rat", "", false}, {300, 0, 0}, never).changed);
-    CHECK(book.on_kill(journal, {"womp_rat", "", false}, {120, 0, 0}, never).changed);
+    CHECK(!book.on_kill(journal, {"worrt", "", false}, {100, 0, 0}).changed);
+    CHECK(!book.on_kill(journal, {"womp_rat", "", false}, {300, 0, 0}).changed);
+    // ...unless it lives there (pulled out of the area before it fell).
+    KillTags pulled{"womp_rat", "", false};
+    pulled.home = Vec3{-30, 0, 0};  // its lair, 130 m off: 25 m of spread misses the 50 m area
+    pulled.home_radius = 25;
+    CHECK(!book.on_kill(journal, pulled, {300, 0, 0}).changed);
+    pulled.home = Vec3{170, 0, 0};  // 70 m off: its spread reaches in
+    CHECK(book.on_kill(journal, pulled, {300, 0, 0}).changed);
     CHECK(journal[0].step == 1 && journal[0].count == 1);
-    book.on_kill(journal, {"womp_rat", "", false}, {110, 0, 0}, never);
+    book.on_kill(journal, {"womp_rat", "", false}, {110, 0, 0});
     CHECK(journal[0].step == 2 && journal[0].count == 0);
 
     // Collect: a kill by the gang drops it; the inventory then counts.
     int trophies = 0;
     const auto held = [&](const std::string& item) { return item == "trophy" ? trophies : 0; };
-    QuestEffects dropped = book.on_kill(journal, {"rat_boss", "Rat Gang", true}, {0, 0, 0}, never);
-    CHECK(dropped.grant.size() == 1 && dropped.grant[0] == "trophy");  // chance 1
+    const auto carried = [&](std::string_view item) { return item == "trophy" ? trophies : 0; };
+    QuestEffects dropped = book.on_kill(journal, {"rat_boss", "Rat Gang", true}, {0, 0, 0}, carried);
+    CHECK(dropped.grant.size() == 1 && dropped.grant[0] == "trophy");  // every one carries it
     CHECK(journal[0].step == 2);
     trophies = 1;
+    CHECK(book.on_kill(journal, {"rat_boss", "Rat Gang", true}, {0, 0, 0}, carried).grant.empty());  // enough
     CHECK(book.on_inventory(journal, held).changed && journal[0].step == 3);
 
     // Deliver: talking to someone else does nothing; to the hunter hands it over.
@@ -186,6 +192,71 @@ void test_targets_and_waiting_givers() {
     CHECK(book.has_work_left("Ben", journal) && !book.offered_by("Ben", journal).empty());
 }
 
+// Clearing where a quest sends players is enough (the Legacy's Respect: five
+// coins from a gang of five, every one carrying one): camps and lairs grow
+// to what their steps take, and the waypoint is a place holding enough.
+void test_clearing_is_enough() {
+    WorldSpawns spawns;
+    spawns.creatures.push_back({.id = "womp_rat", .name = "Womp Rat"});
+    spawns.lairs.push_back({"womp_rat", {0, 0, 300}, 25, 4});
+    spawns.lairs.push_back({"womp_rat", {0, 0, 900}, 25, 4});
+    spawns.bandits.push_back({.id = "thug", .name = "Thug", .gang = "Syndicate"});
+    spawns.bandits.push_back({.id = "boss", .name = "Boss", .gang = "Syndicate", .boss = true});
+    spawns.bandits.push_back({.id = "punk", .name = "Punk", .gang = "Swoopers"});
+    spawns.camps.push_back({"Boss Camp", {100, 0, 0}, 10, {"boss"}});
+    spawns.camps.push_back({"Thug Camp", {600, 0, 0}, 22, {"thug", "thug", "boss"}});
+    spawns.camps.push_back({"Swooper Camp", {0, 0, -600}, 22, {"punk", "punk"}});
+
+    QuestDef def;
+    def.id = "clear";
+    QuestStep rats;  // kill 6, then 2 drops from them: 8 in a lair
+    rats.kind = QuestStepKind::kill;
+    rats.target = "womp_rat";
+    rats.count = 6;
+    QuestStep tails;
+    tails.kind = QuestStepKind::collect;
+    tails.target = "tail";
+    tails.count = 2;
+    tails.drop_from = "womp_rat";
+    QuestStep talk;
+    talk.kind = QuestStepKind::talk_to;
+    QuestStep gang;  // 5 of the gang: the boss's camp of 1 isn't enough, the thugs' grows
+    gang.kind = QuestStepKind::kill;
+    gang.target = "Syndicate";
+    gang.count = 5;
+    QuestStep swoopers;  // 4 in the area; an ambush brings 1
+    swoopers.kind = QuestStepKind::kill;
+    swoopers.target = "Swoopers";
+    swoopers.count = 5;
+    swoopers.where = Vec3{0, 0, -620};
+    swoopers.radius = 10;  // the camp's spread (22 m) reaches in
+    swoopers.ambush = {"punk", 1};
+    def.steps = {rats, tails, talk, gang, swoopers};
+    CHECK(QuestBook::clear_need(def, 0) == 6 && QuestBook::clear_need(def, 1) == 8);
+    CHECK(QuestBook::clear_need(def, 2) == 0 && QuestBook::clear_need(def, 3) == 5);
+    CHECK(QuestBook::clear_need(def, 4) == 5 && QuestBook::clear_need(def, 4, &spawns) == 4);
+
+    QuestBook book;
+    book.add(def);
+    book.set_world(&spawns, {0, 0, 0});
+    // Before fitting: the waypoint is the camp holding the most.
+    CHECK(book.nearest_of("Syndicate", {0, 0, 0}, 5)->x == 600);
+    CHECK(book.nearest_of("Syndicate", {0, 0, 0}, 1)->x == 100);  // one's enough: the nearest
+    std::vector<std::string> grown;
+    book.fit_spawns(spawns, &grown);
+    CHECK(spawns.lairs[0].count == 8 && spawns.lairs[1].count == 8);
+    CHECK(spawns.camps[0].members.size() == 1);  // a boss is never cloned
+    CHECK(spawns.camps[1].members.size() == 5 &&
+          std::count(spawns.camps[1].members.begin(), spawns.camps[1].members.end(), "thug") == 4);
+    CHECK(spawns.camps[2].members.size() == 4 && spawns.camps[2].members.back() == "punk");
+    CHECK(grown.size() == 6 && grown[4] == "camp Thug Camp at -600 0: 3 -> 5");  // (the lairs 4 -> 6 -> 8)
+    // Fitted again (the hub fits twice), nothing more grows.
+    std::vector<std::string> again;
+    book.fit_spawns(spawns, &again);
+    CHECK(again.empty());
+    CHECK(book.nearest_of("womp_rat", {0, 0, 800}, 8)->z == 900);
+}
+
 void test_missions() {
     WorldSpawns spawns;
     spawns.creatures.push_back({.id = "womp_rat", .name = "Lesser Womp Rat", .tier = 1, .xp_reward = 30});
@@ -226,10 +297,10 @@ void test_missions() {
     book.on_position(journal, {-1500, 0, 10});
     // Its creatures alone don't do it; its den does.
     for (int i = 0; i < 5; ++i) {
-        book.on_kill(journal, {"womp_rat", "", false}, {-1510, 0, 0}, [] { return 0.5; });
+        book.on_kill(journal, {"womp_rat", "", false}, {-1510, 0, 0});
     }
     CHECK(journal.size() == 2);
-    book.on_kill(journal, {lair_target("womp_rat"), "", false, true}, {-1500, 0, 0}, [] { return 0.5; });
+    book.on_kill(journal, {lair_target("womp_rat"), "", false, true}, {-1500, 0, 0});
     CHECK(journal.size() == 1 && journal[0].id == "mission:lair:1");
     // A den is no creature: "kill creatures" (or any) steps don't count it.
     CHECK(!target_matches("creature", {lair_target("womp_rat"), "", false, true}));
@@ -255,7 +326,7 @@ void test_missions() {
     CHECK(away != nullptr && away->steps.size() == 2 && away->planet == "naboo" &&
           away->steps[0].text == "Travel to the lair on Naboo" && !dathomir.here(away->steps[1]));
     std::vector<QuestProgress> carried = {{"mission:lair:naboo:2", 1, 0, false}};
-    dathomir.on_kill(carried, {lair_target("womp_rat"), "", false, true}, {-1500, 0, 0}, [] { return 0.5; });
+    dathomir.on_kill(carried, {lair_target("womp_rat"), "", false, true}, {-1500, 0, 0});
     CHECK(carried.size() == 1 && !carried[0].done);  // a Dathomir lair doesn't count
     CHECK(dathomir.find("mission:camp:yavin4:0")->title == "Destroy: a camp on Yavin 4");
     // Paid by its level: tier 1-4 once paid 30-120 a head at levels 1-10.
@@ -528,7 +599,6 @@ void test_server_quest() {
         collect.kind = QuestStepKind::collect;
         collect.target = "quest_valarian_ledger";
         collect.drop_from = "womp_rat";
-        collect.drop_chance = 1;
         collect.text = "Find the ledger";
         QuestStep deliver;
         deliver.kind = QuestStepKind::deliver;
@@ -716,10 +786,11 @@ void test_legacy_book() {
 
     // Lairs grow for this planet's kill steps only.
     WorldSpawns spawns;
+    spawns.creatures.push_back({.id = "skaak", .name = "Skaak"});
     spawns.lairs.push_back({"skaak", {0, 0, 0}, 20, 0});
-    tatooine.fit_lairs(spawns);
+    tatooine.fit_spawns(spawns);
     CHECK(spawns.lairs[0].count == 0);
-    naboo.fit_lairs(spawns);
+    naboo.fit_spawns(spawns);
     CHECK(spawns.lairs[0].count == 1);
     std::filesystem::remove_all(dir);
 }
@@ -790,7 +861,7 @@ void test_use_steps() {
     QuestBook rods = load(
         "[quest]\nId = rods\nTitle = Rods\nPlanet = tatooine\n[step]\nKind = use\nText = Gather\n"
         "Object = Bone\nTemplate = bone.iff\nPosition = 10 0\nObject = Bag\nTemplate = bag.iff\nPosition = 20 0\n"
-        "Object = Pit\nTemplate = pit.iff\nPosition = 30 0\nNeeds = 3 liver 5\nDropFrom = eopie\nDropChance = 0.5\n"
+        "Object = Pit\nTemplate = pit.iff\nPosition = 30 0\nNeeds = 3 liver 5\nDropFrom = eopie\n"
         "[step]\nKind = go_to\nPosition = 0 0\n");
     rods.set_planet("tatooine");
     const QuestDef* rod = rods.find("rods");
@@ -803,20 +874,17 @@ void test_use_steps() {
         rods.accept(gather, *rod);
         int livers = 0;
         const auto held = [&](std::string_view item) { return item == "liver" ? livers : 0; };
-        const auto drop = [&](double roll) {
-            return rods.on_kill(gather, KillTags{"eopie"}, {0, 0, 500}, [roll] { return roll; }, held).grant;
-        };
-        CHECK(drop(0.4) == std::vector<std::string>{"liver"});
-        CHECK(drop(0.6).empty());                                    // the chance
+        const auto drop = [&] { return rods.on_kill(gather, KillTags{"eopie"}, {0, 0, 500}, held).grant; };
+        CHECK(drop() == std::vector<std::string>{"liver"});  // every one, while it's wanted
         CHECK(!rods.on_use(gather, "rods", 2, {-30, 0, 0}, held).changed);  // the pit wants its livers
         CHECK(rods.on_use(gather, "rods", 1, {-20, 0, 0}, held).changed);   // the bag first
         livers = 5;
-        CHECK(drop(0.1).empty());                                    // enough: no more drops
+        CHECK(drop().empty());                                       // enough: no more drops
         const QuestEffects fed = rods.on_use(gather, "rods", 2, {-30, 0, 0}, held);
         CHECK(fed.changed && fed.take == (std::vector<std::pair<std::string, int>>{{"liver", 5}}) &&
               gather[0].step == 0);
         livers = 0;
-        CHECK(drop(0.1).empty());  // fed: none wanted
+        CHECK(drop().empty());  // fed: none wanted
         CHECK(rods.on_use(gather, "rods", 0, {-10, 0, 0}, held).changed && gather[0].step == 1);
     }
     CHECK(fails("Object = A\nObject = B\nPosition = 1 2\nPosition = 3 4\nPosition = 5 6\n"));  // 2 names, 3 spots
@@ -2208,7 +2276,7 @@ void test_naboo_quests() {
     const auto mainframe = hub.quests.offered_by("Pooja Naberrie", lieutenant);
     CHECK(mainframe.size() == 1 && mainframe[0]->id == "legacy_4_rsf_mainframe");
     const QuestDef* mouse = hub.quests.find("legacy_4_mouse_droid");
-    CHECK(mouse != nullptr && mouse->steps[0].drop_from == "legacy_mouse_droid" && mouse->steps[0].drop_chance == 1.0);
+    CHECK(mouse != nullptr && mouse->steps[0].drop_from == "legacy_mouse_droid");
     const QuestDef* vault = hub.quests.find("legacy_4_borvos_battle_droid");
     CHECK(vault != nullptr && vault->steps[0].npc == "Borvo the Hutt" && vault->steps[1].spots.size() == 8 &&
           vault->steps[1].spot_heights && vault->steps.back().target == "RSF Computer");
@@ -2754,6 +2822,7 @@ int main() {
     test_book_steps();
     test_missions();
     test_targets_and_waiting_givers();
+    test_clearing_is_enough();
     test_tatooine_quests();
     test_naboo_quests();
     test_corellia_quests();

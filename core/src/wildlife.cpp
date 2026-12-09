@@ -1444,11 +1444,24 @@ KillTags WorldPopulation::kill_tags(uint32_t entity) const {
     const auto it = by_entity_.find(entity);
     if (it == by_entity_.end()) return {};
     const auto [bandit, index] = it->second;
+    // Where it lives (a lair's or camp's; an ambush's or mark's lives nowhere).
     if (!bandit) {
-        return {spawns_.creatures[creatures_[index].archetype].id, "", false};
+        const CreatureMob& mob = creatures_[index];
+        KillTags tags{spawns_.creatures[mob.archetype].id, "", false};
+        if (const LairState& lair = lair_states_[mob.lair]; !lair.temporary) {
+            tags.home = lair.center;
+            tags.home_radius = lair.radius;
+        }
+        return tags;
     }
-    const BanditArchetype& type = spawns_.bandits[bandits_[index].archetype];
-    return {type.id, type.gang, true};
+    const BanditMob& mob = bandits_[index];
+    const BanditArchetype& type = spawns_.bandits[mob.archetype];
+    KillTags tags{type.id, type.gang, true};
+    if (const CampState& camp = camp_states_[mob.camp]; !camp.temporary) {
+        tags.home = camp.center;
+        tags.home_radius = camp.radius;
+    }
+    return tags;
 }
 
 } // namespace swbfo::core

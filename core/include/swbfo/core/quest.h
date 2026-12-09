@@ -66,9 +66,10 @@ struct QuestStep {
     std::optional<Vec3> where;  // game space (y unused)
     double radius = 0;
     // A collect step's quest drops: while it's the current step, each kill
-    // of `drop_from` (as a kill step's target) gives the item with this chance.
+    // of `drop_from` (as a kill step's target) gives the item, until the
+    // player holds `count` (every one carries it: clearing the camp the step
+    // sends players to is enough, QuestBook::fit_spawns).
     std::string drop_from;
-    double drop_chance = 0;
     // Optional tracking target (e.g. for collect steps whose items drop via loot tables).
     std::string track;
     // The planet it happens on (normalized: "tatooine", "yavin4"), the
@@ -257,6 +258,10 @@ struct KillTags {
     std::string gang;
     bool bandit = false;
     bool lair = false;  // a creature lair's den (type_id: lair_target): only a step naming it (or "lair") counts it
+    // Where it lives: its camp's or lair's center and spread. A step's area
+    // counts a kill there, or of one living there (pulled out before it fell).
+    std::optional<Vec3> home;
+    double home_radius = 0;
 };
 
 // What a kill step names to destroy a lair of a creature type: "lair:<type id>".
@@ -265,6 +270,17 @@ inline std::string lair_target(std::string_view creature_type) { return "lair:" 
 // Whether a kill step's target ("any", "creature", "bandit", "lair", a type
 // id, a gang, a lair_target) is met by a kill of what `tags` describe.
 bool target_matches(std::string_view target, const KillTags& tags);
+
+// The foes a step takes (clearing where it sends players must be enough):
+// whom, a kill step's target, an apply step's On when it defeats them, a
+// collect step's DropFrom (else Track: items its loot tables drop), a use
+// step's DropFrom (empty: none; a lair's den isn't counted); and how many,
+// its Count (a use step's: all its objects need).
+const std::string& quest_step_prey(const QuestStep& step);
+int quest_step_foes(const QuestStep& step);
+// Camps this close (m) are one place to clear for a step with no area (a
+// base's yards and rooms: QuestBook::nearest_of, fit_spawns).
+inline constexpr double quest_camp_reach = 100.0;
 
 // Whether an event's detail (tags, comma-separated: "pistols,weaponsmith,
 // wp_pistol_d18") has a step's Detail among them.
@@ -348,18 +364,29 @@ public:
     // The names creatures and bandits go by that a kill target stands for (a
     // type id, a gang, "creature", "bandit" or "any"), for marking them.
     std::vector<std::string> target_names(std::string_view target) const;
-    // The nearest lair or camp of a kill target to `from`, if the hub's world has one.
-    std::optional<Vec3> nearest_of(std::string_view target, Vec3 from) const;
-    // Grows every lair a quest sends players to so it holds at least as many
-    // as the quest's kill step asks for (a "kill 5" never waits on a lair of 4
-    // to respawn). Call before the world is populated.
-    void fit_lairs(WorldSpawns& spawns) const;
+    // The nearest lair or camp of a kill target to `from` holding at least
+    // `need` of them (a camp with those within quest_camp_reach; else the one
+    // holding the most), if the hub's world has one.
+    std::optional<Vec3> nearest_of(std::string_view target, Vec3 from, int need = 1) const;
+    // How many of step `step`'s foes (quest_step_prey) the place it sends
+    // players to must hold: its own, and the steps just before it's on the
+    // same foes in the same place (killing five for one leaves none for the
+    // next), less those an ambush or a turned person brings (`spawns`, for
+    // whom they are; none: not counted).
+    static int clear_need(const QuestDef& def, size_t step, const WorldSpawns* spawns = nullptr);
+    // Clearing where a quest sends players is enough, never a wait on
+    // respawns: grows the lairs and camps this planet's quest steps send
+    // players to so they hold clear_need of their foes. A step with an area:
+    // the largest of them there grows; without one, every lair of its kind,
+    // or, if no camp (with those within quest_camp_reach) holds enough, the
+    // camps holding the most of them, smallest first (their members of the
+    // kind cloned, bosses never). Call before the world
+    // is populated. What it grew, as "camp <name> 5 -> 8", if asked.
+    void fit_spawns(WorldSpawns& spawns, std::vector<std::string>* grown = nullptr) const;
 
     // Events. Each advances whatever the journal's quests are waiting on.
-    // `held(item)` counts the items of a def the character carries; `roll()`
-    // gives a uniform number in [0, 1).
+    // `held(item)` counts the items of a def the character carries.
     QuestEffects on_kill(std::vector<QuestProgress>& journal, const KillTags& tags, Vec3 at,
-                         const std::function<double()>& roll,
                          const std::function<int(std::string_view)>& held = {}) const;
     // Being at `at` (go_to steps, race checkpoints); `from`, if given, is
     // where the player was at the last check: a race checkpoint counts if
@@ -412,6 +439,9 @@ public:
 
     // Whether a kill counts for a step's target.
     static bool matches(const QuestStep& step, const KillTags& tags, Vec3 at);
+    // Whether a kill at `at` is in a step's area (none: anywhere): it fell
+    // there, or its home's spread reaches into it.
+    static bool in_area(const QuestStep& step, const KillTags& tags, Vec3 at);
     // How many of a use step's objects a progress count (a mask) has used,
     // and whether it has used object `index`.
     static int objects_used(int count);

@@ -134,6 +134,25 @@ bool target_matches(std::string_view target, const KillTags& tags) {
     return same_ci(target, tags.type_id) || (!tags.gang.empty() && same_ci(target, tags.gang));
 }
 
+const std::string& quest_step_prey(const QuestStep& step) {
+    static const std::string none;
+    switch (step.kind) {
+    case QuestStepKind::kill: return step.target.starts_with("lair") ? none : step.target;
+    case QuestStepKind::apply: return step.defeats ? step.on : none;
+    case QuestStepKind::collect: return !step.drop_from.empty() ? step.drop_from : step.track;
+    case QuestStepKind::use: return step.drop_from;
+    default: return none;
+    }
+}
+
+int quest_step_foes(const QuestStep& step) {
+    if (quest_step_prey(step).empty()) return 0;
+    if (step.kind != QuestStepKind::use) return step.count;
+    int n = 0;
+    for (const auto& [item, count] : step.spot_needs) n += item.empty() ? 0 : count;
+    return n;
+}
+
 std::optional<QuestStepKind> quest_step_kind_from_name(std::string_view name) {
     if (same_ci(name, "go_to") || same_ci(name, "goto")) return QuestStepKind::go_to;
     if (same_ci(name, "kill")) return QuestStepKind::kill;
@@ -345,7 +364,12 @@ void QuestBook::load(const std::filesystem::path& path) {
             step.npc = s.get("Npc").value_or("");
             step.count = std::max(1, int(s.number("Count", 1)));
             step.drop_from = s.get("DropFrom").value_or("");
-            step.drop_chance = std::clamp(s.number("DropChance", 0), 0.0, 1.0);
+            // (DropChance is gone: a quest drop comes from every kill while the
+            // step needs it, so clearing its camp is enough.)
+            if (s.get("DropChance")) {
+                throw std::runtime_error(where + ": " + current->id +
+                                         ": DropChance is gone (every kill of DropFrom drops it while it's needed)");
+            }
             step.track = s.get("Track").value_or("");
             if (const auto planet = s.get("Planet")) {
                 step.planet = normalize_planet(*planet);
@@ -783,51 +807,216 @@ std::vector<std::string> QuestBook::target_names(std::string_view target) const 
     return out;
 }
 
-void QuestBook::fit_lairs(WorldSpawns& spawns) const {
-    for (LairSpawn& lair : spawns.lairs) {
-        for (const QuestDef& def : quests_) {
-            for (const QuestStep& step : def.steps) {
-                // Only this planet's steps (before a planet is set, only
-                // untagged ones: the hub's own file).
-                if (planet_.empty() ? !step.planet.empty() : !here(step)) continue;
-                // Only a step naming this creature: "creature" or "any" can be
-                // met at any lair.
-                if (step.kind == QuestStepKind::kill && same_ci(step.target, lair.type_id)) {
-                    lair.count = std::max(lair.count, step.count);
+namespace {
+
+std::optional<KillTags> tags_for(const WorldSpawns& spawns, std::string_view id, bool* boss = nullptr) {
+    for (const CreatureArchetype& c : spawns.creatures) {
+        if (c.id == id) {
+            if (boss) *boss = c.boss;
+            return KillTags{c.id, "", false};
+        }
+    }
+    for (const BanditArchetype& b : spawns.bandits) {
+        if (b.id == id) {
+            if (boss) *boss = b.boss;
+            return KillTags{b.id, b.gang, true};
+        }
+    }
+    return std::nullopt;
+}
+
+// How many of a camp's members a target stands for.
+int camp_holds(const WorldSpawns& spawns, const CampSpawn& camp, std::string_view prey) {
+    int n = 0;
+    for (const std::string& member : camp.members) {
+        const auto tags = tags_for(spawns, member);
+        n += tags && target_matches(prey, *tags) ? 1 : 0;
+    }
+    return n;
+}
+
+// The camps holding a target within quest_camp_reach of camp `index`
+// (itself among them): a base's yards and rooms are one place to clear.
+std::vector<size_t> camp_cluster(const WorldSpawns& spawns, size_t index, std::string_view prey) {
+    std::vector<size_t> out;
+    for (size_t i = 0; i < spawns.camps.size(); ++i) {
+        if (flat_distance(spawns.camps[i].position, spawns.camps[index].position) <= quest_camp_reach &&
+            camp_holds(spawns, spawns.camps[i], prey) > 0) {
+            out.push_back(i);
+        }
+    }
+    return out;
+}
+
+int cluster_holds(const WorldSpawns& spawns, size_t index, std::string_view prey) {
+    int n = 0;
+    for (const size_t i : camp_cluster(spawns, index, prey)) n += camp_holds(spawns, spawns.camps[i], prey);
+    return n;
+}
+
+bool anywhere_target(std::string_view target) {
+    return same_ci(target, "any") || same_ci(target, "creature") || same_ci(target, "bandit");
+}
+
+} // namespace
+
+int QuestBook::clear_need(const QuestDef& def, size_t step_index, const WorldSpawns* spawns) {
+    if (step_index >= def.steps.size()) return 0;
+    const QuestStep& step = def.steps[step_index];
+    const std::string& prey = quest_step_prey(step);
+    if (prey.empty()) return 0;
+    int need = quest_step_foes(step);
+    for (size_t i = step_index; i > 0; --i) {
+        const QuestStep& before = def.steps[i - 1];
+        const bool same_place = before.where.has_value() == step.where.has_value() &&
+                                (!step.where || flat_distance(*before.where, *step.where) <= 1.0);
+        if (!same_ci(quest_step_prey(before), prey) || before.planet != step.planet || !same_place) break;
+        need += quest_step_foes(before);
+    }
+    if (spawns != nullptr) {
+        const auto of_them = [&](const std::string& type) {
+            const auto tags = tags_for(*spawns, type);
+            return tags && target_matches(prey, *tags);
+        };
+        if (!step.ambush.empty() && of_them(step.ambush.type)) need -= step.ambush.count * step.ambush.waves;
+        if (step_index > 0 && !def.steps[step_index - 1].turns.empty() && of_them(def.steps[step_index - 1].turns)) {
+            --need;
+        }
+    }
+    return std::max(0, need);
+}
+
+void QuestBook::fit_spawns(WorldSpawns& spawns, std::vector<std::string>* grown) const {
+    const auto say = [&](const std::string& what, Vec3 at, int was, int now) {
+        if (grown) grown->push_back(std::format("{} at {:.0f} {:.0f}: {} -> {}", what, 0.0 - at.x, at.z, was, now));
+    };
+    const auto grow_lair = [&](LairSpawn& lair, int to) {
+        if (lair.count >= to) return;
+        say("lair of " + lair.type_id, lair.position, lair.count, to);
+        lair.count = to;
+    };
+    // Its members of the kind cloned in turn, bosses never.
+    const auto grow_camp = [&](CampSpawn& camp, std::string_view prey, int more) {
+        std::vector<std::string> kind;
+        for (const std::string& member : camp.members) {
+            bool boss = false;
+            const auto tags = tags_for(spawns, member, &boss);
+            if (tags && !boss && target_matches(prey, *tags)) kind.push_back(member);
+        }
+        if (kind.empty() || more <= 0) return;
+        const int was = int(camp.members.size());
+        for (int i = 0; i < more; ++i) camp.members.push_back(kind[size_t(i) % kind.size()]);
+        say("camp " + camp.name, camp.position, was, int(camp.members.size()));
+    };
+    for (const QuestDef& def : quests_) {
+        for (size_t s = 0; s < def.steps.size(); ++s) {
+            const QuestStep& step = def.steps[s];
+            // Only this planet's steps (before a planet is set, only
+            // untagged ones: the hub's own file).
+            if (planet_.empty() ? !step.planet.empty() : !here(step)) continue;
+            const std::string& prey = quest_step_prey(step);
+            const int need = clear_need(def, s, &spawns);
+            if (prey.empty() || need <= 0) continue;
+            if (step.where && step.kind != QuestStepKind::use) {  // (a use step's spot is its objects', not where its drops fall)
+                // All of them in its area count; short, the largest there grows.
+                int there = 0, most = 0;
+                LairSpawn* big_lair = nullptr;
+                CampSpawn* big_camp = nullptr;
+                for (LairSpawn& lair : spawns.lairs) {
+                    const auto tags = tags_for(spawns, lair.type_id);
+                    if (!tags || !target_matches(prey, *tags) ||
+                        flat_distance(*step.where, lair.position) > step.radius + lair.radius) {
+                        continue;
+                    }
+                    there += lair.count;
+                    if (lair.count > most) most = lair.count, big_lair = &lair, big_camp = nullptr;
                 }
+                for (CampSpawn& camp : spawns.camps) {
+                    if (flat_distance(*step.where, camp.position) > step.radius + camp.radius) continue;
+                    const int n = camp_holds(spawns, camp, prey);
+                    there += n;
+                    if (n > most) most = n, big_camp = &camp, big_lair = nullptr;
+                }
+                if (there >= need) continue;
+                if (big_lair) grow_lair(*big_lair, big_lair->count + need - there);
+                if (big_camp) grow_camp(*big_camp, prey, need - there);
+                continue;
             }
+            if (anywhere_target(prey)) continue;  // met anywhere
+            // Its waypoint is the nearest place holding enough (nearest_of):
+            // every lair of its kind holds enough; else, if no camp (with
+            // its neighbours, camp_cluster) does, the one holding the most
+            // grows, its camps in turn (the smallest first).
+            bool lairs = false;
+            for (LairSpawn& lair : spawns.lairs) {
+                const auto tags = tags_for(spawns, lair.type_id);
+                if (!tags || !target_matches(prey, *tags)) continue;
+                lairs = true;
+                grow_lair(lair, need);
+            }
+            if (lairs) continue;
+            size_t big = spawns.camps.size();
+            int most = 0;
+            for (size_t i = 0; i < spawns.camps.size(); ++i) {
+                if (camp_holds(spawns, spawns.camps[i], prey) == 0) continue;
+                if (const int n = cluster_holds(spawns, i, prey); n > most) most = n, big = i;
+            }
+            if (big == spawns.camps.size() || most >= need) continue;
+            const std::vector<size_t> cluster = camp_cluster(spawns, big, prey);
+            std::vector<int> size(cluster.size()), more(cluster.size(), 0);
+            std::vector<bool> grows(cluster.size());
+            for (size_t k = 0; k < cluster.size(); ++k) {
+                const CampSpawn& camp = spawns.camps[cluster[k]];
+                size[k] = int(camp.members.size());
+                grows[k] = std::any_of(camp.members.begin(), camp.members.end(), [&](const std::string& m) {
+                    bool boss = false;
+                    const auto tags = tags_for(spawns, m, &boss);
+                    return tags && !boss && target_matches(prey, *tags);
+                });
+            }
+            for (int left = need - most; left > 0; --left) {
+                size_t pick = cluster.size();
+                for (size_t k = 0; k < cluster.size(); ++k) {
+                    if (grows[k] && (pick == cluster.size() || size[k] + more[k] < size[pick] + more[pick])) pick = k;
+                }
+                if (pick == cluster.size()) break;  // only bosses of the kind
+                ++more[pick];
+            }
+            for (size_t k = 0; k < cluster.size(); ++k) grow_camp(spawns.camps[cluster[k]], prey, more[k]);
         }
     }
 }
 
-std::optional<Vec3> QuestBook::nearest_of(std::string_view target, Vec3 from) const {
+std::optional<Vec3> QuestBook::nearest_of(std::string_view target, Vec3 from, int need) const {
     if (spawns_ == nullptr || target.empty()) return std::nullopt;
-    std::optional<Vec3> best;
-    double best_distance = 0;
-    const auto consider = [&](Vec3 at) {
+    // The nearest holding enough, else the one holding the most.
+    std::optional<Vec3> enough, fullest;
+    double enough_distance = 0;
+    int most = 0;
+    const auto consider = [&](Vec3 at, int holds) {
         const double d = flat_distance(from, at);
-        if (!best || d < best_distance) {
-            best = at;
-            best_distance = d;
+        if (holds >= need && (!enough || d < enough_distance)) {
+            enough = at;
+            enough_distance = d;
+        }
+        if (holds > most) {
+            most = holds;
+            fullest = at;
         }
     };
     for (const LairSpawn& lair : spawns_->lairs) {
-        if (target_matches(target, KillTags{lair.type_id, "", false}) ||
-            target_matches(target, KillTags{lair_target(lair.type_id), "", false, true})) {
-            consider(lair.position);
+        if (target_matches(target, KillTags{lair_target(lair.type_id), "", false, true})) {
+            consider(lair.position, need);  // its den
+        } else if (target_matches(target, KillTags{lair.type_id, "", false})) {
+            consider(lair.position, lair.count);
         }
     }
-    for (const CampSpawn& camp : spawns_->camps) {
-        for (const std::string& member : camp.members) {
-            const auto type = std::find_if(spawns_->bandits.begin(), spawns_->bandits.end(),
-                                           [&](const BanditArchetype& b) { return b.id == member; });
-            if (type != spawns_->bandits.end() && target_matches(target, KillTags{type->id, type->gang, true})) {
-                consider(camp.position);
-                break;
-            }
+    for (size_t i = 0; i < spawns_->camps.size(); ++i) {
+        if (camp_holds(*spawns_, spawns_->camps[i], target) > 0) {
+            consider(spawns_->camps[i].position, cluster_holds(*spawns_, i, target));  // with its neighbours
         }
     }
-    return best;
+    return enough ? enough : fullest;
 }
 
 std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestProgress>& journal,
@@ -959,7 +1148,12 @@ bool QuestBook::object_used(int count, int index) {
 }
 
 bool QuestBook::matches(const QuestStep& step, const KillTags& tags, Vec3 at) {
-    return step.kind == QuestStepKind::kill && target_matches(step.target, tags) && inside(step, at);
+    return step.kind == QuestStepKind::kill && target_matches(step.target, tags) && in_area(step, tags, at);
+}
+
+bool QuestBook::in_area(const QuestStep& step, const KillTags& tags, Vec3 at) {
+    return inside(step, at) ||
+           (tags.home && flat_distance(*step.where, *tags.home) <= step.radius + tags.home_radius);
 }
 
 int QuestBook::timer_start(const QuestDef& def, int step) {
@@ -1039,9 +1233,13 @@ std::pair<std::string, int> QuestBook::object_needs(const QuestStep& step, int i
 }
 
 QuestEffects QuestBook::on_kill(std::vector<QuestProgress>& journal, const KillTags& tags, Vec3 at,
-                                const std::function<double()>& roll,
                                 const std::function<int(std::string_view)>& held) const {
     QuestEffects effects;
+    // What a step still needs, counting what this kill already gave.
+    const auto short_of = [&](const std::string& item, int count) {
+        const int given = int(std::count(effects.grant.begin(), effects.grant.end(), item));
+        return (held ? held(item) : 0) + given < count;
+    };
     for (QuestProgress& p : journal) {
         const QuestDef* def = p.done ? nullptr : find(p.id);
         if (def == nullptr || p.step >= int(def->steps.size())) continue;
@@ -1055,16 +1253,16 @@ QuestEffects QuestBook::on_kill(std::vector<QuestProgress>& journal, const KillT
             } else {
                 effects.notes.push_back({def->id, std::format("{}: {}/{}", step.text, p.count, step.count)});
             }
-        } else if (step.kind == QuestStepKind::collect && target_matches(step.drop_from, tags) && inside(step, at) &&
-                   roll && roll() < step.drop_chance) {
+        } else if (step.kind == QuestStepKind::collect && target_matches(step.drop_from, tags) &&
+                   in_area(step, tags, at) && short_of(step.target, step.count)) {
             effects.grant.push_back(step.target);
         } else if (step.kind == QuestStepKind::use && target_matches(step.drop_from, tags)) {
             // The first object not used yet still short of what it needs.
             for (size_t i = 0; i < step.spot_needs.size(); ++i) {
                 const auto& [item, count] = step.spot_needs[i];
                 if (item.empty() || object_used(p.count, int(i))) continue;
-                if (held && held(item) >= count) continue;
-                if (roll && roll() < step.drop_chance) effects.grant.push_back(item);
+                if (!short_of(item, count)) continue;
+                effects.grant.push_back(item);
                 break;
             }
         }
@@ -1143,7 +1341,7 @@ QuestEffects QuestBook::on_apply(std::vector<QuestProgress>& journal, std::strin
         if (def == nullptr || p.step >= int(def->steps.size())) break;
         const QuestStep& step = def->steps[size_t(p.step)];
         if (step.kind != QuestStepKind::apply || !here(step)) break;
-        const bool fits = tags != nullptr ? !step.on.empty() && target_matches(step.on, *tags) && inside(step, at)
+        const bool fits = tags != nullptr ? !step.on.empty() && target_matches(step.on, *tags) && in_area(step, *tags, at)
                                           : !step.npc.empty() && same_ci(step.npc, npc);
         if (!fits) break;
         if (step.consume) effects.take.emplace_back(step.target, 1);

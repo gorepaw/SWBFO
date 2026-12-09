@@ -115,6 +115,9 @@ struct HubConfig {
     HubCrowd crowd;                // the first [crowd]
     std::vector<HubCrowd> crowds;  // every [crowd] (a town's each), the first included
     std::optional<WorldSpawns> spawns;
+    // What fitting them to the hub's own (untagged) quests grew
+    // (QuestBook::fit_spawns: "camp <name> at x z: 3 -> 5"), for swbfo_hub_audit.
+    std::vector<std::string> spawns_grown;
     LootTableSet loot_tables;
     // Its quests (Quests = a file of them) and mission terminals
     // ([mission_terminal]: Name, Position x z, Radius).

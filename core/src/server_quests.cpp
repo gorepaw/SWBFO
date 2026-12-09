@@ -374,7 +374,7 @@ void GameServer::save_journal(Client& client) {
 void GameServer::quest_kill(uint32_t killer, const KillTags& tags, Vec3 at) {
     Client* client = find(killer);
     if (client == nullptr || quest_book_ == nullptr || client->quests.empty()) return;
-    apply_quests(*client, quest_book_->on_kill(client->quests, tags, at, [this] { return random_unit(); },
+    apply_quests(*client, quest_book_->on_kill(client->quests, tags, at,
                                                [&](std::string_view item) {
                                                    return held_count(*client, std::string(item));
                                                }));
@@ -1003,7 +1003,8 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
         info.targets = quest_book_->target_names(prey);
         if (step.where) {
             info.area_radius = float(step.radius);
-        } else if (const auto nearest = quest_book_->nearest_of(prey, client.state.position)) {
+        } else if (const auto nearest = quest_book_->nearest_of(
+                       prey, client.state.position, std::max(1, QuestBook::clear_need(def, current)))) {
             info.has_waypoint = true;
             info.waypoint = *nearest;
         }

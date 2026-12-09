@@ -483,7 +483,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
         }
     }
     if (hub.spawns) {
-        hub.quests.fit_lairs(*hub.spawns);  // the hub's own (untagged) quests; Hub fits its planet's
+        hub.quests.fit_spawns(*hub.spawns, &hub.spawns_grown);  // the hub's own (untagged) quests; Hub fits its planet's
     }
     if (const auto loot = main->get("LootTables")) {
         hub.loot_tables.load(path.parent_path() / *loot);
@@ -679,7 +679,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         config_.quests.set_standing_names(std::move(names));
     }
     if (config_.spawns && !config_.planet.empty()) {
-        config_.quests.fit_lairs(*config_.spawns);
+        config_.quests.fit_spawns(*config_.spawns);
     }
     if (config_.spawns) {
         const Vec3 origin = config_.spawn ? *config_.spawn
