@@ -150,6 +150,7 @@ static func _hang_lamp_light(lamp: Node3D, box: AABB) -> void:
 	light.set_meta("energy", LAMP_ENERGY)
 	light.light_energy = 0.0
 	light.shadow_enabled = false
+	light.light_cull_mask = Lighting.RoomLights.OUTDOOR_LIGHTS  # (not through walls onto people in rooms)
 	light.distance_fade_enabled = true
 	light.distance_fade_begin = 80.0
 	light.distance_fade_length = 25.0

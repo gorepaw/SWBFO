@@ -22,6 +22,7 @@ static func load_lit(path: String) -> Node3D:
 	var cells: Array = layout["cells"]
 	var rooms: Array[AABB] = []  # its interior cells' bounds, in its own space
 	var floors: Array[PackedVector3Array] = []  # and their floors' triangles
+	var room_lights: Array = []  # and their cells' lights (RoomLights lights who's in them)
 	for i in cells.size():
 		var cell: Dictionary = cells[i]
 		var mesh := building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
@@ -29,6 +30,7 @@ static func load_lit(path: String) -> Node3D:
 			apply_cell_lighting(mesh, cell)
 			rooms.append(_in_building(building, mesh) * mesh.get_aabb())
 			floors.append(_floor_of(building, cell["name"]))
+			room_lights.append(cell["lights"])
 		elif mesh != null:
 			building.set_meta(EXTERIOR, building.get_path_to(mesh))
 		for suffix in ["_floor", "_walls"]:
@@ -39,6 +41,7 @@ static func load_lit(path: String) -> Node3D:
 	if not rooms.is_empty() and building.has_meta(EXTERIOR):
 		building.set_meta(ROOMS, rooms)
 		building.set_meta(FLOORS, floors)
+		building.set_meta(ROOM_LIGHTS, room_lights)
 		var all := rooms[0]
 		for room in rooms:
 			all = all.merge(room)
@@ -50,6 +53,7 @@ const EXTERIOR := "swg_exterior"  # a building's outside cell's mesh (r0's), a N
 const ROOMS := "swg_rooms"        # its interior cells' bounds
 const ROOMS_REACH := "swg_rooms_reach"  # m from its origin that all of them lie within
 const FLOORS := "swg_floors"      # its interior cells' floors (triangles, in its space)
+const ROOM_LIGHTS := "swg_room_lights"  # its interior cells' lights (the sidecar's), as ROOMS
 
 
 # A cell's floor (its <cell>_floor collision mesh: Galaxies' own, which says
@@ -101,22 +105,7 @@ static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> bool:
 	for building in buildings:
 		if not is_instance_valid(building):
 			continue
-		var inside := false
-		var reach := float(building.get_meta(ROOMS_REACH, 1e9))
-		if building.global_position.distance_squared_to(camera) <= reach * reach:
-			# In a room: in its bounds and over its floor (its bounds alone
-			# reach out past its walls: over the street by the cloning
-			# centre, its shell was hidden from outside).
-			var local := building.global_transform.affine_inverse() * camera
-			var rooms: Array = building.get_meta(ROOMS)
-			var floors: Array = building.get_meta(FLOORS, [])
-			for i in rooms.size():
-				if not (rooms[i] as AABB).grow(0.25).has_point(local):
-					continue
-				if i >= floors.size() or (floors[i] as PackedVector3Array).is_empty() \
-						or _over_floor(floors[i], local):
-					inside = true
-					break
+		var inside := room_at(building, camera) >= 0
 		var exterior := building.get_node_or_null(building.get_meta(EXTERIOR)) as Node3D
 		if inside and exterior is MeshInstance3D and not building.has_meta(SPLIT):
 			_split_exterior(building, exterior as MeshInstance3D)
@@ -127,6 +116,26 @@ static func update_exteriors(buildings: Array[Node3D], camera: Vector3) -> bool:
 
 
 const SPLIT := "swg_exterior_split"  # its outside's shell and surroundings are apart
+
+
+# Which of a building's rooms (its ROOMS' index) `at` (global) is in, or -1:
+# in its bounds and over its floor (its bounds alone reach out past its
+# walls: over the street by the cloning centre, its shell was hidden from
+# outside).
+static func room_at(building: Node3D, at: Vector3) -> int:
+	var reach := float(building.get_meta(ROOMS_REACH, 1e9))
+	if building.global_position.distance_squared_to(at) > reach * reach:
+		return -1
+	var local := building.global_transform.affine_inverse() * at
+	var rooms: Array = building.get_meta(ROOMS, [])
+	var floors: Array = building.get_meta(FLOORS, [])
+	for i in rooms.size():
+		if not (rooms[i] as AABB).grow(0.25).has_point(local):
+			continue
+		if i >= floors.size() or (floors[i] as PackedVector3Array).is_empty() \
+				or _over_floor(floors[i], local):
+			return i
+	return -1
 
 
 # The outside's triangles round a room (their middle within 1 m of one) stay

@@ -25,6 +25,8 @@
 # their own time of day: their light is baked.
 extends RefCounted
 
+const RoomLights = preload("res://rendering/room_lights.gd")
+
 enum { LOW, MEDIUM, HIGH }
 enum Kind { SWG, BF2, MENU }
 
@@ -262,6 +264,7 @@ static func _held_hour() -> float:
 static func _register(environment: Environment, sun: DirectionalLight3D, kind: Kind) -> void:
 	_environment = environment
 	_sun = sun
+	sun.light_cull_mask = RoomLights.OUTDOOR_LIGHTS  # (people in a room have its lights)
 	_kind = kind
 	_weather = {}
 	_strength = 1.0
@@ -483,6 +486,7 @@ static func _light(name: String, color: Color, energy: float) -> DirectionalLigh
 	light.light_energy = energy
 	light.shadow_enabled = false
 	light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	light.light_cull_mask = RoomLights.OUTDOOR_LIGHTS
 	return light
 
 

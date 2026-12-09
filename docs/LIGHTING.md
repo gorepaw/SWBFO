@@ -22,7 +22,8 @@ chosen by the user on comparison screenshots (see Phase 3).
   no light.
 - **Interiors**: `swg_cell.gdshader` is unshaded and lights each cell with its
   own Galaxies lights, worked out in sRGB as the original did. Characters
-  inside are lit by Godot lights taken from the building export.
+  inside were lit by the sun and sky (only `walk_building.gd` gave them the
+  cells' lights).
 - **Battlefront II maps**: the terrain is unshaded, with the map's baked light
   map (Endor's sunlit variant adds Godot's sun). Fog comes from the map's
   FogRange or near-scene range, and the sky is a dome of unshaded meshes. Only
@@ -135,6 +136,19 @@ doesn't respond to the sun at all.
 - **Interiors**: in a building's room (`SwgBuilding.update_exteriors` now
   reports it), the weather's fog, haze, mist and particles go, and its
   sound drops to a muffled level. The rooms keep their own lights.
+- **People in rooms** (`room_lights.gd`): anyone standing in a room (us,
+  players, NPCs, creatures, and what they carry) is lit by that room's
+  Galaxies lights, as its walls are, not by the sun and sky. Before this
+  they were lit by the roof-shadowed sun and the sky's ambient and stood
+  near black in bright rooms. Each one is moved onto one of 8 room layers
+  (render layers 13-20), which the sun, moon, second sun and street lamps
+  skip. The room's lights are made on that layer only: its ambient as a
+  reflection probe's ambient color, each parallel light as a spot from 60 m
+  off, and each point light as an omni fitted to Galaxies' falloff. They
+  are scaled up so a body comes out about as bright as Galaxies' sRGB sum
+  had it. One room per layer, so one room's lights never reach into the
+  next room. The 8 occupied rooms nearest the camera are lit this way;
+  people in any others are lit as if outdoors.
 
 ## Phase 4: day and night (implemented, looks only)
 

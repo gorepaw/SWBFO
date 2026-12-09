@@ -17,6 +17,7 @@ const SURRENDERED_POSE := 3
 const CREATURE_SPECIAL_CLIPS := {4: "special_1", 5: "special_2", 6: "ranged"}
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
+const RoomLights = preload("res://rendering/room_lights.gd")  # who's in a room lit by its lights
 const ChatPanel = preload("res://ui/chat_panel.gd")
 const ChatBubbles = preload("res://ui/chat_bubbles.gd")
 const Bf2Map = preload("res://rendering/bf2_map.gd")
@@ -213,6 +214,9 @@ var _near_doors: Array[Node3D] = []
 var _near_rooms: Array[Node3D] = []
 var _near_wait := 0.0
 var _indoors := false  # the camera in one of their rooms (no weather in its air)
+const ROOM_REFRESH := 0.1  # s between looks at who's in which room (RoomLights)
+var _room_lights := RoomLights.new()
+var _room_wait := 0.0
 var _people := {}
 var _people_colors := {}
 var _shot_delay := 0
@@ -590,6 +594,10 @@ func step_frame(delta: float) -> void:
 			SwgCity.update_doors(_near_doors, people, delta)
 		_indoors = not _near_rooms.is_empty() \
 				and SwgBuilding.update_exteriors(_near_rooms, _camera.global_position)
+		_room_wait -= delta
+		if _room_wait <= 0.0:
+			_room_wait = ROOM_REFRESH
+			_room_lights.update(_near_rooms, _room_models(), _camera.global_position)
 
 	_battle_ui.hub_markers = _hub_ui.radar_markers(_client) if _hub_ui != null else []
 	_battle_ui.hub_ui_ref = _hub_ui
@@ -2802,6 +2810,18 @@ func _pick_near(at: Vector3) -> void:
 	_near_rooms = rooms
 
 
+# Who's drawn that could stand in a room: us and everyone near (RoomLights).
+func _room_models() -> Array[Node3D]:
+	var out: Array[Node3D] = []
+	var characters: Array = _remotes.values()
+	characters.append(_own)
+	for character: Dictionary in characters:
+		var model: Variant = character.get("model")
+		if is_instance_valid(model) and model is Node3D:
+			out.append(model as Node3D)
+	return out
+
+
 # A planet's sky and haze where it isn't Tatooine's: hubs/<bake name>_look.ini
 # ([look]: the sky shader's colors, zenith_color, mid_sky_color,
 # horizon_color, ground_color, sun_a_color and sun_b_color, black for a
@@ -2888,6 +2908,7 @@ func _build_world(bake: String) -> bool:
 	_near_doors = []
 	_near_rooms = []
 	_near_wait = 0.0
+	_room_lights.clear()
 	if _battle_ui != null:  # (the first world's are passed on when it's made)
 		_battle_ui.set_structures(_world.get_meta(SwgCity.FOOTPRINTS, []))
 
