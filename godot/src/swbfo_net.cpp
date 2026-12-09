@@ -1219,15 +1219,17 @@ godot::Array SwbfoClient::get_known_resources() const {
 int64_t SwbfoClient::get_resources_version() const { return client() ? int64_t(client()->resources_version()) : 0; }
 
 godot::Dictionary SwbfoClient::scan_terrain(const godot::String& category, double x, double z, double radius,
-                                            int64_t grid_n) const {
+                                            int64_t grid_n, const godot::String& resource_id) const {
     const auto cat = core::resource_category_from_name(to_std(category));
     if (!client() || !cat) return {};
-    // What a hand extraction takes (GameServer::resource_here): never a
-    // generator's (solar, wind, geothermal), else the scanner read one and
-    // [E] gave another.
+    // Pinned: that one only (a generator's too: read to find its spot, never
+    // taken by hand). Else what a hand extraction takes (GameServer::
+    // resource_here): never a generator's (solar, wind, geothermal), else the
+    // scanner read one and [E] gave another.
+    const std::string pinned = to_std(resource_id);
     std::vector<const core::ResourceDef*> candidates;
     for (const core::ResourceDef& r : client()->planet_resources()) {
-        if (!r.generator) candidates.push_back(&r);
+        if (pinned.empty() ? !r.generator : r.id == pinned) candidates.push_back(&r);
     }
     return scan_to_dict(core::scan_resources(candidates, *cat, x, z, radius, int(grid_n)));
 }
@@ -2010,10 +2012,10 @@ godot::Array SwbfoClient::get_presets() const {
     return out;
 }
 
-void SwbfoClient::gather_extract(const godot::String& category_name) {
+void SwbfoClient::gather_extract(const godot::String& category_name, const godot::String& resource_id) {
     if (client()) {
         const auto cat = core::resource_category_from_name(to_std(category_name));
-        if (cat) client()->gather_extract(*cat);
+        if (cat) client()->gather_extract(*cat, to_std(resource_id));
     }
 }
 
@@ -3245,8 +3247,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_planet_resources"), &SwbfoClient::get_planet_resources);
     ClassDB::bind_method(D_METHOD("get_known_resources"), &SwbfoClient::get_known_resources);
     ClassDB::bind_method(D_METHOD("get_resources_version"), &SwbfoClient::get_resources_version);
-    ClassDB::bind_method(D_METHOD("scan_terrain", "category", "x", "z", "radius", "grid_n"), &SwbfoClient::scan_terrain,
-                         DEFVAL(60.0), DEFVAL(17));
+    ClassDB::bind_method(D_METHOD("scan_terrain", "category", "x", "z", "radius", "grid_n", "resource_id"),
+                         &SwbfoClient::scan_terrain, DEFVAL(60.0), DEFVAL(17), DEFVAL(godot::String()));
     ClassDB::bind_method(D_METHOD("no_extract_grid", "min_x", "min_z", "step", "n"), &SwbfoClient::no_extract_grid);
     ClassDB::bind_method(D_METHOD("get_decor_revision"), &SwbfoClient::get_decor_revision);
     ClassDB::bind_method(D_METHOD("decor_point", "structure", "at"), &SwbfoClient::decor_point);
@@ -3276,7 +3278,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_materials"), &SwbfoClient::get_materials);
     ClassDB::bind_method(D_METHOD("get_blueprints"), &SwbfoClient::get_blueprints);
     ClassDB::bind_method(D_METHOD("get_presets"), &SwbfoClient::get_presets);
-    ClassDB::bind_method(D_METHOD("gather_extract", "category_name"), &SwbfoClient::gather_extract);
+    ClassDB::bind_method(D_METHOD("gather_extract", "category_name", "resource_id"), &SwbfoClient::gather_extract,
+                         DEFVAL(godot::String()));
     ClassDB::bind_method(D_METHOD("harvest_corpse", "corpse_entity"), &SwbfoClient::harvest_corpse);
     ClassDB::bind_method(D_METHOD("salvage_item", "item_id"), &SwbfoClient::salvage_item);
     ClassDB::bind_method(D_METHOD("craft_item", "schematic_id", "resource_ids", "enhancement_ids", "exp_quality_pct", "batch_count", "mark"),

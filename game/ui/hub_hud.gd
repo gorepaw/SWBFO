@@ -348,14 +348,19 @@ func _paint_scanner() -> void:
 	var res_name := str(scanner.get("resource_name", ""))
 	if res_name == "":
 		res_name = "Scanning..."
+	var pinned := str(scanner.get("pinned_id", "")) != ""
+	if pinned:
+		res_name = "PINNED: " + res_name
+	var keys: Dictionary = scanner.get("keys", {})
+	var tail := "[%s] Pin  [Wheel] Mode  [%s] Off" % [str(keys.get("pin", "R")), str(keys.get("off", "G"))]
 	var longest: float = art.text_width("gamefont_tiny", res_name, u)
 	for r in scanner.get("spawns", []):
-		longest = maxf(longest, art.text_width("gamefont_tiny", str((r as Dictionary).get("name", "")), u))
+		longest = maxf(longest, art.text_width("gamefont_tiny", "PINNED: " + str((r as Dictionary).get("name", "")), u))
 	var head_w: float = art.text_width("gamefont_tiny", "SCANNER [%s]  " % mode_str, u) + longest \
 			+ art.text_width("gamefont_tiny", "100%  |  Peak 99999 m", u) + 24 * u
 	var hint_w := 0.0
-	for h in [str(scanner.get("hint", "")), "Too near buildings to extract  [Wheel] Mode  [G] Off",
-			"Ground worked out: move 999 m  [Wheel] Mode  [G] Off"]:
+	for h in [str(scanner.get("hint", "")), "Too near buildings to extract  " + tail,
+			"Ground worked out: move 999 m  " + tail, "Generators harvest it  " + tail]:
 		hint_w = maxf(hint_w, art.text_width("gamefont_tiny", h, u))
 	var box_w := minf(maxf(380 * u, maxf(head_w, hint_w) + 24 * u), size.x - 40 * u)
 	var bottom := size.y - 104 * u
@@ -374,7 +379,11 @@ func _paint_scanner() -> void:
 	draw_rect(bar_bg, Color(0.12, 0.16, 0.2, 0.85))
 	var bar_col := Color(0.25, 0.92, 0.55) if conc >= 0.6 else (ACCENT if conc >= 0.3 else Color(0.85, 0.45, 0.25))
 	draw_rect(Rect2(bar_bg.position, Vector2(bar_bg.size.x * conc, bar_bg.size.y)), bar_col)
-	var hint := str(scanner.get("hint", "[E] Extract  [Wheel] Mode  [G] Off"))
+	var hint := str(scanner.get("hint", "[E] Extract  " + tail))
+	var pinned_generator := false
+	for r in scanner.get("spawns", []):
+		if pinned and str((r as Dictionary).get("id", "")) == str(scanner.get("pinned_id", "")):
+			pinned_generator = bool((r as Dictionary).get("generator", false))
 	var extracting := float(scanner.get("extract_progress", -1.0))
 	if extracting >= 0.0:
 		hint = "Extracting... hold still  %d%%" % roundi(extracting * 100.0)
@@ -382,12 +391,14 @@ func _paint_scanner() -> void:
 		var track := Rect2(Vector2(box.position.x + 12 * u, box.position.y + 60 * u), Vector2(box.size.x - 24 * u, 4 * u))
 		draw_rect(track, Color(0.12, 0.16, 0.2, 0.85))
 		draw_rect(Rect2(track.position, Vector2(track.size.x * extracting, track.size.y)), ACCENT)
+	elif pinned_generator:
+		hint = "Generators harvest it  " + tail
 	elif bool(scanner.get("near_buildings", false)):
-		hint = "Too near buildings to extract  [Wheel] Mode  [G] Off"
+		hint = "Too near buildings to extract  " + tail
 	elif int(scanner.get("worked_out_m", 0)) > 0:
-		hint = "Ground worked out: move %d m  [Wheel] Mode  [G] Off" % int(scanner.get("worked_out_m", 0))
+		hint = "Ground worked out: move %d m  " % int(scanner.get("worked_out_m", 0)) + tail
 	elif cd > 0.05:
-		hint = "[E] Extract  [Wheel] Mode  [G] Off"
+		hint = "[E] Extract  " + tail
 	text("gamefont_tiny", hint, Vector2(box.get_center().x, box.position.y + 42 * u), "Center", DIM)
 
 
@@ -403,7 +414,7 @@ func _paint_spawns(bottom: float) -> float:
 	var row_w := 0.0
 	for i in shown:
 		var r: Dictionary = spawns[i]
-		var label := str(r.get("name", "")) + ("  generators only" if bool(r.get("generator", false)) else "")
+		var label := "> " + str(r.get("name", "")) + ("  generators only" if bool(r.get("generator", false)) else "")
 		row_w = maxf(row_w, art.text_width("gamefont_tiny", label, u))
 	row_w += art.text_width("gamefont_tiny", "Q1000 C1000 T1000 M1000 P1000   99d left", u) + 20 * u
 	var list_w := minf(maxf(520 * u, row_w + 24 * u), size.x - 40 * u)
@@ -427,7 +438,11 @@ func _paint_spawns(bottom: float) -> float:
 		var generator := bool(r.get("generator", false))
 		if generator:
 			label += "  generators only"
-		text("gamefont_tiny", label, Vector2(list.position.x + 12 * u, y), "Left", DIM if generator else TEXT)
+		var is_pinned := str(r.get("id", "")) != "" and str(r.get("id", "")) == str(scanner.get("pinned_id", ""))
+		if is_pinned:
+			label = "> " + label
+		text("gamefont_tiny", label, Vector2(list.position.x + 12 * u, y), "Left",
+				ACCENT if is_pinned else (DIM if generator else TEXT))
 		text("gamefont_tiny", "Q%d C%d T%d M%d P%d   %s" % [int(st.get("quality", 0)), int(st.get("conductivity", 0)),
 				int(st.get("toughness", 0)), int(st.get("malleability", 0)), int(st.get("purity", 0)), when],
 				Vector2(list.end.x - 12 * u, y), "Right", DIM)

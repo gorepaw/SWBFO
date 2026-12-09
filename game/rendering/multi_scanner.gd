@@ -32,6 +32,10 @@ var _rescan_timer := 0.0
 var _last_pos := Vector3(1e9, 0, 1e9)
 var _last_mode := ""
 var _spawns: Array = []  # the mode's (spawns_of), at the last scan
+# The resource pinned in each mode (its id): the scanner reads that one, its
+# peak is that one's nearest, and [E] takes it. None: the best of the mode
+# where you stand. A generator's can be pinned to find a spot for one.
+var pinned := {}
 # The ground the last extraction worked out (the server's player status):
 # where, and how far from there the next must be for this mode (0: none).
 var _site := Vector2.ZERO
@@ -80,6 +84,28 @@ func cycle(step: int) -> void:
 	_rescan_timer = 0.0
 
 
+# The mode's pinned resource's id ("": none, the best here).
+func pinned_id() -> String:
+	return str(pinned.get(current_mode(), ""))
+
+
+# Pins the mode's next resource (spawns_of's order, as the list shows them),
+# past the last back to none. Returns the one pinned ({}: none).
+func cycle_pin(client: Object) -> Dictionary:
+	var spawns := spawns_of(client, current_mode())
+	var at := -1
+	for i in spawns.size():
+		if str((spawns[i] as Dictionary).get("id", "")) == pinned_id():
+			at = i
+	_rescan_timer = 0.0
+	if at + 1 >= spawns.size():
+		pinned.erase(current_mode())
+		return {}
+	var next: Dictionary = spawns[at + 1]
+	pinned[current_mode()] = str(next.get("id", ""))
+	return next
+
+
 # The planet's resources (docs/HOUSING.md, Part 3: its spawns, as the
 # server tells of them) scanned where you stand, and those of the mode listed
 # best first. (`_store`: no longer read; the planet's are the client's.)
@@ -97,13 +123,16 @@ func update_scanner(client: Object, _store: Object, player_pos: Vector3, delta: 
 		_rescan_timer = 0.35
 		_last_pos = player_pos
 		_last_mode = mode
-		last_scan = client.scan_terrain(mode, player_pos.x, player_pos.z, SCAN_RADIUS, GRID_N)
+		# (A pinned spawn that ended is let go.)
+		_spawns = spawns_of(client, mode)
+		if pinned_id() != "" and not _spawns.any(func(r: Dictionary) -> bool: return str(r.get("id", "")) == pinned_id()):
+			pinned.erase(mode)
+		last_scan = client.scan_terrain(mode, player_pos.x, player_pos.z, SCAN_RADIUS, GRID_N, pinned_id())
 		_blocked = PackedByteArray()
 		var step := float(last_scan.get("step", 0.0))
 		var gn := int(last_scan.get("grid_n", 0))
 		if step > 0.0 and gn > 1 and client.has_method("no_extract_grid"):
 			_blocked = client.no_extract_grid(player_pos.x - SCAN_RADIUS, player_pos.z - SCAN_RADIUS, step, gn)
-		_spawns = spawns_of(client, mode)
 		_rebuild_mesh(client, player_pos, last_scan, mode)
 	if last_scan.is_empty():
 		return {}
@@ -116,6 +145,7 @@ func update_scanner(client: Object, _store: Object, player_pos: Vector3, delta: 
 		"mode": mode,
 		"mode_label": current_mode_label(),
 		"resource_name": str(last_scan.get("resource_name", "")),
+		"pinned_id": pinned_id(),
 		"concentration": conc,
 		"concentration_pct": roundi(conc * 100.0),
 		"peak_distance": roundi(dist),

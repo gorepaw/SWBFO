@@ -48,6 +48,15 @@ std::pair<const ResourceDef*, double> GameServer::resource_here(ResourceCategory
     return best_resource_at(by_hand, category, at.x, at.z);
 }
 
+std::pair<const ResourceDef*, double> GameServer::resource_to_extract(ResourceCategory category,
+                                                                      const std::string& pinned, Vec3 at) const {
+    if (pinned.empty()) return resource_here(category, at);
+    for (const ResourceDef* r : planet_resources()) {
+        if (r->id == pinned && r->category == category) return {r, resource_concentration(*r, at.x, at.z)};
+    }
+    return {nullptr, 0.0};
+}
+
 void GameServer::refresh_resource_spawns() {
     spawns_ready_ = false;
     update_resource_spawns();

@@ -284,8 +284,10 @@ public:
     godot::Array get_planet_resources() const;
     godot::Array get_known_resources() const;
     int64_t get_resources_version() const;
+    // `resource_id`: the one pinned (generators' too, to find their spots);
+    // empty: the best of the kind that's extracted by hand.
     godot::Dictionary scan_terrain(const godot::String& category, double x, double z, double radius,
-                                   int64_t grid_n) const;
+                                   int64_t grid_n, const godot::String& resource_id = {}) const;
     // Where no resources can be extracted for buildings near (within
     // extract_structure_clearance, as the server judges it): for each of
     // n x n points, `step` apart from (min_x, min_z), row by row, 1 if so.
@@ -360,7 +362,7 @@ public:
     godot::Array get_materials() const;
     godot::PackedStringArray get_blueprints() const;  // `Blueprint = yes` schematics learned
     godot::Array get_presets() const;
-    void gather_extract(const godot::String& category_name);
+    void gather_extract(const godot::String& category_name, const godot::String& resource_id = {});
     void harvest_corpse(int64_t corpse_entity);
     void salvage_item(int64_t item_id);
     void craft_item(const godot::String& schematic_id, const godot::PackedStringArray& resource_ids,

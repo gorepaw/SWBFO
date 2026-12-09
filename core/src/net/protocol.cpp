@@ -1663,6 +1663,7 @@ struct Encoder {
         out.put(uint8_t(m.action));
         out.put(m.category);
         out.put(m.target_id);
+        out.put_string(m.resource_id);
     }
     void operator()(const ServiceRequest& m) {
         out.put(uint8_t(Type::service_request));
@@ -2995,7 +2996,8 @@ Message decode(std::span<const uint8_t> packet) {
         m.category = in.get<uint8_t>();
         if (m.category >= resource_category_count) throw PacketError("bad resource category");
         m.target_id = in.get<uint64_t>();
-        message = m;
+        m.resource_id = in.get_string();
+        message = std::move(m);
         break;
     }
     case Type::service_request: {

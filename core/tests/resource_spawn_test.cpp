@@ -398,6 +398,52 @@ void test_planet() {
     }
     CHECK(radioactive);
 
+    // Pinned on the scanner: that resource, not the best here; a generator's
+    // pinned (to find its spot) or a spawn that's gone is refused.
+    const auto amount = [&](const std::string& material) {
+        int64_t n = 0;
+        for (const MaterialStack& m : prospector.crafting().materials) {
+            if (m.resource_id == material) n += m.amount;
+        }
+        return n;
+    };
+    const auto step_on = [&] {
+        MoveState s = *server.state_of(prospector.entity_id());
+        s.position.x -= 30;
+        server.set_state(prospector.entity_id(), s);
+        run2(0.5);
+    };
+    const ResourceDef* other_mineral = nullptr;
+    const ResourceDef* generator = nullptr;
+    for (const ResourceDef* r : first) {
+        if (r->category == ResourceCategory::mineral && r->material() != mined && other_mineral == nullptr) other_mineral = r;
+        if (r->generator && generator == nullptr) generator = r;
+    }
+    CHECK(other_mineral != nullptr && generator != nullptr);
+    if (other_mineral != nullptr && generator != nullptr) {
+        step_on();
+        const int64_t before = amount(other_mineral->material());
+        prospector.gather_extract(ResourceCategory::mineral, other_mineral->id);
+        run2(config.extract_time + 1.5);
+        CHECK(amount(other_mineral->material()) > before);
+
+        step_on();
+        const int64_t gen_before = amount(generator->material());
+        const size_t stacks = prospector.crafting().materials.size();
+        prospector.gather_extract(ResourceCategory::energy, generator->id);
+        run2(config.extract_time + 1.5);
+        CHECK(amount(generator->material()) == gen_before);
+        CHECK(prospector.crafting().materials.size() == stacks);
+
+        int64_t total = 0;
+        for (const MaterialStack& m : prospector.crafting().materials) total += m.amount;
+        prospector.gather_extract(ResourceCategory::mineral, "res_gone");
+        run2(config.extract_time + 1.5);
+        int64_t after = 0;
+        for (const MaterialStack& m : prospector.crafting().materials) after += m.amount;
+        CHECK(after == total);
+    }
+
     // Weeks later: new spawns; what was mined is still known (its class's material), by the server and the client.
     clock += 30 * day;
     run2(12.0);

@@ -272,7 +272,8 @@ public:
     void specialist_request(const net::SpecialistRequest& request);
     const std::vector<net::Workbench>& workbenches() const { return workbenches_; }
     const net::CraftingSync& crafting() const { return crafting_; }
-    void gather_extract(ResourceCategory category);
+    // `resource_id`: the one pinned on the Multi-Scanner; empty: the best here.
+    void gather_extract(ResourceCategory category, const std::string& resource_id = {});
     // Resources (docs/HOUSING.md, Part 3): what's extracted on this planet
     // now, as the server last said (asked for every 10 s), and every
     // resource it's told us of (those our vault and presets name, asked for

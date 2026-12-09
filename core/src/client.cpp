@@ -326,9 +326,10 @@ void GameClient::abandon_quest(const std::string& id) {
     }
 }
 
-void GameClient::gather_extract(ResourceCategory category) {
+void GameClient::gather_extract(ResourceCategory category, const std::string& resource_id) {
     if (status_ == Status::connected) {
-        link_.send(config_.server, net::encode(net::GatherRequest{net::GatherRequest::extract_terrain, uint8_t(category), 0}));
+        link_.send(config_.server, net::encode(net::GatherRequest{net::GatherRequest::extract_terrain,
+                                                                  uint8_t(category), 0, resource_id}));
     }
 }
 

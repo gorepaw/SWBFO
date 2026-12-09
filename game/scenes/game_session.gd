@@ -878,6 +878,8 @@ func _input(event: InputEvent) -> void:
 			and _client.get_match().is_empty() and not _client.get_recruiters().is_empty():
 		if _hub_ui.toggle_scanner():
 			_zoom_step = 0  # (out in the hand instead of the weapon)
+	elif event.is_action_pressed("scanner_pin") and not event.is_echo() and _hub_ui != null and _hub_ui.is_scanner_active():
+		_hub_ui.pin_scanner(_client)
 	elif _hub_ui != null and _hub_ui.is_scanner_active() and event is InputEventMouseButton and event.pressed \
 			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		_hub_ui.cycle_scanner(-1 if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else 1)
@@ -1462,7 +1464,7 @@ func _controls() -> Dictionary:
 	var blocking := is_melee and (Input.is_action_pressed("block") or Input.is_action_pressed("grenade"))
 	return {"forward": forward, "right": right, "yaw": aim.x, "pitch": aim.y,
 			"sprint": Input.is_action_pressed("sprint"), "jump": Input.is_action_pressed("jump"),
-			"fire": Input.is_action_pressed("fire") and can_fire, "reload": Input.is_action_pressed("reload"),
+			"fire": Input.is_action_pressed("fire") and can_fire, "reload": Input.is_action_pressed("reload") and _scanner_code() == 0,
 			"secondary": false if blocking else Input.is_action_pressed("grenade"),
 			"crouch": Input.is_action_pressed("crouch"),
 			"use": Input.is_action_pressed("interact"),  # in or out of a vehicle (in the world, one's own)

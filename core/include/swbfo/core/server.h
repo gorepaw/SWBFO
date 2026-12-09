@@ -838,6 +838,7 @@ private:
         double extract_started = -1.0;  // when the extraction under way began; < 0: none
         Vec3 extract_from;              // where it began (you must stay there)
         ResourceCategory extract_category = ResourceCategory::mineral;
+        std::string extract_resource;   // the one pinned on their scanner; empty: the best here
         bool has_extracted = false;
         Vec3 last_extract_site;         // where the last one finished
         // What they did last that the characters near them see
@@ -1717,6 +1718,12 @@ private:
     // The richest of the planet's resources of `category` at `at` that's
     // extracted by hand (not a generator's), and its concentration.
     std::pair<const ResourceDef*, double> resource_here(ResourceCategory category, Vec3 at) const;
+    // What an extraction takes: the planet's resource `pinned` (of
+    // `category`, a generator's too: the caller refuses those) at its
+    // concentration at `at`, else (empty) resource_here's. Null: no such
+    // resource on the planet now (its spawn ended).
+    std::pair<const ResourceDef*, double> resource_to_extract(ResourceCategory category, const std::string& pinned,
+                                                              Vec3 at) const;
     // A structure's decor changed: its rev up, and sent to those near.
     void decor_changed(const PlacedStructure& structure);
     void send_decor_sync(Client& client, uint64_t structure);

@@ -962,12 +962,25 @@ func cycle_scanner(step: int) -> void:
 		_scanner.cycle(step)
 
 
+# The Pin Resource key: the scanner's mode's next resource pinned (or none).
+func pin_scanner(client: Object) -> void:
+	if _scanner == null or not _scanner.active or client == null:
+		return
+	var r: Dictionary = _scanner.cycle_pin(client)
+	if r.is_empty():
+		show_local_notice("Scanner: unpinned, reading the best %s here." % _scanner.current_mode_label().to_lower())
+	elif bool(r.get("generator", false)):
+		show_local_notice("Scanner pinned: %s (generators harvest it: find a spot for one)." % str(r.get("name", "")))
+	else:
+		show_local_notice("Scanner pinned: %s." % str(r.get("name", "")))
+
+
 func extract_scanner(client: Object) -> bool:
 	if _scanner == null or not _scanner.active or client == null or not client.is_spawned():
 		return false
 	if _scanner.extract_cooldown > 0.0:
 		return false
-	client.gather_extract(_scanner.current_mode())
+	client.gather_extract(_scanner.current_mode(), _scanner.pinned_id())
 	_scanner.extract_cooldown = 0.4  # (the server takes its own time: it is a few seconds, standing still)
 	return true
 
@@ -2930,6 +2943,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 			var scan: Dictionary = _scanner.update_scanner(client, _crafting_store, client.get_presented()["position"], delta, status)
 			if not scan.is_empty():
 				scan["extract_progress"] = float(status.get("extract_progress", -1.0))
+				scan["keys"] = {"pin": _key_name("scanner_pin"), "off": _key_name("scanner")}
 			_hub_hud.scanner = scan
 		else:
 			if _scanner.active:

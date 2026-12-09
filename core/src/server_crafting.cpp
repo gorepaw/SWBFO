@@ -282,16 +282,23 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
                 return;
             }
         }
-        const auto [res, conc] = resource_here(cat, client.state.position);
+        const auto [res, conc] = resource_to_extract(cat, req.resource_id, client.state.position);
         if (res == nullptr) {
-            notify(client.entity, cat == ResourceCategory::energy
+            notify(client.entity, !req.resource_id.empty() ? "That resource is gone from the planet: pin another."
+                                  : cat == ResourceCategory::energy
                                       ? "No energy here you can extract by hand: generators harvest it."
                                       : "No matching resource signature nearby.");
+            return;
+        }
+        // (Pinned to find a generator's spot: read, never taken by hand.)
+        if (res->generator) {
+            notify(client.entity, std::format("{} can't be extracted by hand: generators harvest it.", res->name));
             return;
         }
         client.extract_started = now;
         client.extract_from = client.state.position;
         client.extract_category = cat;
+        client.extract_resource = req.resource_id;
         show_action(client, cat == ResourceCategory::flora ? std::string("forage")
                                                            : "survey_" + std::string(resource_category_name(cat)),
                     0, client.state.position);
@@ -474,12 +481,14 @@ void GameServer::salvage_treasure(Client& client) {
     notify(client.entity, std::format("Treasure in the trash: a {}", found.display_name));
 }
 
-// What you got from the ground where you stood still: the best of its kind there.
+// What you got from the ground where you stood still: the resource pinned on
+// your scanner, else the best of its kind there.
 void GameServer::finish_extraction(Client& client, ResourceCategory cat) {
     client.extract_started = -1.0;
-    const auto [res, conc] = resource_here(cat, client.state.position);
-    if (res == nullptr) {
-        notify(client.entity, "No matching resource signature nearby.");
+    const auto [res, conc] = resource_to_extract(cat, client.extract_resource, client.state.position);
+    if (res == nullptr || res->generator) {
+        notify(client.entity, client.extract_resource.empty() ? "No matching resource signature nearby."
+                                                              : "That resource is gone from the planet: pin another.");
         return;
     }
     client.has_extracted = true;
