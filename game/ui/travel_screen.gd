@@ -30,8 +30,15 @@ func open_travel(p_here: String, destinations: Array, p_credits: int) -> void:
 	for d: Dictionary in destinations:
 		if str(d.get("name", "")) == here:
 			from = d.get("position", Vector3.ZERO)
+			break
+	# A starport with several travel terminals (Mos Eisley's concourse has
+	# three, all named alike) is one destination: the server lands you at the
+	# first of that name (server_services.cpp travel), so the first is listed.
+	var listed := {}
 	for d: Dictionary in destinations:
-		if str(d.get("name", "")) != here:
+		var point := str(d.get("name", ""))
+		if point != here and not listed.has(point):
+			listed[point] = true
 			var entry := d.duplicate()
 			var at: Vector3 = d.get("position", Vector3.ZERO)
 			entry["distance"] = Vector2(at.x - from.x, at.z - from.z).length()
