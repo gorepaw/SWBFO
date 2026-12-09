@@ -2200,8 +2200,9 @@ int cmd_export_flora(const std::vector<std::string>& args) {
     const double origin_x = number("origin_x"), origin_z = number("origin_z");
     constexpr double flora_clearance = 4.0;
     size_t cleared = 0;
+    std::shared_ptr<const swbfo::core::World> world;
     if (std::filesystem::exists(swbfo::core::map_collision_path(prefix))) {
-        const auto world = swbfo::core::load_world(prefix);
+        world = swbfo::core::load_world(prefix);
         const int step = 8;  // samples a coarse cell
         const double coarse_reach = step * spacing * 0.75 + flora_clearance;
         for (int r0 = 0; r0 < samples; r0 += step) {
@@ -2431,6 +2432,7 @@ int cmd_export_flora(const std::vector<std::string>& args) {
             h ^= h >> 31;
             return double(h >> 11) / double(1ull << 53);
         };
+        size_t trees_cleared = 0;
         const int64_t tx0 = int64_t(std::ceil(origin_x / tile)), tx1 = int64_t(std::floor((origin_x + extent) / tile)) - 1;
         const int64_t tz0 = int64_t(std::ceil(origin_z / tile)), tz1 = int64_t(std::floor((origin_z + extent) / tile)) - 1;
         for (int64_t tz = tz0; tz <= tz1; ++tz) {
@@ -2455,6 +2457,13 @@ int cmd_export_flora(const std::vector<std::string>& args) {
                 }
                 const double x = cx + (roll(tx, tz, 2) - 0.5) * tile * 0.9;
                 const double z = cz + (roll(tx, tz, 3) - 0.5) * tile * 0.9;
+                // A tile's sample may be clear of a building while its tree,
+                // grown anywhere in the tile, stands in it (Naboo's pirate
+                // bunker had one over the ramp down to its rooms).
+                if (world && world->near_structure({-x, 0, z}, flora_clearance)) {
+                    ++trees_cleared;
+                    continue;
+                }
                 const double scale = pick->min_scale + (pick->max_scale - pick->min_scale) * roll(tx, tz, 4);
                 const int i = int(std::floor(x / trunks.cell)) - trunks.cell_x0;
                 const int j = int(std::floor(z / trunks.cell)) - trunks.cell_z0;
@@ -2473,9 +2482,9 @@ int cmd_export_flora(const std::vector<std::string>& args) {
             trunks.offsets.push_back(uint32_t(trunks.instances.size()));
         }
         swbfo::core::save_flora_trunks(swbfo::core::flora_trunks_path(prefix), trunks);
-        std::cerr << std::format("  {} trees and rocks ({} models, {} with a trunk), {} samples cleared near "
-                                 "buildings -> {}\n",
-                                 trunks.instances.size(), trunks.models.size(), solid_models, cleared,
+        std::cerr << std::format("  {} trees and rocks ({} models, {} with a trunk), {} samples and {} trees "
+                                 "cleared near buildings -> {}\n",
+                                 trunks.instances.size(), trunks.models.size(), solid_models, cleared, trees_cleared,
                                  swbfo::core::flora_trunks_path(prefix).string());
         for (const auto& m : trunks.models) {
             std::cerr << std::format("    {:44} trunk {:.2f} m, {:.1f} m high\n", m.name, m.radius, m.height);

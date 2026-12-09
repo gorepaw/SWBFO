@@ -32,11 +32,12 @@
 // walked to from somewhere about 40 m round it, so nothing waits inside rock,
 // a solid model, up a cliff or under a lake. Reported: WATER, NO GROUND
 // (nothing walkable within its reach), SHUT IN (walkable, but nothing round
-// it leads there; lifts within 300 m are ridden). In a placed building's
-// rooms that's worth a look, not proof: a room behind its doors reads as
-// shut in.
+// it leads there, nor any spot within 250 m that was walked to; lifts
+// within 300 m are ridden). In a placed building's rooms that's worth a
+// look, not proof: a room behind its doors reads as shut in.
 // Exit code 0 if everything is reachable, 1 if not, 2 on bad arguments.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <format>
@@ -267,8 +268,11 @@ int main(int argc, char** argv) {
             const auto walk_in = [&](core::Vec3 target, const auto& there) {
                 int tried = 0;
                 std::vector<core::Vec3> starts;
-                for (const double ring : {40.0, 60.0, 25.0}) {
-                    for (int k = 0; k < 12 && tried < 6; ++k) {
+                // Then 90 m out, with as many tries again: over a building's
+                // deep rooms (Stonewell Labs' critter cell, 47 m under its
+                // hill) what's nearer is the hill.
+                for (const double ring : {40.0, 60.0, 25.0, 90.0}) {
+                    for (int k = 0; k < 12 && tried < (ring > 60.0 ? 12 : 6); ++k) {
                         const double a = k * std::numbers::pi / 6;
                         const core::Vec3 from =
                             on_ground(*world, {target.x + std::cos(a) * ring, 0.0, target.z + std::sin(a) * ring});
@@ -327,7 +331,33 @@ int main(int argc, char** argv) {
                 // Out in the country: stood on, and walked to from round it.
                 const std::string slug = core::normalize_planet(hub.planet.empty() ? planet.name : hub.planet);
                 int checked = 0;
-                const auto check_spot = [&](const std::string& what, core::Vec3 at, bool has_height, double spot_reach) {
+                // Spots walked to, and those not (yet): one walked to from a
+                // spot that was is reached too (a cave's far chamber, from
+                // its near one: round it is only the mountain over it).
+                struct Unwalked {
+                    std::string line;
+                    core::Vec3 at, feet, target;
+                    bool has_height, used;
+                    double spot_reach;
+                };
+                // Where a way there may end: within the spot's reach (a use
+                // step's radius, a camp's or lair's spread), on its floor if
+                // it has a height; a used object with a height, as the
+                // server allows, from 10 m under that height to 3 m over it
+                // (Corellia's ryll crates, at Galaxies' heights, were 11 m
+                // under our bunker's floors).
+                const auto ends_at = [](const std::vector<core::Vec3>& path, core::Vec3 at, core::Vec3 feet,
+                                        core::Vec3 target, bool has_height, bool used, double spot_reach) {
+                    if (path.empty()) return false;
+                    const core::Vec3 end = path.back();
+                    return std::hypot(end.x - feet.x, end.z - feet.z) <= std::max(spot_reach, 1.5) &&
+                           (!has_height || std::abs(end.y - target.y) <= 2.5) &&
+                           (!has_height || !used || (end.y <= at.y + 3.0 && end.y >= at.y - 10.0));
+                };
+                std::vector<core::Vec3> walked_to;
+                std::vector<Unwalked> unwalked;
+                const auto check_spot = [&](const std::string& what, core::Vec3 at, bool has_height, double spot_reach,
+                                            bool used) {
                     ++checked;
                     core::Vec3 feet = has_height ? at : core::Vec3{at.x, 0, at.z};
                     feet = on_ground(*world, feet);
@@ -360,16 +390,19 @@ int main(int argc, char** argv) {
                             return;
                         }
                     }
-                    // Walked to from round it: to within its reach (a use
-                    // step's radius, a camp's or lair's spread), on its floor
-                    // if it has a height.
+                    // Walked to from round it.
                     const auto [tried, in] = walk_in(target, [&](const std::vector<core::Vec3>& path) {
-                        return !path.empty() &&
-                               std::hypot(path.back().x - feet.x, path.back().z - feet.z) <= std::max(spot_reach, 1.5) &&
-                               (!has_height || std::abs(path.back().y - target.y) <= 2.5);
+                        return ends_at(path, at, feet, target, has_height, used, spot_reach);
                     });
-                    if (in) return;
-                    say(tried == 0 ? "NO WAY IN (nothing walkable round it)" : "SHUT IN");
+                    if (in) {
+                        walked_to.push_back(target);
+                        return;
+                    }
+                    unwalked.push_back(
+                        {std::format("  {} {} at {:.0f} {:.0f}{}",
+                                     tried == 0 ? "NO WAY IN (nothing walkable round it)" : "SHUT IN", what, -at.x,
+                                     at.z, has_height ? std::format(" (height {:.1f})", at.y) : ""),
+                         at, feet, target, has_height, used, spot_reach});
                 };
                 for (const core::QuestDef& def : hub.quests.quests()) {
                     for (size_t s = 0; s < def.steps.size(); ++s) {
@@ -380,22 +413,57 @@ int main(int argc, char** argv) {
                         if (step.kind == core::QuestStepKind::use) {
                             for (size_t i = 0; i < step.spots.size(); ++i) {
                                 check_spot(std::format("{} ({})", where, core::QuestBook::object_name(step, int(i))),
-                                           step.spots[i], step.spot_heights, std::max(step.radius, 2.0));
+                                           step.spots[i], step.spot_heights, std::max(step.radius, 2.0), true);
                             }
                         } else if (step.kind == core::QuestStepKind::go_to && step.where) {
-                            check_spot(where + " (go to)", *step.where, false, std::min(step.radius, 20.0));
+                            check_spot(where + " (go to)", *step.where, false, std::min(step.radius, 20.0), false);
                         }
                     }
                 }
                 if (hub.spawns) {
                     for (const core::CampSpawn& camp : hub.spawns->camps) {
                         const core::Vec3 at{camp.position.x, camp.height.value_or(0.0), camp.position.z};
-                        check_spot("camp " + camp.name, at, camp.height.has_value(), std::min(camp.radius, 15.0));
+                        check_spot("camp " + camp.name, at, camp.height.has_value(), std::min(camp.radius, 15.0),
+                                   false);
                     }
                     for (const core::LairSpawn& lair : hub.spawns->lairs) {
                         const core::Vec3 at{lair.position.x, lair.height.value_or(0.0), lair.position.z};
-                        check_spot("lair of " + lair.type_id, at, lair.height.has_value(), std::min(lair.radius, 15.0));
+                        check_spot("lair of " + lair.type_id, at, lair.height.has_value(),
+                                   std::min(lair.radius, 15.0), false);
                     }
+                }
+                // Then from the spots walked to, the nearest few within 250 m,
+                // until no more are reached.
+                for (bool more = true; more;) {
+                    more = false;
+                    for (auto it = unwalked.begin(); it != unwalked.end();) {
+                        std::vector<std::pair<double, core::Vec3>> near;
+                        for (const core::Vec3& w : walked_to) {
+                            const double d = std::hypot(w.x - it->target.x, w.z - it->target.z);
+                            if (d <= 250.0) near.push_back({d, w});
+                        }
+                        std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                        if (near.size() > 4) near.resize(4);
+                        bool in = false;
+                        for (const auto& [d, from] : near) {
+                            if (ends_at(grid.find_path(from, it->target), it->at, it->feet, it->target,
+                                        it->has_height, it->used, it->spot_reach)) {
+                                in = true;
+                                break;
+                            }
+                        }
+                        if (in) {
+                            walked_to.push_back(it->target);
+                            it = unwalked.erase(it);
+                            more = true;
+                        } else {
+                            ++it;
+                        }
+                    }
+                }
+                for (const Unwalked& u : unwalked) {
+                    ++unreachable;
+                    std::cout << u.line << '\n';
                 }
                 std::cout << std::format("  {} spots checked\n", checked);
                 continue;
