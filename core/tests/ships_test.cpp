@@ -509,22 +509,46 @@ void test_summon() {
     CHECK(client.predicted().vehicle < 0);
 
     // Walk onto the pad at the freed X-wing spot (spawned at x -40).
-    GameClient::Controls walk;
-    walk.yaw = -std::numbers::pi / 2;  // toward +x
-    for (int i = 0; i < 600 && std::abs(client.predicted().position.x + 15) > 1.0; ++i) {
-        walk.forward = 1;
-        client.set_input(walk);
-        step(1.0 / 60);
-    }
-    client.set_input(GameClient::Controls{});
-    step(0.2);
+    const auto walk_to_pad = [&] {
+        GameClient::Controls walk;
+        walk.yaw = -std::numbers::pi / 2;  // toward +x
+        for (int i = 0; i < 600 && std::abs(client.predicted().position.x + 15) > 1.0; ++i) {
+            walk.forward = client.predicted().position.x < -15 ? 1 : -1;
+            client.set_input(walk);
+            step(1.0 / 60);
+        }
+        client.set_input(GameClient::Controls{});
+        step(0.2);
+    };
+    walk_to_pad();
     CHECK(pad_at(*server.hangar_plan(), client.predicted().position, 0).has_value());
     client.summon_ship(summon_stock_base);  // a player can't
     step(0.3);
     CHECK(client.predicted().vehicle < 0);
-    client.summon_ship(3);  // the Empire's TIE: not for the Rebellion
-    step(0.3);
+
+    // Their own TIE, an Empire chassis: it flies for the Rebellion, the side
+    // they fight on.
+    client.summon_ship(3);
+    step(1.5);
+    const auto tie = std::find_if(client.vehicles().begin(), client.vehicles().end(),
+                                  [&](const net::VehicleState& v) { return v.driver == me; });
+    CHECK(tie != client.vehicles().end());
+    if (tie != client.vehicles().end()) {
+        CHECK(tie->team == 0 && tie->owner == me);
+        const auto derived = std::find_if(client.ship_classes().begin(), client.ship_classes().end(),
+                                          [&](const net::Snapshot::ShipClass& c) { return c.index == tie->vehicle; });
+        CHECK(derived != client.ship_classes().end() && derived->base == 2);  // imp_fly_tiefighter_sc
+    }
+    // Out of it; the X-wing in its place sends it away.
+    GameClient::Controls out;
+    out.use = true;
+    client.set_input(out);
+    step(0.15);
+    client.set_input(GameClient::Controls{});
+    step(0.5);
     CHECK(client.predicted().vehicle < 0);
+    walk_to_pad();
+    CHECK(pad_at(*server.hangar_plan(), client.predicted().position, 0).has_value());
 
     client.summon_ship(2);
     step(1.5);
@@ -548,7 +572,7 @@ void test_summon() {
     // Watched (docs/SHIPS.md): a fighter summoned, still on its pad.
     const auto watched = server.space_telemetry();
     CHECK(watched[0].summons.size() == 1 && watched[0].summons.count("fighter") == 1 &&
-          watched[0].summons.at("fighter") == 1);
+          watched[0].summons.at("fighter") == 2);  // (the TIE, then the X-wing)
     CHECK(watched[0].pad_launches == 0 && watched[0].pads_refused == 0 && watched[1].summons.empty());
 
     // Flown off it: its time on the pad counted.
@@ -684,7 +708,8 @@ void test_ship_catalog() {
 
 // Battlefront II's six space maps, if they're exported here: each side keeps
 // one loaner of each of its four classes and gets pads beside them; each
-// chassis is its side's ship of its role there.
+// chassis is its side's ship of its role there, and every chassis can be
+// summoned on either side.
 void test_exported_hangars() {
     const std::filesystem::path game = game_dir();
     ItemCatalog catalog;
@@ -730,6 +755,17 @@ void test_exported_hangars() {
                         CHECK(stock.has_value() && f.vehicles[size_t(*stock)].name == def.vehicle);
                     }
                 }
+            }
+            // Every side's chassis flies here, for either side: the battle
+            // knows its class, and one of the side's pads takes it.
+            for (const ItemDef& def : catalog.all()) {
+                if (def.kind != ItemKind::ship_chassis) continue;
+                const auto cls = std::find_if(f.vehicles.begin(), f.vehicles.end(),
+                                              [&](const VehicleClass& v) { return v.name == def.vehicle; });
+                CHECK(cls != f.vehicles.end());
+                if (cls == f.vehicles.end()) continue;
+                CHECK(std::any_of(plan.pads.begin(), plan.pads.end(),
+                                  [&](const ShipPad& p) { return p.team == team && ship_fits_pad(*cls, p); }));
             }
         }
     }

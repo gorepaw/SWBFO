@@ -401,15 +401,27 @@ HangarPlan plan_hangars(const Battlefield& field, const World& world) {
         };
         // Loaners: the first spawn of each class; the rest are freed.
         std::vector<size_t> loaners, freed;
-        Box large, small;  // pads: the side's every ship; every ship but a transport
-        for (const size_t i : spawns) {
-            const VehicleClass& cls = cls_of(i);
+        // Pads: the large one takes every ship in the battle, the small ones
+        // the side's own but its transport. A pilot flies their own ship of
+        // any side's for theirs (the battle knows every chassis), so the
+        // large pad is where another side's that the small ones don't fit
+        // lands. (Small pads for every side's ships too cost the tight
+        // hangars half their pads: Yavin's Rebels 4 to 2.)
+        Box large, small;
+        for (size_t c = 0; c < field.vehicles.size(); ++c) {
+            const VehicleClass& cls = field.vehicles[c];
+            if (cls.kind != VehicleKind::flyer) continue;
             large.hw = std::max(large.hw, ship_half_width(cls));
             large.hl = std::max(large.hl, ship_half_length(cls));
-            if (flyer_role(field, field.vehicle_spawns[i].vehicle[size_t(team)]) != ship_roles[3]) {
+            const bool own = std::any_of(spawns.begin(), spawns.end(), [&](size_t i) {
+                return field.vehicle_spawns[i].vehicle[size_t(team)] == int(c);
+            });
+            if (own && flyer_role(field, int(c)) != ship_roles[3]) {
                 small.hw = std::max(small.hw, ship_half_width(cls));
                 small.hl = std::max(small.hl, ship_half_length(cls));
             }
+        }
+        for (const size_t i : spawns) {
             const bool seen = std::any_of(loaners.begin(), loaners.end(), [&](size_t l) {
                 return field.vehicle_spawns[l].vehicle[size_t(team)] == field.vehicle_spawns[i].vehicle[size_t(team)];
             });

@@ -10,6 +10,7 @@
 #   tags.show(id, model, "empire", friend, alive)       # each frame, per soldier
 #   tags.update(camera, delta, raycast)                 # raycast(from, to) -> fraction or < 0
 #   tags.forget(id)                                     # gone
+#   tags.show_upright(id, ship, "cis", friend, alive, height, scale, max_size)  # a starfighter's
 #
 # In the world they mark people and places by what they're for: a `tint`
 # (a shop's green, a quest's yellow, crafting's purple) in place of friend
@@ -45,6 +46,7 @@ var _dir := ""
 var _images := {}     # side -> its model's file
 var _templates := {}  # side -> Node3D (or null: no model)
 var _tags := {}       # id -> {pivot, materials, side, friend, alive, seen, blocked}
+var _upright := {}    # id -> true: tags held straight up over what they're on (show_upright)
 var _order: Array = []
 var _next := 0
 var _time := 0.0
@@ -98,7 +100,25 @@ func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, heigh
 			follow.position = Vector3.UP * height
 
 
+# A starfighter's (space battles): `height` straight up over it however it
+# turns and rolls, and drawn up to `max_size` m across rather than a
+# soldier's MAX_SIZE, as ships fight hundreds of meters apart.
+func show_upright(id: int, model: Node3D, side: String, friend: bool, alive: bool, height: float,
+		scale := 1.0, max_size := MAX_SIZE) -> void:
+	show(id, model, side, friend, alive, height, Color(0, 0, 0, 0), scale)
+	var tag: Dictionary = _tags.get(id, {})
+	if tag.is_empty():
+		return
+	tag["max_size"] = max_size
+	if not _upright.has(id):
+		_upright[id] = true
+		var follow: RemoteTransform3D = tag.get("follow")
+		if follow != null and is_instance_valid(follow):
+			follow.update_position = false  # (in the ship's own frame: it would roll with it)
+
+
 func forget(id: int) -> void:
+	_upright.erase(id)
 	if not _tags.has(id):
 		return
 	# (Untyped: its soldier's model, and the tag with it, may be freed already,
@@ -117,6 +137,12 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		if not is_instance_valid(_tags[id]["pivot"]):
 			_tags.erase(id)
 			_order.erase(id)
+			_upright.erase(id)
+	for id: int in _upright:
+		var held: Node3D = _tags[id]["pivot"]
+		var on := held.get_parent() as Node3D
+		if on != null:
+			held.global_position = on.global_position + Vector3.UP * float(_tags[id].get("height", HEIGHT))
 	if _order.is_empty():
 		_next = 0
 	var eye := camera.global_position
@@ -191,7 +217,7 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		var at := pivot.global_position
 		var to_camera := Vector2(eye.x - at.x, eye.z - at.z)
 		var facing := atan2(to_camera.x, to_camera.y) + SWAY * sin(_time * SWAY_RATE * TAU + id)
-		var size := clampf(at.distance_to(eye) * SIZE_PER_METER, MIN_SIZE, MAX_SIZE) * float(tag.get("scale", 1.0))
+		var size := clampf(at.distance_to(eye) * SIZE_PER_METER, MIN_SIZE, float(tag.get("max_size", MAX_SIZE))) 				* float(tag.get("scale", 1.0))
 		pivot.global_basis = Basis(Vector3.UP, facing).scaled(Vector3.ONE * size / _width(tag))
 		var follow: RemoteTransform3D = tag.get("follow")
 		if int(tag.get("stack", 0)) > 0 and follow != null and is_instance_valid(follow):

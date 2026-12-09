@@ -39,6 +39,7 @@ const Vehicles = preload("res://rendering/vehicles.gd")
 # model's space: crouched on it (ASSUMPTION: by eye; Battlefront poses its
 # riders with their own clips, not read yet).
 const RIDER_SEAT := Vector3(0, -0.5, -0.25)
+const SHIP_TAG_OVER := 2.0  # m over a starfighter's top its insignia stands (ASSUMPTION)
 const Bf2Effects = preload("res://rendering/bf2_effects.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const WorldAudio = preload("res://audio/world_audio.gd")
@@ -177,6 +178,7 @@ var _catalog: Array = []
 # them), when they were last read, and a space battle's summon pads, drawn.
 var _ship_choices: Array = []
 var _ship_choices_at := -10.0
+var _ship_tags := {}  # vehicle id -> true: the starfighters wearing their side's insignia
 var _ship_names := {}  # a chassis's def id -> its name
 var _ship_models := {}  # a Battlefront vehicle -> its glTF (res://), for the summon carousel
 var _def_models := {}   # an item def id -> its model, for the spawn carousel's weapons
@@ -549,6 +551,7 @@ func step_frame(delta: float) -> void:
 		if _client.has_method("get_ship_classes"):
 			_vehicles.derived = _client.get_ship_classes()
 		_vehicles.update(_client.get_vehicles(), shown, delta)
+		_update_ship_tags(int(own["team"]))
 		var game: Dictionary = _client.get_match()
 		_battle_ui.update_posts(game, int(own["team"]), _elapsed)
 		_update_powerups(game, delta)
@@ -996,9 +999,34 @@ func _play_stow_sound() -> void:
 		_audio.play_2d(str((_weapons[_weapon] as Dictionary).get("weapon_change_sound", "")))
 
 
-const SHIP_SIDES := {"rebel": "rebellion", "rebellion": "rebellion", "alliance": "rebellion", "imp": "empire",
-		"empire": "empire", "imperial": "empire", "rep": "republic", "republic": "republic", "cis": "separatists",
-		"sep": "separatists", "separatist": "separatists", "separatists": "separatists"}
+# A space battle's manned starfighters wear their side's insignia, as its
+# soldiers do on the ground: a pilot flies their own ship of any side's
+# chassis for theirs, so its look doesn't say whose it is. Not the one we're
+# aboard; an empty one has none (a loaner in its hangar).
+func _update_ship_tags(own_team: int) -> void:
+	var seen := {}
+	if bool(_battlefield.get("is_space", false)):
+		var me := int(_client.get_entity_id())
+		for v: Dictionary in _client.get_vehicles():
+			var id := int(v["id"])
+			var team := int(v.get("team", -1))
+			var driver := int(v.get("driver", 0))
+			var cls := _vehicles.class_of(int(v["vehicle"]))
+			if not bool(v["alive"]) or driver == 0 or driver == me or str(cls.get("kind", "")) != "flyer":
+				continue
+			if Array(v.get("gunners", [])).has(me):
+				continue
+			var ship := _vehicles.node_of(id)
+			if ship == null:
+				continue
+			var top: Vector3 = cls.get("bounds_max", Vector3.ONE)
+			var friend: bool = own_team >= 0 and _client.is_allied(own_team, team)
+			if _battle_ui.show_ship_tag(id, ship, team, own_team, friend, top.y + SHIP_TAG_OVER):
+				seen[id] = true
+	for id: int in _ship_tags:
+		if not seen.has(id):
+			_battle_ui.forget_team_tag(id)
+	_ship_tags = seen
 
 
 # Ships (docs/SHIPS.md): in the hub, the ship loadouts resolved now and then
@@ -1091,25 +1119,15 @@ func _resolve_loadout_looks() -> Array:
 	return out
 
 
-# The Mount key in a space battle: on our side's pad, on foot, the picker.
+# The Mount key in a space battle: on our side's pad, on foot, the picker
+# (every ship loadout: any side's chassis flies for ours).
 func _open_ship_picker() -> void:
 	if not _client.is_spawned() or int(_client.get_presented().get("vehicle", -1)) >= 0:
 		return
 	if not _client.has_method("get_pad_here") or _client.get_pad_here() < 0:
 		_battle_ui.add_feed_line("Stand on a summon pad in your hangar to summon a ship.")
 		return
-	var team := int(_client.get_presented().get("team", -1))
-	var teams: Array = _battlefield.get("teams", [])
-	var side := ""
-	if team >= 0 and team < teams.size():
-		var team_name := str((teams[team] as Dictionary).get("name", "")).to_lower()
-		side = str(SHIP_SIDES.get(team_name, team_name))
-	var choices: Array = []
-	for c: Dictionary in _ship_choices:
-		var choice := c.duplicate()
-		choice["ok"] = str(c.get("faction", "")) == side
-		choices.append(choice)
-	_battle_ui.open_ship_picker(choices)
+	_battle_ui.open_ship_picker(_ship_choices.duplicate())
 
 
 # A new battle: its own hangars.

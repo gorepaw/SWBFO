@@ -105,6 +105,12 @@ static func to_world(position: Vector3, yaw: float, local: Vector3) -> Vector3:
 	return position + Basis(Vector3.UP, yaw + PI) * local
 
 
+# A vehicle's drawn model (null: not drawn, or its end under way).
+func node_of(id: int) -> Node3D:
+	var entry: Dictionary = _nodes.get(id, {})
+	return entry["node"] if not entry.is_empty() and is_instance_valid(entry["node"]) else null
+
+
 func _template(index: int) -> Node3D:
 	index = int(derived.get(index, index))
 	if _templates.has(index):

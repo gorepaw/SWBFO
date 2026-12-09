@@ -2,8 +2,9 @@
 # space battle's hangar, the Mount key opens your ship loadouts as a
 # carousel in Battlefront II's style, the chosen ship turning in 3D. A / D,
 # the arrows, the wheel or a pip turn it; Summon (or Enter) puts that ship on
-# the pad with you in the cockpit, and its number summons one at once. Ships
-# that fly for the other side are shown, dimmed. The server checks it all.
+# the pad with you in the cockpit, and its number summons one at once. Any
+# side's chassis flies for yours (its side's insignia over it in the battle).
+# The server checks it all.
 extends "res://ui/bf2_screen.gd"
 
 const CarouselStage = preload("res://ui/carousel_stage.gd")
@@ -13,7 +14,7 @@ signal closed
 
 const ROLES := {"fighter": "Fighter", "interceptor": "Interceptor", "bomber": "Bomber", "transport": "Transport"}
 
-# [{slot, name, chassis, role, faction, model (res:// glTF), ok}]: ok, it flies for our side.
+# [{slot, name, chassis, role, faction, model (res:// glTF)}]
 var choices: Array = []
 var current := 0           # the one the carousel shows
 
@@ -33,14 +34,10 @@ func _notification(what: int) -> void:
 		_stage.set_active(is_visible_in_tree())
 
 
-# New choices, the carousel on the first that flies for our side.
+# New choices, the carousel on the first.
 func set_choices(list: Array) -> void:
 	choices = list
 	current = 0
-	for i in choices.size():
-		if bool((choices[i] as Dictionary).get("ok", false)):
-			current = i
-			break
 	queue_redraw()
 
 
@@ -51,7 +48,7 @@ func cycle(step: int) -> void:
 
 
 func _summon(index: int) -> void:
-	if index >= 0 and index < choices.size() and bool((choices[index] as Dictionary).get("ok", false)):
+	if index >= 0 and index < choices.size():
 		picked.emit(int((choices[index] as Dictionary).get("slot", 0)))
 
 
@@ -70,9 +67,8 @@ func _paint() -> void:
 		return
 	current = clampi(current, 0, choices.size() - 1)
 	var c: Dictionary = choices[current]
-	var ok := bool(c.get("ok", false))
 	carousel_row(Rect2(x, y, w, 28 * u), "%d  %s" % [int(c.get("slot", 0)) + 1, str(c.get("name", ""))], "ship",
-			choices.size(), TEXT if ok else DIM)
+			choices.size(), TEXT)
 	y += 34 * u
 	_view = Rect2(x, y, w, 240 * u)
 	draw_rect(_view, Color(0, 0, 0, 0.35))
@@ -81,22 +77,14 @@ func _paint() -> void:
 		if _stage.size != want:
 			_stage.size = want
 		_stage.show_ship(str(c.get("model", "")))
-		draw_texture_rect(_stage.texture(), _view, false, Color.WHITE if ok else Color(1, 1, 1, 0.45))
+		draw_texture_rect(_stage.texture(), _view, false, Color.WHITE)
 	region(_view, "ship:view")
 	y += _view.size.y + 10 * u
-	var dimmed: Array = []
-	for i in choices.size():
-		if not bool((choices[i] as Dictionary).get("ok", false)):
-			dimmed.append(i)
-	carousel_pips(Vector2(box.get_center().x, y), "ship", choices.size(), current, dimmed)
+	carousel_pips(Vector2(box.get_center().x, y), "ship", choices.size(), current)
 	y += 14 * u
 	var sub := "%s  |  %s" % [str(c.get("chassis", "")), ROLES.get(str(c.get("role", "")), "Ship")]
 	text("gamefont_small", fit_text("gamefont_small", sub, w), Vector2(box.get_center().x, y), "Center", DIM)
-	y += 20 * u
-	if not ok:
-		text("gamefont_tiny", "Flies for the %s" % str(c.get("faction", "")).capitalize(),
-				Vector2(box.get_center().x, y), "Center", Color(1, 0.4, 0.35))
-	button(Rect2(x, box.end.y - 84 * u, w, 36 * u), "Summon", "summon", false, true, ok)
+	button(Rect2(x, box.end.y - 84 * u, w, 36 * u), "Summon", "summon", false, true, true)
 	text("gamefont_tiny", "A / D to choose  |  Enter or its number to summon  |  Esc to close",
 			Vector2(box.get_center().x, box.end.y - 26 * u), "Center", DIM)
 

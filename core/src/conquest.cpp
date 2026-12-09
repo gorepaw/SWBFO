@@ -1147,6 +1147,28 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
     }
     // The mode it's set up for. A space battlefield's own is Space Assault.
     if (field.is_space()) {
+        // Every starfighter a chassis is built on (game/items/ships.ini),
+        // whichever side's it is: pilots fly their own ships for whichever
+        // side they fight on (docs/SHIPS.md), so a space battle knows them
+        // all, after the map's own classes (whose indices stay as they are).
+        static constexpr std::array<std::string_view, 16> chassis_classes{
+            "all_fly_xwing_sc",       "all_fly_awing",           "all_fly_ywing_sc",
+            "all_fly_gunship_sc",     "imp_fly_tiefighter_sc",   "imp_fly_tieinterceptor",
+            "imp_fly_tiebomber_sc",   "imp_fly_trooptrans",      "rep_fly_arc170fighter_sc",
+            "rep_fly_anakinstarfighter_sc", "rep_fly_vwing",     "rep_fly_gunship_sc",
+            "cis_fly_droidfighter_sc", "cis_fly_tridroidfighter", "cis_fly_greviousfighter",
+            "cis_fly_droidgunship"};
+        if (const auto vehicles = main->get("Vehicles")) {
+            for (const std::string_view name : chassis_classes) {
+                if (std::any_of(field.vehicles.begin(), field.vehicles.end(),
+                                [&](const VehicleClass& v) { return iequals(v.name, name); })) {
+                    continue;
+                }
+                const std::string stem(name);
+                const std::filesystem::path file = path.parent_path() / *vehicles / stem / (stem + ".ini");
+                if (std::filesystem::exists(file)) field.vehicles.push_back(load_vehicle_class(file));
+            }
+        }
         field.modes.front() = GameMode::space_assault;
         if (mode == GameMode::conquest) {
             mode = GameMode::space_assault;

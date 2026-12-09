@@ -187,10 +187,8 @@ void GameServer::summon_ship(Client& client, int64_t which) {
             notify(client.entity, "No ship in that ship loadout");
             return;
         }
-        if (normalize_faction(field.teams[size_t(client.team)].name) != spec->faction) {
-            notify(client.entity, std::format("{} flies for the {}", spec->name, spec->faction));
-            return;
-        }
+        // Any of the player's own, whichever side's chassis it is: it flies
+        // for the side they fight on (its insignia over it says which).
         for (size_t i = 0; i < field.vehicles.size(); ++i) {
             if (field.vehicles[i].name == spec->vehicle) cls = int(i);
         }

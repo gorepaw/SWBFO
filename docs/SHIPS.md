@@ -11,7 +11,7 @@ Anything marked **proposal** is a number or rule of ours, a starting value to be
 The user's choices (2026-12-07):
 
 1. **Five ship loadouts per character**, like the ground loadouts. **Bots fly flat ships**: the stock Battlefront class, no parts, no shields.
-2. **Faction quartermasters sell the chassis.** A chassis is the ship's frame (its model) and its base stats. It is faction-locked: a chassis flies only for its own side.
+2. **Faction quartermasters sell the chassis.** A chassis is the ship's frame (its model) and its base stats. Only its own faction's quartermaster sells it, but it flies for whichever side its pilot fights on (user decision 2026-12-08). Every manned starfighter wears its side's insignia hologram, the one soldiers wear on the ground, so friend and foe read at a glance whatever the ship looks like.
 3. **Shipwright parts decide the weapons** and add stats above base. A chassis with no weapon part has no guns.
 4. **Arrival: on foot, as before.** Players still spawn in their hangar on foot. Where Battlefront parked its ships there are now **summon pads**, ship-sized marked spots where a player summons one of their own ships, and where bots summon theirs.
 5. **One loaner of each base ship stays in each hangar** (4 a side: fighter, interceptor, bomber, transport) for whoever has no ship for that side. Where a hangar had only those 4 spots, the loaners are pushed closer together (without clipping) to make room for pads.
@@ -109,18 +109,19 @@ The hub resolves each queued player's ship loadouts (`ShipSpec`: chassis class, 
 
 - The side's first Battlefront spawn of each of its flyer classes keeps a **loaner** (4 a side).
 - Every other Battlefront flyer spawn of the side becomes a **pad**, where one fits.
-- Pads are ship-shaped boxes facing the way the hangar's ships face. Each side gets one **large pad** that every ship of the side fits (its transport's) and **small pads** that every ship but the transport fits. More pads are added on a 2 m grid nearest the hangar's middle, while a box fits clear of the walls, on level floor inside the hangar, 2 m from the loaners and the other pads. At most 8 pads a side (**proposal**).
+- Pads are ship-shaped boxes facing the way the hangar's ships face. Each side gets one **large pad** that every ship in the battle fits, any side's (the gunship's size) and **small pads** that every ship but the transport fits. More pads are added on a 2 m grid nearest the hangar's middle, while a box fits clear of the walls, on level floor inside the hangar, 2 m from the loaners and the other pads. At most 8 pads a side (**proposal**).
 - If that gives no large pad or fewer than 4 pads, the hangar is laid out afresh: the large pad first, nearest the middle; then each loaner as near where it stood as it fits; then the small pads. Of the Battlefront II maps, only Yavin's Rebel hangar needs this (two loaners move). The maps give each side 4 to 8 pads.
 
 Server and clients run the same planner on the same map, so they agree. Clients draw each pad as a marked spot on the hangar floor.
 
-**Summoning** (the Mount key, H, on a pad): a picker lists the ship loadouts that fly for this side. Picking one puts that ship on the pad with the player in the cockpit. Rules:
+**Summoning** (the Mount key, H, on a pad): a picker lists all the player's ship loadouts: any side's chassis flies for theirs. Every space battle knows all 16 chassis classes besides its map's own (`load_battlefield`), and each side's large pad takes the largest of them (the gunship), so every chassis has a pad on either side. The small pads stay sized for the side's own ships but its transport: another side's ship lands on them where it fits (a TIE on the Rebels'), else on the large pad (an ARC-170 on the Rebels'). Sizing the small pads for every side's ships too cost the tight hangars up to half their pads (Yavin's Rebels 4 to 2, Hoth's 6 to 3), so they weren't. Picking one puts that ship on the pad with the player in the cockpit. Rules:
 
 - Only on foot, on a free pad of your own side (nothing on it) that the ship fits (a transport needs the large pad).
 - One summoned ship each: summoning again sends your last one away if it's empty.
 - After your ship is destroyed, 10 s before the next (**proposal**; Battlefront's hangar spawn time was 5 s).
 - A ship left empty away from the pads for 40 s goes away, as Battlefront's ExpireTimeField did.
 - Only its owner pilots it; allies may take a transport's gunner seats.
+- It fights for its pilot's side: its side's insignia stands over it while it's manned (`TeamTags.show_upright`, blue for yours, red for theirs), as over a soldier's head on the ground.
 - Landing in a hangar and getting out works as before (marines, sabotage on foot).
 
 **Bots** on their way to fly go to the nearest free pad their ship fits and summon a flat ship: the stock class of a role picked by weight (**proposal**: fighter 40%, interceptor 25%, bomber 25%, transport 10%). Loaners are left for players while any player of the side stands near them.

@@ -33,6 +33,8 @@ var _structures_shown: Array = []
 const POST_BEAM_HEIGHT := 30.0
 const HOLO_LENS_HEIGHT := 0.32
 const HOLO_LENS_RADIUS := 0.15
+const SHIP_TAG_SCALE := 1.5       # a ship's insignia, times a soldier's size at a distance (ASSUMPTION)
+const SHIP_TAG_MAX_SIZE := 16.0   # m, before SHIP_TAG_SCALE (24 m drawn): it holds its size on screen to about 900 m (ASSUMPTION)
 
 signal ship_picked(slot: int)  # a ship loadout to summon (docs/SHIPS.md)
 signal ship_picker_toggled(open: bool)
@@ -306,6 +308,12 @@ func add_posts() -> void:
 			if tags.available():
 				_team_tags = tags
 				break
+	# A space map without a post hologram to copy still has its ships'
+	# insignia (show_ship_tag): the four sides' models from another map.
+	if _team_tags == null and bool(_battlefield.get("is_space", false)):
+		var insignia := _insignia_elsewhere()
+		if not insignia.is_empty():
+			_team_tags = TeamTags.new("res://" + str(_map_meta["dir"]), {"images": insignia})
 	for post: Dictionary in _battlefield["posts"]:
 		var model: Dictionary = holograms.get(str(post["name"]).to_lower(), {})
 		if not model.is_empty() and not ((model["hologram"] as Dictionary).get("images", {}) as Dictionary).is_empty():
@@ -360,6 +368,20 @@ func show_team_tag(id: int, model: Node3D, team: int, own_team: int, alive: bool
 	if side == "":
 		return false
 	_team_tags.show(id, model, side, friend or team == own_team, alive, height)
+	return true
+
+
+# A manned starfighter's insignia in a space battle: its side's, as a
+# soldier's on the ground, `height` over it. Pilots fly their own ships of
+# any side's chassis for theirs (docs/SHIPS.md), so the ship's look doesn't
+# say whose it is: this does.
+func show_ship_tag(id: int, ship: Node3D, team: int, own_team: int, friend: bool, height: float) -> bool:
+	if _team_tags == null or own_team < 0 or team < 0 or team > 1:
+		return false
+	var side := _holo_side(team)
+	if side == "":
+		return false
+	_team_tags.show_upright(id, ship, side, friend or team == own_team, true, height, SHIP_TAG_SCALE, SHIP_TAG_MAX_SIZE)
 	return true
 
 
