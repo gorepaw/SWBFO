@@ -84,14 +84,19 @@ func _gui_input(event: InputEvent) -> void:
 	super._gui_input(event)
 
 
-func _name(def_id: String, custom := "", mark := 0) -> String:
-	if custom != "":
-		return custom
+func _def(def_id: String) -> Dictionary:
 	if _defs.size() != catalog.size():
 		_defs.clear()
 		for d: Dictionary in catalog:
 			_defs[str(d.get("id", ""))] = d
-	return ItemTooltip.item_name(_defs.get(def_id, {"name": def_id}), {"mark": mark})
+	return _defs.get(def_id, {})
+
+
+func _name(def_id: String, custom := "", mark := 0) -> String:
+	if custom != "":
+		return custom
+	var def := _def(def_id)
+	return ItemTooltip.item_name(def if not def.is_empty() else {"name": def_id}, {"mark": mark})
 
 
 # Typed in Battlefront's own font, like the listings beside it (as the
@@ -152,7 +157,7 @@ func _paint() -> void:
 		var l: Dictionary = listings[_scroll + i]
 		var rect := Rect2(lx, y + i * 38 * u, half, 36 * u)
 		draw_rect(rect, Color(0.18, 0.22, 0.3, 0.5) if _hover == "buy:%d" % int(l["id"]) else Color(0.1, 0.13, 0.18, 0.4))
-		var ldef: Dictionary = _defs.get(str(l["def_id"]), {})
+		var ldef := _def(str(l["def_id"]))
 		var lgrade := ItemGrade.label(ldef, l)
 		text("gamefont_tiny", "%s%s" % [_name(str(l["def_id"]), str(l.get("custom_name", "")), int(l.get("mark", 0))),
 				"  (" + lgrade + ")" if lgrade != "" else ""],
@@ -196,7 +201,7 @@ func _paint() -> void:
 		var rect := Rect2(rx, ry, half, 28 * u)
 		draw_rect(rect, Color(0.1, 0.13, 0.18, 0.4))
 		text("gamefont_tiny", "%s  ·  %d Cr" % [_name(str(l["def_id"]), str(l.get("custom_name", "")), int(l.get("mark", 0))), int(l["price"])],
-				Vector2(rect.position.x + 8 * u, ry + 7 * u), "Left", TEXT)
+				Vector2(rect.position.x + 8 * u, ry + 7 * u), "Left", ItemGrade.color(_def(str(l["def_id"])), l))
 		button(Rect2(rect.end.x - 96 * u, ry + 1 * u, 90 * u, 26 * u), "Take back", "cancel:%d" % int(l["id"]))
 		ry += 30 * u
 	ry = box.position.y + 240 * u
@@ -212,8 +217,9 @@ func _paint() -> void:
 		var rect := Rect2(rx, ry, half, 26 * u)
 		var iid := int(item["id"])
 		draw_rect(rect, Color(0.2, 0.25, 0.35, 0.6) if iid == _selected or _hover == "pick:%d" % iid else Color(0.1, 0.13, 0.18, 0.4))
+		# Its grade's color, as in the listings; the one picked shows by its row's highlight.
 		text("gamefont_tiny", _name(str(item["def_id"]), str(item.get("custom_name", "")), int(item.get("mark", 0))), Vector2(rect.position.x + 8 * u, ry + 6 * u),
-				"Left", ACCENT if iid == _selected else TEXT)
+				"Left", ItemGrade.color(_def(str(item["def_id"])), item))
 		if equipped.has(iid):
 			text("gamefont_tiny", "in a loadout", Vector2(rect.end.x - 8 * u, ry + 6 * u), "Right", DIM)
 		region(rect, "pick:%d" % iid)
