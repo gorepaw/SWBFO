@@ -34,7 +34,8 @@ const MultiScanner3D = preload("res://rendering/multi_scanner.gd")
 const TeamTags = preload("res://rendering/team_tags.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
 const ItemGrade = preload("res://ui/item_grade.gd")
-const LOOT_BEAM_HEIGHT := 6.0  # m: a corpse's loot beam
+const LOOT_BEAM_HEIGHT := 40.0  # m: a corpse's loot beam
+const LOOT_BEAM_GROW_FROM := 35.0  # m: past this its beam widens with distance, so it stays a few pixels wide
 
 const TALK_REACH := 4.5     # meters from a quest NPC to talk to them (the server allows 6)
 const OFFER_REACH := 8.0    # an offer closes when you walk further than this from it
@@ -2986,11 +2987,11 @@ func _corpse_loot_color(c: Dictionary) -> Color:
 
 
 # A beam of light, in its loot's color, standing out of a corpse: brightest at
-# the ground, fading out some 6 m up.
+# the ground, fading out some 40 m up. Unfogged, so weather doesn't hide it.
 static func _make_loot_beam(color: Color) -> MeshInstance3D:
 	var mesh := CylinderMesh.new()
-	mesh.top_radius = 0.05
-	mesh.bottom_radius = 0.11
+	mesh.top_radius = 0.07
+	mesh.bottom_radius = 0.14
 	mesh.height = LOOT_BEAM_HEIGHT
 	mesh.radial_segments = 12
 	mesh.rings = 1
@@ -3011,6 +3012,7 @@ static func _make_loot_beam(color: Color) -> MeshInstance3D:
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.no_depth_test = false
+	mat.disable_fog = true
 	mat.albedo_texture = tex
 	mat.albedo_color = Color(color.r, color.g, color.b, 0.75)
 	var beam := MeshInstance3D.new()
@@ -3021,10 +3023,12 @@ static func _make_loot_beam(color: Color) -> MeshInstance3D:
 
 
 # A lootable corpse: a beam of light in its best loot's grade color (white for
-# anything ungraded). No text: the beam says it.
+# anything ungraded). No text: the beam says it. The server sends a corpse only
+# to whoever has the right to loot it, so only they see its beam.
 func _update_corpse_markers(client: Object) -> void:
 	if _world_root == null:
 		return
+	var camera := _world_root.get_viewport().get_camera_3d() if _world_root.is_inside_tree() else null
 	var seen := {}
 	for c: Dictionary in client.get_corpses():
 		var cid := int(c.get("entity_id", 0))
@@ -3047,6 +3051,14 @@ func _update_corpse_markers(client: Object) -> void:
 			icon.position = pos + Vector3.UP * (LOOT_BEAM_HEIGHT * 0.5)
 			_world_root.add_child(icon)
 			_corpse_nodes[cid] = {"icon": icon, "color": color}
+		# Wider the further off, so a far one is still a line, not a flicker.
+		var beam: Variant = (_corpse_nodes[cid] as Dictionary).get("icon")
+		if camera != null and beam is MeshInstance3D and is_instance_valid(beam):
+			var b := beam as MeshInstance3D
+			var at: Vector3 = b.global_position
+			var d := Vector2(camera.global_position.x - at.x, camera.global_position.z - at.z).length()
+			var w := maxf(1.0, d / LOOT_BEAM_GROW_FROM)
+			b.scale = Vector3(w, 1.0, w)
 	for cid: int in _corpse_nodes.keys():
 		if not seen.has(cid):
 			var entry: Dictionary = _corpse_nodes[cid]

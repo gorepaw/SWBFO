@@ -57,7 +57,7 @@ Galaxies has hundreds of weapons and dozens of armor sets. Battlefront has about
   | Exceptional | +16% | purple | crafting, the best loot |
   | Legendary | not decided (+16% until then) | orange | never crafted: endgame and horizontal-progression items later (an item's `Grade = legendary`) |
 
-  Every other item (junk, supplies, ammo, modules, clothing, vehicles) has no grade and shows white. Loot tables weigh the grades they drop (`GearGrades = 30 40 30 0`: Flawed, Standard, Fine, Exceptional). A lootable corpse shows a beam of light in its best item's color.
+  Every other item (junk, supplies, ammo, modules, clothing, vehicles) has no grade and shows white. Loot tables weigh the grades they drop (`GearGrades = 30 40 30 0`: Flawed, Standard, Fine, Exceptional). A lootable corpse shows a beam of light in its best item's color, some 40 m tall, from up to 200 m off and through weather. A corpse's loot is its killer's (the killing blow): no one else is sent it, so no one else sees its beam or can take from it.
 - **Matches count gear:** there is one queue, and gear counts in it. Bots' gear balances the sides (see Bots).
 - **Open-world PvE widens the gap:** in the open world, a silent level-based modifier scales damage and toughness by the difference in level between a player and the creatures and NPCs they fight, so a level-1 character can't take on endgame content, even with good aim. It never applies between players: open-world PvP uses the same 2x curve as matches.
 - **Five loadouts:** each character keeps up to five, each a full kit. In a match they're the classes you choose from when you spawn. In the world, switching between them takes several seconds.

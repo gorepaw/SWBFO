@@ -528,6 +528,46 @@ void test_corpse_loot_vendor_and_credit_persistence() {
 
 // Outlaws and troopers drop the Sabacc cards' finer copies: more often and
 // finer the higher they are; creatures (level 0) never.
+// A corpse's loot (and so its beam) goes only to its owner, from up to 200 m
+// off; another player near it is never sent it.
+void test_corpse_loot_reach_and_rights() {
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, owner_ep{2, 1}, other_ep{3, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink owner_link{links, owner_ep};
+    net::LoopbackLink other_link{links, other_ep};
+    ServerConfig scfg;
+    scfg.pvp_enabled = false;
+    scfg.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, scfg);
+    GameClient owner(owner_link, world, ClientConfig{.server = server_ep, .name = "BeamOwner"});
+    GameClient other(other_link, world, ClientConfig{.server = server_ep, .name = "BeamOther"});
+    double now = 0.0;
+    const auto step = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            owner.update(now);
+            other.update(now);
+        }
+    };
+    step(0.5);
+    CHECK(owner.spawned() && other.spawned());
+    server.set_corpse_loot(0xE0000001u, owner.entity_id(), "Far Rat", {150, 0, 0}, {{0, "junk_womp_rat_hide"}});
+    server.set_corpse_loot(0xE0000002u, owner.entity_id(), "Too Far Rat", {-160, 0, -160}, {{0, "junk_womp_rat_hide"}});
+    server.set_corpse_loot(0xE0000003u, owner.entity_id(), "Near Rat", {3, 0, 0}, {{0, "junk_womp_rat_hide"}});
+    step(0.25);
+    const auto has = [](const GameClient& c, uint32_t id) {
+        for (const auto& corpse : c.corpses()) if (corpse.entity_id == id) return true;
+        return false;
+    };
+    CHECK(has(owner, 0xE0000001u));   // 150 m off
+    CHECK(has(owner, 0xE0000003u));
+    CHECK(!has(owner, 0xE0000002u));  // 226 m off
+    CHECK(other.corpses().empty());   // not theirs, however near
+}
+
 void test_sabacc_drops() {
     ItemCatalog catalog;
     catalog.load(repo_root() / "game" / "items" / "swg_catalog.ini");
@@ -724,5 +764,6 @@ int main() {
     test_jewelry_drops();
     test_hub_data_names_known_items();
     test_corpse_loot_vendor_and_credit_persistence();
+    test_corpse_loot_reach_and_rights();
     return swbfo::test::finish("loot_test");
 }

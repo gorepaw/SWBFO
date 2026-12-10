@@ -2224,7 +2224,9 @@ void GameServer::step() {
             }
         }
         if (!corpse_loots_.empty()) {
-            constexpr double corpse_range2 = 45.0 * 45.0;
+            // Far enough that its loot beam shows from across a fight: only
+            // its owner (the killing blow) is sent it, the nearest 8 at most.
+            constexpr double corpse_range2 = 200.0 * 200.0;
             std::vector<std::pair<double, size_t>> nearby;
             for (size_t ci = 0; ci < corpse_loots_.size(); ++ci) {
                 const CorpseLoot& c = corpse_loots_[ci];
