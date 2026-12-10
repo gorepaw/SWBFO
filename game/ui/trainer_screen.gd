@@ -194,18 +194,34 @@ func _paint_perk(rect: Rect2, profession: String, perk: Dictionary, other: Dicti
 		text("gamefont_tiny", lines[i], Vector2(rect.position.x + 10 * u, rect.position.y + (26 + 15 * i) * u), "Left",
 				WAITS if waits else DIM)
 	var button_rect := Rect2(rect.end.x - 132 * u, rect.position.y + 18 * u, 122 * u, 28 * u)
-	var label_at := Vector2(button_rect.get_center().x, rect.position.y + 24 * u)
 	if learned:
 		button(button_rect, "Give up", "forget:" + id)
 	elif at > level:
-		text("gamefont_tiny", "Needs level %d" % at, label_at, "Center", DIM)
+		_paint_status(rect, button_rect, "Needs level %d" % at)
 	elif other_learned:
-		text("gamefont_tiny", "Give up %s" % str(other.get("name", "")), label_at, "Center", DIM)
+		_paint_status(rect, button_rect, "Give up %s" % str(other.get("name", "")))
 	elif _full(profession):
-		text("gamefont_tiny", "Give one up first", label_at, "Center", DIM)
+		_paint_status(rect, button_rect, "Give one up first")
 	else:
 		var cost := 0 if id in paid else int(perk.get("cost", 0))
 		button(button_rect, "Learn" if cost == 0 else "Learn %d Cr" % cost, "perk:" + id, false, false, credits >= cost)
+
+
+# A perk's status where its button would be, kept to the button's column: a
+# long one ("Give up Structural Experimentation") wraps, and a word wider
+# than the column shrinks, rather than running over the description.
+func _paint_status(rect: Rect2, button_rect: Rect2, value: String) -> void:
+	var width := button_rect.size.x + 6 * u
+	var lines := _wrap("gamefont_tiny", value, width, 3)
+	var widest := 0.0
+	for l in lines:
+		widest = maxf(widest, art.text_width("gamefont_tiny", l, u))
+	var scale := minf(1.0, width / widest) if widest > 0.0 else 1.0
+	var lh := 15.0 * u * scale
+	var y := rect.get_center().y - lines.size() * lh * 0.5
+	for l in lines:
+		text("gamefont_tiny", l, Vector2(button_rect.get_center().x, y), "Center", DIM, scale)
+		y += lh
 
 
 func _on_click(id: String, _at: Vector2) -> void:
