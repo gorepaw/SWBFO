@@ -2472,7 +2472,6 @@ func _sync_screen_data(client: Object) -> void:
 	if _inv_screen != null:
 		_inv_screen.credits = int(status.get("credits", 0))
 		_inv_screen.faction_points = int(status.get("faction_points", 0))
-		_inv_screen.experience = int(status.get("experience", 0))
 		_inv_screen.active_loadout_idx = active
 		_inv_screen.inventory = inv
 		_inv_screen.loadouts = los

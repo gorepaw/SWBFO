@@ -97,7 +97,6 @@ var gender := "male"
 var appearance_json := "{}"
 var credits := 0
 var faction_points := 0
-var experience := 0
 var active_loadout_idx := 0
 var catalog: Array = []
 var inventory: Array = []
@@ -475,7 +474,7 @@ func _paint() -> void:
 		button(Rect2(x + 438 * u, y, 134 * u, 28 * u),
 				"Active" if _edit_slot == active_loadout_idx else "Activate Loadout",
 				"activate", false, false, _edit_slot != active_loadout_idx)
-	text("gamefont_small", "%d FP  |  %d Cr  |  %d XP" % [faction_points, credits, experience],
+	text("gamefont_small", "%d FP  |  %d Cr" % [faction_points, credits],
 			Vector2(box.end.x - 8 * u, box.position.y - 22 * u), "Right", ACCENT)
 	button(Rect2(box.end.x - 254 * u, y, 142 * u, 28 * u), "Material Vault", "vault")
 	button(Rect2(box.end.x - 104 * u, y, 88 * u, 28 * u), "Close", "close", false, true)
