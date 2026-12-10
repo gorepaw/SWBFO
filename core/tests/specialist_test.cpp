@@ -617,10 +617,16 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
                                      [](const ItemInstance& i) { return i.def_id == "wp_pistol_d18"; });
             };
             const auto held_before = held();
+            const auto buyer_merchant_xp = [&] {
+                const auto* p = server.professions_of(buyer.entity_id());
+                return p ? profession_xp(*p, "merchant") : 0;
+            };
+            const int64_t xp_before = buyer_merchant_xp();
             const uint64_t store_id = stocked()->id;
             act(buyer, net::SpecialistRequest::bazaar_buy, int64_t(store_id));
             run(0.5);
             CHECK(buyer.player_status().credits == credits_before - d18->cost_credits);
+            CHECK(buyer_merchant_xp() > xp_before);  // a vendor's buy: Merchant experience
             CHECK(held() == held_before + 1);
             CHECK(server.bazaar_listings().empty() && store.get_extra(0, "bazaar_sales") == sales_before);
             act(buyer, net::SpecialistRequest::bazaar_browse, 0, 0, "D-18");

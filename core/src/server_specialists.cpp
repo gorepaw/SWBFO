@@ -3596,6 +3596,11 @@ void GameServer::bazaar_action(Client& client, const net::SpecialistRequest& req
                                                           general_store_seller, price)
                                             : std::format("Took {} from {}'s stock", def->display_name, general_store_seller));
             quest_event(client, "bazaar", "buy,store," + def->id);
+            // A vendor's buy, as at a gear vendor: Merchant experience. (A
+            // player's listing pays its seller's instead: credits passed
+            // between two characters for little more than the fee aren't
+            // a trade to learn from.)
+            if (price > 0) vendor_trade_xp(client, price);
             return;
         }
         const auto it = std::find_if(home.bazaar_.begin(), home.bazaar_.end(),
