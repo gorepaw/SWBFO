@@ -19,6 +19,7 @@ const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const RoomLights = preload("res://rendering/room_lights.gd")  # who's in a room lit by its lights
 const ChatPanel = preload("res://ui/chat_panel.gd")
+const GroupHud = preload("res://ui/group_hud.gd")
 const ChatBubbles = preload("res://ui/chat_bubbles.gd")
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const Weather = preload("res://rendering/weather.gd")  # Stage 11: rain, sand, snow, ash, mist
@@ -172,6 +173,7 @@ var _from_hub := false  # the session began in the world (a hub), so a match it'
 var _hub_ui: HubUI
 var _specialist_ui: SpecialistUIScript  # Stage 12: ability bar, datapad, bazaar, field effects
 var _chat: ChatPanel  # the server's chat, bottom right (Enter to talk)
+var _group_hud: GroupHud  # your group at the left, loot rolls and invites over the bottom middle
 var _chat_bubbles: ChatBubbles  # what's said aloud (/say, /yell), over the speakers' heads
 var _battle_ui: BattleUI
 var _catalog_store: Object
@@ -625,6 +627,12 @@ func step_frame(delta: float) -> void:
 				or (_pause_menu != null and _pause_menu.visible) or _battle_ui.is_screen_up()
 		_specialist_ui.prompt_up = _hub_ui != null and _hub_ui.is_prompt_up()
 		_specialist_ui.update(_client, _camera, _catalog, delta)
+	if _group_hud != null:
+		_group_hud.catalog = _catalog
+		_group_hud.covered = (_hub_ui != null and _hub_ui.is_any_screen_open()) \
+				or (_pause_menu != null and _pause_menu.visible) or _battle_ui.is_screen_up() \
+				or (_specialist_ui != null and _specialist_ui.has_ui())
+		_group_hud.update(_client)
 	if _action_looks != null and _client != null:
 		var actions: Variant = _client.get_field().get("actions", {}) if _client.is_spawned() else {}
 		if not actions is Dictionary:
@@ -810,6 +818,9 @@ func _input(event: InputEvent) -> void:
 		return  # a deed being placed: its keys and clicks
 	if _decorate.active() and _decorate_input(event, escape):
 		return  # decorating: its keys and clicks
+	if _group_hud != null and (_specialist_ui == null or not _specialist_ui.has_ui()) \
+			and _group_hud.handle_input(event, _client):
+		return  # a loot roll's or a group invite's answer
 	if _specialist_ui != null and _specialist_ui.handle_input(event, _client, _camera, _battle_ui.spawn_loadout):
 		return  # Stage 12: its keys, and everything while its screens are open
 	# Enter: talk on the chat (the mouse free while typing; movement stops).
@@ -3051,6 +3062,10 @@ func _setup_scene() -> void:
 	_npc_specials = NpcSpecials.new(self, _action_looks)
 	_chat_bubbles = ChatBubbles.new(_battle_ui.art())
 	layer.add_child(_chat_bubbles)
+	_group_hud = GroupHud.new(_battle_ui.art())
+	_group_hud.settings = _settings
+	_group_hud.visible = false
+	layer.add_child(_group_hud)
 	_chat = ChatPanel.new(_battle_ui.art())
 	layer.add_child(_chat)
 	_chat.said.connect(func(line: String) -> void:

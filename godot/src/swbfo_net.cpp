@@ -709,6 +709,58 @@ void SwbfoClient::use_item(int64_t item_id) {
     }
 }
 
+godot::Dictionary SwbfoClient::get_group() const {
+    godot::Dictionary out;
+    if (!client()) return out;
+    const core::net::GroupSync& g = client()->group();
+    const double age = client()->group_age();
+    out["leader"] = godot::String::utf8(g.leader.c_str());
+    godot::Array members;
+    for (const core::net::GroupMember& m : g.members) {
+        godot::Dictionary entry;
+        entry["name"] = godot::String::utf8(m.name.c_str());
+        entry["where"] = godot::String::utf8(m.where.c_str());
+        entry["entity"] = int64_t(m.entity);
+        entry["leader"] = m.name == g.leader;
+        members.push_back(entry);
+    }
+    out["members"] = members;
+    out["invite_from"] = godot::String::utf8(g.invite_from.c_str());
+    godot::Array rolls;
+    for (const core::net::LootRollState& r : g.rolls) {
+        static constexpr const char* choices[] = {"", "need", "greed", "pass"};
+        godot::Dictionary entry;
+        entry["id"] = int64_t(r.id);
+        entry["def_id"] = godot::String::utf8(r.item.def_id.c_str());
+        entry["grade"] = int64_t(r.item.grade);
+        entry["mark"] = int64_t(r.item.mark);
+        entry["seconds_left"] = std::max(0.0, double(r.seconds_left) - age);
+        entry["choice"] = choices[std::min<size_t>(r.choice, 3)];
+        entry["from"] = godot::String::utf8(r.from.c_str());
+        rolls.push_back(entry);
+    }
+    out["rolls"] = rolls;
+    return out;
+}
+
+void SwbfoClient::group_answer(bool accept) {
+    if (client()) {
+        client()->group_request(accept ? core::net::GroupRequest::accept : core::net::GroupRequest::decline);
+    }
+}
+
+void SwbfoClient::group_leave() {
+    if (client()) client()->group_request(core::net::GroupRequest::leave);
+}
+
+void SwbfoClient::loot_roll(int64_t roll_id, const godot::String& choice) {
+    if (!client()) return;
+    const core::net::GroupRequest::Choice c = choice == "need"    ? core::net::GroupRequest::need
+                                              : choice == "greed" ? core::net::GroupRequest::greed
+                                                                  : core::net::GroupRequest::pass;
+    client()->group_request(core::net::GroupRequest::roll, uint32_t(std::max<int64_t>(0, roll_id)), c);
+}
+
 void SwbfoClient::send_chat(const godot::String& text, int64_t target) {
     if (client()) {
         client()->send_chat(text.utf8().get_data(), uint32_t(std::max<int64_t>(0, target)));
@@ -741,7 +793,7 @@ godot::Array SwbfoClient::take_chat() {
             entry["from"] = godot::String::utf8(line.from.c_str());
             entry["text"] = godot::String::utf8(line.text.c_str());
             static constexpr const char* kinds[] = {"global", "say", "yell", "emote", "whisper_in", "whisper_out",
-                                                    "notice"};
+                                                    "notice", "group"};
             entry["kind"] = kinds[std::min<size_t>(size_t(line.kind), std::size(kinds) - 1)];
             entry["entity"] = int64_t(line.entity);
             out.push_back(entry);
@@ -3266,6 +3318,10 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_roulette_spin"), &SwbfoClient::get_roulette_spin);
     ClassDB::bind_method(D_METHOD("get_roulette_wheel"), &SwbfoClient::get_roulette_wheel);
     ClassDB::bind_method(D_METHOD("get_sabacc"), &SwbfoClient::get_sabacc);
+    ClassDB::bind_method(D_METHOD("get_group"), &SwbfoClient::get_group);
+    ClassDB::bind_method(D_METHOD("group_answer", "accept"), &SwbfoClient::group_answer);
+    ClassDB::bind_method(D_METHOD("group_leave"), &SwbfoClient::group_leave);
+    ClassDB::bind_method(D_METHOD("loot_roll", "roll_id", "choice"), &SwbfoClient::loot_roll);
     ClassDB::bind_method(D_METHOD("specialist", "action", "id", "target", "position", "amount", "item_id", "text"),
                          &SwbfoClient::specialist);
     ClassDB::bind_method(D_METHOD("get_specialist"), &SwbfoClient::get_specialist);

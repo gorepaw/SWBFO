@@ -57,7 +57,7 @@ Galaxies has hundreds of weapons and dozens of armor sets. Battlefront has about
   | Exceptional | +16% | purple | crafting, the best loot |
   | Legendary | not decided (+16% until then) | orange | never crafted: endgame and horizontal-progression items later (an item's `Grade = legendary`) |
 
-  Every other item (junk, supplies, ammo, modules, clothing, vehicles) has no grade and shows white. Loot tables weigh the grades they drop (`GearGrades = 30 40 30 0`: Flawed, Standard, Fine, Exceptional). A lootable corpse shows a beam of light in its best item's color, some 40 m tall, from up to 200 m off and through weather. A corpse's loot is its killer's (the killing blow): no one else is sent it, so no one else sees its beam or can take from it.
+  Every other item (junk, supplies, ammo, modules, clothing, vehicles) has no grade and shows white. Loot tables weigh the grades they drop (`GearGrades = 30 40 30 0`: Flawed, Standard, Fine, Exceptional). A lootable corpse shows a beam of light in its best item's color, some 40 m tall, from up to 200 m off and through weather. A corpse's loot is its killer's (the killing blow), or in a group whoever's turn it is (Groups, below): no one else is sent it, so no one else sees its beam or can take from it.
 - **Matches count gear:** there is one queue, and gear counts in it. Bots' gear balances the sides (see Bots).
 - **Open-world PvE widens the gap:** in the open world, a silent level-based modifier scales damage and toughness by the difference in level between a player and the creatures and NPCs they fight, so a level-1 character can't take on endgame content, even with good aim. It never applies between players: open-world PvP uses the same 2x curve as matches.
 - **Five loadouts:** each character keeps up to five, each a full kit. In a match they're the classes you choose from when you spawn. In the world, switching between them takes several seconds.
@@ -116,7 +116,19 @@ Galaxies has hundreds of weapons and dozens of armor sets. Battlefront has about
 - **Spatial chat, as in Galaxies.** `/say` (`/s`) reaches players within 50 m and `/yell` (`/y`, `/shout`) within 100 m, in capitals. These are Galaxies' own ranges (`chat/spatial_chat_types.iff`). Both appear in the chat window and as a bubble over the speaker's head for a few seconds.
 - **Whispers.** `/whisper` (`/w`, `/tell`) `<name> <text>` goes to one player on any planet. `/reply` (`/r`) answers whoever whispered you last.
 - **Emotes.** `/me <text>` describes an action. All 382 of Galaxies' socials work as commands (`/bow`, `/wave`, `/cheer`…). Each can be done alone, at yourself, at a name, or at whoever is under the reticle, and every viewer reads their own line: "You bow to Leia.", "Han bows to you.", "Han bows to Leia." The text comes from Galaxies' `string/en/socials.stf` through `swgtool export-socials`, so it is never in the repo. `/emotes [start]` lists them and `/help` lists the commands.
+- **Group chat.** `/g` (`/group`, `/p`, `/party`) `<text>` reaches your group wherever its members are (Groups, below).
 - **Emotes are seen, too.** Those near see the body play the social's Galaxies animation (`all_b_emt_*`) for its case: alone, at yourself, or at someone. The species export carries the 162 that are body clips (`swgtool export-species --emotes`); Galaxies' facial ones aren't.
+
+## Groups
+
+Groups loot as World of Warcraft's group loot does (`core/include/swbfo/core/groups.h`, `core/src/server_groups.cpp`).
+
+- **Up to 20 players**, one of them the leader. A group holds across planets and battles (one roster for the process, as the chat is), but not across a server restart.
+- **Commands:** `/invite <name>` (or `/invite` aiming at them), `/join` or `/decline` (the invite lasts 60 s; the loot roll keys answer it too), `/leave`, `/kick <name>`, `/leader <name>`, and `/g <text>` (`/group`, `/p`) to the group. Only the leader invites, kicks and passes the lead. If the leader is nowhere (offline, or between servers), the next member who invites or kicks takes the lead. When a leader leaves, the longest-standing member leads. A group left with one member breaks up.
+- **A kill is shared** by the killer and their group's members on the same server within 100 m of it. Its experience and credits split evenly between them (the killer keeps what doesn't divide), and each of them gets credit for it on their quests.
+- **Corpses go in turn** (round robin) among the members at the kill. A corpse's beam and loot are only for the member whose turn it is.
+- **Green or better gear is rolled for.** Each weapon, armor piece or shield of Standard grade or better on a group's kill comes off the corpse into a roll among the members at the kill. Each picks **Need**, **Greed** or **Pass** within 60 s (no choice counts as Pass). Anyone may Need anything. Need beats Greed; among the highest choice each rolls 1–100, and ties roll again. The winner gets the item straight into their inventory, and everyone in the roll reads the result in chat. If everyone passes, the item goes back on the corpse for the member whose turn it was. Junk, supplies and Flawed (white) gear stay on the corpse.
+- **On the HUD:** the group at the left (health for those near, the planet for those elsewhere), and a frame for each roll or invite waiting over the bottom middle. The roll keys, 9 (Need, or accept an invite), 0 (Greed) and - (Pass, or decline), answer the oldest roll waiting on you, then the invite. Rebind them in the options.
 
 ## Open questions
 

@@ -293,6 +293,13 @@ public:
     const net::RouletteSpin& roulette_spin() const { return roulette_spin_; }
     // The Sabacc table you sit at and your match there (SabaccSync).
     const net::SabaccSync& sabacc() const { return sabacc_; }
+    // Our group, an invite waiting and the loot rolls we're in (GroupSync),
+    // and seconds since it came (LootRollState::seconds_left counts down
+    // from then). Answering an invite, leaving, rolling (GroupRequest).
+    const net::GroupSync& group() const { return group_; }
+    double group_age() const;
+    void group_request(net::GroupRequest::Action action, uint32_t roll = 0,
+                       net::GroupRequest::Choice choice = net::GroupRequest::none);
     void harvest_corpse(uint32_t corpse_entity);
     void salvage_item(uint64_t item_id);
     // `mark`: the Mk to make (-1: the highest the crafter may).
@@ -420,6 +427,8 @@ private:
     net::SlotSpin slot_spin_;
     net::RouletteSpin roulette_spin_;
     net::SabaccSync sabacc_;
+    net::GroupSync group_;
+    std::chrono::steady_clock::time_point group_at_ = std::chrono::steady_clock::now();
     std::vector<net::QuestNpc> quest_npcs_;
     std::vector<net::MissionTerminal> mission_terminals_;
     std::vector<net::Workbench> workbenches_;

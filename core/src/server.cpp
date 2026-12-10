@@ -52,6 +52,7 @@ bool from_behind(Vec3 way, float yaw) {
 GameServer::GameServer(net::Link& link, const World& world, ServerConfig config, CharacterStore* store)
     : link_(link), world_(world), config_(std::move(config)), store_(config_.battlefield ? nullptr : store) {
     chat_ = config_.chat ? config_.chat : std::make_shared<ChatChannel>();
+    groups_ = config_.groups ? config_.groups : std::make_shared<GroupRoster>();
     if (config_.battlefield) {
         // A flag stands on what's under it, as Battlefront's falls there: a
         // map places some a few metres up (Kamino's, Mustafar's, Mygeeto's),
@@ -682,6 +683,9 @@ void GameServer::detach_corpse_loot(uint32_t npc_entity) {
     });
     for (CorpseLoot& c : corpse_loots_) {
         if (c.npc_entity != npc_entity) continue;
+        for (LootRoll& r : loot_rolls_) {
+            if (r.corpse == npc_entity) r.corpse = next_loot_id_;
+        }
         c.npc_entity = next_loot_id_++;
         if (next_loot_id_ == 0) next_loot_id_ = 0xF0000000u;
         c.harvested = true;  // the body's gone: nothing left to harvest
@@ -899,6 +903,7 @@ void GameServer::update(double now) {
     chat_->update(now);
     std::erase_if(corpse_loots_, [now](const CorpseLoot& c) { return c.expires > 0 && now >= c.expires; });
     receive(now);
+    if (!loot_rolls_.empty()) update_loot_rolls();
     const double dt = 1 / config_.tick_rate;
     if (now - next_tick_time_ > 0.25) {
         next_tick_time_ = now;  // stalled (e.g. a debugger): don't try to catch up
@@ -951,6 +956,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 client->chat_present = true;
                 client->chat_acked = recent.empty() ? latest : recent.front().id - 1;
                 client->chat_sent = client->chat_acked;
+                group_arrive(*client);
             }
         }
         // Also answers a repeated Hello whose Welcome was lost.
@@ -1045,6 +1051,12 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         if (sabacc_ack->revision == client->sabacc_rev) {
             client->acked_sabacc_rev = sabacc_ack->revision;
         }
+    } else if (const auto* group_ack = std::get_if<net::GroupAck>(&message)) {
+        if (group_ack->revision == client->group_rev) {
+            client->acked_group_rev = group_ack->revision;
+        }
+    } else if (const auto* group_request = std::get_if<net::GroupRequest>(&message)) {
+        handle_group_request(*client, *group_request);
     } else if (const auto* crafting_ack = std::get_if<net::CraftingAck>(&message)) {
         if (crafting_ack->revision == client->crafting_rev) {
             client->acked_crafting_rev = crafting_ack->revision;
@@ -1294,22 +1306,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                     }
                 }
                 if (!taken.empty()) {
-                    for (const net::LootItemEntry& entry : taken) {
-                        if (store_ != nullptr && client->character != 0) {
-                            store_->grant_item(
-                                {0, client->character, entry.def_id, entry.grade, "", "{}", 1, entry.mark});
-                        } else {
-                            uint64_t next_id = 1;
-                            for (const ItemInstance& cur : client->items) next_id = std::max(next_id, cur.id + 1);
-                            client->items.push_back(
-                                {next_id, 0, entry.def_id, entry.grade, "", "{}", 1, entry.mark});
-                        }
-                    }
-                    if (store_ != nullptr && client->character != 0) {
-                        client->items = store_->list_items(client->character);
-                    }
-                    ++client->inventory_rev;
-                    client->last_sync_tick = 0;
+                    for (const net::LootItemEntry& entry : taken) give_loot_item(*client, entry);
                     if (taken.size() == 1 && config_.catalog != nullptr) {
                         const ItemDef* def = config_.catalog->find(taken[0].def_id);
                         notify(client->entity, "Looted " + (def ? item_display_name(*def, taken[0].mark) : taken[0].def_id));
@@ -2312,6 +2309,13 @@ void GameServer::step() {
             (client.sabacc_sync_tick == 0 || tick_ - client.sabacc_sync_tick >= 8)) {
             send_sabacc_sync(client);
         }
+        if (client.group_present) {
+            refresh_group_sync(client);
+            if (client.group_rev != client.acked_group_rev &&
+                (client.group_sync_tick == 0 || tick_ - client.group_sync_tick >= 8)) {
+                send_group_sync(client);
+            }
+        }
         if (client.chat_acked < chat_->latest() &&
             (client.chat_sent < chat_->latest() || client.chat_sync_tick == 0 || tick_ - client.chat_sync_tick >= 8)) {
             send_chat_sync(client);
@@ -2329,6 +2333,7 @@ void GameServer::step() {
         if (gone) {
             say(std::format("{} (entity {}) transferred", client.name, client.entity));
             if (client.chat_present) chat_->depart(client.name, now_);
+            if (client.group_present) groups_->absent(client.name, group_where());
             report_left_match(client);
             retire_ambushes(client);
             save({&client, 1});
@@ -4277,6 +4282,14 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
     case K::decor:
         decor_command(client, command.text);
         return;
+    case K::invite:
+    case K::join:
+    case K::decline:
+    case K::leave:
+    case K::kick:
+    case K::leader:
+        group_command(client, command, target);
+        return;
     case K::help:
         tell("Chat: what you type goes to everyone. Commands:");
         tell(std::format("/say (/s) <text>: those near you hear it ({:.0f} m), over your head. "
@@ -4288,6 +4301,9 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
              "or /wave <name> (or aim at someone).");
         tell("/startdance [dance]: what you dance when you Perform. /startmusic [number] (/song): "
              "what you play. Alone, each lists the choices.");
+        tell(std::format("Groups (up to {}): /invite <name> (or aim at them), /join or /decline an invite, /leave, "
+                         "/kick <name>, /leader <name>. /g <text>: to your group.",
+                         group_max_members));
         return;
     case K::dance:
     case K::song: {
@@ -4379,6 +4395,19 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
         }
         said = chat_->local(yell ? ChatKind::yell : ChatKind::say, client.name, client.entity, command.text,
                             chat_near(client, yell ? chat_yell_range : chat_say_range)) != 0;
+        break;
+    }
+    case K::group: {
+        const std::optional<GroupView> group = groups_->group_of(client.name);
+        if (!group) {
+            tell("You're not in a group. /invite <name> starts one.");
+            return;
+        }
+        if (command.text.empty()) {
+            tell("Say what to your group? /g <text>");
+            return;
+        }
+        said = chat_->group(client.name, command.text, group->members) != 0;
         break;
     }
     case K::emote:
@@ -4537,6 +4566,7 @@ void GameServer::chat_depart(Client& client, double now) {
         chat_->depart(client.name, now);
         client.chat_present = false;
     }
+    group_depart(client);
 }
 
 void GameServer::drop_silent(double now) {
@@ -4550,6 +4580,7 @@ void GameServer::drop_silent(double now) {
         if (silent) {
             say(std::format("{} (entity {}) timed out", client.name, client.entity));
             if (client.chat_present) chat_->depart(client.name, now);
+            if (client.group_present) groups_->absent(client.name, group_where());
             report_left_match(client);
             retire_ambushes(client);
             save({&client, 1});

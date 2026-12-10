@@ -351,6 +351,15 @@ public:
     // tiebreaker, sets, hand: [card], their_hand, turn_left, payout, stakes};
     // a card is {type, kind, value, counted, from_hand, grade, label, choices}.
     godot::Dictionary get_sabacc() const;
+    // Groups (core/include/swbfo/core/groups.h, GroupSync): {leader ("" in
+    // none), members: [{name, where, entity, leader}], invite_from, rolls:
+    // [{id, def_id, grade, mark, seconds_left (counting down), choice
+    // ("" yet, "need", "greed", "pass"), from}]}. Answering an invite
+    // (accept), leaving, and rolling on a piece of loot ("need", "greed", "pass").
+    godot::Dictionary get_group() const;
+    void group_answer(bool accept);
+    void group_leave();
+    void loot_roll(int64_t roll_id, const godot::String& choice);
     // Stage 12: the specialist and companion professions. `action` is a
     // net::SpecialistRequest::Action; see core/include/swbfo/core/net/protocol.h.
     void specialist(int64_t action, const godot::String& id, int64_t target, const godot::Vector3& position,

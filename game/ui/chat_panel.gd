@@ -2,7 +2,7 @@
 # battle): its latest lines at the bottom right, in Battlefront's frame and
 # fonts, each fading a while after it's said; the system's (who came online
 # or went offline, a command's answer) in the accent color. Lines said near
-# (/say, /yell), emotes and whispers each in their own color. Enter opens it
+# (/say, /yell), emotes, whispers and the group's (/g) each in their own color. Enter opens it
 # to type (the line under them, labeled with where it goes: everyone, near,
 # a whisper...), Enter sends, Escape puts it away. The game feeds it lines
 # (add) and time (tick), and sends what's typed (said; the server reads the
@@ -23,6 +23,7 @@ const SAY_COLOR := Color(1.0, 1.0, 1.0)
 const YELL_COLOR := Color(1.0, 0.66, 0.32)
 const EMOTE_COLOR := Color(0.72, 0.9, 0.62)
 const WHISPER_COLOR := Color(0.95, 0.62, 0.92)
+const GROUP_COLOR := Color(0.55, 0.72, 1.0)
 
 var _lines: Array = []  # {from, text, kind, age}
 # Docked (beside a gambling table): the right side's whole height, every
@@ -205,6 +206,8 @@ static func line_style(line: Dictionary) -> Array:
 			return ["To " + from + ":", WHISPER_COLOR]
 		"notice":
 			return ["", ACCENT]
+		"group":
+			return ["[Group] " + from + ":", GROUP_COLOR]
 	return [from + ":", TEXT] if from != "" else ["", ACCENT]
 
 
@@ -224,6 +227,8 @@ static func input_label(typed: String) -> String:
 			return "Reply:"
 		"me", "em", "emote":
 			return "Emote:"
+		"g", "group", "p", "party":
+			return "Group:"
 		"whisper", "w", "tell", "t":
 			return "To %s:" % words[1] if words.size() > 1 else "Whisper:"
 	return "Command:"

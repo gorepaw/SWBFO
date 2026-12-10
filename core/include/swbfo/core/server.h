@@ -22,6 +22,7 @@
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/crafting.h"
+#include "swbfo/core/groups.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/movement.h"
 #include "swbfo/core/npc_special.h"
@@ -121,6 +122,8 @@ struct ServerConfig {
     // The chat every server in the process shares (its planets', their
     // battles'); none: the server has its own.
     std::shared_ptr<ChatChannel> chat;
+    // Players' groups, shared the same way (groups.h); none: its own.
+    std::shared_ptr<GroupRoster> groups;
     // Galaxies' emotes its players may do (/bow, /wave...); none: no emotes.
     std::shared_ptr<const Socials> socials;
     // Player structures' types (game/structures/; docs/HOUSING.md); none: no structures.
@@ -430,6 +433,21 @@ public:
     void detach_corpse_loot(uint32_t npc_entity);
     static constexpr double corpse_loot_seconds = 300.0;
     size_t corpse_loot_count() const { return corpse_loots_.size(); }
+    // Groups (groups.h; server_groups.cpp). Who shares a kill: its killer
+    // and their group's members on this server within group_share_range of
+    // it (the killer first), by entity; the killer alone if ungrouped.
+    std::vector<uint32_t> kill_party(uint32_t killer, Vec3 at) const;
+    // A kill's loot, `party` (kill_party's) sharing it: alone, the
+    // killer's corpse; grouped, the corpse goes to whose turn it is
+    // (GroupRoster::next_looter) and each piece of gear of a grade Standard
+    // or better (shown_grade) goes to a Need/Greed/Pass roll among them,
+    // loot_roll_seconds long, its winner given it wherever they are.
+    void drop_loot(uint32_t npc_entity, const std::vector<uint32_t>& party, const std::string& name, Vec3 position,
+                   std::vector<net::LootItemEntry> items);
+    static constexpr double group_share_range = 100.0;
+    static constexpr double loot_roll_seconds = 60.0;
+    size_t loot_roll_count() const { return loot_rolls_.size(); }
+    const std::shared_ptr<GroupRoster>& group_roster() const { return groups_; }
     void set_pvp_enabled(bool enabled) { config_.pvp_enabled = enabled; }
     void set_cloning_facility(Vec3 position) { cloning_facility_ = position; }
     // Stage 13: every town's cloning facilities (name, position); the dead
@@ -875,6 +893,15 @@ private:
         uint32_t sabacc_rev = 0;
         uint32_t acked_sabacc_rev = 0;
         uint32_t sabacc_sync_tick = 0;
+        // Their group, invite and loot rolls (server_groups.cpp): the
+        // GroupSync last built for them, when, and its revision.
+        net::GroupSync group;
+        uint32_t group_built_tick = 0;
+        uint64_t group_seen_rev = 0;  // the roster's and rolls' revisions it was built at
+        uint32_t group_rev = 0;
+        uint32_t acked_group_rev = 0;
+        uint32_t group_sync_tick = 0;
+        bool group_present = false;  // told the roster they're here
         // Stage 13: what its last snapshot had (interest management), and
         // which entities' strings it has been sent (net::EntityState::has_static).
         std::set<uint32_t> seen_entities;
@@ -1797,6 +1824,35 @@ private:
     const World& world_;
     ServerConfig config_;
     std::shared_ptr<ChatChannel> chat_;
+    // Groups (server_groups.cpp).
+    std::shared_ptr<GroupRoster> groups_;
+    struct LootRoll {
+        uint32_t id = 0;
+        net::LootItemEntry item;
+        uint32_t corpse = 0;     // the corpse it came off (its loot id)
+        std::string corpse_name;
+        Vec3 position;
+        std::string looter;      // whose turn the corpse was: an all-pass goes back to them
+        std::vector<std::pair<std::string, uint8_t>> choices;  // each in it, by name: GroupRequest::Choice
+        double ends = 0;         // the clock (now_) it's settled at, if not before
+    };
+    std::vector<LootRoll> loot_rolls_;
+    uint32_t next_roll_id_ = 1;
+    uint64_t rolls_rev_ = 0;  // counts changes to loot_rolls_
+    std::mt19937 roll_rng_{std::random_device{}()};
+    // Where this server is, as the roster tells it (its planet, its battle).
+    std::string group_where() const;
+    Client* find_named(const std::string& name);
+    void group_arrive(Client& client);
+    void group_depart(Client& client);
+    void group_command(Client& client, const ChatCommand& command, uint32_t target);
+    void handle_group_request(Client& client, const net::GroupRequest& request);
+    void update_loot_rolls();
+    void settle_roll(LootRoll& roll);
+    void refresh_group_sync(Client& client);
+    void send_group_sync(Client& client);
+    // An item into a player's inventory (saved, if they're saved).
+    void give_loot_item(Client& client, const net::LootItemEntry& entry);
     void handle_chat(Client& client, const std::string& text, uint32_t target, double now);
     // The chat's players on this server within `range` of `client` (them too), by name.
     std::vector<std::string> chat_near(const Client& client, double range) const;

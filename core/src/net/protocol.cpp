@@ -68,6 +68,9 @@ enum class Type : uint8_t {
     target_request,
     vendor_request,
     vendor_sync,
+    group_sync,
+    group_ack,
+    group_request,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -2293,6 +2296,41 @@ struct Encoder {
         out.put(uint8_t(m.action));
         out.put(m.vehicle);
     }
+    void operator()(const GroupSync& m) {
+        out.put(uint8_t(Type::group_sync));
+        out.put(m.revision);
+        out.put_string(m.leader);
+        const size_t members = std::min(m.members.size(), group_max_members);
+        out.put(uint8_t(members));
+        for (size_t i = 0; i < members; ++i) {
+            out.put_string(m.members[i].name);
+            out.put_string(m.members[i].where);
+            out.put(m.members[i].entity);
+        }
+        out.put_string(m.invite_from);
+        const size_t rolls = std::min(m.rolls.size(), max_group_rolls);
+        out.put(uint8_t(rolls));
+        for (size_t i = 0; i < rolls; ++i) {
+            const LootRollState& r = m.rolls[i];
+            out.put(r.id);
+            out.put_string(r.item.def_id);
+            out.put(uint8_t(r.item.grade));
+            out.put(uint8_t(clamp_mark(r.item.mark)));
+            out.put(r.seconds_left);
+            out.put(r.choice);
+            out.put_string(r.from);
+        }
+    }
+    void operator()(const GroupAck& m) {
+        out.put(uint8_t(Type::group_ack));
+        out.put(m.revision);
+    }
+    void operator()(const GroupRequest& m) {
+        out.put(uint8_t(Type::group_request));
+        out.put(uint8_t(m.action));
+        out.put(m.roll_id);
+        out.put(uint8_t(m.choice));
+    }
     void operator()(const PackedSnapshot& m) {
         out.put(uint8_t(Type::packed_snapshot));
         out.put(m.tick);
@@ -3155,7 +3193,7 @@ Message decode(std::span<const uint8_t> packet) {
             line.from = in.get_string();
             line.text = in.get_string();
             const uint8_t kind = in.get<uint8_t>();
-            if (kind > uint8_t(ChatKind::notice)) throw PacketError("bad chat kind");
+            if (kind > uint8_t(ChatKind::group)) throw PacketError("bad chat kind");
             line.kind = ChatKind(kind);
             line.entity = in.get<uint32_t>();
             m.lines.push_back(std::move(line));
@@ -3664,6 +3702,52 @@ Message decode(std::span<const uint8_t> packet) {
             m.stock.push_back(std::move(s));
         }
         message = std::move(m);
+        break;
+    }
+    case Type::group_sync: {
+        GroupSync m;
+        m.revision = in.get<uint32_t>();
+        m.leader = in.get_string();
+        const size_t members = in.get<uint8_t>();
+        if (members > group_max_members) throw PacketError("too many group members");
+        for (size_t i = 0; i < members; ++i) {
+            GroupMember g;
+            g.name = in.get_string();
+            g.where = in.get_string();
+            g.entity = in.get<uint32_t>();
+            m.members.push_back(std::move(g));
+        }
+        m.invite_from = in.get_string();
+        const size_t rolls = in.get<uint8_t>();
+        if (rolls > max_group_rolls) throw PacketError("too many loot rolls");
+        for (size_t i = 0; i < rolls; ++i) {
+            LootRollState r;
+            r.id = in.get<uint32_t>();
+            r.item.def_id = in.get_string();
+            r.item.grade = clamp_grade(in.get<uint8_t>());
+            r.item.mark = uint8_t(clamp_mark(in.get<uint8_t>()));
+            r.seconds_left = in.get<float>();
+            r.choice = in.get<uint8_t>();
+            if (r.choice > GroupRequest::pass) throw PacketError("bad roll choice");
+            r.from = in.get_string();
+            m.rolls.push_back(std::move(r));
+        }
+        message = std::move(m);
+        break;
+    }
+    case Type::group_ack:
+        message = GroupAck{in.get<uint32_t>()};
+        break;
+    case Type::group_request: {
+        GroupRequest m;
+        const uint8_t action = in.get<uint8_t>();
+        if (action > GroupRequest::roll) throw PacketError("bad group action");
+        m.action = GroupRequest::Action(action);
+        m.roll_id = in.get<uint32_t>();
+        const uint8_t choice = in.get<uint8_t>();
+        if (choice > GroupRequest::pass) throw PacketError("bad roll choice");
+        m.choice = GroupRequest::Choice(choice);
+        message = m;
         break;
     }
     case Type::target_request: {

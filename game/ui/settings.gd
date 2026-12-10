@@ -58,6 +58,10 @@ const ACTIONS := [
 	["companion_summon", "Companion: Field / Store", KEY_Y],
 	["beacon_spawn", "Spawn at Squad Beacon", KEY_N],
 	["cancel_action", "Cancel Action (Performance, Taming...)", KEY_J],
+	# Groups: the oldest loot roll waiting on you, else a group invite.
+	["roll_need", "Loot Roll: Need / Accept Invite", KEY_9],
+	["roll_greed", "Loot Roll: Greed", KEY_0],
+	["roll_pass", "Loot Roll: Pass / Decline Invite", KEY_MINUS],
 ]
 
 var bindings := {}           # action -> physical keycode (int) or "mouse:<button>"

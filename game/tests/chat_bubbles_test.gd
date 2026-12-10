@@ -36,6 +36,8 @@ func _initialize() -> void:
 	assert(ChatPanel.line_style({"from": "Leia", "kind": "whisper_in"})[0] == "Leia whispers:")
 	assert(ChatPanel.line_style({"from": "Leia", "kind": "whisper_out"})[0] == "To Leia:")
 	assert(ChatPanel.line_style({"from": "", "kind": "notice"}) == ["", ChatPanel.ACCENT])
+	assert(ChatPanel.line_style({"from": "Han", "kind": "group"}) == ["[Group] Han:", ChatPanel.GROUP_COLOR])
+	assert(ChatPanel.input_label("/g on me") == "Group:" and ChatPanel.input_shown("/g on me") == "on me")
 	assert(ChatPanel.input_label("hello") == "All:")
 	assert(ChatPanel.input_label("/s hi") == "Say:" and ChatPanel.input_label("/say hi") == "Say:")
 	assert(ChatPanel.input_label("/Y hi") == "Yell:")

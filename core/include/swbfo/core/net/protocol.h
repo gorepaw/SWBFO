@@ -11,6 +11,7 @@
 #include "swbfo/core/chat.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/crafting.h"
+#include "swbfo/core/groups.h"
 #include "swbfo/core/movement.h"
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/species.h"
@@ -21,7 +22,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 114;
+inline constexpr uint16_t protocol_version = 115;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1560,6 +1561,49 @@ struct TargetRequest {
     friend bool operator==(const TargetRequest&, const TargetRequest&) = default;
 };
 
+// Server -> client, repeated until a GroupAck with its revision: your group
+// (groups.h), an invite waiting for you, and the loot rolls you're in.
+struct GroupMember {
+    std::string name;
+    std::string where;    // a planet's name, a battle's; "" offline
+    uint32_t entity = 0;  // on your server, else 0
+
+    friend bool operator==(const GroupMember&, const GroupMember&) = default;
+};
+struct LootRollState {
+    uint32_t id = 0;
+    LootItemEntry item;  // (its slot unused)
+    float seconds_left = 0;  // as sent
+    uint8_t choice = 0;      // GroupRequest::Choice yours: 0 none yet
+    std::string from;        // the corpse's name
+
+    friend bool operator==(const LootRollState&, const LootRollState&) = default;
+};
+inline constexpr size_t max_group_rolls = 32;
+struct GroupSync {
+    uint32_t revision = 0;
+    std::string leader;               // "" in no group
+    std::vector<GroupMember> members;
+    std::string invite_from;          // who asks you to join them ("" none)
+    std::vector<LootRollState> rolls;
+
+    friend bool operator==(const GroupSync&, const GroupSync&) = default;
+};
+struct GroupAck {
+    uint32_t revision = 0;
+};
+
+// Client -> server: answer an invite, leave your group, or roll on loot.
+struct GroupRequest {
+    enum Action : uint8_t { accept = 0, decline = 1, leave = 2, roll = 3 };
+    enum Choice : uint8_t { none = 0, need = 1, greed = 2, pass = 3 };
+    Action action = accept;
+    uint32_t roll_id = 0;  // a roll's (LootRollState::id)
+    Choice choice = none;
+
+    friend bool operator==(const GroupRequest&, const GroupRequest&) = default;
+};
+
 using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Goodbye, SpawnRequest, QueueRequest,
                              Transfer, InventorySync, InventoryAck, SaveLoadoutRequest, SwitchLoadoutRequest,
                              ShopBuyRequest, DestroyItemRequest, LootTakeRequest, VendorSellRequest, UseItemRequest,
@@ -1570,7 +1614,7 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              StructureSync, StructureAck, StructurePlaceRequest, StructurePlaceReply,
                              StructureRequest, StructureReply, DecorRequest, DecorSync, DecorEdit, DecorReply,
                              ContainerRequest, ContainerSync, ResourceRequest, ResourceReply, TargetRequest,
-                             VendorRequest, VendorSync>;
+                             VendorRequest, VendorSync, GroupSync, GroupAck, GroupRequest>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

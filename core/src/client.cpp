@@ -108,6 +108,16 @@ void GameClient::take_loot(uint32_t corpse_entity, int slot) {
     }
 }
 
+double GameClient::group_age() const {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - group_at_).count();
+}
+
+void GameClient::group_request(net::GroupRequest::Action action, uint32_t roll, net::GroupRequest::Choice choice) {
+    if (status_ == Status::connected) {
+        link_.send(config_.server, net::encode(net::GroupRequest{action, roll, choice}));
+    }
+}
+
 void GameClient::sell_item(uint64_t item_id) {
     if (status_ == Status::connected) {
         link_.send(config_.server, net::encode(net::VendorSellRequest{item_id, false}));
@@ -673,6 +683,16 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         if (status_ == Status::connected) {
             if (sync->revision >= sabacc_.revision) sabacc_ = *sync;
             link_.send(config_.server, net::encode(net::SabaccAck{sync->revision}));
+        }
+        return;
+    }
+    if (const auto* sync = std::get_if<net::GroupSync>(&message)) {
+        if (status_ == Status::connected) {
+            if (sync->revision >= group_.revision) {
+                group_ = *sync;
+                group_at_ = std::chrono::steady_clock::now();
+            }
+            link_.send(config_.server, net::encode(net::GroupAck{sync->revision}));
         }
         return;
     }

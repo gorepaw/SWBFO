@@ -111,6 +111,13 @@ uint32_t ChatChannel::notice(const std::string& to, const std::string& text) {
     return post({.text = text.substr(0, 255), .kind = ChatKind::notice}, {to});
 }
 
+uint32_t ChatChannel::group(const std::string& from, const std::string& text, std::vector<std::string> members) {
+    std::lock_guard lock(mutex_);
+    const std::string line = clean(text, chat_max_length);
+    if (line.empty() || from.empty() || members.empty()) return 0;
+    return post({.from = from, .text = line, .kind = ChatKind::group}, std::move(members));
+}
+
 uint32_t ChatChannel::announce(const std::string& text) {
     std::lock_guard lock(mutex_);
     if (text.empty()) return 0;
@@ -214,6 +221,13 @@ ChatCommand parse_chat_command(std::string_view line) {
     if (is({"unplace"})) return {K::unplace, {}, std::string(rest)};
     if (is({"deed"})) return {K::deed, {}, std::string(rest)};
     if (is({"decor"})) return {K::decor, {}, std::string(rest)};
+    if (is({"invite", "inv"})) return {K::invite, std::string(first_word(rest).first), {}};
+    if (is({"join", "accept"})) return {K::join, {}, {}};
+    if (is({"decline"})) return {K::decline, {}, {}};
+    if (is({"leave", "disband", "leavegroup"})) return {K::leave, {}, {}};
+    if (is({"kick", "uninvite"})) return {K::kick, std::string(first_word(rest).first), {}};
+    if (is({"leader", "promote", "makeleader"})) return {K::leader, std::string(first_word(rest).first), {}};
+    if (is({"g", "group", "p", "party"})) return {K::group, {}, std::string(rest)};
     if (is({"whisper", "w", "tell", "t"})) {
         const auto [to, text] = first_word(rest);
         return {K::whisper, std::string(to), std::string(text)};

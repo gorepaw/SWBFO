@@ -20,6 +20,7 @@ enum class ChatKind : uint8_t {
     whisper_in,   // `from` whispered it to you
     whisper_out,  // you whispered it to `from`
     notice,       // the system's, to you alone (a command's answer)
+    group,        // to your group (/g), from `from`
 };
 
 // A line of the server's chat.
@@ -77,6 +78,9 @@ public:
     std::string reply_to(const std::string& name) const;
     // A line from the system to `to` alone (not cleaned; cut to 255 bytes).
     uint32_t notice(const std::string& to, const std::string& text);
+    // `from` to their group, `members` (by name; them too). Cleaned as
+    // say's. Its id, or 0.
+    uint32_t group(const std::string& from, const std::string& text, std::vector<std::string> members);
     // A line from the system to everyone (a restart's warning; not cleaned;
     // cut to 255 bytes). Its id, or 0 if empty.
     uint32_t announce(const std::string& text);
@@ -138,6 +142,15 @@ struct ChatCommand {
         unplace,  // /unplace: the nearest structure taken away (admins)
         deed,     // /deed: `text` a structure type, whose deed is given (admins)
         decor,    // /decor: `text` a decor item (its id or the start of one), given (admins)
+        // Groups (groups.h): /invite <name> (or whom you aim at), /join,
+        // /decline, /leave, /kick <name>, /leader <name>; /g <text> to it.
+        invite,
+        join,
+        decline,
+        leave,
+        kick,
+        leader,
+        group,
         social,   // any other /word: `name` the word (lowercase), `text` whom at
     };
     Kind kind = Kind::global;

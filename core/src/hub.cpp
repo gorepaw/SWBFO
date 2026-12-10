@@ -717,9 +717,16 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     };
     server_.on_npc_killed = [this](uint32_t npc_entity, uint32_t killer_entity) {
         if (!population_ || killer_entity == 0) return;
+        const auto info = server_.npc_info(npc_entity);
+        // Its killer's group near it shares it (docs/DESIGN.md, Groups): the
+        // experience and credits split between them, each a quest's kill.
+        const std::vector<uint32_t> party =
+            info ? server_.kill_party(killer_entity, info->state.position) : std::vector<uint32_t>{killer_entity};
+        const int64_t shares = int64_t(party.size());
         const int64_t xp = population_->xp_for(npc_entity);
-        if (xp > 0) {
-            server_.award_xp(killer_entity, xp, false);  // (the open world's kills aren't paced)
+        const int64_t xp_each = xp > 0 ? std::max<int64_t>(1, xp / shares) : 0;
+        for (const uint32_t member : party) {
+            server_.award_xp(member, xp_each, false);  // (the open world's kills aren't paced)
         }
         // One who gives up (Surrenders) has nothing to loot.
         const bool gave_up = population_->surrenders(npc_entity);
@@ -748,10 +755,12 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             }
             settle_loot(*catalog, rolled);
         }
-        if (rolled.credits > 0) {
-            server_.award_credits(killer_entity, rolled.credits);
+        // (Credits split evenly; what doesn't split is the killer's.)
+        const int64_t credits_each = rolled.credits > 0 ? rolled.credits / shares : 0;
+        const int64_t killer_credits = rolled.credits - credits_each * (shares - 1);
+        for (const uint32_t member : party) {
+            server_.award_credits(member, member == killer_entity ? killer_credits : credits_each);
         }
-        const auto info = server_.npc_info(npc_entity);
         if (info && !rolled.items.empty()) {
             std::vector<net::LootItemEntry> entries;
             entries.reserve(rolled.items.size());
@@ -759,23 +768,31 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
                 entries.push_back({uint8_t(i), rolled.items[i].def_id, rolled.items[i].grade,
                                    uint8_t(rolled.items[i].mark)});
             }
-            server_.set_corpse_loot(npc_entity, killer_entity, info->name, info->state.position, std::move(entries));
+            server_.drop_loot(npc_entity, party, info->name, info->state.position, std::move(entries));
         }
         if (info) {
-            std::string msg = gave_up ? std::format("{} gives up", info->name) : std::format("Defeated {}", info->name);
-            if (xp > 0 && rolled.credits > 0) {
-                msg += std::format(" (+{} XP, +{} Cr)", xp, rolled.credits);
-            } else if (xp > 0) {
-                msg += std::format(" (+{} XP)", xp);
-            } else if (rolled.credits > 0) {
-                msg += std::format(" (+{} Cr)", rolled.credits);
-            }
-            if (!rolled.items.empty()) {
-                msg += " — Press E on corpse to loot";
-            }
-            server_.notify(killer_entity, msg);
-            if (const KillTags tags = population_->kill_tags(npc_entity); !tags.type_id.empty()) {
-                server_.quest_kill(killer_entity, tags, info->state.position);
+            const std::string killer_name = server_.name_of(killer_entity);
+            const KillTags tags = population_->kill_tags(npc_entity);
+            for (const uint32_t member : party) {
+                const bool killer = member == killer_entity;
+                std::string msg = gave_up ? std::format("{} gives up", info->name)
+                                  : killer ? std::format("Defeated {}", info->name)
+                                           : std::format("{} defeated {}", killer_name, info->name);
+                const int64_t credits = killer ? killer_credits : credits_each;
+                if (xp_each > 0 && credits > 0) {
+                    msg += std::format(" (+{} XP, +{} Cr)", xp_each, credits);
+                } else if (xp_each > 0) {
+                    msg += std::format(" (+{} XP)", xp_each);
+                } else if (credits > 0) {
+                    msg += std::format(" (+{} Cr)", credits);
+                }
+                if (!rolled.items.empty() && party.size() == 1) {
+                    msg += " — Press E on corpse to loot";
+                }
+                server_.notify(member, msg);
+                if (!tags.type_id.empty()) {
+                    server_.quest_kill(member, tags, info->state.position);
+                }
             }
         }
     };
@@ -1333,6 +1350,7 @@ void Hub::start_battle(const QueueKey& key) {
     config.professions = server_.profession_book();
     config.specialists = server_.specialist_book();  // Stage 12: abilities and companions in battle
     config.chat = server_.chat_channel();  // the hub's chat in its battles too
+    config.groups = server_.group_roster();  // and its groups
     config.socials = server_.socials();    // and its emotes
     b->server = std::make_unique<GameServer>(*b->link, world, config);
     b->server->log = [this, id = b->id, later](const std::string& line) {
