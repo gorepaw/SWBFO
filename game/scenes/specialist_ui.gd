@@ -43,6 +43,7 @@ const BLINDED := 1 << 8  # effect_flag::blinded
 var _blind: ColorRect
 var _bar: AbilityBar
 var covered := false  # a full screen is open over the game (inventory, a terminal, the menu): no bar under it
+var prompt_up := false  # the hub's "Press E to ..." bar is showing: "Performing" goes above it
 var _datapad: DatapadScreen
 var _bazaar: BazaarScreen
 var _field: FieldEffectsScript
@@ -298,6 +299,7 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 			blind = maxf(blind, float(e.get("remaining", 0.0)) - (_clock - _synced_at))
 	_blind_overlay().color = Color(1, 1, 1, clampf(blind, 0.0, 1.0))
 	_bar.performing = bool(_spec.get("performing", false))
+	_bar.prompt_up = prompt_up
 	# The fielded companion: its health from the snapshot.
 	var companion := {}
 	var pet := int(_spec.get("companion_entity", 0))

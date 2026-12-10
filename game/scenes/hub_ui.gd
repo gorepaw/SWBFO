@@ -484,6 +484,12 @@ func is_terminal_open() -> bool:
 	return is_any_screen_open()
 
 
+# The "Press E to ..." bar is up at the bottom middle (the ability bar's
+# "Performing" moves up over it).
+func is_prompt_up() -> bool:
+	return _hub_hud != null and _hub_hud.is_visible_in_tree() and _hub_hud.tooltip != ""
+
+
 func is_any_screen_open() -> bool:
 	return (_terminal_screen != null and _terminal_screen.visible) \
 			or (_qm_screen != null and _qm_screen.visible) \

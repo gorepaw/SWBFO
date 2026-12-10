@@ -29,6 +29,7 @@ var companion := {}          # {name, health, max_health, mode, cooldown}; empty
 var channel := {}            # {name, progress (0..1)}; empty: none
 var hint := ""               # e.g. "Aim at an ally: Z heals" (the last ability used, or a target prompt)
 var performing := false
+var prompt_up := false       # the hub's "Press E to ..." bar (hub_hud's tooltip, size.y - 92u, 26u tall) is up
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -92,8 +93,11 @@ func _paint() -> void:
 		draw_rect(pill, tone, false, 1.0)
 		text("gamefont_tiny", label, Vector2(pill.position.x + 7 * u, ey + 2 * u), "Left", tone, 0.9)
 		ey += 22 * u
+	# "Performing" just over the bar, or over the "Press E to ..." bar when
+	# that's up (it sits where this would).
+	var perform_y := size.y - 120 * u if prompt_up else top - 30 * u
 	if performing:
-		text("gamefont_small", "Performing", Vector2(size.x * 0.5, top - 30 * u), "Center", ACCENT)
+		text("gamefont_small", "Performing", Vector2(size.x * 0.5, perform_y), "Center", ACCENT)
 	# A fielded companion, to the left.
 	if not companion.is_empty():
 		var box := Rect2(x0 - 190 * u, top, 176 * u, SLOT * u)
@@ -130,4 +134,5 @@ func _paint() -> void:
 			status += "   %.1fs" % float(channel["left"])
 		text("gamefont_tiny", status, Vector2(size.x * 0.5, bar.end.y + 8 * u), "Center", DIM)
 	if hint != "":
-		text("gamefont_tiny", hint, Vector2(size.x * 0.5, top - 48 * u - (24 * u if performing else 0.0)), "Center", DIM)
+		var hint_y := minf(top - 48 * u, perform_y - 24 * u) if performing else top - 48 * u
+		text("gamefont_tiny", hint, Vector2(size.x * 0.5, hint_y), "Center", DIM)
