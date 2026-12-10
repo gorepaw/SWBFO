@@ -108,11 +108,28 @@ func clear() -> void:
 
 # Moves what's drawn of `node` and under it from the world's layer or a
 # slot's to `layer` (what's on other layers, the team tags, stays).
+#
+# Each is hidden from the renderer while its layers change. Forward+ doesn't
+# unpair a mesh from the lights touching it when its layers change, and
+# later unpairs it only if the light's cull mask takes its new layers: a
+# light it was paired with stays in its list, and once that light is freed
+# (a room's rig, a muzzle flash), the mesh's next move reads it and the game
+# crashes (an access violation in RendererSceneCull::_update_instance, in
+# release only; the dev build prints "BUG, indexing did not unpair
+# geometries from light"). Hidden, it's unpaired under its old layers;
+# shown, paired again under its new ones.
 static func set_layers(node: Node, layer: int) -> void:
 	if node is VisualInstance3D:
 		var visual := node as VisualInstance3D
 		if visual.layers & (WORLD_LAYER | ALL_SLOTS):
-			visual.layers = (visual.layers & ~(WORLD_LAYER | ALL_SLOTS)) | layer
+			var want := (visual.layers & ~(WORLD_LAYER | ALL_SLOTS)) | layer
+			if want != visual.layers:
+				var shown := visual.is_visible_in_tree()
+				if shown:
+					RenderingServer.instance_set_visible(visual.get_instance(), false)
+				visual.layers = want
+				if shown:
+					RenderingServer.instance_set_visible(visual.get_instance(), true)
 	for child in node.get_children():
 		set_layers(child, layer)
 
