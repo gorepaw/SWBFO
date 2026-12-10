@@ -78,6 +78,11 @@ func _ready() -> void:
 		_connect_address = resolve_server(args[connect_at + 1])
 		if _connect_address == "":
 			_status_msg = "Can't find server " + args[connect_at + 1]
+	# Sent back here because the server wouldn't let us in: say why.
+	if GameSession.menu_notice != "":
+		var notice := GameSession.menu_notice
+		_status_msg = notice.left(1).to_upper() + notice.substr(1)
+		GameSession.menu_notice = ""
 
 	if ClassDB.class_exists("SwbfoCharacterStore"):
 		_store = ClassDB.instantiate("SwbfoCharacterStore")
@@ -469,8 +474,14 @@ class MainMenuOverlay extends Bf2Screen:
 		button(Rect2(x, y + 200 * u, w, 38 * u), "Discord", "discord")
 		button(Rect2(x, y + 250 * u, w, 38 * u), art.localize("common.quit"), "quit", false, true)
 		if status_text != "":
-			text("gamefont_small", status_text, Vector2(box.get_center().x, box.end.y - 28 * u),
-					"Center", Color(1.0, 0.35, 0.3))
+			# Wrapped inside the frame (a server's refusal runs long), its last
+			# line where a one-line status sits.
+			var lines := wrap_lines("gamefont_small", status_text, box.size.x - 40 * u)
+			var lh: float = art.line_height("gamefont_small", u) + 2 * u
+			var line_y := box.end.y - 28 * u - (lines.size() - 1) * lh
+			for line in lines:
+				text("gamefont_small", line, Vector2(box.get_center().x, line_y), "Center", Color(1.0, 0.35, 0.3))
+				line_y += lh
 
 	func _on_click(id: String, _at: Vector2) -> void:
 		action_chosen.emit(id)

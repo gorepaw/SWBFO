@@ -87,6 +87,9 @@ const SPAWN_FIRE_LOCKOUT := 0.35
 const MENU_FIRE_LOCKOUT := 0.4  # s no shot is fired after a menu or conversation closes
 
 static var pending_config: Dictionary = {}
+# Why the server turned the last join away (its refusal, e.g. an expired
+# sign-in): the main menu shows it once when we're sent back to it.
+static var menu_notice := ""
 
 signal finished(exit_code: int)
 
@@ -694,6 +697,7 @@ func step_frame(delta: float) -> void:
 		return
 	if _client.get_status() == "refused":
 		printerr("refused: ", _client.get_refusal())
+		menu_notice = str(_client.get_refusal())
 		_finish(-1)
 
 
