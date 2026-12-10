@@ -701,7 +701,7 @@ void GameServer::earn_xp_anywhere(uint64_t character, const std::string& profess
 std::string GameServer::city_founding_problem(const Client& client, const Placement& placement) {
     const CityRules& rules = *city_rules_;
     if (config_.professions != nullptr && !licensed(*config_.professions, client.professions, "politician")) {
-        return "Only a Politician founds a city (the Merchant trainers teach it)";
+        return "Only a Politician founds a city (the Politician trainers teach it)";
     }
     for (GameServer* g : all_servers()) {
         for (const City& c : g->cities_) {
@@ -1160,7 +1160,7 @@ std::string GameServer::city_politics_request(Client& client, const PlacedStruct
         if (city->deadline != 0) return std::format("{} must stand first.", city->name);
         if (!citizen) return std::format("Only {}'s citizens stand for mayor.", city->name);
         if (config_.professions != nullptr && !licensed(*config_.professions, client.professions, "politician")) {
-            return "Only a Politician stands for mayor (the Merchant trainers teach it).";
+            return "Only a Politician stands for mayor (the Politician trainers teach it).";
         }
         if (std::string other = mayor_elsewhere(client.character, city->id); !other.empty()) {
             return std::format("You're the mayor of {} already.", other);
@@ -1312,7 +1312,7 @@ std::string GameServer::city_politics_request(Client& client, const PlacedStruct
         if (city->specialization == spec->id) return std::format("{} is a {} already.", city->name, spec->name);
         const std::vector<std::string> perks = mayor_perks(*city);
         if (std::find(perks.begin(), perks.end(), spec->perk) == perks.end()) {
-            return std::format("Learn the Politician's {} first (the Merchant trainers teach it).", spec->name);
+            return std::format("Learn the Politician's {} first (the Politician trainers teach it).", spec->name);
         }
         if (city->specialized_at != 0 && now < city->specialized_at + rules.specialization_cooldown) {
             return std::format("Its specialization can change again in {}.",

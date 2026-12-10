@@ -657,7 +657,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - The numbers, with `swbfo_balance` (H10).
 - **H8 plan (2026-12-07).** Cities are built in steps, each playable and tested:
   - **H8a: founding, citizens and ranks, and the Politician.**
-    - The Merchant trainers teach the Politician (`Profession = merchant,politician`): Pool noncombat, its licence at 1.
+    - The Merchant trainers taught the Politician at first (`Profession = merchant,politician`); since 2026-12-09 it has its own trainers (`Profession = politician`), a Councilor beside each of the 20 Traders. Pool noncombat, its licence at 1.
     - Its specialization perks are learnable from the start but marked `Needs = city_specializations` until H8f.
     - Rank numbers live in `game/structures/cities.ini`.
     - City hall deeds are an Architect's (level 45, as the factory deeds).
@@ -692,7 +692,7 @@ Each phase ends playable and tested. H1 to H3 make houses; H4 to H5 make extract
     - 250 times the rank it grows to.
     - When the mayor is offline, it goes to the store (`earn_xp_anywhere`).
   - **The Politician** (`professions.ini`):
-    - Specialist category, Pool noncombat, licence at 1. The Merchant trainers teach it (all 20).
+    - Specialist category, Pool noncombat, licence at 1. Its own trainers teach it: a Councilor beside each of the 20 Traders (Mos Eisley's Councilor Dresh gives the Getting Started quest).
     - Civic Planner (`civic_upkeep` 0.15, used from H8c) or Campaigner (`campaigner`: 48 hours).
     - The eight specializations at 25 to 85 can be learned now, marked `Needs = mechanic` until H8f.
   - **Deeds:** `make_deeds.py` writes city hall deeds (three styles). They're an Architect's `deed_civic_cityhall_*` family (level 45, 800 base experience).
