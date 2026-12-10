@@ -238,7 +238,8 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
         def.blueprint = same(s.get("Blueprint").value_or("no"), "yes");
         def.output_count = std::max(1, int(s.number("OutputCount", 1)));
         def.base_xp = std::max<int64_t>(10, int64_t(s.number("BaseXP", 60)));
-        def.enhancement_slots = std::clamp(int(s.number("Enhancements", 1)), 0, 2);
+        def.droid = s.get("Droid").value_or("");
+        def.enhancement_slots = std::clamp(int(s.number("Enhancements", 1)), 0, def.droid.empty() ? 2 : 6);
         for (const auto& [k, v] : s.values) {
                 if (same(k, "Slot")) {
                     std::istringstream fields(v);

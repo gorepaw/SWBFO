@@ -96,7 +96,7 @@ signal dye_requested(item_id: int, dye: String)
 signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStringArray, enhancement_defs: PackedStringArray, exp_quality_pct: int, mark: int)
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
-# A station's Gene Lab egg, or Droids assembly or refit (net::SpecialistRequest).
+# A station's Gene Lab egg, or a droid refitted (net::SpecialistRequest).
 signal specialist_requested(action: int, id: String, amount: int, item_id: int, text: String)
 signal service_requested(action: int, id: String, amount: int, item_id: int)
 const SERVICE_LIFT := 11  # ServiceRequest::lift (amount: 1 up, -1 down)
@@ -2551,7 +2551,7 @@ func _sync_screen_data(client: Object) -> void:
 			prof_perks[str(p["id"])] = PackedStringArray(p.get("perks", []))
 		_workbench_screen.professions = prof_xp
 		_workbench_screen.perks = prof_perks
-		# The Gene Lab's samples and the Droids' chassis and modules (specialists.ini).
+		# The Gene Lab's samples, and the droid chassis and modules (specialists.ini).
 		if _workbench_screen.visible and client.has_method("get_specialist"):
 			_workbench_screen.spec = client.get_specialist()
 			if _workbench_screen.book.is_empty() and FileAccess.file_exists("res://" + SPECIALIST_BOOK):

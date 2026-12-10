@@ -1912,9 +1912,6 @@ godot::Dictionary SwbfoClient::get_specialist_book(const godot::String& path) {
         d["tactical"] = c.tactical();
         d["radius"] = c.radius;
         d["height"] = c.height;
-        godot::Array materials;
-        for (const auto& [cat, units] : c.materials) materials.push_back(godot::String::utf8(std::format("{} {}", cat, units).c_str()));
-        d["materials"] = materials;
         companions[d["id"]] = d;
     }
     out["companions"] = companions;

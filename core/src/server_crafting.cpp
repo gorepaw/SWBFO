@@ -744,6 +744,11 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
             notify(client.entity, why);
             return;
         }
+        // A droid: its chassis and the modules in its bays, one at a time.
+        if (!sch->droid.empty()) {
+            craft_droid(client, *sch, *plan, req);
+            return;
+        }
         const ItemDef* out_def = plan->out_def;
         const std::string& output_id = plan->output_id;
         const int mark = plan->mark;

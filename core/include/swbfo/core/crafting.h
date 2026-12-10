@@ -47,13 +47,18 @@ struct SchematicDef {
     std::string output_item;
     int output_count = 1;
     int64_t base_xp = 60;
-    int enhancement_slots = 1;  // 0..2 optional enhancement modules
+    int enhancement_slots = 1;  // 0..2 optional enhancement modules (a droid's: its chassis's bays)
     std::vector<SchematicSlot> slots;
     std::vector<StatWeight> weights;
     bool marks = false;  // its output takes Mk tiers (item_takes_marks)
     // `Blueprint = yes`: hidden and unmakeable until its blueprint is learned
     // (an item with `Teaches = <this id>`, used); otherwise everyone knows it.
     bool blueprint = false;
+    // `Droid = <chassis>` (docs/CRAFTING.md, Droids): it assembles that droid
+    // chassis (specialists.ini), its Output the droid item that carries it;
+    // its enhancement slots are the chassis's module bays, and take droid
+    // modules (ModuleFor = droid).
+    std::string droid;
 };
 
 // Mk tiers from crafting (docs/CRAFTING.md): a weapon, armor, a Deflector

@@ -696,6 +696,7 @@ godot::Array SwbfoCharacterStore::get_schematics() const {
         d["output_item"] = godot::String::utf8(s.output_item.c_str());
         d["base_xp"] = s.base_xp;
         d["enhancement_slots"] = int64_t(s.enhancement_slots);
+        d["droid"] = godot::String::utf8(s.droid.c_str());  // a droid's schematic: its chassis
         godot::Array slots, weights;
         for (const core::SchematicSlot& sl : s.slots) {
             godot::Dictionary sd;

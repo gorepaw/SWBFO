@@ -3,11 +3,13 @@
 # Vault, salvage, and dye (at a clothing station, where dyeing is done). The
 # vault alone is also the inventory's second page (open_vault).
 #
-# Two more, each at its profession's station (the server holds to it):
-#   Gene Lab  a Bio-Engineer's eggs from DNA samples (Food & Chemical)
-#   Droids    a Droid Engineer's droids, a chassis and modules from the
-#             Material Vault, and Refit (Weapon & Droid)
-# Hatching an egg and registering a droid stay the datapad's, anywhere.
+# A Droid Engineer's droids are schematics like the rest (docs/CRAFTING.md,
+# Droids): a chassis's materials, and the droid modules (crafted first) in
+# its bays, its enhancement slots. With Refit, the same schematic changes the
+# modules of a droid of its chassis carried.
+# The Gene Lab tab, at a Food & Chemical station (the server holds to it), is
+# a Bio-Engineer's eggs from DNA samples. Hatching an egg and registering a
+# droid stay the datapad's, anywhere.
 extends "res://ui/bf2_screen.gd"
 
 signal craft_requested(schematic_id: String, resource_ids: PackedStringArray, enhancement_ids: PackedInt64Array, exp_quality_pct: int, batch_count: int, mark: int)
@@ -16,7 +18,7 @@ signal preset_saved(name: String, schematic_id: String, resource_ids: PackedStri
 signal preset_deleted(name: String)
 signal item_salvaged(item_id: int)
 signal inventory_requested  # the vault page's "Inventory & Loadouts" tab
-# An egg engineered, or a droid assembled or refitted (net::SpecialistRequest).
+# An egg engineered, or a droid refitted (net::SpecialistRequest).
 signal specialist_requested(action: int, id: String, amount: int, item_id: int, text: String)
 signal closed
 
@@ -26,13 +28,11 @@ const TABS := [
 	["salvage", "Salvage"],
 	["dye", "Dye"],
 	["lab", "Gene Lab"],
-	["droids", "Droids"],
 ]
 # The stations each of those two is at (as core's station_for: a "general" one does all).
-const TAB_STATIONS := {"dye": ["clothing", "general"], "lab": ["food", "general"], "droids": ["weapon", "general"]}
+const TAB_STATIONS := {"dye": ["clothing", "general"], "lab": ["food", "general"]}
 # net::SpecialistRequest::Action
 const ENGINEER_EGG := 7
-const ASSEMBLE := 10
 const REFIT := 31
 const MAX_SAMPLES := 100   # server_specialists.cpp max_samples: the Lab's sample case
 const NUMERALS := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
@@ -100,13 +100,14 @@ var vault_only := false  # the inventory's Material Vault page: the vault, nothi
 var spec := {}  # SwbfoClient.get_specialist(): the DNA samples
 var book := {}  # SwbfoClient.get_specialist_book(): chassis and modules
 
-# The Gene Lab and Droids tabs.
+# The Gene Lab tab.
 var _sample_a := -1
 var _sample_b := -1
 var _lab_scroll := 0
-var _chassis := ""
-var _modules: Array = []
-var _refit := 0            # a carried droid being refitted (its item id; 0: assembling)
+# A droid's schematic with Refit: a carried droid of its chassis whose
+# modules are changed (its item id; 0: a new droid assembled). Its bays then
+# hold its own modules (their ids, Strings) beside module items (ids, ints).
+var _refit := 0
 var _refit_extra := false  # whether it has an Extra Bay
 
 var _tab := "workbench"
@@ -116,7 +117,7 @@ var _pinned: Dictionary = {}
 var _slot_resources: Array = []       # resource_id per schematic slot
 var _picking := -1  # the slot whose material is being chosen in the picker (-1: none open)
 var _pick_scroll := 0
-var _slot_enhancements: Array = []    # item_id (int) per enhancement slot
+var _slot_enhancements: Array = []    # item_id (int) per enhancement slot (refitting: a fitted module's id, a String)
 var _exp_quality_pct := 0  # Experimentation Focus: better grade odds for up to 10x the materials
 var _sch_scroll := 0
 var _group := ""  # the schematics' group shown ("" every group)
@@ -144,7 +145,7 @@ func open_vault() -> void:
 	queue_redraw()
 
 
-# The tabs shown: a station's own (Dye, the Gene Lab and Droids only where
+# The tabs shown: a station's own (Dye and the Gene Lab only where
 # that's done), or the vault page's two (back to the inventory, the vault).
 func _tabs() -> Array:
 	if vault_only:
@@ -376,16 +377,102 @@ func _select_schematic(id: String) -> void:
 	_selected_schematic = id
 	_mark = -1
 	_picking = -1
+	_refit = 0
 	var sch := _current_schematic()
 	var slots: Array = sch.get("slots", [])
 	_slot_resources.resize(slots.size())
 	for i in slots.size():
 		_slot_resources[i] = ""
-	var enh_n := int(sch.get("enhancement_slots", 0))
+	_clear_enhancements()
+	_auto_fill("best_stat")
+
+
+func _clear_enhancements() -> void:
+	var enh_n := _enh_slots(_current_schematic())
 	_slot_enhancements.resize(enh_n)
 	for i in enh_n:
 		_slot_enhancements[i] = 0
-	_auto_fill("best_stat")
+
+
+# A schematic's module slots: a droid's are its chassis's bays, and an Extra
+# Bay's (the engineer's for a new droid, the droid's own when refitting).
+func _enh_slots(sch: Dictionary) -> int:
+	var n := int(sch.get("enhancement_slots", 0))
+	if not _is_droid(sch):
+		return n
+	return n + (1 if (_refit_extra if _refit != 0 else _de_perk("de_perk_extra_bay")) else 0)
+
+
+func _is_droid(sch: Dictionary) -> bool:
+	return str(sch.get("droid", "")) != ""
+
+
+func _de_perk(id: String) -> bool:
+	return perks.get("droid_engineer", PackedStringArray()).has(id)
+
+
+# The droids of a schematic's chassis carried, to refit (with Refit).
+func _refittable(sch: Dictionary) -> Array:
+	var out: Array = []
+	if not _is_droid(sch) or not _de_perk("de_perk_refit"):
+		return out
+	for item: Dictionary in inventory:
+		if str(item.get("def_id", "")) != "companion_droid":
+			continue
+		var record := _droid_record(item)
+		if record.size() > 9 and record[1] == str(sch.get("droid", "")):
+			out.append(item)
+	return out
+
+
+# A carried droid's record (_droid_record), by its item id (none: empty).
+func _droid_record_of(item_id: int) -> PackedStringArray:
+	for item: Dictionary in inventory:
+		if item_id != 0 and int(item.get("id", 0)) == item_id:
+			return _droid_record(item)
+	return PackedStringArray()
+
+
+# Refit a carried droid (0: back to a new droid): its bays hold its own modules.
+func _choose_refit(item_id: int) -> void:
+	_refit = item_id
+	var record := _droid_record_of(item_id)
+	var fitted := record[9].split(",", false) if record.size() > 9 else PackedStringArray()
+	_refit_extra = record.size() > 12 and record[12] == "1"
+	_clear_enhancements()
+	for i in mini(fitted.size(), _slot_enhancements.size()):
+		_slot_enhancements[i] = fitted[i]
+
+
+# A droid module's book entry (its bay, level and what it does).
+func _droid_module(id: String) -> Dictionary:
+	for m: Dictionary in book.get("modules", []):
+		if str(m.get("id", "")) == id:
+			return m
+	return {}
+
+
+# A droid's quality (core droid_quality, and Precision Assembly's and
+# Masterwork Droids' droid_quality), 0..1, from its materials' score.
+func _droid_quality(material_score: float, level: int) -> float:
+	return clampf(clampf(material_score, 0.0, 1.0) * 0.7 + clampi(level, 0, 100) * 0.003
+			+ _bonus("droid_engineer", "droid_quality"), 0.0, 1.0)
+
+
+# What's in an enhancement slot: [name, description] (a module item's, or
+# a refitted droid's own module's).
+func _slot_entry(v: Variant) -> Array:
+	if v is String:
+		var m := _droid_module(str(v))
+		return [str(m.get("name", v)) + " (fitted)", "%s bay. %s" % [str(m.get("bay", "")).capitalize(),
+				str(m.get("description", ""))]]
+	if int(v) <= 0:
+		return []
+	for entry: Dictionary in _enhancement_items():
+		if int((entry["inst"] as Dictionary).get("id", 0)) == int(v):
+			var def: Dictionary = entry["def"]
+			return [str(def.get("name", "Module")), str(def.get("description", ""))]
+	return []
 
 
 func _auto_fill(mode: String) -> void:
@@ -398,17 +485,22 @@ func _auto_fill(mode: String) -> void:
 		_slot_resources[i] = filled[i]
 
 
-# The unequipped modules that go in the current schematic's output.
+# The unequipped modules that go in the current schematic's output (a
+# droid's: droid modules, and only they).
 func _enhancement_items() -> Array:
 	var eq := _equipped_ids()
-	var output: Dictionary = _cat_by_id.get(str(_current_schematic().get("output_item", "")), {})
+	var sch := _current_schematic()
+	var output: Dictionary = _cat_by_id.get(str(sch.get("output_item", "")), {})
 	var out: Array = []
 	for inst: Dictionary in inventory:
 		var iid := int(inst.get("id", 0))
 		if eq.has(iid):
 			continue
 		var def: Dictionary = _cat_by_id.get(str(inst.get("def_id", "")), {})
-		if str(def.get("kind", "")) == "enhancement" and _module_fits(def, output):
+		if str(def.get("kind", "")) != "enhancement":
+			continue
+		var droid_module := str(def.get("module_for", "")) == "droid"
+		if droid_module if _is_droid(sch) else (not droid_module and _module_fits(def, output)):
 			out.append({"inst": inst, "def": def})
 	return out
 
@@ -446,8 +538,6 @@ func _paint() -> void:
 			_paint_dye(body)
 		"lab":
 			_paint_lab(body)
-		"droids":
-			_paint_droids(body)
 	if feedback != "":
 		var fb_y := box.end.y + 6 * u
 		var max_w := box.size.x - 24 * u
@@ -555,65 +645,96 @@ func _paint_workbench(rect: Rect2) -> void:
 				"Left", DIM)
 		cy += 24 * u
 	cy += 4 * u
-	text("gamefont_tiny", "Auto-Fill:", Vector2(cx, cy + 4 * u), "Left", DIM)
-	button(Rect2(cx + 68 * u, cy, 68 * u, 22 * u), "Quality", "fill:best_quality")
-	button(Rect2(cx + 140 * u, cy, 68 * u, 22 * u), "Best Stat", "fill:best_stat")
-	button(Rect2(cx + 212 * u, cy, 64 * u, 22 * u), "Cheapest", "fill:cheapest")
-	cy += 30 * u
+	# A droid (its chassis's materials and bays, up to 4 and 5: its rows are
+	# a line each, to fit), or (Refit) a carried one of it changed.
+	var droid := _is_droid(sch)
+	var refitting := droid and _refit != 0
+	var slots: Array = [] if refitting else sch.get("slots", [])
+	if refitting:
+		text("gamefont_tiny", "No materials: new modules are fitted,", Vector2(cx, cy), "Left", DIM)
+		text("gamefont_tiny", "the ones taken out come back as items.", Vector2(cx, cy + 16 * u), "Left", DIM)
+		cy += 38 * u
+	else:
+		text("gamefont_tiny", "Auto-Fill:", Vector2(cx, cy + 4 * u), "Left", DIM)
+		button(Rect2(cx + 68 * u, cy, 68 * u, 22 * u), "Quality", "fill:best_quality")
+		button(Rect2(cx + 140 * u, cy, 68 * u, 22 * u), "Best Stat", "fill:best_stat")
+		button(Rect2(cx + 212 * u, cy, 64 * u, 22 * u), "Cheapest", "fill:cheapest")
+		cy += 30 * u
 
-	var slots: Array = sch.get("slots", [])
 	for i in slots.size():
 		var sl: Dictionary = slots[i]
 		var rid := str(_slot_resources[i]) if i < _slot_resources.size() else ""
 		var r: Dictionary = _res_by_id.get(rid, {})
 		var have := _vault_amount(rid) if rid != "" else 0
 		var need := _slot_need(sch, int(sl.get("amount", 1)), mark)
-		var sr := Rect2(cx, cy, center.size.x - 24 * u, 42 * u)
+		var sr := Rect2(cx, cy, center.size.x - 24 * u, (28 if droid else 42) * u)
 		frame(sr, "border_3_pieces", ACCENT if _picking == i else Color(1, 1, 1, 0.85))
 		region(sr, "cslot:%d" % i)
+		var pick_hot := _picking == i or _hover == "cslot:%d" % i
+		if droid:
+			var dlabel := "%s %d: %s" % [str(sl.get("category_label", "")), need,
+					"%s (%d)" % [str(r.get("name", rid)), have] if rid != "" else "choose"]
+			while dlabel.length() > 8 and art.text_width("gamefont_tiny", dlabel, u) > sr.size.x - 16 * u:
+				dlabel = dlabel.left(dlabel.length() - 4) + "..."
+			text("gamefont_tiny", dlabel, sr.position + Vector2(8, 7) * u, "Left",
+					ACCENT if pick_hot else (GOOD if have >= need else (BAD if rid != "" else WARN)))
+			cy += 32 * u
+			continue
 		text("gamefont_tiny", "%s (%d needed)" % [str(sl.get("category_label", "")), need],
 				sr.position + Vector2(8, 4) * u, "Left", DIM)
 		text("gamefont_tiny", "Change" if rid != "" else "Choose", sr.end - Vector2(8, 38) * u, "Right",
-				ACCENT if _picking == i or _hover == "cslot:%d" % i else DIM)
+				ACCENT if pick_hot else DIM)
 		var rlabel := "%s (%d in vault)" % [str(r.get("name", rid)), have] if rid != "" else "Click to choose material"
 		text("gamefont_tiny", rlabel, sr.position + Vector2(8, 21) * u, "Left",
 				GOOD if have >= need else (BAD if rid != "" else WARN))
 		cy += 48 * u
 
-	var enh_n := int(sch.get("enhancement_slots", 0))
+	var enh_n := _slot_enhancements.size()
 	if enh_n > 0:
 		cy += 4 * u
-		text("gamefont_tiny", "Optional Enhancement Slots (%d):" % enh_n, Vector2(cx, cy), "Left", ACCENT)
+		var bays_label := "Optional Enhancement Slots (%d):" % enh_n
+		if droid:
+			var chassis: Dictionary = (book.get("companions", {}) as Dictionary).get(str(sch["droid"]), {})
+			bays_label = "%s droid: %d bays%s, one primary" % [str(chassis.get("role", "")).capitalize(), enh_n,
+					" (Extra Bay)" if enh_n > int(chassis.get("bays", enh_n)) else ""]
+		text("gamefont_tiny", bays_label, Vector2(cx, cy), "Left", ACCENT)
 		cy += 18 * u
+		# (A droid with more bays than fit: the slots shrink to fit the column.)
+		var slot_h := minf(34.0 * u, (center.end.y - cy - 4 * u) / enh_n - 6 * u)
 		for ei in enh_n:
-			var eid := int(_slot_enhancements[ei]) if ei < _slot_enhancements.size() else 0
-			var er := Rect2(cx, cy, center.size.x - 24 * u, 34 * u)
+			var entry := _slot_entry(_slot_enhancements[ei])
+			var er := Rect2(cx, cy, center.size.x - 24 * u, slot_h)
 			frame(er, "border_3_pieces", Color(0.7, 0.85, 1.0, 0.7))
 			region(er, "eslot:%d" % ei)
-			var elabel := "Empty module slot (click to attach)"
-			var edesc := ""
-			if eid > 0:
-				for entry: Dictionary in _enhancement_items():
-					if int((entry["inst"] as Dictionary).get("id", 0)) == eid:
-						elabel = str((entry["def"] as Dictionary).get("name", "Module"))
-						edesc = str((entry["def"] as Dictionary).get("description", ""))
-						break
+			var elabel := ("Empty bay (click to fit a droid module)" if droid else "Empty module slot (click to attach)") \
+					if entry.is_empty() else str(entry[0])
+			var edesc := "" if entry.is_empty() or slot_h < 30 * u else str(entry[1])
 			text("gamefont_tiny", elabel, er.position + Vector2(8, 3 if edesc != "" else 10) * u, "Left",
-					TEXT if eid > 0 else DIM)
+					DIM if entry.is_empty() else TEXT)
 			if edesc != "":
 				var shown := edesc
 				while shown.length() > 8 and art.text_width("gamefont_tiny", shown, u * 0.8) > er.size.x - 16 * u:
 					shown = shown.left(shown.length() - 4) + "..."
 				text("gamefont_tiny", shown, er.position + Vector2(8, 18) * u, "Left", DIM, 0.8)
-			cy += 40 * u
+			cy += slot_h + 6 * u
 
 	# Right column: Stat weights, Experimentation odds, Presets & Craft
 	var right := Rect2(center.end.x + 12 * u, y, rect.end.x - center.end.x - 12 * u, col_h)
 	draw_rect(right, Color(0.04, 0.06, 0.09, 0.65))
 	var rx := right.position.x + 12 * u
 	var ry := right.position.y + 10 * u
-	text("gamefont_small", "Preview & Experimentation", Vector2(rx, ry), "Left", ACCENT)
+	text("gamefont_small", "Preview" if droid else "Preview & Experimentation", Vector2(rx, ry), "Left", ACCENT)
 	ry += 24 * u
+	# A Droid Engineer's Refit: a new droid, or one of this chassis carried.
+	var carried := _refittable(sch)
+	if not carried.is_empty():
+		var label := "A new droid"
+		for item: Dictionary in carried:
+			if int(item.get("id", 0)) == _refit:
+				label = "Refit " + _item_name(item)
+		text("gamefont_tiny", "Make:", Vector2(rx, ry + 3 * u), "Left", DIM)
+		button(Rect2(rx + 44 * u, ry, right.size.x - 68 * u, 22 * u), label, "refitpick", _refit != 0)
+		ry += 28 * u
 	var wparts := PackedStringArray()
 	for w: Dictionary in sch.get("weights", []):
 		wparts.append("%s %d%%" % [str(w.get("label", "")), roundi(float(w.get("weight", 0.0)) * 100.0)])
@@ -622,7 +743,7 @@ func _paint_workbench(rect: Rect2) -> void:
 
 	var enh_count := 0
 	for eid in _slot_enhancements:
-		if int(eid) > 0:
+		if eid is int and int(eid) > 0:
 			enh_count += 1
 	var output_def: Dictionary = _cat_by_id.get(str(sch.get("output_item", "")), {})
 	var graded := bool(output_def.get("graded", false)) and int(output_def.get("grade", -1)) < 0
@@ -648,6 +769,20 @@ func _paint_workbench(rect: Rect2) -> void:
 		text("gamefont_tiny", "Materials x%.1f" % float(prev["material_mult"]), Vector2(rx, ry), "Left",
 				WARN if focus > 0 else DIM)
 		ry += 22 * u
+	elif droid:
+		# A droid isn't graded: its materials make its quality.
+		if refitting:
+			text("gamefont_tiny", "Its quality stays its own.", Vector2(rx, ry), "Left", DIM)
+		elif store != null:
+			var dprev: Dictionary = store.preview_craft(str(sch.get("id", "")), PackedStringArray(_slot_resources), 0, lv, 0,
+					perks.get(prof, PackedStringArray()))
+			if not dprev.is_empty():
+				text("gamefont_small", "Materials: %d%%" % roundi(float(dprev["material_score"]) * 100.0),
+						Vector2(rx, ry), "Left", TEXT)
+				ry += 22 * u
+				text("gamefont_tiny", "Droid quality: Q%d" % roundi(_droid_quality(float(dprev["material_score"]), lv) * 100.0),
+						Vector2(rx, ry), "Left", GOOD)
+		ry += 24 * u
 	elif not output_def.is_empty():
 		var fixed := int(output_def.get("grade", -1))
 		text("gamefont_tiny", "Always %s." % ItemGrade.NAMES[fixed] if fixed >= 0
@@ -670,9 +805,13 @@ func _paint_workbench(rect: Rect2) -> void:
 		if rid == "" or _vault_amount(rid) < _slot_need(sch, int((slots[i] as Dictionary).get("amount", 1)), mark):
 			ready = false
 	var by := right.end.y - 42 * u
-	button(Rect2(rx, by, 86 * u, 30 * u), "Craft x1", "craft:1", false, true, ready)
-	button(Rect2(rx + 92 * u, by, 86 * u, 30 * u), "Craft x3", "craft:3", false, false, ready)
-	button(Rect2(rx + 184 * u, by, 86 * u, 30 * u), "Craft x5", "craft:5", false, false, ready)
+	if droid:
+		# One at a time: each takes its own modules.
+		button(Rect2(rx, by, 178 * u, 30 * u), "Refit" if refitting else "Assemble", "craft:1", false, true, ready)
+	else:
+		button(Rect2(rx, by, 86 * u, 30 * u), "Craft x1", "craft:1", false, true, ready)
+		button(Rect2(rx + 92 * u, by, 86 * u, 30 * u), "Craft x3", "craft:3", false, false, ready)
+		button(Rect2(rx + 184 * u, by, 86 * u, 30 * u), "Craft x5", "craft:5", false, false, ready)
 	_paint_picker(right, sch, mark)
 
 
@@ -1098,81 +1237,6 @@ func _droid_record(item: Dictionary) -> PackedStringArray:
 	return str((parsed as Dictionary).get("companion", "")).split("|")
 
 
-# How many modules the droid on the bench takes: its chassis's bays, and an
-# Extra Bay's (the engineer's when assembling, the droid's own when refitting).
-func _bays() -> int:
-	var extra := _refit_extra if _refit != 0 else _de_perk("de_perk_extra_bay")
-	return int(_companion_template(_chassis).get("bays", 0)) + (1 if extra else 0)
-
-
-func _de_perk(id: String) -> bool:
-	return perks.get("droid_engineer", PackedStringArray()).has(id)
-
-
-# Droids (a Weapon & Droid station): a Droid Engineer assembles a chassis with
-# modules from the Material Vault, or (Refit) changes a carried droid's.
-func _paint_droids(body: Rect2) -> void:
-	var x := body.position.x
-	var y := body.position.y
-	var level := _prof_level("droid_engineer")
-	text("gamefont_small", "Chassis (Droid Engineer %d)" % level, Vector2(x, y), "Left", TEXT)
-	y += 26 * u
-	var col := 300.0 * u
-	for c: Dictionary in (book.get("companions", {}) as Dictionary).values():
-		if str(c.get("kind", "")) != "droid":
-			continue
-		var cid := str(c["id"])
-		var rect := Rect2(x, y, col, 40 * u)
-		var ok := int(c.get("build_level", 1)) <= level
-		_pick_row(rect, "chassis:" + cid if ok else "", cid == _chassis and _refit == 0)
-		text("gamefont_tiny", "%s  (%s, %d bays)" % [str(c.get("name", cid)), str(c.get("role", "")), int(c.get("bays", 0))],
-				Vector2(rect.position.x + 8 * u, y + 3 * u), "Left", TEXT if ok else DIM)
-		text("gamefont_tiny", "DE %d  ·  %s" % [int(c.get("build_level", 1)), ", ".join(c.get("materials", []))],
-				Vector2(rect.position.x + 8 * u, y + 21 * u), "Left", DIM, 0.85)
-		y += 44 * u
-	# A Droid Engineer's Refit: the droids you carry, to change the modules of.
-	if _de_perk("de_perk_refit"):
-		y += 6 * u
-		text("gamefont_small", "Refit a droid you carry", Vector2(x, y), "Left", TEXT)
-		y += 24 * u
-		var shown := 0
-		for item: Dictionary in inventory:
-			if str(item.get("def_id", "")) != "companion_droid" or shown >= 4:
-				continue
-			var record := _droid_record(item)
-			if record.size() < 10:
-				continue
-			shown += 1
-			var iid := int(item["id"])
-			var rect := Rect2(x, y, col, 28 * u)
-			_pick_row(rect, "refit:%d" % iid, iid == _refit)
-			text("gamefont_tiny", _item_name(item) + ("  [%s]" % record[9] if record[9] != "" else ""),
-					Vector2(rect.position.x + 8 * u, y + 7 * u), "Left", ACCENT if iid == _refit else TEXT)
-			y += 30 * u
-		if shown == 0:
-			text("gamefont_tiny", "None carried.", Vector2(x + 8 * u, y + 4 * u), "Left", DIM)
-	# Modules for the chosen chassis.
-	x += col + 18 * u
-	y = body.position.y
-	var chassis := _companion_template(_chassis)
-	text("gamefont_small", "Modules%s" % ("" if chassis.is_empty() else " (%d of %d bays)" % [_modules.size(), _bays()]),
-			Vector2(x, y), "Left", TEXT)
-	y += 26 * u
-	for m: Dictionary in book.get("modules", []):
-		var mid := str(m["id"])
-		var ok := int(m.get("level", 1)) <= level and not chassis.is_empty()
-		var rect := Rect2(x, y, body.end.x - x, 34 * u)
-		_pick_row(rect, "module:" + mid if ok else "", _modules.has(mid))
-		text("gamefont_tiny", "%s [%s, DE %d]  %s" % [str(m.get("name", mid)), str(m.get("bay", "")), int(m.get("level", 1)),
-				str(m.get("description", ""))], Vector2(rect.position.x + 8 * u, y + 9 * u), "Left",
-				ACCENT if _modules.has(mid) else (TEXT if ok else DIM), 0.85)
-		y += 36 * u
-	text("gamefont_tiny", "A Droid Operator registers what you build from the datapad's Lab.",
-			Vector2(x, body.end.y - 26 * u), "Left", DIM, 0.9)
-	button(Rect2(body.end.x - 200 * u, body.end.y - 30 * u, 200 * u, 28 * u), "Refit" if _refit != 0 else "Assemble",
-			"assemble", false, false, _chassis != "")
-
-
 func _gui_input(event: InputEvent) -> void:
 	# The wheel scrolls the tab's list.
 	if event is InputEventMouseButton and event.pressed \
@@ -1265,12 +1329,31 @@ func _on_click(id: String, _at: Vector2) -> void:
 			_slot_resources[_picking] = id.substr(5)
 		_picking = -1
 	elif id.begins_with("eslot:"):
+		# The next of what can go in it: nothing, a refitted droid's own
+		# modules, then the module items carried (none already in another slot).
 		var ei := int(id.substr(6))
 		var choices: Array = [0]
+		var record := _droid_record_of(_refit)
+		if record.size() > 9:
+			for m: String in record[9].split(",", false):
+				choices.append(m)
 		for entry: Dictionary in _enhancement_items():
 			choices.append(int((entry["inst"] as Dictionary).get("id", 0)))
-		var cur := choices.find(int(_slot_enhancements[ei]))
+		var others: Array = _slot_enhancements.duplicate()
+		others.remove_at(ei)
+		choices = choices.filter(func(c: Variant) -> bool:
+			return (c is int and int(c) == 0) or not others.any(func(o: Variant) -> bool: return typeof(o) == typeof(c) and o == c))
+		var cur := -1
+		for k in choices.size():
+			if typeof(choices[k]) == typeof(_slot_enhancements[ei]) and choices[k] == _slot_enhancements[ei]:
+				cur = k
 		_slot_enhancements[ei] = choices[(cur + 1) % choices.size()]
+	elif id == "refitpick":
+		# New droid, then each carried droid of its chassis in turn.
+		var ids: Array = [0]
+		for item: Dictionary in _refittable(_current_schematic()):
+			ids.append(int(item.get("id", 0)))
+		_choose_refit(ids[(ids.find(_refit) + 1) % ids.size()])
 	elif id == "exp:-10":
 		_exp_quality_pct = clampi(_exp_quality_pct - 10, 0, 100)
 	elif id == "exp:+10":
@@ -1283,7 +1366,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 			var edefs := PackedStringArray()
 			for eid in _slot_enhancements:
 				for inst: Dictionary in inventory:
-					if int(eid) != 0 and int(inst.get("id", 0)) == int(eid):
+					if eid is int and int(eid) != 0 and int(inst.get("id", 0)) == int(eid):
 						edefs.append(str(inst.get("def_id", "")))
 			preset_saved.emit(pname, str(sch["id"]), PackedStringArray(_slot_resources), edefs, _exp_quality_pct, _mark)
 	elif id.begins_with("load_preset:"):
@@ -1310,13 +1393,26 @@ func _on_click(id: String, _at: Vector2) -> void:
 		preset_deleted.emit(id.substr(11))
 	elif id.begins_with("craft:"):
 		var sch := _current_schematic()
-		if not sch.is_empty():
+		if not sch.is_empty() and _is_droid(sch) and _refit != 0:
+			# Refit: the modules it's to have, its own kept and the items fitted.
+			var modules := PackedStringArray()
+			for v: Variant in _slot_enhancements:
+				if v is String:
+					modules.append(str(v))
+				elif int(v) > 0:
+					for inst: Dictionary in inventory:
+						if int(inst.get("id", 0)) == int(v):
+							modules.append(str(inst.get("def_id", "")))
+			specialist_requested.emit(REFIT, "", 0, _refit, ",".join(modules))
+		elif not sch.is_empty():
 			var eids := PackedInt64Array()
 			for eid in _slot_enhancements:
-				if int(eid) > 0:
+				if eid is int and int(eid) > 0:
 					eids.append(int(eid))
 			craft_requested.emit(str(sch["id"]), PackedStringArray(_slot_resources), eids,
-					_exp_quality_pct, int(id.substr(6)), _current_mark(sch))
+					_exp_quality_pct, 1 if _is_droid(sch) else int(id.substr(6)), _current_mark(sch))
+			if _is_droid(sch):
+				_clear_enhancements()
 	elif id.begins_with("vcat:"):
 		_vault_cat = id.substr(5)
 		_vault_scroll = 0
@@ -1338,27 +1434,4 @@ func _on_click(id: String, _at: Vector2) -> void:
 		specialist_requested.emit(ENGINEER_EGG, "", _sample_a, maxi(0, _sample_b), "")
 		_sample_a = -1
 		_sample_b = -1
-	elif id.begins_with("chassis:"):
-		_chassis = id.substr(8)
-		_modules.clear()
-		_refit = 0
-	elif id.begins_with("refit:"):
-		_refit = int(id.substr(6))
-		for item: Dictionary in inventory:
-			if int(item.get("id", 0)) == _refit:
-				var record := _droid_record(item)
-				_chassis = record[1] if record.size() > 1 else ""
-				_modules = Array(record[9].split(",", false)) if record.size() > 9 else []
-				_refit_extra = record.size() > 12 and record[12] == "1"
-	elif id.begins_with("module:"):
-		var mid := id.substr(7)
-		if _modules.has(mid):
-			_modules.erase(mid)
-		elif _modules.size() < _bays():
-			_modules.append(mid)
-	elif id == "assemble":
-		if _refit != 0:
-			specialist_requested.emit(REFIT, "", 0, _refit, ",".join(_modules))
-		else:
-			specialist_requested.emit(ASSEMBLE, _chassis, 0, 0, ",".join(_modules))
 	queue_redraw()

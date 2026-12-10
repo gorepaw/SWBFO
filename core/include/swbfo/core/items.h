@@ -360,8 +360,10 @@ struct ItemDef {
     // worn slots its model hides, so what's worn there isn't drawn.
     std::vector<std::string> covers;
     // An enhancement module (docs/CRAFTING.md, Modules): what it fits
-    // ("ModuleFor = ranged", melee, armor or shield; "" for one that only adds
-    // quality, a medicine's), and how it tunes what it's crafted into: a
+    // ("ModuleFor = ranged", melee, armor or shield; droid, a droid module
+    // that a droid's schematic takes in its bays, specialists.ini's of its
+    // id; "" for one that only adds quality, a medicine's), and how it tunes
+    // what it's crafted into: a
     // weapon's multipliers (its DamageMult ...), armor's typed resistance
     // (module_resist_share of the piece's spread moves to its Resist), a
     // shield's Modifier lines.
@@ -460,7 +462,8 @@ std::string item_paint(const ItemInstance& inst);
 // The modules crafted into an owned item (their ids).
 std::vector<std::string> item_modules(const ItemInstance& inst);
 // Whether an enhancement module tunes an item: its ModuleFor is the item's
-// kind (a ranged or melee weapon, armor, a Deflector Shield).
+// kind (a ranged or melee weapon, armor, a Deflector Shield). A droid
+// module tunes no item: it goes in a droid schematic's bays.
 bool module_fits(const ItemDef& module, const ItemDef& item);
 // The share of a piece's typed resistance each armor module moves to its own
 // spread.

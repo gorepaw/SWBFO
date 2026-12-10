@@ -142,19 +142,14 @@ std::optional<E> from_names(const std::array<std::string_view, N>& names, std::s
     return std::nullopt;
 }
 
-std::vector<std::pair<std::string, int>> read_materials(const Ini::Section& s, const std::string& where) {
-    std::vector<std::pair<std::string, int>> out;
+// A droid's and a module's materials are their schematics' now
+// (schematics.ini, docs/CRAFTING.md, Droids): refuse one left here.
+void refuse_materials(const Ini::Section& s, const std::string& where) {
     for (const auto& [key, value] : s.values) {
-        if (!same(key, "Material")) continue;
-        std::istringstream fields(value);
-        std::string category;
-        int units = 0;
-        if (!(fields >> category >> units) || units <= 0) {
-            throw std::runtime_error(where + ": Material is \"<category> <units>\", not \"" + value + "\"");
+        if (same(key, "Material")) {
+            throw std::runtime_error(where + ": a droid's materials are its schematic's (schematics.ini), not Material");
         }
-        out.emplace_back(category, units);
     }
-    return out;
 }
 
 DamageType read_damage_type(const Ini::Section& s, std::string_view key, DamageType fallback, const std::string& where) {
@@ -274,7 +269,7 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
             c.bays = std::clamp(int(s.number("Bays", 0)), 0, 6);
             c.mountable = truthy(s.get("Mountable").value_or("false"));
             c.mount_item = s.get("MountItem").value_or("");
-            c.materials = read_materials(s, here);
+            refuse_materials(s, here);
             if (companion(c.id)) throw std::runtime_error(here + ": a second companion " + c.id);
             companions_.push_back(std::move(c));
         } else if (same(s.name, "droid_module")) {
@@ -297,7 +292,7 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
                 m.role = same(*role, "recon") ? CompanionRole::recon : same(*role, "support") ? CompanionRole::support
                                                                                                : CompanionRole::combat;
             }
-            m.materials = read_materials(s, here);
+            refuse_materials(s, here);
             modules_.push_back(std::move(m));
         } else if (same(s.name, "slice")) {
             SliceDef sl;
@@ -568,6 +563,11 @@ std::string check_droid_modules(const SpecialistBook& book, const CompanionTempl
         }
     }
     return {};
+}
+
+double droid_quality(double material_score, int engineer_level) {
+    return std::clamp(std::clamp(material_score, 0.0, 1.0) * 0.7 + std::clamp(engineer_level, 0, profession_max_level) * 0.003,
+                      0.0, 1.0);
 }
 
 int tameable_tier(int level) {

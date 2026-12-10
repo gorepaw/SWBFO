@@ -19,7 +19,7 @@ and dyes.
 | Speeders, ship parts | Shipwright | Structure & Machinery | bikes and swoops (1), landspeeders (25), the BARC (50); ship parts at any Mk up to the crafter's (1), their variants (50) |
 | Mounts, bio modules | Bio-Engineer | Food & Chemical | every mount |
 | Creature eggs | Bio-Engineer | Food & Chemical (its Gene Lab tab) | the DNA samples carried; hatched from the datapad's Lab |
-| Droids (assembled, and refitted with Refit) | Droid Engineer | Weapon & Droid (its Droids tab) | a chassis and modules from the Material Vault; registered from the datapad's Lab |
+| Droids and droid modules | Droid Engineer | Weapon & Droid | a schematic for every chassis and module (Droids, below); registered from the datapad's Lab |
 | Food, medicine, camp kits, droid parts | Chef, Doctor, Architect, Droid Engineer | their own | hand-written schematics |
 
 Not crafted:
@@ -217,6 +217,18 @@ Crafted into an item at the workbench: up to its schematic's module slots (0 to 
 - **Armor:** an armor module moves typed resistance but leaves the class budget whole (`module_resist_share`).
 
 A module that doesn't fit the schematic's output is refused, not wasted.
+
+## Droids ✅
+
+A Droid Engineer crafts droids at a Weapon & Droid station the way everything else is crafted: from schematics, in the Workbench tab (2026-12-09, the user's call; the station's old Droids tab is gone).
+
+- **Droid modules** are items (`dmod_*` in the catalog, `Kind = enhancement`, `ModuleFor = droid`), each crafted from its own schematic (`sch_dmod_*`, group Droid Modules) at the module's level. What a module does to a droid stays in `specialists.ini`'s `[droid_module]` of the same id.
+- **Droids:** each chassis has a schematic (`sch_droid_*`, group Droids; `Droid = <chassis>`, `Output = companion_droid`). Its level is the chassis's `BuildLevel`, its material slots are the chassis's materials, and its enhancement slots are the chassis's `Bays`: they take droid modules and nothing else. An Extra Bay adds one. The modules must fit (`check_droid_modules`): one primary function, no module twice, none above the engineer's level. `specialist_test` holds every chassis and module to its schematic.
+- **Quality, not a grade:** a droid is ungraded. Its quality is its materials' score as the schematic weighs them (quality 60%, conductivity 40%) × 0.7, plus 0.003 a Droid Engineer level (`droid_quality`), plus Precision Assembly and Masterwork Droids. The workbench shows it before you craft.
+- **The generic crafting rules apply:** a materials perk (Salvage Engineer, Heavy Industry) and a Manufacturing Center city take materials off droids and modules alike, and presets save a droid's materials and modules. A droid is crafted one at a time (each takes its own modules), and a factory doesn't run droid schematics: it would have no record to give the droid (`craft_droid`).
+- **Refit** (a perk): with a droid schematic selected, Make picks a carried droid of that chassis. Its bays then show its own modules. A module item put in a bay is fitted; a module taken out comes back as an item. No materials are spent, and its quality stays its own.
+
+ASSUMPTION: the module schematics' XP (30) and the droids' material weights are a starting point, to tune in play.
 
 ## Dyes ✅
 

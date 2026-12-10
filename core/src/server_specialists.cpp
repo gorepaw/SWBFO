@@ -3897,33 +3897,30 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         changed();
         return;
     }
-    case R::assemble_droid:
     case R::refit_droid: {
-        if (!world || book == nullptr || config_.crafting == nullptr) return;
-        const bool refit = request.action == R::refit_droid;
-        ItemInstance* carried = refit ? owned(request.item_id) : nullptr;
-        std::optional<CompanionRecord> old;
-        if (refit) {
-            if (carried == nullptr || carried->def_id != "companion_droid") return;
-            old = parse_companion(json_value(carried->color_json, "companion"));
-            if (!old) return;
-        }
-        const CompanionTemplate* chassis = book->companion(refit ? old->template_id : request.id);
+        // A Droid Engineer's Refit (docs/CRAFTING.md, Droids): a carried
+        // droid's modules changed at a Weapon & Droid station, each new one a
+        // droid module item fitted, each pulled one given back as an item.
+        // (Assembling one is its schematic's craft: craft_droid.)
+        if (!world || book == nullptr || config_.catalog == nullptr) return;
+        const ItemInstance* carried = owned(request.item_id);
+        if (carried == nullptr || carried->def_id != "companion_droid") return;
+        const uint64_t droid_id = carried->id;
+        const std::optional<CompanionRecord> old = parse_companion(json_value(carried->color_json, "companion"));
+        if (!old) return;
+        const CompanionTemplate* chassis = book->companion(old->template_id);
         if (chassis == nullptr || chassis->kind != CompanionKind::droid) return;
         const ProfessionStanding de = standing("droid_engineer");
         if (de.level < chassis->build_level || de.trained < 1) {
-            notify(client.entity, std::format("{} a {} needs Droid Engineer {}", refit ? "Refitting" : "Assembling",
-                                              chassis->name, chassis->build_level));
+            notify(client.entity, std::format("Refitting a {} needs Droid Engineer {}", chassis->name, chassis->build_level));
             return;
         }
-        if (refit && !granted(client, "droid_engineer", "refit")) {
+        if (!granted(client, "droid_engineer", "refit")) {
             notify(client.entity, "Refitting droids takes the Droid Engineer's Refit");
             return;
         }
-        // At a Weapon & Droid station, as the Droid Engineer's modules.
-        if (!at_crafting_station(client, "droid_engineer", refit ? "Refitting a droid" : "Assembling a droid")) return;
-        // A Droid Engineer's Extra Bay: theirs, and kept by a droid they built.
-        const bool extra_bay = refit ? old->extra_bay : granted(client, "droid_engineer", "extra_bay");
+        // At a Weapon & Droid station, as the droids are made.
+        if (!at_crafting_station(client, "droid_engineer", "Refitting a droid")) return;
         std::vector<std::string> modules;
         std::string item;
         for (const char c : request.text + ",") {
@@ -3934,98 +3931,51 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
                 item += c;
             }
         }
-        if (const std::string why = check_droid_modules(*book, *chassis, modules, de.level, extra_bay ? 1 : 0); !why.empty()) {
+        if (const std::string why = check_droid_modules(*book, *chassis, modules, de.level, old->extra_bay ? 1 : 0);
+            !why.empty()) {
             notify(client.entity, why);
             return;
         }
-        // What it takes from the Material Vault, by category; better materials,
-        // a better droid. A refit pays for its new modules only.
-        std::vector<std::pair<std::string, int>> needs;
-        if (!refit) needs = chassis->materials;
-        int fitted = 0;
+        // The new ones, from the droid modules carried (not in a loadout).
+        std::vector<uint64_t> fitting;
         for (const std::string& m : modules) {
-            if (refit && std::find(old->modules.begin(), old->modules.end(), m) != old->modules.end()) continue;
-            ++fitted;
-            if (const DroidModule* mod = book->module(m)) needs.insert(needs.end(), mod->materials.begin(), mod->materials.end());
+            if (std::find(old->modules.begin(), old->modules.end(), m) != old->modules.end()) continue;
+            const auto it = std::find_if(client.items.begin(), client.items.end(), [&](const ItemInstance& i) {
+                return i.def_id == m && std::find(fitting.begin(), fitting.end(), i.id) == fitting.end() &&
+                       !item_in_any_loadout(client, i.id);
+            });
+            if (it == client.items.end()) {
+                const ItemDef* def = config_.catalog->find(m);
+                notify(client.entity, std::format("Fitting {} takes the module: craft one first",
+                                                  def ? def->display_name : m));
+                return;
+            }
+            fitting.push_back(it->id);
         }
-        if (refit && fitted == 0 && modules.size() == old->modules.size()) {
+        std::vector<std::string> pulled;
+        for (const std::string& m : old->modules) {
+            if (std::find(modules.begin(), modules.end(), m) == modules.end()) pulled.push_back(m);
+        }
+        if (fitting.empty() && pulled.empty()) {
             notify(client.entity, std::format("{} already has those modules", old->name));
             return;
         }
-        // The Droid Engineer's fewer-materials perks (each in turn, as a workbench's).
-        double material_mult = 1.0;
-        if (const ProfessionProgress* p = professions ? find_progress(client.professions, "droid_engineer") : nullptr) {
-            for (const std::string& id : p->perks) {
-                if (const ProfessionPerkDef* perk = professions->find_perk(id)) {
-                    for (const auto& [k, v] : perk->bonuses) {
-                        if (k == "materials") material_mult *= std::clamp(1.0 - v, 0.0, 1.0);
-                    }
-                }
-            }
-        }
-        std::vector<MaterialStack> vault = client.materials;
-        double quality_sum = 0;
-        int units = 0;
-        for (const auto& [category, full] : needs) {
-            const int amount = std::max(1, int(std::ceil(full * material_mult - 1e-6)));
-            int left = amount;
-            for (MaterialStack& stack : vault) {
-                if (left <= 0) break;
-                const ResourceDef* res = config_.crafting->find_resource(stack.resource_id);
-                if (res == nullptr || stack.amount <= 0) continue;
-                const auto cat = resource_category_from_name(category);
-                if (!cat || res->category != *cat) continue;
-                const int take = int(std::min<int64_t>(left, stack.amount));
-                stack.amount -= take;
-                left -= take;
-                quality_sum += take * res->stats[size_t(ResourceStat::quality)] / 1000.0;
-                units += take;
-            }
-            if (left > 0) {
-                notify(client.entity, std::format("Not enough {} in your Material Vault ({} more)", category, left));
-                return;
-            }
-        }
-        if (refit) {
-            // The same droid, its modules changed (its quality is its own).
-            CompanionRecord r = *old;
-            r.modules = modules;
-            ItemInstance changed_item = *carried;
-            changed_item.color_json = companion_payload(r);
-            if (store_ == nullptr || !store_->update_item_colors(carried->id, changed_item.color_json)) return;
-            std::erase_if(vault, [](const MaterialStack& m) { return m.amount <= 0; });
-            client.materials = std::move(vault);
-            ++client.crafting_rev;
-            client.crafting_sync_tick = 0;
-            save_materials(client);
-            client.items = store_->list_items(client.character);
-            ++client.inventory_rev;
-            client.last_sync_tick = 0;
-            notify(client.entity, std::format("Refitted {}", r.name));
-            earn_specialist_xp(client, "droid_engineer", 50 + int64_t(fitted) * 25);
-            return;
-        }
-        std::erase_if(vault, [](const MaterialStack& m) { return m.amount <= 0; });
-        client.materials = std::move(vault);
-        ++client.crafting_rev;
-        client.crafting_sync_tick = 0;
-        save_materials(client);
-        // Precision Assembly's and Masterwork Droids' better droids.
-        const double bonus = professions ? perk_bonus(*professions, client.professions, "droid_engineer", "droid_quality") : 0.0;
-        CompanionRecord r;
-        r.template_id = chassis->id;
-        r.name = chassis->name;
-        r.origin = "assembled";
-        r.quality = std::clamp((units ? quality_sum / units : 0.5) * 0.7 + de.level * 0.003 + bonus, 0.0, 1.0);
-        r.health = 0.9 + r.quality * 0.25;
-        r.damage = 0.9 + r.quality * 0.25;
+        // The same droid, its modules changed (its quality is its own).
+        CompanionRecord r = *old;
         r.modules = modules;
-        r.extra_bay = extra_bay;
-        r.hardened = granted(client, "droid_engineer", "hardened_circuits");
-        grant("companion_droid", std::format("{} (Q{})", chassis->name, int(std::round(r.quality * 100))),
-              companion_payload(r));
-        notify(client.entity, std::format("Assembled a {}", chassis->name));
-        earn_specialist_xp(client, "droid_engineer", 100 + chassis->tier * 50 + int64_t(modules.size()) * 25);
+        const std::string colors = companion_payload(r);
+        if (store_ == nullptr || !store_->update_item_colors(droid_id, colors)) return;
+        for (const uint64_t id : fitting) store_->remove_item(id);
+        for (const std::string& m : pulled) {
+            if (config_.catalog->find(m) != nullptr) store_->grant_item({0, client.character, m, ItemGrade::standard, "", ""});
+        }
+        client.items = store_->list_items(client.character);
+        ++client.inventory_rev;
+        client.last_sync_tick = 0;
+        notify(client.entity, pulled.empty() ? std::format("Refitted {}", r.name)
+                                             : std::format("Refitted {}: {} module{} back in your inventory", r.name,
+                                                           pulled.size(), pulled.size() == 1 ? "" : "s"));
+        earn_specialist_xp(client, "droid_engineer", 50 + int64_t(fitting.size()) * 25);
         return;
     }
     case R::slice_item: {
@@ -4585,6 +4535,78 @@ void GameServer::answer_slice(Client& smuggler, uint64_t job_id, bool accept) {
     notify(smuggler.entity, std::format("Sliced {} into {}'s {} (+{} cr, {} for parts)", slice->name, owner->name,
                                         job.item_name, job.fee, slice_cost));
     earn_specialist_xp(smuggler, "smuggler", 60 + slice->level);
+}
+
+void GameServer::craft_droid(Client& client, const SchematicDef& schematic, const CraftPlan& plan,
+                             const net::CraftRequest& req) {
+    const SpecialistBook* book = config_.specialists;
+    const CompanionTemplate* chassis = book ? book->companion(schematic.droid) : nullptr;
+    if (chassis == nullptr || chassis->kind != CompanionKind::droid || config_.catalog == nullptr ||
+        config_.crafting == nullptr || store_ == nullptr || client.character == 0) {
+        notify(client.entity, std::format("{} can't be assembled here.", schematic.name));
+        return;
+    }
+    for (const auto& [rid, amount] : plan.materials) {
+        if (material_amount(client.materials, rid) < amount) {
+            notify(client.entity, "Not enough materials in Material Vault.");
+            return;
+        }
+    }
+    // Its bays: droid module items (ModuleFor = droid), each the module of
+    // its id; as many as the chassis has bays, one more with Extra Bay.
+    const bool extra_bay = granted(client, "droid_engineer", "extra_bay");
+    std::vector<uint64_t> used;
+    std::vector<std::string> modules;
+    for (const uint64_t id : req.enhancement_item_ids) {
+        if (std::find(used.begin(), used.end(), id) != used.end() || item_in_any_loadout(client, id)) continue;
+        const auto it = std::find_if(client.items.begin(), client.items.end(),
+                                     [&](const ItemInstance& i) { return i.id == id; });
+        if (it == client.items.end()) continue;
+        const ItemDef* def = config_.catalog->find(it->def_id);
+        if (def == nullptr || def->kind != ItemKind::enhancement || def->module_for != "droid") {
+            notify(client.entity, std::format("{} doesn't go in a droid.", def ? def->display_name : it->def_id));
+            return;
+        }
+        used.push_back(id);
+        modules.push_back(def->id);
+    }
+    if (const std::string why = check_droid_modules(*book, *chassis, modules, plan.level, extra_bay ? 1 : 0);
+        !why.empty()) {
+        notify(client.entity, why);
+        return;
+    }
+    for (const uint64_t id : used) {
+        if (!store_->remove_item(id)) return;
+        std::erase_if(client.items, [&](const ItemInstance& i) { return i.id == id; });
+    }
+    for (const auto& [rid, amount] : plan.materials) add_material(client.materials, rid, -amount);
+    save_materials(client);
+    // Better materials, a better droid (as the schematic weighs them); its
+    // engineer's level, and Precision Assembly's and Masterwork Droids'.
+    const CraftPreview preview = config_.crafting->preview_craft(schematic, req.resource_ids, 0, plan.level, 0);
+    const double bonus =
+        config_.professions ? perk_bonus(*config_.professions, client.professions, "droid_engineer", "droid_quality") : 0.0;
+    CompanionRecord r;
+    r.template_id = chassis->id;
+    r.name = chassis->name;
+    r.origin = "assembled";
+    r.quality = std::clamp(droid_quality(preview.material_score, plan.level) + bonus, 0.0, 1.0);
+    r.health = 0.9 + r.quality * 0.25;
+    r.damage = 0.9 + r.quality * 0.25;
+    r.modules = modules;
+    r.extra_bay = extra_bay;
+    r.hardened = granted(client, "droid_engineer", "hardened_circuits");
+    store_->grant_item({0, client.character, schematic.output_item, ItemGrade::standard,
+                        std::format("{} (Q{})", chassis->name, int(std::round(r.quality * 100))), companion_payload(r)});
+    client.items = store_->list_items(client.character);
+    ++client.inventory_rev;
+    client.last_sync_tick = 0;
+    ++client.crafting_rev;
+    client.crafting_sync_tick = 0;
+    earn_profession_xp(client, schematic.profession, schematic.base_xp);
+    quest_event(client, "craft", schematic.profession + "," + schematic.output_item + "," + chassis->id);
+    show_action(client, "craft", 0, client.state.position);
+    notify(client.entity, std::format("Assembled a {} (Q{})", chassis->name, int(std::round(r.quality * 100))));
 }
 
 } // namespace swbfo::core

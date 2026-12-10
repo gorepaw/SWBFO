@@ -1293,8 +1293,8 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         }
         def.module_for = s.get("ModuleFor").value_or("");
         if (!def.module_for.empty() && def.module_for != "ranged" && def.module_for != "melee" &&
-            def.module_for != "armor" && def.module_for != "shield") {
-            throw std::runtime_error(where + " (" + def.id + "): ModuleFor is ranged, melee, armor or shield");
+            def.module_for != "armor" && def.module_for != "shield" && def.module_for != "droid") {
+            throw std::runtime_error(where + " (" + def.id + "): ModuleFor is ranged, melee, armor, shield or droid");
         }
         if (def.kind == ItemKind::armor || def.kind == ItemKind::enhancement) {
             // Its perk is what it lists; its slot's share of its class's

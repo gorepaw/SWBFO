@@ -1283,6 +1283,11 @@ private:
     CraftPreview craft_odds(const SchematicDef& schematic, const CraftPlan& plan,
                             std::span<const std::string> resources, int modules, double station_bonus) const;
     std::string craft_json(const CraftPlan& plan, const std::string& mods, ItemGrade grade) const;
+    // A droid's schematic crafted (docs/CRAFTING.md, Droids): its plan's
+    // materials, and the droid module items in its bays (check_droid_modules),
+    // assembled into one droid item carrying its record. One at a time.
+    void craft_droid(Client& client, const SchematicDef& schematic, const CraftPlan& plan,
+                     const net::CraftRequest& req);
     void send_crafting_sync(Client& client);
     // Uses a blueprint (an item that `Teaches`): learns its schematics, keeps
     // them (character_extras "blueprints") and spends the item. False if it

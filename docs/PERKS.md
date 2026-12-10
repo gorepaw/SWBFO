@@ -382,14 +382,14 @@ A licence at 1 (no creature without it); two buttons at most. The tier you can t
 
 ### Droid Engineer
 
-A licence at 1 (no assembling without it); no buttons. The chassis and modules you can build stay levels. The quality and materials perks reach assembly and the Droid Engineer's schematics (kits) alike; speeders are the Shipwright's (2026-12-05). Extra Bay and Hardened Circuits are baked into the droid (`CompanionRecord::extra_bay`, `hardened`), so a buyer gets them.
+A licence at 1 (no assembling without it); no buttons. The chassis and modules you can build stay levels: their schematics' levels ([CRAFTING.md](CRAFTING.md#droids)). Droids, droid modules and kits are all Droid Engineer schematics, so the materials perks reach every one, and the quality perks the droids; speeders are the Shipwright's (2026-12-05). Extra Bay and Hardened Circuits are baked into the droid (`CompanionRecord::extra_bay`, `hardened`), so a buyer gets them.
 
 | Level | A | B |
 |---|---|---|
 | 1 | **Precision Assembly**: droids +5% quality (`Bonus = droid_quality`), better grades | **Salvage Engineer**: 20% fewer materials |
 | 25 | **Extra Bay**: one more module bay on droids you build; one primary still | **Repair Bay**: Advanced Droid Repair Kits (60%), four at a time |
 | 45 | **Hardened Circuits**: droids you build take ×1.25 ion damage, not ×1.5 | **Engineer's Notes**: 25% more Droid Engineer experience |
-| 65 | **Refit**: change a carried droid's modules, paying for the new ones (`SpecialistRequest::refit_droid`, protocol 57) | **Field Kits**: plain droid repair kits two at a time (`field_kits`; Speeder Mechanic went to the Shipwright) |
+| 65 | **Refit**: change a carried droid's modules, fitting module items carried; those taken out come back as items (`SpecialistRequest::refit_droid`, protocol 57; from the droid's schematic) | **Field Kits**: plain droid repair kits two at a time (`field_kits`; Speeder Mechanic went to the Shipwright) |
 | 85 | **Masterwork Droids**: droids +10% quality, exceptional grades twice as likely | **Heavy Industry**: 35% fewer materials |
 
 ### Droid Operations

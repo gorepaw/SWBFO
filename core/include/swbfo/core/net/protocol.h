@@ -846,7 +846,7 @@ struct SpecialistRequest {
         engineer_egg = 7,       // `amount`: a DNA sample's id; `item_id`: a second's (0: none)
         hatch_egg = 8,          // `item_id`: an egg
         grow_tissue = 9,        // `amount`: a DNA sample's id; `id`: "tissue" or "additive"
-        assemble_droid = 10,    // `id`: the chassis; `text`: its modules, comma-separated
+        assemble_droid = 10,    // (retired: a droid is its schematic's craft, CraftRequest)
         register_droid = 11,    // `item_id`: a droid: into the datapad
         // 12 to 14 were contracts: a profession terminal's jobs are quests now
         // (QuestRequest terminal, accept, abandon).
@@ -865,7 +865,7 @@ struct SpecialistRequest {
         post_bounty = 28,         // `id`: an opted-in player's name; `amount`: credits put up (at a bounty terminal)
         slice_request = 29,       // `item_id`: yours; `id`: the slice; `text`: the Smuggler (near) to ask
         slice_answer = 30,        // `amount`: a slice job's id; `target`: 1 do it, 0 decline (the Smuggler's)
-        refit_droid = 31,         // `item_id`: a droid you carry; `text`: its modules now (a Droid Engineer's Refit)
+        refit_droid = 31,         // `item_id`: a droid you carry; `text`: its modules now (a Droid Engineer's Refit: new ones are droid module items carried, pulled ones come back)
         // 32 was a wreck's salvage: the wreck is its quest step's object now (QuestRequest use).
     };
     uint8_t action = 0;

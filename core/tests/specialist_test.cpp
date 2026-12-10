@@ -84,7 +84,7 @@ void test_shipped_data(const SpecialistBook& book, const ProfessionBook& profess
     const CompanionTemplate* rat = book.companion("womp_rat");
     CHECK(rat && rat->tactical() && rat->kind == CompanionKind::creature);
     const CompanionTemplate* b1 = book.companion("droid_battle");
-    CHECK(b1 && b1->kind == CompanionKind::droid && b1->bays == 3 && !b1->materials.empty());
+    CHECK(b1 && b1->kind == CompanionKind::droid && b1->bays == 3);
     // Every planet's and the Legacy's wildlife, not just Tatooine's first ten: a
     // tempest rill samples as a Rill; the apex beasts take Creature Handler 100;
     // a one-of-a-kind boss's own body is none.
@@ -2468,9 +2468,12 @@ std::string carried_record(const std::string& json) {
     return out;
 }
 
-// A Droid Engineer with Extra Bay, Hardened Circuits, Refit and Heavy
-// Industry: a probe with three modules from 35% less, baked with its perks;
-// refitted, paying for the new module only; fielded, hardened.
+// Droids are schematics (docs/CRAFTING.md, Droids): each chassis's, its level
+// and bays the chassis's, and each module a crafted item. A Droid Engineer
+// with Extra Bay, Hardened Circuits, Refit and Heavy Industry crafts modules,
+// then a probe with three of them in its bays from 35% fewer materials, baked
+// with its perks; refits it, fitting a module item and getting the pulled
+// one back; fields it, hardened.
 void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook& book, const ProfessionBook& professions,
                          const ItemCatalog& catalog) {
     CraftingBook crafting;
@@ -2518,9 +2521,9 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
         }
         return n;
     };
-    const auto cost = [&](const std::vector<std::pair<std::string, int>>& needs) {
+    const auto cost = [&](const SchematicDef& sch) {
         int64_t n = 0;
-        for (const auto& [category, amount] : needs) n += std::max(1, int(std::ceil(amount * 0.65 - 1e-6)));
+        for (const SchematicSlot& slot : sch.slots) n += std::max(1, int(std::ceil(slot.amount * 0.65 - 1e-6)));
         return n;
     };
     const auto request = [&](net::SpecialistRequest::Action action, std::string id, uint64_t item, std::string text) {
@@ -2538,31 +2541,94 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
         }
         return std::nullopt;
     };
+    const auto items_of = [&](std::string_view def_id) {
+        std::vector<uint64_t> out;
+        for (const ItemInstance& i : store.list_items(rec.id)) {
+            if (i.def_id == def_id) out.push_back(i.id);
+        }
+        return out;
+    };
+    // A schematic crafted with what the vault has most of, and these items in its slots.
+    const auto craft = [&](std::string_view id, std::vector<uint64_t> modules) {
+        const SchematicDef* sch = crafting.find_schematic(id);
+        CHECK(sch != nullptr);
+        if (sch == nullptr) return;
+        const auto* m = server.materials_of(client.entity_id());
+        client.craft_item(sch->id, crafting.auto_fill(*sch, m ? *m : std::vector<MaterialStack>{}, AutoFillMode::cheapest),
+                          std::move(modules), 0, 1);
+        run(0.4);
+    };
+
+    // Every droid chassis has its schematic, at its level, with its bays;
+    // every module is an item (ModuleFor = droid) with its schematic, at its level.
+    for (const CompanionTemplate& c : book.companions()) {
+        if (c.kind != CompanionKind::droid) continue;
+        const SchematicDef* sch = crafting.find_schematic("sch_" + c.id);
+        CHECK(sch && sch->droid == c.id && sch->profession == "droid_engineer" && sch->output_item == "companion_droid");
+        CHECK(sch && sch->required_level == c.build_level && sch->enhancement_slots == c.bays && !sch->slots.empty());
+    }
+    for (const DroidModule& m : book.modules()) {
+        const ItemDef* def = catalog.find(m.id);
+        CHECK(def && def->kind == ItemKind::enhancement && def->module_for == "droid");
+        const SchematicDef* sch = crafting.find_schematic("sch_" + m.id);
+        CHECK(sch && sch->output_item == m.id && sch->required_level == m.level && sch->droid.empty() &&
+              sch->profession == "droid_engineer");
+    }
+    for (const SchematicDef& sch : crafting.schematics()) {
+        if (!sch.droid.empty()) CHECK(book.companion(sch.droid) && book.companion(sch.droid)->kind == CompanionKind::droid);
+    }
     // A probe has two bays: three modules with Extra Bay.
     const CompanionTemplate* probe = book.companion("droid_probe");
-    CHECK(probe && probe->bays == 2);
-    if (probe == nullptr) return;
-    int64_t expected = cost(probe->materials);
-    for (const char* m : {"dmod_blaster", "dmod_armor_plating", "dmod_scanner"}) expected += cost(book.module(m)->materials);
+    const SchematicDef* probe_sch = crafting.find_schematic("sch_droid_probe");
+    CHECK(probe && probe->bays == 2 && probe_sch);
+    if (probe == nullptr || probe_sch == nullptr) return;
+    // The modules first, crafted (at the Weapon & Droid station).
+    server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {0, 0, 0}, 6.0, "weapon"}});
+    for (const char* m : {"sch_dmod_blaster", "sch_dmod_armor_plating", "sch_dmod_scanner", "sch_dmod_servo_motors",
+                          "sch_dmod_repeater"}) {
+        craft(m, {});
+    }
+    for (const char* m : {"dmod_blaster", "dmod_armor_plating", "dmod_scanner", "dmod_servo_motors", "dmod_repeater"}) {
+        CHECK(items_of(m).size() == 1);
+    }
+    if (items_of("dmod_blaster").empty() || items_of("dmod_armor_plating").empty() || items_of("dmod_scanner").empty() ||
+        items_of("dmod_servo_motors").empty() || items_of("dmod_repeater").empty()) {
+        return;
+    }
+    const std::vector<uint64_t> three{items_of("dmod_blaster")[0], items_of("dmod_armor_plating")[0],
+                                      items_of("dmod_scanner")[0]};
     const int64_t before = vault_total();
     // Droids are built at a Weapon & Droid station: not at another kind, nor away from one.
     server.set_crafting(&crafting, {{"Structure & Machinery Crafting Station", {0, 0, 0}, 6.0, "structure"}});
-    request(net::SpecialistRequest::assemble_droid, "droid_probe", 0, "dmod_blaster,dmod_armor_plating,dmod_scanner");
-    CHECK(!droid_item() && vault_total() == before);
-    CHECK(client.player_status().notice == "Assembling a droid is done at a Weapon & Droid Crafting Station.");
+    craft("sch_droid_probe", three);
+    CHECK(!droid_item() && vault_total() == before && items_of("dmod_blaster").size() == 1);
+    CHECK(client.player_status().notice == "Arakyd Probe Droid is done at a Weapon & Droid Crafting Station.");
     server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {60, 0, 60}, 6.0, "weapon"}});
-    request(net::SpecialistRequest::assemble_droid, "droid_probe", 0, "dmod_blaster,dmod_armor_plating,dmod_scanner");
+    craft("sch_droid_probe", three);
     CHECK(!droid_item() && vault_total() == before);
     server.set_crafting(&crafting, {{"Weapon & Droid Crafting Station", {0, 0, 0}, 6.0, "weapon"}});
-    request(net::SpecialistRequest::assemble_droid, "droid_probe", 0, "dmod_blaster,dmod_armor_plating,dmod_scanner");
+    // Four modules don't fit three bays, and two primary functions don't go in one droid: nothing taken.
+    std::vector<uint64_t> four = three;
+    four.push_back(items_of("dmod_servo_motors")[0]);
+    craft("sch_droid_probe", four);
+    CHECK(!droid_item() && vault_total() == before && items_of("dmod_servo_motors").size() == 1);
+    CHECK(client.player_status().notice == "Arakyd Probe Droid has 3 bay(s), not 4");
+    craft("sch_droid_probe", {items_of("dmod_blaster")[0], items_of("dmod_repeater")[0]});
+    CHECK(!droid_item() && vault_total() == before && items_of("dmod_repeater").size() == 1);
+    CHECK(client.player_status().notice == "one primary function per droid");
+    craft("sch_droid_probe", three);
     const auto item = droid_item();
     CHECK(item.has_value());
     if (!item) return;
-    CHECK(before - vault_total() == expected);  // (Heavy Industry: 35% fewer)
+    CHECK(before - vault_total() == cost(*probe_sch));  // (Heavy Industry: 35% fewer)
+    CHECK(items_of("dmod_blaster").empty() && items_of("dmod_armor_plating").empty() && items_of("dmod_scanner").empty());
     const auto built = parse_companion(carried_record(item->color_json));
-    CHECK(built && built->modules.size() == 3 && built->extra_bay && built->hardened);
+    CHECK(built && built->template_id == "droid_probe" && built->modules.size() == 3 && built->extra_bay &&
+          built->hardened);
     CHECK(built && built->quality >= 100 * 0.003 + 0.05 - 1e-9);  // (Precision Assembly's 5%)
-    // Refit: armor plating out, servos in; the servos alone are paid for.
+    CHECK(near(droid_quality(1.0, 100), 1.0) && near(droid_quality(0.5, 50), 0.5));
+    // Refit: armor plating out, servos in. The servos' item is fitted, the
+    // plating's comes back; no materials.
     const int64_t before_refit = vault_total();
     request(net::SpecialistRequest::refit_droid, "", item->id, "dmod_blaster,dmod_servo_motors,dmod_scanner");
     const auto refitted = droid_item();
@@ -2571,7 +2637,13 @@ void test_droid_engineer(const std::filesystem::path& root, const SpecialistBook
     CHECK(again && std::find(again->modules.begin(), again->modules.end(), "dmod_servo_motors") != again->modules.end() &&
           std::find(again->modules.begin(), again->modules.end(), "dmod_armor_plating") == again->modules.end());
     CHECK(again && again->extra_bay && again->hardened && near(again->quality, built->quality, 1e-3));
-    CHECK(before_refit - vault_total() == cost(book.module("dmod_servo_motors")->materials));
+    CHECK(vault_total() == before_refit);
+    CHECK(items_of("dmod_servo_motors").empty() && items_of("dmod_armor_plating").size() == 1);
+    // A module not carried can't be fitted.
+    request(net::SpecialistRequest::refit_droid, "", item->id, "dmod_blaster,dmod_servo_motors,dmod_reinforced_chassis");
+    const auto unchanged = droid_item() ? parse_companion(carried_record(droid_item()->color_json)) : std::nullopt;
+    CHECK(unchanged && unchanged->modules == again->modules);
+    CHECK(client.player_status().notice == "Fitting Droid Module: Reinforced Chassis takes the module: craft one first");
     // Registered and fielded: its circuits hardened.
     request(net::SpecialistRequest::register_droid, "", item->id, "");
     const SpecialistState* spec = server.specialist_state(client.entity_id());

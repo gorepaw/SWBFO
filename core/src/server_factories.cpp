@@ -281,6 +281,7 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
         if (preset == client.presets.end()) return "Choose one of your Recipe Presets.";
         const SchematicDef* sch = config_.crafting->find_schematic(preset->schematic_id);
         if (sch == nullptr) return "That preset's schematic is no longer made.";
+        if (!sch->droid.empty()) return std::format("{} is assembled by hand, at a station.", sch->name);
         if (!station_makes(t.station, sch->profession)) {
             return std::format("A {} doesn't make {}: that's done at a {}.", t.name, sch->name,
                                station_name(station_for(sch->profession)));

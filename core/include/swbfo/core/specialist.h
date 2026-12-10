@@ -128,7 +128,8 @@ std::string_view companion_kind_name(CompanionKind kind);
 std::string_view companion_role_name(CompanionRole role);
 
 // A creature that can be tamed or hatched, or a droid chassis that can be
-// assembled: what it is when fielded, before its traits and modules.
+// assembled (its schematic's, `Droid = <id>`): what it is when fielded,
+// before its traits and modules.
 struct CompanionTemplate {
     std::string id;
     std::string name;
@@ -150,13 +151,13 @@ struct CompanionTemplate {
     int bays = 0;  // a droid's module bays
     bool mountable = false;
     std::string mount_item;  // the item (ItemKind::vehicle) it becomes as a mount
-    std::vector<std::pair<std::string, int>> materials;  // a droid's: resource category, units
 
     // Humanoid-sized or smaller: it may go into a match (docs/PROFESSIONS.md).
     bool tactical() const { return height <= 2.0 && radius <= 0.9; }
 };
 
-// A plug-in for a droid's bays.
+// A plug-in for a droid's bays: what it does. It's crafted as the catalog
+// item of its id (ModuleFor = droid, schematics.ini's sch_<id>).
 struct DroidModule {
     std::string id;
     std::string name;
@@ -169,7 +170,6 @@ struct DroidModule {
     double mitigation = 0;     // added
     std::optional<DamageType> damage_type;   // a primary function's own (stun/EMP: electro)
     std::optional<CompanionRole> role;       // e.g. a bacta sprayer makes it a support droid
-    std::vector<std::pair<std::string, int>> materials;
 };
 
 // A permanent sidegrade a Smuggler slices into a weapon or a piece of armor:
@@ -330,6 +330,11 @@ CompanionStats companion_stats(const SpecialistBook& book, const CompanionTempla
 // each known. Returns why not (empty: they fit).
 std::string check_droid_modules(const SpecialistBook& book, const CompanionTemplate& chassis,
                                 std::span<const std::string> modules, int engineer_level, int extra_bays = 0);
+
+// An assembled droid's quality (0..1) before its engineer's perks: its
+// materials' score (0..1, as its schematic weighs them) and the engineer's
+// Droid Engineer level.
+double droid_quality(double material_score, int engineer_level);
 
 // The highest creature tier a Creature Handler of `level` can tame.
 int tameable_tier(int level);

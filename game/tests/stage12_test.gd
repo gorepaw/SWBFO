@@ -97,32 +97,43 @@ func _initialize() -> void:
 		pad.open_datapad(tab)
 		_screens.append(pad)
 	# Eggs and droids are made at stations, not in the datapad: the Gene Lab at
-	# a Food & Chemical one, Droids at a Weapon & Droid one, neither elsewhere.
+	# a Food & Chemical one, and no other; droids are a Weapon & Droid
+	# station's schematics (docs/CRAFTING.md, Droids), no tab of their own.
 	assert(not DatapadScreen.TABS.has("Droids"))
 	var tab_ids := func(bench: Object) -> Array:
 		return bench._tabs().map(func(t: Array) -> String: return str(t[0]))
-	for station: Array in [["food", "lab"], ["weapon", "droids"], ["clothing", ""], ["structure", ""], ["general", "lab"]]:
+	var crafting: Object = ClassDB.instantiate("SwbfoCharacterStore")
+	assert(crafting.load_catalog(ProjectSettings.globalize_path("res://items/swg_catalog.ini"),
+			ProjectSettings.globalize_path("res://imported_assets/items")) == OK)
+	assert(crafting.load_crafting(ProjectSettings.globalize_path("res://crafting/resources.ini"),
+			ProjectSettings.globalize_path("res://crafting/schematics.ini")) == OK)
+	for station: Array in [["food", "lab"], ["weapon", ""], ["clothing", ""], ["structure", ""], ["general", "lab"]]:
 		var bench := WorkbenchScreen.new(art)
 		bench.spec = spec
 		bench.book = book
+		bench.store = crafting
+		bench.schematics = crafting.get_schematics()
+		# A probe carried (an Extra Bay its own, a blaster fitted), a droid
+		# module and a weapon module.
 		bench.inventory = items + [{"id": 13, "def_id": "companion_droid", "grade": 1, "custom_name": "Probe",
-				"color_json": JSON.stringify({"companion": "0|droid_probe|Probe|assembled|0.6|1|1|1|0|dmod_blaster|0|0|1|0"})}]
-		bench.catalog = catalog
+				"color_json": JSON.stringify({"companion": "0|droid_probe|Probe|assembled|0.6|1|1|1|0|dmod_blaster|0|0|1|0"})},
+				{"id": 14, "def_id": "dmod_scanner", "grade": 1, "custom_name": "", "color_json": ""},
+				{"id": 15, "def_id": "mod_heat_sink", "grade": 1, "custom_name": "", "color_json": ""}]
+		bench.catalog = crafting.get_catalog()
 		bench.perks = {"droid_engineer": PackedStringArray(["de_perk_refit", "de_perk_extra_bay"])}
 		layer.add_child(bench)
 		bench.open_screen(str(station[0]), "Station")
 		var shown: Array = tab_ids.call(bench)
 		assert(shown.has("lab") == (station[0] in ["food", "general"]), "%s: %s" % [station[0], shown])
-		assert(shown.has("droids") == (station[0] in ["weapon", "general"]), "%s: %s" % [station[0], shown])
+		assert(not shown.has("droids"), "%s: %s" % [station[0], shown])
 		if str(station[1]) != "":
 			bench._tab = str(station[1])
-		# Picking samples A and B, a chassis and a carried droid to refit.
+		# Picking samples A and B.
 		if station[0] == "food":
 			bench._on_click("sample:4", Vector2.ZERO)
 			assert(bench._sample_a == 4)
 		if station[0] == "weapon":
-			bench._on_click("refit:13", Vector2.ZERO)
-			assert(bench._chassis == "droid_probe" and bench._modules == ["dmod_blaster"] and bench._refit_extra)
+			_droid_bench(bench)
 		_screens.append(bench)
 	print("station gene lab and droids: OK")
 	var bazaar := BazaarScreen.new(art)
@@ -242,3 +253,44 @@ func _process(_delta: float) -> bool:
 	print("stage12 screens and field effects: OK")
 	print("stage12_test: all passed")
 	return true
+
+
+# A Weapon & Droid station's droid schematics: a probe's bays (two, and the
+# Extra Bay) take droid modules only; Refit picks the carried probe, its bays
+# holding its own modules, and sends the modules it's to have; a new one is
+# crafted one at a time.
+func _droid_bench(bench: Object) -> void:
+	var groups: Array = bench._groups()
+	assert(groups.has("Droids") and groups.has("Droid Modules"), "groups: %s" % [groups])
+	bench._on_click("sch:sch_droid_probe", Vector2.ZERO)
+	assert(bench._is_droid(bench._current_schematic()) and bench._slot_enhancements.size() == 3)
+	var fits: Array = bench._enhancement_items().map(func(e: Dictionary) -> int: return int(e["inst"]["id"]))
+	assert(fits == [14], "a droid's bays take droid modules: %s" % [fits])
+	var crafted: Array = []
+	bench.craft_requested.connect(func(sid: String, _r: PackedStringArray, eids: PackedInt64Array, _q: int, n: int, _m: int) -> void:
+		crafted.append([sid, Array(eids), n]))
+	var refits: Array = []
+	bench.specialist_requested.connect(func(action: int, _id: String, _a: int, iid: int, text: String) -> void:
+		refits.append([action, iid, text]))
+	bench._on_click("eslot:0", Vector2.ZERO)
+	assert(bench._slot_enhancements[0] == 14)
+	bench._on_click("craft:5", Vector2.ZERO)
+	assert(crafted == [["sch_droid_probe", [14], 1]], "crafted: %s" % [crafted])
+	# Refit the probe carried: its blaster in its first bay, its own Extra Bay.
+	bench._on_click("refitpick", Vector2.ZERO)
+	assert(bench._refit == 13 and bench._refit_extra and bench._slot_enhancements.size() == 3)
+	assert(bench._slot_enhancements[0] == "dmod_blaster" and bench._slot_enhancements[1] is int)
+	# The next bay offers the scanner (the blaster's in a bay already).
+	bench._on_click("eslot:1", Vector2.ZERO)
+	assert(bench._slot_enhancements[1] is int and bench._slot_enhancements[1] == 14, "%s" % [bench._slot_enhancements])
+	bench._on_click("craft:1", Vector2.ZERO)
+	assert(refits == [[WorkbenchScreen.REFIT, 13, "dmod_blaster,dmod_scanner"]], "refits: %s" % [refits])
+	# Back to a new droid: empty bays.
+	bench._on_click("refitpick", Vector2.ZERO)
+	assert(bench._refit == 0 and bench._slot_enhancements == [0, 0, 0])
+	# A weapon's slots take weapon modules, not droid ones.
+	bench._on_click("sch:sch_wp_rifle_dlt20a", Vector2.ZERO)
+	fits = bench._enhancement_items().map(func(e: Dictionary) -> int: return int(e["inst"]["id"]))
+	assert(fits == [15], "a rifle takes weapon modules: %s" % [fits])
+	bench._on_click("sch:sch_droid_droideka", Vector2.ZERO)
+	print("droid schematics: OK")
