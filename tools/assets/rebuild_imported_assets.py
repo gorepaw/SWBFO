@@ -319,6 +319,11 @@ def plan(bf2, swg, scratch):
     steps.append(Step("swg", "decor", [tool("swgtool"), "export-decor", swg,
                                        os.path.join("game", "items", "swg_catalog.ini"),
                                        os.path.join(OUT, "decor")]))
+    # Field kits' props (an Architect's rest spot: Galaxies' camp chairs,
+    # crate and lantern), exported as decor is, beside it.
+    steps.append(Step("swg", "field kits", [tool("swgtool"), "export-decor", swg,
+                                            os.path.join("game", "structures", "field_kits.ini"),
+                                            os.path.join(OUT, "decor")]))
 
     # planets
     planets, cur = [], None

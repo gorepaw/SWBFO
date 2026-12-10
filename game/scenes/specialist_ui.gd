@@ -75,6 +75,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Re
 		chevron.atlas = objective
 		chevron.region = Rect2(8, 1, 48, 22)  # its top chevron (as hub_ui's over creatures)
 		_field.chevron = chevron
+	_field.font = art.godot_font("gamefont_small")
 	_bar = AbilityBar.new(art)
 	layer.add_child(_bar)
 	_datapad = DatapadScreen.new(art)

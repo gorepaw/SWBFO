@@ -31,7 +31,7 @@ Already decided elsewhere, and kept:
 
 | Area | Today | Where |
 |---|---|---|
-| Architect | Licence at 1, A/B perks at 1/25/45/65/85. Three graded kits place temporary `Deployable`s for minutes: rest spot, barricade, field camp. | `game/crafting/schematics.ini` (Architect), `game/items/swg_catalog.ini` (`Structure =`), `core/specialist.h` (`DeployKind`, `structure_of`), [Perks](PERKS.md#architect) |
+| Architect | Licence at 1, A/B perks at 1/25/45/65/85. Three graded kits place temporary `Deployable`s for minutes: rest spot, barricade, field camp. | `game/crafting/schematics.ini` (Architect), `game/items/swg_catalog.ini` (`Structure =`), `core/specialist.h` (`DeployKind`, `structure_of`), `game/structures/field_kits.ini` (the rest spot's Galaxies camp chairs, crate and lantern), [Perks](PERKS.md#architect) |
 | Resources | 16 fixed `ResourceDef`s, each one Gaussian peak near Mos Eisley. **Not planet-aware**: every planet reads the same fields. | `game/crafting/resources.ini`, `CraftingBook::concentration_at` |
 | Extraction | Manual only: 6 s standing still, 25 m between sites. Refused within 40 m of a structure (`World::near_structure`). The player status carries the last site and spacing; the Multi-Scanner's grid shades from red there through yellow to green at the spacing, with a ring at the edge, and red within 40 m of a structure (`extract_structure_clearance`, `World::near_structure_grid`; `multi_scanner.gd`). | `server_crafting.cpp` (`handle_gather_request`, `finish_extraction`) |
 | Material Vault | Per character, `MaterialStack{resource_id, amount}`. | `material_vault` table |

@@ -25,6 +25,23 @@ const DEPLOY_NAMES := {
 	"trap": "Trap", "spawn_beacon": "Squad Beacon", "camp": "Field Camp",
 	"rest": "Rest Spot", "barricade": "Field Barricade",
 }
+# Deployables drawn in Galaxies' own props (game/structures/field_kits.ini,
+# exported as decor: DecorView.make_piece) rather than a post: [piece, where
+# from its middle (y: over the ground there), yaw]. The chairs face +z.
+const DecorView = preload("res://rendering/decor_view.gd")
+const KIT_PIECES := {
+	"rest": [["fieldkit_camp_crate_s1", Vector3.ZERO, 0.0],
+			["fieldkit_camp_chair_s2", Vector3(0, 0, -0.95), 0.0],
+			["fieldkit_camp_chair_s2", Vector3(0, 0, 0.95), PI],
+			["fieldkit_camp_lantern_s2", Vector3(0.2, 0.41, 0.02), 0.4]],  # on the crate (0.41 m tall)
+}
+const KIT_LIGHTS := {"rest": [Vector3(0.2, 0.75, 0.02), Color(1.0, 0.82, 0.55), 7.0]}  # [where, color, range]
+# A deployable's reach: motes rising off the ground along its edge, its
+# kind's color (DEPLOY_COLORS), the ground followed round it.
+const REACH_POINTS := 96      # where along the edge they rise from
+const REACH_PER_METER := 2.4  # motes alive per meter of edge
+const REACH_LIFETIME := 2.6   # s
+const REACH_RISE := 0.35      # m/s
 const HAZARD_COLORS := {
 	"bio": Color(0.35, 0.9, 0.2, 0.28),
 	"smoke": Color(0.6, 0.62, 0.65, 0.75),
@@ -38,7 +55,11 @@ var _marks := {}        # entity -> Sprite3D (a chevron) or, without Battlefront
 # One of Battlefront's objective chevrons (hud_objective_icon's top one), set
 # by whoever has the art; null: a "v".
 var chevron: Texture2D
+# Battlefront's small game font (BF2Art.godot_font), for the names over
+# deployables still drawn as posts; null: Godot's.
+var font: Font
 var _deployables := {}  # id -> Node3D
+var _mote: Texture2D    # a soft dot (the reach's motes), made once
 var _hazards := {}      # key -> Node3D: Battlefront's effects for it (else a shape)
 # Hazards in Battlefront's own effects (exported: game/imported_assets/
 # effects), when the game's effects player is there (the session's
@@ -118,9 +139,18 @@ func _material(color: Color, unshaded := true) -> StandardMaterial3D:
 	return m
 
 
-func _deployable_node(kind: String, radius: float, friendly: bool) -> Node3D:
+# A deployable standing at `at`: Galaxies' props for it where it has them
+# (KIT_PIECES), else a post with its name over it; and its reach.
+func _deployable_node(kind: String, radius: float, friendly: bool, at: Vector3) -> Node3D:
 	var root := Node3D.new()
 	var color: Color = DEPLOY_COLORS.get(kind, Color.WHITE)
+	if kind != "trap" or friendly:
+		var reach := _reach(radius, color, friendly, at)
+		if reach != null:
+			root.add_child(reach)
+	if KIT_PIECES.has(kind) and _kit(root, kind, at):
+		_root.add_child(root)
+		return root
 	var post := MeshInstance3D.new()
 	var cylinder := CylinderMesh.new()
 	cylinder.top_radius = 0.12
@@ -138,19 +168,11 @@ func _deployable_node(kind: String, radius: float, friendly: bool) -> Node3D:
 	light.position.y = cylinder.height + 0.1
 	light.material_override = _material(color)
 	root.add_child(light)
-	if kind != "trap" or friendly:
-		var ring := MeshInstance3D.new()
-		var disc := CylinderMesh.new()
-		disc.top_radius = radius
-		disc.bottom_radius = radius
-		disc.height = 0.04
-		ring.mesh = disc
-		ring.position.y = 0.05
-		ring.material_override = _material(Color(color.r, color.g, color.b, 0.12 if friendly else 0.08))
-		root.add_child(ring)
 	var label := Label3D.new()
 	label.text = str(DEPLOY_NAMES.get(kind, kind)) + ("" if friendly else " (enemy)")
 	label.modulate = color
+	if font != null:
+		label.font = font
 	label.font_size = 32
 	label.outline_size = 6
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -160,6 +182,115 @@ func _deployable_node(kind: String, radius: float, friendly: bool) -> Node3D:
 	root.add_child(label)
 	_root.add_child(root)
 	return root
+
+
+# The ground's height under (x, z), looked for down from `from_y`; NAN if
+# unknown (no client, or nothing there).
+func _ground(x: float, z: float, from_y: float) -> float:
+	var client: Object = _root.get("_client") if is_instance_valid(_root) else null
+	if client == null:
+		return NAN
+	var y := float(client.get_ground_height(x, z, from_y))
+	return y if y > -1e6 else NAN
+
+
+# A kit's props (KIT_PIECES) under `root`, each set on the ground where it
+# stands, and its lantern's light (KIT_LIGHTS). False if none were exported.
+func _kit(root: Node3D, kind: String, at: Vector3) -> bool:
+	var placed := 0
+	var middle_y := _ground(at.x, at.z, at.y + 1.5)
+	var lift := 0.0 if is_nan(middle_y) else middle_y - at.y
+	for entry: Array in KIT_PIECES[kind]:
+		var piece := DecorView.make_piece(str(entry[0]))
+		if piece == null:
+			continue
+		var offset: Vector3 = entry[1]
+		# On the crate: as high as the crate stands; on the ground: its own.
+		var y := _ground(at.x + offset.x, at.z + offset.z, at.y + 1.5) if offset.y == 0.0 else NAN
+		offset.y += (y - at.y) if not is_nan(y) else lift
+		piece.transform = Transform3D(Basis(Vector3.UP, float(entry[2])), offset) * piece.transform
+		root.add_child(piece)
+		placed += 1
+	if placed == 0:
+		return false
+	if KIT_LIGHTS.has(kind):
+		var spec: Array = KIT_LIGHTS[kind]
+		var lamp := OmniLight3D.new()
+		lamp.position = (spec[0] as Vector3) + Vector3(0, lift, 0)
+		lamp.light_color = spec[1]
+		lamp.omni_range = float(spec[2])
+		lamp.light_energy = 1.4
+		lamp.shadow_enabled = false
+		lamp.distance_fade_enabled = true
+		lamp.distance_fade_begin = 60.0
+		lamp.distance_fade_length = 20.0
+		root.add_child(lamp)
+	return true
+
+
+# A deployable's reach: soft motes of its color rising off the ground along
+# its edge (`radius` from `at`), the ground followed round it; an enemy's
+# fainter. Null if the edge is too small to draw.
+func _reach(radius: float, color: Color, friendly: bool, at: Vector3) -> CPUParticles3D:
+	if radius < 0.5:
+		return null
+	var points := PackedVector3Array()
+	for i in REACH_POINTS:
+		var a := TAU * float(i) / float(REACH_POINTS)
+		var p := Vector3(cos(a) * radius, 0.0, sin(a) * radius)
+		var y := _ground(at.x + p.x, at.z + p.z, at.y + 4.0)
+		p.y = (y - at.y if not is_nan(y) else 0.0) + 0.05
+		points.append(p)
+	var motes := CPUParticles3D.new()
+	motes.amount = clampi(roundi(TAU * radius * REACH_PER_METER * (1.0 if friendly else 0.6)), 16, 200)
+	motes.lifetime = REACH_LIFETIME
+	motes.preprocess = REACH_LIFETIME  # already risen when it's first seen
+	motes.randomness = 1.0
+	motes.local_coords = true
+	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINTS
+	motes.emission_points = points
+	motes.direction = Vector3.UP
+	motes.spread = 12.0
+	motes.gravity = Vector3.ZERO
+	motes.initial_velocity_min = REACH_RISE * 0.5
+	motes.initial_velocity_max = REACH_RISE
+	motes.scale_amount_min = 0.6
+	motes.scale_amount_max = 1.0
+	var fade := Gradient.new()
+	var peak := 0.85 if friendly else 0.5
+	fade.offsets = PackedFloat32Array([0.0, 0.2, 1.0])
+	fade.colors = PackedColorArray([Color(color, 0.0), Color(color, peak), Color(color, 0.0)])
+	motes.color_ramp = fade
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.16, 0.16)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = _mote_texture()
+	m.disable_fog = true
+	quad.material = m
+	motes.mesh = quad
+	motes.visibility_range_end = 120.0
+	return motes
+
+
+func _mote_texture() -> Texture2D:
+	if _mote == null:
+		var g := Gradient.new()
+		g.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
+		g.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.55), Color(1, 1, 1, 0)])
+		var t := GradientTexture2D.new()
+		t.gradient = g
+		t.fill = GradientTexture2D.FILL_RADIAL
+		t.fill_from = Vector2(0.5, 0.5)
+		t.fill_to = Vector2(1.0, 0.5)
+		t.width = 32
+		t.height = 32
+		_mote = t
+	return _mote
 
 
 # `positions`: entity -> Vector3 (feet), everyone drawn this frame; `own`: our entity.
@@ -189,7 +320,8 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 		seen[id] = true
 		var node: Node3D = _deployables.get(id)
 		if node == null:
-			node = _deployable_node(str(d["kind"]), float(d.get("radius", 1.0)), bool(d.get("friendly", true)))
+			node = _deployable_node(str(d["kind"]), float(d.get("radius", 1.0)), bool(d.get("friendly", true)),
+					d["position"])
 			_deployables[id] = node
 		node.global_position = d["position"]
 	for id: int in _deployables.keys():

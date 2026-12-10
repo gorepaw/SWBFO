@@ -195,12 +195,21 @@ func _process(_delta: float) -> bool:
 			"performers": {1: {"style": "music", "radius": 20.0}},
 			"companions": {9: 1},
 			"deployables": [{"id": 1, "kind": "spawn_beacon", "owner": 1, "friendly": true, "position": Vector3(1, 0, 1), "radius": 3.0, "remaining": 80.0},
-					{"id": 2, "kind": "trap", "owner": 2, "friendly": false, "position": Vector3(3, 0, 1), "radius": 2.5, "remaining": 80.0}],
+					{"id": 2, "kind": "trap", "owner": 2, "friendly": false, "position": Vector3(3, 0, 1), "radius": 2.5, "remaining": 80.0},
+					{"id": 4, "kind": "rest", "owner": 1, "friendly": true, "position": Vector3(-4, 0, 1), "radius": 6.0, "remaining": 270.0}],
 			"hazards": [{"id": 3, "kind": "bio", "position": Vector3.ZERO, "radius": 5.0, "remaining": 9.0},
 					{"id": 0, "kind": "strike", "position": Vector3(5, 0, 5), "radius": 7.0, "remaining": 2.0}],
 			"flair": {1: 1},
 		}, {1: Vector3.ZERO, 2: Vector3(10, 0, 0), 3: Vector3(0, 0, 10), 9: Vector3(1, 0, 0)}, 1, 0.016)
 		assert(_world.get_child_count() >= 8, "field nodes: %d" % _world.get_child_count())
+		# A rest spot: its reach in motes (no disc), and, exported, Galaxies'
+		# camp chairs, crate and lantern with no name over them.
+		var rest: Node3D = _field._deployables[4]
+		assert(rest.find_children("*", "CPUParticles3D", true, false).size() == 1, "rest spot's reach")
+		if FileAccess.file_exists("res://imported_assets/decor/fieldkit_camp_chair_s2.objects.json"):
+			assert(rest.find_children("*", "Label3D", true, false).is_empty(), "rest spot named")
+			assert(rest.find_children("*", "OmniLight3D", true, false).size() == 1, "rest spot's lantern")
+			assert(rest.get_child_count() >= 6, "rest spot's props: %d" % rest.get_child_count())
 		# A healing dart on 2: its clip, and its effect on 2 if it's exported.
 		var actions := ActionLooks.new(_world)
 		var before := _world.get_child_count()
