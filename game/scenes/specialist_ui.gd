@@ -30,6 +30,11 @@ const CANCEL_ACTION := 26
 const MODE_NAMES := ["Following", "Attacking", "Guarding"]
 const ABILITY_KEYS := 6
 const DOUBLE_TAP := 0.35
+const TOUCH_RANGE := 3.0  # an ability with no Range reaches this far (server_specialists.cpp's touch_range)
+# How far an ally ability looks along the crosshair for an ally (_aim's reach:
+# 25 m past it), whatever its range: one aimed at past its range is "too
+# far", not passed over for the user, so the bar shows what a key will do.
+const ALLY_REACH := 40.0
 const BOOK_PATH := "professions/specialists.ini"
 # Profession levels from experience: professions.ini's [curve] (Base 100, PerLevel 15).
 const CURVE_BASE := 100
@@ -274,9 +279,24 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 	var slots: Array = []
 	var chosen := bar_ids()
 	var last := -1
+	var ally_ability := false
 	for i in ABILITY_KEYS:
 		if chosen[i] != "":
 			last = i
+			ally_ability = ally_ability or str((abilities.get(str(chosen[i]), {}) as Dictionary).get("target", "")) == "ally"
+	# With an ally ability on the bar, whom the crosshair is on (as _use picks):
+	# each such slot says whom its key reaches, and the ally is marked.
+	var ally_aim := {}
+	if ally_ability and spawned and camera != null and str(client.get_presented().get("life", "")) == "alive":
+		ally_aim = _aim(client, camera, "ally", ALLY_REACH, false)
+	_bar.ally_mark = {}
+	var aimed: Dictionary = ally_aim.get("remote", {})
+	if not aimed.is_empty():
+		var chest: Vector3 = (aimed["position"] as Vector3) + Vector3(0, 1.0, 0)
+		if not camera.is_position_behind(chest):
+			_bar.ally_mark = {"at": camera.unproject_position(chest), "name": str(aimed.get("name", "")),
+					"health": float(aimed.get("health", 1.0)) / maxf(1.0, float(aimed.get("max_health", 1.0))),
+					"down": not bool(aimed.get("alive", true))}
 	for i in last + 1:
 		var key := _key_name("ability_%d" % (i + 1))
 		var entry := _kit_entry(str(chosen[i]))
@@ -284,8 +304,11 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 			slots.append({"key": key, "name": "", "cooldown": 0.0, "total": 1.0})
 			continue
 		var a: Dictionary = abilities.get(str(entry["id"]), {})
-		slots.append({"key": key, "id": str(entry["id"]), "name": str(a.get("name", entry["id"])),
-				"cooldown": _cooldown_left(entry), "total": float(a.get("cooldown", 1.0))})
+		var slot := {"key": key, "id": str(entry["id"]), "name": str(a.get("name", entry["id"])),
+				"cooldown": _cooldown_left(entry), "total": float(a.get("cooldown", 1.0))}
+		if str(a.get("target", "")) == "ally" and not ally_aim.is_empty():
+			slot["aim"] = _ally_target(client, a, ally_aim)
+		slots.append(slot)
 	_bar.slots = slots
 	var effects: Array = []
 	for e: Dictionary in _spec.get("effects", []):
@@ -459,20 +482,26 @@ func _fill_bazaar(client: Object) -> void:
 
 
 # What the crosshair points at: the nearest fitting entity along it (within
-# `reach`), and the ground it meets.
-func _aim(client: Object, camera: Camera3D, target: String, reach: float) -> Dictionary:
+# `reach`; `remote`, its entry in the client's list), and the ground it meets
+# (with_ground false: not looked for, ZERO).
+func _aim(client: Object, camera: Camera3D, target: String, reach: float, with_ground := true) -> Dictionary:
 	var from := camera.global_position
 	var dir := -camera.global_basis.z
-	var far := from + dir * maxf(reach + 30.0, 60.0)
-	var t := float(client.raycast(from, far))
-	var ground := from.lerp(far, t) if t >= 0 else far
+	var ground := Vector3.ZERO
+	if with_ground:
+		var far := from + dir * maxf(reach + 30.0, 60.0)
+		var t := float(client.raycast(from, far))
+		ground = from.lerp(far, t) if t >= 0 else far
 	var own := _own(client)
 	var own_team := int(own.get("team", -1))
 	var in_match: bool = not client.get_match().is_empty()
 	var best_id := 0
 	var best_along := INF
-	for r: Dictionary in client.get_remotes():
-		if not bool(r.get("alive", true)) and target != "ally":
+	var best := {}
+	# (A fallen ally: only for one who brings them back, a Doctor's Defibrillator.)
+	var revives := target == "ally" and _perks(client).has("doc_perk_defibrillator")
+	for r: Dictionary in ClientLists.of(client, &"get_remotes"):
+		if not bool(r.get("alive", true)) and not revives:
 			continue
 		var kind := int(r.get("actor_kind", 0))
 		var team := int(r.get("team", -1))
@@ -495,7 +524,27 @@ func _aim(client: Object, camera: Camera3D, target: String, reach: float) -> Dic
 		if off <= maxf(1.0, along * 0.06) and along < best_along:
 			best_along = along
 			best_id = int(r["id"])
-	return {"entity": best_id, "ground": ground}
+			best = r
+	return {"entity": best_id, "ground": ground, "remote": best}
+
+
+# Whom an ally ability (book entry `a`) would reach, from `aim` (_aim's for
+# "ally"): {label, tone} for its slot. No one aimed at: the user ("self");
+# one beyond its reach (the server's: its Range, or touch range, and half a
+# meter): "far".
+func _ally_target(client: Object, a: Dictionary, aim: Dictionary) -> Dictionary:
+	var r: Dictionary = aim.get("remote", {})
+	if r.is_empty():
+		return {"label": "You", "tone": "self"}
+	var own := _own(client)
+	var reach := float(a.get("range", 0.0))
+	if reach <= 0.0:
+		reach = TOUCH_RANGE
+	var at: Vector3 = r["position"]
+	var from: Vector3 = own.get("position", at)
+	if Vector2(at.x - from.x, at.z - from.z).length() > reach + 0.5:
+		return {"label": "Too far", "tone": "far", "reach": reach}
+	return {"label": str(r.get("name", "Ally")), "tone": "ally"}
 
 
 func _kit_entry(id: String) -> Dictionary:
@@ -518,10 +567,20 @@ func _use(client: Object, camera: Camera3D, index: int) -> void:
 		return
 	var target := str(a.get("target", "self"))
 	var reach := maxf(3.0, float(a.get("range", 0.0)))
+	if target == "ally":
+		reach = maxf(reach, ALLY_REACH)
 	var aim := _aim(client, camera, target, reach) if camera != null else {"entity": 0, "ground": Vector3.ZERO}
 	if (target == "enemy" or target == "creature") and int(aim["entity"]) == 0:
 		_say("%s: aim at %s" % [str(a.get("name", "")), "an enemy" if target == "enemy" else "a creature"])
 		return
+	if target == "ally":
+		# (The crosshair on an ally beyond its reach: said, not sent. Off
+		# everyone, it's the user's.)
+		var whom := _ally_target(client, a, aim)
+		if str(whom["tone"]) == "far":
+			_say("%s: %s is too far (%d m)" % [str(a.get("name", "")), str((aim["remote"] as Dictionary).get("name", "Ally")),
+					roundi(float(whom["reach"]))])
+			return
 	client.specialist(USE_ABILITY, str(entry["id"]), int(aim["entity"]), aim["ground"], 0, 0, "")
 
 

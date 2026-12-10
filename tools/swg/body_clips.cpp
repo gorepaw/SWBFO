@@ -81,7 +81,9 @@ void add_clips_from_ini(std::vector<std::string>& clips, const std::filesystem::
     };
     for (std::string line; std::getline(in, line);) {
         const size_t eq = line.find('=');
-        if (eq == std::string::npos || trim(line.substr(0, eq)) != "Animation") {
+        // (An action's Animation, or its SelfAnimation: used on oneself.)
+        const std::string key = eq == std::string::npos ? std::string() : trim(line.substr(0, eq));
+        if (key != "Animation" && key != "SelfAnimation") {
             continue;
         }
         const std::string clip = trim(line.substr(eq + 1));

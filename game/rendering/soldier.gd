@@ -316,6 +316,7 @@ var _holding_tool := false   # the scanner's tool shown: held as a pistol is, wh
 # or again and again while it's under way.
 var _action_clip: AnimationNodeAnimation
 var _action_key := ""         # "<clip>:<serial>" played last
+var _shot_key := ""           # "<model>:<serial>" an action's pistol last fired for
 var _action_ongoing := false
 var _acting := 0.0            # 0 not .. 1 playing an action's clip
 var _rolling := false
@@ -770,6 +771,16 @@ func _with_action(root: AnimationNodeBlendTree, below: StringName) -> AnimationN
 # Fires the action's clip when there's a new one (or it's under way and
 # its last play is over); fades it out when one under way stops.
 func _pose_action(state: Dictionary, delta: float) -> void:
+	# An action that fires (a Healing Dart): its pistol drawn and fired once,
+	# as a tactical pistol is, whether or not seen from its eyes.
+	var shot := str(state.get("action_shot", ""))
+	if shot != "":
+		var shot_key := "%s:%d" % [shot, int(state.get("action_serial", 0))]
+		if shot_key != _shot_key:
+			_shot_key = shot_key
+			throw("utility", shot)
+	else:
+		_shot_key = ""
 	var clip := StringName(str(state.get("action_clip", "")))
 	var ongoing := bool(state.get("action_ongoing", false))
 	var active := bool(_tree.get("parameters/action/active"))

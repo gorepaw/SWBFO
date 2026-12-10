@@ -646,6 +646,7 @@ func step_frame(delta: float) -> void:
 		var positions := _entity_positions() if busy else {}
 		if states:
 			_npc_specials.update_states(flair, positions, _camera.global_position, _audio)
+		_action_looks.effects = _effects  # (a dart's drawn as a bolt; remade on a transfer)
 		_action_looks.update(actions, positions, _camera.global_position, _audio, delta)
 
 	if _audio != null:
@@ -2126,11 +2127,15 @@ func _with_action(state: Dictionary, entity_id: int) -> Dictionary:
 	if _action_looks == null or entity_id == 0 or not _action_looks.actions.has(entity_id):
 		return state
 	var a: Dictionary = _action_looks.actions[entity_id]
-	var clip := _action_looks.clip_for(str(a.get("action", "")))
-	if clip == &"":
+	var self_aimed := ActionLooks.on_self(entity_id, a)
+	var clip := _action_looks.clip_for(str(a.get("action", "")), self_aimed)
+	# (A dart's: a pistol drawn and fired, from your own eyes too.)
+	var shot := _action_looks.shot_for(str(a.get("action", "")), self_aimed)
+	if clip == &"" and shot == "":
 		return state
 	var acting := state.duplicate()
 	acting["action_clip"] = clip
+	acting["action_shot"] = shot
 	acting["action_serial"] = int(a.get("serial", 0))
 	acting["action_ongoing"] = bool(a.get("ongoing", false))
 	return acting
@@ -3058,6 +3063,10 @@ func _setup_scene() -> void:
 	add_child(_specialist_ui)
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)
 	_action_looks = ActionLooks.new(self)
+	# A dart leaves its user's muzzle (the pistol they drew: Soldier.throw).
+	_action_looks.muzzle_of = func(entity: int) -> Variant:
+		var soldier := _soldier_of(entity)
+		return soldier.muzzle() if soldier != null and soldier.model.visible else null
 	_vehicles.looks = _action_looks  # (Galaxies vehicles' client effects)
 	_npc_specials = NpcSpecials.new(self, _action_looks)
 	_chat_bubbles = ChatBubbles.new(_battle_ui.art())

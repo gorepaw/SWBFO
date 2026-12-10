@@ -10,8 +10,13 @@
 # stops; the rest play once. play_at plays one on no one (a mount blown up:
 # vehicles.gd); play_on on someone, following them (npc_specials.gd's states).
 # Wherever an effect is named, a .prt may be too: its particles alone.
+# One that fires a dart (Dart: the Healing Dart) has its user draw and fire a
+# pistol (shot_for, for soldier.gd's), its sound at the muzzle, and the dart
+# fly from there to whom it's aimed at, its effect played as it lands; used
+# on oneself, its SelfAnimation and its effect at once.
 #
 #   var looks := ActionLooks.new(world_root)
+#   looks.effects = bf2_effects; looks.muzzle_of = func(entity) -> Variant: ...  # (for darts: else from the chest)
 #   looks.update(client.get_field().get("actions", {}), positions, camera_pos, audio, delta)
 class_name ActionLooks
 extends RefCounted
@@ -19,16 +24,24 @@ extends RefCounted
 const SwgParticles = preload("res://rendering/swg_particles.gd")
 const LOOKS_PATH := "res://professions/action_looks.ini"
 const DIR := "res://imported_assets/effects/swg_actions/"
+const SOUND_DIR := "res://imported_assets/audio/swg/"
 const REACH := 90.0          # m: farther, no effect is drawn or heard
 const BODY_HEIGHT := 1.0     # m over the feet an effect on a character plays at
 const SOUND_REACH := 40.0    # m
 const PRT_DURATION := 1.5    # s a .prt named alone emits
+const DART_SPEED := 30.0     # m/s: slow enough to be seen flying (the Healing Dart's 40 m in 1.3 s)
+const DART_LIFE := 2.0       # s at most in flight (its target gone or out of reach: dropped)
+const MUZZLE_HEIGHT := 1.4   # m over the feet a dart leaves from without a muzzle
+const DART_DELAY := 0.08     # s from the action to the dart leaving: the pistol's drawn and up by then
 
 var actions := {}            # the last update's: entity -> its FieldAction (get_field's)
-var _looks := {}             # action id -> {"animation", "effect", "particle", "at"}
+var effects: Object          # Bf2Effects: a dart is drawn as a bolt (null: no darts drawn)
+var muzzle_of: Callable      # entity -> its weapon's muzzle (Vector3), or null
+var _looks := {}             # action id -> {"animation", "effect", "particle", "at", "shot", "dart", ...}
 var _cefs := {}              # .cef.json path -> it, parsed ({}: not exported)
 var _seen := {}              # entity -> "<action>:<serial>" played last
 var _playing: Array = []     # {"node", "entity", "key", "follow", "lift", "stop", "free"}
+var _darts: Array = []       # {"node", "position", "target", "entity", "key", "look", "life"}
 var _root: Node3D
 var _clock := 0.0
 
@@ -63,16 +76,34 @@ static func load_looks(path: String) -> Dictionary:
 
 # Whether effects are still playing (they follow whom they're on).
 func busy() -> bool:
-	return not _playing.is_empty()
+	return not _playing.is_empty() or not _darts.is_empty()
 
 
-# The Galaxies clip a body plays for `action` (&"": none). An emote's
+# Whether a FieldAction is aimed at its own user (or no one): a dart's isn't fired then.
+static func on_self(entity: int, a: Dictionary) -> bool:
+	var target := int(a.get("target", 0))
+	return target == 0 or target == entity
+
+
+# The Galaxies clip a body plays for `action` (&"": none); `self_aimed`, used
+# on oneself (its SelfAnimation, if it has one). An emote's
 # ("emote:<animation>", core do_social): Galaxies' all_b_emt_<animation>
 # (swgtool export-species --emotes).
-func clip_for(action: String) -> StringName:
+func clip_for(action: String, self_aimed := false) -> StringName:
 	if action.begins_with("emote:"):
 		return StringName("all_b_emt_" + action.substr(6))
-	return StringName(str((_looks.get(action, {}) as Dictionary).get("animation", "")))
+	var look: Dictionary = _looks.get(action, {})
+	if self_aimed and look.has("selfanimation"):
+		return StringName(str(look["selfanimation"]))
+	return StringName(str(look.get("animation", "")))
+
+
+# The pistol a body draws and fires for `action` (its model, imported_assets/-
+# relative; "": none). None used on oneself.
+func shot_for(action: String, self_aimed := false) -> String:
+	if self_aimed:
+		return ""
+	return str((_looks.get(action, {}) as Dictionary).get("shot", ""))
 
 
 # `field_actions`: entity -> FieldAction; `positions`: entity -> its feet.
@@ -92,6 +123,7 @@ func update(field_actions: Dictionary, positions: Dictionary, camera_pos: Vector
 	for entity: int in _seen.keys():
 		if not live.has(entity):
 			_seen.erase(entity)
+	_fly_darts(positions, camera_pos, audio, delta)
 	for i in range(_playing.size() - 1, -1, -1):
 		var p: Dictionary = _playing[i]
 		var node: Node3D = p["node"]
@@ -120,13 +152,17 @@ func _play(entity: int, a: Dictionary, key: String, positions: Dictionary, camer
 	var look: Dictionary = _looks.get(str(a.get("action", "")), {})
 	var effect := str(look.get("effect", ""))
 	var particle := str(look.get("particle", ""))
+	var self_aimed := on_self(entity, a)
+	if look.has("dart") and not self_aimed:
+		_fire_dart(entity, a, key, look, positions, camera_pos, audio)
+		return
 	if effect == "" and particle == "":
 		return
 	# Where: on its user (at their feet), on whom it's aimed at, or where.
 	var follow := entity
 	var lift := BODY_HEIGHT
 	var at: Vector3 = a.get("position", Vector3.ZERO)
-	match str(look.get("at", "self")):
+	match "self" if self_aimed and look.has("dart") else str(look.get("at", "self")):
 		"feet":
 			lift = 0.0
 		"target":
@@ -143,6 +179,83 @@ func _play(entity: int, a: Dictionary, key: String, positions: Dictionary, camer
 	for e: String in [effect, particle]:
 		if e != "":
 			_spawn(_cef(e), DIR, at, camera_pos, audio, entity, key, follow, lift)
+
+
+# A dart fired at whom `a` is aimed at: it leaves once the pistol's up
+# (DART_DELAY).
+func _fire_dart(entity: int, a: Dictionary, key: String, look: Dictionary, positions: Dictionary,
+		camera_pos: Vector3, _audio: Object) -> void:
+	var target := int(a.get("target", 0))
+	if not positions.has(entity) or not positions.has(target):
+		return
+	if (positions[entity] as Vector3).distance_to(camera_pos) > REACH \
+			and (positions[target] as Vector3).distance_to(camera_pos) > REACH:
+		return
+	_darts.append({"node": null, "position": Vector3.ZERO, "target": target, "entity": entity, "key": key,
+			"look": look, "life": DART_LIFE, "wait": DART_DELAY})
+
+
+# Where a dart leaves `entity` from: its muzzle (muzzle_of), else its chest.
+func _dart_start(entity: int, positions: Dictionary) -> Vector3:
+	if muzzle_of.is_valid():
+		var muzzle: Variant = muzzle_of.call(entity)
+		if muzzle is Vector3:
+			return muzzle
+	return (positions[entity] as Vector3) + Vector3.UP * MUZZLE_HEIGHT
+
+
+static func _dart_color(look: Dictionary) -> Color:
+	var parts := str(look.get("dart", "")).split(" ", false)
+	if parts.size() >= 3:
+		return Color(float(parts[0]), float(parts[1]), float(parts[2]))
+	return Color(0.45, 0.95, 1.0)
+
+
+# Darts in flight: each leaves (its sound at the muzzle), flies at whom it was
+# fired at (following them: it lands), and plays its effect on them as it does.
+func _fly_darts(positions: Dictionary, camera_pos: Vector3, audio: Object, delta: float) -> void:
+	for i in range(_darts.size() - 1, -1, -1):
+		var d: Dictionary = _darts[i]
+		var look: Dictionary = d["look"]
+		var target := int(d["target"])
+		if float(d["wait"]) > 0.0:
+			d["wait"] = float(d["wait"]) - delta
+			if float(d["wait"]) > 0.0:
+				continue
+			if not positions.has(int(d["entity"])):
+				_darts.remove_at(i)
+				continue
+			d["position"] = _dart_start(int(d["entity"]), positions)
+			var sound := str(look.get("sound", ""))
+			if sound != "" and audio != null and audio.has_method("play_file_3d"):
+				audio.play_file_3d(SOUND_DIR + sound, d["position"], camera_pos, 0.0, SOUND_REACH)
+			if effects != null:
+				var color := _dart_color(look)
+				# A slim streak (Battlefront's bolt drawn small: its glow's 4x its width).
+				d["node"] = effects.make_projectile({"kind": "bolt", "color": color, "length": 0.2, "width": 0.012,
+						"glow_length": 0.9})
+		d["life"] = float(d["life"]) - delta
+		var node: Node3D = d["node"]
+		if not positions.has(target) or float(d["life"]) <= 0.0:
+			if node != null and is_instance_valid(node):
+				node.queue_free()
+			_darts.remove_at(i)
+			continue
+		var aim: Vector3 = (positions[target] as Vector3) + Vector3.UP * BODY_HEIGHT
+		var from: Vector3 = d["position"]
+		var step := DART_SPEED * delta
+		if from.distance_to(aim) <= step:
+			if node != null and is_instance_valid(node):
+				node.queue_free()
+			_darts.remove_at(i)
+			for e: String in [str(look.get("effect", "")), str(look.get("particle", ""))]:
+				if e != "" and aim.distance_to(camera_pos) <= REACH:
+					_spawn(_cef(e), DIR, aim, camera_pos, audio, int(d["entity"]), str(d["key"]), target, BODY_HEIGHT)
+			continue
+		var velocity := (aim - from).normalized() * DART_SPEED
+		d["position"] = from + velocity * delta
+		if node != null and is_instance_valid(node):
+			effects.place_projectile(node, d["position"], velocity, delta)
 
 
 # A client effect (or a .prt) played once on `entity`, following them, from

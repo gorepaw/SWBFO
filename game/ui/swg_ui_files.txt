@@ -6,3 +6,10 @@
 # The casinos' roulette wheel and its parts (game/ui/roulette_screen.gd
 # draws the wheel's numbered ring from it).
 texture/ui_gambling.dds
+#
+# Galaxies' command icons (Combat Upgrade's painted 48 px ones): the ability
+# bar's, cut out by game/ui/ability_icons.gd (GALAXIES).
+texture/ui_new_icons_temp.dds
+texture/ui_new_icons_temp2.dds
+texture/ui_new_icons_temp3.dds
+texture/ui_new_icons_temp4.dds

@@ -153,3 +153,7 @@ player_music/sample/song19_khorn_main_lp.wav
 player_music/sample/song19_mand_main_lp.wav
 player_music/sample/song19_nlrg_main_lp.wav
 player_music/sample/song19_drum_main_lp.wav
+#
+# Abilities' own sounds (game/professions/action_looks.ini's Sound): the
+# Healing Dart's shot.
+sample/item_tranq_dart_release.wav

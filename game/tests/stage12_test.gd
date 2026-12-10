@@ -7,6 +7,8 @@ extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const AbilityBar = preload("res://ui/ability_bar.gd")
+const AbilityIcons = preload("res://ui/ability_icons.gd")
+const ClientLists = preload("res://scenes/client_lists.gd")
 const DatapadScreen = preload("res://ui/datapad_screen.gd")
 const WorkbenchScreen = preload("res://ui/workbench_screen.gd")
 const BazaarScreen = preload("res://ui/bazaar_screen.gd")
@@ -23,6 +25,7 @@ var _frames := 0
 var _screens: Array = []
 var _field: RefCounted
 var _world: Node3D
+var _abilities := {}
 
 
 func _initialize() -> void:
@@ -37,6 +40,7 @@ func _initialize() -> void:
 	assert((client.get_specialist() as Dictionary).is_empty())  # not connected
 	print("specialist book: OK")
 	_check_bar_layout()
+	_abilities = abilities  # (aiming is checked on the first frame: a camera in the tree)
 	# What others see done: every action looked up is one the server reports.
 	var looks := ActionLooks.load_looks(ActionLooks.LOOKS_PATH)
 	assert(looks.size() >= 40, "action looks: %d" % looks.size())
@@ -53,7 +57,17 @@ func _initialize() -> void:
 	for s: Dictionary in states:
 		assert(NpcSpecials.STATE_BITS.has(str(s.get("id", ""))), "action_looks.ini: no state %s" % s.get("id", ""))
 	assert(NpcSpecials.load_sections(NpcSpecials.SPECIALS_PATH, "[spit]").size() >= 13)
-	assert(str((looks["doc_heal_dart"] as Dictionary)["animation"]) == "all_b_heal_other")
+	assert(str((looks["doc_field_dressing"] as Dictionary)["animation"]) == "all_b_heal_other")
+	# The Healing Dart's fired: a pistol drawn (no body clip), but used on
+	# oneself, the self-heal clip and no shot.
+	var scratch := Node3D.new()
+	var dart_looks := ActionLooks.new(scratch)
+	assert(dart_looks.shot_for("doc_heal_dart") == "weapons/wp_tactical_flare/wp_tactical_flare.gltf")
+	assert(dart_looks.clip_for("doc_heal_dart") == &"")
+	assert(dart_looks.shot_for("doc_heal_dart", true) == "")
+	assert(dart_looks.clip_for("doc_heal_dart", true) == &"all_b_heal_self")
+	assert(ActionLooks.on_self(5, {"target": 0}) and ActionLooks.on_self(5, {"target": 5}) and not ActionLooks.on_self(5, {"target": 6}))
+	scratch.free()
 	print("action looks: OK")
 
 	var art: RefCounted = Bf2Art.load_from("res://imported_assets/hud")
@@ -76,8 +90,29 @@ func _initialize() -> void:
 		"performing": true, "bounty_flag": false,
 		"channel": "", "channel_remaining": 0.0,
 	}
+	# The icons: Galaxies' painted ones where the atlases were extracted
+	# (game/ui/swg_ui_files.txt), else drawn; never none.
+	var swg_icons := FileAccess.file_exists(AbilityIcons.ATLAS_DIR + "ui_new_icons_temp2.dds")
+	for id: String in AbilityIcons.GALAXIES:
+		assert(abilities.has(id), "ability_icons.gd GALAXIES: no ability %s" % id)
+		var icon: Texture2D = AbilityIcons.texture(id)
+		assert(icon != null, id)
+		assert(AbilityIcons.painted(id) == swg_icons, id)
+		if swg_icons:
+			var cut: Array = AbilityIcons.GALAXIES[id]
+			assert(icon.get_width() == int(cut[3]) - int(cut[1]) and icon.get_width() >= 40, "%s: %d wide" % [id, icon.get_width()])
+	for id: String in abilities:
+		assert(AbilityIcons.texture(id) != null, "no icon for %s" % id)
+	print("ability icons: OK (%s)" % ("Galaxies'" if swg_icons else "drawn: no atlases"))
 	var bar := AbilityBar.new(art)
-	bar.slots = [{"key": "3", "name": "Healing Dart", "cooldown": 2.5, "total": 6.0}, {"key": "4", "name": "Tame", "cooldown": 0.0, "total": 10.0}]
+	bar.slots = [{"key": "3", "id": "doc_heal_dart", "name": "Healing Dart", "cooldown": 2.5, "total": 6.0,
+			"aim": {"label": "Vessa Tarn", "tone": "ally"}},
+			{"key": "4", "id": "doc_field_dressing", "name": "Field Dressing", "cooldown": 0.0, "total": 12.0,
+			"aim": {"label": "Too far", "tone": "far"}},
+			{"key": "5", "id": "doc_cleanse", "name": "Bio Cleanse", "cooldown": 0.0, "total": 15.0,
+			"aim": {"label": "You", "tone": "self"}},
+			{"key": "6", "name": "Tame", "cooldown": 0.0, "total": 10.0}]
+	bar.ally_mark = {"at": Vector2(400, 300), "name": "Vessa Tarn", "health": 0.4, "down": false}
 	bar.effects = [{"name": "Inspired", "remaining": 12.0, "debuff": false}]
 	bar.companion = {"name": "Biter", "health": 120.0, "max_health": 300.0, "mode": "Following"}
 	bar.channel = {"name": "Tame... hold still", "progress": 0.4}
@@ -183,11 +218,118 @@ func _check_bar_layout() -> void:
 	print("ability bar layout: OK")
 
 
+# A Healing Dart seen: it leaves the user's muzzle once the pistol's up,
+# flies at whom it was fired at (following them), and the heal plays on them
+# as it lands, not before; used on oneself, the heal at once and no dart.
+func _check_dart() -> void:
+	var holder := Node3D.new()
+	root.add_child(holder)
+	var looks := ActionLooks.new(holder)
+	looks.muzzle_of = func(entity: int) -> Variant: return Vector3(0, 1.5, 0.3) if entity == 1 else null
+	var positions := {1: Vector3.ZERO, 2: Vector3(0, 0, -20)}
+	var fired := {1: {"action": "doc_heal_dart", "serial": 1, "target": 2, "position": Vector3.ZERO, "ongoing": false}}
+	looks.update(fired, positions, Vector3(0, 2, 5), null, 0.016)
+	assert(looks.busy() and looks._darts.size() == 1 and looks._playing.is_empty())
+	looks.update(fired, positions, Vector3(0, 2, 5), null, 0.1)  # (past DART_DELAY: it leaves)
+	assert(looks._darts.size() == 1)
+	assert((looks._darts[0]["position"] as Vector3).distance_to(Vector3(0, 1.5, 0.3)) < 5.0, str(looks._darts[0]["position"]))
+	positions[2] = Vector3(4, 0, -20)  # (they moved: it follows)
+	var landed := false
+	for i in 60:
+		looks.update(fired, positions, Vector3(0, 2, 5), null, 0.05)
+		if looks._darts.is_empty():
+			landed = true
+			break
+	assert(landed, "the dart never landed")
+	var heal_exported := FileAccess.file_exists(ActionLooks.DIR + "medic_heal.cef.json")
+	if heal_exported:
+		assert(not looks._playing.is_empty(), "no heal played on landing")
+		assert(int(looks._playing[0]["follow"]) == 2)
+		assert((looks._playing[0]["node"] as Node3D).global_position.distance_to(Vector3(4, 1, -20)) < 0.5)
+	# On oneself: no dart, the heal on them at once.
+	var own := ActionLooks.new(holder)
+	own.update({1: {"action": "doc_heal_dart", "serial": 2, "target": 1, "position": Vector3.ZERO, "ongoing": false}},
+			positions, Vector3(0, 2, 5), null, 0.016)
+	assert(own._darts.is_empty())
+	if heal_exported:
+		assert(not own._playing.is_empty() and int(own._playing[0]["follow"]) == 1)
+	holder.queue_free()
+	print("healing dart: OK")
+
+
+# A client stand-in for SpecialistUI's aiming: the player at the origin, in
+# the open world, and whoever's in `remotes`.
+class AimClient extends RefCounted:
+	var remotes: Array = []
+	var perks: Array = []
+	func is_spawned() -> bool: return true
+	func get_presented() -> Dictionary: return {"position": Vector3.ZERO, "team": 1, "life": "alive"}
+	func get_match() -> Dictionary: return {}
+	func get_remotes() -> Array: return remotes
+	func get_professions() -> Array: return [{"id": "doctor", "xp": 0, "perks": perks}]
+	func raycast(_from: Vector3, _to: Vector3) -> float: return -1.0
+
+
+# Whom an ally ability reaches: the ally on the crosshair in its range; no one
+# aimed at, the user; one past its range, too far (said, not cast on the user).
+func _check_ally_aim(abilities: Dictionary) -> void:
+	var ui: Node = SpecialistUI.new()
+	root.add_child(ui)
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.global_position = Vector3(0, 1.6, 0)
+	camera.look_at(Vector3(0, 1.0, -30))  # down -z, at chest height
+	var client := AimClient.new()
+	var near := {"id": 7, "actor_kind": 0, "name": "Vessa Tarn", "team": 1, "alive": true, "position": Vector3(0, 0, -3),
+			"health": 100.0, "max_health": 400.0}
+	var dart: Dictionary = abilities["doc_heal_dart"]
+	var dressing: Dictionary = abilities["doc_field_dressing"]
+	# No one there: the user.
+	var aim: Dictionary = ui._aim(client, camera, "ally", ui.ALLY_REACH, false)
+	assert(int(aim["entity"]) == 0)
+	assert(ui._ally_target(client, dart, aim)["tone"] == "self")
+	# 3 m ahead: both reach her.
+	client.remotes = [near]
+	ClientLists.next_step()  # (the remotes are read once a step)
+	aim = ui._aim(client, camera, "ally", ui.ALLY_REACH, false)
+	assert(int(aim["entity"]) == 7, str(aim))
+	assert(ui._ally_target(client, dart, aim) == {"label": "Vessa Tarn", "tone": "ally"})
+	assert(ui._ally_target(client, dressing, aim)["tone"] == "ally")
+	# 30 m ahead: the dart (40 m) does, Field Dressing (4 m) is too far.
+	var far := near.duplicate()
+	far["position"] = Vector3(0, 0, -30)
+	client.remotes = [far]
+	ClientLists.next_step()  # (the remotes are read once a step)
+	aim = ui._aim(client, camera, "ally", ui.ALLY_REACH, false)
+	assert(ui._ally_target(client, dart, aim)["tone"] == "ally")
+	assert(ui._ally_target(client, dressing, aim)["tone"] == "far")
+	# Off to the side: not aimed at.
+	var aside := near.duplicate()
+	aside["position"] = Vector3(8, 0, -10)
+	client.remotes = [aside]
+	ClientLists.next_step()  # (the remotes are read once a step)
+	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 0)
+	# Fallen: a target only with Defibrillator.
+	var down := near.duplicate()
+	down["alive"] = false
+	client.remotes = [down]
+	ClientLists.next_step()  # (the remotes are read once a step)
+	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 0)
+	client.perks = ["doc_perk_defibrillator"]
+	ClientLists.next_step()
+	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 7)
+	ui.queue_free()
+	camera.queue_free()
+	print("ally aim: OK")
+
+
 func _process(_delta: float) -> bool:
 	_frames += 1
 	for s: Control in _screens:
 		s.queue_redraw()
 	if _frames == 1:
+		_check_ally_aim(_abilities)
+		_check_dart()
 		_field = FieldEffects.new(_world)
 		_field.update({
 			"marks": [{"entity": 2, "remaining": 5.0, "kind": 0}],
@@ -210,13 +352,14 @@ func _process(_delta: float) -> bool:
 			assert(rest.find_children("*", "Label3D", true, false).is_empty(), "rest spot named")
 			assert(rest.find_children("*", "OmniLight3D", true, false).size() == 1, "rest spot's lantern")
 			assert(rest.get_child_count() >= 6, "rest spot's props: %d" % rest.get_child_count())
-		# A healing dart on 2: its clip, and its effect on 2 if it's exported.
+		# A field dressing on 2: its clip, and its effect on 2 at once if it's
+		# exported (the Healing Dart's lands later: _check_dart).
 		var actions := ActionLooks.new(_world)
 		var before := _world.get_child_count()
-		actions.update({1: {"action": "doc_heal_dart", "target": 2, "position": Vector3.ZERO, "serial": 1, "ongoing": false}},
+		actions.update({1: {"action": "doc_field_dressing", "target": 2, "position": Vector3.ZERO, "serial": 1, "ongoing": false}},
 				{1: Vector3.ZERO, 2: Vector3(10, 0, 0)}, Vector3.ZERO, null, 0.016)
-		assert(actions.clip_for("doc_heal_dart") == &"all_b_heal_other")
-		if FileAccess.file_exists(ActionLooks.DIR + "medic_heal.cef.json"):
+		assert(actions.clip_for("doc_field_dressing") == &"all_b_heal_other")
+		if FileAccess.file_exists(ActionLooks.DIR + "healing_healwound.cef.json"):
 			assert(_world.get_child_count() > before and actions.busy(), "no healing effect")
 			var effect: Node3D = _world.get_child(_world.get_child_count() - 1)
 			assert(effect.global_position.distance_to(Vector3(10, 1, 0)) < 0.01, "at %s" % effect.global_position)

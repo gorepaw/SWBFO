@@ -15,6 +15,8 @@ const READY := Color(0.55, 0.85, 1.0)
 const COOLING := Color(0.05, 0.06, 0.09, 0.72)
 const BUFF := Color(0.4, 0.85, 0.55)
 const DEBUFF := Color(1.0, 0.4, 0.35)
+const AIMED := Color(0.45, 1.0, 0.55)  # an ally ability's target in reach
+const PAINTED := 48.0  # a Galaxies icon's side (units): most of the slot, as in Galaxies' toolbar
 # Where the HUD's radar sits (Bf2Hud, by eye at 16:9 and 4:3): its center a
 # share of the screen's width from the left, its edge a share of the height
 # from that; the effects keep left of it, down to EFFECTS_BOTTOM.
@@ -23,7 +25,13 @@ const MAP_EDGE := 0.125
 const EFFECTS_BOTTOM := 0.24
 
 # Set by SpecialistUI before each redraw:
-var slots: Array = []        # [{key, id, name, cooldown, total, where}]; at most six
+# [{key, id, name, cooldown, total, where, aim}]; at most six. `aim`, on an
+# ability cast on an ally: whom it would reach now, {label, tone} (tone "ally"
+# aimed at one in reach, "self" no one aimed at, "far" one out of its reach).
+var slots: Array = []
+# The ally the crosshair is on while an ally ability is on the bar: where they
+# are on screen, {at, name, health (0..1), down}; empty: none.
+var ally_mark := {}
 var effects: Array = []      # [{name, remaining, debuff}]
 var companion := {}          # {name, health, max_health, mode, cooldown}; empty: none
 var channel := {}            # {name, progress (0..1)}; empty: none
@@ -48,11 +56,15 @@ func _paint() -> void:
 		draw_rect(rect, Color(0.06, 0.08, 0.12, 0.8))
 		frame(rect, "border_popup")
 		var name := str(s.get("name", ""))
-		var icon := AbilityIcons.texture(str(s.get("id", "")))
+		var id := str(s.get("id", ""))
+		var icon := AbilityIcons.texture(id)
 		if icon != null:
-			# Its icon alone, in the middle of the slot (the key in its corner).
-			var side := ICON * u
-			draw_texture_rect(icon, Rect2(rect.get_center() - Vector2(side, side) * 0.5, Vector2(side, side)), false, READY)
+			# Its icon alone, in the middle of the slot (the key in its corner):
+			# Galaxies' in its own colors, a drawn one tinted.
+			var painted := AbilityIcons.painted(id)
+			var side := (PAINTED if painted else ICON) * u
+			draw_texture_rect(icon, Rect2(rect.get_center() - Vector2(side, side) * 0.5, Vector2(side, side)), false,
+					Color.WHITE if painted else READY)
 		else:
 			# (None drawn for it yet: its initials, as big.)
 			var initials := ""
@@ -67,6 +79,16 @@ func _paint() -> void:
 			draw_rect(Rect2(rect.position.x, rect.position.y + rect.size.y * (1.0 - share), rect.size.x, rect.size.y * share), COOLING)
 			text("gamefont_small", "%d" % ceili(cd), Vector2(rect.get_center().x, rect.position.y + 22 * u), "Center", TEXT)
 		text("gamefont_tiny", str(s.get("key", "")), Vector2(rect.position.x + 4 * u, rect.end.y - 15 * u), "Left", ACCENT, 0.9)
+		# An ally ability: whom the key would reach now, just over its slot.
+		var aim: Dictionary = s.get("aim", {})
+		if not aim.is_empty():
+			var tone := str(aim.get("tone", "self"))
+			var color: Color = AIMED if tone == "ally" else DEBUFF if tone == "far" else DIM
+			var label := fit_text("gamefont_tiny", str(aim.get("label", "")), rect.size.x + GAP * u, 0.8)
+			text("gamefont_tiny", label, Vector2(rect.get_center().x, rect.position.y - 14 * u), "Center", color, 0.8)
+			if tone == "ally":
+				draw_rect(rect, AIMED, false, maxf(1.0, 1.5 * u))
+	_paint_ally_mark()
 	# Effects, at the top right: a column of pills right-aligned against the
 	# radar's left (MAP_CENTER_X/MAP_EDGE), down to about where the quest
 	# tracker begins, then a further column to the left. Clear of the team
@@ -136,3 +158,27 @@ func _paint() -> void:
 	if hint != "":
 		var hint_y := minf(top - 48 * u, perform_y - 24 * u) if performing else top - 48 * u
 		text("gamefont_tiny", hint, Vector2(size.x * 0.5, hint_y), "Center", DIM)
+
+
+# Over the ally the crosshair is on (an ally ability's target): corner
+# brackets round them, their name over and their health under, so a Doctor
+# sees whom the key will reach and how hurt they are.
+func _paint_ally_mark() -> void:
+	if ally_mark.is_empty():
+		return
+	var at: Vector2 = ally_mark.get("at", Vector2.ZERO)
+	var half := 16.0 * u
+	var arm := 7.0 * u
+	var width := maxf(1.0, 2.0 * u)
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+		var c := at + corner * half
+		draw_line(c, c - Vector2(corner.x * arm, 0), AIMED, width)
+		draw_line(c, c - Vector2(0, corner.y * arm), AIMED, width)
+	var name := str(ally_mark.get("name", ""))
+	if bool(ally_mark.get("down", false)):
+		name += " (down)"
+	text("gamefont_tiny", name, Vector2(at.x, at.y - half - 16 * u), "Center", AIMED, 0.9)
+	var health := clampf(float(ally_mark.get("health", 1.0)), 0.0, 1.0)
+	var bar := Rect2(at.x - half, at.y + half + 4 * u, half * 2.0, 4 * u)
+	draw_rect(bar, Color(0.2, 0.05, 0.05, 0.9))
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * health, bar.size.y)), Color(0.35, 0.9, 0.4))

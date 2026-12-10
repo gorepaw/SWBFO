@@ -1,21 +1,108 @@
-# The specialist abilities' icons on the ability bar, drawn here in the
+# The specialist abilities' icons on the ability bar. Where Galaxies has a
+# command icon for one (GALAXIES: its painted 48 px icon, cut from the atlas
+# ui/ui_styles.inc's /Styles.Icon.command names), that; else drawn here in the
 # world's place symbols' style (PlaceSymbols: white, a translucent body with
 # a bright outline; the bar tints them): Battlefront II has pictures for few
 # of them. Made once each, as they're first shown.
 #
 #   var texture := AbilityIcons.texture("ent_perform")   # null for an ability it has none for
+#   if AbilityIcons.painted("doc_heal_dart"): ...         # Galaxies' own colors: draw it untinted
 extends RefCounted
 
 const PlaceSymbols = preload("res://rendering/place_symbols.gd")
 const SIZE := PlaceSymbols.SIZE
 const C := Vector2(48, 48)
 
+# Galaxies' icons: the ability, the atlas (texture/<atlas>.dds, extracted by
+# game/ui/swg_ui_files.txt into ATLAS_DIR) and the icon's SourceRect in it
+# (left, top, right, bottom), with the style it's named by in ui_styles.inc.
+const ATLAS_DIR := "res://imported_assets/ui/swg/"
+# (None suits the Pilot's vehicle abilities, Supply Drop, Mend Companion or
+# Overcharge: theirs are drawn.)
+const GALAXIES := {
+	# Bounty Hunter
+	"bh_seeker_probe": ["ui_new_icons_temp2", 401, 209, 448, 256],     # survey
+	"bh_recon_probe": ["ui_new_icons_temp", 358, 17, 401, 63],         # volleyFire (an eye: spotting)
+	"bh_hvt": ["ui_new_icons_temp", 305, 17, 352, 64],                 # blindAttack (an eye in the crosshair)
+	"bh_hvt_world": ["ui_new_icons_temp", 305, 17, 352, 64],           # blindAttack
+	"bh_marked_for_death": ["ui_new_icons_temp", 401, 113, 448, 160],  # lethalShot
+	"bh_toxin_dart": ["ui_new_icons_temp2", 209, 65, 256, 112],        # neurotoxin
+	# Smuggler
+	"smg_flashbang": ["ui_new_icons_temp", 161, 401, 208, 448],        # concussionShot
+	"smg_smoke": ["ui_new_icons_temp2", 17, 209, 64, 256],             # smokeBomb
+	"smg_emp": ["ui_new_icons_temp", 401, 353, 448, 400],              # shock
+	"smg_getaway": ["ui_new_icons_temp", 449, 17, 496, 64],            # burstRun
+	# Squad Leader
+	"sl_rally": ["ui_new_icons_temp", 17, 209, 64, 256],               # rallied
+	"sl_steady_rally": ["ui_new_icons_temp2", 161, 305, 208, 352],     # boostMorale
+	"sl_strike": ["ui_new_icons_temp2", 449, 65, 496, 112],            # firejet
+	# Doctor
+	"doc_heal_dart": ["ui_new_icons_temp3", 161, 113, 208, 160],       # bactaShot
+	"doc_field_dressing": ["ui_new_icons_temp2", 65, 17, 112, 64],     # bandage
+	"doc_cleanse": ["ui_new_icons_temp3", 401, 65, 448, 112],          # healStates
+	"doc_purge": ["ui_new_icons_temp2", 353, 17, 400, 64],             # bactaSpray
+	# Ranger
+	"rg_track": ["ui_new_icons_temp2", 65, 113, 112, 160],             # areaTrack
+	"rg_motion_sensor": ["ui_new_icons_temp2", 113, 65, 160, 112],     # stabilizers (a sensor's trace)
+	"rg_cloak": ["ui_new_icons_temp2", 401, 257, 448, 304],            # conceal
+	"rg_trip_trap": ["ui_new_icons_temp3", 305, 449, 352, 496],        # cryobanSnare
+	"rg_bolas": ["ui_new_icons_temp", 161, 65, 208, 112],              # crippleAttack
+	# Entertainer
+	"ent_perform": ["ui_new_icons_temp2", 161, 161, 208, 208],         # startmusic
+	"ent_flourish": ["ui_new_icons_temp2", 353, 209, 400, 256],        # bandFlourish
+	"ent_holo_emitter": ["ui_new_icons_temp", 449, 209, 496, 256],     # spotlight
+	# Bio-Engineer, Creature Handler, Droid Operations
+	"bio_sample": ["ui_new_icons_temp", 209, 209, 256, 256],           # sampledna
+	"ch_tame": ["ui_new_icons_temp3", 209, 161, 256, 208],             # tame
+	"ch_frenzy": ["ui_new_icons_temp2", 17, 257, 64, 304],             # enragePets
+	"do_remote_repair": ["ui_new_icons_temp2", 65, 209, 112, 256],     # customizeDroid
+	"do_self_destruct": ["ui_new_icons_temp2", 401, 113, 448, 160],    # detonateDroid
+}
+
 static var _cache := {}
+static var _atlases := {}  # atlas name -> its Image (null: not extracted)
+
+
+# Whether the ability's icon is Galaxies' painted one (and it's there).
+static func painted(ability: String) -> bool:
+	return GALAXIES.has(ability) and _atlas(str(GALAXIES[ability][0])) != null
+
+
+static func _atlas(name: String) -> Image:
+	if _atlases.has(name):
+		return _atlases[name]
+	var path := ATLAS_DIR + name + ".dds"
+	var image: Image = null
+	if FileAccess.file_exists(path):
+		image = Image.new()
+		if image.load_dds_from_buffer(FileAccess.get_file_as_bytes(path)) != OK or image.is_empty():
+			image = null
+		elif image.is_compressed():
+			image.decompress()
+	_atlases[name] = image
+	return image
+
+
+static func _galaxies(ability: String) -> Texture2D:
+	var entry: Array = GALAXIES[ability]
+	var atlas := _atlas(str(entry[0]))
+	if atlas == null:
+		return null
+	var region := Rect2i(int(entry[1]), int(entry[2]), int(entry[3]) - int(entry[1]), int(entry[4]) - int(entry[2]))
+	var image := atlas.get_region(region)
+	image.convert(Image.FORMAT_RGBA8)
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
 
 
 static func texture(ability: String) -> Texture2D:
 	if _cache.has(ability):
 		return _cache[ability]
+	if GALAXIES.has(ability):
+		var cut := _galaxies(ability)
+		if cut != null:
+			_cache[ability] = cut
+			return cut
 	var image := Image.create(SIZE, SIZE, false, Image.FORMAT_RGBA8)
 	image.fill(Color(1, 1, 1, 0))
 	if not _draw(image, ability):
