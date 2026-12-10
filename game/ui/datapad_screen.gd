@@ -5,7 +5,7 @@
 #   Companions  tamed, hatched and registered creatures and droids: field or
 #               store one, put it in the loadout's Companion Slot, train a
 #               mount, rename, release
-#   Lab         the DNA samples you hold; hatch eggs and register droids you
+#   Lab         the DNA samples you hold (destroy one); hatch eggs and register droids you
 #               carry. (Eggs are engineered at a Food & Chemical station's
 #               Gene Lab, droids assembled and refitted at a Weapon & Droid
 #               station's Droids: workbench_screen.gd.)
@@ -43,6 +43,7 @@ const COMPANION_SLOT := 25
 const CHOOSE_INSPIRATION := 27
 const SLICE_REQUEST := 29
 const SLICE_ANSWER := 30
+const DISCARD_SAMPLE := 33
 
 const TABS := ["Kit", "Companions", "Lab", "Slicing", "Inspiration", "Structures"]
 const STRUCTURES_TAB := 5
@@ -71,6 +72,7 @@ var _scroll := 0
 var _slice_item := -1
 var _slice := ""
 var _confirm_release := -1
+var _confirm_discard := -1  # a DNA sample's id: Destroy clicked once, "Sure?" now
 var _defs := {}
 var _name_edit: LineEdit
 var _renaming := -1
@@ -101,6 +103,7 @@ func open_datapad(tab := -1) -> void:
 	_scroll = 0
 	feedback = ""
 	_confirm_release = -1
+	_confirm_discard = -1
 	visible = true
 	queue_redraw()
 
@@ -282,9 +285,13 @@ func _paint_lab(body: Rect2) -> void:
 		var s: Dictionary = samples[_scroll + i]
 		var tpl := _companion_template(str(s.get("template", "")))
 		var rect := Rect2(x, y, half, 28 * u)
+		var sid := int(s.get("id", 0))
 		_row(rect, "")
 		text("gamefont_tiny", "%s  Q%d" % [str(tpl.get("name", s.get("template", ""))), roundi(float(s.get("quality", 0.0)) * 100)],
 				Vector2(rect.position.x + 8 * u, y + 7 * u), "Left", TEXT)
+		# Samples aren't items (no dropping or selling one): Destroy, then Sure?.
+		button(Rect2(rect.end.x - 86 * u, y + 2 * u, 80 * u, 24 * u), "Sure?" if _confirm_discard == sid else "Destroy",
+				"discard:%d" % sid)
 		y += 30 * u
 	if samples.is_empty():
 		text("gamefont_tiny", "Sample creatures with your kit's Sample DNA.", Vector2(x + 8 * u, y + 6 * u), "Left", DIM)
@@ -606,6 +613,13 @@ func _on_click(id: String, _at: Vector2) -> void:
 			_confirm_release = -1
 		else:
 			_confirm_release = cid
+	elif id.begins_with("discard:"):
+		var sid := int(id.substr(8))
+		if _confirm_discard == sid:
+			_send(DISCARD_SAMPLE, sid)
+			_confirm_discard = -1
+		else:
+			_confirm_discard = sid
 	elif id.begins_with("hatch:"):
 		_send(HATCH_EGG, 0, int(id.substr(6)))
 	elif id.begins_with("register:"):

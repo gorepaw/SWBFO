@@ -519,6 +519,22 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     CHECK(spec && spec->channel.empty() && spec->samples.size() == 1);
     run(2.5);
     CHECK(spec && spec->samples.size() == 1);
+    // Samples aren't items: one is destroyed from the datapad (an id not held does nothing).
+    server.respawn_npc(target, {4, 0, 0}, 0);
+    run(1.5);  // Sample DNA's cooldown
+    use("bio_sample", target, {});
+    run(3.5);
+    CHECK(spec && spec->samples.size() == 2);
+    if (spec && spec->samples.size() == 2) {
+        const uint64_t kept = spec->samples[0].id, spare = spec->samples[1].id;
+        act(vet_client, net::SpecialistRequest::discard_sample, int64_t(spare + 100));
+        run(0.3);
+        CHECK(spec->samples.size() == 2);
+        act(vet_client, net::SpecialistRequest::discard_sample, int64_t(spare));
+        run(0.3);
+        CHECK(spec->samples.size() == 1 && spec->samples[0].id == kept);
+        CHECK(vet_client.player_status().notice == "Destroyed the Womp Rat DNA sample");
+    }
 
     // Fielded: one companion, an NPC at our side; our own shots don't hurt it.
     act(vet_client, net::SpecialistRequest::companion_summon, int64_t(spec ? spec->companions[0].id : 0));

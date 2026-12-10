@@ -21,7 +21,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 113;
+inline constexpr uint16_t protocol_version = 114;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -867,6 +867,7 @@ struct SpecialistRequest {
         slice_answer = 30,        // `amount`: a slice job's id; `target`: 1 do it, 0 decline (the Smuggler's)
         refit_droid = 31,         // `item_id`: a droid you carry; `text`: its modules now (a Droid Engineer's Refit: new ones are droid module items carried, pulled ones come back)
         // 32 was a wreck's salvage: the wreck is its quest step's object now (QuestRequest use).
+        discard_sample = 33,      // `amount`: a DNA sample's id: destroyed (samples aren't items, so this is the only way out of the case)
     };
     uint8_t action = 0;
     std::string id;

@@ -3860,6 +3860,19 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
         changed();
         return;
     }
+    case R::discard_sample: {
+        // Anywhere, no licence: samples aren't items (nothing to drop or sell),
+        // and a full case otherwise refuses the next Sample DNA.
+        if (!world) return;
+        const auto it = std::find_if(spec.samples.begin(), spec.samples.end(),
+                                     [&](const DnaSample& s) { return int64_t(s.id) == request.amount; });
+        if (it == spec.samples.end()) return;
+        const CompanionTemplate* tpl = book ? book->companion(it->template_id) : nullptr;
+        notify(client.entity, std::format("Destroyed the {} DNA sample", tpl ? tpl->name : it->template_id));
+        spec.samples.erase(it);
+        changed();
+        return;
+    }
     case R::grow_tissue:
         return;  // (the Lab's tissues and additives are gone: a workbench crafts them)
     case R::hatch_egg:
