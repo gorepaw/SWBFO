@@ -842,6 +842,20 @@ void test_stock_bot_roster() {
         }
         CHECK(looks.size() >= 4);  // a mix of Battlefront's looks
     }
+    // A B1 in a Battlefront class's markings carries that class's kit first.
+    {
+        const std::map<std::string, std::string> class_kit{{"suit_cis_assault_droid", "Rocket Droid"},
+                                                           {"suit_cis_assassin_droid", "Assassin Droid"},
+                                                           {"suit_cis_engineer_droid", "Engineer Droid"}};
+        std::set<std::string> seen;
+        for (const BotProfileEntry* b : roster_for_faction(roster, "separatists")) {
+            if (const auto it = class_kit.find(b->look); it != class_kit.end()) {
+                seen.insert(b->look);
+                CHECK(!b->plans.empty() && b->plans[0].name == it->second);
+            }
+        }
+        CHECK(seen.size() == class_kit.size());
+    }
     // The same seed, the same bots, built the same.
     const auto again = build_stock_bot_roster(7);
     CHECK(again.size() == roster.size() && again.back().name == roster.back().name &&

@@ -204,8 +204,16 @@ constexpr Kit separatist_kits[] = {
      "suit_cis_geonosian"},
 };
 
+// The B1s in Battlefront's class markings (side/cis.lvl's OverrideTexture),
+// each its class's kit first: the assault droid's red with rockets, the
+// assassin droid's camouflage with a sniper rifle, the engineer droid's
+// orange with a shotgun and mines. (The pilot's blue and the marine's green
+// have no kit of their own here.)
 constexpr Skin separatist_skins[] = {
-    {"suit_cis_bdroid", 60, "B1 Battle Droid", Names::b1},
+    {"suit_cis_bdroid", 30, "B1 Battle Droid", Names::b1},
+    {"suit_cis_assault_droid", 10, "Rocket Droid", Names::b1},
+    {"suit_cis_assassin_droid", 10, "Assassin Droid", Names::b1},
+    {"suit_cis_engineer_droid", 10, "Engineer Droid", Names::b1},
     {"suit_cis_sbdroid", 25, "Super Battle Droid", Names::b2},
     {"suit_cis_magnaguard", 8, "MagnaGuard", Names::magnaguard},
     {"suit_cis_geonosian", 7, "Geonosian Warrior", Names::geonosian},
