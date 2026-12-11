@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <numbers>
@@ -164,6 +165,7 @@ std::optional<QuestStepKind> quest_step_kind_from_name(std::string_view name) {
     if (same_ci(name, "battle")) return QuestStepKind::battle;
     if (same_ci(name, "race")) return QuestStepKind::race;
     if (same_ci(name, "apply") || same_ci(name, "use_item")) return QuestStepKind::apply;
+    if (same_ci(name, "escort")) return QuestStepKind::escort;
     return std::nullopt;
 }
 
@@ -179,6 +181,7 @@ std::string_view quest_step_kind_name(QuestStepKind kind) {
     case QuestStepKind::battle: return "battle";
     case QuestStepKind::race: return "race";
     case QuestStepKind::apply: return "apply";
+    case QuestStepKind::escort: return "escort";
     }
     return "go_to";
 }
@@ -272,6 +275,12 @@ void QuestBook::load(const std::filesystem::path& path) {
             def.done_text = s.get("Done").value_or("");
             def.done_from = s.get("DoneFrom").value_or("");
             def.repeatable = s.number("Repeatable", 0) != 0;
+            def.cooldown_hours = std::max(0.0, s.number("Cooldown", 0));
+            if (def.cooldown_hours > 0 && !def.repeatable) {
+                throw std::runtime_error(where + ": " + def.id + ": a Cooldown is for a Repeatable quest");
+            }
+            def.park = s.get("Park").value_or("");
+            for (char& c : def.park) c = char(std::tolower(uint8_t(c)));
             def.level = std::clamp(int(s.number("Level", 1)), 1, 100);
             def.planet = normalize_planet(s.get("Planet").value_or(""));
             def.line = s.get("Line").value_or("");
@@ -313,6 +322,10 @@ void QuestBook::load(const std::filesystem::path& path) {
                     def.reward.choices.push_back(trim(value));
                 } else if (same_ci(key, "Grant")) {
                     def.grants.push_back(trim(value));
+                } else if (same_ci(key, "Resets")) {
+                    std::string park = trim(value);
+                    for (char& c : park) c = char(std::tolower(uint8_t(c)));
+                    def.reward.resets.push_back(std::move(park));
                 } else if (same_ci(key, "Reputation") || same_ci(key, "Rank")) {
                     // "<group> <amount>" / "<group> <rank name>"
                     const std::string text = trim(value);
@@ -493,6 +506,22 @@ void QuestBook::load(const std::filesystem::path& path) {
                 step.defeats = yes("Defeats");
                 need(!step.target.empty(), "an Item");
                 need(step.npc.empty() != step.on.empty(), "an Npc or an On (not both)");
+            }
+            if (step.kind == QuestStepKind::escort) {
+                // Npc: who; Follower: their look (an object/mobile template);
+                // Start: where they wait ("x z", or "x z height" indoors);
+                // Position (Radius): where to bring them; Health.
+                step.look = s.get("Follower").value_or("");
+                const std::string start = s.get("Start").value_or("");
+                std::istringstream in(start);
+                double x = 0, z = 0, y = 0;
+                need(bool(in >> x >> z), "a Start (x z [height])");
+                step.spot_heights = bool(in >> y);
+                step.spots = {Vec3{-x, step.spot_heights ? y : 0.0, z}};
+                need(!step.npc.empty(), "an Npc (who's escorted)");
+                need(step.where.has_value(), "a Position (where to bring them)");
+                if (!s.get("Radius")) step.radius = 8;
+                step.health = std::max(0.0, s.number("Health", 0));
             }
             switch (step.kind) {
             case QuestStepKind::go_to: need(step.where.has_value(), "a Position"); break;
@@ -746,6 +775,7 @@ bool QuestBook::open_to(const QuestDef& def, const std::vector<QuestProgress>& j
     if (const QuestProgress* p = find_progress(journal, def.id); p != nullptr && (!p->done || !def.repeatable)) {
         return false;
     }
+    if (cooldown_left(def, journal) > 0) return false;
     return requirements_met(def, journal, standings) && !ruled_out(def, journal);
 }
 
@@ -1023,6 +1053,15 @@ std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestP
                                 const QuestStandings* standings) const {
     if (!offered_by(giver, journal, standings).empty()) return "";
     const std::string name(giver);
+    // A daily done already: when it's offered again.
+    for (const QuestDef& def : quests_) {
+        if (!local(def) || !same_ci(def.giver, giver)) continue;
+        if (const int64_t left = cooldown_left(def, journal); left > 0) {
+            const int64_t hours = left / 3600, minutes = (left % 3600 + 59) / 60;
+            return hours > 0 ? std::format("{} has {} for you again in {} h {} min.", name, def.title, hours, minutes)
+                             : std::format("{} has {} for you again in {} min.", name, def.title, std::max<int64_t>(1, minutes));
+        }
+    }
     for (const QuestDef& def : quests_) {
         const QuestProgress* p = find_progress(journal, def.id);
         if (same_ci(def.giver, giver) && p != nullptr && !p->done) {
@@ -1180,13 +1219,17 @@ void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffec
         effects.notes.push_back({def.id, def.title + ": choose your reward in the quest log"});
     } else if (progress.step >= int(def.steps.size())) {
         progress.done = true;
+        progress.finished = now_seconds();
         effects.completed.push_back(def.id);
         effects.notes.push_back({def.id, "Quest complete: " + def.title});
     } else {
         const QuestStep& step = def.steps[size_t(progress.step)];
         effects.notes.push_back({def.id, def.title + ": " + step.text});
         if (!step.comm.empty()) effects.comms.push_back({def.id, step.comm_from, step.comm});
-        if (!step.ambush.empty()) effects.ambushes.push_back({def.id, step.ambush});
+        // (An escort's ambush waits for its person to follow: on_escort.)
+        if (!step.ambush.empty() && step.kind != QuestStepKind::escort) {
+            effects.ambushes.push_back({def.id, step.ambush});
+        }
     }
 }
 
@@ -1205,14 +1248,18 @@ bool detail_matches(std::string_view wanted, std::string_view tags) {
 
 namespace {
 
-// Drops finished missions and repeatable quests: nothing to keep them for.
-// A finished quest this book doesn't know (another planet's) is kept: it's
-// still somebody's prerequisite there.
+// Drops finished missions and repeatable quests: nothing to keep them for
+// (but a repeatable one's with a Cooldown, while it lasts: when it was done
+// says when it's offered again). A finished quest this book doesn't know
+// (another planet's) is kept: it's still somebody's prerequisite there.
 void tidy(std::vector<QuestProgress>& journal, const QuestBook& book) {
     std::erase_if(journal, [&](const QuestProgress& p) {
         if (!p.done) return false;
         if (p.id.starts_with("mission:")) return true;
         const QuestDef* def = book.find(p.id);
+        if (def != nullptr && def->repeatable && def->cooldown_hours > 0) {
+            return p.finished <= 0 || p.finished + int64_t(std::llround(def->cooldown_hours * 3600)) <= book.now_seconds();
+        }
         return def != nullptr && (def->mission || def->repeatable);
     });
 }
@@ -1514,6 +1561,7 @@ QuestEffects QuestBook::choose(std::vector<QuestProgress>& journal, std::string_
         const QuestDef* def = find(p.id);
         if (def == nullptr || !choosing(p, *def) || index < 0 || index >= int(def->reward.choices.size())) break;
         p.done = true;
+        p.finished = now_seconds();
         effects.changed = true;
         effects.completed.push_back(def->id);
         effects.chosen.emplace_back(def->id, def->reward.choices[size_t(index)]);
@@ -1588,10 +1636,67 @@ QuestEffects QuestBook::accept(std::vector<QuestProgress>& journal, const QuestD
     if (!def.steps.empty() && !def.steps[0].comm.empty()) {
         effects.comms.push_back({def.id, def.steps[0].comm_from, def.steps[0].comm});
     }
-    if (!def.steps.empty() && !def.steps[0].ambush.empty()) {
+    if (!def.steps.empty() && !def.steps[0].ambush.empty() && def.steps[0].kind != QuestStepKind::escort) {
         effects.ambushes.push_back({def.id, def.steps[0].ambush});
     }
     return effects;
+}
+
+int64_t QuestBook::now_seconds() const {
+    if (clock_) return clock_();
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+int64_t QuestBook::cooldown_left(const QuestDef& def, const std::vector<QuestProgress>& journal) const {
+    if (!def.repeatable || def.cooldown_hours <= 0) return 0;
+    const QuestProgress* p = find_progress(journal, def.id);
+    if (p == nullptr || !p->done || p->finished <= 0) return 0;
+    const int64_t ready = p->finished + int64_t(std::llround(def.cooldown_hours * 3600));
+    return std::max<int64_t>(0, ready - now_seconds());
+}
+
+QuestEffects QuestBook::on_escort(std::vector<QuestProgress>& journal, std::string_view id, EscortEvent event) const {
+    QuestEffects effects;
+    QuestProgress* p = find_progress(journal, id);
+    const QuestDef* def = p != nullptr && !p->done ? find(p->id) : nullptr;
+    if (def == nullptr || p->step >= int(def->steps.size())) return effects;
+    const QuestStep& step = def->steps[size_t(p->step)];
+    if (step.kind != QuestStepKind::escort || !here(step)) return effects;
+    const std::string& text = step.text.empty() ? def->title : step.text;
+    switch (event) {
+    case EscortEvent::met:
+        if (escort_following(*p)) break;
+        p->count = 1;
+        effects.changed = true;
+        effects.notes.push_back({def->id, step.npc + " follows you. " + text});
+        if (!step.ambush.empty()) effects.ambushes.push_back({def->id, step.ambush});
+        break;
+    case EscortEvent::arrived:
+        if (!escort_following(*p)) break;
+        advance(*p, *def, effects);
+        break;
+    case EscortEvent::killed:
+    case EscortEvent::left:
+        if (!escort_following(*p)) break;
+        p->count = 0;
+        effects.changed = true;
+        effects.notes.push_back({def->id, (event == EscortEvent::killed ? step.npc + " was killed"
+                                                                         : "You left " + step.npc + " behind") +
+                                              ". They wait at the start again: " + text});
+        break;
+    }
+    tidy(journal, *this);
+    return effects;
+}
+
+int QuestBook::reset_park(std::vector<QuestProgress>& journal, std::string_view park) const {
+    if (park.empty()) return 0;
+    const auto before = journal.size();
+    std::erase_if(journal, [&](const QuestProgress& p) {
+        const QuestDef* def = p.id.starts_with("mission:") ? nullptr : find(p.id);
+        return def != nullptr && same_ci(def->park, park);
+    });
+    return int(before - journal.size());
 }
 
 QuestEffects QuestBook::abandon(std::vector<QuestProgress>& journal, std::string_view id) const {

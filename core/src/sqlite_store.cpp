@@ -309,6 +309,15 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
                                      ", this build reads version " + std::to_string(schema_version));
         }
 
+        // When a quest was completed (a repeatable one's Cooldown: the
+        // themeparks' dailies, docs/THEMEPARKS.md), added where it isn't yet.
+        {
+            sqlite3_stmt* has_finished = prepare(db_, "SELECT 1 FROM pragma_table_info('quests') WHERE name = 'finished'");
+            const bool had = sqlite3_step(has_finished) == SQLITE_ROW;
+            sqlite3_finalize(has_finished);
+            if (!had) exec("ALTER TABLE quests ADD COLUMN finished INTEGER NOT NULL DEFAULT 0");
+        }
+
         // A Recipe Preset's Mk (H7), added where it isn't yet: no schema
         // version for it (the highest, 255, for presets saved before).
         {
@@ -614,8 +623,8 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
                                      "companion = excluded.companion");
         remove_loadouts_by_owner_ = prepare(db_, "DELETE FROM loadouts WHERE owner_id = ?");
         update_economy_ = prepare(db_, "UPDATE characters SET credits = ?, faction_points = ?, experience = ?, active_loadout = ? WHERE id = ?");
-        list_quests_ = prepare(db_, "SELECT quest_id, step, count, done FROM quests WHERE owner_id = ? ORDER BY rowid ASC");
-        insert_quest_ = prepare(db_, "INSERT INTO quests (owner_id, quest_id, step, count, done) VALUES (?, ?, ?, ?, ?)");
+        list_quests_ = prepare(db_, "SELECT quest_id, step, count, done, finished FROM quests WHERE owner_id = ? ORDER BY rowid ASC");
+        insert_quest_ = prepare(db_, "INSERT INTO quests (owner_id, quest_id, step, count, done, finished) VALUES (?, ?, ?, ?, ?, ?)");
         remove_quests_by_owner_ = prepare(db_, "DELETE FROM quests WHERE owner_id = ?");
         list_professions_ = prepare(db_, "SELECT profession_id, xp FROM professions WHERE owner_id = ? ORDER BY rowid ASC");
         insert_profession_ = prepare(db_, "INSERT INTO professions (owner_id, profession_id, xp) VALUES (?, ?, ?)");
@@ -1025,8 +1034,12 @@ std::vector<QuestProgress> SqliteCharacterStore::list_quests(PersistentId owner_
         if (step == SQLITE_DONE) break;
         if (step != SQLITE_ROW) fail(db_, "list_quests");
         const auto* id = reinterpret_cast<const char*>(sqlite3_column_text(list_quests_, 0));
-        out.push_back({id ? id : "", sqlite3_column_int(list_quests_, 1), sqlite3_column_int(list_quests_, 2),
-                       sqlite3_column_int(list_quests_, 3) != 0});
+        QuestProgress& q = out.emplace_back();
+        q.id = id ? id : "";
+        q.step = sqlite3_column_int(list_quests_, 1);
+        q.count = sqlite3_column_int(list_quests_, 2);
+        q.done = sqlite3_column_int(list_quests_, 3) != 0;
+        q.finished = sqlite3_column_int64(list_quests_, 4);
     }
     return out;
 }
@@ -1046,6 +1059,7 @@ void SqliteCharacterStore::save_quests(PersistentId owner_id, std::span<const Qu
             sqlite3_bind_int(insert_quest_, 3, q.step);
             sqlite3_bind_int(insert_quest_, 4, q.count);
             sqlite3_bind_int(insert_quest_, 5, q.done ? 1 : 0);
+            sqlite3_bind_int64(insert_quest_, 6, sqlite3_int64(q.finished));
             if (sqlite3_step(insert_quest_) != SQLITE_DONE) fail(db_, "save_quests");
         }
         exec("COMMIT");

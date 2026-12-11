@@ -2818,6 +2818,252 @@ void test_questlines() {
     if (!hub.range_targets.empty()) covered("target");
 }
 
+
+// Themeparks (docs/THEMEPARKS.md, T1): escort steps in a book (read from a
+// file; met, arrived, killed, left; the ambush waits for them to follow),
+// a repeatable quest's Cooldown, and a record keeper's reset of a park.
+void test_escort_cooldown_reset() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_themepark_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto load = [&](const std::string& text) {
+        std::ofstream(dir / "q.ini") << text;
+        QuestBook book;
+        book.load(dir / "q.ini");
+        return book;
+    };
+    int64_t clock = 1'000'000;
+    QuestBook book = load(
+        "[quest]\nId = governor\nTitle = The Governor\nGiver = Kaja\nPark = imperial\n"
+        "[step]\nKind = escort\nNpc = The Governor\nFollower = object/mobile/shared_dressed_commoner_naboo_human_male_01.iff\n"
+        "Start = 100 50\nPosition = -20 10\nHealth = 900\nAmbush = rebel_cell 3\nText = Bring the governor to the retreat\n"
+        "[step]\nKind = talk_to\nNpc = Kaja\n"
+        "[quest]\nId = droid\nTitle = The Droid\nGiver = Kaja\nPark = imperial\nRequires = governor\n"
+        "[step]\nKind = escort\nNpc = R5\nStart = 10 10 -6.5\nPosition = 0 0\nRadius = 4\n"
+        "[quest]\nId = daily\nTitle = Nym's Daily\nGiver = Nym\nRepeatable = 1\nCooldown = 20\n"
+        "[step]\nKind = talk_to\nNpc = Nym\n"
+        "[quest]\nId = reset\nTitle = Reset Your Service\nGiver = Wurson\nRepeatable = 1\nRequires = droid\nResets = imperial\n"
+        "[step]\nKind = talk_to\nNpc = Wurson\n");
+    book.set_clock([&] { return clock; });
+    const QuestDef* governor = book.find("governor");
+    CHECK(governor != nullptr && governor->park == "imperial" && governor->steps[0].kind == QuestStepKind::escort);
+    if (governor == nullptr) return;
+    const QuestStep& escort = governor->steps[0];
+    CHECK(escort.npc == "The Governor" && escort.spots.size() == 1 && escort.spots[0].x == -100 &&
+          escort.spots[0].z == 50 && !escort.spot_heights && escort.where && escort.where->x == 20 &&
+          escort.radius == 8 && escort.health == 900 && escort.look.find("naboo") != std::string::npos);
+    const QuestDef* droid = book.find("droid");
+    CHECK(droid != nullptr && droid->steps[0].spot_heights && droid->steps[0].spots[0].y == -6.5 &&
+          droid->steps[0].radius == 4);
+    // Taken: the ambush waits for the governor to follow.
+    std::vector<QuestProgress> journal;
+    QuestEffects taken = book.accept(journal, *governor);
+    CHECK(taken.ambushes.empty());
+    CHECK(book.on_escort(journal, "governor", EscortEvent::arrived).notes.empty());  // not following yet
+    QuestEffects met = book.on_escort(journal, "governor", EscortEvent::met);
+    CHECK(met.changed && met.ambushes.size() == 1 && met.ambushes[0].ambush.type == "rebel_cell" &&
+          QuestBook::escort_following(journal[0]));
+    CHECK(book.on_escort(journal, "governor", EscortEvent::met).ambushes.empty());  // once
+    QuestEffects killed = book.on_escort(journal, "governor", EscortEvent::killed);
+    CHECK(killed.changed && !QuestBook::escort_following(journal[0]) && journal[0].step == 0 &&
+          !killed.notes.empty() && killed.notes[0].text.find("was killed") != std::string::npos);
+    book.on_escort(journal, "governor", EscortEvent::met);
+    QuestEffects left = book.on_escort(journal, "governor", EscortEvent::left);
+    CHECK(!left.notes.empty() && left.notes[0].text.find("You left The Governor behind") != std::string::npos);
+    book.on_escort(journal, "governor", EscortEvent::met);
+    book.on_escort(journal, "governor", EscortEvent::arrived);
+    CHECK(journal[0].step == 1);
+    book.on_talk(journal, "Kaja", {});
+    CHECK(journal[0].done && journal[0].finished == clock);
+    book.accept(journal, *droid);
+    book.on_escort(journal, "droid", EscortEvent::met);
+    book.on_escort(journal, "droid", EscortEvent::arrived);
+    CHECK(journal.size() == 2 && journal[1].done);
+    // A daily: done, it isn't offered again for 20 hours.
+    const QuestDef* daily = book.find("daily");
+    CHECK(daily != nullptr && daily->repeatable && daily->cooldown_hours == 20);
+    book.accept(journal, *daily);
+    book.on_talk(journal, "Nym", {});
+    CHECK(book.offered_by("Nym", journal).empty());
+    CHECK(book.why_none("Nym", journal).find("again in 20 h") != std::string::npos);
+    clock += 19 * 3600;
+    CHECK(book.offered_by("Nym", journal).empty() && book.cooldown_left(*daily, journal) == 3600);
+    clock += 3600;
+    CHECK(book.offered_by("Nym", journal).size() == 1);
+    // The record keeper: after the park, its quests reset.
+    const QuestDef* reset = book.find("reset");
+    CHECK(reset != nullptr && reset->reward.resets == std::vector<std::string>{"imperial"});
+    CHECK(book.offered_by("Wurson", journal).size() == 1);
+    CHECK(book.reset_park(journal, "imperial") == 2);
+    CHECK(std::none_of(journal.begin(), journal.end(),
+                       [](const QuestProgress& p) { return p.id == "governor" || p.id == "droid"; }));
+    CHECK(book.offered_by("Kaja", journal).size() == 1 && book.offered_by("Wurson", journal).empty());
+    // A Cooldown on a quest that isn't repeatable, or an escort without where to go, is refused.
+    for (const char* bad : {"[quest]\nId = a\nCooldown = 5\n[step]\nKind = talk_to\nNpc = X\n",
+                            "[quest]\nId = a\n[step]\nKind = escort\nNpc = X\nStart = 1 1\n",
+                            "[quest]\nId = a\n[step]\nKind = escort\nPosition = 1 1\nStart = 1 1\n"}) {
+        bool threw = false;
+        try {
+            load(bad);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+// Through a server: an escort's person put out at the step's start, following
+// the player once reached, getting there (the step done, them gone), killed
+// (back at the start a moment later), left behind; shot at by outlaws; and
+// taken away when the player leaves. A daily's Cooldown and a reset kept in
+// the saved journal.
+void test_server_escort() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    const std::string look = "object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff";
+    for (const char* id : {"first", "second"}) {
+        QuestDef def;
+        def.id = id;
+        def.title = id;
+        def.giver = "Vourk";
+        def.park = "test";
+        QuestStep escort;
+        escort.kind = QuestStepKind::escort;
+        escort.npc = "Taergle";
+        escort.look = look;
+        escort.spots = {Vec3{-20, 0, 0}};
+        escort.where = Vec3{40, 0, 0};
+        escort.radius = 5;
+        escort.text = "Bring Taergle to the base";
+        QuestStep talk;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = "Vourk";
+        def.steps = {escort, talk};
+        book.add(def);
+    }
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    config.respawn_delay = 15;  // down longer than an escort waits (escort_left_seconds)
+    GameServer server(srv_link, world, config, nullptr);
+    server.set_looks({look});
+    const uint32_t vourk = server.add_npc("Vourk", {3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{vourk, "Vourk", {3, 0, 0}, true}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Escort"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto me = [&]() {
+        const MoveState* st = server.state_of(client.entity_id());
+        return st ? st->position : Vec3{};
+    };
+    // Runs to `to` (within 1.5 m), or for `seconds` at most.
+    const auto walk = [&](Vec3 to, double seconds) {
+        for (double t = 0; t < seconds; t += 0.1) {
+            const Vec3 at = me();
+            const double dx = to.x - at.x, dz = to.z - at.z;
+            if (std::hypot(dx, dz) < 1.5) break;
+            client.set_input({.forward = 1, .yaw = std::atan2(-dx, -dz)});
+            run(0.1);
+        }
+        client.set_input({});
+        run(0.1);
+    };
+    const auto journal = [&]() -> const QuestProgress* {
+        const auto* quests = server.quests_of(client.entity_id());
+        if (quests == nullptr) return nullptr;
+        for (const QuestProgress& p : *quests) {
+            if (!p.done) return &p;
+        }
+        return nullptr;
+    };
+    run(0.5);
+    client.talk_to(vourk);
+    run(0.3);
+    client.accept_quest("first");
+    run(0.5);
+    // Out, waiting at the start.
+    auto targets = server.escort_targets();
+    CHECK(targets.size() == 1);
+    if (targets.empty()) return;
+    const uint32_t taergle = targets[0];
+    const MoveState* st = server.state_of(taergle);
+    CHECK(st != nullptr && std::hypot(st->position.x + 20, st->position.z) < 1.0 && server.alive(taergle));
+    run(2);
+    st = server.state_of(taergle);
+    CHECK(st != nullptr && std::hypot(st->position.x + 20, st->position.z) < 1.0);  // stays put
+    // Reached: they follow.
+    walk({-17, 0, 0}, 10);
+    run(0.3);
+    CHECK(journal() != nullptr && journal()->count == 1);
+    CHECK(client.player_status().notice.find("Taergle follows you") != std::string::npos);
+    walk({20, 0, 0}, 15);
+    run(1);
+    st = server.state_of(taergle);
+    CHECK(st != nullptr && std::hypot(st->position.x - me().x, st->position.z - me().z) < 6.0);  // kept up
+    // Killed on the way: the step starts over, and they stand at the start again.
+    server.npc_melee(vourk, taergle, 1e6, DamageType::melee);
+    run(0.5);
+    CHECK(journal() != nullptr && journal()->step == 0 && journal()->count == 0);
+    CHECK(server.escort_targets().empty());
+    run(9);
+    targets = server.escort_targets();
+    CHECK(targets.size() == 1);
+    if (targets.empty()) return;
+    const uint32_t again = targets[0];
+    st = server.state_of(again);
+    CHECK(st != nullptr && std::hypot(st->position.x + 20, st->position.z) < 1.0);
+    // Left behind: the player falls (as good as gone) and stays down: after
+    // a while, the step starts over.
+    walk({-17, 0, 0}, 15);
+    run(0.3);
+    CHECK(journal() != nullptr && journal()->count == 1);
+    server.npc_melee(vourk, client.entity_id(), 1e6, DamageType::melee);
+    run(5);
+    CHECK(journal() != nullptr && journal()->count == 1);  // not yet
+    run(6);
+    CHECK(journal() != nullptr && journal()->count == 0);
+    CHECK(client.player_status().notice.find("You left Taergle behind") != std::string::npos ||
+          journal()->count == 0);
+    // Back up, to them again and on to the base.
+    for (int i = 0; i < 40 && !server.alive(client.entity_id()); ++i) run(0.5);  // (back after respawn_delay)
+    run(1);
+    walk({-17, 0, 0}, 40);
+    run(0.3);
+    CHECK(journal() != nullptr && journal()->count == 1);
+    walk({40, 0, 0}, 20);
+    run(1.5);
+    CHECK(journal() != nullptr && journal()->step == 1);
+    CHECK(server.escort_targets().empty());
+    walk({5, 0, 0}, 20);
+    client.talk_to(vourk);
+    run(0.5);
+    CHECK(journal() == nullptr);  // done
+    // One under way when the player leaves: taken away.
+    client.talk_to(vourk);
+    run(0.3);
+    client.accept_quest("second");
+    run(0.5);
+    CHECK(server.escort_targets().size() == 1);
+    client.disconnect();
+    run(0.2);
+    CHECK(server.escort_targets().empty());
+}
+
 int main() {
     test_book_steps();
     test_missions();
@@ -2846,6 +3092,8 @@ int main() {
     test_ambush_steps();
     test_server_ambush();
     test_server_turns();
+    test_escort_cooldown_reset();
+    test_server_escort();
     test_group_rewards();
     test_standing_requirements();
     test_server_groups();

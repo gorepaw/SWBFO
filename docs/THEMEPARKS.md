@@ -1,0 +1,238 @@
+# Themeparks
+
+**Status: being built (2026-12-11). Before it: only what [Legacy](LEGACY.md) ported (Jabba's Theme Park, the Meatlump Themepark's opening). The user approved every recommendation and proposal in [Decisions](#decisions) on 2026-12-11.**
+
+Galaxies' themeparks are its long, hand-written quest chains: a cast of named characters in one stronghold, each giving a handful of missions, ending in a badge and rewards. This plan lists every one Galaxies had, what our files and the web say about each, and how to port the rest.
+
+Facts marked *(TE)* come from our Total Experience files (`tools/manifests/swg-total-experience-2005.tsv`, `string/en/*.stf`, the world snapshots `snapshot/<planet>.ws`). Facts marked *(web)* come from the wikis listed under [Sources](#sources). Anything marked **proposal** is ours.
+
+---
+
+## The roster
+
+Galaxies' own themeparks, in the order they're levelled:
+
+| Park | Planet, start | Era | Levels *(web)* | Here today |
+|---|---|---|---|---|
+| **Jabba's** | Tatooine: Jabba's Palace, Reelo Baruk at -5899 -6226 | launch; NGE redo | 25-30 (ours 18-22) | **Done**: the NGE version, 7 parts ([Legacy](LEGACY.md)) |
+| **Nym's** | Lok: Nym's Stronghold, 475 4766 | launch (Nym, Kole, Jinkins); revamped later ("Stronghold of the Lok Revenants") | 58-65 | Not started. The town is in (`lok_nyms_stronghold.ini`) |
+| **Meatlump** | Corellia: Coronet, the Meatlump Hideout at -516 -4436 | Chapter 10 / GU10 | 65-72 | **Opening only**: Merkie Howzat and Corellian Times Investigations ([Legacy](LEGACY.md) part 18) |
+| **Imperial** | Naboo: the Emperor's Retreat, Kaja Or'Zee at 2407 -3945 | launch; NGE redo | 75+ (Legends: 85+) | Not started |
+| **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | Not started |
+| **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | Not started. Endor has marauders as ordinary enemies |
+| **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | Not started. The two strongholds are landmarks (`landmarks/dathomir.ini`) |
+| **Quarantine Zone** | Starts in Mos Eisley (Jabba's Comlink on a dead biologist, 3327 -4999); the zone is an Imperial quarantine on Dathomir | NGE (update not found) | not given | Not started |
+
+Three more are filed as themeparks by the emulator wikis, but each is an emulator team's own work, not Galaxies':
+
+| Park | Whose | What it is *(web)* |
+|---|---|---|
+| Valarian | SWG Legends (only their wiki lists it; to confirm) | Lady Valarian at the Lucky Despot: Kavas's and Ind's chains, then Valarian's own (Thrust, Parry, Fencing), CL 85 |
+| Jedi Themepark | SWG Legends (dev updates 2020-02 and 2025-05) | Prologue for everyone (Advar Relby, Aurilia; Master Koa, Yavin 4) and "Rise of the Forgotten" for Jedi, with heroics |
+| Celestial Temple | SWG Restoration ("Restoration exclusive custom content") | Crafter questlines on Yavin 4 for elite harvester and cargo-hold schematics |
+
+### What the Total Experience files hold
+
+The client files a good deal under `theme_park`. All of it was dumped with our STF parser's format (`tools/swg/string_table.cpp`) for this plan:
+
+- **Imperial, pre-NGE**: `theme_park_imperial/*.stf` holds the whole conversation of all seven givers (Kaja Or'Zee, Loam Redge, Lord Hethrir, Thrawn, Veers, the Emperor, Darth Vader), and `quest_details.stf` holds the summary of each of the 38 missions ("LORD HETHRIR wants you to KILL the counterfeiter and RETURN with the HOLODISC"). There are templates for the givers, the Emperor's Hands, the Royal Guard and the retreat's herald.
+- **Rebel, pre-NGE**: `theme_park_rebel/*.stf` holds eleven givers (C-3PO, Qual'do Herm, Lt. Lance, Wedge, Leia, Nien Nunb, Han, Ackbar, Mon Mothma, Dodonna, Luke) and 48 mission summaries. `theme_park_corellia/qualdo.stf` is Qual'do Herm's recruit conversation.
+- **Jabba's, pre-NGE**: 27 mission summaries and the givers' conversations, with G-5PO and 8-LOM (the reset NPC). The NGE version is the one we ported.
+- **Nym's, pre-NGE**: `static_npc/lok/nym.stf` (Nym's four jobs: the Bloodrazors, the Canyon Corsairs' diversion, the stolen Imperial data, the AT-AT), `theme_park_nym/messages.stf` (Kole's filtered gases, Jinkins's droid memory module, the research lab's pass key, hard drive and IMGGCUs, a card game) and the technicians' conversations. The NGE version's opening (Jinkins's mine filter, Kole's research data and IMGGCUs) grew out of this.
+- **Shared**: `theme_park/messages.stf` (completion and reset lines), the three **record keepers** (`conversation/theme_park_record_keeper_*.stf`: they reset a player's service so they can redo a park), `theme_park_name.stf` and `theme_park_detail.stf` (the famous characters' names and look-at text).
+- **Nothing** for Meatlump, Marauder, Witches or the Quarantine Zone, which came after the Total Experience. Their looks are partly missing too (below).
+
+The world snapshots place every themepark building already, at the wikis' coordinates:
+
+| Site | Snapshot template, position *(TE)* |
+|---|---|
+| Emperor's Retreat | `naboo/shared_emperors_retreat.iff`, 2421 -3941 (its rooms: Vader's, Hethrir's, the Emperor's, the inquisition chamber; `thm_nboo_thed_emp_retreat_*`) |
+| Hidden Rebel base | `military/shared_rebel_hideout_themepark.iff`, -6506 5990 |
+| Nym's Stronghold | `lok/shared_nym_stronghold.iff`, 475 4790; Nym's mercenary bunker (916 -4185) and pirate cave (-2996 -668); General Otto's base (-1871 -3085) |
+| Abandoned Rebel base, Dantooine | `military/shared_military_abandoned_police_station_rebel.iff`, -6827 5539 |
+| Temple of Exar Kun | already a landmark (`landmarks/yavin4.ini`) |
+| Marauders, Endor | `general/shared_endor_marauder_orphans_cave.iff`, -6926 689 (the NGE stronghold itself isn't in the TE snapshot) |
+| Nightsister and Singing Mountain strongholds | already landmarks (`landmarks/dathomir.ini`) |
+| Lucky Despot | `tatooine/shared_lucky_despot.iff`, 3383 -4595 |
+
+### Content filed under `theme_park` that isn't a themepark
+
+These are smaller quest sets, but the client keeps them with the themeparks, and none are ported. They're [T10](#t10-the-smaller-sets-optional):
+
+- **Bestine**: the museum curator's four thefts (a Tusken robe, a chief miner's armor, a mineral scanner, a piece of the Hutts' first feast) and Om Aynat's four escorts (a supplier, an advocate, a chef, a Dune-Hearts client) *(TE: `theme_park_bestine/*`)*.
+- **Cries of Alderaan**: the Galactic Civil War story arc's acts 2 and 3, Rebel and Imperial, about Dr. Vacca's Dead Eye drug (decoders, a grav unit repair, a flora warehouse, a research facility to blow up) *(TE: `theme_park/alderaan/act2`, `act3`)*.
+- **The Warren**: the Imperial research facility dungeon on Dantooine (passkeys, cell 21342, Colonel Bors Teraud) *(TE: `theme_park/warren/*`)*.
+- **Racing**: five timed tracks: Agrilat Swamp (Corellia, 13 legs), Keren (Naboo), Lok, Narmle (Rori) and Nashal (Talus) *(TE: `theme_park/racing/racing.stf`)*.
+- **Epic quests**: Hero of Tatooine (the Mark of Altruism, the hermit and the farmer's family), the Krayt Skull (Borvo the Hutt and Huff Darklighter), the Zicx bug bomb (Rori), and the Clone Relics' Nym starmap *(TE: `quest/hero_of_tatooine/*`, `epic_quest/*`, `quest/ground/ep3_clone_relics_nym_starmap_*`)*.
+- **The royal kidnapping**: one noble to free from pirates *(TE: `theme_park/royal_kidnapping/nobles.stf`)*.
+
+---
+
+## Decisions
+
+The user's choices (2026-12-11), each the recommendation below:
+
+1. **Which version of the Imperial and Rebel parks.**
+   - **(Recommended) The NGE versions**, as with Jabba's: they're the parks the Legacy hands players to, they're levelled like the NGE planets we climb to ([Legacy](LEGACY.md): planets climb to NGE ranges), and the Rebel park's every step has coordinates *(web)*. Their dialogue is written by us from the walkthroughs.
+   - Or **the pre-NGE versions**: every line is Galaxies' own *(TE)*, 38 and 48 missions from one stronghold each. But the missions' destinations were the server's, so we'd place all of them ourselves.
+   - Either way, the pre-NGE text gives each famous character their own voice in greetings and look-at text.
+2. **Whether a faction park needs the player declared.** The NGE parks need the player Imperial or Rebel and on duty/combatant. **Proposal:** the player's side (`Standing = rebellion ...`, as Valarian Haul already uses) and nothing about duty, since our faction PvP is opt-in. A player who's neither gets the record keeper's "you don't have the proper standing".
+3. **The emulator teams' parks (Valarian, Jedi, Celestial Temple).** **Recommended: left out.** They're other fan projects' own writing, not Galaxies'. A Lady Valarian chain of our own, written fresh, is possible later.
+4. **The smaller sets (T10).** **Recommended: in, after the eight parks**, the Bestine and Hero of Tatooine sets first, since Tatooine is the starting planet.
+5. **Parks whose enemies have no look in our files.** Meatlumps, deathtroopers and the undead, the Voidsisters and the Lok Revenants aren't in the Total Experience. **Proposal:** stand-ins from Galaxies' own humanoid templates, as the Meatlump stooges already use (`corellia_spawns.ini`: Aqualish and Trandoshan thugs), named for what they are.
+
+---
+
+## How it's built
+
+Each park is built the way the [Legacy](LEGACY.md) was, and with its engine:
+
+- **Research first, kept outside the repo.** A quest-by-quest inventory (giver, steps, coordinates in Galaxies coordinates, rewards, the guides' typos marked) in `E:\swbfo_work\themeparks\<park>.md`. It's compiled from third-party guides, so it stays out of the public repo, as the Legacy's does. Sources in order: our TE strings, swgr.org's and swglegends.com's park and quest pages, then other walkthroughs. swg.fandom.com and the old Stratics archive refuse automated fetches (HTTP 402 and 403), so pages from them come in by hand if needed.
+- **Data layout**, as the Legacy's: `game/hubs/themeparks/quests/<planet>.ini`, `sites/<planet>.ini` (`export-city --site` areas for the strongholds, camps and bunkers) and `spawns/<planet>.ini`, loaded by every hub (`Quests =` repeats). Givers stand in their town's or site's file as `[npc]`s.
+- **Factions and currencies**: each park's patron is a guild faction (`game/items/guild_factions.ini`, `group:<id>`, ranks as titles) with a quartermaster. Galaxies' park currencies (Meatlump Lumps, Nym's tokens, the clans' favor) become that group's standing, spent at its quartermaster.
+- **Rewards**: experience and credits a fifth of the guides', as the Legacy's. Items map to ours. Nothing cosmetic-only: paintings, rugs and graffiti are house decor (the decor exception, [Housing](HOUSING.md)); wearables become equipment with stats; a badge is a completed-quest id plus a rank title.
+- **Levels**: a park's enemies are its own level, whatever the planet's range (as Jabba's 18-22 court on Tatooine).
+- **Checks**: `quest_test` for each chain; `swbfo_hub_audit --quests` (every spot reached) and `--kills` (each kill step clearable without respawns); `fit_spawns` for camps; a look in game at each stronghold's rooms.
+
+### Engine additions
+
+What the parks need that `core::QuestBook` doesn't do yet:
+
+| Feature | For | Phase |
+|---|---|---|
+| **`escort` steps**: a quest person follows the player to a place, at walking pace, and must arrive alive. The step fails (back to its start) if they die or are left behind (80 m for 10 s), and an `Ambush` can spring on the way | Imperial (prisoners, the governor, the handmaiden), Rebel (scientists, defectors), Bestine (Om's four), Witches, the pre-NGE Jabba lines Legacy talked around | T1, done |
+| **Record keepers**: a person who resets a park's quests (completed ids and their items) so it can be done again, with the warning Galaxies used | each park (Wurson Harro, Falton Molard, 8-LOM in TE) | T1, done |
+| **Branching endings**: one choice ruling out the others, each with its own badge and reward, and a way back to try another | Marauder's three endings, the Witches' clan choice, Valarian's Kavas or Ind | T1, done (`Excludes =` and a reset) |
+| **Daily repeatables**: a repeatable quest with a cooldown (`Cooldown = 20h`) | Nym's and Kole's and Jinkins's dailies, the Meatlump maintenance area, the Witches' group repeatables | T1, done |
+| **Group steps**: a kill or use step that counts for everyone in the group in range (groups of 20) | Marauder, Witches, Quarantine Zone bosses | T1, done (kill steps already count for the kill party) |
+| **Collections**: a set of quest objects found across the world, giving a badge when the set is done | Meatlump (dolls, lingo, news), Nym's 25 collections, the Quarantine Zone's camps | T6 |
+| **Zones**: an area that refuses vehicles and mounts, and a fast-travel NPC between discovered camps | Quarantine Zone | T9 |
+
+#### The quest file's keys for them (T1)
+
+An escort step:
+
+```ini
+[step]
+Kind = escort
+Npc = Lt. Marrek                 ; who follows: their name in the journal and over their head
+Follower = object/mobile/shared_dressed_rebel_trooper_human_male_01.iff   ; their look
+Start = -4821 4170               ; where they wait (Galaxies x z [height])
+Position = -4790 4320            ; where they're taken
+Radius = 10                      ; how near the place counts as there (8 by default)
+Health = 900                     ; their health (600 by default)
+Ambush = rebel_extract_ambush    ; springs when they start to follow, not when the step begins
+Text = Take the lieutenant to the extraction point.
+```
+
+- Each player on the step has their own follower, standing at `Start` until the player comes within 6 m. Then they follow: walking when near, running when more than 6 m behind, stopping 2.5 m short.
+- Enemies near a follower fight them as they would a player: wildlife and camps aim at them, hostile bolts and melee hit them. Players' shots pass through them, and killing one gives nothing.
+- The step goes back to its start, the follower standing at `Start` again 8 s later, if they die or if the player is down or more than 80 m from them for 10 s. The journal says which.
+- Arriving within `Radius` of `Position` completes the step; the follower goes when the quest moves on, or when the player leaves.
+- `swgtool export-people` gives each planet's hub the `Follower` looks of the escort steps on it (as it does `Template`s).
+
+A park's quests, its record keeper and a daily:
+
+```ini
+[quest]
+Id = nym_arena
+Park = nym                       ; this quest belongs to Nym's Themepark
+
+[quest]
+Id = nym_record_keeper
+Repeatable = 1
+Resets = nym                     ; finishing it forgets every quest of the park
+Summary = ...                    ; the warning, as Galaxies' record keepers gave it
+
+[quest]
+Id = nym_daily_weeds
+Repeatable = 1
+Cooldown = 20                    ; hours before it's offered again (needs Repeatable)
+```
+
+- `Resets` (repeatable, one per park) forgets the journal entries of every quest with that `Park`, finished or not, so the park can be played again from its first quest. Branching endings are `Excludes =` between the endings, with the record keeper to try another.
+- A quest's finishing time is kept (the `finished` column of the quests table). A repeatable with `Cooldown` isn't offered again until that many hours have passed since; its giver says when ("Nym has The Arena for you again in 19 h 40 min.").
+- Kill steps already count for everyone in the killer's kill party (the group), so group kill steps need nothing new.
+
+---
+
+## Phases
+
+Ordered by level and by what each needs from the last.
+
+### T0: Research inventories
+
+- One inventory per park in `E:\swbfo_work\themeparks\`, from the sources above. The Imperial park's NGE pages (per-quest givers and steps) and Nym's revamp's 15 quests are the thinnest on the web so far. swgr.org has a page per quest; read those.
+- For each park, the list of enemies and their looks (Total Experience template, or a stand-in per decision 5), and of sites to export.
+
+### T1: Engine
+
+The table above: `escort` steps, record keepers, branching endings, cooldowns, group steps. Each comes with `quest_test` cases (an escort reaching the end, being killed, being left behind; a reset; a cooldown).
+
+### T2: Nym's Themepark (Lok, 58-65)
+
+- **Opening**: Vana Sage (3 quests), Jinkins (3: Sergeant Moore, the mine filter, find Kole), Kole (3: Moore again, the research data and IMGGCUs, see Nym). The research lab's pass key, hard drive and IMGGCUs, and Jinkins's droid memory module, are the TE messages' own.
+- **Nym's chain**: 15 quests, from Beat Opponents in Arena to Envoy *(web, swgr.org)*. The four side-quest people (Mako Ghast, Stuvany Inglen, Grenz Zittoun, Rek Thelcar) and Ran Machado's weeds.
+- **Sites**: Nym's mercenary bunker and pirate cave, the Imperial mine, Otto's base (all in the snapshot). The Rebel park's Lok leg uses the same places.
+- **Faction**: `group:nym` and its quartermaster (Nym's Slugthrower Carbine, Jinkins's J-1 Rifle, the Lok Revenant Backpack as equipment, the decor).
+- Nym's four pre-NGE jobs *(TE)* can become his repeatables: they fit the dailies.
+
+### T3: The Meatlump Themepark (Corellia and beyond, 65-72)
+
+- The rest after the opening that's already in: Vani Korr in Coronet's medical centre, then the Meatlump Hideout bunker (-516 -4436): its seven parts, the five hideout people's quests (Map Maker, Ordnance Technician, Locksmith, Armorer, Food Supply Clerk) and the master quest, Muddle the Meatlumps (ten camps across the galaxy, twelve bombs in cities).
+- The King's and Hraykken Bender's side quests (Bender's Revenge At Last replaces the stand-in in Legacy part 18), and the lower maintenance area's four repeatables.
+- **Faction**: `group:meatlump`. Lumps become its standing, spent at the Meatlump vendor (the lanterns and grills as decor blueprints, the helmet as armor).
+- The collections wait for T6's collection feature; the quests don't.
+
+### T4: The Imperial Themepark (Naboo and beyond, 75+)
+
+- By decision 1. **NGE**: Kaja Or'Zee at the Emperor's Retreat. 15 quests: Imperial Spy, The Spy's Handler, The Force-Sensitive Twi'lek, Find the Missing Imperial Courier, Thwarting the Rebels, Rebel Starships, Downed Imperial Transport, Investigating the Destruction of the Death Star, Informant Meetings, The Emperor and the Queen I-III, Darth Vader's Inquiries I-III *(web)*. The per-quest steps come from T0.
+- **The retreat**: exported as a site with its rooms, the givers in their own rooms (Hethrir's, Vader's, the Emperor's), the Royal Guards and Emperor's Hands at the doors *(TE templates)*.
+- **Rewards** *(web)*: the AT-AT and TIE pilot survival suits, the Imperial forest camouflage armor (equipment), the Lightweight Military Pack, the Droidsmith's Tool Set, the Imperial Badge of Merit and Medallion of Service (rank titles).
+
+### T5: The Rebel Themepark (four planets, 75+)
+
+- By decision 1. **NGE**, with every step's coordinates *(web, swgr.org)*:
+  - **Corellia, the hidden base**: C-3PO (Medical Supplies; The Spy's Contact List, to Naboo and Moenia), Qual'do Herm (The Ithorian Scientist), Wedge (Stolen Starships), Leia (Officer Defection; Using the Security Codes, on Talus; Selonian Advocate Murdered).
+  - **Lok, Nym's cantina**: Nien Nunb (the translator's parts from Canyon Corsairs; the bounty hunter Vekis), Han Solo (Making Peace with Nym; the Imperial base on Lok: 8 banners, 4 generators, General Otto).
+  - **Dantooine, the abandoned Rebel base**: Captain Ackbar (Meeting the Sympathizer; Transmission to Yavin IV), Mon Mothma (Haven't Given Up Dantooine: three generals in an Imperial bunker).
+  - **Yavin 4, the Temple of Exar Kun**: Dodonna (AT-ST Destruction, Bomb Squad, Covering an X-Wing), Luke (A Force Crystal, The Altar and the Crystal, A Force for Good).
+- **Rewards**: the camouflage armor pieces, as the Imperial's, from `group:rebellion`'s quartermaster.
+
+### T6: Collections
+
+The collection feature (a set of found objects, a badge at the end), then the Meatlump and Nym collections T2 and T3 left out.
+
+### T7: The Marauder Themepark (Endor, 80+)
+
+- Scholar Szingo (3), Fightmaster Jorak (3), Charal (4), King Terak (5) *(web)*, ending in The Final Choice: side with the Ewoks, betray Charal, or side with the Marauders, each with its own badge and reward, and a badge for all three.
+- Side chains: Meplee's (the Marauder armor pieces), the Lizardman's (the CZ-25 weapons), and the dailies.
+- **Site**: the NGE stronghold isn't in the TE snapshot. It's placed from Galaxies' marauder buildings and walls, or the orphans' cave (-6926 689) becomes its heart. To decide in T0.
+- **Looks**: 46 marauder templates *(TE)*.
+
+### T8: The Witches of Dathomir (Dathomir, 80+)
+
+- The prologue (Walkabout I-II, Rubina's missions) and the clan choice: the Singing Mountain Clan or the Nightsisters, with the strongholds already landmarks. Then the common storylines: the Corrupted Rancor, the Spiderclan Queen Mother, the Voidsisters, and the crafter and entertainer quests *(web)*.
+- **Factions**: `group:smc` and `group:nightsister`, their standings excluding each other, with Rubina's eight missions to go back to neutral.
+- **Looks**: 52 nightsister templates *(TE)*; the Voidsisters are stand-ins (decision 5).
+
+### T9: The Quarantine Zone (Tatooine to Dathomir)
+
+- Jabba's Comlink in Mos Eisley, then Bib Fortuna, then 15 storyline quests from Something is Obviously Wrong to Escape *(web)*.
+- **Site**: the zone's walls, camps and research facility aren't in the TE snapshot. It needs a placed area on Dathomir (the snapshot's Imperial prison, -6364 927, is a candidate), and the zone feature: no vehicles or mounts, and fast travel between discovered camps.
+- **Looks**: the undead and deathtroopers are stand-ins (decision 5). This is the park with the most to build that isn't quests, so it comes last.
+
+### T10: The smaller sets (optional)
+
+After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine, the Krayt Skull, the Cries of Alderaan arc (Rebel and Imperial), the Warren, the five racing tracks (the `race` step already exists), and the royal kidnapping. Each has its own text in TE.
+
+---
+
+## Sources
+
+- **Ours**: `tools/manifests/swg-total-experience-2005.tsv`; the string tables `string/en/theme_park*/`, `conversation/theme_park_record_keeper_*`, `static_npc/lok/nym.stf`; the snapshots `snapshot/<planet>.ws` (`swgtool snapshot`).
+- **Web** (read 2026-12-11):
+  - [swgr.org: Theme Parks](https://swgr.org/wiki/theme_parks/), and its pages for the [Imperial](https://swgr.org/wiki/imperial-theme-park/), [Rebel](https://swgr.org/wiki/rebel_theme_park/), [Nym's](https://swgr.org/wiki/nym_theme_park/), [Meatlump](https://swgr.org/wiki/meatlump_theme_park/), [Marauder](https://swgr.org/wiki/marauder-theme-park/), [Witches of Dathomir](https://swgr.org/wiki/witches-of-dathomir-theme-park/) and [Quarantine Zone](https://swgr.org/wiki/quarantine-zone-theme-park/) parks and the [Celestial Temple](https://swgr.org/wiki/celestial_temple/)
+  - [swglegends.com: Theme park](https://swglegends.com/wiki/index.php?title=Theme_park), and its pages for [Jabba's](https://swglegends.com/wiki/index.php?title=Jabba%27s_Theme_Park), [Nym's](https://swglegends.com/wiki/index.php?title=Nym%27s_Theme_Park), [Meatlumps](https://swglegends.com/wiki/index.php?title=Meatlumps_Theme_Park), [Marauder](https://swglegends.com/wiki/index.php?title=Marauder_Theme_Park), [Witches of Dathomir](https://swglegends.com/wiki/index.php?title=Witches_of_Dathomir_Theme_Park), [Imperial](https://swglegends.com/wiki/index.php?title=Imperial_Theme_Park), [Rebel](https://swglegends.com/wiki/index.php?title=Rebel_Theme_Park), [Valarian](https://swglegends.com/wiki/index.php?title=Valarian_Theme_Park) and [Jedi](https://swglegends.com/wiki/index.php?title=Jedi_Theme_Park) parks
+  - Not readable by automated fetch: [swg.fandom.com: Theme park](https://swg.fandom.com/wiki/Theme_park) (HTTP 402); the Stratics guides archived on swgemu.com (HTTP 403)
+

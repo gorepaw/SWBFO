@@ -667,6 +667,19 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     server_.set_crafting(&config_.crafting, config_.workbenches);
     // Quests know which planet they're on (tagged ones: the Legacy's).
     config_.quests.set_planet(config_.planet);
+    // Quest escorts' people on this planet (their Follower looks:
+    // docs/THEMEPARKS.md), among the hub's people's looks.
+    for (const QuestDef& def : config_.quests.quests()) {
+        for (const QuestStep& step : def.steps) {
+            if (step.kind != QuestStepKind::escort || step.look.empty() || !config_.quests.here(step)) continue;
+            if (std::find(config_.looks.begin(), config_.looks.end(), step.look) != config_.looks.end()) continue;
+            if (config_.looks.size() >= 255) {
+                say(def.id + ": no room for another look (255) for " + step.npc);
+                continue;
+            }
+            config_.looks.push_back(step.look);
+        }
+    }
     {
         // What the standings quests need are called.
         std::map<std::string, std::string> names{{"rebellion", "the Rebel Alliance"},
@@ -717,6 +730,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     };
     server_.on_npc_killed = [this](uint32_t npc_entity, uint32_t killer_entity) {
         if (!population_ || killer_entity == 0) return;
+        if (server_.escortee(npc_entity)) return;  // a quest escort's person: nothing to loot or earn
         const auto info = server_.npc_info(npc_entity);
         // Its killer's group near it shares it (docs/DESIGN.md, Groups): the
         // experience and credits split between them, each a quest's kill.

@@ -691,6 +691,11 @@ void WorldPopulation::update(double now) {
             }
         }
     }
+    // Quest escorts' people: noticed and gone for as players are.
+    for (const uint32_t id : server_.escort_targets()) {
+        if (!server_.alive(id)) continue;
+        if (const MoveState* st = server_.state_of(id)) players_.push_back({id, st->position, st->velocity, 1.0});
+    }
     update_lairs(now);
     update_creatures(now);
     update_bandits(now);

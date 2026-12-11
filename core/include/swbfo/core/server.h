@@ -241,7 +241,13 @@ public:
     double shield_of(uint32_t entity) const;
     // Times how far creatures and outlaws notice a player from (a perk's: Quiet Step); 1 otherwise.
     double notice_of(uint32_t entity) const;
+    // A player in the game, or a quest escort's person, still standing (what
+    // the wild may go for: escort_targets).
     bool alive(uint32_t entity) const;
+    // Quest escorts' people out in the world: the wild sees them as it sees
+    // players (an ambush goes for them too), and hostile shots hit them.
+    std::vector<uint32_t> escort_targets() const;
+    bool escortee(uint32_t entity) const;
     // The entity as snapshots describe it, if it's connected.
     std::optional<net::EntityState> describe(uint32_t entity) const;
     std::optional<PlayerProfile> profile_of(uint32_t entity) const;
@@ -710,6 +716,16 @@ private:
         // from the player while it lasts.
         uint32_t hidden_npc = 0;
     };
+    // A quest escort's person (QuestStepKind::escort), out in the world for
+    // the player whose step it is (docs/THEMEPARKS.md, T1): waiting at the
+    // step's start, then following them.
+    struct EscortRun {
+        std::string quest_id;
+        int step = -1;
+        uint32_t entity = 0;     // their NPC (0: not out: killed or left, back soon)
+        double left_since = -1;  // since when the player's been out of reach (escort_leash)
+        double respawn_at = 0;   // when they stand at the start again
+    };
 
     struct Client {
         net::Endpoint endpoint;
@@ -787,6 +803,7 @@ private:
         // step ("id#step"): each counts once.
         std::map<std::string, std::set<uint32_t>> quest_applied;
         std::vector<AmbushRun> ambushes;  // quest ambushes sprung on this player
+        std::vector<EscortRun> escorts;   // quest escorts' people out for this player
         std::vector<uint32_t> hidden_npcs;  // quest people who turned on this player (AmbushRun::hidden_npc)
         std::vector<std::string> offers;   // quest ids the last giver or terminal offered
         std::string offer_source;
@@ -936,6 +953,10 @@ private:
     // them, and one of `type` where they stood.
     void turn_on(Client& client, const std::string& quest_id, const net::QuestNpc& npc, const std::string& type);
     void retire_ambushes(const Client& client);
+    // Quest escorts (server_quests.cpp): their people put out at the step's
+    // start, following the player once reached, and what befalls them.
+    void update_escorts(Client& client);
+    void spawn_escortee(EscortRun& run, const QuestStep& step);
     // How a player in this match has done so far, for the hub (MatchResult).
     PlayerResult player_result(const Client& client);
     // A soldier's own weapons' state: aboard a vehicle, what's stashed with

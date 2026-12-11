@@ -754,8 +754,30 @@ double GameServer::shield_of(uint32_t entity) const {
 }
 
 bool GameServer::alive(uint32_t entity) const {
-    const Client* client = find(entity);
-    return client && client->life == Life::alive;
+    if (const Client* client = find(entity)) return client->life == Life::alive;
+    if (!escortee(entity)) return false;
+    const Npc* npc = find_npc(entity);
+    return npc != nullptr && npc->life == Life::alive && !npc->hidden;
+}
+
+std::vector<uint32_t> GameServer::escort_targets() const {
+    std::vector<uint32_t> out;
+    for (const Client& client : clients_) {
+        for (const EscortRun& run : client.escorts) {
+            if (run.entity != 0) out.push_back(run.entity);
+        }
+    }
+    return out;
+}
+
+bool GameServer::escortee(uint32_t entity) const {
+    if (entity == 0) return false;
+    for (const Client& client : clients_) {
+        for (const EscortRun& run : client.escorts) {
+            if (run.entity == entity) return true;
+        }
+    }
+    return false;
 }
 
 std::optional<net::EntityState> GameServer::describe(uint32_t entity) const {
@@ -3222,9 +3244,13 @@ void GameServer::advance_bolts() {
                 normal = speed > 1e-6 ? bolt.velocity * (-1.0 / speed) : Vec3{0, 1, 0};
             }
         }
-        if (!bounces && !harmless && bolt.team != hostile_npc_team) {
+        if (!bounces && !harmless) {
+            // Players' shots hit creatures and outlaws (passing through a quest
+            // escort's person); hostile ones hit only an escort's person.
+            const bool hostile = bolt.team == hostile_npc_team;
             for (Npc& npc : npcs_) {
                 if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || npc.entity == bolt.passed) continue;
+                if (hostile != (npc.actor_kind == 4 && escortee(npc.entity))) continue;
                 const double h = npc.state.crouched ? std::min(npc.hit_height, crouched_hit_height) : npc.hit_height;
                 const auto t = segment_hits_body(from, to, npc.state.position, npc.state.yaw, npc.hit_radius, h,
                                                  npc.hit_length);

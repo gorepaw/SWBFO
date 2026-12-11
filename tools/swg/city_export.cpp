@@ -300,6 +300,8 @@ void export_still_look(TreLibrary& library, ObjectTemplates& templates, const st
     log << std::format("  lair {}: {}\n", name, shared.appearance);
 }
 
+std::vector<std::string> quest_looks(const CityExport& city, const char* key = "Template");
+
 void export_people(TreLibrary& library, const CityExport& city, const std::filesystem::path& out_dir,
                    std::ostream& log, const HubClipProvider& bandit_clips = {}) {
     const core::Ini hub = core::Ini::load(city.hub);
@@ -381,6 +383,9 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
             }
         }
     }
+    // Quest escorts' people on this planet (their steps' Follower:
+    // docs/THEMEPARKS.md): drawn as the hub's people are.
+    for (const std::string& look : quest_looks(city, "Follower")) add_look(look, false);
     ObjectTemplates templates(library);
     for (const auto& [look, is_bandit] : looks) {
         try {
@@ -487,11 +492,12 @@ std::string look_key(std::string_view template_name) {
 }
 
 // The looks of the quest objects a hub's quest files name (their [step]s'
-// Template, each of a ;-separated list): files or folders of .ini files,
+// Template, each of a ;-separated list; or another key's: an escort's
+// Follower): files or folders of .ini files,
 // as its [hub]'s Quests = lines name them. Only steps on this planet (the
 // bake's: a step's Planet, else its quest's; none: any), as the server
 // counts them: the Legacy's quest folder is every planet's.
-std::vector<std::string> quest_looks(const CityExport& city) {
+std::vector<std::string> quest_looks(const CityExport& city, const char* key) {
     std::vector<std::string> out;
     if (city.hub.empty()) return out;
     const core::Ini hub = core::Ini::load(city.hub);
@@ -523,7 +529,7 @@ std::vector<std::string> quest_looks(const CityExport& city) {
             const std::string step_planet =
                 section.get("Planet") ? core::normalize_planet(*section.get("Planet")) : quest_planet;
             if (!step_planet.empty() && step_planet != planet) continue;
-            const std::string list = section.get("Template").value_or("");
+            const std::string list = section.get(key).value_or("");
             std::string_view rest = list;
             while (!rest.empty()) {
                 const size_t semicolon = rest.find(';');

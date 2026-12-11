@@ -16,6 +16,8 @@ constexpr size_t comms_kept = 4;  // QuestSync::comms
 constexpr double ambush_lasts = 600;      // seconds before an ambush's survivors are taken back
 constexpr double ambush_corpses = 60;     // seconds its dead lie, once all are down
 constexpr double ambush_leash = 300;      // meters away the player leaves it behind
+constexpr double escort_default_health = 600;  // an escort's person's, unless its step says (Health)
+constexpr double escort_respawn_seconds = 8;   // a killed one waits at the start again after
 
 double flat_distance(Vec3 a, Vec3 b) {
     return std::hypot(a.x - b.x, a.z - b.z);
@@ -204,6 +206,13 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                     return true;
                 });
                 grant_group_rewards(client, groups);
+            }
+            // A record keeper's reset (docs/THEMEPARKS.md): the park's quests
+            // out of the journal, to be done again.
+            for (const std::string& park : def->reward.resets) {
+                if (quest_book_->reset_park(client.quests, park) > 0) {
+                    notes.push_back("Your service history is reset: you may serve again from the start");
+                }
             }
             if (!def->reward.buff.empty()) {
                 // A quest's blessing (Flowers for Shmi's Grace of Shmi).
@@ -544,6 +553,7 @@ void GameServer::check_quest_positions() {
             }
         }
         update_ambushes(client);
+        update_escorts(client);
     }
 }
 
@@ -614,8 +624,123 @@ void GameServer::update_ambushes(Client& client) {
 }
 
 void GameServer::retire_ambushes(const Client& client) {
+    for (const EscortRun& run : client.escorts) {
+        if (run.entity != 0) remove_npc(run.entity);
+    }
     if (!on_retire_mark) return;
     for (const AmbushRun& run : client.ambushes) on_retire_mark(run.entities);
+}
+
+void GameServer::spawn_escortee(EscortRun& run, const QuestStep& step) {
+    // Their look: the hub's (Hub adds every escort step's Follower).
+    uint16_t look = 0;
+    if (const auto it = std::find(looks_.begin(), looks_.end(), step.look); it != looks_.end()) {
+        look = uint16_t(it - looks_.begin() + 1);
+    }
+    Vec3 at = step.spots.empty() ? Vec3{} : step.spots.front();
+    if (!step.spot_heights) {
+        at.y = world_.terrain().height_at(at.x, at.z) + 2;  // on what stands there (add_combat_npc)
+    }
+    NpcCombatSpec spec;
+    spec.actor_kind = 4;  // a friend's (as a companion is): the client draws and names them so
+    spec.max_health = step.health > 0 ? step.health : escort_default_health;
+    spec.walk_speed = 2.2;
+    spec.run_speed = 6.0;
+    const double yaw = step.where ? std::atan2(-(step.where->x - at.x), -(step.where->z - at.z)) : 0.0;
+    run.entity = add_combat_npc(step.npc, at, yaw, look, spec, 0);
+    run.left_since = -1;
+}
+
+void GameServer::update_escorts(Client& client) {
+    if (quest_book_ == nullptr) return;
+    const double now = perk_clock();
+    // The escort steps under way here, and their people out for them.
+    struct Wanted {
+        std::string id;
+        int step;
+        bool following;
+    };
+    std::vector<Wanted> wanted;
+    for (const QuestProgress& p : client.quests) {
+        const QuestDef* def = p.done ? nullptr : quest_book_->find(p.id);
+        if (def == nullptr || p.step >= int(def->steps.size())) continue;
+        const QuestStep& step = def->steps[size_t(p.step)];
+        if (step.kind == QuestStepKind::escort && quest_book_->here(step)) {
+            wanted.push_back({p.id, p.step, QuestBook::escort_following(p)});
+        }
+    }
+    std::erase_if(client.escorts, [&](const EscortRun& run) {
+        const bool still = std::any_of(wanted.begin(), wanted.end(),
+                                       [&](const Wanted& w) { return w.id == run.quest_id && w.step == run.step; });
+        if (!still && run.entity != 0) remove_npc(run.entity);  // done (arrived), abandoned, or moved on
+        return !still;
+    });
+    for (const Wanted& w : wanted) {
+        const QuestDef* def = quest_book_->find(w.id);
+        const QuestStep& step = def->steps[size_t(w.step)];
+        auto it = std::find_if(client.escorts.begin(), client.escorts.end(),
+                               [&](const EscortRun& run) { return run.quest_id == w.id && run.step == w.step; });
+        if (it == client.escorts.end()) {
+            client.escorts.push_back({w.id, w.step});
+            it = client.escorts.end() - 1;
+        }
+        EscortRun& run = *it;
+        Npc* npc = run.entity != 0 ? find_npc(run.entity) : nullptr;
+        if (run.entity != 0 && (npc == nullptr || npc->life != Life::alive)) {
+            // Killed: they lie a moment, then wait at the start again.
+            if (npc != nullptr) remove_npc(run.entity);
+            run.entity = 0;
+            run.respawn_at = now + escort_respawn_seconds;
+            if (w.following) {
+                apply_quests(client, quest_book_->on_escort(client.quests, w.id, EscortEvent::killed));
+                return;  // (the journal changed under us: the rest next time)
+            }
+            continue;
+        }
+        if (run.entity == 0) {
+            if (now >= run.respawn_at) spawn_escortee(run, step);
+            continue;
+        }
+        const Vec3 me = npc->state.position;
+        const Vec3 player = client.state.position;
+        const double apart = std::hypot(me.x - player.x, me.z - player.z);
+        MoveInput input;
+        input.yaw = npc->state.yaw;
+        if (!w.following) {
+            // Waiting where the step starts, for the player to come for them.
+            npc->input = input;
+            if (client.life == Life::alive && apart <= escort_meet_reach) {
+                apply_quests(client, quest_book_->on_escort(client.quests, w.id, EscortEvent::met));
+                return;
+            }
+            continue;
+        }
+        if (step.where && std::hypot(me.x - step.where->x, me.z - step.where->z) <= step.radius) {
+            apply_quests(client, quest_book_->on_escort(client.quests, w.id, EscortEvent::arrived));
+            return;  // (their NPC goes with the step, above, next time)
+        }
+        // Left behind: the player fell, or went on too far, for a while.
+        if (client.life != Life::alive || apart > escort_leash) {
+            if (run.left_since < 0) run.left_since = now;
+            if (now - run.left_since >= escort_left_seconds) {
+                remove_npc(run.entity);
+                run.entity = 0;
+                run.respawn_at = now + 1;
+                apply_quests(client, quest_book_->on_escort(client.quests, w.id, EscortEvent::left));
+                return;
+            }
+        } else {
+            run.left_since = -1;
+        }
+        // Following: at the player's side, walking when they walk, running to catch up.
+        if (client.life == Life::alive && apart > 2.5) {
+            input.yaw = float(std::atan2(-(player.x - me.x), -(player.z - me.z)));
+            input.forward = 127;
+            if (apart > 6) input.buttons = MoveInput::sprint;
+        }
+        npc->input = input;
+        npc->pose = 0;
+    }
 }
 
 void GameServer::handle_quest_request(Client& client, const net::QuestRequest& request) {
@@ -963,6 +1088,20 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
                 info.has_waypoint = true;
                 info.waypoint = step.spot_heights ? spot : Vec3{spot.x, 0, spot.z};
             }
+        }
+    } else if (step.kind == QuestStepKind::escort && progress) {
+        // Their person while they wait (where they stand), then where to bring them.
+        info.has_waypoint = true;
+        if (QuestBook::escort_following(*progress) && step.where) {
+            info.waypoint = *step.where;
+        } else {
+            Vec3 at = step.spots.empty() ? Vec3{} : step.spots.front();
+            for (const EscortRun& run : client.escorts) {
+                if (run.quest_id == def.id && run.entity != 0) {
+                    if (const MoveState* st = state_of(run.entity)) at = st->position;
+                }
+            }
+            info.waypoint = step.spot_heights ? at : Vec3{at.x, 0, at.z};
         }
     } else if (step.where) {
         info.has_waypoint = true;
