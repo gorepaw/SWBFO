@@ -18,6 +18,7 @@ var _session: GameSession
 var _e2e_db := ""
 var _frames := 0
 var _step := 0
+var _saved_at := 0  # ms: when the e2e step saved its loadout
 
 
 func _initialize() -> void:
@@ -284,7 +285,8 @@ func _process(_delta: float) -> bool:
 		assert(client.get_quartermasters().filter(func(q: Dictionary) -> bool: return str(q.get("town", "")) != "" and not str(q["town"]).begins_with("group:")).size() == 7, "expected a city quartermaster in each of Tatooine's 7 towns (guilds' apart)")
 		assert(client.get_factions().size() == 4, "expected 4 factions in Mos Eisley")
 		assert(client.get_targets().size() == 4, "expected 4 range targets in Mos Eisley")
-		assert(client.get_character_loadouts().size() == 1, "expected starter loadout")
+		# Every slot (max_character_loadouts): the starter kit's, then empty ones.
+		assert(client.get_character_loadouts().size() == 5, "expected all 5 loadout slots")
 		# Save Loadout 4 (5th slot)
 		var inv: Array = client.get_inventory()
 		var lo1 := {
@@ -297,13 +299,18 @@ func _process(_delta: float) -> bool:
 			"appearance_ids": {},
 		}
 		client.save_loadout(4, lo1)
+		_saved_at = Time.get_ticks_msec()
 		_step = 1
 		return false
 
 	if _step == 1:
-		if client.get_character_loadouts().size() < 2:
-			if _frames > 360:
-				printerr("FAIL: loadout 1 save did not sync")
+		# Slot 4 comes back as saved (timed from the save: _frames counts the
+		# whole session, and the inventory's sync can take longer than this).
+		if not client.get_character_loadouts().any(func(lo: Dictionary) -> bool:
+				return int(lo["slot_index"]) == 4 and str(lo["name"]) == "Recon"):
+			if Time.get_ticks_msec() - _saved_at > 30000:
+				printerr("FAIL: loadout 1 save did not sync: %s" % [client.get_character_loadouts().map(
+						func(lo: Dictionary) -> String: return "%d %s" % [int(lo["slot_index"]), lo["name"]])])
 				_cleanup_fail()
 				return true
 			return false
