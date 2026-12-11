@@ -1354,6 +1354,10 @@ private:
     // A city quartermaster's sale: one of its town's blueprints, for credits
     // at the standing it needs.
     void buy_city_blueprint(Client& client, const net::Quartermaster& qm, const ItemDef& def);
+    // Any quartermaster's finished gear (docs/CRAFTING.md, Finished gear): a
+    // piece its blueprint `bp` teaches, Standard, at the buyer's Mk, for the
+    // blueprint's currency at its standing.
+    void buy_quartermaster_gear(Client& client, const net::Quartermaster& qm, const ItemDef& def, const ItemDef& bp);
     void save_materials(Client& client);
     // Quests (server_quests.cpp).
     void handle_quest_request(Client& client, const net::QuestRequest& request);

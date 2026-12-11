@@ -178,6 +178,47 @@ func _initialize() -> void:
 			assert(cat == "decor", "Anchorhead's %s isn't under Decor (%s)" % [d["id"], cat])
 		elif str(d["id"]) == "suit_nat_tusken":
 			assert(cat == "bodysuit", "the Tusken bodysuit isn't under Bodysuits (%s)" % cat)
+	# It sells the finished weapons its blueprints teach too (docs/CRAFTING.md,
+	# Finished gear): Standard, at the buyer's Mk, at the blueprint's standing.
+	var town_gear := qm_scr._town_wares().filter(func(d: Dictionary) -> bool:
+		return str(d.get("sold_with_blueprint", "")) != "")
+	assert(town_gear.size() == 4, "Anchorhead should sell its 4 blueprints' weapons finished: %d" % town_gear.size())
+	var knife: Dictionary = store.quartermaster_gear("wp_melee_survival_knife", [])
+	assert(int(knife["mark"]) == 0 and not bool(knife["fp"]) and int(knife["cost"]) == 200, "a Neutral knife at Mk 0: %s" % [knife])
+	assert(store.quartermaster_gear("wp_pistol_d18", []).is_empty(), "a basic isn't a quartermaster's")
+	# Listed from the lowest standing up, a blueprint just ahead of what it teaches.
+	qm_scr._build_wares()
+	var listed: Array = qm_scr._filter_wares(0)
+	for i in range(1, listed.size()):
+		assert(int(listed[i - 1]["_rep"]) <= int(listed[i]["_rep"]), "Anchorhead's list isn't by standing")
+	var bp_at := listed.find_custom(func(w: Dictionary) -> bool: return str(w["id"]) == "bp_wp_melee_survival_knife")
+	assert(bp_at >= 0 and str(listed[bp_at + 1]["id"]) == "wp_melee_survival_knife", "the knife doesn't follow its blueprint")
+	# The Imperial quartermaster's: its weapons and trooper pieces finished, for
+	# Faction Points, filtered by kind and class.
+	qm_scr.town = ""
+	qm_scr.faction = "empire"
+	qm_scr._build_wares()
+	var imperial: Array = qm_scr._filter_wares(0)
+	var has_id := func(arr: Array, id: String) -> bool: return arr.any(func(w: Dictionary) -> bool: return str(w["id"]) == id)
+	assert(has_id.call(imperial, "armor_stormtrooper_chest") and has_id.call(imperial, "bp_armor_stormtrooper"),
+			"the Imperial quartermaster doesn't sell the stormtrooper chest finished")
+	assert(not imperial.any(func(w: Dictionary) -> bool: return str(w["id"]).begins_with("armor_rebel_")),
+			"the Imperial quartermaster sells Rebel armor")
+	for i in range(1, imperial.size()):
+		assert(int(imperial[i - 1]["_rep"]) <= int(imperial[i]["_rep"]), "the Imperial list isn't by standing")
+	qm_scr._category = "armor"
+	qm_scr._form = "gear"
+	var armor_gear: Array = qm_scr._filter_wares(0)
+	assert(not armor_gear.is_empty() and armor_gear.all(func(w: Dictionary) -> bool:
+		return w["_cat"] == "armor" and w["_form"] != "blueprint" and bool(w["_fp"])), "Armor > Gear isn't armor pieces for FP")
+	qm_scr._category = "weapon"
+	qm_scr._form = "all"
+	qm_scr._sub = "rifles"
+	var rifles: Array = qm_scr._filter_wares(0)
+	assert(has_id.call(rifles, "wp_bf2_imp_sniper_rifle") and rifles.all(func(w: Dictionary) -> bool: return w["_sub"] == "rifles"),
+			"Weapons > Rifles doesn't hold the Imperial sniper rifle alone with rifles")
+	qm_scr._hide_locked = true
+	assert(qm_scr._filter_wares(0).all(func(w: Dictionary) -> bool: return int(w["_rep"]) <= 0), "Hide Locked shows locked wares")
 	qm_scr.free()
 	var wt_scr := WarTerminalScreen.new(art)
 	# An outpost's terminal doing both: Space Assault is one more mode.

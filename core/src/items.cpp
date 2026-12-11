@@ -780,6 +780,14 @@ int64_t city_blueprint_cost(RepTier rank, bool armor_set) {
     return armor_set ? cost * 2 : cost;
 }
 
+int64_t quartermaster_gear_cost(const ItemDef& bp, int mark) {
+    // ASSUMPTION: a starting point, to tune in play (a Neutral city weapon:
+    // 200 Cr at Mk 0, 400 at Mk X; an Exalted one 5,000 to 10,000).
+    const int64_t whole = bp.faction != "neutral" ? bp.cost_faction_points : bp.cost_credits;
+    const double one = double(whole) / (blueprint_teaches(bp).size() > 1 ? 2.0 : 1.0) / 4.0;
+    return std::max<int64_t>(10, int64_t(std::llround(one * mark_scale(mark) / 10.0)) * 10);
+}
+
 RepTier reputation_tier(int64_t reputation) {
     if (reputation < -3000) return RepTier::hated;
     if (reputation < 0) return RepTier::unfriendly;
@@ -1422,6 +1430,12 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             }
             def.teaches += (def.teaches.empty() ? "" : ",") + ("sch_" + items_[i].id);
             items_[i].blueprint_taught = true;
+            // Combat gear is sold finished where its blueprint is (not
+            // clothing: a Tailor's; nor decor: docs/HOUSING.md).
+            const ItemKind k = items_[i].kind;
+            if (k == ItemKind::weapon || k == ItemKind::armor || k == ItemKind::deflector_shield) {
+                items_[i].sold_with_blueprint = def.id;
+            }
         }
         def.description = set ? std::format("Teaches a crafter to make the {} ({} pieces).", what, taught.size())
                               : std::format("Teaches a crafter to make the {}.", what);

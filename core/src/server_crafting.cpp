@@ -243,6 +243,42 @@ void GameServer::buy_city_blueprint(Client& client, const net::Quartermaster& qm
     notify(client.entity, std::format("Purchased {} (-{} Cr)", def.display_name, cost));
 }
 
+void GameServer::buy_quartermaster_gear(Client& client, const net::Quartermaster& qm, const ItemDef& def,
+                                        const ItemDef& bp) {
+    if (store_ == nullptr || client.character == 0) return;
+    const bool fp = bp.faction != "neutral";
+    // A city's (or guild's) standing is "town:<id>" (or its group key); a war faction's, its id.
+    const std::string key = fp ? bp.faction : town_reputation_key(bp.town);
+    const auto it = client.reputation.find(key);
+    const int64_t standing = it == client.reputation.end() ? 0 : it->second;
+    if (!client.gm && reputation_tier(standing) < bp.required_rank) {
+        notify(client.entity, fp ? std::format("Requires {} standing", reputation_tier_name(bp.required_rank))
+                                 : std::format("Requires {} standing with {}", reputation_tier_name(bp.required_rank),
+                                               qm.town_name));
+        return;
+    }
+    const int mark = config_.professions != nullptr
+                         ? quartermaster_gear_mark(*config_.professions, def, client.professions)
+                         : 0;
+    // A Game Master (docs/GM.md): for nothing.
+    const int64_t cost = client.gm ? 0 : haggled(client, quartermaster_gear_cost(bp, mark));
+    if ((fp ? client.faction_points : client.credits) < cost) {
+        notify(client.entity, fp ? "Not enough Faction Points" : "Not enough credits");
+        return;
+    }
+    (fp ? client.faction_points : client.credits) -= cost;
+    if (!client.gm) vendor_trade_xp(client, cost);
+    save_economy(client);
+    // In its quartermaster's faction's paint, if it has one.
+    store_->grant_item({0, client.character, def.id, ItemGrade::standard, "",
+                        fp ? painted_color_json(def, normalize_faction(qm.faction)) : "{}", 1, mark});
+    client.items = store_->list_items(client.character);
+    ++client.inventory_rev;
+    client.last_sync_tick = 0;
+    notify(client.entity, std::format("Purchased {} (-{} {})", item_display_name(def, mark), cost, fp ? "FP" : "Cr"));
+    quest_event(client, "buy", fp ? "quartermaster," + bp.faction + "," + def.id : "quartermaster," + qm.town + "," + def.id);
+}
+
 // A haul with a gathering profession's perks: more from each (Bonus =
 // yield), and a chance of it twice (double_haul).
 int64_t GameServer::gathered_amount(Client& client, const std::string& profession, int64_t base) {

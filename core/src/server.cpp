@@ -1195,7 +1195,28 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     } else if (const auto* buy = std::get_if<net::ShopBuyRequest>(&message)) {
         if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
             const ItemDef* def = config_.catalog->find(buy->def_id);
-            if (def != nullptr && def->kind != ItemKind::junk) {
+            // Finished gear its blueprint's quartermaster sells (docs/CRAFTING.md,
+            // Finished gear): a town's (or guild's) by its town key, a war
+            // faction's by its side (a neutral quartermaster: any side's).
+            const ItemDef* bp = def != nullptr && !def->sold_with_blueprint.empty()
+                                    ? config_.catalog->find(def->sold_with_blueprint)
+                                    : nullptr;
+            if (bp != nullptr) {
+                const auto sells = [&](const net::Quartermaster& q) {
+                    // (Asked for in its own currency: Faction Points for a faction's.)
+                    if (buy->use_faction_points != bp->town.empty()) return false;
+                    if (!bp->town.empty()) return q.town == bp->town;
+                    const std::string qf = normalize_faction(q.faction);
+                    return q.town.empty() && (qf == "neutral" || qf == bp->faction);
+                };
+                for (const net::Quartermaster& q : quartermasters_) {
+                    const Vec3 d = client->state.position - q.position;
+                    if (std::hypot(d.x, d.z) <= q.radius + 1.5 && sells(q)) {
+                        buy_quartermaster_gear(*client, q, *def, *bp);
+                        break;
+                    }
+                }
+            } else if (def != nullptr && def->kind != ItemKind::junk) {
                 const net::Quartermaster* matched_qm = nullptr;
                 for (const net::Quartermaster& q : quartermasters_) {
                     const Vec3 d = client->state.position - q.position;

@@ -275,6 +275,10 @@ struct ItemDef {
     // Whether a city blueprint teaches its schematic (set by the catalog): a
     // crafter's, so no gear vendor sells it.
     bool blueprint_taught = false;
+    // A weapon, armor piece or Deflector Shield a [blueprint] teaches: that
+    // blueprint's id. Its quartermaster sells this finished too, Standard, at
+    // the buyer's Mk, at the blueprint's standing (quartermaster_gear_cost).
+    std::string sold_with_blueprint;
     AmmoClass ammo_class = AmmoClass::none;
     int ammo_batch = 100;
     std::string armor_class;  // armor: light, medium or heavy (its armor profession's)
@@ -639,6 +643,12 @@ std::vector<std::string> blueprint_teaches(const ItemDef& def);
 // What a city blueprint costs at a standing, in credits (a whole armor set's
 // twice as much).
 int64_t city_blueprint_cost(RepTier rank, bool armor_set);
+// Finished gear from a quartermaster (docs/CRAFTING.md, Finished gear): one
+// weapon, armor piece or Deflector Shield its blueprint `bp` teaches, Standard,
+// at `mark`. A quarter of the blueprint's price (a set's: of half of it, as a
+// set's blueprint costs twice), times mark_scale, to the nearest 10; in the
+// blueprint's currency (Faction Points if it has a Faction, else credits).
+int64_t quartermaster_gear_cost(const ItemDef& bp, int mark);
 
 // Dyes (docs/CRAFTING.md, Dyes; game/items/dyes.ini): a color a dyer learns
 // from its Dye Formula (an item the catalog makes, dye_item_id), which

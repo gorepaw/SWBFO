@@ -557,9 +557,7 @@ func try_open_terminal(client: Object) -> bool:
 		_qm_screen.faction = str(qm.get("faction", "neutral"))
 		_qm_screen.town = str(qm.get("town", ""))
 		_qm_screen.town_name = str(qm.get("town_name", ""))
-		_qm_screen._scroll = 0
-		_qm_screen._category = "all"
-		_qm_screen.feedback = ""
+		_qm_screen.reset_view()
 		_qm_screen.visible = true
 		_qm_screen.queue_redraw()
 		return true
@@ -2485,6 +2483,7 @@ func _sync_screen_data(client: Object) -> void:
 		_qm_screen.reputation = client.get_reputation()
 		if client.has_method("get_blueprints"):
 			_qm_screen.known = client.get_blueprints()
+		_qm_screen.professions = client.get_professions()  # (the Mk its gear is sold at)
 		_qm_screen.inventory = inv
 		var cur_lo: Dictionary = {}
 		for lo: Dictionary in los:

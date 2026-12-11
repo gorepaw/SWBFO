@@ -81,6 +81,12 @@ public:
     // level 1 and "" for Mk 0.
     godot::String item_display_name(const godot::String& def_id, int64_t mark) const;
     godot::Dictionary mark_requirement(const godot::String& def_id, int64_t mark) const;
+    // Finished gear from its blueprint's quartermaster (docs/CRAFTING.md,
+    // Finished gear), for a character with these professions
+    // (SwbfoClient.get_professions()): {mark, cost (in the blueprint's
+    // currency), fp (whether that's Faction Points), name (at that Mk)};
+    // empty if no quartermaster sells it.
+    godot::Dictionary quartermaster_gear(const godot::String& def_id, const godot::Array& professions) const;
     godot::Dictionary compute_loadout_stats(const godot::String& species, const godot::Dictionary& loadout,
                                               const godot::Array& items) const;
     // What a loadout shows on this species and gender: core resolve_worn_models

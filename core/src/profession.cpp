@@ -636,6 +636,11 @@ bool can_use_mark(const ProfessionBook& book, const ItemDef& def, int mark,
     return clamp_mark(mark) == 0 || level_for_item(book, def, progress) >= mark_level(mark);
 }
 
+int quartermaster_gear_mark(const ProfessionBook& book, const ItemDef& def,
+                            std::span<const ProfessionProgress> progress) {
+    return clamp_mark(level_for_item(book, def, progress) / 10);
+}
+
 int64_t perk_cost(int level) {
     if (level <= 1) return 0;
     if (level <= 25) return 500;

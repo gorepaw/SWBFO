@@ -511,6 +511,40 @@ void test_blueprints() {
     } else {
         CHECK(false);
     }
+    // Finished gear (docs/CRAFTING.md, Finished gear): every weapon, armor
+    // piece and Deflector Shield a blueprint teaches is sold by that
+    // blueprint's quartermaster too; clothing and decor aren't.
+    {
+        int sold_finished = 0;
+        for (const ItemDef& def : catalog.all()) {
+            const bool combat = def.kind == ItemKind::weapon || def.kind == ItemKind::armor ||
+                                def.kind == ItemKind::deflector_shield;
+            if (!def.blueprint_taught || !combat) {
+                CHECK(def.sold_with_blueprint.empty());
+                continue;
+            }
+            const ItemDef* bp = catalog.find(def.sold_with_blueprint);
+            const std::vector<std::string> taught = bp ? blueprint_teaches(*bp) : std::vector<std::string>{};
+            CHECK(bp != nullptr && std::find(taught.begin(), taught.end(), "sch_" + def.id) != taught.end());
+            if (bp != nullptr) {
+                // Dearer at a higher Mk, never free.
+                CHECK(quartermaster_gear_cost(*bp, 0) >= 10 &&
+                      quartermaster_gear_cost(*bp, max_mark) > quartermaster_gear_cost(*bp, 0));
+            }
+            ++sold_finished;
+        }
+        CHECK(sold_finished > 300);
+        // The Mk goes by the buyer's level in the item's profession (Mk V at 50-59).
+        ProfessionBook professions;
+        professions.load(root / "game" / "professions" / "professions.ini");
+        const ItemDef& dh17 = *catalog.find("wp_pistol_dh17");
+        const std::vector<ProfessionProgress> pistoleer{{"pistols", professions.xp_for_level(57)}};
+        CHECK(quartermaster_gear_mark(professions, dh17, pistoleer) == 5);
+        CHECK(quartermaster_gear_mark(professions, dh17, {}) == 0);
+        // Mk X: twice Mk 0's (each rounded to 10).
+        const ItemDef& corsec = *catalog.find("bp_wp_pistol_scout_corsec");
+        CHECK(std::abs(quartermaster_gear_cost(corsec, max_mark) - 2 * quartermaster_gear_cost(corsec, 0)) <= 10);
+    }
     // What no crafter makes stays a gear vendor's (the Katarn: docs/ARMOR.md, Paint).
     const ItemDef* katarn = catalog.find("armor_katarn_chest");
     CHECK(katarn != nullptr && !katarn->blueprint_taught && gear_vendor_sells(*katarn));
@@ -794,6 +828,27 @@ void test_marks_modules_and_dyes() {
         client.buy_item(corsec.id, false);
         run(0.4);
         CHECK(owned(corsec.id).size() == 1 && client.player_status().credits == cr - corsec.cost_credits);
+        // And the finished pistol it teaches, Standard, at the Mk the buyer can
+        // use (no Pistols levels: Mk 0), at the blueprint's standing; not the
+        // Tantel pieces (Honored), nor for Faction Points.
+        {
+            const ItemDef& pistol = *catalog.find("wp_pistol_scout_corsec");
+            CHECK(pistol.sold_with_blueprint == corsec.id);
+            const int mark = quartermaster_gear_mark(professions, pistol, client.professions().professions);
+            CHECK(mark == 0);
+            const int64_t price = quartermaster_gear_cost(corsec, mark);
+            CHECK(price == (corsec.cost_credits / 4 + 5) / 10 * 10);
+            const int64_t cr3 = client.player_status().credits;
+            client.buy_item(pistol.id, true);
+            client.buy_item("armor_tantel_chest", false);
+            run(0.4);
+            CHECK(owned(pistol.id).empty() && owned("armor_tantel_chest").empty());
+            client.buy_item(pistol.id, false);
+            run(0.4);
+            const auto bought = owned(pistol.id);
+            CHECK(bought.size() == 1 && bought[0].grade == ItemGrade::standard && bought[0].mark == mark);
+            CHECK(client.player_status().credits == cr3 - price);
+        }
         // A native's bodysuit is its town's quartermaster's ([offer]): the
         // Jawa at Mos Taike's, for credits; not Coronet's.
         const ItemDef& jawa = *catalog.find("suit_nat_jawa");
@@ -820,11 +875,28 @@ void test_marks_modules_and_dyes() {
         run(0.3);
         const int64_t fp = client.player_status().faction_points;
         CHECK(fp >= 9000);
-        client.buy_item("armor_stormtrooper_chest", true);
         client.buy_item(trooper.id, true);
         run(0.4);
-        CHECK(owned("armor_stormtrooper_chest").empty() && owned(trooper.id).size() == 1);
+        CHECK(owned(trooper.id).size() == 1);
         CHECK(client.player_status().faction_points == fp - trooper.cost_faction_points);
+        // Its pieces finished, Standard, for Faction Points at the set's
+        // standing: a quarter of half the set's blueprint each, at Mk 0.
+        {
+            const ItemDef& chest = *catalog.find("armor_stormtrooper_chest");
+            CHECK(chest.sold_with_blueprint == trooper.id);
+            const int mark = quartermaster_gear_mark(professions, chest, client.professions().professions);
+            const int64_t price = quartermaster_gear_cost(trooper, mark);
+            CHECK(quartermaster_gear_cost(trooper, 0) == (trooper.cost_faction_points / 2 / 4 + 5) / 10 * 10);
+            const int64_t fp1 = client.player_status().faction_points;
+            client.buy_item(chest.id, false);  // (not for credits)
+            run(0.4);
+            CHECK(owned(chest.id).empty());
+            client.buy_item(chest.id, true);
+            run(0.4);
+            const auto bought = owned(chest.id);
+            CHECK(bought.size() == 1 && bought[0].grade == ItemGrade::standard && bought[0].mark == mark);
+            CHECK(client.player_status().faction_points == fp1 - price);
+        }
         // Any war faction's or city's quartermaster takes Faction Points in
         // hundreds, for as much standing (a side's: half that off its enemy's).
         {

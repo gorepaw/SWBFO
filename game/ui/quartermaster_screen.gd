@@ -1,9 +1,14 @@
-# Faction Quartermaster screen in Battlefront II's style: browse the faction's
-# requisitions (its armor, suits, clothing, blueprints and the rest it sells
-# for Faction Points), compare stats with what's equipped via ItemTooltip, and buy.
+# Quartermaster screen in Battlefront II's style, a faction's (its requisitions,
+# for Faction Points) or a town's (or guild's, for credits): its blueprints, the
+# finished gear they teach (Standard, at the buyer's Mk: docs/CRAFTING.md,
+# Finished gear) and its other wares. Category tabs, then filters (gear or
+# blueprints, a weapon's type or an armor's class, hide what's locked, sort),
+# and a search by name. Listed from the lowest standing up by default. Compare
+# stats with what's equipped via ItemTooltip, and buy.
 extends "res://ui/bf2_screen.gd"
 
 const ItemTooltip = preload("res://ui/item_tooltip.gd")
+const ItemGrade = preload("res://ui/item_grade.gd")
 
 signal item_bought(def_id: String, use_fp: bool)
 signal fp_donated(amount: int)  # Faction Points given for standing (ServiceRequest donate_faction_points)
@@ -11,17 +16,9 @@ signal closed
 
 const FP_STEP := 100  # given in hundreds, 100 FP for 100 standing (net::fp_donation_step)
 
+# What a ware is (a blueprint by the item it teaches), named as the
+# inventory's tabs are. Only those a quartermaster stocks are shown.
 const CATEGORIES := [
-	["all", "All"],
-	["full_body", "Bodysuits"],
-	["helmet", "Helmets"],
-	["body", "Armor & Clothing"],
-	["blueprint", "Blueprints"],
-]
-# A city quartermaster's: nearly all its wares are blueprints, so they're
-# filed by what they give you (a blueprint by the item it teaches), named as
-# the inventory's tabs are.
-const TOWN_CATEGORIES := [
 	["all", "All"],
 	["weapon", "Weapons"],
 	["armor", "Armor"],
@@ -37,6 +34,18 @@ const TOWN_CATEGORIES := [
 	["dye", "Dyes"],
 	["misc", "Other"],
 ]
+const TOWN_CATEGORIES := CATEGORIES  # (a city quartermaster's: the same tabs)
+# A tab's second filter: a weapon's type (its profession, item_tooltip.gd's
+# WEAPON_TYPES), an armor's class.
+const SUBFILTERS := {
+	"weapon": [["pistols", "Pistols"], ["carbines", "Carbines"], ["rifles", "Rifles"],
+			["heavy", "Heavy"], ["melee", "Melee"], ["thrown", "Grenades"]],
+	"armor": [["light", "Light"], ["medium", "Medium"], ["heavy", "Heavy"]],
+}
+const WEAPON_SUB := {"Pistols": "pistols", "Carbines": "carbines", "Rifles": "rifles",
+		"Heavy Weapons": "heavy", "Melee": "melee"}
+const FORMS := [["all", "Both"], ["gear", "Gear"], ["blueprint", "Blueprints"]]
+const SORTS := [["standing", "Standing"], ["name", "Name"], ["price", "Price"]]
 
 const REP_THRESHOLDS := [
 	["Hated", -42000],
@@ -50,11 +59,13 @@ const REP_THRESHOLDS := [
 
 var title := "Quartermaster"
 var faction := "neutral"
-# A city quartermaster's town (its id, "anchorhead"; empty: a faction's): it
-# sells that town's blueprints for credits, each at a standing with the town.
+# A city quartermaster's town (its id, "anchorhead"; a guild's, "group:<id>";
+# empty: a faction's): it sells that town's wares for credits, each at a
+# standing with the town.
 var town := ""
 var town_name := ""
 var known: PackedStringArray = []  # schematics learned (a blueprint all known is "Learned")
+var professions: Array = []        # SwbfoClient.get_professions(): the Mk finished gear is sold at
 var faction_points := 0
 var credits := 0
 var gm := false  # a Game Master (docs/GM.md): anything here, for nothing
@@ -66,14 +77,50 @@ var store: Object = null
 var feedback := ""
 
 var _category := "all"
+var _form := "all"       # FORMS
+var _sub := ""           # SUBFILTERS of the tab ("": any)
+var _hide_locked := false
+var _sort := "standing"  # SORTS
 var _scroll := 0
 var _rows_visible := 9
 var _hover_def: Dictionary = {}
 var _mouse_pos := Vector2.ZERO
 var _filtered: Array = []
-var _ware_cats: Dictionary = {}  # ware id -> its TOWN_CATEGORIES id (a catalog scan each)
-var _ware_cats_n := -1           # the catalog size they're for
+var _wares: Array = []           # this quartermaster's (_build_wares), each a catalog entry and its "_" keys
+var _wares_key := ""             # what they were built for
+var _by_id: Dictionary = {}      # catalog id -> entry
+var _by_id_n := -1
 var _donate := FP_STEP           # Faction Points the Give button gives
+var _search_edit: LineEdit       # filters the list by name as it's typed
+
+
+func _init(shared_art: RefCounted = null) -> void:
+	super(shared_art)
+	_search_edit = LineEdit.new()
+	_search_edit.visible = false
+	_search_edit.max_length = 40
+	_search_edit.placeholder_text = "Search by name"
+	_search_edit.clear_button_enabled = true
+	_search_edit.text_changed.connect(func(_t: String) -> void:
+		_scroll = 0
+		queue_redraw())
+	_search_edit.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+			_search_edit.release_focus()  # (Escape: back to the screen; again closes it)
+			_search_edit.accept_event())
+	add_child(_search_edit)
+
+
+# Opened at a quartermaster: its first tab, no filters, the list at the top.
+func reset_view() -> void:
+	_category = "all"
+	_form = "all"
+	_sub = ""
+	_scroll = 0
+	feedback = ""
+	if _search_edit != null:
+		_search_edit.text = ""
+		_search_edit.release_focus()
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -93,7 +140,16 @@ func _gui_input(event: InputEvent) -> void:
 	super._gui_input(event)
 
 
-# What this (faction) quartermaster sells: FP-priced, neutral or its side's.
+func _def(id: String) -> Dictionary:
+	if _by_id_n != catalog.size():
+		_by_id.clear()
+		for d: Dictionary in catalog:
+			_by_id[str(d.get("id", ""))] = d
+		_by_id_n = catalog.size()
+	return _by_id.get(id, {})
+
+
+# What a faction quartermaster sells for Faction Points: neutral or its side's.
 func _on_sale(def: Dictionary) -> bool:
 	if int(def.get("cost_fp", 0)) <= 0:
 		return false
@@ -101,26 +157,165 @@ func _on_sale(def: Dictionary) -> bool:
 	return df == "neutral" or faction == "neutral" or df == faction
 
 
-func _in_category(def: Dictionary, cat: String) -> bool:
-	var slot := str(def.get("slot", ""))
-	match cat:
-		"full_body":
-			return slot == "full_body"
-		"helmet":
-			return slot == "helmet"
-		"body":
-			return not slot in ["full_body", "helmet"] and str(def.get("kind", "")) in ["armor", "clothing"]
-		"blueprint":
-			return str(def.get("teaches", "")) != ""
-	return true
+# The blueprint whose quartermaster sells this finished ({}: none).
+func _gear_blueprint(def: Dictionary) -> Dictionary:
+	var bp_id := str(def.get("sold_with_blueprint", ""))
+	return {} if bp_id == "" else _def(bp_id)
 
 
-# CATEGORIES with at least one item on sale (All always).
-func _stocked_categories() -> Array:
+# Whether this quartermaster sells finished gear its blueprint `bp` teaches.
+func _sells_gear_of(bp: Dictionary) -> bool:
+	if bp.is_empty():
+		return false
+	if town != "":
+		return str(bp.get("town", "")) == town
+	var bf := str(bp.get("faction", "neutral"))
+	return str(bp.get("town", "")) == "" and bf != "neutral" and (faction == "neutral" or bf == faction)
+
+
+# What this city quartermaster sells: its town's blueprints and other wares,
+# the Sabacc cards and the like it offers (at the offer's standing and price),
+# and the finished gear its blueprints teach.
+func _town_wares() -> Array:
 	var out: Array = []
+	for def: Dictionary in catalog:
+		if str(def.get("town", "")) == town:
+			out.append(def)
+			continue
+		if _sells_gear_of(_gear_blueprint(def)):
+			out.append(def)
+			continue
+		for offer: Dictionary in def.get("offers", []):
+			if str(offer.get("town", "")) == town:
+				var sold := def.duplicate()
+				sold.merge(offer, true)
+				out.append(sold)
+				break
+	return out
+
+
+# A faction quartermaster's: what it sells for Faction Points, and the
+# finished gear of its blueprints.
+func _faction_wares() -> Array:
+	var out: Array = []
+	for def: Dictionary in catalog:
+		if _on_sale(def) or _sells_gear_of(_gear_blueprint(def)):
+			out.append(def)
+	return out
+
+
+# This quartermaster's wares, each with what the list needs: _cat (its
+# CATEGORIES id), _sub (its SUBFILTERS id), _form (gear, blueprint, other),
+# _rep and _rank (the standing it needs), _cost and _fp (its price), _mark and
+# _name (finished gear's, at the buyer's Mk), _group (a blueprint and the gear
+# it teaches sort together). Rebuilt when the quartermaster, the catalog or
+# the professions (so the Mk) change.
+func _build_wares() -> void:
+	var key := "%s|%s|%d|%s" % [town, faction, catalog.size(), str(professions)]
+	if key == _wares_key:
+		return
+	_wares_key = key
+	_wares.clear()
+	for def: Dictionary in (_town_wares() if town != "" else _faction_wares()):
+		var w := def.duplicate()
+		var teaches := str(def.get("teaches", "")).split(",", false)
+		var bp := _gear_blueprint(def)
+		var gear := _sells_gear_of(bp)
+		var shown := def  # (a blueprint's: the item it teaches)
+		if teaches.size() > 0 and not teaches[0].begins_with("dye:"):
+			shown = _taught_def(teaches)
+		w["_cat"] = _ware_category_of(def)
+		w["_sub"] = _subfilter_of(shown)
+		w["_form"] = "gear" if gear else "blueprint" if teaches.size() > 0 else "other"
+		w["_name"] = str(def.get("name", def.get("id", "")))
+		w["_mark"] = 0
+		if gear:
+			w["_rep"] = int(bp.get("required_rep", 0))
+			w["_rank"] = str(bp.get("required_rank", "Neutral"))
+			var offer: Dictionary = store.quartermaster_gear(str(def["id"]), professions) \
+					if store != null and store.has_method("quartermaster_gear") else {}
+			w["_mark"] = int(offer.get("mark", 0))
+			w["_cost"] = int(offer.get("cost", 0))
+			w["_fp"] = bool(offer.get("fp", town == ""))
+			w["_name"] = str(offer.get("name", w["_name"]))
+			w["_group"] = str(bp.get("name", "")).trim_prefix("Blueprint: ")
+		else:
+			w["_rep"] = int(def.get("required_rep", 0))
+			w["_rank"] = str(def.get("required_rank", "Neutral"))
+			w["_fp"] = town == ""
+			w["_cost"] = int(def.get("cost_fp", 0)) if town == "" else int(def.get("cost_credits", 0))
+			w["_group"] = str(w["_name"]).trim_prefix("Blueprint: ")
+		_wares.append(w)
+
+
+# A city ware's CATEGORIES id (kept for the tests' name): a blueprint's is
+# the item it teaches'.
+func _ware_category(def: Dictionary) -> String:
+	return _ware_category_of(def)
+
+
+func _ware_category_of(def: Dictionary) -> String:
+	if str(def.get("teaches", "")).begins_with("dye:"):
+		return "dye"  # a Dye Formula (docs/CRAFTING.md, Dyes)
+	var teaches := str(def.get("teaches", "")).split(",", false)
+	var kind := str((_taught_def(teaches) if teaches.size() > 0 else def).get("kind", ""))
+	if kind == "ship_chassis" or kind == "ship_part":
+		return "ship"
 	for cat: Array in CATEGORIES:
-		if cat[0] == "all" or catalog.any(func(d: Dictionary) -> bool: return _on_sale(d) and _in_category(d, cat[0])):
-			out.append(cat)
+		if cat[0] == kind and kind != "all":
+			return kind
+	return "misc"
+
+
+# An item's SUBFILTERS id: a weapon's type, an armor's class ("" for none).
+func _subfilter_of(def: Dictionary) -> String:
+	match str(def.get("kind", "")):
+		"weapon":
+			var pair: Array = ItemTooltip.WEAPON_TYPES.get(str(def.get("archetype", "")), ["", ""])
+			return WEAPON_SUB.get(str(pair[1]), "thrown")
+		"armor":
+			return str(def.get("armor_class", ""))
+	return ""
+
+
+# The wares the tabs, filters and search leave, sorted: by standing (the
+# default; then by kind, a blueprint just ahead of the gear it teaches), by
+# name or by price.
+func _filter_wares(cur_rep: int) -> Array:
+	var needle := _search_edit.text.strip_edges().to_lower() if _search_edit != null else ""
+	var out: Array = []
+	for w: Dictionary in _wares:
+		if _category != "all" and w["_cat"] != _category:
+			continue
+		if _form != "all" and w["_form"] != _form and not (_form == "gear" and w["_form"] == "other"):
+			continue
+		if _sub != "" and w["_sub"] != _sub:
+			continue
+		if _hide_locked and not gm and cur_rep < int(w["_rep"]):
+			continue
+		if needle != "" and not str(w["_name"]).to_lower().contains(needle):
+			continue
+		out.append(w)
+	var cat_index := {}
+	for i in CATEGORIES.size():
+		cat_index[CATEGORIES[i][0]] = i
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		match _sort:
+			"name":
+				if a["_name"] != b["_name"]:
+					return str(a["_name"]).naturalnocasecmp_to(str(b["_name"])) < 0
+			"price":
+				if a["_cost"] != b["_cost"]:
+					return int(a["_cost"]) < int(b["_cost"])
+		if a["_rep"] != b["_rep"]:
+			return int(a["_rep"]) < int(b["_rep"])
+		if a["_cat"] != b["_cat"]:
+			return int(cat_index.get(a["_cat"], 99)) < int(cat_index.get(b["_cat"], 99))
+		if a["_group"] != b["_group"]:
+			return str(a["_group"]).naturalnocasecmp_to(str(b["_group"])) < 0
+		if a["_form"] != b["_form"]:
+			return a["_form"] == "blueprint"
+		return str(a["_name"]).naturalnocasecmp_to(str(b["_name"])) < 0)
 	return out
 
 
@@ -140,220 +335,194 @@ func _rep_info(fac: String) -> Dictionary:
 
 func _paint() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.55))
-	var box := centered(780, 515, Vector2(0, 10))
+	var box := centered(780, 540, Vector2(0, 22))
 	text("gamefont_large", title, Vector2(size.x * 0.5, box.position.y - 42 * u), "Center", ACCENT)
 	frame(box)
-
+	_build_wares()
+	var x := box.position.x + 18 * u
+	var y := box.position.y + 14 * u
+	var rinfo: Dictionary
 	if town != "":
-		_paint_town(box)
-		return
-	_rows_visible = 9
-	var x := box.position.x + 18 * u
-	var y := box.position.y + 14 * u
-	var rinfo := _rep_info(faction)
-	text("gamefont_medium", "Faction: %s   [%s: %d]" % [faction.capitalize(), rinfo["tier"], int(rinfo["val"])],
-			Vector2(x, y), "Left", TEXT)
-	if faction == "neutral":
-		text("gamefont_medium", "%d FP   |   Requisitions" % faction_points,
-				Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
+		rinfo = _rep_info(town if town.begins_with("group:") else "town:" + town)  # (a guild faction's: its key)
+		text("gamefont_medium", "%s   [%s: %d]" % [town_name, rinfo["tier"], int(rinfo["val"])], Vector2(x, y), "Left", TEXT)
+		text("gamefont_medium", "%d Cr   |   %d FP" % [credits, faction_points],
+				Vector2(_paint_donate(box.end.x - 18 * u, y) - 10 * u, y), "Right", ACCENT)
 	else:
-		text("gamefont_medium", "%d FP" % faction_points, Vector2(_paint_donate(box.end.x - 18 * u, y) - 10 * u, y),
-				"Right", ACCENT)
-	y += 24 * u
-	var rep_bar := Rect2(x, y, box.size.x - 36 * u, 6 * u)
-	draw_rect(rep_bar, Color(0.08, 0.1, 0.14, 0.9))
-	draw_rect(Rect2(rep_bar.position, Vector2(rep_bar.size.x * float(rinfo["frac"]), rep_bar.size.y)), Color(0.35, 0.78, 0.98, 0.9))
-	y += 14 * u
-	var cx := x
-	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
-	# Only categories with something on sale (stock changes never leave an
-	# empty heading); a chosen category that emptied falls back to All.
-	var shown_cats := _stocked_categories()
-	if not shown_cats.any(func(c: Array) -> bool: return c[0] == _category):
-		_category = "all"
-	for cat: Array in shown_cats:
-		var bw := 142.0 * u if cat[0] == "body" else 112.0 * u
-		# As many to a row as fit before Close; the rest on the next.
-		if cx + bw > box.end.x - 118 * u and cx > x:
-			cx = x
-			y += 34 * u
-		button(Rect2(cx, y, bw, 28 * u), cat[1], "cat:" + cat[0], _category == cat[0])
-		cx += bw + 8 * u
-
-	y += 40 * u
-	_filtered.clear()
-	var owned_counts := {}
-	for inst: Dictionary in inventory:
-		var did := str(inst.get("def_id", ""))
-		owned_counts[did] = int(owned_counts.get(did, 0)) + 1
-
-	for def: Dictionary in catalog:
-		if _on_sale(def) and _in_category(def, _category):
-			_filtered.append(def)
-
-	_scroll = clampi(_scroll, 0, maxi(0, _filtered.size() - _rows_visible))
-	_hover_def = {}
-	var hover_name := ""
-
-	var list_w := box.size.x - 36 * u
-	var row_h := 36.0 * u
-	var cur_rep := int(rinfo["val"])
-	for row_i in _rows_visible:
-		var idx := _scroll + row_i
-		if idx >= _filtered.size():
-			break
-		var def: Dictionary = _filtered[idx]
-		var ry := y + row_i * (row_h + 4 * u)
-		var row_rect := Rect2(x, ry, list_w, row_h)
-		var hovered := row_rect.has_point(_mouse_pos)
-		var teaches := str(def.get("teaches", "")).split(",", false)
-		if hovered:
-			_hover_def = def
-			hover_name = str(def.get("name", ""))
-			if teaches.size() > 0 and not teaches[0].begins_with("dye:"):  # a blueprint: what it makes (a set's first piece)
-				_hover_def = _taught_def(teaches)
-		frame(row_rect, "border_3_pieces", Color(0.75, 0.88, 1.0) if hovered else Color(0.85, 0.85, 0.9))
-		var did := str(def.get("id", ""))
-		var owned_n := int(owned_counts.get(did, 0))
-		var name_str := str(def.get("name", did))
-		var learned := _learned(teaches)
-		if teaches.size() > 1:
-			name_str += " (%d pieces)" % teaches.size()
-		if learned:
-			name_str += "  [Learned]"
-		elif owned_n > 0:
-			name_str += "  [Owned x%d]" % owned_n
-		text("gamefont_small", name_str, Vector2(x + 12 * u, ry + 8 * u), "Left", ACCENT if owned_n > 0 or learned else TEXT)
-		var req_rank := str(def.get("required_rank", "Neutral"))
-		var req_rep := int(def.get("required_rep", 0))
-		var rank_ok := cur_rep >= req_rep
-		var slot_label := ("Dye Formula" if teaches[0].begins_with("dye:") else "Blueprint") if teaches.size() > 0 \
-				else ItemTooltip.slot_label(str(def.get("slot", "")))
-		text("gamefont_tiny", "%s  |  Req: %s" % [slot_label, req_rank],
-				Vector2(x + 370 * u, ry + 11 * u), "Left", DIM if rank_ok else Color(1.0, 0.45, 0.35))
-
-		var cost_fp := int(def.get("cost_fp", 0))
-		var can_fp := gm or (rank_ok and faction_points >= cost_fp)
-		var btn_label := "Take (GM)" if gm else ("Buy %d FP" % cost_fp) if rank_ok else ("Need %s" % req_rank)
-		button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u),
-				btn_label, "buy_fp:" + did, false, false, can_fp)
-
-	scrollbar(Rect2(x + list_w + 5 * u, y, 8 * u, _rows_visible * (row_h + 4 * u) - 4 * u), "_scroll",
-			_rows_visible, _filtered.size())
-	if _filtered.size() > _rows_visible:
-		text("gamefont_tiny", "Scroll mouse wheel (%d-%d of %d)" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
-				Vector2(box.get_center().x, box.end.y - 26 * u), "Center", DIM)
-	if feedback != "":
-		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 46 * u), "Center", ACCENT, box.size.x - 24 * u)
-
-	if not _hover_def.is_empty():
-		var eq := _find_equipped(_hover_def)
-		var lines := ItemTooltip.build_lines(_hover_def, {}, store, eq.get("def", {}), eq.get("inst", {}))
-		ItemTooltip.draw(self, _mouse_pos, hover_name, lines)
-
-
-# A city quartermaster: the town's blueprints, lowest standing first, with the
-# player's standing with the town (earned by its quests and missions).
-func _paint_town(box: Rect2) -> void:
-	var x := box.position.x + 18 * u
-	var y := box.position.y + 14 * u
-	var rinfo := _rep_info(town if town.begins_with("group:") else "town:" + town)  # (a guild faction's: its key)
-	text("gamefont_medium", "%s   [%s: %d]" % [town_name, rinfo["tier"], int(rinfo["val"])],
-			Vector2(x, y), "Left", TEXT)
-	text("gamefont_medium", "%d Cr   |   %d FP" % [credits, faction_points],
-			Vector2(_paint_donate(box.end.x - 18 * u, y) - 10 * u, y), "Right", ACCENT)
+		rinfo = _rep_info(faction)
+		text("gamefont_medium", "Faction: %s   [%s: %d]" % [faction.capitalize(), rinfo["tier"], int(rinfo["val"])],
+				Vector2(x, y), "Left", TEXT)
+		if faction == "neutral":
+			text("gamefont_medium", "%d FP   |   Requisitions" % faction_points,
+					Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
+		else:
+			text("gamefont_medium", "%d FP" % faction_points, Vector2(_paint_donate(box.end.x - 18 * u, y) - 10 * u, y),
+					"Right", ACCENT)
 	y += 24 * u
 	var rep_bar := Rect2(x, y, box.size.x - 36 * u, 6 * u)
 	draw_rect(rep_bar, Color(0.08, 0.1, 0.14, 0.9))
 	draw_rect(Rect2(rep_bar.position, Vector2(rep_bar.size.x * float(rinfo["frac"]), rep_bar.size.y)), Color(0.35, 0.78, 0.98, 0.9))
 	y += 10 * u
-	text("gamefont_tiny", "Next: %s at %d.  The town's quests and mission terminals raise your standing, as do Faction Points given here." % [
-			rinfo["next_name"], int(rinfo["next_v"])], Vector2(x, y), "Left", DIM)
+	var earn := "The town's quests and mission terminals raise your standing, as do Faction Points given here." \
+			if town != "" else "Battles and missions for your side raise your standing."
+	text("gamefont_tiny", "Next: %s at %d.  %s  Gear is Standard, at the Mk your level allows." % [
+			rinfo["next_name"], int(rinfo["next_v"]), earn], Vector2(x, y), "Left", DIM)
 	y += 16 * u
 	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
-	var wares := _town_wares()
-	# Only categories this town stocks; a chosen one it doesn't falls back to All.
+
+	# Tabs: only categories this quartermaster stocks; a chosen one it doesn't
+	# falls back to All.
 	var shown_cats: Array = []
-	for cat: Array in TOWN_CATEGORIES:
-		if cat[0] == "all" or wares.any(func(d: Dictionary) -> bool: return _ware_category(d) == cat[0]):
+	for cat: Array in CATEGORIES:
+		if cat[0] == "all" or _wares.any(func(w: Dictionary) -> bool: return w["_cat"] == cat[0]):
 			shown_cats.append(cat)
 	if not shown_cats.any(func(c: Array) -> bool: return c[0] == _category):
 		_category = "all"
 	var cx := x
-	var rows := 1
 	for cat: Array in shown_cats:
 		var bw := 96.0 * u if cat[0] != "instrument" else 112.0 * u
 		# As many to a row as fit before Close; the rest on the next.
 		if cx + bw > box.end.x - 118 * u and cx > x:
 			cx = x
-			y += 34 * u
-			rows += 1
+			y += 32 * u
 		button(Rect2(cx, y, bw, 28 * u), cat[1], "cat:" + cat[0], _category == cat[0])
 		cx += bw + 8 * u
-	y += 40 * u
-	_rows_visible = 10 - rows  # (each further row of tabs: one list row fewer)
+	y += 34 * u
 
-	_filtered.clear()
-	for def: Dictionary in wares:
-		if _category == "all" or _ware_category(def) == _category:
-			_filtered.append(def)
-	_filtered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return int(a.get("required_rep", 0)) < int(b.get("required_rep", 0)))
+	# Filters: gear or blueprints (where the tab has both), and the tab's own
+	# (a weapon's type, an armor's class: those stocked); a row only if any.
+	var in_tab := _wares.filter(func(w: Dictionary) -> bool: return _category == "all" or w["_cat"] == _category)
+	cx = x
+	var fh := 24.0 * u
+	var has_gear := in_tab.any(func(w: Dictionary) -> bool: return w["_form"] != "blueprint")
+	var has_bp := in_tab.any(func(w: Dictionary) -> bool: return w["_form"] == "blueprint")
+	if not (has_gear and has_bp):
+		_form = "all"
+	else:
+		for f: Array in FORMS:
+			var bw := (96.0 if f[0] == "blueprint" else 64.0) * u
+			button(Rect2(cx, y, bw, fh), f[1], "form:" + f[0], _form == f[0])
+			cx += bw + 4 * u
+		cx += 14 * u
+	var subs: Array = []
+	for s: Array in SUBFILTERS.get(_category, []):
+		if in_tab.any(func(w: Dictionary) -> bool: return w["_sub"] == s[0]):
+			subs.append(s)
+	if not subs.any(func(s: Array) -> bool: return s[0] == _sub):
+		_sub = ""
+	if subs.size() > 1:
+		for s: Array in subs:
+			var bw := 72.0 * u
+			button(Rect2(cx, y, bw, fh), s[1], "sub:" + s[0], _sub == s[0])
+			cx += bw + 4 * u
+	if cx > x:
+		y += fh + 6 * u
+	# Then the search, how many it leaves, Hide Locked and the sorts.
+	var rx := box.end.x - 18 * u
+	for s_i in range(SORTS.size() - 1, -1, -1):
+		var s: Array = SORTS[s_i]
+		var bw := 104.0 * u if s[0] == "standing" else 64.0 * u
+		rx -= bw
+		button(Rect2(rx, y, bw, fh), "Sort: " + s[1] if s[0] == "standing" else s[1], "sort:" + s[0], _sort == s[0])
+		rx -= 4 * u
+	var hl_w := 108.0 * u
+	rx -= hl_w + 8 * u
+	button(Rect2(rx, y, hl_w, fh), "Hide Locked", "locked", _hide_locked)
+	_search_edit.visible = true
+	_search_edit.position = Vector2(x, y)
+	_search_edit.size = Vector2(280 * u, 24 * u)
+	var search_font: Font = art.godot_font("gamefont_small") if art != null else null
+	if search_font != null:
+		if not _search_edit.has_theme_font_override("font"):
+			_search_edit.add_theme_font_override("font", search_font)
+		_search_edit.add_theme_font_size_override("font_size", roundi(art.line_height("gamefont_small", u)))
+	else:
+		_search_edit.add_theme_font_size_override("font_size", roundi(13 * u))
+	var cur_rep := int(rinfo["val"])
+	_filtered = _filter_wares(cur_rep)
+	text("gamefont_tiny", "%d of %d" % [_filtered.size(), _wares.size()], Vector2(x + 290 * u, y + 6 * u), "Left", DIM)
+	y += 30 * u
+
+	var row_h := 36.0 * u
+	_rows_visible = maxi(3, int((box.end.y - 50 * u - y) / (row_h + 4 * u)))
 	var owned_counts := {}
 	for inst: Dictionary in inventory:
 		var did := str(inst.get("def_id", ""))
 		owned_counts[did] = int(owned_counts.get(did, 0)) + 1
 	_scroll = clampi(_scroll, 0, maxi(0, _filtered.size() - _rows_visible))
 	_hover_def = {}
+	var hover_inst := {}
 	var hover_name := ""
 	var list_w := box.size.x - 36 * u
-	var row_h := 36.0 * u
-	var cur_rep := int(rinfo["val"])
 	for row_i in _rows_visible:
 		var idx := _scroll + row_i
 		if idx >= _filtered.size():
 			break
-		var def: Dictionary = _filtered[idx]
+		var w: Dictionary = _filtered[idx]
 		var ry := y + row_i * (row_h + 4 * u)
 		var row_rect := Rect2(x, ry, list_w, row_h)
-		var did := str(def.get("id", ""))
-		var teaches := str(def.get("teaches", "")).split(",", false)
-		var learned := _learned(teaches)
+		var did := str(w.get("id", ""))
+		var teaches := str(w.get("teaches", "")).split(",", false)
+		var gear: bool = w["_form"] == "gear"
 		var hovered := row_rect.has_point(_mouse_pos)
-		if hovered and teaches.size() > 0:
-			# What it teaches (a set's first piece), compared with what's worn.
-			_hover_def = _taught_def(teaches)
-			hover_name = str(def.get("name", did))
+		if hovered:
+			hover_name = str(w["_name"])
+			_hover_def = w
+			if gear:
+				hover_inst = {"grade": 1, "mark": int(w["_mark"])}  # (Standard, at its Mk)
+			elif teaches.size() > 0 and not teaches[0].begins_with("dye:"):
+				_hover_def = _taught_def(teaches)  # what it makes (a set's first piece)
 		frame(row_rect, "border_3_pieces", Color(0.75, 0.88, 1.0) if hovered else Color(0.85, 0.85, 0.9))
-		var name_str := str(def.get("name", did))  # ("Blueprint: Ubese Armor")
+		var owned_n := int(owned_counts.get(did, 0))
+		var learned := _learned(teaches)
+		var name_str := str(w["_name"])
 		if teaches.size() > 1:
 			name_str += " (%d pieces)" % teaches.size()
 		if learned:
 			name_str += "  [Learned]"
-		elif int(owned_counts.get(did, 0)) > 0:
-			name_str += "  [Owned]"
-		text("gamefont_small", name_str, Vector2(x + 12 * u, ry + 8 * u), "Left", ACCENT if learned else TEXT)
-		var req_rank := str(def.get("required_rank", "Neutral"))
-		var rank_ok := cur_rep >= int(def.get("required_rep", 0))
-		text("gamefont_tiny", "Req: %s" % req_rank, Vector2(x + 400 * u, ry + 11 * u), "Left",
+		elif owned_n > 0:
+			name_str += "  [Owned x%d]" % owned_n if owned_n > 1 else "  [Owned]"
+		var name_color := ACCENT if learned or owned_n > 0 else TEXT
+		if gear:
+			name_color = ItemGrade.color_of(1)  # Standard
+		text("gamefont_small", fit_text("gamefont_small", name_str, 340 * u), Vector2(x + 12 * u, ry + 8 * u),
+				"Left", name_color)
+		var rank_ok := cur_rep >= int(w["_rep"])
+		var kind_label := _kind_label(w, teaches)
+		text("gamefont_tiny", "%s  |  Req: %s" % [kind_label, w["_rank"]], Vector2(x + 360 * u, ry + 11 * u), "Left",
 				DIM if rank_ok else Color(1.0, 0.45, 0.35))
-		var cost := int(def.get("cost_credits", 0))
-		var btn_label := "Take (GM)" if gm else ("Buy %d Cr" % cost) if rank_ok else ("Need %s" % req_rank)
-		button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u),
-				btn_label, "buy_cr:" + did, false, false, gm or (rank_ok and credits >= cost))
+		var cost := int(w["_cost"])
+		var fp: bool = w["_fp"]
+		var can := gm or (rank_ok and (faction_points if fp else credits) >= cost)
+		var btn_label := "Take (GM)" if gm else ("Buy %d %s" % [cost, "FP" if fp else "Cr"]) if rank_ok \
+				else ("Need %s" % w["_rank"])
+		button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u), btn_label,
+				("buy_fp:" if fp else "buy_cr:") + did, false, false, can)
 	if _filtered.is_empty():
-		text("gamefont_small", "Nothing to sell yet.", Vector2(box.get_center().x, y + 20 * u), "Center", DIM)
+		text("gamefont_small", "Nothing to sell yet." if _wares.is_empty() else "Nothing matches.",
+				Vector2(box.get_center().x, y + 20 * u), "Center", DIM)
 	scrollbar(Rect2(x + list_w + 5 * u, y, 8 * u, _rows_visible * (row_h + 4 * u) - 4 * u), "_scroll",
 			_rows_visible, _filtered.size())
 	if _filtered.size() > _rows_visible:
 		text("gamefont_tiny", "Scroll mouse wheel (%d-%d of %d)" % [_scroll + 1, mini(_scroll + _rows_visible, _filtered.size()), _filtered.size()],
-				Vector2(box.get_center().x, box.end.y - 26 * u), "Center", DIM)
+				Vector2(box.get_center().x, box.end.y - 22 * u), "Center", DIM)
 	if feedback != "":
-		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 46 * u), "Center", ACCENT, box.size.x - 24 * u)
+		feedback_text("gamefont_small", feedback, Vector2(box.get_center().x, box.end.y - 40 * u), "Center", ACCENT, box.size.x - 24 * u)
 	if not _hover_def.is_empty():
 		var eq := _find_equipped(_hover_def)
-		var lines := ItemTooltip.build_lines(_hover_def, {}, store, eq.get("def", {}), eq.get("inst", {}))
+		var lines := ItemTooltip.build_lines(_hover_def, hover_inst, store, eq.get("def", {}), eq.get("inst", {}))
 		ItemTooltip.draw(self, _mouse_pos, hover_name, lines)
+
+
+# A row's kind: "Blueprint", "Dye Formula", a weapon's type ("Sniper Rifle
+# (Rifles)"), else its slot's name.
+func _kind_label(w: Dictionary, teaches: PackedStringArray) -> String:
+	if teaches.size() > 0:
+		return "Dye Formula" if teaches[0].begins_with("dye:") else "Blueprint"
+	if str(w.get("kind", "")) == "weapon":
+		var label := ItemTooltip.weapon_type_label(str(w.get("archetype", "")))
+		if label != "":
+			return label
+	return ItemTooltip.slot_label(str(w.get("slot", "")))
 
 
 # The header's Faction Points giver, right-aligned at `right`: - (fewer), Give,
@@ -372,47 +541,6 @@ func _paint_donate(right: float, y: float) -> float:
 	return x
 
 
-# What this city quartermaster sells: its town's blueprints and other wares,
-# and the Sabacc cards it offers (at the offer's standing and price).
-func _town_wares() -> Array:
-	var out: Array = []
-	for def: Dictionary in catalog:
-		if str(def.get("town", "")) == town:
-			out.append(def)
-			continue
-		for offer: Dictionary in def.get("offers", []):
-			if str(offer.get("town", "")) == town:
-				var sold := def.duplicate()
-				sold.merge(offer, true)
-				out.append(sold)
-				break
-	return out
-
-
-# A city ware's TOWN_CATEGORIES id: a blueprint's is the item it teaches'.
-func _ware_category(def: Dictionary) -> String:
-	if _ware_cats_n != catalog.size():
-		_ware_cats.clear()
-		_ware_cats_n = catalog.size()
-	var did := str(def.get("id", ""))
-	if not _ware_cats.has(did):
-		_ware_cats[did] = _ware_category_of(def)
-	return _ware_cats[did]
-
-
-func _ware_category_of(def: Dictionary) -> String:
-	if str(def.get("teaches", "")).begins_with("dye:"):
-		return "dye"  # a Dye Formula (docs/CRAFTING.md, Dyes)
-	var teaches := str(def.get("teaches", "")).split(",", false)
-	var kind := str((_taught_def(teaches) if teaches.size() > 0 else def).get("kind", ""))
-	if kind == "ship_chassis" or kind == "ship_part":
-		return "ship"
-	for cat: Array in TOWN_CATEGORIES:
-		if cat[0] == kind and kind != "all":
-			return kind
-	return "misc"
-
-
 # Whether every schematic a blueprint teaches is known (false: not a blueprint).
 func _learned(teaches: PackedStringArray) -> bool:
 	if teaches.is_empty():
@@ -425,11 +553,7 @@ func _learned(teaches: PackedStringArray) -> bool:
 
 # What a blueprint makes (a set's first piece), to compare with what's worn.
 func _taught_def(teaches: PackedStringArray) -> Dictionary:
-	var out_id := teaches[0].strip_edges().trim_prefix("sch_")
-	for cd: Dictionary in catalog:
-		if str(cd.get("id", "")) == out_id:
-			return cd
-	return {}
+	return _def(teaches[0].strip_edges().trim_prefix("sch_"))
 
 
 func _find_equipped(def: Dictionary) -> Dictionary:
@@ -448,20 +572,33 @@ func _find_equipped(def: Dictionary) -> Dictionary:
 		return {}
 	for inst: Dictionary in inventory:
 		if int(inst.get("id", 0)) == target_id:
-			var did := str(inst.get("def_id", ""))
-			for cd: Dictionary in catalog:
-				if str(cd.get("id", "")) == did:
-					return {"def": cd, "inst": inst}
+			var cd := _def(str(inst.get("def_id", "")))
+			if not cd.is_empty():
+				return {"def": cd, "inst": inst}
 	return {}
 
 
 func _on_click(id: String, _at: Vector2) -> void:
 	if id.begins_with("cat:"):
 		_category = id.substr(4)
+		_sub = ""
+		_scroll = 0
+	elif id.begins_with("form:"):
+		_form = id.substr(5)
+		_scroll = 0
+	elif id.begins_with("sub:"):
+		var s := id.substr(4)
+		_sub = "" if _sub == s else s  # (again: any)
+		_scroll = 0
+	elif id.begins_with("sort:"):
+		_sort = id.substr(5)
+		_scroll = 0
+	elif id == "locked":
+		_hide_locked = not _hide_locked
 		_scroll = 0
 	elif id.begins_with("buy_fp:"):
 		item_bought.emit(id.substr(7), true)
-	elif id.begins_with("buy_cr:"):  # a city quartermaster's blueprint
+	elif id.begins_with("buy_cr:"):  # a city quartermaster's
 		item_bought.emit(id.substr(7), false)
 	elif id == "fp_more" or id == "fp_less":
 		var step := FP_STEP * (10 if Input.is_key_pressed(KEY_SHIFT) else 1)

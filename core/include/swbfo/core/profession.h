@@ -219,6 +219,11 @@ int level_for_item(const ProfessionBook& book, const ItemDef& def, std::span<con
 // Whether a character may equip an item at this mark (mark_level).
 bool can_use_mark(const ProfessionBook& book, const ItemDef& def, int mark,
                   std::span<const ProfessionProgress> progress);
+// The Mk a quartermaster sells finished gear at to a character
+// (docs/CRAFTING.md, Finished gear): the highest they can use, by
+// level_for_item (Mk V from level 50 to 59), as loot drops.
+int quartermaster_gear_mark(const ProfessionBook& book, const ItemDef& def,
+                            std::span<const ProfessionProgress> progress);
 
 // A quest this many levels below a character's combat level isn't worth
 // their while: its giver is shown grey.

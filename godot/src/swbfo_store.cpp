@@ -187,6 +187,8 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["teaches"] = godot::String::utf8(d.teaches.c_str());
     out["town"] = godot::String::utf8(d.town.c_str());  // a city quartermaster's blueprint: its town's id
     out["basic"] = d.basic;
+    // Finished gear its blueprint's quartermaster sells too (docs/CRAFTING.md): that blueprint's id.
+    out["sold_with_blueprint"] = godot::String::utf8(d.sold_with_blueprint.c_str());
     if (!d.dye_variables.empty()) {
         // Dyes (docs/CRAFTING.md): which dye color each of its palettes'
         // entries is ({variable: [color ids]}), for the Dye tab's locks.
@@ -880,6 +882,30 @@ godot::Dictionary SwbfoCharacterStore::mark_requirement(const godot::String& def
     return out;
 }
 
+godot::Dictionary SwbfoCharacterStore::quartermaster_gear(const godot::String& def_id,
+                                                        const godot::Array& professions) const {
+    godot::Dictionary out;
+    const core::ItemDef* def = catalog_.find(to_std(def_id));
+    const core::ItemDef* bp = def != nullptr && !def->sold_with_blueprint.empty()
+                                  ? catalog_.find(def->sold_with_blueprint)
+                                  : nullptr;
+    if (bp == nullptr) return out;
+    std::vector<core::ProfessionProgress> progress;
+    for (int64_t i = 0; i < professions.size(); ++i) {
+        const godot::Dictionary p = professions[i];
+        core::ProfessionProgress entry;
+        entry.id = to_std(godot::String(p.get("id", "")));
+        entry.xp = int64_t(p.get("xp", 0));
+        progress.push_back(std::move(entry));
+    }
+    const int mark = core::quartermaster_gear_mark(professions_, *def, progress);
+    out["mark"] = int64_t(mark);
+    out["cost"] = core::quartermaster_gear_cost(*bp, mark);
+    out["fp"] = bp->faction != "neutral";
+    out["name"] = godot::String::utf8(core::item_display_name(*def, mark).c_str());
+    return out;
+}
+
 godot::Dictionary SwbfoCharacterStore::resolve_item_stats(const godot::String& def_id, int64_t grade, int64_t mark,
                                                         const godot::String& color_json) const {
     godot::Dictionary out;
@@ -1203,6 +1229,8 @@ void SwbfoCharacterStore::_bind_methods() {
     ClassDB::bind_method(D_METHOD("item_display_name", "def_id", "mark"), &SwbfoCharacterStore::item_display_name,
                          DEFVAL(0));
     ClassDB::bind_method(D_METHOD("mark_requirement", "def_id", "mark"), &SwbfoCharacterStore::mark_requirement);
+    ClassDB::bind_method(D_METHOD("quartermaster_gear", "def_id", "professions"),
+                         &SwbfoCharacterStore::quartermaster_gear);
     ClassDB::bind_method(D_METHOD("compute_loadout_stats", "species", "loadout", "items"),
                          &SwbfoCharacterStore::compute_loadout_stats);
     ClassDB::bind_method(D_METHOD("ship_loadout_stats", "loadout", "items"), &SwbfoCharacterStore::ship_loadout_stats);
