@@ -2230,11 +2230,28 @@ std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoado
     };
     const auto gear = layer(cl.gear_ids, false);
     const auto look = layer(cl.appearance_ids, true);
+    // A worn thing's paint: its own scheme, else its neutral one, then its
+    // dye (its values after the paint's: they win). A query string.
+    const auto paint_of = [](const Worn& worn) {
+        const ItemDef* def = worn.def;
+        std::string paint;
+        if (const auto own = def->paints.find(item_paint(*worn.inst)); own != def->paints.end()) {
+            paint = own->second;
+        } else if (const auto neutral = def->paints.find("neutral"); neutral != def->paints.end()) {
+            paint = neutral->second;
+        }
+        if (const std::string dye = item_json_field(worn.inst->color_json, "dye"); !dye.empty()) {
+            paint += (paint.empty() ? "" : "&") + dye;
+        }
+        return paint;
+    };
 
-    // A bodysuit shows in place of everything.
+    // A bodysuit shows in place of everything, in its paint (a Galaxies
+    // body's scheme: "override:<path>?index_texture_1=3&...").
     if (const auto it = look.find(std::string(full_body_slot));
         it != look.end() && !it->second.def->model_path.empty()) {
-        return "override:" + substitute_gender(it->second.def->model_path, gender);
+        const std::string paint = paint_of(it->second);
+        return "override:" + substitute_gender(it->second.def->model_path, gender) + (paint.empty() ? "" : "?" + paint);
     }
 
     std::map<std::string, Worn> shown = gear;
@@ -2253,16 +2270,7 @@ std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoado
         if (covered.contains(slot)) continue;
         const ItemDef* def = worn.def;
         std::string path = def->model_path;
-        // Its paint: its own scheme, else its neutral one, on each model.
-        std::string paint;
-        if (const auto own = def->paints.find(item_paint(*worn.inst)); own != def->paints.end()) {
-            paint = own->second;
-        } else if (const auto neutral = def->paints.find("neutral"); neutral != def->paints.end()) {
-            paint = neutral->second;
-        }
-        if (const std::string dye = item_json_field(worn.inst->color_json, "dye"); !dye.empty()) {
-            paint += (paint.empty() ? "" : "&") + dye;  // (its values after the paint's: they win)
-        }
+        std::string paint = paint_of(worn);  // (on each model)
         // A body that doesn't show the piece: its species' own of its class.
         if (!body_shows(*def, slot)) {
             const SpeciesArmorLook* own =

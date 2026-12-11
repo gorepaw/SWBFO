@@ -72,7 +72,7 @@ files byte-identical to the reference's are read.
   swgtool export-character <dir> <out_dir> (--name <name> --sat <path.sat>... | --template <object/mobile/...iff>)
                            [--weapon <path.lod>]
                            [--bf2-lvl <ingame.lvl> --bf2-bank <bank>... --anim <name>...] [--swg-anim <path.ans>...]
-                           [--body-clips [--clips-from <ini>]]
+                           [--body-clips [--clips-from <ini>]] [--humanoid-names]
   swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl> [--bf2-melee <side/all.lvl>]] [--species <id>]
                          [--max-hairs <n>] [--clips-from <ini>] [--emotes]
   swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--props <held_props.ini>] [--only <item id>]...
@@ -655,18 +655,32 @@ int cmd_export_character(const std::vector<std::string>& args) {
     // dancing, music, swimming, empty-handed, melee), and with --clips-from
     // an ini's Animation lines (actions'), those the skeleton plays: a
     // humanoid in armor (the stormtrooper bodysuit) dances as anyone does.
+    // A body of its own skeleton (the battle droid's) takes them from the
+    // human's, retargeted (retarget::retarget_galaxies).
     if (std::find(args.begin(), args.end(), "--body-clips") != args.end()) {
         std::vector<std::string> clips = galaxies_body_clips();
         if (const std::string clips_from = option(args, "--clips-from"); !clips_from.empty()) {
             add_clips_from_ini(clips, clips_from);
         }
         const Skeleton skeleton = load_appearance_skeleton(library, request.appearances.front());
+        const bool humanoid = skeleton.find("spine1") >= 0 && skeleton.find("lClav") >= 0;
+        const Skeleton human = humanoid ? Skeleton{} : load_appearance_skeleton(library, "appearance/hum_m.sat");
         for (const std::string& stem : clips) {
             const std::string ans = "appearance/animation/" + stem + ".ans";
-            if (library.contains(ans)) {
-                request.clips.push_back(sample_animation(parse_keyframe_animation(library.read(ans)), skeleton, stem));
+            if (!library.contains(ans)) {
+                continue;
             }
+            const KeyframeAnimation animation = parse_keyframe_animation(library.read(ans));
+            request.clips.push_back(humanoid ? sample_animation(animation, skeleton, stem)
+                                             : retarget::retarget_galaxies(skeleton, human,
+                                                                           sample_animation(animation, human, stem)));
         }
+    }
+    // --humanoid-names: the skeleton's joints exported under the humanoid's
+    // names (the game finds a body's head, spine and arms by them).
+    if (std::find(args.begin(), args.end(), "--humanoid-names") != args.end()) {
+        request.joint_names =
+            retarget::humanoid_joint_names(load_appearance_skeleton(library, request.appearances.front()));
     }
 
     export_character(library, request, args[1], std::cerr);

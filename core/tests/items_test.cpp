@@ -231,6 +231,8 @@ int main() {
             << "[item]\nId = speeder_test\nKind = vehicle\nVehicle = swg_speeder_bike\nSlot = mount\nModel = swg_vehicles/speeder/speeder.gltf\n"
             << "[item]\nId = helm\nKind = armor\nSlot = helmet\nModel = armor/h_{g}.gltf\n"
             << "[item]\nId = suit\nKind = bodysuit\nModel = characters/suit/suit.gltf\n"
+            << "[item]\nId = painted_suit\nKind = bodysuit\nModel = characters/droid/droid.gltf\n"
+            << "Paint = neutral: index_texture_1=3, index_color_1=7\n"
             << "[item]\nId = wke_shirt\nKind = clothing\nSlot = chest\nSpecies = wookiee\nModel = clothing/wke_{g}.gltf\n";
     }
     ItemCatalog worn_cat;
@@ -241,7 +243,9 @@ int main() {
                                    {3, 1, "speeder_test", ItemGrade::standard, "", "{}"},
                                    {4, 1, "helm", ItemGrade::standard, "", "{}"},
                                    {5, 1, "suit", ItemGrade::standard, "", "{}"},
-                                   {6, 1, "wke_shirt", ItemGrade::standard, "", "{}"}};
+                                   {6, 1, "wke_shirt", ItemGrade::standard, "", "{}"},
+                                   {7, 1, "painted_suit", ItemGrade::standard, "", "{}"},
+                                   {8, 1, "painted_suit", ItemGrade::standard, "", R"({"dye":"index_color_1=2"})"}};
     CharacterLoadout wcl;
     wcl.gear_ids["chest"] = 1;
     wcl.gear_ids["mount"] = 3;  // a mount isn't worn: it's summoned
@@ -268,6 +272,13 @@ int main() {
     CHECK(resolve_worn_models(worn_cat, scl, winv, Species::human, Gender::male) == "armor/stormtrooper/chest_m.gltf");
     scl.appearance_ids = {{"helmet", 4}, {"full_body", 5}};
     CHECK(resolve_worn_models(worn_cat, scl, winv, Species::human, Gender::male) == "override:characters/suit/suit.gltf");
+    // A painted one (a Galaxies body's scheme) carries its paint, then its dye.
+    scl.appearance_ids["full_body"] = 7;
+    CHECK(resolve_worn_models(worn_cat, scl, winv, Species::human, Gender::male) ==
+          "override:characters/droid/droid.gltf?index_texture_1=3&index_color_1=7");
+    scl.appearance_ids["full_body"] = 8;
+    CHECK(resolve_worn_models(worn_cat, scl, winv, Species::human, Gender::male) ==
+          "override:characters/droid/droid.gltf?index_texture_1=3&index_color_1=7&index_color_1=2");
 
     // Reputation standing helpers + opposing faction calculation
     CHECK(normalize_faction("CIS") == "separatists" && normalize_faction("Imperial") == "empire");

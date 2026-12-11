@@ -728,8 +728,9 @@ bool dye_allowed(const ItemCatalog& catalog, const ItemDef& piece, std::string_v
 // (species_look), if it has one; else nothing; but a piece cut for this
 // species (its own clothing) shows wherever it's worn. A painted piece's models carry
 // its paint as a query ("armor/katarn/chest_m.gltf?index_color_1=1&..."): its
-// own scheme, else its "neutral" one; then its dye, if it's dyed. What a shown
-// robe covers (its legs) isn't drawn.
+// own scheme, else its "neutral" one; then its dye, if it's dyed; a bodysuit's
+// too ("override:characters/swg_battle_droid/swg_battle_droid.gltf?index_texture_1=3&...").
+// What a shown robe covers (its legs) isn't drawn.
 std::string resolve_worn_models(const ItemCatalog& catalog, const CharacterLoadout& cl,
                                 std::span<const ItemInstance> inventory, Species species, Gender gender);
 

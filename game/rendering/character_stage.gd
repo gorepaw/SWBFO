@@ -50,9 +50,11 @@ func load_species(species_id: String, gender: String) -> Dictionary:
 	return species_meta
 
 
+# A bodysuit, in its paint (core resolve_worn_models: "<gltf>?index_texture_1=3&...").
 func load_override(rel_gltf: String) -> void:
 	clear()
-	var gltf_path := "res://imported_assets/" + rel_gltf
+	var painted := SwgColors.split_painted(rel_gltf)
+	var gltf_path := "res://imported_assets/" + str(painted[0])
 	if not FileAccess.file_exists(gltf_path):
 		return
 	var doc := GLTFDocument.new()
@@ -66,6 +68,8 @@ func load_override(rel_gltf: String) -> void:
 	model.rotation.y = yaw
 	add_child(model)
 	colors_data = SwgColors.load_colors(ProjectSettings.globalize_path(gltf_path))
+	if not colors_data.is_empty():
+		SwgColors.apply_custom(model, colors_data, painted[1])
 	_skeleton = model.find_child("Skeleton3D", true, false) as Skeleton3D
 	_index_meshes()
 	_play_idle()

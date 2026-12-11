@@ -73,7 +73,9 @@ static func load_character(species_id: String, gender: String, appearance_json: 
 	var sp := species_id.to_lower() if species_id != "" else "human"
 	var gen := "female" if gender.to_lower() == "female" else "male"
 	var sg := "%s_%s" % [sp, gen]
-	var override_gltf := ("res://imported_assets/" + override_rel) if override_rel != "" else ""
+	# A bodysuit's paint rides on its path (core resolve_worn_models: "<gltf>?index_texture_1=3&...").
+	var painted := SwgColors.split_painted(override_rel)
+	var override_gltf := ("res://imported_assets/" + str(painted[0])) if override_rel != "" else ""
 	var has_override := override_gltf != "" and FileAccess.file_exists(override_gltf)
 	var species_gltf := SPECIES_DIR.path_join(sg).path_join(sg + ".gltf")
 	var use_species := not has_override and FileAccess.file_exists(species_gltf) and (
@@ -169,7 +171,7 @@ static func load_character(species_id: String, gender: String, appearance_json: 
 	else:
 		var colors_data := _load_gltf_colors(gltf_path)
 		if not colors_data.is_empty():
-			SwgColors.apply(model, colors_data, 0)
+			SwgColors.apply_custom(model, colors_data, painted[1] if has_override else {})
 
 	var eye_height := base_eye * height_mult
 	var crouched_eye := eye_height * (1.1 / 1.6)

@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <iosfwd>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,9 @@ struct CharacterExport {
     std::string weapon_lod;                // optional .lod path, attached to "hold_r"
     std::vector<AnimationClip> clips;      // optional, for the skeleton of appearances[0]
     bool export_appearance_meshes = true;  // false for standalone attachments (e.g. hair)
+    // Joints exported under other names (a skeleton's joints as the game
+    // knows them: retarget::humanoid_joint_names); the rest keep their own.
+    std::map<std::string, std::string> joint_names;
 };
 
 // The combined skeleton of a .sat (its root skeleton plus attached ones, such

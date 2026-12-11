@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -24,8 +25,9 @@ struct BoneMapping {
 std::vector<BoneMapping> humanoid_mapping();
 
 // The mapping for a Galaxies skeleton: the humanoid one, or the Jawa's,
-// Ewok's or Geonosian's (their own joint names; the Geonosian's legs bend
-// twice, the upper knee taking the calf), whichever's joints it has.
+// Ewok's, Geonosian's or battle droid's (their own joint names; the
+// Geonosian's legs bend twice, the upper knee taking the calf; the droid has
+// one spine joint and no clavicles), whichever's joints it has.
 // Throws std::runtime_error if none fits.
 std::vector<BoneMapping> mapping_for(const swg::Skeleton& skeleton);
 
@@ -63,5 +65,21 @@ swg::AnimationClip retarget_animation(const swg::Skeleton& target, const bf2::An
 // bone is missing (a droid's skeleton without a clavicle).
 bf2::Animation retarget_to_battlefront(const bf2::AnimationSkeleton& target, const swg::Skeleton& source_skeleton,
                                        const swg::AnimationClip& clip, const std::vector<BoneMapping>& mapping);
+
+// A Galaxies clip from one Galaxies skeleton onto another (the human's
+// dances onto the battle droid's), joints paired by the Battlefront bone
+// their mapping_for mappings drive them with, aligned and with the hips
+// moving as retarget_to_battlefront's; at the clip's own frames. A target
+// joint the source hasn't (or that isn't mapped) keeps its rest pose
+// relative to its parent; "hold_r" copies the source's. Throws
+// std::runtime_error if no mapping fits either skeleton.
+swg::AnimationClip retarget_galaxies(const swg::Skeleton& target, const swg::Skeleton& source_skeleton,
+                                     const swg::AnimationClip& clip);
+
+// The humanoid skeleton's names for a skeleton's mapped joints (those whose
+// name differs: the battle droid's "larm" is "lArm"), paired by the
+// Battlefront bone that drives both: the game finds a body's head, spine and
+// arms by the humanoid's names.
+std::map<std::string, std::string> humanoid_joint_names(const swg::Skeleton& skeleton);
 
 } // namespace swbfo::retarget

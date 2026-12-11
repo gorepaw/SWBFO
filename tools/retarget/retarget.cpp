@@ -193,10 +193,36 @@ std::vector<BoneMapping> geonosian_mapping() {
     };
 }
 
+// Galaxies' B1 battle droid (appearance/battle_droid.sat): one spine joint
+// (it takes the ribcage, which carries the lower spine's bend), no
+// clavicles, and an ulna (a twist joint) between forearm and wrist.
+std::vector<BoneMapping> battle_droid_mapping() {
+    return {
+        {"root", "bone_root", "spine", "bone_ribcage"},
+        {"spine", "bone_ribcage", "neck", "bone_neck"},
+        {"neck", "bone_neck", "head", "bone_head"},
+        {"head", "bone_head", "", ""},
+        {"larm", "bone_l_upperarm", "lforearm", "bone_l_forearm"},
+        {"lforearm", "bone_l_forearm", "lwrist", "bone_l_hand"},
+        {"lwrist", "bone_l_hand", "", ""},
+        {"rarm", "bone_r_upperarm", "rforearm", "bone_r_forearm"},
+        {"rforearm", "bone_r_forearm", "rwrist", "bone_r_hand"},
+        {"rwrist", "bone_r_hand", "", ""},
+        {"lthigh", "bone_l_thigh", "lknee", "bone_l_calf"},
+        {"lknee", "bone_l_calf", "lankle", "bone_l_foot"},
+        {"lankle", "bone_l_foot", "ltoe", "bone_l_toe"},
+        {"ltoe", "bone_l_toe", "", ""},
+        {"rthigh", "bone_r_thigh", "rknee", "bone_r_calf"},
+        {"rknee", "bone_r_calf", "rankle", "bone_r_foot"},
+        {"rankle", "bone_r_foot", "rtoe", "bone_r_toe"},
+        {"rtoe", "bone_r_toe", "", ""},
+    };
+}
+
 } // namespace
 
 std::vector<BoneMapping> mapping_for(const swg::Skeleton& skeleton) {
-    for (auto make : {humanoid_mapping, jawa_mapping, ewok_mapping, geonosian_mapping}) {
+    for (auto make : {humanoid_mapping, jawa_mapping, ewok_mapping, geonosian_mapping, battle_droid_mapping}) {
         std::vector<BoneMapping> mapping = make();
         const bool fits = std::all_of(mapping.begin(), mapping.end(), [&](const BoneMapping& m) {
             return skeleton.find(m.swg_joint) >= 0 && (m.swg_aim.empty() || skeleton.find(m.swg_aim) >= 0);
@@ -446,6 +472,117 @@ bf2::Animation retarget_to_battlefront(const bf2::AnimationSkeleton& target, con
                 }
             }
         }
+    }
+    return out;
+}
+
+namespace {
+
+// A skeleton's mapped joint driven by Battlefront's `bf2_bone`, or "".
+std::string joint_for_bone(const std::vector<BoneMapping>& mapping, const std::string& bf2_bone) {
+    for (const BoneMapping& m : mapping) {
+        if (m.bf2_bone == bf2_bone) {
+            return m.swg_joint;
+        }
+    }
+    return "";
+}
+
+} // namespace
+
+std::map<std::string, std::string> humanoid_joint_names(const swg::Skeleton& skeleton) {
+    std::map<std::string, std::string> names;
+    const std::vector<BoneMapping> human = humanoid_mapping();
+    for (const BoneMapping& m : mapping_for(skeleton)) {
+        if (const std::string to = joint_for_bone(human, m.bf2_bone); !to.empty() && to != m.swg_joint) {
+            names[m.swg_joint] = to;
+        }
+    }
+    return names;
+}
+
+swg::AnimationClip retarget_galaxies(const swg::Skeleton& target, const swg::Skeleton& source_skeleton,
+                                     const swg::AnimationClip& clip) {
+    if (clip.rotations.empty()) {
+        throw std::runtime_error("retarget: clip " + clip.name + " has no frames");
+    }
+    const std::vector<BoneMapping> target_mapping = mapping_for(target);
+    const std::vector<BoneMapping> source_mapping = mapping_for(source_skeleton);
+    const Pose target_rest = swg_rest_pose(target);
+    const Pose source_rest = swg_rest_pose(source_skeleton);
+
+    // Each target joint's source joint: the one Battlefront's same bone
+    // drives, aligned by their aim joints' rest directions (else the nearest
+    // mapped ancestor's alignment, as retarget_animation does).
+    struct Source {
+        int joint = -1;
+        Quat alignment;
+    };
+    std::vector<std::optional<Source>> resolved(target.joints.size());
+    for (const BoneMapping& m : target_mapping) {
+        const std::string from = joint_for_bone(source_mapping, m.bf2_bone);
+        if (from.empty()) {
+            continue;  // (a clavicle the target hasn't)
+        }
+        const int j = require_swg(target, m.swg_joint);
+        Source r;
+        r.joint = require_swg(source_skeleton, from);
+        const std::string from_aim = m.bf2_aim.empty() ? "" : joint_for_bone(source_mapping, m.bf2_aim);
+        if (!m.swg_aim.empty() && !from_aim.empty()) {
+            const int target_aim = require_swg(target, m.swg_aim);
+            const int source_aim = require_swg(source_skeleton, from_aim);
+            const Vec3 target_direction =
+                normalized(target_rest.position[size_t(target_aim)] - target_rest.position[size_t(j)]);
+            const Vec3 source_direction =
+                normalized(source_rest.position[size_t(source_aim)] - source_rest.position[size_t(r.joint)]);
+            r.alignment = rotation_between(target_direction, source_direction);
+        } else {
+            for (int a = target.joints[size_t(j)].parent; a >= 0; a = target.joints[size_t(a)].parent) {
+                if (resolved[size_t(a)]) {
+                    r.alignment = resolved[size_t(a)]->alignment;
+                    break;
+                }
+            }
+        }
+        resolved[size_t(j)] = r;
+    }
+
+    // What the hand holds sits as in the source's hand; the hips move as the
+    // source's root does from its rest, scaled by the ratio of hip heights.
+    const int target_weapon = target.find("hold_r");
+    const int source_weapon = source_skeleton.find("hold_r");
+    const int source_root = require_swg(source_skeleton, joint_for_bone(source_mapping, "bone_root"));
+    const int target_hip = require_swg(target, joint_for_bone(target_mapping, "bone_l_thigh"));
+    const int source_hip = require_swg(source_skeleton, joint_for_bone(source_mapping, "bone_l_thigh"));
+    const float hip_scale = source_rest.position[size_t(source_hip)].y != 0
+                                ? target_rest.position[size_t(target_hip)].y / source_rest.position[size_t(source_hip)].y
+                                : 1.0f;
+
+    swg::AnimationClip out;
+    out.name = clip.name;
+    out.fps = clip.fps;
+    for (size_t frame = 0; frame < clip.rotations.size(); ++frame) {
+        const Pose source = swg_pose(source_skeleton, clip, float(frame));
+        std::vector<Quat> world(target.joints.size());
+        std::vector<Quat> local(target.joints.size());
+        for (size_t j = 0; j < target.joints.size(); ++j) {
+            const int parent = target.joints[j].parent;
+            const Quat parent_world = parent < 0 ? Quat{} : world[size_t(parent)];
+            if (resolved[j]) {
+                const size_t s = size_t(resolved[j]->joint);
+                const Quat delta = source.rotation[s] * conjugate(source_rest.rotation[s]);
+                world[j] = normalized(delta * resolved[j]->alignment * target_rest.rotation[j]);
+            } else if (int(j) == target_weapon && source_weapon >= 0) {
+                world[j] = source.rotation[size_t(source_weapon)];
+            } else {
+                world[j] = parent_world * target.joints[j].rotation;
+            }
+            local[j] = normalized(conjugate(parent_world) * world[j]);
+        }
+        out.rotations.push_back(std::move(local));
+        const Vec3 moved = source.position[size_t(source_root)] - source_rest.position[size_t(source_root)];
+        out.root_translations.push_back(target.joints[0].translation +
+                                        Vec3{moved.x * hip_scale, moved.y * hip_scale, moved.z * hip_scale});
     }
     return out;
 }

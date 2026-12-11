@@ -39,7 +39,7 @@ public:
             appearances.push_back(parse_skeletal_appearance(library_.read(path)));
         }
 
-        build_skeleton(load_appearance_skeleton(library_, request.appearances.front()));
+        build_skeleton(load_appearance_skeleton(library_, request.appearances.front()), request.joint_names);
         const int root = add_node({.name = request.name});
         for (size_t i = 0; i < skeleton_.joints.size(); ++i) {
             if (skeleton_.joints[i].parent < 0) {
@@ -97,13 +97,16 @@ public:
     }
 
 private:
-    void build_skeleton(Skeleton skeleton) {
+    void build_skeleton(Skeleton skeleton, const std::map<std::string, std::string>& joint_names) {
         skeleton_ = std::move(skeleton);
         log_ << "  skeleton: " << skeleton_.joints.size() << " joints\n";
 
         // Joint nodes come first, so joint i is node i.
         for (const Joint& joint : skeleton_.joints) {
-            add_node({.name = joint.name, .translation = to_gltf(joint.translation), .rotation = to_gltf(joint.rotation)});
+            const auto renamed = joint_names.find(joint.name);
+            add_node({.name = renamed != joint_names.end() ? renamed->second : joint.name,
+                      .translation = to_gltf(joint.translation),
+                      .rotation = to_gltf(joint.rotation)});
         }
         for (size_t i = 0; i < skeleton_.joints.size(); ++i) {
             if (skeleton_.joints[i].parent >= 0) {

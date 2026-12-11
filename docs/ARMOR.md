@@ -90,17 +90,19 @@ Galaxies gives Wookiees and Ithorians, whose bodies can't show the standard armo
 | Ithorian Guardian | Ithorian | Medium (ASSUMPTION) | 7 |
 | Ithorian Defender | Ithorian | Heavy (ASSUMPTION) | 7 |
 
-### Bodysuits (71)
+### Bodysuits (82)
 
 Battlefront II's characters, every soldier, hero and native model in its side files, worn whole, as looks (above), from their faction's quartermaster (`suit_<side>_<name>`; ranks Neutral to Exalted, a hero at Exalted for 500 FP):
 
 - **Rebellion (19):** the Rebel soldier, vanguard, engineer, marksman, pilot and fleet trooper; the Hoth trooper and marksman; the Bothan spy; the Wookiee warrior; the Ewok warrior and hunter (Endor's); Luke Skywalker (Jedi, Hoth, disguised), Han Solo (and disguised), Princess Leia, Chewbacca.
 - **Empire (14):** Galaxies' Stormtrooper Armor Suit, and Battlefront's stormtrooper, shock trooper, scout trooper, gunner, officer, TIE pilot, snowtrooper, AT-AT driver and commander, dark trooper; Darth Vader, the Emperor, Boba Fett.
 - **Republic (25):** the Phase I and II clones, heavy trooper, both jet troopers, ARC trooper, clone commander, Phase I pilot, sharpshooter, armored and space pilots, the Felucia trooper; the Gungan warrior; the Naboo guards (red and blue), the Queen of Naboo, the Jedi Temple's security officer; the Kashyyyk Wookiee warrior; the Jedi Knight; Anakin Skywalker, Obi-Wan Kenobi, Mace Windu, Yoda, Aayla Secura, Ki-Adi-Mundi.
-- **Separatists (9):** the B1, B2 and MagnaGuard; the Geonosian warrior; the Sith acolyte; Count Dooku, Darth Maul, General Grievous, Jango Fett.
+- **Separatists (20):** the B1, B2 and MagnaGuard; the B1's five Battlefront recolors (engineer, pilot, assault, marine and assassin droids) and six Galaxies B1s in its markings (security, fleet, desert and jungle camouflage, commander, shadow: below); the Geonosian warrior; the Sith acolyte; Count Dooku, Darth Maul, General Grievous, Jango Fett.
 - **Natives (4, `Faction = neutral`):** no faction's: their towns' quartermasters sell them, for credits at a standing with the town (`[offer]`, [CRAFTING.md](CRAFTING.md), City quartermasters): each at Exalted (20,000 Cr): the Jawa at Mos Taike, the Tusken Raider at Anchorhead, the Gamorrean guard at Mos Espa, the wampa at Dathomir's Trade Outpost (Galaxies has no ice world).
 
 Exported by `bf2tool export-character` (the rebuild's `swg` phase, named by the catalog's `Model = characters/<name>/`): a model's name, or a soldier class's where it recolors a shared model (`OverrideTexture`: the Naboo guards, `gar_inf_soldier` red and `gar_inf_vanguard` blue). With `--swg`, each is given the Galaxies clips a species body has (every dance and instrument loop, swimming, empty-handed and melee, and what actions play, `action_looks.ini`: surveying, crafting, healing), retargeted from Galaxies' human skeleton onto its own (`retarget::retarget_to_battlefront`), so a player in a bodysuit dances, plays and works on screen as anyone does. Every body takes them but General Grievous (no spine bones for the mapping). Socials' emotes (`/wave`) aren't given yet: they play on species bodies only. Left out: the Wookiees' dreadlocks (attachments, no body), the cloaked Anakin (his cloak is cloth, which isn't exported, so he's the plain Anakin), the acklay (a quadruped several times a person's size, which Battlefront's soldier animations can't move), and the droideka, R2-D2 and the probe droid (vehicles' and props' models). Cloth isn't exported, so the Queen of Naboo shows without her skirt and tassels, and the Sith without his cape.
+
+Galaxies' own bodies (the rebuild's `GALAXIES_BODIES`: its battle droid, `characters/swg_battle_droid/`) are exported by `swgtool export-character` as the Stormtrooper Armor Suit is, Battlefront's soldier clips retargeted onto them, and the Galaxies clips retargeted from the human's skeleton onto theirs (`retarget::retarget_galaxies`); their joints go under the humanoid's names (`--humanoid-names`: the game finds a body's head, spine and arms by them). One body is many bodysuits, each in its own markings: a bodysuit's `Paint` (and dye) rides on its override (`override:<gltf>?index_texture_1=7&...`, `resolve_worn_models`), as a painted piece's does. The battle droid's twelve patterns (`index_texture_1`) are drawn in `index_color_2` over the body's `index_color_1`.
 
 ### Left out
 
