@@ -756,6 +756,32 @@ After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine,
   - The pirate bunker's rooms.
   - Tearfin's six smugglers standing clear of Mos Eisley's moisture harvester.
 
+
+**T10b, Bestine's museum and Om Aynat (built 2026-12-12).** Both are small pre-NGE sets the guides barely cover: the steps and lines are the Total Experience's (`theme_park_bestine/curator`, `static_npc/tatooine/om_aynat`), and the two givers' spots and looks are the guides' and SWGEmu's mobile files (`dressed_tatooine_lilas_dinhint`, `dressed_tatooine_om_aynat`). Eight quests, `Park = bestine_museum` and `om_aynat`.
+
+- **Files:** the T10b blocks of `themeparks/quests/tatooine.ini` and `themeparks/spawns/tatooine.ini`, Lilas Dinhint in `bestine.ini`, Om Aynat in `mos_entha.ini`, and the four artifacts and the ale in the catalog.
+- **Lilas Dinhint's thefts** (the museum's curator, in his office off the foyer at the guides' spot). Four in turn, levels 11-14:
+  - The Tusken Raider robe from the assault on Fort Tusken.
+  - Chief miner Melnea Arnthout's armor.
+  - An antique mineral scanner.
+  - The dried meat left from the Hutts' first feast.
+  - Each artifact's tracking beacon leads to a thief's camp in the desert round Bestine: a Jawa; a hired thief who had an "arrangement" with the curator; one waiting for a fence; and a prospector who took the meat for a gemstone. Each comes with a hanger-on of the Legacy's.
+  - The thief's line is the Total Experience's, as a comm. The artifact drops from them (`collect`).
+  - Galaxies' beacons pointed at random mission spots: these four places are ours, 500-700 m out.
+- **Om Aynat's escorts** (his food stand, the café by the guides' spot in Mos Entha, where the NGE moved him from Bestine). Four in turn, levels 6-9, each found 250-400 m out and led back, with two womp rats on the way:
+  - The Sand Dragon 'Fresher rep.
+  - His legal advocate, in the Talusian Flatbread lawsuit.
+  - The Fallen Star's late chef, for Moff Tour Aryon's banquet.
+  - A Dune-Hearts client the curator's broken messenger droid sent astray.
+- **Rewards:** experience and credits are ours (neither guide gives them).
+  - The Bottle of Corellian Ale is a treat: 5% stamina for 30 minutes.
+  - The proclamation, the photograph and the recording rod were Galaxies' junk to sell, so they come as credits: no item is only for show.
+- **Checks:**
+  - hub_audit on Tatooine reaches the four thieves' camps and finds nothing to look at for kills. The one spot shut in is still T10a's intercom inside the rancher's house.
+  - `quest_test`, `hub_test`, `services_test` and `crafting_test` pass.
+  - The Tatooine server starts, warning only about people on other planets and the escorts' followers.
+- **Still to check in game:** Om Aynat by the café's table, and the escorts' walk into Mos Entha.
+
 ---
 
 ## Sources
