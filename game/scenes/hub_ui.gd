@@ -65,6 +65,7 @@ const CHEVRON_OVER_PROP := 0.55
 const BARE_TERMINAL_HOLO_HEIGHT := 1.9  # a battle terminal with nothing drawn: about a terminal's height
 const HOLO_STACK_REACH := 1.5  # m: icons this close share a spot, one stacked over the next
 const PLACE_HOLO_SCALE := 2.5  # a place's hologram, as big as a soldier's this many times (ASSUMPTION, by eye)
+const TRAINER_HOLO_SCALE := 1.6  # a trainer's (their star, and its perk chevron): smaller, so a hall of them doesn't crowd
 const CLONING_HOLO_SCALE := 3.6  # a cloning facility's, larger: it has no terminal of its own to see
 const CLONING_INDOOR_REACH := 22.0  # m: under a roof this near a cloning facility, you're in it
 const TARGET_HOLO_ID := 1 << 40  # practice targets' hologram ids, past any entity's
@@ -2118,7 +2119,8 @@ func _world_holograms() -> TeamTags:
 					"alliance": models + "com_icon_alliance.gltf", "empire": models + "com_icon_imperial.gltf",
 					"republic": models + "com_icon_republic.gltf", "cis": models + "com_icon_cis.gltf",
 					"neutral": "hud/textures/hud_flag_icon.png", "quest": "gen:quest", "coins": "gen:coins",
-					"chest": "gen:chest", "star": "gen:star", "cross": "gen:cross", "clone": "gen:clone",
+					"chest": "gen:chest", "star": "gen:star", "trainer": "gen:trainer", "trainer_perk": "gen:trainer_perk",
+					"cross": "gen:cross", "clone": "gen:clone",
 					"wrench": "gen:wrench", "shuttle": "gen:shuttle", "fighter": "gen:fighter", "news": "gen:news"}})
 			if tags.available():
 				tags.max_distance = HOLO_MAX_DISTANCE
@@ -2203,23 +2205,28 @@ func _place_holograms(client: Object) -> void:
 	# (None past where they're drawn: most of a planet's are in its other towns.)
 	var far := HOLO_MAX_DISTANCE * HOLO_MAX_DISTANCE if eye_camera != null else INF
 	var vendors: Array = ClientLists.of(client, &"get_vendors")
+	var mine := {}  # (the character's professions, for the trainers' perk chevrons: read once)
 	for vi in vendors.size():
 		var v: Dictionary = vendors[vi]
 		var kind := str(v.get("kind", ""))
 		if kind == "travel_offworld" or (v["position"] as Vector3).distance_squared_to(eye) > far:
 			continue  # another planet's starport (Stage 13), or too far to see
 		if not is_shop(kind):
-			# A service point: a star (trainers, gambling, data_terminal), a holoprojector (newsnet), coins (the bank, bazaar),
-			# a shuttle (travel), a cross (clinics) or a ringed one, larger (cloning), in the terminals' blue.
-			var symbol: String = {"trainer": "star", "bank": "coins", "bazaar": "coins", "newsnet": "news",
+			# A service point: a star (gambling, data_terminal; a trainer's smaller and sharper, with a
+			# chevron over it while they've a perk you could learn), a holoprojector (newsnet), coins (the
+			# bank, bazaar), a shuttle (travel), a cross (clinics) or a ringed one, larger (cloning), in the
+			# terminals' blue.
+			var symbol: String = {"trainer": "trainer", "bank": "coins", "bazaar": "coins", "newsnet": "news",
 					"gambling": "star", "data_terminal": "star", "travel": "shuttle", "starport": "shuttle",
 					"camp_travel": "shuttle", "cloning": "clone"}.get(kind, "cross")
+			if kind == "trainer" and _perk_waiting(client, str(v.get("detail", "")), mine):
+				symbol = "trainer_perk"
 			var key := "service:%d" % vi
 			var height := HOLO_HEIGHT
 			if kind != "cloning" and kind != "trainer":
 				# a terminal (only a trainer is someone): over its top
 				height = _height_over_prop(key, v["position"], HOLO_OVER_PROP, HOLO_HEIGHT)
-			var scale := PLACE_HOLO_SCALE
+			var scale := TRAINER_HOLO_SCALE if kind == "trainer" else PLACE_HOLO_SCALE
 			if kind == "cloning":
 				# A cloning facility is the building itself (its middle): its
 				# hologram stands over its roof, to be seen from the street;
@@ -2283,6 +2290,50 @@ func _place_holograms(client: Object) -> void:
 			_holograms.forget(key.hash())
 			(_holo_anchors[key] as Node).queue_free()
 			_holo_anchors.erase(key)
+
+
+# Whether a trainer teaching `detail` (profession ids, comma-separated) has
+# a perk you could learn now, as their screen would offer it: one of a
+# level's pair at a level you've reached, neither of the two known, in a
+# pool that isn't full (credits aside). Perks that don't work yet don't
+# count. `mine` holds the character's professions for one pass, and what
+# each trainer's answer was.
+func _perk_waiting(client: Object, detail: String, mine: Dictionary) -> bool:
+	if mine.is_empty():
+		var levels := {}
+		var known := {}
+		for p: Dictionary in ClientLists.of(client, &"get_professions"):
+			levels[str(p["id"])] = int(_store.profession_level(int(p["xp"]))["level"]) if _store != null else 1
+			known[str(p["id"])] = p.get("perks", [])
+		mine["levels"] = levels
+		mine["known"] = known
+		mine["counts"] = _known_count(client)
+		mine["cap"] = int(_store.get_perk_cap()) if _store != null else 10
+		mine["trainers"] = {}
+	var answers: Dictionary = mine["trainers"]
+	if answers.has(detail):
+		return answers[detail]
+	var waiting := false
+	for def: Dictionary in _professions_of(detail):
+		if int((mine["counts"] as Dictionary).get(str(def.get("pool", "combat")), 0)) >= int(mine["cap"]):
+			continue
+		var id := str(def.get("id", ""))
+		var level := int((mine["levels"] as Dictionary).get(id, 1))
+		var known: Array = (mine["known"] as Dictionary).get(id, [])
+		var perks: Array = def.get("perks", [])
+		var at := 0
+		while not waiting and at + 1 < perks.size():
+			var pair: Array = [perks[at], perks[at + 1]]
+			at += 2
+			if str(pair[0].get("id", "")) in known or str(pair[1].get("id", "")) in known:
+				continue
+			for perk: Dictionary in pair:
+				if int(perk.get("level", 0)) <= level and str(perk.get("needs", "")) == "":
+					waiting = true
+		if waiting:
+			break
+	answers[detail] = waiting
+	return waiting
 
 
 # Whether a quest giver has a turn-in ready (GIVER_TURNIN), work for you now

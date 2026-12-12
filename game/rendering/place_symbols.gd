@@ -1,7 +1,8 @@
 # The flat symbols floating over the world's places, for the ones Battlefront
 # has no picture of: an exclamation mark (a quest giver), a stack of coins
-# (somewhere to sell, the bank), a chest (a shop), a star (a trainer), a
-# cross (a clinic), a ringed cross (a cloning facility), a wrench (crafting:
+# (somewhere to sell, the bank), a chest (a shop), a star (gambling, a data
+# terminal), a trainer's own smaller, sharper star (with a long chevron
+# pointing up over it while they've a perk you could learn), a cross (a clinic), a ringed cross (a cloning facility), a wrench (crafting:
 # Battlefront's own, hud_active_repair_icon, is too small to stay sharp), a
 # shuttle (travel), a starfighter (a space battle terminal) and a holoprojector
 # broadcasting (NewsNet, the HoloNet). Drawn here in
@@ -13,7 +14,8 @@
 extends RefCounted
 
 const SIZE := 96
-const NAMES := ["quest", "coins", "chest", "star", "cross", "clone", "wrench", "shuttle", "fighter", "news"]
+const NAMES := ["quest", "coins", "chest", "star", "trainer", "trainer_perk", "cross", "clone", "wrench", "shuttle",
+		"fighter", "news"]
 const BODY := 0.32      # how solid a symbol's inside is (its outline is 1.0)
 const STROKE := 4.5     # outline width, pixels
 const OUTLINE_GAP := 1.0    # pixels between a symbol and its separate outline (outline())
@@ -38,6 +40,11 @@ static func texture(name: String) -> Texture2D:
 			_chest(image)
 		"star":
 			_star(image)
+		"trainer":
+			_trainer_star(image)
+		"trainer_perk":
+			_trainer_star(image)
+			_perk_chevron(image)
 		"cross":
 			_cross(image)
 		"clone":
@@ -79,20 +86,21 @@ static func _segment(p: Vector2, a: Vector2, b: Vector2) -> float:
 
 
 # Paints a shape over what's there: its body (`BODY` opaque; an `inside` of 1
-# for a solid mark), then its outline when `outline` is set. Painting in
-# order covers what's behind, so stacked shapes (coins) show their edges.
-static func _paint(image: Image, shape: Callable, outline := true, inside := BODY) -> void:
+# for a solid mark), then its outline (`stroke` px wide) when `outline` is
+# set. Painting in order covers what's behind, so stacked shapes (coins) show
+# their edges.
+static func _paint(image: Image, shape: Callable, outline := true, inside := BODY, stroke := STROKE) -> void:
 	for y in SIZE:
 		for x in SIZE:
 			var d: float = shape.call(Vector2(x + 0.5, y + 0.5))
 			var cover := clampf(0.5 - d, 0.0, 1.0)
-			if cover <= 0.0 and (not outline or d > STROKE * 0.5 + 0.5):
+			if cover <= 0.0 and (not outline or d > stroke * 0.5 + 0.5):
 				continue
 			var alpha := image.get_pixel(x, y).a
 			if cover > 0.0:
 				alpha = lerpf(alpha, inside, cover)
 			if outline:
-				alpha = maxf(alpha, clampf(STROKE * 0.5 + 0.5 - absf(d), 0.0, 1.0))
+				alpha = maxf(alpha, clampf(stroke * 0.5 + 0.5 - absf(d), 0.0, 1.0))
 			image.set_pixel(x, y, Color(1, 1, 1, alpha))
 
 
@@ -158,6 +166,44 @@ static func _star(image: Image) -> void:
 		var a := fposmod(atan2(d.y, d.x) + PI * 0.5, TAU / 5.0) / (TAU / 5.0)  # 0 at a point, 0.5 at a valley
 		var t := minf(a, 1.0 - a) * 2.0
 		return d.length() - lerpf(42.0, 18.0, t))
+
+
+# A trainer's: a five-pointed star smaller and sharper than the plain one
+# (points out at the classic 0.38 ratio, its edges true straight lines, a
+# brighter body and a finer outline), low in the image to leave room for
+# the perk chevron over it, so it stands in the same place with or without.
+const TRAINER_STAR_AT := Vector2(48, 61)
+const TRAINER_STAR_OUTER := 30.0
+const TRAINER_STAR_INNER := 11.5
+
+
+static func _trainer_star(image: Image) -> void:
+	var corners := PackedVector2Array()
+	for i in 10:
+		var r := TRAINER_STAR_OUTER if i % 2 == 0 else TRAINER_STAR_INNER
+		var a := -PI * 0.5 + i * PI / 5.0
+		corners.append(TRAINER_STAR_AT + Vector2(cos(a), sin(a)) * r)
+	_paint(image, func(p: Vector2) -> float:
+		var edge := INF
+		for i in 10:
+			edge = minf(edge, _segment(p, corners[i], corners[(i + 1) % 10]))
+		# Inside by how far round a point it is: a star is all in sight of its middle.
+		var d := p - TRAINER_STAR_AT
+		var k := fposmod(atan2(d.y, d.x) + PI * 0.5, TAU / 5.0) / (TAU / 5.0)
+		var t := minf(k, 1.0 - k) * 2.0  # 0 at a point, 1 at a valley
+		# (The edge's radius there, a straight line between point and valley.)
+		var half := PI / 5.0
+		var ang := t * half
+		var rim := TRAINER_STAR_OUTER * TRAINER_STAR_INNER * sin(half) / (TRAINER_STAR_OUTER * sin(ang)
+				+ TRAINER_STAR_INNER * sin(half - ang))
+		return -edge if d.length() < rim else edge, true, 0.5, 3.0)
+
+
+# A perk to learn: one long, plain chevron pointing up over the trainer's
+# star (not Battlefront's objective chevrons, which mark who a step wants).
+static func _perk_chevron(image: Image) -> void:
+	_line(image, Vector2(13, 30), Vector2(48, 13), 6.0)
+	_line(image, Vector2(48, 13), Vector2(83, 30), 6.0)
 
 
 static func _cross(image: Image) -> void:
