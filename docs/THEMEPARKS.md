@@ -21,7 +21,7 @@ Galaxies' own themeparks, in the order they're levelled:
 | **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | **Done** (T5, 2026-12-11) |
 | **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | **Done** (T7, 2026-12-12): SWG Legends' version, from the stronghold |
 | **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | **Done** (T8 and T8b, 2026-12-12) |
-| **Quarantine Zone** | Starts in Mos Eisley (Jabba's Comlink on a dead biologist, 3327 -4999); the zone is an Imperial quarantine on Dathomir | NGE (update not found) | not given (ours 80-92) | **Story and zone done** (T9a and T9b, 2026-12-12); side content T9c |
+| **Quarantine Zone** | Starts in Mos Eisley (Jabba's Comlink on a dead biologist, 3327 -4999); the zone is an Imperial quarantine on Dathomir | NGE (update not found) | not given (ours 80-92) | **Done** (T9a-T9c, 2026-12-12): the story, the zone's rules and its side content |
 
 Three more are filed as themeparks by the emulator wikis, but each is an emulator team's own work, not Galaxies':
 
@@ -623,7 +623,7 @@ The NGE park. Only swgr.org tells it quest by quest; SWG Legends' wiki has an ov
 
 - **T9a**: the prologue, the zone's places and people, the dead, and the storyline.
 - **T9b**: the zone's rules: no vehicles, the infection, and the camp flights.
-- **T9c** (next): the side content: the 19 topside bosses, the Undead Rancor, Deliver Radio, Forward Watch and the collections.
+- **T9c**: the side content: the 19 topside bosses, the Undead Rancor, Deliver Radio, Forward Watch and the collections.
 
 **Built (2026-12-12): T9a and T9b.**
 
@@ -691,6 +691,25 @@ The NGE park. Only swgr.org tells it quest by quest; SWG Legends' wiki has an ov
   - The pads' look in the mountains: their banks, and whether the camps' tents sit level.
   - The Warren's floors at its depth: no stair or lift opening onto the mountain.
   - The infection's notice and its effect on the bars, and the flights' list at a camp.
+
+- **T9c, the side content (built 2026-12-12):**
+  - **Files:** the T9c blocks of the same files (sites, spawns, quests and collections for Dathomir, the science outpost's hub file, and the catalog's four radios).
+  - **The 19 topside bosses** stand where the guides put them, from Fenn Kay'lay by the gate (level 74) to Vina Maljazara by the administrative building (95). Each has two of the dead with them, the kind that walks that part of the zone. Galaxies gave no levels; these rise with depth.
+    - Each keeps 35 m off the zone's places, buildings and wrecks.
+    - The 11 with no flat ground near their spot have a small pad of their own (a `[trail]`, 14 m wide). Their spots are pinned in the generator, since after the bake the pads read as flat ground.
+  - **The Undead Rancor** (95, 40,000 health, a group's) is loosed from its pen's containment terminal, south of the facility, on a pad of its own. HX-138 gives it once the story is done, daily, with the Undead Rancor Slayer badge.
+  - **Deliver Radio:** Jeb Maris at Camp Alpha hands over four radios, one for someone at each of the other camps (`deliver` steps).
+  - **Forward Watch** at each camp, daily: twelve of the dead that walk there, in three waves of four (an ambush with waves), at 74-87 by camp.
+  - **The zone's south-east reach**, where Vil Burren waits past the gate's line, is a second `[zone]` box of the same name, so the infection and the vehicle rule hold there too.
+  - **Collections** (Quarantine Zone):
+    - **The Blackwing Dead:** 10 of the Infected, 20 of the Blackwing dead and 15 death troopers, anywhere in the zone. The counts are what the zone holds, as for the other collections.
+    - **The Zone's Bosses:** all 19.
+    - **Blackwing Bane:** the camps, the dead, the bosses, Deliver Radio and the rancor. It gives the Blackwing Bane badge.
+  - **Not built:** the guides' heroic instance in the Corvette, and the zone's weekly quests from the emulator teams.
+  - **Checks:**
+    - hub_audit on Dathomir reaches all 308 spots and finds nothing to look at for kills. The collections' first counts (20 of each gang) grew a gate-road camp from 3 to 11 enemies; at 10/20/15 no camp of the zone grows.
+    - `quest_test`, `hub_test` and `services_test` pass, and the Dathomir server starts with only the warnings from before (people on other planets and an escort's follower).
+  - **Still to check in game:** the boss pads on the slopes, and the rancor's size in its pen.
 
 ### T10: The smaller sets (optional)
 
