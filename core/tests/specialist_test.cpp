@@ -975,8 +975,9 @@ void test_foraging(const std::filesystem::path& root, const SpecialistBook& book
 
 // A Salvager with Tinkerer, Reclaimer, Salvage Contracts, Wreck Diver and
 // Battlefield Scavenger: a Mk V Fine rifle breaks down into more than a
-// plain one and gives its module back; a corsair (no bandit in its name)
-// salvaged where it falls; a guarded wreck salvaged once its gang is down.
+// plain one and gives its module back; a droid salvaged where it falls, a
+// corsair not at all; a droid's remains salvaged held still; a guarded wreck
+// salvaged once its gang is down, held still at it.
 void test_salvaging(const std::filesystem::path& root, const SpecialistBook& book, const ProfessionBook& professions,
                     const ItemCatalog& catalog) {
     CraftingBook crafting;
@@ -1039,7 +1040,17 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     CHECK(from_plain > 0 && from_fine >= from_plain * 2);
     CHECK(holds("mod_precision_barrel"));
 
-    // Battlefield Scavenger: a corsair, salvaged where he falls.
+    const auto flat_distance = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.z - b.z); };
+    // Droids' remains are Salvaging's (by their template); people's are no one's.
+    CHECK(mechanical_look("object/mobile/shared_battle_droid.iff") && mechanical_look("object/mobile/shared_probot.iff") &&
+          mechanical_look("object/mobile/shared_r2.iff") && mechanical_look("object/mobile/shared_dark_trooper.iff") &&
+          mechanical_look("override:characters/cis_inf_bdroid/cis_inf_bdroid.gltf?index_texture_1=3"));
+    CHECK(!mechanical_look("object/mobile/shared_dressed_droidengineer_trainer_human_male_01.iff") &&
+          !mechanical_look("object/mobile/shared_rancor.iff") && !mechanical_look("object/mobile/shared_ronto.iff") &&
+          !mechanical_look("object/mobile/shared_stormtrooper.iff"));
+    server.set_looks({"object/mobile/shared_battle_droid.iff"});  // (look 1)
+
+    // Battlefield Scavenger: a droid salvaged where it falls; a corsair isn't salvaged at all.
     GameServer::NpcCombatSpec outlaw;
     outlaw.actor_kind = 3;
     outlaw.max_health = 200;
@@ -1047,7 +1058,55 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     const uint32_t corsair = server.add_combat_npc("Canyon Corsair", {4, 0, 4}, 0, 0, outlaw);
     server.npc_melee(client.entity_id(), corsair, 1e6, DamageType::laser);
     run(0.5);
+    CHECK(vault() == before);
+    const uint32_t b1 = server.add_combat_npc("Battle Droid", {4, 0, -4}, 0, 1, outlaw);
+    server.npc_melee(client.entity_id(), b1, 1e6, DamageType::laser);
+    run(0.5);
     CHECK(vault() > before);
+
+    // A humanoid's body: nothing to salvage (its gear is its salvage).
+    const Vec3 here = server.state_of(client.entity_id())->position;
+    server.set_corpse_loot(corsair, client.entity_id(), "Canyon Corsair", here, {{0, "wp_rifle_e11"}});
+    run(0.2);
+    CHECK(std::any_of(client.corpses().begin(), client.corpses().end(), [&](const net::CorpseLootState& c) {
+        return c.entity_id == corsair && c.remains == net::Remains::none;
+    }));
+    before = vault();
+    client.harvest_corpse(corsair);
+    run(0.5);
+    CHECK(vault() == before && client.specialist().channel.empty());
+
+    // A droid's remains: a channel that holds the salvager still, then the haul.
+    const uint32_t b2 = server.add_combat_npc("Battle Droid", here + Vec3{1, 0, 0}, 0, 1, outlaw);
+    server.set_corpse_loot(b2, client.entity_id(), "Battle Droid", here + Vec3{1, 0, 0}, {{0, "wp_rifle_e11"}});
+    run(0.2);
+    client.harvest_corpse(b2);
+    run(0.5);
+    CHECK(client.specialist().channel == droid_channel);
+    GameClient::Controls go;
+    go.forward = 1;
+    go.sprint = true;
+    client.set_input(go);
+    run(1.5);
+    const Vec3 held = server.state_of(client.entity_id())->position;
+    CHECK(flat_distance(held, here) < 0.5 && client.specialist().channel == droid_channel);
+    CHECK(vault() == before);
+    run(droid_salvage_time);
+    CHECK(client.specialist().channel.empty() && vault() > before);
+    client.set_input({});
+    run(0.5);
+    // Free again once it's done.
+    client.set_input(go);
+    run(1.0);
+    CHECK(flat_distance(server.state_of(client.entity_id())->position, held) > 1.0);
+    client.set_input({});
+    run(0.5);
+    {
+        MoveState back = *server.state_of(client.entity_id());  // (back by the terminal)
+        back.position = here;
+        server.set_state(client.entity_id(), back);
+        run(0.5);
+    }
 
     // A wreck mission: its gang first, then 5 s at the wreck (Wreck Diver).
     client.use_mission_terminal(0);
@@ -1095,7 +1154,13 @@ void test_salvaging(const std::filesystem::path& root, const SpecialistBook& boo
     client.use_quest_object(job_quest_id(wreck->id), 0);
     run(1.0);
     CHECK(client.specialist().channel == "salvage_site");
-    run(5.0);
+    // Held at the wreck the while.
+    const Vec3 at_wreck = server.state_of(client.entity_id())->position;
+    client.set_input(go);
+    run(1.0);
+    CHECK(flat_distance(server.state_of(client.entity_id())->position, at_wreck) < 0.5);
+    client.set_input({});
+    run(4.0);
     CHECK(server.jobs_of(client.entity_id()).empty());
     CHECK(client.player_status().credits > credits && vault() > before);
 }

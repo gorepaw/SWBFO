@@ -61,7 +61,10 @@ func _paint() -> void:
 	var y := box.position.y + 14 * u
 	text("gamefont_medium", cname, Vector2(x, y), "Left", TEXT)
 	var items: Array = corpse.get("items", [])
-	button(Rect2(box.end.x - 322 * u, y - 2 * u, 100 * u, 28 * u), "Harvest", "harvest", false, false, cid_ok(corpse))
+	# A creature's harvested, a droid's salvaged; a humanoid leaves nothing but its gear.
+	var remains := int(corpse.get("remains", 0))
+	button(Rect2(box.end.x - 322 * u, y - 2 * u, 100 * u, 28 * u), "Salvage" if remains == 2 else "Harvest", "harvest",
+			false, false, cid_ok(corpse) and remains != 0)
 	button(Rect2(box.end.x - 214 * u, y - 2 * u, 104 * u, 28 * u), "Loot All", "loot_all", false, false, not items.is_empty())
 	button(Rect2(box.end.x - 102 * u, y - 2 * u, 84 * u, 28 * u), "Close", "close", false, true)
 
@@ -128,7 +131,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 	if id == "close":
 		closed.emit()
 	elif id == "harvest":
-		if cid > 0:
+		if cid > 0 and int(corpse.get("remains", 0)) != 0:
 			corpse_harvested.emit(cid)
 	elif id == "loot_all":
 		if cid > 0:

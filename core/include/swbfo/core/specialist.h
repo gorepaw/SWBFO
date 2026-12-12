@@ -466,6 +466,19 @@ inline constexpr double big_game_health = 1000;
 inline constexpr double wreck_salvage_time = 10;
 inline constexpr double wreck_reach = 6;
 inline constexpr std::string_view wreck_channel = "salvage_site";
+// A droid's remains salvaged (Salvaging): this long, its channel's id the
+// action's (net::FieldAction), so it's shown the while.
+inline constexpr double droid_salvage_time = 4;
+inline constexpr std::string_view droid_channel = "salvage_body";
+// Salvaging out in the world (a wreck, a droid's remains; nodes, if they
+// come, go here too): a progress bar, and held still the while, no moving,
+// firing or using (held_still) until it's done or the Cancel Action key.
+inline bool salvage_channel(std::string_view channel) { return channel == wreck_channel || channel == droid_channel; }
+// Whether an NPC drawn by this look (a Galaxies template path, or a
+// Battlefront override) is a droid or a machine: its remains are
+// Salvaging's. A humanoid's aren't anyone's (its gear is its salvage, once
+// looted), a creature's are Foraging's.
+bool mechanical_look(std::string_view look);
 // The wreck, as its quest step's object: the first of these looks the
 // planet's city export has (no one wreck stands on every planet), else a marker.
 inline constexpr std::string_view wreck_looks =

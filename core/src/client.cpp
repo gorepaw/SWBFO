@@ -1076,6 +1076,10 @@ void GameClient::tick(double now) {
     if (switch_asked_) {
         input = held_still(input);
     }
+    // Salvaging out in the world: held there, as the server holds us (salvage_channel).
+    if (self_.life == Life::alive && salvage_channel(specialist_.channel)) {
+        input = held_still(input);
+    }
     previous_ = current_;
     if (self_.life != Life::waiting) {
         const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;

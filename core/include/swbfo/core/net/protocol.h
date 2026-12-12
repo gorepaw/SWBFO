@@ -22,7 +22,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 116;
+inline constexpr uint16_t protocol_version = 117;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -206,11 +206,17 @@ struct LootItemEntry {
     friend bool operator==(const LootItemEntry&, const LootItemEntry&) = default;
 };
 
+// What a body leaves besides its loot: a creature's hide, meat or bone
+// (Foraging's), a droid's alloy and circuits (Salvaging's, a channel), or
+// nothing (a humanoid's: its gear, looted and broken down, is its salvage).
+enum class Remains : uint8_t { none = 0, organic = 1, salvage = 2 };
+
 struct CorpseLootState {
     uint32_t entity_id = 0;
     std::string name;
     Vec3 position;
     std::vector<LootItemEntry> items;
+    Remains remains = Remains::none;
 
     friend bool operator==(const CorpseLootState&, const CorpseLootState&) = default;
 };

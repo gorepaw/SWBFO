@@ -1371,6 +1371,7 @@ struct Encoder {
             out.put(c.entity_id);
             out.put_string(c.name);
             put_vec3(out, c.position);
+            out.put(uint8_t(c.remains));
             const uint8_t icount = uint8_t(std::min<size_t>(c.items.size(), 255));
             out.put(icount);
             for (size_t ii = 0; ii < icount; ++ii) {
@@ -2692,6 +2693,7 @@ Message decode(std::span<const uint8_t> packet) {
             c.entity_id = in.get<uint32_t>();
             c.name = in.get_string();
             c.position = get_vec3(in);
+            c.remains = Remains(std::min<uint8_t>(in.get<uint8_t>(), uint8_t(Remains::salvage)));
             const size_t icount = in.get<uint8_t>();
             for (size_t ii = 0; ii < icount; ++ii) {
                 LootItemEntry entry;

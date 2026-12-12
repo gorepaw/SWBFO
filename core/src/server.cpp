@@ -666,11 +666,21 @@ void GameServer::set_corpse_loot(uint32_t npc_entity, uint32_t owner_entity, con
     }
     corpse_loots_.push_back({npc_entity, owner_entity, name, position, std::move(items)});
     corpse_loots_.back().expires = now_ + corpse_loot_seconds;
+    corpse_loots_.back().remains = remains_of(npc_entity);
     // Already harvested where it fell (a Forager's Field Dresser).
     if (const auto it = std::find(dressed_corpses_.begin(), dressed_corpses_.end(), npc_entity); it != dressed_corpses_.end()) {
         corpse_loots_.back().harvested = true;
         dressed_corpses_.erase(it);
     }
+}
+
+net::Remains GameServer::remains_of(uint32_t npc_entity) const {
+    const Npc* n = find_npc(npc_entity);
+    if (n == nullptr || (n->actor_kind != 2 && n->actor_kind != 3)) return net::Remains::none;
+    if (n->look >= 1 && size_t(n->look) <= looks_.size() && mechanical_look(looks_[size_t(n->look) - 1])) {
+        return net::Remains::salvage;
+    }
+    return n->actor_kind == 2 ? net::Remains::organic : net::Remains::none;
 }
 
 void GameServer::clear_corpse_loot(uint32_t npc_entity) {
@@ -1868,6 +1878,9 @@ void GameServer::step() {
             if (client.switching_to >= 0 && input.sequence >= client.switch_from_input) {
                 input = held_still(input);  // changing loadouts: no moving, firing or using
             }
+            if (client.life == Life::alive && salvage_channel(client.spec.channel)) {
+                input = held_still(input);  // salvaging out in the world: held there till it's done
+            }
             // Doors shut to them are walls to them (docs/HOUSING.md, Locked doors).
             refresh_locks(client);
             client.stats.move.locked_structures = client.locked_structures;
@@ -2286,7 +2299,9 @@ void GameServer::step() {
             }
             for (const auto& [_, ci] : nearby) {
                 const CorpseLoot& c = corpse_loots_[ci];
-                client_snapshot.corpses.push_back({c.npc_entity, c.name, c.position, c.items});
+                // (Its remains, until someone's had them.)
+                client_snapshot.corpses.push_back(
+                    {c.npc_entity, c.name, c.position, c.items, c.harvested ? net::Remains::none : c.remains});
             }
         }
         client_snapshot.last_input = client.last_input;

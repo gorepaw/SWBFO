@@ -352,9 +352,13 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 			_channel_seen = channel
 			_channel_total = maxf(0.1, float(_spec.get("channel_remaining", 1.0)))
 		_channel_left = left
-		var label := "Salvaging the wreck" if channel == "salvage_site" else \
-				str((abilities.get(channel, {}) as Dictionary).get("name", channel))
-		_bar.channel = {"name": label + ": hold still", "progress": 1.0 - left / _channel_total, "left": left}
+		# Salvaging out in the world holds you still itself (salvage_channel in
+		# specialist.h); a creature channel only lasts while you keep still.
+		var label := str((abilities.get(channel, {}) as Dictionary).get("name", channel)) + ": hold still"
+		if channel == "salvage_site" or channel == "salvage_body":
+			label = "%s (%s to stop)" % ["Salvaging the wreck" if channel == "salvage_site" else "Salvaging",
+					_key_name("cancel_action")]
+		_bar.channel = {"name": label, "progress": 1.0 - left / _channel_total, "left": left}
 	else:
 		_channel_seen = ""
 		_channel_left = 0.0
@@ -364,7 +368,8 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 		hint = "Press %s to spawn at your squad's beacon" % _key_name("beacon_spawn")
 	_bar.hint = hint
 	_bar.visible = spawned and not covered \
-			and (not slots.is_empty() or not companion.is_empty() or not effects.is_empty() or hint != "")
+			and (not slots.is_empty() or not companion.is_empty() or not effects.is_empty() or hint != "" \
+				or not (_bar.channel as Dictionary).is_empty())
 	_bar.queue_redraw()
 	if _datapad.visible:
 		_fill_datapad(client)

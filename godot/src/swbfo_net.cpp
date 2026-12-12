@@ -489,6 +489,8 @@ godot::Array SwbfoClient::get_corpses() const {
             entry["entity_id"] = int64_t(c.entity_id);
             entry["name"] = godot::String::utf8(c.name.c_str());
             entry["position"] = to_godot(c.position);
+            // What it leaves besides loot: 0 nothing (a humanoid), 1 hide/meat/bone (Foraging), 2 a droid's salvage (Salvaging).
+            entry["remains"] = int64_t(c.remains);
             godot::Array items;
             for (const core::net::LootItemEntry& it : c.items) {
                 godot::Dictionary idict;

@@ -730,10 +730,8 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
     case R::cancel_action:  // the Cancel Action key: a channel under way, or a performance
         if (!client.spec.channel.empty() || client.spec.performing) {
             if (client.spec.performing) notify(client.entity, "You stop performing");
-            client.spec.channel.clear();
             client.spec.performing = false;
-            ++client.spec.revision;
-            client.spec.sync_tick = 0;
+            drop_channel(client);
         }
         return;
     case R::companion_summon:
@@ -1428,6 +1426,14 @@ void GameServer::finish_channel(Client& client) {
         finish_wreck(client, job);
         return;
     }
+    if (client.spec.channel == droid_channel) {
+        const uint32_t corpse = client.spec.channel_target;
+        client.spec.channel.clear();
+        ++client.spec.revision;
+        client.spec.sync_tick = 0;
+        finish_droid_salvage(client, corpse);
+        return;
+    }
     const SpecialistBook* book = config_.specialists;
     const AbilityDef* a = book ? book->ability(client.spec.channel) : nullptr;
     const uint32_t target = client.spec.channel_target;
@@ -1870,7 +1876,7 @@ void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
     // A Forager's Field Dresser: a creature they kill harvested where it falls.
     if (npc && !conquest_ && config_.professions != nullptr && licensed(*config_.professions, hunter->professions, "foraging") &&
         granted(*hunter, "foraging", "field_dresser")) {
-        if (const Npc* n = find_npc(victim); n != nullptr && n->actor_kind == 2) {
+        if (const Npc* n = find_npc(victim); n != nullptr && remains_of(victim) == net::Remains::organic) {
             const std::string name = n->name;
             harvest_remains(*hunter, victim, name, false);
             bool corpse = false;
@@ -1883,10 +1889,10 @@ void GameServer::specialist_kill(uint32_t victim, uint32_t killer, bool npc) {
             }
         }
     }
-    // A Salvager's Battlefield Scavenger: a humanoid they kill salvaged where it falls.
+    // A Salvager's Battlefield Scavenger: a droid they kill salvaged where it falls (no channel).
     if (npc && !conquest_ && config_.professions != nullptr && licensed(*config_.professions, hunter->professions, "salvaging") &&
         granted(*hunter, "salvaging", "battlefield_scavenger")) {
-        if (const Npc* n = find_npc(victim); n != nullptr && n->actor_kind == 3) {
+        if (const Npc* n = find_npc(victim); n != nullptr && remains_of(victim) == net::Remains::salvage) {
             const std::string name = n->name;
             harvest_remains(*hunter, victim, name, true);
             bool corpse = false;
@@ -2051,7 +2057,7 @@ void GameServer::update_specialists(double dt) {
         spec.companion_cooldown = std::max(0.0, spec.companion_cooldown - dt);
         update_effects(client, dt);
         if (client.life != Life::alive) {
-            if (!spec.channel.empty()) spec.channel.clear();
+            if (!spec.channel.empty()) drop_channel(client);
             spec.performing = false;
         } else {
             if (!spec.channel.empty()) {
@@ -2059,17 +2065,16 @@ void GameServer::update_specialists(double dt) {
                 // A creature channel (sampling, taming) fails the moment its creature
                 // wanders out of reach (the same reach finish_channel allows), not at the end.
                 bool lost = false;
-                if (spec.channel != wreck_channel) {
+                if (!salvage_channel(spec.channel)) {
                     const AbilityDef* a = config_.specialists ? config_.specialists->ability(spec.channel) : nullptr;
                     const Npc* n = find_npc(uint32_t(spec.channel_target));
                     lost = a == nullptr || n == nullptr || n->hidden ||
                            flat_distance(n->state.position, client.state.position) > a->range * 1.5 + 2;
                 }
+                // (A salvage holds them still: only a blow that throws them off it, or a vehicle.)
                 if (flat_distance(client.state.position, spec.channel_from) > 1.0 || client.state.vehicle >= 0) {
-                    spec.channel.clear();
+                    drop_channel(client);
                     notify(client.entity, "Interrupted");
-                    ++spec.revision;
-                    spec.sync_tick = 0;
                 } else if (lost) {
                     spec.channel.clear();
                     notify(client.entity, "It got away");

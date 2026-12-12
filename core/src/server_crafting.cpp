@@ -30,14 +30,6 @@ int profession_level(const ProfessionBook* book, const std::vector<ProfessionPro
     return book->level_for(profession_xp(progress, id));
 }
 
-bool is_bandit_name(std::string_view name) {
-    for (std::string_view kw : {"Bandit", "Raider", "Valarian", "Tusken", "Thug", "Enforcer", "Slicer", "Outlaw",
-                                 "Pirate"}) {
-        if (name.find(kw) != std::string_view::npos) return true;
-    }
-    return false;
-}
-
 } // namespace
 
 void GameServer::set_crafting(const CraftingBook* book, std::vector<net::Workbench> workbenches) {
@@ -347,27 +339,45 @@ void GameServer::handle_gather_request(Client& client, const net::GatherRequest&
         const auto it = std::find_if(corpse_loots_.begin(), corpse_loots_.end(),
                                      [&](const CorpseLoot& c) { return c.npc_entity == corpse_id; });
         if (it == corpse_loots_.end()) return;
+        // A humanoid leaves nothing to harvest: its gear, looted and broken
+        // down, is its salvage.
+        if (it->remains == net::Remains::none) {
+            notify(client.entity, "Nothing to salvage from " + it->name +
+                                      ": loot their gear and break that down instead.");
+            return;
+        }
+        const bool salvage = it->remains == net::Remains::salvage;
         if (it->harvested) {
-            notify(client.entity, "Already harvested.");
+            notify(client.entity, salvage ? "Already salvaged." : "Already harvested.");
             return;
         }
         const Vec3 d = client.state.position - it->position;
         if (d.x * d.x + d.z * d.z > 64.0) {
-            notify(client.entity, "Move closer to harvest.");
+            notify(client.entity, salvage ? "Move closer to salvage." : "Move closer to harvest.");
             return;
         }
-        // A humanoid's body (a bandit, a trooper: actor kind 3) is Salvaging's,
-        // a creature's Foraging's; by name only if the body's NPC is gone.
-        const Npc* body = find_npc(corpse_id);
-        const bool salvage = body != nullptr ? body->actor_kind == 3 : is_bandit_name(it->name);
         if (!require_licence(client, salvage ? "salvaging" : "foraging")) return;
+        if (salvage) {
+            // A droid's remains: a while at them, held there (salvage_channel),
+            // a progress bar the while; finish_droid_salvage gives the haul.
+            if (!client.spec.channel.empty() || client.state.vehicle >= 0) return;
+            it->harvested = true;
+            client.spec.channel = std::string(droid_channel);
+            client.spec.channel_target = corpse_id;
+            client.spec.channel_remaining = droid_salvage_time;
+            client.spec.channel_from = client.state.position;
+            ++client.spec.revision;
+            client.spec.sync_tick = 0;
+            show_action(client, std::string(droid_channel), corpse_id, it->position);
+            return;
+        }
         it->harvested = true;
-        show_action(client, salvage ? "salvage_body" : "harvest", corpse_id, it->position);
+        show_action(client, "harvest", corpse_id, it->position);
         const std::string corpse_name = it->name;
         if (it->items.empty()) {
             corpse_loots_.erase(it);
         }
-        harvest_remains(client, corpse_id, corpse_name, salvage);
+        harvest_remains(client, corpse_id, corpse_name, false);
         return;
     }
 
@@ -500,6 +510,25 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
     notify(client.entity, std::format("{} {} from {}", salvage ? "Salvaged" : "Harvested", summary, name));
     if (salvage) salvage_treasure(client);
     quest_event(client, "harvest", salvage ? "salvage,corpse,salvaging" : "organic,corpse,foraging");
+}
+
+void GameServer::finish_droid_salvage(Client& client, uint32_t corpse) {
+    const auto it = std::find_if(corpse_loots_.begin(), corpse_loots_.end(),
+                                 [&](const CorpseLoot& c) { return c.npc_entity == corpse; });
+    const std::string name = it != corpse_loots_.end() ? it->name : std::string("the droid");
+    if (it != corpse_loots_.end() && it->items.empty()) corpse_loots_.erase(it);
+    harvest_remains(client, corpse, name, true);
+}
+
+void GameServer::drop_channel(Client& client) {
+    if (client.spec.channel == droid_channel) {
+        for (CorpseLoot& c : corpse_loots_) {
+            if (c.npc_entity == client.spec.channel_target) c.harvested = false;
+        }
+    }
+    client.spec.channel.clear();
+    ++client.spec.revision;
+    client.spec.sync_tick = 0;
 }
 
 void GameServer::salvage_treasure(Client& client) {

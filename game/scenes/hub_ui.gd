@@ -696,7 +696,9 @@ func loot_all_and_harvest(_client: Object) -> void:
 	if cid > 0:
 		if not (_loot_screen.corpse.get("items", []) as Array).is_empty():
 			loot_taken.emit(cid, -1)
-		corpse_harvested.emit(cid)
+		# (A humanoid leaves nothing to harvest: its gear's the salvage.)
+		if int(_loot_screen.corpse.get("remains", 0)) != 0:
+			corpse_harvested.emit(cid)
 	close_all_screens()
 
 

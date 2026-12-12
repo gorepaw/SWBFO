@@ -1131,6 +1131,7 @@ private:
         std::vector<net::LootItemEntry> items;
         bool harvested = false;
         double expires = 0;  // the clock (now_) it goes at
+        net::Remains remains = net::Remains::none;  // (remains_of, as it fell)
     };
 
     void receive(double now);
@@ -1454,8 +1455,16 @@ private:
     // What `client` is seen doing now, if anything.
     std::optional<net::FieldAction> field_action(const Client& client) const;
     void finish_channel(Client& client);
+    // A channel stopped short (the Cancel Action key, knocked away, death):
+    // a droid's remains it was salvaging left to salvage again.
+    void drop_channel(Client& client);
     // A wreck mission's salvaging done: its haul, and the mission complete.
     void finish_wreck(Client& client, uint64_t job);
+    // A droid's remains salvaged (droid_channel done): its haul.
+    void finish_droid_salvage(Client& client, uint32_t corpse);
+    // What an NPC's body leaves besides its loot (net::Remains): a droid's
+    // (mechanical_look) Salvaging's, a creature's Foraging's, a humanoid's none.
+    net::Remains remains_of(uint32_t npc_entity) const;
     // Whether an item counts toward a crafting order or supply run (its Mk and grade).
     bool order_counts(const Client& client, const Job& job, const ItemInstance& inst) const;
     // A Salvager's Treasure in the Trash: one salvage in 10 turns up a module.

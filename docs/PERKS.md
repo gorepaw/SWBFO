@@ -168,7 +168,7 @@ A licence at 1; no buttons. Artisan terminals offer a flora survey (as Surveying
 
 #### Salvaging
 
-A licence at 1; no buttons. A humanoid's body (a bandit, a trooper: an NPC of actor kind 3) is Salvaging's, a creature's Foraging's, whatever it's called. Breaking an item down stays flat for everyone (6 alloy, 3 from junk). Artisan terminals offer wreck missions (`JobKind::salvage_site`): a wreck out in the wilds, a named gang guarding it; with them down, 10 s salvaging at it (`SpecialistRequest::salvage_site`, a channel) gives a large haul. The wreck is a usable object like a quest's (`_usable_objects` in hub_ui.gd): the first of `WRECK_LOOKS` the planet's city export has, used with the interact key.
+A licence at 1; no buttons. A droid's remains (or a walker's: `mechanical_look` on the NPC's template, creature or bandit alike) are Salvaging's, a creature's Foraging's; a humanoid's body leaves nothing (`net::Remains::none`): the gear it drops is its salvage, looted and broken down. Salvaging a droid's remains is a 4 s channel (`droid_channel`), a wreck's 10 s: out in the world a salvage holds you still (`salvage_channel`: no moving, firing or using) behind a progress bar, until it's done or Cancel Action stops it (the remains left to salvage again). Breaking an item down stays flat for everyone (6 alloy, 3 from junk). Artisan terminals offer wreck missions (`JobKind::salvage_site`): a wreck out in the wilds, a named gang guarding it; with them down, 10 s salvaging at it (`SpecialistRequest::salvage_site`, a channel) gives a large haul. The wreck is a usable object like a quest's (`_usable_objects` in hub_ui.gd): the first of `WRECK_LOOKS` the planet's city export has, used with the interact key.
 
 | Level | A | B |
 |---|---|---|
@@ -176,7 +176,7 @@ A licence at 1; no buttons. A humanoid's body (a bandit, a trooper: an NPC of ac
 | 25 | **Reclaimer**: breaking down, +15% a Mk, Fine ×1.5, Exceptional ×2 | **Circuit Recovery**: weapons, shields and droid parts give electronics too |
 | 45 | **Spare Parts**: 15% chance of a double haul | **Wreck Missions**: wreck missions pay 50% more (`order_pay`) |
 | 65 | **Wreck Diver**: a wreck in 5 s, 30% more from it | **Seasoned Salvager**: 25% more Salvaging experience |
-| 85 | **Battlefield Scavenger**: humanoids you kill salvaged where they fall | **Treasure in the Trash**: one salvage in 10 turns up a crafting module |
+| 85 | **Battlefield Scavenger**: droids you kill salvaged where they fall, no channel | **Treasure in the Trash**: one salvage in 10 turns up a crafting module |
 
 #### Weaponsmith
 
@@ -489,5 +489,5 @@ Persistence: per character extras for each profession: `perks:` and `paid_perks:
 
 ## Open questions
 
-- **Harvesting needs a licence now** (corpses: Foraging, or Salvaging for bandits; surveying: Surveying or Foraging for flora); looting stays open to everyone. Check this feels right in play.
+- **Harvesting needs a licence now** (corpses: Foraging, or Salvaging for droids; surveying: Surveying or Foraging for flora); looting stays open to everyone. Check this feels right in play.
 - **Numbers:** every percentage above is an ASSUMPTION, to be tuned in play.

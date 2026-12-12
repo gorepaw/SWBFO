@@ -704,6 +704,23 @@ int64_t job_reward(JobKind kind, int tier, double distance) {
     return 0;
 }
 
+bool mechanical_look(std::string_view look) {
+    // Its file's name: "object/mobile/shared_battle_droid.iff" -> battle_droid,
+    // "override:characters/cis_inf_bdroid/cis_inf_bdroid.gltf?..." -> cis_inf_bdroid.
+    look = look.substr(0, look.find('?'));
+    if (const size_t slash = look.find_last_of('/'); slash != std::string_view::npos) look.remove_prefix(slash + 1);
+    look = look.substr(0, look.find('.'));
+    if (look.starts_with("shared_")) look.remove_prefix(7);
+    const std::string stem = lower(look);
+    // People dressed as a trade ("dressed_droidengineer_trainer_...") are people.
+    if (stem.starts_with("dressed_")) return false;
+    for (const std::string_view part : {"droid", "probot", "3po", "cll8", "dark_trooper", "ev_9d9", "atst", "atat"}) {
+        if (stem.find(part) != std::string::npos) return true;
+    }
+    // The astromechs: r2, r3, r4, r5 (and their colors, r2_...).
+    return stem.size() >= 2 && stem[0] == 'r' && stem[1] >= '2' && stem[1] <= '5' && (stem.size() == 2 || stem[2] == '_');
+}
+
 // ---------------------------------------------------------------------------
 // The bazaar
 
