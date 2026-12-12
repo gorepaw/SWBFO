@@ -782,6 +782,43 @@ After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine,
   - The Tatooine server starts, warning only about people on other planets and the escorts' followers.
 - **Still to check in game:** Om Aynat by the café's table, and the escorts' walk into Mos Entha.
 
+**T10c, the Krayt Skull (built 2026-12-12).** From swglegends.com's guide (spots, levels and Borvo's credits) and the Total Experience's own conversations (`epic_quest/krayt_skull/*`); the looks are Galaxies' own (`borvo`, `dressed_borvos_*`, `huff_darklighter`, `dressed_darklighter_niece`, `darklight_guard`). Nine quests: Borvo's five on Naboo and Corellia (levels 25-27, `Park = krayt_skull_borvo`), then Huff's four on Tatooine (level 30, `Park = krayt_skull_huff`).
+
+- **Files:**
+  - Borvo's quests are in the T10c block of `themeparks/quests/naboo.ini`, Huff's in `themeparks/quests/tatooine.ini`; the enemies in `themeparks/spawns/naboo.ini` and `tatooine.ini`; the Darklighter estate's site in `themeparks/sites/tatooine.ini`.
+  - Borvo's guard is in `moenia.ini` (Borvo himself is the Legacy's), the CorSec captain and Detective Maerzen in `coronet.ini`, and Huff, his two guards and his friend Tavin Rook in `anchorhead.ini`.
+  - The five quest items are in the catalog, and the skull is decor (`placeables.ini`).
+- **Borvo's guard** (in Moenia's cantina, beside Borvo):
+  - Bring in the wounded Dagorel from west of Moenia, with two of Moenia's police after him (an escort).
+  - Stop Frangee, the undercover cop, on his way to his ship. His badge drops from him.
+- **Detective Niksel** (Corellia): show Frangee's badge to Captain Thale Dustrunner in Coronet's Capitol, who takes you for Niksel.
+  - The witness Aldalad is dead at his pickup point. Detective Maerzen, at his landing north-east of Coronet, has the seized credits in a strongbox.
+  - The captain tells you to take them to HQ; you take them to Borvo's guard instead (`apply`, consumed).
+- **Borvo:**
+  - Kill the Imperial assault squad at their downed shuttle in the swamps (the guides' spot), five troopers with a sergeant.
+  - Kill his old partner Montrus at the meeting Borvo set up, and bring back the necklace. The reward is the Tusken King's Rifle, a quest item with someone's initials on the stock.
+- **Huff Darklighter** (his estate south-west of Anchorhead, the snapshot's own house, now a site):
+  - Show the rifle to Huff's guard at the door (`apply`, consumed).
+  - His test: carry the estate's documents to Tavin Rook in Anchorhead's square (`Grant`, then `apply`), and come back.
+  - Huff: bring his niece home from the ridge north-west of the estate, with three of Jabba's goons hunting her. The codephrase "Biggs is Alive in Spirit" is in the text.
+  - Huff: kill Jabba's slaver at the meeting spot, with two hands.
+- **Our places:** Galaxies picked Aldalad's pickup, Maerzen's landing, Tavin Rook's spot and the slaver's meeting spot at random; ours are fixed. The guides' Sennex slave bunker (70 -5256) is inside our Anchorhead, so the slaver is 700 m south-west of the estate.
+- **Left out:** borvo_guard2's opening (fetch Borvo's antique bowl from CorSec's property stash), a variant of the first job.
+- **Rewards:**
+  - Borvo's credits are the guide's 1,000, 2,000, 2,000, 2,000 and 5,000; the experience is near the guide's 4,318 a quest. Huff's credits are ours.
+  - The Polished Krayt Dragon Skull came after our snapshot: Galaxies' `skeleton_krayt_head_style_01` stands in (decision 5). It's a real krayt's head, 5 m long.
+  - With it comes a Tusken Cycler Rifle, "one of my rifles".
+- **Checks:**
+  - **hub_audit:** Naboo (375 spots), Corellia (516) and Tatooine (270) reach every quest spot, apart from T10a's intercom inside the rancher's house, and find nothing to look at for kills.
+    - The first Naboo run found the Quarantine Zone camp collection's five visits checked on Naboo too: they had no `Planet`, so they counted at those coordinates on any planet. They now name Dathomir.
+  - `quest_test`, `hub_test`, `services_test` and `crafting_test` pass.
+  - The Naboo, Corellia and Tatooine servers start, warning only about people on other planets and the escorts' followers.
+- **Still to check in game:**
+  - Borvo's guard beside Borvo in Moenia's cantina, and Dagorel's walk in through its doors.
+  - The captain in the Capitol's lobby, on its sunken floor.
+  - The niece's walk down from the ridge to the estate's door.
+  - The krayt skull's size in a house.
+
 ---
 
 ## Sources
