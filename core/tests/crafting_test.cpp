@@ -311,12 +311,13 @@ void test_families() {
         return std::any_of(book.schematics().begin(), book.schematics().end(),
                            [&](const SchematicDef& s) { return s.output_item == item; });
     };
-    // Every neutral weapon but the trap (the scout's, later) and the vendors'
-    // and loot's medpacks ("supply_", a Doctor makes their own); every
-    // Tailor's piece; every vehicle and Deflector Shield.
+    // Every neutral weapon but the trap (the scout's, later), the Zicx bug
+    // bomb (Goru Rainstealer's quest's alone) and the vendors' and loot's
+    // medpacks ("supply_", a Doctor makes their own); every Tailor's piece;
+    // every vehicle and Deflector Shield.
     for (const ItemDef& def : catalog.all()) {
         if (def.kind == ItemKind::weapon && def.faction == "neutral" && def.id != "wp_trap_laser" &&
-            !def.id.starts_with("supply_")) {
+            def.id != "wp_grenade_zicx" && !def.id.starts_with("supply_")) {
             CHECK(made(def.id));
         }
         if (def.kind == ItemKind::clothing && def.faction == "neutral") CHECK(made(def.id));

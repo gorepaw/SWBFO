@@ -62,7 +62,7 @@ These are smaller quest sets, but the client keeps them with the themeparks, and
 - **Bestine**: the museum curator's four thefts (a Tusken robe, a chief miner's armor, a mineral scanner, a piece of the Hutts' first feast) and Om Aynat's four escorts (a supplier, an advocate, a chef, a Dune-Hearts client) *(TE: `theme_park_bestine/*`)*.
 - **Cries of Alderaan**: the Galactic Civil War story arc's acts 2 and 3, Rebel and Imperial, about Dr. Vacca's Dead Eye drug (decoders, a grav unit repair, a flora warehouse, a research facility to blow up) *(TE: `theme_park/alderaan/act2`, `act3`)*.
 - **The Warren**: the Imperial research facility dungeon on Dantooine (passkeys, cell 21342, Colonel Bors Teraud) *(TE: `theme_park/warren/*`)*.
-- **Racing**: five timed tracks: Agrilat Swamp (Corellia, 13 legs), Keren (Naboo), Lok, Narmle (Rori) and Nashal (Talus) *(TE: `theme_park/racing/racing.stf`)*.
+- **Racing**: six timed tracks: Mos Espa (Tatooine), Agrilat Swamp (Corellia), Keren (Naboo), Lok, Narmle (Rori) and Nashal (Talus) *(TE: `theme_park/racing/racing.stf`)*.
 - **Epic quests**: Hero of Tatooine (the Mark of Altruism, the hermit and the farmer's family), the Krayt Skull (Borvo the Hutt and Huff Darklighter), the Zicx bug bomb (Rori), and the Clone Relics' Nym starmap *(TE: `quest/hero_of_tatooine/*`, `epic_quest/*`, `quest/ground/ep3_clone_relics_nym_starmap_*`)*.
 - **The royal kidnapping**: one noble to free from pirates *(TE: `theme_park/royal_kidnapping/nobles.stf`)*.
 
@@ -713,7 +713,7 @@ The NGE park. Only swgr.org tells it quest by quest; SWG Legends' wiki has an ov
 
 ### T10: The smaller sets (optional)
 
-After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine, the Krayt Skull, the Cries of Alderaan arc (Rebel and Imperial), the Warren, the five racing tracks (the `race` step already exists), and the royal kidnapping. Each has its own text in TE.
+After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine, the Krayt Skull, the Cries of Alderaan arc (Rebel and Imperial), the Warren, the six racing tracks (the `race` step already exists), the royal kidnapping, and the Zicx bug bomb. Each has its own text in TE. The Clone Relics' Nym starmap isn't built: it needs Kashyyyk, which our galaxy doesn't have.
 
 **T10a, Hero of Tatooine (built 2026-12-12).** From swglegends.com's walkthrough (swgr.org has no page) and the Total Experience's own conversations; 13 quests at level 40, `Park = hot`.
 
@@ -818,6 +818,108 @@ After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine,
   - The captain in the Capitol's lobby, on its sunken floor.
   - The niece's walk down from the ridge to the estate's door.
   - The krayt skull's size in a house.
+
+**T10d, the Cries of Alderaan (built 2026-12-12).** Galaxies' 2003-04 story arc about Dr. Vacca's Dead Eye serum, all three acts for each side. The lines are the Total Experience's (`theme_park/alderaan/act2/*`, and `conversation/coa3*` for Act 3); Act 1's fragments, Act 3's places, the badges and the faction points are swglegends.com's; the looks and levels are SWGEmu's mobile files. 23 quests: 12 Rebel (`Park = coa_rebel`, `Standing = rebellion friendly`), 11 Imperial (`Park = coa_imperial`, `Standing = empire friendly`), levels 15-38.
+
+- **Files:**
+  - The Rebel quests are in the T10d block of `themeparks/quests/corellia.ini`, the Imperial ones in `themeparks/quests/tatooine.ini`; enemies in `themeparks/spawns/` (Corellia, Tatooine, Yavin 4, Dantooine), places in `themeparks/sites/` for the same four.
+  - People: `tyrena.ini`, `bestine.ini`, `yavin4_mining_outpost.ini` and `dantooine_imperial_outpost.ini`. The quest items are in the catalog.
+- **One coordinator a side** where Galaxies had five: the Rebel Coordinator in Tyrena's square and the Imperial Coordinator in Bestine (both at the guides' spots).
+  - Their Information Officers wait in the city's Commerce Guild hall and the Tactical Officers in its Combat Guild hall, as the coordinators say. The guides put the Imperial Information Officer in Narmle; ours is in Bestine.
+  - Off world, each side has one headquarters at the guides' spot: the Rebels on Yavin 4 (the Rebel Commander, then Princess Leia and Dr. Vacca), the Empire on Dantooine (the Imperial Commander, then Colonel Veers).
+- **Act 1, Codes:** the four fragments of an encoded transmission drop from four of the planet's gangs (the Rebels': Meatlumps, Hidden Daggers, Flail and CorSec Deserters; the Empire's: Desert Demons, Valarian Syndicate, Alkhara Bandits and Jabba's Syndicate). Assembled and brought to the coordinator: the Project Dead Eye badge and 500 faction points.
+- **Act 2, Loyalties (Rebels):**
+  - Skimmer's friend in Tyrena has her encoded disk.
+  - The decoder's six obsolete parts come from scavengers north-west of Tyrena; the coordinator builds it, where Galaxies had the player craft it.
+  - Drive five bounty thugs off Lyda Skims east of Tyrena, and hear her story.
+  - The disk goes to the Rebel Commander on Yavin 4, who sends you against the Imperial relay station 2 km off: its captain drops the pass-key, and the interface override device (`Grant`) sends the Princess's message from the terminal inside (`Needs`). Badge: Vacca's Allegiance, 750 faction points.
+- **Act 2, Loyalties (Empire):** the informant in Bestine; the Rebel slicer south-west of Bestine, whose message drops from her; the message to the Imperial Commander on Dantooine (`deliver`); then the Drall camp, eight Drall with their Rebel guard. Same badge and points.
+- **Act 3, Dead Eye (both), once Act 2 is done** (Vacca thanks the Rebel who sent him the message):
+  - The Information Officer's briefing.
+  - Off world, pass yourself off as one of Jabba's people with his lookout, then repair the broken-down caravan's grav unit 1.2 km on and take its disk. The guide's dialogue quiz is in the lookout's comm; wrong answers aren't modelled.
+  - The Tactical Officer's flora warehouse outside the city: Galaxies' outpost shed, as the guide describes, with two guards at the door and five inside. Open the drum for the Alderaanian flora, set the self-destruct at the terminal in the same room, hand the flora in for 50 faction points. A repeatable raid comes after (`Cooldown = 20`).
+  - Then Leia or Veers off world. Rebels hold the research facility 2 km south of the outpost against three waves of four strike troopers (`Ambush`), then meet Vacca. Imperials kill the eight Rebels guarding theirs, north of the outpost, and set its self-destruct at the outside terminal.
+  - Badge: Cries of Alderaan: Final Chapter, 750 standing with the side and 75 faction points.
+- **Stand-ins (decision 5):** placed buildings, since none of these places is in the snapshot: the outpost shed for both warehouses, an Imperial storage shed for the relay station, the Imperial research bunker for both research facilities, tents for the headquarters, a landspeeder and swoops for the caravans. Veers's own look came after our snapshot: an Imperial colonel's stands in.
+- **Left out:** the Dead Eye schematic the Rebels' recruiters gave out, which needs Galaxies' science crafting; Act 1's first-to-decode contest; the acts' faction bonus for the winning side.
+- **More than 255 kinds of people a hub:** Corellia's hub had 252 of the 255 person looks a hub could hold, too few for these five. The cap was a leftover from when a look went out in one byte: the protocol has sent looks past 255 in two bytes for some time (`net::max_looks`, 1024). A hub may now hold 768, leaving a quarter for the companions' looks that come after it, and `hub_test` loads one with 300.
+- **Checks:**
+  - **hub_audit:** Corellia (526 spots), Yavin 4 (74) and Tatooine (280) reach every quest spot, apart from T10a's intercom inside the rancher's house, and find nothing to look at for kills. Dantooine's are with T10e's below.
+    - The first Corellia run found the flora warehouse's five back rooms shut in: the hillside where it first stood put them under the hill. It now stands on level ground 80 m away.
+  - `quest_test`, `hub_test`, `services_test` and `crafting_test` pass.
+  - The Corellia, Tatooine, Yavin 4 and Dantooine servers start, warning only about people on other planets and the escorts' followers.
+- **Still to check in game:**
+  - The flora warehouse on its new ground, and the guards inside.
+  - The caravans' vehicles standing clear of the road's rocks.
+  - The three waves at the Rebels' research facility.
+
+**T10e, the Warren (built 2026-12-12).** Colonel Bors Teraud's Imperial research facility on Dantooine, where his cyborg experiments got loose. Every line, terminal and item name is the Total Experience's (`theme_park/warren/*`, `warren_item_*`); the spots, the order, the badges and the faction points are swglegends.com's walkthrough; the cast's looks and the enemy roster are SWGEmu's mobile files (`dungeon/warren/*`), which use Galaxies' own `warren_*` looks. Nine quests, levels 60-66, `Park = warren`, open to anyone.
+
+- **Files:** the quests are in a new `themeparks/quests/dantooine.ini`, the enemies in the T10e block of `themeparks/spawns/dantooine.ini`, and the Warren's site (its name, no building) in `themeparks/sites/dantooine.ini`. O'Evitt Piboi, Phy Hudgen, M'anx Try, Dirk Maggin and Mirla are in `dantooine_imperial_outpost.ini`, Captain Heff in `theed.ini`. The quest items are in the catalog.
+- **The building:** the snapshot's own `bunker_warren_01`, with Galaxies' 133 furnishings (drums, skeletons, terminals), on the terrain's "Warren Flattening Layer" (height 1.0). The guide's spots, read with the building at yaw 0, are turned into its frame (Galaxies -546.7 -3846.2, turned 20.6°), and each falls in its room (`floors.py`): the main room 28 m down, the Master Control Room and droid lab 20 m down, the labs and the control room 52 m down, Teraud's quarters 68 m down, Mirla's hiding place 76 m down, and the reactor and creature labs 84 m down.
+- **The quests:**
+  - *The Warren* (O'Evitt Piboi, 270 m north-east of the door): his Main Entry Passkey (`Grant`) opens the access panel (`Needs`). Get past the loyalists in the entry hall and hear Phy Hudgen out.
+  - *The Master Control Room* (Phy Hudgen): search the main room's dead worker, metal chest, locker and MagSeal container for the four pass-keys. Take the Turret Sequence from the worker who died by the elevator and speak it to the turret terminal in the droid lab. Then put a pass-key in each of the Master Control Room's four terminals.
+  - *Teraud's Treachery* (Phy Hudgen): download experiments #1046, #1173 and #1230 from three terminals, and the Encryption Key from its generator.
+  - *Reactor Core Overload* (M'anx Try): take a control rod from each of the two storage drums 84 m down and bring them to M'anx. Throw the two lockdown override switches, insert the rods in the reactor core, and download Teraud's own log (Entry 1784) in the Master Control Center.
+  - *Evidence for the Empire* (Phy Hudgen, once both are done): the four disks and the key go to Captain Heff in the Theed Palace. Badge: Warren: Imperial Hero, and 500 standing with the Empire (the guide's 500 Imperial faction points).
+  - *Mirla* (Phy Hudgen): take her husband's letter from a dead worker in the main room, clear the debris in front of her hiding place, and give it to her. Badge: Warren: Compassion.
+  - *Cell 21342* (Mirla): deal with Jerrd Sonclim, the cell's guard; speak Mirla's password at the cell door; search Inquisitor Janna bel Arde's body for her Imperial Communication Disk, and take it to Captain Heff.
+  - *Colonel Bors Teraud* (Dirk Maggin, the dying loyalist) and *Doctor Knag* (M'anx Try): the two bosses, Teraud (68) in his quarters across from the control room and Knag (66) in the creature labs.
+- **Enemies (levels 60-66, Dantooine's range; the guide's "60+"):** Teraud's loyalists, loyalist cyborgs and commanders; his scientists and an insane computer scientist; the Inquisitor's stormtroopers and officers, who shoot anyone on sight; crazed irradiated workers; cyborg huurtons, slice hounds, tusk cats, dune lizards and a bol; the droid lab's agro-droids; and the altered AT-ST 84 m down. They drop Dantooine's loot.
+- **What's ours:** Galaxies' elevator locks and the turret are quest steps here, not locked doors: nothing stops a player walking ahead, but each step's objects only work in order. The passwords spoken in spatial chat are use steps. Left out: the two unstable creatures that dropped DNA for Galaxies' Bio-Engineers (a narglatch and a hawkbat), and the Rare Melee Weapons collection's White Thranta Lance.
+- **Checks:**
+  - **hub_audit on Dantooine** reaches all 100 quest spots (T10d's and T10e's) and finds nothing to look at for kills; the Warren's three levels are joined by its six elevators (lifts).
+    - The first run found 44 spots shut in: we had placed a second Warren over the snapshot's own, which we'd missed. Ours is gone and every spot turned into the snapshot's frame.
+  - **Every point in the Warren** stands on its room's floor (`floors.py`, against the exported model).
+  - `quest_test`, `hub_test`, `services_test` and `crafting_test` pass.
+  - The Dantooine and Naboo servers start, warning only about people on other planets.
+- **Still to check in game:**
+  - Riding the Warren's elevators down, and the cast in their rooms.
+  - Phy Hudgen beside Galaxies' own furnishings in the entry hall.
+  - Captain Heff in the Theed Palace.
+
+**T10f, Racing (built 2026-12-12).** Galaxies' six timed swoop tracks. The checkpoints and the coordinators' spots are SWGEmu's racetrack screenplays (`screenplays/racetracks/*.lua`); their Lok Marathon matches swglegends.com's checkpoint list to the meter. The coordinators' lines, every leg's name and the badges are the Total Experience's (`theme_park/racing/racing`, `conversation/racing_*`, `badge_n`). Each coordinator is a protocol droid, as in SWGEmu. Six quests, `Park = racing`.
+
+- **Files:** the quests are in a new `themeparks/quests/racing.ini`, each naming its planet; the coordinators stand in `mos_entha.ini`, `coronet.ini`, `keren.ini`, `lok_nyms_stronghold.ini`, `narmle.ini` and `nashal.ini`.
+- **The tracks** (`race` steps, from the coordinator and back; legs and straight-line length):
+  - The Mos Espa Circuit (Tatooine, north of Mos Entha): 16 legs through Beggar's Canyon, 8.6 km.
+  - The Agrilat Swamp Circuit (Corellia): 14 legs, 4.7 km.
+  - The Keren Street Race (Naboo): 11 legs over Keren's bridges and streets, 1.8 km.
+  - The Lok Marathon (from Nym's Stronghold): 18 legs round the volcano and back, 23.5 km.
+  - The Narmle Memorial Rally (Rori): 16 legs through Narmle and out, 2.2 km.
+  - The Nashal River Race (Talus): 17 legs along the waterways, 10.5 km. Vehicles hover over deep water, so it can be ridden.
+- **The clock:** Galaxies gave the badge to the day's fastest racer. We have no daily leaderboard, so each track has a time limit instead, its straight-line length at 15 m/s: 575, 315, 120, 1570, 150 and 700 seconds. Any speeder beats it (the guides' timed runs average 17-19 m/s) and a runner doesn't. Finishing inside it gives the track's badge (Racing: Mos Espa Track Champion and so on), 1500 XP and 500 credits, once a day (`Repeatable`, `Cooldown = 20`).
+- **Checks:**
+  - `quest_test` loads all six (a `race` step allows 32 checkpoints; the Lok Marathon has 19).
+  - The Tatooine, Corellia, Naboo, Lok, Rori and Talus servers start with their coordinators.
+  - hub_audit doesn't walk race checkpoints, so the tracks themselves are unchecked.
+- **Still to check in game:** a run of each track on a speeder against its limit, and the Nashal River Race's legs over water.
+
+**T10g, the royal kidnapping (built 2026-12-12).** Galaxies left this one unfinished: a transmission said pirates were holding members of Naboo's royal family for ransom at -1500 -1730, but the guide found nothing there. The Total Experience has the noble's lines (`theme_park/royal_kidnapping/nobles`), and SWGEmu has the three nobles and the pirates (`misc/naboo_kidnapped_noble_0*`, `naboo/naboo_dread_pirate`, `naboo_pirate_*`), so we finish it as one quest, level 22, `Park = royal_kidnapping`.
+
+- **Files:** the quest in the T10g block of `themeparks/quests/naboo.ini`, the pirates in `themeparks/spawns/naboo.ini`, their camp in `themeparks/sites/naboo.ini`. The RSF Communications Officer (in the Theed Palace, beside Captain Heff) and the three nobles are in `theed.ini`.
+- **The quest:** the officer took the transmission. Deal with the five pirates at the hideout (their dread pirate leads them), tell the nobles they're free (the noble takes you for another pirate first, as in Galaxies), and report back: 250 standing with the RSF. The transmission's own words aren't in the Total Experience's strings: the officer gives it in ours.
+- **Checks:**
+  - hub_audit on Naboo reaches every quest spot (376) and finds nothing to look at for kills.
+  - `quest_test` passes, and the Naboo server starts.
+- **Still to check in game:** the hideout's tents and crates on the slope, and the nobles in the palace.
+
+**T10h, the Zicx bug bomb (built 2026-12-12).** Goru Rainstealer's grenade, made of live Zicx in Sarlacc bile. The lines are the Total Experience's (`epic_quest/zicx_bug_bomb/rori_goru_rainstealer`, `spawning/static_npc/tato_zicx_jowir`, `tato_zicx_palu`); the spots, enemies and rewards are swglegends.com's guide; Goru, Jowir, Palu and Feinu wear Galaxies' own looks. Four quests, levels 30-32 (the guide's "30 and higher"), `Park = zicx`.
+
+- **Files:** the quests are in the T10h block of `themeparks/quests/tatooine.ini`, the Valarian thieves and swoopers in `themeparks/spawns/tatooine.ini`; Goru in `narmle.ini`, Jowir, Palu and Feinu in `wayfar.ini`. The bomb and the quest items are in the catalog.
+- **The quests:**
+  - *A Special Weapon* (Goru, in the courtyard south-west of Narmle's starport): his calling card (`Grant`) goes to Jowir Ar'Lensa in Wayfar, on Tatooine.
+  - *Specially Processed Spice* (Jowir): six Valarian thieves on the palace road north-west of Wayfar; an assassin carries his spice. Reward: a jar of Zicx bugs.
+  - *Palu's Sister* (Palu, across town): drive off the four swoopers holding her sister Feinu just outside town and walk her home (`escort`). Reward: the Treated Protective Coverall.
+  - *The Zicx Bug Bomb* (Palu, once both are done): wearing the coverall, extract a jar of bile from the Sarlacc in the Pit of Carkoon (the coverall is used up), and bring both jars to Goru on Rori.
+- **The bomb** (`wp_grenade_zicx`, Galaxies' own `grenade_bug_bomb`): a grenade with a wider blast than most and the bio grenade's poison on a hit. Only the quest gives it: the grenade family's schematics leave it out (`Exclude`).
+- **What's ours:** the coverall is a quest item the bile step takes, where Galaxies made it wearable clothing with disease resistance for 24 hours (we have no disease resistance to give).
+- **Checks:**
+  - hub_audit on Tatooine reaches the thieves' road, the swoopers' spot and the Sarlacc (280 spots, apart from T10a's intercom) and finds nothing to look at for kills.
+  - `quest_test`, `hub_test`, `services_test` and `crafting_test` pass. crafting_test now names the bomb beside the traps among the neutral weapons nobody crafts.
+  - The Tatooine and Rori servers start, warning only about people on other planets and Feinu's escort.
+- **Still to check in game:** the bomb's model in hand and its throw, and Feinu's walk into Wayfar.
 
 ---
 
