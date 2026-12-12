@@ -715,6 +715,47 @@ The NGE park. Only swgr.org tells it quest by quest; SWG Legends' wiki has an ov
 
 After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine, the Krayt Skull, the Cries of Alderaan arc (Rebel and Imperial), the Warren, the five racing tracks (the `race` step already exists), and the royal kidnapping. Each has its own text in TE.
 
+**T10a, Hero of Tatooine (built 2026-12-12).** From swglegends.com's walkthrough (swgr.org has no page) and the Total Experience's own conversations; 13 quests at level 40, `Park = hot`.
+
+- **Files:**
+  - The quests are in the T10a block of `game/hubs/themeparks/quests/tatooine.ini`, the enemies in `themeparks/spawns/tatooine.ini`, and the sites in `themeparks/sites/tatooine.ini`.
+  - The people are in `mos_eisley.ini`.
+  - The four Marks are decor (`game/items/placeables.ini`). The explosives and the ring are in the catalog.
+- **The Hermit** lives deep in the Squill Cave (the Legacy's site), in its deepest east room at the guides' spot. He asks for the squill skull from the cave's upper passage (squill round it), then sets the four trials.
+  - **The Mark of Courage** starts by itself (`Next`).
+  - The other three each have their giver.
+- **The Mark of Altruism** (the Moisture Farmer, east of Mos Taike):
+  - The Altruism cave is the snapshot's `tatooine_beetle_cave`, with the Legacy's Sennex (level 19, as Galaxies had them) in three of its halls and rock beetles in a fourth.
+  - Search the crate at the right-hand passage's end for the explosives. Set them in the rocky crevice by the end room (`Needs`).
+  - Lead the farmer's wife out at a walk (an escort, with a Sennex ambush). Her daughter is in the text only, since an escort has one follower.
+  - Paying the ransom, Galaxies' wrong answer, isn't offered.
+- **The Mark of Intellect** (Tearfin in Mos Eisley, one of the guides' seven towns):
+  - Question her six smugglers in turn. Each answer comes as the next step starts (a comm).
+  - Then point one out: five quests from Tearfin, ruling each other out. Only the thief lies, and the answers fit only one liar, Teevo Kass.
+  - A wrong pick resets the questioning (`Resets = hot_intellect`), where Galaxies waited half an hour.
+  - The smugglers' names and answers are ours: the guide gives only the pattern ("both of them are lying").
+- **The Mark of Courage:** the Wild Bladeback Boar, a boss (level 40) with a herd of Desert Razorbacks. Zucca boars stand in for both looks.
+  - The guides' spot west of Mos Espa (-5824 1500) is a hilltop with cliffs all round, and their second spot is in a canyon. The boar is on the nearest broad gentle ground, the basin floor 370 m south-west.
+- **The Mark of Honor** (the pirate leader):
+  - His bunker east of Mos Eisley isn't in our snapshot: Naboo's pirate bunker stands in at the guides' spot, with pirates (30-33) at its door and in three rooms.
+  - He turns on you (`Turns`), fights until he gives up (`Surrenders`), then sends you to the rancher's house (the snapshot's own).
+  - There: the rancher's wife, then the intercom outside the room downstairs.
+  - Then two quests from the wife, ruling each other out. Warn her (the Mark), or distract her: the pirates escape, and the park's Honor part resets.
+  - **The rancher's house and its walled yard** stand at 180 m, where our terrain dipped to 141 under them. A level pad at the floor's height (a `[trail]`, which the Tatooine bake now lays) puts the ground under them.
+- **The Mark of the Hero:** the Hermit, once all four are done. The ring Mark of the Hero is ring jewelry, with mitigation, effect resistance and 2% health; Galaxies' Restore Life isn't modelled. The badge is Hero of Tatooine.
+- **Rewards:** the guide's 23,530 experience, split across the quests. No credits, as in Galaxies. One badge for each Mark and one for the hero.
+- **Checks:**
+  - **hub_audit on Tatooine:** 265 spots checked and nothing to look at for kills.
+    - The intercom in the rancher's house reads as shut in: it's behind the house's doors, the audit's known case.
+    - The first run found two more places shut in. The house and its yard stood on our terrain's dip, so even the yard's gate read as shut in until the pad. The boar's spot at the guides' coordinates is a hilltop.
+  - `quest_test`, `hub_test`, `services_test` and `crafting_test` pass. crafting_test now lets decor named `decor_themepark_` be quest rewards rather than an Architect's.
+  - The Tatooine server starts, warning only about people on other planets and the escort's follower.
+- **Still to check in game:**
+  - The rancher's house on its new pad, and walking down to the intercom.
+  - The Altruism cave's halls with the Sennex in them, and the escort out at a walk.
+  - The pirate bunker's rooms.
+  - Tearfin's six smugglers standing clear of Mos Eisley's moisture harvester.
+
 ---
 
 ## Sources
