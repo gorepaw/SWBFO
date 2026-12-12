@@ -571,6 +571,8 @@ def run(steps, log_dir):
 # the server collides with), none in or by the city's buildings.
 # swgtool export-flora 3: rocks without a collision extent of their own get a
 # trunk from their drawn mesh (cover: they stop bodies and shots).
+# swgtool export-flora 4: none in or by single-storey buildings either (3 m
+# walls, floors on the ground: the pirate warehouse, World::structure_solid).
 # bf2tool export-character 3: droids' runs and idles get the human bank's legs
 # where their own clips leave them out (they hopped along, legs still).
 # bf2tool export-character 4: bodies not mirrored (they held their rifles
@@ -606,7 +608,7 @@ EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicl
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
                    "swgtool export-city": 6, "swgtool export-species": 9, "swgtool export-character": 4,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 3,
-                   "swgtool export-effects": 2, "swgtool export-flora": 3}
+                   "swgtool export-effects": 2, "swgtool export-flora": 4}
 # Repo files a command reads without naming them.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini"),
                                      os.path.join("game", "items", "instruments.ini"),

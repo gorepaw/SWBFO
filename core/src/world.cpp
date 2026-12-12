@@ -1300,7 +1300,9 @@ bool World::structure_solid(const Solid& s) const {
     }
     const double cx = (s.a.x + s.b.x + s.c.x) / 3.0;
     const double cz = (s.a.z + s.b.z + s.c.z) / 3.0;
-    return (s.max_y - s.min_y > 3.5) || (s.floor && s.max_y > terrain_.height_at(cx, cz) + 0.5);
+    // 2.5 m: a single-storey building's walls, 3 m (Galaxies' pirate
+    // warehouse and bunkers, their floors on the ground), counted too.
+    return (s.max_y - s.min_y > 2.5) || (s.floor && s.max_y > terrain_.height_at(cx, cz) + 0.5);
 }
 
 std::vector<uint8_t> World::near_structure_grid(double min_x, double min_z, double step, int n,
