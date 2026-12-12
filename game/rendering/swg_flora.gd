@@ -168,7 +168,12 @@ func block_count() -> int:
 	return _blocks.size()
 
 
-func update_focus(focus: Vector3) -> void:
+# Blocks still to be built round the focus.
+func pending_count() -> int:
+	return _wanted.size()
+
+
+func update_focus(focus: Vector3, builds := BUILDS_PER_FRAME) -> void:
 	if _kinds.is_empty():
 		return
 	# Galaxies x is the game's mirrored.
@@ -177,7 +182,7 @@ func update_focus(focus: Vector3) -> void:
 		_last_focus = at
 		_plan(at)
 	var built := 0
-	while built < BUILDS_PER_FRAME and not _wanted.is_empty():
+	while built < builds and not _wanted.is_empty():
 		var key: Vector3i = _wanted.pop_back()
 		if not _blocks.has(key):
 			_blocks[key] = _build_block(key)

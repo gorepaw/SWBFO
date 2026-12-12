@@ -233,6 +233,13 @@ const FIRST_LOAD_HOLD := 2.0         # s the loading screen stays up once spawne
 const FIRST_LOAD_LIMIT := 45.0       # s it waits for a spawn at most
 var _loading_phase := 0  # 0 idle, 1 waiting frame to load transfer world, 2 hiding after first rendered frame, 3 the first load (until spawned)
 var _travel_hold := 0.0  # Stage 13: seconds the loading screen stays up after a long jump (a shuttle)
+var _travel_limit := 0.0  # and at most, waiting past that for the ground there to be built
+var _travel_up := false   # the loading screen's up over a long jump (or the first load)
+const TRAVEL_STREAM_LIMIT := 6.0  # s past the hold it waits for the ground at most
+# While it's up, the terrain and ground cover stream in this much faster (a
+# far clone rebuilds ~500 terrain chunks: ~60 frames at the usual budget).
+const TRAVEL_TERRAIN_BUILDS := 32
+const TRAVEL_FLORA_BUILDS := 12
 var _last_own_position := Vector3.INF
 
 
@@ -489,11 +496,14 @@ func step_frame(delta: float) -> void:
 		_first_load_wait += delta
 		if (_client != null and _client.is_spawned()) or _first_load_wait > FIRST_LOAD_LIMIT:
 			_loading_phase = 0
-			_travel_hold = FIRST_LOAD_HOLD
-	if _travel_hold > 0.0:
+			_begin_travel_hold(FIRST_LOAD_HOLD)
+	if _travel_up:
 		_travel_hold -= delta
-		if _travel_hold <= 0.0 and _loading_screen != null and _loading_phase == 0:
-			_loading_screen.visible = false
+		_travel_limit -= delta
+		if _travel_hold <= 0.0 and (_world_streamed() or _travel_limit <= 0.0):
+			_travel_up = false
+			if _loading_screen != null and _loading_phase == 0:
+				_loading_screen.visible = false
 	if _server != null:
 		_server.update()
 	if _bot != "conquest":
@@ -530,7 +540,7 @@ func step_frame(delta: float) -> void:
 				and _loading_screen != null and _bot == "" and _client.get_match().is_empty() \
 				and not DisplayServer.get_name().to_lower().contains("headless"):
 			_loading_screen.show_loading(_map_title().to_upper(), "Arriving...", "hud_flag_icon")
-			_travel_hold = 1.5
+			_begin_travel_hold(1.5)
 		_last_own_position = own_position
 		_ensure_character_appearance(_own, own, true)
 		PlayerAppearance.set_worn_models(_own, str(own.get("worn", "")))
@@ -662,9 +672,9 @@ func step_frame(delta: float) -> void:
 		var focus := _camera.global_position
 		if _client != null and _client.is_spawned():
 			focus = _client.get_presented()["position"]
-		_terrain_streamer.update_focus(focus)
+		_terrain_streamer.update_focus(focus, TRAVEL_TERRAIN_BUILDS if _travel_up else 8)
 		if _flora != null:
-			_flora.update_focus(focus)
+			_flora.update_focus(focus, TRAVEL_FLORA_BUILDS if _travel_up else SwgFlora.BUILDS_PER_FRAME)
 	if _client != null and _world != null and _structures.update(_client, _world, _terrain_streamer, _flora):
 		_gather_doors_and_rooms()
 	if _client != null and _world != null:
@@ -709,6 +719,20 @@ func step_frame(delta: float) -> void:
 		printerr("refused: ", _client.get_refusal())
 		menu_notice = str(_client.get_refusal())
 		_finish(-1)
+
+
+# The loading screen stays up `hold` s, then until the ground round us is
+# built (the terrain's chunks at their detail, the ground cover's blocks), or
+# TRAVEL_STREAM_LIMIT s more.
+func _begin_travel_hold(hold: float) -> void:
+	_travel_up = true
+	_travel_hold = hold
+	_travel_limit = hold + TRAVEL_STREAM_LIMIT
+
+
+func _world_streamed() -> bool:
+	return (_terrain_streamer == null or _terrain_streamer.is_settled()) \
+			and (_flora == null or _flora.pending_count() == 0)
 
 
 func _physics_process(_delta: float) -> void:

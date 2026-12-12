@@ -28,6 +28,7 @@ var _grid_chunks := 0
 var _chunks := {}  # Vector2i -> {"node": MeshInstance3D, "lod": int, "center": Vector2}
 var _last_focus := Vector2(INF, INF)
 var _settled := false  # nothing left to build for where the focus last was
+var _pending: Array = []  # chunks still to build for there, farthest first (built from the back): {key, lod, center, dist}
 
 
 func setup(bake_prefix: String, meta: Dictionary) -> bool:
@@ -57,6 +58,11 @@ func active_chunk_count() -> int:
 	return _chunks.size()
 
 
+# Every chunk is at the detail its distance from the focus wants.
+func is_settled() -> bool:
+	return _settled
+
+
 func lod_counts() -> Dictionary:
 	var counts := {}
 	for entry: Dictionary in _chunks.values():
@@ -69,7 +75,7 @@ func warm_around(focus: Vector3) -> void:
 	if _terrain == null:
 		return
 	var focus_xz := Vector2(focus.x, focus.z)
-	_last_focus = focus_xz
+	_last_focus = Vector2(INF, INF)  # (the next update_focus queues the rest)
 	for cz in _grid_chunks:
 		for cx in _grid_chunks:
 			var key := Vector2i(cx, cz)
@@ -84,10 +90,11 @@ func update_focus(focus: Vector3, max_builds := 8) -> void:
 	if _terrain == null:
 		return
 	var focus_xz := Vector2(focus.x, focus.z)
-	# Every chunk is as its distance wants it, and the focus hasn't moved to
-	# speak of: nothing to look through (a planet is a thousand chunks, and
-	# this is asked every frame). Chunks still queued stream in standing still.
-	if _settled and _last_focus.x != INF and focus_xz.distance_to(_last_focus) < RECHECK_DISTANCE:
+	# The focus hasn't moved to speak of: the chunks aren't looked through
+	# again (a planet is a thousand chunks, and this is asked every frame);
+	# those still queued for where it was stream in.
+	if _last_focus.x != INF and focus_xz.distance_to(_last_focus) < RECHECK_DISTANCE:
+		_build_pending(max_builds)
 		return
 	_last_focus = focus_xz
 
@@ -103,7 +110,7 @@ func update_focus(focus: Vector3, max_builds := 8) -> void:
 			node.queue_free()
 		_chunks.erase(key)
 
-	var pending: Array = []
+	_pending.clear()
 	for cz in _grid_chunks:
 		for cx in _grid_chunks:
 			var key := Vector2i(cx, cz)
@@ -112,16 +119,19 @@ func update_focus(focus: Vector3, max_builds := 8) -> void:
 			var cur_lod := int(_chunks[key]["lod"]) if _chunks.has(key) else -1
 			var want_lod := _target_lod(dist, cur_lod)
 			if want_lod >= 0 and want_lod != cur_lod:
-				pending.append({"key": key, "lod": want_lod, "center": center, "dist": dist})
+				_pending.append({"key": key, "lod": want_lod, "center": center, "dist": dist})
+	# (Farthest first in the array: built from its back.)
+	_pending.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["dist"]) > float(b["dist"]))
+	_build_pending(max_builds)
 
-	_settled = pending.size() <= max_builds  # (what's left is built below)
-	if pending.is_empty():
-		return
-	pending.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["dist"]) < float(b["dist"]))
-	var limit := mini(max_builds, pending.size())
-	for i in limit:
-		var item: Dictionary = pending[i]
+
+func _build_pending(max_builds: int) -> void:
+	var built := 0
+	while built < max_builds and not _pending.is_empty():
+		var item: Dictionary = _pending.pop_back()
 		_build_chunk(item["key"], int(item["lod"]), item["center"])
+		built += 1
+	_settled = _pending.is_empty()
 
 
 # Player structures' flattened ground (SwbfoClient.get_terrain_patches):
@@ -167,7 +177,9 @@ func _target_lod(dist: float, current_lod: int) -> int:
 		var threshold := float(LOD_LEVELS[lod][0])
 		if current_lod >= 0:
 			if current_lod == lod:
-				return lod if dist <= threshold + HYSTERESIS else lod + 1
+				if dist <= threshold + HYSTERESIS:
+					return lod
+				continue  # (past its band, however far: a coarser one below)
 			if current_lod > lod and dist <= threshold - HYSTERESIS:
 				return lod
 			if current_lod < lod and dist <= threshold:
