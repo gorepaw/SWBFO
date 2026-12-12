@@ -2413,6 +2413,7 @@ func _update_zoom(delta: float) -> bool:
 		_zoom = target
 	var base := deg_to_rad(_settings.field_of_view)
 	_camera.fov = rad_to_deg(2.0 * atan(tan(base / 2.0) / _zoom))
+	_camera.set_meta(&"unzoomed_fov", _settings.field_of_view)  # (TeamTags.UNZOOMED_FOV: icons keep their screen size)
 	var weapon: Dictionary = _weapons[_weapon] if _weapon < _weapons.size() else {}
 	var scoped := _zoom_step > 0 and bool(weapon.get("zoom_first_person", false))
 	# Scoped: the range to what's under the crosshair (within the gun's reach).

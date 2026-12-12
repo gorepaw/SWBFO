@@ -41,6 +41,7 @@ const ENEMY := Color(1.0, 0.3, 0.25)
 const BLOCKED_FRIEND := Color(0.6, 0.6, 0.62)
 const BLOCKED_FRIEND_ALPHA := 0.3
 const LAYER := 2  # render layer (its bit) of what's drawn over the world for the player
+const UNZOOMED_FOV := &"unzoomed_fov"  # camera meta: its field of view (degrees) with no zoom
 
 var _dir := ""
 var _images := {}     # side -> its model's file
@@ -175,6 +176,11 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		tag["blocked"] = _blocked(raycast, eye, at)
 		rays -= 1
 	var flicker := 0.85 + 0.15 * sin(_time * 23.0) * sin(_time * 7.0)
+	# Zoomed in (a scope narrows the view), drawn that much smaller in the
+	# world, so they stay the size on screen they are zoomed out. The game
+	# puts its unzoomed field of view on the camera (UNZOOMED_FOV).
+	var base_fov := float(camera.get_meta(UNZOOMED_FOV, camera.fov))
+	var zoom := maxf(1.0, tan(deg_to_rad(base_fov) * 0.5) / maxf(0.001, tan(deg_to_rad(camera.fov) * 0.5)))
 	for id: int in _tags:
 		var tag: Dictionary = _tags[id]
 		var pivot: Node3D = tag["pivot"]
@@ -217,11 +223,15 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		var at := pivot.global_position
 		var to_camera := Vector2(eye.x - at.x, eye.z - at.z)
 		var facing := atan2(to_camera.x, to_camera.y) + SWAY * sin(_time * SWAY_RATE * TAU + id)
-		var size := clampf(at.distance_to(eye) * SIZE_PER_METER, MIN_SIZE, float(tag.get("max_size", MAX_SIZE))) 				* float(tag.get("scale", 1.0))
+		var size := clampf(at.distance_to(eye) * SIZE_PER_METER, MIN_SIZE, float(tag.get("max_size", MAX_SIZE))) \
+				* float(tag.get("scale", 1.0)) / zoom
 		pivot.global_basis = Basis(Vector3.UP, facing).scaled(Vector3.ONE * size / _width(tag))
+		# Its lower edge at `height`, not its middle: grown with distance, it
+		# hung down over the soldier's helmet.
 		var follow: RemoteTransform3D = tag.get("follow")
-		if int(tag.get("stack", 0)) > 0 and follow != null and is_instance_valid(follow):
-			follow.position = Vector3.UP * (float(tag.get("height", HEIGHT)) + int(tag["stack"]) * size * STACK_GAP)
+		if not _upright.has(id) and follow != null and is_instance_valid(follow):
+			follow.position = Vector3.UP * (float(tag.get("height", HEIGHT)) + size * 0.5 \
+					+ int(tag.get("stack", 0)) * size * STACK_GAP)
 
 
 # Whether something really stands between the camera and an icon. Far off,
