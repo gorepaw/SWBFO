@@ -878,6 +878,42 @@ void test_stock_bot_roster() {
     CHECK(bare.loadouts.size() == size_t(max_character_loadouts) && bare.worn[0].starts_with("override:characters/"));
 }
 
+// A hub may have more than 255 kinds of people (a look past 255 goes out in two
+// bytes), up to a quarter short of the protocol's most, kept for companions.
+void test_many_looks() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_hub_many_looks_test";
+    std::filesystem::create_directories(dir / "fields");
+    std::filesystem::create_directories(dir / "loadouts");
+    std::filesystem::create_directories(dir / "items");
+    std::ofstream(dir / "items" / "rifle.ini") << "[weapon]\nName = rifle\n";
+    std::ofstream(dir / "loadouts" / "trooper.ini") << "[loadout]\nPrimary = rifle\n";
+    std::ofstream(dir / "fields" / "dunes.ini") << "[battlefield]\nName = Dunes\n"
+                                                   "[team]\nName = Empire\nLoadout = ../loadouts/trooper.ini\n"
+                                                   "[team]\nName = Rebellion\nLoadout = ../loadouts/trooper.ini\n"
+                                                   "[post]\nPosition = 0 0\nOwner = Empire\n"
+                                                   "[post]\nPosition = 50 0\nOwner = Rebellion\n";
+    const auto write_hub = [&](const char* file, int people) {
+        std::ofstream out(dir / file);
+        out << "[hub]\nBattlefield = fields/dunes.ini\n[recruiter]\nPosition = 0 20\n";
+        for (int i = 0; i < people; ++i) {
+            out << "[npc]\nName = Person " << i << "\nTemplate = object/mobile/shared_look_" << i << ".iff\nPosition = "
+                << i % 50 << ' ' << i / 50 << "\n";
+        }
+    };
+    write_hub("many.ini", 300);
+    write_hub("too_many.ini", int(net::max_looks) - 255);
+    const HubConfig config = load_hub(dir / "many.ini");
+    CHECK(config.looks.size() == 300 && config.people.size() == 300 && config.people[299].look == 299);
+    bool refused = false;
+    try {
+        load_hub(dir / "too_many.ini");
+    } catch (const std::exception&) {
+        refused = true;
+    }
+    std::filesystem::remove_all(dir);
+    CHECK(refused);
+}
+
 int main() {
     test_hub_file();
     test_city_quartermasters();
@@ -888,5 +924,6 @@ int main() {
     test_wookiee_profile_in_battle();
     test_stage4_hub_loop();
     test_stock_bot_roster();
+    test_many_looks();
     return swbfo::test::finish("hub_test");
 }

@@ -18,6 +18,11 @@ namespace swbfo::core {
 
 namespace {
 
+// A hub's people's looks (its towns' people, then its escorts' followers): the
+// protocol carries up to net::max_looks, and the companions' looks come after
+// the hub's (GameServer::add_companion_looks), so a quarter is kept for them.
+constexpr size_t hub_max_looks = net::max_looks - 256;
+
 bool same_name(std::string_view a, std::string_view b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                       [](char x, char y) { return std::tolower(uint8_t(x)) == std::tolower(uint8_t(y)); });
@@ -253,8 +258,8 @@ HubConfig load_hub(const std::filesystem::path& path) {
         if (it != hub.looks.end()) {
             return int(it - hub.looks.begin());
         }
-        if (hub.looks.size() >= 255) {
-            throw std::runtime_error(where + ": more than 255 kinds of people");
+        if (hub.looks.size() >= hub_max_looks) {
+            throw std::runtime_error(std::format("{}: more than {} kinds of people", where, hub_max_looks));
         }
         hub.looks.push_back(template_name);
         return int(hub.looks.size() - 1);
@@ -698,8 +703,8 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         for (const QuestStep& step : def.steps) {
             if (step.kind != QuestStepKind::escort || step.look.empty() || !config_.quests.here(step)) continue;
             if (std::find(config_.looks.begin(), config_.looks.end(), step.look) != config_.looks.end()) continue;
-            if (config_.looks.size() >= 255) {
-                say(def.id + ": no room for another look (255) for " + step.npc);
+            if (config_.looks.size() >= hub_max_looks) {
+                say(std::format("{}: no room for another look ({}) for {}", def.id, hub_max_looks, step.npc));
                 continue;
             }
             config_.looks.push_back(step.look);
@@ -905,7 +910,7 @@ void Hub::add_people() {
         const World::Ground g = world_.ground_at(at.x, at.z, reach, 0.5);
         at.y = g.on_floor ? g.height : world_.terrain().height_at(at.x, at.z);
         const uint32_t entity =
-            server_.add_npc(person.name, at, person.yaw, uint8_t(person.look + 1), person.pose, 0, person.radius);
+            server_.add_npc(person.name, at, person.yaw, uint16_t(person.look + 1), person.pose, 0, person.radius);
         const auto named = [&](const std::string& name) { return name == person.name; };
         if (std::any_of(quest_people.begin(), quest_people.end(), named) &&
             std::none_of(quest_npcs.begin(), quest_npcs.end(),
@@ -929,7 +934,7 @@ void Hub::add_people() {
         const double yaw = std::uniform_real_distribution<double>(-std::numbers::pi, std::numbers::pi)(random_);
         // Each in colors of their own (the set pieces keep their looks').
         const auto colors = uint16_t(std::uniform_int_distribution<int>(1, 65535)(random_));
-        const uint32_t entity = server_.add_npc("Citizen", *at, yaw, uint8_t(look + 1), 0, colors);
+        const uint32_t entity = server_.add_npc("Citizen", *at, yaw, uint16_t(look + 1), 0, colors);
         // Some linger a while before they set off.
         Walker walker{.entity = entity, .crowd = c};
         walker.pause_until = std::uniform_real_distribution<double>(0, 10)(random_);
