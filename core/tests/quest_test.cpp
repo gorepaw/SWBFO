@@ -2578,6 +2578,53 @@ void test_corellia_quests() {
     const QuestDef* forever = hub.quests.find("legacy_18_last_forever");
     CHECK(forever != nullptr && forever->giver == "C-3PO" && forever->steps[0].spots.size() == 9 &&
           forever->steps[0].spot_heights);
+    // The Rebel Themepark (docs/THEMEPARKS.md, T5): nineteen quests over four
+    // planets, each needing the Rebellion as the player's side and the one
+    // before it; the camouflage armor's seven pieces along the way.
+    const std::vector<std::string> rebel_park = {
+        "reb_medical_supplies", "reb_spy_contact_list", "reb_ithorian_scientist", "reb_stolen_starships",
+        "reb_officer_defection", "reb_security_codes", "reb_selonian_advocate", "reb_helping_nien_nunb",
+        "reb_peace_with_nym", "reb_imperial_base_lok", "reb_meeting_sympathizer", "reb_transmission_yavin",
+        "reb_dantooine_not_given_up", "reb_atst_destruction", "reb_bomb_squad", "reb_covering_xwing",
+        "reb_force_crystal", "reb_altar_crystal", "reb_force_for_good"};
+    const std::vector<QuestStanding> rebel_side = {{"rebellion", 3000}};
+    int rebel_camo = 0;
+    for (size_t i = 0; i < rebel_park.size(); ++i) {
+        const QuestDef* q = hub.quests.find(rebel_park[i]);
+        CHECK(q != nullptr && q->park == "rebel" && q->standing == rebel_side &&
+              (i == 0 ? q->prerequisites.empty()
+                      : q->prerequisites == std::vector<std::string>{rebel_park[i - 1]}));
+        if (q == nullptr) continue;
+        for (const std::string& item : q->reward.items) {
+            CHECK(catalog.find(item) != nullptr);
+            if (item.starts_with("armor_rebel_forest_camo_")) ++rebel_camo;
+        }
+    }
+    CHECK(rebel_camo == 7);
+    const QuestDef* supplies = hub.quests.find("reb_medical_supplies");
+    CHECK(supplies != nullptr && supplies->giver == "C-3PO" && supplies->steps[0].spot_heights &&
+          supplies->steps[1].spots.size() == 3 && !supplies->steps[1].spot_heights);
+    const QuestDef* codes = hub.quests.find("reb_security_codes");
+    CHECK(codes != nullptr && codes->done_from == "Princess Leia" && codes->steps[0].planet == "talus" &&
+          codes->steps.back().kind == QuestStepKind::use);
+    const QuestDef* nien = hub.quests.find("reb_helping_nien_nunb");
+    CHECK(nien != nullptr && nien->planet == "lok" && nien->steps[0].count == 8 &&
+          nien->steps[1].turns == "reb_vekis");
+    const QuestDef* otto = hub.quests.find("reb_imperial_base_lok");
+    CHECK(otto != nullptr && otto->steps[0].spots.size() == 8 && otto->steps[1].spots.size() == 4 &&
+          otto->steps[2].turns == "reb_general_otto");
+    const QuestDef* relay = hub.quests.find("reb_transmission_yavin");
+    CHECK(relay != nullptr && relay->planet == "dantooine" && relay->steps[1].ambush.type == "reb_relay_trooper" &&
+          relay->steps[2].ambush.type == "reb_relay_captain");
+    const QuestDef* good = hub.quests.find("reb_force_for_good");
+    CHECK(good != nullptr && good->planet == "yavin4" && good->giver == "Luke Skywalker" &&
+          good->steps[0].spots.size() == 5);
+    // Only the Rebellion's side opens it: no standing, or an Imperial's, doesn't.
+    const QuestStandings rebels_standing = {{"rebellion", 3000}};
+    const QuestStandings empire_standing = {{"empire", 9000}};
+    CHECK(!hub.quests.open_to(*supplies, {}));
+    CHECK(!hub.quests.open_to(*supplies, {}, &empire_standing));
+    CHECK(hub.quests.open_to(*supplies, {}, &rebels_standing));
 }
 
 // Rori's quests (Narmle's hub): Part 17's second half. Vengeance visits

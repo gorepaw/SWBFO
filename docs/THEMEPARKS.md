@@ -18,7 +18,7 @@ Galaxies' own themeparks, in the order they're levelled:
 | **Nym's** | Lok: Nym's Stronghold, 475 4766 | launch (Nym, Kole, Jinkins); revamped later ("Stronghold of the Lok Revenants") | 58-65 | **Done** (T2, 2026-12-11), all but the collections |
 | **Meatlump** | Corellia: Coronet, the Meatlump Hideout at -516 -4436 | Chapter 10 / GU10 | 65-72 | **Done** (T3, 2026-12-11) after the [Legacy](LEGACY.md)'s opening (part 18), all but the collections |
 | **Imperial** | Naboo: the Emperor's Retreat, Kaja Or'Zee at 2407 -3945 | launch; NGE redo | 75+ (Legends: 85+) | **Done** (T4, 2026-12-11), all but the badges |
-| **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | Not started |
+| **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | **Done** (T5, 2026-12-11) |
 | **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | Not started. Endor has marauders as ordinary enemies |
 | **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | Not started. The two strongholds are landmarks (`landmarks/dathomir.ini`) |
 | **Quarantine Zone** | Starts in Mos Eisley (Jabba's Comlink on a dead biologist, 3327 -4999); the zone is an Imperial quarantine on Dathomir | NGE (update not found) | not given | Not started |
@@ -315,6 +315,7 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
     - Our guard towers stand on spikes of terrain, so each access panel is at the foot of its tower's hill.
     - The Talus Rebel bunker is on the flat south of the guides' spot, whose slope buried its door.
     - Two of the swamp cell's camps are on the higher ground north of it; two of Nashal's sentry camps are off a ravine and a cliff edge.
+    - The Dark Jedi bunker on Yavin 4 stands south-west of the guides' spot (5163 424), where the hillside doesn't bury its entrance, and Jocle's acolytes wait at its bottom with him. T4's first Yavin 4 audit was run as `--planet yavin4`, which checks nothing; the planet is `"Yavin 4"`.
 
 ### T5: The Rebel Themepark (four planets, 75+)
 
@@ -324,6 +325,43 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
   - **Dantooine, the abandoned Rebel base**: Captain Ackbar (Meeting the Sympathizer; Transmission to Yavin IV), Mon Mothma (Haven't Given Up Dantooine: three generals in an Imperial bunker).
   - **Yavin 4, the Temple of Exar Kun**: Dodonna (AT-ST Destruction, Bomb Squad, Covering an X-Wing), Luke (A Force Crystal, The Altar and the Crystal, A Force for Good).
 - **Rewards**: the camouflage armor pieces, as the Imperial's, from `group:rebellion`'s quartermaster.
+
+**Built (2026-12-11)**, in the T5 block of `game/hubs/themeparks/quests/corellia.ini` and `themeparks/{spawns,sites}/<planet>.ini` on six planets. Its people stand in their planet's hub file: Coronet (the hideout, Zanedi, Bela Vistal's two), Theed (Bertos Goodner), Dearic (Erisi), Nym's Stronghold (the cantina, Vekis, Mahar Spince, General Otto), Dantooine's Imperial Outpost (the abandoned base, the sympathizer) and the Mining Outpost (the temple camp, the hermit).
+
+- **19 quests**, all `Park = rebel`, each requiring the one before (the guides' order; they don't say which quests need which):
+  - **C-3PO:** Medical Supplies (the medical centre's packs, three guard posts, the guard captain) and The Spy's Contact List (the Imperial post by Lake Paonga on Naboo, its disk, Bertos Goodner outside Moenia's starport).
+  - **Qual'do Herm:** The Ithorian Scientist (T'licl Zanedi outside the Imperial warehouse in Corellia's Riverlands; its disk, compound and the researchers' notebook).
+  - **Wedge Antilles:** Stolen Starships (the logistics officer at Bela Vistal's shuttleport turns; the Imperial hangar in the eastern hills, three terminals).
+  - **Princess Leia:** Officer Defection (two shuttles' flight recorders, three comm arrays and the defector at Bela Vistal), Using the Security Codes (Erisi in Dearic, the Imperial command post on Talus, Dearic's terminal; it ends there, Leia's last words coming over the comm) and Selonian Advocate Murdered (Nomi's datapad in Nashal's market).
+  - **Nien Nunb:** Helping Nien Nunb (eight decoder parts from the Canyon Corsairs; Vekis turns).
+  - **Han Solo:** Making Peace with Nym (Jorund's camp, six crates, Jorund; Mahar Spince turns at the torch) and Imperial Base on Lok (the Imperial Outpost's 8 banners and 4 generators; General Otto turns).
+  - **Admiral Ackbar:** Meeting the Sympathizer (he turns at the Gungan ruins) and Transmission to Yavin IV (the relay in the west, stormtroopers then their captain as ambushes).
+  - **Mon Mothma:** Haven't Given Up Dantooine (the probe droid at the cave mouth in the east; the Imperial bunker in the west, its three officers).
+  - **General Dodonna:** AT-ST Destruction (the patrol, the walker, an ambush), Bomb Squad (six bombardiers and their leader near the Blueleaf Temple) and Covering an X-Wing (stormtroopers, then dark troopers, as ambushes).
+  - **Luke Skywalker:** A Force Crystal (the temple's main floor, possessed Rebel troopers as an ambush), The Altar and the Crystal (the woolamanders, the temple hermit) and A Force for Good (five blueleaf shrubs).
+- **Who may take it:** `Standing = rebellion friendly` on each quest (decision 2), so a player whose side is the Rebellion, on duty or not. quest_test checks that no standing or an Imperial's doesn't open it.
+- **Rewards:**
+  - Experience a fifth of the guides' (8,000 for the errand, then 22,400 rising to 27,500); no credits, as in Galaxies.
+  - **Rebel Assault Forest Camouflage**: seven new armor pieces in `swg_catalog.ini`, Rebel assault armor started on its palette's dark olive and brown (`Paint`), light, with the Imperial camouflage's resist spread. The assault set has no belt, so neither has this. The guides name only The Spy's Contact List's left biceps (a choice of three camouflages); our biceps are one piece, and the Rebel one is given. The rest come every few quests: gloves (Wedge), bracers (the security codes), boots (Nien Nunb), helmet (the base on Lok), leggings (Mon Mothma), chest (the last).
+  - The Rebel fleet trooper's and X-wing pilot's suits (our bodysuits) for the base on Lok and Covering an X-Wing.
+- **The bases** are sites from the snapshot, both the police-station building the Rebels use (12 cells, ground floor 1 m up, upper floor 7 m up):
+  - **The Hidden Rebel Base** (`rebel_hideout_themepark` in its walled compound): C-3PO in the main hall, Qual'do Herm in the room to his left, Wedge across from him, the medical centre in the room behind, Leia upstairs.
+  - **The Abandoned Rebel Base** (`military_abandoned_police_station_rebel`, 190 m south of the guides' waypoint, which is the base's edge): Ackbar in the back room, Mon Mothma upstairs.
+  - Nien Nunb sits in a cantina alcove and Han in its private room (floor 11.0). Dodonna and Luke stand at a placed camp outside the Temple of Exar Kun (already a landmark).
+- **Sites:**
+  - From the snapshot: both bases, the Gungan ruins, the transmission relay's walls and the probe droid's cave mouth on Dantooine.
+  - Placed: three Imperial-style bunkers (the Riverlands warehouse, the Talus command post, the Dantooine bunker), a guard house at the Lake Paonga post and at the Corellia hangar (with a TIE bomber), Jorund's and the corsairs' camps, the temple camp and the downed X-wing.
+- **Enemies:** stormtroopers at levels 81-88 in each planet's faction loot (Imperials now, for Rebels to fight), bosses at 9,000 health; the AT-ST (12,000) and probe droid as creatures, woolamander lairs, Canyon Corsairs, Jorund's thieves, dark troopers and possessed Rebel troopers.
+- **Characters:** Galaxies has looks for C-3PO, Leia, Wedge, Han, Ackbar, Mon Mothma, Dodonna and Luke. Nien Nunb has none (a Sullustan Rebel's stands in), nor Qual'do Herm (an Aqualish officer's). Tyrena's Legacy C-3PO is a C-3PO too, so either one offers both droids' quests.
+- **Changes from Galaxies:**
+  - **The Ithorian scientist's warehouse** is on Corellia (the guides give no planet; the archive's Riverlands warehouse), a placed bunker, its disk in the foyer and the compound at the bottom.
+  - **Stolen Starships' terminals** stand on the shelf below the mesa the guides spread them over, which no one can climb. Its Imperial officers are one officer who turns at Bela Vistal, a town.
+  - **People who turn** (`Turns`) stand in for the guides' fights in towns and at meetings: the logistics officer, Vekis, Mahar Spince, General Otto and the sympathizer.
+  - **Nomi's body** is her datapad where she died. **Mon Mothma's three officers** are all in the one bunker. Officer Defection has no fight.
+  - **Moved off unreachable ground** (hub_audit --quests):
+    - The Dantooine bunker is on the flat south of the guides' generals; on the first spot's slight slope its rooms were shut in. A placed bunker's entrance is on its north side, and ground standing over its floor there buries it.
+    - The Talus command post's two upper databases are in the bunker's middle room, between the ramps (13.8 m down), not in the foyer's corners.
+    - The force crystal is on the temple's main floor: the lower hall under the guides' spot is shut in.
 
 ### T6: Collections
 
