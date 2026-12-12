@@ -1,5 +1,6 @@
 #include "swg/object_template.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <vector>
 
@@ -37,7 +38,10 @@ ObjectTemplates::Read ObjectTemplates::read(const std::string& path) {
     Read out;
     scan(root, parameters, out.base);
     for (const IffNode* parameter : parameters) {
-        if (parameter->data.empty()) {
+        // Skipped: empty chunks, and a list's item markers, which aren't
+        // named parameters ("\x01VCCP" between a customization list's items,
+        // no terminator: the dressed officers' _m_2 to _m_6 have them).
+        if (std::find(parameter->data.begin(), parameter->data.end(), uint8_t(0)) == parameter->data.end()) {
             continue;
         }
         IffReader r(parameter->data);

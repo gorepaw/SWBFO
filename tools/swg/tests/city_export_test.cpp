@@ -193,6 +193,15 @@ void test_templates_and_collision() {
                   {"object/creature/shared_base_creature.iff", creature_template("", &person_radius)},
                   {"object/mobile/shared_beast.iff", creature_template("object/creature/shared_base_creature.iff", &beast_radius)},
                   {"object/mobile/shared_person.iff", creature_template("object/creature/shared_base_creature.iff", nullptr)},
+                  // A customization list's item markers ("\x01VCCP", no
+                  // terminator) and its empty end chunk, as the dressed
+                  // officers' _m_2 to _m_6 have them: skipped, not an error.
+                  {"object/mobile/shared_officer.iff",
+                   form("SCOT", {form("DERV", {chunk("XXXX", text("object/creature/shared_base_creature.iff"))}),
+                                 form("0013", {}),
+                                 form("STOT", {form("0007", {chunk("XXXX", Bytes{1, 'V', 'C', 'C', 'P'}),
+                                                             form("PCCV", {chunk("XXXX", text("variableName"))}),
+                                                             chunk("XXXX", Bytes{})})})})},
               });
     {
         TreLibrary library(dir);
@@ -205,6 +214,7 @@ void test_templates_and_collision() {
         CHECK(templates.shared("object/mobile/shared_beast.iff").collision_radius == beast_radius);
         CHECK(templates.shared("object/mobile/shared_person.iff").collision_radius == person_radius);
         CHECK(templates.shared("object/shared_house.iff").collision_radius == 0);
+        CHECK(templates.shared("object/mobile/shared_officer.iff").collision_radius == person_radius);
 
         AppearanceCollisions collisions(library);
         // A 2 m box through the redirect, facing outward: 8 m3.
