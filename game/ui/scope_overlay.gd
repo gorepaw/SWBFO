@@ -41,8 +41,10 @@ func _draw() -> void:
 	var half := Vector2(size.y * 4.0 / 3.0, size.y) / 2
 	# A wider screen's strips left and right of it get the art's own outer
 	# colour (its corner pixel), so the darkening reaches the screen's edges.
-	var margin := ceilf(size.x / 2 - half.x) + 1.0
-	if margin > 1.0:
+	# They end exactly where the art starts: the colour is translucent, so any
+	# overlap draws twice and shows as a dark line down each side.
+	var margin := size.x / 2 - half.x
+	if margin > 0.0:
 		var edge := _edge_colour(texture)
 		draw_rect(Rect2(0, 0, margin, size.y), edge)
 		draw_rect(Rect2(size.x - margin, 0, margin, size.y), edge)
