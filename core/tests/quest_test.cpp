@@ -361,7 +361,9 @@ void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const
         for (const std::string& item : def.reward.items) CHECK(catalog.find(item) != nullptr);
         for (const std::string& item : def.reward.choices) CHECK(catalog.find(item) != nullptr);
         for (const QuestStep& step : def.steps) {
-            if (!step.npc.empty()) CHECK(person(step.npc));
+            // (An escort's Npc is the step's own person, put out by the server.)
+            if (!step.npc.empty() && step.kind != QuestStepKind::escort) CHECK(person(step.npc));
+            if (step.kind == QuestStepKind::escort) CHECK(!step.look.empty());
             if (step.kind == QuestStepKind::kill) CHECK(known_target(step.target));
             if (step.kind == QuestStepKind::collect || step.kind == QuestStepKind::deliver) {
                 CHECK(catalog.find(step.target) != nullptr);

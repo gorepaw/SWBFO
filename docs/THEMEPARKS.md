@@ -177,6 +177,41 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
 - **Faction**: `group:nym` and its quartermaster (Nym's Slugthrower Carbine, Jinkins's J-1 Rifle, the Lok Revenant Backpack as equipment, the decor).
 - Nym's four pre-NGE jobs *(TE)* can become his repeatables: they fit the dailies.
 
+**Built (2026-12-11)**, in `game/hubs/themeparks/{quests,spawns,sites}/lok.ini`, with the people in `lok_nyms_stronghold.ini`:
+
+- **All 38 quests.** All but the record keeper are `Park = nym`:
+  - the 9 opening quests;
+  - Nym's 15;
+  - the 12 side quests;
+  - Ran Machado's weeds, as the park's daily (`Cooldown = 20`);
+  - Vana Sage's **A Clean Slate**, the record keeper (`Resets = nym`, once Envoy is done).
+- **Rewards:** a fifth of the guides' experience and credits. 1000 `group:nym` standing for each mission and 250 for each errand. Ranks are Fringer, Lok Revenant, Arena Champion and Nym's Emissary. Envoy gives Nym's Slugthrower.
+- **Ralia Reeven** is Nym's quartermaster. She sells the Slugthrower's blueprint at Honored; it moved there from the town's stock.
+- **Sites:**
+  - the Sulfur Lake Pirate Hideout, the Imperial Mine and the Imperial Research Facility (the snapshot's `lok_nymstheme_pirate_cave`, `mining_cave_01` and `lok_nymstheme_mercenary_bunker`);
+  - the Great Maze;
+  - Kimogila Town's ruins;
+  - Dak Vox's camp, which is placed.
+- **Heights inside:** every height inside the caves, the bunker, the palace and the cantina is read from the building's cell floors (`.flr`) at the guides' waypoints. Where a guide gives a height, it matches the floor to within a meter.
+- **Enemies:**
+  - The Sulfur Lake Pirates wear Blood Razor outfits.
+  - The miners wear the Mandalorian-bunker miners' outfits.
+  - The facility's guards are Galaxies' mercenaries.
+  - Every named elite and boss is a camp that comes back.
+- **Engine:** ambushes sprung indoors now come from round the player's room, on its floor and in sight, 4-10 m off. Before, they came from 15-22 m out, which inside a cave is in the rock or on the hillside above (`WorldPopulation::spawn_ambush`).
+- **Changes from Galaxies:**
+  - **The arena** is the room behind Nym's throne. Galaxies' was on the roof, up a radial-menu ladder.
+  - **Faulk's riddles** are answered by talking to him.
+  - **Ambushed fights** (the arena, Kimogila Town, the Envoy) go back to their start if they aren't won in time. Nothing else would bring their enemies back.
+  - **Cale Serasai** waits in Kimogila Town's ruins, 60 m north of the guide's marker. Kimogila Town is only in later Galaxies, so the snapshot has just its ruins.
+  - **The water plant's machines**, the Envoy's landing terminal and the weeds have no coordinates in the guides, so they stand where ours put them.
+- **Not yet:**
+  - the collections and badges (T6);
+  - the J-1 Rifle, the Lok Revenant Backpack and the decor (no models in our files);
+  - Nym's allies fighting beside you in the Envoy;
+  - Save Me's timer failing back to Ralia. Out of time, its clock restarts.
+- **Still to check in game.** `swbfo_hub_audit --quests` reads the pirate hideout's middle and left branch as shut in: the bridge, the south rooms, the hacker's and the droid's rooms, and the lowest room. The mine and the facility are reached throughout, and the cave has no doors. The likely cause is the nav grid keeping six surfaces per cell (`NavGrid::max_layers`), which runs out under the hill, the upper cave levels and their ledges. Players walk by collision, not the grid, but bots there may not path. So walk the cave from its mouth to the droid's room, and watch the pirates in the deep rooms chase you. Also check indoor ambushes there and in the arena: the escort's pirates, and the arena's five.
+
 ### T3: The Meatlump Themepark (Corellia and beyond, 65-72)
 
 - The rest after the opening that's already in: Vani Korr in Coronet's medical centre, then the Meatlump Hideout bunker (-516 -4436): its seven parts, the five hideout people's quests (Map Maker, Ordnance Technician, Locksmith, Armorer, Food Supply Clerk) and the master quest, Muddle the Meatlumps (ten camps across the galaxy, twelve bombs in cities).

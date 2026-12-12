@@ -1285,9 +1285,28 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
     std::vector<uint32_t> out;
     count = std::clamp(count, 1, 30);
     center = world_.clamp(center);
+    // Indoors (a cave's or a building's rooms: the terrain, or a floor, over
+    // the player: Nym's caves, his palace's arena), they come from round the
+    // room, on its floor and in sight, 4-10 m off: 15 m out would be in the
+    // rock, or on the hillside over it.
+    const bool indoors = center.y < world_.terrain().height_at(center.x, center.z) - 3.0 ||
+                         world_.floor_between(center.x, center.z, center.y + 2.5, center.y + 60.0);
     // Each from a different side, out of the open ground round the player.
     const auto around = [&] {
-        if (on_spot) return random_point_around(center, 0.5);
+        if (on_spot) return random_point_around(center, 0.5, indoors ? std::optional<double>(center.y) : std::nullopt);
+        if (indoors) {
+            const Vec3 eye{0, 1.2, 0};
+            for (int attempt = 0; attempt < 16; ++attempt) {
+                const double angle = random_unit() * 2.0 * std::numbers::pi;
+                const double distance = 4.0 + random_unit() * 6.0;
+                Vec3 at{center.x + std::cos(angle) * distance, center.y, center.z + std::sin(angle) * distance};
+                at.y = world_.ground_at(at.x, at.z, center.y + 1.0, 0.5).height;
+                if (std::abs(at.y - center.y) > 1.5) continue;  // (off the floor: a drop, a wall's top)
+                if (world_.walk_blocked(center + eye, at + eye)) continue;
+                return at;
+            }
+            return random_point_around(center, 1.0, center.y);
+        }
         const double angle = random_unit() * 2.0 * std::numbers::pi;
         const double distance = 15.0 + random_unit() * 7.0;
         Vec3 at = world_.clamp({center.x + std::cos(angle) * distance, center.y, center.z + std::sin(angle) * distance});
