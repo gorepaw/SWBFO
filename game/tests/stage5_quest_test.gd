@@ -119,6 +119,23 @@ func _initialize() -> void:
 	var standing: Dictionary = QuestScreen.standing_of(4200)
 	assert(standing["tier"] == "Friendly" and int(standing["next_v"]) == 9000, "standing tier")
 	screen.queue_redraw()
+	# (Themeparks T6: the Collections tab, the badges first, then by category, open ones first.)
+	screen.collections = [
+		{"id": "col_b", "title": "Locked", "giver": "Nym's Stronghold", "open": false, "done": false,
+			"steps": ["A"], "counts": PackedInt32Array([0]), "needs": PackedInt32Array([1])},
+		{"id": "col_a", "title": "Weeds", "giver": "Nym's Stronghold", "open": true, "done": false,
+			"summary": "Ten weeds.", "steps": ["Weed I", "Weed II"], "counts": PackedInt32Array([1, 0]),
+			"needs": PackedInt32Array([1, 1]), "experience": 4000, "standing": PackedStringArray(["Badge: Weedy"])},
+		{"id": "col_m", "title": "Rank", "giver": "Meatlump", "open": true, "done": true,
+			"steps": ["Dunder"], "counts": PackedInt32Array([1]), "needs": PackedInt32Array([1])}]
+	screen.badges = PackedStringArray(["Weedy"])
+	screen._on_click("tab:collections", Vector2.ZERO)
+	var shown: Array = screen._list()
+	assert(shown.size() == 4 and bool(shown[0].get("badges", false)), "badges row first")
+	assert(str(shown[1]["id"]) == "col_m" and str(shown[2]["id"]) == "col_a" and str(shown[3]["id"]) == "col_b",
+			"collections by category, open first")
+	screen._on_click("row:2", Vector2.ZERO)
+	screen.queue_redraw()  # (drawn with the frames the live session runs)
 
 	var hud := HubHud.new(art)
 	root.add_child(hud)

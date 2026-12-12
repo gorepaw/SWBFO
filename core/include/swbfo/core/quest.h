@@ -37,6 +37,8 @@ enum class QuestStepKind : uint8_t {
     escort = 10,  // bring `npc` (who waits at `spots[0]`, looking like `look`) to `where` (within
                   // `radius`): they follow the player once reached, and must get there alive
                   // and not left behind (docs/THEMEPARKS.md, T1). Progress: 0 waiting, 1 following
+    quest = 11,   // quest `target` (or collection) done: a collection's slot that's another quest or
+                  // collection (QuestBook::settle looks), as Nym's Content Master's badges
 };
 
 // What happened to an escort step's person (QuestBook::on_escort): the
@@ -232,7 +234,29 @@ struct QuestDef {
     std::string line;
     std::vector<QuestStep> steps;
     QuestReward reward;
+    // A badge it earns (Badge =: "Nym's Badge of Honor"), shown with the
+    // collections. Empty: none.
+    std::string badge;
+    // A collection (Collection = <its category>: docs/THEMEPARKS.md, T6): a
+    // set of slots done in any order, all at once, its reward when the last
+    // is done. It has no giver: once its Requires (and Standing) are met,
+    // QuestBook::settle puts its slots in the journal. Its [step]s become
+    // its slots, each a quest of its own (`slots`: their ids, "<id>/1"...,
+    // whose `slot_of` is this one), so each keeps its own progress. Both
+    // have the line "collection": they're not in the journal's count, log
+    // or tracker but in the collections tab.
+    std::string collection;
+    std::vector<std::string> slots;
+    std::string slot_of;
+    // A collection's pieces come from objects of these names, used for any
+    // quest (PiecesFrom =: the Meatlump safes and lockers): each use gives
+    // a piece (a collect slot's item) the player still needs (piece_for).
+    std::vector<std::string> pieces_from;
 };
+
+// A reward item naming a collection ("collection:col_nym_weeds"): a piece
+// of it the player still needs (QuestBook::missing_piece), none once done.
+inline constexpr std::string_view collection_piece_prefix = "collection:";
 
 // One quest a character has taken: on step `step`, `count` of its steps'
 // count done (a use step's: a mask of the objects used); past its last
@@ -482,6 +506,28 @@ public:
     // Whether a quest's steps are done and it waits on a reward choice.
     static bool choosing(const QuestProgress& progress, const QuestDef& def);
     QuestEffects abandon(std::vector<QuestProgress>& journal, std::string_view id) const;
+
+    // Collections (docs/THEMEPARKS.md, T6). Puts the slots of every
+    // collection open to this journal into it (its Requires and Standing
+    // met), passes quest steps whose quest is done (`done_too`: quests just
+    // completed, which a repeatable's tidy may have taken out already), and
+    // completes collections whose slots are all done. Call after the
+    // journal changes, and once it's loaded.
+    QuestEffects settle(std::vector<QuestProgress>& journal, const QuestStandings* standings,
+                        const std::vector<std::string>& done_too = {}) const;
+    // Whether a quest is a collection or one of its slots.
+    static bool collection_part(const QuestDef& def) { return def.line == "collection"; }
+    // A piece the player still needs of collection `id` (a collect slot's
+    // item, its slot not done and the item not carried), picked by `salt`;
+    // "" if none.
+    std::string missing_piece(std::string_view id, const std::vector<QuestProgress>& journal,
+                              const std::function<int(std::string_view)>& held, uint64_t salt) const;
+    // A piece using an object named `object` gives: of the collections
+    // under way whose PiecesFrom names it, one still needed; "" if none.
+    std::string piece_for(std::string_view object, const std::vector<QuestProgress>& journal,
+                          const std::function<int(std::string_view)>& held, uint64_t salt) const;
+    // How many of a collection's slots this journal has done.
+    int slots_done(const QuestDef& collection, const std::vector<QuestProgress>& journal) const;
 
     // Whether a kill counts for a step's target.
     static bool matches(const QuestStep& step, const KillTags& tags, Vec3 at);

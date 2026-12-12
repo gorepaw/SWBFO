@@ -13,7 +13,9 @@
 #   with their levels: docs/AWARDS.md).
 #   The Active and Completed lists filter by questline (All, Getting
 #   Started, Legacy, Other), and each quest wears its line's emblem
-#   (quest_lines.gd).
+#   (quest_lines.gd). Its Collections tab: the themeparks' collections
+#   (docs/THEMEPARKS.md, T6), each with its slots' progress and reward, and
+#   first the badges earned.
 # A profession terminal's jobs (bounties, hunts, gigs, orders, faction
 # orders) are missions like any terminal's; a bounty terminal's player mark
 # offers to put credits on their head too (Post).
@@ -42,6 +44,8 @@ var waiting := false         # offers: asked, not answered yet
 var active: Array = []       # log: active quests
 var completed: Array = []    # log: completed quest titles
 var completed_lines: PackedStringArray = []  # log: each completed quest's questline, as `completed`
+var collections: Array = []  # log: the collections (get_quests()["collections"])
+var badges: PackedStringArray = []  # log: the badges earned
 var tracked := ""            # the tracked quest's id
 var catalog: Array = []      # item defs, for reward names
 var player_position := Vector3.ZERO
@@ -53,7 +57,7 @@ var career: Dictionary = {}      # yours (SwbfoClient.get_career()): {stats, med
 # credits, bank, faction_points, items, professions, profession_xp.
 var character_stats: Dictionary = {}
 
-var _tab := "active"         # log: "active", "completed", "standing" or "statistics"
+var _tab := "active"         # log: "active", "completed", "collections", "standing" or "statistics"
 var _medal := 0              # statistics: the medal described (clicked; hovering shows another)
 var _filter := "all"         # log: the questline shown (QuestLines.FILTERS)
 var _selected := 0
@@ -101,6 +105,18 @@ func _list() -> Array:
 	if mode == "offers":
 		return offers
 	var out := []
+	if _tab == "collections":
+		# The badges first, then the collections by category (open ones first).
+		out.append({"badges": true, "title": "Badges earned (%d)" % badges.size()})
+		var sorted := collections.duplicate()
+		sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			if str(a.get("giver", "")) != str(b.get("giver", "")):
+				return str(a.get("giver", "")) < str(b.get("giver", ""))
+			if bool(a.get("open", false)) != bool(b.get("open", false)):
+				return bool(a.get("open", false))
+			return false)
+		out.append_array(sorted)
+		return out
 	if _tab == "active":
 		for quest: Dictionary in active:
 			if QuestLines.passes(str(quest.get("line", "")), _filter):
@@ -166,11 +182,12 @@ func _paint() -> void:
 	_selected = clampi(_selected, 0, maxi(0, list.size() - 1))
 
 	if mode == "log":
-		button(Rect2(x, y, 140 * u, 28 * u), "Active (%d)" % active.size(), "tab:active", _tab == "active")
-		button(Rect2(x + 148 * u, y, 160 * u, 28 * u), "Completed (%d)" % completed.size(), "tab:completed",
+		button(Rect2(x, y, 120 * u, 28 * u), "Active (%d)" % active.size(), "tab:active", _tab == "active")
+		button(Rect2(x + 126 * u, y, 150 * u, 28 * u), "Completed (%d)" % completed.size(), "tab:completed",
 				_tab == "completed")
-		button(Rect2(x + 316 * u, y, 120 * u, 28 * u), "Standing", "tab:standing", _tab == "standing")
-		button(Rect2(x + 444 * u, y, 130 * u, 28 * u), "Statistics", "tab:statistics", _tab == "statistics")
+		button(Rect2(x + 282 * u, y, 130 * u, 28 * u), "Collections", "tab:collections", _tab == "collections")
+		button(Rect2(x + 418 * u, y, 110 * u, 28 * u), "Standing", "tab:standing", _tab == "standing")
+		button(Rect2(x + 534 * u, y, 110 * u, 28 * u), "Statistics", "tab:statistics", _tab == "statistics")
 	else:
 		text("gamefont_medium", "Missions" if offers.any(func(q: Dictionary) -> bool: return bool(q.get("mission", false)))
 				else "Work on offer", Vector2(x, y + 4 * u), "Left", TEXT)
@@ -182,7 +199,7 @@ func _paint() -> void:
 	if mode == "log" and _tab == "statistics":
 		_paint_statistics(Rect2(x, y, box.size.x - 36 * u, box.end.y - y - 18 * u))
 		return
-	if mode == "log":
+	if mode == "log" and _tab != "collections":
 		# The questline filters, each line's with its emblem.
 		var fx := x
 		for f: Array in QuestLines.FILTERS:
@@ -216,6 +233,9 @@ func _paint() -> void:
 				if _hover == "row:%d" % i else Color(0.1, 0.13, 0.18, 0.4)))
 		region(row, "row:%d" % i)
 		var quest: Dictionary = list[i]
+		if mode == "log" and _tab == "collections":
+			_paint_collection_row(quest, row, chosen)
+			continue
 		var line := str(quest.get("line", ""))
 		var indent := 26.0 if QuestLines.has_emblem(line) else 8.0
 		if mode == "log" and _tab == "completed":
@@ -247,7 +267,93 @@ func _paint() -> void:
 	if list.is_empty() or (mode == "log" and _tab == "completed"):
 		return
 	var quest: Dictionary = list[_selected]
+	if mode == "log" and _tab == "collections":
+		_paint_collection(quest, detail)
+		return
 	_paint_detail(quest, detail)
+
+
+# A collections tab row: its title, and its category and how far it is.
+func _paint_collection_row(c: Dictionary, row: Rect2, chosen: bool) -> void:
+	if bool(c.get("badges", false)):
+		text("gamefont_tiny", str(c["title"]), row.position + Vector2(8, 10) * u, "Left", ACCENT if chosen else TEXT)
+		return
+	var done := bool(c.get("done", false))
+	var open := bool(c.get("open", false))
+	text("gamefont_tiny", _fit(str(c.get("title", "")), row.size.x - 16 * u), row.position + Vector2(8, 4) * u, "Left",
+			DONE_COLOR if done else (ACCENT if chosen else (TEXT if open else DIM)))
+	var counts: PackedInt32Array = c.get("counts", PackedInt32Array())
+	var needs: PackedInt32Array = c.get("needs", PackedInt32Array())
+	var slots_done := 0
+	for i in counts.size():
+		if i < needs.size() and counts[i] >= needs[i]:
+			slots_done += 1
+	var state := "Done" if done else ("%d/%d" % [slots_done, needs.size()] if open else "Not open yet")
+	text("gamefont_tiny", _fit("%s  |  %s" % [str(c.get("giver", "")), state], row.size.x - 16 * u),
+			row.position + Vector2(8, 19) * u, "Left", DIM)
+
+
+# A collection: its story, its slots (each with its progress), its reward
+# and badge; or, for the first row, the badges earned.
+func _paint_collection(c: Dictionary, rect: Rect2) -> void:
+	var x := rect.position.x
+	var y := rect.position.y
+	var line_h: float = art.line_height("gamefont_tiny", u) + 2 * u
+	if bool(c.get("badges", false)):
+		text("gamefont_medium", "Badges", Vector2(x, y), "Left", ACCENT)
+		y += 30 * u
+		if badges.is_empty():
+			for line in _wrap("gamefont_tiny", "None yet. Collections, and some of the themeparks' quests, earn them.", rect.size.x):
+				text("gamefont_tiny", line, Vector2(x, y), "Left", DIM)
+				y += line_h
+		for badge in badges:
+			text("gamefont_tiny", str(badge), Vector2(x + 6 * u, y), "Left", DONE_COLOR)
+			y += line_h
+			if y > rect.end.y - line_h:
+				break
+		return
+	var done := bool(c.get("done", false))
+	text("gamefont_medium", str(c.get("title", "")), Vector2(x, y), "Left", DONE_COLOR if done else ACCENT)
+	y += 26 * u
+	text("gamefont_tiny", str(c.get("giver", "")) + ("   |   Done" if done else ("" if bool(c.get("open", false))
+			else "   |   Not open to you yet")), Vector2(x, y), "Left", DIM)
+	y += 20 * u
+	for line in _wrap("gamefont_tiny", str(c.get("summary", "")), rect.size.x):
+		text("gamefont_tiny", line, Vector2(x, y), "Left", TEXT)
+		y += line_h
+	y += 8 * u
+	text("gamefont_small", "Collect", Vector2(x, y), "Left", ACCENT)
+	y += 22 * u
+	var steps: Array = c.get("steps", [])
+	var counts: PackedInt32Array = c.get("counts", PackedInt32Array())
+	var needs: PackedInt32Array = c.get("needs", PackedInt32Array())
+	for i in steps.size():
+		var need := needs[i] if i < needs.size() else 1
+		var have := counts[i] if i < counts.size() else 0
+		var got := have >= need
+		var label := ("[x] " if got else "[ ] ") + str(steps[i])
+		if need > 1 and not got:
+			label += "  (%d/%d)" % [have, need]
+		for line in _wrap("gamefont_tiny", label, rect.size.x - 10 * u):
+			text("gamefont_tiny", line, Vector2(x + 6 * u, y), "Left", DONE_COLOR if got else TEXT)
+			y += line_h
+		if y > rect.end.y - 70 * u:
+			break
+	y += 8 * u
+	text("gamefont_small", "Reward", Vector2(x, y), "Left", ACCENT)
+	y += 22 * u
+	var reward := PackedStringArray()
+	if int(c.get("credits", 0)) > 0:
+		reward.append("%d Credits" % int(c["credits"]))
+	if int(c.get("experience", 0)) > 0:
+		reward.append("%d XP" % int(c["experience"]))
+	for item in c.get("items", []):
+		reward.append(_item_name(str(item)))
+	for line in c.get("standing", PackedStringArray()):
+		reward.append(str(line))  # standing, a badge
+	for line in _wrap("gamefont_tiny", ", ".join(reward) if not reward.is_empty() else "None", rect.size.x):
+		text("gamefont_tiny", line, Vector2(x, y), "Left", TEXT)
+		y += line_h
 
 
 # The war's four sides (client.get_reputation()'s ids, core::playable_factions)

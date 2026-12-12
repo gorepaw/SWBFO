@@ -86,6 +86,12 @@ int GameServer::held_count(const Client& client, const std::string& def_id) cons
 }
 
 std::string GameServer::item_name(const std::string& def_id) const {
+    if (def_id.starts_with(collection_piece_prefix)) {
+        // A reward naming a collection: a piece of it (QuestBook::missing_piece).
+        const QuestDef* collection =
+            quest_book_ ? quest_book_->find(std::string_view(def_id).substr(collection_piece_prefix.size())) : nullptr;
+        return "a piece for " + (collection ? collection->title : def_id);
+    }
     const ItemDef* def = config_.catalog ? config_.catalog->find(def_id) : nullptr;
     return def ? def->display_name : def_id;
 }
@@ -163,7 +169,8 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
         bool inventory = false;
         bool granted = false;
         for (const QuestEffects::Note& note : effects.notes) {
-            if (!note.text.starts_with("Quest complete: ")) {  // said below, with the reward
+            if (!note.text.starts_with("Quest complete: ") &&
+                !note.text.starts_with("Collection complete: ")) {  // said below, with the reward
                 notes.push_back(note.text);
             }
         }
@@ -190,6 +197,23 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
         for (const std::string& id : effects.completed) {
             const QuestDef* def = quest_book_->find(id);
             if (def == nullptr) continue;
+            if (!def->slot_of.empty()) {
+                // A collection's slot: its pieces go into it (they're taken), and how far it is.
+                for (const QuestStep& step : def->steps) {
+                    const ItemDef* item = config_.catalog ? config_.catalog->find(step.target) : nullptr;
+                    if (step.kind == QuestStepKind::collect && item != nullptr && item->kind == ItemKind::quest &&
+                        held_count(client, step.target) > 0) {
+                        take_items(client, step.target, std::min(step.count, held_count(client, step.target)));
+                        inventory = true;
+                    }
+                }
+                if (const QuestDef* collection = quest_book_->find(def->slot_of)) {
+                    notes.push_back(std::format("{}: {} ({}/{})", collection->title, def->title,
+                                                quest_book_->slots_done(*collection, client.quests),
+                                                collection->slots.size()));
+                }
+                continue;
+            }
             client.credits += def->reward.credits;
             client.experience += def->reward.experience;
             route_xp(client, def->reward.experience, def->mission);  // (a quest isn't paced; a mission is)
@@ -245,8 +269,19 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                     earn_town_reputation(client, *town, quest_town_reputation(def->level, def->mission));
                 }
             }
+            std::vector<std::string> given;  // the reward's items, a collection's piece as which
             for (const std::string& item : def->reward.items) {
-                give_item(client, item);
+                std::string piece = item;
+                if (item.starts_with(collection_piece_prefix)) {
+                    // A piece the player still needs of that collection (none once it's done).
+                    piece = quest_book_->missing_piece(
+                        std::string_view(item).substr(collection_piece_prefix.size()), client.quests,
+                        [&](std::string_view def_id) { return held_count(client, std::string(def_id)); },
+                        uint64_t(tick_) * 2654435761u + client.quests.size());
+                    if (piece.empty()) continue;
+                }
+                give_item(client, piece);
+                given.push_back(piece);
                 inventory = true;
             }
             std::vector<std::string> chosen;  // the reward the player chose, if it had a choice
@@ -257,9 +292,10 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                     inventory = true;
                 }
             }
-            // Quest items have done their job.
+            // Quest items have done their job (but not a collection's piece just given).
             for (const QuestStep& step : def->steps) {
                 const ItemDef* item = config_.catalog ? config_.catalog->find(step.target) : nullptr;
+                if (std::find(given.begin(), given.end(), step.target) != given.end()) continue;
                 if (item != nullptr && item->kind == ItemKind::quest && held_count(client, step.target) > 0) {
                     take_items(client, step.target, held_count(client, step.target));
                     inventory = true;
@@ -269,9 +305,11 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             if (def->reward.credits > 0) reward += std::format(" +{} Cr", def->reward.credits);
             if (def->reward.experience > 0) reward += std::format(" +{} XP", def->reward.experience);
             if (def->reward.faction_points > 0) reward += std::format(" +{} FP", def->reward.faction_points);
-            for (const std::string& item : def->reward.items) reward += ", " + item_name(item);
+            for (const std::string& item : given) reward += ", " + item_name(item);
             for (const std::string& item : chosen) reward += ", " + item_name(item);
-            std::string line = "Quest complete: " + def->title + (reward.empty() ? "" : " (" + reward.substr(1) + ")");
+            if (!def->badge.empty()) reward += ", " + def->badge;
+            std::string line = (def->collection.empty() ? "Quest complete: " : "Collection complete: ") + def->title +
+                               (reward.empty() ? "" : " (" + reward.substr(1) + ")");
             if (!def->done_text.empty() && !def->mission) {
                 // Its last words in the comm window, as its steps' comms come:
                 // from DoneFrom, else whoever last spoke over the comm, else the giver.
@@ -520,6 +558,13 @@ bool GameServer::quest_battle(const std::string& name, bool space, bool won) {
 void GameServer::check_quest_positions() {
     if (quest_book_ == nullptr) return;
     for (Client& client : clients_) {
+        // Collections (docs/THEMEPARKS.md, T6): their slots in the journal
+        // once open, and done once their slots are, after each change.
+        if (client.settled_quest_rev != client.quest_rev) {
+            client.settled_quest_rev = client.quest_rev;
+            QuestEffects settled = quest_book_->settle(client.quests, &client.reputation);
+            if (settled.changed) apply_quests(client, std::move(settled));  // (it looks again after, once)
+        }
         // What's carried changed (looted, bought, sold): collect steps, and
         // the counts the log shows.
         if (client.inventory_rev != client.quest_inventory_rev) {
@@ -1001,9 +1046,16 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
     info.credits = def.reward.credits;
     info.experience = def.reward.experience;
     info.faction_points = def.reward.faction_points;
-    info.items = def.reward.items;
     info.choices = def.reward.choices;
     info.standing = reward_standing_lines(def.reward);
+    for (const std::string& item : def.reward.items) {
+        if (item.starts_with(collection_piece_prefix)) {
+            info.standing.push_back("A piece for " + item_name(item).substr(std::string("a piece for ").size()));
+        } else {
+            info.items.push_back(item);
+        }
+    }
+    if (!def.badge.empty()) info.standing.push_back("Badge: " + def.badge);
     const size_t current = progress ? size_t(std::clamp(progress->step, 0, int(def.steps.size()) - 1)) : 0;
     const size_t shown = progress ? current + 1 : def.steps.size();
     for (size_t i = 0; i < shown && i < def.steps.size(); ++i) {
@@ -1164,6 +1216,15 @@ void GameServer::send_quest_sync(Client& client) {
             }
             const QuestDef* def = quest_book_->find(progress.id);
             if (def == nullptr) continue;
+            if (QuestBook::collection_part(*def)) {
+                // (In the collections, below.) A slot on a use step here: its objects.
+                if (!progress.done && !def->steps.empty() && def->steps[0].kind == QuestStepKind::use &&
+                    quest_book_->here(def->steps[0])) {
+                    sync.collection_objects.push_back(describe_quest(client, *def, &progress));
+                }
+                continue;
+            }
+            if (!def->badge.empty() && progress.done) sync.badges.push_back(def->badge);
             if (progress.done) {
                 sync.completed.push_back(def->title);
                 sync.completed_lines.push_back(def->line);
@@ -1179,6 +1240,50 @@ void GameServer::send_quest_sync(Client& client) {
             } else if (const QuestDef* def = quest_book_->find(id)) {
                 sync.offers.push_back(describe_quest(client, *def, nullptr));
             }
+        }
+    }
+    if (quest_book_ != nullptr) {
+        // Every collection this hub knows, open or not (docs/THEMEPARKS.md, T6).
+        for (const QuestDef& def : quest_book_->quests()) {
+            if (def.collection.empty()) continue;
+            net::CollectionInfo c;
+            c.quest = describe_quest(client, def, nullptr);
+            c.quest.giver = def.collection;
+            c.badge = def.badge;
+            const QuestProgress* own = nullptr;
+            for (const QuestProgress& p : client.quests) {
+                if (p.id == def.id) own = &p;
+            }
+            c.done = own != nullptr && own->done;
+            c.open = c.done || quest_book_->requirements_met(def, client.quests, &client.reputation);
+            for (const std::string& slot_id : def.slots) {
+                const QuestDef* slot = quest_book_->find(slot_id);
+                if (slot == nullptr || slot->steps.empty()) continue;
+                const QuestStep& step = slot->steps[0];
+                const QuestProgress* p = nullptr;
+                for (const QuestProgress& q : client.quests) {
+                    if (q.id == slot_id) p = &q;
+                }
+                const int need = step.kind == QuestStepKind::use ? step.count : std::max(1, step.count);
+                int have = 0;
+                if (c.done || (p != nullptr && p->done)) {
+                    have = need;
+                } else if (p != nullptr) {
+                    have = step.kind == QuestStepKind::use       ? QuestBook::objects_used(p->count)
+                           : step.kind == QuestStepKind::collect ? held_count(client, step.target)
+                                                                 : p->count;
+                }
+                std::string text = slot->title;
+                if (step.kind == QuestStepKind::quest && slot->title == slot->id) {
+                    const QuestDef* named = quest_book_->find(step.target);
+                    text = named ? named->title : step.target;
+                }
+                c.quest.steps.push_back(std::move(text));
+                c.counts.push_back(uint16_t(std::clamp(have, 0, need)));
+                c.needs.push_back(uint16_t(std::clamp(need, 1, 65535)));
+            }
+            if (c.done && !def.badge.empty()) sync.badges.push_back(def.badge);
+            sync.collections.push_back(std::move(c));
         }
     }
     sync.offer_source = client.offer_source;

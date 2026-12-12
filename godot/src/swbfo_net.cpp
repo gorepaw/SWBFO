@@ -2156,6 +2156,29 @@ godot::Dictionary SwbfoClient::get_quests() const {
             godot::String::utf8(sync.waiting_lines[i].c_str());
     }
     out["giver_lines"] = giver_lines;
+    // Collections (docs/THEMEPARKS.md, T6): each a quest dictionary (giver:
+    // its category; steps: its slots) with "counts", "needs", "open", "done"
+    // and "badge"; their slots on a use step here, as quests whose objects
+    // stand in the world ("collection_objects"); and the badges earned.
+    godot::Array collections, collection_objects;
+    for (const core::net::CollectionInfo& c : sync.collections) {
+        godot::Dictionary d = quest_dictionary(c.quest);
+        godot::PackedInt32Array counts, needs;
+        for (const uint16_t n : c.counts) counts.push_back(n);
+        for (const uint16_t n : c.needs) needs.push_back(n);
+        d["counts"] = counts;
+        d["needs"] = needs;
+        d["open"] = c.open;
+        d["done"] = c.done;
+        d["badge"] = godot::String::utf8(c.badge.c_str());
+        collections.push_back(d);
+    }
+    for (const core::net::QuestInfo& q : sync.collection_objects) collection_objects.push_back(quest_dictionary(q, age));
+    out["collections"] = collections;
+    out["collection_objects"] = collection_objects;
+    godot::PackedStringArray badges;
+    for (const std::string& badge : sync.badges) badges.push_back(godot::String::utf8(badge.c_str()));
+    out["badges"] = badges;
     return out;
 }
 

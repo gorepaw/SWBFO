@@ -368,12 +368,23 @@ void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const
             }
             continue;
         }
-        CHECK(!def.giver.empty() || def.id.starts_with("legacy_") || started_by_next(def.id));
+        // (A collection and its slots have no giver: QuestBook::settle starts them.)
+        CHECK(!def.giver.empty() || def.id.starts_with("legacy_") || started_by_next(def.id) ||
+              QuestBook::collection_part(def));
         if (!def.giver.empty()) CHECK(person(def.giver));
         for (const std::string& required : def.prerequisites) CHECK(hub.quests.find(required) != nullptr);
         for (const std::string& next : def.next) CHECK(hub.quests.find(next) != nullptr);
         for (const std::string& other : def.excludes) CHECK(hub.quests.find(other) != nullptr);
-        for (const std::string& item : def.reward.items) CHECK(catalog.find(item) != nullptr);
+        for (const std::string& item : def.reward.items) {
+            if (item.starts_with(collection_piece_prefix)) {
+                // A piece of a collection: it names one with collect slots.
+                const QuestDef* collection = hub.quests.find(item.substr(collection_piece_prefix.size()));
+                CHECK(collection != nullptr && !collection->collection.empty());
+                continue;
+            }
+            CHECK(catalog.find(item) != nullptr);
+        }
+        for (const std::string& slot : def.slots) CHECK(hub.quests.find(slot) != nullptr);
         for (const std::string& item : def.reward.choices) CHECK(catalog.find(item) != nullptr);
         for (const QuestStep& step : def.steps) {
             CHECK(!step.text.empty());
@@ -388,6 +399,12 @@ void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const
             if (!step.drop_from.empty()) CHECK(known_target(step.drop_from));
             if (!step.gives.empty()) CHECK(catalog.find(step.gives) != nullptr);
             if (!step.skip_to.empty()) CHECK(hub.quests.find(step.skip_to) != nullptr);
+            if (step.kind == QuestStepKind::quest) {
+                // Another quest or collection, not a repeatable one without a
+                // Cooldown (its tidy takes it out of the journal at once).
+                const QuestDef* named = hub.quests.find(step.target);
+                CHECK(named != nullptr && (!named->repeatable || named->cooldown_hours > 0));
+            }
         }
     }
 }
@@ -3178,6 +3195,166 @@ void test_server_escort() {
     CHECK(server.escort_targets().empty());
 }
 
+// Collections (docs/THEMEPARKS.md, T6): slots joined once the collection's
+// Requires are met, done in any order; pieces from used objects; a quest
+// slot passed by its quest (or collection) done; the badge collection last.
+void test_collections() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_collections";
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "c.ini");
+        f << "[quest]\nId = start\nGiver = X\n[step]\nKind = talk_to\nNpc = X\nText = Talk\n"
+             "[quest]\nId = crates\nGiver = X\n[step]\nKind = use\nObject = Crate\nPosition = 0 0\nPosition = 10 0\nText = Crates\n"
+             "[quest]\nId = col_pieces\nCollection = Test\nTitle = Pieces\nRequires = start\nPiecesFrom = Crate\n"
+             "[step]\nKind = collect\nItem = p1\nText = Piece 1\n[step]\nKind = collect\nItem = p2\nText = Piece 2\n"
+             "[quest]\nId = col_count\nCollection = Test\nTitle = Counts\nRequires = start\n"
+             "[step]\nKind = event\nTarget = use\nDetail = Crate\nCount = 2\nText = Crates used\n"
+             "[step]\nKind = kill\nTarget = thug\nText = A thug\n"
+             "[quest]\nId = col_meta\nCollection = Test\nTitle = Everything\nRequires = start\nBadge = Big\nXp = 100\n"
+             "[step]\nKind = quest\nTarget = col_pieces\nText = Pieces\n[step]\nKind = quest\nTarget = col_count\nText = Counts\n"
+             "[step]\nKind = quest\nTarget = start\nText = Started\n";
+    }
+    QuestBook book;
+    book.load(dir / "c.ini");
+    const QuestDef* meta = book.find("col_meta");
+    CHECK(meta != nullptr && meta->steps.empty() && meta->slots.size() == 3 && meta->badge == "Big" &&
+          QuestBook::collection_part(*meta));
+    CHECK(book.find("col_meta/3") != nullptr && book.find("col_meta/3")->slot_of == "col_meta");
+    CHECK(book.givers() == std::vector<std::string>{"X"});
+    std::vector<QuestProgress> journal;
+    CHECK(!book.settle(journal, nullptr).changed && journal.empty());  // not open yet
+    journal.push_back({"start", 1, 0, true});
+    QuestEffects joined = book.settle(journal, nullptr);
+    CHECK(joined.changed && journal.size() == 8);  // start + 7 slots
+    CHECK(joined.completed == std::vector<std::string>{"col_meta/3"});  // start's done already
+    // Slots aren't the journal's: the twelve quests' room is all still there.
+    CHECK(book.can_accept(*book.find("crates"), journal));
+    book.accept(journal, *book.find("crates"));
+    std::map<std::string, int> carried;
+    const auto held = [&](std::string_view item) {
+        const auto it = carried.find(std::string(item));
+        return it == carried.end() ? 0 : it->second;
+    };
+    QuestEffects used = book.on_use(journal, "crates", 0, {0, 0, 0}, held);
+    CHECK(used.grant.size() == 1 && (used.grant[0] == "p1" || used.grant[0] == "p2"));
+    const std::string first = used.grant.empty() ? "p1" : used.grant[0];
+    carried[first] = 1;
+    book.on_inventory(journal, [&](const std::string& item) { return held(item); });
+    CHECK(book.slots_done(*book.find("col_pieces"), journal) == 1);
+    used = book.on_use(journal, "crates", 1, {-10, 0, 0}, held);
+    CHECK(used.grant == std::vector<std::string>{first == "p1" ? "p2" : "p1"});  // the one still needed
+    CHECK(std::find(used.completed.begin(), used.completed.end(), "col_count/1") != used.completed.end());
+    carried[used.grant.empty() ? "" : used.grant[0]] = 1;
+    book.on_inventory(journal, [&](const std::string& item) { return held(item); });
+    CHECK(book.missing_piece("col_pieces", journal, held, 1).empty());
+    KillTags thug;
+    thug.type_id = "thug";
+    thug.bandit = true;
+    book.on_kill(journal, thug, {0, 0, 0});
+    QuestEffects settled = book.settle(journal, nullptr);
+    const auto completed = [&](const char* id) {
+        return std::find(settled.completed.begin(), settled.completed.end(), id) != settled.completed.end();
+    };
+    CHECK(completed("col_pieces") && completed("col_count") && completed("col_meta"));
+    const auto done = [&](const char* id) {
+        for (const QuestProgress& p : journal) {
+            if (p.id == id) return p.done;
+        }
+        return false;
+    };
+    CHECK(done("col_meta") && done("col_meta/1") && done("col_meta/2"));
+    CHECK(!book.settle(journal, nullptr).changed);  // nothing more
+    // A collection's reward piece: none once it's done; else one still needed.
+    std::vector<QuestProgress> fresh = {{"start", 1, 0, true}};
+    book.settle(fresh, nullptr);
+    const std::string piece = book.missing_piece("col_pieces", fresh, {}, 3);
+    CHECK(piece == "p1" || piece == "p2");
+    std::filesystem::remove_all(dir);
+}
+
+// A collection on the server: its slots join once it opens, a reward piece
+// (Item = collection:<id>) goes into it and is taken, and the badge shows in
+// the sync once the last slot's done.
+void test_server_collections() {
+    const auto root = repo_root();
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_server_collections";
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "c.ini");
+        f << "[quest]\nId = start\nTitle = Start\nGiver = Bib\n[step]\nKind = talk_to\nNpc = Bib\nText = Talk\n"
+             "[quest]\nId = daily\nTitle = Daily\nGiver = Bib\nRequires = start\nRepeatable = 1\n"
+             "Item = collection:col_w\n[step]\nKind = talk_to\nNpc = Bib\nText = Talk\n"
+             "[quest]\nId = col_w\nCollection = Weeds\nTitle = Weeds\nRequires = start\nBadge = Weedy\nXp = 50\n"
+             "[step]\nKind = collect\nItem = quest_nym_weed_1\nText = Weed I\n"
+             "[step]\nKind = collect\nItem = quest_nym_weed_2\nText = Weed II\n";
+    }
+    QuestBook book;
+    book.load(dir / "c.ini");
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    MemoryCharacterStore store;
+    GameServer server(srv_link, world, config, &store);
+    server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+    const uint32_t bib = server.add_npc("Bib", {3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{bib, "Bib", {3, 0, 0}, true}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Weeder"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto collection = [&]() -> const net::CollectionInfo* {
+        for (const net::CollectionInfo& c : client.quests().collections) {
+            if (c.quest.id == "col_w") return &c;
+        }
+        return nullptr;
+    };
+    run(0.5);
+    client.request_spawn(0, 0);
+    run(0.5);
+    CHECK(collection() != nullptr && !collection()->open && collection()->quest.giver == "Weeds" &&
+          collection()->quest.steps == (std::vector<std::string>{"Weed I", "Weed II"}));
+    const auto finish = [&](const char* id) {
+        client.talk_to(bib);
+        run(0.3);
+        client.accept_quest(id);
+        run(0.3);
+        client.talk_to(bib);
+        run(0.5);
+    };
+    finish("start");
+    CHECK(collection() != nullptr && collection()->open && !collection()->done &&
+          collection()->counts == (std::vector<uint16_t>{0, 0}));
+    CHECK(client.quests().active.empty());  // (slots aren't active quests)
+    finish("daily");
+    CHECK(collection() != nullptr && (collection()->counts == std::vector<uint16_t>{1, 0} ||
+                                      collection()->counts == std::vector<uint16_t>{0, 1}));
+    finish("daily");
+    CHECK(collection() != nullptr && collection()->done && client.quests().badges == std::vector<std::string>{"Weedy"});
+    const auto holds = [&](const char* id) {
+        return std::any_of(client.items().begin(), client.items().end(),
+                           [&](const ItemInstance& item) { return item.def_id == id; });
+    };
+    CHECK(!holds("quest_nym_weed_1") && !holds("quest_nym_weed_2"));  // into the collection
+    finish("daily");  // done: no piece
+    CHECK(!holds("quest_nym_weed_1") && !holds("quest_nym_weed_2"));
+    client.disconnect();
+    run(0.1);
+    std::filesystem::remove_all(dir);
+}
+
 int main() {
     test_book_steps();
     test_missions();
@@ -3212,5 +3389,7 @@ int main() {
     test_standing_requirements();
     test_server_groups();
     test_questlines();
+    test_collections();
+    test_server_collections();
     return swbfo::test::finish("quest_test");
 }

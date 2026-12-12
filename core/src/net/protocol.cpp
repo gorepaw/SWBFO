@@ -1595,6 +1595,26 @@ struct Encoder {
             out.put_string(m.comms[i].from);
             out.put_long_string(m.comms[i].text);
         }
+        out.put(uint8_t(std::min<size_t>(m.collections.size(), 128)));
+        for (size_t i = 0; i < m.collections.size() && i < 128; ++i) {
+            const CollectionInfo& c = m.collections[i];
+            put_quest(out, c.quest);
+            const size_t slots = std::min<size_t>(c.quest.steps.size(), 32);
+            for (size_t j = 0; j < slots; ++j) {
+                out.put(j < c.counts.size() ? c.counts[j] : uint16_t(0));
+                out.put(j < c.needs.size() ? c.needs[j] : uint16_t(1));
+            }
+            out.put(uint8_t((c.open ? 1 : 0) | (c.done ? 2 : 0)));
+            out.put_string(c.badge);
+        }
+        out.put(uint8_t(std::min<size_t>(m.collection_objects.size(), 64)));
+        for (size_t i = 0; i < m.collection_objects.size() && i < 64; ++i) {
+            put_quest(out, m.collection_objects[i]);
+        }
+        out.put(uint8_t(std::min<size_t>(m.badges.size(), 255)));
+        for (size_t i = 0; i < m.badges.size() && i < 255; ++i) {
+            out.put_string(m.badges[i]);
+        }
     }
     void operator()(const QuestAck& m) {
         out.put(uint8_t(Type::quest_ack));
@@ -2951,6 +2971,30 @@ Message decode(std::span<const uint8_t> packet) {
             c.from = in.get_string();
             c.text = in.get_long_string();
             m.comms.push_back(std::move(c));
+        }
+        const size_t collections = in.get<uint8_t>();
+        if (collections > 128) throw PacketError("too many collections");
+        for (size_t i = 0; i < collections; ++i) {
+            CollectionInfo c;
+            c.quest = get_quest(in);
+            for (size_t j = 0; j < c.quest.steps.size(); ++j) {
+                c.counts.push_back(in.get<uint16_t>());
+                c.needs.push_back(in.get<uint16_t>());
+            }
+            const uint8_t flags = in.get<uint8_t>();
+            c.open = (flags & 1) != 0;
+            c.done = (flags & 2) != 0;
+            c.badge = in.get_string();
+            m.collections.push_back(std::move(c));
+        }
+        const size_t objects = in.get<uint8_t>();
+        if (objects > 64) throw PacketError("too many collection objects");
+        for (size_t i = 0; i < objects; ++i) {
+            m.collection_objects.push_back(get_quest(in));
+        }
+        const size_t badges = in.get<uint8_t>();
+        for (size_t i = 0; i < badges; ++i) {
+            m.badges.push_back(in.get_string());
         }
         message = std::move(m);
         break;

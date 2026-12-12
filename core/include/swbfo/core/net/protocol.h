@@ -22,7 +22,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 115;
+inline constexpr uint16_t protocol_version = 116;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -726,6 +726,20 @@ struct UseItemRequest {
     uint64_t item_id = 0;
 };
 
+// A collection (docs/THEMEPARKS.md, T6), for the journal's Collections
+// tab: as a quest (`giver`: its category; `steps`: its slots; `standing`:
+// its reward's lines), each slot's progress, whether it's open to the
+// player (its requirements met: its slots are under way) and done, and the
+// badge it earns.
+struct CollectionInfo {
+    QuestInfo quest;
+    std::vector<uint16_t> counts, needs;  // each slot's, as `quest.steps`
+    bool open = false, done = false;
+    std::string badge;
+
+    friend bool operator==(const CollectionInfo&, const CollectionInfo&) = default;
+};
+
 // Server -> client, repeated until acknowledged: the quest journal, and
 // what the giver or terminal the player last talked to offers.
 struct QuestSync {
@@ -746,6 +760,12 @@ struct QuestSync {
     // easy for them (quest_trivial_gap): their marker's grey, outlined.
     std::vector<std::string> easy_givers;
     std::vector<QuestComm> comms;  // the latest few comm messages, oldest first
+    // Collections, and their slots on a use step here (whose objects stand
+    // in the world for the player, as an active quest's), and the badges
+    // earned (quests' and collections' Badge), oldest first.
+    std::vector<CollectionInfo> collections;
+    std::vector<QuestInfo> collection_objects;
+    std::vector<std::string> badges;
 
     friend bool operator==(const QuestSync&, const QuestSync&) = default;
 };

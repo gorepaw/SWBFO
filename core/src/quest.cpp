@@ -166,6 +166,7 @@ std::optional<QuestStepKind> quest_step_kind_from_name(std::string_view name) {
     if (same_ci(name, "race")) return QuestStepKind::race;
     if (same_ci(name, "apply") || same_ci(name, "use_item")) return QuestStepKind::apply;
     if (same_ci(name, "escort")) return QuestStepKind::escort;
+    if (same_ci(name, "quest")) return QuestStepKind::quest;
     return std::nullopt;
 }
 
@@ -182,6 +183,7 @@ std::string_view quest_step_kind_name(QuestStepKind kind) {
     case QuestStepKind::race: return "race";
     case QuestStepKind::apply: return "apply";
     case QuestStepKind::escort: return "escort";
+    case QuestStepKind::quest: return "quest";
     }
     return "go_to";
 }
@@ -261,6 +263,7 @@ void QuestBook::load(const std::filesystem::path& path) {
     }
     const Ini ini = Ini::load(path);
     const std::string where = path.string();
+    const size_t first = quests_.size();  // this file's quests start here
     QuestDef* current = nullptr;
     for (const Ini::Section& s : ini.sections()) {
         if (s.name == "quest") {
@@ -288,6 +291,14 @@ void QuestBook::load(const std::filesystem::path& path) {
             if (!def.line.empty() && def.line != "legacy" && def.line != "starter") {
                 throw std::runtime_error(where + ": " + def.id + ": Line is legacy or starter");
             }
+            def.badge = s.get("Badge").value_or("");
+            def.collection = s.get("Collection").value_or("");
+            if (!def.collection.empty()) {
+                if (!def.giver.empty() || def.repeatable || !def.next.empty()) {
+                    throw std::runtime_error(where + ": " + def.id + ": a Collection has no Giver and isn't Repeatable");
+                }
+                def.line = "collection";
+            }
             for (const auto& [key, value] : s.values) {
                 if (same_ci(key, "Requires")) {
                     for (std::string& id : split_list(value)) def.prerequisites.push_back(std::move(id));
@@ -312,6 +323,8 @@ void QuestBook::load(const std::filesystem::path& path) {
                 } else if (same_ci(key, "Buff")) {
                     parse_stat_modifier(trim(value), where + ": " + def.id);  // (throws if it isn't one)
                     def.reward.buff.push_back(trim(value));
+                } else if (same_ci(key, "PiecesFrom")) {
+                    for (std::string& name : split_list(value)) def.pieces_from.push_back(std::move(name));
                 } else if (same_ci(key, "Excludes")) {
                     for (std::string& id : split_list(value)) def.excludes.push_back(std::move(id));
                 } else if (same_ci(key, "Next")) {
@@ -529,13 +542,41 @@ void QuestBook::load(const std::filesystem::path& path) {
             case QuestStepKind::collect: need(!step.target.empty(), "an Item"); break;
             case QuestStepKind::talk_to: need(!step.npc.empty(), "an Npc"); break;
             case QuestStepKind::deliver: need(!step.target.empty() && !step.npc.empty(), "an Item and an Npc"); break;
+            case QuestStepKind::quest: need(!step.target.empty(), "a Target (a quest's id)"); break;
             default: break;
             }
+            need(step.kind != QuestStepKind::quest || !current->collection.empty(), "to be a Collection's slot");
             current->steps.push_back(std::move(step));
         }
     }
+    // A collection's steps become its slots, a quest each (QuestDef::slots).
+    std::vector<QuestDef> slots;
+    for (size_t q = first; q < quests_.size(); ++q) {
+        QuestDef& def = quests_[q];
+        if (def.collection.empty()) continue;
+        if (!def.pieces_from.empty() &&
+            std::none_of(def.steps.begin(), def.steps.end(),
+                         [](const QuestStep& step) { return step.kind == QuestStepKind::collect; })) {
+            throw std::runtime_error(where + ": " + def.id + ": PiecesFrom gives pieces for collect slots, and it has none");
+        }
+        for (size_t i = 0; i < def.steps.size(); ++i) {
+            QuestDef slot;
+            slot.id = def.id + "/" + std::to_string(i + 1);
+            slot.title = def.steps[i].text.empty() ? slot.id : def.steps[i].text;
+            slot.planet = def.steps[i].planet;
+            slot.level = def.level;
+            slot.line = "collection";
+            slot.slot_of = def.id;
+            slot.steps.push_back(std::move(def.steps[i]));
+            def.slots.push_back(slot.id);
+            slots.push_back(std::move(slot));
+        }
+        if (def.slots.empty()) throw std::runtime_error(where + ": " + def.id + ": a Collection needs a [step] (a slot)");
+        def.steps.clear();
+    }
+    for (QuestDef& slot : slots) add(std::move(slot));
     for (const QuestDef& def : quests_) {
-        if (def.steps.empty()) {
+        if (def.steps.empty() && def.collection.empty()) {
             throw std::runtime_error(where + ": " + def.id + " has no [step]s");
         }
         for (size_t i = 0; i < def.steps.size(); ++i) {
@@ -788,6 +829,7 @@ bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>
     for (const QuestProgress& p : journal) {
         if (p.done) continue;
         const QuestDef* other = find(p.id);
+        if (other != nullptr && collection_part(*other)) continue;  // (not the journal's)
         if (other != nullptr && other->line == "starter") {
             ++starter;
             continue;
@@ -1113,6 +1155,7 @@ std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestP
     for (const QuestProgress& p : journal) {
         if (p.done) continue;
         const QuestDef* other = find(p.id);
+        if (other != nullptr && collection_part(*other)) continue;
         (other != nullptr && other->line == "starter" ? starter : active) += 1;
     }
     bool offers_starter = false, offers_other = false;
@@ -1509,6 +1552,7 @@ QuestEffects QuestBook::on_inventory(std::vector<QuestProgress>& journal,
 QuestEffects QuestBook::on_use(std::vector<QuestProgress>& journal, std::string_view id, int index, Vec3 at,
                                const std::function<int(std::string_view)>& held) const {
     QuestEffects effects;
+    std::string used_object;  // the object used, if one was
     for (QuestProgress& p : journal) {
         if (p.done || p.id != id) continue;
         const QuestDef* def = find(p.id);
@@ -1533,6 +1577,7 @@ QuestEffects QuestBook::on_use(std::vector<QuestProgress>& journal, std::string_
         }
         p.count |= int(1u << index);
         effects.changed = true;
+        used_object = object_name(step, index);
         if (!step.gives.empty()) effects.grant.push_back(step.gives);
         const int used = objects_used(p.count);
         if (used >= step.count) {
@@ -1546,7 +1591,121 @@ QuestEffects QuestBook::on_use(std::vector<QuestProgress>& journal, std::string_
         }
         break;
     }
+    if (!used_object.empty()) {
+        // Collections count it (an event slot: "use" of an object named so),
+        // and one whose pieces come from such objects gives one.
+        QuestEffects counted = on_event(journal, "use", used_object);
+        effects.notes.insert(effects.notes.end(), counted.notes.begin(), counted.notes.end());
+        effects.completed.insert(effects.completed.end(), counted.completed.begin(), counted.completed.end());
+        effects.comms.insert(effects.comms.end(), counted.comms.begin(), counted.comms.end());
+        effects.ambushes.insert(effects.ambushes.end(), counted.ambushes.begin(), counted.ambushes.end());
+        const auto with_grants = [&](std::string_view item) {
+            return (held ? held(item) : 0) + int(std::count(effects.grant.begin(), effects.grant.end(), item));
+        };
+        uint64_t salt = std::hash<std::string>{}(used_object) + uint64_t(index);
+        for (const QuestProgress& p : journal) salt = salt * 31 + uint64_t(p.count) + (p.done ? 7 : 0);
+        if (std::string piece = piece_for(used_object, journal, with_grants, salt); !piece.empty()) {
+            effects.grant.push_back(std::move(piece));
+        }
+    }
     tidy(journal, *this);
+    return effects;
+}
+
+int QuestBook::slots_done(const QuestDef& collection, const std::vector<QuestProgress>& journal) const {
+    int done = 0;
+    for (const std::string& slot : collection.slots) {
+        const QuestProgress* p = find_progress(journal, slot);
+        done += p != nullptr && p->done ? 1 : 0;
+    }
+    return done;
+}
+
+std::string QuestBook::missing_piece(std::string_view id, const std::vector<QuestProgress>& journal,
+                                     const std::function<int(std::string_view)>& held, uint64_t salt) const {
+    const QuestDef* def = find(id);
+    if (def == nullptr || def->collection.empty()) return {};
+    std::vector<const std::string*> missing;
+    for (const std::string& slot_id : def->slots) {
+        const QuestDef* slot = find(slot_id);
+        if (slot == nullptr || slot->steps.empty() || slot->steps[0].kind != QuestStepKind::collect) continue;
+        const QuestProgress* p = find_progress(journal, slot_id);
+        if (p != nullptr && p->done) continue;
+        const std::string& item = slot->steps[0].target;
+        if (held && held(item) > 0) continue;
+        missing.push_back(&item);
+    }
+    return missing.empty() ? std::string() : *missing[mix(salt) % missing.size()];
+}
+
+std::string QuestBook::piece_for(std::string_view object, const std::vector<QuestProgress>& journal,
+                                 const std::function<int(std::string_view)>& held, uint64_t salt) const {
+    std::vector<std::string> missing;
+    for (const QuestDef& def : quests_) {
+        if (def.pieces_from.empty() ||
+            std::none_of(def.pieces_from.begin(), def.pieces_from.end(),
+                         [&](const std::string& name) { return same_ci(name, object); })) {
+            continue;
+        }
+        // Under way: its slots are in the journal, it isn't done.
+        const QuestProgress* p = find_progress(journal, def.id);
+        if ((p != nullptr && p->done) || def.slots.empty() || find_progress(journal, def.slots.front()) == nullptr) {
+            continue;
+        }
+        for (const std::string& slot_id : def.slots) {
+            const QuestDef* slot = find(slot_id);
+            if (slot == nullptr || slot->steps.empty() || slot->steps[0].kind != QuestStepKind::collect) continue;
+            const QuestProgress* sp = find_progress(journal, slot_id);
+            if (sp == nullptr || sp->done) continue;
+            const std::string& item = slot->steps[0].target;
+            if (held && held(item) > 0) continue;
+            missing.push_back(item);
+        }
+    }
+    return missing.empty() ? std::string() : missing[mix(salt) % missing.size()];
+}
+
+QuestEffects QuestBook::settle(std::vector<QuestProgress>& journal, const QuestStandings* standings,
+                               const std::vector<std::string>& done_too) const {
+    QuestEffects effects;
+    const auto done = [&](const std::string& id) {
+        const QuestProgress* p = find_progress(journal, id);
+        return (p != nullptr && p->done) || std::find(done_too.begin(), done_too.end(), id) != done_too.end();
+    };
+    // (A slot done can finish a collection that's another's slot: a few deep.)
+    for (int pass = 0; pass < 8; ++pass) {
+        bool changed = false;
+        for (const QuestDef& def : quests_) {
+            if (def.collection.empty() || done(def.id) || !requirements_met(def, journal, standings)) continue;
+            for (const std::string& slot : def.slots) {
+                if (find_progress(journal, slot) == nullptr) {
+                    journal.push_back({slot, 0, 0, false});
+                    changed = true;
+                }
+            }
+        }
+        for (size_t i = 0; i < journal.size(); ++i) {
+            QuestProgress& p = journal[i];
+            const QuestDef* def = p.done ? nullptr : find(p.id);
+            if (def == nullptr || p.step >= int(def->steps.size())) continue;
+            const QuestStep& step = def->steps[size_t(p.step)];
+            if (step.kind == QuestStepKind::quest && done(step.target)) {
+                advance(p, *def, effects);
+                changed = true;
+            }
+        }
+        for (const QuestDef& def : quests_) {
+            if (def.collection.empty() || done(def.id) || find_progress(journal, def.slots.front()) == nullptr) continue;
+            if (slots_done(def, journal) < int(def.slots.size())) continue;
+            std::erase_if(journal, [&](const QuestProgress& p) { return p.id == def.id; });
+            journal.push_back({def.id, 0, 0, true, 0, now_seconds()});
+            effects.completed.push_back(def.id);
+            effects.notes.push_back({def.id, "Collection complete: " + def.title});
+            changed = true;
+        }
+        if (!changed) break;
+        effects.changed = true;
+    }
     return effects;
 }
 

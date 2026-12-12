@@ -15,9 +15,9 @@ Galaxies' own themeparks, in the order they're levelled:
 | Park | Planet, start | Era | Levels *(web)* | Here today |
 |---|---|---|---|---|
 | **Jabba's** | Tatooine: Jabba's Palace, Reelo Baruk at -5899 -6226 | launch; NGE redo | 25-30 (ours 18-22) | **Done**: the NGE version, 7 parts ([Legacy](LEGACY.md)) |
-| **Nym's** | Lok: Nym's Stronghold, 475 4766 | launch (Nym, Kole, Jinkins); revamped later ("Stronghold of the Lok Revenants") | 58-65 | **Done** (T2, 2026-12-11), all but the collections |
-| **Meatlump** | Corellia: Coronet, the Meatlump Hideout at -516 -4436 | Chapter 10 / GU10 | 65-72 | **Done** (T3, 2026-12-11) after the [Legacy](LEGACY.md)'s opening (part 18), all but the collections |
-| **Imperial** | Naboo: the Emperor's Retreat, Kaja Or'Zee at 2407 -3945 | launch; NGE redo | 75+ (Legends: 85+) | **Done** (T4, 2026-12-11), all but the badges |
+| **Nym's** | Lok: Nym's Stronghold, 475 4766 | launch (Nym, Kole, Jinkins); revamped later ("Stronghold of the Lok Revenants") | 58-65 | **Done** (T2, 2026-12-11); its collections T6 (2026-12-12) |
+| **Meatlump** | Corellia: Coronet, the Meatlump Hideout at -516 -4436 | Chapter 10 / GU10 | 65-72 | **Done** (T3, 2026-12-11) after the [Legacy](LEGACY.md)'s opening (part 18); its collections T6 (2026-12-12) |
+| **Imperial** | Naboo: the Emperor's Retreat, Kaja Or'Zee at 2407 -3945 | launch; NGE redo | 75+ (Legends: 85+) | **Done** (T4, 2026-12-11); its badges T6 (2026-12-12) |
 | **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | **Done** (T5, 2026-12-11) |
 | **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | Not started. Endor has marauders as ordinary enemies |
 | **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | Not started. The two strongholds are landmarks (`landmarks/dathomir.ini`) |
@@ -105,7 +105,7 @@ What the parks need that `core::QuestBook` doesn't do yet:
 | **Branching endings**: one choice ruling out the others, each with its own badge and reward, and a way back to try another | Marauder's three endings, the Witches' clan choice, Valarian's Kavas or Ind | T1, done (`Excludes =` and a reset) |
 | **Daily repeatables**: a repeatable quest with a cooldown (`Cooldown = 20h`) | Nym's and Kole's and Jinkins's dailies, the Meatlump maintenance area, the Witches' group repeatables | T1, done |
 | **Group steps**: a kill or use step that counts for everyone in the group in range (groups of 20) | Marauder, Witches, Quarantine Zone bosses | T1, done (kill steps already count for the kill party) |
-| **Collections**: a set of quest objects found across the world, giving a badge when the set is done | Meatlump (dolls, lingo, news), Nym's 25 collections, the Quarantine Zone's camps | T6 |
+| **Collections**: a set of quest objects found across the world, giving a badge when the set is done | Meatlump (dolls, lingo, news), Nym's 25 collections, the Quarantine Zone's camps | T6, done |
 | **Zones**: an area that refuses vehicles and mounts, and a fast-travel NPC between discovered camps | Quarantine Zone | T9 |
 
 #### The quest file's keys for them (T1)
@@ -153,6 +153,41 @@ Cooldown = 20                    ; hours before it's offered again (needs Repeat
 - `Resets` (repeatable, one per park) forgets the journal entries of every quest with that `Park`, finished or not, so the park can be played again from its first quest. Branching endings are `Excludes =` between the endings, with the record keeper to try another.
 - A quest's finishing time is kept (the `finished` column of the quests table). A repeatable with `Cooldown` isn't offered again until that many hours have passed since; its giver says when ("Nym has The Arena for you again in 19 h 40 min.").
 - Kill steps already count for everyone in the killer's kill party (the group), so group kill steps need nothing new.
+
+#### The quest file's keys for collections (T6)
+
+```ini
+[quest]
+Id = col_ml_rank
+Collection = Meatlump            ; a collection, in this category of the journal's Collections tab
+Title = Meatlump Rank
+Requires = ml_first_time         ; open once these are done (and any Standing met)
+PiecesFrom = Meatlump Safe, Meatlump Locked Container   ; each use of such an object gives a piece still needed
+Badge = Meatlump Investigator Badge                     ; optional; any quest may have one too
+Xp = 6000                        ; the reward when the last slot's done
+
+[step]                           ; each [step] is a slot, done in any order
+Kind = collect
+Item = quest_ml_rank_dunder      ; a piece: held, it goes into the collection (taken)
+Text = Meatlump Dunder Insignia
+
+[step]
+Kind = quest                     ; another quest or collection done
+Target = ml_bugging
+
+[step]
+Kind = event                     ; objects of that name used, for any quest
+Target = use
+Detail = Meatlump Safe
+Count = 12
+```
+
+- A collection has no giver. Once its `Requires` are met, `QuestBook::settle` puts its slots in the journal, each a quest of its own (`<id>/1`, `<id>/2`...), so each keeps its own progress and is saved like any quest. Slots of any kind work: kill (with an `Area`), collect, use (their objects stand in the world, as an active quest's), talk_to, event and quest.
+- When the last slot is done, the collection completes with its reward and badge. A collection can be another's slot (`Kind = quest`), so badge collections nest.
+- Collections and their slots aren't counted against the journal's twelve quests. They aren't in the Active or Completed lists or the tracker.
+- The journal's Collections tab lists the badges earned, then every collection the hub knows by category: each slot's progress and the reward. Unopened collections are greyed.
+- A reward `Item = collection:<id>` gives one piece of that collection the player still needs, picked at random, and nothing once the collection is done (Ran Machado's weeds).
+- A `quest` slot can't name a repeatable quest without a `Cooldown`, because such a quest leaves the journal as soon as it's done (`quest_test` checks).
 
 ---
 
@@ -206,7 +241,7 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
   - **Cale Serasai** waits in Kimogila Town's ruins, 60 m north of the guide's marker. Kimogila Town is only in later Galaxies, so the snapshot has just its ruins.
   - **The water plant's machines**, the Envoy's landing terminal and the weeds have no coordinates in the guides, so they stand where ours put them.
 - **Not yet:**
-  - the collections and badges (T6);
+  - the Kusaks' collection (named kusaks fed with weeds), which gives the Lok Revenant Backpack, also not built;
   - the J-1 Rifle, the Lok Revenant Backpack and the decor (no models in our files);
   - Nym's allies fighting beside you in the Envoy;
   - Save Me's timer failing back to Ralia. Out of time, its clock restarts.
@@ -268,7 +303,7 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
 - **Not yet:**
   - Twelve Angry Meatlumps (it needs an emote step);
   - the Recruiter (manifestos onto passers-by);
-  - Snugli's Reconnaissance (photographing harvesters) and the collections (T6);
+  - Snugli's Reconnaissance (photographing harvesters). In Galaxies it was also the Investigator badge's fifth collection;
   - the Droolers' Lump buff;
   - the Corellia Times vendor's puzzle tools;
   - the vendor's lanterns, grills, graffiti and helmet (NGE items not in our files).
@@ -294,7 +329,8 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
   - Experience a fifth of the guides' (23,200 rising to 28,400); no credits, as in Galaxies.
   - **Imperial Forest Camouflage**: eight new armor pieces in `swg_catalog.ini`. They are scout trooper armor started on the palette's olive (`Paint`), light, with their own resist spread. One piece per quest, as Galaxies gave them. Galaxies' left and right biceps and bracers are one piece each here, so the second biceps quest gives the utility belt and the second bracers quest gives none.
   - The AT-AT and TIE pilots' survival suits are our AT-AT driver and TIE pilot bodysuits (part III of the Emperor's quests, part III of Vader's).
-  - Not built: the Lightweight Military Pack (we have no back slot) and the Droidsmith's Tool Set (no tool sets). The two badges are T6's.
+  - Not built: the Lightweight Military Pack (we have no back slot) and the Droidsmith's Tool Set (no tool sets).
+  - The two badges came with T6: Thwarting the Rebels gives the Imperial Medallion of Service, and Darth Vader's Inquiries III the Imperial Badge of Merit.
 - **The Retreat** is a site (the snapshot's `emperors_retreat`, 23 cells), with its eight guard towers and DS-779's Lambda shuttle on the pad.
   - Its rooms carry their names: the foyer, main hall, meeting room, library and Vader's room on the main floor (292.1); the Emperor's room upstairs (312.3, his lift); the lower level's inquisition chamber and workshops (282.1, the back lift).
   - Everyone stands at the guides' spot, each of which falls on a floor: Kaja in the foyer, Redge in the meeting room, Hethrir in the library, Vader in his room, the Emperor upstairs, and Thrawn and Veers on the rear balcony.
@@ -366,6 +402,36 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
 ### T6: Collections
 
 The collection feature (a set of found objects, a badge at the end), then the Meatlump and Nym collections T2 and T3 left out.
+
+**Built (2026-12-12).** The engine is described under the quest file's keys above. The collections are in `game/hubs/themeparks/quests/collections.ini`, and the pieces in `swg_catalog.ini` (59 quest items). Every hub that loads the themeparks' quests knows them. Wayfar, the one hub with quests that doesn't, shows none.
+
+- **Nym's Stronghold** (open after Speak with Choster):
+  - **Peacekeeper:** Rek Thelcar's three quests. Badge: Lok Revenants Peace Keeper.
+  - **Pirate:** Stuvany Inglen's three. Badge: Lok Revenants Brigand.
+  - **Elite Slayer:** Mako Ghast's three. Badge: Lok Revenants Elite Bounty.
+  - **Boss Slayer:** Grenz Zittoun's three. Badge: Lok Revenants Boss Bounty.
+  - **Assassin:** both slayers. Badge: Lok Revenants Assassins.
+  - **Stronghold Weed Whacker:** ten weeds. Ran Machado's daily gives one still needed each time, so it takes ten days. Badge: Stronghold Weed Whacker.
+  - **Enemies of Nym:** the three dungeons cleared: 15 Sulfur Lake Pirates, 14 miners, 10 mercenaries and the mine's 6 and the lab's 4 droidekas.
+  - **Content Master:** the Emissary's and Arena Champion's quests and the five collections above. It opens **Nym's Badge of Honor**, a quest from Nym.
+- **The Meatlumps** (open after Your First Time):
+  - **Code Breaker:** Muddle the Meatlumps' 12 safes, 12 lockers and 12 target maps, and Bugging the Meatlumps. Badge: Meatlump Code Breaker.
+  - **Saboteur:** Muddle's 12 bombs, 12 weapons caches and 12 food crates. Badge: Meatlump Saboteur.
+  - **The three dolls** (hench, officer, King), and **Doll Collector** for all three. Badge: Meatlump Doll Collector.
+  - **Rank** (8 insignia), **Uniform** (5), **News** (10 articles) and **Lingo** (10 scraps), and **Investigator** for all four. Badge: Meatlump Investigator.
+  - **Where the pieces come from:**
+    - Each Muddle safe or locker opened gives a piece the player still needs. Muddle has 24 of them, so two runs fill the collections. Galaxies' were random loot, about twenty runs.
+    - The Meatlump Vendor sells five pieces for credits at Friendly: the helmet, the officer doll's left leg, the hench and King dolls' stuffing, and article 8.
+    - The King gives two: the hench doll's right arm and article 9. Talking to him is that slot.
+- **Badges** shown in the Collections tab also come from quests: the two Imperial ones (T4) and Nym's Badge of Honor.
+- **Changes from Galaxies:**
+  - **Kill counts** are what each dungeon holds, so clearing it once is enough. Galaxies counted 25 to 60 a slot.
+  - **Galaxies' single-counter collections** (Safe, Container, Target Map, the three Sabotages) are slots of their badge's collection here, not collections of their own. The per-collection experience is folded into the badge's.
+  - **Rewards:** experience and standing. Badges have no title yet.
+  - **Not built:**
+    - the Kusaks' collection, the Reconnaissance (no harvester photography), and the decor rewards (the Graffiti, the Rug, Nym's Revenge, the Mounted Slugthrower, the finished dolls: no models in our files);
+    - the J-1 Rifle (no model). The Content Master gives experience and standing instead.
+  - The Investigator needs four collections, not Galaxies' five (no Reconnaissance).
 
 ### T7: The Marauder Themepark (Endor, 80+)
 

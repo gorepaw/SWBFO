@@ -1450,7 +1450,9 @@ func at_quest_npc(client: Object) -> Dictionary:
 # planet's export has), a position, whether that has a height, and the reach.
 func _usable_objects(client: Object) -> Array:
 	var out: Array = []
-	for q: Dictionary in client.get_quests().get("active", []):
+	var quests: Dictionary = client.get_quests()
+	# (A collection's slot on a use step has its objects in the world too.)
+	for q: Dictionary in quests.get("active", []) + quests.get("collection_objects", []):
 		for o: Dictionary in q.get("objects", []):
 			var entry := o.duplicate()
 			entry["quest_id"] = q["id"]
@@ -1592,6 +1594,8 @@ func _sync_quests(client: Object) -> Dictionary:
 		_quest_screen.active = active
 		_quest_screen.completed = quests.get("completed", [])
 		_quest_screen.completed_lines = quests.get("completed_lines", PackedStringArray())
+		_quest_screen.collections = quests.get("collections", [])
+		_quest_screen.badges = quests.get("badges", PackedStringArray())
 		_quest_screen.reputation = client.get_reputation()
 		_quest_screen.tracked = _tracked
 		_quest_screen.player_position = client.get_presented()["position"]
