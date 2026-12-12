@@ -17,7 +17,7 @@ Galaxies' own themeparks, in the order they're levelled:
 | **Jabba's** | Tatooine: Jabba's Palace, Reelo Baruk at -5899 -6226 | launch; NGE redo | 25-30 (ours 18-22) | **Done**: the NGE version, 7 parts ([Legacy](LEGACY.md)) |
 | **Nym's** | Lok: Nym's Stronghold, 475 4766 | launch (Nym, Kole, Jinkins); revamped later ("Stronghold of the Lok Revenants") | 58-65 | **Done** (T2, 2026-12-11), all but the collections |
 | **Meatlump** | Corellia: Coronet, the Meatlump Hideout at -516 -4436 | Chapter 10 / GU10 | 65-72 | **Done** (T3, 2026-12-11) after the [Legacy](LEGACY.md)'s opening (part 18), all but the collections |
-| **Imperial** | Naboo: the Emperor's Retreat, Kaja Or'Zee at 2407 -3945 | launch; NGE redo | 75+ (Legends: 85+) | Not started |
+| **Imperial** | Naboo: the Emperor's Retreat, Kaja Or'Zee at 2407 -3945 | launch; NGE redo | 75+ (Legends: 85+) | **Done** (T4, 2026-12-11), all but the badges |
 | **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | Not started |
 | **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | Not started. Endor has marauders as ordinary enemies |
 | **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | Not started. The two strongholds are landmarks (`landmarks/dathomir.ini`) |
@@ -278,6 +278,43 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
 - By decision 1. **NGE**: Kaja Or'Zee at the Emperor's Retreat. 15 quests: Imperial Spy, The Spy's Handler, The Force-Sensitive Twi'lek, Find the Missing Imperial Courier, Thwarting the Rebels, Rebel Starships, Downed Imperial Transport, Investigating the Destruction of the Death Star, Informant Meetings, The Emperor and the Queen I-III, Darth Vader's Inquiries I-III *(web)*. The per-quest steps come from T0.
 - **The retreat**: exported as a site with its rooms, the givers in their own rooms (Hethrir's, Vader's, the Emperor's), the Royal Guards and Emperor's Hands at the doors *(TE templates)*.
 - **Rewards** *(web)*: the AT-AT and TIE pilot survival suits, the Imperial forest camouflage armor (equipment), the Lightweight Military Pack, the Droidsmith's Tool Set, the Imperial Badge of Merit and Medallion of Service (rank titles).
+
+**Built (2026-12-11)**, in `game/hubs/themeparks/quests/naboo.ini` and `themeparks/{spawns,sites}/<planet>.ini` on nine planets. The Retreat's people stand in `theed.ini`; the others stand in their planet's hub file (Coronet, Dearic, Narmle, Nym's Stronghold, the Research, Science and Mining Outposts, Dantooine's Imperial Outpost). The Mining Outpost and Dantooine's Imperial Outpost now load the themeparks' quests and spawns too.
+
+- **15 quests**, all `Park = imperial`, each requiring the one before:
+  - **Kaja Or'Zee:** Imperial Spy (the eight tower panels, the requisition terminal, DS-779, Herand's terminal on the lower level, two traitors, then Herand) and The Spy's Handler (the comm array, the Rebel cell in Naboo's southern swamps, its data disk).
+  - **Inquisitor Loam Redge:** The Force-Sensitive Twi'lek (Zalbar Jyvun on Endor; Captain Jeza Goloc and six crates at Lok's Rebel camp) and Find the Missing Imperial Courier (Rogan Fel at Bela Vistal, the courier, the Gravestone Bandits north of Tyrena, then Major Kolzaar's Rebels as ambushes).
+  - **Lord Hethrir:** Thwarting the Rebels (the Imperial Outpost on Talus, a sentry's helmet east of Nashal, the advocate and the operative).
+  - **Captain Thrawn:** Rebel Starships (the repair shop offices in Kor Vella, Captain Eirt Astar, trackers on three X-wings) and Downed Imperial Transport (the wreck on Rori, Winthazen, Keeloo, the techno-thieves' rocket, nine commandos).
+  - **Colonel Veers:** Investigating the Destruction of the Death Star (Major Dare Nekor's bunker on Talus; the pilots on Lok, Dathomir and Yavin 4) and Informant Meetings (the trap on Dantooine; Verls Tarrk within 10 minutes).
+  - **The Emperor:** The Emperor and the Queen I-III (Vurrha Jantsk on Endor, the Dantooine datadisk, Kaadara's operative; Theed Palace's terminals and technicians, Queen Kylantha; Vurrha turns, General Nire east of Dee'ja Peak).
+  - **Darth Vader:** Darth Vader's Inquiries I-III (the Narmle courier turns; Mara Jade in the Death Watch Bunker; Ahnyx Pollard outside Moenia; Maru, Elrad, the Death Star debris and Magus Jocle on Yavin 4; the force crystal in the Nightsister cave, Kenobi's hut).
+- **Who may take it:** `Standing = empire friendly` on each quest (decision 2), so a player whose side is the Empire, on duty or not. quest_test checks that no standing or a Rebel's doesn't open it.
+- **Rewards:**
+  - Experience a fifth of the guides' (23,200 rising to 28,400); no credits, as in Galaxies.
+  - **Imperial Forest Camouflage**: eight new armor pieces in `swg_catalog.ini`. They are scout trooper armor started on the palette's olive (`Paint`), light, with their own resist spread. One piece per quest, as Galaxies gave them. Galaxies' left and right biceps and bracers are one piece each here, so the second biceps quest gives the utility belt and the second bracers quest gives none.
+  - The AT-AT and TIE pilots' survival suits are our AT-AT driver and TIE pilot bodysuits (part III of the Emperor's quests, part III of Vader's).
+  - Not built: the Lightweight Military Pack (we have no back slot) and the Droidsmith's Tool Set (no tool sets). The two badges are T6's.
+- **The Retreat** is a site (the snapshot's `emperors_retreat`, 23 cells), with its eight guard towers and DS-779's Lambda shuttle on the pad.
+  - Its rooms carry their names: the foyer, main hall, meeting room, library and Vader's room on the main floor (292.1); the Emperor's room upstairs (312.3, his lift); the lower level's inquisition chamber and workshops (282.1, the back lift).
+  - Everyone stands at the guides' spot, each of which falls on a floor: Kaja in the foyer, Redge in the meeting room, Hethrir in the library, Vader in his room, the Emperor upstairs, and Thrawn and Veers on the rear balcony.
+  - Thrawn and Veers have no look of their own in our files: an admiral's and a colonel's uniform stand in. The Royal Guard and an Emperor's Hand are Galaxies' own.
+- **Sites:**
+  - From the snapshot: the Retreat, its towers, Rori's wreck, the walled yard north of Tyrena, the Death Watch Bunker (65 cells; Mara Jade in its observation room, -7.6) and Yavin's Geonosian complex (Fen Corandel in its first cave cage, 59.5). Theed Palace (the Queen, floor 33), the Nightsister cave (the crystal, 53) and Kenobi's hut were already in.
+  - Placed: the Rebel camps (Naboo's swamps, Moenia, Nire's, Lok, Corellia's base with three X-wings, Nashal's five sentry camps, Rori's commandos, Yavin's two) and Zalbar's camp.
+  - Seven bunkers, each the Imperial-style bunker Dephax's facility uses (its bottom room 21 m down): Kor Vella's repair shop offices, Lok's Rebel camp, the Talus Rebel bunker, the techno-thieves', Vurrha Jantsk's, the Dark Jedi bunker and Dantooine's two.
+- **Enemies:** Rebels at levels 81-88 in each planet's faction loot, with bosses at 9,000 health that come back. Also Imperial traitors, the Gravestone Bandits, techno-thieves, Theed's security technicians, Jantsk mercenaries (an ambush), Magus Jocle's acolytes, and Spiderclan sisters in the crystal room.
+- **Changes from Galaxies:**
+  - **The Retreat** isn't an instance: its traitors are always on the lower level.
+  - **Vurrha Jantsk's bunker** is one bunker for her three steps; she's a contact until part III, when she turns (`Turns`) and her mercenaries come.
+  - **Mara Jade** is met in the Death Watch Bunker without Boba Fett's leave or the Section A passkey.
+  - **General Nire's hideout** (the guides' "6890 80") is placed east of Dee'ja Peak. **The nine commandos** (no planet given) are placed north of the wreck on Rori.
+  - **The Kor Vella offices** stand north of the ruins' fillers, the server in their bottom room rather than at the guides' -3362 3344.
+  - **The informant's trap** and Kolzaar's arrival are ambushes; a lost fight goes back a step after 10 minutes.
+  - **Moved off unreachable ground** (hub_audit --quests):
+    - Our guard towers stand on spikes of terrain, so each access panel is at the foot of its tower's hill.
+    - The Talus Rebel bunker is on the flat south of the guides' spot, whose slope buried its door.
+    - Two of the swamp cell's camps are on the higher ground north of it; two of Nashal's sentry camps are off a ravine and a cliff edge.
 
 ### T5: The Rebel Themepark (four planets, 75+)
 

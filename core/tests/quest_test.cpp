@@ -2339,6 +2339,44 @@ void test_naboo_quests() {
                                                 {"legacy_5_ultragungan_battle_droid", 2, 0, true}};
     CHECK(!hub.quests.open_to(*hub.quests.find("legacy_5_droid_modules_rebel"), imperial_side));
     CHECK(hub.quests.open_to(*hub.quests.find("legacy_5_droid_modules_imperial"), imperial_side));
+    // The Imperial Themepark (docs/THEMEPARKS.md, T4): fifteen quests, each
+    // needing the Empire as the player's side and the one before it, the
+    // camouflage armor a piece a quest.
+    const std::vector<std::string> imperial_park = {
+        "imp_imperial_spy", "imp_spy_handler", "imp_force_sensitive_twilek", "imp_missing_courier",
+        "imp_thwarting_rebels", "imp_rebel_starships", "imp_downed_transport", "imp_death_star_destruction",
+        "imp_informant_meetings", "imp_emperor_queen_1", "imp_emperor_queen_2", "imp_emperor_queen_3",
+        "imp_vader_inquiries_1", "imp_vader_inquiries_2", "imp_vader_inquiries_3"};
+    const std::vector<QuestStanding> empire_side = {{"empire", 3000}};
+    int camo_pieces = 0;
+    for (size_t i = 0; i < imperial_park.size(); ++i) {
+        const QuestDef* q = hub.quests.find(imperial_park[i]);
+        CHECK(q != nullptr && q->park == "imperial" &&
+              q->standing == empire_side &&
+              (i == 0 ? q->prerequisites.empty()
+                      : q->prerequisites == std::vector<std::string>{imperial_park[i - 1]}));
+        if (q == nullptr) continue;
+        for (const std::string& item : q->reward.items) {
+            CHECK(catalog.find(item) != nullptr);
+            if (item.starts_with("armor_imperial_forest_camo_")) ++camo_pieces;
+        }
+    }
+    CHECK(camo_pieces == 8);
+    const QuestDef* spy = hub.quests.find("imp_imperial_spy");
+    CHECK(spy != nullptr && spy->giver == "Kaja Or'Zee" && spy->steps[0].spots.size() == 8 &&
+          !spy->steps[0].spot_heights && spy->steps[3].spot_heights && spy->steps.back().npc == "Kaja Or'Zee");
+    const QuestDef* queen3 = hub.quests.find("imp_emperor_queen_3");
+    CHECK(queen3 != nullptr && queen3->steps[1].turns == "vurrha_jantsk" && queen3->steps[2].planet == "endor" &&
+          queen3->steps[2].ambush.type == "jantsk_mercenary");
+    const QuestDef* vader3 = hub.quests.find("imp_vader_inquiries_3");
+    CHECK(vader3 != nullptr && vader3->steps[0].planet == "dathomir" && vader3->steps[1].planet == "tatooine" &&
+          vader3->steps.back().npc == "Darth Vader");
+    // Only the Empire's side opens the park: no standing, or a Rebel's, doesn't.
+    const QuestStandings imperial_standing = {{"empire", 3000}};
+    const QuestStandings rebel_standing = {{"rebellion", 9000}};
+    CHECK(!hub.quests.open_to(*spy, {}));
+    CHECK(!hub.quests.open_to(*spy, {}, &rebel_standing));
+    CHECK(hub.quests.open_to(*spy, {}, &imperial_standing));
 }
 
 // Corellia's quests (Coronet's hub loads the planet's towns and every Legacy
