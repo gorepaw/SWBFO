@@ -173,9 +173,9 @@ void GameServer::earn_reputation(Client& client, const std::string& key, const s
     ++client.inventory_rev;  // (reputation rides with the inventory)
     client.last_sync_tick = 0;
     notify(client.entity, after != before
-                              ? std::format("+{} {} reputation: you are now {}", amount, name,
+                              ? std::format("{:+} {} reputation: you are now {}", amount, name,
                                             reputation_tier_name(after))
-                              : std::format("+{} {} reputation", amount, name));
+                              : std::format("{:+} {} reputation", amount, name));
 }
 
 void GameServer::grant_group_rewards(Client& client, const QuestReward& reward) {

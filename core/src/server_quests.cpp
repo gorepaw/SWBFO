@@ -50,7 +50,7 @@ std::vector<std::string> GameServer::reward_standing_lines(const QuestReward& re
             const ReputationGroup* group = config_.catalog ? config_.catalog->group(id) : nullptr;
             name = group ? group->name : id;
         }
-        out.push_back(std::format("+{} {} standing", amount, name));
+        out.push_back(std::format("{:+} {} standing", amount, name));
     }
     for (const auto& [id, rank] : reward.ranks) {
         const ReputationGroup* group = config_.catalog ? config_.catalog->group(id) : nullptr;

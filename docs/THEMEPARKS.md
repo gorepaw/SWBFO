@@ -20,7 +20,7 @@ Galaxies' own themeparks, in the order they're levelled:
 | **Imperial** | Naboo: the Emperor's Retreat, Kaja Or'Zee at 2407 -3945 | launch; NGE redo | 75+ (Legends: 85+) | **Done** (T4, 2026-12-11); its badges T6 (2026-12-12) |
 | **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | **Done** (T5, 2026-12-11) |
 | **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | **Done** (T7, 2026-12-12): SWG Legends' version, from the stronghold |
-| **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | Not started. The two strongholds are landmarks (`landmarks/dathomir.ini`) |
+| **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | **Done but for the crafter and entertainer quests** (T8, 2026-12-12) |
 | **Quarantine Zone** | Starts in Mos Eisley (Jabba's Comlink on a dead biologist, 3327 -4999); the zone is an Imperial quarantine on Dathomir | NGE (update not found) | not given | Not started |
 
 Three more are filed as themeparks by the emulator wikis, but each is an emulator team's own work, not Galaxies':
@@ -501,6 +501,81 @@ The collection feature (a set of found objects, a badge at the end), then the Me
 - The prologue (Walkabout I-II, Rubina's missions) and the clan choice: the Singing Mountain Clan or the Nightsisters, with the strongholds already landmarks. Then the common storylines: the Corrupted Rancor, the Spiderclan Queen Mother, the Voidsisters, and the crafter and entertainer quests *(web)*.
 - **Factions**: `group:smc` and `group:nightsister`, their standings excluding each other, with Rubina's eight missions to go back to neutral.
 - **Looks**: 52 nightsister templates *(TE)*; the Voidsisters are stand-ins (decision 5).
+
+**Built (2026-12-12).** Both wikis tell the live park, and it is the one built. The crafter and entertainer quests come later (T8b, below).
+
+- **Files:**
+  - The quests are in `game/hubs/themeparks/quests/dathomir.ini`. The Science Outpost's hub loads that folder.
+  - The enemies are in `themeparks/spawns/dathomir.ini`, the sites in the new `themeparks/sites/dathomir.ini`, and the people in `dathomir_science_outpost.ini`.
+  - The two standings (`group:smc`, `group:nightsister`, no ranks) are in `guild_factions.ini`, and the 5 quest items in `swg_catalog.ini`.
+- **The prologue** (level 80), from Omogg's Representative at the Trade Outpost:
+  - **Walkabout I:** holograms of the Misty Falls (by the snapshot's falls), the open plains, and a crashed spaceship 1 km on. Rubina's Mindspeech comes in on the way.
+  - **Walkabout II:** the floating bridge to the Singing Mountain (the snapshot's catwalks), the jungle in the north, and the red rock outcrop over the Nightsister stronghold. Then Rubina, at her shrine by the lake (from the snapshot).
+- **Rubina's tasks** (repeatable, level 85). Each comes in two versions, one for each clan:
+  - **The four tasks:**
+    - **Toil and Trouble:** three each of five herbs round her lake.
+    - **Eliminate the Mutant Rancors:** five teeth, from the ravine west of the Cave of Mutations.
+    - **Eliminate Members of the Spider Clan:** five emblems, from the jungle in the north.
+    - **Hearts and Minds:** an Outcast Witch argued round, three answers for the clan's way.
+  - **Turning in:** the herbs, teeth and emblems go into the clan's storage basket by Rubina.
+  - **Standing:** each task gives +400 standing with its clan and -400 with the other. Eight make a player Friendly; eight for the other clan bring them back to neutral, and eight more make them its Friend, as Rubina's meter worked.
+- **The strongholds** (the landmarks'; their people on the cells' floors at the guides' places, upstairs where the guides say):
+  - **Travel to the Nightsister Stronghold / the Singing Mountain:** Rubina's, once Friendly. The gatekeeper gives the Nightsister Respected or Singing Mountain Trusted badge.
+  - **Every stronghold quest needs the player Friendly with the clan** (`Standing`), so switching sides shuts the first park until they switch back.
+  - **The herbalist's Toil and Trouble** and **the culinarian's Hunting Bolma:** repeatable daily.
+  - **The corrupted rancor** (the rancor handler):
+    - The Whole Truth: three samples of blood in the Cave of Mutations.
+    - Part II: Kyrisa and her caged mutation in its far room. Badge: Purification.
+    - The Greater Good: a group's, daily. The Corrupted Rancor Mutation, 30,000 health. Badge: Rancor Euthanasia.
+  - **The Spiderclan Queen Mother** (Leandra or Azzenaj):
+    - Lost: the herb field, the trampled plants, and the trail to the Spiderclan cave, which is the landmarks' Nightsister Cave. The guides' places for ...And Found are inside it.
+    - ...And Found: the Nightcloak witch in its far room, four jailers and the captive at the bottom, then five acolytes.
+    - Everybody Hates the Spiderclan: six Obfuscatrixes and the Matron in the breeding cave. Badge: Arachnophobia.
+    - The Hunting Party: a group's, daily. The three Queen's Guards (9,000 health each), then the Queen Mother (20,000). Badge: Spiderclan Regicide.
+  - **The clan mother** (Gethzerion or Aujante K'Lee):
+    - A Tale of Two Clans: five of the other clan; +250 standing with hers, -250 with theirs. Daily.
+    - Outlaws: five of the Spider Clan. Daily.
+    - **The Voidsisters:**
+      - Recon: Amaya Kymeri at the snapshot's hut.
+      - Her daughters, each of whom talks, then turns:
+        - Naija: five malkloc meat, then the fenced altar.
+        - Denkra: the village's four things set burning, at the guides' places.
+        - Thestriel: her lair.
+      - Badges: the First, Second and Third Sister of the Void.
+      - The Last Recruit: back to the clan mother. Badge: Sisters of the Void.
+      - The line is one clan's only (`Excludes`), as Galaxies' Ghost Witch allowed.
+- **Places:**
+  - **The Cave of Mutations** is a placed cave (cave_02, its far room 66 m down) at the guides' mouth, 1823 1993.
+  - **The breeding cave** is a placed cave_03 at the guides' -190 308.
+  - **Also placed:** the crashed spaceship, the hunting hut, the altar's fences, the village's three huts and the Spellweaver's tent.
+  - **Ours** where the guides give none: the Walkabout's stops, the ravine, the jungle camps, the herb field, the hut, the altar, Thestriel's lair and Denkra's village's huts.
+- **Enemies** (levels 80-96):
+  - Mutant rancors (4,200 health).
+  - The Spider Clan as Galaxies' spider Nightsisters: witches, jailers, acolytes, the Nightcloak witch, Obfuscatrixes, brood guards and the Queen's Guards. The Queen Mother is the gaping spider queen.
+  - The reanimated dead, and the three Kymeri sisters, as Galaxies' Nightsisters.
+  - Loot is Dathomir's own tables.
+- **Rewards:**
+  - Experience: no guide gives any. Ours is 6,000 for Rubina's tasks, 9,000-11,000 for the prologue, and 20,000-30,000 for the storylines.
+  - Credits only where the guides give them, a fifth: Toil and Trouble 400, and the two group fights 800.
+  - Standing: +500 for each stronghold quest.
+- **Changes from Galaxies:**
+  - **No trade goods.** Galaxies' quests paid in Dathomir Amber, Spider Silk, Rancor Teeth, Whuffa Leather, herbs and Random Valuables, and its two clan vendors took nothing else. Here it is experience, standing and badges, and there are no vendors.
+  - **Not built:**
+    - The vendors' stock: the four witch weapons, the clan clothing schematics and the decor. None is in our files.
+    - Rubina's decor rewards and the collections for repeating tasks.
+    - Kais's and Vhaunda's fishing: there is no fishing.
+  - **Hearts and Minds** has one Outcast for each clan's version, not one of seven at random. Rubina's rancor-or-spider task isn't random: each is its own quest.
+  - **The group fights** don't check that the player is in a group. The bosses are sized for one: 30,000 and 20,000 health, against 9,000 for a park boss.
+  - **A negative standing** now reads "-400 ... standing" (it read "+-400").
+- **Checks:** hub_audit on Dathomir finds every spot reachable (197) and nothing to look at for kills. Rubina's herbs grow on the lake's banks; its bed reads as water.
+- **Still to check in game:**
+  - The two placed caves' mouths.
+  - Kyrisa's and the Matron's rooms.
+  - The upstairs people in the Nightsister stronghold.
+  - The bosses' size in their rooms.
+- **T8b (to do):**
+  - **The crafter altars** (Sage N'um and Ha'zel): the four altars, each repaired with a part crafted to the altar's riddle. Needs repair-part schematics and an attribute check, or a simpler stand-in.
+  - **The entertainer's Soothe the Savage Beast** (Diax and Zideera): a performance quest event, and a rancor that follows to the corral.
 
 ### T9: The Quarantine Zone (Tatooine to Dathomir)
 
