@@ -378,8 +378,15 @@ public:
     // A quest, or a mission by its id; nullptr if there's none.
     const QuestDef* find(std::string_view id) const;
     const std::vector<QuestDef>& quests() const { return quests_; }
-    // Names of the people who give quests here (local quests').
+    // Names of the people who give quests here (local quests'), and who
+    // offer chain quests again (regiver).
     std::vector<std::string> givers() const;
+    // Who offers a chain quest again (one with no Giver, started by another's
+    // Next) once its hand-off was missed: dropped, or the journal was full
+    // when the quest before it was done. The person its first step sends the
+    // player to (Lar's Homestead's Zef Ando), else the one the quest before
+    // it ends with; "" for any other quest.
+    const std::string& regiver(std::string_view id) const;
     // What `giver` offers a character with this journal now.
     std::vector<const QuestDef*> offered_by(std::string_view giver, const std::vector<QuestProgress>& journal,
                                             const QuestStandings* standings = nullptr) const;
@@ -544,6 +551,15 @@ private:
     const QuestDef* mission(std::string_view id) const;
     // Whether a quest of this journal excludes `def`, or `def` excludes it.
     bool ruled_out(const QuestDef& def, const std::vector<QuestProgress>& journal) const;
+    // Chain quests' regivers (by: who; after: the quests whose Next it is).
+    struct Rehand {
+        std::string by;
+        std::vector<std::string> after;
+    };
+    const std::map<std::string, Rehand, std::less<>>& rehands() const;
+    // Whether `giver` gives `def` to this journal: its Giver, or its regiver
+    // while it's out of the journal and a quest before it is done.
+    bool gives(const QuestDef& def, std::string_view giver, const std::vector<QuestProgress>& journal) const;
     void advance(QuestProgress& progress, const QuestDef& def, QuestEffects& effects) const;
 
     std::vector<QuestDef> quests_;
@@ -555,6 +571,8 @@ private:
     std::map<std::string, std::string> standing_names_;
     std::function<int64_t()> clock_;
     mutable std::map<std::string, QuestDef, std::less<>> missions_;  // built on demand
+    mutable std::map<std::string, Rehand, std::less<>> rehands_;     // built on demand (rehands)
+    mutable bool rehands_built_ = false;
 };
 
 // A planet's name as quests compare it: lower case, letters and digits only

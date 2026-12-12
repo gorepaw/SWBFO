@@ -522,6 +522,8 @@ void test_tatooine_quests() {
           QuestBook::timer_start(*lars, 2) == 1);
     // Out of time, back to Zef (not a fresh clock, and its ambush, every five minutes).
     CHECK(lars != nullptr && lars->steps[1].timeout_step == 0);
+    // Dropped, Zef offers it again (QuestBook::regiver).
+    CHECK(hub.quests.regiver("legacy_2_lars_homestead") == "Zef Ando");
     // ... and when it goes off, womp rats of a kind the planet has.
     CHECK(lars != nullptr && lars->steps[1].timeout_ambush == (QuestAmbush{"greater_desert_womp_rat", 10, 1}) &&
           std::any_of(hub.spawns->creatures.begin(), hub.spawns->creatures.end(),
@@ -786,7 +788,8 @@ void test_legacy_book() {
     CHECK(to_naboo != nullptr && to_naboo->steps[1].comm_from == "Panaka");
 
     // Givers are only looked for on their own planet.
-    CHECK(tatooine.givers() == std::vector<std::string>{"Reimos"});
+    // (Captain Bastra: to_naboo's regiver, the one search_rebel ends with.)
+    CHECK((tatooine.givers() == std::vector<std::string>{"Reimos", "Captain Bastra"}));
     CHECK(naboo.givers().empty());
 
     // A branch: taking one rules the other out, both ways, and isn't work left.
@@ -1713,6 +1716,51 @@ void test_server_apply() {
 }
 
 // Legacy phase 1e: ambushes, when a step starts and when a clock runs out.
+// A chain quest (no Giver: another's Next starts it) whose hand-off was
+// missed, dropped or the journal full, is offered again by its regiver: the
+// person its first step sends the player to, else the one the quest before
+// ends with. Not before that quest is done, nor while it's in the journal.
+void test_chain_regivers() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_chain_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "q.ini")
+        << "[quest]\nId = station\nTitle = Station\nGiver = Cuan\nNext = homestead\nNext = tracks\n"
+           "[step]\nKind = talk_to\nNpc = Janus\n[step]\nKind = talk_to\nNpc = Cuan\n"
+           "[quest]\nId = homestead\nTitle = Homestead\n"
+           "[step]\nKind = talk_to\nNpc = Zef\n[step]\nKind = kill\nTarget = droid\nCount = 2\n"
+           "[quest]\nId = tracks\nTitle = Tracks\n"
+           "[step]\nKind = kill\nTarget = tusken\nCount = 3\n";
+    QuestBook book;
+    book.load(dir / "q.ini");
+    CHECK(book.regiver("homestead") == "Zef" && book.regiver("tracks") == "Cuan" && book.regiver("station").empty());
+    const auto givers = book.givers();
+    CHECK(std::find(givers.begin(), givers.end(), "Zef") != givers.end());
+    const auto ids = [&](std::string_view who, const std::vector<QuestProgress>& journal) {
+        std::vector<std::string> out;
+        for (const QuestDef* def : book.offered_by(who, journal)) out.push_back(def->id);
+        return out;
+    };
+    std::vector<QuestProgress> journal;
+    CHECK(ids("Zef", journal).empty());  // not before the station's done
+    CHECK(ids("Cuan", journal) == std::vector<std::string>{"station"});
+    book.accept(journal, *book.find("station"));
+    book.on_talk(journal, "Janus", {});
+    book.on_talk(journal, "Cuan", {});
+    const QuestProgress* station = nullptr;
+    for (const QuestProgress& p : journal) station = p.id == "station" ? &p : station;
+    CHECK(station != nullptr && station->done);
+    // (The server takes Next itself; here the hand-off was missed.)
+    CHECK(ids("Zef", journal) == std::vector<std::string>{"homestead"});
+    CHECK(ids("Cuan", journal) == std::vector<std::string>{"tracks"});
+    book.accept(journal, *book.find("homestead"));
+    CHECK(ids("Zef", journal).empty());  // taken
+    book.abandon(journal, "homestead");
+    CHECK(ids("Zef", journal) == std::vector<std::string>{"homestead"});  // dropped: Zef has it again
+    CHECK(book.why_none("Zef", journal).empty());
+    std::filesystem::remove_all(dir);
+}
+
 void test_ambush_steps() {
     const auto dir = std::filesystem::temp_directory_path() / "swbfo_ambush_quests";
     std::filesystem::remove_all(dir);
@@ -3384,6 +3432,7 @@ int main() {
     test_apply_steps();
     test_server_apply();
     test_ambush_steps();
+    test_chain_regivers();
     test_server_ambush();
     test_server_turns();
     test_escort_cooldown_reset();

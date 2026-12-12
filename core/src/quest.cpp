@@ -597,6 +597,50 @@ void QuestBook::add(QuestDef def) {
     }
     index_[def.id] = quests_.size();
     quests_.push_back(std::move(def));
+    rehands_built_ = false;
+}
+
+const std::map<std::string, QuestBook::Rehand, std::less<>>& QuestBook::rehands() const {
+    if (rehands_built_) return rehands_;
+    rehands_.clear();
+    for (const QuestDef& before : quests_) {
+        for (const std::string& id : before.next) {
+            const auto it = index_.find(id);
+            if (it == index_.end()) continue;
+            const QuestDef& def = quests_[it->second];
+            if (!def.giver.empty() || !def.collection.empty() || def.steps.empty()) continue;
+            std::string by;
+            if (def.steps[0].kind == QuestStepKind::talk_to) by = def.steps[0].npc;
+            for (auto step = before.steps.rbegin(); by.empty() && step != before.steps.rend(); ++step) {
+                if (step->kind == QuestStepKind::talk_to || step->kind == QuestStepKind::deliver) by = step->npc;
+            }
+            if (by.empty()) by = before.giver;
+            if (by.empty()) continue;
+            Rehand& r = rehands_[def.id];
+            if (r.by.empty()) r.by = by;
+            r.after.push_back(before.id);
+        }
+    }
+    rehands_built_ = true;
+    return rehands_;
+}
+
+const std::string& QuestBook::regiver(std::string_view id) const {
+    static const std::string none;
+    const auto& all = rehands();
+    const auto it = all.find(id);
+    return it == all.end() ? none : it->second.by;
+}
+
+bool QuestBook::gives(const QuestDef& def, std::string_view giver, const std::vector<QuestProgress>& journal) const {
+    if (!def.giver.empty()) return same_ci(def.giver, giver);
+    const auto& all = rehands();
+    const auto it = all.find(def.id);
+    if (it == all.end() || !same_ci(it->second.by, giver) || find_progress(journal, def.id) != nullptr) return false;
+    return std::any_of(it->second.after.begin(), it->second.after.end(), [&](const std::string& id) {
+        const QuestProgress* p = find_progress(journal, id);
+        return p != nullptr && p->done;
+    });
 }
 
 void QuestBook::set_world(const WorldSpawns* spawns, Vec3 origin) {
@@ -623,6 +667,12 @@ std::vector<std::string> QuestBook::givers() const {
     for (const QuestDef& def : quests_) {
         if (local(def) && !def.giver.empty() && std::find(out.begin(), out.end(), def.giver) == out.end()) {
             out.push_back(def.giver);
+        }
+    }
+    for (const auto& [id, rehand] : rehands()) {
+        const QuestDef* def = find(id);
+        if (def != nullptr && local(*def) && std::find(out.begin(), out.end(), rehand.by) == out.end()) {
+            out.push_back(rehand.by);
         }
     }
     return out;
@@ -1160,7 +1210,7 @@ std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestP
     }
     bool offers_starter = false, offers_other = false;
     for (const QuestDef& def : quests_) {
-        if (!local(def) || !same_ci(def.giver, giver) || !open_to(def, journal, standings)) continue;
+        if (!local(def) || !gives(def, giver, journal) || !open_to(def, journal, standings)) continue;
         (def.line == "starter" ? offers_starter : offers_other) = true;
     }
     if (offers_starter && starter >= max_active_starter) {
@@ -1176,7 +1226,7 @@ std::vector<const QuestDef*> QuestBook::offered_by(std::string_view giver, const
                                                    const QuestStandings* standings) const {
     std::vector<const QuestDef*> out;
     for (const QuestDef& def : quests_) {
-        if (local(def) && same_ci(def.giver, giver) && can_accept(def, journal, standings)) {
+        if (local(def) && gives(def, giver, journal) && can_accept(def, journal, standings)) {
             out.push_back(&def);
         }
     }

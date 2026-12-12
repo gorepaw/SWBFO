@@ -842,11 +842,14 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
             }
         }
         QuestEffects talk_fx = quest_book_->on_talk(client.quests, npc->name, held);
-        const bool completed_here = !talk_fx.completed.empty();
+        // (A talk that finished a quest or moved one on, offering nothing,
+        // closes the offers: no "no more work" from a regiver mid-chain.)
+        bool completed_here = !talk_fx.completed.empty();
         for (const auto& [id, step] : before) {
             const auto p = std::find_if(client.quests.begin(), client.quests.end(),
                                         [&](const QuestProgress& q) { return q.id == id; });
             if (p == client.quests.end() || p->step == step) continue;
+            completed_here = true;
             if (const std::string* type = turns_here(*quest_book_->find(id), step)) turning.emplace_back(id, *type);
         }
         apply_quests(client, std::move(talk_fx));
@@ -906,6 +909,13 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         }
         std::erase(client.offers, request.quest_id);
         apply_quests(client, quest_book_->accept(client.quests, *def));
+        // A chain quest taken back from its regiver: its first step's talk
+        // (to them, Zef Ando) is this one.
+        if (def->giver.empty() && !def->steps.empty() && def->steps[0].kind == QuestStepKind::talk_to &&
+            same_name(def->steps[0].npc, client.offer_source) &&
+            same_name(quest_book_->regiver(def->id), client.offer_source)) {
+            apply_quests(client, quest_book_->on_talk(client.quests, client.offer_source, held));
+        }
         if (def->mission) quest_event(client, "mission", terminal_kind_of(client.offer_source));
         break;
     }
