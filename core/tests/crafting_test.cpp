@@ -392,7 +392,9 @@ void test_blueprints() {
         // (Dye Formulas teach colors, and some only drop: test_dyes in loot_test.)
         if (def.teaches.empty() || def.teaches.starts_with(dye_learned_prefix)) continue;
         CHECK(def.kind == ItemKind::supply && !gear_vendor_sells(def));
-        CHECK(def.town.empty() ? def.cost_faction_points > 0 : def.cost_credits > 0);
+        // (A quest's blueprint, quest_*, is granted, never sold: THEMEPARKS.md T8b.)
+        CHECK(def.id.starts_with("quest_") ||
+              (def.town.empty() ? def.cost_faction_points > 0 : def.cost_credits > 0));
         for (const std::string& id : blueprint_teaches(def)) {
             ++taught_by[id];
             taught_town[id] = def.town;
@@ -423,6 +425,12 @@ void test_blueprints() {
             }
             CHECK(!s.blueprint || taught_by[s.id] == 1);
             ++species_clothing;
+            continue;
+        }
+        // A quest's part (the Witches' altar parts, docs/THEMEPARKS.md T8b): a
+        // blueprint, taught only by the item the quest grants, never sold.
+        if (out != nullptr && out->kind == ItemKind::quest) {
+            CHECK(s.blueprint);
             continue;
         }
         // An Architect's deeds and furniture (docs/HOUSING.md, Part 5): what's

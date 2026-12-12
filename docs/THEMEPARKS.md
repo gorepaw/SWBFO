@@ -20,7 +20,7 @@ Galaxies' own themeparks, in the order they're levelled:
 | **Imperial** | Naboo: the Emperor's Retreat, Kaja Or'Zee at 2407 -3945 | launch; NGE redo | 75+ (Legends: 85+) | **Done** (T4, 2026-12-11); its badges T6 (2026-12-12) |
 | **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | **Done** (T5, 2026-12-11) |
 | **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | **Done** (T7, 2026-12-12): SWG Legends' version, from the stronghold |
-| **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | **Done but for the crafter and entertainer quests** (T8, 2026-12-12) |
+| **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | **Done** (T8 and T8b, 2026-12-12) |
 | **Quarantine Zone** | Starts in Mos Eisley (Jabba's Comlink on a dead biologist, 3327 -4999); the zone is an Imperial quarantine on Dathomir | NGE (update not found) | not given | Not started |
 
 Three more are filed as themeparks by the emulator wikis, but each is an emulator team's own work, not Galaxies':
@@ -502,7 +502,7 @@ The collection feature (a set of found objects, a badge at the end), then the Me
 - **Factions**: `group:smc` and `group:nightsister`, their standings excluding each other, with Rubina's eight missions to go back to neutral.
 - **Looks**: 52 nightsister templates *(TE)*; the Voidsisters are stand-ins (decision 5).
 
-**Built (2026-12-12).** Both wikis tell the live park, and it is the one built. The crafter and entertainer quests come later (T8b, below).
+**Built (2026-12-12).** Both wikis tell the live park, and it is the one built. The crafter and entertainer quests are T8b, below.
 
 - **Files:**
   - The quests are in `game/hubs/themeparks/quests/dathomir.ini`. The Science Outpost's hub loads that folder.
@@ -573,9 +573,24 @@ The collection feature (a set of found objects, a badge at the end), then the Me
   - Kyrisa's and the Matron's rooms.
   - The upstairs people in the Nightsister stronghold.
   - The bosses' size in their rooms.
-- **T8b (to do):**
-  - **The crafter altars** (Sage N'um and Ha'zel): the four altars, each repaired with a part crafted to the altar's riddle. Needs repair-part schematics and an attribute check, or a simpler stand-in.
-  - **The entertainer's Soothe the Savage Beast** (Diax and Zideera): a performance quest event, and a rancor that follows to the corral.
+- **T8b, the crafter and entertainer quests (built 2026-12-12):**
+  - **The crafter altars** (Sage N'um and Sage Ha'zel, on their floors at the guides' places):
+    - Four quests in turn: Inner Calm, Dominance, Wisdom and Power.
+    - Each altar is a quest object out in the country round its stronghold, four for each clan, ours.
+    - **The steps:** examine the altar (its riddle is the step's text), craft its part, repair it with the part (`Needs`), and report.
+    - **The blueprint:** the first quest grants Blueprint: Altar Repair Parts (`quest_wd_altar_blueprint`, used from the inventory). It teaches the four parts to any of the eight crafting professions: 32 blueprint schematics in `schematics.ini`, required level 25.
+    - The `craft` event counts the part.
+    - The fourth gives the badge Unlocking the Past.
+    - Galaxies' riddle values (attribute targets met by experimentation) aren't checked: any part made counts.
+    - Allya's Holocron (decor) isn't given.
+  - **Soothe the Savage Beast** (Rancor Tamer Diax and Rancor Tamer Zideera), repeatable daily:
+    - Find the wild rancor.
+    - Perform for it (the Entertainer's Perform: the `ability` event, `ent_perform`).
+    - Lead it to the clan's corral as an escort, at walking pace, within 30 minutes.
+    - It gives the Piper badge. Galaxies gave it after five completions, and a collection can't count repeats.
+    - The salve isn't modelled. The rancor turning wild is the escort failing.
+  - **Who may take them:** none is barred, but only a crafter can make the parts, and only an Entertainer can Perform.
+  - **crafting_test** now allows schematics for quest items to be blueprints, and blueprints with quest_ ids to be free (they're granted, not sold).
 
 ### T9: The Quarantine Zone (Tatooine to Dathomir)
 
