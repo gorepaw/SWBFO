@@ -152,6 +152,24 @@ struct ServerPerf {
     double window = 0;           // seconds the window covers (set by take_perf)
 };
 
+// A zone (docs/THEMEPARKS.md, T9): a box of the open world with its own rules,
+// from a hub file's [zone]. The Quarantine Zone refuses vehicles and mounts, and
+// the Blackwing virus weakens anyone in it without the inoculation.
+struct MapZone {
+    std::string name;
+    double min_x = 0, min_z = 0, max_x = 0, max_z = 0;  // game space
+    bool no_vehicles = false;
+    // A debuff kept on whoever is in it (HazardName, its modifiers, HazardMinutes
+    // long once they leave), unless they have an effect named `immune`.
+    std::vector<StatModifier> hazard;
+    std::string hazard_name;
+    double hazard_minutes = 5;
+    std::string immune;
+    std::string immune_hint;  // told when the hazard takes hold
+
+    bool contains(Vec3 p) const { return p.x >= min_x && p.x <= max_x && p.z >= min_z && p.z <= max_z; }
+};
+
 struct PlayerResult {
     std::string name;
     int team = -1;
@@ -461,6 +479,9 @@ public:
     void set_cloning_facilities(std::vector<std::pair<std::string, Vec3>> facilities) {
         cloning_facilities_ = std::move(facilities);
     }
+    // T9: the hub's zones (MapZone), and the one a point is in (nullptr: none).
+    void set_zones(std::vector<MapZone> zones) { zones_ = std::move(zones); }
+    const MapZone* zone_at(Vec3 p) const;
     // A planet's towns, for city reputation: a quest earns its giver's
     // nearest town's, a mission its target's (a profession terminal's job: its terminal's)
     // (docs/CRAFTING.md, City quartermasters).
@@ -894,6 +915,7 @@ private:
         uint64_t city_here = 0;
         std::string city_here_name;
         bool city_looked = false;
+        std::string zone_here;  // T9: the MapZone they're in ("" none), told when it changes
         net::SlotSpin slot_spin;        // their last Lugjack spin (InventorySync)
         double next_slot_spin = 0;      // when they may spin again (slot_spin_interval)
         net::RouletteSpin roulette_spin;  // their last Jubilee Wheel spin (InventorySync)
@@ -1918,6 +1940,7 @@ private:
     std::vector<net::CityMark> city_marks_;  // H8g: the planet's cities, for the map (sent with the structures)
     // H8g: each second, tells a player crossing a city's limits.
     void update_city_crossings();
+    void update_zones(double dt);  // T9: each second, a zone's rules for who's in it
     std::vector<std::pair<std::string, Vec3>> civic_venues_;  // cities' cantinas and theaters (gigs)
     const QuestBook* quest_book_ = nullptr;
     std::string space_standing_group_;
@@ -1984,6 +2007,8 @@ private:
     bool started_ = false;
     std::optional<Vec3> cloning_facility_;
     std::vector<std::pair<std::string, Vec3>> cloning_facilities_;
+    std::vector<MapZone> zones_;  // T9
+    double zone_clock_ = 0;
     std::vector<TownArea> towns_;
     std::map<std::string, Vec3> arrivals_;  // Stage 13: players expected from another planet
     std::optional<JoinTokenCheck> token_check_;  // with config_.auth_key

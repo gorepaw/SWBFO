@@ -1,6 +1,6 @@
 # Themeparks
 
-**Status: being built (2026-12-11). Before it: only what [Legacy](LEGACY.md) ported (Jabba's Theme Park, the Meatlump Themepark's opening). The user approved every recommendation and proposal in [Decisions](#decisions) on 2026-12-11.**
+**Status: being built (2026-12-12). Before it: only what [Legacy](LEGACY.md) ported (Jabba's Theme Park, the Meatlump Themepark's opening). The user approved every recommendation and proposal in [Decisions](#decisions) on 2026-12-11.**
 
 Galaxies' themeparks are its long, hand-written quest chains: a cast of named characters in one stronghold, each giving a handful of missions, ending in a badge and rewards. This plan lists every one Galaxies had, what our files and the web say about each, and how to port the rest.
 
@@ -21,7 +21,7 @@ Galaxies' own themeparks, in the order they're levelled:
 | **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | **Done** (T5, 2026-12-11) |
 | **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | **Done** (T7, 2026-12-12): SWG Legends' version, from the stronghold |
 | **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | **Done** (T8 and T8b, 2026-12-12) |
-| **Quarantine Zone** | Starts in Mos Eisley (Jabba's Comlink on a dead biologist, 3327 -4999); the zone is an Imperial quarantine on Dathomir | NGE (update not found) | not given | Not started |
+| **Quarantine Zone** | Starts in Mos Eisley (Jabba's Comlink on a dead biologist, 3327 -4999); the zone is an Imperial quarantine on Dathomir | NGE (update not found) | not given (ours 80-92) | **Story and zone done** (T9a and T9b, 2026-12-12); side content T9c |
 
 Three more are filed as themeparks by the emulator wikis, but each is an emulator team's own work, not Galaxies':
 
@@ -106,7 +106,7 @@ What the parks need that `core::QuestBook` doesn't do yet:
 | **Daily repeatables**: a repeatable quest with a cooldown (`Cooldown = 20h`) | Nym's and Kole's and Jinkins's dailies, the Meatlump maintenance area, the Witches' group repeatables | T1, done |
 | **Group steps**: a kill or use step that counts for everyone in the group in range (groups of 20) | Marauder, Witches, Quarantine Zone bosses | T1, done (kill steps already count for the kill party) |
 | **Collections**: a set of quest objects found across the world, giving a badge when the set is done | Meatlump (dolls, lingo, news), Nym's 25 collections, the Quarantine Zone's camps | T6, done |
-| **Zones**: an area that refuses vehicles and mounts, and a fast-travel NPC between discovered camps | Quarantine Zone | T9 |
+| **Zones**: an area that refuses vehicles and mounts, a hazard on whoever is in it without an effect, and flights between camps found on foot | Quarantine Zone | T9b, done |
 
 #### The quest file's keys for them (T1)
 
@@ -188,6 +188,31 @@ Count = 12
 - The journal's Collections tab lists the badges earned, then every collection the hub knows by category: each slot's progress and the reward. Unopened collections are greyed.
 - A reward `Item = collection:<id>` gives one piece of that collection the player still needs, picked at random, and nothing once the collection is done (Ran Machado's weeds).
 - A `quest` slot can't name a repeatable quest without a `Cooldown`, because such a quest leaves the journal as soon as it's done (`quest_test` checks).
+
+
+#### The hub file's keys for zones (T9b)
+
+```ini
+[zone]                           ; in a hub or town file
+Name = the Quarantine Zone
+Area = -7750 -7850 -5810 -6250   ; a Galaxies box: x0 z0 x1 z1
+NoVehicles = yes                 ; no vehicle or mount called, boarded or ridden in it
+Hazard = max_health * 0.85       ; a debuff kept on whoever is in it (repeated: its modifiers)
+HazardName = Blackwing Infection
+HazardMinutes = 5                ; how long it lasts once they leave
+Immune = Blackwing Inoculation   ; an effect, by name, that keeps the hazard off (a quest's BuffName)
+ImmuneHint = Get inoculated: Dr. Zahara Cody at Camp Alpha, or any camp's 2-1B.
+
+[service]
+Name = Camp Beta
+Type = camp_travel               ; a zone's flights: only to other camp_travel points
+Detail = 100|col_qz_camps/2      ; the fare, and the quest done once the camp has been found
+Position = -6296 -7533
+```
+
+- Each second, the server tells a player when they enter or leave a zone, takes them out of any vehicle in one that refuses them, and keeps its hazard on them unless they carry the `Immune` effect.
+- Calling a vehicle or getting into one inside a `NoVehicles` zone is refused with a notice.
+- A `camp_travel` point lists only the other `camp_travel` points, each at its own fare. Flying to one whose quest isn't done is refused: "Nobody flies you to Camp Beta until you've found it on foot." The quest is a collection slot (`<collection id>/<n>`), a go_to step.
 
 ---
 
@@ -594,9 +619,78 @@ The collection feature (a set of found objects, a badge at the end), then the Me
 
 ### T9: The Quarantine Zone (Tatooine to Dathomir)
 
-- Jabba's Comlink in Mos Eisley, then Bib Fortuna, then 15 storyline quests from Something is Obviously Wrong to Escape *(web)*.
-- **Site**: the zone's walls, camps and research facility aren't in the TE snapshot. It needs a placed area on Dathomir (the snapshot's Imperial prison, -6364 927, is a candidate), and the zone feature: no vehicles or mounts, and fast travel between discovered camps.
-- **Looks**: the undead and deathtroopers are stand-ins (decision 5). This is the park with the most to build that isn't quests, so it comes last.
+The NGE park. Only swgr.org tells it quest by quest; SWG Legends' wiki has an overview. Neither says which parts are live and which are an emulator team's, and neither gives experience. It came after the Total Experience, so none of it is in our files: no strings, no buildings, no looks for the dead.
+
+- **T9a**: the prologue, the zone's places and people, the dead, and the storyline.
+- **T9b**: the zone's rules: no vehicles, the infection, and the camp flights.
+- **T9c** (next): the side content: the 19 topside bosses, the Undead Rancor, Deliver Radio, Forward Watch and the collections.
+
+**Built (2026-12-12): T9a and T9b.**
+
+- **Files:**
+  - The story is in the T9 block of `game/hubs/themeparks/quests/dathomir.ini`, and the prologue in the new `themeparks/quests/tatooine.ini`.
+  - The zone's sites and pads are in `themeparks/sites/dathomir.ini`, its enemies in `themeparks/spawns/dathomir.ini`, and its people, services and `[zone]` in `dathomir_science_outpost.ini`.
+  - The prologue's people are in `mos_eisley.ini` and `mos_taike.ini`, its Lok sites in `themeparks/sites/lok.ini`, and Titus Sypknee in `themeparks/spawns/tatooine.ini`.
+  - The camps' collection is in `themeparks/quests/collections.ini`. There is one quest item (the comm module).
+- **The prologue, Something is Obviously Wrong** (three quests, level 30, `Park = quarantine_prologue`):
+  1. **Policeman Happer** stands by the dead biologist behind Mos Eisley's Biolab. The comlink by the body is Jabba's; Bib Fortuna speaks over it. The satchel holds Derg Prantis's disk, for Cale Herron in Mos Taike.
+  2. **The Frame:** demand 3000 credits of Lady Valarian upstairs at the Lucky Despot. Her assassin Titus Sypknee comes as an ambush.
+  3. **The Datapad:** Cale's Outpost on Lok (a placed camp at the guides' spot), Derg's Laboratory (a placed bunker, the datapad in its basement), Tyla Gallamby at the zone's starport, and back to Cale. Badge: Mysterious Science Datapad.
+- **The zone** is where Galaxies had it, Dathomir's south-west corner, at the guides' coordinates:
+  - **The starport**, east of the zone, has the shuttle pad and Lambda, a travel terminal on the planet's network, a cloning tent (a terminal to keep a clone at), and each side's contact.
+  - **The gate** is held by Lt. Liam Waurie.
+  - **Five camps**, Alpha to Epsilon, each with tents, a 2-1B, and a flight point.
+  - **The Research and Prison Facility** is a placed Warren (`bunker_warren_01`): Level 1 at 20-28 m down, Level 2 at 52-76, Level 3 at 84. It stands 66 m north of the guides' -7349 -7310, where the mountain keeps 22 m over its shallowest room.
+  - **The administrative building** is a placed Imperial bunker south of it, with rooms on two floors.
+  - **Level pads:** the zone's mountains (300-580 m, slopes everywhere) have no flat ground big enough for a camp. Each place stands on a pad laid at its center's height and banked round: a two-point `[trail]` with heights, which the bake already lays (`--trails`). There are 14: the starport, the gate, the five camps, Epsilon's Lambda, the two buildings' doors and the four wrecks.
+- **The storyline**, 13 quests at levels 80-92, `Park = quarantine`, each handing on to the next (`Next`):
+  - **Mysterious Meeting Request** has three versions, which rule each other out (`Excludes`):
+    - Captain Piett's, for a player whose side is the Empire (`Standing = empire friendly`);
+    - Han Solo's, for the Rebellion;
+    - Guri's, for Black Sun, open to anyone.
+  - **Get Inoculated:** Waurie at the gate, then Dr. Zahara Cody at Camp Alpha. Her serum is the Blackwing Inoculation, a 60-minute buff. Each camp's 2-1B renews it (Booster Shot, repeatable).
+  - **Speak to Trig**, then **Find the Stormtroopers**: through Gamma and Delta to HX-138 at Epsilon.
+  - **Rescue Survivor:** four escorts. Each stormtrooper is brought to the nearest camp, with an ambush when they start to follow.
+  - **Shuttle Parts:** four wrecks across the zone, a part beside each. Taking it springs the dead.
+  - **Administrative Access:** Inquisitor Klex Fulgor; five bodies on the bunker's two floors; the administrator who rises with the key.
+  - **Research Facility, Level 1:** the command console, the damaged module, a comm module from the death troopers, then the console again.
+  - **Research Facility, Level 2:** six cryogenic storage units, Dr. Jin's console, the Undead Cryogenic Laboratory Scientist in the small room off the lab, then the console again.
+  - **Look for Clues:** two dead scientists and the command console. Dr. Nomi Rhane calls.
+  - **Stupid Vents!:** six vents on Level 2, each springing the dead, then the lower-level console.
+  - **What Next?:** Dr. Griffax Jin in Experimental Lab 2 on Level 3 talks, then turns (30,000 health, a group's). Then the escape hatch console.
+  - **Escape:** out by the hatch, Rhane escorted to Epsilon, then aboard the Lambda.
+  - **Debrief** has three versions; only the one for the side met comes (`Next` passes the others quietly). Each gives:
+    - 2,000 credits and the swoop;
+    - 1,000 standing with the Empire or the Rebellion, for those two sides;
+    - the Quarantine Zone Survivor badge (Imperial, Rebel or Black Sun).
+  - **Waurie** resets the park (`Resets = quarantine`) so it can be played for another side. The prologue keeps its own park, so it isn't asked again.
+- **T9b, the zone's rules** (the engine's, under the zone keys above):
+  - **No vehicles or mounts** past the gate (the `[zone]`'s box).
+  - **The Blackwing Infection:** -15% health and energy and -5% run speed, on anyone in the zone without the inoculation. It lasts 5 minutes after leaving.
+  - **The Rodian Smuggler's flights**, from the starport and between the camps. The fares are Galaxies' 100-2000 credits, a fifth. Each camp is flown to once it's been found on foot (the Quarantine Zone Camps collection: a go_to slot for each camp, 6,000 experience when all five are found).
+- **Enemies:**
+  - The dead get stronger the deeper in: Infected Prisoners and Convicts by the gate (72-73); Undead Prisoners and Stormtroopers round Gamma and Beta (80-81); Undead Officers and Death Troopers round Delta and Epsilon (85-86).
+  - In the facility: Death Troopers on Level 1, Undead Researchers on Level 2, Death Trooper Commanders on Level 3 (88-90). Its bosses are the administrator, the cryogenics scientist and Jin (88-95).
+  - Looks are Galaxies' own (decision 5): the prison's prisoners, stormtroopers, an Imperial medic and officers. The death troopers are stormtroopers in black armor.
+- **Rewards:** experience is ours, since the guides give none: 6,000-9,000 for the early quests, rising to 30,000 for Jin and the debrief. Credits are a fifth of the guides' (the debrief's 10,000 is 2,000; Jin 1,000).
+- **Changes from Galaxies:**
+  - **The facility** is the Warren, not the NGE's own building. Its levels and rooms carry the guides' steps: the command console on Level 1, the cryogenics lab and Jin's office on Level 2, Experimental Lab 2 on Level 3.
+  - **The zone's walls** are two lengths at the gate; a wall round 2 km of mountains would hang in the air. The zone's edge is its `[zone]` box.
+  - **The starport** isn't a town: the 44 towns each have a city quartermaster. Its cloning tent is a terminal to keep a clone at, not a facility the dead are sent to.
+  - **The Flare S Swoop** is our swoop. Galaxies' model isn't in our files, and Galaxies gave it only the first time; here every debrief gives one.
+  - **Bib Fortuna** speaks over the comlink, since he stands in Jabba's Palace already. **Cale Herron** waits in Mos Taike; on Lok, his strongbox at the outpost stands in for him.
+  - **Not built:** the Blackwing Corvette (an instanced dungeon), and the faction points (standing stands in).
+- **Checks:**
+  - **hub_audit on Dathomir:** all 288 spots reached, and nothing to look at for kills. The first run found the Epsilon steps and the Lambda's hatch shut in, because the camp's pad and the Lambda's overlapped at different heights and made a pit. They are one pad now. The escape hatch console moved out of a wing reached only by lift.
+  - **hub_audit on Tatooine:** all 248 spots reached. **On Lok:** the outpost and the laboratory are reached. The 11 shut in are the pirate hideout's deep rooms, as at T2.
+  - **Every point in the Warren and the bunker** stands on a floor (checked against the exported models).
+  - **The tests:** `quest_test`, `hub_test`, `services_test`, `crafting_test`, `wildlife_test` and `specialist_test` pass. `hub_test` checks a `[zone]`'s box, name and hazard; `services_test` checks the camp flights' rules and that a zone's hazard lands within a second and a half.
+  - **The Godot tests** pass (stage 5 and the travel screen, with a camp fare).
+  - **The servers** for Dathomir, Tatooine and Lok start, warning only about people on other planets and escort followers.
+- **Still to check in game:**
+  - The pads' look in the mountains: their banks, and whether the camps' tents sit level.
+  - The Warren's floors at its depth: no stair or lift opening onto the mountain.
+  - The infection's notice and its effect on the bars, and the flights' list at a camp.
 
 ### T10: The smaller sets (optional)
 

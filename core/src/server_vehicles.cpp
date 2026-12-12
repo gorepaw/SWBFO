@@ -425,6 +425,10 @@ void GameServer::use_vehicle(Client& client) {
         leave_vehicle(client);
         return;
     }
+    if (const MapZone* zone = zone_at(client.state.position); zone != nullptr && zone->no_vehicles) {
+        notify(client.entity, std::format("Vehicles and mounts can't go into {}", zone->name));  // T9
+        return;
+    }
     Vehicle* best = nullptr;
     int best_seat = -1;
     double best_distance = 1e9;
@@ -554,6 +558,10 @@ void GameServer::call_vehicle(Client& client, const ItemDef& def, const ItemInst
                                   [&](const VehicleClass& c) { return c.name == def.vehicle; });
     if (cls == classes.end()) {
         notify(client.entity, std::format("{} can't be called here", def.display_name));
+        return;
+    }
+    if (const MapZone* zone = zone_at(client.state.position); zone != nullptr && zone->no_vehicles) {
+        notify(client.entity, std::format("Vehicles and mounts can't be called in {}", zone->name));  // T9
         return;
     }
     if (client.state.vehicle >= 0) {

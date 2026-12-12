@@ -614,14 +614,19 @@ func try_open_terminal(client: Object) -> bool:
 					_info_screen.open_terminal(str(service["kind"]), str(service["name"]), str(service.get("detail", "")))
 					_report_opened(client, str(service["kind"]))
 					return true
-			"travel", "starport":
+			"travel", "starport", "camp_travel":
 				if _travel_screen != null:
 					# The planet's shuttleports and starports; from a starport,
-					# other planets' too (Stage 13).
+					# other planets' too (Stage 13). A zone's camp flights go
+					# only among themselves (T9, the Quarantine Zone).
 					var points: Array = []
+					var camps := str(service["kind"]) == "camp_travel"
 					for v: Dictionary in client.get_vendors():
 						var kind := str(v["kind"])
-						if kind == "travel" or kind == "starport":
+						if camps:
+							if kind == "camp_travel":
+								points.append(v)
+						elif kind == "travel" or kind == "starport":
 							points.append(v)
 						elif kind == "travel_offworld" and str(service["kind"]) == "starport":
 							points.append(v)
@@ -2206,7 +2211,7 @@ func _place_holograms(client: Object) -> void:
 			# a shuttle (travel), a cross (clinics) or a ringed one, larger (cloning), in the terminals' blue.
 			var symbol: String = {"trainer": "star", "bank": "coins", "bazaar": "coins", "newsnet": "news",
 					"gambling": "star", "data_terminal": "star", "travel": "shuttle", "starport": "shuttle",
-					"cloning": "clone"}.get(kind, "cross")
+					"camp_travel": "shuttle", "cloning": "clone"}.get(kind, "cross")
 			var key := "service:%d" % vi
 			var height := HOLO_HEIGHT
 			if kind != "cloning" and kind != "trainer":
@@ -2893,7 +2898,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	elif not vendor.is_empty():
 		tip = "Press %s to trade with %s" % [_key_name("interact"), vendor["name"]]
 	elif not service.is_empty():
-		var verb := {"trainer": "talk to", "bank": "use the", "clinic": "get patched up at the", "cloning": "keep your clone at the", "travel": "buy a shuttle ticket at the", "starport": "buy passage at the", "structure": "use the terminal of"}
+		var verb := {"trainer": "talk to", "bank": "use the", "clinic": "get patched up at the", "cloning": "keep your clone at the", "travel": "buy a shuttle ticket at the", "starport": "buy passage at the", "camp_travel": "take a flight with the", "structure": "use the terminal of"}
 		tip = "Press %s to %s %s" % [_key_name("interact"), verb.get(str(service["kind"]), "use"), service["name"]]
 	elif not wb.is_empty():
 		tip = "Press %s to use %s" % [_key_name("interact"), wb["name"]]

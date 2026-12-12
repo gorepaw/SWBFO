@@ -31,5 +31,13 @@ func _initialize() -> void:
 	screen.open_travel("Mos Eisley Starport", points, 1000)
 	names = screen._destinations.map(func(d: Dictionary) -> String: return str(d["name"]))
 	assert(names == ["Mos Eisley Shuttleport", "Anchorhead Shuttleport"], "from the starport: %s" % [names])
+
+	# A zone's camp flights (T9): each its own fare, from Detail "<fare>|<quest>".
+	var camps := [
+		{"name": "Quarantine Zone Starport", "kind": "camp_travel", "detail": "20", "position": Vector3(0, 0, 0)},
+		{"name": "Camp Beta", "kind": "camp_travel", "detail": "100|col_qz_camps/2", "position": Vector3(500, 0, 0)},
+	]
+	screen.open_travel("Quarantine Zone Starport", camps, 1000)
+	assert(screen._destinations.size() == 1 and int(screen._destinations[0]["fare"]) == 100, "camp fare: %s" % [screen._destinations])
 	print("travel_screen_test: OK")
 	quit(0)

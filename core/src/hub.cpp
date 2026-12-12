@@ -417,6 +417,30 @@ HubConfig load_hub(const std::filesystem::path& path) {
                 }
             }
             hub.towns.push_back(std::move(town));
+        } else if (s.name == "zone") {
+            // A zone with its own rules (docs/THEMEPARKS.md, T9): Area = x0 z0 x1 z1
+            // (a Galaxies box), NoVehicles = yes, Hazard = <stat modifier> (repeated),
+            // HazardName, HazardMinutes, Immune (an effect's name), ImmuneHint.
+            MapZone zone;
+            zone.name = s.get("Name").value_or("Zone");
+            std::istringstream box(s.get("Area").value_or(""));
+            double x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+            if (!(box >> x0 >> z0 >> x1 >> z1)) {
+                throw std::runtime_error(where + ": a [zone] needs Area = x0 z0 x1 z1 (Galaxies)");
+            }
+            zone.min_x = std::min(-x0, -x1);
+            zone.max_x = std::max(-x0, -x1);
+            zone.min_z = std::min(z0, z1);
+            zone.max_z = std::max(z0, z1);
+            zone.no_vehicles = same_name(s.get("NoVehicles").value_or("no"), "yes");
+            for (const auto& [key, value] : s.values) {
+                if (same_name(key, "Hazard")) zone.hazard.push_back(parse_stat_modifier(value, where + ": " + zone.name));
+            }
+            zone.hazard_name = s.get("HazardName").value_or(zone.name);
+            zone.hazard_minutes = std::max(0.1, s.number("HazardMinutes", zone.hazard_minutes));
+            zone.immune = s.get("Immune").value_or("");
+            zone.immune_hint = s.get("ImmuneHint").value_or("");
+            hub.zones.push_back(std::move(zone));
         }
     }
     if (hub.recruiters.empty()) {
@@ -594,6 +618,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     if (!facilities.empty()) {
         server_.set_cloning_facilities(std::move(facilities));
     }
+    server_.set_zones(config_.zones);  // T9
     const auto snap_floor = [&](Vec3& p) {
         const double reach = floor_reach(world_, p);
         p = world_.clamp(p);

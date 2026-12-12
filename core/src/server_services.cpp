@@ -435,7 +435,12 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         // points; from a starport, to another planet's (Stage 13).
         const net::Vendor* from = service_near(client, "travel");
         if (from == nullptr) from = service_near(client, "starport");
+        // T9: a zone's own flights (the Quarantine Zone's Rodian Smugglers), only
+        // among themselves: Detail = "<fare>|<quest id>", the quest (a camp's
+        // collection slot) done once the camp's been found on foot.
+        if (from == nullptr) from = service_near(client, "camp_travel");
         if (from == nullptr) return;
+        const bool camp_flight = from->kind == "camp_travel";
         const auto offworld = std::find_if(vendors_.begin(), vendors_.end(), [&](const net::Vendor& v) {
             return v.kind == "travel_offworld" && v.name == req.id;
         });
@@ -466,7 +471,8 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
             return;
         }
         const auto to = std::find_if(vendors_.begin(), vendors_.end(), [&](const net::Vendor& v) {
-            return (v.kind == "travel" || v.kind == "starport") && v.name == req.id;
+            const bool kind = camp_flight ? v.kind == "camp_travel" : (v.kind == "travel" || v.kind == "starport");
+            return kind && v.name == req.id;
         });
         if (to == vendors_.end() || to->name == from->name) {
             notify(client.entity, "No shuttle goes there from here.");
@@ -477,10 +483,23 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
             return;
         }
         // A city's shuttleport adds its travel fee, for its treasury (H8c).
-        const bool civic_port = size_t(from - vendors_.data()) >= town_vendors_;
+        const bool civic_port = !camp_flight && size_t(from - vendors_.data()) >= town_vendors_;
         const City* port_city = civic_port ? city_at(from->position) : nullptr;
         const int64_t fee = port_city != nullptr ? std::max(0, port_city->travel_fee) : 0;
-        const int64_t fare = travel_fare + fee;
+        int64_t fare = travel_fare + fee;
+        if (camp_flight) {
+            const size_t bar = to->detail.find('|');
+            fare = std::max<int64_t>(0, std::atoll(to->detail.c_str()));
+            const std::string found = bar == std::string::npos ? std::string() : to->detail.substr(bar + 1);
+            if (!found.empty()) {
+                const auto p = std::find_if(client.quests.begin(), client.quests.end(),
+                                            [&](const QuestProgress& q) { return q.id == found; });
+                if (p == client.quests.end() || !p->done) {
+                    notify(client.entity, std::format("Nobody flies you to {} until you've found it on foot.", to->name));
+                    return;
+                }
+            }
+        }
         if (client.credits < fare) {
             notify(client.entity, std::format("A ticket to {} is {} Cr.", to->name, fare));
             return;
@@ -724,6 +743,60 @@ void GameServer::handle_bug_report(Client& client, const net::BugReportSend& rep
                     bug.position.x, bug.position.y, bug.position.z, report.text.substr(0, 200)));
     const bool kept = id != 0 || (!on_bug_report && store_ == nullptr);  // no store: the log is its record
     notify(client.entity, kept ? "Bug report sent. Thank you!" : "Bug report couldn't be saved; please try later");
+}
+
+// T9: zones (MapZone). Each second: who's in which, told when it changes;
+// out of a vehicle in one that refuses them; and its hazard kept on anyone in
+// it without the effect that keeps it off (the Blackwing inoculation).
+const MapZone* GameServer::zone_at(Vec3 p) const {
+    for (const MapZone& zone : zones_) {
+        if (zone.contains(p)) return &zone;
+    }
+    return nullptr;
+}
+
+void GameServer::update_zones(double dt) {
+    if (zones_.empty() || conquest_) return;
+    zone_clock_ += dt;
+    if (zone_clock_ < 1.0) return;
+    zone_clock_ = 0;
+    for (Client& client : clients_) {
+        if (client.life != Life::alive) continue;
+        const MapZone* zone = zone_at(client.state.position);
+        const std::string here = zone != nullptr ? zone->name : std::string();
+        if (here != client.zone_here) {
+            if (zone != nullptr) {
+                notify(client.entity, zone->no_vehicles ? std::format("Entering {}: no vehicles or mounts", zone->name)
+                                                        : std::format("Entering {}", zone->name));
+            } else {
+                notify(client.entity, std::format("Leaving {}", client.zone_here));
+            }
+            client.zone_here = here;
+        }
+        if (zone == nullptr) continue;
+        if (zone->no_vehicles && client.state.vehicle >= 0) {
+            leave_vehicle(client);
+            notify(client.entity, std::format("Vehicles and mounts can't go into {}", zone->name));
+        }
+        if (zone->hazard.empty()) continue;
+        const auto has = [&](std::string_view name) {
+            return std::any_of(client.spec.effects.begin(), client.spec.effects.end(),
+                               [&](const TimedEffect& e) { return e.name == name; });
+        };
+        if (!zone->immune.empty() && has(zone->immune)) continue;
+        const bool fresh = !has(zone->hazard_name);
+        TimedEffect hazard;
+        hazard.id = "zone:" + zone->name;
+        hazard.name = zone->hazard_name;
+        hazard.remaining = hazard.duration = zone->hazard_minutes * 60.0;
+        hazard.modifiers = zone->hazard;
+        hazard.flags = effect_flag::debuff;
+        give_effect(client, std::move(hazard));
+        if (fresh && has(zone->hazard_name)) {
+            notify(client.entity, zone->immune_hint.empty() ? zone->hazard_name + " takes hold"
+                                                             : zone->hazard_name + " takes hold. " + zone->immune_hint);
+        }
+    }
 }
 
 } // namespace swbfo::core

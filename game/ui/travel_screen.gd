@@ -50,6 +50,9 @@ func open_travel(p_here: String, destinations: Array, p_credits: int) -> void:
 				entry["planet"] = parts[0]
 				entry["fare"] = int(parts[1]) if parts.size() > 1 else 1000
 				entry["distance"] = 1e9
+			# A zone's camp flight (T9): Detail "<fare>|<quest that finds it>".
+			elif str(d.get("kind", "")) == "camp_travel":
+				entry["fare"] = int(str(d.get("detail", "")).split("|")[0])
 			_destinations.append(entry)
 	_destinations.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		if str(a["planet"]) != str(b["planet"]):

@@ -80,7 +80,9 @@ void test_hub_file() {
                                       "CloningFacility = 110 190\nCloningFacility = 90 210\n"
                                       "[crowd]\nCount = 3\nArea = 100 200 40\nTemplate = object/mobile/shared_x.iff\n"
                                       "[service]\nName = Far Shuttleport\nType = travel\nPosition = 120 220\n"
-                                      "[quartermaster]\nName = Far Town Quartermaster\nPosition = 105 205\n";
+                                      "[quartermaster]\nName = Far Town Quartermaster\nPosition = 105 205\n"
+                                      "[zone]\nName = The Zone\nArea = 150 260 100 200\nNoVehicles = yes\n"
+                                      "Hazard = max_energy * 0.9\nHazardName = Rot\nImmune = Shot\n";
     std::ofstream(dir / "towns.ini") << "[hub]\nName = Home\nSpawn = 10 20\nRadius = 500\nCloningFacility = 5 5\n"
                                         "Town = far.ini\nBattlefield = fields/dunes.ini\n"
                                         "[recruiter]\nPosition = 0 0\n"
@@ -96,6 +98,14 @@ void test_hub_file() {
     CHECK(towns.vendors.size() == 1 && towns.vendors[0].kind == "travel" && towns.vendors[0].name == "Far Shuttleport");
     // Ids are the files' stems; a quartermaster without a Faction is its town's.
     CHECK(towns.towns[0].id == "towns" && towns.towns[1].id == "far");
+    // T9: a town's [zone], its Galaxies box in game space (x negated).
+    CHECK(towns.zones.size() == 1);
+    if (towns.zones.size() == 1) {
+        const MapZone& z = towns.zones[0];
+        CHECK(z.name == "The Zone" && z.no_vehicles && z.hazard.size() == 1 && z.hazard_name == "Rot" && z.immune == "Shot");
+        CHECK(z.min_x == -150 && z.max_x == -100 && z.min_z == 200 && z.max_z == 260);
+        CHECK(z.contains({-120, 0, 230}) && !z.contains({120, 0, 230}));
+    }
     CHECK(towns.quartermasters.size() == 3);
     if (towns.quartermasters.size() == 3) {
         CHECK(towns.quartermasters[0].town.empty() && towns.quartermasters[0].faction == "empire");

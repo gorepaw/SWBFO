@@ -266,8 +266,14 @@ void test_travel() {
         config.spawn = {0, 0, 0};
         GameServer server(srv_link, world, config, &store);
         const Vec3 there{-120, 0, 80};
+        // T9: a zone's camp flights, among themselves only, each its own fare; a
+        // camp with a quest after the bar is flown to once that quest is done.
+        const Vec3 camp_a{50, 0, 0}, camp_b{-60, 0, -60}, camp_c{80, 0, -40};
         server.set_vendors({{"Home Shuttleport", "travel", {0, 0, 0}, 6, "Home"},
-                            {"Far Shuttleport", "travel", there, 6, "Far"}});
+                            {"Far Shuttleport", "travel", there, 6, "Far"},
+                            {"Camp A", "camp_travel", camp_a, 6, "0"},
+                            {"Camp B", "camp_travel", camp_b, 6, "250"},
+                            {"Camp C", "camp_travel", camp_c, 6, "300|qz_camps/3"}});
         GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Traveller"});
         double now = 0;
         const auto run = [&](double seconds) {
@@ -301,6 +307,46 @@ void test_travel() {
         client.service(net::ServiceRequest::travel, "Home Shuttleport", 0, 0);
         run(0.5);
         CHECK(distance_to({0, 0, 0}) < 6 && client.player_status().credits == start - 200);
+
+        // A shuttleport doesn't fly to a camp; a camp flies only to camps.
+        client.service(net::ServiceRequest::travel, "Camp B", 0, 0);
+        run(0.3);
+        CHECK(distance_to({0, 0, 0}) < 6 && client.player_status().credits == start - 200);
+        MoveState at = *server.state_of(client.entity_id());
+        at.position = camp_a;
+        server.set_state(client.entity_id(), at);
+        run(0.3);
+        client.service(net::ServiceRequest::travel, "Far Shuttleport", 0, 0);
+        run(0.3);
+        CHECK(distance_to(camp_a) < 6);
+        client.service(net::ServiceRequest::travel, "Camp B", 0, 0);
+        run(0.5);
+        CHECK(distance_to(camp_b) < 6 && client.player_status().credits == start - 450);
+        // Camp C isn't found yet (its collection slot isn't done).
+        client.service(net::ServiceRequest::travel, "Camp C", 0, 0);
+        run(0.5);
+        CHECK(distance_to(camp_b) < 6 && client.player_status().credits == start - 450);
+
+        // T9: a zone's hazard, kept on whoever is in it (and not on whoever isn't).
+        MapZone zone;
+        zone.name = "The Zone";
+        zone.min_x = -80;
+        zone.max_x = -40;
+        zone.min_z = -80;
+        zone.max_z = -40;
+        zone.no_vehicles = true;
+        zone.hazard.push_back(parse_stat_modifier("max_energy * 0.9", "test"));
+        zone.hazard_name = "Rot";
+        zone.immune = "Shot";
+        server.set_zones({zone});
+        CHECK(server.zone_at(camp_b) != nullptr && server.zone_at({0, 0, 0}) == nullptr);
+        const auto rotting = [&] {
+            const SpecialistState* spec = server.specialist_state(client.entity_id());
+            return spec != nullptr && std::any_of(spec->effects.begin(), spec->effects.end(),
+                                                  [](const TimedEffect& e) { return e.name == "Rot"; });
+        };
+        run(1.5);
+        CHECK(rotting());
         client.disconnect();
         run(0.2);
     }

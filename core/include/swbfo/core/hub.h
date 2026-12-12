@@ -86,6 +86,7 @@ struct HubTown {
 struct HubConfig {
     std::string name = "Hub";
     std::vector<HubTown> towns;  // the hub's own town first
+    std::vector<MapZone> zones;  // T9: [zone]s (the Quarantine Zone)
     // Its planet's terrain bake's name (e.g. "naboo"): players coming back
     // from a battle are sent to this planet's world (Stage 13). Empty: the home one.
     std::string planet;

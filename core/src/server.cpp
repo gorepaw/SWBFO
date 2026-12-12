@@ -2054,6 +2054,7 @@ void GameServer::step() {
     }
     update_extractions(now_);
     if (tick_ % uint32_t(std::max(1.0, config_.tick_rate)) == 0) update_city_crossings();
+    update_zones(1 / config_.tick_rate);  // T9
     update_specialists(1 / config_.tick_rate);
     update_sabacc();
 
