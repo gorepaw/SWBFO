@@ -190,8 +190,9 @@ func carousel_row(row: Rect2, label: String, id: String, count: int, color := TE
 			if arrow == null:
 				text("gamefont_medium", "<" if side[2] else ">", r.get_center() - Vector2(0, 8 * u), "Center", ACCENT)
 			elif side[2]:
-				draw_texture_rect(arrow, Rect2(at.position + Vector2(at.size.x, 0), Vector2(-at.size.x, at.size.y)),
-						false, tint)
+				# Mirrored: a negative width flips the texture in place (Godot keeps
+				# the rect's x), so the arrow stays over its click region.
+				draw_texture_rect(arrow, Rect2(at.position, Vector2(-at.size.x, at.size.y)), false, tint)
 			else:
 				draw_texture_rect(arrow, at, false, tint)
 			region(r, id + side[1])
