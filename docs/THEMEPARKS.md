@@ -19,7 +19,7 @@ Galaxies' own themeparks, in the order they're levelled:
 | **Meatlump** | Corellia: Coronet, the Meatlump Hideout at -516 -4436 | Chapter 10 / GU10 | 65-72 | **Done** (T3, 2026-12-11) after the [Legacy](LEGACY.md)'s opening (part 18); its collections T6 (2026-12-12) |
 | **Imperial** | Naboo: the Emperor's Retreat, Kaja Or'Zee at 2407 -3945 | launch; NGE redo | 75+ (Legends: 85+) | **Done** (T4, 2026-12-11); its badges T6 (2026-12-12) |
 | **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | **Done** (T5, 2026-12-11) |
-| **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | Not started. Endor has marauders as ordinary enemies |
+| **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | **Done** (T7, 2026-12-12): SWG Legends' version, from the stronghold |
 | **Witches of Dathomir** | Dathomir: Omogg's Representative at the Trade Outpost, 552 3074 | GU18.2 (prologue) and GU19, December 2010 | 80+ | Not started. The two strongholds are landmarks (`landmarks/dathomir.ini`) |
 | **Quarantine Zone** | Starts in Mos Eisley (Jabba's Comlink on a dead biologist, 3327 -4999); the zone is an Imperial quarantine on Dathomir | NGE (update not found) | not given | Not started |
 
@@ -51,7 +51,7 @@ The world snapshots place every themepark building already, at the wikis' coordi
 | Nym's Stronghold | `lok/shared_nym_stronghold.iff`, 475 4790; Nym's mercenary bunker (916 -4185) and pirate cave (-2996 -668); General Otto's base (-1871 -3085) |
 | Abandoned Rebel base, Dantooine | `military/shared_military_abandoned_police_station_rebel.iff`, -6827 5539 |
 | Temple of Exar Kun | already a landmark (`landmarks/yavin4.ini`) |
-| Marauders, Endor | `general/shared_endor_marauder_orphans_cave.iff`, -6926 689 (the NGE stronghold itself isn't in the TE snapshot) |
+| Marauders, Endor | the NGE stronghold is in Endor's snapshot after all (King Terak's `dant_large_rock_hut`, Charal's `dant_large_mudhut`, the tents, -4790..-4552 x -2305..-2241); also `general/shared_endor_marauder_orphans_cave.iff`, -6926 689 |
 | Nightsister and Singing Mountain strongholds | already landmarks (`landmarks/dathomir.ini`) |
 | Lucky Despot | `tatooine/shared_lucky_despot.iff`, 3383 -4595 |
 
@@ -102,7 +102,7 @@ What the parks need that `core::QuestBook` doesn't do yet:
 |---|---|---|
 | **`escort` steps**: a quest person follows the player to a place, at walking pace, and must arrive alive. The step fails (back to its start) if they die or are left behind (80 m for 10 s), and an `Ambush` can spring on the way | Imperial (prisoners, the governor, the handmaiden), Rebel (scientists, defectors), Bestine (Om's four), Witches, the pre-NGE Jabba lines Legacy talked around | T1, done |
 | **Record keepers**: a person who resets a park's quests (completed ids and their items) so it can be done again, with the warning Galaxies used | each park (Wurson Harro, Falton Molard, 8-LOM in TE) | T1, done |
-| **Branching endings**: one choice ruling out the others, each with its own badge and reward, and a way back to try another | Marauder's three endings, the Witches' clan choice, Valarian's Kavas or Ind | T1, done (`Excludes =` and a reset) |
+| **Branching endings**: one choice ruling out the others, each with its own badge and reward, and a way back to try another | Marauder's three endings (SWG Restoration's; not built, T7), the Witches' clan choice, Valarian's Kavas or Ind | T1, done (`Excludes =` and a reset) |
 | **Daily repeatables**: a repeatable quest with a cooldown (`Cooldown = 20h`) | Nym's and Kole's and Jinkins's dailies, the Meatlump maintenance area, the Witches' group repeatables | T1, done |
 | **Group steps**: a kill or use step that counts for everyone in the group in range (groups of 20) | Marauder, Witches, Quarantine Zone bosses | T1, done (kill steps already count for the kill party) |
 | **Collections**: a set of quest objects found across the world, giving a badge when the set is done | Meatlump (dolls, lingo, news), Nym's 25 collections, the Quarantine Zone's camps | T6, done |
@@ -435,10 +435,66 @@ The collection feature (a set of found objects, a badge at the end), then the Me
 
 ### T7: The Marauder Themepark (Endor, 80+)
 
-- Scholar Szingo (3), Fightmaster Jorak (3), Charal (4), King Terak (5) *(web)*, ending in The Final Choice: side with the Ewoks, betray Charal, or side with the Marauders, each with its own badge and reward, and a badge for all three.
-- Side chains: Meplee's (the Marauder armor pieces), the Lizardman's (the CZ-25 weapons), and the dailies.
-- **Site**: the NGE stronghold isn't in the TE snapshot. It's placed from Galaxies' marauder buildings and walls, or the orphans' cave (-6926 689) becomes its heart. To decide in T0.
-- **Looks**: 46 marauder templates *(TE)*.
+- Scholar Szingo (3), Fightmaster Jorak (3), Charal (4) and King Terak (5) *(web)*, each handing on to the next. Two side chains: Meplee's (the Marauder armor pieces) and the Lizardman's (the CZ-25 weapons).
+- **Which version.** The park is told two ways:
+  - **SWG Legends' is built.** It is the live NGE park: the stronghold off the Towani wreck, Szingo first, and King Terak's war with the Ewoks as the end.
+  - **SWG Restoration's is not.** Its opening from Cindel at the Research Outpost, and The Final Choice (side with the Ewoks, betray Charal, or side with the Marauders, a badge for each and one for all three), are that team's own writing (decision 3).
+
+**Built (2026-12-12).**
+
+- **Files:**
+  - The quests and the park's badge are in `game/hubs/themeparks/quests/endor.ini`. The Research Outpost's hub already loads that folder.
+  - The enemies are in `themeparks/spawns/endor.ini`, the sites in `themeparks/sites/endor.ini`, and the people in `endor_research_outpost.ini`.
+  - The 13 quest items are in `swg_catalog.ini`, and the standing (`group:marauder`, King Terak's Marauders, no ranks) is in `guild_factions.ini`.
+- **The Marauder Stronghold** is the snapshot's: King Terak's rock hut, Charal's mudhut, and Szingo's and Jorak's tents, at the guides' places (a site of 140 m round -4670 -2273). The two crashed ships and the traitors' and the pirates' camps are placed.
+- **The chain** (23 quests, levels 80-87):
+  - **Scholar Szingo:**
+    - Eliminate the Local Pirates: their camp 400 m east, ten computers from the crewmen, then the captain and lieutenants.
+    - Eliminate the Marauder Traitors: the camp south-west, and its leader.
+    - Eliminate the Arachne: drones, webmasters and five eggs at the rock formation in the far east.
+  - **Fightmaster Jorak:**
+    - Bloodseeker Mites: the swarm west of the stronghold, and Chirping Death.
+    - Blurrgs: the herd by the north-eastern lake, and Three Toe.
+    - Mantigrue: the Elder Mantigrue in the far south-east.
+  - **Charal:**
+    - The Ewok Spleen: ten, from the Bright Tree warriors.
+    - Find Charal's Servant: three places north, ending at Lizardman's lake, with an Ewok ambush there.
+    - Another Ewok: the lake village east, and its young Ewok.
+    - Com-Link from the Survivors: ten pieces from the shuttle's survivors.
+  - **King Terak:**
+    - The Ewok Shaman's Staff: the shaman's village by the south-eastern lake (on its north-eastern shore: the lake hut stands in 10 m of water).
+    - Punish Indar: at the traitors' camp.
+    - Another Crashed Ship: the survivor turns into the stranded smuggler, then the ship's ten parts.
+    - **Battle for Marauder Stronghold** I and II:
+      - The Ewoks come at the north valley and the southern pass (ambushes, two waves each). Then from the east, with their warchief.
+      - The second part gives a choice of King Terak's weapons.
+  - **Meplee:**
+    - Heirloom: the traitor lieutenant.
+    - Meal: fifteen blurrg flanks.
+    - Charal's Orders: Maygo, and the orders off the traitors. It needs Terak's first quest.
+    - Freeing Meplee: the warmaster's key. It needs Another Crashed Ship.
+    - They give the left and right biceps (one piece here), the bracers and the helmet.
+  - **Lizardman** (after Find Charal's Servant):
+    - Ballad: Ranta, an apprentice scholar east of the stronghold.
+    - Discovering a Remedy and Finishing the Concoction: Endor's beasts and gatherers.
+    - Freeing Lizardman: Charal's marauders in four waves, then a choice of three weapons.
+  - **Marauder Themepark** (a collection): Battle II, Freeing Meplee and Freeing Lizardman. Badge: Marauder Themepark Badge.
+- **Rewards:** experience and credits a fifth of the guides'. Each main quest gives 1,000 Marauder standing, each side quest 500, and the badge 2,000.
+- **Enemies** (levels 80-87, bosses at 6,500-9,000 health that come back in five minutes):
+  - Humanoids: the local pirates, the traitor marauders and their leaders, Indar and the warmaster, the crash survivors, and Charal's marauders.
+  - Ewoks, all Galaxies' dressed Ewoks with lances, crossbows and the shaman's and warchief's electric polearms: the Bright Tree warriors, the lake village, the shaman's village, the Panshee gatherers, and the raiders.
+  - Creatures: arachnes, bloodseekers, blurrgs, the elder mantigrue, hanadaks, and a young gorax.
+  - Loot is Endor's own tables.
+- **Changes from Galaxies:**
+  - **Places the guides don't give** are ours, at the distance SWG Legends gives: the pirates' camp, both crashes, the traitors' camp, the battle valleys, Ranta, the gatherers and the gorax.
+  - **Indar** is fought alone, at the traitors' camp.
+  - **Ambushes** are kill steps after a `go_to`. Lost (ten minutes, a death, left behind), they go back to the `go_to` and spring again. So the waypoint alone is always enough.
+  - **The remedy's ingredients** are fewer: 3 knettleroots, 6 mattberries, 5 pine nuts, 4 venra roots and 2 scrubworts, then 3 merek claws, 3 bordok hooves and the gorax's liver. The guides' counts grew Endor's own mantigrue and gurreck lairs to 8-10 (hub_audit --kills).
+  - **Rewards are our items:**
+    - Meplee's Style-2 Marauder pieces are the warlord biceps, bracers and helmet.
+    - King Terak's Lance, Sword and Blade are our lance, marauder sword and two-handed cleaver.
+    - The CZ-25 a, b and c are our Czerka dart carbine, adventurer rifle and scout blaster. The CZ-25 has no model.
+  - **Not built:** the dailies and a record keeper. The sources don't describe either.
 
 ### T8: The Witches of Dathomir (Dathomir, 80+)
 
