@@ -15,8 +15,8 @@ Galaxies' own themeparks, in the order they're levelled:
 | Park | Planet, start | Era | Levels *(web)* | Here today |
 |---|---|---|---|---|
 | **Jabba's** | Tatooine: Jabba's Palace, Reelo Baruk at -5899 -6226 | launch; NGE redo | 25-30 (ours 18-22) | **Done**: the NGE version, 7 parts ([Legacy](LEGACY.md)) |
-| **Nym's** | Lok: Nym's Stronghold, 475 4766 | launch (Nym, Kole, Jinkins); revamped later ("Stronghold of the Lok Revenants") | 58-65 | Not started. The town is in (`lok_nyms_stronghold.ini`) |
-| **Meatlump** | Corellia: Coronet, the Meatlump Hideout at -516 -4436 | Chapter 10 / GU10 | 65-72 | **Opening only**: Merkie Howzat and Corellian Times Investigations ([Legacy](LEGACY.md) part 18) |
+| **Nym's** | Lok: Nym's Stronghold, 475 4766 | launch (Nym, Kole, Jinkins); revamped later ("Stronghold of the Lok Revenants") | 58-65 | **Done** (T2, 2026-12-11), all but the collections |
+| **Meatlump** | Corellia: Coronet, the Meatlump Hideout at -516 -4436 | Chapter 10 / GU10 | 65-72 | **Done** (T3, 2026-12-11) after the [Legacy](LEGACY.md)'s opening (part 18), all but the collections |
 | **Imperial** | Naboo: the Emperor's Retreat, Kaja Or'Zee at 2407 -3945 | launch; NGE redo | 75+ (Legends: 85+) | Not started |
 | **Rebel** | Corellia: the hidden Rebel base, -6508 5985; then Lok, Dantooine, Yavin 4 | launch; NGE redo | 75+ (Legends: 80+) | Not started |
 | **Marauder** | Endor: the Marauders' Stronghold (Szingo at -4618 -2294); Restoration starts it from Cindel at the Research Outpost (3153 -3462) | NGE | 80+ | Not started. Endor has marauders as ordinary enemies |
@@ -218,6 +218,60 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
 - The King's and Hraykken Bender's side quests (Bender's Revenge At Last replaces the stand-in in Legacy part 18), and the lower maintenance area's four repeatables.
 - **Faction**: `group:meatlump`. Lumps become its standing, spent at the Meatlump vendor (the lanterns and grills as decor blueprints, the helmet as armor).
 - The collections wait for T6's collection feature; the quests don't.
+
+**Built (2026-12-11)**, in `game/hubs/themeparks/quests/corellia.ini` and `themeparks/{spawns,sites}/<planet>.ini` for Corellia, Talus, Rori, Naboo, Tatooine and Lok. The people stand in `coronet.ini`; Sul Prine stands in `dearic.ini`. The hubs that host a step load the themeparks' quests: Coronet, Mos Eisley, Theed, Dearic, Narmle, Nym's Stronghold, the Science Outpost and the Research Outpost.
+
+- **26 quests**, all `Park = meatlump`:
+  - **Vani Korr's seven parts** and **Your First Time**: the bombs in Joben crates on six planets, then Kiyan Riner, the droid farmer, the Moops and Strilath Farles, Gramo Murah's base, the old Meatlump and Kaiya Merel, the rogue Meatlumps, and Dephax's Pronks on Rori.
+    - The Legacy's Corellian Times Investigations names Part 1 as its `Next`. Vani also gives Part 1 to anyone who finished that quest before the change.
+  - **Meet the Meatlumps**, from the King. It hands on to the Legacy's Revenge at Last!, which used to follow Corellian Times Investigations directly.
+  - **The five helpers:** the Map Maker's lunch, the Ordnance Technician's parts, the Locksmith's infiltrator, the Armorer's delivery and the Food Supply Clerk's Ragtags. Each starts that helper's camp quest by `Next`: the ten camps on Corellia, Lok, Talus, Rori, Naboo and Tatooine.
+  - **The lower maintenance level's four repeatables:** Destroy All Droids, Destroy Non-Security Droids, Find the Supplies and Rescue the Lost Meatlump (an escort). Each is timed at 10 minutes.
+  - **Two dailies** (`Cooldown = 20`): Bugging the Meatlumps and Chef Schlump's Wine-O.
+  - **Halden Wes's Muddle the Meatlumps** (repeatable), at the Corellia Times. It covers the hideout's two of everything, then each planet's camps and bombs, a step a planet, ending with Dathomir's and Endor's bombs.
+- **Rewards:**
+  - Experience and credits are a fifth of the guides'.
+  - `group:meatlump` standing is 1000 for each mission, 250 for each errand, and 100 for each of Galaxies' Lumps a quest paid.
+  - Ranks are Dunder, Lunk, Donk, Simp and Nerp, given along the story and by Muddle.
+- **The Meatlump Vendor** in the King's hall is the group's quartermaster. It sells the vibroknuckler's blueprint at Friendly, which moved there from Bela Vistal: the street gang's weapon, which our stooges carry.
+- **The hideout is the Warren's interior** (`shared_bunker_warren_01`), placed where the Legacy's stand-in bunker stood (-535 -4287), since the NGE hideout isn't in our files.
+  - Its rooms span the guides' hideout waypoints: the King's (-545 -4288) and Hraykken's (-536 -4286) fall in its big hall at -32.
+  - The main level is at -24, the King's hall at -32, and the lower maintenance level at -56, down the lift in the Map Maker's room.
+  - Everyone stands at the guides' spot where that's on a floor, otherwise in the nearest room. Heights are the cells' floors.
+  - The Legacy's site entry moved to `themeparks/sites/corellia.ini`. Hraykken and the King moved down into the hall.
+- **Sites placed:**
+  - each camp's tent and fire;
+  - Gramo Murah's base;
+  - Kiyan Riner's hovel;
+  - the rogue Meatlumps' camp;
+  - Dephax's weapons facility on Rori: a bunker at the guides' spot, which isn't in the snapshot.
+- **Enemies:**
+  - Meatlumps and Ragtags wear Galaxies' thug outfits (decision 5).
+  - The lower level holds S-1 security droids (tracker droids) and Ragtag looters over its fourteen boxes. The security droids turn only on those who come close.
+  - The jobs bring malfunctioning repair droids and rogue power droids in six waves of six.
+  - Strilath surrenders (`Surrenders`).
+  - The bosses are camps that come back.
+- **Changes from Galaxies:**
+  - **The lower level** isn't an instance: its guards are always there.
+  - **Order:** each quest runs a step at a time. Part 1's bombs and Muddle's camps go a planet a step, in the order given.
+  - **The puzzles** (word scrambles, wire cutting, cryptograms, sliders) are just used.
+  - **One variant:** the CL 64-89 and CL 90 versions are one, at the CL 64-89 spots.
+  - **Part 1** has one bomb each in Mos Espa and Dearic, not two.
+  - **Lost fights** go back a step after 10 minutes (Time/Timeout).
+  - **Destroy Non-Security Droids** doesn't fail for killing security droids.
+  - **Kiyan Riner's hovel** is the guide's "-1914 20 -125" read as -1914 -125.
+  - **Moved off unreachable ground** (hub_audit --quests):
+    - Gramo Murah and his stash sit in the hollow below his hillside base (the guides' stash, 6442 7404, is on the slope).
+    - The smuggler's shuttle and Charl Sstena wait east of Coronet (542 -4504), not in the south-west water.
+    - The rogue camp is north-west of Coronet, past the river (-638 -4044).
+    - Muddle's Lok bomb is in the Lok camp. The guides' spot (123 4891, two floors down) is a building that isn't in the snapshot.
+- **Not yet:**
+  - Twelve Angry Meatlumps (it needs an emote step);
+  - the Recruiter (manifestos onto passers-by);
+  - Snugli's Reconnaissance (photographing harvesters) and the collections (T6);
+  - the Droolers' Lump buff;
+  - the Corellia Times vendor's puzzle tools;
+  - the vendor's lanterns, grills, graffiti and helmet (NGE items not in our files).
 
 ### T4: The Imperial Themepark (Naboo and beyond, 75+)
 

@@ -337,9 +337,10 @@ void test_missions() {
     CHECK(climbed.find("mission:lair:2")->reward.credits == (24 + 6 * 80) * 5 + 375);
 }
 
-// Every quest a hub loads for its planet (its own, and the Legacy's there)
-// names people, items, enemies and quests that exist. A Legacy quest without
-// a giver is started by another's Next.
+// Every quest a hub loads for its planet (its own, and the Legacy's and the
+// themeparks' there) names people, items, enemies and quests that exist. A
+// quest without a giver is started by another's Next. A step on another
+// planet (Planet =) is checked by that planet's hub: its people and enemies.
 void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const std::string& planet) {
     const auto person = [&](const std::string& name) {
         return std::any_of(hub.people.begin(), hub.people.end(), [&](const HubPerson& p) { return p.name == name; });
@@ -351,9 +352,23 @@ void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const
         return false;
     };
     CHECK(hub.spawns.has_value());
+    const auto started_by_next = [&](const std::string& id) {
+        for (const QuestDef& other : hub.quests.quests()) {
+            if (std::find(other.next.begin(), other.next.end(), id) != other.next.end()) return true;
+        }
+        return false;
+    };
     for (const QuestDef& def : hub.quests.quests()) {
-        if (!def.planet.empty() && def.planet != planet) continue;
-        CHECK(!def.giver.empty() || def.id.starts_with("legacy_"));
+        if (!def.planet.empty() && def.planet != planet) {
+            for (const QuestStep& step : def.steps) {
+                if (step.planet != planet) continue;
+                if (!step.npc.empty() && step.kind != QuestStepKind::escort) CHECK(person(step.npc));
+                if (step.kind == QuestStepKind::kill) CHECK(known_target(step.target));
+                if (!step.drop_from.empty()) CHECK(known_target(step.drop_from));
+            }
+            continue;
+        }
+        CHECK(!def.giver.empty() || def.id.starts_with("legacy_") || started_by_next(def.id));
         if (!def.giver.empty()) CHECK(person(def.giver));
         for (const std::string& required : def.prerequisites) CHECK(hub.quests.find(required) != nullptr);
         for (const std::string& next : def.next) CHECK(hub.quests.find(next) != nullptr);
@@ -361,6 +376,8 @@ void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const
         for (const std::string& item : def.reward.items) CHECK(catalog.find(item) != nullptr);
         for (const std::string& item : def.reward.choices) CHECK(catalog.find(item) != nullptr);
         for (const QuestStep& step : def.steps) {
+            CHECK(!step.text.empty());
+            if (!step.planet.empty() && step.planet != planet) continue;  // (that planet's hub checks it)
             // (An escort's Npc is the step's own person, put out by the server.)
             if (!step.npc.empty() && step.kind != QuestStepKind::escort) CHECK(person(step.npc));
             if (step.kind == QuestStepKind::escort) CHECK(!step.look.empty());
@@ -371,7 +388,6 @@ void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const
             if (!step.drop_from.empty()) CHECK(known_target(step.drop_from));
             if (!step.gives.empty()) CHECK(catalog.find(step.gives) != nullptr);
             if (!step.skip_to.empty()) CHECK(hub.quests.find(step.skip_to) != nullptr);
-            CHECK(!step.text.empty());
         }
     }
 }
@@ -2504,9 +2520,20 @@ void test_corellia_quests() {
     CHECK(merkie != nullptr && merkie->next == std::vector<std::string>{"legacy_18_corellian_times_investigations"} &&
           merkie->steps[1].ambush.type == "merkie_howzat");
     const QuestDef* times = hub.quests.find("legacy_18_corellian_times_investigations");
-    CHECK(times != nullptr && times->next == std::vector<std::string>{"legacy_18_revenge_at_last"} &&
+    // It opens the Meatlump Themepark (docs/THEMEPARKS.md, T3), whose Meet the
+    // Meatlumps hands on to Revenge at Last!.
+    CHECK(times != nullptr && times->next == std::vector<std::string>{"ml_hideout_1"} &&
           times->grants == std::vector<std::string>{"quest_legacy_ct_viewscreen"} &&
           times->steps[0].npc == "Finn Shallo" && times->steps[5].ambush.type == "meatlump_lieutenant");
+    const QuestDef* king = hub.quests.find("ml_meet_the_meatlumps");
+    CHECK(king != nullptr && king->park == "meatlump" && king->giver == "Meatlump King" &&
+          king->next == std::vector<std::string>{"legacy_18_revenge_at_last"});
+    // Muddle the Meatlumps: the hideout, then a planet a step, and back to Halden Wes.
+    const QuestDef* muddle = hub.quests.find("ml_muddle");
+    CHECK(muddle != nullptr && muddle->repeatable && muddle->steps.size() == 11 &&
+          muddle->steps[0].spots.size() == 12 && muddle->steps[0].spot_heights &&
+          muddle->steps[5].planet == "naboo" && muddle->steps[9].planet == "endor" &&
+          muddle->steps[10].npc == "Halden Wes");
     CHECK(hub.quests.find("legacy_18_revenge_at_last")->next == std::vector<std::string>{"legacy_18_bountied"});
     const QuestDef* bountied = hub.quests.find("legacy_18_bountied");
     CHECK(bountied != nullptr && bountied->next == std::vector<std::string>{"legacy_18_bounty_by_proxy"});
