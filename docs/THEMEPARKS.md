@@ -1,6 +1,6 @@
 # Themeparks
 
-**Status: being built (2026-12-12). Before it: only what [Legacy](LEGACY.md) ported (Jabba's Theme Park, the Meatlump Themepark's opening). The user approved every recommendation and proposal in [Decisions](#decisions) on 2026-12-11.**
+**Status: built (2026-12-12), every part but T2's and T3's "Not yet" lists and the Clone Relics' Nym starmap (T10). Before it: only what [Legacy](LEGACY.md) ported (Jabba's Theme Park, the Meatlump Themepark's opening). The user approved every recommendation and proposal in [Decisions](#decisions) on 2026-12-11.**
 
 Galaxies' themeparks are its long, hand-written quest chains: a cast of named characters in one stronghold, each giving a handful of missions, ending in a badge and rewards. This plan lists every one Galaxies had, what our files and the web say about each, and how to port the rest.
 
