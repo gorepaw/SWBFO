@@ -520,6 +520,8 @@ void test_tatooine_quests() {
     const QuestDef* lars = hub.quests.find("legacy_2_lars_homestead");
     CHECK(lars != nullptr && lars->steps[1].time == 300 && lars->steps[2].timed &&
           QuestBook::timer_start(*lars, 2) == 1);
+    // Out of time, back to Zef (not a fresh clock, and its ambush, every five minutes).
+    CHECK(lars != nullptr && lars->steps[1].timeout_step == 0);
     // ... and when it goes off, womp rats of a kind the planet has.
     CHECK(lars != nullptr && lars->steps[1].timeout_ambush == (QuestAmbush{"greater_desert_womp_rat", 10, 1}) &&
           std::any_of(hub.spawns->creatures.begin(), hub.spawns->creatures.end(),
@@ -1743,7 +1745,8 @@ void test_ambush_steps() {
     book.accept(journal, *bomb);
     book.tick(journal, 10);
     QuestEffects late = book.tick(journal, 70);
-    CHECK(late.ambushes.size() == 1 && late.ambushes[0].ambush.type == "womp_rat" && late.ambushes[0].ambush.count == 10);
+    CHECK(late.ambushes.size() == 1 && late.ambushes[0].ambush.type == "womp_rat" && late.ambushes[0].ambush.count == 10 &&
+          late.ambushes[0].timeout && !taken.ambushes[0].timeout);
     bool threw = false;
     try {
         load("[quest]\nId = a\n[step]\nKind = talk_to\nNpc = X\nAmbush = gundark\n");  // no count

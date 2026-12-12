@@ -16,6 +16,7 @@ constexpr size_t comms_kept = 4;  // QuestSync::comms
 constexpr double ambush_lasts = 600;      // seconds before an ambush's survivors are taken back
 constexpr double ambush_corpses = 60;     // seconds its dead lie, once all are down
 constexpr double ambush_leash = 300;      // meters away the player leaves it behind
+constexpr double quest_clock_ambush_range = 300;  // meters from where its clock started a TimeoutAmbush still springs
 constexpr double escort_default_health = 600;  // an escort's person's, unless its step says (Health)
 constexpr double escort_respawn_seconds = 8;   // a killed one waits at the start again after
 
@@ -176,6 +177,14 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
         }
         hear(effects.comms);
         for (const QuestEffects::Ambush& ambush : effects.ambushes) {
+            if (ambush.timeout) {
+                const auto at = client.quest_clock_at.find(ambush.quest_id);
+                if (at == client.quest_clock_at.end() ||
+                    std::hypot(client.state.position.x - at->second.x, client.state.position.z - at->second.z) >
+                        quest_clock_ambush_range) {
+                    continue;
+                }
+            }
             spring_ambush(client, ambush.quest_id, ambush.ambush);
         }
         for (const std::string& item : effects.grant) {
@@ -596,6 +605,15 @@ void GameServer::check_quest_positions() {
             if (clock.changed) {
                 apply_quests(client, std::move(clock));
             }
+        }
+        // Where each running clock started (after the tick: a timeout's ambush has looked).
+        std::erase_if(client.quest_clock_at, [&](const auto& entry) {
+            return std::none_of(client.quests.begin(), client.quests.end(), [&](const QuestProgress& p) {
+                return !p.done && p.deadline != 0 && p.id == entry.first;
+            });
+        });
+        for (const QuestProgress& p : client.quests) {
+            if (!p.done && p.deadline != 0) client.quest_clock_at.try_emplace(p.id, client.state.position);
         }
         update_ambushes(client);
         update_escorts(client);

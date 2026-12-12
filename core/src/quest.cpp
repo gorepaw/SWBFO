@@ -1476,7 +1476,7 @@ QuestEffects QuestBook::tick(std::vector<QuestProgress>& journal, double now) co
         p.deadline = 0;
         p.count = 0;
         effects.changed = true;
-        if (!timer.timeout_ambush.empty()) effects.ambushes.push_back({def->id, timer.timeout_ambush});
+        if (!timer.timeout_ambush.empty()) effects.ambushes.push_back({def->id, timer.timeout_ambush, true});
         if (step.kind == QuestStepKind::race) {
             const std::string& name = step.text.empty() ? def->title : step.text;
             effects.notes.push_back({def->id, !timer.timeout_text.empty()

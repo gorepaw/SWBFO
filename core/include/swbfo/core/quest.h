@@ -298,6 +298,7 @@ struct QuestEffects {
     struct Ambush {
         std::string quest_id;
         QuestAmbush ambush;
+        bool timeout = false;  // a TimeoutAmbush: its clock ran out (sprung only near where it started)
     };
     std::vector<Ambush> ambushes;
     std::vector<std::pair<std::string, int>> take;  // items to take (deliveries)

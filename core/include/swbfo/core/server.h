@@ -821,6 +821,11 @@ private:
         uint32_t quest_inventory_rev = 0;  // the inventory revision quests last looked at
         uint32_t settled_quest_rev = 0;    // the journal revision collections last settled (QuestBook::settle)
         std::optional<Vec3> quest_from;    // where quests last looked for the player (race checkpoints)
+        // Where the player was when each running quest clock started, by
+        // quest id: its TimeoutAmbush springs only if they're still near it
+        // (not on someone who died and respawned in town). Not saved: after
+        // a relog the timeout has no ambush.
+        std::map<std::string, Vec3> quest_clock_at;
         // Creatures and bandits a quest's item was used on, by quest id and
         // step ("id#step"): each counts once.
         std::map<std::string, std::set<uint32_t>> quest_applied;
