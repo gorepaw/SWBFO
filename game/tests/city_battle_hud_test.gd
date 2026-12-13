@@ -119,8 +119,18 @@ func _process(_delta: float) -> bool:
 		_posts.update(_client.battle, 1, 0.1)
 		assert(_posts._posts.size() == 8)
 		assert(not inside.visible and outside.visible)
-		var ring: StandardMaterial3D = _posts._posts[1]["material"]
-		assert(ring.albedo_color.is_equal_approx(Color(CityBattleHud.side_color(1), 0.75)))
+		# No ring on the ground: the queued battles' hologram, in the owner's color.
+		assert(not _posts._posts[1].has("ring"))
+		var holo: Dictionary = _posts._posts[1]["hologram"]
+		if not holo.is_empty():  # (no map exported: none)
+			var cone: ShaderMaterial = holo["cone_material"]
+			var owner := int(_client.battle["posts"][1].get("owner", -1))
+			if owner >= 0 and not bool(_client.battle["posts"][1].get("contested", false)):
+				assert(Color(cone.get_shader_parameter("color")).is_equal_approx(CityBattleHud.side_color(owner, 1)))
+		# The sides' colors: the Empire blue only to its own.
+		assert(CityBattleHud.side_color(1, 1) != CityBattleHud.side_color(1, 0))
+		assert(CityBattleHud.side_color(1, -1) == CityBattleHud.side_color(1, 2))
+		assert(CityBattleHud.side_color(3, 3) == CityBattleHud.side_color(3, 0))
 		_posts.update({}, -1, 0.1)
 		assert(_posts._posts.is_empty() and inside.visible)
 		_posts.update(_client.battle, 1, 0.1)

@@ -184,7 +184,11 @@ void GameServer::update_vehicles(double dt) {
             idle.yaw = v.state.yaw;
             idle.pitch = v.state.pitch;
             const Battlefield* field_ptr = conquest_ ? &conquest_->battlefield() : nullptr;
-            simulate_vehicle(v.state, idle, world_, cls, dt, field_ptr);
+            if (cls.kind == VehicleKind::flyer && !v.state.grounded && (field_ptr == nullptr || !field_ptr->is_space())) {
+                settle_empty_flyer(v.state, world_, cls, dt);  // (over a planet: down, not on at MinSpeed)
+            } else {
+                simulate_vehicle(v.state, idle, world_, cls, dt, field_ptr);
+            }
             // Automated ship / hangar turrets engage enemy flyers and boarders
             // when unmanned and not disabled by mainframe or frigate destruction.
             if (v.dead_for < 0 && cls.kind == VehicleKind::turret && v.team >= 0 && field_ptr != nullptr &&

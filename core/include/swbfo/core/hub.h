@@ -94,7 +94,23 @@ struct HubTown {
         bool large = false;
     };
     std::vector<LandingPad> landing_pads;
+    // Its shuttleport, for a town without a travel terminal (every town
+    // holds city battles, so each is on the shuttle network:
+    // docs/CITY_BATTLES.md): Shuttleport = x z [quarter turns] places it
+    // (Galaxies x z), else Hub::town_structure_spot finds open ground nearest
+    // its center; ShuttleportType = a structure (default by the planet:
+    // town_shuttleport_type).
+    struct Shuttleport {
+        Vec3 position;  // game space
+        int quarter = 0;
+    };
+    std::optional<Shuttleport> shuttleport;
+    std::string shuttleport_type;
 };
+// The civic shuttleport a town of `planet` (a terrain bake's name) gets:
+// Tatooine's look on Tatooine, Lok and Dathomir; Naboo's on Naboo, Rori,
+// Endor and Yavin 4; Corellia's elsewhere.
+std::string town_shuttleport_type(const std::string& planet);
 
 struct HubConfig {
     std::string name = "Hub";

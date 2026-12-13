@@ -331,15 +331,19 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
     // holds no post: open ground inside the battle's area (outside it one
     // fights for no side), from which a route walks in to a post (the
     // nearest, or the one the others are reached from: one taken, they come
-    // back there). Wanted at 1.35 times the radius and, none
-    // there walking in (a hill's far side, a dell: Bela Vistal's), pulled in
-    // a step at a time; none walking in at all, the first open ground.
+    // back there). Wanted at 1.35 times the radius, but no more than
+    // city_staging_past_town past it (Mos Eisley's was 245 m past its outer
+    // posts, a long walk back), and, none there walking in (a hill's far
+    // side, a dell: Bela Vistal's), pulled in a step at a time; none walking
+    // in at all, the first open ground.
     const double area = city_area_radius(radius) - 15;
+    const double first = std::min(radius * 1.35, radius + city_staging_past_town);
     for (int s = 0; s < city_battle_sides; ++s) {
         const double a = turn + s * std::numbers::pi / 2;
         std::optional<Vec3> chosen, open;
         for (const double share : {1.35, 1.15, 0.95, 0.75, 0.55, 0.35}) {
-            const double out = std::min(radius * share, area - 10);
+            if (share < 1.35 && radius * share >= first) continue;  // (no farther than the first)
+            const double out = std::min(share == 1.35 ? first : radius * share, area - 10);
             const Vec3 wanted{center.x + std::cos(a) * out, 0, center.z + std::sin(a) * out};
             int tried = 0;  // routes looked for (at most 8 a step, 20 m apart)
             std::vector<Vec3> failed;
@@ -382,7 +386,7 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
         }
         if (!chosen) chosen = open;
         if (!chosen) {
-            const double out = std::min(radius * 1.35, area - 10);
+            const double out = std::min(first, area - 10);
             Vec3 at{center.x + std::cos(a) * out, 0, center.z + std::sin(a) * out};
             at.y = world.terrain().height_at(at.x, at.z);
             chosen = at;

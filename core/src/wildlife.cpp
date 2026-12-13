@@ -90,6 +90,15 @@ constexpr double stuck_seconds = 2.0;
 // Surfaces a fighting mob's route may look at (CombatBrain::route_budget):
 // whoever it's after is within its leash, a few thousand away at most.
 constexpr size_t mob_route_budget = 20000;
+// Meters off past which a bandit gives up whoever it's after (hitting
+// back, twice that). A player
+// flying a ship 100 m over the open desert stayed in sight of a camp's
+// bandits held at their leash; each of them looked for a route to the ship
+// every half second, and on open ground a search runs straight at its goal,
+// so each built the grid's tiles along a new line kilometers long. With a
+// few of them on Tatooine's live server, its loop took 1-1.7 s a pass and
+// the ship rubberbanded until it landed.
+constexpr double mob_lose_target = 150.0;
 
 } // namespace
 
@@ -1098,6 +1107,14 @@ void WorldPopulation::update_bandits(double now) {
         if (mob.target != 0) {
             const MoveState* target_st = server_.state_of(mob.target);
             if (!target_st || !server_.alive(mob.target)) {
+                mob.target = 0;
+                mob.brain.reset();
+                mob.returning = horiz_dist(pos, mob.home) > 12.0;
+                server_.steer_npc(mob.entity, input);
+                continue;
+            }
+            // (Hitting back at a sniper: twice as far.)
+            if (horiz_dist(pos, target_st->position) > (now < mob.retaliating_until ? 2.0 : 1.0) * mob_lose_target) {
                 mob.target = 0;
                 mob.brain.reset();
                 mob.returning = horiz_dist(pos, mob.home) > 12.0;

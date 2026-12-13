@@ -927,6 +927,14 @@ func toggle_map(client: Object) -> bool:
 	_map_screen.cities = cities
 	_map_screen.towns = map_towns(client, cities)
 	_map_screen.places = map_places(client, Vector2.ZERO, 0.0, true, cities)
+	# The open world's city battle (docs/CITY_BATTLES.md): ringed on the map,
+	# and listed with the battle terminals.
+	var city: Dictionary = client.get_city_battle() if client.has_method("get_city_battle") else {}
+	_map_screen.city_battle = city
+	_map_screen.own_side = int(client.get_player_status().get("pvp_side", -1))
+	if not city.is_empty():
+		_map_screen.places.append({"position": city["center"], "name": WorldMapScreen.battle_label(city),
+				"kind": "battle", "color": WorldMapScreen.BATTLE})
 	var quest := tracked_quest(client)
 	_map_screen.waypoint = {"position": quest["waypoint"], "name": str(quest.get("title", ""))} \
 			if quest.has("waypoint") else _own_waypoint.duplicate()
@@ -2218,11 +2226,13 @@ static func side_of_template(template: String) -> String:
 
 # A soldier, bandit or player's hologram in the world (red or blue, as in a
 # match); false if there are no holograms.
+# `tint` (alpha 0: none): its color in place of friend's and enemy's (a city
+# battle side's, CityBattleHud.side_color).
 func show_combat_hologram(id: int, model: Node3D, side: String, friend: bool, alive: bool,
-		height := TeamTags.HEIGHT) -> bool:
+		height := TeamTags.HEIGHT, tint := Color(0, 0, 0, 0)) -> bool:
 	if _world_holograms() == null:
 		return false
-	_holograms.show(id, model, side, friend, alive, height)
+	_holograms.show(id, model, side, friend, alive, height, tint)
 	return true
 
 

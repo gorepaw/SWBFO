@@ -667,6 +667,23 @@ void test_flyer() {
     land.buttons = MoveInput::crouch;
     for (int i = 0; i < 10 * 60 && !state.grounded; ++i) simulate_vehicle(state, land, world, v, dt);
     CHECK(state.grounded && near(state.position.y, 0.5) && state.velocity.length() == 0);
+    // Left in the air, 120 m up at 55 m/s: it doesn't fly on at MinSpeed (a
+    // ship got out of on Tatooine cruised off), it slows, falls and settles
+    // within a few seconds and a hundred meters or so.
+    MoveState empty;
+    empty.position = {0, 120, 0};
+    empty.velocity = {0, 0, -55};
+    empty.pitch = 0.3f;
+    empty.grounded = false;
+    int ticks = 0;
+    double fastest_fall = 0;
+    for (; ticks < 30 * 60 && !empty.grounded; ++ticks) {
+        settle_empty_flyer(empty, world, v, dt);
+        fastest_fall = std::max(fastest_fall, -empty.velocity.y);
+    }
+    CHECK(empty.grounded && near(empty.position.y, 0.5) && empty.velocity.length() == 0);
+    CHECK(ticks < 15 * 60 && empty.position.z > -120 && near(empty.pitch, 0.0f));
+    CHECK(fastest_fall <= empty_flyer_fall + 1e-6);
 }
 
 // Stage 11: the snowspeeder's tow cable. Its rear gunner harpoons an enemy

@@ -118,6 +118,7 @@ void GameServer::refresh_locks(Client& client) const {
 }
 
 void GameServer::save_structure(const PlacedStructure& s) {
+    if (s.town) return;  // (put up again at each start)
     StructureStore* store = structure_store();
     if (store == nullptr || !config_.structures) return;
     try {
@@ -167,6 +168,126 @@ uint64_t GameServer::place_structure(int type, Vec3 at, int quarter, std::string
     say(std::format("structure {} ({}) placed at {:.1f} {:.1f} {:.1f}", placed.id, t.id, placed.placement.position.x,
                     placed.placement.position.y, placed.placement.position.z));
     return placed.id;
+}
+
+uint64_t GameServer::add_town_structure(const std::string& type_id, const Placement& placement,
+                                        const std::string& town, std::string* refusal) {
+    const auto refuse = [&](const std::string& why) -> uint64_t {
+        if (refusal) *refusal = why;
+        return 0;
+    };
+    if (!config_.structures) return refuse("this server has no structures");
+    const StructureBook& book = *config_.structures;
+    const int type = book.index_of(type_id);
+    if (type < 0) return refuse("no structure " + type_id);
+    const StructureType& t = book.types()[size_t(type)];
+    if (!t.exported) return refuse(t.id + " hasn't been exported (tools/assets/rebuild_imported_assets.py)");
+    if (structures_.size() >= net::max_structures_synced) return refuse("this planet holds no more structures");
+    PlacedStructure placed;
+    placed.id = town_structure_ids + next_town_structure_++;
+    placed.type = type;
+    placed.placement = placement;
+    placed.is_public = true;
+    placed.town = true;
+    placed.name = town + (t.function == "shuttleport" ? " Shuttleport" : "");
+    placed.placed_at = placed.ready_at = placed.accrued_at = unix_now();
+    structures_.push_back(placed);
+    structures_changed();
+    // Its service, as a town's own: a shuttleport's travel terminal on the
+    // planet's shuttle network (Detail: its town, as a town's shuttleport's).
+    if (const CivicService svc = civic_service(t.function); !svc.kind.empty()) {
+        const auto [at, reach] = civic_spot(t, placed);
+        net::Vendor v;
+        v.kind = svc.kind;
+        v.name = town + " " + svc.name;
+        v.position = at;
+        v.radius = reach;
+        if (svc.kind == "travel") v.detail = town;
+        vendors_.insert(vendors_.begin() + std::ptrdiff_t(town_vendors_), std::move(v));
+        ++town_vendors_;
+    }
+    say(std::format("{}'s {} put up at {:.1f} {:.1f} {:.1f}", town, t.id, placement.position.x, placement.position.y,
+                    placement.position.z));
+    return placed.id;
+}
+
+std::optional<Placement> GameServer::town_structure_spot(const std::string& type_id, Vec3 wanted, double reach,
+                                                         const std::vector<std::pair<Vec3, double>>& clear_of) const {
+    if (!config_.structures) return std::nullopt;
+    const StructureBook& book = *config_.structures;
+    const int type = book.index_of(type_id);
+    if (type < 0) return std::nullopt;
+    const StructureType& t = book.types()[size_t(type)];
+    // A player's structure's rules for its ground and room, without the
+    // keepouts (it stands in a town, as no player's may).
+    const auto fits = [&](const Placement& placement, const PlacementRules& rules) {
+        if (!check_placement(book, t, placement, world_, structures_, keepouts_, rules).empty()) return false;
+        const StructureBox box = structure_box(t, placement);
+        for (double x = box.min_x; x <= box.max_x + 1e-6; x += 3) {
+            for (double z = box.min_z; z <= box.max_z + 1e-6; z += 3) {
+                const Vec3 p{x, world_.terrain().height_at(x, z), z};
+                if (world_.near_structure(p, 1.5)) return false;
+                if (world_.floor_between(x, z, p.y + 0.5, p.y + 30)) return false;  // (under an arch or a roof)
+            }
+        }
+        const double half = std::hypot(box.max_x - box.min_x, box.max_z - box.min_z) * 0.5;
+        const Vec3 middle{(box.min_x + box.max_x) * 0.5, 0, (box.min_z + box.max_z) * 0.5};
+        for (const ShipPad& pad : world_hangar_.pads) {
+            if (std::hypot(pad.position.x - middle.x, pad.position.z - middle.z) < pad.radius + half + 4) return false;
+        }
+        for (const auto& [at, radius] : clear_of) {
+            if (std::hypot(at.x - middle.x, at.z - middle.z) < radius + half) return false;
+        }
+        return true;
+    };
+    // Spots on rings 6 m apart, nearest first, four ways round each.
+    const auto each_spot = [&](const auto& visit) {
+        for (double r = 0; r <= reach; r += 6) {
+            const int steps = r == 0 ? 1 : std::max(8, int(2 * std::numbers::pi * r / 6));
+            for (int k = 0; k < steps; ++k) {
+                const double a = k * (2 * std::numbers::pi / steps);
+                const Vec3 at{wanted.x + std::cos(a) * r, 0, wanted.z + std::sin(a) * r};
+                for (int quarter = 0; quarter < 4; ++quarter) {
+                    if (visit(ground_placement(at, quarter))) return true;
+                }
+            }
+        }
+        return false;
+    };
+    const PlacementRules player_rules;
+    std::optional<Placement> found;
+    if (each_spot([&](const Placement& placement) {
+            if (!fits(placement, player_rules)) return false;
+            found = placement;
+            return true;
+        })) {
+        return found;
+    }
+    // None as even as a player's must be (Wayfar, among dunes: its evenest
+    // open ground in reach varies 7.6 m): the evenest that's otherwise open,
+    // up to town_structure_max_rise, its ground flattened to halfway between
+    // its lowest and highest (dug in on one side, built up on the other).
+    PlacementRules rough = player_rules;
+    rough.max_rise = town_structure_max_rise;
+    double least = rough.max_rise + 1e-9;
+    each_spot([&](const Placement& placement) {
+        if (!fits(placement, rough)) return false;
+        const StructureBox box = structure_box(t, placement);
+        double low = 1e300, high = -1e300;
+        for (double x = box.min_x; x <= box.max_x + 1e-6; x += 2) {
+            for (double z = box.min_z; z <= box.max_z + 1e-6; z += 2) {
+                const double h = world_.terrain().height_at(x, z);
+                low = std::min(low, h), high = std::max(high, h);
+            }
+        }
+        if (high - low < least) {
+            least = high - low;
+            found = placement;
+            found->position.y = snap_float((low + high) * 0.5);
+        }
+        return false;
+    });
+    return found;
 }
 
 std::string GameServer::place_from_deed(Client& client, uint64_t item_id, Vec3 at, int quarter, bool check_only) {
@@ -264,7 +385,7 @@ bool GameServer::remove_structure(uint64_t id) { return pack_up(id, "taken away 
 bool GameServer::pack_up(uint64_t id, const std::string& why) {
     const auto it = std::find_if(structures_.begin(), structures_.end(),
                                  [&](const PlacedStructure& s) { return s.id == id; });
-    if (it == structures_.end()) return false;
+    if (it == structures_.end() || it->town) return false;  // (a town's own stays)
     // An installation's hopper, worked out to now, into its owner's vault.
     run_installations_now();
     if (!empty_hopper_to_owner(*it)) {

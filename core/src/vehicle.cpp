@@ -304,6 +304,35 @@ std::vector<VehicleClass> load_vehicle_classes(const std::filesystem::path& dir)
     return out;
 }
 
+void settle_empty_flyer(MoveState& state, const World& world, const VehicleClass& vehicle, double dt) {
+    const MoveState before = state;
+    const double floor = world.ground_at(before.position.x, before.position.z, before.position.y + 0.5, 1.5).height;
+    const Vec3 flat{before.velocity.x, 0, before.velocity.z};
+    const double h = flat.length();
+    const double slowed = std::max(0.0, h - std::max(vehicle.acceleration, 10.0) * 2 * dt);
+    Vec3 velocity = h > 1e-6 ? flat * (slowed / h) : Vec3{};
+    velocity.y = before.position.y - floor > empty_flyer_settle
+                     ? std::max(-empty_flyer_fall, before.velocity.y - 9.8 * dt)
+                     : -std::max(1.0, vehicle.landing_speed);
+    Vec3 position = before.position + velocity * dt;
+    state.pitch = float(double(before.pitch) * std::max(0.0, 1 - 4 * dt));
+    state.roll = float(double(before.roll) * std::max(0.0, 1 - 4 * dt));
+    state.crouched = false;
+    state.sprinting = false;
+    if (position.y <= floor + vehicle.landed_height) {
+        position.y = floor + vehicle.landed_height;
+        state.position = world.clamp(position);
+        state.velocity = {};
+        state.grounded = true;
+        state.pitch = 0;
+        state.roll = 0;
+        return;
+    }
+    state.position = world.clamp(world.resolve_walls(before.position, position, vehicle.radius(), vehicle.height(),
+                                                     vehicle.step_up, velocity, blocks_vehicles));
+    state.velocity = velocity;
+}
+
 void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& input, const World& world,
                     const VehicleClass& vehicle, double dt, const Battlefield* field, double scale,
                     double boost_drain) {

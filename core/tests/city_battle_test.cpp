@@ -18,6 +18,7 @@
 #include <thread>
 #include <cmath>
 #include <format>
+#include <memory>
 #include <numbers>
 #include <vector>
 
@@ -28,6 +29,7 @@
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/persistence.h"
+#include "swbfo/core/structures.h"
 #include "swbfo/core/pvp.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/world.h"
@@ -178,11 +180,15 @@ void test_post_placement() {
     const CityPostPlan walled = plan_city_posts(world, "Testville", {0, 0, 0}, 200, 0.3, inside_cliffs);
     for (const Vec3& s : walled.staging) CHECK(std::hypot(s.x, s.z) > 150 && std::hypot(s.x, s.z) < 250);
     CHECK(std::hypot(walled.hub.x, walled.hub.z) < 120);  // (an inner post)
-    // A big town (a 400 m radius, a 600 m area): staging not past the area.
+    // A big town (a 400 m radius, a 600 m area): staging not past the area,
+    // and just outside the town (80 m past it, not 1.35 times its radius).
     Heightfield wide_ground{701, 2.0, -700, -700, std::vector<float>(701 * 701, 0.0f)};
     World wide{wide_ground};
     const CityPostPlan big = plan_city_posts(wide, "Bigville", {0, 0, 0}, 400, 0.3);
-    for (const Vec3& s : big.staging) CHECK(std::hypot(s.x, s.z) < city_area_radius(400) - 10);
+    for (const Vec3& s : big.staging) {
+        CHECK(std::hypot(s.x, s.z) < city_area_radius(400) - 10);
+        CHECK(std::hypot(s.x, s.z) > 400 && std::hypot(s.x, s.z) < 400 + city_staging_past_town + 5);
+    }
     CHECK(compass_name(0, 10) == "North" && compass_name(-10, 0) == "East" && compass_name(10, -10) == "South-West");
 }
 
@@ -625,6 +631,104 @@ void test_hub_landing_pads() {
     std::filesystem::remove_all(dir);
 }
 
+// Every town holds city battles, so each gets on the shuttle network: a
+// town with no travel terminal (Wayfar) gets a civic shuttleport, on open
+// ground nearest its middle (clear of its people), or where its file says
+// (Shuttleport = x z quarter); a town with one gets none. Each is a town's
+// own structure (public, never saved or packed up) with its travel terminal
+// among the towns' services, named for the town.
+void test_hub_shuttleports() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_shuttleports_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "fields");
+    std::filesystem::create_directories(dir / "loadouts");
+    std::filesystem::create_directories(dir / "items");
+    {
+        std::ofstream(dir / "items" / "rifle.ini") << "[weapon]\nName = rifle\n";
+        std::ofstream(dir / "loadouts" / "trooper.ini") << "[loadout]\nPrimary = rifle\n";
+        std::ofstream(dir / "fields" / "dunes.ini") << "[battlefield]\nName = Dunes\n"
+                                                       "[team]\nName = Empire\nLoadout = ../loadouts/trooper.ini\n"
+                                                       "[team]\nName = Rebellion\nLoadout = ../loadouts/trooper.ini\n"
+                                                       "[post]\nPosition = 0 0\nOwner = Empire\n"
+                                                       "[post]\nPosition = 50 0\nOwner = Rebellion\n";
+        std::ofstream(dir / "alpha.ini") << "[hub]\nName = Alpha\nCenter = 100 -100\nRadius = 60\nBattlefield = fields/dunes.ini\n"
+                                            "Town = beta.ini\nTown = gamma.ini\n[recruiter]\nPosition = 100 -80\n";
+        std::ofstream(dir / "beta.ini") << "[town]\nName = Beta\nCenter = -100 100\nRadius = 60\n";
+        std::ofstream(dir / "gamma.ini") << "[town]\nName = Gamma\nCenter = 100 100\nRadius = 60\nShuttleport = 110 95 1\n";
+    }
+    HubConfig config = load_hub(dir / "alpha.ini");
+    CHECK(config.towns.size() == 3);
+    if (config.towns.size() != 3) return;
+    CHECK(!config.towns[1].shuttleport && config.towns[2].shuttleport && config.towns[2].shuttleport->quarter == 1);
+    auto book = std::make_shared<StructureBook>();
+    StructureType port;
+    port.id = "civic_shuttleport_corellia";
+    port.name = "Corellia Shuttleport";
+    port.kind = StructureKind::civic;
+    port.template_name = "t.iff";
+    port.exported = true;
+    port.min_x = -8, port.max_x = 8, port.min_z = -10, port.max_z = 10;
+    port.function = "shuttleport";
+    book->add(port);
+    config.structures = book;
+    // Alpha has a shuttleport already (Galaxies x negated).
+    config.vendors = {{"Alpha Shuttleport", "travel", {-100, 0, -100}, 4, "Alpha"}};
+    Heightfield ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    GameServer server(hub_link, world, ServerConfig{}, &store);
+    Hub hub(server, 1, world, config, network);
+    int ports = 0;
+    for (const PlacedStructure& s : server.structures()) {
+        CHECK(s.town && s.is_public && s.owner == 0);
+        ++ports;
+    }
+    CHECK(ports == 2);  // Beta's and Gamma's
+    const auto vendor = [&](const std::string& name) -> const net::Vendor* {
+        for (const net::Vendor& v : server.vendors()) {
+            if (v.name == name) return &v;
+        }
+        return nullptr;
+    };
+    const net::Vendor* beta = vendor("Beta Shuttleport");
+    const net::Vendor* gamma = vendor("Gamma Shuttleport");
+    CHECK(beta && gamma && !vendor("Alpha Shuttleport 2"));
+    if (beta && gamma) {
+        CHECK(beta->kind == "travel" && beta->detail == "Beta" && gamma->detail == "Gamma");
+        CHECK(std::hypot(beta->position.x - 100, beta->position.z - 100) < 60);    // in Beta (game x negated)
+        CHECK(std::hypot(gamma->position.x + 110, gamma->position.z - 95) < 15);  // by where Gamma's file put it
+    }
+    // Never packed up.
+    if (!server.structures().empty()) CHECK(!server.remove_structure(server.structures().front().id));
+
+    // On a slope too steep for a player's (0.25: 5 m across its 20 m), the
+    // evenest spot, at the height halfway up its ground.
+    {
+        std::vector<float> slope(401 * 401);
+        for (int j = 0; j < 401; ++j) {
+            for (int i = 0; i < 401; ++i) slope[size_t(j) * 401 + size_t(i)] = float(0.25 * i);
+        }
+        const Heightfield slope_ground{401, 1.0, -200, -200, slope};
+        World steep{slope_ground};
+        net::LoopbackLink steep_link{links, {1, 2}};
+        GameServer on_slope(steep_link, steep, ServerConfig{}, &store);
+        on_slope.set_structure_book(book);
+        const auto spot = on_slope.town_structure_spot("civic_shuttleport_corellia", {0, 0, 0}, 60);
+        CHECK(spot.has_value());
+        if (spot) {
+            const StructureBox box = structure_box(port, *spot);
+            const double a = steep.terrain().height_at(box.min_x, box.min_z), b = steep.terrain().height_at(box.max_x, box.max_z);
+            const double low = std::min(a, b), high = std::max(a, b);
+            CHECK(high - low > 3 && high - low <= GameServer::town_structure_max_rise);
+            CHECK(std::abs(spot->position.y - (low + high) * 0.5) < 0.6);
+        }
+    }
+    std::filesystem::remove_all(dir);
+}
+
 int main() {
     test_flag_rules();
     test_battle_rules();
@@ -635,6 +739,7 @@ int main() {
     test_hub_bots();
     try {
         test_hub_landing_pads();
+    test_hub_shuttleports();
     } catch (const std::exception& e) {
         std::printf("test_hub_landing_pads threw: %s\n", e.what());
         CHECK(false);

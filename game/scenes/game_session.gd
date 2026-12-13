@@ -1916,10 +1916,11 @@ func _update_remotes(own_team: int) -> void:
 				bool(remote["alive"]), friend, holo_height)
 		var pvp_side := int(remote.get("pvp_side", -1))
 		if not shown_holo and _hub_ui != null and pvp_side >= 0 and _client.get_match().is_empty():
-			# Flagged for PvP (docs/CITY_BATTLES.md): their side's insignia, green
-			# if it's yours too.
+			# Flagged for PvP (docs/CITY_BATTLES.md): their side's insignia in its
+			# color (the Empire's blue to its own, red to the rest).
 			shown_holo = _hub_ui.show_combat_hologram(id, _remotes[id]["model"], CityBattleHud.insignia(pvp_side),
-					pvp_side == own_pvp_side, bool(remote["alive"]))
+					pvp_side == own_pvp_side, bool(remote["alive"]), holo_height,
+					CityBattleHud.side_color(pvp_side, own_pvp_side))
 		if not shown_holo and _hub_ui != null and _client.get_match().is_empty():
 			var factions: PackedStringArray = _client.get_factions()
 			var team := int(remote["team"])

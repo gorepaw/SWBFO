@@ -723,6 +723,59 @@ void test_ambush() {
 
 } // namespace
 
+// A bandit after a player who flies off (in a ship, over open ground, in
+// sight all the way): past mob_lose_target (150 m) it gives up and goes home,
+// instead of holding at its leash and looking for a route to them every half
+// second (Tatooine's live server: 1-1.7 s a pass while a ship flew past a camp).
+void test_bandit_gives_up_a_far_target() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    BanditArchetype barch;
+    barch.id = "thug";
+    barch.name = "Valarian Thug";
+    barch.template_path = "object/mobile/shared_dressed_tatooine_valarian_thug.iff";
+    barch.health = 200;
+    barch.skill = BotSkill::preset("easy");
+    barch.aggro_radius = 45;
+    barch.leash_radius = 80;
+    spawns.bandits.push_back(barch);
+    spawns.camps.push_back({"Camp", {-22, 0, 0}, 6.0, {"thug"}});
+    std::map<std::string, uint16_t> looks{{barch.template_path, uint8_t(1)}};
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, looks);
+    pop.spawn_all();
+    ClientConfig acfg{.server = {1, 1}, .name = "Alice", .loadout = scfg.loadout};
+    GameClient a(a_link, world, acfg);
+    double now = 0;
+    const auto run = [&](double secs) {
+        for (const double end = now + secs; now < end; now += 1.0 / 60.0) {
+            a.update(now);
+            server.update(now);
+            pop.update(now);
+        }
+    };
+    run(3.0);  // (in the camp: it's after her)
+    CHECK(a.spawned() && pop.mob_entities().size() == 1);
+    const uint32_t thug = pop.mob_entities().front();
+    const Vec3 home = server.state_of(thug)->position;
+    MoveState away = *server.state_of(a.entity_id());
+    away.position = {158, 120, 0};  // 180 m from the camp, up in the air
+    away.velocity = {};
+    server.set_state(a.entity_id(), away);
+    run(15.0);
+    const Vec3 at = server.state_of(thug)->position;
+    CHECK(std::hypot(at.x - home.x, at.z - home.z) < 15.0);  // home, not out at its leash (77 m)
+    std::printf("bandit gives up a far target: %.1f m from home\n", std::hypot(at.x - home.x, at.z - home.z));
+}
+
 int main() {
     test_load_tatooine_spawns();
     test_grazing_beside_a_wall();
@@ -731,5 +784,6 @@ int main() {
     test_bandit_pvp_disabled_and_cloning();
     test_interest_and_dormancy();
     test_ambush();
+    test_bandit_gives_up_a_far_target();
     return swbfo::test::finish("wildlife_test");
 }

@@ -30,6 +30,8 @@ bool is_civic_building(const StructureType& t) {
     return t.kind == StructureKind::civic && t.function != "city_hall";
 }
 
+}  // namespace
+
 // Where a civic building's service point stands, and how far it reaches: in
 // a building, the middle of its largest room's floor; else (a bank kiosk, a
 // garage, a shuttle pad) the middle of its ground, reaching most of it.
@@ -63,6 +65,8 @@ std::pair<Vec3, double> civic_spot(const StructureType& t, const PlacedStructure
     at.y = s.placement.position.y;
     return {at, reach};
 }
+
+namespace {
 
 // What a working civic building does, for its terminal.
 std::string civic_does(std::string_view function, const std::string& city) {

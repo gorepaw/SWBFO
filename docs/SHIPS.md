@@ -122,6 +122,7 @@ Server and clients run the same planner on the same map, so they agree. Clients 
 - One summoned ship each: summoning again sends your last one away if it's empty.
 - After your ship is destroyed, 10 s before the next (**proposal**; Battlefront's hangar spawn time was 5 s).
 - A ship left empty away from the pads for 40 s goes away, as Battlefront's ExpireTimeField did.
+- Over a planet, a ship left empty in the air settles: it slows, falls and lands where it is instead of flying on at its minimum speed ([City Battles](CITY_BATTLES.md) Part 3). In space an empty ship drifts on as before.
 - Only its owner pilots it; allies may take a transport's gunner seats.
 - It fights for its pilot's side: its side's insignia stands over it while it's manned (`TeamTags.show_upright`, blue for yours, red for theirs), as over a soldier's head on the ground.
 - Landing in a hangar and getting out works as before (marines, sabotage on foot).

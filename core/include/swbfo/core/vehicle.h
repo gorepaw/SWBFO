@@ -201,6 +201,14 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path);
 // the energy its boost burns (its driver's vehicle_speed, vehicle_boost_drain).
 void simulate_vehicle(MoveState& state, const MoveInput& input, const World& world, const VehicleClass& vehicle,
                       double dt, const Battlefield* field = nullptr, double speed = 1.0, double boost_drain = 1.0);
+// One tick of a flyer no one pilots, in the air over a planet: a flyer
+// never slows under its MinSpeed, so left to simulate_vehicle it flew on
+// (a ship got out of in the open world cruised off). It slows, falls
+// (gravity, at most empty_flyer_fall m/s), comes down the last
+// empty_flyer_settle m at its landing speed and settles, landed.
+inline constexpr double empty_flyer_fall = 30.0;
+inline constexpr double empty_flyer_settle = 15.0;
+void settle_empty_flyer(MoveState& state, const World& world, const VehicleClass& vehicle, double dt);
 
 // Where its guns aim for an input: the input's yaw and pitch, within their
 // limits round its heading.

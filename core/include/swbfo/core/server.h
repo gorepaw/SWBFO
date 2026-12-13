@@ -719,6 +719,25 @@ public:
     // flattens; nobody's, and no rules but room. Returns its id, or 0 and
     // why not in `refusal`.
     uint64_t place_structure(int type, Vec3 at, int quarter, std::string* refusal = nullptr);
+    // A town's own structure (a battle town's shuttleport, docs/CITY_BATTLES.md):
+    // a structure of type `type_id` standing at `placement`, public, nobody's,
+    // never saved or packed up (the hub puts it up at each start), and its
+    // service (a shuttleport's travel terminal, named "<town> Shuttleport",
+    // its Detail the town) among the towns' own. Returns its id, or 0 and why
+    // not in `refusal`.
+    uint64_t add_town_structure(const std::string& type_id, const Placement& placement, const std::string& town,
+                                std::string* refusal = nullptr);
+    // Where a town structure of `type_id` may stand, nearest `wanted` (game
+    // space) and within `reach` m of it: on rings 6 m apart, each of its four
+    // quarter turns, the first spot whose ground is dry and even (as a
+    // player's structure's), clear of other structures, the town's own
+    // buildings and walls (sampled over its ground every 3 m), the world's
+    // landing pads, and `clear_of` (centres and radii). Where no ground in
+    // reach is that even, the evenest that's otherwise open, up to
+    // town_structure_max_rise (meters), at the height halfway up it.
+    static constexpr double town_structure_max_rise = 10;
+    std::optional<Placement> town_structure_spot(const std::string& type_id, Vec3 wanted, double reach,
+                                                 const std::vector<std::pair<Vec3, double>>& clear_of = {}) const;
     // Takes a structure away. An owned one is packed up: its deed goes back
     // to its owner (docs/HOUSING.md, Maintenance: nothing is destroyed).
     bool remove_structure(uint64_t id);
@@ -2054,6 +2073,9 @@ private:
     std::function<int64_t()> unix_clock_;
     uint32_t structures_rev_ = 1;  // from 1: each player's told, even of none
     uint64_t next_structure_id_ = 1;  // with no store
+    // A town's own structures' ids (add_town_structure): past any store's.
+    static constexpr uint64_t town_structure_ids = uint64_t(1) << 48;
+    uint64_t next_town_structure_ = 0;
     uint32_t structures_tick_ = 0;    // update_structures' last tick
     std::optional<Heightfield::Area> structure_changes_;
     // Decor (server_decor.cpp): each structure's pieces and stored items,

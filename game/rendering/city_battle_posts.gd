@@ -1,9 +1,10 @@
 # A city battle's command posts in the open world (docs/CITY_BATTLES.md):
-# Battlefront II's control zone model at each, a ring on the ground its
-# capture radius across in its owner's color (white while nobody holds it,
-# its holder's brightening as the charge fills, flashing while contested),
-# and its owner's insignia over it (the hub's holograms: green for yours, red
-# for the others'). Made when a battle shows up, freed when it's gone.
+# Battlefront II's control zone model at each, with its hologram exactly as
+# in a queued battle (post_hologram.gd: the owner's insignia, or the
+# capturer's, turning over an inverted cone of light), in its owner's color
+# (CityBattleHud.side_color: the Empire's blue to its own, red to the rest),
+# white while nobody holds it or it's contested. Made when a battle shows
+# up, freed when it's gone.
 #
 # While one is on, the Galaxies terminals in its area (swg_city.gd's group)
 # are hidden, as the server hides the town's people.
@@ -11,19 +12,19 @@ extends Node3D
 
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
+const PostHologram = preload("res://rendering/post_hologram.gd")
 
 # Any battlefield's copy will do: they're all the one model.
 const MODEL_DIRS := ["res://imported_assets/maps/cor1/models", "res://imported_assets/maps/dag1/models",
 		"res://imported_assets/maps/dea1/models"]
 const MODEL_FILE := "com_bldg_controlzone.gltf"
-const HOLO_ID_BASE := -7_000_000  # hologram ids no entity uses
-const HOLO_HEIGHT := 6.5
-
-var hub_ui: Object  # hub_ui.gd: the holograms (null: none)
+var hub_ui: Object  # hub_ui.gd (unused now: the posts draw their own holograms)
 
 var _template: Node3D
 var _template_tried := false
-var _posts: Array = []         # [{root, ring, material}] by the battle's post index
+var _posts: Array = []         # [{root, hologram}] by the battle's post index
+var _holo := {}                # PostHologram.any_map_spec(): {spec, dir}
+var _holo_tried := false
 var _town := ""
 var _hidden_terminals: Array = []
 var _time := 0.0
@@ -66,41 +67,26 @@ func _build(posts: Array) -> void:
 		var model := _model()
 		if model != null:
 			root.add_child(model)
-		var material := StandardMaterial3D.new()
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		var ring_mesh := TorusMesh.new()
-		var radius := float(p.get("radius", 8.0))
-		ring_mesh.inner_radius = radius - 0.15
-		ring_mesh.outer_radius = radius + 0.15
-		ring_mesh.rings = 48
-		ring_mesh.ring_segments = 6
-		var ring := MeshInstance3D.new()
-		ring.mesh = ring_mesh
-		ring.material_override = material
-		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		ring.position = Vector3.UP * 0.25
-		root.add_child(ring)
-		_posts.append({"root": root, "ring": ring, "material": material})
+		if not _holo_tried:
+			_holo_tried = true
+			_holo = PostHologram.any_map_spec()
+		var hologram := PostHologram.make(root, Vector3.ZERO, _holo["spec"], _holo["dir"]) if not _holo.is_empty() else {}
+		_posts.append({"root": root, "hologram": hologram})
 
 
 func _show_post(i: int, p: Dictionary, own_side: int) -> void:
-	var post: Dictionary = _posts[i]
+	var hologram: Dictionary = _posts[i]["hologram"]
+	if hologram.is_empty():
+		return
+	# As a queued battle's (battle_ui.gd _update_hologram), in the sides' colors.
 	var owner := int(p.get("owner", -1))
-	var holder := int(p.get("holder", -1))
-	var color := Color(0.9, 0.9, 0.9, 0.55)
+	var shown := owner if owner >= 0 else int(p.get("holder", -1))
+	var color := BattleUI.NEUTRAL_COLOR
 	if owner >= 0:
-		color = Color(CityBattleHud.side_color(owner), 0.75)
-	elif holder >= 0:
-		color = Color(0.9, 0.9, 0.9, 0.55).lerp(Color(CityBattleHud.side_color(holder), 0.75),
-				clampf(float(p.get("charge", 0.0)), 0.0, 1.0))
-	if bool(p.get("contested", false)) and fmod(_time, 0.6) < 0.3:
-		color = Color(1, 1, 1, 0.9)
-	(post["material"] as StandardMaterial3D).albedo_color = color
-	if hub_ui != null:
-		hub_ui.show_combat_hologram(HOLO_ID_BASE - i, post["root"], CityBattleHud.insignia(owner),
-				owner >= 0 and owner == own_side, true, HOLO_HEIGHT)
+		color = CityBattleHud.side_color(owner, own_side)
+	if bool(p.get("contested", false)):
+		color = BattleUI.NEUTRAL_COLOR
+	PostHologram.update(hologram, CityBattleHud.insignia(shown) if shown >= 0 else "", color, _time)
 
 
 func _model() -> Node3D:
@@ -133,8 +119,6 @@ func _hide_terminals(center: Vector3, radius: float) -> void:
 
 func _clear() -> void:
 	for i in _posts.size():
-		if hub_ui != null:
-			hub_ui.forget_hologram(HOLO_ID_BASE - i)
 		var root: Variant = _posts[i]["root"]
 		if is_instance_valid(root):
 			(root as Node).queue_free()

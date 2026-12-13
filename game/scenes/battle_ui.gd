@@ -9,6 +9,7 @@ const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 const Bf2Hud = preload("res://ui/bf2_hud.gd")
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const Bf2Map = preload("res://rendering/bf2_map.gd")
+const PostHologram = preload("res://rendering/post_hologram.gd")  # a post's insignia and cone
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
 const ScopeOverlay = preload("res://ui/scope_overlay.gd")
 const SpawnScreen = preload("res://ui/spawn_screen.gd")
@@ -32,8 +33,6 @@ var _structure_cells := {}      # Vector2i -> [outline]
 var _structures_cell := Vector2i(1 << 30, 0)  # the cell _structures_shown is for
 var _structures_shown: Array = []
 const POST_BEAM_HEIGHT := 30.0
-const HOLO_LENS_HEIGHT := 0.32
-const HOLO_LENS_RADIUS := 0.15
 const SHIP_TAG_SCALE := 1.5       # a ship's insignia, times a soldier's size at a distance (ASSUMPTION)
 const SHIP_TAG_MAX_SIZE := 16.0   # m, before SHIP_TAG_SCALE (24 m drawn): it holds its size on screen to about 900 m (ASSUMPTION)
 
@@ -61,7 +60,6 @@ var _feed_lines: PackedStringArray = []
 
 var _posts: Array = []
 var _flag_view := BattleFlags.new()
-var _cone_shader: Shader
 var _team_tags: TeamTags
 var _fired := {}
 var _perk_flash := {}       # a triggered perk's index -> seconds its name still flashes
@@ -960,7 +958,7 @@ func _update_hub_minimap(client: Object) -> void:
 	for p: Dictionary in city.get("posts", []):
 		var at: Vector3 = p["position"]
 		_bf2_hud.map_markers.append({"position": Vector2(at.x, at.z), "kind": "post",
-				"color": CityBattleHud.side_color(int(p.get("owner", -1)))})
+				"color": CityBattleHud.side_color(int(p.get("owner", -1)), int(client.get_player_status().get("pvp_side", -1)))})
 
 
 # The world's structures' outlines (SwgCity's footprints) for the radar,
@@ -1729,111 +1727,16 @@ func _insignia_elsewhere() -> Dictionary:
 
 
 func _add_hologram(model: Dictionary) -> Dictionary:
-	var spec: Dictionary = model["hologram"]
-	var pivot := Node3D.new()
-	pivot.position = model["position"] + Vector3.UP * float(spec["height"])
-	pivot.scale = Vector3.ONE * float(spec["size"])
-	_world_root.add_child(pivot)
-	var images := {}
-	for side: String in spec["images"]:
-		var document := GLTFDocument.new()
-		var state := GLTFState.new()
-		var file := ProjectSettings.globalize_path("res://" + str(_map_meta["dir"]).path_join(spec["images"][side]))
-		if document.append_from_file(file, state) != OK:
-			continue
-		var scene: Node3D = document.generate_scene(state)
-		scene.visible = false
-		pivot.add_child(scene)
-		var materials: Array = []
-		for mesh: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
-			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			for surface in mesh.mesh.get_surface_count():
-				var source := mesh.mesh.surface_get_material(surface) as StandardMaterial3D
-				var glow := source.duplicate() as StandardMaterial3D if source != null else StandardMaterial3D.new()
-				glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-				glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-				glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-				glow.cull_mode = BaseMaterial3D.CULL_DISABLED
-				glow.no_depth_test = false
-				mesh.set_surface_override_material(surface, glow)
-				materials.append(glow)
-		images[side] = {"node": scene, "materials": materials}
-	var light := OmniLight3D.new()
-	light.omni_range = float(spec["light_radius"])
-	light.light_energy = 0.5
-	light.visible = false
-	light.position = model["position"] + Vector3.UP * float(spec["height"])
-	_world_root.add_child(light)
-	var height := float(spec["height"]) - HOLO_LENS_HEIGHT
-	var cylinder := CylinderMesh.new()
-	cylinder.bottom_radius = HOLO_LENS_RADIUS
-	cylinder.top_radius = 0.34 * float(spec["size"])
-	cylinder.height = height
-	cylinder.radial_segments = 32
-	cylinder.rings = 1
-	cylinder.cap_top = false
-	cylinder.cap_bottom = false
-	var cone_material := ShaderMaterial.new()
-	cone_material.shader = _holo_cone_shader()
-	cone_material.set_shader_parameter("cone_height", height)
-	var cone := MeshInstance3D.new()
-	cone.mesh = cylinder
-	cone.material_override = cone_material
-	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	cone.visible = false
-	cone.position = model["position"] + Vector3.UP * (HOLO_LENS_HEIGHT + height / 2)
-	_world_root.add_child(cone)
-	return {"pivot": pivot, "images": images, "light": light, "cone": cone, "cone_material": cone_material,
-			"rate": float(spec["rotate_rate"])}
-
-
-func _holo_cone_shader() -> Shader:
-	if _cone_shader == null:
-		_cone_shader = Shader.new()
-		_cone_shader.code = """
-shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled;
-uniform vec3 color : source_color = vec3(1.0);
-uniform float strength = 1.0;
-uniform float cone_height = 3.0;
-varying float up;
-void vertex() {
-	up = clamp(VERTEX.y / cone_height + 0.5, 0.0, 1.0);
-}
-void fragment() {
-	float rim = pow(1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), 2.0);
-	float fade = mix(1.0, 0.15, up) * smoothstep(0.0, 0.06, up) * smoothstep(1.0, 0.85, up);
-	float scan = 0.8 + 0.2 * sin(up * 70.0 - TIME * 6.0);
-	float streaks = 0.85 + 0.15 * sin(UV.x * 6.2832 * 9.0 + TIME * 0.7);
-	ALBEDO = color;
-	ALPHA = clamp((0.12 + 0.5 * rim) * fade * scan * streaks * strength, 0.0, 1.0);
-}
-"""
-	return _cone_shader
+	return PostHologram.make(_world_root, model["position"], model["hologram"], str(_map_meta["dir"]))
 
 
 func _update_hologram(holo: Dictionary, state: Dictionary, own_team: int, elapsed: float) -> void:
 	var owner := int(state["owner"])
 	var shown := owner if owner >= 0 else int(state["holder"])
-	var side := _holo_side(shown) if shown >= 0 else ""
 	var color := _post_color(owner, own_team)
 	if bool(state["contested"]):
 		color = NEUTRAL_COLOR
-	var flicker := 0.85 + 0.15 * sin(elapsed * 23.0) * sin(elapsed * 7.0)
-	(holo["pivot"] as Node3D).rotation.y = elapsed * float(holo["rate"]) * TAU
-	for key: String in holo["images"]:
-		var image: Dictionary = holo["images"][key]
-		(image["node"] as Node3D).visible = key == side
-		if key == side:
-			for material: StandardMaterial3D in image["materials"]:
-				material.albedo_color = Color(color, 0.55 * flicker)
-	var light: OmniLight3D = holo["light"]
-	light.visible = side != ""
-	light.light_color = color
-	(holo["cone"] as Node3D).visible = side != ""
-	var cone_material: ShaderMaterial = holo["cone_material"]
-	cone_material.set_shader_parameter("color", color)
-	cone_material.set_shader_parameter("strength", flicker)
+	PostHologram.update(holo, _holo_side(shown) if shown >= 0 else "", color, elapsed)
 
 
 func _post_color(owner: int, own_team: int) -> Color:

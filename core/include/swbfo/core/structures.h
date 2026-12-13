@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "swbfo/core/crafting.h"
@@ -208,6 +209,9 @@ struct PlacedStructure {
     double condition = 1;
     int64_t accrued_at = 0;    // unix seconds: maintenance drawn up to then
     int64_t condemned_at = 0;  // unix seconds (0: not condemned)
+    // A town's own (a hub's shuttleport, GameServer::add_town_structure):
+    // never saved, packed up or upkept; put up again at each start.
+    bool town = false;
     // Who may come in (Galaxies' lists, player_structure.stf), by name. The
     // owner is always an admin. Public: anyone not banned.
     bool is_public = false;
@@ -244,6 +248,12 @@ double structure_yaw(int quarter);
 int structure_quarter(double yaw);
 
 // Its ground's box in game space where it's placed (axis-aligned: quarter turns).
+// Where a civic building's service point stands (game space), and how far
+// it reaches: in a building, the middle of its largest room's floor; else (a
+// bank kiosk, a garage, a shuttle pad) the middle of its ground.
+struct PlacedStructure;
+std::pair<Vec3, double> civic_spot(const StructureType& t, const PlacedStructure& s);
+
 struct StructureBox {
     double min_x = 0, min_z = 0, max_x = 0, max_z = 0;
     bool overlaps(const StructureBox& o, double gap = 0) const {

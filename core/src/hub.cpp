@@ -307,6 +307,14 @@ HubConfig load_hub(const std::filesystem::path& path) {
         }
         return HubTown::LandingPad{Vec3{-x, 0, z}, std::numbers::pi - yaw * std::numbers::pi / 180, same_name(size, "large")};
     };
+    const auto shuttleport = [&](std::string_view text) {
+        std::istringstream fields{std::string(text)};
+        double x = 0, z = 0;
+        int quarter = 0;
+        if (!(fields >> x >> z)) throw std::runtime_error(where + ": Shuttleport needs x z [quarter turns]");
+        fields >> quarter;
+        return HubTown::Shuttleport{Vec3{-x, 0, z}, ((quarter % 4) + 4) % 4};
+    };
     // A town's sections follow its [town] (the hub file's own come first).
     std::string town_id = path.stem().string();
     std::string town_name = hub.name;
@@ -456,6 +464,10 @@ HubConfig load_hub(const std::filesystem::path& path) {
                     town.battle_posts.push_back(battle_post(value));
                 } else if (same_name(key, "LandingPad")) {
                     town.landing_pads.push_back(landing_pad(value));
+                } else if (same_name(key, "Shuttleport")) {
+                    town.shuttleport = shuttleport(value);
+                } else if (same_name(key, "ShuttleportType")) {
+                    town.shuttleport_type = value;
                 }
             }
             hub.towns.push_back(std::move(town));
@@ -862,6 +874,9 @@ double floor_reach(const World& world, const Vec3& p) {
 Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config, HubNetwork& network)
     : server_(server), port_(port), world_(world), config_(std::move(config)), network_(network),
       bot_roster_(build_stock_bot_roster()) {
+    // (What it says while it starts goes to its server's log: its own is set
+    // once it's made.)
+    log = server_.log;
     server_.set_pvp_enabled(false);
     // An admin's /citybattle (docs/CITY_BATTLES.md).
     server_.on_city_battle_request = [this](const std::string& town) { return start_city_battle(town); };
@@ -1014,6 +1029,37 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             }
         }
         if (!pads.empty()) server_.set_world_pads(std::move(pads));
+    }
+    // Every town holds city battles (docs/CITY_BATTLES.md), so each is on the
+    // shuttle network: one without a travel terminal (Wayfar, Mos Taike, the
+    // Ewok villages...) gets a civic shuttleport, where its file places it or
+    // on open ground nearest its middle, clear of its crowd and people.
+    if (config_.structures && !config_.instance) {
+        std::vector<std::pair<Vec3, double>> keep_clear;
+        for (const HubCrowd& crowd : config_.crowds) keep_clear.emplace_back(crowd.center, crowd.radius + 4);
+        for (const HubPerson& person : config_.people) keep_clear.emplace_back(person.position, 3.0);
+        for (const net::Vendor& v : config_.vendors) keep_clear.emplace_back(v.position, 6.0);
+        for (const HubTown& town : config_.towns) {
+            const bool has_travel = std::any_of(config_.vendors.begin(), config_.vendors.end(), [&](const net::Vendor& v) {
+                return (v.kind == "travel" || v.kind == "starport" || v.kind == "camp_travel") &&
+                       std::hypot(v.position.x - town.center.x, v.position.z - town.center.z) <= town.radius;
+            });
+            if (has_travel) continue;
+            const std::string type =
+                !town.shuttleport_type.empty() ? town.shuttleport_type : town_shuttleport_type(config_.planet);
+            std::optional<Placement> spot;
+            if (town.shuttleport) {
+                const Vec3 at = town.shuttleport->position;
+                spot = Placement{{at.x, world_.terrain().height_at(at.x, at.z), at.z},
+                                 structure_yaw(town.shuttleport->quarter)};
+            } else {
+                spot = server_.town_structure_spot(type, town.center, std::max(150.0, town.radius), keep_clear);
+            }
+            std::string why = "no open ground for it";
+            if (!spot || server_.add_town_structure(type, *spot, town.name, &why) == 0) {
+                say(std::format("{}: no shuttleport ({})", town.name, why));
+            }
+        }
     }
     // A terminal or crafting station is a Galaxies object with its own
     // collision: the floor under its middle is its own top (a crafting
@@ -1488,6 +1534,13 @@ Hub::~Hub() {
         }
         battle->later.clear();
     }
+}
+
+std::string town_shuttleport_type(const std::string& planet) {
+    const std::string p = normalize_planet(planet);
+    if (p == "tatooine" || p == "lok" || p == "dathomir") return "civic_shuttleport_tatooine";
+    if (p == "naboo" || p == "rori" || p == "endor" || p == "yavin4") return "civic_shuttleport_naboo";
+    return "civic_shuttleport_corellia";
 }
 
 void Hub::say(const std::string& text) const {

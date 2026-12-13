@@ -14,8 +14,12 @@
 #   map.towns = [{name, position}]   # the planet's towns, named on the map zoomed out
 #   map.cities = [{name, position, radius, rank, registered}]   # players' cities (H8g): their
 #                                    # limits ringed; a registered one's named
+#   map.city_battle = client.get_city_battle()   # the open world's battle (docs/CITY_BATTLES.md):
+#                                    # its area ringed and named, its posts in their owners' colors
 #   map.open_map()
 extends "res://ui/bf2_screen.gd"
+
+const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 
 signal closed
 
@@ -47,6 +51,8 @@ var waypoint := {}
 var planet := {}
 var towns: Array = []
 var cities: Array = []
+var city_battle := {}
+var own_side := -1  # the side the player is flagged for (its posts' colors: CityBattleHud.side_color)
 
 var _zoom := 0
 var _list_scroll := 0      # the list's first line shown (it scrolls with the wheel)
@@ -187,6 +193,25 @@ func _paint() -> void:
 		if registered and (planet_view or _zoom >= ZOOMS.size() - 1) and map_rect.grow(-12 * u).has_point(at):
 			_town_label(at, str(city.get("name", "")), planet_view)
 
+	# A city battle on: its area ringed in the battle color (at least a
+	# marker's size, on the planet), named with its phase; zoomed in enough,
+	# its posts in their owners' colors.
+	if not city_battle.is_empty():
+		var center: Vector3 = city_battle["center"]
+		var at := _to_map(center, view, map_rect)
+		var r := float(city_battle.get("area_radius", 0.0)) * per_meter
+		if map_rect.grow(r).has_point(at):
+			_clipped_ring(at, maxf(r, 7.0 * u), BATTLE, map_rect)
+			if r > 30.0 * u:
+				for p: Dictionary in city_battle.get("posts", []):
+					var post := _to_map(p["position"], view, map_rect)
+					if map_rect.grow(-4 * u).has_point(post):
+						draw_circle(post, 4.5 * u, Color(0, 0, 0, 0.8))
+						draw_circle(post, 3.4 * u, CityBattleHud.side_color(int(p.get("owner", -1)), own_side))
+			var label_at := at - Vector2(0, maxf(r, 7.0 * u) - 6.0 * u)
+			if map_rect.grow(-12 * u).has_point(label_at):
+				_town_label(label_at, battle_label(city_battle), false)
+
 	# The towns' names, zoomed out (the planet, or 1.6 km across), under the markers.
 	if planet_view or _zoom >= ZOOMS.size() - 1:
 		for town: Dictionary in towns:
@@ -297,6 +322,13 @@ func _paint() -> void:
 				kind_label = str(kind[1])
 		_tooltip(str(place.get("name", "")), "%s  -  %s" % [kind_label,
 				"%d m" % roundi(meters) if meters < 1000 else "%.1f km" % (meters / 1000.0)], place.get("color", TEXT))
+
+
+# A city battle's name on the map and in its list: the town and its phase.
+static func battle_label(battle: Dictionary) -> String:
+	var phase := str(battle.get("phase", ""))
+	var when := " (soon)" if phase == "forming" else (" (over)" if phase == "ended" else "")
+	return "Battle for %s%s" % [str(battle.get("town", "")), when]
 
 
 # A ring round `at`, drawn only where it's inside `clip` (its points outside skipped).

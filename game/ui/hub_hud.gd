@@ -89,7 +89,7 @@ func _paint_pvp_flag(box: Rect2) -> void:
 	var side := int(info.get("pvp_side", -1))
 	if side < 0:
 		return
-	var color := CityBattleHud.side_color(side)
+	var color := CityBattleHud.side_color(side, side)  # (as its own side sees it)
 	var right := box.end.x - 12 * u
 	var seconds := int(info.get("pvp_seconds", 0))
 	if seconds > 0:

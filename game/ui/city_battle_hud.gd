@@ -12,8 +12,13 @@
 extends "res://ui/bf2_screen.gd"
 
 const SIDES := ["Rebellion", "Empire", "Republic", "Separatists"]
-# Each side's color (the HUD's; the holograms carry the insignia).
-const SIDE_COLORS := [Color(1.0, 0.5, 0.3), Color(0.72, 0.78, 0.9), Color(1.0, 0.82, 0.35), Color(0.45, 0.65, 1.0)]
+# Each side's color in the open world's battles, wherever a side is shown
+# (this panel, the posts' squares and holograms, the minimap and the world
+# map, flagged players' holograms, the flag in the loadout box): the
+# Rebellion green, the Empire red, the Republic yellow, the Separatists
+# purple; and the Empire blue to its own (side_color's `own_side`).
+const SIDE_COLORS := [Color(0.35, 0.85, 0.35), Color(1.0, 0.3, 0.25), Color(1.0, 0.85, 0.25), Color(0.72, 0.45, 1.0)]
+const EMPIRE_TO_ITS_OWN := Color(0.35, 0.6, 1.0)
 const NEUTRAL := Color(0.75, 0.75, 0.75)
 const NEAR_FACTOR := 1.6   # within this many area radii, the full panel
 const PANEL_W := 420.0
@@ -36,13 +41,21 @@ static func side_name(side: int) -> String:
 	return SIDES[side] if side >= 0 and side < SIDES.size() else "None"
 
 
-static func side_color(side: int) -> Color:
+# `own_side`: the side the one looking is flagged for (-1: none).
+static func side_color(side: int, own_side := -1) -> Color:
+	if side == 1 and own_side == 1:
+		return EMPIRE_TO_ITS_OWN
 	return SIDE_COLORS[side] if side >= 0 and side < SIDE_COLORS.size() else NEUTRAL
 
 
 # The holograms' name for a side (TeamTags: the insignia's), "neutral" for none.
 static func insignia(side: int) -> String:
 	return ["alliance", "empire", "republic", "cis"][side] if side >= 0 and side < 4 else "neutral"
+
+
+# A side's color to this player.
+func _color(side: int) -> Color:
+	return side_color(side, int(_status.get("pvp_side", -1)))
 
 
 func update(client: Object, own_position: Vector3) -> void:
@@ -132,7 +145,7 @@ func _paint_panel() -> void:
 		var x := box.position.x + 10 * u + i * col_w
 		var y := box.position.y + 24 * u
 		var out := i < tickets.size() and float(tickets[i]) <= 0.0 and phase == "live"
-		var color: Color = side_color(i) if not out else DIM
+		var color: Color = _color(i) if not out else DIM
 		var label := side_name(i) + (" *" if i == own_side else "")
 		text("gamefont_tiny", label, Vector2(x, y), "Left", color, 0.85)
 		var t := int(ceil(float(tickets[i]))) if i < tickets.size() else 0
@@ -155,11 +168,11 @@ func _paint_panel() -> void:
 		var owner := int(p.get("owner", -1))
 		draw_rect(r, Color(0, 0, 0, 0.6))
 		if owner >= 0:
-			draw_rect(r.grow(-1 * u), side_color(owner))
+			draw_rect(r.grow(-1 * u), _color(owner))
 		elif int(p.get("holder", -1)) >= 0:
 			var ch := clampf(float(p.get("charge", 0.0)), 0.0, 1.0)
 			draw_rect(Rect2(r.position.x + 1 * u, r.end.y - 1 * u - (sq - 2 * u) * ch, sq - 2 * u, (sq - 2 * u) * ch),
-					side_color(int(p["holder"])))
+					_color(int(p["holder"])))
 		if bool(p.get("contested", false)):
 			draw_rect(r, Color(1, 1, 1, 0.9), false, 1.5)
 		var at: Vector3 = p["position"]
@@ -182,7 +195,7 @@ func _paint_capture(p: Dictionary, panel: Rect2) -> void:
 	var ch := clampf(float(p.get("charge", 0.0)), 0.0, 1.0)
 	var who := owner if owner >= 0 else holder
 	if who >= 0:
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * ch, bar.size.y)), side_color(who))
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * ch, bar.size.y)), _color(who))
 	frame(bar.grow(2 * u), "border_popup", Color.WHITE, 6.0)
 
 
@@ -200,12 +213,12 @@ func _paint_pick() -> void:
 		var out := i < tickets.size() and float(tickets[i]) <= 0.0 and str(_battle.get("phase", "")) == "live"
 		var x := box.position.x + 12 * u + i * col_w
 		var r := Rect2(x, box.position.y + 30 * u, col_w - 8 * u, 36 * u)
-		draw_rect(r, Color(side_color(i), 0.16 if not out else 0.05))
-		frame(r, "border_popup", side_color(i) if not out else DIM, 6.0)
+		draw_rect(r, Color(_color(i), 0.16 if not out else 0.05))
+		frame(r, "border_popup", _color(i) if not out else DIM, 6.0)
 		text("gamefont_small", "[%d]" % (i + 1), Vector2(r.position.x + 6 * u, r.position.y + 3 * u), "Left",
 				ACCENT if not out else DIM, 0.9)
 		text("gamefont_tiny", side_name(i), Vector2(r.position.x + 6 * u, r.position.y + 19 * u), "Left",
-				side_color(i) if not out else DIM, 0.9)
+				_color(i) if not out else DIM, 0.9)
 	text("gamefont_tiny", "No pick: the side with the fewest players.",
 			Vector2(size.x * 0.5, box.end.y + 4 * u), "Center", DIM, 0.8)
 
