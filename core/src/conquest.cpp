@@ -629,6 +629,10 @@ std::optional<GameMode> parse_game_mode(std::string_view id) {
     return std::nullopt;
 }
 
+GameMode queue_mode(GameMode mode) {
+    return mode == GameMode::one_flag ? GameMode::ctf : mode;
+}
+
 std::string battlefield_id(const std::string& file, GameMode mode) {
     if (mode == GameMode::conquest || mode == GameMode::space_assault) {
         return file;

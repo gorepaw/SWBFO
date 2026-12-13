@@ -112,6 +112,9 @@ void test_loading_modes(const std::filesystem::path& dir) {
     // Ids: the file, and @mode for another mode's.
     CHECK(battlefield_id("field_cw", GameMode::conquest) == "field_cw");
     CHECK(battlefield_id("field_cw", GameMode::one_flag) == "field_cw@1flag");
+    // Both flag modes are played from Capture the Flag's queue.
+    CHECK(queue_mode(GameMode::one_flag) == GameMode::ctf && queue_mode(GameMode::ctf) == GameMode::ctf);
+    CHECK(queue_mode(GameMode::conquest) == GameMode::conquest && queue_mode(GameMode::hunt) == GameMode::hunt);
     const Battlefield one = load_battlefield_id(dir, "field_cw@1flag");
     CHECK(one.mode == GameMode::one_flag && one.flags.size() == 1 && one.flags[0].owner == -1);
     bool threw = false;
@@ -349,9 +352,14 @@ void test_real_roster() {
     // [era][space]: battlefields; and the modes offered per era.
     std::array<std::array<int, 2>, 2> counts{};
     std::array<std::set<GameMode>, 2> modes;
+    std::array<int, 2> flag_fields{};  // ground battlefields in the Capture the Flag queue, per era
     for (const HubBattlefield& bf : hub.battlefields) {
         const int era = era_of({bf.field.teams[0].name, bf.field.teams[1].name}) == "cw" ? 1 : 0;
         ++counts[size_t(era)][bf.field.is_space() ? 1 : 0];
+        if (std::any_of(bf.field.modes.begin(), bf.field.modes.end(),
+                        [](GameMode m) { return queue_mode(m) == GameMode::ctf; })) {
+            ++flag_fields[size_t(era)];
+        }
         for (const GameMode mode : bf.field.modes) {
             modes[size_t(era)].insert(mode);
             try {
@@ -381,6 +389,9 @@ void test_real_roster() {
     for (const GameMode mode : {GameMode::conquest, GameMode::ctf, GameMode::one_flag, GameMode::hunt}) {
         CHECK(modes[0].contains(mode) && modes[1].contains(mode));
     }
+    // Two-flag and one-flag battlefields alike: Battlefront gave each map one.
+    std::printf("roster: Capture the Flag queue: GCW %d, CW %d battlefields\n", flag_fields[0], flag_fields[1]);
+    CHECK(flag_fields[0] >= 16 && flag_fields[1] >= 16);
 }
 
 // Opt-in (SWBFO_STAGE11_E2E=1, with your exported Battlefront II assets): the
@@ -501,7 +512,8 @@ void test_live_hub_e2e() {
     const bool went = wait_real([&] { return session.generation() == 1 && session.client().match().has_value(); });
     CHECK(went);
     std::printf("  e2e: transferred to %s\n", battle_id.c_str());
-    CHECK(battle_id.find("@ctf") != std::string::npos);
+    // (Either flag mode: they share the queue.)
+    CHECK(battle_id.find("@ctf") != std::string::npos || battle_id.find("@1flag") != std::string::npos);
     const bool back = step(2400, [&] { return session.generation() >= 2 && !session.client().match(); });
     CHECK(back);
     std::printf("  e2e: back after %.0f s; notice: %s\n", now, session.client().player_status().notice.c_str());
@@ -512,7 +524,7 @@ void test_live_hub_e2e() {
         std::printf("  e2e telemetry: %s %s %s, %s %g - %g %s, winner %d, %.0f s, %d players, %d bots\n",
                     t.map.c_str(), t.era.c_str(), t.mode.c_str(), t.teams[0].c_str(), t.scores[0], t.scores[1],
                     t.teams[1].c_str(), t.winner, t.duration, t.player_count(), t.bot_count());
-        CHECK(t.mode == "ctf" && t.era == "cw" && !t.space && t.player_count() == 1 && t.bot_count() >= 6);
+        CHECK((t.mode == "ctf" || t.mode == "1flag") && t.era == "cw" && !t.space && t.player_count() == 1 && t.bot_count() >= 6);
     }
 
     if (!back) {

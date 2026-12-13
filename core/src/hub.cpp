@@ -1179,9 +1179,10 @@ void Hub::queue(uint32_t entity, int team, uint8_t mode, uint8_t terminal, const
         // ground ones; one doing both, by the mode asked for.
         key.space = terminal == net::Recruiter::space ||
                     (terminal == net::Recruiter::both && mode == uint8_t(GameMode::space_assault));
+        // Either flag mode queues for Capture the Flag (queue_mode).
         key.mode = key.space ? uint8_t(GameMode::space_assault)
                    : mode == uint8_t(GameMode::space_assault) ? uint8_t(GameMode::conquest)
-                                                              : mode;
+                                                              : uint8_t(queue_mode(GameMode(mode)));
         const bool offered = std::any_of(config_.battlefields.begin(), config_.battlefields.end(),
                                          [&](const HubBattlefield& bf) { return offers(bf, key); });
         if (!offered) {
@@ -1329,7 +1330,8 @@ bool Hub::offers(const HubBattlefield& bf, const QueueKey& key) {
         return false;
     }
     return key.space || key.mode == net::QueueRequest::any_mode ||
-           std::find(bf.field.modes.begin(), bf.field.modes.end(), GameMode(key.mode)) != bf.field.modes.end();
+           std::any_of(bf.field.modes.begin(), bf.field.modes.end(),
+                       [&](GameMode m) { return uint8_t(queue_mode(m)) == key.mode; });
 }
 
 void Hub::choose_next(const QueueKey& key) {
@@ -1362,9 +1364,13 @@ void Hub::choose_next(const QueueKey& key) {
         const HubBattlefield& bf = config_.battlefields[index];
         GameMode mode = bf.field.mode;
         if (!key.space) {
-            mode = key.mode != net::QueueRequest::any_mode
-                       ? GameMode(key.mode)
-                       : bf.field.modes[std::uniform_int_distribution<size_t>(0, bf.field.modes.size() - 1)(random_)];
+            // The battlefield's modes played from this queue (Capture the
+            // Flag's: its two-flag or one-flag layout, whichever it has).
+            std::vector<GameMode> fits;
+            for (const GameMode m : bf.field.modes) {
+                if (key.mode == net::QueueRequest::any_mode || uint8_t(queue_mode(m)) == key.mode) fits.push_back(m);
+            }
+            mode = fits[std::uniform_int_distribution<size_t>(0, fits.size() - 1)(random_)];
         }
         Next next;
         next.battlefield = index;

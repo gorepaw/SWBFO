@@ -36,7 +36,7 @@ This repository has no screenshots, because they would show the games' art. Scre
 
 **Working now** (played on the hosted alpha server):
 
-- **Battles.** Queue at a town's Ground Battle Terminal for Battlefront II's maps, played with the original game's rules. That includes Galactic Civil War and Clone Wars conquest, and other modes such as CTF, 1-Flag and Hunt. Space battles start from a starport's Space Terminal. Bots always play at Hard, and the sides are balanced by giving bots matching gear.
+- **Battles.** Queue at a town's Ground Battle Terminal for Battlefront II's maps, played with the original game's rules. That includes Galactic Civil War and Clone Wars conquest, and other modes: Capture the Flag (each map's own two-flag or one-flag layout, from one queue) and Hunt. Space battles start from a starport's Space Terminal. Bots always play at Hard, and the sides are balanced by giving bots matching gear.
 - **Ten planets.** Tatooine, Naboo, Corellia, Talus, Rori, Dantooine, Lok, Yavin 4, Endor and Dathomir have Galaxies' terrain, towns, crowds, wildlife and bandits. Shuttles travel between towns and starships between planets.
 - **Gear, not classes.** Your loadout is a primary weapon, sidearm, secondary, armor, Deflector Shield and companion. You keep five loadouts. Every weapon is a Galaxies model that handles like a Battlefront II archetype. Gear makes you stronger only within a flat range: level 100 is about twice level 1, so aim still decides most fights.
 - **Professions.** Each profession levels from 1 to 100 by doing it. You choose perks from trainers and can unlearn them for free, with a cap on how many you know at once. Combat, crafting, gathering, companion, entertainment and economy professions are all included.

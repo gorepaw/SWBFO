@@ -315,6 +315,10 @@ inline constexpr size_t game_mode_count = 5;
 std::string_view game_mode_id(GameMode mode);
 std::string_view game_mode_name(GameMode mode);
 std::optional<GameMode> parse_game_mode(std::string_view id);
+// The queue a mode is played from: the flag modes share Capture the Flag's
+// (each battlefield has Battlefront's one or the other, so a queue of its
+// own would halve both), each other mode its own.
+GameMode queue_mode(GameMode mode);
 
 // A flag (Battlefront's ctf and 1flag layers' "flag" objects). In two-flag
 // CTF each side has one at home; in one-flag CTF one neutral flag waits in

@@ -3,8 +3,8 @@
 # Starport) for its space battles and, once more planets open, interplanetary
 # travel. Either way the player picks the era first (Galactic Civil War or
 # Clone Wars: its two sides, each under its icon, to fight for), and on the
-# ground the game mode (Conquest, Capture the Flag, 1-Flag CTF, Hunt or
-# any). A terminal doing both (an outpost's, where the starport has no Space
+# ground the game mode (Conquest, Capture the Flag (either flag mode), Hunt
+# or any). A terminal doing both (an outpost's, where the starport has no Space
 # Terminal to spare) adds Space Assault to the modes. While queued: where and when the battle is, and leaving the queue.
 # Keys work too: 1 and 2 pick a side of the era shown, the leave-queue key
 # leaves, Esc or the use key closes it. An admin also picks the battlefield
@@ -30,8 +30,8 @@ const ERAS := ["Galactic Civil War", "Clone Wars"]
 # Battlefront II's ground modes, by id (core::game_mode_id), and "any".
 const GROUND_MODES := [
 	["conquest", "Conquest", "Hold command posts; holding more bleeds their reinforcements."],
-	["ctf", "Capture the Flag", "Take their flag from their base to yours. 5 captures win."],
-	["1flag", "1-Flag CTF", "One flag in the middle: carry it into their base. 5 captures win."],
+	# Both flag modes, one queue (core::queue_mode): two flags or one, as the battlefield has it.
+	["ctf", "Capture the Flag", "Carry a flag into their base: theirs, or the one in the middle. 5 captures win."],
 	["hunt", "Hunt", "No posts to take: the first side to the kill limit wins."],
 	["any", "Any Mode", "Whatever the next battlefield offers."],
 ]
@@ -79,7 +79,8 @@ func _pick_choices() -> Array:
 	for b: Dictionary in battles:
 		if int(b.get("era", 0)) != _shown_era() or bool(b.get("space", false)) != _is_space():
 			continue
-		if not _is_space() and _mode != "any" and not (b.get("modes", PackedStringArray()) as PackedStringArray).has(_mode):
+		var modes := b.get("modes", PackedStringArray()) as PackedStringArray
+		if not _is_space() and _mode != "any" and not modes.has(_mode) and not (_mode == "ctf" and modes.has("1flag")):
 			continue
 		out.append(b)
 	return out

@@ -241,10 +241,13 @@ func _initialize() -> void:
 	wt_scr.battles = [
 		{"id": "endor", "name": "Endor", "era": 0, "space": false, "modes": PackedStringArray(["conquest", "ctf"])},
 		{"id": "hoth", "name": "Hoth", "era": 0, "space": false, "modes": PackedStringArray(["conquest"])},
+		{"id": "yavin", "name": "Yavin", "era": 0, "space": false, "modes": PackedStringArray(["1flag"])},
 		{"id": "kashyyyk_cw", "name": "Kashyyyk", "era": 1, "space": false, "modes": PackedStringArray(["conquest"])},
 		{"id": "space_yavin", "name": "Yavin", "era": 0, "space": true, "modes": PackedStringArray(["assault"])}]
+	assert(not WarTerminalScreen.GROUND_MODES.any(func(m: Array) -> bool: return m[0] == "1flag"),
+			"1-Flag shares Capture the Flag's queue: no button of its own")
 	wt_scr._on_click("mode:ctf", Vector2.ZERO)
-	assert(wt_scr._pick_choices().size() == 1, "ctf: Endor alone")
+	assert(wt_scr._pick_choices().size() == 2, "ctf: Endor and (1-flag) Yavin")
 	wt_scr._on_click("mode:conquest", Vector2.ZERO)
 	wt_scr._on_click("pick:1", Vector2.ZERO)
 	wt_scr._on_click("pick:1", Vector2.ZERO)
