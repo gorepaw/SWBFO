@@ -3674,6 +3674,11 @@ int cmd_export_audio(const std::vector<std::string>& args) {
     std::filesystem::create_directories(out_dir / "music");
 
     SoundLibrary library;
+    // core.lvl holds the menus' own sounds (shell_menu_*, shell_select_change,
+    // shell_keyboard_*), which the pause menu plays in a battle too.
+    if (const auto core = lvl_dir / "core.lvl"; std::filesystem::exists(core)) {
+        library.add_file(core);
+    }
     const std::filesystem::path sound_dir = lvl_dir / "sound";
     for (const char* priority : {"common.bnk", "global.lvl", "shell.lvl"}) {
         if (const auto p = sound_dir / priority; std::filesystem::exists(p)) {
@@ -3744,7 +3749,9 @@ int cmd_export_audio(const std::vector<std::string>& args) {
              "com_weap_obj_huge_exp", "com_blg_commandpost_capture", "com_blg_commandpost_lost",
              "com_blg_commandpost_charge", "com_blg_commandpost_discharge", "com_blg_commandpost_dispute",
              "door_open", "door_close", "big_door_open", "big_door_close", "blast_door_open", "blast_door_close",
-             "shell_select_unit", "shell_menu_enter", "shell_menu_exit", "shell_select_change", "droid_death"}) {
+             "shell_select_unit", "shell_menu_enter", "shell_menu_exit", "shell_select_change", "shell_menu_accept",
+             "shell_menu_cancel", "shell_menu_error", "shell_keyboard_key", "shell_keyboard_backspace",
+             "droid_death"}) {
         names.insert(core_name);
     }
 

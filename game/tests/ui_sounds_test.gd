@@ -1,0 +1,78 @@
+# The interface's sounds (game/audio/ui_sounds.gd): every cue names a sound
+# the import has (a Battlefront sound in sounds.json, a Galaxies file under
+# imported_assets/audio/swg), a frame's cues play once each with a screen
+# opening silencing the close under it, notices pick their cue by kind, and
+# the screens that play them still load.
+#
+#   godot --headless --path game --script res://tests/ui_sounds_test.gd
+extends SceneTree
+
+const Bf2Audio = preload("res://audio/bf2_audio.gd")
+const UiSounds = preload("res://audio/ui_sounds.gd")
+const Bf2Screen = preload("res://ui/bf2_screen.gd")
+const HubUI = preload("res://scenes/hub_ui.gd")
+const BattleUI = preload("res://scenes/battle_ui.gd")
+const MainMenu = preload("res://scenes/main_menu.gd")
+const GameSession = preload("res://scenes/game_session.gd")
+
+# Counts what UiSounds asks Bf2Audio to play.
+class FakeAudio:
+	extends RefCounted
+	var played: Array[String] = []
+	func play_2d(sound_name: String, _volume_scale := 1.0) -> void:
+		played.append(sound_name)
+	func play_file_2d(path: String, _volume_db := 0.0) -> void:
+		played.append(path.get_file())
+
+var _failures := 0
+var _frame := 0
+var _fake := FakeAudio.new()
+
+
+func _check(ok: bool, what: String) -> void:
+	if not ok:
+		_failures += 1
+		print("FAIL: ", what)
+
+
+func _initialize() -> void:
+	var audio := Bf2Audio.new(root, "res://imported_assets/audio")
+	for cue: StringName in UiSounds.CUES:
+		var spec: Array = UiSounds.CUES[cue]
+		if str(spec[0]) == "bf2":
+			_check(audio.has_sound(str(spec[1])), "%s: Battlefront's %s is in sounds.json" % [cue, spec[1]])
+		else:
+			var files: Array = spec[1] if spec[1] is Array else [spec[1]]
+			for f: String in files:
+				_check(FileAccess.file_exists(UiSounds.SWG_DIR + f), "%s: Galaxies' %s is extracted" % [cue, f])
+				_check(FileAccess.get_file_as_string("res://audio/swg_audio_files.txt").contains("sample/" + f),
+						"%s: %s is in swg_audio_files.txt" % [cue, f])
+	_check(Bf2Screen != null and HubUI != null and BattleUI != null and MainMenu != null and GameSession != null,
+			"the screens load")
+	_check(UiSounds.for_notice("Purchased Stimpack A (-120 Cr)", &"feed") == &"credits", "a purchase sounds like credits")
+	_check(UiSounds.for_notice("Sold 3 junk item(s) for 45 Cr", &"feed") == &"credits", "a sale sounds like credits")
+	_check(UiSounds.for_notice("Quest accepted: The Krayt's Pearl", &"feed") == &"quest_accepted", "a quest taken")
+	_check(UiSounds.for_notice("Quest complete: The Krayt's Pearl", &"feed") == &"quest_complete", "a quest done")
+	_check(UiSounds.for_notice("Mission failed: Bounty (timed out)", &"feed") == &"quest_failed", "a mission failed")
+	_check(UiSounds.for_notice("You can't carry any more", &"feed") == &"feed", "anything else is the feed's")
+	# One frame: closing the old screen then opening a shop, a click twice.
+	UiSounds.setup(_fake)
+	UiSounds.play(&"close")
+	UiSounds.play(&"shop")
+	UiSounds.play(&"click")
+	UiSounds.play(&"click")
+
+
+func _process(_delta: float) -> bool:
+	_frame += 1
+	if _frame == 2:
+		_check(not _fake.played.has("shell_menu_exit"), "an opening screen silences the close under it")
+		_check(_fake.played.count("shell_menu_accept") == 1, "a cue plays once a frame (%s)" % [_fake.played])
+		_check(_fake.played.has("ui_select_popup.wav"), "the shop's sound plays")
+		_fake.played.clear()
+		UiSounds.play(&"close")
+	elif _frame == 4:
+		_check(_fake.played == ["shell_menu_exit"], "a close alone plays (%s)" % [_fake.played])
+		print("ui_sounds_test: ", "PASS" if _failures == 0 else "%d FAILED" % _failures)
+		quit(1 if _failures > 0 else 0)
+	return false

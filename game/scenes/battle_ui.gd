@@ -119,16 +119,13 @@ func setup(layer: CanvasLayer, world_root: Node3D, audio: Bf2Audio, hud_dir: Str
 		layer.add_child(_bf2_hud)
 		_spawn_screen = SpawnScreen.new(_bf2_hud.art)
 		_spawn_screen.visible = false
+		_spawn_screen.click_cue = &"select_unit"  # (Battlefront's own, picking a unit or a post)
 		_spawn_screen.loadout_chosen.connect(func(i: int) -> void:
 			spawn_loadout = i
-			loadout_selected.emit(i)
-			if _audio != null:
-				_audio.play_2d("shell_select_unit"))
+			loadout_selected.emit(i))
 		_spawn_screen.post_chosen.connect(func(i: int) -> void:
 			spawn_post = i
-			post_selected.emit(i)
-			if _audio != null:
-				_audio.play_2d("shell_select_unit"))
+			post_selected.emit(i))
 		_spawn_screen.spawn_requested.connect(func() -> void: spawn_requested.emit(spawn_loadout, spawn_post))
 		_score_screen = ScoreScreen.new(_bf2_hud.art)
 		_score_screen.visible = false

@@ -43,6 +43,7 @@ const RIDER_SEAT := Vector3(0, -0.5, -0.25)
 const SHIP_TAG_OVER := 2.0  # m over a starfighter's top its insignia stands (ASSUMPTION)
 const Bf2Effects = preload("res://rendering/bf2_effects.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
+const UiSounds = preload("res://audio/ui_sounds.gd")
 const WorldAudio = preload("res://audio/world_audio.gd")
 const Settings = preload("res://ui/settings.gd")
 const PauseMenu = preload("res://ui/pause_menu.gd")
@@ -3045,6 +3046,7 @@ func _setup_scene() -> void:
 	_effects = Bf2Effects.new(self, EFFECTS_DIR)
 	_audio = Bf2Audio.new(self, AUDIO_DIR)
 	_audio.apply_volumes(_settings)
+	UiSounds.setup(_audio)
 	if _bot == "":
 		_world_audio = WorldAudio.new(self)
 

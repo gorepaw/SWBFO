@@ -7,6 +7,7 @@ extends Control
 signal clicked(id: String)
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
+const UiSounds = preload("res://audio/ui_sounds.gd")
 const TEXT := Color(0.85, 0.9, 1.0)
 const DIM := Color(0.6, 0.66, 0.78)
 const ACCENT := Color(1.0, 0.8, 0.35)
@@ -19,6 +20,9 @@ var _hover := ""
 var _pressed := ""        # held since a press (sliders drag)
 var _scrollbars := {}     # first-row property -> {track, shown, total} painted this frame
 var _grab := 0.0          # where on a dragged thumb the press landed (pixels from its top)
+var click_cue := &"click"  # what a click on a region sounds like (UiSounds; &"": silent)
+var _buttons := {}        # button() ids painted this frame: the highlight ticks moving onto one
+var _dead_buttons: Array[Rect2] = []  # disabled buttons painted this frame: a click on one is refused
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -31,6 +35,8 @@ func _init(shared_art: RefCounted = null) -> void:
 func _draw() -> void:
 	_regions.clear()
 	_scrollbars.clear()
+	_buttons.clear()
+	_dead_buttons.clear()
 	u = size.y / Bf2Art.FONT_REFERENCE
 	if art != null:
 		_paint()
@@ -58,6 +64,9 @@ func button(rect: Rect2, label: String, id: String, selected := false, header :=
 	art.draw_button(self, rect, label, selected or (enabled and _hover == id), header, "gamefont_small", enabled)
 	if enabled:
 		region(rect, id)
+		_buttons[id] = true
+	else:
+		_dead_buttons.append(rect)
 
 
 # A scroll bar down `track` for a list showing `shown` of `total` rows from
@@ -218,6 +227,8 @@ func _gui_input(event: InputEvent) -> void:
 		var id := _region_at(event.position)
 		if id != _hover:
 			_hover = id
+			if _buttons.has(id):
+				UiSounds.play(&"hover")
 			queue_redraw()
 		if _pressed.begins_with("scrollbar:"):
 			_scroll_drag(_pressed.substr(10), event.position, false)
@@ -230,9 +241,13 @@ func _gui_input(event: InputEvent) -> void:
 			if _pressed.begins_with("scrollbar:"):
 				_scroll_drag(_pressed.substr(10), event.position, true)
 			elif _pressed != "":
+				if click_cue != &"":
+					UiSounds.play(click_cue)
 				_on_click(_pressed, event.position)
 				clicked.emit(_pressed)
 				queue_redraw()
+			elif _dead_buttons.any(func(r: Rect2) -> bool: return r.has_point(event.position)):
+				UiSounds.play(&"error")
 		else:
 			_pressed = ""
 		accept_event()

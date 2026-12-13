@@ -14,6 +14,7 @@ const CharacterStage = preload("res://rendering/character_stage.gd")
 const TerrainTool = preload("res://tools/render_terrain.gd")
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
+const UiSounds = preload("res://audio/ui_sounds.gd")
 const GameSession = preload("res://scenes/game_session.gd")
 const DISCORD_URL := "https://discord.gg/8amYCakcZR"
 const LoadingScreen = preload("res://ui/loading_screen.gd")
@@ -68,6 +69,7 @@ func _ready() -> void:
 	_art = Bf2Art.load_from(HUD_DIR)
 	Bf2Art.apply_cursor(_art)
 	_audio = Bf2Audio.new(self, AUDIO_DIR)
+	UiSounds.setup(_audio)
 	_audio.apply_volumes(_settings)
 	var args := OS.get_cmdline_user_args()
 	var connect_at := args.find("--connect")
@@ -262,10 +264,6 @@ func _setup_ui() -> void:
 	_join_screen.address_chosen.connect(_on_join_address)
 	layer.add_child(_join_screen)
 
-	for scr: Control in [_menu_overlay, _load_screen, _creator_screen, _settings_screen, _join_screen]:
-		scr.clicked.connect(func(_id: String) -> void:
-			if _audio != null:
-				_audio.play_2d("shell_select_unit"))
 	_loading_screen = LoadingScreen.new(_art)
 	_loading_screen.visible = false
 	layer.add_child(_loading_screen)

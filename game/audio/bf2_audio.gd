@@ -217,6 +217,29 @@ func play_file_3d(path: String, pos: Vector3, camera_pos: Vector3, volume_db := 
 	player.play()
 
 
+# The same, played flat (the interface's sounds: game/audio/ui_sounds.gd).
+func play_file_2d(path: String, volume_db := 0.0) -> void:
+	var stream := _file_stream(path)
+	if stream == null:
+		return
+	var player := _next_2d_player()
+	player.stream = stream
+	player.volume_db = volume_db
+	player.pitch_scale = 1.0
+	player.play()
+
+
+func _file_stream(path: String) -> AudioStreamWAV:
+	if _wav_cache.has(path):
+		return _wav_cache[path]
+	var stream: AudioStreamWAV = null
+	var abs_path := ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(abs_path):
+		stream = AudioStreamWAV.load_from_file(abs_path)
+	_wav_cache[path] = stream  # (a missing one is looked for once)
+	return stream
+
+
 func queue_vo(sound_name: String, urgent := false) -> void:
 	var key := sound_name.to_lower()
 	if key == "" or not _sounds.has(key):

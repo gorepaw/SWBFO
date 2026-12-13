@@ -7,6 +7,7 @@ extends Node
 
 const Settings = preload("res://ui/settings.gd")
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
+const UiSounds = preload("res://audio/ui_sounds.gd")
 const WarTerminalScreen = preload("res://ui/war_terminal_screen.gd")
 const QuartermasterScreen = preload("res://ui/quartermaster_screen.gd")
 const InventoryScreen = preload("res://ui/inventory_screen.gd")
@@ -522,6 +523,37 @@ func try_open_terminal(client: Object) -> bool:
 	# side by side, the one you point at).
 	var picks := _interact_picks(client)
 	var aimed := _aim_pick(client, picks)
+	var opened := _use_aimed(client, picks, aimed)
+	var cue := _interact_cue(picks, aimed, opened)
+	if cue != &"":
+		UiSounds.play(cue)
+	return opened
+
+
+# What using `aimed` sounds like (UiSounds): a terminal's, a shop's, a box's,
+# or talking to someone; nothing for a quest object or a lift (their notice or
+# the ride is the answer).
+static func _interact_cue(picks: Dictionary, aimed: String, opened: bool) -> StringName:
+	match aimed:
+		"recruiter", "terminal", "wb":
+			return &"terminal"
+		"qm", "vendor", "stall":
+			return &"shop"
+		"corpse", "container":
+			return &"container"
+		"service":
+			match str((picks["service"] as Dictionary).get("kind", "")):
+				"trainer":
+					return &"shop" if opened else &"npc"
+				"":
+					return &""
+			return &"terminal"
+		"npc":
+			return &"npc"
+	return &""
+
+
+func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 	var quest_object: Dictionary = picks["quest_object"] if aimed == "quest_object" else {}
 	if not quest_object.is_empty():
 		client.use_quest_object(str(quest_object["quest_id"]), int(quest_object["index"]))
@@ -710,6 +742,7 @@ func show_local_notice(msg: String) -> void:
 
 
 func _push_feed(msg: String) -> void:
+	UiSounds.play(UiSounds.for_notice(msg, &"feed"))
 	_feed.append({"text": msg, "time": FEED_SECONDS})
 	while _feed.size() > FEED_MOST:
 		_feed.pop_front()
@@ -817,6 +850,7 @@ func toggle_quest_log(client: Object) -> bool:
 	_sync_quests(client)
 	_sync_statistics(client)
 	_quest_screen.open_log()
+	UiSounds.play(&"open")
 	_report_opened(client, "log")
 	return true
 
@@ -831,6 +865,7 @@ func toggle_professions(client: Object) -> bool:
 	close_all_screens()
 	_sync_screen_data(client)
 	_profession_screen.open_screen()
+	UiSounds.play(&"open")
 	_report_opened(client, "professions")
 	return true
 
@@ -845,6 +880,7 @@ func toggle_inventory(client: Object) -> bool:
 	_inv_client = client
 	_sync_screen_data(client)
 	_inv_screen.open_screen()
+	UiSounds.play(&"container")
 	_report_opened(client, "inventory")
 	return true
 
@@ -870,6 +906,7 @@ func toggle_map(client: Object) -> bool:
 	_map_screen.waypoint = {"position": quest["waypoint"], "name": str(quest.get("title", ""))} \
 			if quest.has("waypoint") else _own_waypoint.duplicate()
 	_map_screen.open_map()
+	UiSounds.play(&"open")
 	_report_opened(client, "map")
 	return true
 
@@ -1010,7 +1047,9 @@ func close_terminal() -> void:
 
 
 func close_all_screens() -> void:
+	var inventory := _inv_screen != null and _inv_screen.visible
 	if _hide_all_screens():
+		UiSounds.play(&"container_close" if inventory else &"close")
 		terminal_closed.emit()
 
 
@@ -2792,6 +2831,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		if not _level_up_queue.is_empty():
 			_level_up_active = _level_up_queue.pop_front()
 			_level_up_time = 5.0
+			UiSounds.play(&"level_up")
 		else:
 			_level_up_active = {}
 	if client == null or not client.is_spawned():
@@ -2827,6 +2867,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		elif _is_outcome(incoming):
 			_notice = incoming
 			_notice_time = 10.0
+			UiSounds.play(&"notice")
 		elif incoming != "":
 			_push_feed(incoming)
 		if incoming != "":
@@ -2857,6 +2898,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 			_comm_active = _comm_queue.pop_front()
 		if not _comm_active.is_empty():
 			_comm_time = clampf(4.0 + str(_comm_active["text"]).length() / 14.0, 7.0, 18.0)
+			UiSounds.play(&"comm")
 
 	_sync_screen_data(client)
 
@@ -3209,6 +3251,7 @@ func _queue_level_up(title: String, detail: String) -> void:
 	if _level_up_active.is_empty():
 		_level_up_active = {"title": title, "detail": detail}
 		_level_up_time = 5.0
+		UiSounds.play(&"level_up")
 	else:
 		_level_up_queue.append({"title": title, "detail": detail})
 
