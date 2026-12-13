@@ -1778,9 +1778,22 @@ void Bot::ride(GameClient& client, const World& world, double now) {
     const GameClient::Remote* target = nullptr;
     double target_distance = std::max(skill_.fire_range, weapon.bolt_speed * weapon.bolt_life);
     const std::vector<GameClient::Remote> remotes = client.remotes();
+    // A flyer only within 250 m (Battlefront's MaxRange for the ground
+    // vehicles' cannons) from a ground vehicle (turrets and flyers are made
+    // for it): their bolts reach 600 m, and on Endor bots on speeder bikes
+    // shot A-wings out of the sky half a kilometer up.
+    constexpr double ground_to_air_range = 250;
+    const auto flying = [&](const GameClient::Remote& other) {
+        return other.state.vehicle >= 0 && size_t(other.state.vehicle) < classes.size() &&
+               classes[size_t(other.state.vehicle)].kind == VehicleKind::flyer;
+    };
     for (const GameClient::Remote& other : remotes) {
         if (field.allied(self.team, other.team) || !other.alive()) continue;
         const double distance = (other.state.position - at).length();
+        if (cls.kind != VehicleKind::flyer && cls.kind != VehicleKind::turret && distance > ground_to_air_range &&
+            flying(other)) {
+            continue;
+        }
         if (distance < target_distance && !world.raycast(eye, other.state.position + Vec3{0, 1.2, 0})) {
             target_distance = distance;
             target = &other;

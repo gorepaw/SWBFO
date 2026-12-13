@@ -1253,7 +1253,8 @@ func _build_pads(pads: Array) -> Node3D:
 	var edge := fill.duplicate() as StandardMaterial3D
 	edge.albedo_color = Color(0.55, 0.85, 1.0, 0.55)
 	_pad_idle_material = fill.duplicate() as StandardMaterial3D
-	_pad_idle_material.albedo_color = Color(0.85, 0.85, 0.85, 0.12)
+	# (Mid-grey, to show on Hoth's snow as on dark ground: a light one vanished there.)
+	_pad_idle_material.albedo_color = Color(0.5, 0.5, 0.5, 0.22)
 	const T := 0.25  # m: an edge's width
 	for pad: Dictionary in pads:
 		var hw := float(pad.get("half_width", 1.0))

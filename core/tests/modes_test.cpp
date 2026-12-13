@@ -366,7 +366,8 @@ void test_real_roster() {
         return;
     }
     if (std::filesystem::exists(game / "imported_assets" / "maps" / "spa1" / "spa1_assault.ini") &&
-        std::filesystem::exists(game / "imported_assets" / "maps" / "spa3" / "spa3_assault.ini")) {
+        std::filesystem::exists(game / "imported_assets" / "maps" / "spa3" / "spa3_assault.ini") &&
+        std::filesystem::exists(game / "imported_assets" / "maps" / "spa8" / "spa8_assault.ini")) {
         test_orbital_assault(game);
     } else {
         std::printf("modes_test: no exported space maps; skipping Orbital Assault\n");
@@ -574,12 +575,20 @@ void test_live_hub_e2e() {
     CHECK(session.client().config().battlefield && session.client().config().battlefield->is_space());
 }
 
-// Orbital Assault on Yavin 4, both eras (with your exported Battlefront II
-// maps): the capital ships cut from their space maps, their hangars open
-// toward the battle, their systems' tickets, the ground pads level, clear
-// and their posts', and a ship's loss.
+// Orbital Assault on Yavin 4 (both eras), Hoth and Endor (with your
+// exported Battlefront II maps): the capital ships cut from their space
+// maps, their hangars open toward the battle, their systems' tickets, the
+// ground pads level, clear and their posts', and a ship's loss.
 void test_orbital_assault(const std::filesystem::path& game) {
-    for (const char* file : {"yavin.ini", "yavin_cw.ini"}) {
+    struct Map {
+        const char* file;
+        Vec3 middle;  // the battle's middle
+    };
+    for (const Map& m : {Map{"yavin.ini", {110, 0, -200}},  // the ruins
+                         Map{"yavin_cw.ini", {110, 0, -200}},
+                         Map{"hoth.ini", {-290, 0, 40}},     // between Echo Base and the Forward Camp
+                         Map{"endor.ini", {-10, 0, 120}}}) { // the Camp and the East Trail
+        const char* file = m.file;
         const Battlefield field = load_battlefield(game / "battlefields" / file, GameMode::orbital_assault);
         std::printf("orbital: %s\n", file);
         CHECK(field.mode == GameMode::orbital_assault && !field.is_space() && field.has_fleet());
@@ -587,7 +596,7 @@ void test_orbital_assault(const std::filesystem::path& game) {
         CHECK(field.capital_ships.size() == 2 && field.fleet_collision && !field.fleet_collision->triangles.empty());
         CHECK(field.max_fly_y > 800 && field.max_fly_y < 1200);
         const auto world = load_battle_world(field);
-        const Vec3 middle{110, 0, -200};  // the battle's middle (the ruins)
+        const Vec3 middle = m.middle;
         std::array<int, 2> hangars{};
         for (const CapitalShip& ship : field.capital_ships) {
             // Its hangar: a spawn post of its side, aboard, not on the ground's boundary.
