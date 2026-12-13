@@ -1943,6 +1943,11 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
         q.target = at;
         m.specialist_request(q);
     };
+    // Everyone at full health: refused, and no cooldown spent on it.
+    dart(el);
+    run(0.5);
+    const SpecialistState* ms = server.specialist_state(m.entity_id());
+    CHECK(ms && !ms->cooldowns.contains("doc_heal_dart"));
     server.npc_melee(0, el, 200, DamageType::ballistic);
     server.npc_melee(0, er, 200, DamageType::ballistic);
     run(0.5);

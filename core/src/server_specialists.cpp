@@ -966,6 +966,12 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
                 if (o != t) healed_who.emplace_back(o, amount * 0.5);
             }
         }
+        // Nobody it reaches hurt: refused, so no cooldown is spent on it.
+        if (std::none_of(healed_who.begin(), healed_who.end(),
+                         [](const auto& w) { return w.first->health < w.first->stats.max_health; })) {
+            notify(client.entity, t == &client ? "You're at full health" : std::format("{} is at full health", t->name));
+            return false;
+        }
         // Lingering Bacta (45): 12 health a second for 10 s after.
         const bool lingering = doctor && granted(client, "doctor", "lingering_bacta");
         double healed = 0;
@@ -997,8 +1003,13 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         return true;
     }
     case AbilityEffect::heal_area: {
+        const std::vector<Client*> near = allies_near(point, std::max(1.0, a.radius));
+        if (std::none_of(near.begin(), near.end(), [](const Client* t) { return t->health < t->stats.max_health; })) {
+            notify(client.entity, "No one there is hurt");
+            return false;
+        }
         double healed = 0;
-        for (Client* t : allies_near(point, std::max(1.0, a.radius))) {
+        for (Client* t : near) {
             healed += heal(*t, a.amount);
         }
         earn_specialist_xp(client, profession, a.xp + int64_t(healed / 10));
@@ -1229,7 +1240,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
     case AbilityEffect::companion_overcharge: {
         // Every one fielded of its kind (two with a Creature Handler's The Pack).
         const bool for_droids = profession == "droid_operations";
-        bool any = false, other_kind = false, reached = false;
+        bool any = false, other_kind = false, reached = false, mended = false;
         for (ActiveCompanion& c : companions_) {
             Npc* npc = c.owner == me ? find_npc(c.entity) : nullptr;
             if (npc == nullptr || npc->life != Life::alive) continue;
@@ -1242,6 +1253,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             if (a.effect == AbilityEffect::companion_repair) {
                 if (!in_reach(npc->state.position)) continue;
                 reached = true;
+                mended |= npc->health < npc->max_health;
                 npc->health = std::min(npc->max_health, npc->health + npc->max_health * std::clamp(a.amount, 0.0, 1.0));
             } else {
                 reached = true;
@@ -1257,6 +1269,10 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         }
         if (!reached) {
             notify(client.entity, "Your companion is out of reach");
+            return false;
+        }
+        if (a.effect == AbilityEffect::companion_repair && !mended) {
+            notify(client.entity, "Your companion isn't hurt");
             return false;
         }
         earn_specialist_xp(client, profession, a.xp);
