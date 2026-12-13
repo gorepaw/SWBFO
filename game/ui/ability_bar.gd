@@ -2,21 +2,27 @@
 # the bottom, the active loadout's abilities (their keys, their cooldowns);
 # at the top right, by the radar, the buffs and debuffs on you; to the left
 # of the bar your fielded
-# companion; in the middle a channel's progress (taming, sampling). Draws
+# companion (clear of the status bars); in the middle a channel's progress (taming, sampling). Draws
 # only: SpecialistUI sets what it shows and handles the keys.
 extends "res://ui/bf2_screen.gd"
 
 const AbilityIcons = preload("res://ui/ability_icons.gd")
 
-const SLOT := 54.0          # units, a slot's side
-const ICON := 40.0          # ... and its icon's
-const GAP := 6.0
+const SLOT := 40.0          # units, a slot's side
+const ICON := 29.0          # ... and its icon's
+const GAP := 3.0
 const READY := Color(0.55, 0.85, 1.0)
 const COOLING := Color(0.05, 0.06, 0.09, 0.72)
 const BUFF := Color(0.4, 0.85, 0.55)
 const DEBUFF := Color(1.0, 0.4, 0.35)
 const AIMED := Color(0.45, 1.0, 0.55)  # an ally ability's target in reach
-const PAINTED := 48.0  # a Galaxies icon's side (units): most of the slot, as in Galaxies' toolbar
+const PAINTED := 35.0  # a Galaxies icon's side (units): most of the slot, as in Galaxies' toolbar
+# The companion's frame, left of the bar: its size, and how far from the
+# screen's left it may start (Bf2Hud's shield/health/stamina panel ends about
+# 166 units in, at 16:9 and 4:3 alike: a clear gap past it).
+const PET_W := 160.0
+const PET_LEFT := 190.0
+const PET_GAP := 10.0
 # Where the HUD's radar sits (Bf2Hud, by eye at 16:9 and 4:3): its center a
 # share of the screen's width from the left, its edge a share of the height
 # from that; the effects keep left of it, down to EFFECTS_BOTTOM.
@@ -25,7 +31,7 @@ const MAP_EDGE := 0.125
 const EFFECTS_BOTTOM := 0.24
 
 # Set by SpecialistUI before each redraw:
-# [{key, id, name, cooldown, total, where, aim}]; at most six. `aim`, on an
+# [{key, id, name, cooldown, total, where, aim}]; at most ten. `aim`, on an
 # ability cast on an ally: whom it would reach now, {label, tone} (tone "ally"
 # aimed at one in reach, "self" no one aimed at, "far" one out of its reach).
 var slots: Array = []
@@ -49,6 +55,12 @@ func _paint() -> void:
 	var bottom := size.y - 5 * u  # (it was 18: low enough to clear the prompts and popups over it)
 	var width := slots.size() * (SLOT + GAP) * u - GAP * u
 	var x0 := (size.x - width) * 0.5
+	# A companion's frame keeps clear of the status bars; where the bar would
+	# run into it (many keys, a narrow screen), the bar moves right instead.
+	var pet_x := PET_LEFT * u
+	if not companion.is_empty():
+		x0 = clampf(maxf(x0, pet_x + (PET_W + PET_GAP) * u), x0, maxf(x0, size.x - width - 8 * u))
+		pet_x = maxf(pet_x, x0 - (PET_W + PET_GAP) * u)
 	var top := bottom - SLOT * u
 	for i in slots.size():
 		var s: Dictionary = slots[i]
@@ -77,8 +89,9 @@ func _paint() -> void:
 		if cd > 0.05:
 			var share := clampf(cd / total, 0.0, 1.0)
 			draw_rect(Rect2(rect.position.x, rect.position.y + rect.size.y * (1.0 - share), rect.size.x, rect.size.y * share), COOLING)
-			text("gamefont_small", "%d" % ceili(cd), Vector2(rect.get_center().x, rect.position.y + 22 * u), "Center", TEXT)
-		text("gamefont_tiny", str(s.get("key", "")), Vector2(rect.position.x + 4 * u, rect.end.y - 15 * u), "Left", ACCENT, 0.9)
+			text("gamefont_small", "%d" % ceili(cd), Vector2(rect.get_center().x,
+					rect.get_center().y - art.line_height("gamefont_small", u) * 0.5), "Center", TEXT)
+		text("gamefont_tiny", str(s.get("key", "")), Vector2(rect.position.x + 3 * u, rect.end.y - 13 * u), "Left", ACCENT, 0.8)
 		# An ally ability: whom the key would reach now, just over its slot.
 		var aim: Dictionary = s.get("aim", {})
 		if not aim.is_empty():
@@ -122,19 +135,23 @@ func _paint() -> void:
 		text("gamefont_small", "Performing", Vector2(size.x * 0.5, perform_y), "Center", ACCENT)
 	# A fielded companion, to the left.
 	if not companion.is_empty():
-		var box := Rect2(x0 - 190 * u, top, 176 * u, SLOT * u)
+		var box := Rect2(pet_x, top, PET_W * u, SLOT * u)
 		draw_rect(box, Color(0.06, 0.08, 0.12, 0.8))
 		frame(box, "border_popup")
 		var cooldown := float(companion.get("cooldown", 0.0))
+		var inner := box.size.x - 14 * u
 		if str(companion.get("name", "")) != "":
-			text("gamefont_tiny", str(companion["name"]), Vector2(box.position.x + 8 * u, box.position.y + 6 * u), "Left", TEXT)
+			text("gamefont_tiny", fit_text("gamefont_tiny", str(companion["name"]), inner, 0.9),
+					Vector2(box.position.x + 7 * u, box.position.y + 3 * u), "Left", TEXT, 0.9)
 			var hp := clampf(float(companion.get("health", 0.0)) / maxf(1.0, float(companion.get("max_health", 1.0))), 0.0, 1.0)
-			var bar := Rect2(box.position.x + 8 * u, box.position.y + 24 * u, box.size.x - 16 * u, 6 * u)
+			var bar := Rect2(box.position.x + 7 * u, box.position.y + 18 * u, inner, 5 * u)
 			draw_rect(bar, Color(0.2, 0.05, 0.05, 0.9))
 			draw_rect(Rect2(bar.position, Vector2(bar.size.x * hp, bar.size.y)), Color(0.35, 0.9, 0.4))
-			text("gamefont_tiny", str(companion.get("mode", "")), Vector2(box.position.x + 8 * u, box.position.y + 34 * u), "Left", DIM, 0.85)
+			text("gamefont_tiny", fit_text("gamefont_tiny", str(companion.get("mode", "")), inner, 0.75),
+					Vector2(box.position.x + 7 * u, box.position.y + 25 * u), "Left", DIM, 0.75)
 		elif cooldown > 0:
-			text("gamefont_tiny", "Companion recovering %ds" % ceili(cooldown), Vector2(box.position.x + 8 * u, box.position.y + 18 * u), "Left", DIM)
+			text("gamefont_tiny", fit_text("gamefont_tiny", "Companion recovering %ds" % ceili(cooldown), inner, 0.85),
+					Vector2(box.position.x + 7 * u, box.position.y + 13 * u), "Left", DIM, 0.85)
 	# A channel, in the middle: a progress bar filling left to right, the
 	# share done and the seconds left beside it.
 	if not channel.is_empty():

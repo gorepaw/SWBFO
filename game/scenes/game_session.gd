@@ -947,7 +947,7 @@ func _input(event: InputEvent) -> void:
 			and (event as InputEventKey).physical_keycode in [KEY_F, KEY_G] \
 			and _hub_ui != null and not _hub_ui.at_recruiter(_client).is_empty():
 		_client.queue(0 if (event as InputEventKey).physical_keycode == KEY_F else 1)
-	elif event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_F3 and not event.echo:
+	elif event is InputEventKey and event.pressed and (event as InputEventKey).physical_keycode == KEY_F12 and not event.echo:
 		_show_stats = not _show_stats
 	elif event.is_action_pressed("lock_target") and not event.is_echo() and not _client.get_match().is_empty():
 		_lock_pressed_at = _elapsed
@@ -967,11 +967,9 @@ func _input(event: InputEvent) -> void:
 		var steps := _zoom_steps()
 		_zoom_step = 0 if steps.is_empty() else (_zoom_step + 1) % (steps.size() + 1)
 		_zoom_weapon = _weapon
-	elif event.is_action_pressed("primary"):
-		_weapon = 0
-		_draw_weapon()
-	elif event.is_action_pressed("sidearm"):
-		_weapon = mini(1, _weapons.size() - 1)
+	elif event.is_action_pressed("swap_weapon") and not event.is_echo():
+		# Primary to sidearm and back (only a primary: it stays, drawn if stowed).
+		_weapon = 0 if _weapon != 0 else mini(1, _weapons.size() - 1)
 		_draw_weapon()
 	elif escape:
 		if _mouse_captured:

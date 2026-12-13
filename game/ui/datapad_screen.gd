@@ -24,7 +24,7 @@ extends "res://ui/bf2_screen.gd"
 
 signal request(action: int, id: String, target: int, position: Vector3, amount: int, item_id: int, text: String)
 signal closed
-# The player's choice for the ability bar: put `ability` on key `slot` (0..5),
+# The player's choice for the ability bar: put `ability` on key `slot` (0..9),
 # take it off the bar (slot -1), or (ability "") set the bar back to filling
 # itself. SpecialistUI keeps the layout.
 signal bar_edit(ability: String, slot: int)
@@ -47,6 +47,7 @@ const DISCARD_SAMPLE := 33
 
 const TABS := ["Kit", "Companions", "Lab", "Slicing", "Inspiration", "Structures"]
 const STRUCTURES_TAB := 5
+const BAR_KEYS := 10  # the ability bar's keys (SpecialistUI.ABILITY_KEYS)
 # net::StructureRequest's actions (the Structures tab asks the server itself).
 const STRUCTURE_INFO := 0
 const STRUCTURE_MINE := 1
@@ -65,7 +66,7 @@ var perks: Array = []      # the perks learned (ids), every profession's
 var nearby: Array = []     # players within 10 m (names), to ask a slice of
 var feedback := ""
 var key_names := {}        # action -> key label
-var bar_ids: Array = []    # the ability on each of the bar's six keys now ("" empty)
+var bar_ids: Array = []    # the ability on each of the bar's ten keys now ("" empty)
 
 var _tab := 0
 var _scroll := 0
@@ -205,15 +206,17 @@ func _paint_kit(body: Rect2) -> void:
 		text("gamefont_small", "%s%s" % ["[%s] " % key if key != "" else "", str(a.get("name", entry["id"]))],
 				Vector2(rect.position.x + 8 * u, y + 3 * u), "Left", ACCENT)
 		# Which of the bar's keys it's on: a button each (the one it's on takes it off).
-		var bx := rect.end.x - 8 * u - 6 * 30 * u
+		var bx := rect.end.x - 8 * u - BAR_KEYS * 26 * u
 		text("gamefont_tiny", "Bar", Vector2(bx - 8 * u, y + 24 * u), "Right", DIM, 0.9)
-		for n in 6:
-			button(Rect2(bx + n * 30 * u, y + 20 * u, 27 * u, 21 * u),
-					str(key_names.get("ability_%d" % (n + 1), str(n + 3))), "bar:%s:%d" % [ability, n], on_key == n)
+		for n in BAR_KEYS:
+			button(Rect2(bx + n * 26 * u, y + 20 * u, 24 * u, 21 * u),
+					str(key_names.get("ability_%d" % (n + 1), str((n + 1) % 10))), "bar:%s:%d" % [ability, n], on_key == n)
 		text("gamefont_tiny", "%s %d  ·  %ds cooldown%s" % [str(a.get("profession", "")).capitalize(), int(a.get("level", 1)),
 				int(a.get("cooldown", 0)), "" if str(a.get("where", "both")) == "both" else "  ·  " + str(a.get("where")) + " only"],
 				Vector2(rect.end.x - 8 * u, y + 5 * u), "Right", DIM, 0.9)
-		text("gamefont_tiny", str(a.get("description", "")), Vector2(rect.position.x + 8 * u, y + 24 * u), "Left", TEXT, 0.9)
+		# (Cut short of the key buttons.)
+		var description := fit_text("gamefont_tiny", str(a.get("description", "")), bx - rect.position.x - 44 * u, 0.9)
+		text("gamefont_tiny", description, Vector2(rect.position.x + 8 * u, y + 24 * u), "Left", TEXT, 0.9)
 		y += 48 * u
 	var kit_top := body.position.y + 30 * u
 	scrollbar(Rect2(body.end.x + 5 * u, kit_top, 8 * u, ROWS * 48 * u - 4 * u), "_scroll", ROWS, kit.size())

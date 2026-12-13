@@ -7,6 +7,14 @@
 extends RefCounted
 
 const PATH := "user://settings.cfg"
+# The default keys' layout. A file saved under an older one has the actions
+# REBOUND (the defaults that moved) set to today's defaults when loaded.
+# 2: the bar's ten keys on 1..0, F swaps primary/sidearm, Block on Alt,
+# loadouts on F1..F5, loot rolls on F6..F8.
+const CONTROLS_VERSION := 2
+const REBOUND := ["block", "loadout_1", "loadout_2", "loadout_3", "loadout_4", "loadout_5",
+		"ability_1", "ability_2", "ability_3", "ability_4", "ability_5", "ability_6",
+		"roll_need", "roll_greed", "roll_pass"]
 const Lighting = preload("res://rendering/lighting.gd")
 
 # Actions in the order the options screen lists them: name, label, default
@@ -21,11 +29,10 @@ const ACTIONS := [
 	["crouch", "Crouch / Roll", KEY_C],
 	["zoom", "Zoom", KEY_Z],
 	["fire", "Fire", "mouse:1"],
-	["block", "Block / Parry (Melee)", KEY_F],
+	["block", "Block / Parry (Melee)", KEY_ALT],
 	["grenade", "Use Tactical", "mouse:2"],
 	["reload", "Reload", KEY_R],
-	["primary", "Primary Weapon", KEY_1],
-	["sidearm", "Sidearm", KEY_2],
+	["swap_weapon", "Swap Primary / Sidearm", KEY_F],
 	["stow_weapon", "Stow / Draw Weapon", KEY_B],
 	["toggle_view", "First / Third Person", KEY_V],
 	# Battlefront's: tapped, lock the enemy ship ahead (or the next); held, clear it.
@@ -41,27 +48,31 @@ const ACTIONS := [
 	# (The scanner's in hand instead of a weapon: nothing to reload.)
 	["scanner_pin", "Multi-Scanner: Pin Resource", KEY_R],
 	["summon_mount", "Mount / Speeder", KEY_H],
-	["loadout_1", "Loadout 1", KEY_F5],
-	["loadout_2", "Loadout 2", KEY_F6],
-	["loadout_3", "Loadout 3", KEY_F7],
-	["loadout_4", "Loadout 4", KEY_F8],
-	["loadout_5", "Loadout 5", KEY_F9],
+	["loadout_1", "Loadout 1", KEY_F1],
+	["loadout_2", "Loadout 2", KEY_F2],
+	["loadout_3", "Loadout 3", KEY_F3],
+	["loadout_4", "Loadout 4", KEY_F4],
+	["loadout_5", "Loadout 5", KEY_F5],
 	# Stage 12: the specialist kit, the datapad and companions.
-	["ability_1", "Ability 1", KEY_3],
-	["ability_2", "Ability 2", KEY_4],
-	["ability_3", "Ability 3", KEY_5],
-	["ability_4", "Ability 4", KEY_6],
-	["ability_5", "Ability 5", KEY_7],
-	["ability_6", "Ability 6", KEY_8],
+	["ability_1", "Ability 1", KEY_1],
+	["ability_2", "Ability 2", KEY_2],
+	["ability_3", "Ability 3", KEY_3],
+	["ability_4", "Ability 4", KEY_4],
+	["ability_5", "Ability 5", KEY_5],
+	["ability_6", "Ability 6", KEY_6],
+	["ability_7", "Ability 7", KEY_7],
+	["ability_8", "Ability 8", KEY_8],
+	["ability_9", "Ability 9", KEY_9],
+	["ability_10", "Ability 10", KEY_0],
 	["datapad", "Datapad", KEY_P],
 	["companion_command", "Companion: Attack / Guard / Follow", KEY_T],
 	["companion_summon", "Companion: Field / Store", KEY_Y],
 	["beacon_spawn", "Spawn at Squad Beacon", KEY_N],
 	["cancel_action", "Cancel Action (Performance, Taming...)", KEY_J],
 	# Groups: the oldest loot roll waiting on you, else a group invite.
-	["roll_need", "Loot Roll: Need / Accept Invite", KEY_9],
-	["roll_greed", "Loot Roll: Greed", KEY_0],
-	["roll_pass", "Loot Roll: Pass / Decline Invite", KEY_MINUS],
+	["roll_need", "Loot Roll: Need / Accept Invite", KEY_F6],
+	["roll_greed", "Loot Roll: Greed", KEY_F7],
+	["roll_pass", "Loot Roll: Pass / Decline Invite", KEY_F8],
 ]
 
 var bindings := {}           # action -> physical keycode (int) or "mouse:<button>"
@@ -86,7 +97,7 @@ var music_volume := 0.65
 var voice_volume := 1.0
 var server_address := ""     # the last server joined ("host:port"); empty: none yet
 # The specialist ability bar (SpecialistUI.resolve_bar): what the player put on
-# each of its six keys ("" leaves a key to fill itself, "-" leaves it empty),
+# each of its ten keys ("" leaves a key to fill itself, "-" leaves it empty),
 # and the abilities they took off it, which stay off the keys left to fill.
 var bar_layout := []
 var bar_off := []
@@ -115,8 +126,10 @@ func load_file() -> void:
 		music_volume = clampf(float(file.get_value("audio", "music", music_volume)), 0.0, 1.0)
 		voice_volume = clampf(float(file.get_value("audio", "voice", voice_volume)), 0.0, 1.0)
 		server_address = str(file.get_value("network", "server", server_address))
+		var older := int(file.get_value("controls_options", "version", 1)) < CONTROLS_VERSION
 		for action: Array in ACTIONS:
-			bindings[action[0]] = file.get_value("controls", action[0], bindings[action[0]])
+			if not (older and REBOUND.has(action[0])):
+				bindings[action[0]] = file.get_value("controls", action[0], bindings[action[0]])
 		var layout: Variant = file.get_value("bar", "layout", bar_layout)
 		var off: Variant = file.get_value("bar", "off", bar_off)
 		bar_layout = (layout as Array).duplicate() if layout is Array else []
@@ -130,6 +143,7 @@ func save_file() -> void:
 	file.set_value("mouse", "invert", invert_mouse)
 	file.set_value("controls_options", "auto_target", auto_target)
 	file.set_value("controls_options", "aim_assist", aim_assist)
+	file.set_value("controls_options", "version", CONTROLS_VERSION)
 	file.set_value("view", "field_of_view", field_of_view)
 	file.set_value("view", "first_person", first_person)
 	file.set_value("display", "fullscreen", fullscreen)

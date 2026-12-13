@@ -2,7 +2,7 @@
 # ability bar (HUD), the datapad (P), the bazaar (E at a bazaar terminal) and
 # the field effects in the world, and turns keys into requests:
 #
-#   ability_1..6   use the active loadout's abilities, aimed with the crosshair
+#   ability_1..10  use the active loadout's abilities, aimed with the crosshair
 #                  (an ally, an enemy, a creature, or the ground it points at)
 #   companion_command  one-key context ping: on an enemy, attack; on the
 #                  ground, guard there; twice quickly, follow / recall
@@ -28,7 +28,7 @@ const DISMISS := 2
 const COMMAND := 3
 const CANCEL_ACTION := 26
 const MODE_NAMES := ["Following", "Attacking", "Guarding"]
-const ABILITY_KEYS := 6
+const ABILITY_KEYS := 10
 const DOUBLE_TAP := 0.35
 const TOUCH_RANGE := 3.0  # an ability with no Range reaches this far (server_specialists.cpp's touch_range)
 # How far an ally ability looks along the crosshair for an ally (_aim's reach:
@@ -103,12 +103,12 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Re
 	layer.add_child(_bazaar)
 
 
-# Which ability is on each of the bar's six keys. `layout` is the player's
+# Which ability is on each of the bar's ten keys. `layout` is the player's
 # choice per key: an ability's id, "" (the key fills itself) or "-" (left
 # empty). A key whose ability isn't in the kit (another loadout's) fills
 # itself too. The keys that fill themselves take the kit's abilities that are
 # neither placed nor in `off` (taken off the bar), in the kit's order. Returns
-# six ids, "" for an empty key.
+# ten ids, "" for an empty key.
 static func resolve_bar(layout: Array, kit_ids: Array, off: Array) -> Array:
 	var bar := []
 	var placed := {}
@@ -133,7 +133,7 @@ static func resolve_bar(layout: Array, kit_ids: Array, off: Array) -> Array:
 	return bar
 
 
-# The layout after the player puts `ability` on key `slot` (0..5), or takes it
+# The layout after the player puts `ability` on key `slot` (0..9), or takes it
 # off the bar (slot -1), or (ability "") sets the whole bar back to filling
 # itself. Returns {"layout": [...], "off": [...]}.
 static func edit_bar(layout: Array, off: Array, kit_ids: Array, ability: String, slot: int) -> Dictionary:
@@ -164,7 +164,7 @@ func _kit_ids() -> Array:
 	return ids
 
 
-# The six keys' abilities now (resolve_bar with the player's layout).
+# The ten keys' abilities now (resolve_bar with the player's layout).
 func bar_ids() -> Array:
 	var layout: Array = _settings.bar_layout if _settings != null and "bar_layout" in _settings else []
 	var off: Array = _settings.bar_off if _settings != null and "bar_off" in _settings else []
@@ -270,7 +270,7 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 		_field.update(client.get_field() if spawned else {}, _positions(client), client.get_entity_id(), delta)
 	if _bar == null:
 		return
-	# The bar: the player's six keys (empty ones drawn as empty slots, up to
+	# The bar: the player's ten keys (empty ones drawn as empty slots, up to
 	# the last one in use), with their keys and cooldowns.
 	var slots: Array = []
 	var chosen := bar_ids()

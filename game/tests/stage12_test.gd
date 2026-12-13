@@ -105,13 +105,13 @@ func _initialize() -> void:
 		assert(AbilityIcons.texture(id) != null, "no icon for %s" % id)
 	print("ability icons: OK (%s)" % ("Galaxies'" if swg_icons else "drawn: no atlases"))
 	var bar := AbilityBar.new(art)
-	bar.slots = [{"key": "3", "id": "doc_heal_dart", "name": "Healing Dart", "cooldown": 2.5, "total": 6.0,
+	bar.slots = [{"key": "1", "id": "doc_heal_dart", "name": "Healing Dart", "cooldown": 2.5, "total": 6.0,
 			"aim": {"label": "Vessa Tarn", "tone": "ally"}},
-			{"key": "4", "id": "doc_field_dressing", "name": "Field Dressing", "cooldown": 0.0, "total": 12.0,
+			{"key": "2", "id": "doc_field_dressing", "name": "Field Dressing", "cooldown": 0.0, "total": 12.0,
 			"aim": {"label": "Too far", "tone": "far"}},
-			{"key": "5", "id": "doc_cleanse", "name": "Bio Cleanse", "cooldown": 0.0, "total": 15.0,
+			{"key": "3", "id": "doc_cleanse", "name": "Bio Cleanse", "cooldown": 0.0, "total": 15.0,
 			"aim": {"label": "You", "tone": "self"}},
-			{"key": "6", "name": "Tame", "cooldown": 0.0, "total": 10.0}]
+			{"key": "4", "name": "Tame", "cooldown": 0.0, "total": 10.0}]
 	bar.ally_mark = {"at": Vector2(400, 300), "name": "Vessa Tarn", "health": 0.4, "down": false}
 	bar.effects = [{"name": "Inspired", "remaining": 12.0, "debuff": false}]
 	bar.companion = {"name": "Biter", "health": 120.0, "max_health": 300.0, "mode": "Following"}
@@ -189,29 +189,30 @@ func _initialize() -> void:
 # The ability bar's layout rules: keys fill themselves in the kit's order until
 # the player chooses, and their choices hold across edits and loadouts.
 func _check_bar_layout() -> void:
-	var kit := ["bh_a", "bh_b", "bh_c", "bh_d", "bh_e", "ent_perform", "ch_tame", "ch_mend"]
+	var kit := ["bh_a", "bh_b", "bh_c", "bh_d", "bh_e", "ent_perform", "dr_a", "dr_b", "dr_c", "dr_d", "ch_tame", "ch_mend"]
+	var first_ten := kit.slice(0, 10)
 	var ui: GDScript = SpecialistUI
-	# By default: the first six.
-	assert(ui.resolve_bar([], kit, []) == ["bh_a", "bh_b", "bh_c", "bh_d", "bh_e", "ent_perform"])
+	# By default: the first ten.
+	assert(ui.resolve_bar([], kit, []) == first_ten)
 	# A short kit leaves the rest empty.
-	assert(ui.resolve_bar([], ["bh_a", "bh_b"], []) == ["bh_a", "bh_b", "", "", "", ""])
+	assert(ui.resolve_bar([], ["bh_a", "bh_b"], []) == ["bh_a", "bh_b", "", "", "", "", "", "", "", ""])
 	# Tame onto the first key: the bar keeps everything else where it was.
 	var edited: Dictionary = ui.edit_bar([], [], kit, "ch_tame", 0)
-	assert(ui.resolve_bar(edited["layout"], kit, edited["off"]) == ["ch_tame", "bh_b", "bh_c", "bh_d", "bh_e", "ent_perform"])
+	assert(ui.resolve_bar(edited["layout"], kit, edited["off"]) == ["ch_tame"] + first_ten.slice(1))
 	# bh_a, bumped off the bar by it, takes no empty key while the bar is full of others.
 	var bumped: Array = ui.resolve_bar(edited["layout"], kit, edited["off"])
 	assert(not bumped.has("bh_a"))
 	# Taking an ability off leaves its key to the next one, and it stays off.
 	var off: Dictionary = ui.edit_bar([], [], kit, "bh_b", -1)
 	var after: Array = ui.resolve_bar(off["layout"], kit, off["off"])
-	assert(not after.has("bh_b") and after.has("ent_perform") and after.size() == 6, str(after))
+	assert(not after.has("bh_b") and after.has("dr_d") and after.size() == 10, str(after))
 	# Moving one to another key swaps nothing else: it leaves its old key empty.
-	var moved: Dictionary = ui.edit_bar([], [], kit, "bh_a", 5)
+	var moved: Dictionary = ui.edit_bar([], [], kit, "bh_a", 9)
 	var moved_bar: Array = ui.resolve_bar(moved["layout"], kit, moved["off"])
-	assert(moved_bar[5] == "bh_a" and moved_bar.count("bh_a") == 1, str(moved_bar))
+	assert(moved_bar[9] == "bh_a" and moved_bar.count("bh_a") == 1, str(moved_bar))
 	# A layout from another kit: keys whose ability isn't here fill themselves.
 	var other: Array = ui.resolve_bar(["zz_gone", "ch_tame"], ["bh_a", "ch_tame"], [])
-	assert(other == ["bh_a", "ch_tame", "", "", "", ""], str(other))
+	assert(other == ["bh_a", "ch_tame", "", "", "", "", "", "", "", ""], str(other))
 	# Resetting clears the choices.
 	var reset: Dictionary = ui.edit_bar(edited["layout"], edited["off"], kit, "", -1)
 	assert(reset["layout"].is_empty() and reset["off"].is_empty())
