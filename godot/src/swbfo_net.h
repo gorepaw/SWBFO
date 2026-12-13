@@ -361,10 +361,13 @@ public:
     // Groups (core/include/swbfo/core/groups.h, GroupSync): {leader ("" in
     // none), members: [{name, where, entity, leader}], invite_from, rolls:
     // [{id, def_id, grade, mark, seconds_left (counting down), choice
-    // ("" yet, "need", "greed", "pass"), from}]}. Answering an invite
-    // (accept), leaving, and rolling on a piece of loot ("need", "greed", "pass").
+    // ("" yet, "need", "greed", "pass"), from}], trip_from, trip (a trip
+    // offered: who's going where, docs/DUNGEONS.md E1; "" none)}. Answering
+    // an invite (accept) or a trip, leaving, and rolling on a piece of loot
+    // ("need", "greed", "pass").
     godot::Dictionary get_group() const;
     void group_answer(bool accept);
+    void trip_answer(bool accept);
     void group_leave();
     void loot_roll(int64_t roll_id, const godot::String& choice);
     // Stage 12: the specialist and companion professions. `action` is a

@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 125;
+inline constexpr uint16_t protocol_version = 126;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1692,6 +1692,11 @@ struct GroupSync {
     std::vector<GroupMember> members;
     std::string invite_from;          // who asks you to join them ("" none)
     std::vector<LootRollState> rolls;
+    // A trip offered (docs/DUNGEONS.md, E1): who's going (trip_from) and
+    // where (an instance's name, "Corellian Corvette"); "" none. Answered
+    // with GroupRequest::trip_accept or trip_decline.
+    std::string trip_from;
+    std::string trip;
 
     friend bool operator==(const GroupSync&, const GroupSync&) = default;
 };
@@ -1699,9 +1704,10 @@ struct GroupAck {
     uint32_t revision = 0;
 };
 
-// Client -> server: answer an invite, leave your group, or roll on loot.
+// Client -> server: answer an invite, leave your group, roll on loot, or
+// answer a trip offer.
 struct GroupRequest {
-    enum Action : uint8_t { accept = 0, decline = 1, leave = 2, roll = 3 };
+    enum Action : uint8_t { accept = 0, decline = 1, leave = 2, roll = 3, trip_accept = 4, trip_decline = 5 };
     enum Choice : uint8_t { none = 0, need = 1, greed = 2, pass = 3 };
     Action action = accept;
     uint32_t roll_id = 0;  // a roll's (LootRollState::id)

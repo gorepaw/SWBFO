@@ -2920,7 +2920,8 @@ func _add_building(path: String, galaxies_position: Vector3, yaw_degrees: float)
 
 
 func _add_terrain(bake: String, meta: Dictionary, use_terrain3d: bool) -> void:
-	if meta.get("hidden", false):
+	# (A void, Galaxies' dungeon1 where the Corvettes are: no ground drawn.)
+	if meta.get("hidden", false) or meta.get("void", false):
 		return
 	if use_terrain3d and Terrain3DBake.available():
 		var terrain: Node3D = Terrain3DBake.create(_world, bake, meta)
@@ -3112,6 +3113,29 @@ func _build_world(bake: String) -> bool:
 		Bf2Map.add_water(_world, bake, meta as Dictionary, sun)
 		Bf2Map.add_fog_cloud(_world, bake, meta as Dictionary)
 		Lighting.setup_bf2(environment, sun)
+	elif bool((meta as Dictionary).get("void", false)):
+		# A void (docs/DUNGEONS.md, D3: the Corvette's): deep space round the
+		# ship, its stars and a far sun; no ground, haze, clock or weather.
+		var sky_mat := ShaderMaterial.new()
+		sky_mat.shader = TATOOINE_SKY
+		sky_mat.set_shader_parameter("daylight", 0.0)
+		sky_mat.set_shader_parameter("stars", 1.0)
+		sky_mat.set_shader_parameter("ground_color", Color(0.004, 0.005, 0.01))
+		sky_mat.set_shader_parameter("night_zenith", Color(0.003, 0.004, 0.01))
+		sky_mat.set_shader_parameter("night_horizon", Color(0.008, 0.01, 0.02))
+		sky_mat.set_shader_parameter("sun_b_color", Color(0, 0, 0))
+		var sky := Sky.new()
+		sky.sky_material = sky_mat
+		environment.sky = sky
+		environment.background_mode = Environment.BG_SKY
+		environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		environment.ambient_light_color = Color(0.32, 0.34, 0.4)
+		environment.fog_enabled = false
+		environment.fog_density = 0.0
+		sun.rotation_degrees = Vector3(-30, -60, 0)
+		sun.light_color = Color(0.95, 0.97, 1.0)
+		sun.light_energy = 1.1
+		Lighting.setup_menu(environment, sun)
 	else:
 		var sky_mat := ShaderMaterial.new()
 		sky_mat.shader = TATOOINE_SKY

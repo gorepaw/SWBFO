@@ -54,6 +54,22 @@ std::string GameServer::group_where() const {
     return config_.battlefield ? "a battle" : "here";
 }
 
+std::optional<uint32_t> GameServer::entity_named(const std::string& name) const {
+    for (const Client& c : clients_) {
+        if (c.name == name) return c.entity;
+    }
+    return std::nullopt;
+}
+
+void GameServer::offer_trip(uint32_t entity, uint32_t trip, const std::string& from, const std::string& where,
+                            double seconds) {
+    Client* client = find(entity);
+    if (client == nullptr || client->bot) return;
+    client->trip = Client::TripOffer{trip, from, where, now_ + seconds};
+    client->group_seen_rev = ~uint64_t(0);  // rebuilt now, not in a second
+    notify(entity, std::format("{} is going to the {}: come along? (the group window)", from, where));
+}
+
 GameServer::Client* GameServer::find_named(const std::string& name) {
     const auto it = std::find_if(clients_.begin(), clients_.end(), [&](const Client& c) { return c.name == name; });
     return it == clients_.end() ? nullptr : &*it;
@@ -205,11 +221,23 @@ void GameServer::group_command(Client& client, const ChatCommand& command, uint3
 
 void GameServer::handle_group_request(Client& client, const net::GroupRequest& request) {
     using K = ChatCommand::Kind;
-    if (!client.group_present) return;
+    const bool answers_trip = request.action == net::GroupRequest::trip_accept ||
+                      request.action == net::GroupRequest::trip_decline;
+    if (!client.group_present && !answers_trip) return;
     switch (request.action) {
     case net::GroupRequest::accept: group_command(client, {.kind = K::join}, 0); return;
     case net::GroupRequest::decline: group_command(client, {.kind = K::decline}, 0); return;
     case net::GroupRequest::leave: group_command(client, {.kind = K::leave}, 0); return;
+    case net::GroupRequest::trip_accept:
+    case net::GroupRequest::trip_decline: {
+        // A trip offer answered (E1), while it stands.
+        if (!client.trip || client.trip->until <= now_) return;
+        const uint32_t trip = client.trip->id;
+        client.trip.reset();
+        client.group_seen_rev = ~uint64_t(0);
+        if (on_trip_answer) on_trip_answer(client.entity, trip, request.action == net::GroupRequest::trip_accept);
+        return;
+    }
     case net::GroupRequest::roll: {
         if (request.choice == net::GroupRequest::none) return;
         for (LootRoll& roll : loot_rolls_) {
@@ -400,6 +428,12 @@ void GameServer::refresh_group_sync(Client& client) {
         }
     }
     built.invite_from = groups_->invite_for(client.name, now_);
+    if (client.trip && client.trip->until > now_) {
+        built.trip_from = client.trip->from;
+        built.trip = client.trip->where;
+    } else {
+        client.trip.reset();
+    }
     for (const LootRoll& r : loot_rolls_) {
         for (const auto& [name, choice] : r.choices) {
             if (name != client.name) continue;

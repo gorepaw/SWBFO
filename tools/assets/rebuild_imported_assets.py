@@ -84,6 +84,12 @@ EFFECT_MAPS = ["kas2", "mus1", "tan1", "kam1", "cor1", "dea1", "nab2", "dag1", "
                "spa1", "spa3", "spa6", "spa7", "spa8", "spa9"]
 # Planet bakes: 4,097 x 4,097 samples 4 m apart around the origin (16 x 16 km).
 PLANET_SAMPLES, PLANET_SPACING = 4097, 4
+# Instances' void worlds (swgtool bake-terrain --void, docs/DUNGEONS.md E1):
+# each one's center (Galaxies x z), samples and spacing, over what stands in
+# it (dungeon1's 48 Corvettes, x 600..2700, z 600..3600), and the floor far
+# below them that nobody sees.
+VOID_BAKES = {"dungeon1": (1650, 2100, 257, 16)}
+VOID_FLOOR = -1000
 # Planets whose bake carves lake beds under the snapshot's lake villages
 # (swgtool bake-terrain --lake-beds): Endor's Gondula villages stand in lakes
 # the approximate fractal noise leaves out.
@@ -406,6 +412,45 @@ def plan(bf2, swg, scratch):
         # city: nothing grows in its buildings.
         steps.append(Step("planets", "flora " + slug, [tool("swgtool"), "export-flora", swg, prefix, "--trn",
                                                        "terrain/%s.trn" % slug]))
+    # Instances' own worlds (docs/DUNGEONS.md, E1): a bake no planet has (a
+    # void: Galaxies' dungeon1, where the Corvettes are) and its places, one
+    # area per instance hub (its [hub] Center and Radius).
+    instances, cur = [], None
+    for ln in open(os.path.join("game", "hubs", "galaxy.ini"), encoding="utf-8"):
+        s = ln.strip()
+        if s.startswith("["):
+            cur = {} if s == "[instance]" else None
+            if cur is not None:
+                instances.append(cur)
+        elif cur is not None and "=" in s and not s.startswith(";"):
+            k, v = s.split("=", 1)
+            cur.setdefault(k.strip(), v.strip())
+    planet_slugs = {p["Bake"].rsplit("/", 1)[-1] for p in planets}
+    by_bake = {}
+    for i in instances:
+        slug = i["Bake"].rsplit("/", 1)[-1]
+        if slug not in planet_slugs:
+            by_bake.setdefault(slug, []).append(i)
+    for slug, group in sorted(by_bake.items()):
+        cx, cz, samples, spacing = VOID_BAKES[slug]
+        prefix = os.path.join(OUT, "terrain", slug)
+        steps.append(Step("planets", "bake " + slug, [tool("swgtool"), "bake-terrain", swg, prefix, "--trn",
+                                                       "terrain/%s.trn" % slug, "--center", str(cx), str(cz),
+                                                       "--samples", str(samples), "--spacing", str(spacing),
+                                                       "--void", str(VOID_FLOOR)]))
+        city = [tool("swgtool"), "export-city", swg, prefix, "--snapshot", "snapshot/%s.ws" % slug]
+        hubs = []
+        for i in group:
+            hub = os.path.join("game", "hubs", i["Hub"])
+            if hub in hubs:
+                continue
+            hv = first_section(hub, "hub")
+            c = hv["Center"].split()
+            city += ["--area", hv["Name"], c[0], c[1], hv["Radius"]]
+            hubs.append(hub)
+        for h in hubs:
+            city += ["--hub", h]
+        steps.append(Step("planets", "city " + slug, city))
     steps.append(Step("check", "check", expand="check"))
     return steps
 

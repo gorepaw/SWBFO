@@ -205,7 +205,12 @@ HubConfig load_hub(const std::filesystem::path& path) {
         battlefield.path = battlefield_path;
         hub.battlefields.push_back(std::move(battlefield));
     }
-    if (hub.battlefields.empty()) {
+    {
+        // An instance's hub (E1) needs no battles: nobody queues from it.
+        const std::string instance = main->get("Instance").value_or("no");
+        hub.instance = same_name(instance, "yes") || same_name(instance, "true") || instance == "1";
+    }
+    if (hub.battlefields.empty() && !hub.instance) {
         throw std::runtime_error(where + ": no Battlefield");
     }
     // Sides = Rebellion, Empire [, Republic, Separatists]; by default the first battlefield's teams.
@@ -220,8 +225,10 @@ HubConfig load_hub(const std::filesystem::path& path) {
         if (hub.sides.size() != 2 && hub.sides.size() != 4) {
             throw std::runtime_error(where + ": Sides needs 2 or 4 comma-separated names");
         }
-    } else {
+    } else if (!hub.battlefields.empty()) {
         hub.sides = {hub.battlefields[0].field.teams[0].name, hub.battlefields[0].field.teams[1].name};
+    } else {
+        hub.sides = {"Rebellion", "Empire"};
     }
     for (HubBattlefield& battlefield : hub.battlefields) {
         if (hub.sides.size() == 2) {
@@ -619,12 +626,13 @@ HubConfig load_hub(const std::filesystem::path& path) {
             gate.forge = std::move(forge);
             gate.reach = std::max(2.0, s.number("Reach", 40.0));
             hub.gates.push_back(std::move(gate));
-        } else if (s.name == "switch" || s.name == "container") {
-            // A switch or a container (D2): a panel alone, kept in hub.gates
-            // as a forge is.
+        } else if (s.name == "switch" || s.name == "container" || s.name == "exit") {
+            // A switch, a container (D2) or an exit (E1): a panel alone, kept
+            // in hub.gates as a forge is.
             const bool is_switch = s.name == "switch";
+            const bool is_exit = s.name == "exit";
             MapGate gate;
-            gate.name = s.get("Name").value_or(is_switch ? "Switch" : "Container");
+            gate.name = s.get("Name").value_or(is_switch ? "Switch" : is_exit ? "Exit" : "Container");
             std::istringstream panel(s.get("Panel").value_or(s.get("Position").value_or("")));
             double x = 0, z = 0, y = std::numeric_limits<double>::quiet_NaN();
             if (!(panel >> x >> z)) {
@@ -644,7 +652,9 @@ HubConfig load_hub(const std::filesystem::path& path) {
                     if (!item.empty()) gate.needs.push_back(item);
                 }
             }
-            if (is_switch) {
+            if (is_exit) {
+                gate.exit = true;
+            } else if (is_switch) {
                 std::istringstream clears(s.get("Clears").value_or(""));
                 if (!(clears >> gate.clears_minutes) || gate.clears_minutes <= 0 ||
                     !std::getline(clears >> std::ws, gate.clears_zone) || gate.clears_zone.empty()) {
@@ -664,7 +674,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
             hub.gates.push_back(std::move(gate));
         }
     }
-    if (hub.recruiters.empty()) {
+    if (hub.recruiters.empty() && !hub.instance) {
         throw std::runtime_error(where + ": no [recruiter] sections");
     }
     // The hub's own town, first: its center (else where players start), its
@@ -1145,6 +1155,10 @@ double yaw_to(Vec3 d) {
 
 void Hub::add_people() {
     if (config_.people.empty() && config_.crowds.empty() && !config_.spawns) {
+        // Nobody here, but quests' steps may still be (an instance's escape).
+        if (!config_.quests.quests().empty() || !config_.mission_terminals.empty()) {
+            server_.set_quests(&config_.quests, {}, config_.mission_terminals);
+        }
         return;
     }
     server_.set_looks(config_.looks);

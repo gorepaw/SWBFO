@@ -1716,6 +1716,12 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             joined.inventory_rev = 1;
             joined.quests = store_->list_quests(joined.character);
             for (QuestProgress& quest : joined.quests) quest.deadline = 0;  // the clock starts over
+            // Left an instance without escaping (E1): its steps again, from
+            // the one that sent them (but not the instance's own, here).
+            if (quest_book_ != nullptr &&
+                quest_book_->rewind_instances(joined.quests, config_.instance ? config_.instance->id : std::string())) {
+                save_journal(joined);
+            }
             joined.quest_rev = 1;
             joined.professions = store_->list_professions(joined.character);
             joined.profession_rev = 1;
@@ -1803,6 +1809,12 @@ void GameServer::save(std::span<const Client> clients) {
         records.push_back({client.character, client.name, client.state.position, client.state.yaw,
                            species_def(client.species).id, client.gender == Gender::female ? "female" : "male",
                            client.location, client.appearance});
+        if (config_.instance) {
+            // An instance's players are saved at its exit (E1): where they'd
+            // be if it went (its height unknown here: the ground there).
+            records.back().location = config_.instance->exit_planet;
+            records.back().position = config_.instance->exit;
+        }
     }
     try {
         store_->save(records);

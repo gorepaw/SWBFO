@@ -774,6 +774,8 @@ godot::Dictionary SwbfoClient::get_group() const {
     }
     out["members"] = members;
     out["invite_from"] = godot::String::utf8(g.invite_from.c_str());
+    out["trip_from"] = godot::String::utf8(g.trip_from.c_str());
+    out["trip"] = godot::String::utf8(g.trip.c_str());
     godot::Array rolls;
     for (const core::net::LootRollState& r : g.rolls) {
         static constexpr const char* choices[] = {"", "need", "greed", "pass"};
@@ -794,6 +796,12 @@ godot::Dictionary SwbfoClient::get_group() const {
 void SwbfoClient::group_answer(bool accept) {
     if (client()) {
         client()->group_request(accept ? core::net::GroupRequest::accept : core::net::GroupRequest::decline);
+    }
+}
+
+void SwbfoClient::trip_answer(bool accept) {
+    if (client()) {
+        client()->group_request(accept ? core::net::GroupRequest::trip_accept : core::net::GroupRequest::trip_decline);
     }
 }
 
@@ -3486,6 +3494,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_sabacc"), &SwbfoClient::get_sabacc);
     ClassDB::bind_method(D_METHOD("get_group"), &SwbfoClient::get_group);
     ClassDB::bind_method(D_METHOD("group_answer", "accept"), &SwbfoClient::group_answer);
+    ClassDB::bind_method(D_METHOD("trip_answer", "accept"), &SwbfoClient::trip_answer);
     ClassDB::bind_method(D_METHOD("group_leave"), &SwbfoClient::group_leave);
     ClassDB::bind_method(D_METHOD("loot_roll", "roll_id", "choice"), &SwbfoClient::loot_roll);
     ClassDB::bind_method(D_METHOD("specialist", "action", "id", "target", "position", "amount", "item_id", "text"),

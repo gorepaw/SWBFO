@@ -1,9 +1,11 @@
 // Stage 13: planets, each a hub on a world server of its own, and starships
-// between their starports.
+// between their starports; instances (docs/DUNGEONS.md, E1).
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 
 #include "swbfo/core/client.h"
 #include "swbfo/core/galaxy.h"
@@ -197,12 +199,236 @@ void test_port_range() {
     CHECK(free_port != 0);
 }
 
+// Instances (docs/DUNGEONS.md, E1): a quest step sends a player to a ship of
+// their own, and their group mate by them is asked along; its exit takes the
+// player home past the quest's escape; its time running out sends everyone
+// home, their quest back to the step that sent them.
+void test_instances() {
+    const auto root = repo_root();
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_instance_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "fields");
+    std::filesystem::create_directories(dir / "loadouts");
+    std::filesystem::create_directories(dir / "items");
+    std::ofstream(dir / "items" / "rifle.ini") << "[weapon]\nName = rifle\n";
+    std::ofstream(dir / "loadouts" / "trooper.ini") << "[loadout]\nPrimary = rifle\n";
+    std::ofstream(dir / "fields" / "dunes.ini") << "[battlefield]\nName = Dunes\n"
+                                                   "[team]\nName = Empire\nLoadout = ../loadouts/trooper.ini\n"
+                                                   "[team]\nName = Rebellion\nLoadout = ../loadouts/trooper.ini\n"
+                                                   "[post]\nPosition = 0 0\nOwner = Empire\n"
+                                                   "[post]\nPosition = 50 0\nOwner = Rebellion\n";
+    write_bake(dir / "home", 0);
+    write_bake(dir / "ship", 5);
+    // Each run: the shuttle (sends them in), the escape pod, then home. The
+    // second's middle step is never done (time runs out first).
+    std::ofstream(dir / "quests.ini") << "[quest]\nId = run_one\nTitle = Run One\nGiver = Nobody\n"
+                                         "[step]\nKind = go_to\nText = Board\nPosition = 20 0\nRadius = 5\nInstance = ship\n"
+                                         "[step]\nKind = event\nText = Escape\nTarget = escape\nDetail = ship\n"
+                                         "[step]\nKind = go_to\nText = Report\nPosition = 150 150\nRadius = 5\n"
+                                         "[quest]\nId = run_two\nTitle = Run Two\nGiver = Nobody\n"
+                                         "[step]\nKind = go_to\nText = Board\nPosition = 100 0\nRadius = 5\nInstance = ship\n"
+                                         "[step]\nKind = go_to\nText = Far end\nPosition = 190 190\nRadius = 2\n"
+                                         "[step]\nKind = event\nText = Escape\nTarget = escape\nDetail = ship\n"
+                                         "[step]\nKind = go_to\nText = Report\nPosition = 150 150\nRadius = 5\n";
+    std::ofstream(dir / "home.ini") << "[hub]\nName = Home Port\nSpawn = 0 0\nSides = Empire, Rebellion\n"
+                                       "Battlefield = fields/dunes.ini\nQuests = quests.ini\n"
+                                       "[recruiter]\nName = Terminal\nPosition = 100 100\n";
+    std::ofstream(dir / "ship.ini") << "[hub]\nName = Ship\nInstance = yes\nSpawn = 0 0\nQuests = quests.ini\n"
+                                       "[exit]\nName = Escape Pod\nPanel = 2 0\n";
+    std::ofstream(dir / "galaxy.ini") << "[planet]\nName = Home\nBake = home\nHub = home.ini\n"
+                                         "[instance]\nId = ship\nName = Ship\nBake = ship\nHub = ship.ini\n"
+                                         "Minutes = 1\nMaxPlayers = 8\nExit = Home 80 80\n";
+
+    const GalaxyConfig config = load_galaxy(dir / "galaxy.ini");
+    CHECK(config.instances.size() == 1 && config.instance("SHIP") != nullptr);
+    if (const InstanceConfig* ship = config.instance("ship")) {
+        CHECK(ship->exit_planet == "Home" && ship->exit.x == -80 && ship->exit.z == 80 && ship->minutes == 1);
+    }
+    {  // An exit on no planet is refused.
+        std::ofstream(dir / "bad.ini") << "[planet]\nName = Home\nBake = home\nHub = home.ini\n"
+                                          "[instance]\nId = x\nName = X\nBake = ship\nHub = ship.ini\nExit = Yavin 4 1 2\n";
+        bool refused = false;
+        try {
+            load_galaxy(dir / "bad.ini");
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        CHECK(refused);
+    }
+
+    {
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    SqliteCharacterStore store(dir / "galaxy.sqlite");
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    const uint16_t home_port = 1;
+    net::LoopbackLink home_link(links, {1, home_port});
+    const auto home_world = load_world(dir / "home");
+    ServerConfig base;
+    base.catalog = &catalog;
+    base.pvp_enabled = false;
+    ServerConfig home_config = base;
+    home_config.planet = "Home";
+    home_config.spawn = {0, 0, 0};
+    GameServer home(home_link, *home_world, home_config, &store);
+    HubConfig home_hub_config = load_hub(dir / "home.ini");
+    home_hub_config.planet = "home";
+    Hub home_hub(home, home_port, *home_world, home_hub_config, network);
+    Galaxy galaxy(home, home_port, config, base, &store, network);
+
+    double now = 0;
+    const auto session_for = [&](const char* name) {
+        auto link = network.open_client();
+        auto session = std::make_unique<ClientSession>(
+            *link, *home_world, ClientConfig{.server = {1, home_port}, .name = name},
+            [](const std::string&) { return std::optional<Battlefield>{}; }, ClientSession::WorldFinder{},
+            [&](const std::string& planet) { return load_world(dir / planet); }, "home");
+        return std::make_pair(std::move(link), std::move(session));
+    };
+    std::vector<ClientSession*> sessions;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            for (ClientSession* s : sessions) s->update(now);
+            home.update(now);
+            home_hub.update(now);
+            galaxy.update(now);
+        }
+    };
+    const auto step_of = [&](const char* name, const char* quest) {
+        const auto record = store.find_by_name(name);
+        if (!record) return -1;
+        for (const QuestProgress& p : store.list_quests(record->id)) {
+            if (p.id == quest) return p.step;
+        }
+        return -1;
+    };
+    const auto teleport = [&](GameServer& server, const std::string& name, double x, double z) {
+        const std::optional<uint32_t> entity = server.entity_named(name);
+        if (!entity) return false;
+        MoveState state = *server.state_of(*entity);
+        state.position = {x, state.position.y, z};
+        server.set_state(*entity, state);
+        return true;
+    };
+
+    // The pilot made, then given both runs.
+    {
+        auto [link, session] = session_for("Pilot");
+        sessions = {session.get()};
+        run(0.6);
+        CHECK(session->client().status() == GameClient::Status::connected);
+        session->client().disconnect();
+        run(0.3);
+        sessions.clear();
+    }
+    if (const auto pilot = store.find_by_name("Pilot")) {
+        const std::vector<QuestProgress> journal{{.id = "run_one"}, {.id = "run_two"}};
+        store.save_quests(pilot->id, journal);
+    }
+
+    auto [pilot_link, pilot] = session_for("Pilot");
+    auto [mate_link, mate] = session_for("Mate");
+    sessions = {pilot.get(), mate.get()};
+    run(0.8);
+    CHECK(home.client_count() == 2);
+    home.group_roster()->invite("Pilot", "Mate", now);
+    home.group_roster()->accept("Mate", now);
+    CHECK(home.group_roster()->group_of("Mate").has_value());
+
+    // To the shuttle, the mate by them: the pilot's sent in, the mate asked.
+    CHECK(teleport(home, "Mate", -14, 0));
+    CHECK(teleport(home, "Pilot", -20, 0));
+    run(0.5);
+    CHECK(galaxy.instance_count() == 1);
+    CHECK(mate->client().group().trip == "Ship" && mate->client().group().trip_from == "Pilot");
+    mate->client().group_request(net::GroupRequest::trip_accept);
+    run(4.0);
+    GameServer* ship = galaxy.instance_server("ship");
+    CHECK(ship != nullptr && ship->client_count() == 2 && home.client_count() == 0);
+    CHECK(pilot->planet() == "ship" && mate->planet() == "ship");
+    if (ship != nullptr && ship->entity_named("Pilot")) {
+        const Vec3 at = ship->state_of(*ship->entity_named("Pilot"))->position;
+        CHECK(std::hypot(at.x, at.z) < 3 && std::abs(at.y - 5) < 0.5);
+    }
+    // Saved while aboard as if at the exit (the run, as its home planet's
+    // saved it, goes back at any planet's join: QuestBook::rewind_instances).
+    if (ship != nullptr) ship->save_all();
+    if (const auto record = store.find_by_name("Pilot")) {
+        CHECK(record->location == "Home" && std::hypot(record->position.x - -80, record->position.z - 80) < 0.1);
+    }
+
+    // The escape pod: home, past the escape.
+    pilot->client().use_quest_object("gate:0", 0);
+    run(4.0);
+    CHECK(pilot->planet().empty() && home.client_count() == 1 && ship->client_count() == 1);
+    CHECK(step_of("Pilot", "run_one") == 2);
+    if (const auto entity = home.entity_named("Pilot")) {
+        const Vec3 at = home.state_of(*entity)->position;
+        CHECK(std::hypot(at.x - -80, at.z - 80) < 3);
+    }
+
+    // A second run (a second ship); the first's time runs out on the mate.
+    CHECK(teleport(home, "Pilot", -100, 0));
+    run(4.0);
+    CHECK(galaxy.instance_count() == 2 && pilot->planet() == "ship" && home.client_count() == 0);
+    run(56.0);
+    CHECK(mate->planet().empty() && home.client_count() == 1 && galaxy.instance_count() == 2);
+    run(12.0);
+    // Out of time aboard: home, the run back to its shuttle.
+    CHECK(pilot->planet().empty() && home.client_count() == 2);  // (home: no planet named)
+    CHECK(step_of("Pilot", "run_two") == 0 && step_of("Pilot", "run_one") == 2);
+    run(Galaxy::empty_close_seconds + 2);
+    CHECK(galaxy.instance_count() == 0);
+    pilot->client().disconnect();
+    mate->client().disconnect();
+    run(0.3);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+// The game's instances (game/hubs/galaxy.ini): each one's hub loads, has a
+// way out, and comes in where it says; with the assets made, its arrival
+// and its exits' panels stand on its floors (the Corvette's decks in a void).
+void test_game_instances() {
+    const auto root = repo_root();
+    const GalaxyConfig galaxy = load_galaxy(root / "game" / "hubs" / "galaxy.ini");
+    CHECK(galaxy.instance("corvette_neutral") && galaxy.instance("corvette_imperial") && galaxy.instance("corvette_rebel"));
+    std::map<std::string, std::shared_ptr<const World>> worlds;
+    for (const InstanceConfig& instance : galaxy.instances) {
+        const HubConfig hub = load_hub(instance.hub);
+        CHECK(hub.instance && hub.spawn && instance.arrival && galaxy.find(instance.exit_planet) != nullptr);
+        if (!hub.spawn || !instance.arrival) continue;
+        CHECK(std::hypot(hub.spawn->x - instance.arrival->x, hub.spawn->z - instance.arrival->z) < 1);
+        const size_t exits = std::count_if(hub.gates.begin(), hub.gates.end(), [](const MapGate& g) { return g.exit; });
+        CHECK(exits >= 1);
+        if (!std::filesystem::exists(instance.bake.string() + ".json")) {
+            std::printf("(%s: no %s yet: its floors unchecked)\n", instance.id.c_str(), instance.stem().c_str());
+            continue;
+        }
+        auto& world = worlds[instance.stem()];
+        if (!world) world = load_world(instance.bake);
+        const auto on_floor = [&](Vec3 at) {
+            return std::abs(world->ground_at(at.x, at.z, at.y + 1.0, 0.5).height - at.y) < 0.3;
+        };
+        if (!on_floor(*instance.arrival)) std::printf("%s: nothing to stand on where it comes in\n", instance.id.c_str());
+        CHECK(on_floor(*instance.arrival));
+        for (const MapGate& g : hub.gates) {
+            if (!g.exit) continue;
+            if (!on_floor(g.panel)) std::printf("%s: %s off the floor\n", instance.id.c_str(), g.name.c_str());
+            CHECK(on_floor(g.panel));
+        }
+    }
+}
+
 } // namespace
 
 int main() {
     try {
         test_port_range();
         test_starships_between_planets();
+        test_instances();
+        test_game_instances();
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         return 1;

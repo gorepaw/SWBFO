@@ -149,6 +149,10 @@ void GameServer::use_gate_panel(Client& client, size_t index, int code) {
         use_container(client, index);
         return;
     }
+    if (gate.exit) {
+        use_exit(client);
+        return;
+    }
     for (const std::string& item : gate.needs) {
         if (held_count(client, item) <= 0) {
             notify(client.entity, "Access denied: it needs the " + item_name(item));
@@ -260,6 +264,19 @@ void GameServer::use_switch(Client& client, size_t index) {
         const MapZone* zone = zone_at(c.state.position);
         if (zone != nullptr && zone->name == gate.clears_zone) notify(c.entity, said);
     }
+}
+
+// An exit (E1: an escape pod): out of the instance, its user alone, the
+// quest event "escape" first (the Corvette's last step before going home).
+void GameServer::use_exit(Client& client) {
+    if (!config_.instance || !on_leave_instance) {
+        notify(client.entity, "It goes nowhere from here");
+        return;
+    }
+    quest_event(client, "escape", config_.instance->id);
+    notify(client.entity, "Away you go");
+    say(std::format("{} leaves the instance by its exit", client.name));
+    on_leave_instance(client.entity);
 }
 
 // A container (D2): what's in it, for each player once a Refill.

@@ -105,6 +105,9 @@ struct HubConfig {
     // every this many seconds of the wall clock (CityBattleInterval; 1800:
     // at :00 and :30), on a planet with players and none going. 0: none.
     double city_battle_interval = 0;
+    // An instance's hub (Instance = yes, docs/DUNGEONS.md, E1: the Corvette's
+    // ship): no war terminal needed.
+    bool instance = false;
     // Its planet's terrain bake's name (e.g. "naboo"): players coming back
     // from a battle are sent to this planet's world (Stage 13). Empty: the home one.
     std::string planet;

@@ -502,12 +502,13 @@ std::vector<std::string> quest_looks(const CityExport& city, const char* key) {
     if (city.hub.empty()) return out;
     const core::Ini hub = core::Ini::load(city.hub);
     // A dungeon's panels in the hub file itself (docs/DUNGEONS.md, E4 and
-    // D2): a [gate]'s, [forge]'s or [switch]'s PanelLook, a [container]'s
-    // Look (or the gate's default terminal), placed by the client as a
-    // quest object's look is.
+    // D2): a [gate]'s, [forge]'s, [switch]'s or [exit]'s (E1) PanelLook, a
+    // [container]'s Look (or the gate's default terminal), placed by the
+    // client as a quest object's look is.
     if (std::string_view(key) == "Template") {
         for (const core::Ini::Section& section : hub.sections()) {
-            const bool panel = section.name == "gate" || section.name == "forge" || section.name == "switch";
+            const bool panel = section.name == "gate" || section.name == "forge" || section.name == "switch" ||
+                               section.name == "exit";
             if (!panel && section.name != "container") continue;
             if (section.name == "gate" && !section.get("Panel")) continue;
             std::string look = section.get("PanelLook").value_or(section.get("Look").value_or(

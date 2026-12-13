@@ -163,6 +163,11 @@ struct QuestStep {
     double caught_chance = 0;
     std::string caught_text;
     QuestAmbush caught_ambush;
+    // An instance it sends the player to, done (Instance = <id>: the
+    // galaxy.ini [instance]'s, docs/DUNGEONS.md, E1): the Corvette's pilot.
+    // The steps after it happen there, up to its first event "escape" step
+    // (the escape pod, QuestBook::rewind_instances).
+    std::string instance;
 };
 
 // What an apply step's On names to mean the towns' wandering people.
@@ -326,6 +331,9 @@ struct QuestEffects {
     std::vector<Ambush> ambushes;
     std::vector<std::pair<std::string, int>> take;  // items to take (deliveries)
     std::vector<std::pair<std::string, std::string>> chosen;  // (quest id, reward item): a completed quest's choice
+    // Instances to send the player to (quest id, instance id): a step with
+    // an Instance just done.
+    std::vector<std::pair<std::string, std::string>> boarding;
     bool changed = false;  // the journal changed (sync and save it)
 };
 
@@ -495,6 +503,14 @@ public:
     // Detail is empty or one of the tags.
     QuestEffects on_event(std::vector<QuestProgress>& journal, std::string_view name,
                           std::string_view detail = {}) const;
+    // Quests in an instance's steps (after a step with an Instance, before
+    // its escape: an event "escape" step done) go back to that step, to be
+    // sent in again: the player left the instance without escaping (time
+    // ran out, the server went, they logged off). Not those of instance
+    // `keep` (the one the player is in). True if any did.
+    bool rewind_instances(std::vector<QuestProgress>& journal, std::string_view keep = {}) const;
+    // The instance step `step` of `def` happens in ("" outside any).
+    static std::string instance_of(const QuestDef& def, int step);
     QuestEffects on_talk(std::vector<QuestProgress>& journal, std::string_view npc,
                          const std::function<int(const std::string&)>& held) const;
     QuestEffects on_inventory(std::vector<QuestProgress>& journal,

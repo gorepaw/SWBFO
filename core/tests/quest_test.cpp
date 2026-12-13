@@ -3596,8 +3596,48 @@ void test_server_collections() {
     std::filesystem::remove_all(dir);
 }
 
+// Instances (docs/DUNGEONS.md, E1): a step with an Instance sends the player
+// in, done; the steps after it, up to the escape, are inside, and go back to
+// it when the player's anywhere else.
+void test_instance_steps() {
+    QuestBook book;
+    QuestDef def;
+    def.id = "corvette";
+    def.title = "The Corvette";
+    def.giver = "Pilot";
+    const auto step = [](QuestStepKind kind, const char* target, const char* instance = "") {
+        QuestStep s;
+        s.kind = kind;
+        s.target = target;
+        if (kind == QuestStepKind::talk_to) s.npc = target;
+        s.text = target;
+        s.instance = instance;
+        return s;
+    };
+    def.steps = {step(QuestStepKind::talk_to, "Pilot", "corvette_rebel"), step(QuestStepKind::event, "bridge"),
+                 step(QuestStepKind::event, "escape"), step(QuestStepKind::talk_to, "Giver")};
+    book.add(def);
+    CHECK(QuestBook::instance_of(def, 0).empty() && QuestBook::instance_of(def, 1) == "corvette_rebel");
+    CHECK(QuestBook::instance_of(def, 2) == "corvette_rebel" && QuestBook::instance_of(def, 3).empty());
+
+    // Done, the pilot's step says where to.
+    std::vector<QuestProgress> journal{{.id = "corvette"}};
+    QuestEffects fx = book.on_talk(journal, "Pilot", [](const std::string&) { return 0; });
+    CHECK(journal[0].step == 1 && fx.boarding.size() == 1 && fx.boarding[0].second == "corvette_rebel");
+    // In that instance it stays; anywhere else it goes back.
+    fx = book.on_event(journal, "bridge");
+    CHECK(journal[0].step == 2 && fx.boarding.empty());
+    CHECK(!book.rewind_instances(journal, "corvette_rebel") && journal[0].step == 2);
+    std::vector<QuestProgress> elsewhere = journal;
+    CHECK(book.rewind_instances(elsewhere) && elsewhere[0].step == 0);
+    // Escaped, it's kept everywhere.
+    book.on_event(journal, "escape");
+    CHECK(journal[0].step == 3 && !book.rewind_instances(journal) && journal[0].step == 3);
+}
+
 int main() {
     test_book_steps();
+    test_instance_steps();
     test_missions();
     test_targets_and_waiting_givers();
     test_clearing_is_enough();

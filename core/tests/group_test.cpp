@@ -97,9 +97,13 @@ void test_commands_and_wire() {
     sync.members = {{"Ahsoka", "Tatooine", 4}, {"Bossk", "", 0}};
     sync.invite_from = "Cad";
     sync.rolls = {{3, {0, "wp_rifle_e11", ItemGrade::fine, 2}, 41.5f, net::GroupRequest::greed, "Womp Rat"}};
+    sync.trip_from = "Ahsoka";  // a trip offer (docs/DUNGEONS.md, E1)
+    sync.trip = "Corellian Corvette";
     CHECK(std::get<net::GroupSync>(net::decode(net::encode(sync))) == sync);
     const net::GroupRequest req{net::GroupRequest::roll, 3, net::GroupRequest::need};
     CHECK(std::get<net::GroupRequest>(net::decode(net::encode(req))) == req);
+    const net::GroupRequest trip{net::GroupRequest::trip_decline};
+    CHECK(std::get<net::GroupRequest>(net::decode(net::encode(trip))) == trip);
     CHECK(std::get<net::GroupAck>(net::decode(net::encode(net::GroupAck{9}))).revision == 9);
 }
 

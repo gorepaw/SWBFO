@@ -116,6 +116,16 @@ struct ServerConfig {
     // Stage 13: the planet this server's world is (e.g. "Tatooine"), kept as
     // each character's location; empty: no planets (a match, a test).
     std::string planet;
+    // An instance's server (docs/DUNGEONS.md, E1; the Galaxy's): its id (what
+    // quest steps' Instance names) and its exit (planet, game space; y below
+    // -1e8: the ground there). Its players are saved at the exit, and their
+    // quests as if they'd left (QuestBook::rewind_instances).
+    struct Instance {
+        std::string id;
+        std::string exit_planet;
+        Vec3 exit{0, -1e9, 0};
+    };
+    std::optional<Instance> instance;
     // Accounts (docs/BACKEND.md): with a key, players must join with a join
     // token the accounts API signed for `server_id` (auth.h), and their
     // characters belong to their account. Matches a hub launched (admit) take
@@ -266,7 +276,13 @@ struct MapGate {
     std::string gives;
     int loot_level = 0;
     double refill = 600;
-    bool panel_alone() const { return forge || !clears_zone.empty() || !loot_table.empty() || !gives.empty(); }
+    // An exit ([exit], E1: the Corvette's escape pods): a panel alone that
+    // takes its user out of the instance (GameServer::on_leave_instance),
+    // the quest event "escape" (detail: the instance's id) raised first.
+    bool exit = false;
+    bool panel_alone() const {
+        return forge || exit || !clears_zone.empty() || !loot_table.empty() || !gives.empty();
+    }
 };
 
 struct PlayerResult {
@@ -803,6 +819,19 @@ public:
     // Rolls a loot table (the hub's, LootTableSet::roll and settle_loot) for
     // a container (MapGate::loot_table), as a foe of `level` would drop it.
     std::function<RolledLoot(const std::string& table, int level)> on_roll_loot;
+    // Instances (docs/DUNGEONS.md, E1; the Galaxy's). A quest step with an
+    // Instance was done: send the player there (false: it can't; the step's
+    // to be done again). An instance's exit was used: take them out. A trip
+    // offer (offer_trip) was answered.
+    std::function<bool(uint32_t entity, const std::string& instance)> on_enter_instance;
+    std::function<void(uint32_t entity)> on_leave_instance;
+    std::function<void(uint32_t entity, uint32_t trip, bool accepted)> on_trip_answer;
+    // Asks a player to come along on trip `trip` (an id of the caller's)
+    // with `from`, to `where`, for `seconds` (their group window's prompt).
+    void offer_trip(uint32_t entity, uint32_t trip, const std::string& from, const std::string& where,
+                    double seconds);
+    // A player's entity, by name; nullopt if they're not here.
+    std::optional<uint32_t> entity_named(const std::string& name) const;
     // Decides who may join, given the team they ask for (-1: any;
     // natives_team: a native, a bot): their team (-1: the smaller one), or
     // nullopt to refuse. Unset: anyone, on the smaller team (natives on
@@ -1115,6 +1144,13 @@ private:
         uint32_t acked_group_rev = 0;
         uint32_t group_sync_tick = 0;
         bool group_present = false;  // told the roster they're here
+        // A trip they're asked on (offer_trip): its id, who's going, where, until when.
+        struct TripOffer {
+            uint32_t id = 0;
+            std::string from, where;
+            double until = 0;
+        };
+        std::optional<TripOffer> trip;
         // Stage 13: what its last snapshot had (interest management), and
         // which entities' strings it has been sent (net::EntityState::has_static).
         std::set<uint32_t> seen_entities;
@@ -1838,6 +1874,7 @@ private:
     void use_gate_panel(Client& client, size_t index, int code = 0);
     void use_switch(Client& client, size_t index);
     void use_container(Client& client, size_t index);
+    void use_exit(Client& client);
     void gate_guard_killed(uint32_t npc_entity, uint32_t killer_entity);
     void tick_gates();
     void gates_changed();

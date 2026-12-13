@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <format>
+#include <sstream>
 #include <stdexcept>
 
+#include "swbfo/core/groups.h"
 #include "swbfo/core/ini.h"
 #include "swbfo/core/world.h"
 
@@ -17,11 +20,30 @@ std::string lower(std::string text) {
     return text;
 }
 
+// The next "time left" notice after one at `seconds` left: every 5 minutes,
+// then at a minute, 30 s and 10 s (0: none).
+double next_notice(double seconds) {
+    if (seconds > 300) return std::ceil(seconds / 300 - 1) * 300;
+    if (seconds > 60) return 60;
+    if (seconds > 30) return 30;
+    if (seconds > 10) return 10;
+    return 0;
+}
+
 } // namespace
 
 int64_t GalaxyConfig::fare(const std::string& from, const std::string& to) const {
     const auto it = fares.find({lower(from), lower(to)});
     return it == fares.end() ? 0 : it->second;
+}
+
+const InstanceConfig* GalaxyConfig::instance(const std::string& id) const {
+    for (const InstanceConfig& i : instances) {
+        if (lower(i.id) == lower(id)) {
+            return &i;
+        }
+    }
+    return nullptr;
 }
 
 const PlanetConfig* GalaxyConfig::find(const std::string& name) const {
@@ -58,17 +80,69 @@ GalaxyConfig load_galaxy(const std::filesystem::path& path) {
             }
             galaxy.fares[{from, to}] = credits;
             galaxy.fares[{to, from}] = credits;
+        } else if (s.name == "instance") {
+            InstanceConfig i;
+            i.id = s.get("Id").value_or("");
+            i.name = s.get("Name").value_or("");
+            const auto bake = s.get("Bake");
+            const auto hub = s.get("Hub");
+            if (i.id.empty() || i.name.empty() || !bake || !hub) {
+                throw std::runtime_error(where + ": an [instance] needs Id, Name, Bake and Hub");
+            }
+            if (galaxy.instance(i.id) != nullptr) {
+                throw std::runtime_error(where + ": two [instance]s are " + i.id);
+            }
+            i.bake = path.parent_path() / *bake;
+            i.hub = path.parent_path() / *hub;
+            i.minutes = std::max(1.0, s.number("Minutes", i.minutes));
+            i.max_players = std::max(1, int(s.number("MaxPlayers", i.max_players)));
+            if (const auto arrival = s.get("Arrival")) {
+                std::istringstream in(*arrival);
+                double x = 0, z = 0, y = 0;
+                if (!(in >> x >> z >> y)) {
+                    throw std::runtime_error(where + ": " + i.id + ": Arrival = x z height (Galaxies)");
+                }
+                i.arrival = Vec3{-x, y, z};
+            }
+            // Exit = <planet> x z: the planet's name may have spaces ("Yavin 4").
+            std::istringstream in(s.get("Exit").value_or(""));
+            std::vector<std::string> words;
+            for (std::string w; in >> w;) words.push_back(w);
+            double x = 0, z = 0;
+            try {
+                if (words.size() < 3) throw std::invalid_argument("short");
+                x = std::stod(words[words.size() - 2]);
+                z = std::stod(words[words.size() - 1]);
+            } catch (const std::exception&) {
+                throw std::runtime_error(where + ": " + i.id + ": Exit = <planet> x z (Galaxies)");
+            }
+            for (size_t w = 0; w + 2 < words.size(); ++w) {
+                i.exit_planet += (w == 0 ? "" : " ") + words[w];
+            }
+            i.exit = {-x, -1e9, z};
+            galaxy.instances.push_back(std::move(i));
         }
     }
     if (galaxy.planets.empty()) {
         throw std::runtime_error(where + ": no [planet]");
+    }
+    for (InstanceConfig& i : galaxy.instances) {
+        const PlanetConfig* exit = galaxy.find(i.exit_planet);
+        if (exit == nullptr) {
+            throw std::runtime_error(where + ": " + i.id + "'s Exit is on " + i.exit_planet + ", not a [planet]");
+        }
+        i.exit_planet = exit->name;  // as characters' locations name it
     }
     return galaxy;
 }
 
 Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const ServerConfig& base,
                CharacterStore* store, HubNetwork& network, std::function<void(const std::string&)> log)
-    : config_(std::move(config)), log_(std::move(log)) {
+    : config_(std::move(config)), log_(std::move(log)), base_(base), store_(store), network_(network) {
+    // What every instance's server shares with the planets'.
+    base_.chat = home.chat_channel();
+    base_.groups = home.group_roster();
+    base_.battlefield.reset();
     for (size_t i = 0; i < config_.planets.size(); ++i) {
         auto planet = std::make_unique<Planet>();
         planet->config = config_.planets[i];
@@ -133,6 +207,13 @@ Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const 
         p->server->on_wrong_planet = [this, p](uint32_t entity, const std::string& location) {
             return redirect(*p, entity, location);
         };
+        // Quest steps send players to instances, and their groups come along (E1).
+        p->server->on_enter_instance = [this, p](uint32_t entity, const std::string& id) {
+            return enter(*p->server, entity, id);
+        };
+        p->server->on_trip_answer = [this, p](uint32_t entity, uint32_t trip, bool accepted) {
+            answer_trip(*p->server, entity, trip, accepted);
+        };
         // Structure terminals reach every planet's (docs/HOUSING.md, Part 4).
         p->server->galaxy_servers = [this] {
             std::vector<GameServer*> all;
@@ -147,7 +228,13 @@ Galaxy::~Galaxy() {
         planet->server->on_offworld_travel = nullptr;
         planet->server->on_wrong_planet = nullptr;
         planet->server->galaxy_servers = nullptr;
+        planet->server->on_enter_instance = nullptr;
+        planet->server->on_trip_answer = nullptr;
     }
+    for (const auto& instance : instances_) {
+        instance->hub.reset();
+    }
+    instances_.clear();
     // Hubs before their servers (members are destroyed in reverse, but
     // planets_ holds both in one struct: make the order explicit).
     for (const auto& planet : planets_) {
@@ -160,6 +247,171 @@ void Galaxy::update(double now) {
         if (planet->owned) {
             planet->owned->update(now);
             planet->hub->update(now);
+        }
+    }
+    for (const auto& instance : instances_) {
+        update_instance(*instance, now);
+    }
+    // Closed once empty a while (its hub before its server).
+    std::erase_if(instances_, [&](std::unique_ptr<Instance>& instance) {
+        if (instance->server->client_count() > 0 || now - instance->occupied < empty_close_seconds) {
+            return false;
+        }
+        say(std::format("{} (port {}) closed", instance->config->name, instance->port));
+        instance->hub.reset();
+        return true;
+    });
+}
+
+GameServer* Galaxy::instance_server(const std::string& id) const {
+    for (const auto& instance : instances_) {
+        if (lower(instance->config->id) == lower(id)) {
+            return instance->server.get();
+        }
+    }
+    return nullptr;
+}
+
+bool Galaxy::enter(GameServer& from, uint32_t entity, const std::string& id) {
+    const InstanceConfig* config = config_.instance(id);
+    const std::string name = from.name_of(entity);
+    if (config == nullptr || name.empty()) {
+        say(std::format("{}: no instance {} to go to", name, id));
+        return false;
+    }
+    Instance* instance = start(*config);
+    if (instance == nullptr || !board(*instance, from, entity)) {
+        return false;
+    }
+    // Their group, those by them here: asked along.
+    const MoveState* leader = from.state_of(entity);
+    const std::optional<GroupView> group = from.group_roster() ? from.group_roster()->group_of(name) : std::nullopt;
+    if (leader != nullptr && group) {
+        for (const std::string& member : group->members) {
+            const std::optional<uint32_t> other = member == name ? std::nullopt : from.entity_named(member);
+            const MoveState* at = other ? from.state_of(*other) : nullptr;
+            if (at == nullptr || std::hypot(at->position.x - leader->position.x, at->position.z - leader->position.z) >
+                                     trip_offer_reach) {
+                continue;
+            }
+            from.offer_trip(*other, instance->trip, name, config->name, trip_offer_seconds);
+        }
+    }
+    return true;
+}
+
+Galaxy::Instance* Galaxy::start(const InstanceConfig& config) {
+    auto instance = std::make_unique<Instance>();
+    instance->config = &config;
+    instance->trip = next_trip_++;
+    try {
+        HubConfig hub = load_hub(config.hub);
+        hub.planet = config.stem();
+        hub.bot_skill = BotSkill::preset("hard");
+        std::shared_ptr<const World>& world = instance_worlds_[config.stem()];
+        if (!world) {
+            world = load_world(config.bake);
+        }
+        instance->world = world;
+        instance->arrival = config.arrival ? *config.arrival
+                                           : Vec3{hub.spawn ? hub.spawn->x : 0, -1e9, hub.spawn ? hub.spawn->z : 0};
+        ServerConfig server_config = base_;
+        server_config.planet = config.name;
+        server_config.spawn = instance->arrival.y < -1e8 && hub.spawn ? *hub.spawn : instance->arrival;
+        server_config.instance = ServerConfig::Instance{config.id, config.exit_planet, config.exit};
+        instance->link = network_.open_server(instance->port);
+        instance->server = std::make_unique<GameServer>(*instance->link, *world, server_config, store_);
+        Instance* raw = instance.get();
+        instance->server->log = [this, name = config.name, port = instance->port](const std::string& line) {
+            say(std::format("{} ({}): {}", name, port, line));
+        };
+        instance->server->on_leave_instance = [this, raw](uint32_t entity) { leave(*raw, entity); };
+        // Somebody not sent in (straight to its port): out to its exit.
+        instance->server->on_wrong_planet = [this, raw](uint32_t entity, const std::string&) {
+            leave(*raw, entity);
+            return true;
+        };
+        instance->hub = std::make_unique<Hub>(*instance->server, instance->port, *world, std::move(hub), network_);
+        instance->hub->log = instance->server->log;
+    } catch (const std::exception& error) {
+        say(std::format("{} can't start: {}", config.name, error.what()));
+        return nullptr;
+    }
+    say(std::format("{} started on port {}, {} minutes", config.name, instance->port, config.minutes));
+    instances_.push_back(std::move(instance));
+    return instances_.back().get();
+}
+
+bool Galaxy::board(Instance& instance, GameServer& from, uint32_t entity) {
+    const std::string name = from.name_of(entity);
+    if (instance.over || int(instance.boarded.size()) >= instance.config->max_players) {
+        from.notify(entity, std::format("The {} is full", instance.config->name));
+        return false;
+    }
+    instance.boarded.insert(name);
+    instance.server->expect_arrival(name, instance.arrival);
+    from.transfer(entity, net::Transfer{0, instance.port, 0, "", instance.config->stem()});
+    say(std::format("{} goes to the {} (port {})", name, instance.config->name, instance.port));
+    return true;
+}
+
+void Galaxy::leave(Instance& instance, uint32_t entity) {
+    Planet* to = find(instance.config->exit_planet);
+    const std::string name = instance.server->name_of(entity);
+    if (to == nullptr || name.empty()) {
+        return;
+    }
+    to->server->expect_arrival(name, instance.config->exit);
+    instance.server->transfer(entity, net::Transfer{0, to->port, 0, "", to->config.stem()});
+    say(std::format("{} leaves the {} for {}", name, instance.config->name, to->config.name));
+}
+
+void Galaxy::answer_trip(GameServer& from, uint32_t entity, uint32_t trip, bool accepted) {
+    if (!accepted) {
+        return;
+    }
+    for (const auto& instance : instances_) {
+        if (instance->trip == trip && !instance->over) {
+            board(*instance, from, entity);
+            return;
+        }
+    }
+    from.notify(entity, "That trip has gone");
+}
+
+void Galaxy::update_instance(Instance& instance, double now) {
+    instance.server->update(now);
+    instance.hub->update(now);
+    const double total = instance.config->minutes * 60;
+    if (instance.started < 0) {
+        instance.started = instance.occupied = now;
+        instance.ends = now + total;
+        instance.notice = next_notice(total);
+    }
+    if (instance.server->client_count() > 0) {
+        instance.occupied = now;
+    }
+    if (instance.over) {
+        return;
+    }
+    const double left = instance.ends - now;
+    const auto tell_all = [&](const std::string& text) {
+        for (const uint32_t entity : instance.server->entities()) {
+            instance.server->notify(entity, text);
+        }
+    };
+    if (instance.notice > 0 && left <= instance.notice) {
+        const int seconds = int(std::lround(instance.notice));
+        tell_all(seconds >= 120 ? std::format("{} minutes left", seconds / 60)
+                 : seconds == 60 ? std::string("1 minute left")
+                                 : std::format("{} seconds left", seconds));
+        instance.notice = next_notice(instance.notice);
+    }
+    if (left <= 0) {
+        instance.over = true;
+        tell_all("Time is up");
+        for (const uint32_t entity : instance.server->entities()) {
+            leave(instance, entity);
         }
     }
 }

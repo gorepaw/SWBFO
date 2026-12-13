@@ -5,6 +5,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,18 +27,43 @@ struct PlanetConfig {
     std::string stem() const { return bake.filename().string(); }  // "naboo": what clients load
 };
 
+// An instance (docs/DUNGEONS.md, E1): a group's own copy of a place, on a
+// server of its own while they're in it, as a battle is. A quest step with
+// its Instance sends a player in, and their group with them: those by them
+// are asked along.
+struct InstanceConfig {
+    std::string id;               // what quest steps' Instance names: "corvette_rebel"
+    std::string name;             // where its players are: "Corellian Corvette"
+    std::filesystem::path bake;   // its world's terrain bake (a void: imported_assets/terrain/dungeon1)
+    std::filesystem::path hub;    // its hub file (Instance = yes): its people, foes, panels
+    double minutes = 60;          // then everyone's sent out
+    int max_players = 8;
+    // Where its players come in (game space, y the floor's height); unset:
+    // its hub's Spawn, on the ground there.
+    std::optional<Vec3> arrival;
+    // Where they go out to (and are saved at while in): a planet and a point
+    // on it (game space; y below -1e8: the ground there).
+    std::string exit_planet;
+    Vec3 exit{0, -1e9, 0};
+    std::string stem() const { return bake.filename().string(); }  // what clients load
+};
+
 struct GalaxyConfig {
     std::vector<PlanetConfig> planets;  // the first is the home planet
+    std::vector<InstanceConfig> instances;
     // Starship fares between planets, by their names (lowercase), both ways
     // (Galaxies' datatables/travel/travel.iff). A pair with none has no route.
     std::map<std::pair<std::string, std::string>, int64_t> fares;
     int64_t fare(const std::string& from, const std::string& to) const;  // 0: no route
     const PlanetConfig* find(const std::string& name) const;              // by name, ignoring case
+    const InstanceConfig* instance(const std::string& id) const;          // by id, ignoring case
 };
 
 // Reads game/hubs/galaxy.ini: [planet] Name, Bake (relative to the file), Hub
-// (likewise), the home planet first; [fare] From, To, Credits. Throws
-// std::runtime_error if it can't be read or names no planet.
+// (likewise), the home planet first; [fare] From, To, Credits; [instance]
+// Id, Name, Bake, Hub, Minutes (60), MaxPlayers (8), Arrival = x z height and
+// Exit = <planet> x z (Galaxies coordinates). Throws std::runtime_error if it
+// can't be read, names no planet, or an instance's exit isn't on one.
 GalaxyConfig load_galaxy(const std::filesystem::path& path);
 
 // The planets other than the home one, each on a world server of its own
@@ -46,6 +73,12 @@ GalaxyConfig load_galaxy(const std::filesystem::path& path);
 // galaxy has the destination expect the player there and transfers them
 // (net::Transfer::planet). A character saved on another planet who joins one
 // is sent on to theirs.
+//
+// Instances are started as players go in (GameServer::on_enter_instance),
+// one a trip: the player and those of their group by them who say yes
+// (trip offers, GroupSync::trip), up to its MaxPlayers. Its time running
+// out sends them all to its exit; so does its exit panel, one at a time.
+// Empty, it's closed.
 class Galaxy {
 public:
     // `home`: the process's own server (on `home_port`), the first planet's,
@@ -68,6 +101,16 @@ public:
     uint16_t port(const std::string& planet) const;
     const Hub* hub(const std::string& planet) const;
 
+    // Instances running, and the first of `id`'s server (null if none).
+    size_t instance_count() const { return instances_.size(); }
+    GameServer* instance_server(const std::string& id) const;
+    // Seconds each instance gives its players to say yes to a trip, and how
+    // far from the one going they may be to be asked.
+    static constexpr double trip_offer_seconds = 60;
+    static constexpr double trip_offer_reach = 30;
+    // How long an empty instance stays open (players on their way in).
+    static constexpr double empty_close_seconds = 30;
+
 private:
     struct Planet {
         PlanetConfig config;
@@ -78,7 +121,27 @@ private:
         GameServer* server = nullptr;  // owned, or the home one
         uint16_t port = 0;
     };
+    struct Instance {
+        const InstanceConfig* config = nullptr;
+        uint32_t trip = 0;  // its id in trip offers
+        std::shared_ptr<const World> world;
+        std::unique_ptr<net::Link> link;
+        std::unique_ptr<GameServer> server;
+        std::unique_ptr<Hub> hub;
+        uint16_t port = 0;
+        Vec3 arrival;
+        std::set<std::string> boarded;  // who's been sent in
+        double started = -1, ends = 0, occupied = 0;
+        double notice = 0;  // seconds left at the next "time left" notice (0: no more)
+        bool over = false;  // time's up: everyone's sent out
+    };
     Planet* find(const std::string& name) const;
+    bool enter(GameServer& from, uint32_t entity, const std::string& id);
+    Instance* start(const InstanceConfig& config);
+    bool board(Instance& instance, GameServer& from, uint32_t entity);
+    void leave(Instance& instance, uint32_t entity);
+    void answer_trip(GameServer& from, uint32_t entity, uint32_t trip, bool accepted);
+    void update_instance(Instance& instance, double now);
     void travel(Planet& from, uint32_t entity, const std::string& destination);
     bool redirect(Planet& from, uint32_t entity, const std::string& location);
     void say(const std::string& text) const;
@@ -86,6 +149,14 @@ private:
     GalaxyConfig config_;
     std::vector<std::unique_ptr<Planet>> planets_;  // the home one first
     std::function<void(const std::string&)> log_;
+    // What instances start from: the base settings, the store, the network,
+    // and their worlds (each loaded once, kept).
+    ServerConfig base_;
+    CharacterStore* store_ = nullptr;
+    HubNetwork& network_;
+    std::map<std::string, std::shared_ptr<const World>> instance_worlds_;
+    std::vector<std::unique_ptr<Instance>> instances_;
+    uint32_t next_trip_ = 1;
 };
 
 } // namespace swbfo::core

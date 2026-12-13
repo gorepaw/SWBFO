@@ -80,7 +80,7 @@ files byte-identical to the reference's are read.
   swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
   swgtool bake-terrain <dir> <out_prefix> --trn <path.trn> --center <x> <z> --samples <n> --spacing <m>
                        [--snapshot <path.ws>] [--lake-beds <path.ws>] [--pad-ramps <degrees>]
-                       [--fit-objects <path.ws>] [--trails <hub.ini>]...
+                       [--fit-objects <path.ws>] [--trails <hub.ini>]... [--void <height>]
   swgtool export-flora <dir> <bake_prefix> --trn <path.trn>
   swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
   swgtool export-water <dir> <out_prefix> --trn <path.trn>
@@ -1077,6 +1077,14 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
         std::cerr << std::format("trails: {} laid, {} samples on their beds, {} banked\n", trails.size(), lay.laid,
                                  lay.banked);
     }
+    // A void (Galaxies' dungeon1, where the Corvettes are: a "space"
+    // environment over nothing): flat far below whatever stands in it, and
+    // said so in the .json ("void": clients draw no ground there).
+    const std::string void_height = option(args, "--void");
+    if (!void_height.empty()) {
+        std::fill(grid.heights.begin(), grid.heights.end(), float(std::stod(void_height)));
+        std::cerr << std::format("a void: the ground at {} m, not drawn\n", void_height);
+    }
     const auto [lo, hi] = std::minmax_element(grid.heights.begin(), grid.heights.end());
 
     const std::filesystem::path prefix = args[1];
@@ -1136,9 +1144,9 @@ int cmd_bake_terrain(const std::vector<std::string>& args) {
         "{{\n  \"source\": \"{}\",\n  \"samples\": {},\n  \"spacing\": {},\n  \"origin_x\": {},\n  \"origin_z\": {},\n"
         "  \"min_height\": {},\n  \"max_height\": {},\n  \"format\": \"float32 little-endian, row-major, rows along +Z\",\n"
         "  \"shader_format\": \"uint8 index into shader_families (255: none), row-major, rows along +Z\",\n"
-        "  \"texture_dir\": \"{}\",\n  \"shader_families\": [{}\n  ]\n}}\n",
+        "  \"texture_dir\": \"{}\",{}\n  \"shader_families\": [{}\n  ]\n}}\n",
         trn, grid.samples, grid.spacing, grid.origin_x, grid.origin_z, *lo, *hi, texture_dir.filename().string(),
-        families_json);
+        void_height.empty() ? "" : "\n  \"void\": true,", families_json);
     if (const size_t tables = write_water(library, terrain, trn, prefix)) {
         std::cerr << std::format("{} water table(s) -> {}.water\n", tables, prefix.string());
     }

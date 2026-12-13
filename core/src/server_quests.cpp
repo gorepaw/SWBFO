@@ -163,12 +163,14 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
             client.comms.erase(client.comms.begin(), client.comms.end() - std::ptrdiff_t(comms_kept));
         }
     };
+    std::vector<std::string> boarding;  // instances a step sends the player to (E1)
     // An effect may finish what the next step waits on (a delivery's reward
     // completes a collect step, a step ends where the next one is): look
     // again, a few times at most.
     for (int pass = 0; pass < 6; ++pass) {
         bool inventory = false;
         bool granted = false;
+        for (const auto& [quest, instance] : effects.boarding) boarding.push_back(instance);
         for (const QuestEffects::Note& note : effects.notes) {
             if (!note.text.starts_with("Quest complete: ") &&
                 !note.text.starts_with("Collection complete: ")) {  // said below, with the reward
@@ -383,6 +385,16 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
         more.changed = more.changed || held.changed;
         effects = std::move(more);
     }
+    for (const std::string& instance : boarding) {
+        // Off to an instance (docs/DUNGEONS.md, E1): the galaxy starts it and
+        // sends the player and asks their group. If it can't, the step's to
+        // be done again.
+        if (on_enter_instance && on_enter_instance(client.entity, instance)) continue;
+        quest_book_->rewind_instances(client.quests);
+        notes.push_back("The trip is off: try again later");
+        say(std::format("{} can't go to instance {}", client.name, instance));
+        changed = true;
+    }
     if (changed) {
         ++client.quest_rev;
         client.quest_sync_tick = 0;
@@ -432,6 +444,10 @@ void GameServer::save_journal(Client& client) {
     for (const QuestProgress& p : client.quests) {
         if (job_of_quest(p.id) == 0) kept.push_back(p);
     }
+    // In an instance, saved as if out of it (as its saved place is its
+    // exit): if the player's next back elsewhere, the steps that sent them
+    // in are to be done again. An escape (its step done) keeps them on.
+    if (config_.instance && quest_book_ != nullptr) quest_book_->rewind_instances(kept);
     try {
         store_->save_quests(client.character, kept);
     } catch (const std::exception& error) {

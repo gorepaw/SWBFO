@@ -2451,6 +2451,8 @@ struct Encoder {
             out.put(r.choice);
             out.put_string(r.from);
         }
+        out.put_string(m.trip_from);
+        out.put_string(m.trip);
     }
     void operator()(const GroupAck& m) {
         out.put(uint8_t(Type::group_ack));
@@ -3952,6 +3954,8 @@ Message decode(std::span<const uint8_t> packet) {
             r.from = in.get_string();
             m.rolls.push_back(std::move(r));
         }
+        m.trip_from = in.get_string();
+        m.trip = in.get_string();
         message = std::move(m);
         break;
     }
@@ -3961,7 +3965,7 @@ Message decode(std::span<const uint8_t> packet) {
     case Type::group_request: {
         GroupRequest m;
         const uint8_t action = in.get<uint8_t>();
-        if (action > GroupRequest::roll) throw PacketError("bad group action");
+        if (action > GroupRequest::trip_decline) throw PacketError("bad group action");
         m.action = GroupRequest::Action(action);
         m.roll_id = in.get<uint32_t>();
         const uint8_t choice = in.get<uint8_t>();

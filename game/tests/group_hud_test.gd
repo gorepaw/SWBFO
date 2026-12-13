@@ -28,6 +28,7 @@ class FakeClient:
 				{"id": 6, "health": 0.0, "max_health": 400.0, "alive": false}]
 	func loot_roll(id: int, choice: String) -> void: sent.append(["roll", id, choice])
 	func group_answer(accept: bool) -> void: sent.append(["invite", accept])
+	func trip_answer(accept: bool) -> void: sent.append(["trip", accept])
 
 
 var _hud: GroupHud
@@ -104,13 +105,19 @@ func _initialize() -> void:
 	assert(not _hud.handle_input(_key_event("roll_greed"), _client))
 	assert(_hud.handle_input(_key_event("roll_need"), _client) and _client.sent.back() == ["invite", true])
 	assert(_hud.handle_input(_key_event("roll_pass"), _client) and _client.sent.back() == ["invite", false])
+	# A trip offered too (E1): answered before the invite.
+	_client.group["trip_from"] = "Ahsoka"
+	_client.group["trip"] = "Corellian Corvette"
+	assert(_hud.handle_input(_key_event("roll_need"), _client) and _client.sent.back() == ["trip", true])
+	assert(_hud.handle_input(_key_event("roll_pass"), _client) and _client.sent.back() == ["trip", false])
+	assert(_hud._waiting_count() >= 2)
 	# (Another key: not ours.)
 	var other := InputEventKey.new()
 	other.physical_keycode = KEY_W
 	other.pressed = true
 	assert(not _hud.handle_input(other, _client))
 
-	# 3. Drawn with a roll waiting again, the answered ones and the invite.
+	# 3. Drawn with a roll waiting again, the answered ones, the trip and the invite.
 	(_client.group["rolls"][1] as Dictionary)["choice"] = ""
 	_hud.update(_client)
 

@@ -417,6 +417,7 @@ void QuestBook::load(const std::filesystem::path& path) {
             step.comm_from = s.get("CommFrom").value_or("");
             step.comm = s.get("Comm").value_or("");
             step.turns = s.get("Turns").value_or("");
+            step.instance = s.get("Instance").value_or("");
             if (!step.turns.empty() && step.kind != QuestStepKind::talk_to) {
                 throw std::runtime_error(where + ": " + current->id + ": only a talk_to step Turns");
             }
@@ -1352,6 +1353,11 @@ int QuestBook::timer_start(const QuestDef& def, int step) {
 }
 
 void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffects& effects) const {
+    // A step that sends the player to an instance (the Corvette's pilot).
+    if (progress.step >= 0 && progress.step < int(def.steps.size()) &&
+        !def.steps[size_t(progress.step)].instance.empty()) {
+        effects.boarding.emplace_back(def.id, def.steps[size_t(progress.step)].instance);
+    }
     ++progress.step;
     progress.count = 0;
     effects.changed = true;
@@ -1377,6 +1383,36 @@ void QuestBook::advance(QuestProgress& progress, const QuestDef& def, QuestEffec
             effects.ambushes.push_back({def.id, step.ambush});
         }
     }
+}
+
+std::string QuestBook::instance_of(const QuestDef& def, int step) {
+    // Back from the step before it: an escape done first means outside; a
+    // step with an Instance, inside that one.
+    for (int i = std::min(step, int(def.steps.size())) - 1; i >= 0; --i) {
+        const QuestStep& s = def.steps[size_t(i)];
+        if (!s.instance.empty()) return s.instance;
+        if (s.kind == QuestStepKind::event && same_ci(s.target, "escape")) return {};
+    }
+    return {};
+}
+
+bool QuestBook::rewind_instances(std::vector<QuestProgress>& journal, std::string_view keep) const {
+    bool any = false;
+    for (QuestProgress& p : journal) {
+        const QuestDef* def = p.done ? nullptr : find(p.id);
+        if (def == nullptr) continue;
+        const std::string inside = instance_of(*def, p.step);
+        if (inside.empty() || (!keep.empty() && same_ci(inside, keep))) continue;
+        for (int i = std::min(p.step, int(def->steps.size())) - 1; i >= 0; --i) {
+            if (def->steps[size_t(i)].instance.empty()) continue;
+            p.step = i;
+            p.count = 0;
+            p.deadline = 0;
+            any = true;
+            break;
+        }
+    }
+    return any;
 }
 
 bool detail_matches(std::string_view wanted, std::string_view tags) {

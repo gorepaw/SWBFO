@@ -2,10 +2,12 @@
 # II's style. At the left, your group: each member's name (the leader's
 # marked), their health if they're here, else where they are. Over the
 # bottom middle, a loot roll's frame for each piece of green-or-better gear
-# waiting on your Need, Greed or Pass (its seconds running down), and an
-# invite waiting on your answer. The roll keys (Settings: roll_need,
+# waiting on your Need, Greed or Pass (its seconds running down), a trip
+# you're asked on (a group mate off to an instance: docs/DUNGEONS.md, E1)
+# and an invite waiting on your answer. The roll keys (Settings: roll_need,
 # roll_greed, roll_pass) answer the oldest roll still waiting on you, else
-# the invite. Draws only, and takes no clicks: the game keeps the mouse.
+# the trip, else the invite. Draws only, and takes no clicks: the game keeps
+# the mouse.
 extends "res://ui/bf2_screen.gd"
 
 const ItemGrade = preload("res://ui/item_grade.gd")
@@ -68,17 +70,18 @@ func update(client: Object) -> void:
 		queue_redraw()
 
 
-# Rolls still waiting on you, and an invite.
+# Rolls still waiting on you, a trip and an invite.
 func _waiting_count() -> int:
 	var n := 0
 	for r: Dictionary in _group.get("rolls", []):
 		if str(r.get("choice", "")) == "":
 			n += 1
+	n += 1 if str(_group.get("trip", "")) != "" else 0
 	return n + (1 if str(_group.get("invite_from", "")) != "" else 0)
 
 
 # A roll key pressed: answers the oldest roll waiting on you, else the
-# invite. True if it answered something.
+# trip, else the invite. True if it answered something.
 func handle_input(event: InputEvent, client: Object) -> bool:
 	if client == null or not client.has_method("get_group") or event.is_echo():
 		return false
@@ -95,6 +98,9 @@ func handle_input(event: InputEvent, client: Object) -> bool:
 			oldest = r
 	if not oldest.is_empty():
 		client.loot_roll(int(oldest["id"]), choice)
+		return true
+	if str(_group.get("trip", "")) != "" and choice != "greed":
+		client.trip_answer(choice == "need")
 		return true
 	if str(_group.get("invite_from", "")) != "" and choice != "greed":
 		client.group_answer(choice == "need")
@@ -159,11 +165,14 @@ func _paint_prompts() -> void:
 	var rolls: Array = (_group.get("rolls", []) as Array).duplicate()
 	rolls.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["id"]) < int(b["id"]))
 	# From the bottom up: the rolls still waiting on you (the keys answer the
-	# oldest, at the bottom), then an invite (the keys' after them), then
-	# the rolls you've answered.
+	# oldest, at the bottom), then a trip and an invite (the keys' after
+	# them, in that order), then the rolls you've answered.
 	for r: Dictionary in rolls:
 		if str(r.get("choice", "")) == "":
 			prompts.append(r)
+	var trip := str(_group.get("trip", ""))
+	if trip != "":
+		prompts.append({"trip": trip, "trip_from": str(_group.get("trip_from", ""))})
 	var invite := str(_group.get("invite_from", ""))
 	if invite != "":
 		prompts.append({"invite": invite})
@@ -180,6 +189,12 @@ func _paint_prompts() -> void:
 		draw_rect(box, Color(0.04, 0.06, 0.1, 0.85))
 		frame(box, "border_popup")
 		var x := box.position.x + 10 * u
+		if p.has("trip"):
+			text("gamefont_small", fit_text("gamefont_small", "%s is going to the %s" % [p["trip_from"], p["trip"]],
+					box.size.x - 20 * u), Vector2(x, box.position.y + 7 * u), "Left", TEXT)
+			text("gamefont_tiny", "[%s] Go along    [%s] Stay" % [_key("roll_need"), _key("roll_pass")],
+					Vector2(x, box.position.y + 24 * u), "Left", ACCENT, 0.9)
+			continue
 		if p.has("invite"):
 			text("gamefont_small", "%s invites you to a group" % p["invite"], Vector2(x, box.position.y + 7 * u), "Left", TEXT)
 			text("gamefont_tiny", "[%s] Accept    [%s] Decline" % [_key("roll_need"), _key("roll_pass")],
