@@ -67,6 +67,7 @@
 #include <format>
 #include <iostream>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1049,6 +1050,29 @@ int main(int argc, char** argv) {
                         const bool has_height = !std::isnan(gate.panel.y);
                         check_spot("panel " + gate.name, {gate.panel.x, has_height ? gate.panel.y : 0.0, gate.panel.z},
                                    has_height, 4.0, true);
+                    }
+                    // The people the planet's quests send players to (givers, a
+                    // step's Npc: the Corvette's givers and pilots), talked to from
+                    // within 3 m. A person's height of 0 is none (floor_reach).
+                    std::set<std::string> people_seen;
+                    const auto check_person = [&](const std::string& name, const std::string& planet,
+                                                  const std::string& quest) {
+                        if (name.empty() || (!planet.empty() && planet != slug) || !people_seen.insert(name).second) {
+                            return;
+                        }
+                        for (const core::HubPerson& p : hub.people) {
+                            if (p.name != name) continue;
+                            check_spot(std::format("person {} ({})", name, quest), p.position, p.position.y != 0.0,
+                                       3.0, true);
+                            break;
+                        }
+                    };
+                    for (const core::QuestDef& def : hub.quests.quests()) {
+                        check_person(def.giver, def.planet, def.id);
+                        for (const core::QuestStep& step : def.steps) {
+                            if (!core::QuestBook::instance_of(def, int(&step - def.steps.data())).empty()) continue;
+                            check_person(step.npc, step.planet.empty() ? def.planet : step.planet, def.id);
+                        }
                     }
                 }
                 // Then from the spots walked to, the nearest few within 250 m

@@ -506,14 +506,23 @@ std::vector<std::string> quest_looks(const CityExport& city, const char* key) {
     // [container]'s Look (or the gate's default terminal), placed by the
     // client as a quest object's look is.
     if (std::string_view(key) == "Template") {
-        for (const core::Ini::Section& section : hub.sections()) {
-            const bool panel = section.name == "gate" || section.name == "forge" || section.name == "switch" ||
-                               section.name == "exit" || section.name == "console";
-            if (!panel && section.name != "container") continue;
-            if (section.name == "gate" && !section.get("Panel")) continue;
-            std::string look = section.get("PanelLook").value_or(section.get("Look").value_or(
-                section.name == "container" ? "" : "object/static/structure/general/shared_data_terminal_wall_s1.iff"));
-            if (!look.empty() && std::find(out.begin(), out.end(), look) == out.end()) out.push_back(look);
+        // (Its towns' files too: the Corellian Corvette's documents, D3.)
+        std::vector<core::Ini> files{hub};
+        if (const core::Ini::Section* main_sec = hub.section("hub")) {
+            for (const auto& [town_key, value] : main_sec->values) {
+                if (town_key == "Town") files.push_back(core::Ini::load(city.hub.parent_path() / value));
+            }
+        }
+        for (const core::Ini& file : files) {
+            for (const core::Ini::Section& section : file.sections()) {
+                const bool panel = section.name == "gate" || section.name == "forge" || section.name == "switch" ||
+                                   section.name == "exit" || section.name == "console";
+                if (!panel && section.name != "container") continue;
+                if (section.name == "gate" && !section.get("Panel")) continue;
+                std::string look = section.get("PanelLook").value_or(section.get("Look").value_or(
+                    section.name == "container" ? "" : "object/static/structure/general/shared_data_terminal_wall_s1.iff"));
+                if (!look.empty() && std::find(out.begin(), out.end(), look) == out.end()) out.push_back(look);
+            }
         }
     }
     const core::Ini::Section* main_sec = hub.section("hub");

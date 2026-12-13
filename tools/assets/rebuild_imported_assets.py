@@ -376,8 +376,9 @@ def plan(bf2, swg, scratch):
             tf = os.path.join("game", "hubs", t)
             if os.path.exists(tf):
                 tv = first_section(tf, "town")
-                tc = tv["Center"].split()
-                city += ["--area", tv["Name"], tc[0], tc[1], tv["Radius"]]
+                if tv.get("Center"):  # (a file of places with no town: the Corvette's documents)
+                    tc = tv["Center"].split()
+                    city += ["--area", tv["Name"], tc[0], tc[1], tv["Radius"]]
                 hubs.append(tf)
             else:
                 print("warning: %s names a missing town file %s" % (hub, tf), file=sys.stderr)

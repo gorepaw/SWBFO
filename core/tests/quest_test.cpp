@@ -386,9 +386,12 @@ void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const
         }
         for (const std::string& slot : def.slots) CHECK(hub.quests.find(slot) != nullptr);
         for (const std::string& item : def.reward.choices) CHECK(catalog.find(item) != nullptr);
-        for (const QuestStep& step : def.steps) {
+        for (size_t si = 0; si < def.steps.size(); ++si) {
+            const QuestStep& step = def.steps[si];
             CHECK(!step.text.empty());
             if (!step.planet.empty() && step.planet != planet) continue;  // (that planet's hub checks it)
+            // (Aboard an instance: its own hub's, galaxy_test's test_game_instances.)
+            if (!QuestBook::instance_of(def, int(si)).empty()) continue;
             // (An escort's Npc is the step's own person, put out by the server.)
             if (!step.npc.empty() && step.kind != QuestStepKind::escort) CHECK(person(step.npc));
             if (step.kind == QuestStepKind::escort) CHECK(!step.look.empty());
@@ -3635,9 +3638,91 @@ void test_instance_steps() {
     CHECK(journal[0].step == 3 && !book.rewind_instances(journal) && journal[0].step == 3);
 }
 
+// The Corellian Corvette's nine missions (docs/DUNGEONS.md, D3): each finds
+// its document, trades it for a pass, boards at the pilot's step, does its
+// job and escapes aboard, and reports back. Played through: the Rebel
+// Destroy, the Imperial Assassinate and the Neutral Rescue.
+void test_corvette_missions() {
+    QuestBook book;
+    book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "corellian_corvette.ini");
+    int missions = 0;
+    for (const char* faction : {"imperial", "neutral", "rebel"}) {
+        for (const char* kind : {"destroy", "assassinate", "rescue"}) {
+            const QuestDef* def = book.find(std::format("corvette_{}_{}", faction, kind));
+            CHECK(def != nullptr);
+            if (def == nullptr) continue;
+            ++missions;
+            const std::string instance = std::format("corvette_{}", faction);
+            const int n = int(def->steps.size());
+            CHECK(n >= 6 && def->steps[0].kind == QuestStepKind::collect && def->steps[1].kind == QuestStepKind::deliver);
+            CHECK(def->steps[2].instance == instance && def->repeatable && !def->badge.empty());
+            CHECK(QuestBook::instance_of(*def, 2).empty() && QuestBook::instance_of(*def, n - 1).empty());
+            for (int s = 3; s < n - 1; ++s) CHECK(QuestBook::instance_of(*def, s) == instance);
+            CHECK(def->steps[size_t(n - 2)].target == "escape" && def->steps[size_t(n - 2)].detail == instance);
+        }
+    }
+    CHECK(missions == 9 && book.find("corvette_av21_rebel") != nullptr);
+
+    std::map<std::string, int> held;
+    const auto have = [&](const std::string& item) { return held.contains(item) ? held[item] : 0; };
+    const auto have_sv = [&](std::string_view item) { return have(std::string(item)); };
+    const auto play = [&](const std::string& id, const std::string& doc, const std::string& giver,
+                          const std::string& pilot, const std::string& pass, const std::string& instance,
+                          const std::function<void(std::vector<QuestProgress>&)>& job) {
+        std::vector<QuestProgress> journal{{.id = id}};
+        held = {};
+        book.on_inventory(journal, have);
+        CHECK(journal[0].step == 0);
+        held[doc] = 1;
+        book.on_inventory(journal, have);
+        CHECK(journal[0].step == 1);
+        QuestEffects fx = book.on_talk(journal, giver, have);
+        CHECK(journal[0].step == 2);
+        held.erase(doc);
+        held[pass] = 1;
+        // (The pilot first, without the pass: nothing.)
+        fx = book.on_talk(journal, pilot, [](const std::string&) { return 0; });
+        CHECK(journal[0].step == 2 && fx.boarding.empty());
+        fx = book.on_talk(journal, pilot, have);
+        CHECK(journal[0].step == 3 && fx.boarding.size() == 1 && fx.boarding[0].second == instance);
+        job(journal);
+        book.on_event(journal, "escape", "elsewhere");
+        CHECK(!journal[0].done && QuestBook::instance_of(*book.find(id), journal[0].step) == instance);
+        book.on_event(journal, "escape", instance);
+        CHECK(QuestBook::instance_of(*book.find(id), journal[0].step).empty());
+        book.on_talk(journal, giver, have);
+        CHECK(journal[0].done);
+    };
+    play("corvette_rebel_destroy", "corvette_doc_reb_destroy", "Master Sergeant Crowley", "Lt. Lance",
+         "corvette_pass_rebel", "corvette_rebel", [&](std::vector<QuestProgress>& journal) {
+             book.on_event(journal, "corvette_engines", "corvette_imperial");  // (another ship's)
+             CHECK(journal[0].step == 3);
+             book.on_event(journal, "corvette_engines", "corvette_rebel");
+             CHECK(journal[0].step == 4);
+         });
+    play("corvette_imperial_assassinate", "corvette_doc_imp_assassinate", "Lt. Sabol", "DS-297",
+         "corvette_pass_imperial", "corvette_imperial", [&](std::vector<QuestProgress>& journal) {
+             KillTags tags;
+             tags.type_id = "cv_rebel_commodore";
+             tags.bandit = true;
+             book.on_kill(journal, tags, {}, have_sv);
+             CHECK(journal[0].step == 3);
+             tags.type_id = "cv_rebel_admiral";
+             book.on_kill(journal, tags, {}, have_sv);
+             CHECK(journal[0].step == 4);
+         });
+    play("corvette_neutral_rescue", "corvette_doc_neu_rescue", "Yondalla", "Klaatu", "corvette_pass_neutral",
+         "corvette_neutral", [&](std::vector<QuestProgress>& journal) {
+             book.on_talk(journal, "Imo Vledmo", have);
+             book.on_talk(journal, "Prisoner", have);
+             CHECK(journal[0].step == 5);
+         });
+}
+
 int main() {
     test_book_steps();
     test_instance_steps();
+    test_corvette_missions();
     test_missions();
     test_targets_and_waiting_givers();
     test_clearing_is_enough();
