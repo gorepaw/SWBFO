@@ -399,7 +399,9 @@ void GameServer::update_vehicles(double dt) {
 
 // The use button: out of the vehicle ridden in, or into the nearest one
 // within reach with a free seat: its driver's if free, else its first free
-// gunner's (only beside one's own side).
+// gunner's (only beside one's own side). In a battle a player takes a seat
+// from a bot of their side the same way, and the bot gets out; never from a
+// player.
 void GameServer::use_vehicle(Client& client) {
     const auto classes = vehicle_classes();
     if (client.state.vehicle >= 0) {
@@ -429,14 +431,23 @@ void GameServer::use_vehicle(Client& client) {
         notify(client.entity, std::format("Vehicles and mounts can't go into {}", zone->name));  // T9
         return;
     }
+    // In a battle a player (never a bot) may put a bot of their side out of
+    // its seat: the bot sitting there, if one is.
+    const bool player = !client.bot && !client.bot_ticketed;
+    auto bot_in = [&](uint32_t entity) -> Client* {
+        if (!conquest_ || !player || entity == 0) return nullptr;
+        Client* c = find(entity);
+        return c != nullptr && (c->bot || c->bot_ticketed) ? c : nullptr;
+    };
     Vehicle* best = nullptr;
     int best_seat = -1;
     double best_distance = 1e9;
     const Vec3 chest = client.state.position + Vec3{0, 1.0, 0};
     for (Vehicle& v : vehicles_) {
         // Someone else's: in the world, theirs alone; in a battle (a summoned
-        // ship), theirs to fly, its gunner seats their side's.
-        const bool others = v.owner != 0 && v.owner != client.entity;
+        // ship), theirs to fly, its gunner seats their side's (a bot's ship
+        // is a player's of its side to fly too).
+        const bool others = v.owner != 0 && v.owner != client.entity && bot_in(v.owner) == nullptr;
         if (v.dead_for >= 0 || (others && (!conquest_ || !allied(v.team, client.team)))) continue;
         const VehicleClass& cls = classes[size_t(v.cls)];
         if (cls.kind == VehicleKind::turret && conquest_ && conquest_->battlefield().is_space()) {
@@ -445,14 +456,20 @@ void GameServer::use_vehicle(Client& client) {
         int seat = -1;
         const bool aboard = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(),
                                                          [](uint32_t g) { return g != 0; });
-        if (v.driver == 0 && !others) {
+        const bool ours = allied(v.team, client.team);
+        // The driver's seat, free or a bot's; else a free gunner's; else a
+        // bot's gunner seat.
+        if (!others && (v.driver == 0 || (ours && bot_in(v.driver) != nullptr))) {
             seat = 0;
-        } else if (!aboard || allied(v.team, client.team)) {
+        } else if (!aboard || ours) {
             for (size_t k = 0; k < v.gunners.size(); ++k) {
                 if (v.gunners[k] == 0) {
                     seat = int(k + 1);
                     break;
                 }
+            }
+            for (size_t k = 0; seat < 0 && ours && k < v.gunners.size(); ++k) {
+                if (bot_in(v.gunners[k]) != nullptr) seat = int(k + 1);
             }
         }
         if (seat < 0 || (aboard && !allied(v.team, client.team))) continue;
@@ -511,6 +528,12 @@ void GameServer::use_vehicle(Client& client) {
             if (g == client.entity) g = 0;
         }
     }
+    // A bot in the seat gets out for them.
+    std::string bumped;
+    if (Client* bot = bot_in(best_seat > 0 ? best->gunners[size_t(best_seat - 1)] : best->driver)) {
+        leave_vehicle(*bot);
+        bumped = std::format(" ({} got out)", bot->name);
+    }
     client.remote_chair = chosen_chair;
     if (best_seat > 0) {
         const VehicleSeat& seat = classes[size_t(best->cls)].seats[size_t(best_seat - 1)];
@@ -524,7 +547,7 @@ void GameServer::use_vehicle(Client& client) {
         client.state.crouched = false;
         reset_loadout(client.state, seat.loadout, client.stats);
         client.switching_to = -1;
-        say(std::format("{} took the {}'s {}", client.name, classes[size_t(best->cls)].label, seat.name));
+        say(std::format("{} took the {}'s {}{}", client.name, classes[size_t(best->cls)].label, seat.name, bumped));
         return;
     }
     award_vehicle_taken(client, *best);  // (before it's theirs)
@@ -537,7 +560,7 @@ void GameServer::use_vehicle(Client& client) {
     state.seat = 0;
     client.state = state;
     client.switching_to = -1;
-    say(std::format("{} got into a {}", client.name, classes[size_t(best->cls)].label));
+    say(std::format("{} got into a {}{}", client.name, classes[size_t(best->cls)].label, bumped));
 }
 
 void GameServer::call_vehicle(Client& client, const ItemDef& def, const ItemInstance& item) {

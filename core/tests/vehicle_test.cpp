@@ -257,10 +257,11 @@ struct Field {
         config.respawn_delay = 2;
         server = std::make_unique<GameServer>(server_link, world, config);
     }
-    GameClient& join(const std::string& name, int team = -1) {
+    GameClient& join(const std::string& name, int team = -1, uint64_t ticket = 0) {
         links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(10 + links.size()), 1}));
         ClientConfig config{.server = {1, 1}, .name = name};
         config.team = team;
+        config.ticket = ticket;
         config.battlefield = server->match()->battlefield();
         clients.push_back(std::make_unique<GameClient>(*links.back(), world, config));
         return *clients.back();
@@ -451,6 +452,88 @@ void test_gunner_seat() {
     });
     CHECK(destroyed);
     CHECK(!a.alive() && !c.alive() && b.self().kills == 2);
+}
+
+// In a battle a player takes a seat from a bot of their side, the bot put
+// out beside it: the driver's first, then a gunner's. A bot takes none from
+// a player, nor an enemy player from a bot.
+void test_player_bumps_bot() {
+    VehicleClass tank = bike();
+    tank.label = "Tank";
+    VehicleSeat turret;
+    turret.name = "TURRET1";
+    turret.eye = {0, 2, 0};
+    turret.loadout.weapons = {WeaponDef{}, std::nullopt, std::nullopt};
+    tank.seats = {turret};
+    Battlefield field;
+    field.teams[0] = {"Empire", {Loadout{}}, "imp"};
+    field.teams[1] = {"Rebellion", {Loadout{}}, "all"};
+    field.min_x = field.min_z = -150;
+    field.max_x = field.max_z = 150;
+    field.posts = {{.name = "West", .position = {-60, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {60, 0, 0}, .owner = 1}};
+    field.warmup = 100;
+    field.vehicles = {tank};
+    VehicleSpawn spawn;
+    spawn.name = "tank";
+    spawn.position = {-55, 0, 10};
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    spawn.respawn_time = 30;
+    field.vehicle_spawns = {spawn};
+    Field f(field);
+    f.server->bot_ticket = 77;
+    f.server->admit = [](const std::string&, uint64_t, int team) -> std::optional<int> { return team; };
+    GameClient& driver_bot = f.join("driver_bot", 0, 77);
+    GameClient& gunner_bot = f.join("gunner_bot", 0, 77);
+    GameClient& a = f.join("a", 0);
+    GameClient& c = f.join("c", 0);
+    GameClient& enemy = f.join("enemy", 1);
+    f.run(0.3);
+    for (GameClient* who : {&driver_bot, &gunner_bot, &a, &c}) who->request_spawn(0, 0);
+    enemy.request_spawn(0, 1);
+    f.run(0.5);
+    CHECK(a.self().team == 0 && driver_bot.self().team == 0 && enemy.self().team == 1);
+    const Vec3 at = a.vehicles().empty() ? Vec3{} : a.vehicles()[0].position;
+    const auto walk_to = [&](GameClient& who, Vec3 to) {
+        const Vec3 d = to - who.predicted().position;
+        return GameClient::Controls{.forward = std::hypot(d.x, d.z) > 1.5 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)};
+    };
+    const auto use = [&](GameClient& who) {
+        f.run(0.1, [&] { who.set_input({.use = true}); });
+        f.run(0.3, [&] { who.set_input({}); });
+    };
+    f.run(4, [&] {
+        for (GameClient* who : {&driver_bot, &gunner_bot, &a, &c}) who->set_input(walk_to(*who, at));
+    });
+    // The bots in: one drives, one guns.
+    use(driver_bot);
+    use(gunner_bot);
+    CHECK(!a.vehicles().empty() && a.vehicles()[0].driver == driver_bot.entity_id() &&
+          a.vehicles()[0].gunners == std::vector<uint32_t>{gunner_bot.entity_id()});
+    // A takes the driver's seat; the driving bot is out on foot.
+    use(a);
+    CHECK(a.self().state.vehicle == 0 && a.self().state.seat == 0);
+    CHECK(driver_bot.self().state.vehicle == -1);
+    CHECK(!a.vehicles().empty() && a.vehicles()[0].driver == a.entity_id() &&
+          a.vehicles()[0].gunners == std::vector<uint32_t>{gunner_bot.entity_id()});
+    // C, the driver's seat a player's, takes the bot's gun.
+    use(c);
+    CHECK(c.self().state.vehicle == 0 && c.self().state.seat == 1);
+    CHECK(gunner_bot.self().state.vehicle == -1);
+    CHECK(!a.vehicles().empty() && a.vehicles()[0].gunners == std::vector<uint32_t>{c.entity_id()});
+    // A bot can't put a player out.
+    use(driver_bot);
+    CHECK(driver_bot.self().state.vehicle == -1 && a.self().state.seat == 0 && c.self().state.seat == 1);
+    // C out, the bot back in on the gun; then the enemy can't put it out.
+    use(c);
+    use(gunner_bot);
+    CHECK(!a.vehicles().empty() && a.vehicles()[0].gunners == std::vector<uint32_t>{gunner_bot.entity_id()});
+    const Vec3 tank_at = a.vehicles().empty() ? Vec3{} : a.vehicles()[0].position;
+    f.run(30, [&] { enemy.set_input(walk_to(enemy, tank_at)); });
+    CHECK((enemy.predicted().position - tank_at).length() < 3);
+    use(enemy);
+    CHECK(enemy.self().state.vehicle == -1 && gunner_bot.self().state.seat == 1);
 }
 
 // A turret: it stays where it stands, however it's pushed, and turns to its
@@ -927,6 +1010,7 @@ int main() {
     test_vehicle_file();
     test_match_vehicles();
     test_gunner_seat();
+    test_player_bumps_bot();
     test_bot_drives();
     test_bot_missiles_and_warning();
     test_turret();
