@@ -105,6 +105,7 @@ func _next() -> void:
 			_pause._bug_feedback = "Bug report sent. Thank you!"
 	_scores.visible = shot in ["scores", "end"]
 	_scores.ended = shot == "end"
+	_scores._scroll_1 = 6 if shot == "end" else 0  # (the end shot scrolled down the overflowing side)
 	_spawn.visible = shot == "spawn"
 	_terminal.visible = shot in ["terminal", "queued"]
 	_terminal.queued = 3 if shot == "queued" else -1
@@ -223,7 +224,7 @@ func _sample_screens() -> void:
 		{"name": "Empire", "icon": "imp_icon", "color": Color(0.35, 0.6, 1.0), "tickets": 112,
 				"players": players.call("player", 7, 2)},
 		{"name": "Rebels", "icon": "all_icon", "color": Color(1.0, 0.3, 0.25), "tickets": 97,
-				"players": players.call("player", 7, -1)}]
+				"players": players.call("player", 24, -1)}]  # more than a panel holds: its scroll bar
 	_scores.own_team = 0
 	_scores.winner = 0
 	_scores.next_in = 12
