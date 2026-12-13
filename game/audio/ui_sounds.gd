@@ -41,6 +41,9 @@ const CUES := {
 	&"quest_accepted": ["swg", "ui_journal_updated.wav", -4.0],
 	&"quest_complete": ["swg", "ui_objective_reached.wav", -2.0],
 	&"quest_failed": ["swg", "ui_negative.wav", -4.0],
+	# Abilities (Galaxies).
+	&"refused": ["swg", "int_cannot_select.wav", -4.0],   # an ability key that can't fire (cooling down, no target...)
+	&"ability_ready": ["swg", "ui_increment_small.wav", -6.0],   # a long cooldown over
 }
 # Cues of a screen opening: any of them silences a "close" in the same frame.
 const OPENING := [&"open", &"terminal", &"shop", &"container"]

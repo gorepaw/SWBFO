@@ -18,6 +18,7 @@ extends Node
 
 const AbilityBar = preload("res://ui/ability_bar.gd")
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
+const UiSounds = preload("res://audio/ui_sounds.gd")
 const DatapadScreen = preload("res://ui/datapad_screen.gd")
 const BazaarScreen = preload("res://ui/bazaar_screen.gd")
 const FieldEffectsScript = preload("res://rendering/field_effects.gd")
@@ -30,6 +31,7 @@ const CANCEL_ACTION := 26
 const MODE_NAMES := ["Following", "Attacking", "Guarding"]
 const ABILITY_KEYS := 10
 const DOUBLE_TAP := 0.35
+const READY_TICK_MIN := 3.0  # s: an ability cooling down this long ticks when it's ready (UiSounds)
 const TOUCH_RANGE := 3.0  # an ability with no Range reaches this far (server_specialists.cpp's touch_range)
 # How far an ally ability looks along the crosshair for an ally (_aim's reach:
 # 25 m past it), whatever its range: one aimed at past its range is "too
@@ -62,6 +64,7 @@ var _settings: RefCounted
 var _client: Object
 var _book := {}
 var _spec := {}
+var _cooling := {}  # ability id -> true while it cools down (for its ready tick)
 var _revision := -1
 var _synced_at := 0.0     # when the last sync arrived (cooldowns count down from it)
 var _channel_seen := ""    # the channel under way when last drawn
@@ -304,6 +307,11 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 		var a: Dictionary = abilities.get(str(entry["id"]), {})
 		var slot := {"key": key, "id": str(entry["id"]), "name": str(a.get("name", entry["id"])),
 				"cooldown": _cooldown_left(entry), "total": float(a.get("cooldown", 1.0))}
+		# A long cooldown running out ticks (a short one would tick all fight).
+		if float(slot["cooldown"]) > 0.05:
+			_cooling[slot["id"]] = true
+		elif _cooling.erase(slot["id"]) and float(slot["total"]) >= READY_TICK_MIN:
+			UiSounds.play(&"ability_ready")
 		if str(a.get("target", "")) == "ally" and not ally_aim.is_empty():
 			slot["aim"] = _ally_target(client, a, ally_aim)
 		slots.append(slot)
@@ -570,14 +578,20 @@ func _kit_entry(id: String) -> Dictionary:
 
 
 func _use(client: Object, camera: Camera3D, index: int) -> void:
+	if not _try_use(client, camera, index):
+		UiSounds.play(&"refused")
+
+
+# Sends the ability on key `index` if it can go; false (and says why) if not.
+func _try_use(client: Object, camera: Camera3D, index: int) -> bool:
 	var entry := _kit_entry(str(bar_ids()[index]))
 	if entry.is_empty():
 		_say("Nothing on that key: choose abilities in the datapad (%s)" % _key_name("datapad"))
-		return
+		return false
 	var a: Dictionary = (_book.get("abilities", {}) as Dictionary).get(str(entry["id"]), {})
 	if _cooldown_left(entry) > 0.05:
 		_say("%s: %ds" % [str(a.get("name", entry["id"])), ceili(_cooldown_left(entry))])
-		return
+		return false
 	var target := str(a.get("target", "self"))
 	var reach := maxf(3.0, float(a.get("range", 0.0)))
 	if target == "ally":
@@ -585,7 +599,7 @@ func _use(client: Object, camera: Camera3D, index: int) -> void:
 	var aim := _aim(client, camera, target, reach) if camera != null else {"entity": 0, "ground": Vector3.ZERO}
 	if (target == "enemy" or target == "creature") and int(aim["entity"]) == 0:
 		_say("%s: aim at %s" % [str(a.get("name", "")), "an enemy" if target == "enemy" else "a creature"])
-		return
+		return false
 	if target == "ally":
 		# (The crosshair on an ally beyond its reach: said, not sent. Off
 		# everyone, it's the user's.)
@@ -593,8 +607,9 @@ func _use(client: Object, camera: Camera3D, index: int) -> void:
 		if str(whom["tone"]) == "far":
 			_say("%s: %s is too far (%d m)" % [str(a.get("name", "")), str((aim["remote"] as Dictionary).get("name", "Ally")),
 					roundi(float(whom["reach"]))])
-			return
+			return false
 	client.specialist(USE_ABILITY, str(entry["id"]), int(aim["entity"]), aim["ground"], 0, 0, "")
+	return true
 
 
 func _command(client: Object, camera: Camera3D) -> void:

@@ -159,7 +159,7 @@ player_music/sample/song19_drum_main_lp.wav
 sample/item_tranq_dart_release.wav
 #
 # The interface's sounds (game/audio/ui_sounds.gd's CUES): terminals, shops,
-# talking to someone, boxes, the notices, comms, credits and quests.
+# talking to someone, boxes, the notices, comms, credits, quests and abilities.
 sample/ui_select_info.wav
 sample/ui_select_popup.wav
 sample/int_select.wav
@@ -176,3 +176,5 @@ sample/sys_comm_generic_05.wav
 sample/item_vend.wav
 sample/ui_journal_updated.wav
 sample/ui_negative.wav
+sample/int_cannot_select.wav
+sample/ui_increment_small.wav
