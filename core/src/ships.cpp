@@ -674,21 +674,17 @@ bool transport_class(const VehicleClass& cls) {
            cls.name.find("transport") != std::string::npos;
 }
 
-namespace {
-
-// Whether a pad's box (and `margin` m round it) is flat, open ground: the
-// terrain or something standing on it within `level` m of `height`
-// everywhere (its middle's slope under `slope` degrees), not a building's
-// floor, not water, under no roof, clear of walls and structures. Sets
-// `height` to its middle's ground.
-bool open_pad_ground(const World& world, const ShipPad& pad, double margin, double level, double slope,
-                     double& height) {
+char pad_ground_fault(const World& world, const ShipPad& pad, double margin, double level, double slope,
+                      double* height, bool floors) {
     const Vec3 c = pad.position;
     const double terrain = world.terrain().height_at(c.x, c.z);
-    if (world.terrain().water_at(c.x, c.z).value_or(-1e9) > terrain + 0.3) return false;
-    const World::Ground g = world.ground_at(c.x, c.z, terrain + 1.0, 0.45);
-    if (g.on_floor || g.water || g.height < -1e8 || g.normal.y < std::cos(slope * std::numbers::pi / 180)) return false;
-    if (world.floor_between(c.x, c.z, g.height + 0.5, g.height + 60)) return false;
+    if (world.terrain().water_at(c.x, c.z).value_or(-1e9) > terrain + 0.3) return '~';
+    // (A floor: the highest within pad_floor_rise over the terrain.)
+    const World::Ground g = world.ground_at(c.x, c.z, terrain + (floors ? pad_floor_rise : 1.0), 0.45);
+    if (g.water) return '~';
+    if (g.on_floor && !floors) return 'f';
+    if (g.height < -1e8 || g.normal.y < std::cos(slope * std::numbers::pi / 180)) return '^';
+    if (world.floor_between(c.x, c.z, g.height + 0.5, g.height + 60)) return 'r';
     const double s = std::sin(pad.yaw), co = std::cos(pad.yaw);
     const double hw = pad.half_width + margin, hl = pad.half_length + margin;
     for (int i = -2; i <= 2; ++i) {
@@ -698,24 +694,19 @@ bool open_pad_ground(const World& world, const ShipPad& pad, double margin, doub
             const double x = c.x + co * across - s * along;
             const double z = c.z - s * across - co * along;
             const World::Ground here = world.ground_at(x, z, g.height + 1.5, 0.45);
-            if (here.on_floor || here.water || std::abs(here.height - g.height) > level) return false;
-            if (world.terrain().water_at(x, z).value_or(-1e9) > here.height + 0.3) return false;
-            if (world.floor_between(x, z, here.height + 0.5, here.height + 60)) return false;
-            if (world.overlaps_walls(Vec3{x, here.height, z}, 0.6, 2.5, 0.45)) return false;
+            if (here.water || world.terrain().water_at(x, z).value_or(-1e9) > here.height + 0.3) return '~';
+            if (here.on_floor && !floors) return 'f';
+            if (std::abs(here.height - g.height) > level) return '^';
+            if (world.floor_between(x, z, here.height + 0.5, here.height + 60)) return 'r';
+            if (world.overlaps_walls(Vec3{x, here.height, z}, 0.6, 2.5, 0.45)) return 'w';
         }
     }
-    if (world.near_structure(Vec3{c.x, g.height, c.z}, std::hypot(hw, hl))) return false;
-    height = g.height;
-    return true;
+    if (world.near_structure(Vec3{c.x, g.height, c.z}, std::hypot(hw, hl))) return 's';
+    if (height != nullptr) *height = g.height;
+    return 0;
 }
 
-} // namespace
-
-std::vector<ShipPad> plan_starport_pads(const World& world, Vec3 starport, std::span<const VehicleClass> ships,
-                                        int count, double reach) {
-    std::vector<ShipPad> pads;
-    if (ships.empty() || count <= 0) return pads;
-    // The large pad's box fits every ship; the small ones', all but the transports.
+void starport_pad_size(std::span<const VehicleClass> ships, bool large, double& half_width, double& half_length) {
     double large_w = 0, large_l = 0, small_w = 0, small_l = 0;
     for (const VehicleClass& cls : ships) {
         large_w = std::max(large_w, ship_half_width(cls));
@@ -726,11 +717,28 @@ std::vector<ShipPad> plan_starport_pads(const World& world, Vec3 starport, std::
         }
     }
     if (small_w <= 0) small_w = large_w, small_l = large_l;
+    half_width = (large ? large_w : small_w) + pad_margin;
+    half_length = (large ? large_l : small_l) + pad_margin;
+}
+
+namespace {
+
+// Whether a pad's box is open ground (pad_ground_fault finds nothing).
+bool open_pad_ground(const World& world, const ShipPad& pad, double margin, double level, double slope,
+                     double& height) {
+    return pad_ground_fault(world, pad, margin, level, slope, &height) == 0;
+}
+
+} // namespace
+
+std::vector<ShipPad> plan_starport_pads(const World& world, Vec3 starport, std::span<const VehicleClass> ships,
+                                        int count, double reach) {
+    std::vector<ShipPad> pads;
+    if (ships.empty() || count <= 0) return pads;
+    // The large pad's box fits every ship; the small ones', all but the transports.
     for (int k = 0; k < count; ++k) {
-        const bool large = k == 0;
         ShipPad pad;
-        pad.half_width = (large ? large_w : small_w) + pad_margin;
-        pad.half_length = (large ? large_l : small_l) + pad_margin;
+        starport_pad_size(ships, k == 0, pad.half_width, pad.half_length);
         pad.radius = std::hypot(pad.half_width, pad.half_length);
         bool placed = false;
         // Outward from the starport on rings 6 m apart, from just past its
@@ -752,6 +760,63 @@ std::vector<ShipPad> plan_starport_pads(const World& world, Vec3 starport, std::
                     });
                     double height = 0;
                     if (!clear || !open_pad_ground(world, pad, 1.0, level, slope, height)) continue;
+                    pad.position.y = height;
+                    pads.push_back(pad);
+                    placed = true;
+                }
+            }
+        }
+    }
+    return pads;
+}
+
+namespace {
+
+// Whether two pads' boxes stay apart (separating axes: each box's own two).
+bool pad_boxes_apart(const ShipPad& a, const ShipPad& b) {
+    const auto axes = [](const ShipPad& p) {
+        const double s = std::sin(p.yaw), c = std::cos(p.yaw);
+        return std::array<std::array<double, 2>, 2>{{{c, -s}, {-s, -c}}};  // across, along
+    };
+    const double dx = b.position.x - a.position.x, dz = b.position.z - a.position.z;
+    const auto aa = axes(a), bb = axes(b);
+    const auto reach = [](const ShipPad& p, const std::array<std::array<double, 2>, 2>& own, const std::array<double, 2>& axis) {
+        return p.half_width * std::abs(own[0][0] * axis[0] + own[0][1] * axis[1]) +
+               p.half_length * std::abs(own[1][0] * axis[0] + own[1][1] * axis[1]);
+    };
+    for (const auto* set : {&aa, &bb}) {
+        for (const auto& axis : *set) {
+            if (std::abs(dx * axis[0] + dz * axis[1]) > reach(a, aa, axis) + reach(b, bb, axis)) return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+std::vector<ShipPad> suggest_starport_pads(const World& world, Vec3 starport, std::span<const VehicleClass> ships,
+                                           int count, double reach) {
+    std::vector<ShipPad> pads;
+    if (ships.empty() || count <= 0) return pads;
+    for (int k = 0; k < count; ++k) {
+        ShipPad pad;
+        starport_pad_size(ships, k == 0, pad.half_width, pad.half_length);
+        pad.radius = std::hypot(pad.half_width, pad.half_length);
+        bool placed = false;
+        for (int pass = 0; pass < 2 && !placed; ++pass) {
+            const double level = pass == 0 ? 1.0 : 1.5, slope = pass == 0 ? 10.0 : 15.0;
+            for (double r = 30; r <= reach * (pass == 0 ? 1.0 : 1.6) && !placed; r += 3) {
+                const int steps = std::max(8, int(2 * std::numbers::pi * r / 3));
+                for (int a = 0; a < steps && !placed; ++a) {
+                    const double angle = a * (2 * std::numbers::pi / steps);
+                    pad.position = Vec3{starport.x + std::cos(angle) * r, 0, starport.z + std::sin(angle) * r};
+                    pad.yaw = std::atan2(-(pad.position.x - starport.x), -(pad.position.z - starport.z));
+                    if (!std::all_of(pads.begin(), pads.end(), [&](const ShipPad& other) { return pad_boxes_apart(pad, other); })) {
+                        continue;
+                    }
+                    double height = 0;
+                    if (pad_ground_fault(world, pad, 1.0, level, slope, &height, true) != 0) continue;
+                    if (height - world.terrain().height_at(pad.position.x, pad.position.z) > pad_plaza_rise) continue;
                     pad.position.y = height;
                     pads.push_back(pad);
                     placed = true;

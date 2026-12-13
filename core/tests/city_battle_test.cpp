@@ -12,9 +12,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <thread>
 #include <cmath>
 #include <format>
+#include <numbers>
 #include <vector>
 
 #include "swbfo/core/city_battle.h"
@@ -513,6 +517,100 @@ void test_hub_bots() {
 
 }  // namespace
 
+// The starports' landing pads (Part 3): a town's file places its own
+// (LandingPad = x z yaw large|small, Galaxies), and a starport in it gets
+// those; one in a town that places none gets the hub's plan.
+void test_hub_landing_pads() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_landing_pads_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "fields");
+    std::filesystem::create_directories(dir / "loadouts");
+    std::filesystem::create_directories(dir / "items");
+    {
+        // (A hub needs a battlefield.)
+        std::ofstream(dir / "items" / "rifle.ini") << "[weapon]\nName = rifle\n";
+        std::ofstream(dir / "loadouts" / "trooper.ini") << "[loadout]\nPrimary = rifle\n";
+        std::ofstream(dir / "fields" / "dunes.ini") << "[battlefield]\nName = Dunes\n"
+                                                       "[team]\nName = Empire\nLoadout = ../loadouts/trooper.ini\n"
+                                                       "[team]\nName = Rebellion\nLoadout = ../loadouts/trooper.ini\n"
+                                                       "[post]\nPosition = 0 0\nOwner = Empire\n"
+                                                       "[post]\nPosition = 50 0\nOwner = Rebellion\n";
+        std::ofstream f(dir / "alpha.ini");
+        f << "[hub]\nName = Alpha\nCenter = 100 -100\nRadius = 60\nBattlefield = fields/dunes.ini\n"
+             "LandingPad = 120 -90 90 large\nLandingPad = 80.5 -120 180 small\n"
+             "Town = beta.ini\n[recruiter]\nPosition = 100 -80\n";
+        std::ofstream b(dir / "beta.ini");
+        b << "[town]\nName = Beta\nCenter = -100 100\nRadius = 60\n";
+        std::ofstream bad(dir / "bad.ini");
+        bad << "[hub]\nName = Bad\nBattlefield = fields/dunes.ini\nLandingPad = 1 2 3 huge\n[recruiter]\nPosition = 0 0\n";
+    }
+    HubConfig config = load_hub(dir / "alpha.ini");
+    CHECK(config.towns.size() == 2);
+    if (config.towns.size() != 2) return;
+    const HubTown& alpha = config.towns[0];
+    CHECK(alpha.landing_pads.size() == 2 && config.towns[1].landing_pads.empty());
+    if (alpha.landing_pads.size() == 2) {
+        // Galaxies to game: x negated, yaw pi minus its radians.
+        CHECK(std::abs(alpha.landing_pads[0].position.x + 120) < 1e-9 && std::abs(alpha.landing_pads[0].position.z + 90) < 1e-9);
+        CHECK(std::abs(alpha.landing_pads[0].yaw - std::numbers::pi / 2) < 1e-9 && alpha.landing_pads[0].large);
+        CHECK(std::abs(alpha.landing_pads[1].position.x + 80.5) < 1e-9 && std::abs(alpha.landing_pads[1].yaw) < 1e-9);
+        CHECK(!alpha.landing_pads[1].large);
+    }
+    bool refused = false;
+    try {
+        (void)load_hub(dir / "bad.ini");
+    } catch (const std::exception&) {
+        refused = true;
+    }
+    CHECK(refused);
+
+    Heightfield ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig server_config;
+    const auto ship = [](const char* name, double half_width, double half_length) {
+        VehicleClass v;
+        v.name = name;
+        v.label = name;
+        v.kind = VehicleKind::flyer;
+        v.max_health = 1000;
+        v.bounds_min = {-half_width, -1, -half_length};
+        v.bounds_max = {half_width, 2, half_length};
+        return v;
+    };
+    server_config.world_vehicles = {ship("all_fly_xwing_sc", 5, 8), ship("all_fly_gunship_sc", 10, 12)};
+    GameServer server(hub_link, world, server_config, &store);
+    // A starport in each town (its terminals' middle; Galaxies x negated).
+    config.vendors = {{"Alpha Starport", "starport", {-100, 0, -95}, 2, ""},
+                      {"Alpha Starport", "starport", {-100, 0, -105}, 2, ""},
+                      {"Beta Starport", "starport", {100, 0, 100}, 2, ""}};
+    Hub hub(server, 1, world, config, network);
+    const auto pads = server.world_pads();
+    CHECK(pads.size() == 6);  // Alpha's two, Beta's four planned
+    double large_hw = 0, large_hl = 0, small_hw = 0, small_hl = 0;
+    starport_pad_size(server_config.world_vehicles, true, large_hw, large_hl);
+    starport_pad_size(server_config.world_vehicles, false, small_hw, small_hl);
+    int alphas = 0, betas = 0;
+    for (const ShipPad& p : pads) {
+        if (std::hypot(p.position.x + 100, p.position.z + 100) < 60) {
+            ++alphas;
+            const bool large = std::abs(p.position.x + 120) < 1e-6;
+            CHECK(std::abs(p.half_width - (large ? large_hw : small_hw)) < 1e-9);
+            CHECK(std::abs(p.half_length - (large ? large_hl : small_hl)) < 1e-9);
+            CHECK(std::abs(p.position.y) < 0.01);  // on the ground
+        } else {
+            ++betas;
+            CHECK(std::hypot(p.position.x - 100, p.position.z - 100) >= 39);
+        }
+        CHECK(p.team == -1);
+    }
+    CHECK(alphas == 2 && betas == 4);
+    std::filesystem::remove_all(dir);
+}
+
 int main() {
     test_flag_rules();
     test_battle_rules();
@@ -521,5 +619,11 @@ int main() {
     test_server();
     test_hub_schedule();
     test_hub_bots();
+    try {
+        test_hub_landing_pads();
+    } catch (const std::exception& e) {
+        std::printf("test_hub_landing_pads threw: %s\n", e.what());
+        CHECK(false);
+    }
     return swbfo::test::finish("city_battle_test");
 }

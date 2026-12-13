@@ -184,5 +184,26 @@ bool transport_class(const VehicleClass& cls);
 // ground has no room. Team -1: anyone's.
 std::vector<ShipPad> plan_starport_pads(const World& world, Vec3 starport, std::span<const VehicleClass> ships,
                                         int count = 4, double reach = 260);
+// A starport pad's half sizes: a large one's fits every one of `ships`, a
+// small one's all but the transports (pad_margin round them).
+void starport_pad_size(std::span<const VehicleClass> ships, bool large, double& half_width, double& half_length);
+// What keeps a pad off the ground where it stands (its box and `margin` m
+// round it; its height ignored), plan_starport_pads' test: 0, nothing (and
+// `height`, if given, is its middle's ground); '~' water; 'f' a building's
+// floor; '^' not within `level` m everywhere, or its middle steeper than
+// `slope` degrees; 'r' under a roof; 'w' walls; 's' a structure near.
+// With `floors`, a building's floor will do (a town's plaza, up to
+// pad_floor_rise over the terrain), as a hand-placed pad may stand on one.
+inline constexpr double pad_floor_rise = 12.0;
+// Hand-placed pads, suggested (swbfo_hub_audit --pads): as
+// plan_starport_pads, but on a town's floors too (its plazas: no more than
+// pad_plaza_rise over the terrain, so no rooftop), packed by their boxes,
+// and from 30 m out, 3 m apart. For a hub file's LandingPad lines, looked
+// at first.
+inline constexpr double pad_plaza_rise = 3.0;
+std::vector<ShipPad> suggest_starport_pads(const World& world, Vec3 starport, std::span<const VehicleClass> ships,
+                                           int count = 4, double reach = 260);
+char pad_ground_fault(const World& world, const ShipPad& pad, double margin, double level, double slope,
+                      double* height = nullptr, bool floors = false);
 
 } // namespace swbfo::core

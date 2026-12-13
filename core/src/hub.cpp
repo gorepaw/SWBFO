@@ -289,6 +289,17 @@ HubConfig load_hub(const std::filesystem::path& path) {
         post.spawn_radius = 5;
         return post;
     };
+    // LandingPad = x z yaw large|small: a starport's landing pad placed by
+    // hand (docs/CITY_BATTLES.md, Part 3), Galaxies x z and yaw (degrees).
+    const auto landing_pad = [&](std::string_view text) {
+        std::istringstream fields{std::string(text)};
+        double x = 0, z = 0, yaw = 0;
+        std::string size;
+        if (!(fields >> x >> z >> yaw >> size) || (!same_name(size, "large") && !same_name(size, "small"))) {
+            throw std::runtime_error(where + ": LandingPad needs x z yaw large|small");
+        }
+        return HubTown::LandingPad{Vec3{-x, 0, z}, std::numbers::pi - yaw * std::numbers::pi / 180, same_name(size, "large")};
+    };
     // A town's sections follow its [town] (the hub file's own come first).
     std::string town_id = path.stem().string();
     std::string town_name = hub.name;
@@ -436,6 +447,8 @@ HubConfig load_hub(const std::filesystem::path& path) {
                     town.cloning.push_back(point(value, "a [town]'s CloningFacility"));
                 } else if (same_name(key, "BattlePost")) {
                     town.battle_posts.push_back(battle_post(value));
+                } else if (same_name(key, "LandingPad")) {
+                    town.landing_pads.push_back(landing_pad(value));
                 }
             }
             hub.towns.push_back(std::move(town));
@@ -620,6 +633,8 @@ HubConfig load_hub(const std::filesystem::path& path) {
                 own.cloning.push_back(point(value, "CloningFacility"));
             } else if (same_name(key, "BattlePost")) {
                 own.battle_posts.push_back(battle_post(value));
+            } else if (same_name(key, "LandingPad")) {
+                own.landing_pads.push_back(landing_pad(value));
             }
         }
         hub.towns.insert(hub.towns.begin(), std::move(own));
@@ -837,7 +852,8 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     server_.set_vendors(config_.vendors);
     // The starports' landing pads (docs/CITY_BATTLES.md, Part 3): by each,
     // on open ground round its travel terminals' middle (one name, one
-    // starport), the first large enough for any ship.
+    // starport), the first large enough for any ship; or, for a starport in
+    // a town that places its own (LandingPad), those.
     {
         std::vector<VehicleClass> ships;
         for (const VehicleClass& c : server_.world_vehicle_classes()) {
@@ -854,7 +870,25 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         for (const auto& [name, at] : ports) {
             Vec3 middle{};
             for (const Vec3& p : at) middle = middle + p * (1.0 / double(at.size()));
+            const bool placed = std::any_of(config_.towns.begin(), config_.towns.end(), [&](const HubTown& town) {
+                return !town.landing_pads.empty() &&
+                       std::hypot(middle.x - town.center.x, middle.z - town.center.z) <= town.radius;
+            });
+            if (placed) continue;
             for (ShipPad& pad : plan_starport_pads(world_, middle, ships)) pads.push_back(pad);
+        }
+        for (const HubTown& town : ships.empty() ? std::vector<HubTown>{} : config_.towns) {
+            for (const HubTown::LandingPad& hand : town.landing_pads) {
+                ShipPad pad;
+                pad.position = world_.clamp(hand.position);
+                // (On the terrain or a town's floor, as pad_ground_fault finds it.)
+                const double terrain = world_.terrain().height_at(pad.position.x, pad.position.z);
+                pad.position.y = world_.ground_at(pad.position.x, pad.position.z, terrain + pad_floor_rise, 0.45).height;
+                pad.yaw = hand.yaw;
+                starport_pad_size(ships, hand.large, pad.half_width, pad.half_length);
+                pad.radius = std::hypot(pad.half_width, pad.half_length);
+                pads.push_back(pad);
+            }
         }
         if (!pads.empty()) server_.set_world_pads(std::move(pads));
     }

@@ -59,6 +59,7 @@
 // Exit code 0 if everything is reachable, 1 if not, 2 on bad arguments.
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -90,7 +91,7 @@ int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
                  "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
-                 "                       [--battle-posts] [--pads]\n";
+                 "                       [--battle-posts] [--pads] [--pad-map]\n";
     return 2;
 }
 
@@ -273,7 +274,7 @@ int main(int argc, char** argv) {
     std::string fit_race;
     bool kills = false;
     bool battle_posts = false;
-    bool pads = false;
+    bool pads = false, pad_map = false;
     double map_x = 0, map_z = 0, map_r = 0;
     std::optional<std::pair<core::Vec3, core::Vec3>> route;
     double layer_box[5] = {};
@@ -314,6 +315,8 @@ int main(int argc, char** argv) {
             battle_posts = true;
         } else if (arg == "--pads") {
             pads = true;
+        } else if (arg == "--pad-map") {
+            pads = pad_map = true;
         } else {
             return usage();
         }
@@ -345,9 +348,49 @@ int main(int argc, char** argv) {
                     if (found == ports.end()) found = ports.insert(ports.end(), {v.name, {}});
                     found->second.push_back(v.position);
                 }
+                double large_hw = 0, large_hl = 0;  // (a pad this wide is a large one)
+                core::starport_pad_size(ships, true, large_hw, large_hl);
+                // (A game yaw as a hub file's: Galaxies degrees, 0..360.)
+                const auto file_yaw = [](double yaw) {
+                    double deg = 180 - yaw * 180 / std::numbers::pi;
+                    deg = std::fmod(deg, 360.0);
+                    return deg < 0 ? deg + 360 : deg;
+                };
                 for (const auto& [name, at] : ports) {
                     core::Vec3 middle{};
                     for (const core::Vec3& p : at) middle = middle + p * (1.0 / double(at.size()));
+                    if (!only_town.empty() && name.find(only_town) == std::string::npos) continue;
+                    // Placed by hand (LandingPad in a town round it): each checked
+                    // as the planner would, and nothing planned.
+                    const core::HubTown* placed = nullptr;
+                    for (const core::HubTown& town : hub.towns) {
+                        if (!town.landing_pads.empty() &&
+                            std::hypot(middle.x - town.center.x, middle.z - town.center.z) <= town.radius) {
+                            placed = &town;
+                        }
+                    }
+                    if (placed != nullptr) {
+                        std::cout << std::format("  {} ({:.0f} {:.0f}): {} pads, placed by {}'s file\n", name, -middle.x,
+                                                 middle.z, placed->landing_pads.size(), placed->name);
+                        for (const core::HubTown::LandingPad& hand : placed->landing_pads) {
+                            core::ShipPad p;
+                            p.position = hand.position;
+                            p.yaw = hand.yaw;
+                            core::starport_pad_size(ships, hand.large, p.half_width, p.half_length);
+                            double height = 0;
+                            const char strict = core::pad_ground_fault(*world, p, 1.0, 1.0, 10.0, &height, true);
+                            const char loose = core::pad_ground_fault(*world, p, 0.0, 1.5, 15.0, nullptr, true);
+                            if (strict != 0 && loose != 0) ++unreachable;
+                            const double rise = height - world->terrain().height_at(p.position.x, p.position.z);
+                            std::cout << std::format("    LandingPad = {:.0f} {:.0f} {:.0f} {}  ; {:.0f} m out, {}\n", -p.position.x,
+                                                     p.position.z, file_yaw(p.yaw), hand.large ? "large" : "small",
+                                                     std::hypot(p.position.x - middle.x, p.position.z - middle.z),
+                                                     strict == 0  ? std::format("open and level, {:.1f} m over the terrain", rise)
+                                                     : loose == 0 ? std::format("rougher ({})", strict)
+                                                                  : std::format("CHECK: {}", loose));
+                        }
+                        continue;
+                    }
                     const auto started = std::chrono::steady_clock::now();
                     const std::vector<core::ShipPad> planned = core::plan_starport_pads(*world, middle, ships);
                     const double ms =
@@ -359,6 +402,67 @@ int main(int argc, char** argv) {
                         std::cout << std::format("    {:8.0f} {:8.0f}  {:5.0f} m out, {:.0f} x {:.0f} m, yaw {:.0f}\n", -p.position.x,
                                                  p.position.z, std::hypot(p.position.x - middle.x, p.position.z - middle.z),
                                                  2 * p.half_width, 2 * p.half_length, p.yaw * 180 / std::numbers::pi);
+                        std::cout << std::format("      LandingPad = {:.0f} {:.0f} {:.0f} {}\n", -p.position.x, p.position.z,
+                                                 file_yaw(p.yaw), p.half_width >= large_hw - 1e-6 ? "large" : "small");
+                    }
+                    // Out far: hand-placed ones suggested (plazas, packed tighter).
+                    double farthest = 0;
+                    for (const core::ShipPad& p : planned) {
+                        farthest = std::max(farthest, std::hypot(p.position.x - middle.x, p.position.z - middle.z));
+                    }
+                    if (farthest > 150) {
+                        std::cout << "    suggested for its town's file (plazas, packed tighter):\n";
+                        const std::vector<core::ShipPad> hand = core::suggest_starport_pads(*world, middle, ships);
+                        for (const core::ShipPad& p : hand) {
+                            std::cout << std::format("      LandingPad = {:.1f} {:.1f} {:.0f} {}  ; {:.0f} m out, {:.1f} m over the terrain\n",
+                                                     -p.position.x, p.position.z, file_yaw(p.yaw),
+                                                     p.half_width >= large_hw - 1e-6 ? "large" : "small",
+                                                     std::hypot(p.position.x - middle.x, p.position.z - middle.z),
+                                                     p.position.y - world->terrain().height_at(p.position.x, p.position.z));
+                        }
+                    }
+                    if (pad_map) {
+                        // Why a small pad, facing away from the starport, can't
+                        // stand at each spot 6 m apart round it.
+                        double hw = 0, hl = 0;
+                        core::starport_pad_size(ships, false, hw, hl);
+                        const int cells = 34;  // 204 m each way
+                        std::cout << "      (north up, 6 m a character: S the starport, 1-4 its pads; . open, level;"
+                                     " , rougher; F open, level floor; ~ water; ^ uneven; r roof; w walls;"
+                                     " s structure; on a floor, R W S and ^ as ^)\n";
+                        for (int row = cells; row >= -cells; --row) {
+                            std::string line = "      ";
+                            for (int col = -cells; col <= cells; ++col) {
+                                // (Galaxies x grows east: game x = -Galaxies x.)
+                                const double x = middle.x - col * 6.0, z = middle.z + row * 6.0;
+                                char c = 0;
+                                for (size_t k = 0; k < planned.size() && c == 0; ++k) {
+                                    if (std::abs(planned[k].position.x - x) <= 3 && std::abs(planned[k].position.z - z) <= 3) {
+                                        c = char('1' + k);
+                                    }
+                                }
+                                if (c == 0 && row == 0 && col == 0) c = 'S';
+                                if (c == 0) {
+                                    core::ShipPad p;
+                                    p.position = {x, 0, z};
+                                    p.yaw = std::atan2(-(x - middle.x), -(z - middle.z));
+                                    p.half_width = hw;
+                                    p.half_length = hl;
+                                    const char strict = core::pad_ground_fault(*world, p, 1.0, 1.0, 10.0);
+                                    // (On a floor: what keeps it off that floor, F nothing.)
+                                    const char floor = strict == 'f' ? core::pad_ground_fault(*world, p, 1.0, 1.0, 10.0,
+                                                                                              nullptr, true)
+                                                                     : strict;
+                                    c = strict == 0                                              ? '.'
+                                        : core::pad_ground_fault(*world, p, 1.0, 1.5, 15.0) == 0 ? ','
+                                        : floor == 0                                             ? 'F'
+                                        : strict == 'f'                                          ? char(std::toupper(floor))
+                                                                                                 : strict;
+                                }
+                                line += c;
+                            }
+                            std::cout << line << "\n";
+                        }
                     }
                 }
                 continue;
