@@ -345,7 +345,7 @@ inline constexpr double battlefront_system_points = 18;
 
 // Battlefront II's game modes a battle is fought in. Conquest and Space
 // Assault are the battlefield's own; the others take their command posts
-// (spawn points only, in the flag modes and Hunt) and flags from the map's
+// (spawn points only, in the flag modes and Deathmatch) and flags from the map's
 // other mode layers (`Mode = <id> <map file>` in a battlefield file).
 // Hero Assault waits for heroes (Jedi / the Force are parked).
 enum class GameMode : uint8_t {
@@ -353,7 +353,7 @@ enum class GameMode : uint8_t {
     space_assault = 1,  // points for kills and ship systems (a space battlefield's)
     ctf = 2,            // two flags: carry theirs to your home region
     one_flag = 3,       // one neutral flag: carry it to their capture region
-    hunt = 4,           // spawn-only posts, first side to the kill limit wins
+    deathmatch = 4,     // spawn-only posts, first side to the kill limit wins
     // 5 was XL (Battlefront's bigger-team deathmatch), dropped from the game:
     // never reused (old telemetry may hold it).
     // Ours (docs/ORBITAL_ASSAULT.md): Conquest on a ground battlefield with
@@ -369,7 +369,7 @@ inline constexpr double orbital_tickets = 500;
 inline constexpr double orbital_system_tickets = 150;
 inline constexpr double orbital_ship_loss_tickets = 50;
 // Its id in battlefield files and battle ids ("conquest", "assault", "ctf",
-// "1flag", "hunt", "orbital"), and its name for people ("Capture the Flag").
+// "1flag", "deathmatch", "orbital"), and its name for people ("Capture the Flag").
 std::string_view game_mode_id(GameMode mode);
 std::string_view game_mode_name(GameMode mode);
 std::optional<GameMode> parse_game_mode(std::string_view id);
@@ -414,9 +414,9 @@ struct Battlefield {
     std::vector<Flag> flags;
     std::vector<FlagCapture> flag_captures;
     int capture_limit = 5;     // flag modes: captures to win (Battlefront's captureLimit)
-    int hunt_limit = 50;       // Hunt: kills to win
+    int kill_limit = 50;       // Deathmatch: kills to win (KillLimit)
     int team_size = 0;         // > 0: soldiers per team this mode wants (TeamSize), over the hub's
-    // Seconds a flag or Hunt match lasts at most (TimeLimit; the higher
+    // Seconds a flag or Deathmatch battle lasts at most (TimeLimit; the higher
     // score wins then, else a draw); 0: no limit. During it MatchState's
     // time_left counts down.
     double time_limit = 0;

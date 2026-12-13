@@ -1908,7 +1908,8 @@ int cmd_export_map(const std::vector<std::string>& args) {
         : mode == "assault"
             ? std::vector<std::string>{"_assault", "_ass", "_ass_hangar", "_ass_spawn", "_ass_paths", "swingassault",
                                        "_obj_hangar", "_obj_spawn", "_obj_paths", "swing_obj"}
-            : std::vector<std::string>{"_" + mode};
+            : mode == "deathmatch" ? std::vector<std::string>{"_hunt"}  // Battlefront's name for it
+                                   : std::vector<std::string>{"_" + mode};
     // A sublevel's name hash, as level files store it (FNV-1a over c | 0x20,
     // which unlike odf_hash turns '_' into 0x7f): what a mission script's
     // ReadDataFile names (hoth_XL).
@@ -2913,7 +2914,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
     for (const WorldItem& object : level.objects) {
         const std::string reg_name =
             !object.get("CaptureRegion").empty() ? object.get("CaptureRegion") : object.get("ControlRegion");
-        // The flag and hunt layers' spawn-only posts (com_bldg_controlzone_ctf):
+        // The flag and Deathmatch (Hunt) layers' spawn-only posts (com_bldg_controlzone_ctf):
         // a spawn path and a team, no capture region.
         const bool spawn_only = reg_name.empty() && mode != "conquest" && mode != "assault" &&
                                 object.sublevel == mode_sublevel && !object.get("SpawnPath").empty() &&

@@ -1344,7 +1344,7 @@ func _update_match_hud(client: Object, delta: float, hub_ui: Node, generation: i
 		var warmup: bool = game["phase"] == "warmup"
 		if warmup:
 			_match_label.text = "[center]\n\n\n\n\nWarmup: the match starts in %d s[/center]" % ceili(game["time_left"])
-		elif str(game.get("mode", "")) in ["ctf", "1flag", "hunt"]:
+		elif str(game.get("mode", "")) in ["ctf", "1flag", "deathmatch"]:
 			_match_label.text = _mode_banner(game, team, score_limit)
 		elif str(game.get("mode", "")) == "orbital":
 			_match_label.text = _orbital_banner(game, team)
@@ -1369,13 +1369,13 @@ func _update_match_hud(client: Object, delta: float, hub_ui: Node, generation: i
 		_center.text = "Return to the battlefield!"
 
 
-# Stage 11: the flag modes' and Hunt's banner: the score to reach, the time
+# Stage 11: the flag modes' and Deathmatch's banner: the score to reach, the time
 # left, and where the flags are.
 func _mode_banner(game: Dictionary, team: int, score_limit: int) -> String:
 	var ally := team if team >= 0 and team < 2 else 0
 	var scores: Array = game.get("scores", [0, 0])
 	var mode := str(game.get("mode", ""))
-	var goal := "%d captures" % score_limit if mode != "hunt" else "%d kills" % score_limit
+	var goal := "%d captures" % score_limit if mode != "deathmatch" else "%d kills" % score_limit
 	var secs := maxi(0, ceili(float(game.get("time_left", 0.0))))
 	var line := "[center][color=#%s]%s %d[/color]  |  %s %s  |  %d:%02d  |  [color=#%s]%d %s[/color]" % [
 			FRIEND_COLOR.to_html(false), _team_name(ally), int(scores[ally]),

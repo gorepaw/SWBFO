@@ -88,7 +88,7 @@ const FIELD = {
   ClipMult: "Clip ×", VelocityMult: "Bolt speed ×", SwapMult: "Swap speed ×", AimSpeedMult: "Aim speed ×",
   ReloadMult: "Reload ×", ShieldMult: "Shield ×", VehicleMult: "Vs vehicles ×", HeadshotMult: "Headshot ×",
   TipsMult: "Tips ×", InspireMult: "Inspiration ×", TeamSize: "Players a side", "TeamSize.ctf": "Players a side (CTF)",
-  "TeamSize.hunt": "Players a side (Hunt)", MinPlayers: "Players to start", OutOfBoundsTime: "Out of bounds (s)",
+  "TeamSize.deathmatch": "Players a side (Deathmatch)", MinPlayers: "Players to start", OutOfBoundsTime: "Out of bounds (s)",
   VictoryTime: "Victory time (s)", RespawnTime: "Respawn (s)", AttackCooldown: "Attack every (s)", Cooldown: "Cooldown (s)",
   Duration: "Duration (s)", BuffMinutes: "Buff (min)", HealTime: "Heal time (s)", BuildSeconds: "Build time (s)",
   WalkSpeed: "Walk speed", RunSpeed: "Run speed", AggroRadius: "Aggro range", LeashRadius: "Leash range",

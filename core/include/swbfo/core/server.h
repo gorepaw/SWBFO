@@ -345,7 +345,7 @@ struct MatchResult {
     GameMode mode = GameMode::conquest;
     std::array<std::string, 2> teams;  // the two sides' names
     std::array<double, 2> tickets{};   // reinforcements left
-    std::array<double, 2> scores{};    // points (space assault), captures (flags) or kills (hunt)
+    std::array<double, 2> scores{};    // points (space assault), captures (flags) or kills (deathmatch)
     double duration = 0;               // seconds live
     uint16_t captures = 0;             // command posts taken or neutralized, and flags captured
     // A space battle's sides, watched (docs/SHIPS.md; GameServer::space_telemetry).

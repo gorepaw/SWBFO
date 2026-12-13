@@ -32,8 +32,8 @@ const GROUND_MODES := [
 	["conquest", "Conquest", "Hold command posts; holding more bleeds their reinforcements."],
 	# Both flag modes, one queue (core::queue_mode): two flags or one, as the battlefield has it.
 	["ctf", "Capture the Flag", "Carry a flag into their base: theirs, or the one in the middle. 5 captures win."],
-	# Deathmatch: Battlefront II's Hunt (its id stays "hunt").
-	["hunt", "Deathmatch", "No posts to take: the first side to the kill limit wins."],
+	# Deathmatch: Battlefront II's Hunt.
+	["deathmatch", "Deathmatch", "No posts to take: the first side to the kill limit wins."],
 	# Ground and sky at once (docs/ORBITAL_ASSAULT.md): on the large maps that offer it.
 	["orbital", "Orbital Assault",
 			"Take the posts below two capital ships; each ship's systems cost its side reinforcements."],
@@ -59,7 +59,7 @@ func _modes() -> Array:
 func _mode_rows() -> Array:
 	var rows: Array = [[], []]
 	for m: Array in GROUND_MODES:
-		rows[0 if m[0] in ["conquest", "ctf", "hunt"] else 1].append(m)
+		rows[0 if m[0] in ["conquest", "ctf", "deathmatch"] else 1].append(m)
 	if kind == "both":
 		rows[1].push_front(SPACE_MODE)
 	return rows

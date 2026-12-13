@@ -74,7 +74,7 @@ const CLONING_INDOOR_REACH := 22.0  # m: under a roof this near a cloning facili
 const TARGET_HOLO_ID := 1 << 40  # practice targets' hologram ids, past any entity's
 
 # Stage 11: `mode` is the game mode id wanted ("conquest", "ctf", "1flag",
-# "hunt", "any", or "assault" for a space battle); "" when leaving.
+# "deathmatch", "any", or "assault" for a space battle); "" when leaving.
 signal queue_requested(side: int, mode: String, battlefield: String)
 signal item_bought(def_id: String, use_fp: bool)
 signal loadout_saved(slot_index: int, loadout: Dictionary)

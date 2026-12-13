@@ -4,7 +4,7 @@
 //
 //   swbfo_balance run --out <file> [--hub hubs/mos_eisley.ini] [--catalog items/swg_catalog.ini]
 //                 [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]
-//                 [--modes conquest,ctf,1flag,hunt] [--only <text>]... [--threads <n>]
+//                 [--modes conquest,ctf,1flag,deathmatch] [--only <text>]... [--threads <n>]
 //                 [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]
 //                 [--label <text>] [--flag-trace] [--space-trace] [--orbital-trace] [--detail]
 //                 [--battlefield <file>]...
@@ -99,7 +99,7 @@ std::atomic<bool> stop_requested = false;
 int usage() {
     std::cerr << "usage: swbfo_balance run --out <file> [--hub hubs/mos_eisley.ini] [--catalog items/swg_catalog.ini]\n"
                  "                     [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]\n"
-                 "                     [--modes conquest,ctf,1flag,hunt] [--only <text>]... [--threads <n>]\n"
+                 "                     [--modes conquest,ctf,1flag,deathmatch] [--only <text>]... [--threads <n>]\n"
                  "                     [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]\n"
                  "                     [--label <text>] [--flag-trace] [--space-trace] [--orbital-trace] [--detail]\n"
                  "                     [--battlefield <file>]...\n"

@@ -30,7 +30,7 @@ Already decided elsewhere, and kept:
 
 | Area | Today | Where |
 |---|---|---|
-| War Terminals | Every hub `[recruiter]` is `Type = both` (the default): Conquest, Capture the Flag, Hunt, any ground mode, or Space Assault. A mode decides ground or space (`net::Recruiter::queues_space`). | `hub.cpp`, `war_terminal_screen.gd` |
+| War Terminals | Every hub `[recruiter]` is `Type = both` (the default): Conquest, Capture the Flag, Deathmatch; Space Assault, Orbital Assault, any ground mode. A mode decides ground or space (`net::Recruiter::queues_space`). | `hub.cpp`, `war_terminal_screen.gd` |
 | Space battles | Six maps (spa1, 3, 6, 7, 8, 9), Space Assault: 500 points to win, 50 a capital ship system. Capital ships, their systems, turrets, hangars and shields are part of each space map's objects. | `game/battlefields/space_*.ini`, `conquest.cpp` |
 | Hangars and pads | `plan_hangars` lays out loaners and ship-shaped summon pads in each side's hangar; the Mount key on a pad summons a ship from your loadouts. Landing in a hangar and fighting aboard on foot work. | `server_vehicles.cpp`, [Ships](SHIPS.md#part-4-hangars-pads-and-summoning) |
 | Flyers on ground maps | Geonosis' gunships and starfighters and Hoth's snowspeeders; bots take them, cruise 40 m up, make strafing runs and avoid the ground (d178d68). | `bot.cpp` `ride` |

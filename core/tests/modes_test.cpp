@@ -1,5 +1,5 @@
 // Stage 11: Battlefront II's other game modes (Capture the Flag, 1-Flag CTF,
-// Hunt) on a battlefield's mode layers, battle ids, the wire format of
+// Deathmatch) on a battlefield's mode layers, battle ids, the wire format of
 // flags and queue modes, and match telemetry with its stores.
 
 #include <cstdlib>
@@ -42,7 +42,7 @@ namespace {
 
 constexpr double dt = 1.0 / 30;
 
-// A battlefield with a conquest map and ctf, 1flag and hunt layers, its team
+// A battlefield with a conquest map and ctf, 1flag and deathmatch layers, its team
 // size and natives set per mode.
 std::filesystem::path write_field() {
     const auto dir = std::filesystem::temp_directory_path() / "swbfo_modes_test";
@@ -74,17 +74,17 @@ std::filesystem::path write_field() {
         << "FlagCapture = 2 box 100 0 0 4 4 4 1 0 0 0 1 0 0 0 1\n\n"
         << "[post]\nName = A\nPosition = 110 0\nOwner = 1\n\n"
         << "[post]\nName = B\nPosition = -110 0\nOwner = 2\n";
-    std::ofstream(dir / "maps" / "m_hunt.ini")
+    std::ofstream(dir / "maps" / "m_deathmatch.ini")
         << "[map]\nName = m\n\n[post]\nName = H1\nPosition = 50 0\nOwner = 1\n\n[post]\nName = H2\nPosition = -50 0\nOwner = 2\n";
     std::ofstream(dir / "field_cw.ini")
-        << "[battlefield]\nName = Plains\nMap = maps/m_conquest.ini\nWarmup = 1\nCaptureLimit = 2\nHuntLimit = 3\n"
-        << "TimeLimit = 60\nTeamSize = 28\nTeamSize.hunt = 32\n"
-        << "Mode = ctf maps/m_ctf.ini\nMode = 1flag maps/m_1flag.ini\nMode = hunt maps/m_hunt.ini\n"
-        // Names by where posts stand: CP2's and ctf's Base1 here, hunt's none.
+        << "[battlefield]\nName = Plains\nMap = maps/m_conquest.ini\nWarmup = 1\nCaptureLimit = 2\nKillLimit = 3\n"
+        << "TimeLimit = 60\nTeamSize = 28\nTeamSize.deathmatch = 32\n"
+        << "Mode = ctf maps/m_ctf.ini\nMode = 1flag maps/m_1flag.ini\nMode = deathmatch maps/m_deathmatch.ini\n"
+        // Names by where posts stand: CP2's and ctf's Base1 here, deathmatch's none.
         << "PostName = 0 0 Old Well\nPostName = 110.3 0 Ridge Camp\n\n"
         << "[team]\nName = Separatists\nLoadout = loadouts/trooper.ini\n\n"
         << "[team]\nName = Republic\nLoadout = loadouts/trooper.ini\n\n"
-        << "[natives]\nName = Locals\nCount = 7\nCount.1flag = 3\nCount.hunt = 0\nLoadout = loadouts/trooper.ini\n";
+        << "[natives]\nName = Locals\nCount = 7\nCount.1flag = 3\nCount.deathmatch = 0\nLoadout = loadouts/trooper.ini\n";
     (void)region;
     return dir;
 }
@@ -109,8 +109,8 @@ void test_loading_modes(const std::filesystem::path& dir) {
     // Team size and natives, per mode as the mission scripts have them.
     CHECK(conquest.team_size == 28 && ctf.team_size == 28);
     CHECK(conquest.natives && conquest.natives->count == 7 && ctf.natives && ctf.natives->count == 7);
-    const Battlefield hunt = load_battlefield(dir / "field_cw.ini", GameMode::hunt);
-    CHECK(hunt.team_size == 32 && !hunt.natives);
+    const Battlefield deathmatch = load_battlefield(dir / "field_cw.ini", GameMode::deathmatch);
+    CHECK(deathmatch.team_size == 32 && !deathmatch.natives);
     const Battlefield flag1 = load_battlefield(dir / "field_cw.ini", GameMode::one_flag);
     CHECK(flag1.team_size == 28 && flag1.natives && flag1.natives->count == 3);
 
@@ -119,7 +119,7 @@ void test_loading_modes(const std::filesystem::path& dir) {
     CHECK(battlefield_id("field_cw", GameMode::one_flag) == "field_cw@1flag");
     // Both flag modes are played from Capture the Flag's queue.
     CHECK(queue_mode(GameMode::one_flag) == GameMode::ctf && queue_mode(GameMode::ctf) == GameMode::ctf);
-    CHECK(queue_mode(GameMode::conquest) == GameMode::conquest && queue_mode(GameMode::hunt) == GameMode::hunt);
+    CHECK(queue_mode(GameMode::conquest) == GameMode::conquest && queue_mode(GameMode::deathmatch) == GameMode::deathmatch);
     const Battlefield one = load_battlefield_id(dir, "field_cw@1flag");
     CHECK(one.mode == GameMode::one_flag && one.flags.size() == 1 && one.flags[0].owner == -1);
     bool threw = false;
@@ -141,6 +141,7 @@ void test_loading_modes(const std::filesystem::path& dir) {
     }
     CHECK(!known_game_mode(5) && known_game_mode(uint8_t(GameMode::orbital_assault)));  // XL retired
     CHECK(parse_game_mode("orbital") == GameMode::orbital_assault);
+    CHECK(parse_game_mode("hunt") == GameMode::deathmatch);  // its old name
     // A battlefield offers Orbital Assault only with its ships.
     threw = false;
     try {
@@ -240,8 +241,8 @@ void test_capture_region_reach() {
     CHECK(box.touches({1.2, 0, 0}, 0.3, 1.8) && !box.touches({1.4, 0, 0}, 0.3, 1.8));
 }
 
-void test_hunt_and_time_limit(const std::filesystem::path& dir) {
-    Conquest match(load_battlefield(dir / "field_cw.ini", GameMode::hunt));
+void test_deathmatch_and_time_limit(const std::filesystem::path& dir) {
+    Conquest match(load_battlefield(dir / "field_cw.ini", GameMode::deathmatch));
     go_live(match);
     match.killed(1);
     match.killed(1);
@@ -251,7 +252,7 @@ void test_hunt_and_time_limit(const std::filesystem::path& dir) {
     CHECK(match.state().phase == Phase::ended && match.state().winner == 0);
 
     // Time runs out: the higher score wins.
-    Conquest timed(load_battlefield(dir / "field_cw.ini", GameMode::hunt));
+    Conquest timed(load_battlefield(dir / "field_cw.ini", GameMode::deathmatch));
     go_live(timed);
     timed.killed(0);
     for (int i = 0; i < int(61 / dt) && timed.state().phase == Phase::live; ++i) {
@@ -275,8 +276,8 @@ void test_wire() {
     const auto back_queued = std::get<net::Snapshot>(net::decode(net::encode(queued)));
     CHECK(back_queued.you.queue == net::PlayerStatus::queued && back_queued.you.team == 3);
 
-    const auto queue = std::get<net::QueueRequest>(net::decode(net::encode(net::QueueRequest{2, uint8_t(GameMode::hunt)})));
-    CHECK(queue.team == 2 && queue.mode == uint8_t(GameMode::hunt));
+    const auto queue = std::get<net::QueueRequest>(net::decode(net::encode(net::QueueRequest{2, uint8_t(GameMode::deathmatch)})));
+    CHECK(queue.team == 2 && queue.mode == uint8_t(GameMode::deathmatch));
     const auto any = std::get<net::QueueRequest>(net::decode(net::encode(net::QueueRequest{0, net::QueueRequest::any_mode})));
     CHECK(any.mode == net::QueueRequest::any_mode);
 
@@ -389,7 +390,7 @@ void test_real_roster() {
             try {
                 const Battlefield field = load_battlefield(bf.path, mode);
                 CHECK(field.mode == mode && !field.posts.empty());
-                if (mode == GameMode::ctf || mode == GameMode::one_flag || mode == GameMode::hunt) {
+                if (mode == GameMode::ctf || mode == GameMode::one_flag || mode == GameMode::deathmatch) {
                     // Each side has somewhere to spawn.
                     for (int team = 0; team < 2; ++team) {
                         const bool has = std::any_of(field.posts.begin(), field.posts.end(),
@@ -410,7 +411,7 @@ void test_real_roster() {
     std::printf("roster: GCW %d ground + %d space, CW %d ground + %d space\n", counts[0][0], counts[0][1],
                 counts[1][0], counts[1][1]);
     CHECK(counts[0][0] >= 17 && counts[1][0] >= 16 && counts[0][1] >= 3 && counts[1][1] >= 3);
-    for (const GameMode mode : {GameMode::conquest, GameMode::ctf, GameMode::one_flag, GameMode::hunt}) {
+    for (const GameMode mode : {GameMode::conquest, GameMode::ctf, GameMode::one_flag, GameMode::deathmatch}) {
         CHECK(modes[0].contains(mode) && modes[1].contains(mode));
     }
     // Two-flag and one-flag battlefields alike: Battlefront gave each map one.
@@ -851,7 +852,7 @@ int main() {
     test_ctf_rules(dir);
     test_one_flag_and_return(dir);
     test_capture_region_reach();
-    test_hunt_and_time_limit(dir);
+    test_deathmatch_and_time_limit(dir);
     test_wire();
     test_telemetry();
     test_real_roster();

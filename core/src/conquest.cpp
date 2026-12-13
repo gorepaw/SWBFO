@@ -634,7 +634,7 @@ std::string_view game_mode_id(GameMode mode) {
     case GameMode::space_assault: return "assault";
     case GameMode::ctf: return "ctf";
     case GameMode::one_flag: return "1flag";
-    case GameMode::hunt: return "hunt";
+    case GameMode::deathmatch: return "deathmatch";
     case GameMode::orbital_assault: return "orbital";
     }
     return "conquest";
@@ -646,7 +646,7 @@ std::string_view game_mode_name(GameMode mode) {
     case GameMode::space_assault: return "Space Assault";
     case GameMode::ctf: return "Capture the Flag";
     case GameMode::one_flag: return "1-Flag CTF";
-    case GameMode::hunt: return "Deathmatch";
+    case GameMode::deathmatch: return "Deathmatch";
     case GameMode::orbital_assault: return "Orbital Assault";
     }
     return "Conquest";
@@ -661,6 +661,7 @@ std::optional<GameMode> parse_game_mode(std::string_view id) {
     if (iequals(id, "con") || iequals(id, "cp")) return GameMode::conquest;
     if (iequals(id, "ass") || iequals(id, "space_assault")) return GameMode::space_assault;
     if (iequals(id, "one_flag") || iequals(id, "1ctf")) return GameMode::one_flag;
+    if (iequals(id, "hunt")) return GameMode::deathmatch;  // its old name (Battlefront's): older telemetry
     return std::nullopt;
 }
 
@@ -1116,7 +1117,7 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         }
         if (!parsed || file.empty() || *parsed == GameMode::conquest || *parsed == GameMode::space_assault ||
             *parsed == GameMode::orbital_assault) {
-            throw std::runtime_error(where + ": Mode is \"ctf|1flag|hunt <map file>\" or \"orbital\", got \"" + value +
+            throw std::runtime_error(where + ": Mode is \"ctf|1flag|deathmatch <map file>\" or \"orbital\", got \"" + value +
                                      "\"");
         }
         field.modes.push_back(*parsed);
@@ -1125,7 +1126,7 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         }
     }
     field.capture_limit = std::max(1, int(main->number("CaptureLimit", field.capture_limit)));
-    field.hunt_limit = std::max(1, int(main->number("HuntLimit", field.hunt_limit)));
+    field.kill_limit = std::max(1, int(main->number("KillLimit", field.kill_limit)));
     const bool orbital = mode == GameMode::orbital_assault;
     if (orbital && std::find(field.modes.begin(), field.modes.end(), mode) == field.modes.end()) {
         throw std::runtime_error(where + ": " + field.name + " has no " + std::string(game_mode_name(mode)));
@@ -1609,11 +1610,11 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
     if (const double size = mode_number(*main, "TeamSize", mode, 0); size > 0) {
         field.team_size = std::clamp(int(size), 1, 32);
     }
-    if (mode == GameMode::ctf || mode == GameMode::one_flag || mode == GameMode::hunt) {
+    if (mode == GameMode::ctf || mode == GameMode::one_flag || mode == GameMode::deathmatch) {
         field.time_limit = std::max(0.0, main->number("TimeLimit", 1200));
     }
     if (mode != GameMode::conquest && mode != GameMode::space_assault && !orbital) {
-        // Spawn points only: Battlefront's flag and hunt layers' posts
+        // Spawn points only: Battlefront's flag and Deathmatch (Hunt) layers' posts
         // can't be taken.
         for (CommandPost& post : field.posts) {
             post.capturable = false;
@@ -1642,7 +1643,7 @@ void Conquest::reset() {
     state_.scores = {0, 0};
     const int limit = battlefield_.mode == GameMode::ctf || battlefield_.mode == GameMode::one_flag
                           ? battlefield_.capture_limit
-                      : battlefield_.mode == GameMode::hunt ? battlefield_.hunt_limit
+                      : battlefield_.mode == GameMode::deathmatch ? battlefield_.kill_limit
                                                             : battlefield_.score_limit;
     state_.score_limit = uint16_t(std::clamp(limit, 0, 65535));
     state_.flags.clear();
@@ -1898,9 +1899,9 @@ void Conquest::killed(int team, bool is_flyer) {
     }
     if (battlefield_.score_limit > 0) {
         add_score(1 - team, is_flyer ? 2.0 : 1.0);
-    } else if (battlefield_.mode == GameMode::hunt) {
+    } else if (battlefield_.mode == GameMode::deathmatch) {
         double& score = state_.scores[size_t(1 - team)];
-        score = std::min(double(battlefield_.hunt_limit), score + 1);
+        score = std::min(double(battlefield_.kill_limit), score + 1);
     } else if (battlefield_.mode == GameMode::ctf || battlefield_.mode == GameMode::one_flag) {
         // Reinforcements are unlimited: only captures count.
     } else {
@@ -1938,8 +1939,8 @@ std::vector<MatchEvent> Conquest::step(double dt, std::span<const Unit> units, s
     case Phase::live: {
         capture(dt, units, events);
         if (battlefield_.mode == GameMode::ctf || battlefield_.mode == GameMode::one_flag ||
-            battlefield_.mode == GameMode::hunt) {
-            if (battlefield_.mode != GameMode::hunt) {
+            battlefield_.mode == GameMode::deathmatch) {
+            if (battlefield_.mode != GameMode::deathmatch) {
                 move_flags(dt, units, events);
             }
             const double limit = state_.score_limit;

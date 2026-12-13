@@ -58,7 +58,7 @@ struct MatchTelemetry {
     std::array<std::string, 2> teams;  // the sides' names (Rebellion, Empire...)
     int winner = -1;                   // 0 or 1; -1: a draw
     std::array<double, 2> tickets{};   // reinforcements left
-    std::array<double, 2> scores{};    // space points, flag captures or Hunt kills
+    std::array<double, 2> scores{};    // space points, flag captures or Deathmatch kills
     double duration = 0;               // seconds live
     uint16_t captures = 0;             // posts taken or neutralized, flags captured
     std::vector<MatchParticipant> participants;
