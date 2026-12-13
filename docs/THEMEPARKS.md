@@ -913,7 +913,7 @@ After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine,
   - *Specially Processed Spice* (Jowir): six Valarian thieves on the palace road north-west of Wayfar; an assassin carries his spice. Reward: a jar of Zicx bugs.
   - *Palu's Sister* (Palu, across town): drive off the four swoopers holding her sister Feinu just outside town and walk her home (`escort`). Reward: the Treated Protective Coverall.
   - *The Zicx Bug Bomb* (Palu, once both are done): wearing the coverall, extract a jar of bile from the Sarlacc in the Pit of Carkoon (the coverall is used up), and bring both jars to Goru on Rori.
-- **The bomb** (`wp_grenade_zicx`, Galaxies' own `grenade_bug_bomb`): a grenade with a wider blast than most and the bio grenade's poison on a hit. Only the quest gives it: the grenade family's schematics leave it out (`Exclude`).
+- **The bomb** (`wp_grenade_zicx`, Galaxies' own `grenade_bug_bomb`): a grenade with a 30% wider blast and the bio grenade's poison on a hit, paid for in damage (0.83 of a grenade's) to stay within the sidegrade budget. Only the quest gives it: the grenade family's schematics leave it out (`Exclude`).
 - **What's ours:** the coverall is a quest item the bile step takes, where Galaxies made it wearable clothing with disease resistance for 24 hours (we have no disease resistance to give).
 - **Checks:**
   - hub_audit on Tatooine reaches the thieves' road, the swoopers' spot and the Sarlacc (280 spots, apart from T10a's intercom) and finds nothing to look at for kills.
