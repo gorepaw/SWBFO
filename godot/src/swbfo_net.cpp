@@ -946,7 +946,8 @@ godot::Array SwbfoClient::get_gate_panels() const {
         godot::Dictionary panel;
         panel["quest_id"] = godot::String::utf8(std::format("gate:{}", i).c_str());
         panel["index"] = int64_t(0);
-        panel["name"] = godot::String::utf8((g.name + " Panel").c_str());
+        // (A forge is a panel alone: its name as it is.)
+        panel["name"] = godot::String::utf8((g.from == g.to ? g.name : g.name + " Panel").c_str());
         panel["look"] = godot::String::utf8(g.panel_look.c_str());
         const bool has_height = !std::isnan(g.panel.y);
         panel["position"] = to_godot(core::Vec3{g.panel.x, has_height ? g.panel.y : 0.0, g.panel.z});

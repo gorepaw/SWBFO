@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "swbfo/core/client.h"
+#include "swbfo/core/crafting.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
@@ -347,6 +348,28 @@ void test_travel() {
         };
         run(1.5);
         CHECK(rotting());
+
+        // docs/DUNGEONS.md, D1: a zone's Damage hurts only in its height band
+        // (the Death Watch mine's gas, not the rooms over it).
+        MapZone gas;
+        gas.name = "Gas";
+        gas.min_x = -1000;
+        gas.max_x = -900;  // not here...
+        gas.more.push_back({-80, -80, -40, -40});  // ...but here
+        gas.min_y = 5;  // above the feet: not in it
+        gas.damage = 0.2;
+        gas.damage_every = 1;
+        server.set_zones({gas});
+        CHECK(server.zone_at(camp_b) == nullptr && server.zone_at({-60, 6, -60}) != nullptr);
+        const double full = client.health();
+        run(2.5);
+        CHECK(client.health() == full);
+        gas.min_y = -5;
+        gas.max_y = 5;
+        server.set_zones({gas});
+        CHECK(server.zone_at(camp_b) != nullptr);
+        run(2.5);
+        CHECK(client.health() < full);
         client.disconnect();
         run(0.2);
     }
@@ -593,6 +616,139 @@ void test_gates() {
     std::filesystem::remove(db_path);
 }
 
+// docs/DUNGEONS.md, E7: a forge room's door opens for its trade's master
+// holding one of its Keys (kept) and its Needs (kept); its forge turns a
+// Recipe's first item and its Inputs into the second, at Exceptional and the
+// crafter's top Mk, then sends the crafter out.
+void test_forge() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_forge_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    ProfessionBook book;
+    book.load(root / "game" / "professions" / "professions.ini");
+    CHECK(catalog.find("armor_bounty_hunter_chest") != nullptr && catalog.find("armor_mandalorian_chest") != nullptr);
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+
+    MapGate door;
+    door.name = "Forge Door";
+    door.from = {10, 0, -3};
+    door.to = {10, 0, 3};
+    door.outside = {0, 0, 0};
+    door.has_panel = true;
+    door.panel = {7, std::numeric_limits<double>::quiet_NaN(), 4};
+    door.trade = "armorsmith";
+    door.trade_level = 85;
+    door.key = "armor_bounty_hunter_helmet,armor_bounty_hunter_chest";
+    door.keep_key = true;
+    door.needs = {"deed_civic_cityhall_tatooine"};
+    door.reset = 60;
+    MapGate forge;
+    forge.name = "Forge";
+    forge.has_panel = true;
+    forge.panel = {20, std::numeric_limits<double>::quiet_NaN(), 0};
+    forge.from = forge.to = forge.outside = {20, 0, 0};
+    forge.height = 0;
+    forge.trade = "armorsmith";
+    forge.trade_level = 85;
+    forge.reach = 40;
+    forge.forge = MapGate::Forge{{"deed_civic_cityhall_tatooine"},
+                                 {{"armor_bounty_hunter_chest", "armor_mandalorian_chest"}},
+                                 {-50, std::numeric_limits<double>::quiet_NaN(), -50},
+                                 2};
+    {
+        SqliteCharacterStore store(db_path);
+        const CharacterRecord smith = store.create("Smith", {0, 0, 0}, 0);
+        store.grant_item({0, smith.id, "deed_civic_cityhall_tatooine"});
+        store.grant_item({0, smith.id, "armor_bounty_hunter_chest"});
+        const std::vector<ProfessionProgress> trades{{"armorsmith", book.xp_for_level(85)}};
+        store.save_professions(smith.id, trades);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &book;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        // Two more doors beside the first: one for a level 100 armorsmith,
+        // one keyed by the helmet alone.
+        MapGate master = door, helmet = door;
+        master.from = {10, 0, 13}, master.to = {10, 0, 19}, master.panel.z = 20, master.trade_level = 100;
+        helmet.from = {10, 0, -19}, helmet.to = {10, 0, -13}, helmet.panel.z = -12, helmet.key = "armor_bounty_hunter_helmet";
+        server.set_gates({door, forge, master, helmet});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Smith"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        const auto shut = [&] { return client.structures().gates.size() == 4 && client.structures().gates[0].shut; };
+        const auto count = [&](std::string_view id) {
+            return std::count_if(client.items().begin(), client.items().end(),
+                                 [&](const ItemInstance& i) { return i.def_id == id; });
+        };
+        const auto stand = [&](Vec3 at) {
+            MoveState moved = *server.state_of(client.entity_id());
+            moved.position = at;
+            server.set_state(client.entity_id(), moved);
+            run(0.3);
+        };
+        const auto notice = [&] { return client.player_status().notice; };
+        // The forge is never shown shut.
+        CHECK(shut() && !client.structures().gates[1].shut);
+
+        // Short of its level: refused.
+        stand({7, 0, 19});
+        client.use_quest_object("gate:2", 0);
+        run(0.3);
+        CHECK(client.structures().gates[2].shut && notice().find("level 100") != std::string::npos);
+        // Without its key: refused, no alarm.
+        stand({7, 0, -13});
+        client.use_quest_object("gate:3", 0);
+        run(0.3);
+        CHECK(client.structures().gates[3].shut && notice().find("Access denied") != std::string::npos);
+        // With the chest (the first door's second key): open, and everything kept.
+        stand({7, 0, 3});
+        CHECK(count("armor_bounty_hunter_chest") == 1);
+        client.use_quest_object("gate:0", 0);
+        run(0.5);
+        CHECK(!shut() && notice().find("opens") != std::string::npos);
+        CHECK(count("armor_bounty_hunter_chest") == 1 && count("deed_civic_cityhall_tatooine") == 1);
+
+        // The forge: the chest and the input for the Mandalorian chest.
+        stand({20, 0, 2});
+        client.use_quest_object("gate:1", 0);
+        run(0.5);
+        CHECK(count("armor_bounty_hunter_chest") == 0 && count("deed_civic_cityhall_tatooine") == 0);
+        const auto made = std::find_if(client.items().begin(), client.items().end(),
+                                       [](const ItemInstance& i) { return i.def_id == "armor_mandalorian_chest"; });
+        CHECK(made != client.items().end() && made->grade == ItemGrade::exceptional &&
+              made->mark == craft_max_mark(85));
+        CHECK(server.state_of(client.entity_id())->position.x > 15);
+        // ...and out they go.
+        run(2.5);
+        const Vec3 out = server.state_of(client.entity_id())->position;
+        CHECK(std::abs(out.x + 50) < 1 && std::abs(out.z + 50) < 1);
+        // Nothing left to work: it says so.
+        stand({20, 0, 2});
+        client.use_quest_object("gate:1", 0);
+        run(0.3);
+        CHECK(notice().find("Nothing to work on") != std::string::npos);
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove(db_path);
+}
+
 int main() {
     test_lift();
     test_trivial_quests_grey();
@@ -601,5 +757,6 @@ int main() {
     test_travel();
     test_rescue_beacon();
     test_gates();
+    test_forge();
     return swbfo::test::finish("services_test");
 }

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -168,8 +169,33 @@ struct MapZone {
     double hazard_minutes = 5;
     std::string immune;
     std::string immune_hint;  // told when the hazard takes hold
+    // docs/DUNGEONS.md, D1 (the Death Watch mine's alum gas): more boxes
+    // (Area repeated: a dungeon's rooms), and a band of heights (game y:
+    // MinHeight, MaxHeight) it's only in between, so a room over or under
+    // the zone's isn't in it.
+    struct Box {
+        double min_x = 0, min_z = 0, max_x = 0, max_z = 0;
+    };
+    std::vector<Box> more;
+    double min_y = -std::numeric_limits<double>::infinity();
+    double max_y = std::numeric_limits<double>::infinity();
+    // Damage = <fraction of max health> <seconds>: hurt every so often, saying
+    // `damage_text`, while not immune (bio damage, from nobody).
+    double damage = 0;
+    double damage_every = 10;
+    std::string damage_text;
+    // Worn items (ImmuneWorn = item id globs, in the loadout in use) that keep
+    // its hazard and damage off: an Augmented Rebreather, a Mandalorian helmet.
+    std::vector<std::string> immune_worn;
 
-    bool contains(Vec3 p) const { return p.x >= min_x && p.x <= max_x && p.z >= min_z && p.z <= max_z; }
+    bool contains(Vec3 p) const {
+        if (p.y < min_y || p.y > max_y) return false;
+        if (p.x >= min_x && p.x <= max_x && p.z >= min_z && p.z <= max_z) return true;
+        for (const Box& b : more) {
+            if (p.x >= b.min_x && p.x <= b.max_x && p.z >= b.min_z && p.z <= b.max_z) return true;
+        }
+        return false;
+    }
 };
 
 // A dungeon's gate (docs/DUNGEONS.md, E4): a doorway shut to whoever it
@@ -191,13 +217,33 @@ struct MapGate {
     bool has_panel = false;
     Vec3 panel;     // game space; y NaN: on the floor there
     std::string panel_look = "object/static/structure/general/shared_data_terminal_wall_s1.iff";
-    std::string quest;
+    std::string quest;  // a comma list: whoever's done any of them
     std::string key;
     bool keep_key = false;
     std::vector<std::pair<std::string, int>> guards;  // Guard = repeats
     std::string key_holder;
     double reset = 600;
     double reach = 30;
+    // A forge room's door (E7): its user must have Trade (a profession, at
+    // trade_level) and hold every Needs item (kept); Key may name several,
+    // any one of them (a comma list: the Bounty Hunter pieces). Without them
+    // it says so: no alarm.
+    std::string trade;
+    int trade_level = 0;
+    std::vector<std::string> needs;
+    // A forge ([forge], E7): no doorway, only its panel (the Mandalorian
+    // Engineering Unit). Its user, a crafter of its Trade, gives up one of
+    // each Inputs item and a Recipe's first item, held, for its second, made
+    // at Exceptional and the crafter's top Mk; ejects_after seconds later the
+    // user and their group by it are sent out (Exit, game space): Galaxies'
+    // forges threw the group out of the bunker.
+    struct Forge {
+        std::vector<std::string> inputs;
+        std::vector<std::pair<std::string, std::string>> recipes;
+        Vec3 exit;
+        double eject_after = 10;
+    };
+    std::optional<Forge> forge;
 };
 
 struct PlayerResult {
@@ -1007,6 +1053,7 @@ private:
         std::string city_here_name;
         bool city_looked = false;
         std::string zone_here;  // T9: the MapZone they're in ("" none), told when it changes
+        double zone_damage_clock = 0;  // seconds in a zone's Damage since its last hurt
         // PvP (docs/CITY_BATTLES.md, Part 1): their flag (the "pvp_flag"
         // extra), loaded as they join the world. In a city battle: the side
         // they fight on (-1: not a fighter), when they must have picked one
@@ -2161,9 +2208,16 @@ private:
         std::map<std::string, double> open_until;  // player name -> now_ it shuts on them
         std::vector<uint32_t> guards;
         uint32_t key_carrier = 0;
+        double eject_at = 0;              // a forge's: when its users are sent out (now_; 0: none)
+        std::vector<std::string> eject;   // ...who
     };
+    void use_forge(Client& client, size_t index, const std::vector<Client*>& party);
     std::vector<GateState> gate_states_;
     double zone_clock_ = 0;
+    // Zones a quest cleared (QuestReward::clears_zone), by name: until when
+    // (now_) their hazard and damage are off.
+    std::map<std::string, double, std::less<>> zone_clear_until_;
+    bool zone_cleared(const MapZone& zone) const;
     std::vector<TownArea> towns_;
     std::map<std::string, Vec3> arrivals_;  // Stage 13: players expected from another planet
     std::optional<JoinTokenCheck> token_check_;  // with config_.auth_key

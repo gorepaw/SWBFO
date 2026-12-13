@@ -768,10 +768,16 @@ const MapZone* GameServer::zone_at(Vec3 p) const {
     return nullptr;
 }
 
+bool GameServer::zone_cleared(const MapZone& zone) const {
+    const auto it = zone_clear_until_.find(zone.name);
+    return it != zone_clear_until_.end() && it->second > now_;
+}
+
 void GameServer::update_zones(double dt) {
     if (zones_.empty() || conquest_) return;
     zone_clock_ += dt;
     if (zone_clock_ < 1.0) return;
+    const double step = zone_clock_;
     zone_clock_ = 0;
     for (Client& client : clients_) {
         if (client.life != Life::alive) continue;
@@ -786,17 +792,47 @@ void GameServer::update_zones(double dt) {
             }
             client.zone_here = here;
         }
-        if (zone == nullptr) continue;
+        if (zone == nullptr) {
+            client.zone_damage_clock = 0;
+            continue;
+        }
         if (zone->no_vehicles && client.state.vehicle >= 0) {
             leave_vehicle(client);
             notify(client.entity, std::format("Vehicles and mounts can't go into {}", zone->name));
         }
-        if (zone->hazard.empty()) continue;
+        if (zone_cleared(*zone)) {
+            client.zone_damage_clock = 0;
+            continue;
+        }
         const auto has = [&](std::string_view name) {
             return std::any_of(client.spec.effects.begin(), client.spec.effects.end(),
                                [&](const TimedEffect& e) { return e.name == name; });
         };
         if (!zone->immune.empty() && has(zone->immune)) continue;
+        // Worn gear that keeps it off (the loadout in use).
+        if (!zone->immune_worn.empty() && client.loadout < client.char_loadouts.size()) {
+            bool worn = false;
+            for (const auto& [slot, id] : client.char_loadouts[client.loadout].gear_ids) {
+                const auto it = std::find_if(client.items.begin(), client.items.end(),
+                                             [&](const ItemInstance& inst) { return inst.id == id; });
+                if (it == client.items.end()) continue;
+                for (const std::string& glob : zone->immune_worn) worn = worn || id_glob_match(glob, it->def_id);
+            }
+            if (worn) {
+                client.zone_damage_clock = 0;
+                continue;
+            }
+        }
+        if (zone->damage > 0) {
+            client.zone_damage_clock += step;
+            if (client.zone_damage_clock >= zone->damage_every) {
+                client.zone_damage_clock = 0;
+                if (!zone->damage_text.empty()) notify(client.entity, zone->damage_text);
+                damage(client, zone->damage * client.stats.max_health, DamageType::bio, 0);
+                if (client.life != Life::alive) continue;
+            }
+        }
+        if (zone->hazard.empty()) continue;
         const bool fresh = !has(zone->hazard_name);
         TimedEffect hazard;
         hazard.id = "zone:" + zone->name;

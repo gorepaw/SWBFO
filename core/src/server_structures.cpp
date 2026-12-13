@@ -927,7 +927,7 @@ void GameServer::send_structure_sync(Client& client) {
     for (size_t i = 0; i < gates_.size() && i < net::max_gates_synced; ++i) {
         const MapGate& g = gates_[i];
         sync.gates.push_back({g.name, g.from, g.to, float(g.height), g.outside, g.has_panel, g.panel, g.panel_look,
-                              gate_shut_to(i, client.name)});
+                              !g.forge && gate_shut_to(i, client.name)});
     }
     link_.send(client.endpoint, net::encode(sync));
     client.structures_sync_tick = tick_;

@@ -338,6 +338,15 @@ void QuestBook::load(const std::filesystem::path& path) {
                     def.reward.choices.push_back(trim(value));
                 } else if (same_ci(key, "Grant")) {
                     def.grants.push_back(trim(value));
+                } else if (same_ci(key, "ClearsZone")) {
+                    std::istringstream in(trim(value));
+                    double minutes = 0;
+                    std::string name;
+                    if (!(in >> minutes) || minutes <= 0 || !std::getline(in >> std::ws, name) || name.empty()) {
+                        throw std::runtime_error(where + ": " + def.id + ": ClearsZone = <minutes> <zone name>");
+                    }
+                    def.reward.clears_zone = name;
+                    def.reward.clears_minutes = minutes;
                 } else if (same_ci(key, "Resets")) {
                     std::string park = trim(value);
                     for (char& c : park) c = char(std::tolower(uint8_t(c)));
@@ -431,6 +440,9 @@ void QuestBook::load(const std::filesystem::path& path) {
                 const std::string win = s.get("Win").value_or("no");
                 step.win = same_ci(win, "yes") || same_ci(win, "true") || win == "1";
                 step.skip_to = s.get("SkipTo").value_or("");
+            }
+            if (step.kind == QuestStepKind::talk_to || step.kind == QuestStepKind::deliver) {
+                step.gives = s.get("Gives").value_or("");  // handed over by them, the step done
             }
             if (step.kind == QuestStepKind::use) {
                 // Each Position is an object ("x z", or "x z height" for one
@@ -1639,12 +1651,14 @@ QuestEffects QuestBook::on_talk(std::vector<QuestProgress>& journal, std::string
         const QuestStep& step = def->steps[size_t(p.step)];
         if (!same_ci(step.npc, npc) || !here(step)) continue;
         if (step.kind == QuestStepKind::talk_to) {
+            if (!step.gives.empty()) effects.given.push_back(step.gives);
             advance(p, *def, effects);
         } else if (step.kind == QuestStepKind::deliver) {
             const int have = (held ? held(step.target) : 0) - promised[step.target];
             if (have >= step.count) {
                 promised[step.target] += step.count;
                 effects.take.emplace_back(step.target, step.count);
+                if (!step.gives.empty()) effects.given.push_back(step.gives);
                 advance(p, *def, effects);
             } else {
                 effects.notes.push_back({def->id, std::format("{}: {}/{}", step.text, std::max(0, have), step.count)});

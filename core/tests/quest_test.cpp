@@ -937,6 +937,49 @@ void test_use_steps() {
 }
 
 // Legacy 1c: a choice of rewards; the quest is done when one is chosen.
+// docs/DUNGEONS.md, D1: a person hands something over as a talk_to or
+// deliver step is done (Gives: G12-4J's cure, Haldo's battery), and a
+// quest's ClearsZone (the bunker's vents) parses as minutes and a name.
+void test_people_give() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_give_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "q.ini")
+        << "[quest]\nId = cure\nTitle = Cure\nPlanet = endor\nClearsZone = 60 the Death Watch mine\n"
+           "[step]\nKind = talk_to\nNpc = G12-4J\nGives = dwb_alum_cure\n"
+           "[step]\nKind = deliver\nNpc = Haldo\nTarget = dwb_alum_cure\nGives = dwb_drill_battery\n"
+           "[step]\nKind = talk_to\nNpc = Japer\n";
+    QuestBook book;
+    book.load(dir / "q.ini");
+    book.set_planet("endor");
+    const QuestDef* def = book.find("cure");
+    CHECK(def != nullptr && def->reward.clears_zone == "the Death Watch mine" && def->reward.clears_minutes == 60);
+    if (def == nullptr) return;
+    std::vector<QuestProgress> journal;
+    book.accept(journal, *def);
+    int cures = 0;
+    const auto held = [&](const std::string& item) { return item == "dwb_alum_cure" ? cures : 0; };
+    const QuestEffects droid = book.on_talk(journal, "G12-4J", held);
+    CHECK(droid.given == std::vector<std::string>{"dwb_alum_cure"} && journal[0].step == 1);
+    cures = 1;
+    const QuestEffects haldo = book.on_talk(journal, "Haldo", held);
+    CHECK(haldo.given == std::vector<std::string>{"dwb_drill_battery"} && haldo.take.size() == 1 && journal[0].step == 2);
+    const QuestEffects japer = book.on_talk(journal, "Japer", held);
+    CHECK(japer.given.empty() && japer.completed == std::vector<std::string>{"cure"});
+    // Malformed ClearsZone: no minutes, no name.
+    for (const char* bad : {"ClearsZone = the mine\n", "ClearsZone = 60\n"}) {
+        std::ofstream(dir / "q.ini") << "[quest]\nId = bad\nTitle = Bad\n" << bad << "[step]\nKind = talk_to\nNpc = A\n";
+        bool threw = false;
+        try {
+            QuestBook b;
+            b.load(dir / "q.ini");
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+}
+
 void test_reward_choice() {
     const auto dir = std::filesystem::temp_directory_path() / "swbfo_choice_quests";
     std::filesystem::remove_all(dir);
@@ -3592,5 +3635,6 @@ int main() {
     test_questlines();
     test_collections();
     test_server_collections();
+    test_people_give();
     return swbfo::test::finish("quest_test");
 }

@@ -247,6 +247,18 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                     notes.push_back("Your service history is reset: you may serve again from the start");
                 }
             }
+            if (!def->reward.clears_zone.empty()) {
+                // A zone cleared for a while (the bunker's vents back on).
+                double& until = zone_clear_until_[def->reward.clears_zone];
+                until = std::max(until, now_ + def->reward.clears_minutes * 60.0);
+                const int minutes = int(std::lround((until - now_) / 60.0));
+                for (Client& other : clients_) {
+                    const MapZone* zone = zone_at(other.state.position);
+                    if (&other == &client || (zone != nullptr && zone->name == def->reward.clears_zone)) {
+                        notify(other.entity, std::format("{} is clear for {} minutes", def->reward.clears_zone, minutes));
+                    }
+                }
+            }
             if (!def->reward.buff.empty()) {
                 // A quest's blessing (Flowers for Shmi's Grace of Shmi).
                 TimedEffect blessing;

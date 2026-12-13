@@ -104,6 +104,8 @@ struct QuestStep {
     // it; else on the floor there),
     // what they look like (a Galaxies object template; empty: a marker), and
     // the item each use gives (Gives; empty: none). `radius` is the reach.
+    // (A talk_to or deliver step's Gives: what the person hands over, the
+    // step done: the medical droid's cure, Haldo's battery.)
     std::vector<Vec3> spots;
     bool spot_heights = false;
     std::string look;
@@ -191,6 +193,10 @@ struct QuestReward {
     // repeated: a record keeper's "reset your service", docs/THEMEPARKS.md),
     // so the park can be done again.
     std::vector<std::string> resets;
+    // A zone it clears (ClearsZone = <minutes> <zone name>: docs/DUNGEONS.md,
+    // D1, the technician's vent droid): its hazard and damage stop for that long.
+    std::string clears_zone;
+    double clears_minutes = 0;
 };
 
 // A standing a quest needs (Standing = <who> <tier or amount>, or one of

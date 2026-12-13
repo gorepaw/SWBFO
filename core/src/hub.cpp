@@ -441,19 +441,52 @@ HubConfig load_hub(const std::filesystem::path& path) {
             hub.towns.push_back(std::move(town));
         } else if (s.name == "zone") {
             // A zone with its own rules (docs/THEMEPARKS.md, T9): Area = x0 z0 x1 z1
-            // (a Galaxies box), NoVehicles = yes, Hazard = <stat modifier> (repeated),
-            // HazardName, HazardMinutes, Immune (an effect's name), ImmuneHint.
+            // (a Galaxies box; repeated: several), NoVehicles = yes, Hazard = <stat
+            // modifier> (repeated), HazardName, HazardMinutes, Immune (an effect's
+            // name), ImmuneHint; MinHeight and MaxHeight (Galaxies heights), Damage =
+            // <fraction of max health> <seconds>, DamageText, ImmuneWorn = <item id
+            // globs> (docs/DUNGEONS.md, D1).
             MapZone zone;
             zone.name = s.get("Name").value_or("Zone");
-            std::istringstream box(s.get("Area").value_or(""));
-            double x0 = 0, z0 = 0, x1 = 0, z1 = 0;
-            if (!(box >> x0 >> z0 >> x1 >> z1)) {
-                throw std::runtime_error(where + ": a [zone] needs Area = x0 z0 x1 z1 (Galaxies)");
+            bool first = true;
+            for (const auto& [key, value] : s.values) {
+                if (!same_name(key, "Area")) continue;
+                std::istringstream box(value);
+                double x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+                if (!(box >> x0 >> z0 >> x1 >> z1)) {
+                    throw std::runtime_error(where + ": [zone] " + zone.name + ": bad Area '" + value + "' (x0 z0 x1 z1, Galaxies)");
+                }
+                const MapZone::Box b{std::min(-x0, -x1), std::min(z0, z1), std::max(-x0, -x1), std::max(z0, z1)};
+                if (first) {
+                    zone.min_x = b.min_x;
+                    zone.min_z = b.min_z;
+                    zone.max_x = b.max_x;
+                    zone.max_z = b.max_z;
+                    first = false;
+                } else {
+                    zone.more.push_back(b);
+                }
             }
-            zone.min_x = std::min(-x0, -x1);
-            zone.max_x = std::max(-x0, -x1);
-            zone.min_z = std::min(z0, z1);
-            zone.max_z = std::max(z0, z1);
+            if (first) throw std::runtime_error(where + ": a [zone] needs Area = x0 z0 x1 z1 (Galaxies)");
+            zone.min_y = s.number("MinHeight", zone.min_y);
+            zone.max_y = s.number("MaxHeight", zone.max_y);
+            if (const auto damage = s.get("Damage")) {
+                std::istringstream in(*damage);
+                if (!(in >> zone.damage >> zone.damage_every) || zone.damage <= 0 || zone.damage > 1 ||
+                    zone.damage_every < 1) {
+                    throw std::runtime_error(where + ": [zone] " + zone.name +
+                                             ": Damage = <fraction of max health, 0-1> <seconds, at least 1>");
+                }
+            }
+            zone.damage_text = s.get("DamageText").value_or("");
+            {
+                std::string item;
+                std::istringstream list(s.get("ImmuneWorn").value_or(""));
+                while (std::getline(list, item, ',')) {
+                    const size_t a = item.find_first_not_of(" \t"), b = item.find_last_not_of(" \t");
+                    if (a != std::string::npos) zone.immune_worn.push_back(item.substr(a, b - a + 1));
+                }
+            }
             zone.no_vehicles = same_name(s.get("NoVehicles").value_or("no"), "yes");
             for (const auto& [key, value] : s.values) {
                 if (same_name(key, "Hazard")) zone.hazard.push_back(parse_stat_modifier(value, where + ": " + zone.name));
@@ -490,8 +523,25 @@ HubConfig load_hub(const std::filesystem::path& path) {
                 gate.panel = {-x, y, z};
             }
             gate.panel_look = s.get("PanelLook").value_or(gate.panel_look);
-            gate.quest = s.get("Quest").value_or("");
-            gate.key = s.get("Key").value_or("");
+            gate.trade = s.get("Trade").value_or("");
+            if (!gate.trade.empty()) {
+                std::istringstream in(gate.trade);
+                if (!(in >> gate.trade >> gate.trade_level)) {
+                    throw std::runtime_error(where + ": [gate] " + gate.name + ": Trade = <profession> <level>");
+                }
+            }
+            {
+                std::string item;
+                std::istringstream list(s.get("Needs").value_or(""));
+                while (std::getline(list, item, ',')) {
+                    std::erase_if(item, [](char c) { return c == ' ' || c == '\t'; });
+                    if (!item.empty()) gate.needs.push_back(item);
+                }
+            }
+            gate.quest = s.get("Quest").value_or("");  // (a comma list: any of them)
+            std::erase_if(gate.quest, [](char c) { return c == ' ' || c == '\t'; });
+            gate.key = s.get("Key").value_or("");  // (a comma list: any of them)
+            std::erase_if(gate.key, [](char c) { return c == ' ' || c == '\t'; });
             gate.keep_key = same_name(s.get("KeepKey").value_or("no"), "yes");
             for (const auto& [key, value] : s.values) {
                 if (!same_name(key, "Guard")) continue;
@@ -505,6 +555,48 @@ HubConfig load_hub(const std::filesystem::path& path) {
             gate.key_holder = s.get("KeyHolder").value_or("");
             gate.reset = std::max(10.0, s.number("Reset", gate.reset));
             gate.reach = std::max(2.0, s.number("Reach", gate.reach));
+            hub.gates.push_back(std::move(gate));
+        } else if (s.name == "forge") {
+            // A forge (E7): a panel alone, kept in hub.gates with from, to
+            // and outside all at it (no doorway: nothing is shut).
+            MapGate gate;
+            gate.name = s.get("Name").value_or("Forge");
+            std::istringstream panel(s.get("Panel").value_or(""));
+            double x = 0, z = 0, y = std::numeric_limits<double>::quiet_NaN();
+            if (!(panel >> x >> z)) throw std::runtime_error(where + ": [forge] " + gate.name + " needs Panel = x z [y] (Galaxies)");
+            panel >> y;
+            gate.has_panel = true;
+            gate.panel = {-x, y, z};
+            gate.from = gate.to = gate.outside = {-x, std::isnan(y) ? 0.0 : y, z};
+            gate.height = 0;
+            gate.panel_look = s.get("PanelLook").value_or(gate.panel_look);
+            std::istringstream trade(s.get("Trade").value_or(""));
+            if (!(trade >> gate.trade >> gate.trade_level)) {
+                throw std::runtime_error(where + ": [forge] " + gate.name + " needs Trade = <profession> <level>");
+            }
+            MapGate::Forge forge;
+            std::string item;
+            std::istringstream inputs(s.get("Inputs").value_or(""));
+            while (std::getline(inputs, item, ',')) {
+                std::erase_if(item, [](char c) { return c == ' ' || c == '\t'; });
+                if (!item.empty()) forge.inputs.push_back(item);
+            }
+            for (const auto& [key, value] : s.values) {
+                if (!same_name(key, "Recipe")) continue;
+                std::istringstream in(value);
+                std::string from, to;
+                if (!(in >> from >> to)) throw std::runtime_error(where + ": [forge] " + gate.name + ": Recipe = <item> <item>");
+                forge.recipes.emplace_back(from, to);
+            }
+            if (forge.recipes.empty()) throw std::runtime_error(where + ": [forge] " + gate.name + " has no Recipe");
+            std::istringstream exit(s.get("Exit").value_or(""));
+            double ex = 0, ez = 0, ey = std::numeric_limits<double>::quiet_NaN();
+            if (!(exit >> ex >> ez)) throw std::runtime_error(where + ": [forge] " + gate.name + " needs Exit = x z [y] (Galaxies)");
+            exit >> ey;
+            forge.exit = {-ex, ey, ez};
+            forge.eject_after = std::max(0.0, s.number("EjectAfter", forge.eject_after));
+            gate.forge = std::move(forge);
+            gate.reach = std::max(2.0, s.number("Reach", 40.0));
             hub.gates.push_back(std::move(gate));
         }
     }

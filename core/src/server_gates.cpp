@@ -10,6 +10,8 @@
 #include <cmath>
 #include <format>
 
+#include "swbfo/core/crafting.h"
+#include "swbfo/core/profession.h"
 #include "swbfo/core/server.h"
 
 namespace swbfo::core {
@@ -17,6 +19,18 @@ namespace swbfo::core {
 namespace {
 
 constexpr double panel_reach = 4.0;  // m, as far as a terminal is used from
+
+// A comma list's items, in order.
+std::vector<std::string> comma_list(const std::string& list) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= list.size()) {
+        const size_t end = std::min(list.find(',', start), list.size());
+        if (end > start) out.push_back(list.substr(start, end - start));
+        start = end + 1;
+    }
+    return out;
+}
 
 }  // namespace
 
@@ -58,6 +72,33 @@ void GameServer::tick_gates() {
         }
     }
     if (changed) gates_changed();
+    // A forge's users are sent out once its work is done (Galaxies threw
+    // them out of the bunker): those still alive and by it.
+    for (size_t i = 0; i < gate_states_.size(); ++i) {
+        GateState& state = gate_states_[i];
+        if (state.eject_at <= 0 || state.eject_at > now_) continue;
+        state.eject_at = 0;
+        const MapGate& gate = gates_[i];
+        if (!gate.forge) continue;
+        for (const std::string& name : state.eject) {
+            Client* c = find_named(name);
+            if (c == nullptr || c->life != Life::alive || c->state.vehicle >= 0) continue;
+            const Vec3 d = c->state.position - gate.from;
+            if (std::hypot(d.x, d.z) > gate.reach) continue;
+            Vec3 at = world_.clamp(gate.forge->exit);
+            if (std::isnan(at.y)) {
+                const double terrain = world_.terrain().height_at(at.x, at.z);
+                at.y = world_.support_at(at.x, at.z, terrain + 1.0, c->stats.move.step_up).height;
+                if (at.y < -1e8) at.y = terrain;
+            }
+            c->state.position = at;
+            c->state.velocity = {};
+            c->history.clear();
+            ++c->spawn_count;
+            notify(c->entity, "You're escorted out of the bunker");
+        }
+        state.eject.clear();
+    }
 }
 
 void GameServer::use_gate_panel(Client& client, size_t index) {
@@ -72,6 +113,18 @@ void GameServer::use_gate_panel(Client& client, size_t index) {
         return;
     }
     const Vec3 panel_at{gate.panel.x, std::isnan(gate.panel.y) ? me.y : gate.panel.y, gate.panel.z};
+    // A trade's door or forge: its user must be of its Trade.
+    if (!gate.trade.empty()) {
+        const ProfessionDef* trade = config_.professions != nullptr ? config_.professions->find(gate.trade) : nullptr;
+        const int level = config_.professions != nullptr
+                              ? config_.professions->level_for(profession_xp(client.professions, gate.trade))
+                              : 0;
+        if (level < gate.trade_level) {
+            notify(client.entity, std::format("Access denied: it needs a level {} {}", gate.trade_level,
+                                              trade != nullptr ? trade->name : gate.trade));
+            return;
+        }
+    }
     // Who goes through: the user and their group's members here, alive, by
     // the panel.
     std::vector<Client*> party{&client};
@@ -84,17 +137,30 @@ void GameServer::use_gate_panel(Client& client, size_t index) {
             if (std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) <= gate.reach) party.push_back(other);
         }
     }
+    if (gate.forge) {
+        use_forge(client, index, party);
+        return;
+    }
+    for (const std::string& item : gate.needs) {
+        if (held_count(client, item) <= 0) {
+            notify(client.entity, "Access denied: it needs the " + item_name(item));
+            return;
+        }
+    }
+    const std::vector<std::string> keys = comma_list(gate.key);
+    const std::string first_key = keys.empty() ? std::string() : keys.front();
     bool access = false;
     if (!gate.quest.empty()) {
         for (const Client* c : party) {
             access = access || std::any_of(c->quests.begin(), c->quests.end(), [&](const QuestProgress& p) {
-                return p.done && p.id == gate.quest;
+                return p.done && ("," + gate.quest + ",").find("," + p.id + ",") != std::string::npos;
             });
         }
     }
-    if (!access && !gate.key.empty() && held_count(client, gate.key) > 0) {
+    for (const std::string& key : keys) {
+        if (access || held_count(client, key) <= 0) continue;
         access = true;
-        if (!gate.keep_key) take_items(client, gate.key, 1);
+        if (!gate.keep_key) take_items(client, key, 1);
     }
     if (access) {
         const int minutes = int(std::lround(gate.reset / 60));
@@ -106,7 +172,9 @@ void GameServer::use_gate_panel(Client& client, size_t index) {
         return;
     }
     if ((gate.guards.empty() && gate.key_holder.empty()) || !on_spawn_ambush) {
-        notify(client.entity, gate.key.empty() ? "Access denied" : "Access denied: it needs the " + item_name(gate.key));
+        notify(client.entity, keys.empty()       ? "Access denied"
+                              : keys.size() == 1 ? "Access denied: it needs the " + item_name(first_key)
+                                                 : "Access denied: it needs one of " + std::to_string(keys.size()) + " keys");
         return;
     }
     // The alarm: once while its guards are about.
@@ -126,8 +194,8 @@ void GameServer::use_gate_panel(Client& client, size_t index) {
     }
     state.key_carrier = state.guards.empty() ? 0 : state.guards.front();
     for (Client* c : party) {
-        notify(c->entity, gate.key.empty() ? "Security alert!"
-                                           : std::format("Security alert! Someone's coming with the {}", item_name(gate.key)));
+        notify(c->entity, first_key.empty() ? "Security alert!"
+                                            : std::format("Security alert! Someone's coming with the {}", item_name(first_key)));
     }
 }
 
@@ -136,12 +204,68 @@ void GameServer::gate_guard_killed(uint32_t npc_entity, uint32_t killer_entity) 
         GateState& state = gate_states_[i];
         if (state.key_carrier == 0 || state.key_carrier != npc_entity) continue;
         state.key_carrier = 0;
-        const std::string& key = gates_[i].key;
-        if (key.empty()) continue;
+        const std::vector<std::string> keys = comma_list(gates_[i].key);
+        if (keys.empty()) continue;
+        const std::string& key = keys.front();
         Client* killer = find(killer_entity);
         if (killer == nullptr || killer->bot) continue;
         give_item(*killer, key);
         notify(killer->entity, "You take the " + item_name(key));
+    }
+}
+
+// A forge (E7): one of each Inputs item and a Recipe's first item, held,
+// for its second, made at Exceptional and the crafter's top Mk; then the
+// user and their group by it are sent out (tick_gates).
+void GameServer::use_forge(Client& client, size_t index, const std::vector<Client*>& party) {
+    const MapGate& gate = gates_[index];
+    GateState& state = gate_states_[index];
+    if (!gate.forge) return;
+    if (state.eject_at > 0) {
+        notify(client.entity, "The " + gate.name + " is cooling down");
+        return;
+    }
+    const auto recipe = std::find_if(gate.forge->recipes.begin(), gate.forge->recipes.end(),
+                                     [&](const auto& r) { return held_count(client, r.first) > 0; });
+    if (recipe == gate.forge->recipes.end()) {
+        notify(client.entity, "Nothing to work on: the " + gate.name + " takes Bounty Hunter armor");
+        return;
+    }
+    for (const std::string& item : gate.forge->inputs) {
+        if (held_count(client, item) <= 0) {
+            notify(client.entity, "The " + gate.name + " needs the " + item_name(item));
+            return;
+        }
+    }
+    for (const std::string& item : gate.forge->inputs) take_items(client, item, 1);
+    take_items(client, recipe->first, 1);
+    const int level = config_.professions != nullptr
+                          ? config_.professions->level_for(profession_xp(client.professions, gate.trade))
+                          : 0;
+    const ItemDef* made = config_.catalog != nullptr ? config_.catalog->find(recipe->second) : nullptr;
+    const int mark = made != nullptr && item_takes_marks(*made) ? craft_max_mark(level) : 0;
+    ItemInstance item{0, client.character, recipe->second, ItemGrade::exceptional, "", "{}", 1, mark};
+    if (store_ != nullptr && client.character != 0) {
+        store_->grant_item(item);
+        client.items = store_->list_items(client.character);
+    } else {
+        uint64_t next_id = 1;
+        for (const ItemInstance& have : client.items) next_id = std::max(next_id, have.id + 1);
+        item.id = next_id;
+        client.items.push_back(item);
+    }
+    ++client.inventory_rev;
+    client.last_sync_tick = 0;
+    notify(client.entity, std::format("The {} makes your {} (Exceptional, Mk {})", gate.name, item_name(recipe->second),
+                                      std::max(1, mark)));
+    state.eject.clear();
+    for (const Client* c : party) {
+        state.eject.push_back(c->name);
+        if (c != &client) notify(c->entity, std::format("{} has made the {}", client.name, item_name(recipe->second)));
+    }
+    state.eject_at = now_ + gate.forge->eject_after;
+    for (const Client* c : party) {
+        notify(c->entity, std::format("Security will see you out in {} s", int(std::lround(gate.forge->eject_after))));
     }
 }
 
