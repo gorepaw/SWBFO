@@ -44,13 +44,14 @@ struct Kit {
     Role role;
     int weight;               // how often a bot carries it
     const char* only = nullptr;  // the bodysuits it's for (comma-separated), their own weapons; null: any of its side's
+    const char* shield = nullptr;  // its own deflector shield; null: its role's
 };
 
 enum class Names : uint8_t {
     rebel, wookiee, bothan,                                              // the Rebellion
     trooper, scout, enlisted, officer, tie_pilot, dark_trooper, general,  // the Empire
     clone, arc, commander, naboo, gungan,                                // the Republic
-    b1, b2, magnaguard, geonosian,                                       // the Separatists
+    b1, b2, magnaguard, geonosian, droideka,                             // the Separatists
 };
 
 // A look: one of its side's Battlefront II bodysuits (no heroes), how
@@ -62,6 +63,7 @@ struct Skin {
     const char* signature;
     Names names;
     Species species = Species::human;
+    bool own_kits_only = false;  // only the kits made for it (a droideka never carries a B1's rifle)
 };
 
 struct Side {
@@ -202,6 +204,10 @@ constexpr Kit separatist_kits[] = {
      "suit_cis_magnaguard"},
     {"Geonosian Warrior", "wp_carbine_e5", "wp_pistol_geonosian", "wp_bf2_cis_thermal", Role::soldier, 6,
      "suit_cis_geonosian"},
+    // Battlefront II's special unit: its twin blasters and its own shield
+    // (cis_weap_walk_droideka_shield, as the Deflector Shield slot has it).
+    {"Droideka", "wp_bf2_cis_droideka_repeater", "wp_bf2_cis_pistol", "wp_bf2_cis_thermal", Role::special, 6,
+     "suit_cis_droideka", "psg_droideka"},
 };
 
 // The B1s in Battlefront's class markings (side/cis.lvl's OverrideTexture),
@@ -217,6 +223,7 @@ constexpr Skin separatist_skins[] = {
     {"suit_cis_sbdroid", 25, "Super Battle Droid", Names::b2},
     {"suit_cis_magnaguard", 8, "MagnaGuard", Names::magnaguard},
     {"suit_cis_geonosian", 7, "Geonosian Warrior", Names::geonosian},
+    {"suit_cis_droideka", 12, "Droideka", Names::droideka, Species::human, true},
 };
 
 constexpr std::array<Side, 4> sides{{
@@ -318,6 +325,8 @@ std::string make_name(Names style, uint64_t& rng) {
         return std::format("IG-{}", rand_int(rng, 101, 999));
     case Names::geonosian:
         return std::format("{}{}", pick(rng, geonosian_heads), pick(rng, geonosian_tails));
+    case Names::droideka:
+        return std::format("DK-{:03}", rand_int(rng, 1, 999));
     }
     return "Bot";
 }
@@ -403,7 +412,7 @@ std::array<const Kit*, max_character_loadouts> choose_kits(const Side& side, con
     out[0] = signature;
     std::vector<const Kit*> all;
     for (const Kit& kit : side.kits) {
-        if (kit_fits(kit, skin.suit)) all.push_back(&kit);
+        if (kit_fits(kit, skin.suit) && (!skin.own_kits_only || kit.only != nullptr)) all.push_back(&kit);
     }
     std::vector<const Kit*> left;
     for (const Kit* kit : all) {
@@ -451,7 +460,7 @@ BotProfileEntry plan_bot(std::string name, const Side& side, const Skin& skin, u
         BotLoadoutPlan plan;
         plan.name = kit->name;
         plan.weapons = {kit->primary, kit->sidearm, kit->secondary};
-        plan.shield = shield_for(out.faction, kit->role);
+        plan.shield = kit->shield != nullptr ? kit->shield : shield_for(out.faction, kit->role);
         const ArmorSet& armor = armor_for(out.faction, kit->role);
         plan.armor.assign(armor.begin(), armor.end());
         // The arms: Galaxies' chest plates have no sleeves, so the chest's

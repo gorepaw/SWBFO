@@ -566,6 +566,9 @@ func _init(scene: Node3D) -> void:
 	_muzzle = model.find_child("hp_muzzle", true, false) as Node3D
 	var skeleton := model.find_child("Skeleton3D", true, false) as Skeleton3D
 	_skeleton = skeleton
+	if _player != null and skeleton != null and _player.has_animation(DROIDEKA_ROLL):
+		_setup_droideka()
+		return
 	if skeleton != null:
 		_head = skeleton.find_bone("Head")
 		_aimer = Aimer.new()
@@ -956,6 +959,9 @@ func pose(state: Dictionary, delta: float) -> void:
 		_hold_dummyroot()
 		_seat_hips()
 		return
+	if _droideka:
+		_pose_droideka(state, delta)
+		return
 	var rolling := float(state.get("roll", 0.0)) > 0.0
 	if rolling and not first_person:
 		model.rotation.y = float(state.get("roll_yaw", yaw)) + PI  # it rolls the way it goes
@@ -1229,6 +1235,100 @@ func _seat_hips() -> void:
 	model.position.y += in_model.y * (1.0 - model.scale.y)
 
 
+# A droideka's body (bf2tool export-character's walker body: its own
+# skeleton and Battlefront's clips for it, droideka_*): no soldier's clips
+# fit it. Slow, it walks on its three legs, guns forward; faster, it folds
+# into its ball and rolls the way it goes, spun as it rolls (Battlefront
+# spins the ball in code too: its roll clip only slides it along); slowing
+# again, it unfolds. Its bolts leave its right arm's gun (hp_gun_1).
+const DROIDEKA_IDLE := &"droideka_idle"
+const DROIDEKA_FOLD := &"droideka_fold"
+const DROIDEKA_UNFOLD := &"droideka_unfold"
+const DROIDEKA_ROLL := &"droideka_roll"
+const DROIDEKA_STEPS: Array[StringName] = [&"droideka_52054ecb", &"droideka_92cfb678"]  # its walk: a step a leg
+const DROIDEKA_STEP_PACE := 1.2      # m/s its steps carry it at their own pace (0.64 m in 0.53 s)
+const DROIDEKA_ROLL_SPEED := 3.0     # m/s: faster than this it rolls
+const DROIDEKA_FOLD_RATE := 2.0      # its 1 s fold, quickened
+const DROIDEKA_UNFOLD_RATE := 3.0    # its 3.3 s unfold, quickened
+var _droideka := false
+var _folded := false
+var _dk_step := 0
+var _spin := 0.0
+var _ball_center := Vector3(0.0, 0.6, 0.0)  # in the skeleton's space: what it spins about, folded
+var _ball_radius := 0.6
+var _skeleton_rest := Transform3D.IDENTITY
+
+
+func _setup_droideka() -> void:
+	_droideka = true
+	_battlefront_body = true
+	_skeleton_rest = _skeleton.transform
+	for looping: StringName in [DROIDEKA_IDLE]:
+		_player.get_animation(looping).loop_mode = Animation.LOOP_LINEAR
+	# Its clips step it forward (its dummyroot): the game moves it.
+	for clip_name: StringName in _player.get_animation_list():
+		var clip := _player.get_animation(clip_name)
+		for track in range(clip.get_track_count() - 1, -1, -1):
+			var path := clip.track_get_path(track)
+			if path.get_subname_count() > 0 and str(path.get_subname(0)) == "dummyroot" \
+					and clip.track_get_type(track) == Animation.TYPE_POSITION_3D:
+				clip.remove_track(track)
+	# The ball, folded: its middle and size, from the fold's last pose.
+	_player.play(DROIDEKA_FOLD)
+	_player.seek(_player.get_animation(DROIDEKA_FOLD).length, true)
+	var lo := Vector3.INF
+	var hi := -Vector3.INF
+	for bone in _skeleton.get_bone_count():
+		var at := _skeleton.get_bone_global_pose(bone).origin
+		lo = lo.min(at)
+		hi = hi.max(at)
+	if lo.is_finite() and hi.is_finite():
+		_ball_center = (lo + hi) * 0.5
+		_ball_radius = maxf(0.3, (hi.y - lo.y) * 0.5)
+	_player.play(DROIDEKA_IDLE)
+	_muzzle = _hold_point("hp_gun_1")
+	_head = _skeleton.find_bone("Head")
+
+
+func _pose_droideka(state: Dictionary, delta: float) -> void:
+	var velocity: Vector3 = state["velocity"]
+	var flat := Vector2(velocity.x, velocity.z)
+	var speed := flat.length()
+	if speed > DROIDEKA_ROLL_SPEED:
+		model.rotation.y = atan2(-flat.x, -flat.y) + PI  # it rolls the way it goes
+		if not _folded:
+			_folded = true
+			_player.play(DROIDEKA_FOLD, 0.1)
+			_player.speed_scale = DROIDEKA_FOLD_RATE
+		if not (_player.is_playing() and _player.current_animation == DROIDEKA_FOLD):
+			_spin = fmod(_spin + speed * delta / _ball_radius, TAU)
+			_spin_ball(_spin)
+		return
+	if _folded:
+		_folded = false
+		_spin = 0.0
+		_spin_ball(0.0)
+		_player.play(DROIDEKA_UNFOLD, 0.1)
+		_player.speed_scale = DROIDEKA_UNFOLD_RATE
+		return
+	if _player.is_playing() and _player.current_animation == DROIDEKA_UNFOLD:
+		return
+	if speed > 0.5:
+		if not (_player.is_playing() and DROIDEKA_STEPS.has(StringName(_player.current_animation))):
+			_dk_step = 1 - _dk_step
+			_player.play(DROIDEKA_STEPS[_dk_step], 0.05)
+		_player.speed_scale = clampf(speed / DROIDEKA_STEP_PACE, 0.6, 3.0)
+	elif _player.current_animation != DROIDEKA_IDLE or not _player.is_playing():
+		_player.play(DROIDEKA_IDLE, 0.2)
+		_player.speed_scale = 1.0
+
+
+# The folded ball turned `angle` about its middle, forward over its top.
+func _spin_ball(angle: float) -> void:
+	var turn := Basis(Vector3.RIGHT, angle)
+	_skeleton.transform = _skeleton_rest * Transform3D(turn, _ball_center - turn * _ball_center)
+
+
 func _pose_simple(state: Dictionary) -> void:
 	if _player == null:
 		return
@@ -1382,6 +1482,8 @@ func _show_weapon(path: String) -> void:
 	if path == _weapon_path:
 		return
 	_weapon_path = path
+	if _droideka:
+		return  # its guns are its arms: nothing held, its bolts from hp_gun_1
 	var melee := melee_kind_of(path)
 	_melee_kind = melee[0]
 	_melee_forward = melee[1]

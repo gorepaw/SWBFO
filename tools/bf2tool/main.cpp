@@ -4020,12 +4020,14 @@ int cmd_export_character(const std::vector<std::string>& args) {
     std::string model_name = target;
     std::string anim_prefix = "human";
     std::string override_texture;  // a class's recolor of its model (OverrideTexture)
+    bool walker_body = false;      // a walkerdroid (the droideka): its own skeleton and clips
     if (library.classes().find(target) != nullptr) {
         try {
             const OdfClass cls = library.classes().resolve(target);
             if (const auto g = cls.get("GeometryName")) model_name = lowercase(*g);
             if (const auto a = cls.get("AnimationName")) anim_prefix = lowercase(*a);
             if (const auto t = cls.get("OverrideTexture")) override_texture = lowercase(*t);
+            walker_body = lowercase(cls.base) == "walkerdroid";
         } catch (...) {
         }
     }
@@ -4187,7 +4189,27 @@ int cmd_export_character(const std::vector<std::string>& args) {
     };
 
     std::vector<ModelClip> clips;
-    for (const std::string& name : required_clips) {
+    if (walker_body) {
+        // A walker body (the droideka: a walkerdroid, its own legs and
+        // skeleton): its own bank's clips, which Battlefront names bare
+        // ("roll", not "cis_walk_droideka_roll"), as <body>_<name> (a clip
+        // whose name isn't known, by its hash). No soldier's clips: none fit.
+        static const std::vector<std::string> walker_clip_names = {
+            "idle", "roll", "fold", "unfold", "turnl", "turnr", "walkforward", "walkbackward", "walkleft",
+            "walkright", "death", "hit", "shoot", "fire", "stand", "fall", "land", "jump"};
+        const std::string body = model_name.substr(model_name.rfind('_') + 1);
+        for (const LoadedBank& bank : banks) {
+            if (!bank.native) continue;
+            for (const Animation& anim : bank.anims) {
+                std::string name = std::format("{}_{:08x}", body, anim.name_hash);
+                for (const std::string& n : walker_clip_names) {
+                    if (name_hash(n) == anim.name_hash) name = body + "_" + n;
+                }
+                clips.push_back(ModelClip{name, anim});
+            }
+        }
+    }
+    for (const std::string& name : walker_body ? std::vector<std::string>{} : required_clips) {
         if (auto clip = find_clip(name)) {
             clips.push_back(std::move(*clip));
         }
@@ -4201,7 +4223,7 @@ int cmd_export_character(const std::vector<std::string>& args) {
     // does (game/rendering/soldier.gd plays them by name). A body the
     // humanoid mapping doesn't fit (General Grievous: no spine bones) gets none.
     size_t galaxies_clips = 0;
-    if (const std::string swg_dir = option(args, "--swg"); !swg_dir.empty()) {
+    if (const std::string swg_dir = option(args, "--swg"); !swg_dir.empty() && !walker_body) {
         std::vector<std::string> wanted = swg::galaxies_body_clips();
         if (const std::string clips_from = option(args, "--clips-from"); !clips_from.empty()) {
             swg::add_clips_from_ini(wanted, clips_from);

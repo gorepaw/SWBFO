@@ -943,6 +943,19 @@ void test_stock_bot_roster() {
         }
         CHECK(seen.size() == class_kit.size());
     }
+    // A droideka carries only its own kit (never a B1's rifle) and its own shield.
+    {
+        size_t droidekas = 0;
+        for (const BotProfileEntry* b : roster_for_faction(roster, "separatists")) {
+            if (b->look != "suit_cis_droideka") continue;
+            ++droidekas;
+            for (const BotLoadoutPlan& plan : b->plans) {
+                CHECK(plan.name == "Droideka" && plan.weapons[0] == "wp_bf2_cis_droideka_repeater");
+                CHECK(plan.shield == "psg_droideka");
+            }
+        }
+        CHECK(droidekas >= 3);
+    }
     // The same seed, the same bots, built the same.
     const auto again = build_stock_bot_roster(7);
     CHECK(again.size() == roster.size() && again.back().name == roster.back().name &&
