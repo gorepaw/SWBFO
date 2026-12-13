@@ -72,6 +72,14 @@ GameServer::GameServer(net::Link& link, const World& world, ServerConfig config,
         match_classes_.reserve(128);
         if (config_.battlefield->has_fleet()) hangar_ = plan_hangars(*config_.battlefield, world_);
     }
+    // The open world's ships (docs/CITY_BATTLES.md, Part 3): its vehicle
+    // classes, then its ships' derived ones, as a battle's.
+    if (!config_.battlefield &&
+        std::any_of(config_.world_vehicles.begin(), config_.world_vehicles.end(),
+                    [](const VehicleClass& c) { return c.kind == VehicleKind::flyer; })) {
+        match_classes_ = config_.world_vehicles;
+        match_classes_.reserve(128);
+    }
     add_companion_looks();  // Stage 12
 }
 
@@ -993,11 +1001,15 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             }
         }
         // Also answers a repeated Hello whose Welcome was lost.
-        send(from, net::Welcome{client->entity, config_.tick_rate, tick_, client->character, recruiters_, factions_,
-                                looks_, quartermasters_,
-                                std::vector<net::Vendor>(vendors_.begin(), vendors_.begin() + std::ptrdiff_t(town_vendors_)),
-                                quest_npcs_, mission_terminals_, workbenches_,
-                                client->admin ? battle_choices_ : std::vector<net::BattleChoice>{}});
+        net::Welcome welcome{client->entity, config_.tick_rate, tick_, client->character, recruiters_, factions_,
+                             looks_, quartermasters_,
+                             std::vector<net::Vendor>(vendors_.begin(), vendors_.begin() + std::ptrdiff_t(town_vendors_)),
+                             quest_npcs_, mission_terminals_, workbenches_,
+                             client->admin ? battle_choices_ : std::vector<net::BattleChoice>{}};
+        for (const ShipPad& pad : world_hangar_.pads) {
+            welcome.pads.push_back({pad.position, float(pad.yaw), float(pad.half_width), float(pad.half_length)});
+        }
+        send(from, welcome);
     }
     if (client == nullptr) {
         return;  // not connected: ignore everything but Hello
@@ -2180,8 +2192,8 @@ void GameServer::step() {
     }
     if (conquest_) {
         base_snapshot.match = conquest_->state();
-        put_ship_classes(base_snapshot);  // docs/SHIPS.md
     }
+    put_ship_classes(base_snapshot);  // docs/SHIPS.md
     if (city_battle_) {
         base_snapshot.city_battle = city_battle_->state();  // docs/CITY_BATTLES.md
     }

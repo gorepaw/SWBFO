@@ -399,6 +399,127 @@ void test_ship_loadout_items() {
     std::filesystem::remove_all(dir);
 }
 
+// Ships in the open world (docs/CITY_BATTLES.md, Part 3): a starport's
+// landing pads on its open, level ground, and a player's own X-wing summoned
+// on one, put away once left empty on it.
+void test_world_ships() {
+    // Level ground east of the starport, a 30 degree slope west of it.
+    const int size = 201;
+    std::vector<float> heights(size_t(size * size));
+    for (int r = 0; r < size; ++r) {
+        for (int c = 0; c < size; ++c) {
+            const double x = -200 + c * 2.0;
+            heights[size_t(r * size + c)] = float(x < -30 ? (-30 - x) * 0.58 : 0.0);
+        }
+    }
+    const Heightfield ground{size, 2.0, -200, -200, heights};
+    const World world{ground};
+    const std::vector<VehicleClass> ships = {flyer("all_fly_xwing_sc", 5, 8), flyer("all_fly_gunship_sc", 10, 12, true)};
+    const std::vector<ShipPad> pads = plan_starport_pads(world, {0, 0, 0}, ships, 4, 180);
+    CHECK(pads.size() == 4);
+    for (size_t i = 0; i < pads.size(); ++i) {
+        const ShipPad& p = pads[i];
+        CHECK(ship_fits_pad(ships[0], p));
+        CHECK(ship_fits_pad(ships[1], p) == (i == 0));  // the first large, the rest for fighters
+        const double out = std::hypot(p.position.x, p.position.z);
+        CHECK(out >= 39 && out <= 181);
+        // Level under all of it.
+        const double s = std::sin(p.yaw), c = std::cos(p.yaw);
+        for (const double a : {-1.0, 1.0}) {
+            for (const double b : {-1.0, 1.0}) {
+                const double x = p.position.x + a * p.half_width * c + b * p.half_length * s;
+                const double z = p.position.z - a * p.half_width * s + b * p.half_length * c;
+                CHECK(std::abs(world.terrain().height_at(x, z) - p.position.y) < 1.0);
+            }
+        }
+        for (size_t j = 0; j < i; ++j) {
+            CHECK(std::hypot(p.position.x - pads[j].position.x, p.position.z - pads[j].position.z) >=
+                  std::max(p.half_width, p.half_length) + std::max(pads[j].half_width, pads[j].half_length));
+        }
+    }
+
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_world_ships_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir / "catalog.ini");
+        f << "[item]\nId = chassis_xwing\nName = X-wing Chassis\nKind = ship_chassis\nVehicle = all_fly_xwing_sc\n"
+             "Faction = rebellion\nRole = fighter\n\n"
+             "[item]\nId = part_shield\nName = Shield\nKind = ship_part\nSlot = shield\nShield = 0.15\n";
+    }
+    ItemCatalog catalog;
+    catalog.load(dir / "catalog.ini");
+    if (pads.size() == 4) {
+        SqliteCharacterStore store(dir / "store.sqlite");
+        const CharacterRecord pilot = store.create("Pilot", pads[1].position, 0.0f);
+        const ItemInstance chassis = store.grant_item({0, pilot.id, "chassis_xwing"});
+        const ItemInstance shield = store.grant_item({0, pilot.id, "part_shield"});
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = pads[1].position;
+        config.world_vehicles = ships;
+        GameServer server(srv_link, world, config, &store);
+        server.set_world_pads(pads);
+        ClientConfig cc{.server = server_ep, .name = "Pilot"};
+        cc.world_vehicles = ships;
+        GameClient client(cli_link, world, cc);
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        // The pads came with the Welcome.
+        CHECK(client.hangar_plan() != nullptr && client.hangar_plan()->pads.size() == 4);
+        ShipLoadout lo;
+        lo.slot_index = 0;
+        lo.name = "Red Five";
+        lo.chassis_id = chassis.id;
+        lo.part_ids = {{"shield", shield.id}};
+        client.save_ship_loadout(lo);
+        run(0.3);
+        CHECK(client.ship_loadouts().size() == 1);
+        CHECK(client.hangar_plan() && pad_at(*client.hangar_plan(), client.predicted().position, -1) == std::optional<size_t>(1));
+
+        client.summon_ship(0);
+        run(1.0);
+        const int cls = client.predicted().vehicle;
+        CHECK(cls >= int(ships.size()));  // its own, derived
+        const auto classes = client.vehicle_classes();
+        CHECK(size_t(cls) < classes.size());
+        if (size_t(cls) < classes.size()) {
+            CHECK(classes[size_t(cls)].name == "all_fly_xwing_sc");
+            CHECK(classes[size_t(cls)].max_shield > 0);
+        }
+        const uint32_t me = client.self().id;
+        const auto mine = std::find_if(client.vehicles().begin(), client.vehicles().end(),
+                                       [&](const net::VehicleState& v) { return v.driver == me; });
+        CHECK(mine != client.vehicles().end() && mine->owner == me);
+        CHECK(server.vehicles().size() == 1);
+
+        // Out of it on the pad: put away.
+        GameClient::Controls out;
+        out.use = true;
+        client.set_input(out);
+        run(0.15);
+        client.set_input(GameClient::Controls{});
+        run(1.0);
+        CHECK(client.predicted().vehicle < 0);
+        CHECK(server.vehicles().empty());
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove_all(dir);
+}
+
 // A space battlefield of our own: flat floor, one big hangar a side, each
 // with three fighters and a transport in a row (two classes).
 Battlefield hangar_field() {
@@ -849,5 +970,6 @@ int main() {
     swbfo::core::test_summon();
     swbfo::core::test_space_telemetry();
     swbfo::core::test_exported_hangars();
+    swbfo::core::test_world_ships();
     return swbfo::test::finish("ships_test");
 }

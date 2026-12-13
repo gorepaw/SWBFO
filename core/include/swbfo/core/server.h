@@ -360,6 +360,12 @@ public:
     void set_player_ships(uint32_t entity, std::vector<ShipSpec> ships);
     // A space battle's hangars (loaners and pads); null elsewhere.
     const HangarPlan* hangar_plan() const { return hangar_ ? &*hangar_ : nullptr; }
+    // The open world's landing pads, by its starports (docs/CITY_BATTLES.md,
+    // Part 3): a player summons their ships on them (at most
+    // net::max_world_pads; a pad's team -1, anyone's).
+    void set_world_pads(std::vector<ShipPad> pads);
+    std::span<const ShipPad> world_pads() const { return world_hangar_.pads; }
+    std::span<const VehicleClass> world_vehicle_classes() const { return config_.world_vehicles; }
     // A space battle's sides as watched so far this match (docs/SHIPS.md,
     // Monitoring the bottleneck; the match result has them at its end).
     std::array<SpaceSideTelemetry, 2> space_telemetry() const;
@@ -1310,6 +1316,7 @@ private:
     // In a ground or ship loadout (salvage, enhancements and orders leave it be).
     static bool item_in_any_loadout(const Client& client, uint64_t item_id);
     void summon_ship(Client& client, int64_t which);
+    void summon_world_ship(Client& client, int64_t which);
     int derive_class(int base, const ShipMods& mods);
     void release_ship_classes();
     void put_ship_classes(net::Snapshot& snapshot);
@@ -2100,6 +2107,7 @@ private:
     std::vector<std::pair<int, ShipMods>> derived_;  // per index past the battlefield's own
     double ship_classes_changed_at_ = -1e9;
     std::optional<HangarPlan> hangar_;
+    HangarPlan world_hangar_;  // the open world's landing pads (set_world_pads)
     // A space battle's sides as watched this match (from when it goes live):
     // what space_telemetry reports, with the sums its averages come from.
     struct SpaceTally {

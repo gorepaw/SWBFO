@@ -106,8 +106,9 @@ bool GameServer::item_in_any_loadout(const Client& client, uint64_t item_id) {
 }
 
 int GameServer::derive_class(int base, const ShipMods& mods) {
-    if (!config_.battlefield || base < 0 || size_t(base) >= config_.battlefield->vehicles.size()) return base;
-    const size_t own = config_.battlefield->vehicles.size();
+    // (A battle's own classes, or the open world's.)
+    const size_t own = (config_.battlefield ? config_.battlefield->vehicles : config_.world_vehicles).size();
+    if (match_classes_.empty() || base < 0 || size_t(base) >= own) return base;
     // A free index (its ship gone), else a new one while a class index
     // (MoveState::vehicle, int8) holds it; full, the stock class.
     size_t index = own + derived_.size();
@@ -131,8 +132,8 @@ int GameServer::derive_class(int base, const ShipMods& mods) {
 }
 
 void GameServer::release_ship_classes() {
-    if (derived_.empty() || !config_.battlefield) return;
-    const size_t own = config_.battlefield->vehicles.size();
+    if (derived_.empty()) return;
+    const size_t own = (config_.battlefield ? config_.battlefield->vehicles : config_.world_vehicles).size();
     bool changed = false;
     for (size_t i = 0; i < derived_.size(); ++i) {
         if (derived_[i].first < 0) continue;
@@ -153,13 +154,17 @@ void GameServer::release_ship_classes() {
 }
 
 void GameServer::put_ship_classes(net::Snapshot& snapshot) {
-    if (!config_.battlefield || !config_.battlefield->has_fleet()) return;  // (ships fly only with capital ships to come from)
+    // (Ships fly only with capital ships to come from, or in the open world
+    // from its starports' pads.)
+    if (config_.battlefield ? !config_.battlefield->has_fleet() : world_hangar_.pads.empty() || match_classes_.empty()) {
+        return;
+    }
     const double now = perk_clock();
     const double since = now - ship_classes_changed_at_;
     const double period_ticks = std::max(1.0, ship_classes_interval * std::max(1.0, config_.tick_rate));
     if (since > ship_classes_burst && tick_ % uint32_t(period_ticks) != 0) return;
     snapshot.ship_classes_sent = true;
-    const size_t own = config_.battlefield->vehicles.size();
+    const size_t own = (config_.battlefield ? config_.battlefield->vehicles : config_.world_vehicles).size();
     for (size_t i = 0; i < derived_.size(); ++i) {
         if (derived_[i].first < 0) continue;
         net::Snapshot::ShipClass c;
@@ -182,7 +187,11 @@ double GameServer::shield_vehicle(Vehicle& v, double amount) {
 }
 
 void GameServer::summon_ship(Client& client, int64_t which) {
-    if (!conquest_ || !hangar_) {
+    if (!conquest_) {
+        summon_world_ship(client, which);
+        return;
+    }
+    if (!hangar_) {
         notify(client.entity, "Ships are summoned on a hangar's pads in a space battle");
         return;
     }
@@ -290,6 +299,105 @@ void GameServer::summon_ship(Client& client, int64_t which) {
     vehicles_.push_back(v);
     ++tally.summons[role.empty() ? std::string("other") : role];
     say(std::format("{} summoned {} ({})", client.name, name.empty() ? vehicle.label : name, vehicle.label));
+}
+
+void GameServer::set_world_pads(std::vector<ShipPad> pads) {
+    if (pads.size() > net::max_world_pads) pads.resize(net::max_world_pads);
+    for (ShipPad& pad : pads) pad.team = -1;
+    world_hangar_.pads = std::move(pads);
+}
+
+// In the open world (docs/CITY_BATTLES.md, Part 3): one of the player's own
+// ships, on the starport's landing pad they stand on, flying for no side.
+void GameServer::summon_world_ship(Client& client, int64_t which) {
+    if (world_hangar_.pads.empty() || match_classes_.empty()) {
+        notify(client.entity, "Ships are summoned on a starport's landing pads");
+        return;
+    }
+    if (client.life != Life::alive || client.state.vehicle >= 0 || client.bot) return;
+    const double now = perk_clock();
+    if (now < client.summon_ready_at) {
+        notify(client.entity, std::format("Your next ship is ready in {:.0f} s", std::ceil(client.summon_ready_at - now)));
+        return;
+    }
+    const auto pad = pad_at(world_hangar_, client.state.position, -1);
+    if (!pad) {
+        notify(client.entity, "Stand on one of a starport's landing pads");
+        return;
+    }
+    const ShipPad& at = world_hangar_.pads[*pad];
+    const std::vector<ShipSpec> ships = build_player_ships(client.entity);
+    const auto spec = std::find_if(ships.begin(), ships.end(), [&](const ShipSpec& s) { return s.slot == int(which); });
+    if (spec == ships.end()) {
+        notify(client.entity, "No ship in that ship loadout");
+        return;
+    }
+    int cls = -1;
+    for (size_t i = 0; i < config_.world_vehicles.size(); ++i) {
+        const VehicleClass& c = config_.world_vehicles[i];
+        if (c.kind == VehicleKind::flyer && c.name == spec->vehicle) cls = int(i);
+    }
+    if (cls < 0) {
+        notify(client.entity, std::format("{} can't fly here", spec->name));
+        return;
+    }
+    {
+        const auto classes = vehicle_classes();
+        if (!ship_fits_pad(classes[size_t(cls)], at)) {
+            notify(client.entity, std::format("The {} needs a larger pad", classes[size_t(cls)].label));
+            return;
+        }
+        // Its last ship goes, if it's empty; then the pad must be clear.
+        const auto mine = std::find_if(vehicles_.begin(), vehicles_.end(),
+                                       [&](const Vehicle& v) { return v.id == client.summoned_ship && v.dead_for < 0; });
+        if (mine != vehicles_.end() && mine->driver == 0 &&
+            std::all_of(mine->gunners.begin(), mine->gunners.end(), [](uint32_t g) { return g == 0; })) {
+            mine->dead_for = wreck_time;  // sent away, not blown up
+        }
+        for (const Vehicle& v : vehicles_) {
+            if (v.dead_for >= 0 || size_t(v.cls) >= classes.size()) continue;
+            if (pad_blocked(at, classes[size_t(v.cls)], v.state.position)) {
+                notify(client.entity, "That pad is taken");
+                return;
+            }
+        }
+    }
+    cls = derive_class(cls, spec->mods);
+    const auto classes = vehicle_classes();
+    const VehicleClass& vehicle = classes[size_t(cls)];
+
+    Vehicle v;
+    v.id = next_entity_++;
+    v.cls = cls;
+    v.team = client.team;
+    v.owner = client.entity;
+    v.pad = int(*pad);
+    v.health = vehicle.max_health;
+    v.shield = vehicle.max_shield;
+    v.state.position = at.position;
+    v.state.position.y = world_.ground_at(at.position.x, at.position.z, at.position.y + 2, 3).height + vehicle.landed_height;
+    v.state.yaw = float(at.yaw);
+    v.state.vehicle = int8_t(cls);
+    v.state.grounded = true;
+    reset_loadout(v.state, vehicle.loadout, CharacterStats{});
+    v.gunners.assign(vehicle.seats.size(), 0);
+    v.gunner_combat.assign(vehicle.seats.size(), CombatState{});
+    // In at once, its pilot at the controls.
+    for (Vehicle& other : vehicles_) {
+        if (other.driver == client.entity) other.driver = 0;
+        for (uint32_t& g : other.gunners) {
+            if (g == client.entity) g = 0;
+        }
+    }
+    v.driver = client.entity;
+    v.driver_combat = client.state.combat;
+    MoveState state = v.state;
+    state.seat = 0;
+    client.state = state;
+    client.switching_to = -1;
+    client.summoned_ship = v.id;
+    vehicles_.push_back(v);
+    notify(client.entity, std::format("{} summoned", spec->name));
 }
 
 // Once a second of a live space battle: each side's pilots (at a flyer's

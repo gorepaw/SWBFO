@@ -201,7 +201,8 @@ public:
     // Ships (docs/SHIPS.md): the saved ship loadouts; save one (in a hub);
     // summon one onto the pad you stand on (a space battle's; a bot's flat
     // ship: summon_stock_base + role); a space battle's hangars, as the
-    // server plans them.
+    // server plans them, or the open world's landing pads (its starports',
+    // docs/CITY_BATTLES.md, Part 3).
     const std::vector<ShipLoadout>& ship_loadouts() const { return ship_loadouts_; }
     void save_ship_loadout(const ShipLoadout& loadout);
     void summon_ship(int64_t which);
@@ -506,6 +507,7 @@ private:
     std::vector<VehicleClass> match_classes_;
     std::vector<net::Snapshot::ShipClass> ship_classes_;
     std::optional<HangarPlan> hangar_;
+    HangarPlan world_hangar_;  // the open world's landing pads, from the Welcome (docs/CITY_BATTLES.md, Part 3)
     std::optional<net::Transfer> transfer_;
     std::vector<net::BoltState> bolts_;  // others', from the newest snapshot
     double bolts_time_ = 0;

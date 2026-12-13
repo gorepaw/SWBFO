@@ -62,6 +62,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <iostream>
 #include <map>
@@ -77,6 +78,7 @@
 #include "swbfo/core/hub.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/quest.h"
+#include "swbfo/core/ships.h"
 #include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
 
@@ -88,7 +90,7 @@ int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
                  "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
-                 "                       [--battle-posts]\n";
+                 "                       [--battle-posts] [--pads]\n";
     return 2;
 }
 
@@ -271,6 +273,7 @@ int main(int argc, char** argv) {
     std::string fit_race;
     bool kills = false;
     bool battle_posts = false;
+    bool pads = false;
     double map_x = 0, map_z = 0, map_r = 0;
     std::optional<std::pair<core::Vec3, core::Vec3>> route;
     double layer_box[5] = {};
@@ -309,6 +312,8 @@ int main(int argc, char** argv) {
             kills = true;
         } else if (arg == "--battle-posts") {
             battle_posts = true;
+        } else if (arg == "--pads") {
+            pads = true;
         } else {
             return usage();
         }
@@ -327,6 +332,37 @@ int main(int argc, char** argv) {
             const auto world = core::load_world(planet.bake);
             std::cout << std::format("{} ({}): {} people, {} terminals, {} towns\n", planet.name, hub.name,
                                      hub.people.size(), hub.mission_terminals.size(), hub.towns.size());
+            if (pads) {
+                // The starports' landing pads (docs/CITY_BATTLES.md, Part 3),
+                // as the hub plans them: where (Galaxies x z), how big, and
+                // how long each starport took.
+                const std::vector<core::VehicleClass> ships = core::load_world_ships(
+                    std::filesystem::path(galaxy_path).parent_path().parent_path() / "imported_assets" / "vehicles");
+                std::vector<std::pair<std::string, std::vector<core::Vec3>>> ports;
+                for (const auto& v : hub.vendors) {
+                    if (v.kind != "starport") continue;
+                    auto found = std::find_if(ports.begin(), ports.end(), [&](const auto& p) { return p.first == v.name; });
+                    if (found == ports.end()) found = ports.insert(ports.end(), {v.name, {}});
+                    found->second.push_back(v.position);
+                }
+                for (const auto& [name, at] : ports) {
+                    core::Vec3 middle{};
+                    for (const core::Vec3& p : at) middle = middle + p * (1.0 / double(at.size()));
+                    const auto started = std::chrono::steady_clock::now();
+                    const std::vector<core::ShipPad> planned = core::plan_starport_pads(*world, middle, ships);
+                    const double ms =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+                    std::cout << std::format("  {} ({:.0f} {:.0f}): {} pads, planned in {:.0f} ms\n", name, -middle.x,
+                                             middle.z, planned.size(), ms);
+                    if (planned.size() < 4) ++unreachable;
+                    for (const core::ShipPad& p : planned) {
+                        std::cout << std::format("    {:8.0f} {:8.0f}  {:5.0f} m out, {:.0f} x {:.0f} m, yaw {:.0f}\n", -p.position.x,
+                                                 p.position.z, std::hypot(p.position.x - middle.x, p.position.z - middle.z),
+                                                 2 * p.half_width, 2 * p.half_length, p.yaw * 180 / std::numbers::pi);
+                    }
+                }
+                continue;
+            }
             core::Battlefield field;
             field.name = hub.name + " audit";
             core::NavGrid::Settings settings;

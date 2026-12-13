@@ -1,6 +1,6 @@
 # City Battles: Conquest in the Open World
 
-**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server), C3 (the client) and C4 (bots) are in; ships on the ground (C5) next. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). Every half hour, on each planet, one Galaxies town becomes a four-way battlefield. Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
+**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server), C3 (the client), C4 (bots) and C5 (ships on the ground) are in; capital ships (C6) wait for Orbital Assault. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). Every half hour, on each planet, one Galaxies town becomes a four-way battlefield. Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
 
 Anything marked **proposal** is a number or rule of ours: a starting value, to be tuned in play and with `swbfo_balance`.
 
@@ -102,10 +102,11 @@ A character has a **side** (none, or one of the four) and a **kind** of flag:
 
 Landing pads stand **permanently** at and around every starport ([Ships](SHIPS.md) Part 4 for the hangars' pads).
 
-- **Pads:** flat, ship-sized spots on open ground beside each starport, planned like the hangars' pads (one large pad every chassis fits, small pads for the rest), drawn as marked spots. **proposal:** 4 a starport, at least one large.
-- **Summoning:** on a pad, the Mount key lists your ship loadouts, as in a hangar. The ship is yours alone; anyone may summon on any pad.
-- **Flying:** over the whole planet, under a ceiling **proposal: 1500 m over the ground**. Landing anywhere flat enough; landing on a pad and getting out puts the ship away.
-- **Fighting:** ship guns hit only what PvP allows: creatures and NPCs, and players flagged against you. Strafing a city battle is the point.
+- **Ships:** the world's vehicle classes are its own (`game/vehicles`) and then the sixteen Battlefront ships the chassis items name (`world_ship_classes` in `ships.h`, from `game/imported_assets/vehicles`), in the same order on the server and every client. A summoned ship's parts make a derived class, as in a space battle (`ship_classes` in snapshots).
+- **Pads:** the hub plans 4 by each starport when it starts (its travel terminals of one name; their middle), on rings 6 m apart from 40 to 260 m out: level ground (within 1 m over the pad and a 1 m margin, under 10 degrees), not water, not a floor, under no roof, clear of walls and structures, each clear of the others. The first is large (every ship fits), the rest small (every ship but the transports), each facing away from the starport. Where that finds no spot, a second pass goes out to 416 m on ground a little rougher (1.5 m, 15 degrees). All 29 starports get 4 pads, in under 50 ms each (`swbfo_hub_audit --pads` prints them). They reach the client in the Welcome, and are drawn as marked spots, always shown.
+- **Summoning:** on a pad, on foot, the Mount key opens the ship picker (your ship loadouts) instead of calling your mount. The ship is yours alone, flies for no side, and anyone may summon on any pad. Your last ship, if empty, goes; the pad must be clear and big enough.
+- **Flying:** over the whole planet, under a ceiling of 1500 m over the ground (`open_world_flight_ceiling`). Landing anywhere flat enough; getting out with the ship on any starport's pad puts it away, and left empty anywhere else it goes after 40 s. Destroyed, your next ship waits as in a space battle.
+- **Fighting:** ship guns hit only what PvP allows: creatures and NPCs, and players flagged against you. A player's ship or speeder is hurt by another player only where they may hurt its rider (or, empty, its owner). Strafing a city battle is the point.
 - Bots don't summon ships in city battles at first. **proposal**
 
 ---
@@ -118,5 +119,5 @@ Landing pads stand **permanently** at and around every starport ([Ships](SHIPS.m
 | C2 | The battle on the server: schedule, town, area, hidden people and services, posts, sides, picks, respawns, reinforcements, the end, rewards; `city_battle` in snapshots | done |
 | C3 | The battle on the client: the pick, the HUD, posts in the world and on the maps, terminals hidden, the quartermasters' Flag and Unflag | done |
 | C4 | Bots: 8 a side, only while players are near | done |
-| C5 | Ships on the ground: starport pads, summoning, flight over a planet, landing | |
+| C5 | Ships on the ground: starport pads, summoning, flight over a planet, landing | done |
 | C6 | Capital ships over the biggest cities (after Orbital Assault) | later |

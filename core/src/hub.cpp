@@ -743,6 +743,29 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         snap_floor(v.position);
     }
     server_.set_vendors(config_.vendors);
+    // The starports' landing pads (docs/CITY_BATTLES.md, Part 3): by each,
+    // on open ground round its travel terminals' middle (one name, one
+    // starport), the first large enough for any ship.
+    {
+        std::vector<VehicleClass> ships;
+        for (const VehicleClass& c : server_.world_vehicle_classes()) {
+            if (c.kind == VehicleKind::flyer) ships.push_back(c);
+        }
+        std::vector<std::pair<std::string, std::vector<Vec3>>> ports;
+        for (const net::Vendor& v : ships.empty() ? std::vector<net::Vendor>{} : config_.vendors) {
+            if (v.kind != "starport") continue;
+            auto found = std::find_if(ports.begin(), ports.end(), [&](const auto& p) { return p.first == v.name; });
+            if (found == ports.end()) found = ports.insert(ports.end(), {v.name, {}});
+            found->second.push_back(v.position);
+        }
+        std::vector<ShipPad> pads;
+        for (const auto& [name, at] : ports) {
+            Vec3 middle{};
+            for (const Vec3& p : at) middle = middle + p * (1.0 / double(at.size()));
+            for (ShipPad& pad : plan_starport_pads(world_, middle, ships)) pads.push_back(pad);
+        }
+        if (!pads.empty()) server_.set_world_pads(std::move(pads));
+    }
     // A terminal or crafting station is a Galaxies object with its own
     // collision: the floor under its middle is its own top (a crafting
     // station's 2.1-2.9 m up), so its symbol floated a station's height too

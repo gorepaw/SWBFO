@@ -412,6 +412,9 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
     if (!space) {
         if (field != nullptr) {
             position.y = std::min(position.y, field->max_fly_y);  // Orbital Assault's ceiling (none elsewhere)
+        } else {
+            // The open world's (docs/CITY_BATTLES.md, Part 3).
+            position.y = std::min(position.y, world.terrain().height_at(position.x, position.z) + open_world_flight_ceiling);
         }
         const double floor = world.ground_at(position.x, position.z, position.y, 0.5).height;
         const double low = floor + vehicle.takeoff_height;

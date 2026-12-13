@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -132,6 +133,9 @@ std::optional<size_t> pad_at(const HangarPlan& plan, Vec3 feet, int team, std::s
 // Whether a ship standing at `position` blocks a pad: its middle on the pad,
 // or near enough that half of it is over the pad.
 bool pad_blocked(const ShipPad& pad, const VehicleClass& ship, Vec3 position);
+// Whether a ship at `position` stands landed on a pad: its middle over the
+// pad's box, no further up than it stands landed and a few m more.
+bool ship_on_pad(const ShipPad& pad, const VehicleClass& ship, Vec3 position);
 
 // Bots' flat ships (docs/SHIPS.md, Part 4): a role by weight, from a roll
 // in [0, 1): fighter 40%, interceptor 25%, bomber 25%, transport 10%.
@@ -152,5 +156,33 @@ inline constexpr double summoned_expire = 40.0;
 // ServiceRequest::summon_ship's `amount` for a bot's flat ship of a role:
 // this plus the role's index in ship_roles.
 inline constexpr int64_t summon_stock_base = 100;
+
+// Ships on the ground (docs/CITY_BATTLES.md, Part 3): every chassis's
+// Battlefront class, flown in the open world. They follow a planet's own
+// vehicles in its classes (ServerConfig::world_vehicles), in this order, on
+// the server and every client alike.
+inline constexpr std::array<std::string_view, 16> world_ship_classes{
+    "all_fly_xwing_sc",        "all_fly_awing",           "all_fly_ywing_sc",
+    "all_fly_gunship_sc",      "imp_fly_tiefighter_sc",   "imp_fly_tieinterceptor",
+    "imp_fly_tiebomber_sc",    "imp_fly_trooptrans",      "rep_fly_arc170fighter_sc",
+    "rep_fly_anakinstarfighter_sc", "rep_fly_vwing",      "rep_fly_gunship_sc",
+    "cis_fly_droidfighter_sc", "cis_fly_tridroidfighter", "cis_fly_greviousfighter",
+    "cis_fly_droidgunship"};
+// Those classes, from the exported vehicles (`dir`/<class>/<class>.ini);
+// one not exported is left out (and so is every one after it: the order
+// must be the same everywhere, and a gap would shift the rest).
+std::vector<VehicleClass> load_world_ships(const std::filesystem::path& dir);
+// Where they are, beside the world's own vehicles' folder (game/vehicles):
+// game/imported_assets/vehicles.
+std::filesystem::path world_ships_dir(const std::filesystem::path& world_vehicles_dir);
+// Whether a class carries troops (a transport's pad is the large one).
+bool transport_class(const VehicleClass& cls);
+// A starport's landing pads (docs/CITY_BATTLES.md, Part 3): `count` of them
+// on flat, open ground within `reach` m of `starport` (its terminals'
+// middle), the first large enough for every one of `ships`, the rest for
+// all but the transports; each faces away from the starport. Fewer if the
+// ground has no room. Team -1: anyone's.
+std::vector<ShipPad> plan_starport_pads(const World& world, Vec3 starport, std::span<const VehicleClass> ships,
+                                        int count = 4, double reach = 260);
 
 } // namespace swbfo::core

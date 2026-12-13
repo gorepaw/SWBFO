@@ -1303,6 +1303,14 @@ struct Encoder {
             out.put(uint8_t(std::min<size_t>(b.modes.size(), game_mode_count)));
             for (size_t j = 0; j < b.modes.size() && j < game_mode_count; ++j) out.put(b.modes[j]);
         }
+        out.put(uint8_t(std::min(m.pads.size(), max_world_pads)));
+        for (size_t i = 0; i < m.pads.size() && i < max_world_pads; ++i) {
+            const Welcome::Pad& p = m.pads[i];
+            put_vec3(out, p.position);
+            out.put(p.yaw);
+            out.put(p.half_width);
+            out.put(p.half_length);
+        }
     }
     void operator()(const Refused& m) {
         out.put(uint8_t(Type::refused));
@@ -2630,6 +2638,19 @@ Message decode(std::span<const uint8_t> packet) {
                 b.modes.push_back(mode);
             }
             m.battles.push_back(std::move(b));
+        }
+        const size_t pads = in.get<uint8_t>();
+        for (size_t i = 0; i < pads; ++i) {
+            Welcome::Pad p;
+            p.position = get_vec3(in);
+            p.yaw = in.get<float>();
+            p.half_width = in.get<float>();
+            p.half_length = in.get<float>();
+            if (!std::isfinite(p.yaw) || !(p.half_width >= 0 && p.half_width < 200) ||
+                !(p.half_length >= 0 && p.half_length < 200)) {
+                throw PacketError("bad pad");
+            }
+            m.pads.push_back(p);
         }
         message = m;
         break;

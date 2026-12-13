@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 123;
+inline constexpr uint16_t protocol_version = 124;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -275,7 +275,17 @@ struct Welcome {
     // A hub's battlefields, sent to an admin's client only: its war
     // terminals let an admin pick where the next battle is fought.
     std::vector<BattleChoice> battles;
+    // The starports' landing pads (docs/CITY_BATTLES.md, Part 3): ships are
+    // summoned on them in the open world. At most max_world_pads.
+    struct Pad {
+        Vec3 position;  // its middle, on the ground
+        float yaw = 0;  // the way a ship on it faces
+        float half_width = 0, half_length = 0;
+        friend bool operator==(const Pad&, const Pad&) = default;
+    };
+    std::vector<Pad> pads;
 };
+inline constexpr size_t max_world_pads = 255;
 
 // Client -> hub, repeated until the hub's PlayerStatus shows it: queue for a
 // battle on a side (0..3), near a war terminal; -1 leaves the queue.

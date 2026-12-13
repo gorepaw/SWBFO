@@ -430,10 +430,10 @@ void GameClient::request_spawn(int loadout, int post) {
 }
 
 std::span<const VehicleClass> GameClient::vehicle_classes() const {
+    if (!match_classes_.empty()) return match_classes_;  // with its ships' derived ones
     if (!config_.battlefield) {
         return config_.world_vehicles;
     }
-    if (!match_classes_.empty()) return match_classes_;  // with its ships' derived ones
     return config_.battlefield->vehicles;
 }
 
@@ -444,7 +444,8 @@ void GameClient::save_ship_loadout(const ShipLoadout& loadout) {
 void GameClient::summon_ship(int64_t which) { service(net::ServiceRequest::summon_ship, {}, which, 0); }
 
 const HangarPlan* GameClient::hangar_plan() {
-    if (!config_.battlefield || !config_.battlefield->has_fleet()) return nullptr;
+    if (!config_.battlefield) return world_hangar_.pads.empty() ? nullptr : &world_hangar_;
+    if (!config_.battlefield->has_fleet()) return nullptr;
     if (!hangar_) hangar_ = plan_hangars(*config_.battlefield, world_);
     return &*hangar_;
 }
@@ -643,6 +644,22 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
             battles_ = welcome->battles;
             looks_ = welcome->looks;
             last_comm_ = 0;  // a new server counts its comms from 1
+            // The open world's landing pads (docs/CITY_BATTLES.md, Part 3),
+            // and its ships' derived classes anew (another planet's server).
+            world_hangar_.pads.clear();
+            for (const net::Welcome::Pad& p : welcome->pads) {
+                ShipPad pad;
+                pad.position = p.position;
+                pad.yaw = p.yaw;
+                pad.half_width = p.half_width;
+                pad.half_length = p.half_length;
+                pad.radius = std::hypot(pad.half_width, pad.half_length);
+                world_hangar_.pads.push_back(pad);
+            }
+            if (!config_.battlefield) {
+                match_classes_.clear();
+                ship_classes_.clear();
+            }
         }
         return;
     }
@@ -917,10 +934,10 @@ void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
     latest_tick_time_ = now;
     // The ships' derived classes (docs/SHIPS.md), derived here as the
     // server did, from its list when it's sent and has changed.
-    if (snapshot->ship_classes_sent && config_.battlefield &&
-        (snapshot->ship_classes != ship_classes_ || match_classes_.empty())) {
+    if (snapshot->ship_classes_sent && (snapshot->ship_classes != ship_classes_ || match_classes_.empty())) {
         ship_classes_ = snapshot->ship_classes;
-        const std::vector<VehicleClass>& own = config_.battlefield->vehicles;
+        // (A battle's own classes, or the open world's.)
+        const std::vector<VehicleClass>& own = config_.battlefield ? config_.battlefield->vehicles : config_.world_vehicles;
         match_classes_.reserve(128);
         match_classes_.assign(own.begin(), own.end());
         for (const net::Snapshot::ShipClass& c : ship_classes_) {

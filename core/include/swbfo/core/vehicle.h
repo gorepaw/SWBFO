@@ -12,6 +12,10 @@
 
 namespace swbfo::core {
 
+// m a flyer may climb over the ground in the open world (docs/CITY_BATTLES.md,
+// Part 3: proposal).
+inline constexpr double open_world_flight_ceiling = 1500;
+
 struct Battlefield;
 class World;
 

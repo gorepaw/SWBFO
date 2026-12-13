@@ -478,6 +478,10 @@ int main(int argc, char** argv) {
         }
         if (!config.battlefield && std::filesystem::is_directory("vehicles")) {
             config.world_vehicles = swbfo::core::load_vehicle_classes("vehicles");
+            // Then the ships flown from the starports' pads (docs/CITY_BATTLES.md, Part 3).
+            for (auto& ship : swbfo::core::load_world_ships(swbfo::core::world_ships_dir("vehicles"))) {
+                config.world_vehicles.push_back(std::move(ship));
+            }
         }
         std::cout << std::format("professions: {}, specialists: {}, crafting: {}, world vehicles: {}\n",
                                  config.professions ? professions.all().size() : 0,

@@ -227,6 +227,11 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes);
 godot::Error SwbfoClient::set_world_vehicles(const godot::String& dir) {
     try {
         world_vehicles_ = core::load_vehicle_classes(to_std(dir));
+        // Then the ships flown from the starports' pads, as the server has
+        // them (docs/CITY_BATTLES.md, Part 3): game/imported_assets/vehicles.
+        for (core::VehicleClass& ship : core::load_world_ships(core::world_ships_dir(to_std(dir)))) {
+            world_vehicles_.push_back(std::move(ship));
+        }
     } catch (const std::exception& error) {
         godot::UtilityFunctions::push_error("set_world_vehicles: ", error.what());
         return godot::ERR_CANT_OPEN;
@@ -648,10 +653,14 @@ godot::Dictionary SwbfoClient::get_ship_classes() const {
 }
 
 int64_t SwbfoClient::get_pad_here() {
-    if (!client() || !client()->match()) return -1;
+    if (!client()) return -1;
     const core::HangarPlan* plan = client()->hangar_plan();
     if (plan == nullptr) return -1;
-    const auto pad = core::pad_at(*plan, client()->predicted().position, client()->self().team, client()->match()->posts);
+    // A battle's pads are a side's (or a post holder's); the open world's,
+    // by its starports, anyone's (docs/CITY_BATTLES.md, Part 3).
+    const core::Vec3 feet = client()->predicted().position;
+    const auto pad = client()->match() ? core::pad_at(*plan, feet, client()->self().team, client()->match()->posts)
+                                       : core::pad_at(*plan, feet, -1);
     return pad ? int64_t(*pad) : -1;
 }
 
@@ -3607,6 +3616,11 @@ godot::Error SwbfoServer::set_catalog(const godot::String& catalog_ini, const go
 godot::Error SwbfoServer::set_world_vehicles(const godot::String& dir) {
     try {
         world_vehicles_ = core::load_vehicle_classes(to_std(dir));
+        // Then the ships flown from the starports' pads, as the server has
+        // them (docs/CITY_BATTLES.md, Part 3): game/imported_assets/vehicles.
+        for (core::VehicleClass& ship : core::load_world_ships(core::world_ships_dir(to_std(dir)))) {
+            world_vehicles_.push_back(std::move(ship));
+        }
     } catch (const std::exception& error) {
         godot::UtilityFunctions::push_error("set_world_vehicles: ", error.what());
         return godot::ERR_CANT_OPEN;

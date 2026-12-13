@@ -196,6 +196,8 @@ var _ship_models := {}  # a Battlefront vehicle -> its glTF (res://), for the su
 var _def_models := {}   # an item def id -> its model, for the spawn carousel's weapons
 var _pad_root: Node3D
 var _pad_team := -2
+var _world_pads_at := -10.0  # the open world's landing pads (_update_world_pads): last looked at
+var _world_pads_key := ""     # what was drawn: their count and first place
 var _pad_holders := ""     # Orbital Assault: each post's holder + 1, as last drawn on the ground pads
 var _pad_holders_at := -1e9
 var _pad_idle_material: StandardMaterial3D  # a ground pad another side holds, or no one: dim
@@ -950,7 +952,13 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("loadout_5") and not event.is_echo() and _client.get_match().is_empty():
 		_client.switch_loadout(4)
 	elif event.is_action_pressed("summon_mount") and not event.is_echo() and _client.get_match().is_empty():
-		_toggle_equipped_mount()
+		# On a starport's landing pad with a ship loadout: the ship picker
+		# (docs/CITY_BATTLES.md, Part 3); else the Mount slot's mount.
+		if not _ship_choices.is_empty() and _client.has_method("get_pad_here") and _client.get_pad_here() >= 0 \
+				and _client.is_spawned() and int(_client.get_presented().get("vehicle", -1)) < 0:
+			_open_ship_picker()
+		else:
+			_toggle_equipped_mount()
 	elif event.is_action_pressed("summon_mount") and not event.is_echo() and bool(_battlefield.get("has_fleet", false)):
 		_open_ship_picker()
 	elif event.is_action_pressed("interact") and not event.is_echo() and _hub_ui != null:
@@ -1098,7 +1106,7 @@ func _update_ships() -> void:
 			_ship_choices_at = _elapsed
 			_ship_choices = _resolve_ship_choices()
 			_battle_ui.loadout_looks = _resolve_loadout_looks()
-		_clear_pads()
+		_update_world_pads()
 		return
 	if _camera != null and is_instance_valid(_camera) and _camera.is_inside_tree():
 		_fleet.update(_camera.global_position, _camera.get_world_3d().environment)
@@ -1133,6 +1141,26 @@ func _update_ships() -> void:
 				var ours := team >= 0 and owner == team
 				for part: Node in node.get_children():
 					(part as MeshInstance3D).material_override = null if ours else _pad_idle_material
+
+
+# The open world's landing pads by its starports (docs/CITY_BATTLES.md,
+# Part 3): anyone's, always shown; drawn anew for another planet's.
+func _update_world_pads() -> void:
+	if not _client.has_method("get_hangar_pads") or _elapsed - _world_pads_at < 1.0:
+		return
+	_world_pads_at = _elapsed
+	var pads: Array = _client.get_hangar_pads()
+	var key := "" if pads.is_empty() else "%d %s" % [pads.size(), str(pads[0]["position"])]
+	var drawn := _pad_root != null and is_instance_valid(_pad_root)
+	if key == _world_pads_key and drawn == not pads.is_empty():
+		return
+	_world_pads_key = key
+	_clear_pads()
+	if pads.is_empty():
+		return
+	_pad_root = _build_pads(pads)
+	for node: Node3D in _pad_root.get_children():
+		node.visible = true
 
 
 func _resolve_ship_choices() -> Array:
@@ -1195,6 +1223,9 @@ func _open_ship_picker() -> void:
 	if not _client.is_spawned() or int(_client.get_presented().get("vehicle", -1)) >= 0:
 		return
 	if not _client.has_method("get_pad_here") or _client.get_pad_here() < 0:
+		if _battlefield.is_empty():
+			_battle_ui.add_feed_line("Stand on one of a starport's landing pads to summon a ship.")
+			return
 		_battle_ui.add_feed_line("Stand on a summon pad in your hangar to summon a ship." if bool(_battlefield.get("is_space", false))
 				else "Stand on a summon pad in your hangar, or on one your side holds, to summon a ship.")
 		return
@@ -1230,8 +1261,9 @@ func _build_pads(pads: Array) -> Node3D:
 		var node := Node3D.new()
 		node.set_meta("team", int(pad.get("team", -1)))
 		node.set_meta("post", int(pad.get("post", -1)))
-		# (A ground pad over terrain that's level only to a meter and a half: a little higher.)
-		var lift := 0.06 if int(pad.get("post", -1)) < 0 else 0.4
+		# (A ground pad over terrain that's level only to a meter and a half,
+		# or a starport's to a meter: a little higher.)
+		var lift := 0.06 if int(pad.get("post", -1)) < 0 and int(pad.get("team", -1)) >= 0 else 0.4
 		node.position = (pad["position"] as Vector3) + Vector3(0, lift, 0)
 		node.rotation.y = float(pad.get("yaw", 0.0))
 		node.visible = false

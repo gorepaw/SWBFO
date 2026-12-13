@@ -27,11 +27,12 @@ constexpr double auto_turret_min_delay = 0.6;    // s between shots, at least
 } // namespace
 
 std::span<const VehicleClass> GameServer::vehicle_classes() const {
+    // Its own and its ships' derived classes (docs/SHIPS.md; the open
+    // world's with ships, docs/CITY_BATTLES.md, Part 3).
+    if (!match_classes_.empty()) return match_classes_;
     if (!config_.battlefield) {
         return config_.world_vehicles;
     }
-    // Its own and its ships' derived classes (docs/SHIPS.md).
-    if (!match_classes_.empty()) return match_classes_;
     return config_.battlefield->vehicles;
 }
 
@@ -295,6 +296,18 @@ void GameServer::update_vehicles(double dt) {
             const Vec3 d = v.state.position - hangar_->pads[size_t(v.pad)].position;
             v.away = std::hypot(d.x, d.z) > home_reach ? v.away + dt : 0;
             if (v.away > summoned_expire) v.dead_for = wreck_time;  // gone, not blown up
+        }
+        // A ship summoned in the open world (docs/CITY_BATTLES.md, Part 3):
+        // left empty on one of a starport's pads, it's put away; anywhere
+        // else, it goes after a while.
+        if (v.owner != 0 && !conquest_ && v.pad >= 0 && !manned) {
+            if (std::any_of(world_hangar_.pads.begin(), world_hangar_.pads.end(),
+                            [&](const ShipPad& pad) { return ship_on_pad(pad, cls, v.state.position); })) {
+                v.dead_for = wreck_time;  // put away, not blown up
+                continue;
+            }
+            v.away += dt;
+            if (v.away > summoned_expire) v.dead_for = wreck_time;
         }
         // Left away from home, it expires.
         if (v.spawn >= 0 && conquest_) {
@@ -693,6 +706,13 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     if (const Client* driver = v.driver != 0 ? find(v.driver) : nullptr; driver != nullptr && driver->gm) {
         return;
     }
+    // In the open world, a player's vehicle is hurt by another player only
+    // where they may hurt its rider (or, empty, its owner): a bounty, or
+    // flagged for different sides (docs/CITY_BATTLES.md).
+    if (!conquest_ && !config_.pvp_enabled && attacker != 0 && find(attacker) != nullptr) {
+        const uint32_t rider = v.driver != 0 ? v.driver : v.owner;
+        if (rider != 0 && rider != attacker && find(rider) != nullptr && !pvp_allowed(attacker, rider)) return;
+    }
     // A Pilot's Flares: explosives do nothing for a moment.
     if (const Client* driver = explosive && v.driver != 0 ? find(v.driver) : nullptr) {
         for (const TimedEffect& e : driver->spec.effects) {
@@ -714,7 +734,7 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     events_.push_back({net::CombatEvent::kill, attacker, v.id, 0});
     award_vehicle_destroyed(attacker, v);
     v.dead_for = 0;
-    if (Client* owner = v.owner != 0 && conquest_ ? find(v.owner) : nullptr) {
+    if (Client* owner = v.owner != 0 && (conquest_ || v.pad >= 0) ? find(v.owner) : nullptr) {
         owner->summon_ready_at = perk_clock() + summon_cooldown;  // its next ship's wait
     }
     if (v.spawn >= 0 && size_t(v.spawn) < spawn_wait_.size()) {
