@@ -1900,6 +1900,9 @@ godot::Dictionary SwbfoClient::get_field() const {
     godot::Dictionary companions;  // companion entity -> owner entity
     for (const auto& [entity, owner] : f.companions) companions[int64_t(entity)] = int64_t(owner);
     out["companions"] = companions;
+    godot::PackedInt64Array hostile_companions;  // whose owner may fight us (red chevrons)
+    for (const uint32_t entity : f.hostile_companions) hostile_companions.push_back(int64_t(entity));
+    out["hostile_companions"] = hostile_companions;
     godot::Array deployables;
     for (const core::net::FieldDeployable& d : f.deployables) {
         godot::Dictionary e;

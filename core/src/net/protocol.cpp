@@ -1046,6 +1046,8 @@ void put_field(ByteWriter& out, const FieldState& f) {
         out.put(f.companions[i].first);
         out.put(f.companions[i].second);
     }
+    out.put(uint16_t(std::min<size_t>(f.hostile_companions.size(), 512)));
+    for (size_t i = 0; i < f.hostile_companions.size() && i < 512; ++i) out.put(f.hostile_companions[i]);
     out.put(uint16_t(std::min<size_t>(f.deployables.size(), 512)));
     for (size_t i = 0; i < f.deployables.size() && i < 512; ++i) {
         const FieldDeployable& d = f.deployables[i];
@@ -1111,6 +1113,7 @@ FieldState get_field(ByteReader& in) {
         const uint32_t entity = in.get<uint32_t>();
         f.companions.emplace_back(entity, in.get<uint32_t>());
     }
+    for (size_t i = 0, n = count("hostile companions"); i < n; ++i) f.hostile_companions.push_back(in.get<uint32_t>());
     for (size_t i = 0, n = count("deployables"); i < n; ++i) {
         FieldDeployable d;
         d.id = in.get<uint32_t>();

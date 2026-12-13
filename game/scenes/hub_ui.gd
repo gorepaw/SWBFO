@@ -52,6 +52,7 @@ const RACE_GATE_RANGE := 600.0  # m a race checkpoint's ring shows from
 const RACE_GATE_HEIGHT := 5.0  # m: its ring of light
 const WHITE_CHEVRON := Color(0.95, 0.95, 0.95)
 const RED_CHEVRON := Color(1.0, 0.3, 0.25)
+const ALLY_CHEVRON := Color(0.45, 1.0, 0.55)  # over a companion
 const TERMINAL_COLOR := Color(0.45, 0.85, 1.0)
 const SHOP_COLOR := Color(0.35, 0.92, 0.55)
 const CRAFT_COLOR := Color(0.75, 0.5, 1.0)
@@ -1862,9 +1863,12 @@ func _update_objective_markers(client: Object) -> void:
 	var own: Vector3 = client.get_presented()["position"]
 	# Those with a field mark (tracked, spotted, a bounty) wear its chevron
 	# instead (FieldEffects), not one of these as well.
+	var field: Dictionary = client.get_field()
 	var field_marked := {}
-	for m: Dictionary in client.get_field().get("marks", []):
+	for m: Dictionary in field.get("marks", []):
 		field_marked[int(m["entity"])] = true
+	var companions: Dictionary = field.get("companions", {})  # companion entity -> owner
+	var hostile_companions: PackedInt64Array = field.get("hostile_companions", PackedInt64Array())
 	var seen := {}
 	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
 		if people.has(str(npc["name"])):
@@ -1885,7 +1889,12 @@ func _update_objective_markers(client: Object) -> void:
 		var key := "m%d" % int(r["id"])
 		seen[key] = true
 		var fights := kind == 3 or not bool(r.get("passive", false))
-		if _is_quest_prey(str(r["name"]), at, wanted):
+		if companions.has(int(r["id"])):
+			# A player's companion: an ally's green chevron, red if its owner may
+			# fight us (PvP: a bounty hunt's hunter or mark).
+			_place_marker(key, _single_chevron, 0.0012,
+					RED_CHEVRON if hostile_companions.has(int(r["id"])) else ALLY_CHEVRON, at + Vector3.UP * height)
+		elif _is_quest_prey(str(r["name"]), at, wanted):
 			# The objective's chevrons, red still if it will fight you.
 			_place_marker(key, full, 0.0009, RED_CHEVRON if fights else GIVER_COLOR, at + Vector3.UP * height)
 		else:

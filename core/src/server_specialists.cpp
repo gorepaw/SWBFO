@@ -258,6 +258,13 @@ net::FieldState GameServer::field_state_for(uint32_t entity) const {
     }
     for (const ActiveCompanion& c : companions_) {
         field.companions.emplace_back(c.entity, c.owner);
+        // Another player's who may fight us: an enemy team's in a battle, a
+        // bounty hunt's hunter or mark in the world.
+        if (c.owner == entity) continue;
+        const Client* owner = find(c.owner);
+        if (owner != nullptr && (conquest_ ? !allied(owner->team, client->team) : bounty_pvp_allowed(entity, c.owner))) {
+            field.hostile_companions.push_back(c.entity);
+        }
     }
     for (const Deployable& d : deployables_) {
         const bool friendly = conquest_ ? allied(d.team, team) : true;
@@ -3775,6 +3782,13 @@ void GameServer::datapad_action(Client& client, const net::SpecialistRequest& re
             const std::string name = clean_name(request.text);
             if (!name.empty()) {
                 r->name = name;
+                // Out at their side: the creature or droid in the world takes it too
+                // (its name is what pointing at it shows).
+                for (ActiveCompanion& c : companions_) {
+                    if (c.owner != client.entity || c.record != r->id) continue;
+                    c.name = name;
+                    if (Npc* n = find_npc(c.entity)) n->name = name;
+                }
                 changed();
             }
         }

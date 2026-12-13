@@ -61,7 +61,6 @@ var _field: FieldEffectsScript
 var _settings: RefCounted
 var _client: Object
 var _book := {}
-var _look_heights := {}   # a companion's look (object template) -> its height (m)
 var _spec := {}
 var _revision := -1
 var _synced_at := 0.0     # when the last sync arrived (cooldowns count down from it)
@@ -241,16 +240,8 @@ func _positions(client: Object) -> Dictionary:
 	var own := _own(client)
 	if not own.is_empty():
 		out[client.get_entity_id()] = own["position"]
-	var looks: PackedStringArray = client.get_looks()
-	var heights := {}
 	for r: Dictionary in ClientLists.of(client, &"get_remotes"):
 		out[int(r["id"])] = r["position"]
-		# Companions' tags sit over their heads: a bantha's 2.8 m, an R2's 1 m.
-		var look := int(r.get("look", 0))
-		if look >= 1 and look <= looks.size() and _look_heights.has(looks[look - 1]):
-			heights[int(r["id"])] = _look_heights[looks[look - 1]]
-	if _field != null:
-		_field.tag_heights = heights
 	return out
 
 
@@ -269,8 +260,6 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 		var path := ProjectSettings.globalize_path("res://" + BOOK_PATH)
 		if FileAccess.file_exists("res://" + BOOK_PATH):
 			_book = client.get_specialist_book(path)
-			for c: Dictionary in (_book.get("companions", {}) as Dictionary).values():
-				_look_heights[str(c.get("look", ""))] = float(c.get("height", 1.0))
 	_spec = client.get_specialist()
 	if int(_spec.get("revision", -1)) != _revision:
 		_revision = int(_spec.get("revision", -1))

@@ -311,7 +311,8 @@ void test_wire() {
     net::Snapshot snap;
     snap.field.marks = {{4, 2.5f, net::FieldMark::bounty}};
     snap.field.cloaked = {6};
-    snap.field.companions = {{8, 4}};
+    snap.field.companions = {{8, 4}, {9, 5}};
+    snap.field.hostile_companions = {9};
     snap.field.deployables = {{1, uint8_t(DeployKind::spawn_beacon), 4, true, {1, 2, 3}, 3, 80}};
     snap.field.hazards = {{2, "bio", {0, 0, 0}, 5, 9}};
     snap.field.flair = {{4u, uint8_t(1)}};
@@ -546,6 +547,12 @@ void test_server(const std::filesystem::path& root, const SpecialistBook& book, 
     CHECK(vet_client.specialist().active_companion == (spec ? spec->companions[0].id : 0));
     CHECK(std::any_of(vet_client.field().companions.begin(), vet_client.field().companions.end(),
                       [&](const auto& c) { return c.second == me; }));
+    // Named while out: the creature at our side takes the name (what pointing at it shows).
+    act(vet_client, net::SpecialistRequest::companion_rename, int64_t(spec ? spec->companions[0].id : 0), 0, "Nibbles");
+    run(0.3);
+    CHECK(spec && spec->companions[0].name == "Nibbles");
+    const auto named = companion ? server.npc_info(companion->entity) : std::nullopt;
+    CHECK(named && named->name == "Nibbles");
     act(vet_client, net::SpecialistRequest::companion_dismiss, 0);
     run(0.3);
     CHECK(!server.companion_of(me));
@@ -2055,7 +2062,11 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     store.save_professions(hunter_rec.id, std::vector<ProfessionProgress>{{"bounty_hunter", professions.xp_for_level(60), 0},
                                                                           {"smuggler", professions.xp_for_level(10), 0}});
     store.set_extra(hunter_rec.id, "perks:smuggler", "smg_perk_flashbang");
-    store.create("Mark", {3, 0, 0}, 0);
+    // The mark keeps a womp rat, to field once hunted.
+    const CharacterRecord mark_rec = store.create("Mark", {3, 0, 0}, 0);
+    store.save_professions(mark_rec.id, std::vector<ProfessionProgress>{{"creature_handler", professions.xp_for_level(100), 0}});
+    store.set_extra(mark_rec.id, "perks:creature_handler", "ch_perk_tamer");
+    store.set_extra(mark_rec.id, "datapad", format_companion({1, "womp_rat", "Biter", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n");
     const CharacterRecord poster_rec = store.create("Poster", {0, 0, 3}, 0);
     store.update_economy(poster_rec.id, 5000, 0, 0, 0);
 
@@ -2209,6 +2220,18 @@ void test_bounties(const SpecialistBook& book, const ProfessionBook& professions
     const int64_t before_pvp = hunter.player_status().credits;
     hunter.accept_quest(job_quest_id(pvp->id));
     run(0.5);
+    // The mark's companion: red to their hunter (they may fight), an ally's to anyone else.
+    act(mark, R::companion_summon, 1);
+    run(0.5);
+    const auto rat = server.companion_of(mark.entity_id());
+    CHECK(rat.has_value());
+    const auto hostile_to = [&](const GameClient& who) {
+        const auto& list = who.field().hostile_companions;
+        return rat && std::find(list.begin(), list.end(), rat->entity) != list.end();
+    };
+    CHECK(hostile_to(hunter) && !hostile_to(poster) && !hostile_to(mark));
+    act(mark, R::companion_dismiss, 0);
+    run(0.3);
     // Hunted, they're an enemy: a flashbang blinds them (no slow), not the poster beside them.
     net::SpecialistRequest bang;
     bang.action = R::use_ability;
