@@ -2204,7 +2204,10 @@ func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void
 	var vehicle := int(state.get("vehicle", -1))
 	var vclass: Dictionary = _vehicles.class_of(vehicle) if vehicle >= 0 else {}
 	var vkind := str(vclass.get("kind", ""))
-	var is_open_hover := vkind == "hover" and int(state.get("seat", 0)) == 0 and (vclass.get("seats", []) as Array).is_empty()
+	# (Only one with a rider's pose: a bike, a landspeeder or a mount. A Hailfire
+	# or a Snail Tank is a hover with no seats too, but its driver's inside.)
+	var is_open_hover := vkind == "hover" and int(state.get("seat", 0)) == 0 \
+			and (vclass.get("seats", []) as Array).is_empty() and str(vclass.get("rider_pose", "")) != ""
 	var is_open_turret := vkind == "turret" and int(state.get("seat", 0)) == 0 and str(vclass.get("rider_pose", "")) != ""
 	# A gunner inside a closed turret/walker cab isn't seen; open hover riders and manned ground turret operators stay visible.
 	soldier.model.visible = vehicle < 0 or is_open_hover or is_open_turret
