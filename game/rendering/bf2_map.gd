@@ -114,7 +114,12 @@ static func _cuts_texture(prefix: String) -> ImageTexture:
 
 
 # Places every object that has a model; returns how many.
-static func add_objects(parent: Node, prefix: String) -> int:
+# `cut` (Orbital Assault's capital ships, capital_ships.gd): only the objects
+# inside its box (box_min, box_max), their destructibles and doors renumbered
+# by its "destructibles" and "doors" (-1: left behind, not drawn or not
+# opening), and `xform` (where parent puts them) moving the explosions'
+# centers.
+static func add_objects(parent: Node, prefix: String, cut := {}) -> int:
 	var path := prefix + ".objects.json"
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not parsed is Dictionary:
@@ -123,10 +128,21 @@ static func add_objects(parent: Node, prefix: String) -> int:
 	var dir := _dir(prefix)
 	var models := {}  # file -> loaded scene (null if it failed)
 	var count := 0
+	var cutting := not cut.is_empty()
+	var box := AABB()
+	if cutting:
+		box = AABB(cut["box_min"], (cut["box_max"] as Vector3) - (cut["box_min"] as Vector3))
 	for object: Dictionary in parsed["objects"]:
 		var model: String = object.get("model", "")
 		if model == "":
 			continue
+		if cutting:
+			var at: Array = object["position"]
+			if not box.has_point(Vector3(at[0], at[1], at[2])):
+				continue
+			object = _cut_object(object, cut)
+			if object.is_empty():
+				continue
 		if not models.has(model):
 			models[model] = _load_model(dir.path_join(model))
 		if models[model] == null:
@@ -193,6 +209,34 @@ static func add_objects(parent: Node, prefix: String) -> int:
 			(template as Node).free()
 	print("placed ", count, " objects (", models.size(), " models) from ", path.get_file())
 	return count
+
+
+# An object of a capital ship's space map, as its cut has it here (add_objects):
+# its destructible's, door's and animation trigger's indices renumbered, its
+# explosion's center moved; empty if its destructible was left behind.
+static func _cut_object(object: Dictionary, cut: Dictionary) -> Dictionary:
+	var destructibles: PackedInt32Array = cut.get("destructibles", PackedInt32Array())
+	var doors: PackedInt32Array = cut.get("doors", PackedInt32Array())
+	var renumber := func(index: int, list: PackedInt32Array) -> int:
+		return list[index] if index >= 0 and index < list.size() else -1
+	var out := object.duplicate(true)
+	if out.has("destructible"):
+		var spec: Dictionary = out["destructible"]
+		spec["index"] = renumber.call(int(spec["index"]), destructibles)
+		if int(spec["index"]) < 0:
+			return {}
+		var c: Array = spec.get("center", [0, 0, 0])
+		var moved: Vector3 = (cut["xform"] as Transform3D) * Vector3(c[0], c[1], c[2])
+		spec["center"] = [moved.x, moved.y, moved.z]
+	if out.has("door"):
+		var door: Dictionary = out["door"]
+		door["index"] = renumber.call(int(door["index"]), doors)
+		if int(door["index"]) < 0:
+			out.erase("door")  # (its trigger left behind: it stays shut)
+	for animation: Dictionary in out.get("animations", []):
+		if animation.has("destructible"):
+			animation["destructible"] = renumber.call(int(animation["destructible"]), destructibles)
+	return out
 
 
 # What's been destroyed, as the server says (`health` by the battlefield's

@@ -914,8 +914,11 @@ void lift_capital_ship(Battlefield& field, int team, const std::filesystem::path
     for (const DeathRegion& r : src.landing_regions) {
         if (aboard(r.center)) field.landing_regions.push_back(moved_region(r, ship));
     }
-    for (const Door& door : src.doors) {
+    ship.doors.assign(src.doors.size(), -1);
+    for (size_t i = 0; i < src.doors.size(); ++i) {
+        const Door& door = src.doors[i];
         if (!aboard(door.trigger)) continue;
+        ship.doors[i] = int(field.doors.size());
         Door n = door;
         n.trigger = ship.place(door.trigger);
         n.box = moved_region(door.box, ship);
@@ -989,6 +992,7 @@ void lift_capital_ship(Battlefield& field, int team, const std::filesystem::path
             collision.triangles.push_back(t);
         }
     }
+    ship.destructibles = std::move(renumber);
     field.capital_ships.push_back(std::move(ship));
 }
 

@@ -616,6 +616,7 @@ godot::Array SwbfoClient::get_hangar_pads() {
             entry["half_width"] = pad.half_width;
             entry["half_length"] = pad.half_length;
             entry["team"] = int64_t(pad.team);
+            entry["post"] = int64_t(pad.post);  // a ground pad's (Orbital Assault): its holder's; else -1
             out.push_back(entry);
         }
     }
@@ -2438,12 +2439,13 @@ godot::Dictionary SwbfoClient::get_battlefield() const {
         entry["name"] = godot::String::utf8(post.name.c_str());
         entry["label"] = godot::String::utf8(post.shown_name().c_str());  // what players see it called
         core::Vec3 position = post.position;
-        if (world()) {
+        if (world() && !post.aboard) {  // (a hangar aboard a capital ship: up there)
             position.y = world()->terrain().height_at(position.x, position.z);
         }
         entry["position"] = to_godot(position);
         entry["radius"] = post.radius;
         entry["capturable"] = post.capturable;
+        entry["aboard"] = post.aboard;  // Orbital Assault's hangars
         posts.push_back(entry);
     }
     out["posts"] = posts;
@@ -2462,6 +2464,29 @@ godot::Dictionary SwbfoClient::get_battlefield() const {
     }
     out["powerups"] = powerups;
     out["is_space"] = field.is_space();
+    out["has_fleet"] = field.has_fleet();  // capital ships' hangars: a space battle's, or Orbital Assault's
+    // Orbital Assault's capital ships (docs/ORBITAL_ASSAULT.md): each cut
+    // from a space map (source: its bake prefix) by a box there, turned
+    // `yaw` round `anchor` and moved to `at`; what its destructibles and
+    // doors became (by their index there: here, or -1).
+    godot::Array capital_ships;
+    for (const core::CapitalShip& ship : field.capital_ships) {
+        godot::Dictionary entry;
+        entry["team"] = int64_t(ship.team);
+        entry["source"] = godot::String::utf8(ship.source.generic_string().c_str());
+        entry["box_min"] = to_godot(ship.box_min);
+        entry["box_max"] = to_godot(ship.box_max);
+        entry["anchor"] = to_godot(ship.anchor);
+        entry["at"] = to_godot(ship.at);
+        entry["yaw"] = ship.yaw;
+        godot::PackedInt32Array destructibles, doors;
+        for (const int i : ship.destructibles) destructibles.push_back(i);
+        for (const int i : ship.doors) doors.push_back(i);
+        entry["destructibles"] = destructibles;
+        entry["doors"] = doors;
+        capital_ships.push_back(entry);
+    }
+    out["capital_ships"] = capital_ships;
     // Stage 11: its game mode, and a flag mode's flags and capture regions.
     out["mode"] = godot::String::utf8(std::string(core::game_mode_id(field.mode)).c_str());
     out["mode_name"] = godot::String::utf8(std::string(core::game_mode_name(field.mode)).c_str());
@@ -2493,6 +2518,7 @@ godot::Dictionary SwbfoClient::get_battlefield() const {
         entry["owner_team"] = int64_t(sys.owner_team);
         entry["kind"] = godot::String::utf8(sys.kind.c_str());
         entry["points"] = int64_t(sys.points);
+        entry["tickets"] = sys.tickets;  // Orbital Assault: what destroying it costs its side
         entry["label"] = godot::String::utf8(sys.label.c_str());
         core::Vec3 pos, half;
         double max_hp = 0;

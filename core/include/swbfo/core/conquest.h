@@ -316,6 +316,10 @@ struct CapitalShip {
     // middle in the space map), then `anchor` taken to `at`.
     Vec3 anchor, at;
     double yaw = 0;
+    // What became of the space map's destructibles and doors (by their
+    // index there): their index in this battlefield, or -1 (left behind).
+    // The client draws the ship from the space map's objects with these.
+    std::vector<int> destructibles, doors;
 
     // A point of the space map where it is now.
     Vec3 place(Vec3 source_point) const;

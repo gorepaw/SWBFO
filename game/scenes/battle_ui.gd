@@ -468,7 +468,7 @@ func mobile_spawns(client: Object, team: int) -> Array[Dictionary]:
 	if client == null or _battlefield.is_empty():
 		return out
 	var classes: Array = _battlefield.get("vehicles", [])
-	for v: Dictionary in client.get_vehicles():
+	for v: Dictionary in ClientLists.of(client, &"get_vehicles"):
 		if not bool(v.get("alive", false)) or not bool(v.get("mobile_spawn", false)) or int(v.get("team", -1)) != team:
 			continue
 		var cls_idx := int(v.get("vehicle", -1))
@@ -1121,7 +1121,7 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 	if not in_world:
 		var classes: Array = _battlefield.get("vehicles", [])
 		var own_id := int(client.get_entity_id())
-		for v: Dictionary in client.get_vehicles():
+		for v: Dictionary in ClientLists.of(client, &"get_vehicles"):
 			if not bool(v.get("alive", false)) or int(v.get("driver", 0)) == own_id:
 				continue
 			var vteam := int(v.get("team", -1))
@@ -1152,6 +1152,8 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 			var left := pools[link] if link >= 0 and link < pools.size() else 0.0
 			var shielded := ctrl >= 0 and ctrl < dest_health.size() and dest_health[ctrl] > 0.0 and left > 0.0
 			var sname := str(sys.get("label", "System"))
+			if float(sys.get("tickets", 0.0)) > 0.0:  # Orbital Assault: what it costs its side
+				sname += "  (-%d reinforcements)" % roundi(float(sys["tickets"]))
 			if shielded:
 				sname += " [SHIELD %d%%]" % ceili(100.0 * left / maxf(1.0, float(sys.get("max_shield", 1.0))))
 			out.append({"key": "s%d" % d_idx, "name": sname, "at": sys["position"], "team": steam,
@@ -1337,6 +1339,8 @@ func _update_match_hud(client: Object, delta: float, hub_ui: Node, generation: i
 			_match_label.text = "[center]\n\n\n\n\nWarmup: the match starts in %d s[/center]" % ceili(game["time_left"])
 		elif str(game.get("mode", "")) in ["ctf", "1flag", "hunt"]:
 			_match_label.text = _mode_banner(game, team, score_limit)
+		elif str(game.get("mode", "")) == "orbital":
+			_match_label.text = _orbital_banner(game, team)
 		elif score_limit > 0:
 			_match_label.text = _space_systems_banner(game, team, score_limit)
 		else:
@@ -1453,7 +1457,7 @@ func _targeting_bindings(b: Dictionary, client: Object, camera: Camera3D, own: D
 	if view.x <= 0.0 or view.y <= 0.0:
 		return
 	var classes: Array = _battlefield.get("vehicles", [])
-	for v: Dictionary in client.get_vehicles():
+	for v: Dictionary in ClientLists.of(client, &"get_vehicles"):
 		var id := int(v.get("id", 0))
 		if id == 0 or (id != locked and id != tracking):
 			continue
@@ -1572,6 +1576,37 @@ func _space_systems_banner(game: Dictionary, team: int, score_limit: int) -> Str
 			FRIEND_COLOR.to_html(false), shields[ally], counts[ally][0], counts[ally][1],
 			score_limit,
 			ENEMY_COLOR.to_html(false), shields[enemy], counts[enemy][0], counts[enemy][1]]
+
+
+# Orbital Assault (docs/ORBITAL_ASSAULT.md): each side's capital ship, its
+# shield and its scored systems standing (each costs its side reinforcements),
+# or lost.
+func _orbital_banner(game: Dictionary, team: int) -> String:
+	var dest_health: PackedFloat32Array = game.get("destructibles", PackedFloat32Array())
+	var pools: PackedFloat32Array = game.get("shields", PackedFloat32Array())
+	var counts := [[0, 0], [0, 0]]
+	var shields := ["OFF", "OFF"]
+	for sys: Dictionary in _battlefield.get("space_systems", []):
+		var steam := int(sys.get("owner_team", -1))
+		var d_idx := int(sys.get("destructible", -1))
+		if steam < 0 or steam > 1 or d_idx < 0 or d_idx >= dest_health.size():
+			continue
+		if float(sys.get("tickets", 0.0)) > 0.0:
+			counts[steam][1] += 1
+			if dest_health[d_idx] > 0.0:
+				counts[steam][0] += 1
+		var link := int(sys.get("shield_link", -1))
+		var ctrl := int(sys.get("shield_controller", -1))
+		if link >= 0 and link < pools.size() and ctrl >= 0 and ctrl < dest_health.size() and dest_health[ctrl] > 0.0 \
+				and pools[link] > 0.0:
+			shields[steam] = "%d%%" % ceili(100.0 * pools[link] / maxf(1.0, float(sys.get("max_shield", 1.0))))
+	var ally := team if team >= 0 and team < 2 else 0
+	var said := func(side: int) -> String:
+		if counts[side][1] > 0 and counts[side][0] == 0:
+			return "Capital Ship LOST"
+		return "Capital Ship: Shields %s, Systems %d/%d" % [shields[side], counts[side][0], counts[side][1]]
+	return "[center][color=#%s]Allied %s[/color]  |  [color=#%s]Enemy %s[/color][/center]" % [
+			FRIEND_COLOR.to_html(false), said.call(ally), ENEMY_COLOR.to_html(false), said.call(1 - ally)]
 
 
 func _spawn_menu(game: Dictionary, team: int) -> String:

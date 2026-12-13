@@ -22,6 +22,7 @@ const ChatPanel = preload("res://ui/chat_panel.gd")
 const GroupHud = preload("res://ui/group_hud.gd")
 const ChatBubbles = preload("res://ui/chat_bubbles.gd")
 const Bf2Map = preload("res://rendering/bf2_map.gd")
+const CapitalShips = preload("res://rendering/capital_ships.gd")  # Orbital Assault's
 const Weather = preload("res://rendering/weather.gd")  # Stage 11: rain, sand, snow, ash, mist
 const Lighting = preload("res://rendering/lighting.gd")  # shadows, occlusion, haze (docs/LIGHTING.md)
 const SwgCity = preload("res://rendering/swg_city.gd")
@@ -162,6 +163,7 @@ var _powerup_nodes: Array = []
 var _generation := 0
 var _explosions_seen := 0
 var _vehicles := Vehicles.new()
+var _fleet := CapitalShips.new()  # Orbital Assault's capital ships, drawn
 var _own_bolts: Array = []
 var _remote_bolts := {}
 var _kills := 0
@@ -190,6 +192,9 @@ var _ship_models := {}  # a Battlefront vehicle -> its glTF (res://), for the su
 var _def_models := {}   # an item def id -> its model, for the spawn carousel's weapons
 var _pad_root: Node3D
 var _pad_team := -2
+var _pad_holders := ""     # Orbital Assault: each post's holder + 1, as last drawn on the ground pads
+var _pad_holders_at := -1e9
+var _pad_idle_material: StandardMaterial3D  # a ground pad another side holds, or no one: dim
 var _view_setting := false
 var _show_stats := false
 var _map_meta := {}
@@ -425,6 +430,7 @@ func start_session(config: Dictionary) -> bool:
 	_setup_scene()
 	_battle_ui.set_world_context(_world_bake, _map_meta, _battlefield)
 	_battle_ui.add_posts()
+	_fleet.build(_world, _battlefield, _game_path)  # Orbital Assault's capital ships (before their droids are bound)
 	_bind_powerups()
 	_vehicles.setup(_world, _vehicle_classes(), _effects, _audio)
 	_vehicles.looks = _action_looks
@@ -566,7 +572,7 @@ func step_frame(delta: float) -> void:
 					"aim_yaw": float(remote.get("roll_yaw", 0.0))}
 		if _client.has_method("get_ship_classes"):
 			_vehicles.derived = _client.get_ship_classes()
-		_vehicles.update(_client.get_vehicles(), shown, delta)
+		_vehicles.update(ClientLists.of(_client, &"get_vehicles"), shown, delta)
 		_update_ship_tags(int(own["team"]))
 		var game: Dictionary = _client.get_match()
 		_battle_ui.update_posts(game, int(own["team"]), _elapsed)
@@ -937,7 +943,7 @@ func _input(event: InputEvent) -> void:
 		_client.switch_loadout(4)
 	elif event.is_action_pressed("summon_mount") and not event.is_echo() and _client.get_match().is_empty():
 		_toggle_equipped_mount()
-	elif event.is_action_pressed("summon_mount") and not event.is_echo() and bool(_battlefield.get("is_space", false)):
+	elif event.is_action_pressed("summon_mount") and not event.is_echo() and bool(_battlefield.get("has_fleet", false)):
 		_open_ship_picker()
 	elif event.is_action_pressed("interact") and not event.is_echo() and _hub_ui != null:
 		if _hub_ui.try_open_terminal(_client):
@@ -1048,9 +1054,9 @@ func _play_stow_sound() -> void:
 # aboard; an empty one has none (a loaner in its hangar).
 func _update_ship_tags(own_team: int) -> void:
 	var seen := {}
-	if bool(_battlefield.get("is_space", false)):
+	if bool(_battlefield.get("has_fleet", false)):
 		var me := int(_client.get_entity_id())
-		for v: Dictionary in _client.get_vehicles():
+		for v: Dictionary in ClientLists.of(_client, &"get_vehicles"):
 			var id := int(v["id"])
 			var team := int(v.get("team", -1))
 			var driver := int(v.get("driver", 0))
@@ -1086,7 +1092,9 @@ func _update_ships() -> void:
 			_battle_ui.loadout_looks = _resolve_loadout_looks()
 		_clear_pads()
 		return
-	if not bool(_battlefield.get("is_space", false)) or not _client.has_method("get_hangar_pads"):
+	if _camera != null and is_instance_valid(_camera) and _camera.is_inside_tree():
+		_fleet.update(_camera.global_position, _camera.get_world_3d().environment)
+	if not bool(_battlefield.get("has_fleet", false)) or not _client.has_method("get_hangar_pads"):
 		return
 	var team := int(_client.get_presented().get("team", -1)) if _client.is_spawned() else -1
 	if _pad_root == null or not is_instance_valid(_pad_root):
@@ -1095,10 +1103,28 @@ func _update_ships() -> void:
 			return
 		_pad_root = _build_pads(pads)
 		_pad_team = -2
-	if team != _pad_team:
+		_pad_holders = ""
+	# Orbital Assault's pads on the ground: their posts' holders' (a quarter
+	# second's look at who holds what is enough).
+	var holders := _pad_holders
+	if _elapsed - _pad_holders_at >= 0.25:
+		_pad_holders_at = _elapsed
+		holders = ""
+		for post: Dictionary in _client.get_match().get("posts", []):
+			holders += str(int(post.get("owner", -1)) + 1)
+	if team != _pad_team or holders != _pad_holders:
 		_pad_team = team
+		_pad_holders = holders
 		for node: Node3D in _pad_root.get_children():
-			node.visible = int(node.get_meta("team", -1)) == team
+			var post := int(node.get_meta("post", -1))
+			if post < 0:
+				node.visible = int(node.get_meta("team", -1)) == team
+			else:
+				var owner := int(holders.substr(post, 1)) - 1 if post < holders.length() else -1
+				node.visible = true
+				var ours := team >= 0 and owner == team
+				for part: Node in node.get_children():
+					(part as MeshInstance3D).material_override = null if ours else _pad_idle_material
 
 
 func _resolve_ship_choices() -> Array:
@@ -1161,7 +1187,8 @@ func _open_ship_picker() -> void:
 	if not _client.is_spawned() or int(_client.get_presented().get("vehicle", -1)) >= 0:
 		return
 	if not _client.has_method("get_pad_here") or _client.get_pad_here() < 0:
-		_battle_ui.add_feed_line("Stand on a summon pad in your hangar to summon a ship.")
+		_battle_ui.add_feed_line("Stand on a summon pad in your hangar to summon a ship." if bool(_battlefield.get("is_space", false))
+				else "Stand on a summon pad in your hangar, or on one your side holds, to summon a ship.")
 		return
 	_battle_ui.open_ship_picker(_ship_choices.duplicate())
 
@@ -1186,13 +1213,18 @@ func _build_pads(pads: Array) -> Node3D:
 	fill.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var edge := fill.duplicate() as StandardMaterial3D
 	edge.albedo_color = Color(0.55, 0.85, 1.0, 0.55)
+	_pad_idle_material = fill.duplicate() as StandardMaterial3D
+	_pad_idle_material.albedo_color = Color(0.85, 0.85, 0.85, 0.12)
 	const T := 0.25  # m: an edge's width
 	for pad: Dictionary in pads:
 		var hw := float(pad.get("half_width", 1.0))
 		var hl := float(pad.get("half_length", 1.0))
 		var node := Node3D.new()
 		node.set_meta("team", int(pad.get("team", -1)))
-		node.position = (pad["position"] as Vector3) + Vector3(0, 0.06, 0)
+		node.set_meta("post", int(pad.get("post", -1)))
+		# (A ground pad over terrain that's level only to a meter and a half: a little higher.)
+		var lift := 0.06 if int(pad.get("post", -1)) < 0 else 0.4
+		node.position = (pad["position"] as Vector3) + Vector3(0, lift, 0)
 		node.rotation.y = float(pad.get("yaw", 0.0))
 		node.visible = false
 		root.add_child(node)
@@ -1532,7 +1564,7 @@ func _driven_vehicle() -> Dictionary:
 	var out := _vehicles.class_of(index).duplicate()
 	out["health"] = out.get("max_health", 1.0)
 	var me: int = _client.get_entity_id()
-	for v: Dictionary in _client.get_vehicles():
+	for v: Dictionary in ClientLists.of(_client, &"get_vehicles"):
 		if int(v["driver"]) == me or (v.get("gunners", []) as Array).has(me):
 			out["health"] = v["health"]
 			out["max_health"] = v["max_health"]
@@ -1561,8 +1593,8 @@ func _show_vehicle_prompt() -> void:
 					> float(own["position"].y) - 14.0:
 				label.text = "Press %s to land" % crouch  # (it keeps on down: vehicle.cpp)
 		return
-	var found := _vehicles.enterable(_client.get_vehicles(), own["position"], int(own["team"]),
-			_client.get_entity_id(), bool(_battlefield.get("is_space", false)))
+	var found := _vehicles.enterable(ClientLists.of(_client, &"get_vehicles"), own["position"], int(own["team"]),
+			_client.get_entity_id(), bool(_battlefield.get("is_space", false)) or _fleet.aboard(own["position"]))
 	if not found.is_empty():
 		var key := Settings.binding_name(_settings.bindings["interact"]) if _settings.bindings.has("interact") else "E"
 		var label_text := str(_vehicles.class_of(int(found["vehicle"]["vehicle"])).get("label", "vehicle"))
@@ -2501,7 +2533,7 @@ func _update_own_audio(own: Dictionary, _game: Dictionary) -> void:
 
 
 func _is_vehicle(id: int) -> bool:
-	for v: Dictionary in _client.get_vehicles():
+	for v: Dictionary in ClientLists.of(_client, &"get_vehicles"):
 		if int(v.get("id", 0)) == id:
 			return true
 	return false
@@ -3211,6 +3243,7 @@ func _arrive() -> void:
 			if _from_hub and not _battlefield.is_empty() else ""
 	_battle_ui.set_world_context(_world_bake, _map_meta, _battlefield)
 	_battle_ui.add_posts()
+	_fleet.build(_world, _battlefield, _game_path)  # Orbital Assault's capital ships (before their droids are bound)
 	_bind_powerups()
 	_vehicles.setup(_world, _vehicle_classes(), _effects, _audio)
 	_vehicles.looks = _action_looks
@@ -3240,7 +3273,7 @@ func _bind_powerups() -> void:
 		var best := -1
 		var best_d2 := 1.0
 		for i in defs.size():
-			var d2 := node.position.distance_squared_to(defs[i]["position"])
+			var d2 := node.global_position.distance_squared_to(defs[i]["position"])  # (a capital ship's droids are moved)
 			if d2 < best_d2:
 				best_d2 = d2
 				best = i

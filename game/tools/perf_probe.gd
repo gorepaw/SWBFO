@@ -4,7 +4,12 @@
 # passes, the flora, the town, the people, the session's own script).
 #
 #   godot --path game --script res://tools/perf_probe.gd -- world  <scratch_prefix> <bake> <hub.ini> <x> <z> [settle_s]
-#   godot --path game --script res://tools/perf_probe.gd -- battle <scratch_prefix> <battlefield.ini> [settle_s] [side]
+#   godot --path game --script res://tools/perf_probe.gd -- battle <scratch_prefix> <battlefield.ini> [settle_s] [side] [mode]
+#
+# mode: the game mode queued for (conquest; e.g. orbital for Orbital Assault).
+# SWBFO_PROBE_SHOTS="x,y,z>x,y,z;..." (camera position > the point it looks
+# at, game coordinates) first saves a screenshot from each, a camera of the
+# probe's own: <scratch_prefix>shot01.png, ...
 #
 # e.g. world  E:/perf/me_ imported_assets/terrain/tatooine hubs/mos_eisley.ini 3500 -4800
 #      battle E:/perf/kam_ battlefields/kamino.ini
@@ -26,6 +31,7 @@ var _busy := false
 var _queued := false
 var _live_at := -1.0
 var _side := 0
+var _queue_mode := "conquest"
 var _windowed := false
 
 
@@ -66,6 +72,7 @@ func _initialize() -> void:
 		cfg["db"] = _out + "battle.sqlite"
 		_settle = float(a[3]) if a.size() > 3 else 10.0
 		_side = int(a[4]) if a.size() > 4 else 0
+		_queue_mode = a[5] if a.size() > 5 else "conquest"
 	for suffix: String in ["", "-wal", "-shm"]:
 		DirAccess.remove_absolute(str(cfg["db"]) + suffix)
 	GameSession.pending_config = cfg
@@ -101,7 +108,7 @@ func _process(delta: float) -> bool:
 	else:
 		if not _queued:
 			_queued = true
-			client.queue(_side, "conquest")
+			client.queue(_side, _queue_mode)
 		var m: Dictionary = client.get_match()
 		if m.is_empty():
 			if _t > 240:
@@ -294,7 +301,37 @@ func _probe_world() -> void:
 
 
 func _probe_battle() -> void:
+	await _shots()
 	_census()
 	await _measure("battle", 3.0)
 	await _common("")
 	quit(0)
+
+
+# SWBFO_PROBE_SHOTS' views, each from a camera of our own (then the game's again).
+func _shots() -> void:
+	var spec := OS.get_environment("SWBFO_PROBE_SHOTS")
+	if spec == "":
+		return
+	var game_camera := root.get_viewport().get_camera_3d()
+	var camera := Camera3D.new()
+	camera.far = 16000
+	camera.fov = 70
+	_session.add_child(camera)
+	camera.make_current()
+	var n := 0
+	for view: String in spec.split(";", false):
+		var ends := view.split(">")
+		var from := ends[0].split_floats(",")
+		var to := ends[1].split_floats(",")
+		camera.global_position = Vector3(from[0], from[1], from[2])
+		camera.look_at(Vector3(to[0], to[1], to[2]), Vector3.UP)
+		for i in 30:
+			await process_frame
+		n += 1
+		var path := _out + "shot%02d.png" % n
+		root.get_viewport().get_texture().get_image().save_png(path)
+		print("shot ", path)
+	camera.queue_free()
+	if game_camera != null:
+		game_camera.make_current()

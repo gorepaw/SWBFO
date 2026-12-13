@@ -648,6 +648,21 @@ void test_orbital_assault(const std::filesystem::path& game) {
                     clear = clear && here;
                 }
             }
+            // Trees and rocks too (trunks: what a ray straight down never meets).
+            const double h0 = world->terrain().height_at(pad.position.x, pad.position.z);
+            if (world->overlaps_walls({pad.position.x, h0, pad.position.z}, pad.radius, 6.0, 1.5)) {
+                std::printf("  pad %.0f %.0f: a tree, rock or wall on it\n", pad.position.x, pad.position.z);
+                clear = false;
+            }
+            // And off the map's vehicle spawns (a speeder parked on it).
+            for (const VehicleSpawn& spawn : field.vehicle_spawns) {
+                if (std::hypot(spawn.position.x - pad.position.x, spawn.position.z - pad.position.z) < pad.radius + 4.0 &&
+                    std::abs(spawn.position.y - pad.position.y) < 10.0) {
+                    std::printf("  pad %.0f %.0f: a vehicle spawn at %.0f %.0f\n", pad.position.x, pad.position.z,
+                                spawn.position.x, spawn.position.z);
+                    clear = false;
+                }
+            }
             if (hi - lo > 1.5 || !clear) {
                 std::printf("FAIL %s: the pad at %.0f %.0f: %.2f m from level, %s\n", file, pad.position.x,
                             pad.position.z, hi - lo, clear ? "clear" : "not clear");
