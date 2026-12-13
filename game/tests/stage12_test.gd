@@ -309,6 +309,28 @@ func _check_ally_aim(abilities: Dictionary) -> void:
 	client.remotes = [aside]
 	ClientLists.next_step()  # (the remotes are read once a step)
 	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 0)
+	# Sticky: picked in the narrow cone, kept in the wide one (2 m aside at
+	# 10 m), over another ally dead ahead; off the wide cone too, let go.
+	var ahead := near.duplicate()
+	ahead["position"] = Vector3(0, 0, -10)
+	client.remotes = [ahead]
+	ClientLists.next_step()
+	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 7)
+	var strafed := near.duplicate()
+	strafed["position"] = Vector3(2, 0, -10)
+	var other := near.duplicate()
+	other["id"] = 9
+	other["position"] = Vector3(0, 0, -15)
+	client.remotes = [strafed, other]
+	ClientLists.next_step()
+	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 7)
+	client.remotes = [strafed.merged({"position": Vector3(5, 0, -10)}, true)]
+	ClientLists.next_step()
+	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 0)
+	# ...and not picked again by the wide cone alone.
+	client.remotes = [strafed]
+	ClientLists.next_step()
+	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 0)
 	# Fallen: a target only with Defibrillator.
 	var down := near.duplicate()
 	down["alive"] = false

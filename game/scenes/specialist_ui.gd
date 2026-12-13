@@ -35,6 +35,12 @@ const TOUCH_RANGE := 3.0  # an ability with no Range reaches this far (server_sp
 # 25 m past it), whatever its range: one aimed at past its range is "too
 # far", not passed over for the user, so the bar shows what a key will do.
 const ALLY_REACH := 40.0
+# The ally an ally ability is aimed at stays aimed at while the crosshair is
+# within this wider cone of them (off-axis: at least STICK_MIN m, or STICK_SLOPE
+# of the distance), not only the narrow one that picks them, so one strafing
+# past doesn't slip out from under a heal. Off the wide cone too: the user again.
+const ALLY_STICK_MIN := 2.5
+const ALLY_STICK_SLOPE := 0.18
 const BOOK_PATH := "professions/specialists.ini"
 # Profession levels from experience: professions.ini's [curve] (Base 100, PerLevel 15).
 const CURVE_BASE := 100
@@ -66,6 +72,7 @@ var _clock := 0.0
 var _last_command := -10.0
 var _hint := ""
 var _hint_time := 0.0
+var _ally_lock := 0  # the ally an ally ability is aimed at (_aim's sticky pick), 0 none
 var _catalog: Array = []
 
 
@@ -289,6 +296,8 @@ func update(client: Object, camera: Camera3D, catalog: Array, delta: float) -> v
 	var ally_aim := {}
 	if ally_ability and spawned and camera != null and str(client.get_presented().get("life", "")) == "alive":
 		ally_aim = _aim(client, camera, "ally", ALLY_REACH, false)
+	else:
+		_ally_lock = 0
 	_bar.ally_mark = {}
 	var aimed: Dictionary = ally_aim.get("remote", {})
 	if not aimed.is_empty():
@@ -503,6 +512,7 @@ func _aim(client: Object, camera: Camera3D, target: String, reach: float, with_g
 	var best_id := 0
 	var best_along := INF
 	var best := {}
+	var locked := {}  # the sticky ally, still in the wide cone
 	# (A fallen ally: only for one who brings them back, a Doctor's Defibrillator.)
 	var revives := target == "ally" and _perks(client).has("doc_perk_defibrillator")
 	for r: Dictionary in ClientLists.of(client, &"get_remotes"):
@@ -526,10 +536,19 @@ func _aim(client: Object, camera: Camera3D, target: String, reach: float, with_g
 		if along <= 0 or along > reach + 25.0:
 			continue
 		var off := (from + dir * along).distance_to(p)
+		if target == "ally" and int(r["id"]) == _ally_lock and off <= maxf(ALLY_STICK_MIN, along * ALLY_STICK_SLOPE):
+			locked = r
 		if off <= maxf(1.0, along * 0.06) and along < best_along:
 			best_along = along
 			best_id = int(r["id"])
 			best = r
+	if target == "ally":
+		# The locked ally wins over anyone else the crosshair crosses: switching
+		# takes looking off them first.
+		if not locked.is_empty():
+			best = locked
+			best_id = int(locked["id"])
+		_ally_lock = best_id
 	return {"entity": best_id, "ground": ground, "remote": best}
 
 
