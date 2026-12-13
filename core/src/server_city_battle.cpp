@@ -37,6 +37,25 @@ size_t GameServer::player_count() const {
                                 [](const Client& c) { return is_player(c) && !c.transfer; }));
 }
 
+size_t GameServer::players_near_city_battle(double margin) const {
+    if (!city_battle_) return 0;
+    const CityBattleSetup& s = city_battle_->setup();
+    return size_t(std::count_if(clients_.begin(), clients_.end(), [&](const Client& c) {
+        return is_player(c) && !c.transfer &&
+               std::hypot(c.state.position.x - s.center.x, c.state.position.z - s.center.z) <= s.area_radius + margin;
+    }));
+}
+
+void GameServer::city_bot_joined(Client& joined, Vec3& spawn) {
+    const int side = city_bots_.at(joined.name);
+    joined.location = config_.planet;  // (here, not sent anywhere)
+    joined.pvp = PvpFlag{};
+    pvp_battle_flag(joined.pvp, side);
+    if (city_battle_) {
+        spawn = city_battle_->respawn_point(side, city_battle_->setup().center, joined.entity);
+    }
+}
+
 const PvpFlag* GameServer::pvp_flag_of(uint32_t entity) const {
     const Client* c = find(entity);
     return c != nullptr ? &c->pvp : nullptr;
@@ -188,6 +207,7 @@ void GameServer::end_city_battle() {
     }
     say(std::format("city battle: {} over", city_battle_->setup().town_name));
     city_battle_.reset();
+    city_bots_.clear();
 }
 
 void GameServer::join_city_battle(Client& client, int side) {
@@ -348,6 +368,7 @@ void GameServer::update_city_battle(double dt) {
         // fights; else asked, and after pick_seconds the side with the
         // fewest players (then fewest fighters).
         int side = c.pvp.flagged() && city_battle_->fighting(c.pvp.side) ? c.pvp.side : -1;
+        if (side < 0 && city_bots_.contains(c.name)) continue;  // (a bot whose side is out: never another)
         if (side < 0) {
             if (c.pick_deadline < 0) {
                 c.pick_deadline = now_ + pick_seconds;

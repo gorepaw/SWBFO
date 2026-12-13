@@ -657,6 +657,15 @@ public:
     bool war_zone(Vec3 at) const { return city_battle_ && city_battle_->setup().in_area(at); }
     // Players on this server (not bots; in the world).
     size_t player_count() const;
+    // A city battle's bots (docs/CITY_BATTLES.md, C4): the hub's, joining
+    // with bot_ticket under these names. Each comes with no character (none
+    // saved), flagged for its side's battle, at its side's respawn point,
+    // and is never put on another side. Cleared when their battle's over.
+    void add_city_bot(const std::string& name, int side) { city_bots_[name] = side; }
+    void clear_city_bots() { city_bots_.clear(); }
+    // Players (not bots) within `margin` m of a city battle's area: its bots
+    // play only while there are some.
+    size_t players_near_city_battle(double margin) const;
     // A connected character's PvP flag (pvp.h); null if not connected.
     const PvpFlag* pvp_flag_of(uint32_t entity) const;
     // The wall clock (unix seconds; ServerConfig::wall_clock if set): city battles' schedule.
@@ -1997,6 +2006,8 @@ private:
     CharacterStore* store_;
     std::optional<Conquest> conquest_;
     std::optional<CityBattle> city_battle_;  // docs/CITY_BATTLES.md
+    std::map<std::string, int> city_bots_;   // a city battle's bots' names -> sides (C4)
+    void city_bot_joined(Client& joined, Vec3& spawn);
     double pvp_tick_wait_ = 0;
     double match_live_time_ = 0;    // Stage 11: seconds the current match has been live
     uint16_t match_captures_ = 0;   // Stage 11: posts taken/neutralized and flags captured this match

@@ -14,6 +14,7 @@
 #include <chrono>
 #include <thread>
 #include <cmath>
+#include <format>
 #include <vector>
 
 #include "swbfo/core/city_battle.h"
@@ -440,6 +441,76 @@ void test_hub_schedule() {
     CHECK(server.city_battle() != nullptr);
 }
 
+// C4, the bots: eight a side join once a battle's live with a player near,
+// with no characters, fight over its posts, and leave two minutes after the
+// last player goes.
+void test_hub_bots() {
+    Heightfield ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    int64_t wall = 1800 * 1000 + 100;
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig server_config;
+    server_config.spawn = {0, 0, 0};
+    server_config.wall_clock = [&] { return wall; };
+    GameServer server(hub_link, world, server_config, &store);
+    HubConfig config;
+    config.name = "Alpha";
+    HubTown alpha;
+    alpha.id = "alpha";
+    alpha.name = "Alpha";
+    alpha.radius = 80;
+    config.towns = {alpha};
+    Hub hub(server, 1, world, config, network);
+    double now = 0;
+    std::optional<GameClient> player;
+    net::LoopbackLink player_link{links, {10, 1}};
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            hub.update(now);
+            if (player) player->update(now);
+        }
+    };
+    player.emplace(player_link, world, ClientConfig{.server = {1, 1}, .name = "Pat"});
+    run(1.0);
+    CHECK(player->status() == GameClient::Status::connected);
+    CHECK(server.on_city_battle_request("alpha").starts_with("A battle for Alpha"));
+    for (int i = 0; i < 600 && server.city_battle() == nullptr; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        run(0.1);
+    }
+    CHECK(server.city_battle() != nullptr);
+    if (server.city_battle() == nullptr) return;
+    const auto fighters = [&] {
+        int n = 0;
+        for (const uint16_t f : server.city_battle()->state().fighters) n += f;
+        return n;
+    };
+    // Forming: no bots yet.
+    run(5);
+    CHECK(fighters() == 0);
+    // Live: eight a side, fighting (Pat on a side too, picked for them).
+    run(60);
+    CHECK(server.city_battle()->state().phase == CityPhase::live);
+    run(5);
+    CHECK(fighters() >= 4 * 8);
+    for (const uint16_t f : server.city_battle()->state().fighters) CHECK(f >= 8);
+    CHECK(store.find_by_name(std::format("{} 1", pvp_side_name(0))) == std::nullopt);  // no characters
+    // They go for the posts: some taken within a minute.
+    run(60);
+    const auto& posts = server.city_battle()->state().posts;
+    CHECK(std::any_of(posts.begin(), posts.end(), [](const CityPostState& p) { return p.owner >= 0; }));
+    // Pat gone: the bots stay two minutes, then leave.
+    player.reset();
+    run(60);
+    CHECK(fighters() >= 8);
+    run(75);
+    CHECK(server.city_battle() != nullptr && fighters() == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -449,5 +520,6 @@ int main() {
     test_wire();
     test_server();
     test_hub_schedule();
+    test_hub_bots();
     return swbfo::test::finish("city_battle_test");
 }

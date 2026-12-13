@@ -418,12 +418,27 @@ private:
     // hid), the schedule's last slot (wall clock / interval; -1: not yet
     // looked) and the last battle's town.
     std::vector<uint32_t> people_entities_;
+    // A city battle's bots (C4): eight a side from the roster, playing only
+    // while players are near (on a thread of their own where links stand
+    // alone, as a battle's do). Stopped, they leave the server.
+    struct CityBots {
+        std::unique_ptr<BotPlayers> players;
+        std::mutex mutex;
+        std::atomic<bool> stop{false};
+        std::thread thread;
+        std::string error;  // why its thread stopped, if it failed
+        ~CityBots();
+    };
     struct CityRun {
         size_t town = 0;
         std::set<uint32_t> hidden;
         double looked = -1e9;
-        std::shared_ptr<NavGrid> ground;  // its area's (posts reached; its bots' routes)
+        std::shared_ptr<NavGrid> ground;  // its area's (posts reached)
+        std::unique_ptr<CityBots> bots;
+        double players_near_at = -1e9;  // now_ a player was last near it
     };
+    // The bots' looks and loadouts, given each as it joins (server_.on_join).
+    std::map<std::string, std::pair<PlayerProfile, BotLoadouts>> city_bot_profiles_;
     std::optional<CityRun> city_run_;
     // The next one's posts being worked out on a thread of their own (its
     // town, its area's grid, the plan, and what calls it off).
@@ -447,6 +462,9 @@ private:
     void begin_city_battle();
     void hide_city_people();
     void restore_city_people();
+    void update_city_bots();
+    void start_city_bots();
+    void stop_city_bots();
     bool people_added_ = false;
     uint32_t steered_tick_ = UINT32_MAX;  // the server tick people were last steered on
     std::map<std::string, std::string> notices_;  // player -> how their battle went, for when they're back

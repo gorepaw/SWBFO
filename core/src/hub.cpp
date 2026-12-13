@@ -777,6 +777,12 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     server_.on_queue = [this](uint32_t entity, int team, uint8_t mode, uint8_t terminal,
                               const std::string& battlefield) { queue(entity, team, mode, terminal, battlefield); };
     server_.on_join = [this](uint32_t entity, const std::string& name) {
+        // A city battle's bot (docs/CITY_BATTLES.md, C4): its roster look and loadouts.
+        if (const auto bot = city_bot_profiles_.find(name); bot != city_bot_profiles_.end()) {
+            server_.set_player_profile(entity, bot->second.first);
+            server_.set_player_loadouts(entity, bot->second.second.loadouts, bot->second.second.worn);
+            return;
+        }
         if (auto it = notices_.find(name); it != notices_.end()) {
             server_.notify(entity, it->second);
             notices_.erase(it);

@@ -1,6 +1,6 @@
 # City Battles: Conquest in the Open World
 
-**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server) and C3 (the client) are in; bots (C4) and ships on the ground (C5) next. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). Every half hour, on each planet, one Galaxies town becomes a four-way battlefield. Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
+**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server), C3 (the client) and C4 (bots) are in; ships on the ground (C5) next. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). Every half hour, on each planet, one Galaxies town becomes a four-way battlefield. Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
 
 Anything marked **proposal** is a number or rule of ours: a starting value, to be tuned in play and with `swbfo_balance`.
 
@@ -86,9 +86,9 @@ A character has a **side** (none, or one of the four) and a **kind** of flag:
 
 ### Bots
 
-- **8 a side,** drafted as a queued battle's are (`draft_battle_bots`, from the side's roster), on a thread of their own like a battle's.
-- **Only while a player is near:** they join when a player comes within the area or 300 m of it, and leave 2 minutes after the last one goes. **proposal**
-- They play as in a Conquest match: go for posts their side doesn't hold, defend, shoot any other side's fighters. They spend reinforcements as players do.
+- **8 a side,** from each side's part of the queued battles' bot roster (somewhere in it at random), with its looks and loadouts, on a thread of their own like a battle's. They join the open world's server as players do, with the hub's bot ticket, but with no character: nothing of theirs is saved. Each starts at its side's respawn point, flagged for its side, and is never put on another side.
+- **Only while a player is near:** they join once the battle is live and a player is within the area or 300 m of it, and leave 2 minutes after the last one goes. **proposal**
+- They play as in a Conquest match: go for the nearest post their side doesn't hold for sure (now and then another, so a side spreads out), and shoot anyone flagged for another side. They spend reinforcements as players do. With its side out, a bot stands where it is until it leaves.
 
 ### What clients see
 
@@ -117,6 +117,6 @@ Landing pads stand **permanently** at and around every starport ([Ships](SHIPS.m
 | C1 | PvP flags: sides and kinds, the quartermaster's flag and unflag, `pvp_allowed`, the hologram over flagged players, saved with the character | done |
 | C2 | The battle on the server: schedule, town, area, hidden people and services, posts, sides, picks, respawns, reinforcements, the end, rewards; `city_battle` in snapshots | done |
 | C3 | The battle on the client: the pick, the HUD, posts in the world and on the maps, terminals hidden, the quartermasters' Flag and Unflag | done |
-| C4 | Bots: 8 a side, only while players are near | |
+| C4 | Bots: 8 a side, only while players are near | done |
 | C5 | Ships on the ground: starport pads, summoning, flight over a planet, landing | |
 | C6 | Capital ships over the biggest cities (after Orbital Assault) | later |

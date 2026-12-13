@@ -1625,7 +1625,9 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     // spawn point, off a shuttleport's ticket counter).
     Vec3 spawn = spawn_point(uint32_t(clients_.size()));
     std::string where = "new";
-    if (store_ != nullptr) {
+    // A city battle's bot (C4): no character.
+    const bool city_bot = joined.bot_ticketed && city_bots_.contains(name);
+    if (store_ != nullptr && !city_bot) {
         try {
             if (auto saved = store_->find_by_name(name)) {
                 if (account != 0 && store_->get_extra(saved->id, "account") != std::to_string(account)) {
@@ -1737,6 +1739,10 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
         arrivals_.erase(arrival);
         where = "arriving";
     }
+    if (city_bot) {
+        city_bot_joined(joined, spawn);  // docs/CITY_BATTLES.md, C4
+        where = "city battle bot";
+    }
     const Loadout& initial_lo = loadout_of(joined);
     joined.stats = stats_for(initial_lo, joined.species, config_.base_stats);
     spawn.y = world_.ground_at(spawn.x, spawn.z, spawn.y, joined.stats.move.step_up).height;
@@ -1779,6 +1785,7 @@ void GameServer::save(std::span<const Client> clients) {
     }
     std::vector<CharacterRecord> records;
     for (const Client& client : clients) {
+        if (client.character == 0) continue;  // (a city battle's bot: none)
         records.push_back({client.character, client.name, client.state.position, client.state.yaw,
                            species_def(client.species).id, client.gender == Gender::female ? "female" : "male",
                            client.location, client.appearance});

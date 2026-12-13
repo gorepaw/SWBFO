@@ -145,6 +145,10 @@ public:
 private:
     double random();  // 0..1
     void go_to_recruiter(GameClient& client, double now);
+    // A city battle's fighter (docs/CITY_BATTLES.md, C4): where to go, a
+    // post its side doesn't hold (the nearest, now and then another), a
+    // spot in it.
+    Vec3 city_objective(const GameClient& client, double now);
     void choose_spawn(GameClient& client);
     void choose_objective(const GameClient& client, double now);
     // Whether it needs a droid (hurt, or short of ammo), and if so heads for
@@ -210,6 +214,9 @@ private:
     double grenade_pitch_ = 0;
     int queue_team_ = 0;
     bool queue_team_set_ = false;  // set_queue_team, or picked from the hub's sides
+    int city_post_ = -1;           // a city battle's post it's after (city_objective)
+    double next_city_post_ = 0;
+    Vec3 city_offset_;             // where in it
     std::shared_ptr<const NavGrid> navigation_;
     std::vector<Vec3> path_;
     size_t corner_ = 0;
@@ -289,6 +296,10 @@ public:
     // with a grid of their own). Their links must stand alone
     // (HubNetwork::independent_links). Call before the first update.
     void think_on(int threads);
+    // Outside a match (a city battle's bots, docs/CITY_BATTLES.md): the
+    // ground they walk and route over, `field`'s (the battle's area), as a
+    // match's bots do theirs. Call before plan_routes_apart and think_on.
+    void navigate_on(const Battlefield& field);
     void update(double now);
     void disconnect();
     // A player taking a bot's place (a battle of their queue already going):

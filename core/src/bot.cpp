@@ -162,6 +162,45 @@ void Bot::go_to_recruiter(GameClient& client, double now) {
     client.set_input(controls);
 }
 
+Vec3 Bot::city_objective(const GameClient& client, double now) {
+    const CityBattleState& city = *client.city_battle();
+    const int side = client.self().pvp_side;
+    const Vec3 me = client.predicted().position;
+    if (city.posts.empty()) return city.center;
+    if (city_post_ < 0 || size_t(city_post_) >= city.posts.size() || now >= next_city_post_) {
+        // The nearest post its side doesn't hold for sure, or is losing (now
+        // and then a farther one, so a side spreads out); else guard one.
+        int best = -1;
+        double best_distance = std::numeric_limits<double>::max();
+        for (size_t i = 0; i < city.posts.size(); ++i) {
+            const CityPostState& post = city.posts[i];
+            if (post.owner == side && post.charge >= 1 && !post.contested) continue;
+            const double distance = horizontal_distance(me, post.position) * (random() < 0.3 ? 0.3 : 1.0);
+            if (distance < best_distance) {
+                best_distance = distance;
+                best = int(i);
+            }
+        }
+        if (best < 0) best = int(random() * double(city.posts.size())) % int(city.posts.size());
+        if (best != city_post_) {
+            city_post_ = best;
+            city_offset_ = {};
+            const CityPostState& post = city.posts[size_t(best)];
+            for (int attempt = 0; attempt < 6; ++attempt) {
+                const double angle = random() * 2 * std::numbers::pi;
+                const Vec3 offset = Vec3{std::cos(angle), 0, std::sin(angle)} * (random() * post.radius * 0.6);
+                const Vec3 spot = post.position + offset;
+                if (!navigation_ || navigation_->walkable_between(spot.x, spot.z, post.position.y - 3, post.position.y + 3)) {
+                    city_offset_ = offset;
+                    break;
+                }
+            }
+        }
+        next_city_post_ = now + 4 + random() * 4;
+    }
+    return city.posts[size_t(city_post_)].position + city_offset_;
+}
+
 double Bot::random() {
     // splitmix64
     uint64_t z = (rng_ += 0x9E3779B97F4A7C15ull);
@@ -877,7 +916,18 @@ void Bot::update(GameClient& client, const World& world, double now) {
         return;
     }
     requested_ = false;
-    if (!in_match && !client.recruiters().empty()) {
+    // In a city battle (docs/CITY_BATTLES.md, C4): flagged for a side with
+    // one on, it fights for its side while that side fights; until then, or
+    // with its side out, it stands.
+    const auto& city = client.city_battle();
+    const int city_side = in_match || !city ? -1 : self.pvp_side;
+    const bool in_city = city_side >= 0 && city_side < city_battle_sides && city->phase == CityPhase::live &&
+                         city->tickets[size_t(city_side)] > 0;
+    if (city_side >= 0 && !in_city) {
+        client.set_input(controls);
+        return;
+    }
+    if (!in_match && !in_city && !client.recruiters().empty()) {
         go_to_recruiter(client, now);
         return;
     }
@@ -934,18 +984,25 @@ void Bot::update(GameClient& client, const World& world, double now) {
         }
     }
 
-    // Whom to shoot: the nearest enemy in range and in sight.
+    if (in_city) {
+        destination = city_objective(client, now);
+    }
+
+    // Whom to shoot: the nearest enemy in range and in sight (in a city
+    // battle: anyone flagged for another side).
     const GameClient::Remote* target = nullptr;
     double target_distance = skill_.fire_range;
     double nearest_any = std::numeric_limits<double>::max();
     const auto remotes = client.remotes();
     for (const GameClient::Remote& other : remotes) {
-        const bool enemy = !in_match || !client.config().battlefield->allied(self.team, other.team);
+        const bool enemy = in_match  ? !client.config().battlefield->allied(self.team, other.team)
+                           : in_city ? other.pvp_side >= 0 && other.pvp_side != city_side
+                                     : true;
         if (!enemy || !other.alive()) {
             continue;
         }
         const double distance = (other.state.position - me.position).length();
-        if (!in_match && distance < nearest_any) {
+        if (!in_match && !in_city && distance < nearest_any) {
             nearest_any = distance;
             destination = other.state.position;
         }
@@ -1971,6 +2028,13 @@ BotPlayers::BotPlayers(std::span<const ClientConfig> custom_bots, const World& w
         players_.back()->bot.set_navigation(navigation_);
         players_.back()->bot.set_skill(skill);
     }
+}
+
+void BotPlayers::navigate_on(const Battlefield& field) {
+    field_ = field;
+    navigation_ = std::make_shared<NavGrid>(world_, field);
+    grids_.assign(1, navigation_);
+    for (const auto& player : players_) player->bot.set_navigation(navigation_);
 }
 
 void BotPlayers::set_skill(BotSkill skill) {

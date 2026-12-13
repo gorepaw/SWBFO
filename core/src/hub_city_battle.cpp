@@ -24,6 +24,13 @@ namespace {
 // The area round a town: 1.5 times its radius, at least 200 m (proposal).
 double area_radius_for(const HubTown& town) { return std::max(200.0, 1.5 * town.radius); }
 
+// A city battle's bots (C4): this many a side, playing while a player is
+// within city_bots_margin m of the area, and for city_bots_linger s after
+// the last one goes.
+constexpr int city_bots_per_side = 8;
+constexpr double city_bots_margin = 300;
+constexpr double city_bots_linger = 120;
+
 std::string lower(std::string_view text) {
     std::string out(text);
     for (char& c : out) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -31,6 +38,12 @@ std::string lower(std::string_view text) {
 }
 
 }  // namespace
+
+Hub::CityBots::~CityBots() {
+    stop = true;
+    if (thread.joinable()) thread.join();
+    if (players) players->disconnect();
+}
 
 Hub::CityPlanning::~CityPlanning() {
     if (cancel) *cancel = true;
@@ -48,9 +61,12 @@ void Hub::update_city_battle() {
         } else if (battle->finished()) {
             server_.end_city_battle();
             restore_city_people();
-        } else if (now_ - city_run_->looked >= 1.0) {
-            city_run_->looked = now_;
-            hide_city_people();  // the crowd wandering in
+        } else {
+            if (now_ - city_run_->looked >= 1.0) {
+                city_run_->looked = now_;
+                hide_city_people();  // the crowd wandering in
+            }
+            update_city_bots();
         }
     }
     if (config_.city_battle_interval <= 0 || config_.towns.empty()) return;
@@ -172,8 +188,108 @@ void Hub::hide_city_people() {
     }
 }
 
+void Hub::update_city_bots() {
+    const CityBattle* battle = server_.city_battle();
+    if (!city_run_ || battle == nullptr) return;
+    const bool live = battle->state().phase == CityPhase::live;
+    if (live && server_.players_near_city_battle(city_bots_margin) > 0) city_run_->players_near_at = now_;
+    const bool wanted = live && now_ - city_run_->players_near_at < city_bots_linger;
+    if (wanted && !city_run_->bots) {
+        start_city_bots();
+    } else if (!wanted && city_run_->bots) {
+        stop_city_bots();
+    }
+    CityBots* bots = city_run_->bots.get();
+    if (bots == nullptr) return;
+    if (!bots->thread.joinable()) {
+        bots->players->update(now_);  // in the hub's loop (links that don't stand alone: tests)
+    } else if (bots->stop && !bots->error.empty()) {  // (its thread has returned)
+        say(std::format("city battle: bots stopped: {}", bots->error));
+        stop_city_bots();
+    }
+}
+
+void Hub::start_city_bots() {
+    const CityBattle* battle = server_.city_battle();
+    if (!city_run_ || battle == nullptr) return;
+    const CityBattleSetup& setup = battle->setup();
+    if (server_.bot_ticket == 0) {
+        while (server_.bot_ticket == 0) server_.bot_ticket = random_();
+    }
+    ClientConfig base;
+    base.server = network_.local(port_);
+    base.ticket = server_.bot_ticket;
+    // Eight a side from its roster, somewhere in it at random; names not
+    // taken twice.
+    std::vector<ClientConfig> configs;
+    city_bot_profiles_.clear();
+    server_.clear_city_bots();
+    for (int side = 0; side < city_battle_sides; ++side) {
+        const std::vector<const BotProfileEntry*> pool = roster_for_faction(bot_roster_, pvp_side_key(side));
+        const size_t start = pool.empty() ? 0 : size_t(random_() % pool.size());
+        int drafted = 0;
+        for (size_t k = 0; drafted < city_bots_per_side; ++k) {
+            ClientConfig config = base;
+            if (pool.empty()) {
+                config.name = std::format("{} {}", pvp_side_name(side), drafted + 1);
+            } else {
+                const BotProfileEntry& entry = *pool[(start + k) % pool.size()];
+                config.name = k < pool.size() ? entry.name : std::format("{} #{}", entry.name, k / pool.size() + 1);
+                if (city_bot_profiles_.contains(config.name)) continue;
+                city_bot_profiles_[config.name] = {PlayerProfile{entry.species, entry.gender, entry.appearance},
+                                                   build_bot_loadouts(entry, server_.catalog())};
+            }
+            server_.add_city_bot(config.name, side);
+            configs.push_back(std::move(config));
+            ++drafted;
+        }
+    }
+    auto bots = std::make_unique<CityBots>();
+    bots->players = std::make_unique<BotPlayers>(configs, world_, base, [this] { return network_.open_client(); },
+                                                 config_.bot_skill);
+    // Their ground: the battle's area (and a little round it).
+    Battlefield ground;
+    ground.name = setup.town_name + " battle";
+    const double reach = setup.area_radius + 60;
+    ground.min_x = setup.center.x - reach, ground.max_x = setup.center.x + reach;
+    ground.min_z = setup.center.z - reach, ground.max_z = setup.center.z + reach;
+    bots->players->navigate_on(ground);
+    if (network_.independent_links()) {
+        // On a thread of their own, routes worked out apart, as a battle's.
+        bots->players->plan_routes_apart(1);
+        CityBots* shared = bots.get();
+        bots->thread = std::thread([shared, began = now_] {
+            using clock = std::chrono::steady_clock;
+            const auto start = clock::now();
+            while (!shared->stop) {
+                {
+                    std::lock_guard lock(shared->mutex);
+                    try {
+                        shared->players->update(began + std::chrono::duration<double>(clock::now() - start).count());
+                    } catch (const std::exception& error) {
+                        shared->error = error.what();
+                        shared->stop = true;
+                        return;
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::microseconds(8333));
+            }
+        });
+    }
+    city_run_->bots = std::move(bots);
+    say(std::format("city battle: {} bots in {}", configs.size(), setup.town_name));
+}
+
+void Hub::stop_city_bots() {
+    if (!city_run_ || !city_run_->bots) return;
+    city_run_->bots.reset();  // (they leave)
+    say("city battle: bots gone, no players near");
+}
+
 void Hub::restore_city_people() {
     if (!city_run_) return;
+    city_run_->bots.reset();
+    city_bot_profiles_.clear();
     for (const uint32_t entity : city_run_->hidden) server_.set_npc_hidden(entity, false);
     say(std::format("city battle: {} people back in {}", city_run_->hidden.size(),
                     config_.towns[std::min(city_run_->town, config_.towns.size() - 1)].name));
