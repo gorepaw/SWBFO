@@ -54,7 +54,8 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
     }
 
     // Swimming: feet at deep water's swim floor.
-    const std::optional<double> swim_floor = world.swim_floor_at(state.position.x, state.position.z);
+    const std::optional<double> swim_floor =
+        world.swim_floor_at(state.position.x, state.position.z, state.position.y);
     const bool swimming = swim_floor && state.position.y <= *swim_floor + 0.05;
 
     // Stagger and melee block/parry timers.

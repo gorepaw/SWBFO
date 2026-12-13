@@ -914,6 +914,9 @@ void Hub::add_people() {
     for (const QuestDef& def : config_.quests.quests()) {
         for (const QuestStep& step : def.steps) {
             if (!step.npc.empty() && config_.quests.here(step)) quest_people.push_back(step.npc);
+            if (step.kind == QuestStepKind::emote && config_.quests.here(step)) {  // (all its people)
+                quest_people.insert(quest_people.end(), step.spot_names.begin(), step.spot_names.end());
+            }
         }
     }
     const std::vector<std::string> givers = config_.quests.givers();

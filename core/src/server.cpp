@@ -4630,6 +4630,12 @@ void GameServer::do_social(Client& client, const Social& social, const std::stri
     if (!animation.empty()) {
         show_action(client, "emote:" + animation, whom_entity == client.entity ? 0 : whom_entity, whom_at);
     }
+    // Quests waiting on an emote to this person (an emote step: Twelve Angry Meatlumps).
+    if (quest_book_ != nullptr && whom && whom_player == nullptr && whom_entity != 0 && whom_entity != client.entity) {
+        if (const Npc* npc = find_npc(whom_entity)) {
+            apply_quests(client, quest_book_->on_emote(client.quests, npc->name, social.name));
+        }
+    }
 }
 
 void GameServer::send_chat_sync(Client& client) {

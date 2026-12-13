@@ -13,7 +13,7 @@ Every armor set in Galaxies, sorted into our three armor classes, and how we tur
 
 A loadout's armor class is its pieces' majority, and that class's profession is the one that levels and applies (`loadout_armor_class`).
 
-The worn slots are helmet, chest, leggings, boots, gloves, biceps, bracers and belt; the Deflector Shield has its own. The Cosmetic Override also has a Bodysuit slot (below). Biceps and bracers are one item each, worn as a left and right pair. Every species wears every slot for its statistics; what a body can't show (a Wookiee's or Ithorian's armor, a Trandoshan's gloves and boots) only affects what shows.
+The worn slots are helmet, chest, leggings, boots, gloves, biceps, bracers, belt and back (a backpack: below); the Deflector Shield has its own. The Cosmetic Override also has a Bodysuit slot (below). Biceps and bracers are one item each, worn as a left and right pair. Every species wears every slot for its statistics; what a body can't show (a Wookiee's or Ithorian's armor, a Trandoshan's gloves and boots) only affects what shows.
 
 ### Everything is equipment
 
@@ -26,9 +26,28 @@ Clothing is worn like armor, with no armor's statistics: a loadout mostly in clo
 
 **Species clothing.** Galaxies cut clothing for Wookiees and Ithorians, whose bodies the standard clothing doesn't fit. Ours so far is their starter clothes (2026-12-06): the Wookiee Hide Jerkin and Decorative Waist Wrap (`cloth_shirt_wke_s01`, `cloth_skirt_wke_s01`), and the Ithorian Long Sweater and Striped Pants (`cloth_shirt_ith_s01`, `cloth_pants_ith_s01`, Galaxies' default Ithorian outfit). Each is `Species =` its species, so only they wear it. It shows where their bodies hide the rest, and it's exported on their own body. A new Wookiee or Ithorian starts in their pair instead of the tunic, pants and boots, and without the spare jacket (`starter_clothes`, `ensure_starter_kit`). The character creator shows them in it too. Like the tunic, each sells for 40 credits, and any Tailor makes them (the Shirts and Trousers families).
 
-The rest of what Galaxies cut for them is in too (2026-12-06): 112 pieces, every one both genders have and Galaxies names. They're 15 Wookiee pieces (shirts, waist wraps, gloves, hoods, a traveller's helm and the Life Day robe) and 97 Ithorian ones (shirts, trousers and shorts, skirts, jackets, vests, belts, bandoliers, hats, gloves, robes, dresses, bodysuits and a chef's apron and hats). They're made only by a Tailor holding the blueprint, which city quartermasters sell, one blueprint for each kind of piece (`city_quartermasters.ini`, Species clothing; [CRAFTING.md](CRAFTING.md), The Tailor's clothing). None is sold at a vendor. The floor-length robes and dresses and the bodysuits cover the legs (`Covers = leggings`). Left out: the Ithorian backpacks (no backpack slot), necklaces (jewelry isn't drawn) and underwear, and the Wookiee shoulder pads (Galaxies never named them).
+The rest of what Galaxies cut for them is in too (2026-12-06): 112 pieces, every one both genders have and Galaxies names. They're 15 Wookiee pieces (shirts, waist wraps, gloves, hoods, a traveller's helm and the Life Day robe) and 97 Ithorian ones (shirts, trousers and shorts, skirts, jackets, vests, belts, bandoliers, hats, gloves, robes, dresses, bodysuits and a chef's apron and hats). They're made only by a Tailor holding the blueprint, which city quartermasters sell, one blueprint for each kind of piece (`city_quartermasters.ini`, Species clothing; [CRAFTING.md](CRAFTING.md), The Tailor's clothing). None is sold at a vendor. The floor-length robes and dresses and the bodysuits cover the legs (`Covers = leggings`). Left out: necklaces (jewelry isn't drawn) and underwear, and the Wookiee shoulder pads (Galaxies never named them). The Ithorian backpacks are in (below).
 
 **The one exception: bodysuits.** A bodysuit (`Kind = bodysuit`) is a whole-body model, one of Battlefront II's soldiers, that can't be split into pieces. It's a look only: it goes only in the Cosmetic Override's Bodysuit slot, and shows in place of everything else, gear and override alike. It has no statistics, so what a loadout plays like is always its pieces. No other item is look-only: a new look is a piece of equipment.
+
+### Backpacks
+
+The back slot (2026-12-12) holds a backpack: clothing with `Slot = back`, in the gear or the Cosmetic Override like any worn piece. It isn't a piece of a kit: it has no armor share, and it doesn't count toward being unarmored. Its `Modifier` lines count, as jewelry's do, and they're sidegrades: more ammunition carried, stamina back faster, noticed from less far. A Tailor's grade adds its stamina as for other clothing (`build_loadout`). These are Galaxies' backpacks, each with both genders' models (`game/items/swg_catalog.ini`, Backpacks):
+
+| Pack | Modifiers | Made by |
+|---|---|---|
+| Travel Pack | ammunition x1.20 | any Tailor, level 15 |
+| Military Travel Pack | ammunition x1.10, stamina back x1.03 | any Tailor, level 15 |
+| Tech Pack | stamina back x1.06 | any Tailor, level 15 |
+| Bounty Hunter Pack | ammunition x1.15, stamina back x1.015 | any Tailor, level 15 |
+| Spec-Ops Pack | ammunition x1.10, noticed from x0.92 as far | any Tailor, level 15 |
+| Tribal Waist Pack (Singing Mountain Clan) | stamina back x1.04, effect resistance +2% | any Tailor, level 45 |
+| Marine Armor Backpack | ammunition x1.25, run speed x0.99 | any Tailor, level 45 |
+| Chiss Poacher Backpack | noticed from x0.90 as far, ammunition x1.05 | any Tailor, level 45 |
+| The Ithorian Travel, Military, Hunter and Spec-Ops Packs | as the packs they're cut from | a Tailor with the Ithorian Packs blueprint (Dantooine's Agro Outpost, Honored) |
+| Lok Revenant Backpack | ammunition x1.15, stamina back x1.03, effect resistance +2% | nobody: the Kusaks' collection's reward ([THEMEPARKS.md](THEMEPARKS.md), T2) |
+
+Wookiees and Ithorians wear any pack for its statistics, but a standard one doesn't show on them; an Ithorian's own does. The rates are ASSUMPTIONs, to tune in play. Left out: Galaxies' Scout Trooper and Snowtrooper backpacks, which name no object of their own.
 
 ### Jewelry
 

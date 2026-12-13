@@ -392,6 +392,9 @@ void check_planet_quests(const HubConfig& hub, const ItemCatalog& catalog, const
             // (An escort's Npc is the step's own person, put out by the server.)
             if (!step.npc.empty() && step.kind != QuestStepKind::escort) CHECK(person(step.npc));
             if (step.kind == QuestStepKind::escort) CHECK(!step.look.empty());
+            if (step.kind == QuestStepKind::emote) {
+                for (const std::string& name : step.spot_names) CHECK(person(name));
+            }
             if (step.kind == QuestStepKind::kill) CHECK(known_target(step.target));
             if (step.kind == QuestStepKind::collect || step.kind == QuestStepKind::deliver) {
                 CHECK(catalog.find(step.target) != nullptr);
@@ -1561,6 +1564,72 @@ void test_server_timers() {
     CHECK(bomb != nullptr && bomb->time_left > 1.2);
     client.disconnect();
     run(0.1);
+}
+
+// Emotes done to people (Twelve Angry Meatlumps): each wants its own, in any
+// order; and townspeople given something (the Meatlump Recruiter), one now
+// and then turning the player in.
+void test_emote_steps() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_emote_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto load = [&](const std::string& text) {
+        std::ofstream(dir / "q.ini") << text;
+        QuestBook book;
+        book.load(dir / "q.ini");
+        return book;
+    };
+    QuestBook book = load(
+        "[quest]\nId = angry\nTitle = Angry\n"
+        "[step]\nKind = emote\nText = Cheer them up\nNpc = Grumpy\nEmote = /cheer, applaud\nNpc = Sulky\nEmote = hug\n"
+        "Npc = Moody\nEmote = wave\nCount = 2\n"
+        "[quest]\nId = recruit\nTitle = Recruit\nGrant = manifesto\n"
+        "[step]\nKind = apply\nItem = manifesto\nOn = citizen\nCount = 2\nConsume = yes\n"
+        "Caught = 0.2 corsec_officer 3\nCaughtText = Someone called CorSec!\n");
+    const QuestDef* angry = book.find("angry");
+    const QuestDef* recruit = book.find("recruit");
+    CHECK(angry != nullptr && angry->steps[0].kind == QuestStepKind::emote && angry->steps[0].count == 2 &&
+          angry->steps[0].spot_names == (std::vector<std::string>{"Grumpy", "Sulky", "Moody"}) &&
+          angry->steps[0].emotes[0] == (std::vector<std::string>{"cheer", "applaud"}) && angry->steps[0].npc == "Grumpy");
+    CHECK(recruit != nullptr && recruit->steps[0].caught_chance == 0.2 &&
+          recruit->steps[0].caught_ambush.type == "corsec_officer" && recruit->steps[0].caught_ambush.count == 3);
+    if (angry == nullptr || recruit == nullptr) return;
+    CHECK(QuestBook::emote_pleases(angry->steps[0], 0, "APPLAUD") && !QuestBook::emote_pleases(angry->steps[0], 1, "cheer"));
+
+    std::vector<QuestProgress> journal;
+    book.accept(journal, *angry);
+    CHECK(!book.on_emote(journal, "Nobody", "cheer").changed);
+    QuestEffects wrong = book.on_emote(journal, "Sulky", "cheer");  // not what Sulky wants: said, not counted
+    CHECK(!wrong.changed && wrong.notes.size() == 1 && wrong.notes[0].text == "Cheer them up: /cheer doesn't do it for Sulky");
+    QuestEffects one = book.on_emote(journal, "sulky", "hug");
+    CHECK(one.changed && one.notes.size() == 1 && one.notes[0].text == "Cheer them up: sulky (1/2)");
+    CHECK(!book.on_emote(journal, "Sulky", "hug").changed);  // (each once)
+    CHECK(book.on_emote(journal, "Grumpy", "applaud").completed == std::vector<std::string>{"angry"});
+
+    book.accept(journal, *recruit);
+    const KillTags citizen{quest_citizens, "", false};
+    const KillTags rat{"womp_rat", "", false};
+    CHECK(!target_matches("creature", citizen) && !target_matches("any", citizen) && target_matches("citizen", citizen));
+    CHECK(!book.on_apply(journal, "recruit", "", &rat, {}).changed);
+    QuestEffects caught = book.on_apply(journal, "recruit", "", &citizen, {}, true);
+    CHECK(caught.changed && caught.take == (std::vector<std::pair<std::string, int>>{{"manifesto", 1}}) &&
+          caught.ambushes.size() == 1 && caught.ambushes[0].ambush.type == "corsec_officer" &&
+          caught.notes.size() == 1 && caught.notes[0].text == "Someone called CorSec!");
+    CHECK(book.on_apply(journal, "recruit", "", &citizen, {}).changed);
+    CHECK(book.on_apply(journal, "recruit", "", &citizen, {}).completed == std::vector<std::string>{"recruit"});
+
+    const auto throws = [&](const std::string& text) {
+        try {
+            load(text);
+        } catch (const std::exception&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK(throws("[quest]\nId = a\nTitle = A\n[step]\nKind = emote\nEmote = cheer\n"));  // no one
+    CHECK(throws("[quest]\nId = a\nTitle = A\n[step]\nKind = emote\nNpc = X\nNpc = Y\nEmote = a\nEmote = b\nEmote = c\n"));
+    CHECK(throws("[quest]\nId = a\nTitle = A\n[step]\nKind = apply\nItem = x\nOn = bandit\nCaught = 0.2\n"));  // not citizens
+    std::filesystem::remove_all(dir);
 }
 
 // Legacy phase 1e: an item used on someone (Galaxies' "drag it onto"): a
@@ -3430,6 +3499,7 @@ int main() {
     test_timers_and_races();
     test_server_timers();
     test_apply_steps();
+    test_emote_steps();
     test_server_apply();
     test_ambush_steps();
     test_chain_regivers();

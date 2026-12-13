@@ -564,8 +564,8 @@ int main() {
                   armor_budget("light").run_speed > armor_budget("heavy").run_speed && armor_budget("none").health == 0);
         }
         for (const ItemDef& def : real.all()) {
-            if (def.kind == ItemKind::clothing) {
-                CHECK(is_worn_slot(def.slot) && def.modifiers.empty());
+            if (def.kind == ItemKind::clothing) {  // only a backpack carries modifiers
+                CHECK(is_worn_slot(def.slot) && (def.modifiers.empty() || def.slot == back_slot));
                 continue;
             }
             if (def.kind == ItemKind::bodysuit) {  // the one look-only item
@@ -589,6 +589,7 @@ int main() {
             std::vector<ItemInstance> kit;
             CharacterLoadout kit_lo;
             for (const std::string_view s : worn_slots) {
+                if (s == back_slot) continue;  // (a backpack's, not a piece of a kit)
                 const std::string id = "armor_stormtrooper_" + std::string(s);
                 CHECK(real.find(id) != nullptr);
                 kit.push_back({kit.size() + 1, 1, id});

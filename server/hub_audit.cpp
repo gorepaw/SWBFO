@@ -27,7 +27,9 @@
 //
 // --quests checks, instead, what the planet's quests and spawns place out
 // in the country (the Legacy's "still to check in game"): each use step's
-// objects, each go_to step's spot, each camp and lair. Each must stand on
+// objects, each go_to step's spot, each camp and lair, and each race's
+// checkpoints and the legs between them (see check_race); --races, only
+// the races. Each must stand on
 // walkable ground (a floor, if it has a height; not deep water) and be
 // walked to from somewhere about 40 m round it, so nothing waits inside rock,
 // a solid model, up a cliff or under a lake. Reported: WATER, NO GROUND
@@ -35,6 +37,20 @@
 // it leads there, nor any spot within 250 m that was walked to; lifts
 // within 300 m are ridden). In a placed building's rooms that's worth a
 // look, not proof: a room behind its doors reads as shut in.
+//
+// --path <x> <y> <z> <x> <y> <z> prints, instead, the grid's route between
+// two Galaxies points (feet at about y there; 0: on the ground): its corners and how close
+// it ends, and the surfaces under each corner's cell (finding where a deep
+// room's way in stops).
+//
+// --layers <x0> <z0> <x1> <z1> <y> draws, instead, the surfaces within 3 m
+// of height y over that Galaxies box, a character a meter, north at the
+// top: '.' walkable within half a meter of y, a to f (over it) or A to F
+// (under it) walkable a half meter a letter off, '#' not walkable, ' ' none,
+// the digit d where the nearest is 3 + d m off (a ramp's run between two levels).
+//
+// --fit-race <quest id> prints, instead, a race's checkpoints moved (the
+// nearest spot within 45 m) where the way from the one before gets to them.
 //
 // --kills checks, instead (no terrain needed), that clearing where each
 // quest step sends players is enough, never a wait on respawns: what the
@@ -68,7 +84,8 @@ namespace core = swbfo::core;
 
 int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
-                 "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n";
+                 "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
+                 "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n";
     return 2;
 }
 
@@ -247,8 +264,13 @@ int main(int argc, char** argv) {
     double clearance = 0;  // m kept from walls beyond a body's radius (NavGrid::Settings)
     bool map = false;
     bool quests = false;
+    bool races_only = false;
+    std::string fit_race;
     bool kills = false;
     double map_x = 0, map_z = 0, map_r = 0;
+    std::optional<std::pair<core::Vec3, core::Vec3>> route;
+    double layer_box[5] = {};
+    bool layers = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--galaxy" && i + 1 < argc) {
@@ -266,8 +288,19 @@ int main(int argc, char** argv) {
             reach = std::atof(argv[++i]);
         } else if (arg == "--clearance" && i + 1 < argc) {
             clearance = std::atof(argv[++i]);
+        } else if (arg == "--path" && i + 6 < argc) {
+            double v[6];
+            for (double& d : v) d = std::atof(argv[++i]);
+            route = std::pair{core::Vec3{-v[0], v[1], v[2]}, core::Vec3{-v[3], v[4], v[5]}};  // game space
+        } else if (arg == "--layers" && i + 5 < argc) {
+            layers = true;
+            for (double& d : layer_box) d = std::atof(argv[++i]);
         } else if (arg == "--quests") {
             quests = true;
+        } else if (arg == "--fit-race" && i + 1 < argc) {
+            fit_race = argv[++i];
+        } else if (arg == "--races") {
+            quests = races_only = true;
         } else if (arg == "--kills") {
             kills = true;
         } else {
@@ -294,6 +327,128 @@ int main(int argc, char** argv) {
             settings.max_expansions = 2'000'000;
             settings.clearance = clearance;
             const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
+            if (!fit_race.empty()) {
+                // A race's checkpoints moved where its legs can be driven:
+                // from the first, each in turn kept if the way from where the
+                // last leg ended gets within half its radius, else the nearest
+                // spot (rings 3 to 45 m out) it gets to, printed as Position lines.
+                const core::QuestDef* def = hub.quests.find(fit_race);
+                if (def == nullptr) continue;
+                for (const core::QuestStep& step : def->steps) {
+                    if (step.kind != core::QuestStepKind::race || step.spots.empty()) continue;
+                    std::cout << "; " << step.text << "\n";
+                    core::Vec3 reached{};  // where the last reaching way ended
+                    const auto reaches = [&](core::Vec3 a, core::Vec3 b) {
+                        const std::vector<core::Vec3> path = grid.find_path(a, b);
+                        if (path.empty() || std::hypot(path.back().x - b.x, path.back().z - b.z) > step.radius * 0.5) {
+                            return false;
+                        }
+                        reached = path.back();
+                        return true;
+                    };
+                    core::Vec3 last = on_ground(*world, {step.spots[0].x, 0.0, step.spots[0].z});
+                    const core::Vec3 first = last;
+                    std::cout << std::format("Position = {:.0f} {:.0f}\n", -last.x, last.z);
+                    for (size_t i = 1; i < step.spots.size(); ++i) {
+                        const core::Vec3 want = on_ground(*world, {step.spots[i].x, 0.0, step.spots[i].z});
+                        const bool closing = i + 1 == step.spots.size() &&
+                                             std::hypot(want.x - first.x, want.z - first.z) < 1;
+                        std::optional<core::Vec3> got;
+                        if (reaches(last, want)) got = want;
+                        for (double r = 3; !got && !closing && r <= 45; r += 3) {
+                            for (int k = 0; k < 16 && !got; ++k) {
+                                const double a = k * std::numbers::pi / 8;
+                                const core::Vec3 c = on_ground(*world, {want.x + std::cos(a) * r, 0.0,
+                                                                        want.z + std::sin(a) * r});
+                                if (grid.walkable(c) && reaches(last, c)) got = c;
+                                if (got) reached = *got;
+                            }
+                        }
+                        if (!got) {
+                            std::cout << std::format("; checkpoint {} ({:.0f} {:.0f}): nothing reached within 45 m{}\n",
+                                                     i + 1, -want.x, want.z, closing ? " (the start)" : "");
+                            std::cout << std::format("Position = {:.0f} {:.0f}\n", -want.x, want.z);
+                            last = want;
+                            continue;
+                        }
+                        const double moved = std::hypot(got->x - want.x, got->z - want.z);
+                        std::cout << std::format("Position = {:.0f} {:.0f}{}\n", -got->x, got->z,
+                                                 moved > 0.5 ? std::format("  ; moved {:.0f} m", moved) : "");
+                        last = reached;
+                    }
+                }
+                continue;
+            }
+            if (layers) {
+                const double x0 = std::min(layer_box[0], layer_box[2]), x1 = std::max(layer_box[0], layer_box[2]);
+                const double z0 = std::min(layer_box[1], layer_box[3]), z1 = std::max(layer_box[1], layer_box[3]);
+                const double y = layer_box[4];
+                for (double gz = z1; gz >= z0; gz -= 1) {
+                    std::string line;
+                    for (double gx = x0; gx <= x1; gx += 1) {
+                        const double x = -gx, z = gz;
+                        double best = 1e9, best_h = 0;
+                        double probe = std::max(world->terrain().height_at(x, z) + 60, world->top() + 0.5);
+                        for (int k = 0; k < 24; ++k) {
+                            const core::World::Ground g = world->ground_at(x, z, probe, 0.5);
+                            if (g.height > probe + 0.5 + 1e-6 || g.height < -1e8) break;
+                            if (std::abs(g.height - y) < best) {
+                                best = std::abs(g.height - y);
+                                best_h = g.height;
+                            }
+                            probe = g.water ? std::min(g.height, world->terrain().height_at(x, z) - core::World::under_bed) - 0.51
+                                            : g.height - 1.0;
+                        }
+                        char c = ' ';
+                        if (best <= 3) {
+                            // Walkable: '.' within half a meter of y, else a letter a
+                            // half meter a step, lower case over y, upper case under it.
+                            const double off = best_h - y;
+                            c = !grid.walkable({x, best_h, z}) ? '#'
+                                : std::abs(off) < 0.5           ? '.'
+                                : off > 0                       ? char('a' + std::min(5, int(off / 0.5) - 1))
+                                                                : char('A' + std::min(5, int(-off / 0.5) - 1));
+                        } else if (best < 13) {
+                            c = char('0' + int(best - 3));
+                        }
+                        line += c;
+                    }
+                    std::cout << std::format("{:6.0f} {}\n", gz, line);
+                }
+                continue;
+            }
+            if (route) {
+                // (A height of 0: on the ground there.)
+                auto [a, b] = *route;
+                if (a.y == 0) a = on_ground(*world, a);
+                if (b.y == 0) b = on_ground(*world, b);
+                const auto surfaces = [&](double x, double z) {
+                    std::string out;
+                    double probe = std::max(world->terrain().height_at(x, z) + 60, world->top() + 0.5);
+                    for (int k = 0; k < 16; ++k) {
+                        const core::World::Ground g = world->ground_at(x, z, probe, 0.5);
+                        if (g.height > probe + 0.5 + 1e-6 || g.height < -1e8) break;
+                        out += std::format(" {:.1f}{}{}", g.height, g.on_floor ? "f" : "t",
+                                           grid.walkable({x, g.height, z}) ? "" : "!");
+                        probe = g.water ? std::min(g.height, world->terrain().height_at(x, z) - core::World::under_bed) - 0.51
+                                        : g.height - 2.5;
+                    }
+                    return out;
+                };
+                std::cout << std::format("from {:.1f} {:.1f} {:.1f} (walkable {}):{}\n", -a.x, a.y, a.z,
+                                         grid.walkable(a), surfaces(a.x, a.z));
+                std::cout << std::format("to   {:.1f} {:.1f} {:.1f} (walkable {}):{}\n", -b.x, b.y, b.z,
+                                         grid.walkable(b), surfaces(b.x, b.z));
+                const std::vector<core::Vec3> path = grid.find_path(a, b);
+                for (const core::Vec3& c : path) {
+                    std::cout << std::format("  {:.1f} {:.1f} {:.1f}:{}\n", -c.x, c.y, c.z, surfaces(c.x, c.z));
+                }
+                if (!path.empty()) {
+                    std::cout << std::format("ends {:.1f} m from it ({:.1f} m below)\n",
+                                             std::hypot(path.back().x - b.x, path.back().z - b.z), path.back().y - b.y);
+                }
+                continue;
+            }
 
             // The nearest town (from where players come into it, or, if that's
             // in something, the nearest walkable place to it the grid finds).
@@ -501,6 +656,9 @@ int main(int argc, char** argv) {
                     ++checked;
                     core::Vec3 feet = has_height ? at : core::Vec3{at.x, 0, at.z};
                     feet = on_ground(*world, feet);
+                    // (Just off a floor's edge on_ground falls back to the terrain,
+                    // a cave's hilltop: keep its height, for the search round it.)
+                    if (has_height && std::abs(feet.y - at.y) > 2.5) feet.y = at.y;
                     const auto say = [&](const std::string& why) {
                         ++unreachable;
                         std::cout << std::format("  {} {} at {:.0f} {:.0f}{}\n", why, what, -at.x, at.z,
@@ -519,6 +677,9 @@ int main(int argc, char** argv) {
                                 const double a = k * std::numbers::pi / 8;
                                 const core::Vec3 p = on_ground(
                                     *world, {feet.x + std::cos(a) * r, has_height ? at.y : 0.0, feet.z + std::sin(a) * r});
+                                // (With a height, on its floor: off the floor's edge
+                                // on_ground falls back to the terrain, a cave's hilltop.)
+                                if (has_height && std::abs(p.y - at.y) > 2.5) continue;
                                 if (grid.walkable(p)) {
                                     target = p;
                                     found = true;
@@ -544,12 +705,67 @@ int main(int argc, char** argv) {
                                      at.z, has_height ? std::format(" (height {:.1f})", at.y) : ""),
                          at, feet, target, has_height, used, spot_reach});
                 };
+                // A race (raced on a speeder, which hovers over water): each
+                // checkpoint on walkable ground or water, and a way on foot
+                // from each to the next (a speeder climbs no steeper; deep
+                // water a soldier swims, a speeder skims).
+                const auto check_race = [&](const std::string& where, const core::QuestStep& step) {
+                    const auto open = [&](core::Vec3 p) {
+                        const core::Vec3 g = on_ground(*world, {p.x, 0.0, p.z});
+                        return world->swim_floor_at(g.x, g.z).has_value() || grid.walkable(g);
+                    };
+                    core::Vec3 racer = on_ground(*world, {step.spots[0].x, 0.0, step.spots[0].z});
+                    for (size_t i = 0; i < step.spots.size(); ++i) {
+                        ++checked;
+                        const core::Vec3 at = step.spots[i];
+                        if (!open(at)) {
+                            bool near = false;
+                            for (int k = 0; k < 16 && !near; ++k) {
+                                const double a = k * std::numbers::pi / 8;
+                                near = open({at.x + std::cos(a) * step.radius * 0.5, 0.0,
+                                             at.z + std::sin(a) * step.radius * 0.5});
+                            }
+                            if (!near) {
+                                ++unreachable;
+                                std::cout << std::format("  NO GROUND {} checkpoint {} at {:.0f} {:.0f}\n", where,
+                                                         i + 1, -at.x, at.z);
+                            }
+                        }
+                        if (i + 1 >= step.spots.size()) continue;
+                        // The leg: from where the racer is (the last leg's end,
+                        // within its checkpoint's radius) to the next.
+                        const core::Vec3 next = step.spots[i + 1];
+                        const core::Vec3 to = on_ground(*world, {next.x, 0.0, next.z});
+                        const std::vector<core::Vec3> path = grid.find_path(racer, to);
+                        const double short_by =
+                            path.empty() ? std::hypot(to.x - racer.x, to.z - racer.z)
+                                         : std::hypot(path.back().x - to.x, path.back().z - to.z);
+                        const core::Vec3 end = path.empty() ? racer : path.back();
+                        // Ending on a rim over the checkpoint: a speeder drives off
+                        // and falls (hovering vehicles take no fall damage).
+                        const double drop = end.y - to.y;
+                        if (short_by > step.radius && drop > 5 && short_by < 2 * drop + 20) {
+                            std::cout << std::format("  (drop) {} leg {}-{}: {:.0f} m down off the rim at {:.0f} {:.0f}\n",
+                                                     where, i + 1, i + 2, drop, -end.x, end.z);
+                            racer = to;
+                        } else if (short_by > step.radius) {
+                            ++unreachable;
+                            std::cout << std::format("  BLOCKED {} leg {}-{}: the way ends {:.0f} m short, at {:.0f} {:.0f} ({:.0f} m {})\n",
+                                                     where, i + 1, i + 2, short_by, -end.x, end.z, std::abs(drop),
+                                                     drop >= 0 ? "above" : "below");
+                            racer = to;
+                        } else {
+                            racer = end;
+                        }
+                    }
+                };
                 for (const core::QuestDef& def : hub.quests.quests()) {
                     for (size_t s = 0; s < def.steps.size(); ++s) {
                         const core::QuestStep& step = def.steps[s];
                         if (!step.planet.empty() && step.planet != slug) continue;
                         if (step.planet.empty() && !def.planet.empty() && def.planet != slug) continue;
                         const std::string where = std::format("{} step {}", def.id, s + 1);
+                        if (races_only && step.kind != core::QuestStepKind::race) continue;
                         if (step.kind == core::QuestStepKind::use) {
                             for (size_t i = 0; i < step.spots.size(); ++i) {
                                 check_spot(std::format("{} ({})", where, core::QuestBook::object_name(step, int(i))),
@@ -557,10 +773,12 @@ int main(int argc, char** argv) {
                             }
                         } else if (step.kind == core::QuestStepKind::go_to && step.where) {
                             check_spot(where + " (go to)", *step.where, false, std::min(step.radius, 20.0), false);
+                        } else if (step.kind == core::QuestStepKind::race) {
+                            check_race(where, step);
                         }
                     }
                 }
-                if (hub.spawns) {
+                if (hub.spawns && !races_only) {
                     for (const core::CampSpawn& camp : hub.spawns->camps) {
                         const core::Vec3 at{camp.position.x, camp.height.value_or(0.0), camp.position.z};
                         check_spot("camp " + camp.name, at, camp.height.has_value(), std::min(camp.radius, 15.0),
@@ -572,18 +790,20 @@ int main(int argc, char** argv) {
                                    std::min(lair.radius, 15.0), false);
                     }
                 }
-                // Then from the spots walked to, the nearest few within 250 m,
-                // until no more are reached.
+                // Then from the spots walked to, the nearest few within 250 m
+                // (a meter of height counting as two across: in a cave under a
+                // hill, the hillside over a room isn't near it), until no more
+                // are reached.
                 for (bool more = true; more;) {
                     more = false;
                     for (auto it = unwalked.begin(); it != unwalked.end();) {
                         std::vector<std::pair<double, core::Vec3>> near;
                         for (const core::Vec3& w : walked_to) {
                             const double d = std::hypot(w.x - it->target.x, w.z - it->target.z);
-                            if (d <= 250.0) near.push_back({d, w});
+                            if (d <= 250.0) near.push_back({d + 2 * std::abs(w.y - it->target.y), w});
                         }
                         std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-                        if (near.size() > 4) near.resize(4);
+                        if (near.size() > 8) near.resize(8);
                         bool in = false;
                         for (const auto& [d, from] : near) {
                             if (ends_at(grid.find_path(from, it->target), it->at, it->feet, it->target,

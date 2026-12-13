@@ -1,6 +1,6 @@
 # Themeparks
 
-**Status: built (2026-12-12), every part but T2's and T3's "Not yet" lists and the Clone Relics' Nym starmap (T10). Before it: only what [Legacy](LEGACY.md) ported (Jabba's Theme Park, the Meatlump Themepark's opening). The user approved every recommendation and proposal in [Decisions](#decisions) on 2026-12-11.**
+**Status: built (2026-12-12), every part but what T2's and T3's "Not yet" lists still hold and the Clone Relics' Nym starmap (T10). Before it: only what [Legacy](LEGACY.md) ported (Jabba's Theme Park, the Meatlump Themepark's opening). The user approved every recommendation and proposal in [Decisions](#decisions) on 2026-12-11.**
 
 Galaxies' themeparks are its long, hand-written quest chains: a cast of named characters in one stronghold, each giving a handful of missions, ending in a badge and rewards. This plan lists every one Galaxies had, what our files and the web say about each, and how to port the rest.
 
@@ -107,6 +107,8 @@ What the parks need that `core::QuestBook` doesn't do yet:
 | **Group steps**: a kill or use step that counts for everyone in the group in range (groups of 20) | Marauder, Witches, Quarantine Zone bosses | T1, done (kill steps already count for the kill party) |
 | **Collections**: a set of quest objects found across the world, giving a badge when the set is done | Meatlump (dolls, lingo, news), Nym's 25 collections, the Quarantine Zone's camps | T6, done |
 | **Zones**: an area that refuses vehicles and mounts, a hazard on whoever is in it without an effect, and flights between camps found on foot | Quarantine Zone | T9b, done |
+| **`emote` steps**: an emote (typed in chat, `/hug`) done at each of a step's people, once each, in any order, each pleased by its own emotes | Twelve Angry Meatlumps | 2026-12-12, done |
+| **Townspeople as targets**: an `apply` step on any of a town's walking crowd (`On = citizen`), and a chance each use that the person reports it (`Caught`): the item taken if it's consumed, a note, and an ambush | the Meatlump Recruiter | 2026-12-12, done |
 
 #### The quest file's keys for them (T1)
 
@@ -266,11 +268,12 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
   - **Cale Serasai** waits in Kimogila Town's ruins, 60 m north of the guide's marker. Kimogila Town is only in later Galaxies, so the snapshot has just its ruins.
   - **The water plant's machines**, the Envoy's landing terminal and the weeds have no coordinates in the guides, so they stand where ours put them.
 - **Not yet:**
-  - the Kusaks' collection (named kusaks fed with weeds), which gives the Lok Revenant Backpack, also not built;
-  - the J-1 Rifle, the Lok Revenant Backpack and the decor (no models in our files);
+  - the J-1 Rifle and the decor (no models in our files);
   - Nym's allies fighting beside you in the Envoy;
   - Save Me's timer failing back to Ralia. Out of time, its clock restarts.
-- **Still to check in game.** `swbfo_hub_audit --quests` reads the pirate hideout's middle and left branch as shut in: the bridge, the south rooms, the hacker's and the droid's rooms, and the lowest room. The mine and the facility are reached throughout, and the cave has no doors. The likely cause is the nav grid keeping six surfaces per cell (`NavGrid::max_layers`), which runs out under the hill, the upper cave levels and their ledges. Players walk by collision, not the grid, but bots there may not path. So walk the cave from its mouth to the droid's room, and watch the pirates in the deep rooms chase you. Also check indoor ambushes there and in the arena: the escort's pirates, and the arena's five.
+- **The Kusaks** (2026-12-12): ten named kusaks, tame hub creatures. Runt, Bedhead, Blinky, Scarecrow and Slobbers stand by the weed bin south of Ralia Reeven's post. Troubles is up on the hill at 686 4989. Wart Face, Gargle, Ding and Speedbump wander between the weed patches. The collection (`col_nym_kusaks`) is a slot a kusak, each fed a Sweetroot (an `apply` step). Ran Machado's daily gives one Sweetroot a run, along with its weed. All ten give the Kusak Keeper Badge and the **Lok Revenant Backpack**, a back-slot pack. Its model is the Bounty Hunter Pack's, a stand-in (decision 5).
+- **The deep rooms under Sulfur Lake** (fixed 2026-12-12): `swbfo_hub_audit --quests` read the pirate hideout's middle and left branch as shut in. That was the bridge, the south rooms, the hacker's and the droid's rooms, and the lowest room. The cause was the lake, not the nav grid's layers: the water's swim floor stood in for the ground there, so nothing under it existed. The cave floors were invisible to bots, and a player walking in would have floated up to the surface. Deep water now ends at its bed: under it, feet more than 2 m below the bed walk the floors there (`World::swim_floor_at`, its `y`). The nav grid's scan carries on below a lake's bed. The audit now reaches everything there. One hiding place moved 4 m onto the ledge above its dip.
+- **Still to check in game.** Walk the cave from its mouth to the droid's room, under the lake, and watch the pirates in the deep rooms chase you. Also check indoor ambushes there and in the arena: the escort's pirates, and the arena's five.
 
 ### T3: The Meatlump Themepark (Corellia and beyond, 65-72)
 
@@ -325,10 +328,11 @@ The table above: `escort` steps, record keepers, branching endings, cooldowns, g
     - The smuggler's shuttle and Charl Sstena wait east of Coronet (542 -4504), not in the south-west water.
     - The rogue camp is north-west of Coronet, past the river (-638 -4044).
     - Muddle's Lok bomb is in the Lok camp. The guides' spot (123 4891, two floors down) is a building that isn't in the snapshot.
+- **The last three (2026-12-12),** in the T3b block of `themeparks/quests/corellia.ini` and `collections.ini`, with their people in `coronet.ini`'s T3b block (the hideout's floors, read from its cells):
+  - **Twelve Angry Meatlumps**, a daily from Balia Alloo. The Lonely, Unappreciated, Ignored, Heartbroken, Insulted, Gloomy, Bored, Snubbed, Thankless, Nervous, Grouchy and Unlucky Meatlumps stand round the hideout. Each is cheered up by the right emote typed in chat (`/hug` the Lonely one, `/apologize` to the Insulted one), each once, in any order. A wrong emote says it doesn't do it for them. It's an `emote` step: in Galaxies it was the same emotes, done by radial menu.
+  - **The Recruiter**, a daily from Recruiter Joe. He gives a stack of Meatlump Manifestos, to hand to 20 of Coronet's townspeople (an `apply` step on the crowd). Each one handed over has a 15% chance the townsperson waves down CorSec: two CorSec officers come for the player, and that one doesn't count.
+  - **Snugli's Reconnaissance**, a collection (`col_ml_recon`), with Snugli Explevey standing in the hideout. Each slot photographs installations on one planet (up to five; `use` steps, within 8 m). They're the snapshot's installations nearest each planet's hub, ten planets. It's the Investigator badge's fifth collection again, as in Galaxies.
 - **Not yet:**
-  - Twelve Angry Meatlumps (it needs an emote step);
-  - the Recruiter (manifestos onto passers-by);
-  - Snugli's Reconnaissance (photographing harvesters). In Galaxies it was also the Investigator badge's fifth collection;
   - the Droolers' Lump buff;
   - the Corellia Times vendor's puzzle tools;
   - the vendor's lanterns, grills, graffiti and helmet (NGE items not in our files).
@@ -454,9 +458,10 @@ The collection feature (a set of found objects, a badge at the end), then the Me
   - **Galaxies' single-counter collections** (Safe, Container, Target Map, the three Sabotages) are slots of their badge's collection here, not collections of their own. The per-collection experience is folded into the badge's.
   - **Rewards:** experience and standing. Badges have no title yet.
   - **Not built:**
-    - the Kusaks' collection, the Reconnaissance (no harvester photography), and the decor rewards (the Graffiti, the Rug, Nym's Revenge, the Mounted Slugthrower, the finished dolls: no models in our files);
+    - the decor rewards (the Graffiti, the Rug, Nym's Revenge, the Mounted Slugthrower, the finished dolls: no models in our files);
     - the J-1 Rifle (no model). The Content Master gives experience and standing instead.
-  - The Investigator needs four collections, not Galaxies' five (no Reconnaissance).
+  - The Investigator needs all five collections, as in Galaxies (the Reconnaissance since 2026-12-12).
+  - **The Kusaks** and **the Reconnaissance** were built on 2026-12-12 (T2, T3).
 
 ### T7: The Marauder Themepark (Endor, 80+)
 

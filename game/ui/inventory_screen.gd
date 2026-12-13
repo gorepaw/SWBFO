@@ -32,6 +32,7 @@ const GEAR_SLOTS := [
 	["belt", "Belt"],
 	["leggings", "Leggings"],
 	["boots", "Boots"],
+	["back", "Back"],
 	["ammo_standard", "Std Ammo"],
 	["ammo_heavy", "Heavy Ammo"],
 	["mount", "Mount / Speeder"],
@@ -45,7 +46,7 @@ const GEAR_SLOTS := [
 # The cosmetic override: the same worn slots, shown over the gear. Any armor
 # or clothing goes in either; here it's only seen. And a Bodysuit, the one
 # look-only item, shown in place of everything.
-const WORN_SLOTS := ["helmet", "chest", "biceps", "bracers", "gloves", "belt", "leggings", "boots"]
+const WORN_SLOTS := ["helmet", "chest", "biceps", "bracers", "gloves", "belt", "leggings", "boots", "back"]
 const APPEARANCE_SLOTS := [
 	["helmet", "Helmet"],
 	["chest", "Chest"],
@@ -55,6 +56,7 @@ const APPEARANCE_SLOTS := [
 	["belt", "Belt"],
 	["leggings", "Leggings"],
 	["boots", "Boots"],
+	["back", "Back"],
 	["full_body", "Bodysuit"],
 ]
 

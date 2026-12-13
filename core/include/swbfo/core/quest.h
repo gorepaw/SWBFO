@@ -39,6 +39,9 @@ enum class QuestStepKind : uint8_t {
                   // and not left behind (docs/THEMEPARKS.md, T1). Progress: 0 waiting, 1 following
     quest = 11,   // quest `target` (or collection) done: a collection's slot that's another quest or
                   // collection (QuestBook::settle looks), as Nym's Content Master's badges
+    emote = 12,   // do an emote (a social typed in the chat: /cheer, /bow) to `count` of the hub people
+                  // `spot_names`, each once, in any order: each wants one of its `emotes`
+                  // (Twelve Angry Meatlumps). Progress: a mask of those done
 };
 
 // What happened to an escort step's person (QuestBook::on_escort): the
@@ -147,7 +150,21 @@ struct QuestStep {
     // An escort step's person's health (Health; 0: the server's default).
     // Its Ambush springs when they start following, not when the step starts.
     double health = 0;
+    // An emote step's: the people (Npc, repeated; in spot_names) and, for
+    // each, the socials that please them (Emote, repeated: one for all or
+    // one per Npc; each a comma list, "cheer, applaud").
+    std::vector<std::vector<std::string>> emotes;
+    // An apply step on townspeople (On = citizen: the Meatlump Recruiter's
+    // manifestos): one in `caught_chance` turns the player in (Caught =
+    // <chance> [<type> <count> [waves]]): the item is spent, the use doesn't
+    // count, `caught_text` is said and `caught_ambush` springs.
+    double caught_chance = 0;
+    std::string caught_text;
+    QuestAmbush caught_ambush;
 };
+
+// What an apply step's On names to mean the towns' wandering people.
+inline constexpr const char* quest_citizens = "citizen";
 
 // Races' most checkpoints.
 inline constexpr int max_race_checkpoints = 32;
@@ -489,8 +506,15 @@ public:
     // Uses quest `id`'s current step's item (an apply step) on the hub person
     // `npc`, or on a creature or bandit (`tags`, standing at `at`). The
     // caller checks the item is carried, and that it's in reach.
+    // `caught`: a townsperson turned the player in (QuestStep::caught_chance,
+    // rolled by the caller): it doesn't count, and the step's Caught springs.
     QuestEffects on_apply(std::vector<QuestProgress>& journal, std::string_view id, std::string_view npc,
-                          const KillTags* tags, Vec3 at) const;
+                          const KillTags* tags, Vec3 at, bool caught = false) const;
+    // An emote (social `emote`, as typed: "cheer") done to the hub person
+    // `npc`: emote steps waiting on them count it if it's one they want.
+    QuestEffects on_emote(std::vector<QuestProgress>& journal, std::string_view npc, std::string_view emote) const;
+    // Whether an emote step's person `index` is pleased by `emote`.
+    static bool emote_pleases(const QuestStep& step, int index, std::string_view emote);
     // What happened to quest `id`'s escortee (its current step, an escort
     // step): met, they follow; arrived, the step is done; killed or left,
     // the step starts over (they wait at its start again).

@@ -2114,11 +2114,16 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
                 if (def->kind == ItemKind::jewelry && !def->modifiers.empty()) {
                     out.gear.push_back(Gear{def->id, slot, def->modifiers});
                 }
+                // A backpack: its modifiers, as they are, and its Tailor's
+                // grade (below); not a piece of the kit.
+                if (def->kind == ItemKind::clothing && slot == back_slot && !def->modifiers.empty()) {
+                    out.gear.push_back(Gear{def->id, slot, def->modifiers});
+                }
                 // Clothing is worn too: it counts toward being unarmored.
                 if (def->kind == ItemKind::armor) {
                     armor_classes.push_back(def->armor_class);
                 } else if (def->kind == ItemKind::clothing) {
-                    armor_classes.emplace_back("none");
+                    if (slot != back_slot) armor_classes.emplace_back("none");
                     // A Tailor's graded clothing: stamina back faster (or slower).
                     const double m =
                         clothing_stamina_mult(inst->grade, item_json_field(inst->color_json, "couture") == "1");

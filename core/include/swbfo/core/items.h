@@ -423,8 +423,12 @@ inline constexpr std::string_view instrument_slot = "instrument";
 // The worn slots (docs/ARMOR.md): armor and clothing each go in one, in a
 // loadout's gear or its cosmetic override (appearance). The override also
 // has "full_body", for a bodysuit, which shows in place of all of them.
-inline constexpr std::array<std::string_view, 8> worn_slots{"helmet", "chest",  "biceps",   "bracers",
-                                                            "gloves", "belt",   "leggings", "boots"};
+// The back is a backpack's (clothing, Slot = back): it carries modifiers
+// as jewelry does, and isn't a piece of a kit (no armor share, and it
+// doesn't count toward being unarmored).
+inline constexpr std::array<std::string_view, 9> worn_slots{"helmet", "chest",    "biceps", "bracers", "gloves",
+                                                            "belt",   "leggings", "boots",  "back"};
+inline constexpr std::string_view back_slot = "back";
 inline constexpr std::string_view full_body_slot = "full_body";
 bool is_worn_slot(std::string_view slot);  // one of worn_slots
 // Jewelry's gear slots: a necklace (Slot = neck), a bracelet (wrist) and two

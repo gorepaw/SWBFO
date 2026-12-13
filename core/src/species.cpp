@@ -28,7 +28,7 @@ const std::array<SpeciesDef, species_count> species_table = [] {
     std::array<SpeciesDef, species_count> table{};
 
     const std::vector<std::string> no_standard_armor = {
-        "helmet", "chest", "biceps", "bracers", "gloves", "belt", "leggings", "boots",
+        "helmet", "chest", "biceps", "bracers", "gloves", "belt", "leggings", "boots", "back",
     };
 
     {

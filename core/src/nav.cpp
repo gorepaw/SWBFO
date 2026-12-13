@@ -320,6 +320,12 @@ void NavGrid::build(Tile& tile, int tile_x, int tile_z) const {
                                          (edge ? edge_bit : 0)));
             tile.cell.push_back(uint16_t(i));
             probe = ground.height - move_.headroom - move_.step_up;
+            if (ground.water) {
+                // Under deep water: nothing until under its bed (a cave
+                // beneath the lake: Lok's pirate hideout).
+                probe = std::min(probe, world_.terrain().height_at(c.x, c.z) - World::under_bed -
+                                            move_.step_up - 0.01);
+            }
         }
     }
     tile.first[Tile::count] = uint16_t(tile.height.size());

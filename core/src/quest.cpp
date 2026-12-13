@@ -129,6 +129,7 @@ bool target_matches(std::string_view target, const KillTags& tags) {
     }
     // A lair's den is no creature: only a step naming it (or any lair) counts it.
     if (tags.lair) return same_ci(target, "lair") || same_ci(target, tags.type_id);
+    if (same_ci(tags.type_id, quest_citizens)) return same_ci(target, quest_citizens);  // (never a kill's)
     if (same_ci(target, "any")) return true;
     if (same_ci(target, "creature")) return !tags.bandit;
     if (same_ci(target, "bandit")) return tags.bandit;
@@ -167,6 +168,7 @@ std::optional<QuestStepKind> quest_step_kind_from_name(std::string_view name) {
     if (same_ci(name, "apply") || same_ci(name, "use_item")) return QuestStepKind::apply;
     if (same_ci(name, "escort")) return QuestStepKind::escort;
     if (same_ci(name, "quest")) return QuestStepKind::quest;
+    if (same_ci(name, "emote")) return QuestStepKind::emote;
     return std::nullopt;
 }
 
@@ -184,6 +186,7 @@ std::string_view quest_step_kind_name(QuestStepKind kind) {
     case QuestStepKind::apply: return "apply";
     case QuestStepKind::escort: return "escort";
     case QuestStepKind::quest: return "quest";
+    case QuestStepKind::emote: return "emote";
     }
     return "go_to";
 }
@@ -519,6 +522,44 @@ void QuestBook::load(const std::filesystem::path& path) {
                 step.defeats = yes("Defeats");
                 need(!step.target.empty(), "an Item");
                 need(step.npc.empty() != step.on.empty(), "an Npc or an On (not both)");
+                // Caught = <chance> [<type> <count> [waves]]: a townsperson turns
+                // the player in; CaughtText says so.
+                if (const auto caught = s.get("Caught")) {
+                    need(same_ci(step.on, quest_citizens), "On = citizen for a Caught");
+                    std::istringstream in(*caught);
+                    need(bool(in >> step.caught_chance) && step.caught_chance > 0 && step.caught_chance < 1,
+                         "Caught = <chance, 0 to 1> [<type> <count> [waves]]");
+                    std::string rest;
+                    std::getline(in, rest);
+                    if (!trim(rest).empty()) {
+                        need(parse_ambush(trim(rest), step.caught_ambush), "Caught's ambush as <type> <count> [waves]");
+                    }
+                    step.caught_text = s.get("CaughtText").value_or("");
+                }
+                need(!step.defeats || !same_ci(step.on, quest_citizens), "no Defeats on citizens");
+            }
+            if (step.kind == QuestStepKind::emote) {
+                // Npc (repeated): who; Emote (repeated, one for all or one per
+                // Npc): the socials that please each, a comma list.
+                std::vector<std::string> emotes;
+                for (const auto& [key, value] : s.values) {
+                    if (same_ci(key, "Npc")) step.spot_names.push_back(value);
+                    if (same_ci(key, "Emote")) emotes.push_back(value);
+                }
+                need(!step.spot_names.empty() && int(step.spot_names.size()) <= max_quest_objects, "1 to 16 Npcs");
+                need(emotes.size() == 1 || emotes.size() == step.spot_names.size(), "one Emote, or one per Npc");
+                for (size_t i = 0; i < step.spot_names.size(); ++i) {
+                    std::vector<std::string> socials;
+                    for (std::string& name : split_list(emotes[emotes.size() == 1 ? 0 : i])) {
+                        if (!name.empty() && name.front() == '/') name.erase(0, 1);
+                        socials.push_back(std::move(name));
+                    }
+                    need(!socials.empty(), "an Emote for every Npc");
+                    step.emotes.push_back(std::move(socials));
+                }
+                step.npc = step.spot_names.front();
+                step.count = std::clamp(int(s.number("Count", double(step.spot_names.size()))), 1,
+                                        int(step.spot_names.size()));
             }
             if (step.kind == QuestStepKind::escort) {
                 // Npc: who; Follower: their look (an object/mobile template);
@@ -1473,7 +1514,7 @@ QuestEffects QuestBook::on_position(std::vector<QuestProgress>& journal, Vec3 at
 }
 
 QuestEffects QuestBook::on_apply(std::vector<QuestProgress>& journal, std::string_view id, std::string_view npc,
-                                const KillTags* tags, Vec3 at) const {
+                                const KillTags* tags, Vec3 at, bool caught) const {
     QuestEffects effects;
     for (QuestProgress& p : journal) {
         if (p.done || p.id != id) continue;
@@ -1485,6 +1526,12 @@ QuestEffects QuestBook::on_apply(std::vector<QuestProgress>& journal, std::strin
                                           : !step.npc.empty() && same_ci(step.npc, npc);
         if (!fits) break;
         if (step.consume) effects.take.emplace_back(step.target, 1);
+        if (caught && step.caught_chance > 0) {
+            effects.changed = true;
+            effects.notes.push_back({def->id, step.caught_text.empty() ? "You've been reported!" : step.caught_text});
+            if (!step.caught_ambush.empty()) effects.ambushes.push_back({def->id, step.caught_ambush, false});
+            break;
+        }
         ++p.count;
         effects.changed = true;
         if (p.count >= step.count) {
@@ -1494,6 +1541,42 @@ QuestEffects QuestBook::on_apply(std::vector<QuestProgress>& journal, std::strin
             effects.notes.push_back({def->id, std::format("{}: {}/{}", text, p.count, step.count)});
         }
         break;
+    }
+    tidy(journal, *this);
+    return effects;
+}
+
+bool QuestBook::emote_pleases(const QuestStep& step, int index, std::string_view emote) {
+    if (index < 0 || index >= int(step.emotes.size())) return false;
+    const auto& wanted = step.emotes[size_t(index)];
+    return std::any_of(wanted.begin(), wanted.end(), [&](const std::string& e) { return same_ci(e, emote); });
+}
+
+QuestEffects QuestBook::on_emote(std::vector<QuestProgress>& journal, std::string_view npc,
+                                 std::string_view emote) const {
+    QuestEffects effects;
+    for (QuestProgress& p : journal) {
+        const QuestDef* def = p.done ? nullptr : find(p.id);
+        if (def == nullptr || p.step >= int(def->steps.size())) continue;
+        const QuestStep& step = def->steps[size_t(p.step)];
+        if (step.kind != QuestStepKind::emote || !here(step)) continue;
+        for (int i = 0; i < int(step.spot_names.size()); ++i) {
+            if (!same_ci(step.spot_names[size_t(i)], npc) || object_used(p.count, i)) continue;
+            const std::string& text = step.text.empty() ? def->title : step.text;
+            if (!emote_pleases(step, i, emote)) {
+                effects.notes.push_back({def->id, std::format("{}: /{} doesn't do it for {}", text, emote, npc)});
+                break;
+            }
+            p.count |= int(1u << i);
+            effects.changed = true;
+            const int done = objects_used(p.count);
+            if (done >= step.count) {
+                advance(p, *def, effects);
+            } else {
+                effects.notes.push_back({def->id, std::format("{}: {} ({}/{})", text, npc, done, step.count)});
+            }
+            break;
+        }
     }
     tidy(journal, *this);
     return effects;

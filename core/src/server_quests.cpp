@@ -1009,6 +1009,9 @@ void GameServer::handle_quest_apply(Client& client, const std::string& quest_id,
         tags = kill_tags_of(target);
         if (tags->type_id.empty()) return;
         where = other->state.position;
+    } else if (other != nullptr && other->life == Life::alive && other->actor_kind == 1 && other->name == "Citizen") {
+        tags = KillTags{.type_id = quest_citizens};  // a town's wandering people (On = citizen)
+        where = other->state.position;
     } else {
         return;
     }
@@ -1024,8 +1027,15 @@ void GameServer::handle_quest_apply(Client& client, const std::string& quest_id,
     }
     // Whether it counts, first: a creature it defeats dies before the step
     // moves on (its kill can't count for the next step too).
+    // A townsperson who turns the player in (Caught): one in caught_chance,
+    // each the same for this player and quest (it can't be tried again).
+    bool caught = false;
+    if (tags && tags->type_id == quest_citizens && step.caught_chance > 0) {
+        const uint64_t roll = std::hash<std::string>{}(std::format("{}#{}#{}", quest_id, target, client.entity));
+        caught = double(roll % 10000) / 10000.0 < step.caught_chance;
+    }
     std::vector<QuestProgress> trial = client.quests;
-    if (!quest_book_->on_apply(trial, quest_id, person, tags ? &*tags : nullptr, where).changed) {
+    if (!quest_book_->on_apply(trial, quest_id, person, tags ? &*tags : nullptr, where, caught).changed) {
         notify(client.entity, "That's not what the " + item_name(step.target) + " is for");
         return;
     }
@@ -1039,7 +1049,7 @@ void GameServer::handle_quest_apply(Client& client, const std::string& quest_id,
             damage_npc(*other, other->health * 1000 + 1e6, DamageType::electro, client.entity);
         }
     }
-    apply_quests(client, quest_book_->on_apply(client.quests, quest_id, person, tags ? &*tags : nullptr, where));
+    apply_quests(client, quest_book_->on_apply(client.quests, quest_id, person, tags ? &*tags : nullptr, where, caught));
 }
 
 std::string GameServer::step_text(const QuestStep& step) const {
@@ -1056,7 +1066,11 @@ std::string GameServer::step_text(const QuestStep& step) const {
         return std::format("{} a {} battle{}", step.win ? "Win" : "Fight", step.target,
                            step.count > 1 ? std::format(" ({} times)", step.count) : "");
     case QuestStepKind::race: return "Run the race";
-    case QuestStepKind::apply: return "Use the " + item_name(step.target) + " on " + (step.npc.empty() ? step.on : step.npc);
+    case QuestStepKind::apply:
+        return "Use the " + item_name(step.target) + " on " +
+               (step.npc.empty() ? (step.on == quest_citizens ? std::string("townspeople") : step.on) : step.npc);
+    case QuestStepKind::emote: return "/" + step.emotes.front().front() + " at " + step.npc;
+    default: break;
     }
     return {};
 }
@@ -1201,6 +1215,26 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
             info.waypoint = *place;
         }
     }
+    if (step.kind == QuestStepKind::emote && progress) {
+        // Its people still to please: marked, the nearest the waypoint.
+        double best = 1e30;
+        for (int i = 0; i < int(step.spot_names.size()); ++i) {
+            if (QuestBook::object_used(progress->count, i)) continue;
+            info.targets.push_back(step.spot_names[size_t(i)]);
+            for (const net::QuestNpc& npc : quest_npcs_) {
+                if (npc.name != step.spot_names[size_t(i)]) continue;
+                const MoveState* state = state_of(npc.entity);
+                const Vec3 at = state ? state->position : npc.position;
+                const double d = flat_distance(at, client.state.position);
+                if (d < best) {
+                    best = d;
+                    info.has_waypoint = true;
+                    info.waypoint = at;
+                    info.step_npc = npc.name;
+                }
+            }
+        }
+    }
     if (step.kind == QuestStepKind::talk_to || step.kind == QuestStepKind::deliver ||
         step.kind == QuestStepKind::apply) {
         info.step_npc = step.npc;
@@ -1216,7 +1250,10 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
                                   ? (!step.drop_from.empty() ? step.drop_from : step.track)
                               : step.kind == QuestStepKind::use ? step.drop_from
                                                                 : std::string();
-    if (!prey.empty() && quest_book_ != nullptr && step.kind == QuestStepKind::use) {
+    if (step.kind == QuestStepKind::apply && step.on == quest_citizens) {
+        info.targets = {"Citizen"};  // a town's wandering people (the hub's crowd)
+        if (step.where) info.area_radius = float(step.radius);
+    } else if (!prey.empty() && quest_book_ != nullptr && step.kind == QuestStepKind::use) {
         info.targets = quest_book_->target_names(prey);  // (the waypoint stays the nearest object)
     } else if (!prey.empty() && quest_book_ != nullptr) {
         info.targets = quest_book_->target_names(prey);

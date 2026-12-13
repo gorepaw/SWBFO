@@ -774,10 +774,11 @@ void World::for_solids_along(Vec3 a, Vec3 b, Visit&& visit) const {
     }
 }
 
-std::optional<double> World::swim_floor_at(double x, double z) const {
+std::optional<double> World::swim_floor_at(double x, double z, double y) const {
     if (const std::optional<double> surface = terrain_.water_at(x, z)) {
         const double floor = *surface - swim_depth;
-        if (terrain_.height_at(x, z) < floor && !terrain_.cut_at(x, z)) {
+        const double bed = terrain_.height_at(x, z);
+        if (bed < floor && !terrain_.cut_at(x, z) && y >= bed - under_bed) {
             return floor;
         }
     }
@@ -795,8 +796,9 @@ World::Ground World::ground_at(double x, double z, double y, double step_up) con
         found = true;
     }
     // Deep water: its swim floor over the terrain. Under it, anyone floats
-    // up to it (from the bed, or falling in from a height).
-    const std::optional<double> swim = swim_floor_at(x, z);
+    // up to it (from the bed, or falling in from a height), but not from
+    // deep under the bed (a cave beneath the lake).
+    const std::optional<double> swim = swim_floor_at(x, z, reach);
     if (swim) {
         best = {*swim, {0, 1, 0}, false, true};
         found = true;

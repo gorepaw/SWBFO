@@ -2203,7 +2203,7 @@ func _with_swimming(state: Dictionary) -> Dictionary:
 	if _client == null or not _client.has_method("get_swim_floor"):
 		return state
 	var at: Vector3 = state.get("position", Vector3.ZERO)
-	var floor_y: float = _client.get_swim_floor(at.x, at.z)
+	var floor_y: float = _client.get_swim_floor(at.x, at.z, at.y)
 	if is_nan(floor_y) or at.y > floor_y + 0.15:
 		return state
 	var swimming := state.duplicate()

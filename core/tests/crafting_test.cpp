@@ -320,7 +320,9 @@ void test_families() {
             def.id != "wp_grenade_zicx" && !def.id.starts_with("supply_")) {
             CHECK(made(def.id));
         }
-        if (def.kind == ItemKind::clothing && def.faction == "neutral") CHECK(made(def.id));
+        if (def.kind == ItemKind::clothing && def.faction == "neutral" && def.id != "cloth_backpack_lok_revenant") {
+            CHECK(made(def.id));  // (but a collection's reward)
+        }
         if (def.kind == ItemKind::vehicle || (def.kind == ItemKind::deflector_shield && def.faction == "neutral")) {
             CHECK(made(def.id));
         }
@@ -499,7 +501,7 @@ void test_blueprints() {
         if (basics_in[group] != 1) std::printf("%s has %d basics\n", group, basics_in[group]);
         CHECK(basics_in[group] == 1);
     }
-    CHECK(species_clothing == 116);  // (4 starter pieces and 112 from blueprints)
+    CHECK(species_clothing == 120);  // (4 starter pieces and 116 from blueprints)
     // Every deed (the factories' since H7) and every piece of furniture but
     // Kashyyyk's rewards, the Legacy eggs, the themeparks' rewards (Hero of
     // Tatooine's Marks) and a vendor's other looks (an owner's choice at the

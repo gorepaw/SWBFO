@@ -3240,13 +3240,14 @@ double SwbfoClient::get_ground_height(double x, double z, double below) const {
     return ground > -1e8 ? ground : world()->terrain().height_at(x, z);
 }
 
-double SwbfoClient::get_swim_floor(double x, double z) const {
+double SwbfoClient::get_swim_floor(double x, double z, double y) const {
     // Deep water's swim floor (World::swim_floor_at): where a swimmer's feet
-    // are; NAN where there's none.
+    // are; NAN where there's none (or, with feet at y, they're deep under
+    // its bed: in a cave beneath it).
     if (!world()) {
         return std::numeric_limits<double>::quiet_NaN();
     }
-    const auto floor = world()->swim_floor_at(x, z);
+    const auto floor = world()->swim_floor_at(x, z, y);
     return floor ? *floor : std::numeric_limits<double>::quiet_NaN();
 }
 
@@ -3439,7 +3440,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_stats"), &SwbfoClient::get_stats);
     ClassDB::bind_method(D_METHOD("get_ground_height", "x", "z", "below"), &SwbfoClient::get_ground_height,
                          DEFVAL(1e9));
-    ClassDB::bind_method(D_METHOD("get_swim_floor", "x", "z"), &SwbfoClient::get_swim_floor);
+    ClassDB::bind_method(D_METHOD("get_swim_floor", "x", "z", "y"), &SwbfoClient::get_swim_floor,
+                         DEFVAL(std::numeric_limits<double>::infinity()));
     ClassDB::bind_method(D_METHOD("raycast", "from", "to"), &SwbfoClient::raycast);
     ClassDB::bind_method(D_METHOD("lift_at", "feet"), &SwbfoClient::lift_at);
 }
