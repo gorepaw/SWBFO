@@ -749,6 +749,163 @@ void test_forge() {
     std::filesystem::remove(db_path);
 }
 
+// docs/DUNGEONS.md, D2: a keypad door opens for its number (a wrong one is
+// only refused) or its keycard; a switch turns a zone's damage off for a
+// while, taking what it needs; a container gives each player its item once
+// a refill, and its loot table's roll through on_roll_loot.
+void test_keypads() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_keypad_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    MapGate door;
+    door.name = "Lab Door";
+    door.from = {10, 0, -3};
+    door.to = {10, 0, 3};
+    door.outside = {0, 0, 0};
+    door.has_panel = true;
+    door.panel = {7, nan, 4};
+    door.code = 51892;
+    door.key = "deed_civic_cityhall_tatooine";
+    door.reset = 60;
+    MapGate gas;  // a switch
+    gas.name = "Gas Valve";
+    gas.has_panel = true;
+    gas.panel = {-20, nan, 0};
+    gas.from = gas.to = gas.outside = {-20, 0, 0};
+    gas.height = 0;
+    gas.clears_zone = "the hall";
+    gas.clears_minutes = 1;
+    gas.clears_text = "You have shut off the gas leak";
+    MapGate crate;  // a container
+    crate.name = "Armoire";
+    crate.has_panel = true;
+    crate.panel = {0, nan, -20};
+    crate.from = crate.to = crate.outside = {0, 0, -20};
+    crate.height = 0;
+    crate.gives = "deed_civic_cityhall_tatooine";
+    crate.refill = 30;
+    MapGate loot = crate;
+    loot.name = "Crate";
+    loot.panel = {0, nan, 20};
+    loot.from = loot.to = loot.outside = {0, 0, 20};
+    loot.gives.clear();
+    loot.loot_table = "test_table";
+    CHECK(gas.panel_alone() && crate.panel_alone() && loot.panel_alone() && !door.panel_alone());
+    MapZone hall;
+    hall.name = "the hall";
+    hall.min_x = -30, hall.max_x = -10, hall.min_z = -10, hall.max_z = 10;
+    hall.damage = 0.1;
+    hall.damage_every = 1;
+    hall.damage_type = DamageType::electro;
+    {
+        SqliteCharacterStore store(db_path);
+        store.create("Tech", {0, 0, 0}, 0);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_gates({door, gas, crate, loot});
+        server.set_zones({hall});
+        int rolls = 0;
+        server.on_roll_loot = [&](const std::string& table, int) {
+            ++rolls;
+            RolledLoot out;
+            if (table == "test_table") out.credits = 77;
+            return out;
+        };
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Tech"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        const auto stand = [&](Vec3 at) {
+            MoveState moved = *server.state_of(client.entity_id());
+            moved.position = at;
+            server.set_state(client.entity_id(), moved);
+            run(0.3);
+        };
+        const auto notice = [&] { return client.player_status().notice; };
+        const auto count = [&](std::string_view id) {
+            return std::count_if(client.items().begin(), client.items().end(),
+                                 [&](const ItemInstance& i) { return i.def_id == id; });
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        const auto& gates = client.structures().gates;
+        CHECK(gates.size() == 4 && gates[0].keypad && gates[0].shut && !gates[1].keypad && !gates[1].shut &&
+              !gates[2].shut);
+
+        // The keypad: a wrong number, then no number and no keycard: shut.
+        stand({7, 0, 3});
+        client.use_quest_object("gate:0", 12345);
+        run(0.3);
+        CHECK(gates[0].shut && notice().find("not a valid code") != std::string::npos);
+        client.use_quest_object("gate:0", 0);
+        run(0.3);
+        CHECK(gates[0].shut && notice().find("Enter the door's code") != std::string::npos);
+        // The right one.
+        client.use_quest_object("gate:0", 51892);
+        run(0.5);
+        CHECK(!gates[0].shut && notice().find("opens") != std::string::npos);
+
+        // The armoire: its item once, then empty until it refills.
+        stand({0, 0, -19});
+        client.use_quest_object("gate:2", 0);
+        run(0.3);
+        CHECK(count("deed_civic_cityhall_tatooine") == 1 && notice().find("You find") != std::string::npos);
+        client.use_quest_object("gate:2", 0);
+        run(0.3);
+        CHECK(count("deed_civic_cityhall_tatooine") == 1 && notice().find("empty") != std::string::npos);
+        // ...which is the keycard after its run out: it opens with no number.
+        run(61);
+        stand({7, 0, 3});
+        CHECK(gates[0].shut);
+        client.use_quest_object("gate:0", 0);
+        run(0.5);
+        CHECK(!gates[0].shut && count("deed_civic_cityhall_tatooine") == 0);
+        // The crate's roll: credits.
+        const int64_t before = client.player_status().credits;
+        stand({0, 0, 19});
+        client.use_quest_object("gate:3", 0);
+        run(0.3);
+        CHECK(rolls == 1 && client.player_status().credits == before + 77);
+
+        // The hall hurts (electro), until its switch is thrown.
+        stand({-15, 0, 0});
+        const double hurt_from = client.health();
+        run(2.5);
+        const double hurt_to = client.health();
+        CHECK(hurt_to < hurt_from);
+        stand({-20, 0, 1});
+        client.use_quest_object("gate:1", 0);
+        run(0.3);
+        CHECK(notice().find("shut off the gas leak") != std::string::npos);
+        const double after = client.health();
+        run(3);
+        CHECK(client.health() >= after);
+        client.use_quest_object("gate:1", 0);
+        run(0.3);
+        CHECK(notice().find("already off") != std::string::npos);
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove(db_path);
+}
+
 int main() {
     test_lift();
     test_trivial_quests_grey();
@@ -758,5 +915,6 @@ int main() {
     test_rescue_beacon();
     test_gates();
     test_forge();
+    test_keypads();
     return swbfo::test::finish("services_test");
 }

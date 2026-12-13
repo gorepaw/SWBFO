@@ -26,6 +26,7 @@
 #include "swbfo/core/crafting.h"
 #include "swbfo/core/groups.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/loot.h"
 #include "swbfo/core/movement.h"
 #include "swbfo/core/npc_special.h"
 #include "swbfo/core/net/link.h"
@@ -179,10 +180,12 @@ struct MapZone {
     std::vector<Box> more;
     double min_y = -std::numeric_limits<double>::infinity();
     double max_y = std::numeric_limits<double>::infinity();
-    // Damage = <fraction of max health> <seconds>: hurt every so often, saying
-    // `damage_text`, while not immune (bio damage, from nobody).
+    // Damage = <fraction of max health> <seconds> [bio|electro|...]: hurt every
+    // so often, saying `damage_text`, while not immune (bio unless named; from
+    // nobody).
     double damage = 0;
     double damage_every = 10;
+    DamageType damage_type = DamageType::bio;
     std::string damage_text;
     // Worn items (ImmuneWorn = item id globs, in the loadout in use) that keep
     // its hazard and damage off: an Augmented Rebreather, a Mandalorian helmet.
@@ -244,6 +247,26 @@ struct MapGate {
         double eject_after = 10;
     };
     std::optional<Forge> forge;
+    // A keypad (docs/DUNGEONS.md, D2: the Bio-Lab's doors): Code = <number>.
+    // Its panel asks for the number (clients show a keypad); the right one
+    // opens it, as a Quest or Key would. A Key there is a keycard, tried
+    // when the keypad's Keycard button sends no number.
+    int code = 0;
+    // A switch ([switch], D2: a gas leak's or a power line's): a panel alone
+    // whose use turns a [zone] off (clears_zone, for clears_minutes; the
+    // hazard comes back after), giving up a Needs item if it names one (the
+    // poison stabilizer).
+    std::string clears_zone;
+    double clears_minutes = 0;
+    std::string clears_text;
+    // A container ([container], D2: the lab's tech armoires): a panel alone
+    // that gives what's in it (a roll of loot_table, by on_roll_loot, or
+    // the item `gives`) to each player once every `refill` seconds.
+    std::string loot_table;
+    std::string gives;
+    int loot_level = 0;
+    double refill = 600;
+    bool panel_alone() const { return forge || !clears_zone.empty() || !loot_table.empty() || !gives.empty(); }
 };
 
 struct PlayerResult {
@@ -777,6 +800,9 @@ public:
     // `target`. Their entities. on_retire_mark takes them back.
     std::function<std::vector<uint32_t>(const std::string& type, int count, Vec3 at, uint32_t target, bool on_spot)>
         on_spawn_ambush;
+    // Rolls a loot table (the hub's, LootTableSet::roll and settle_loot) for
+    // a container (MapGate::loot_table), as a foe of `level` would drop it.
+    std::function<RolledLoot(const std::string& table, int level)> on_roll_loot;
     // Decides who may join, given the team they ask for (-1: any;
     // natives_team: a native, a bot): their team (-1: the smaller one), or
     // nullopt to refuse. Unset: anyone, on the smaller team (natives on
@@ -1808,7 +1834,10 @@ private:
     // to a player; its panel used; its key carrier killed; open times run
     // out (each second); and everyone told of a change.
     bool gate_shut_to(size_t index, const std::string& name) const;
-    void use_gate_panel(Client& client, size_t index);
+    // `code`: the number a keypad's user entered (0: none, its Keycard button).
+    void use_gate_panel(Client& client, size_t index, int code = 0);
+    void use_switch(Client& client, size_t index);
+    void use_container(Client& client, size_t index);
     void gate_guard_killed(uint32_t npc_entity, uint32_t killer_entity);
     void tick_gates();
     void gates_changed();

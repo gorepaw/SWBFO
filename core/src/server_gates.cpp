@@ -101,7 +101,7 @@ void GameServer::tick_gates() {
     }
 }
 
-void GameServer::use_gate_panel(Client& client, size_t index) {
+void GameServer::use_gate_panel(Client& client, size_t index, int code) {
     if (index >= gates_.size() || client.life != Life::alive) return;
     const MapGate& gate = gates_[index];
     GateState& state = gate_states_[index];
@@ -141,6 +141,14 @@ void GameServer::use_gate_panel(Client& client, size_t index) {
         use_forge(client, index, party);
         return;
     }
+    if (!gate.clears_zone.empty()) {
+        use_switch(client, index);
+        return;
+    }
+    if (!gate.loot_table.empty() || !gate.gives.empty()) {
+        use_container(client, index);
+        return;
+    }
     for (const std::string& item : gate.needs) {
         if (held_count(client, item) <= 0) {
             notify(client.entity, "Access denied: it needs the " + item_name(item));
@@ -150,7 +158,16 @@ void GameServer::use_gate_panel(Client& client, size_t index) {
     const std::vector<std::string> keys = comma_list(gate.key);
     const std::string first_key = keys.empty() ? std::string() : keys.front();
     bool access = false;
-    if (!gate.quest.empty()) {
+    // A keypad: the right number opens it; a wrong one is only refused. No
+    // number (its Keycard button) tries the rest: a quest, a keycard.
+    if (gate.code > 0 && code > 0) {
+        if (code != gate.code) {
+            notify(client.entity, "The number that you entered is not a valid code for this door");
+            return;
+        }
+        access = true;
+    }
+    if (!access && !gate.quest.empty()) {
         for (const Client* c : party) {
             access = access || std::any_of(c->quests.begin(), c->quests.end(), [&](const QuestProgress& p) {
                 return p.done && ("," + gate.quest + ",").find("," + p.id + ",") != std::string::npos;
@@ -169,6 +186,10 @@ void GameServer::use_gate_panel(Client& client, size_t index) {
             notify(c->entity, std::format("The {} opens ({} min)", gate.name, minutes));
         }
         gates_changed();
+        return;
+    }
+    if (gate.code > 0 && gate.guards.empty() && gate.key_holder.empty()) {
+        notify(client.entity, keys.empty() ? "Enter the door's code" : "Enter the door's code, or use a keycard");
         return;
     }
     if ((gate.guards.empty() && gate.key_holder.empty()) || !on_spawn_ambush) {
@@ -212,6 +233,79 @@ void GameServer::gate_guard_killed(uint32_t npc_entity, uint32_t killer_entity) 
         give_item(*killer, key);
         notify(killer->entity, "You take the " + item_name(key));
     }
+}
+
+// A switch (D2): turns its zone off for a while (the gas leak shut off, the
+// power cut), taking a Needs item if it names one.
+void GameServer::use_switch(Client& client, size_t index) {
+    const MapGate& gate = gates_[index];
+    if (zone_clear_until_.contains(gate.clears_zone) && zone_clear_until_[gate.clears_zone] > now_) {
+        notify(client.entity, gate.clears_text.empty() ? "It's already off" : "It's already off: " + gate.clears_text);
+        return;
+    }
+    for (const std::string& item : gate.needs) {
+        if (held_count(client, item) <= 0) {
+            notify(client.entity, "It needs the " + item_name(item));
+            return;
+        }
+    }
+    for (const std::string& item : gate.needs) take_items(client, item, 1);
+    zone_clear_until_[gate.clears_zone] = now_ + gate.clears_minutes * 60;
+    const std::string said =
+        std::format("{} ({} min)", gate.clears_text.empty() ? "You switch it off" : gate.clears_text,
+                    int(std::lround(gate.clears_minutes)));
+    notify(client.entity, said);
+    for (Client& c : clients_) {
+        if (&c == &client || c.life != Life::alive) continue;
+        const MapZone* zone = zone_at(c.state.position);
+        if (zone != nullptr && zone->name == gate.clears_zone) notify(c.entity, said);
+    }
+}
+
+// A container (D2): what's in it, for each player once a Refill.
+void GameServer::use_container(Client& client, size_t index) {
+    const MapGate& gate = gates_[index];
+    GateState& state = gate_states_[index];
+    const auto it = state.open_until.find(client.name);
+    if (it != state.open_until.end() && it->second > now_) {
+        notify(client.entity, std::format("The {} is empty ({} min to refill)", gate.name,
+                                          int(std::ceil((it->second - now_) / 60))));
+        return;
+    }
+    state.open_until[client.name] = now_ + gate.refill;
+    std::vector<std::pair<std::string, ItemGrade>> found;
+    int64_t credits = 0;
+    if (!gate.gives.empty()) {
+        found.emplace_back(gate.gives, ItemGrade::standard);
+    } else if (on_roll_loot) {
+        const RolledLoot rolled = on_roll_loot(gate.loot_table, gate.loot_level);
+        credits = rolled.credits;
+        for (const RolledLootItem& item : rolled.items) {
+            if (store_ != nullptr && client.character != 0) {
+                store_->grant_item({0, client.character, item.def_id, item.grade, "", "{}", 1, item.mark});
+            } else {
+                uint64_t next_id = 1;
+                for (const ItemInstance& have : client.items) next_id = std::max(next_id, have.id + 1);
+                client.items.push_back({next_id, 0, item.def_id, item.grade, "", "{}", 1, item.mark});
+            }
+            found.emplace_back(item.def_id, item.grade);
+        }
+        if (store_ != nullptr && client.character != 0 && !rolled.items.empty()) {
+            client.items = store_->list_items(client.character);
+        }
+        ++client.inventory_rev;
+        client.last_sync_tick = 0;
+    }
+    if (!gate.gives.empty()) give_item(client, gate.gives);
+    if (credits > 0) award_credits(client.entity, credits);
+    if (found.empty() && credits <= 0) {
+        notify(client.entity, "You search the " + gate.name + " but find nothing of value");
+        return;
+    }
+    std::string list;
+    for (const auto& [id, grade] : found) list += (list.empty() ? "" : ", ") + item_name(id);
+    if (credits > 0) list += std::format("{}{} Cr", list.empty() ? "" : ", ", credits);
+    notify(client.entity, "You find " + list);
 }
 
 // A forge (E7): one of each Inputs item and a Recipe's first item, held,

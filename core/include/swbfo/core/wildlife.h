@@ -75,6 +75,9 @@ struct LairSpawn {
     double radius = 25;
     int count = 4;
     std::optional<double> height;  // Height (game y): on the floor at or below it (a cave's), not the terrain
+    // Den = no: no den to destroy, its creatures always come back (a
+    // dungeon's: the Bio-Lab's escaped creatures, docs/DUNGEONS.md, D2).
+    bool den = true;
 };
 
 struct BanditArchetype {

@@ -2058,7 +2058,7 @@ struct Encoder {
             out.put(uint8_t(g.has_panel));
             put_vec3(out, g.panel);
             out.put_string(g.panel_look);
-            out.put(uint8_t(g.shut));
+            out.put(uint8_t(uint8_t(g.shut) | (g.keypad ? 2 : 0)));
         }
     }
     void operator()(const StructureAck& m) {
@@ -3551,7 +3551,9 @@ Message decode(std::span<const uint8_t> packet) {
             g.has_panel = in.get<uint8_t>() != 0;
             g.panel = get_vec3(in);
             g.panel_look = in.get_string();
-            g.shut = in.get<uint8_t>() != 0;
+            const uint8_t flags = in.get<uint8_t>();
+            g.shut = (flags & 1) != 0;
+            g.keypad = (flags & 2) != 0;
             m.gates.push_back(std::move(g));
         }
         message = std::move(m);

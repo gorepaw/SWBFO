@@ -421,6 +421,7 @@ std::optional<BuildingPatch> patch_starport(TreLibrary& library, const PortalLay
     }
 
     BuildingPatch patch;
+    patch.has_outside = true;
     patch.outside = load_static_appearance(library, layout.cells[0].appearance);
     patch.outside_floor = parse_floor(library.read(layout.cells[0].floor));
     // The halls' rig (their parallel and ambient lights), lamps of its own.
@@ -523,12 +524,51 @@ std::optional<BuildingPatch> patch_starport(TreLibrary& library, const PortalLay
     return patch;
 }
 
+// The Geonosian Bio-Lab (docs/DUNGEONS.md, D2). A sill crosses the way into
+// its end cave (largeendcave, the Acklay's), flat on top 0.77 m over the
+// floor, and its corridor side rises at 55.7 degrees, past the 55 we walk up
+// (Galaxies' movement followed a floor at any slope): nobody got in. Its top
+// comes down 0.25 m, which makes that side 45 degrees. Its drawn sill stays.
+std::optional<BuildingPatch> patch_bio_lab(TreLibrary& library, const PortalLayout& layout, std::ostream& log) {
+    for (size_t c = 0; c < layout.cells.size(); ++c) {
+        if (layout.cells[c].name != "largeendcave" || layout.cells[c].floor.empty()) {
+            continue;
+        }
+        FloorMesh floor = parse_floor(library.read(layout.cells[c].floor));
+        constexpr float top = -33.376f;     // its top's height, building space
+        constexpr float lowered = 0.25f;    // m
+        constexpr float at_x = 62.44f, at_z = -329.4f;  // its middle
+        int moved = 0;
+        for (Vec3& v : floor.vertices) {
+            if (std::abs(v.y - top) < 0.01f && std::hypot(v.x - at_x, v.z - at_z) < 2.0f) {
+                v.y -= lowered;
+                ++moved;
+            }
+        }
+        if (moved != 8) {
+            log << std::format("  bio-lab patch: largeendcave's sill has {} corners where 8 were expected; left as "
+                               "Galaxies made it\n",
+                               moved);
+            return std::nullopt;
+        }
+        log << std::format("  bio-lab patch: largeendcave's sill lowered {:.2f} m\n", lowered);
+        BuildingPatch patch;
+        patch.floors.emplace(c, std::move(floor));
+        return patch;
+    }
+    log << "  bio-lab patch: no largeendcave floor; left as Galaxies made it\n";
+    return std::nullopt;
+}
+
 } // namespace
 
 std::optional<BuildingPatch> patch_building(TreLibrary& library, const std::string& pob_path,
                                             const PortalLayout& layout, std::ostream& log) {
     if (std::filesystem::path(pob_path).filename() == "mun_tato_starport_s01_u01.pob") {
         return patch_starport(library, layout, log);
+    }
+    if (std::filesystem::path(pob_path).filename() == "poi_all_bunker_mad_bio_s01.pob") {
+        return patch_bio_lab(library, layout, log);
     }
     return std::nullopt;
 }

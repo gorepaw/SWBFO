@@ -828,7 +828,7 @@ void GameServer::update_zones(double dt) {
             if (client.zone_damage_clock >= zone->damage_every) {
                 client.zone_damage_clock = 0;
                 if (!zone->damage_text.empty()) notify(client.entity, zone->damage_text);
-                damage(client, zone->damage * client.stats.max_health, DamageType::bio, 0);
+                damage(client, zone->damage * client.stats.max_health, zone->damage_type, 0);
                 if (client.life != Life::alive) continue;
             }
         }

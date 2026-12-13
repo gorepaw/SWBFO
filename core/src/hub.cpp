@@ -488,7 +488,13 @@ HubConfig load_hub(const std::filesystem::path& path) {
                 if (!(in >> zone.damage >> zone.damage_every) || zone.damage <= 0 || zone.damage > 1 ||
                     zone.damage_every < 1) {
                     throw std::runtime_error(where + ": [zone] " + zone.name +
-                                             ": Damage = <fraction of max health, 0-1> <seconds, at least 1>");
+                                             ": Damage = <fraction of max health, 0-1> <seconds, at least 1> [type]");
+                }
+                std::string type;
+                if (in >> type) {
+                    const auto named = damage_type_from_name(type);
+                    if (!named) throw std::runtime_error(where + ": [zone] " + zone.name + ": no damage type " + type);
+                    zone.damage_type = *named;
                 }
             }
             zone.damage_text = s.get("DamageText").value_or("");
@@ -556,6 +562,8 @@ HubConfig load_hub(const std::filesystem::path& path) {
             gate.key = s.get("Key").value_or("");  // (a comma list: any of them)
             std::erase_if(gate.key, [](char c) { return c == ' ' || c == '\t'; });
             gate.keep_key = same_name(s.get("KeepKey").value_or("no"), "yes");
+            gate.code = int(s.number("Code", 0));
+            if (gate.code < 0) throw std::runtime_error(where + ": [gate] " + gate.name + ": Code is a positive number");
             for (const auto& [key, value] : s.values) {
                 if (!same_name(key, "Guard")) continue;
                 std::istringstream in(value);
@@ -610,6 +618,49 @@ HubConfig load_hub(const std::filesystem::path& path) {
             forge.eject_after = std::max(0.0, s.number("EjectAfter", forge.eject_after));
             gate.forge = std::move(forge);
             gate.reach = std::max(2.0, s.number("Reach", 40.0));
+            hub.gates.push_back(std::move(gate));
+        } else if (s.name == "switch" || s.name == "container") {
+            // A switch or a container (D2): a panel alone, kept in hub.gates
+            // as a forge is.
+            const bool is_switch = s.name == "switch";
+            MapGate gate;
+            gate.name = s.get("Name").value_or(is_switch ? "Switch" : "Container");
+            std::istringstream panel(s.get("Panel").value_or(s.get("Position").value_or("")));
+            double x = 0, z = 0, y = std::numeric_limits<double>::quiet_NaN();
+            if (!(panel >> x >> z)) {
+                throw std::runtime_error(where + ": [" + s.name + "] " + gate.name + " needs Panel = x z [y] (Galaxies)");
+            }
+            panel >> y;
+            gate.has_panel = true;
+            gate.panel = {-x, y, z};
+            gate.from = gate.to = gate.outside = {-x, std::isnan(y) ? 0.0 : y, z};
+            gate.height = 0;
+            gate.panel_look = s.get("PanelLook").value_or(s.get("Look").value_or(gate.panel_look));
+            {
+                std::string item;
+                std::istringstream list(s.get("Needs").value_or(""));
+                while (std::getline(list, item, ',')) {
+                    std::erase_if(item, [](char c) { return c == ' ' || c == '\t'; });
+                    if (!item.empty()) gate.needs.push_back(item);
+                }
+            }
+            if (is_switch) {
+                std::istringstream clears(s.get("Clears").value_or(""));
+                if (!(clears >> gate.clears_minutes) || gate.clears_minutes <= 0 ||
+                    !std::getline(clears >> std::ws, gate.clears_zone) || gate.clears_zone.empty()) {
+                    throw std::runtime_error(where + ": [switch] " + gate.name + " needs Clears = <minutes> <zone name>");
+                }
+                gate.clears_text = s.get("Text").value_or("");
+            } else {
+                gate.loot_table = s.get("Loot").value_or("");
+                gate.gives = s.get("Item").value_or("");
+                if (gate.loot_table.empty() == gate.gives.empty()) {
+                    throw std::runtime_error(where + ": [container] " + gate.name + " needs Loot = <table> or Item = <item>");
+                }
+                gate.loot_level = std::clamp(int(s.number("Level", 0)), 0, 100);
+                gate.refill = std::max(10.0, s.number("Refill", gate.refill));
+            }
+            gate.reach = 0;
             hub.gates.push_back(std::move(gate));
         }
     }
@@ -1217,6 +1268,12 @@ void Hub::add_people() {
             return population_->spawn_ambush(type, count, at, target, on_spot);
         };
     }
+    // A dungeon's container (D2): a roll of its loot table, as a kill's.
+    server_.on_roll_loot = [this](const std::string& table, int level) {
+        RolledLoot rolled = config_.loot_tables.roll(table, loot_rng_, level);
+        if (const ItemCatalog* catalog = server_.catalog()) settle_loot(*catalog, rolled);
+        return rolled;
+    };
 }
 
 // Somewhere in the crowd's area to walk to: on the ground, and on its
@@ -1340,6 +1397,7 @@ Hub::~Hub() {
     server_.on_retire_mark = nullptr;
     server_.on_spawn_quarry = nullptr;
     server_.on_spawn_ambush = nullptr;
+    server_.on_roll_loot = nullptr;
     for (auto& battle : battles_) {
         battle->stop_bots();
         battle->bots->disconnect();

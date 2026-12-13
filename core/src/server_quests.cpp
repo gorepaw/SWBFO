@@ -823,7 +823,9 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
     if (request.action == net::QuestRequest::use && request.quest_id.starts_with("gate:")) {
         if (client.life != Life::alive || conquest_) return;
         try {
-            use_gate_panel(client, size_t(std::stoul(request.quest_id.substr(5))));
+            // (A keypad's number comes as the target.)
+            use_gate_panel(client, size_t(std::stoul(request.quest_id.substr(5))),
+                           int(std::min<uint32_t>(request.target, 99999999)));
         } catch (const std::exception&) {
         }
         return;

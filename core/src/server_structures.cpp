@@ -113,7 +113,7 @@ void GameServer::refresh_locks(Client& client) const {
         if (locked_to(s, client.name)) client.locked_structures.push_back(s.id);
     }
     for (size_t i = 0; i < gates_.size(); ++i) {
-        if (gate_shut_to(i, client.name)) client.locked_structures.push_back(gate_id(i));
+        if (!gates_[i].panel_alone() && gate_shut_to(i, client.name)) client.locked_structures.push_back(gate_id(i));
     }
 }
 
@@ -927,7 +927,7 @@ void GameServer::send_structure_sync(Client& client) {
     for (size_t i = 0; i < gates_.size() && i < net::max_gates_synced; ++i) {
         const MapGate& g = gates_[i];
         sync.gates.push_back({g.name, g.from, g.to, float(g.height), g.outside, g.has_panel, g.panel, g.panel_look,
-                              !g.forge && gate_shut_to(i, client.name)});
+                              !g.panel_alone() && gate_shut_to(i, client.name), g.code > 0});
     }
     link_.send(client.endpoint, net::encode(sync));
     client.structures_sync_tick = tick_;

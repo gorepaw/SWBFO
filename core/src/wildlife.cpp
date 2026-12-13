@@ -141,6 +141,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             if (s.get("Height")) {
                 l.height = s.number("Height", 0);
             }
+            l.den = !same_ci(s.get("Den").value_or("yes"), "no");
             out.lairs.push_back(std::move(l));
         } else if (s.name == "bandit_type") {
             BanditArchetype b;
@@ -424,7 +425,7 @@ void WorldPopulation::spawn_all() {
         const uint16_t look = lit != look_indices_.end() ? lit->second : 0;
 
         // Its den, in its middle: still, harmless, there to be destroyed.
-        {
+        if (lair.den) {
             const auto den_look = look_indices_.find(arch->lair_template);
             GameServer::NpcCombatSpec den;
             den.actor_kind = 5;

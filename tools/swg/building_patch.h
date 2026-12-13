@@ -2,6 +2,7 @@
 
 #include <array>
 #include <iosfwd>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,7 +19,8 @@ namespace swbfo::swg {
 // places its doors), in SWG building space. So far Tatooine's starport: the
 // two gates painted on its back wall, under its rear towers, open, and a
 // tunnel from each runs through the tower to the courtyard, the ships' pad,
-// which Galaxies let you reach only through the terminal halls.
+// which Galaxies let you reach only through the terminal halls; and the
+// Geonosian Bio-Lab's end cave, whose sill we couldn't walk over.
 struct BuildingPatch {
     // A cell added after Galaxies' own: drawn, walked, lit by its lights.
     struct Cell {
@@ -38,8 +40,13 @@ struct BuildingPatch {
         float open_time = 1, close_time = 1, radius = 3;
     };
 
+    // Whether `outside` and `outside_floor` stand for cell 0's own (else
+    // Galaxies' outside is kept).
+    bool has_outside = false;
     StaticMesh outside;       // cell 0's drawn mesh, with the openings cut through it
     FloorMesh outside_floor;  // cell 0's floor, crossable where it meets the new cells
+    // Floors of Galaxies' own cells changed, by cell index (not the outside's).
+    std::map<size_t, FloorMesh> floors;
     std::vector<Cell> cells;
     std::vector<Door> doors;
 };

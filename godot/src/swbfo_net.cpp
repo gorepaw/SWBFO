@@ -954,6 +954,7 @@ godot::Array SwbfoClient::get_gate_panels() const {
         panel["has_height"] = has_height;
         panel["reach"] = 4.0;
         panel["shut"] = g.shut;
+        panel["keypad"] = g.keypad;  // (D2: the client asks for its number)
         out.push_back(panel);
     }
     return out;

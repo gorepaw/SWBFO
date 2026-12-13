@@ -192,10 +192,12 @@ void export_building(TreLibrary& library, const std::string& pob_path, const std
     };
     for (size_t c = 0; c < layout.cells.size(); ++c) {
         const PortalLayout::Cell& cell = layout.cells[c];
-        const bool patched = c == 0 && patch.has_value();
+        const bool patched = c == 0 && patch.has_value() && patch->has_outside;
         std::optional<FloorMesh> floor;
         if (patched) {
             floor = patch->outside_floor;
+        } else if (patch && patch->floors.contains(c)) {
+            floor = patch->floors.at(c);
         } else if (!cell.floor.empty()) {
             floor = parse_floor(library.read(cell.floor));
         }

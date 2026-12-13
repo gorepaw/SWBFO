@@ -501,6 +501,20 @@ std::vector<std::string> quest_looks(const CityExport& city, const char* key) {
     std::vector<std::string> out;
     if (city.hub.empty()) return out;
     const core::Ini hub = core::Ini::load(city.hub);
+    // A dungeon's panels in the hub file itself (docs/DUNGEONS.md, E4 and
+    // D2): a [gate]'s, [forge]'s or [switch]'s PanelLook, a [container]'s
+    // Look (or the gate's default terminal), placed by the client as a
+    // quest object's look is.
+    if (std::string_view(key) == "Template") {
+        for (const core::Ini::Section& section : hub.sections()) {
+            const bool panel = section.name == "gate" || section.name == "forge" || section.name == "switch";
+            if (!panel && section.name != "container") continue;
+            if (section.name == "gate" && !section.get("Panel")) continue;
+            std::string look = section.get("PanelLook").value_or(section.get("Look").value_or(
+                section.name == "container" ? "" : "object/static/structure/general/shared_data_terminal_wall_s1.iff"));
+            if (!look.empty() && std::find(out.begin(), out.end(), look) == out.end()) out.push_back(look);
+        }
+    }
     const core::Ini::Section* main_sec = hub.section("hub");
     if (main_sec == nullptr) return out;
     std::vector<std::filesystem::path> files;
@@ -685,8 +699,10 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                             model.collision.walls.clear();
                         }
                         std::optional<FloorMesh> patched_floor;
-                        if (c == 0 && patch) {
+                        if (c == 0 && patch && patch->has_outside) {
                             patched_floor = patch->outside_floor;
+                        } else if (patch && patch->floors.contains(c)) {
+                            patched_floor = patch->floors.at(c);
                         } else if (!cell_layout.floor.empty()) {
                             patched_floor = parse_floor(library.read(cell_layout.floor));
                         }
@@ -708,7 +724,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                 }
                             }
                         }
-                        add_drawn_floors(c == 0 && patch ? patch->outside
+                        add_drawn_floors(c == 0 && patch && patch->has_outside ? patch->outside
                                                          : load_static_appearance(library, cell_layout.appearance),
                                          c > 0 ? model.drawn_rooms : model.drawn_outside);
                         // A doorway's door, named on either side: once.

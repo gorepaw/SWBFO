@@ -22,6 +22,7 @@ const WorkbenchScreen = preload("res://ui/workbench_screen.gd")
 const WorldMapScreen = preload("res://ui/world_map_screen.gd")
 const TrainerScreen = preload("res://ui/trainer_screen.gd")
 const BankScreen = preload("res://ui/bank_screen.gd")
+const KeypadScreen = preload("res://ui/keypad_screen.gd")
 const InfoTerminalScreen = preload("res://ui/info_terminal_screen.gd")
 const SlotMachineScreen = preload("res://ui/slot_machine_screen.gd")
 const RouletteScreen = preload("res://ui/roulette_screen.gd")
@@ -123,6 +124,8 @@ var _workbench_screen: WorkbenchScreen
 var _map_screen: WorldMapScreen
 var _trainer_screen: TrainerScreen
 var _bank_screen: BankScreen
+var _keypad_screen: KeypadScreen  # a dungeon door's keypad (docs/DUNGEONS.md, D2)
+var _keypad_client: Object  # ...and the client it sends the number through
 var _info_screen: InfoTerminalScreen
 var _slot_screen: SlotMachineScreen  # the Lugjack (a "Slot Machine" gambling service)
 var _roulette_screen: RouletteScreen  # the Jubilee Wheel (a "Roulette Wheel" gambling service)
@@ -348,6 +351,13 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 		service_requested.emit(action, id, amount, item_id))
 	_bank_screen.closed.connect(close_all_screens)
 	layer.add_child(_bank_screen)
+	_keypad_screen = KeypadScreen.new(art)
+	_keypad_screen.visible = false
+	_keypad_screen.entered.connect(func(quest_id: String, code: int) -> void:
+		if _keypad_client != null:
+			_keypad_client.use_quest_object(quest_id, code))
+	_keypad_screen.closed.connect(close_all_screens)
+	layer.add_child(_keypad_screen)
 
 	_info_screen = InfoTerminalScreen.new(art)
 	_info_screen.visible = false
@@ -514,6 +524,7 @@ func is_any_screen_open() -> bool:
 			or (_workbench_screen != null and _workbench_screen.visible) \
 			or (_trainer_screen != null and _trainer_screen.visible) \
 			or (_bank_screen != null and _bank_screen.visible) \
+			or (_keypad_screen != null and _keypad_screen.visible) \
 			or (_info_screen != null and _info_screen.visible) \
 			or (_slot_screen != null and _slot_screen.visible) \
 			or (_roulette_screen != null and _roulette_screen.visible) \
@@ -564,6 +575,12 @@ static func _interact_cue(picks: Dictionary, aimed: String, opened: bool) -> Str
 func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 	var quest_object: Dictionary = picks["quest_object"] if aimed == "quest_object" else {}
 	if not quest_object.is_empty():
+		# A keypad's door asks for its number first (docs/DUNGEONS.md, D2).
+		if bool(quest_object.get("keypad", false)) and _keypad_screen != null:
+			_keypad_client = client
+			_hide_all_screens()
+			_keypad_screen.open_keypad(str(quest_object["quest_id"]), str(quest_object.get("name", "Keypad")))
+			return true
 		client.use_quest_object(str(quest_object["quest_id"]), int(quest_object["index"]))
 		return false  # what it did comes back as a notice
 	# A quest's item, used on the one it's for (the override chip on the
@@ -1090,6 +1107,8 @@ func _hide_all_screens() -> bool:
 		_trainer_screen.visible = false
 	if _bank_screen != null:
 		_bank_screen.visible = false
+	if _keypad_screen != null:
+		_keypad_screen.visible = false
 	if _info_screen != null:
 		_info_screen.visible = false
 	if _slot_screen != null:
