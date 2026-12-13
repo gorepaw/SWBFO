@@ -805,6 +805,40 @@ std::filesystem::path repo_root() {
     return p;
 }
 
+// A battlefield's own [vehicle_spawn]s (its Vehicles file), beside its map's:
+// Geonosis' gunships and starfighters, each at its side's post, its side's.
+void test_battlefield_vehicle_spawns() {
+    const auto root = repo_root();
+    if (!std::filesystem::exists(root / "game" / "imported_assets" / "vehicles" / "rep_fly_gunship")) {
+        std::printf("battlefield vehicle spawns: skipped (no exported vehicles)\n");
+        return;
+    }
+    const Battlefield field = load_battlefield(root / "game" / "battlefields" / "geonosis.ini");
+    const auto count = [&](const char* name, int team, bool own_side_only = true) {
+        int n = 0;
+        for (const VehicleSpawn& spawn : field.vehicle_spawns) {
+            const int v = spawn.vehicle[size_t(team)];
+            if (v >= 0 && field.vehicles[size_t(v)].name == name) {
+                ++n;
+                if (own_side_only) CHECK(spawn.post >= 0 && spawn.vehicle[size_t(1 - team)] < 0);  // its side's only
+            }
+        }
+        return n;
+    };
+    size_t republic = 0;
+    while (republic < field.teams.size() && field.teams[republic].name != "Republic") ++republic;
+    CHECK(republic < 2);
+    if (republic >= 2) return;
+    const int rep = int(republic), cis = 1 - rep;
+    CHECK(count("rep_fly_gunship", rep) == 2);
+    CHECK(count("rep_fly_anakinstarfighter_sc", rep) == 1);
+    CHECK(count("cis_fly_droidfighter_sc", cis) == 2);
+    CHECK(count("cis_fly_tridroidfighter", cis) == 1);
+    CHECK(count("rep_walk_atte", rep, false) >= 1);  // the map's own still there (whoever holds its post)
+    std::printf("battlefield vehicle spawns: %zu spawns, %zu classes\n", field.vehicle_spawns.size(),
+                field.vehicles.size());
+}
+
 // In the world: Galaxies' personal vehicles. Using the item calls the
 // vehicle beside its owner; only they ride it; it goes as fast as its class
 // says; using the item again puts it away.
@@ -1017,5 +1051,6 @@ int main() {
     test_flyer();
     test_tow_cable();
     test_world_vehicles();
+    test_battlefield_vehicle_spawns();
     return swbfo::test::finish("vehicle_test");
 }

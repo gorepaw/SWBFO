@@ -907,6 +907,19 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         throw std::runtime_error(where + ": a Mode needs the battlefield's Map");
     }
     read_posts(field, ini, where);
+    // Vehicle spawns of the battlefield's own, beside its map's
+    // ([vehicle_spawn] as in a map file, read from its Vehicles): what
+    // Battlefront's mission never spawned there (Geonosis' gunships and
+    // starfighters). The map's own layer only: another mode's posts differ.
+    if (const auto vehicles = main->get("Vehicles"); vehicles && !mode_map) {
+        size_t attacker = 0;
+        if (const auto name = main->get("Attacker")) {
+            for (size_t t = 0; t < field.teams.size(); ++t) {
+                if (iequals(field.teams[t].name, *name)) attacker = t;
+            }
+        }
+        read_vehicle_spawns(field, ini, path.parent_path() / *vehicles, where, attacker, false);
+    }
     // What players see the posts called: PostName = x z <name>, by where a
     // post stands (Battlefront's ids repeat within a mode, and mean other
     // posts in another mode). Lines for another mode's posts match none.

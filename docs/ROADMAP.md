@@ -391,7 +391,7 @@ Deliver the full persistent MMO sandbox layered onto working battles and towns: 
 
 ### Stage 6: Vehicles (Done, except creature mounts; tow cable done in Stage 11)
 
-- [x] **In matches:** Hover vehicles & walkers (`core::simulate_vehicle`), gunner seats & turning turrets (`MoveState::roll_yaw`), walker leg animation & stomp sounds, damage effects & `EngineSound`, `[vehicle_spawn]`s, manned `[turret]`s, bot vehicle driving & gunning, flyers (Hoth snowspeeders). *(Snowspeeder rear-gunner tow cable moved to Stage 11.)*
+- [x] **In matches:** Hover vehicles & walkers (`core::simulate_vehicle`), gunner seats & turning turrets (`MoveState::roll_yaw`), walker leg animation & stomp sounds, damage effects & `EngineSound`, `[vehicle_spawn]`s, manned `[turret]`s, bot vehicle driving & gunning, flyers (Hoth snowspeeders; Geonosis' LAAT gunships, Jedi interceptor, vulture and tri-fighter droids, from the battlefield's own `[vehicle_spawn]`s: Battlefront's Geonosis had only scenery flyers. Players fly them; bots don't fly on the ground). *(Snowspeeder rear-gunner tow cable moved to Stage 11.)*
 - [x] **In the world:** Galaxies personal vehicles (`swgtool export-vehicles`), Garage vendor, summon/put away in world. *(Creature mounts moved to Stage 12; speeder equipment slot + keybind moved to Stage 9.)*
 
 ### Stage 7: Professions (Framework + Wave 7A Done; Waves 7B & 7C in Stage 12)
