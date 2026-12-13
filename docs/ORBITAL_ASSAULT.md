@@ -1,6 +1,6 @@
 # Orbital Assault: Ground and Space in One Battle
 
-**Status: designed (2026-12-12, decisions settled 2026-12-13); the War Terminal merge is done, the mode itself isn't started. See [Phases](#phases).** Orbital Assault is a battle mode of our own, fought on Battlefront II's three large ground maps (Endor, Hoth, Yavin 4). Each side's capital ship hangs in the sky above the battlefield. Soldiers fight for the command posts on the ground. Pilots launch from their capital ship's hangar, or from landing pads on the ground where they fit, to fight the starfighters, strafe the ground and knock out the enemy capital ship's systems. Builds on [Ships](SHIPS.md) (loadouts, chassis, summon pads), the space battles and modes of Stage 11 ([Roadmap](ROADMAP.md)), and the ground flyers bots already fly (Geonosis).
+**Status: being built (2026-12-13): O0 (War Terminals) and O1 (measurements) done, O2 (core) next. See [Phases](#phases).** Orbital Assault is a battle mode of our own, fought on Battlefront II's three large ground maps (Endor, Hoth, Yavin 4). Each side's capital ship hangs in the sky above the battlefield. Soldiers fight for the command posts on the ground. Pilots launch from their capital ship's hangar, or from landing pads on the ground where they fit, to fight the starfighters, strafe the ground and knock out the enemy capital ship's systems. Builds on [Ships](SHIPS.md) (loadouts, chassis, summon pads), the space battles and modes of Stage 11 ([Roadmap](ROADMAP.md)), and the ground flyers bots already fly (Geonosis).
 
 Anything marked **proposal** is a number or rule of ours: a starting value, to be tuned in play and with `swbfo_balance`.
 
@@ -56,16 +56,28 @@ Battlefront II's ground maps by their playable size (each map's minimap extent):
 
 ## Part 2: The capital ships
 
-- **Lifted out of their space maps.** A capital ship is its space map's objects, collision, turrets, systems (with their `ShieldPool`, shield and destroy links), hangar post, `[vehicle_spawn]`s and landing regions, inside a box around the ship. An export step copies them out once per ship (`bf2tool`), and the battlefield file places each with a transform:
+- **Lifted out of their space maps.** A capital ship is its space map's objects, collision, turrets, systems (with their `ShieldPool`, shield and destroy links), hangar post, `[vehicle_spawn]`s and landing regions, inside a box around the ship. **They're cut out when the battlefield loads,** not exported again: the space map's export already holds all of it (its `.objects.json`, its `.collision` triangles with their destructible parts, its `_assault.ini`). The battlefield file names the space map, the team whose ship to take, and where to put it:
 
   ```ini
-  CapitalShip = <team> <space map>:<ship> <x> <y> <z> <yaw>
+  CapitalShip = <team> <space battlefield> <x> <y> <z> <yaw>
   ```
 
-  (**proposal** syntax). The server and the clients both load them through the battlefield file, so they agree on where everything is.
-- **Where they hang:** over each side's end of the map, **proposal** 350–450 m above the highest ground under them, their hangars facing the battlefield. Each ship is measured from its space map first (Phase O1): if one is too big to fit over the terrain, it's pushed out past the edge, not scaled down.
+  (**proposal** syntax). The ship's box is found from its hull models (below). The server and the clients run the same cut on the same files, so they agree on where everything is. The space map's frigates and the other side's ship are left behind.
+- **Measured (O1, 2026-12-13)** from the hull models (`imp_cap_stardestroyer1`–`4`, `all_cap_rebelcruiser` and `2`, `rep_cap_assultship` to `4`, `cis_fly_fedcruiser` to `4`). The same ship measures the same on every map it's on:
+
+  | Ship | Side | On | Length | Width | Height | Hangar over its keel |
+  |---|---|---|---|---|---|---|
+  | Star Destroyer | Empire | spa1, 8, 9 | about 2.1 km | 1.2 km | 546 m | 153 m |
+  | Mon Calamari cruiser | Rebellion | spa1, 8, 9 | about 2.9 km | 0.9 km | 420 m | 178 m |
+  | Acclamator | Republic | spa3, 6, 7 | about 1.2 km | 0.6 km | 257 m | 85 m |
+  | Providence | Separatists | spa3, 6, 7 | about 1.5 km | 0.2–0.4 km | 394 m | 95 m |
+
+  (Boxes of the models as placed, so a ship lying at an angle on its map measures a little larger: these are the axis-aligned ones.)
+- **None fits over a battlefield, and they can't be shrunk.** The large maps' battle areas are 674–852 m across, on 2 km of terrain, and the Galactic Civil War's ships are longer than the whole terrain. Scaling a ship down would shrink its hangar, corridors and doors, which players walk through and fight in. So each ship keeps its size.
+- **Where they hang:** each side's ship lies **along its end of the battle area,** its hangar side facing in, just past the soldiers' boundary. Its hull reaches out over the terrain beyond, and past the terrain's edge where it must. Its keel is **proposal** 350–450 m above the highest ground under its hangar. Pilots fly about 0.5–1 km from their hangar to the fight.
+- **To check in O3:** what a player sees past the terrain's edge from a hangar 400 m up, and whether the far ground needs more of Battlefront's horizon scenery.
 - **The hangar is a spawn post** that can't be captured, as in a space battle. Players spawn there on foot, as in space, and take a loaner or summon a ship on its pads. Landing in the enemy hangar and fighting aboard works as in space.
-- **Systems** (shield generator, engines, life support, bridge, the turret mainframes) are the space map's own, with their health and links.
+- **Systems** are the space map's own, with their health and links. Each capital ship has **seven scored groups**, each worth Battlefront's 18 points: its engines (all of them together), life support, bridge, communications, sensors, and the two interior consoles (life support and engines). Its shield generator and autodefense score nothing but do what they do in space.
 
 ## Part 3: Ground landing pads
 
@@ -94,7 +106,7 @@ Conquest's rules, with the capital ships added (**proposal** numbers):
 
 - Each side starts with **500 tickets** (reinforcements; decision 7), twice Conquest's 250 for the bigger battle. A death costs one, and holding more posts bleeds the other side, as in Conquest. The bleed keeps the map's Conquest rate (**proposal**), so a battle runs longer than Conquest on the same map; the first campaign measures how much longer (Part 8).
 - **Space must not decide the battle alone** (decision 6). A whole capital ship costs its side **200 tickets, 40% of the start**, so the ground posts and their bleed still decide most battles.
-- **Its systems share 150 of those tickets,** split evenly among them (each ship's systems are counted in O1; with six, a system costs 25).
+- **Its systems share 150 of those tickets,** split by Battlefront's own points (O1): life support, the bridge, communications, sensors and the two consoles cost **21 each**, and its engines **24 together**: 8 each on a Star Destroyer (3), 4 on a Mon Calamari cruiser (6), 24 on an Acclamator (1), 12 on a Providence (2).
 - **A capital ship with every critical system destroyed is lost:** its side loses the other 50 tickets, and can no longer spawn in its hangar or land there. **It doesn't end the battle:** the side fights on from the ground, and its pilots summon on the ground pads it holds.
 - Telemetry watches what share of each side's lost tickets came from systems (Part 8). These costs come down if the air war decides too many battles.
 - A side wins when the other runs out of tickets, or by holding every ground post for `VictoryTime`. The capital ship can't be captured, so holding every post is a ground-only win.
@@ -124,8 +136,8 @@ Conquest's rules, with the capital ships added (**proposal** numbers):
 | Phase | Work | State |
 |---|---|---|
 | **O0** | War Terminals: every battle terminal queues for every mode; Ground Battle and Space Terminals merged; the mode, not the terminal, decides ground or space. Tests: `quest_test` (`test_war_terminal_queue`). | done (2026-12-12) |
-| **O1** | Measure each era's capital ships in their space maps; `bf2tool` export of one capital ship (objects, collision, turrets, systems, hangar, landing regions) to place by transform. | planned |
-| **O2** | Core: `GameMode::orbital_assault`, `CapitalShip =` and `Pad =` in battlefield files, pads owned by their post, the flight bounds, scoring (Part 5), the War Terminal's mode button. Yavin 4 in both eras. Tests. | planned |
+| **O1** | Measure each era's capital ships in their space maps: sizes, hangars, systems (Part 2). Finding: none fits over a battlefield, so they hang along its ends; they're cut from the space maps at load, with no new export. | done (2026-12-13) |
+| **O2** | Core: `GameMode::orbital_assault`, `CapitalShip =` (the load-time cut and its transform) and `Pad =` in battlefield files, pads owned by their post, the flight bounds, scoring (Part 5), the War Terminal's mode button. Yavin 4 in both eras. Tests. | planned |
 | **O3** | Client: capital ships drawn from far off, ground pads drawn, HUD ticket costs for systems, the terminal button; frame time checked on Yavin 4. | planned |
 | **O4** | Bots: the air share, hangar launches, systems, landing and boarding, ground pads. | planned |
 | **O5** | Hoth and Endor (pads where they fit); a `swbfo_balance` campaign and tuning. | planned |
