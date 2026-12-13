@@ -8,8 +8,7 @@
 #   - Farther off on the planet: one line, "Battle for Theed".
 #   - Asked to pick a side: the four, with their keys (1-4) and the seconds
 #     left; handle_input takes those keys while it's up.
-#   - Flagged: your side at the bottom left, and a pending unflag's or a
-#     battle flag's countdown.
+#   - Flagged: drawn in the loadout box (ui/hub_hud.gd), not here.
 extends "res://ui/bf2_screen.gd"
 
 const SIDES := ["Rebellion", "Empire", "Republic", "Separatists"]
@@ -55,7 +54,7 @@ func update(client: Object, own_position: Vector3) -> void:
 	_battle = client.get_city_battle()
 	_status = client.get_player_status()
 	_own = own_position
-	visible = not _battle.is_empty() or int(_status.get("pvp_side", -1)) >= 0
+	visible = not _battle.is_empty()
 	if visible:
 		queue_redraw()
 
@@ -101,7 +100,7 @@ func _paint() -> void:
 		elif str(_battle.get("phase", "")) != "ended":
 			text("gamefont_small", "Battle for %s%s" % [_battle["town"], "" if str(_battle["phase"]) == "live" else " soon"],
 					Vector2(size.x * 0.5, 6 * u), "Center", ACCENT, 0.9)
-	_paint_flag()
+	# (Your flag and its countdown: the loadout box's, ui/hub_hud.gd.)
 
 
 func _clock(seconds: float) -> String:
@@ -210,16 +209,3 @@ func _paint_pick() -> void:
 	text("gamefont_tiny", "No pick: the side with the fewest players.",
 			Vector2(size.x * 0.5, box.end.y + 4 * u), "Center", DIM, 0.8)
 
-
-func _paint_flag() -> void:
-	var side := int(_status.get("pvp_side", -1))
-	if side < 0:
-		return
-	var line := "PvP: %s" % side_name(side)
-	var unflag := int(_status.get("unflag_in", 0))
-	var ends := int(_status.get("battle_flag_in", 0))
-	if int(_status.get("pvp_kind", 0)) == 2:
-		line += " (battle flag%s)" % (", ends in %s" % _clock(ends) if ends > 0 else "")
-	elif unflag > 0:
-		line += " (changes in %s)" % _clock(unflag)
-	text("gamefont_tiny", line, Vector2(14 * u, size.y * 0.24), "Left", side_color(side), 0.85)

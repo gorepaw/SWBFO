@@ -3071,6 +3071,11 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		"level": int(status.get("combat_level", 1)),
 		"loadout_name": lo_name,
 		"inv_key": _key_name("inventory"),
+		# PvP flag (docs/CITY_BATTLES.md): the side's insignia and, if it runs
+		# out, the battle flag's (or a pending unflag's) seconds left.
+		"pvp_side": int(status.get("pvp_side", -1)),
+		"pvp_seconds": int(status.get("battle_flag_in", 0)) if int(status.get("pvp_kind", 0)) == 2
+				else int(status.get("unflag_in", 0)),
 	}
 	var sw_slot := int(status.get("switching_loadout", -1))
 	if sw_slot >= 0:

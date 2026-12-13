@@ -5,6 +5,7 @@
 extends "res://ui/bf2_screen.gd"
 
 const QuestLines = preload("res://ui/quest_lines.gd")
+const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 
 const TOOLTIP_COLOR := Color8(192, 224, 224)  # Battlefront's tooltip box's
 const VICTORY := Color(0.4, 0.65, 1.0)
@@ -71,12 +72,34 @@ func _paint() -> void:
 
 
 func _paint_info() -> void:
-	var box := Rect2(Vector2(14, 14) * u, Vector2(280, 56) * u)
+	var stats := "%d FP   |   %d Cr   |   Level %d" % [int(info.get("fp", 0)), int(info.get("credits", 0)), int(info.get("level", 1))]
+	# Wider when the stats and the PvP flag (icon and clock, ~64) wouldn't fit side by side.
+	var need: float = art.text_width("gamefont_tiny", stats, u) + (88 * u if int(info.get("pvp_side", -1)) >= 0 else 24 * u)
+	var box := Rect2(Vector2(14, 14) * u, Vector2(maxf(280 * u, need), 56 * u))
 	frame(box, "border_3_pieces")
 	text("gamefont_tiny", "Loadout: %s   [%s] Gear" % [str(info.get("loadout_name", "Standard Issue")), str(info.get("inv_key", "I"))],
 			box.position + Vector2(12, 10) * u, "Left", ACCENT)
-	text("gamefont_tiny", "%d FP   |   %d Cr   |   Level %d" % [int(info.get("fp", 0)), int(info.get("credits", 0)), int(info.get("level", 1))],
-			box.position + Vector2(12, 30) * u, "Left", TEXT)
+	text("gamefont_tiny", stats, box.position + Vector2(12, 30) * u, "Left", TEXT)
+	_paint_pvp_flag(box)
+
+
+# Flagged for PvP: the side's insignia at the stats row's right end, in its
+# color, and the flag's countdown (if it has one) beside it.
+func _paint_pvp_flag(box: Rect2) -> void:
+	var side := int(info.get("pvp_side", -1))
+	if side < 0:
+		return
+	var color := CityBattleHud.side_color(side)
+	var right := box.end.x - 12 * u
+	var seconds := int(info.get("pvp_seconds", 0))
+	if seconds > 0:
+		var clock := "%d:%02d" % [seconds / 60, seconds % 60]
+		text("gamefont_tiny", clock, Vector2(right, box.position.y + 30 * u), "Right", color)
+		right -= art.text_width("gamefont_tiny", clock, u) + 4 * u
+	var icon := 13 * u
+	var line_mid: float = box.position.y + 30 * u + art.line_height("gamefont_tiny", u) * 0.5
+	art.draw_icon(self, ["all_icon", "imp_icon", "rep_icon", "cis_icon"][side] if side < 4 else "",
+			Rect2(Vector2(right - icon, line_mid - icon * 0.5), Vector2(icon, icon)), color)
 
 
 func _paint_switching() -> void:

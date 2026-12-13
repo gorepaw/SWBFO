@@ -124,8 +124,8 @@ func _next() -> void:
 			"log_key": "L", "line": "starter"} if shot == "quests" else {}
 	_hub.waypoint = {"at": Vector2(1215, 300), "onscreen": false, "angle": -0.35, "distance": "540 m"} \
 			if shot == "quests" else {}
-	_hub.info = {"credits": 1240, "fp": 125, "xp": 860, "loadout_name": "Standard Issue", "inv_key": "I"} \
-			if shot == "quests" else {}
+	_hub.info = {"credits": 1240, "fp": 125, "xp": 860, "loadout_name": "Standard Issue", "inv_key": "I",
+			"pvp_side": 0, "pvp_seconds": 236} if shot == "quests" else {}
 	_hub.tooltip = "Press E to use the War Terminal" if shot == "hub" else \
 			("Press E to talk to Corporal Dask" if shot == "quests" else "")
 	_hub.queue = {"side": "Empire", "icon": "imp_icon", "battlefield": "Polis Massa", "starts_in": 6.2,
