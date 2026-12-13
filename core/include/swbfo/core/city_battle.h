@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -128,11 +129,16 @@ private:
 // nearest open ground (terrain one walks on, under no roof, clear of walls
 // and buildings, out of deep water) within 80 m, else left out. Named from
 // the town and the compass ("Theed North", "Theed South-East Outskirts").
-// The staging points: at 1.35 times the radius, at the four compass points
-// turned the same way, side 0 first, on the ground. Game space.
+// The staging points: at the four compass points turned the same way, side
+// 0 first, on the ground inside the battle's area (city_area_radius), at
+// 1.35 times the radius or, with `reachable`, nearer where a route walks
+// in from there to a post (its nearest, or `hub`). Game space.
 struct CityPostPlan {
     std::vector<CommandPost> posts;
     std::array<Vec3, city_battle_sides> staging{};
+    // With `reachable`, the post the others (and the staging points) are
+    // reached from; else the first.
+    Vec3 hub{};
 };
 // With `reachable` (whether one walks from a to b: a NavGrid's routes), a
 // post no route reaches from the inner post reaching the most others (a
@@ -140,6 +146,9 @@ struct CityPostPlan {
 // then (hills, walls, water), more spots are tried, between the rings and
 // inside and outside them, until there are 8 or none is left to try.
 using PostReachable = std::function<bool(Vec3 from, Vec3 to)>;
+// A city battle's area round a town of `town_radius` m: 1.5 times it, at
+// least 200 m.
+inline double city_area_radius(double town_radius) { return std::max(200.0, 1.5 * town_radius); }
 // The surfaces a reachability check's route may look at
 // (NavGrid::find_path's `most`): a failed one otherwise searched all of a
 // town's grid, and planning a hilly town took minutes. A route not found in

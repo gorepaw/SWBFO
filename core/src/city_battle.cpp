@@ -217,7 +217,7 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
     radius = std::max(radius, 60.0);
     // Searches outward from a wanted spot, on rings 4 m apart, for open
     // ground not too near a post placed already (and, with `must_reach`,
-    // reached from there: at most a dozen such spots tried).
+    // reached from there and reaching it: at most a dozen such spots tried).
     std::optional<Vec3> must_reach;
     const auto place = [&](Vec3 wanted, Vec3& out) {
         int tried = 0;
@@ -234,7 +234,8 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
                 if (crowded) continue;
                 if (must_reach) {
                     if (++tried > 12) return false;
-                    if (!reachable(*must_reach, Vec3{at.x, ground, at.z})) continue;
+                    const Vec3 spot{at.x, ground, at.z};
+                    if (!reachable(*must_reach, spot) || !reachable(spot, *must_reach)) continue;
                 }
                 out = Vec3{at.x, ground, at.z};
                 return true;
@@ -262,8 +263,10 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
     for (int i = 0; i < 4; ++i) add(turn + i * std::numbers::pi / 2, radius * 0.4, false);
     for (int i = 0; i < 4; ++i) add(turn + std::numbers::pi / 4 + i * std::numbers::pi / 2, radius, true);
     if (reachable && plan.posts.size() > 1) {
-        // The inner post reaching the most others is where the rest are
-        // reached from; one it doesn't reach is placed again.
+        // The inner post reaching the most others and reached from them
+        // (both ways: one on a ledge reaches all below it, and none reaches
+        // it) is where the rest are reached from; one it doesn't reach so
+        // is placed again.
         const size_t inner = std::min<size_t>(4, plan.posts.size());
         size_t from = 0;
         int best = -1;
@@ -272,7 +275,8 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
             int count = 0;
             for (size_t j = 0; j < plan.posts.size(); ++j) {
                 if (i == j) continue;
-                reaches[i][j] = reachable(plan.posts[i].position, plan.posts[j].position);
+                reaches[i][j] = reachable(plan.posts[i].position, plan.posts[j].position) &&
+                                reachable(plan.posts[j].position, plan.posts[i].position);
                 count += reaches[i][j];
             }
             if (count > best) best = count, from = i;
@@ -309,7 +313,13 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
             add(turn + std::numbers::pi / 8 + k * std::numbers::pi / 4, radius * share, share > 1);
         }
     }
+    const std::optional<Vec3> hub = must_reach;  // (the post the others are reached from)
     must_reach.reset();
+    if (hub) {
+        plan.hub = *hub;
+    } else if (!plan.posts.empty()) {
+        plan.hub = plan.posts.front().position;
+    }
     // The same label twice (two posts the same way): number them.
     for (size_t i = 0; i < plan.posts.size(); ++i) {
         int n = 1;
@@ -317,21 +327,67 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
             if (plan.posts[j].label == plan.posts[i].label) plan.posts[j].label += std::format(" {}", ++n);
         }
     }
+    // Each side's staging point, where its fighters come back while it
+    // holds no post: open ground inside the battle's area (outside it one
+    // fights for no side), from which a route walks in to a post (the
+    // nearest, or the one the others are reached from: one taken, they come
+    // back there). Wanted at 1.35 times the radius and, none
+    // there walking in (a hill's far side, a dell: Bela Vistal's), pulled in
+    // a step at a time; none walking in at all, the first open ground.
+    const double area = city_area_radius(radius) - 15;
     for (int s = 0; s < city_battle_sides; ++s) {
         const double a = turn + s * std::numbers::pi / 2;
-        const Vec3 wanted{center.x + std::cos(a) * radius * 1.35, 0, center.z + std::sin(a) * radius * 1.35};
-        Vec3 at = wanted;
-        double ground = 0;
-        bool found = false;
-        for (double r = 0; r <= 120 && !found; r += 6) {
-            for (int k = 0; k < std::max(1, int(r / 3)) && !found; ++k) {
-                const double b = k * (2 * std::numbers::pi / std::max(1, int(r / 3)));
-                const Vec3 p{wanted.x + std::cos(b) * r, 0, wanted.z + std::sin(b) * r};
-                if (open_ground_for_post(world, p, ground)) at = Vec3{p.x, ground, p.z}, found = true;
+        std::optional<Vec3> chosen, open;
+        for (const double share : {1.35, 1.15, 0.95, 0.75, 0.55, 0.35}) {
+            const double out = std::min(radius * share, area - 10);
+            const Vec3 wanted{center.x + std::cos(a) * out, 0, center.z + std::sin(a) * out};
+            int tried = 0;  // routes looked for (at most 8 a step, 20 m apart)
+            std::vector<Vec3> failed;
+            for (double r = 0; r <= 120 && !chosen && tried < 8; r += 6) {
+                const int steps = std::max(1, int(r / 3));
+                for (int k = 0; k < steps && !chosen && tried < 8; ++k) {
+                    const double b = k * (2 * std::numbers::pi / steps);
+                    const Vec3 p{wanted.x + std::cos(b) * r, 0, wanted.z + std::sin(b) * r};
+                    if (std::hypot(p.x - center.x, p.z - center.z) > area) continue;
+                    double ground = 0;
+                    if (!open_ground_for_post(world, p, ground)) continue;
+                    const Vec3 at{p.x, ground, p.z};
+                    if (!open) open = at;
+                    if (!hub || !reachable) {
+                        chosen = at;
+                        continue;
+                    }
+                    const bool near_failed = std::any_of(failed.begin(), failed.end(), [&](const Vec3& f) {
+                        return std::hypot(f.x - at.x, f.z - at.z) < 20;
+                    });
+                    if (near_failed) continue;
+                    ++tried;
+                    const CommandPost* nearest = nullptr;
+                    for (const CommandPost& post : plan.posts) {
+                        if (nearest == nullptr || std::hypot(post.position.x - at.x, post.position.z - at.z) <
+                                                      std::hypot(nearest->position.x - at.x, nearest->position.z - at.z)) {
+                            nearest = &post;
+                        }
+                    }
+                    const bool to_nearest = nearest != nullptr && std::hypot(nearest->position.x - hub->x,
+                                                                             nearest->position.z - hub->z) > 1;
+                    if ((to_nearest && reachable(at, nearest->position)) || reachable(at, *hub)) {
+                        chosen = at;
+                    } else {
+                        failed.push_back(at);
+                    }
+                }
             }
+            if (chosen || !hub || !reachable) break;
         }
-        if (!found) at.y = world.terrain().height_at(at.x, at.z);
-        plan.staging[size_t(s)] = at;
+        if (!chosen) chosen = open;
+        if (!chosen) {
+            const double out = std::min(radius * 1.35, area - 10);
+            Vec3 at{center.x + std::cos(a) * out, 0, center.z + std::sin(a) * out};
+            at.y = world.terrain().height_at(at.x, at.z);
+            chosen = at;
+        }
+        plan.staging[size_t(s)] = *chosen;
     }
     return plan;
 }

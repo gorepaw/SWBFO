@@ -22,7 +22,7 @@ namespace swbfo::core {
 namespace {
 
 // The area round a town: 1.5 times its radius, at least 200 m (proposal).
-double area_radius_for(const HubTown& town) { return std::max(200.0, 1.5 * town.radius); }
+double area_radius_for(const HubTown& town) { return city_area_radius(town.radius); }
 
 // A city battle's bots (C4): this many a side, playing while a player is
 // within city_bots_margin m of the area, and for city_bots_linger s after

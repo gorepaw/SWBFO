@@ -60,7 +60,7 @@ A character has a **side** (none, or one of the four) and a **kind** of flag:
 
 - **Eight,** placed when the battle starts: four inside the town (at 40% of its radius) and four on its outskirts (at its radius), the two rings turned 45 degrees apart and the whole set turned at random. **proposal**
 - Each is moved to the nearest open ground: walkable terrain, not on a roof or in a building, not in water, reachable on the town's streets.
-- A post nothing walks to from the others is placed again nearby, or left out. A town still short of 8 (hills, walls, water) gets more spots, between the rings and inside and outside them, until it has 8 or there's nowhere left to try. Planning runs on a thread of its own, so the server never waits on it, and `swbfo_hub_audit --battle-posts` prints each town's posts.
+- The posts are walked between both ways: one inner post that walks to and from the most others is the hub, and a post with no way to it and back from it is placed again nearby, or left out. (One way only, a post on a ledge reached every post below it and none reached it, and was taken for the hub.) A town still short of 8 (hills, walls, water) gets more spots, between the rings and inside and outside them, until it has 8 or there's nowhere left to try. Planning runs on a thread of its own, so the server never waits on it (Bela Vistal: about a minute), and `swbfo_hub_audit --battle-posts` prints each town's posts, and checks its staging points for four turns.
 - A town file can place its own instead: `BattlePost = x z <name>` lines in its `[town]` (or `[hub]`) section.
 - Named by where they stand: "Theed North", "Theed South-East Outskirts".
 - All start **neutral.**
@@ -76,7 +76,7 @@ A character has a **side** (none, or one of the four) and a **kind** of flag:
 ### Fighters
 
 - **Joining:** a player in the area with no flag gets the pick: four sides, 10 seconds, then the side with the fewest players. A player flagged already joins their side without being asked.
-- **Respawning:** dead in the area, a fighter picks a post their side holds, or their side's **staging point** (one per side, outside the town at its four compass points, turned with the posts **proposal**), so a side with no posts still respawns while it has reinforcements.
+- **Respawning:** dead in the area, a fighter picks a post their side holds, or their side's **staging point** (one per side, outside the town at its four compass points, turned with the posts **proposal**), so a side with no posts still respawns while it has reinforcements. A staging point is open ground inside the battle's area, with a route walking in from it to its nearest post or the hub. It is wanted at 1.35 times the town's radius, then pulled in a step at a time (1.15, 0.95, 0.75, 0.55, 0.35) until one walks in, with up to 8 spots 20 m apart tried a step. In the first live Bela Vistal battle the Separatists' point sat in a dell with no way out. Once their posts were lost they came back there, never died again, and were never counted. Points were also found past the area's edge (567 m out where the area ends at 555 m), and fighters there count for no side. Bela Vistal now reaches all 16 points in the audit's four turns.
 - **No death penalty** in a battle: no credits lost. **proposal**
 - **Leaving** the area: no longer a fighter, still flagged (Part 1).
 

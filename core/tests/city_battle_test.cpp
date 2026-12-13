@@ -168,7 +168,21 @@ void test_post_placement() {
     CHECK(plan.posts[0].label.starts_with("Testville "));
     CHECK(std::any_of(plan.posts.begin(), plan.posts.end(),
                       [](const CommandPost& p) { return p.label.ends_with("Outskirts"); }));
-    for (const Vec3& s : plan.staging) CHECK(std::hypot(s.x, s.z) > 240);
+    for (const Vec3& s : plan.staging) CHECK(std::hypot(s.x, s.z) > 240 && std::hypot(s.x, s.z) < 300);
+    // A ring of cliffs 250 m out, no way in from past it (as on Bela
+    // Vistal's hills): each side's staging point pulled in where one walks
+    // in to the posts; inside the battle's area (300 m) either way.
+    const auto inside_cliffs = [](Vec3 from, Vec3 to) {
+        return std::hypot(from.x, from.z) < 250 && std::hypot(to.x, to.z) < 250;
+    };
+    const CityPostPlan walled = plan_city_posts(world, "Testville", {0, 0, 0}, 200, 0.3, inside_cliffs);
+    for (const Vec3& s : walled.staging) CHECK(std::hypot(s.x, s.z) > 150 && std::hypot(s.x, s.z) < 250);
+    CHECK(std::hypot(walled.hub.x, walled.hub.z) < 120);  // (an inner post)
+    // A big town (a 400 m radius, a 600 m area): staging not past the area.
+    Heightfield wide_ground{701, 2.0, -700, -700, std::vector<float>(701 * 701, 0.0f)};
+    World wide{wide_ground};
+    const CityPostPlan big = plan_city_posts(wide, "Bigville", {0, 0, 0}, 400, 0.3);
+    for (const Vec3& s : big.staging) CHECK(std::hypot(s.x, s.z) < city_area_radius(400) - 10);
     CHECK(compass_name(0, 10) == "North" && compass_name(-10, 0) == "East" && compass_name(10, -10) == "South-West");
 }
 

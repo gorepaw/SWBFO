@@ -491,35 +491,89 @@ int main(int argc, char** argv) {
                     std::cout << std::format("  {} (radius {:.0f}): {} posts{}, planned in {:.0f} ms\n", town.name, town.radius,
                                              plan.posts.size(), town.battle_posts.empty() ? "" : " (its file's)", planned_ms);
                     if (plan.posts.size() < 8) ++unreachable;
-                    // Reached from one another: from the post that reaches the most.
+                    // Reached from one another, both ways (a post on a ledge
+                    // reaches those below, and none of them reaches it): to
+                    // and from the post that does so with the most.
                     const size_t n = plan.posts.size();
                     std::vector<core::Vec3> at(n);
                     for (size_t i = 0; i < n; ++i) at[i] = on_ground(*world, plan.posts[i].position);
                     std::vector<std::vector<char>> reaches(n, std::vector<char>(n, 0));
-                    size_t hub_post = 0;
-                    int best = -1;
                     for (size_t i = 0; i < n; ++i) {
-                        int count = 0;
                         for (size_t j = 0; j < n; ++j) {
                             if (i == j) continue;
                             const std::vector<core::Vec3> path = grid.find_path(at[i], at[j]);
                             reaches[i][j] = !path.empty() && std::hypot(path.back().x - at[j].x, path.back().z - at[j].z) < 4;
-                            count += reaches[i][j];
                         }
+                    }
+                    size_t hub_post = 0;
+                    int best = -1;
+                    for (size_t i = 0; i < n; ++i) {
+                        int count = 0;
+                        for (size_t j = 0; j < n; ++j) count += i != j && reaches[i][j] && reaches[j][i];
                         if (count > best) best = count, hub_post = i;
                     }
                     for (size_t i = 0; i < n; ++i) {
-                        const bool reached = i == hub_post || reaches[hub_post][i];
+                        const bool reached = i == hub_post || (reaches[hub_post][i] && reaches[i][hub_post]);
                         if (!reached) ++unreachable;
                         std::cout << std::format("    {:<34} {:8.0f} {:8.0f}  {}{}\n", plan.posts[i].shown_name(),
                                                  -at[i].x, at[i].z, grid.walkable(at[i]) ? "walkable" : "NOT WALKABLE",
-                                                 reached ? "" : ", NOT REACHED from the others");
+                                                 reached ? "" : ", NO WAY TO AND FROM the others");
                     }
                     for (int s = 0; s < core::city_battle_sides; ++s) {
                         const core::Vec3 st = plan.staging[size_t(s)];
                         std::cout << std::format("    staging {:<26} {:8.0f} {:8.0f}\n",
                                                  std::string(core::pvp_side_name(s)), -st.x, st.z);
                     }
+                    // The staging points as a battle's bots find their way:
+                    // on the battle area's own grid (the hub's: the area and
+                    // 60 m round it), for four turns (sixteen ways out), each
+                    // inside the area and walked in from to a post (its
+                    // nearest, or the one the others are reached from).
+                    core::Battlefield area;
+                    area.name = town.name + " battle";
+                    const core::Vec3 middle{town.center.x, world->terrain().height_at(town.center.x, town.center.z),
+                                            town.center.z};
+                    const double reach_out = core::city_area_radius(town.radius) + 60;
+                    area.min_x = middle.x - reach_out, area.max_x = middle.x + reach_out;
+                    area.min_z = middle.z - reach_out, area.max_z = middle.z + reach_out;
+                    const core::NavGrid area_grid(*world, area);
+                    const auto walks = [&](core::Vec3 a, core::Vec3 b) {
+                        const std::vector<core::Vec3> path = area_grid.find_path(a, b, core::city_post_route_most);
+                        return !path.empty() && std::hypot(path.back().x - b.x, path.back().z - b.z) < 4;
+                    };
+                    // Where a route from a staging point that doesn't get in
+                    // ends: how far short of the post.
+                    const auto short_by = [&](core::Vec3 a, core::Vec3 b) {
+                        const std::vector<core::Vec3> path = area_grid.find_path(a, b, core::city_post_route_most);
+                        return path.empty() ? -1.0 : std::hypot(path.back().x - b.x, path.back().z - b.z);
+                    };
+                    int staged = 0, stranded = 0;
+                    for (int t = 0; t < 4; ++t) {
+                        const double turn = t * std::numbers::pi / 8;
+                        const core::CityPostPlan turned = core::plan_city_posts(*world, town.name, middle, town.radius, turn, walks);
+                        if (turned.posts.empty()) continue;
+                        for (int s = 0; s < core::city_battle_sides; ++s) {
+                            const core::Vec3 st = turned.staging[size_t(s)];
+                            ++staged;
+                            const double out = std::hypot(st.x - middle.x, st.z - middle.z);
+                            const bool inside = out <= core::city_area_radius(town.radius);
+                            const auto nearest = std::min_element(
+                                turned.posts.begin(), turned.posts.end(), [&](const auto& a, const auto& b) {
+                                    return std::hypot(a.position.x - st.x, a.position.z - st.z) <
+                                           std::hypot(b.position.x - st.x, b.position.z - st.z);
+                                });
+                            if (inside && (walks(st, nearest->position) || walks(st, turned.hub))) continue;
+                            ++stranded;
+                            ++unreachable;
+                            const double left = short_by(st, turned.hub);
+                            std::cout << std::format("    turn {:4.1f} deg: staging {} at {:.0f} {:.0f} ({:.0f} m out): {}\n",
+                                                     turn * 180 / std::numbers::pi, core::pvp_side_name(s), -st.x, st.z, out,
+                                                     !inside ? std::string("PAST THE AREA")
+                                                     : left < 0 ? std::string("NO WAY IN")
+                                                                : std::format("NO WAY IN (ends {:.0f} m short)", left));
+                        }
+                    }
+                    std::cout << std::format("    staging reached: {} of {}\n", staged - stranded, staged);
                 }
                 continue;
             }
@@ -984,6 +1038,17 @@ int main(int argc, char** argv) {
                         const core::Vec3 at{lair.position.x, lair.height.value_or(0.0), lair.position.z};
                         check_spot("lair of " + lair.type_id, at, lair.height.has_value(),
                                    std::min(lair.radius, 15.0), false);
+                    }
+                }
+                // Panels alone out in the country (docs/DUNGEONS.md: a container,
+                // a console, a switch; the Corvette's documents), used as quest
+                // objects are: within 4 m.
+                if (!races_only) {
+                    for (const core::MapGate& gate : hub.gates) {
+                        if (!gate.has_panel || !gate.panel_alone() || gate.forge) continue;
+                        const bool has_height = !std::isnan(gate.panel.y);
+                        check_spot("panel " + gate.name, {gate.panel.x, has_height ? gate.panel.y : 0.0, gate.panel.z},
+                                   has_height, 4.0, true);
                     }
                 }
                 // Then from the spots walked to, the nearest few within 250 m
