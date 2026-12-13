@@ -239,6 +239,8 @@ private:
     double undriven_since_ = -1;  // gunning a vehicle no one drives since
     double grounded_since_ = -1;  // flying over a battle: sat on the ground since (it takes off)
     double break_off_until_ = 0;  // flying over a battle: away from its last strafing run until then
+    double avoid_until_ = 0;      // flying over a battle: round what's in its way until then, on
+    float avoid_yaw_ = 0, avoid_pitch_ = 0;  // this heading
 };
 
 // Bots connected to a server like players, each with its own UDP socket,

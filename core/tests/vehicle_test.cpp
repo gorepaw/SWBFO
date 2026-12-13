@@ -4,6 +4,7 @@
 // its driver, and given again after its spawn time.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -1129,6 +1130,107 @@ void test_bot_flies() {
     CHECK(hurt);
 }
 
+// A box of map collision (a mesa: walls, and a flat top that's ground to
+// stand on), its triangles facing out.
+void add_box(MapCollision& out, Vec3 lo, Vec3 hi) {
+    const Vec3 v[8] = {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {lo.x, lo.y, hi.z},
+                       {lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}};
+    const int quads[6][4] = {{4, 7, 6, 5}, {0, 1, 2, 3}, {0, 4, 5, 1}, {2, 6, 7, 3}, {1, 5, 6, 2}, {3, 7, 4, 0}};
+    for (const auto& q : quads) {
+        for (const auto& tri : {std::array{q[0], q[1], q[2]}, std::array{q[0], q[2], q[3]}}) {
+            MapCollision::Triangle t{v[tri[0]], v[tri[1]], v[tri[2]]};
+            const Vec3 middle = (t.a + t.b + t.c) * (1.0 / 3);
+            const Vec3 centre = (lo + hi) * 0.5;
+            const Vec3 u = t.b - t.a, w = t.c - t.a;
+            const Vec3 normal{u.y * w.z - u.z * w.y, u.z * w.x - u.x * w.z, u.x * w.y - u.y * w.x};
+            if (normal.dot(middle - centre) < 0) std::swap(t.b, t.c);
+            out.triangles.push_back(t);
+        }
+    }
+}
+
+// Geonosis' gunships flew into its tall rocks: a bot in one, with a mesa
+// (flat-topped, far taller than it cruises) and two spires in its way to the
+// enemy beyond, goes over or round them all and still strafes the enemy.
+void test_bot_flies_round_rocks() {
+    Battlefield field;
+    field.teams[0] = {"Republic", {Loadout{}}, "rep"};
+    field.teams[1] = {"Separatists", {Loadout{}}, "cis"};
+    field.min_x = field.min_z = -700;
+    field.max_x = field.max_z = 700;
+    field.posts = {{.name = "West", .position = {-100, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {420, 0, 0}, .owner = 1}};
+    field.warmup = 100;
+    VehicleClass flyer;
+    flyer.name = "test_gunship";
+    flyer.label = "Gunship";
+    flyer.kind = VehicleKind::flyer;
+    flyer.max_health = 3000;
+    flyer.min_speed = 30;
+    flyer.max_speed = flyer.forward_speed = 60;
+    flyer.acceleration = 20;
+    flyer.turn_rate = 1;
+    flyer.pitch_rate = 0.8;
+    flyer.takeoff_height = 3;
+    flyer.takeoff_time = 1;
+    flyer.landed_height = 0.5;
+    flyer.bounds_min = {-6, 0, -8};
+    flyer.bounds_max = {6, 4, 8};
+    WeaponDef gun;
+    gun.name = "gunship_gun";
+    gun.rounds_per_clip = 0;
+    gun.heat_per_shot = 0.02;
+    gun.heat_recover_rate = 0.5;
+    gun.shot_delay = 0.2;
+    gun.damage = 30;
+    gun.bolt_speed = 300;
+    gun.bolt_life = 2;
+    flyer.loadout.weapons = {gun, std::nullopt, std::nullopt};
+    field.vehicles = {flyer};
+    VehicleSpawn spawn;
+    spawn.name = "gunship";
+    spawn.position = {-90, 0, 8};
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    field.vehicle_spawns = {spawn};
+    Field f(field, Heightfield{801, 2.0, -800, -800, std::vector<float>(801 * 801, 0.0f)});
+    MapCollision rocks;
+    add_box(rocks, {60, 0, -70}, {140, 130, 70});    // the mesa, square across the way
+    add_box(rocks, {230, 0, -40}, {250, 160, -20});  // spires either side of the way on
+    add_box(rocks, {230, 0, 25}, {250, 160, 45});
+    f.world.add_map_collision(rocks);
+    GameClient& pilot = f.join("bot", 0);
+    GameClient& enemy = f.join("enemy", 1);
+    f.run(0.3);
+    pilot.request_spawn(0, 0);
+    enemy.request_spawn(0, 1);
+    f.run(0.5);
+    CHECK(pilot.alive() && enemy.alive());
+    Bot bot(11);
+    bool flew = false, crashed = false, hurt = false;
+    int knocks = 0;  // stopped dead in the air (the server hurts a flyer for it)
+    double was = 0;
+    const double full = enemy.self().health;
+    f.run(90, [&] {
+        bot.update(pilot, f.world, f.now);
+        enemy.set_input({});
+        const MoveState& me = pilot.predicted();
+        const double speed = me.velocity.length();
+        if (me.vehicle == 0 && !me.grounded) {
+            flew = true;
+            knocks += was > 10 && speed < was * 0.3;
+        }
+        was = me.vehicle == 0 && !me.grounded ? speed : 0;
+        crashed |= flew && (!pilot.alive() || me.vehicle != 0);
+        hurt |= !enemy.alive() || enemy.self().health < full;
+    });
+    std::printf("bot flies round rocks: knocks %d, crashed %d, hurt the enemy %d\n", knocks, int(crashed), int(hurt));
+    CHECK(flew);
+    CHECK(knocks == 0);
+    CHECK(!crashed);
+    CHECK(hurt);
+}
+
 int main() {
     test_hover();
     test_walker();
@@ -1139,6 +1241,7 @@ int main() {
     test_bot_drives();
     test_bot_missiles_and_warning();
     test_bot_flies();
+    test_bot_flies_round_rocks();
     test_turret();
     test_flyer();
     test_tow_cable();

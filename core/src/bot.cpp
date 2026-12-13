@@ -1508,7 +1508,6 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         const Vec3 flat_fwd{-std::sin(double(me.yaw)), 0, -std::cos(double(me.yaw))};
         const Vec3 flat_right{-flat_fwd.z, 0, flat_fwd.x};
         const double span = cls.radius();  // half its width: a gunship's wings caught what its middle missed
-        const Vec3 fwd = aim_direction(me.yaw, me.pitch);
         if (me.grounded) {
             if (grounded_since_ < 0) grounded_since_ = now;
             break_off_until_ = 0;
@@ -1620,27 +1619,77 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                     need = std::max(need, ground(q.x, q.z) + clearance + 0.5 * span);
                 }
             }
-            // What's ahead to fly into, from its middle and wingtips: not the
-            // ground (a flyer skims over it), but what stands on it; looked
-            // for further ahead the slower its nose comes up (a gunship's
-            // 0.8 a second flew it into the rocks by its pad).
+            // What it would fly into on its way to a heading: its path
+            // there flown ahead a few seconds (turning and pitching at its
+            // rates: on a straight line to where it was turning, a gunship
+            // swung its side into a spire on the way), swept by its middle,
+            // wingtips and nose (its hull reaches its radius out round its
+            // middle: a climb that cleared a mesa's edge by its middle caught
+            // it by its nose), further ahead the slower its nose comes up (a
+            // gunship's 0.8 a second flew it into the rocks by its pad). Not
+            // the ground (a flyer skims over it) nor anything gentle enough
+            // to skim (a mesa's top, from above), but a wall, a rock's face,
+            // a spire. (Not ground_at's height for the ground: it counts a
+            // mesa's top, and its cliff, under that, passed for ground.)
+            const Heightfield& terrain = world.terrain();
+            const double look = std::min(250.0, speed * (1.5 + 1.0 / std::max(0.3, cls.pitch_rate))) + span;
+            const double belly = std::max(0.5, 0.5 * cls.height());
+            const double wide = span + std::max(3.0, 0.5 * span);  // and a margin: its way's only foreseen
+            const auto blocked = [&](double to_yaw, double to_up) -> std::optional<World::RayHit> {
+                constexpr double step = 0.25;  // s
+                double yaw = double(me.yaw), up = double(me.pitch);
+                Vec3 at = eye;
+                for (double flown = 0; flown < look;) {
+                    yaw += std::clamp(wrap_angle(to_yaw - yaw), -cls.turn_rate * step, cls.turn_rate * step);
+                    up += std::clamp(to_up - up, -cls.pitch_rate * step, cls.pitch_rate * step);
+                    const Vec3 dir = aim_direction(float(yaw), float(up));
+                    const double leg = std::min(speed * step, look - flown);
+                    const Vec3 next = at + dir * leg;
+                    flown += leg;
+                    const Vec3 side{std::cos(yaw), 0, -std::sin(yaw)}, front{-std::sin(yaw), 0, -std::cos(yaw)};
+                    for (const Vec3 off : {Vec3{}, side * wide, side * -wide, front * wide - Vec3{0, belly, 0}}) {
+                        const Vec3 a = at + off, b = next + off + dir * (flown >= look ? wide : 0.0);
+                        if (const auto hit = world.raycast_hit(a, b, blocks_vehicles)) {
+                            const Vec3 at_hit = a + (b - a) * hit->t;
+                            if (hit->normal.y <= 0.57 && at_hit.y > terrain.height_at(at_hit.x, at_hit.z) + 1.5) {
+                                return hit;
+                            }
+                        }
+                    }
+                    at = next;
+                }
+                return std::nullopt;
+            };
+            // In its way: round it on the nearest clear heading to the way
+            // it wants, climbing, and kept to that a moment (turning off a
+            // rock its ray slid off it, turned back and flew into it),
+            // throttled back to turn tighter. With none clear, up and away
+            // from it, its face's way.
+            const double wanted_yaw = double(controls.yaw);
             std::optional<World::RayHit> ahead;
-            const Vec3 ray = fwd * std::min(250.0, speed * (1.5 + 1.0 / std::max(0.3, cls.pitch_rate)));
-            for (const double side : {0.0, -span, span}) {
-                const Vec3 from = eye + flat_right * side;
-                if (const auto hit = world.raycast_hit(from, from + ray, blocks_vehicles)) {
-                    const Vec3 at_hit = from + ray * hit->t;
-                    if (at_hit.y > ground(at_hit.x, at_hit.z) + 1.5) {
-                        ahead = hit;
-                        break;
+            if (now < avoid_until_ && blocked(avoid_yaw_, avoid_pitch_)) avoid_until_ = 0;
+            if (now >= avoid_until_ && (ahead = blocked(wanted_yaw, std::clamp(pitch, -0.9, 0.9)))) {
+                bool found = false;
+                for (const double turn : {0.0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.8, -1.8, 2.5, -2.5}) {
+                    for (const double up : {std::max(pitch, 0.5), 0.9}) {
+                        if (!found && !blocked(wanted_yaw + turn, up)) {
+                            avoid_yaw_ = float(wrap_angle(wanted_yaw + turn));
+                            avoid_pitch_ = float(up);
+                            found = true;
+                        }
                     }
                 }
+                if (!found) {
+                    const Vec3 away = ahead->normal + Vec3{0, 0.7, 0};
+                    avoid_yaw_ = float(std::atan2(-away.x, -away.z));
+                    avoid_pitch_ = 0.9f;
+                }
+                avoid_until_ = now + 1.2;
             }
-            if (ahead) {
-                // Up, and turned away from it (its face's way), as in space.
-                const Vec3 away = ahead->normal + Vec3{0, 0.7, 0};
-                controls.yaw = float(std::atan2(-away.x, -away.z));
-                pitch = std::max(pitch, 0.9);
+            const bool avoiding = now < avoid_until_;
+            if (avoiding) {
+                controls.yaw = avoid_yaw_;
+                pitch = std::max(pitch, double(avoid_pitch_));
             } else if (!diving && me.position.y - ground(me.position.x, me.position.z) < 15) {
                 pitch = std::max(pitch, 0.6);  // climbing out, off its pad or out of a run
             } else if (me.position.y < need) {
@@ -1654,7 +1703,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             // vehicle's size, or a soldier's width (and no further than
             // 120 m off for one: its aim's wobble misses past that).
             bool bears = false;
-            if (diving && !ahead) {
+            if (diving && !avoiding) {
                 const bool vehicle = prey->state.vehicle >= 0;
                 const double nose_pitch = std::clamp(double(aim_pitch_at), double(me.pitch) + cls.pitch_min,
                                                      double(me.pitch) + cls.pitch_max);
@@ -1668,14 +1717,14 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             }
             // Diving, throttled back for longer on it (not down low: slow
             // and level there, it would land).
-            controls.forward = diving && me.position.y - ground(me.position.x, me.position.z) > 10 ? -1 : 1;
+            controls.forward = (avoiding || diving) && me.position.y - ground(me.position.x, me.position.z) > 10 ? -1 : 1;
             controls.fire = bears;
             // Missiles (the secondary button) once they've locked on.
             if (second_loaded(me, loadout)) {
                 const net::PlayerStatus& status = client.player_status();
                 controls.secondary = status.missile_target != 0 && status.missile_lock >= 1.0f;
             }
-            controls.sprint = !diving && now >= break_off_until_ && prey_distance > 500 && me.energy > 40.0;
+            controls.sprint = !diving && !avoiding && now >= break_off_until_ && prey_distance > 500 && me.energy > 40.0;
             client.set_input(controls);
             return;
         }
