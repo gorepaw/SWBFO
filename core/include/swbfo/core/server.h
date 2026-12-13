@@ -262,6 +262,13 @@ struct MapGate {
     // opens it, as a Quest or Key would. A Key there is a keycard, tried
     // when the keypad's Keycard button sends no number.
     int code = 0;
+    // Code = random: a number of five figures picked as its hub starts (an
+    // instance's: each run its own), told by a console's Tells (D3).
+    bool code_random = false;
+    // A door or panel disabled until a console Sets this flag (Requires, D3:
+    // the Corvette's elevator and meeting room keypads), saying LockedText.
+    std::string needs_flag;
+    std::string locked_text;
     // A switch ([switch], D2: a gas leak's or a power line's): a panel alone
     // whose use turns a [zone] off (clears_zone, for clears_minutes; the
     // hazard comes back after), giving up a Needs item if it names one (the
@@ -276,12 +283,33 @@ struct MapGate {
     std::string gives;
     int loot_level = 0;
     double refill = 600;
+    // A console ([console], D3: the Corvette's computers and settings): a
+    // panel alone that says its text, then: tells a door's code (Tells: the
+    // door's name), sets a flag (Sets: a door's Requires), gives an item once
+    // a player (Item), takes its Needs (said MissingText without them), and
+    // raises a quest event (Event; its detail the instance's id, else "") for
+    // everyone aboard an instance (elsewhere its user's group by it). Its
+    // Guards come at its first use (the computers' crew). Choice = lowest or
+    // highest: three settings to pick from (values, its keypad; the hub picks
+    // them), only the right one doing the rest (the Corvette's fuel,
+    // hyperdrive and engines).
+    struct Console {
+        std::string text;
+        std::string tells;
+        std::string sets;
+        std::string gives;
+        std::string event;
+        std::string missing_text;
+        std::string choice;
+        std::array<int, 3> values{};
+    };
+    std::optional<Console> console;
     // An exit ([exit], E1: the Corvette's escape pods): a panel alone that
     // takes its user out of the instance (GameServer::on_leave_instance),
     // the quest event "escape" (detail: the instance's id) raised first.
     bool exit = false;
     bool panel_alone() const {
-        return forge || exit || !clears_zone.empty() || !loot_table.empty() || !gives.empty();
+        return forge || exit || console || !clears_zone.empty() || !loot_table.empty() || !gives.empty();
     }
 };
 
@@ -1875,6 +1903,7 @@ private:
     void use_switch(Client& client, size_t index);
     void use_container(Client& client, size_t index);
     void use_exit(Client& client);
+    void use_console(Client& client, size_t index, int code, const std::vector<Client*>& party);
     void gate_guard_killed(uint32_t npc_entity, uint32_t killer_entity);
     void tick_gates();
     void gates_changed();
@@ -2276,7 +2305,12 @@ private:
         uint32_t key_carrier = 0;
         double eject_at = 0;              // a forge's: when its users are sent out (now_; 0: none)
         std::vector<std::string> eject;   // ...who
+        bool used = false;                // a console's: its guards came
+        bool satisfied = false;           // ...its Needs given once (a computer rebooted with its disk)
+        std::set<std::string> given;      // ...who it gave its Item
     };
+    // Flags consoles set (MapGate::Console::sets; a gate's Requires).
+    std::set<std::string, std::less<>> flags_;
     void use_forge(Client& client, size_t index, const std::vector<Client*>& party);
     std::vector<GateState> gate_states_;
     double zone_clock_ = 0;

@@ -926,8 +926,13 @@ void GameServer::send_structure_sync(Client& client) {
     }
     for (size_t i = 0; i < gates_.size() && i < net::max_gates_synced; ++i) {
         const MapGate& g = gates_[i];
-        sync.gates.push_back({g.name, g.from, g.to, float(g.height), g.outside, g.has_panel, g.panel, g.panel_look,
-                              !g.panel_alone() && gate_shut_to(i, client.name), g.code > 0});
+        // A console's three settings in its name (its keypad takes one, D3).
+        const bool choice = g.console && !g.console->choice.empty();
+        const std::string name = choice ? std::format("{} ({}% / {}% / {}%)", g.name, g.console->values[0],
+                                                      g.console->values[1], g.console->values[2])
+                                        : g.name;
+        sync.gates.push_back({name, g.from, g.to, float(g.height), g.outside, g.has_panel, g.panel, g.panel_look,
+                              !g.panel_alone() && gate_shut_to(i, client.name), g.code > 0 || choice});
     }
     link_.send(client.endpoint, net::encode(sync));
     client.structures_sync_tick = tick_;

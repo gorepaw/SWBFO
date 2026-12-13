@@ -906,6 +906,156 @@ void test_keypads() {
     std::filesystem::remove(db_path);
 }
 
+// docs/DUNGEONS.md, D3: consoles. A door disabled until a console sets its
+// flag; a computer that wakes its guard at its first use, needs its disk
+// once and prints a door's code; settings consoles (fuel highest, then the
+// engine lowest, disabled until the fuel's set); a container's guard.
+void test_consoles() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_console_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const auto alone = [&](std::string name, double x, double z) {
+        MapGate g;
+        g.name = std::move(name);
+        g.has_panel = true;
+        g.panel = {x, nan, z};
+        g.from = g.to = g.outside = {x, 0, z};
+        g.height = 0;
+        return g;
+    };
+    MapGate elevator;  // 0
+    elevator.name = "Elevator";
+    elevator.from = {10, 0, -3};
+    elevator.to = {10, 0, 3};
+    elevator.outside = {0, 0, 0};
+    elevator.has_panel = true;
+    elevator.panel = {7, nan, 4};
+    elevator.needs_flag = "elevator";
+    elevator.locked_text = "This elevator is disabled";
+    elevator.reset = 60;
+    MapGate control = alone("Elevator Control", -20, 0);  // 1
+    control.console = MapGate::Console{.text = "You have reset the locking mechanism", .sets = "elevator"};
+    MapGate bridge;  // 2
+    bridge.name = "Bridge Door";
+    bridge.from = {-10, 0, 17};
+    bridge.to = {-10, 0, 23};
+    bridge.outside = {-15, 0, 20};
+    bridge.has_panel = true;
+    bridge.panel = {-12, nan, 24};
+    bridge.code = 22222;
+    bridge.reset = 60;
+    MapGate computer = alone("Computer", 20, 0);  // 3
+    computer.console = MapGate::Console{.text = "Bridge code updated:", .tells = "Bridge Door",
+                                        .missing_text = "Please insert Operations Disk #4"};
+    computer.needs = {"deed_civic_cityhall_tatooine"};
+    computer.guards = {{"droid", 1}};
+    MapGate fuel = alone("FUEL INTAKE CONTROL", 0, 20);  // 4
+    fuel.console = MapGate::Console{.text = "The fuel intake is at full pressure", .sets = "fuel", .choice = "highest",
+                                    .values = {30, 50, 80}};
+    MapGate engine = alone("ENGINE SETTINGS", 0, -20);  // 5
+    engine.console = MapGate::Console{.text = "You have destroyed the engines", .event = "engines", .choice = "lowest",
+                                      .values = {41, 76, 31}};
+    engine.needs_flag = "fuel, elevator";
+    engine.locked_text = "Your calculations must be off...";
+    MapGate crate = alone("Tech Chest", 20, 20);  // 6
+    crate.gives = "deed_civic_cityhall_tatooine";
+    crate.refill = 30;
+    crate.guards = {{"droid", 1}};
+    CHECK(control.panel_alone() && computer.panel_alone() && !elevator.panel_alone());
+    {
+        SqliteCharacterStore store(db_path);
+        store.create("Tech", {0, 0, 0}, 0);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_gates({elevator, control, bridge, computer, fuel, engine, crate});
+        std::vector<std::string> ambushes;
+        server.on_spawn_ambush = [&](const std::string& type, int count, Vec3, uint32_t, bool) {
+            for (int i = 0; i < count; ++i) ambushes.push_back(type);
+            return std::vector<uint32_t>{};
+        };
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Tech"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        const auto stand = [&](Vec3 at) {
+            MoveState moved = *server.state_of(client.entity_id());
+            moved.position = at;
+            server.set_state(client.entity_id(), moved);
+            run(0.3);
+        };
+        const auto notice = [&] { return client.player_status().notice; };
+        const auto count = [&](std::string_view id) {
+            return std::count_if(client.items().begin(), client.items().end(),
+                                 [&](const ItemInstance& i) { return i.def_id == id; });
+        };
+        const auto use = [&](int index, int code = 0) {
+            client.use_quest_object("gate:" + std::to_string(index), code);
+            run(0.3);
+            return notice();
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        const auto& gates = client.structures().gates;
+        // A settings console: its three in its name, a keypad for one of them.
+        CHECK(gates.size() == 7 && gates[0].shut && !gates[0].keypad && gates[4].keypad &&
+              gates[4].name.find("30% / 50% / 80%") != std::string::npos && !gates[3].keypad);
+
+        // The elevator: disabled, until its control is used.
+        stand({7, 0, 3});
+        CHECK(use(0).find("This elevator is disabled") != std::string::npos && gates[0].shut);
+        stand({-20, 0, 1});
+        CHECK(use(1).find("reset the locking mechanism") != std::string::npos);
+        stand({7, 0, 3});
+        CHECK(use(0).find("opens") != std::string::npos && !gates[0].shut);
+
+        // The computer: its guard at its first use; no disk, no code.
+        stand({20, 0, 1});
+        CHECK(use(3).find("Operations Disk #4") != std::string::npos && ambushes.size() == 1);
+        CHECK(use(3).find("Operations Disk #4") != std::string::npos && ambushes.size() == 1);
+        // The chest's disk (and its guard), then the code; once rebooted, no disk.
+        stand({20, 0, 19});
+        use(6);
+        CHECK(count("deed_civic_cityhall_tatooine") == 1 && ambushes.size() == 2);
+        stand({20, 0, 1});
+        CHECK(use(3).find("Bridge code updated: 22222") != std::string::npos && count("deed_civic_cityhall_tatooine") == 0);
+        CHECK(use(3).find("22222") != std::string::npos);
+        stand({-12, 0, 23});
+        CHECK(use(2, 22222).find("opens") != std::string::npos && !gates[2].shut);
+
+        // The engine, disabled until the fuel's set; the fuel's wrong one, its
+        // right one; the engine's wrong one, its right one.
+        stand({0, 0, -19});
+        CHECK(use(5, 31).find("calculations must be off") != std::string::npos);
+        stand({0, 0, 19});
+        CHECK(use(4).find("key in a setting") != std::string::npos);
+        CHECK(use(4, 45).find("isn't one of its settings") != std::string::npos);
+        CHECK(use(4, 50).find("running normally") != std::string::npos);
+        CHECK(use(4, 80).find("full pressure") != std::string::npos);
+        stand({0, 0, -19});
+        CHECK(use(5, 76).find("running normally") != std::string::npos);
+        CHECK(use(5, 31).find("destroyed the engines") != std::string::npos);
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove(db_path);
+}
+
 int main() {
     test_lift();
     test_trivial_quests_grey();
@@ -916,5 +1066,6 @@ int main() {
     test_gates();
     test_forge();
     test_keypads();
+    test_consoles();
     return swbfo::test::finish("services_test");
 }

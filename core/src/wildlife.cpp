@@ -81,6 +81,9 @@ constexpr double corpse_visible_seconds = 45.0;
 constexpr double wander_clearance = 1.0;
 constexpr double wander_clearance_height = 1.5;
 constexpr double wander_sight_height = 1.0;
+// How far off an indoor camp's floor (CampSpawn::height) a spot may be, for a
+// step or a ramp: not a storey (random_point_around).
+constexpr double indoor_floor_slack = 1.5;
 // Moving and not this far on in this long: stuck (a wall in the way).
 constexpr double stuck_distance = 0.5;
 constexpr double stuck_seconds = 2.0;
@@ -363,6 +366,9 @@ Vec3 WorldPopulation::random_point_around(Vec3 center, double radius, std::optio
         const double angle = random_unit() * 2.0 * std::numbers::pi;
         const double r = std::sqrt(random_unit()) * radius;
         const Vec3 p = feet_at(world_.clamp(center + Vec3{std::cos(angle) * r, 0.0, std::sin(angle) * r}));
+        // Indoors (a floor given), only on that floor: not past a wall onto
+        // what's outside nor down a storey (a Corvette's decks, D3).
+        if (floor && std::abs(p.y - *floor) > indoor_floor_slack) continue;
         if (!any) any = p;
         if (world_.swim_floor_at(p.x, p.z)) continue;
         if (!dry) dry = p;
@@ -371,6 +377,7 @@ Vec3 WorldPopulation::random_point_around(Vec3 center, double radius, std::optio
             return p;
         }
     }
+    if (floor && !dry) return middle - Vec3{0, wander_sight_height, 0};  // (its middle, then)
     return dry ? *dry : *any;
 }
 

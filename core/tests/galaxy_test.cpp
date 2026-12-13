@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 
 #include "swbfo/core/client.h"
 #include "swbfo/core/galaxy.h"
@@ -418,7 +419,146 @@ void test_game_instances() {
             if (!on_floor(g.panel)) std::printf("%s: %s off the floor\n", instance.id.c_str(), g.name.c_str());
             CHECK(on_floor(g.panel));
         }
+        // The Corvette's insides (D3): every panel over a deck (a keypad 1.2 m
+        // up, a desktop on its desk), every locked door's outside on one.
+        const auto over_floor = [&](Vec3 at) {
+            // (A keypad's on a wall: a deck by it, within 0.75 m.)
+            for (const auto [dx, dz] : {std::pair{0.0, 0.0}, {0.75, 0.0}, {-0.75, 0.0}, {0.0, 0.75}, {0.0, -0.75}}) {
+                const double floor = world->ground_at(at.x + dx, at.z + dz, at.y + 0.5, 0.5).height;
+                if (at.y - floor > -0.3 && at.y - floor < 2.0) return true;
+            }
+            return false;
+        };
+        for (const MapGate& g : hub.gates) {
+            if (!g.has_panel || g.exit) continue;
+            if (!over_floor(g.panel)) std::printf("%s: %s's panel not over a deck\n", instance.id.c_str(), g.name.c_str());
+            CHECK(over_floor(g.panel));
+            if (g.panel_alone()) continue;
+            const Vec3 outside{g.outside.x, g.from.y, g.outside.z};
+            if (!on_floor(outside)) std::printf("%s: %s's outside off the deck\n", instance.id.c_str(), g.name.c_str());
+            CHECK(on_floor(outside));
+        }
+        for (const HubPerson& person : hub.people) {
+            if (!on_floor(person.position)) std::printf("%s: %s off the floor\n", instance.id.c_str(), person.name.c_str());
+            CHECK(on_floor(person.position));
+        }
+        if (instance.id.starts_with("corvette_")) {
+            ItemCatalog catalog;
+            catalog.load(root / "game" / "items" / "swg_catalog.ini");
+            const auto count = [&](auto pred) { return std::count_if(hub.gates.begin(), hub.gates.end(), pred); };
+            CHECK(count([](const MapGate& g) { return !g.panel_alone() && (g.code_random || !g.needs_flag.empty()); }) == 7);
+            CHECK(count([](const MapGate& g) { return g.console.has_value(); }) >= 13);
+            CHECK(count([](const MapGate& g) { return !g.clears_zone.empty(); }) == 1);
+            CHECK(count([](const MapGate& g) { return !g.loot_table.empty() || !g.gives.empty(); }) == 6);
+            CHECK(hub.people.size() == 2);
+            std::set<std::string> flags_set, types;
+            for (const MapGate& g : hub.gates) {
+                if (g.console && !g.console->sets.empty()) flags_set.insert(g.console->sets);
+            }
+            CHECK(hub.spawns.has_value() && hub.spawns->camps.size() > 40);
+            if (hub.spawns) {
+                for (const BanditArchetype& b : hub.spawns->bandits) {
+                    types.insert(b.id);
+                    CHECK(b.loot_table.empty() || hub.loot_tables.find(b.loot_table) != nullptr);
+                }
+                for (const CampSpawn& camp : hub.spawns->camps) {
+                    for (const std::string& m : camp.members) CHECK(types.contains(m));
+                    const Vec3 at{camp.position.x, camp.height.value_or(0), camp.position.z};
+                    if (!on_floor(at)) std::printf("%s: %s off the floor (%.2f %.2f %.2f: %.2f / %.2f)\n", instance.id.c_str(), camp.name.c_str(), -at.x, at.z, at.y, world->ground_at(at.x, at.z, at.y + 1.0, 0.5).height, world->ground_at(at.x, at.z, at.y + 3.0, 0.5).height);
+                    CHECK(on_floor(at));
+                }
+            }
+            for (const MapGate& g : hub.gates) {
+                for (const auto& [type, n] : g.guards) CHECK(types.contains(type) && n == 1);
+                for (const std::string& item : g.needs) CHECK(catalog.find(item) != nullptr);
+                if (!g.gives.empty()) CHECK(catalog.find(g.gives) != nullptr);
+                if (!g.loot_table.empty()) CHECK(hub.loot_tables.find(g.loot_table) != nullptr);
+                // A console tells a door with a code; a flag a door wants, a console sets.
+                if (g.console && !g.console->tells.empty()) {
+                    CHECK(count([&](const MapGate& d) { return d.name == g.console->tells && d.code_random; }) == 1);
+                }
+                std::string wanted = g.needs_flag;
+                for (size_t at = 0; at <= wanted.size();) {
+                    size_t end = std::min(wanted.find(',', at), wanted.size());
+                    std::string flag = wanted.substr(at, end - at);
+                    std::erase(flag, ' ');
+                    if (!flag.empty()) CHECK(flags_set.contains(flag));
+                    at = end + 1;
+                }
+            }
+        }
     }
+}
+
+// A Corvette's hub run (D3), a player aboard at its arrival: its crew come,
+// each on the deck its camp is on (none fallen to the void or a deck below).
+void test_corvette_crew() {
+    const auto root = repo_root();
+    const GalaxyConfig galaxy = load_galaxy(root / "game" / "hubs" / "galaxy.ini");
+    const InstanceConfig* instance = galaxy.instance("corvette_rebel");
+    if (instance == nullptr || !std::filesystem::exists(instance->bake.string() + ".json")) {
+        std::printf("(no dungeon1 yet: the Corvette's crew unchecked)\n");
+        return;
+    }
+    const std::shared_ptr<const World> world = load_world(instance->bake);
+    HubConfig config = load_hub(instance->hub);
+    std::vector<CampSpawn> camps = config.spawns ? config.spawns->camps : std::vector<CampSpawn>{};
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig server_config;
+    server_config.catalog = &catalog;
+    server_config.spawn = *instance->arrival;
+    GameServer server(hub_link, *world, server_config);
+    Hub hub(server, 1, *world, std::move(config), network);
+    net::LoopbackLink player_link{links, {10, 1}};
+    GameClient player(player_link, *world, ClientConfig{.server = {1, 1}, .name = "Boarder"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30) {
+            player.update(now);
+            server.update(now);
+            hub.update(now);
+        }
+    };
+    run(1);
+    CHECK(player.status() == GameClient::Status::connected);
+    // (Walked through the ship, so every camp's near someone once.)
+    const Vec3 stops[] = {*instance->arrival, *instance->arrival + Vec3{0, 0, 60}, *instance->arrival + Vec3{0, -12, 60},
+                          *instance->arrival + Vec3{0, -12, 120}, *instance->arrival + Vec3{0, 0, 140}};
+    size_t most = 0;
+    for (const Vec3& stop : stops) {
+        if (const MoveState* state = server.state_of(player.entity_id())) {
+            MoveState moved = *state;
+            moved.position = stop;
+            server.set_state(player.entity_id(), moved);
+        }
+        run(3);
+        size_t bad = 0;
+        const std::vector<uint32_t> npcs = server.npcs();
+        most = std::max(most, npcs.size());
+        for (const uint32_t id : npcs) {
+            const MoveState* s = server.state_of(id);
+            if (s == nullptr) continue;
+            const CampSpawn* near = nullptr;
+            double best = 1e9;
+            for (const CampSpawn& c : camps) {
+                const double d = std::hypot(c.position.x - s->position.x, c.position.z - s->position.z) +
+                                 std::abs(c.height.value_or(0) - s->position.y) * 4;
+                if (d < best) best = d, near = &c;
+            }
+            const bool ok = near != nullptr && std::abs(s->position.y - near->height.value_or(0)) < 2.0;  // (a ramp; the next deck is 3 m off)
+            if (!ok && bad++ < 5) {
+                std::printf("corvette crew at %.1f %.1f %.1f (camp %s at %.1f)\n", -s->position.x, s->position.z,
+                            s->position.y, near ? near->name.c_str() : "-", near ? near->height.value_or(0) : 0.0);
+            }
+        }
+        CHECK(bad == 0);
+    }
+    std::printf("corvette_rebel: %zu crew at most\n", most);
+    CHECK(most >= 40);
 }
 
 } // namespace
@@ -429,6 +569,7 @@ int main() {
         test_starships_between_planets();
         test_instances();
         test_game_instances();
+        test_corvette_crew();
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         return 1;

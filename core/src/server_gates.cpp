@@ -26,7 +26,9 @@ std::vector<std::string> comma_list(const std::string& list) {
     size_t start = 0;
     while (start <= list.size()) {
         const size_t end = std::min(list.find(',', start), list.size());
-        if (end > start) out.push_back(list.substr(start, end - start));
+        std::string item = list.substr(start, end - start);
+        std::erase_if(item, [](char c) { return c == ' ' || c == '\t'; });
+        if (!item.empty()) out.push_back(std::move(item));
         start = end + 1;
     }
     return out;
@@ -113,6 +115,12 @@ void GameServer::use_gate_panel(Client& client, size_t index, int code) {
         return;
     }
     const Vec3 panel_at{gate.panel.x, std::isnan(gate.panel.y) ? me.y : gate.panel.y, gate.panel.z};
+    // Disabled until a console sets its flag (D3: "use the SECURITY CONSOLE").
+    const std::vector<std::string> flags_needed = comma_list(gate.needs_flag);
+    if (std::any_of(flags_needed.begin(), flags_needed.end(), [&](const std::string& f) { return !flags_.contains(f); })) {
+        notify(client.entity, gate.locked_text.empty() ? "It's disabled" : gate.locked_text);
+        return;
+    }
     // A trade's door or forge: its user must be of its Trade.
     if (!gate.trade.empty()) {
         const ProfessionDef* trade = config_.professions != nullptr ? config_.professions->find(gate.trade) : nullptr;
@@ -153,6 +161,10 @@ void GameServer::use_gate_panel(Client& client, size_t index, int code) {
         use_exit(client);
         return;
     }
+    if (gate.console) {
+        use_console(client, index, code, party);
+        return;
+    }
     for (const std::string& item : gate.needs) {
         if (held_count(client, item) <= 0) {
             notify(client.entity, "Access denied: it needs the " + item_name(item));
@@ -164,6 +176,9 @@ void GameServer::use_gate_panel(Client& client, size_t index, int code) {
     bool access = false;
     // A keypad: the right number opens it; a wrong one is only refused. No
     // number (its Keycard button) tries the rest: a quest, a keycard.
+    if (!gate.needs_flag.empty() && gate.code <= 0 && gate.key.empty() && gate.quest.empty()) {
+        access = true;  // (its flag was all it wanted: the elevator's override)
+    }
     if (gate.code > 0 && code > 0) {
         if (code != gate.code) {
             notify(client.entity, "The number that you entered is not a valid code for this door");
@@ -279,6 +294,74 @@ void GameServer::use_exit(Client& client) {
     on_leave_instance(client.entity);
 }
 
+// A console (D3): its text, the code it tells, the flag it sets, its item,
+// its quest event; a choice of three settings first, if it has one.
+void GameServer::use_console(Client& client, size_t index, int code, const std::vector<Client*>& party) {
+    const MapGate& gate = gates_[index];
+    GateState& state = gate_states_[index];
+    const MapGate::Console& console = *gate.console;
+    const Vec3 at{gate.panel.x, std::isnan(gate.panel.y) ? client.state.position.y : gate.panel.y, gate.panel.z};
+    if (!state.used) {
+        // Its crew, at its first use.
+        state.used = true;
+        if (on_spawn_ambush) {
+            for (const auto& [type, count] : gate.guards) on_spawn_ambush(type, count, at, client.entity, false);
+        }
+    }
+    for (const std::string& item : gate.needs) {
+        if (!state.satisfied && held_count(client, item) <= 0) {
+            notify(client.entity, console.missing_text.empty() ? "It needs the " + item_name(item) : console.missing_text);
+            return;
+        }
+    }
+    if (!console.choice.empty()) {
+        const auto& v = console.values;
+        if (code <= 0) {
+            notify(client.entity, std::format("{}: {}%, {}% or {}%: key in a setting", gate.name, v[0], v[1], v[2]));
+            return;
+        }
+        if (std::find(v.begin(), v.end(), code) == v.end()) {
+            notify(client.entity, std::format("{} isn't one of its settings ({}, {} or {})", code, v[0], v[1], v[2]));
+            return;
+        }
+        const int right = console.choice == "lowest" ? *std::min_element(v.begin(), v.end())
+                                                              : *std::max_element(v.begin(), v.end());
+        if (code != right) {
+            notify(client.entity, std::format("You set it to {}%. It appears to be running normally", code));
+            return;
+        }
+    }
+    if (!state.satisfied && !gate.needs.empty()) {
+        for (const std::string& item : gate.needs) take_items(client, item, 1);
+        notify(client.entity, "You put the " + item_name(gate.needs.front()) + " in");
+    }
+    state.satisfied = true;
+    std::string said = console.text;
+    if (!console.choice.empty()) said = std::format("You set it to {}%. {}", code, said);
+    if (!console.tells.empty()) {
+        for (const MapGate& door : gates_) {
+            if (door.name == console.tells && door.code > 0) said += (said.empty() ? "" : " ") + std::to_string(door.code);
+        }
+    }
+    if (!console.sets.empty()) flags_.insert(console.sets);
+    if (!console.gives.empty() && state.given.insert(client.name).second) {
+        give_item(client, console.gives);
+        said += (said.empty() ? "Received " : " (received ") + item_name(console.gives) + (said.empty() ? "" : ")");
+    }
+    notify(client.entity, said.empty() ? "Nothing happens" : said);
+    if (!console.event.empty()) {
+        // For everyone aboard an instance; elsewhere, its user's group by it.
+        const std::string detail = config_.instance ? config_.instance->id : std::string();
+        if (config_.instance) {
+            for (Client& c : clients_) {
+                if (!c.bot) quest_event(c, console.event, detail);
+            }
+        } else {
+            for (Client* c : party) quest_event(*c, console.event, detail);
+        }
+    }
+}
+
 // A container (D2): what's in it, for each player once a Refill.
 void GameServer::use_container(Client& client, size_t index) {
     const MapGate& gate = gates_[index];
@@ -315,6 +398,11 @@ void GameServer::use_container(Client& client, size_t index) {
     }
     if (!gate.gives.empty()) give_item(client, gate.gives);
     if (credits > 0) award_credits(client.entity, credits);
+    if (!gate.guards.empty() && on_spawn_ambush) {
+        // What was minding it (D3: a super battle droid in each Corvette crate).
+        const Vec3 at{gate.panel.x, std::isnan(gate.panel.y) ? client.state.position.y : gate.panel.y, gate.panel.z};
+        for (const auto& [type, count] : gate.guards) on_spawn_ambush(type, count, at, client.entity, false);
+    }
     if (found.empty() && credits <= 0) {
         notify(client.entity, "You search the " + gate.name + " but find nothing of value");
         return;

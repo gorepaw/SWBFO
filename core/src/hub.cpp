@@ -569,8 +569,14 @@ HubConfig load_hub(const std::filesystem::path& path) {
             gate.key = s.get("Key").value_or("");  // (a comma list: any of them)
             std::erase_if(gate.key, [](char c) { return c == ' ' || c == '\t'; });
             gate.keep_key = same_name(s.get("KeepKey").value_or("no"), "yes");
-            gate.code = int(s.number("Code", 0));
+            if (same_name(s.get("Code").value_or(""), "random")) {
+                gate.code_random = true;  // (picked as the hub starts)
+            } else {
+                gate.code = int(s.number("Code", 0));
+            }
             if (gate.code < 0) throw std::runtime_error(where + ": [gate] " + gate.name + ": Code is a positive number");
+            gate.needs_flag = s.get("Requires").value_or("");
+            gate.locked_text = s.get("LockedText").value_or("");
             for (const auto& [key, value] : s.values) {
                 if (!same_name(key, "Guard")) continue;
                 std::istringstream in(value);
@@ -626,13 +632,29 @@ HubConfig load_hub(const std::filesystem::path& path) {
             gate.forge = std::move(forge);
             gate.reach = std::max(2.0, s.number("Reach", 40.0));
             hub.gates.push_back(std::move(gate));
-        } else if (s.name == "switch" || s.name == "container" || s.name == "exit") {
-            // A switch, a container (D2) or an exit (E1): a panel alone, kept
-            // in hub.gates as a forge is.
+        } else if (s.name == "switch" || s.name == "container" || s.name == "exit" || s.name == "console") {
+            // A switch, a container (D2), an exit (E1) or a console (D3): a
+            // panel alone, kept in hub.gates as a forge is.
             const bool is_switch = s.name == "switch";
             const bool is_exit = s.name == "exit";
+            const bool is_console = s.name == "console";
             MapGate gate;
-            gate.name = s.get("Name").value_or(is_switch ? "Switch" : is_exit ? "Exit" : "Container");
+            gate.name = s.get("Name").value_or(is_switch    ? "Switch"
+                                               : is_exit    ? "Exit"
+                                               : is_console ? "Console"
+                                                            : "Container");
+            gate.needs_flag = s.get("Requires").value_or("");
+            gate.locked_text = s.get("LockedText").value_or("");
+            for (const auto& [key, value] : s.values) {
+                // A console's crew at its first use; a container's guard each time it's looted.
+                if (!same_name(key, "Guard")) continue;
+                std::istringstream in(value);
+                std::string type;
+                int count = 1;
+                if (!(in >> type)) continue;
+                if (!(in >> count)) count = 1;
+                gate.guards.emplace_back(type, std::clamp(count, 1, 12));
+            }
             std::istringstream panel(s.get("Panel").value_or(s.get("Position").value_or("")));
             double x = 0, z = 0, y = std::numeric_limits<double>::quiet_NaN();
             if (!(panel >> x >> z)) {
@@ -654,6 +676,29 @@ HubConfig load_hub(const std::filesystem::path& path) {
             }
             if (is_exit) {
                 gate.exit = true;
+            } else if (is_console) {
+                MapGate::Console console;
+                console.text = s.get("Text").value_or("");
+                console.tells = s.get("Tells").value_or("");
+                console.sets = s.get("Sets").value_or("");
+                console.gives = s.get("Item").value_or("");
+                console.event = s.get("Event").value_or("");
+                console.missing_text = s.get("MissingText").value_or("");
+                console.choice = s.get("Choice").value_or("");
+                if (!console.choice.empty() && !same_name(console.choice, "lowest") &&
+                    !same_name(console.choice, "highest")) {
+                    throw std::runtime_error(where + ": [console] " + gate.name + ": Choice = lowest or highest");
+                }
+                if (!console.choice.empty()) console.choice = same_name(console.choice, "lowest") ? "lowest" : "highest";
+                if (const auto values = s.get("Values")) {
+                    std::istringstream in(*values);
+                    auto& v = console.values;
+                    if (console.choice.empty() || !(in >> v[0] >> v[1] >> v[2]) || v[0] <= 0 || v[1] <= 0 || v[2] <= 0 ||
+                        v[0] == v[1] || v[1] == v[2] || v[0] == v[2]) {
+                        throw std::runtime_error(where + ": [console] " + gate.name + ": Values = three numbers, with a Choice");
+                    }
+                }
+                gate.console = std::move(console);
             } else if (is_switch) {
                 std::istringstream clears(s.get("Clears").value_or(""));
                 if (!(clears >> gate.clears_minutes) || gate.clears_minutes <= 0 ||
@@ -723,7 +768,10 @@ HubConfig load_hub(const std::filesystem::path& path) {
             for (BanditArchetype& b : squad) hub.spawns->bandits.push_back(std::move(b));
         }
         // Their special attacks (every planet's: npc_special.h).
-        if (const auto specials = path.parent_path() / "npc_specials.ini"; std::filesystem::exists(specials)) {
+        // (An instance's hub, in instances/, uses the planets'.)
+        auto specials = path.parent_path() / "npc_specials.ini";
+        if (!std::filesystem::exists(specials)) specials = path.parent_path().parent_path() / "npc_specials.ini";
+        if (std::filesystem::exists(specials)) {
             hub.spawns->specials = NpcSpecialBook::load(specials);
         }
         for (const CreatureArchetype& c : hub.spawns->creatures) {
@@ -856,6 +904,20 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         server_.set_cloning_facilities(std::move(facilities));
     }
     server_.set_zones(config_.zones);  // T9
+    // Its keypads' random codes and its consoles' settings (D3): each start
+    // (an instance's run) its own.
+    for (MapGate& gate : config_.gates) {
+        if (gate.code_random) gate.code = std::uniform_int_distribution<int>(10000, 99999)(random_);
+        if (gate.console && !gate.console->choice.empty()) {
+            // Galaxies' three: a middle one, 35 over it and 10 under it.
+            // (Values = its own three, kept: the fuel intake's 30 50 80.)
+            if (gate.console->values == std::array<int, 3>{}) {
+                const int middle = std::uniform_int_distribution<int>(40, 60)(random_);
+                gate.console->values = {middle - 10, middle + 35, middle};
+                std::shuffle(gate.console->values.begin(), gate.console->values.end(), random_);
+            }
+        }
+    }
     server_.set_gates(config_.gates);  // docs/DUNGEONS.md, E4
     const auto snap_floor = [&](Vec3& p) {
         const double reach = floor_reach(world_, p);
