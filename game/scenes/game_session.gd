@@ -1869,9 +1869,18 @@ func _ensure_character_appearance(character: Dictionary, state: Dictionary, is_o
 		PlayerAppearance.set_first_person(character, _first_person)
 
 
+# Milliseconds a frame may spend making soldiers' bodies (at least one a
+# frame): a city battle's 32 bots arrive at once in the open world, and
+# making them all in one frame held it for seconds, long enough for the
+# server to drop the player (docs/CITY_BATTLES.md). The rest wait a frame.
+const REMOTE_SPAWN_BUDGET_MS := 8.0
+
+
 func _update_remotes(own_team: int) -> void:
 	var seen := {}
 	var own_pvp_side := int(_client.get_player_status().get("pvp_side", -1)) if _client.get_match().is_empty() else -1
+	var spawn_started := Time.get_ticks_usec()
+	var spawned := 0
 	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		var id: int = remote["id"]
 		seen[id] = true
@@ -1880,6 +1889,9 @@ func _update_remotes(own_team: int) -> void:
 			continue
 		_saw_remote = true
 		if not _remotes.has(id):
+			if spawned > 0 and (Time.get_ticks_usec() - spawn_started) / 1000.0 > REMOTE_SPAWN_BUDGET_MS:
+				continue  # (made in a later frame)
+			spawned += 1
 			var character := _spawn_native_model() if int(remote["team"]) == NATIVES_TEAM else \
 					_spawn_character_model(
 					str(remote.get("species", "human")),

@@ -986,7 +986,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                 on_join(entity, client->name);
                 client = find(entity);
             }
-            if (client != nullptr && !client->name.empty() &&
+            // (Bots are never on it: hosted, with no accounts to tell them
+            // by, a city battle's 32 each came online on the chat.)
+            if (client != nullptr && !client->name.empty() && !client->bot && !client->bot_ticketed &&
                 (chat_member ? chat_member(client->name) : !config_.auth_key || client->account != 0)) {
                 // On the chat: the last few lines said (of those they may
                 // read), and (first on any of the process's servers) that

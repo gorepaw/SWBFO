@@ -110,6 +110,32 @@ void test_through_a_server() {
     CHECK(std::count(seen_a.begin(), seen_a.end(), "* Bossk has gone offline.") == 1);
 }
 
+// Bots aren't on the chat: on a hosted server (no accounts), a bot with the
+// server's bot ticket (a city battle's) doesn't come online on it.
+void test_bots_off_the_chat() {
+    const Heightfield ground(33, 4.0, -64.0, -64.0, std::vector<float>(33 * 33, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink server_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    LoopbackLink bot_link(hub, {3, 1});
+    ServerConfig config;
+    GameServer server(server_link, world, config);
+    server.bot_ticket = 77;
+    GameClient a(a_link, world, ClientConfig{.server = {1, 1}, .name = "Ahsoka"});
+    GameClient bot(bot_link, world, ClientConfig{.server = {1, 1}, .name = "TK-4966", .ticket = 77});
+    std::vector<std::string> seen;
+    for (double now = 0; now < 1.0; now += 1.0 / 30.0) {
+        a.update(now);
+        bot.update(now);
+        server.update(now);
+        for (const std::string& t : texts(a.take_chat())) seen.push_back(t);
+    }
+    CHECK(a.status() == GameClient::Status::connected && bot.status() == GameClient::Status::connected);
+    CHECK(std::count(seen.begin(), seen.end(), "* Ahsoka has come online.") == 1);
+    CHECK(std::count(seen.begin(), seen.end(), "* TK-4966 has come online.") == 0);
+}
+
 // Lines for some alone: said aloud to those near (a yell in capitals), a
 // whisper (to the one, any case; a line each), a notice. Each reads only
 // everyone's and their own.
@@ -330,6 +356,7 @@ void test_spatial_through_a_server() {
 int main() {
     test_channel();
     test_through_a_server();
+    test_bots_off_the_chat();
     test_audiences();
     test_commands();
     test_socials();
