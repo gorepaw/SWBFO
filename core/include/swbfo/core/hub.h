@@ -393,7 +393,12 @@ private:
     // Admins' picks of where a queue's next battle is fought: battlefield
     // id, and the admin's entity (their leaving the queue drops it).
     std::map<QueueKey, std::pair<std::string, uint32_t>> picks_;
-    std::map<std::string, std::weak_ptr<const World>> worlds_;  // battlefield id -> loaded world
+    std::map<std::string, std::weak_ptr<const World>> worlds_;  // world_key -> loaded world
+    // A battle's world in worlds_: its battlefield file's id, and "@orbital"
+    // for Orbital Assault's (its capital ships' collision on top).
+    static std::string world_key(const std::string& file_id, GameMode mode) {
+        return mode == GameMode::orbital_assault ? file_id + "@orbital" : file_id;
+    }
     std::unique_ptr<NavGrid> streets_;  // where the hub's people walk
     // Each crowd's somewhere on its ground that wander_point searches toward.
     std::vector<std::optional<Vec3>> crowd_streets_;

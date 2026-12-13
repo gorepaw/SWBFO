@@ -751,9 +751,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     for (const HubRangeTarget& rt : config_.range_targets) {
         server_.add_range_target(rt.name, rt.position, rt.patrol_end, rt.speed, rt.health, rt.mitigation, rt.respawn);
     }
-    load_battle_world = [](const Battlefield& field) -> std::shared_ptr<const World> {
-        return field.terrain.empty() ? nullptr : load_world(field.terrain);
-    };
+    load_battle_world = [](const Battlefield& field) { return core::load_battle_world(field); };
     server_.on_queue = [this](uint32_t entity, int team, uint8_t mode, uint8_t terminal,
                               const std::string& battlefield) { queue(entity, team, mode, terminal, battlefield); };
     server_.on_join = [this](uint32_t entity, const std::string& name) {
@@ -1367,8 +1365,10 @@ void Hub::choose_next(const QueueKey& key) {
             // The battlefield's modes played from this queue (Capture the
             // Flag's: its two-flag or one-flag layout, whichever it has).
             std::vector<GameMode> fits;
+            // (Any Mode never picks Orbital Assault: nobody lands in it by accident.)
             for (const GameMode m : bf.field.modes) {
-                if (key.mode == net::QueueRequest::any_mode || uint8_t(queue_mode(m)) == key.mode) fits.push_back(m);
+                const bool any = key.mode == net::QueueRequest::any_mode && m != GameMode::orbital_assault;
+                if (any || uint8_t(queue_mode(m)) == key.mode) fits.push_back(m);
             }
             mode = fits[std::uniform_int_distribution<size_t>(0, fits.size() - 1)(random_)];
         }
@@ -1377,8 +1377,10 @@ void Hub::choose_next(const QueueKey& key) {
         next.chosen = bf;
         next.chosen.id = battlefield_id(bf.id, mode);
         next.chosen.field.mode = mode;  // (for the queue's status until it's set up)
+        // (A battlefield's modes share its world, but Orbital Assault's has
+        // its capital ships' collision too.)
         std::shared_ptr<const World> cached;
-        if (const auto it = worlds_.find(bf.id); it != worlds_.end()) {
+        if (const auto it = worlds_.find(world_key(bf.id, mode)); it != worlds_.end()) {
             cached = it->second.lock();
         }
         // Setting up another mode and loading a map take seconds: in the
@@ -1428,7 +1430,7 @@ void Hub::start_battle(const QueueKey& key) {
     picks_.erase(key);  // an admin's pick is this battle
     last_battlefield_ = file_id;
     if (b->world) {
-        worlds_[file_id] = b->world;
+        worlds_[world_key(file_id, b->field.field.mode)] = b->world;
     }
     b->key = key;
     b->team_size = b->field.field.team_size > 0 ? b->field.field.team_size : config_.team_size;

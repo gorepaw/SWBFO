@@ -348,6 +348,7 @@ godot::Array SwbfoClient::get_battle_choices() const {
 godot::Array SwbfoClient::get_game_modes() const {
     godot::Array out;
     for (size_t i = 0; i < core::game_mode_count; ++i) {
+        if (!core::known_game_mode(uint8_t(i))) continue;  // (5, XL's, retired)
         godot::Dictionary entry;
         entry["id"] = godot::String::utf8(std::string(core::game_mode_id(core::GameMode(i))).c_str());
         entry["name"] = godot::String::utf8(std::string(core::game_mode_name(core::GameMode(i))).c_str());
@@ -637,7 +638,7 @@ int64_t SwbfoClient::get_pad_here() {
     if (!client() || !client()->match()) return -1;
     const core::HangarPlan* plan = client()->hangar_plan();
     if (plan == nullptr) return -1;
-    const auto pad = core::pad_at(*plan, client()->predicted().position, client()->self().team);
+    const auto pad = core::pad_at(*plan, client()->predicted().position, client()->self().team, client()->match()->posts);
     return pad ? int64_t(*pad) : -1;
 }
 
@@ -2689,9 +2690,7 @@ godot::Error SwbfoClient::start(const godot::String& server, const godot::String
         }
     };
     // And the world it's fought in: its map's, or ours when it names none.
-    auto find_world = [](const core::Battlefield& field) -> std::shared_ptr<const core::World> {
-        return field.terrain.empty() ? nullptr : core::load_world(field.terrain);
-    };
+    auto find_world = [](const core::Battlefield& field) { return core::load_battle_world(field); };
     // Another planet a hub sends us to (Stage 13): its bake, next to ours.
     auto find_planet = [dir = std::filesystem::path(bake_).parent_path()](const std::string& planet)
         -> std::shared_ptr<const core::World> {

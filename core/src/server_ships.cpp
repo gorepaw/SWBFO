@@ -153,7 +153,7 @@ void GameServer::release_ship_classes() {
 }
 
 void GameServer::put_ship_classes(net::Snapshot& snapshot) {
-    if (!config_.battlefield || !config_.battlefield->is_space()) return;  // (ships fly only in space)
+    if (!config_.battlefield || !config_.battlefield->has_fleet()) return;  // (ships fly only with capital ships to come from)
     const double now = perk_clock();
     const double since = now - ship_classes_changed_at_;
     const double period_ticks = std::max(1.0, ship_classes_interval * std::max(1.0, config_.tick_rate));
@@ -193,9 +193,10 @@ void GameServer::summon_ship(Client& client, int64_t which) {
         notify(client.entity, std::format("Your next ship is ready in {:.0f} s", std::ceil(client.summon_ready_at - now)));
         return;
     }
-    const auto pad = pad_at(*hangar_, client.state.position, client.team);
+    const auto pad = pad_at(*hangar_, client.state.position, client.team, conquest_->state().posts);
     if (!pad) {
-        notify(client.entity, "Stand on a summon pad in your hangar");
+        notify(client.entity, field.is_space() ? "Stand on a summon pad in your hangar"
+                                               : "Stand on a summon pad in your hangar, or on one your side holds");
         return;
     }
     const ShipPad& at = hangar_->pads[*pad];

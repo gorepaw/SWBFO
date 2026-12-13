@@ -410,6 +410,9 @@ void simulate_flyer(MoveState& state, const MoveState& before, const MoveInput& 
     Vec3 position = before.position + velocity * dt;
 
     if (!space) {
+        if (field != nullptr) {
+            position.y = std::min(position.y, field->max_fly_y);  // Orbital Assault's ceiling (none elsewhere)
+        }
         const double floor = world.ground_at(position.x, position.z, position.y, 0.5).height;
         const double low = floor + vehicle.takeoff_height;
         // Low (skimming), slow and level with the throttle back: it lands.

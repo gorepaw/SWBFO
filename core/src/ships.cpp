@@ -435,12 +435,19 @@ HangarPlan plan_hangars(const Battlefield& field, const World& world) {
     plan.keep.assign(field.vehicle_spawns.size(), true);
     plan.position.resize(field.vehicle_spawns.size());
     for (size_t i = 0; i < field.vehicle_spawns.size(); ++i) plan.position[i] = field.vehicle_spawns[i].position;
-    if (!field.is_space()) return plan;
+    if (!field.has_fleet()) return plan;
 
     for (int team = 0; team < 2; ++team) {
+        // (Orbital Assault: its hangar's spawns, aboard; the ground's flyers
+        // stand where the map has them.)
         std::vector<size_t> spawns;
         for (size_t i = 0; i < field.vehicle_spawns.size(); ++i) {
-            if (flyer_spawn_team(field, field.vehicle_spawns[i]) == team) spawns.push_back(i);
+            const VehicleSpawn& spawn = field.vehicle_spawns[i];
+            if (flyer_spawn_team(field, spawn) != team) continue;
+            if (!field.is_space() && !(size_t(spawn.post) < field.posts.size() && field.posts[size_t(spawn.post)].aboard)) {
+                continue;
+            }
+            spawns.push_back(i);
         }
         if (spawns.empty()) continue;
         const auto cls_of = [&](size_t i) -> const VehicleClass& {
@@ -592,6 +599,34 @@ HangarPlan plan_hangars(const Battlefield& field, const World& world) {
             plan.pads.push_back({f.at(b.x, b.z), f.yaw, std::hypot(b.hw, b.hl), b.hw, b.hl, team});
         }
     }
+    // Orbital Assault's pads on the ground (Battlefield::ground_pads): no
+    // side's, but their post holder's (pad_at). A large one takes every ship
+    // in the battle; a small one every ship but the transports.
+    if (!field.ground_pads.empty()) {
+        double large_hw = 0, large_hl = 0, small_hw = 0, small_hl = 0;
+        for (size_t c = 0; c < field.vehicles.size(); ++c) {
+            const VehicleClass& cls = field.vehicles[c];
+            if (cls.kind != VehicleKind::flyer) continue;
+            large_hw = std::max(large_hw, ship_half_width(cls));
+            large_hl = std::max(large_hl, ship_half_length(cls));
+            if (flyer_role(field, int(c)) != ship_roles[3]) {
+                small_hw = std::max(small_hw, ship_half_width(cls));
+                small_hl = std::max(small_hl, ship_half_length(cls));
+            }
+        }
+        if (small_hw <= 0) small_hw = large_hw, small_hl = large_hl;
+        for (const GroundPad& g : field.ground_pads) {
+            ShipPad pad;
+            pad.position = g.position;
+            pad.position.y = world.terrain().height_at(g.position.x, g.position.z);
+            pad.yaw = g.yaw;
+            pad.half_width = g.large ? large_hw : small_hw;
+            pad.half_length = g.large ? large_hl : small_hl;
+            pad.radius = std::hypot(pad.half_width, pad.half_length);
+            pad.post = g.post;
+            plan.pads.push_back(pad);
+        }
+    }
     return plan;
 }
 
@@ -612,12 +647,15 @@ bool pad_blocked(const ShipPad& pad, const VehicleClass& ship, Vec3 position) {
     return in_pad(pad, position, 0.5 * std::min(ship_half_width(ship), ship_half_length(ship)));
 }
 
-std::optional<size_t> pad_at(const HangarPlan& plan, Vec3 feet, int team) {
+std::optional<size_t> pad_at(const HangarPlan& plan, Vec3 feet, int team, std::span<const PostState> posts) {
     std::optional<size_t> best;
     double best_d = 1e30;
     for (size_t i = 0; i < plan.pads.size(); ++i) {
         const ShipPad& pad = plan.pads[i];
-        if (pad.team != team || std::abs(feet.y - pad.position.y) > 4.0 || !in_pad(pad, feet, 0)) continue;
+        const int owner = pad.post < 0                     ? pad.team
+                          : size_t(pad.post) < posts.size() ? int(posts[size_t(pad.post)].owner)
+                                                            : -1;
+        if (owner != team || std::abs(feet.y - pad.position.y) > 4.0 || !in_pad(pad, feet, 0)) continue;
         const double d = std::hypot(feet.x - pad.position.x, feet.z - pad.position.z);
         if (d < best_d) {
             best_d = d;

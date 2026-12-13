@@ -135,7 +135,7 @@ int main(int argc, char** argv) {
             return core::load_battlefield_id(std::filesystem::path(dir), id);
         };
         auto find_world = [](const core::Battlefield& field) -> std::shared_ptr<const core::World> {
-            return field.terrain.empty() ? nullptr : core::load_world(field.terrain);
+            return core::load_battle_world(field);
         };
         core::ClientSession session(link, *world, config, find_battlefield, find_world);
 

@@ -11,6 +11,7 @@
 #include "swbfo/core/loadout.h"
 #include "swbfo/core/vec3.h"
 #include "swbfo/core/vehicle.h"
+#include "swbfo/core/world.h"
 
 namespace swbfo::core {
 
@@ -42,6 +43,10 @@ struct CommandPost {
     // Where natives friendly to its owner spawn (Battlefront's AllyPath):
     // game space, heights given.
     std::vector<Vec3> ally_spawn_points;
+    // Orbital Assault: its owner's hangar, aboard its capital ship (lifted
+    // from a space map): it can't be taken, doesn't count for the bleed or
+    // for holding every post, and goes neutral when its ship is lost.
+    bool aboard = false;
 
     bool contains(Vec3 point) const;
     const std::string& shown_name() const { return label.empty() ? name : label; }
@@ -290,6 +295,44 @@ struct SpaceSystem {
     std::string kind;
     double points = 0;  // its map's (Battlefront's), rescaled by a battlefield's SystemPoints
     std::string label;
+    // Orbital Assault: the reinforcements its destruction costs its side
+    // (its share of SystemTickets, by Battlefront's points). 0 elsewhere.
+    double tickets = 0;
+};
+
+// Orbital Assault (docs/ORBITAL_ASSAULT.md): a side's capital ship, lifted
+// out of a space battlefield (`CapitalShip = <team 1|2> <space battlefield
+// file> x y z yaw`) and hung over a ground one. What came with it (its
+// destructibles, systems, hangar post, loaners, turrets, landing region,
+// collision) is in the Battlefield's own lists, moved into place; this is
+// where it came from, for drawing its models (the space map's objects inside
+// `box`, moved the same way).
+struct CapitalShip {
+    int team = -1;
+    std::filesystem::path source;  // the space map's bake prefix (its .objects.json, .collision)
+    // The ship's box in the space map (game space there, axis-aligned).
+    Vec3 box_min, box_max;
+    // The move: turned `yaw` (a game yaw) round `anchor` (its hangar's
+    // middle in the space map), then `anchor` taken to `at`.
+    Vec3 anchor, at;
+    double yaw = 0;
+
+    // A point of the space map where it is now.
+    Vec3 place(Vec3 source_point) const;
+    // A game yaw in the space map, now.
+    double turn(double source_yaw) const { return source_yaw + yaw; }
+    // Whether `point` (game space, now) is within the ship's box, moved.
+    bool contains(Vec3 point) const;
+};
+
+// A landing pad on the ground (Orbital Assault's `Pad = x z yaw
+// large|small`): a pilot summons a ship there while their side holds its
+// post (the nearest).
+struct GroundPad {
+    Vec3 position;  // game space, on the ground
+    double yaw = 0;
+    bool large = false;
+    int post = -1;
 };
 
 // What Battlefront II's Space Assault gives a critical system or frigate (a
@@ -307,11 +350,22 @@ enum class GameMode : uint8_t {
     ctf = 2,            // two flags: carry theirs to your home region
     one_flag = 3,       // one neutral flag: carry it to their capture region
     hunt = 4,           // spawn-only posts, first side to the kill limit wins
-    // 5 was XL (Battlefront's bigger-team deathmatch), dropped from the game.
+    // 5 was XL (Battlefront's bigger-team deathmatch), dropped from the game:
+    // never reused (old telemetry may hold it).
+    // Ours (docs/ORBITAL_ASSAULT.md): Conquest on a ground battlefield with
+    // each side's capital ship overhead, whose systems cost reinforcements.
+    orbital_assault = 6,
 };
-inline constexpr size_t game_mode_count = 5;
+inline constexpr size_t game_mode_count = 7;
+// Whether `mode` is one of the game's (below game_mode_count, and not XL's 5).
+inline constexpr bool known_game_mode(uint8_t mode) { return mode < game_mode_count && mode != 5; }
+// Orbital Assault's defaults (docs/ORBITAL_ASSAULT.md, Part 5): reinforcements
+// a side, what a capital ship's systems cost together, and its loss on top.
+inline constexpr double orbital_tickets = 500;
+inline constexpr double orbital_system_tickets = 150;
+inline constexpr double orbital_ship_loss_tickets = 50;
 // Its id in battlefield files and battle ids ("conquest", "assault", "ctf",
-// "1flag", "hunt"), and its name for people ("Capture the Flag").
+// "1flag", "hunt", "orbital"), and its name for people ("Capture the Flag").
 std::string_view game_mode_id(GameMode mode);
 std::string_view game_mode_name(GameMode mode);
 std::optional<GameMode> parse_game_mode(std::string_view id);
@@ -400,12 +454,32 @@ struct Battlefield {
     std::vector<TurretMainframe> destroy_turrets;
     std::vector<SpaceSystem> space_systems;
     std::vector<TurretChair> turret_chairs;
+    // Orbital Assault (docs/ORBITAL_ASSAULT.md): the capital ships overhead,
+    // their collision (game space, parts renumbered to this battlefield's
+    // destructibles: load_battle_world adds it), the ground's landing pads,
+    // and where flyers may go (FlyBounds = min_x min_z max_x max_z, game
+    // space; unset: the battlefield's bounds). Empty elsewhere.
+    std::vector<CapitalShip> capital_ships;
+    std::shared_ptr<const MapCollision> fleet_collision;  // (shared: battlefields are copied about)
+    std::vector<GroundPad> ground_pads;
+    std::optional<std::array<double, 4>> fly_bounds;
+    double ship_loss_tickets = 0;  // what losing a capital ship costs on top of its systems'
     // Where the HUD's minimap image lies, for drawing: the game-space x and z
     // under its left, top, right and bottom edges. Unset (all zero): the
     // client fits the image to the bounds.
     std::array<double, 4> minimap{};
 
-    bool is_space() const { return score_limit > 0 || !landing_regions.empty(); }
+    // A space battlefield: Space Assault in open space (no ground). Not an
+    // Orbital Assault one, though its capital ships bring landing regions.
+    bool is_space() const {
+        return mode != GameMode::orbital_assault && (score_limit > 0 || !landing_regions.empty());
+    }
+    // Capital ships to land in, spawn aboard and fight: a space battlefield's,
+    // or Orbital Assault's overhead. Hangars, summon pads and ship systems go by it.
+    bool has_fleet() const { return !landing_regions.empty(); }
+    // Whether `point` is aboard a capital ship: anywhere in a space
+    // battlefield, inside one's box in Orbital Assault.
+    bool aboard(Vec3 point) const;
     bool in_landing_region(Vec3 point) const;
     // Team `index`: one of the two sides, or the natives.
     const Team& team(int index) const;
@@ -414,8 +488,11 @@ struct Battlefield {
     bool allied(int a, int b) const;
 
     // Whether a point is on the battlefield: within the bounds and a
-    // boundary.
+    // boundary, or aboard a capital ship (Orbital Assault's).
     bool contains(Vec3 point) const;
+    // Whether a flyer at `point` is in bounds: as contains, or within
+    // fly_bounds (Orbital Assault's sky round the battlefield).
+    bool contains_flying(Vec3 point) const;
     // Whether a soldier standing at `feet` is in a death region.
     bool deadly(Vec3 feet, bool is_character = true) const;
     // How much health a second a soldier standing at `feet` loses to damage
@@ -476,6 +553,9 @@ std::string battlefield_id(const std::string& file, GameMode mode);
 // Loads a battle's battlefield by id from the battlefield files in `dir`.
 // Throws std::runtime_error for an id that isn't a plain name.
 Battlefield load_battlefield_id(const std::filesystem::path& dir, const std::string& id);
+// A battlefield's world: its terrain and map collision (load_world), and its
+// capital ships' (Battlefield::fleet_collision). nullptr without terrain.
+std::shared_ptr<const World> load_battle_world(const Battlefield& field);
 
 // Every character is waiting to spawn (choosing a loadout and a post), alive,
 // or dead (down until it may spawn again).
@@ -590,6 +670,14 @@ public:
     double shield_left(size_t link) const { return link < state_.shields.size() ? state_.shields[link] : 0.0; }
     // Damages destructible `index`. Returns true on the hit that destroys it.
     bool damage_destructible(size_t index, double amount);
+    // Orbital Assault: destructible `index` was destroyed. Its systems cost
+    // their side reinforcements (SpaceSystem::tickets); the last of a side's
+    // scored systems loses its capital ship (ship_loss_tickets more, and its
+    // hangar post goes neutral: no spawning or landing there). Returns the
+    // side whose ship it lost, or -1. Elsewhere it does nothing.
+    int system_destroyed(size_t index);
+    // Whether `team`'s capital ship is lost (Orbital Assault).
+    bool ship_lost(int team) const { return team >= 0 && team < 2 && ship_lost_[size_t(team)]; }
     // Whether a turret named `turret_name` has its mainframe or frigate destroyed.
     bool turret_disabled(std::string_view turret_name) const;
     // Whether a unit at `feet` is in a death region active now.
@@ -612,6 +700,7 @@ private:
     Battlefield battlefield_;
     bool repeat_ = true;
     MatchState state_;
+    std::array<bool, 2> ship_lost_{};  // Orbital Assault: each side's capital ship
     double clock_ = 0;  // seconds since the battlefield started
 };
 

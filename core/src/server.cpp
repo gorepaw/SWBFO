@@ -70,7 +70,7 @@ GameServer::GameServer(net::Link& link, const World& world, ServerConfig config,
         // battle's hangars (docs/SHIPS.md).
         match_classes_ = config_.battlefield->vehicles;
         match_classes_.reserve(128);
-        if (config_.battlefield->is_space()) hangar_ = plan_hangars(*config_.battlefield, world_);
+        if (config_.battlefield->has_fleet()) hangar_ = plan_hangars(*config_.battlefield, world_);
     }
     add_companion_looks();  // Stage 12
 }
@@ -2460,7 +2460,8 @@ void GameServer::run_match() {
             }
         }
         // Leaving the battlefield kills, after a warning.
-        if (client.life == Life::alive && !field.contains(client.state.position)) {
+        if (client.life == Life::alive &&
+            !(in_flyer ? field.contains_flying(client.state.position) : field.contains(client.state.position))) {
             client.outside += dt;
             if (client.outside >= field.out_of_bounds_time) {
                 kill(client, 0);
@@ -3727,6 +3728,15 @@ void GameServer::damage_destructible(size_t index, double amount, uint32_t attac
             if (sys.destructible == int(index) && sys.owner_team >= 0 && sys.points > 0) {
                 conquest_->add_score(1 - sys.owner_team, sys.points);
                 count_space_system(1 - sys.owner_team, attacker);
+            }
+        }
+        // Orbital Assault: a capital ship's systems cost its side
+        // reinforcements, and losing the last of them loses the ship.
+        if (const int lost = conquest_->system_destroyed(index); lost >= 0) {
+            const std::string text = std::format("The {} capital ship is lost", field.teams[size_t(lost)].name);
+            say(text);
+            for (const Client& other : clients_) {
+                notify(other.entity, text);
             }
         }
         for (const DestroyLink& link : field.destroy_links) {

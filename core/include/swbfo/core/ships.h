@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include "swbfo/core/conquest.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/vec3.h"
 #include "swbfo/core/vehicle.h"
@@ -99,6 +100,9 @@ struct ShipPad {
     double radius = 0; // m: its box's farthest corner from its middle, flat
     double half_width = 0, half_length = 0;  // m: its box (across, along its yaw)
     int team = -1;
+    // A pad on the ground (Orbital Assault): whoever holds this post has it
+    // (an index into the battlefield's posts); -1: a hangar's, `team`'s.
+    int post = -1;
 
     friend bool operator==(const ShipPad&, const ShipPad&) = default;
 };
@@ -122,8 +126,9 @@ bool ship_fits_pad(const VehicleClass& cls, const ShipPad& pad);
 HangarPlan plan_hangars(const Battlefield& field, const World& world);
 // The pad `team`'s soldier at `feet` stands on (inside its box, a few m up
 // or down), if any: an index into plan.pads. A side gets one large pad (its
-// every ship fits) and small ones (all but its transport).
-std::optional<size_t> pad_at(const HangarPlan& plan, Vec3 feet, int team);
+// every ship fits) and small ones (all but its transport). A ground pad is
+// its post's holder's, by `posts` (the match's; none: no one's).
+std::optional<size_t> pad_at(const HangarPlan& plan, Vec3 feet, int team, std::span<const PostState> posts = {});
 // Whether a ship standing at `position` blocks a pad: its middle on the pad,
 // or near enough that half of it is over the pad.
 bool pad_blocked(const ShipPad& pad, const VehicleClass& ship, Vec3 position);

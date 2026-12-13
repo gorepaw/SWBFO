@@ -13,6 +13,8 @@
 
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/hub.h"
+#include "swbfo/core/ships.h"
+#include "swbfo/core/world.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/sqlite_store.h"
@@ -132,8 +134,18 @@ void test_loading_modes(const std::filesystem::path& dir) {
     }
     CHECK(threw);
     for (size_t i = 0; i < game_mode_count; ++i) {
-        CHECK(parse_game_mode(game_mode_id(GameMode(i))) == GameMode(i));
+        if (known_game_mode(uint8_t(i))) CHECK(parse_game_mode(game_mode_id(GameMode(i))) == GameMode(i));
     }
+    CHECK(!known_game_mode(5) && known_game_mode(uint8_t(GameMode::orbital_assault)));  // XL retired
+    CHECK(parse_game_mode("orbital") == GameMode::orbital_assault);
+    // A battlefield offers Orbital Assault only with its ships.
+    threw = false;
+    try {
+        load_battlefield(dir / "field_cw.ini", GameMode::orbital_assault);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
 }
 
 // Runs warmup out: the match goes live.
@@ -335,6 +347,8 @@ void test_telemetry() {
 // The game's own roster (with your exported Battlefront II assets): every
 // battlefield the Mos Eisley hub launches loads in every mode it offers,
 // and both eras have ground and space battles.
+void test_orbital_assault(const std::filesystem::path& game);
+
 void test_real_roster() {
     std::filesystem::path game;
     for (auto dir = std::filesystem::path(__FILE__).parent_path(); !dir.empty() && dir != dir.parent_path();
@@ -347,6 +361,12 @@ void test_real_roster() {
     if (game.empty() || !std::filesystem::exists(game / "imported_assets" / "maps" / "kam1" / "kam1_1flag.ini")) {
         std::printf("modes_test: no exported Battlefront II modes; skipping the real roster\n");
         return;
+    }
+    if (std::filesystem::exists(game / "imported_assets" / "maps" / "spa1" / "spa1_assault.ini") &&
+        std::filesystem::exists(game / "imported_assets" / "maps" / "spa3" / "spa3_assault.ini")) {
+        test_orbital_assault(game);
+    } else {
+        std::printf("modes_test: no exported space maps; skipping Orbital Assault\n");
     }
     const HubConfig hub = load_hub(game / "hubs" / "mos_eisley.ini");
     // [era][space]: battlefields; and the modes offered per era.
@@ -549,6 +569,133 @@ void test_live_hub_e2e() {
     CHECK(flew);
     std::printf("  e2e: transferred to %s\n", battle_id.c_str());
     CHECK(session.client().config().battlefield && session.client().config().battlefield->is_space());
+}
+
+// Orbital Assault on Yavin 4, both eras (with your exported Battlefront II
+// maps): the capital ships cut from their space maps, their hangars open
+// toward the battle, their systems' tickets, the ground pads level, clear
+// and their posts', and a ship's loss.
+void test_orbital_assault(const std::filesystem::path& game) {
+    for (const char* file : {"yavin.ini", "yavin_cw.ini"}) {
+        const Battlefield field = load_battlefield(game / "battlefields" / file, GameMode::orbital_assault);
+        std::printf("orbital: %s\n", file);
+        CHECK(field.mode == GameMode::orbital_assault && !field.is_space() && field.has_fleet());
+        CHECK(field.tickets == orbital_tickets);
+        CHECK(field.capital_ships.size() == 2 && field.fleet_collision && !field.fleet_collision->triangles.empty());
+        CHECK(field.max_fly_y > 800 && field.max_fly_y < 1200);
+        const auto world = load_battle_world(field);
+        const Vec3 middle{110, 0, -200};  // the battle's middle (the ruins)
+        std::array<int, 2> hangars{};
+        for (const CapitalShip& ship : field.capital_ships) {
+            // Its hangar: a spawn post of its side, aboard, not on the ground's boundary.
+            int hangar = -1;
+            for (size_t i = 0; i < field.posts.size(); ++i) {
+                if (field.posts[i].aboard && field.posts[i].owner == ship.team) hangar = int(i);
+            }
+            CHECK(hangar >= 0);
+            if (hangar < 0) continue;
+            ++hangars[size_t(ship.team)];
+            const Vec3 at = ship.at + Vec3{0, 3, 0};
+            CHECK(ship.contains(at) && field.aboard(at) && field.contains(at) && !field.posts[size_t(hangar)].capturable);
+            // Flown out of toward the battle: nothing a ship hits.
+            Vec3 out = middle - at;
+            out.y = 0;
+            out = out * (1.0 / std::sqrt(out.dot(out)));
+            CHECK(!world->raycast_hit(at, at + out * 400.0, blocks_vehicles));
+            // Its keel 350-450 m over the ground.
+            const double keel = ship.place(ship.box_min).y + 15.0;
+            const double ground = world->terrain().height_at(ship.at.x, ship.at.z);
+            CHECK(keel - ground > 350 && keel - ground < 450);
+            // In bounds for a pilot all the way from the hangar to the middle,
+            // though not for a soldier between the ship and the boundary.
+            bool flown = true, gap = false;
+            for (Vec3 p = at; (p - at).dot(p - at) < (middle - at).dot(middle - at); p = p + out * 5.0) {
+                const Vec3 low{p.x, std::max(p.y, world->terrain().height_at(p.x, p.z) + 20.0), p.z};
+                flown = flown && field.contains_flying(low);
+                gap = gap || !field.contains(low);
+            }
+            CHECK(flown && gap);
+            // Its systems: SystemTickets shared, the shield and autodefense none.
+            double total = 0;
+            int scored = 0;
+            for (const SpaceSystem& sys : field.space_systems) {
+                if (sys.owner_team == ship.team && sys.destructible >= 0) {
+                    total += sys.tickets;
+                    scored += sys.tickets > 0 ? 1 : 0;
+                    CHECK(ship.contains(field.destructibles[size_t(sys.destructible)].center));
+                }
+            }
+            CHECK(std::abs(total - orbital_system_tickets) < 1e-6 && scored >= 7);
+        }
+        CHECK(hangars[0] == 1 && hangars[1] == 1);
+        // The ground pads: each level and clear, and its post's holder's.
+        const HangarPlan plan = plan_hangars(field, *world);
+        int ground_pads = 0;
+        for (const ShipPad& pad : plan.pads) {
+            if (pad.post < 0) continue;
+            ++ground_pads;
+            double lo = 1e9, hi = -1e9;
+            bool clear = true;
+            for (int k = 0; k < 24; ++k) {
+                for (const double r : {0.0, pad.radius * 0.5, pad.radius}) {
+                    const double x = pad.position.x + r * std::cos(k * 0.2618), z = pad.position.z + r * std::sin(k * 0.2618);
+                    const double h = world->terrain().height_at(x, z);
+                    lo = std::min(lo, h);
+                    hi = std::max(hi, h);
+                    const auto above = world->raycast_hit({x, h + 40, z}, {x, h - 1, z}, blocks_vehicles);
+                    const bool here = !(above && above->t < 39.0 / 41.0) && !field.harmful({x, h + 0.5, z});
+                    if (!here) std::printf("  pad %.0f %.0f: blocked at %.1f %.1f (%s)\n", pad.position.x, pad.position.z, x, z, above ? "something over it" : "harmful");
+                    clear = clear && here;
+                }
+            }
+            if (hi - lo > 1.5 || !clear) {
+                std::printf("FAIL %s: the pad at %.0f %.0f: %.2f m from level, %s\n", file, pad.position.x,
+                            pad.position.z, hi - lo, clear ? "clear" : "not clear");
+            }
+            CHECK(hi - lo <= 1.5 && clear);
+            std::vector<PostState> posts(field.posts.size());
+            const Vec3 feet = pad.position + Vec3{0, 0.1, 0};
+            CHECK(!pad_at(plan, feet, 0, posts));  // neutral: no one's
+            posts[size_t(pad.post)].owner = 1;
+            const auto mine = pad_at(plan, feet, 1, posts);
+            CHECK(mine && plan.pads[*mine].post == pad.post && !pad_at(plan, feet, 0, posts));
+        }
+        CHECK(ground_pads == 4);
+        // Losing a ship: each scored system its share, then 50 more, and
+        // its hangar neutral; the battle goes on.
+        Conquest match(field);
+        for (int i = 0; i < 2000 && match.state().phase != Phase::live; ++i) match.step(0.05, {}, 1);
+        CHECK(match.state().phase == Phase::live);
+        int hangar = -1;
+        for (size_t i = 0; i < field.posts.size(); ++i) {
+            if (field.posts[i].aboard && field.posts[i].owner == 0) hangar = int(i);
+        }
+        std::vector<int> scored;
+        for (const SpaceSystem& sys : field.space_systems) {
+            if (sys.owner_team == 0 && sys.tickets > 0) scored.push_back(sys.destructible);
+        }
+        for (size_t k = 0; k < scored.size(); ++k) {
+            // Its shield down first: the pool's generator destroyed (it costs nothing).
+            for (const ShieldLink& link : field.shield_links) {
+                if (link.controller >= 0 && std::find(link.targets.begin(), link.targets.end(), scored[k]) != link.targets.end() &&
+                    match.damage_destructible(size_t(link.controller), 1e12)) {
+                    const double before = match.state().tickets[0];
+                    CHECK(match.system_destroyed(size_t(link.controller)) == -1 && match.state().tickets[0] == before);
+                }
+            }
+            const double before = match.state().tickets[0];
+            CHECK(match.damage_destructible(size_t(scored[k]), 1e12));
+            const int lost = match.system_destroyed(size_t(scored[k]));
+            const bool last = k + 1 == scored.size();
+            CHECK(lost == (last ? 0 : -1) && match.ship_lost(0) == last);
+            const double cost = before - match.state().tickets[0];
+            CHECK(cost > 3 && cost < (last ? 80 : 25));
+        }
+        CHECK(std::abs(match.state().tickets[0] - (orbital_tickets - orbital_system_tickets - orbital_ship_loss_tickets)) < 1e-6);
+        CHECK(match.state().tickets[1] == orbital_tickets && !match.ship_lost(1));
+        CHECK(hangar >= 0 && match.state().posts[size_t(hangar)].owner == -1);
+        CHECK(match.state().phase == Phase::live);
+    }
 }
 
 } // namespace

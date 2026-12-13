@@ -355,7 +355,8 @@ private:
 
 // A world on a bake (swgtool bake-terrain, or bf2tool export-map) with the
 // map collision next to it, owning its terrain. Throws std::runtime_error if
-// the bake can't be read.
-std::shared_ptr<const World> load_world(const std::filesystem::path& bake);
+// the bake can't be read. `extra`: more map collision to add (a battlefield's
+// capital ships, Orbital Assault's: load_battle_world).
+std::shared_ptr<const World> load_world(const std::filesystem::path& bake, const MapCollision* extra = nullptr);
 
 } // namespace swbfo::core

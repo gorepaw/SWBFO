@@ -187,7 +187,7 @@ void GameServer::update_vehicles(double dt) {
             // Automated ship / hangar turrets engage enemy flyers and boarders
             // when unmanned and not disabled by mainframe or frigate destruction.
             if (v.dead_for < 0 && cls.kind == VehicleKind::turret && v.team >= 0 && field_ptr != nullptr &&
-                field_ptr->is_space() && conquest_->state().phase == Phase::live) {
+                field_ptr->aboard(v.state.position) && conquest_->state().phase == Phase::live) {
                 const bool disabled =
                     v.spawn >= 0 && size_t(v.spawn) < field_ptr->vehicle_spawns.size() &&
                     conquest_->turret_disabled(field_ptr->vehicle_spawns[size_t(v.spawn)].name);
@@ -337,7 +337,7 @@ void GameServer::update_vehicles(double dt) {
         const int wanted = holder >= 0 && holder < 2 ? spawn.vehicle[size_t(holder)] : -1;
         auto current = std::find_if(vehicles_.begin(), vehicles_.end(),
                                     [&](const Vehicle& v) { return spawned_[i] != 0 && v.id == spawned_[i]; });
-        if (current != vehicles_.end() && field.is_space() && current->dead_for < 0 && current->driver != 0) {
+        if (current != vehicles_.end() && field.aboard(spawn.position) && current->dead_for < 0 && current->driver != 0) {
             // A space battle's hangar fills again behind a ship that's flown
             // out: its spawn has the next one after its SpawnTime, as
             // Battlefront's do (its scripts make room for dozens of flyers
@@ -450,8 +450,8 @@ void GameServer::use_vehicle(Client& client) {
         const bool others = v.owner != 0 && v.owner != client.entity && bot_in(v.owner) == nullptr;
         if (v.dead_for >= 0 || (others && (!conquest_ || !allied(v.team, client.team)))) continue;
         const VehicleClass& cls = classes[size_t(v.cls)];
-        if (cls.kind == VehicleKind::turret && conquest_ && conquest_->battlefield().is_space()) {
-            continue;  // space defense turrets are automated or manned via turret chairs
+        if (cls.kind == VehicleKind::turret && conquest_ && conquest_->battlefield().aboard(v.state.position)) {
+            continue;  // a capital ship's defense turrets are automated or manned via turret chairs
         }
         int seat = -1;
         const bool aboard = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(),

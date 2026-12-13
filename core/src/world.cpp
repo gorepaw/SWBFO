@@ -1399,7 +1399,7 @@ bool World::near_structure(Vec3 point, double radius) const {
     return hit;
 }
 
-std::shared_ptr<const World> load_world(const std::filesystem::path& bake) {
+std::shared_ptr<const World> load_world(const std::filesystem::path& bake, const MapCollision* extra) {
     struct Owned {
         Heightfield ground;
         World world;
@@ -1407,6 +1407,7 @@ std::shared_ptr<const World> load_world(const std::filesystem::path& bake) {
     };
     auto owned = std::make_shared<Owned>(load_bake(bake));
     owned->world.add_map_collision_of(bake);
+    if (extra != nullptr && !extra->triangles.empty()) owned->world.add_map_collision(*extra);
     return std::shared_ptr<const World>(owned, &owned->world);
 }
 

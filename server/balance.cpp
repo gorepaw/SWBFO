@@ -343,11 +343,12 @@ struct Shared {
 
 // Its worlds, by bake: one per worker, since a battle's server marks what's
 // destroyed in its world (and sets it all again at the start of the next).
+// (Orbital Assault's has its capital ships' collision too: its own.)
 struct WorldCache {
-    std::map<std::filesystem::path, std::shared_ptr<const core::World>> worlds;
-    std::shared_ptr<const core::World> get(const std::filesystem::path& bake) {
-        auto& world = worlds[bake];
-        if (!world) world = core::load_world(bake);
+    std::map<std::string, std::shared_ptr<const core::World>> worlds;
+    std::shared_ptr<const core::World> get(const core::Battlefield& field) {
+        auto& world = worlds[field.terrain.string() + (field.fleet_collision ? "@orbital" : "")];
+        if (!world) world = core::load_battle_world(field);
         return world;
     }
 };
@@ -370,7 +371,7 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         if (field.terrain.empty()) {
             throw std::runtime_error("its map names no terrain (a hub would fight it on the planet's)");
         }
-        const std::shared_ptr<const core::World> world = worlds.get(field.terrain);
+        const std::shared_ptr<const core::World> world = worlds.get(field);
         out.team_size = shared.team_size_forced ? shared.team_size
                         : field.team_size > 0   ? field.team_size
                                                 : shared.team_size;
@@ -1487,7 +1488,7 @@ int flags_command(int argc, char** argv) {
                 if (mode != core::GameMode::ctf && mode != core::GameMode::one_flag) continue;
                 const core::Battlefield field = core::load_battlefield(bf.path, mode);
                 if (!seen.insert(field.name + "|" + std::string(core::game_mode_id(mode))).second) continue;
-                const auto world = worlds.get(field.terrain);
+                const auto world = worlds.get(field);
                 std::cout << std::format("{} ({})\n", field.name, core::game_mode_id(mode));
                 const core::NavGrid nav(*world, field);
                 // Where a route from `from` to `to` ends up: how far short of `to`.
@@ -1587,7 +1588,7 @@ int hangars_command(int argc, char** argv) {
         for (const core::HubBattlefield& bf : hub.battlefields) {
             const core::Battlefield& field = bf.field;
             if (!field.is_space()) continue;
-            const auto world = worlds.get(field.terrain);
+            const auto world = worlds.get(field);
             std::cout << field.name << "\n";
             for (const core::VehicleSpawn& spawn : field.vehicle_spawns) {
                 const int cls = spawn.vehicle[0] >= 0 ? spawn.vehicle[0] : spawn.vehicle[1];

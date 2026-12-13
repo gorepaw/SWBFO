@@ -20,6 +20,8 @@
 // reinforcements, warmup, live, results, and again. Clients must load the
 // same file. Characters aren't saved in a match. --bots adds that many bots,
 // connected like players (over UDP, from this process), to fill the teams.
+// <file.ini>@<mode> (kashyyyk.ini@ctf, yavin.ini@orbital) sets it up for
+// another of its modes.
 //
 // --hub makes this an open-world hub (see game/hubs/): players queue for
 // battles at its war terminals, and it launches battle servers in this
@@ -391,7 +393,15 @@ int main(int argc, char** argv) {
         config.auth_key = auth_key;
         config.server_id = server_id;
         if (!battlefield.empty()) {
-            config.battlefield = swbfo::core::load_battlefield(battlefield);
+            const size_t at = battlefield.rfind('@');
+            const auto mode = at == std::string::npos ? std::nullopt
+                                                      : swbfo::core::parse_game_mode(battlefield.substr(at + 1));
+            if (at != std::string::npos && !mode) {
+                std::cerr << "no such game mode: " << battlefield.substr(at + 1) << "\n";
+                return 2;
+            }
+            config.battlefield = mode ? swbfo::core::load_battlefield(battlefield.substr(0, at), *mode)
+                                      : swbfo::core::load_battlefield(battlefield);
         }
         if (bake.empty() && config.battlefield && !config.battlefield->terrain.empty()) {
             bake = config.battlefield->terrain.string();
@@ -478,6 +488,11 @@ int main(int argc, char** argv) {
         // A Battlefront map's props (bf2tool export-map), next to its bake.
         if (const size_t triangles = world.add_map_collision_of(bake); triangles > 0) {
             std::cout << std::format("map collision: {} triangles\n", triangles);
+        }
+        // Orbital Assault's capital ships, overhead.
+        if (config.battlefield && config.battlefield->fleet_collision) {
+            world.add_map_collision(*config.battlefield->fleet_collision);
+            std::cout << std::format("capital ships: {} triangles\n", config.battlefield->fleet_collision->triangles.size());
         }
         for (const BuildingArg& building : buildings) {
             const auto collision = swbfo::core::load_building_collision(building.path);

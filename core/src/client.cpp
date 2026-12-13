@@ -444,7 +444,7 @@ void GameClient::save_ship_loadout(const ShipLoadout& loadout) {
 void GameClient::summon_ship(int64_t which) { service(net::ServiceRequest::summon_ship, {}, which, 0); }
 
 const HangarPlan* GameClient::hangar_plan() {
-    if (!config_.battlefield || !config_.battlefield->is_space()) return nullptr;
+    if (!config_.battlefield || !config_.battlefield->has_fleet()) return nullptr;
     if (!hangar_) hangar_ = plan_hangars(*config_.battlefield, world_);
     return &*hangar_;
 }

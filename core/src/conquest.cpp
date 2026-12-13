@@ -425,11 +425,44 @@ bool Barrier::contains(Vec3 point) const {
 }
 
 bool Battlefield::contains(Vec3 point) const {
+    if (std::any_of(capital_ships.begin(), capital_ships.end(), [&](const CapitalShip& s) { return s.contains(point); })) {
+        return true;  // aboard (Orbital Assault): its hangar is out past the ground's boundary
+    }
     if (point.x < min_x || point.x > max_x || point.z < min_z || point.z > max_z) {
         return false;
     }
     return boundaries.empty() || std::any_of(boundaries.begin(), boundaries.end(),
                                              [&](const std::vector<Vec3>& polygon) { return inside_polygon(polygon, point); });
+}
+
+bool Battlefield::aboard(Vec3 point) const {
+    return is_space() ||
+           std::any_of(capital_ships.begin(), capital_ships.end(), [&](const CapitalShip& s) { return s.contains(point); });
+}
+
+bool Battlefield::contains_flying(Vec3 point) const {
+    if (fly_bounds) {
+        const auto& b = *fly_bounds;
+        if (point.x >= b[0] && point.z >= b[1] && point.x <= b[2] && point.z <= b[3]) return true;
+    }
+    return contains(point);
+}
+
+// The ship's move (CapitalShip): a game yaw turns -z toward its heading
+// (-sin, -cos), so x' = cos x + sin z, z' = -sin x + cos z.
+Vec3 CapitalShip::place(Vec3 p) const {
+    const double c = std::cos(yaw), s = std::sin(yaw);
+    const Vec3 d = p - anchor;
+    return at + Vec3{c * d.x + s * d.z, d.y, -s * d.x + c * d.z};
+}
+
+bool CapitalShip::contains(Vec3 point) const {
+    // Back into the space map (the inverse turn), and into its box.
+    const double c = std::cos(yaw), s = std::sin(yaw);
+    const Vec3 d = point - at;
+    const Vec3 p = anchor + Vec3{c * d.x - s * d.z, d.y, s * d.x + c * d.z};
+    return p.x >= box_min.x && p.x <= box_max.x && p.y >= box_min.y && p.y <= box_max.y && p.z >= box_min.z &&
+           p.z <= box_max.z;
 }
 
 bool Battlefield::in_landing_region(Vec3 point) const {
@@ -602,6 +635,7 @@ std::string_view game_mode_id(GameMode mode) {
     case GameMode::ctf: return "ctf";
     case GameMode::one_flag: return "1flag";
     case GameMode::hunt: return "hunt";
+    case GameMode::orbital_assault: return "orbital";
     }
     return "conquest";
 }
@@ -613,13 +647,14 @@ std::string_view game_mode_name(GameMode mode) {
     case GameMode::ctf: return "Capture the Flag";
     case GameMode::one_flag: return "1-Flag CTF";
     case GameMode::hunt: return "Hunt";
+    case GameMode::orbital_assault: return "Orbital Assault";
     }
     return "Conquest";
 }
 
 std::optional<GameMode> parse_game_mode(std::string_view id) {
     for (size_t i = 0; i < game_mode_count; ++i) {
-        if (iequals(id, game_mode_id(GameMode(i)))) {
+        if (known_game_mode(uint8_t(i)) && iequals(id, game_mode_id(GameMode(i)))) {
             return GameMode(i);
         }
     }
@@ -697,6 +732,346 @@ void read_flags(Battlefield& field, const Ini::Section& section, const std::stri
     }
 }
 
+// A region's row-major basis turned by a ship's yaw (CapitalShip::place's turn, R * B).
+std::array<double, 9> turned_basis(const std::array<double, 9>& b, double yaw) {
+    const double c = std::cos(yaw), s = std::sin(yaw);
+    std::array<double, 9> out{};
+    for (int col = 0; col < 3; ++col) {
+        const double x = b[size_t(col)], y = b[size_t(3 + col)], z = b[size_t(6 + col)];
+        out[size_t(col)] = c * x + s * z;
+        out[size_t(3 + col)] = y;
+        out[size_t(6 + col)] = -s * x + c * z;
+    }
+    return out;
+}
+
+DeathRegion moved_region(DeathRegion r, const CapitalShip& ship) {
+    r.center = ship.place(r.center);
+    r.basis = turned_basis(r.basis, ship.yaw);
+    return r;
+}
+
+// One side's capital ship out of a space battlefield, moved into `field`
+// (docs/ORBITAL_ASSAULT.md, Part 2): its box is its hull pieces' (Battlefront's
+// 999999 destructibles), its systems' and its hangar's; everything of the
+// space map inside it comes along (destructibles renumbered after the
+// field's, systems and their links, the hangar post, loaners and turrets,
+// turret chairs, doors, droids, the landing region, the collision), its
+// frigates and the other side's ship don't. The space battlefield's side is
+// the one of the same name as `team`'s, else of the same Battlefront side.
+void lift_capital_ship(Battlefield& field, int team, const std::filesystem::path& space_file, Vec3 at, double yaw,
+                       MapCollision& collision, const std::string& where) {
+    const Battlefield src = load_battlefield(space_file);
+    const std::string from = space_file.filename().string();
+    if (!src.is_space()) {
+        throw std::runtime_error(where + ": CapitalShip: " + from + " isn't a space battlefield");
+    }
+    int s = -1;
+    for (int i = 0; i < 2 && s < 0; ++i) {
+        if (iequals(src.teams[size_t(i)].name, field.teams[size_t(team)].name)) s = i;
+    }
+    for (int i = 0; i < 2 && s < 0; ++i) {
+        if (iequals(src.teams[size_t(i)].side, field.teams[size_t(team)].side)) s = i;
+    }
+    if (s < 0) {
+        throw std::runtime_error(where + ": CapitalShip: " + from + " has no " + field.teams[size_t(team)].name + " ship");
+    }
+    int hangar = -1;
+    for (size_t i = 0; i < src.posts.size() && hangar < 0; ++i) {
+        if (src.posts[i].owner == s) hangar = int(i);
+    }
+    if (hangar < 0) {
+        throw std::runtime_error(where + ": CapitalShip: " + from + " gives the " + src.teams[size_t(s)].name +
+                                 " no hangar");
+    }
+    // Whose ship a point of the space map is on: the nearer side's hangar's.
+    const auto side_of = [&](Vec3 p) {
+        int best = -1;
+        double best_d = 1e300;
+        for (const CommandPost& post : src.posts) {
+            const double d = (post.position - p).dot(post.position - p);
+            if ((post.owner == 0 || post.owner == 1) && d < best_d) {
+                best_d = d;
+                best = post.owner;
+            }
+        }
+        return best;
+    };
+    std::vector<bool> frigate(src.destructibles.size(), false);
+    for (const SpaceSystem& sys : src.space_systems) {
+        if (sys.kind == "frigates" && sys.destructible >= 0) frigate[size_t(sys.destructible)] = true;
+    }
+    Vec3 lo{1e18, 1e18, 1e18}, hi{-1e18, -1e18, -1e18};
+    const auto grow = [&](Vec3 c, Vec3 h) {
+        lo = {std::min(lo.x, c.x - h.x), std::min(lo.y, c.y - h.y), std::min(lo.z, c.z - h.z)};
+        hi = {std::max(hi.x, c.x + h.x), std::max(hi.y, c.y + h.y), std::max(hi.z, c.z + h.z)};
+    };
+    for (size_t i = 0; i < src.destructibles.size(); ++i) {
+        const Destructible& d = src.destructibles[i];
+        if (d.invulnerable() && !frigate[i] && side_of(d.center) == s) grow(d.center, d.half_size);
+    }
+    for (const SpaceSystem& sys : src.space_systems) {
+        if (sys.owner_team == s && sys.kind != "frigates" && sys.destructible >= 0 &&
+            size_t(sys.destructible) < src.destructibles.size()) {
+            grow(src.destructibles[size_t(sys.destructible)].center, src.destructibles[size_t(sys.destructible)].half_size);
+        }
+    }
+    const DeathRegion* bay = nullptr;
+    for (const DeathRegion& r : src.landing_regions) {
+        const Vec3 h = src.posts[size_t(hangar)].position;
+        if (bay == nullptr || std::hypot(r.center.x - h.x, r.center.z - h.z) <
+                                  std::hypot(bay->center.x - h.x, bay->center.z - h.z)) {
+            bay = &r;
+        }
+    }
+    if (bay != nullptr) {
+        const double reach = std::max({bay->size.x, bay->size.y, bay->size.z});
+        grow(bay->center, {reach, reach, reach});
+    }
+    if (lo.x > hi.x) {
+        throw std::runtime_error(where + ": CapitalShip: " + from + "'s " + src.teams[size_t(s)].name +
+                                 " ship has no hull pieces");
+    }
+    constexpr double margin = 15;  // m round it: its antennas, turrets and doors on its edges
+    CapitalShip ship;
+    ship.team = team;
+    ship.source = src.terrain;
+    ship.box_min = lo - Vec3{margin, margin, margin};
+    ship.box_max = hi + Vec3{margin, margin, margin};
+    ship.anchor = bay != nullptr ? bay->center : src.posts[size_t(hangar)].position;
+    ship.at = at;
+    ship.yaw = yaw;
+    const auto aboard = [&](Vec3 p) {
+        return p.x >= ship.box_min.x && p.x <= ship.box_max.x && p.y >= ship.box_min.y && p.y <= ship.box_max.y &&
+               p.z >= ship.box_min.z && p.z <= ship.box_max.z;
+    };
+    const auto side = [&](int t) { return t == s ? team : t == 1 - s ? 1 - team : t; };
+    const double rise = ship.place(ship.anchor).y - ship.anchor.y;
+
+    // Destructibles, renumbered after the field's own.
+    std::vector<int> renumber(src.destructibles.size(), -1);
+    const double ac = std::abs(std::cos(yaw)), as = std::abs(std::sin(yaw));
+    for (size_t i = 0; i < src.destructibles.size(); ++i) {
+        if (frigate[i] || !aboard(src.destructibles[i].center)) continue;
+        Destructible d = src.destructibles[i];
+        d.center = ship.place(d.center);
+        d.half_size = {ac * d.half_size.x + as * d.half_size.z, d.half_size.y, as * d.half_size.x + ac * d.half_size.z};
+        for (int& a : d.attackers) a = side(a);
+        renumber[i] = int(field.destructibles.size());
+        field.destructibles.push_back(std::move(d));
+    }
+    if (field.destructibles.size() > World::max_destructibles) {
+        throw std::runtime_error(where + ": CapitalShip: more than " + std::to_string(World::max_destructibles) +
+                                 " destructibles with " + from + "'s ship");
+    }
+    const auto moved = [&](int i) { return i >= 0 && size_t(i) < renumber.size() ? renumber[size_t(i)] : -1; };
+    for (const SpaceSystem& sys : src.space_systems) {
+        if (sys.owner_team != s || sys.kind == "frigates" || moved(sys.destructible) < 0) continue;
+        SpaceSystem n = sys;
+        n.destructible = moved(sys.destructible);
+        n.owner_team = team;
+        field.space_systems.push_back(std::move(n));
+    }
+    for (const ShieldLink& link : src.shield_links) {
+        if (moved(link.controller) < 0) continue;
+        ShieldLink n = link;
+        n.controller = moved(link.controller);
+        n.targets.clear();
+        for (const int t : link.targets) {
+            if (moved(t) >= 0) n.targets.push_back(moved(t));
+        }
+        if (!n.targets.empty()) field.shield_links.push_back(std::move(n));
+    }
+    for (const DestroyLink& link : src.destroy_links) {
+        if (moved(link.source) < 0) continue;
+        DestroyLink n{moved(link.source), {}};
+        for (const int t : link.targets) {
+            if (moved(t) >= 0) n.targets.push_back(moved(t));
+        }
+        if (!n.targets.empty()) field.destroy_links.push_back(std::move(n));
+    }
+    for (const TurretMainframe& m : src.turret_mainframes) {
+        if (moved(m.destructible) >= 0) field.turret_mainframes.push_back({moved(m.destructible), m.turrets});
+    }
+    for (const TurretMainframe& m : src.destroy_turrets) {
+        if (moved(m.destructible) >= 0) field.destroy_turrets.push_back({moved(m.destructible), m.turrets});
+    }
+
+    // The hangar: a post aboard, its side's for good (until the ship is lost).
+    CommandPost post = src.posts[size_t(hangar)];
+    post.position = ship.place(post.position);
+    for (Vec3& p : post.spawn_points) p = ship.place(p);
+    for (Vec3& p : post.ally_spawn_points) p = ship.place(p);
+    if (post.console) post.console = ship.place(*post.console);
+    if (post.low > -1e8) post.low += rise;
+    if (post.high < 1e8) post.high += rise;
+    post.owner = team;
+    post.capturable = false;
+    post.aboard = true;
+    const int hangar_post = int(field.posts.size());
+    field.posts.push_back(std::move(post));
+
+    for (const DeathRegion& r : src.landing_regions) {
+        if (aboard(r.center)) field.landing_regions.push_back(moved_region(r, ship));
+    }
+    for (const Door& door : src.doors) {
+        if (!aboard(door.trigger)) continue;
+        Door n = door;
+        n.trigger = ship.place(door.trigger);
+        n.box = moved_region(door.box, ship);
+        field.doors.push_back(std::move(n));
+    }
+    for (const PowerupStation& droid : src.powerups) {
+        if (!aboard(droid.position)) continue;
+        PowerupStation n = droid;
+        n.position = ship.place(droid.position);
+        field.powerups.push_back(std::move(n));
+    }
+    // Vehicle classes, each once (by name): the spawns' and every flyer's
+    // (pilots summon their own ships of any side's, docs/SHIPS.md).
+    std::vector<int> classes(src.vehicles.size(), -1);
+    const auto class_of = [&](int c) -> int {
+        if (c < 0 || size_t(c) >= src.vehicles.size()) return -1;
+        if (classes[size_t(c)] < 0) {
+            const auto it = std::find_if(field.vehicles.begin(), field.vehicles.end(), [&](const VehicleClass& v) {
+                return iequals(v.name, src.vehicles[size_t(c)].name);
+            });
+            if (it != field.vehicles.end()) {
+                classes[size_t(c)] = int(it - field.vehicles.begin());
+            } else {
+                classes[size_t(c)] = int(field.vehicles.size());
+                field.vehicles.push_back(src.vehicles[size_t(c)]);
+            }
+        }
+        return classes[size_t(c)];
+    };
+    for (const VehicleSpawn& spawn : src.vehicle_spawns) {
+        if (!aboard(spawn.position) || (spawn.post >= 0 && spawn.post != hangar)) continue;
+        VehicleSpawn n = spawn;
+        n.position = ship.place(spawn.position);
+        n.yaw = ship.turn(spawn.yaw);
+        n.post = spawn.post >= 0 ? hangar_post : -1;
+        n.vehicle[size_t(team)] = class_of(spawn.vehicle[size_t(s)]);
+        n.vehicle[size_t(1 - team)] = class_of(spawn.vehicle[size_t(1 - s)]);
+        n.turret_team = spawn.turret_team < 0 ? -1 : side(spawn.turret_team);
+        field.vehicle_spawns.push_back(std::move(n));
+    }
+    for (size_t c = 0; c < src.vehicles.size(); ++c) {
+        if (src.vehicles[c].kind == VehicleKind::flyer) class_of(int(c));
+    }
+    for (const TurretChair& chair : src.turret_chairs) {
+        if (!aboard(chair.position)) continue;
+        TurretChair n = chair;
+        n.position = ship.place(chair.position);
+        n.yaw = ship.turn(chair.yaw);
+        n.team = side(chair.team);
+        field.turret_chairs.push_back(std::move(n));
+    }
+    // Its collision: the space map's triangles in the box, a destructible's
+    // part renumbered (another's, a frigate's, left behind).
+    if (const std::filesystem::path file = map_collision_path(src.terrain);
+        !src.terrain.empty() && std::filesystem::exists(file)) {
+        for (MapCollision::Triangle t : load_map_collision(file).triangles) {
+            if (!aboard((t.a + t.b + t.c) * (1.0 / 3.0))) continue;
+            if (t.part != 0) {
+                const int magnitude = std::abs(int(t.part));
+                const int base = magnitude % moved_part;
+                if (base != 0) {
+                    const int n = moved(base - 1);
+                    if (n < 0) continue;
+                    const int renumbered = n + 1 + (magnitude >= moved_part ? moved_part : 0);
+                    t.part = int16_t(t.part > 0 ? renumbered : -renumbered);
+                }
+            }
+            t.a = ship.place(t.a);
+            t.b = ship.place(t.b);
+            t.c = ship.place(t.c);
+            collision.triangles.push_back(t);
+        }
+    }
+    field.capital_ships.push_back(std::move(ship));
+}
+
+// Orbital Assault's lines (docs/ORBITAL_ASSAULT.md): CapitalShip = <team 1|2>
+// <space battlefield file> x y z yaw (where its hangar's middle goes, in the
+// battlefield's coordinates, and its turn in degrees); Pad = x z yaw
+// large|small; FlyBounds = x0 z0 x1 z1; SystemTickets (what a ship's scored
+// systems cost together, split by Battlefront's points) and ShipLossTickets.
+void read_orbital(Battlefield& field, const Ini::Section& main, const std::filesystem::path& path,
+                  const std::string& where) {
+    constexpr double degrees = 3.14159265358979323846 / 180.0;
+    auto collision = std::make_shared<MapCollision>();
+    for (const auto& [key, value] : main.values) {
+        if (iequals(key, "CapitalShip")) {
+            std::istringstream fields(value);
+            int team = 0;
+            std::string file;
+            double x = 0, y = 0, z = 0, yaw = 0;
+            if (!(fields >> team >> file >> x >> y >> z >> yaw) || team < 1 || team > 2) {
+                throw std::runtime_error(where + ": CapitalShip is \"<team 1|2> <space battlefield> x y z yaw\", got \"" +
+                                         value + "\"");
+            }
+            if (std::any_of(field.capital_ships.begin(), field.capital_ships.end(),
+                            [&](const CapitalShip& s) { return s.team == team - 1; })) {
+                throw std::runtime_error(where + ": a second CapitalShip for team " + std::to_string(team));
+            }
+            lift_capital_ship(field, team - 1, path.parent_path() / file, {field.source_x * x, y, z}, yaw * degrees,
+                              *collision, where);
+        } else if (iequals(key, "Pad")) {
+            std::istringstream fields(value);
+            double x = 0, z = 0, yaw = 0;
+            std::string size;
+            if (!(fields >> x >> z >> yaw >> size) || !(iequals(size, "large") || iequals(size, "small"))) {
+                throw std::runtime_error(where + ": Pad is \"x z yaw large|small\", got \"" + value + "\"");
+            }
+            GroundPad pad;
+            pad.position = {field.source_x * x, 0, z};
+            pad.yaw = yaw * degrees;
+            pad.large = iequals(size, "large");
+            double best = 1e300;
+            for (size_t i = 0; i < field.posts.size(); ++i) {
+                const CommandPost& post = field.posts[i];
+                const double d = std::hypot(post.position.x - pad.position.x, post.position.z - pad.position.z);
+                if (!post.aboard && d < best) {
+                    best = d;
+                    pad.post = int(i);
+                }
+            }
+            field.ground_pads.push_back(pad);
+        } else if (iequals(key, "FlyBounds")) {
+            std::istringstream fields(value);
+            double x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+            if (!(fields >> x0 >> z0 >> x1 >> z1) || x0 == x1 || z0 == z1) {
+                throw std::runtime_error(where + ": FlyBounds is \"x0 z0 x1 z1\", got \"" + value + "\"");
+            }
+            x0 *= field.source_x;
+            x1 *= field.source_x;
+            field.fly_bounds = std::array<double, 4>{std::min(x0, x1), std::min(z0, z1), std::max(x0, x1),
+                                                     std::max(z0, z1)};
+        }
+    }
+    if (field.capital_ships.size() != 2) {
+        throw std::runtime_error(where + ": Orbital Assault needs a CapitalShip for each team");
+    }
+    field.fleet_collision = std::move(collision);
+    // The flight ceiling: 150 m over the higher ship's top.
+    double top = -1e18;
+    for (const CapitalShip& ship : field.capital_ships) top = std::max(top, ship.at.y + ship.box_max.y - ship.anchor.y);
+    field.max_fly_y = top + 150.0;
+    // What each ship's systems cost: SystemTickets shared by Battlefront's points.
+    const double system_tickets = std::max(0.0, main.number("SystemTickets", orbital_system_tickets));
+    field.ship_loss_tickets = std::max(0.0, main.number("ShipLossTickets", orbital_ship_loss_tickets));
+    for (int team = 0; team < 2; ++team) {
+        double points = 0;
+        for (const SpaceSystem& sys : field.space_systems) {
+            if (sys.owner_team == team && sys.points > 0) points += sys.points;
+        }
+        for (SpaceSystem& sys : field.space_systems) {
+            if (sys.owner_team == team && sys.points > 0 && points > 0) sys.tickets = system_tickets * sys.points / points;
+        }
+    }
+}
+
 } // namespace
 
 // A number a battlefield file may set per mode: `<key>.<mode id>` (Count.ctf)
@@ -729,8 +1104,16 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         std::string id, file;
         fields >> id >> file;
         const auto parsed = parse_game_mode(id);
-        if (!parsed || file.empty() || *parsed == GameMode::conquest || *parsed == GameMode::space_assault) {
-            throw std::runtime_error(where + ": Mode is \"ctf|1flag|hunt <map file>\", got \"" + value + "\"");
+        // Orbital Assault is fought over the map's own (conquest) posts: no
+        // layer of its own, its capital ships (CapitalShip lines) on top.
+        if (parsed == GameMode::orbital_assault && file.empty()) {
+            field.modes.push_back(*parsed);
+            continue;
+        }
+        if (!parsed || file.empty() || *parsed == GameMode::conquest || *parsed == GameMode::space_assault ||
+            *parsed == GameMode::orbital_assault) {
+            throw std::runtime_error(where + ": Mode is \"ctf|1flag|hunt <map file>\" or \"orbital\", got \"" + value +
+                                     "\"");
         }
         field.modes.push_back(*parsed);
         if (*parsed == mode) {
@@ -739,13 +1122,18 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
     }
     field.capture_limit = std::max(1, int(main->number("CaptureLimit", field.capture_limit)));
     field.hunt_limit = std::max(1, int(main->number("HuntLimit", field.hunt_limit)));
-    if (mode != GameMode::conquest && mode != GameMode::space_assault && !mode_map) {
+    const bool orbital = mode == GameMode::orbital_assault;
+    if (orbital && std::find(field.modes.begin(), field.modes.end(), mode) == field.modes.end()) {
+        throw std::runtime_error(where + ": " + field.name + " has no " + std::string(game_mode_name(mode)));
+    }
+    if (mode != GameMode::conquest && mode != GameMode::space_assault && !orbital && !mode_map) {
         throw std::runtime_error(where + ": " + field.name + " has no " + std::string(game_mode_name(mode)));
     }
     if (const auto bounds = main->get("Bounds")) {
         read_bounds(field, *bounds, where);
     }
-    field.tickets = main->number("Tickets", field.tickets);
+    // (Tickets.orbital for Orbital Assault's, by default its 500, not Conquest's.)
+    field.tickets = orbital ? main->number("Tickets.orbital", orbital_tickets) : main->number("Tickets", field.tickets);
     field.warmup = main->number("Warmup", field.warmup);
     field.results = main->number("Results", field.results);
     field.victory_time = main->number("VictoryTime", field.victory_time);
@@ -1218,12 +1606,15 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
     if (mode == GameMode::ctf || mode == GameMode::one_flag || mode == GameMode::hunt) {
         field.time_limit = std::max(0.0, main->number("TimeLimit", 1200));
     }
-    if (mode != GameMode::conquest && mode != GameMode::space_assault) {
+    if (mode != GameMode::conquest && mode != GameMode::space_assault && !orbital) {
         // Spawn points only: Battlefront's flag and hunt layers' posts
         // can't be taken.
         for (CommandPost& post : field.posts) {
             post.capturable = false;
         }
+    }
+    if (orbital) {
+        read_orbital(field, *main, path, where);
     }
     if (field.posts.empty() && mode != GameMode::conquest) {
         throw std::runtime_error(where + ": " + field.name + "'s " + std::string(game_mode_name(mode)) +
@@ -1239,6 +1630,7 @@ Conquest::Conquest(const Battlefield& battlefield, bool repeat) : battlefield_(b
 }
 
 void Conquest::reset() {
+    ship_lost_ = {};
     state_.mode = battlefield_.mode;
     state_.tickets = {battlefield_.tickets, battlefield_.tickets};
     state_.scores = {0, 0};
@@ -1287,7 +1679,7 @@ bool Conquest::can_spawn(int team, size_t post) const {
                                                  [](const CommandPost& p) { return !p.ally_spawn_points.empty(); });
         const int owner = state_.posts[post].owner;
         if (!any_ally_points) {
-            return owner < 0;
+            return owner < 0 && !battlefield_.posts[post].aboard;
         }
         return !battlefield_.posts[post].ally_spawn_points.empty() && owner >= 0 &&
                battlefield_.allied(natives_team, owner);
@@ -1366,6 +1758,37 @@ bool Conquest::damage_destructible(size_t index, double amount) {
         state_.destructibles[index] = -float(battlefield_.destructibles[index].max_health);  // grows back from here
     }
     return state_.destructibles[index] <= 0.0f;
+}
+
+int Conquest::system_destroyed(size_t index) {
+    if (battlefield_.mode != GameMode::orbital_assault || state_.phase != Phase::live) {
+        return -1;
+    }
+    int lost = -1;
+    for (const SpaceSystem& sys : battlefield_.space_systems) {
+        if (sys.destructible != int(index) || sys.owner_team < 0 || sys.owner_team > 1 || sys.tickets <= 0) continue;
+        const size_t team = size_t(sys.owner_team);
+        state_.tickets[team] = std::max(0.0, state_.tickets[team] - sys.tickets);
+        if (ship_lost_[team]) continue;
+        // Its last scored system: the ship is lost.
+        const bool any_left = std::any_of(battlefield_.space_systems.begin(), battlefield_.space_systems.end(),
+                                          [&](const SpaceSystem& other) {
+                                              return other.owner_team == sys.owner_team && other.tickets > 0 &&
+                                                     other.destructible >= 0 &&
+                                                     destructible_alive(size_t(other.destructible));
+                                          });
+        if (any_left) continue;
+        ship_lost_[team] = true;
+        state_.tickets[team] = std::max(0.0, state_.tickets[team] - battlefield_.ship_loss_tickets);
+        for (size_t i = 0; i < battlefield_.posts.size(); ++i) {
+            if (battlefield_.posts[i].aboard && battlefield_.posts[i].owner == sys.owner_team) {
+                state_.posts[i].owner = state_.posts[i].holder = -1;
+                state_.posts[i].charge = 0;
+            }
+        }
+        lost = sys.owner_team;
+    }
+    return lost;
 }
 
 bool Conquest::turret_disabled(std::string_view turret_name) const {
@@ -1537,10 +1960,14 @@ std::vector<MatchEvent> Conquest::step(double dt, std::span<const Unit> units, s
             }
             break;
         }
+        // (Orbital Assault's hangars aboard the capital ships count for neither.)
         std::array<int, 2> held{};
-        for (const PostState& post : state_.posts) {
-            if (post.owner >= 0) {
-                ++held[size_t(post.owner)];
+        int total = 0;
+        for (size_t i = 0; i < state_.posts.size(); ++i) {
+            if (battlefield_.posts[i].aboard) continue;
+            ++total;
+            if (state_.posts[i].owner >= 0) {
+                ++held[size_t(state_.posts[i].owner)];
             }
         }
         // The team holding more posts bleeds the other's reinforcements.
@@ -1556,7 +1983,6 @@ std::vector<MatchEvent> Conquest::step(double dt, std::span<const Unit> units, s
             break;
         }
         // Holding every post starts the countdown to victory.
-        const int total = int(state_.posts.size());
         const int dominant = held[0] == total ? 0 : held[1] == total ? 1 : -1;
         if (dominant != state_.dominant) {
             state_.dominant = int8_t(dominant);
@@ -1704,6 +2130,13 @@ void Conquest::capture(double dt, std::span<const Unit> units, std::vector<Match
             }
         }
     }
+}
+
+
+
+std::shared_ptr<const World> load_battle_world(const Battlefield& field) {
+    if (field.terrain.empty()) return nullptr;
+    return load_world(field.terrain, field.fleet_collision.get());
 }
 
 } // namespace swbfo::core

@@ -525,7 +525,7 @@ MatchState get_match(ByteReader& in) {
     }
     m.clock = in.get<double>();
     const uint8_t mode = in.get<uint8_t>();
-    if (mode >= game_mode_count) {
+    if (!known_game_mode(mode)) {
         throw PacketError("bad game mode");
     }
     m.mode = GameMode(mode);
@@ -2538,7 +2538,7 @@ Message decode(std::span<const uint8_t> packet) {
             if (modes > game_mode_count) throw PacketError("too many game modes");
             for (size_t j = 0; j < modes; ++j) {
                 const uint8_t mode = in.get<uint8_t>();
-                if (mode >= game_mode_count) throw PacketError("bad game mode");
+                if (!known_game_mode(mode)) throw PacketError("bad game mode");
                 b.modes.push_back(mode);
             }
             m.battles.push_back(std::move(b));
@@ -2812,7 +2812,7 @@ Message decode(std::span<const uint8_t> packet) {
             throw PacketError("bad team");
         }
         m.mode = in.get<uint8_t>();
-        if (m.mode >= game_mode_count && m.mode != QueueRequest::any_mode) {
+        if (!known_game_mode(m.mode) && m.mode != QueueRequest::any_mode) {
             throw PacketError("bad game mode");
         }
         m.battlefield = in.get_string();

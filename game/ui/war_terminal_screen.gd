@@ -33,7 +33,10 @@ const GROUND_MODES := [
 	# Both flag modes, one queue (core::queue_mode): two flags or one, as the battlefield has it.
 	["ctf", "Capture the Flag", "Carry a flag into their base: theirs, or the one in the middle. 5 captures win."],
 	["hunt", "Hunt", "No posts to take: the first side to the kill limit wins."],
-	["any", "Any Mode", "Whatever the next battlefield offers."],
+	# Ground and sky at once (docs/ORBITAL_ASSAULT.md): on the large maps that offer it.
+	["orbital", "Orbital Assault",
+			"Take the posts below two capital ships; each ship's systems cost its side reinforcements."],
+	["any", "Any Mode", "Whatever the next battlefield offers, except Orbital Assault."],
 ]
 # A terminal doing both offers space battles as one more mode.
 const SPACE_MODE := ["assault", "Space Assault", "Points for kills and for the enemy capital ship's systems."]
