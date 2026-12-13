@@ -122,8 +122,7 @@ void Bot::go_to_recruiter(GameClient& client, double now) {
     GameClient::Controls controls;
     const MoveState& me = client.predicted();
     controls.yaw = me.yaw;
-    // The nearest Ground Battle Terminal (Stage 11: Space Terminals stand
-    // inside starports, out of a hub bot's straight walk); any if none.
+    // The nearest War Terminal (a test hub's space-only ones last).
     const net::Recruiter* nearest = nullptr;
     for (const bool ground_only : {true, false}) {
         for (const net::Recruiter& r : client.recruiters()) {
@@ -148,8 +147,8 @@ void Bot::go_to_recruiter(GameClient& client, double now) {
             controls.sprint = distance > 20;
         } else if (now >= next_objective_) {
             // Stage 11: a side of either era the hub offers (its seed's, unless
-            // set), and any of Battlefront's modes (a Space Terminal's are
-            // space battles whatever it asks).
+            // set), and any of Battlefront's ground modes (a test hub's
+            // space-only terminal's are space battles whatever it asks).
             int team = queue_team_;
             if (!queue_team_set_ && client.factions().size() >= 4) {
                 team = int(random() * 4) % 4;

@@ -60,14 +60,22 @@ struct Hello {
 // A hub's war terminal: standing within `radius` of it, a player can queue
 // for a battle.
 struct Recruiter {
-    // Stage 11: which battles it queues for: Battlefront's ground battles,
-    // its space battles (a Starport's Space Terminal, which also hosts
-    // interplanetary travel once more planets open), or both.
+    // Which battles it queues for: Battlefront's ground battles, its space
+    // battles, or both. Every hub's War Terminal does both (2026-12-12: the
+    // Ground Battle and Space Terminals were merged); ground and space are
+    // left for test hubs.
     enum Kind : uint8_t { ground = 0, space = 1, both = 2 };
     std::string name;
     Vec3 position;  // game space
     double radius = 4;
     Kind kind = ground;
+
+    // Whether queueing at a terminal of `kind` for `mode` (a core::GameMode,
+    // or QueueRequest::any_mode) is for a space battle: a War Terminal's are
+    // for Space Assault.
+    static bool queues_space(uint8_t kind, uint8_t mode) {
+        return kind == space || (kind == both && mode == uint8_t(GameMode::space_assault));
+    }
 
     friend bool operator==(const Recruiter&, const Recruiter&) = default;
 };
@@ -272,8 +280,9 @@ struct Welcome {
 // battle on a side (0..3), near a war terminal; -1 leaves the queue.
 struct QueueRequest {
     int8_t team = -1;
-    // Stage 11: the game mode wanted (core::GameMode; a space terminal's
-    // battles are Space Assault whatever this says), or any_mode.
+    // Stage 11: the game mode wanted (core::GameMode; Space Assault queues
+    // for a space battle, and a test hub's space-only terminal's battles are
+    // Space Assault whatever this says), or any_mode.
     static constexpr uint8_t any_mode = 0xFF;
     uint8_t mode = 0;
     // An admin's pick of where the next battle is fought (a BattleChoice

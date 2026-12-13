@@ -1019,8 +1019,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
     } else if (const auto* request = std::get_if<net::SpawnRequest>(&message)) {
         client->wants_spawn = *request;
     } else if (const auto* queue = std::get_if<net::QueueRequest>(&message)) {
-        // Joining a queue takes standing at a battle terminal (its kind says
-        // ground or space battles); leaving doesn't.
+        // Joining a queue takes standing at a War Terminal (the mode asked
+        // for says ground or space battles); leaving doesn't.
         const net::Recruiter* terminal = nullptr;
         for (const net::Recruiter& r : recruiters_) {
             const Vec3 d = client->state.position - r.position;
@@ -1033,7 +1033,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             const uint8_t kind = terminal ? uint8_t(terminal->kind) : uint8_t(net::Recruiter::ground);
             on_queue(client->entity, queue->team, queue->mode, kind, client->admin ? queue->battlefield : std::string());
             if (queue->team >= 0) {
-                quest_event(*client, "queue", kind == uint8_t(net::Recruiter::space) ? "space" : "ground");
+                quest_event(*client, "queue", net::Recruiter::queues_space(kind, queue->mode) ? "space" : "ground");
             }
         }
     } else if (const auto* ack = std::get_if<net::InventoryAck>(&message)) {

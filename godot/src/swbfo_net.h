@@ -169,7 +169,7 @@ public:
     godot::PackedStringArray get_looks() const;
     // Queue for a battle on a side (0..3) at a war terminal; -1 leaves the queue.
     // Stage 11: `mode` is a game mode id ("conquest", "ctf", "1flag",
-    // "hunt") or "any"; a Space Terminal queues for space battles.
+    // "hunt"), "assault" (a space battle) or "any".
     void queue(int64_t team, const godot::String& mode = "conquest", const godot::String& battlefield = "");
     godot::Array get_battle_choices() const;
     // The game modes: [{id, name}].

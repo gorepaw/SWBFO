@@ -118,7 +118,7 @@ func _initialize() -> void:
 			"Sides = Rebellion, Empire, Republic, Separatists",
 			"TeamSize = 12", "QueueTime = 2",
 			"Battlefield = " + field,
-			"[recruiter]", "Name = Ground Battle Terminal", "Type = ground", "Position = 3500 -4795", ""]))
+			"[recruiter]", "Name = War Terminal", "Type = both", "Position = 3500 -4795", ""]))
 		hub.close()
 		cfg["hub"] = hub_path
 		cfg["galaxy"] = ""

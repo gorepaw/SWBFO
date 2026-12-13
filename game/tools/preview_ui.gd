@@ -242,7 +242,7 @@ func _sample_screens() -> void:
 		{"name": "CP4", "position": Vector2(10, -10), "color": Color(0.35, 0.6, 1.0), "ours": true}]
 	_spawn.post = 0
 	_spawn.minimap = _minimap
-	_terminal.title = "Ground Battle Terminal"
+	_terminal.title = "War Terminal"
 	_terminal.kind = "ground"
 	_terminal.sides = [{"name": "Rebellion", "icon": "all_icon"}, {"name": "Empire", "icon": "imp_icon"},
 			{"name": "Republic", "icon": "rep_icon"}, {"name": "Separatists", "icon": "cis_icon"}]

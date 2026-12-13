@@ -1318,6 +1318,83 @@ void test_server_battle() {
     run(0.1);
 }
 
+// A War Terminal (both kinds, every hub's since 2026-12-12) queues for a
+// space battle for Space Assault and for a ground one otherwise: the hub is
+// told so, and a "queue space" or "queue ground" step counts the right one.
+void test_war_terminal_queue() {
+    CHECK(net::Recruiter::queues_space(net::Recruiter::both, uint8_t(GameMode::space_assault)));
+    CHECK(!net::Recruiter::queues_space(net::Recruiter::both, uint8_t(GameMode::conquest)));
+    CHECK(!net::Recruiter::queues_space(net::Recruiter::both, net::QueueRequest::any_mode));
+    CHECK(net::Recruiter::queues_space(net::Recruiter::space, uint8_t(GameMode::ctf)));
+    CHECK(!net::Recruiter::queues_space(net::Recruiter::ground, uint8_t(GameMode::space_assault)));
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    for (const char* detail : {"ground", "space"}) {
+        QuestDef def;
+        def.id = detail;
+        def.title = detail;
+        def.giver = "Dask";
+        QuestStep step;
+        step.kind = QuestStepKind::event;
+        step.target = "queue";
+        step.detail = detail;
+        step.text = detail;
+        def.steps = {step};
+        book.add(def);
+    }
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, nullptr);
+    server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+    server.set_recruiters({{"War Terminal", {1, 0, 0}, 4, net::Recruiter::both}}, {"Rebellion", "Empire"});
+    std::vector<std::pair<uint8_t, uint8_t>> asked;  // (mode, terminal)
+    server.on_queue = [&](uint32_t, int team, uint8_t mode, uint8_t terminal, const std::string&) {
+        if (team >= 0) asked.emplace_back(mode, terminal);
+    };
+    const uint32_t dask = server.add_npc("Dask", {3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{dask, "Dask", {3, 0, 0}, true}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Recruit"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(0.5);
+    for (const char* id : {"ground", "space"}) {
+        client.talk_to(dask);
+        run(0.3);
+        client.accept_quest(id);
+        run(0.3);
+    }
+    CHECK(client.quests().active.size() == 2);
+    const auto done = [&](const std::string& id) {
+        return std::any_of(client.quests().completed.begin(), client.quests().completed.end(),
+                           [&](const auto& c) { return c == id; });
+    };
+    client.queue(0, uint8_t(GameMode::conquest));
+    run(0.3);
+    CHECK(!asked.empty() && asked.back() == std::make_pair(uint8_t(GameMode::conquest), uint8_t(net::Recruiter::both)));
+    CHECK(done("ground") && !done("space"));
+    client.queue(0, uint8_t(GameMode::space_assault));
+    run(0.3);
+    CHECK(!asked.empty() && asked.back().first == uint8_t(GameMode::space_assault));
+    CHECK(done("space"));
+    client.disconnect();
+    run(0.1);
+}
+
 // Event steps with no Position point at the nearest place that does them:
 // "sell" a junk dealer, "learn" a trainer of the profession, "bank" a bank;
 // one done anywhere ("equip") has no waypoint.
@@ -3063,7 +3140,8 @@ void test_questlines() {
         covered("terminal:" + (t.kind.empty() ? std::string("general") : t.kind));
     }
     for (const net::Recruiter& r : hub.recruiters) {
-        covered(std::string("recruiter:") + (r.kind == net::Recruiter::space ? "space" : "ground"));
+        if (r.kind != net::Recruiter::ground) covered("recruiter:space");
+        if (r.kind != net::Recruiter::space) covered("recruiter:ground");
     }
     if (!hub.quartermasters.empty()) covered("quartermaster");
     if (!hub.range_targets.empty()) covered("target");
@@ -3495,6 +3573,7 @@ int main() {
     test_server_choice();
     test_battle_steps();
     test_server_battle();
+    test_war_terminal_queue();
     test_server_event_places();
     test_timers_and_races();
     test_server_timers();

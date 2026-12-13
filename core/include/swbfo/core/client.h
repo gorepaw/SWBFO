@@ -184,7 +184,7 @@ public:
     // Queue for a battle on a side (0..3) while at a war terminal, or
     // leave the queue (-1). Repeated until the server's status shows it.
     // `mode`: the core::GameMode wanted (Stage 11; net::QueueRequest::any_mode
-    // for any); a Space Terminal queues for Space Assault whatever it says.
+    // for any); Space Assault queues for a space battle.
     // `battlefield`: an admin's pick of where the next battle is fought (a
     // net::BattleChoice id from battles()); empty: the hub's choice.
     void queue(int team, uint8_t mode = 0, const std::string& battlefield = {});

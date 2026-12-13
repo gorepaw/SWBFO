@@ -177,6 +177,7 @@ Split Ground and Space matchmaking with full Clone Wars map coverage, expand pla
   - Split `[recruiter]` into distinct **Ground Battle Terminal** and **Space Terminal** (`shared_terminal_space.iff` inside Mos Eisley's Starport) types.
   - Both battle queues let the player choose **Galactic Civil War** or **Clone Wars** before queueing; the Space Terminal also hosts interplanetary travel once Stage 13 planets open.
   - *Done:* `[recruiter] Type = ground|space|both` (`net::Recruiter::kind`, sent in `Welcome`). The hub keys its queues by era (the side's pair), ground or space (the terminal the player stands at) and game mode (`QueueRequest::mode`, or any). The terminal screen (`war_terminal_screen.gd`) has era tabs (GCW / Clone Wars), a mode row on the ground (Conquest, Capture the Flag, 1-Flag CTF, Hunt, Any Mode) and Space Assault in space; the Space Terminal keeps its Interplanetary Travel tab (stubbed until Stage 13's planets). A queue no battlefield can serve is refused with a notice. Hub bots now walk to the Ground Battle Terminal (the Space Terminals stand inside the Starport) and queue for a random era and any mode.
+  - *Merged 2026-12-12:* the Ground Battle and Space Terminals are now one kind, the **War Terminal** (`Type = both`, the default): every terminal queues for every mode, and the mode asked for (Space Assault or not) decides ground or space (`net::Recruiter::queues_space`). All 110 hub terminals were converted; travel stays at the starports' own travel terminals. Done as phase O0 of [Orbital Assault](ORBITAL_ASSAULT.md).
 - [x] **Complete Clone Wars Ground & Space Map Roster:**
   - Audit all BF2 ground maps (`cor1`, `fel1`, `geo1`, `kam1`, `kas2`, `mus1`, `myg1`, `nab2`, `pol1`, `tat2`, `uta1`, `yav1`, `dea1`, etc.) and space maps (`spa1`, `spa3`, `spa6`, `spa7`, `spa8`, `spa9`, plus check `_lvl_pc` for any remaining BF2 Clone Wars space maps such as Coruscant/Utapau if shipped).
   - Export/wire Clone Wars (`Republic` vs `Separatists`) conquest and space assault battlefield configs alongside GCW configs so both eras have complete map pools on both terminals.
@@ -333,8 +334,10 @@ Deliver the full persistent MMO sandbox layered onto working battles and towns: 
 2. **Housing, Player Cities & Politician:**
    - Place Galaxies structures (houses, shops, guild halls, factories, civic buildings) directly onto planet terrain with full free-placement interior decoration.
    - Implement the **Politician** profession (city founding, zoning, civic structures, taxation/upkeep). Plan: [Housing, Extractors & Player Cities](HOUSING.md), Part 6.
-   - Player cities host their own Ground/Space War Terminals and automatically establish a **no-resource-extraction radius** around placed buildings.
-3. **Open-World Galactic Civil War & High-Risk Zones:**
+   - Player cities host their own War Terminals and automatically establish a **no-resource-extraction radius** around placed buildings.
+3. **Orbital Assault (ground and space in one battle):**
+   - A mode of our own on Battlefront II's three large ground maps (Endor, Hoth, Yavin 4; the midsize maps are left alone): each side's capital ship hangs over the battlefield, soldiers take the posts, pilots launch from the hangars or from landing pads at held posts, and capital ship systems cost tickets. Plan: [Orbital Assault](ORBITAL_ASSAULT.md) (O0, the War Terminal merge, done 2026-12-12).
+4. **Open-World Galactic Civil War & High-Risk Zones:**
    - Transition command-post battles from instanced BF2 maps into live contested open-world territory over faction bases and player cities built from Galaxies assets.
    - Consider making cities climbable for these battles (roofs, ledges, mantling): options and numbers in [City Verticality](CITY_VERTICALITY.md).
    - Introduce **full-loot PvP / high-risk danger zones** building on Stage 9's open-world death penalty system.

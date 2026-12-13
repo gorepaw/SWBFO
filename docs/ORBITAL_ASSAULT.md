@@ -1,0 +1,135 @@
+# Orbital Assault: Ground and Space in One Battle
+
+**Status: designed (2026-12-12, decisions settled 2026-12-13); the War Terminal merge is done, the mode itself isn't started. See [Phases](#phases).** Orbital Assault is a battle mode of our own, fought on Battlefront II's three large ground maps (Endor, Hoth, Yavin 4). Each side's capital ship hangs in the sky above the battlefield. Soldiers fight for the command posts on the ground. Pilots launch from their capital ship's hangar, or from landing pads on the ground where they fit, to fight the starfighters, strafe the ground and knock out the enemy capital ship's systems. Builds on [Ships](SHIPS.md) (loadouts, chassis, summon pads), the space battles and modes of Stage 11 ([Roadmap](ROADMAP.md)), and the ground flyers bots already fly (Geonosis).
+
+Anything marked **proposal** is a number or rule of ours: a starting value, to be tuned in play and with `swbfo_balance`.
+
+---
+
+## Decisions
+
+The user's choices (2026-12-12 and 13):
+
+1. **The mode is called Orbital Assault.** It sits beside Space Assault and Hero Assault.
+2. **Capital ships float above the large ground maps,** and **landing pads like the hangars' summon pads go onto them,** so players summon their own ships on the ground.
+3. **All battle terminals are War Terminals** (done 2026-12-12). The Ground Battle Terminals and the starports' Space Terminals are one kind: every [recruiter] queues for every mode, ground and space, so a mode that is both needs no terminal of its own. The starports' travel terminals were already separate and are unchanged.
+4. **The midsize maps are left alone** (2026-12-13): no Orbital Assault, no pads, Conquest on them unchanged.
+5. **Endor is in** (2026-12-13). Where its forest leaves no room for a pad, it has none; its pilots launch from the hangar.
+6. **Losing a capital ship doesn't end the battle** (2026-12-13): it costs tickets and the hangar. Ending it outright would turn the mode into a race to zerg the other capital ship in space. The ground has to matter at least as much as the air ([Part 5](#part-5-scoring)).
+7. **500 reinforcements a side** (2026-12-13), not Conquest's 250.
+
+Already decided elsewhere, and kept:
+
+- Queued matches are Battlefront II's own maps; team sizes are its mission scripts' ([BF2 maps](ROADMAP.md)).
+- Ships are the players' own (five ship loadouts, chassis and Shipwright parts) with one loaner of each base ship per hangar; bots fly flat ships ([Ships](SHIPS.md)).
+- Lasers lead, no sticky reticle, bots lock; missile warnings work on the ground too.
+
+---
+
+## What exists today
+
+| Area | Today | Where |
+|---|---|---|
+| War Terminals | Every hub `[recruiter]` is `Type = both` (the default): Conquest, Capture the Flag, Hunt, any ground mode, or Space Assault. A mode decides ground or space (`net::Recruiter::queues_space`). | `hub.cpp`, `war_terminal_screen.gd` |
+| Space battles | Six maps (spa1, 3, 6, 7, 8, 9), Space Assault: 500 points to win, 50 a capital ship system. Capital ships, their systems, turrets, hangars and shields are part of each space map's objects. | `game/battlefields/space_*.ini`, `conquest.cpp` |
+| Hangars and pads | `plan_hangars` lays out loaners and ship-shaped summon pads in each side's hangar; the Mount key on a pad summons a ship from your loadouts. Landing in a hangar and fighting aboard on foot work. | `server_vehicles.cpp`, [Ships](SHIPS.md#part-4-hangars-pads-and-summoning) |
+| Flyers on ground maps | Geonosis' gunships and starfighters and Hoth's snowspeeders; bots take them, cruise 40 m up, make strafing runs and avoid the ground (d178d68). | `bot.cpp` `ride` |
+| Flight ceiling | `FlyHeight` (Battlefront's) bounds flyers' height; the space maps set it, the ground maps don't. | `conquest.cpp` |
+
+---
+
+## Part 1: Maps
+
+Battlefront II's ground maps by their playable size (each map's minimap extent):
+
+| Size | Map | Across | Eras | Space map of the same planet |
+|---|---|---|---|---|
+| Large | Endor | 852 m | GCW | none |
+| Large | Hoth | 799 m | GCW | spa8 (GCW) |
+| Large | Yavin 4 | 674 m | GCW, CW | spa1 (GCW) |
+| Out (midsize, left alone) | Kamino (553 m), Mygeeto (553 m), Kashyyyk (504 m), Utapau (455 m), Geonosis (448 m), Naboo (430 m) | | | |
+| Out (small or indoor) | Felucia (374 m), Dagobah, Mos Eisley, Mustafar, Death Star, Coruscant, Tantive IV, Polis Massa, Jabba's Palace | | | |
+
+- **The terrain reaches well past the play area** (Endor's, Hoth's and Yavin's terrain is 2 km a side), so there is ground under a capital ship parked past the edge of the fighting.
+- **A capital ship comes from its era's space maps, not its planet's.** The GCW maps (spa1, 8, 9) hold the Empire's and the Rebellion's, and the CW maps (spa3, 6, 7) the Republic's and the Separatists'. Any ground map can host either era. Where the planet has a space map, that map's ships are used (Hoth: spa8's; Yavin 4: spa1's in the GCW), otherwise **proposal** spa1's for the GCW (Endor) and spa3's for the CW (Yavin 4).
+- **First map: Yavin 4** (**proposal**). It's large, open, fought in both eras, and has its own space map. Then Hoth (GCW), then Endor (GCW).
+
+## Part 2: The capital ships
+
+- **Lifted out of their space maps.** A capital ship is its space map's objects, collision, turrets, systems (with their `ShieldPool`, shield and destroy links), hangar post, `[vehicle_spawn]`s and landing regions, inside a box around the ship. An export step copies them out once per ship (`bf2tool`), and the battlefield file places each with a transform:
+
+  ```ini
+  CapitalShip = <team> <space map>:<ship> <x> <y> <z> <yaw>
+  ```
+
+  (**proposal** syntax). The server and the clients both load them through the battlefield file, so they agree on where everything is.
+- **Where they hang:** over each side's end of the map, **proposal** 350–450 m above the highest ground under them, their hangars facing the battlefield. Each ship is measured from its space map first (Phase O1): if one is too big to fit over the terrain, it's pushed out past the edge, not scaled down.
+- **The hangar is a spawn post** that can't be captured, as in a space battle. Players spawn there on foot, as in space, and take a loaner or summon a ship on its pads. Landing in the enemy hangar and fighting aboard works as in space.
+- **Systems** (shield generator, engines, life support, bridge, the turret mainframes) are the space map's own, with their health and links.
+
+## Part 3: Ground landing pads
+
+- **Placed by hand in the battlefield file,** since a planner can't judge terrain:
+
+  ```ini
+  Pad = <x> <z> <yaw> large|small
+  ```
+
+  (**proposal** syntax). A pad's footprint has to be level and clear, and the server checks this when it loads the map.
+- **Where:** one large and one small pad at each side's home post, and one small pad at one or two posts in the middle (**proposal**), each only where a level, clear footprint fits. A map may have fewer, or none: Endor's forest may leave no room, and then its pilots launch only from the hangars (decision 5).
+- **A pad at a post belongs to whoever holds the post.** A neutral post's pad summons nothing. Taking a pad post in the middle lets your pilots summon at the front, so the ground fight decides where the air war starts.
+- **Same rules as the hangars' pads:** the Mount key summons from your ship loadouts, a pad holds one ship at a time, and a large pad fits every ship. There are no loaners on the ground (**proposal**); they stay in the hangars.
+- Ground vehicles (speeders, tanks, Battlefront's own spawns) stay as the map has them.
+
+## Part 4: Flight
+
+- **The flight ceiling** is set per map with `FlyHeight`, **proposal** 150 m over the capital ships' tops. Past it, a flyer is pushed down as in space.
+- **The flight boundary** is wider than the soldiers' boundary so the capital ships and the airspace round them are in bounds. **Proposal:** flyers get their own bounds box, with the usual out-of-bounds timer.
+- **Speed:** starfighters keep their class's stats. Geonosis already flies them over a ground map. If a 670–850 m battlefield turns out too small for space speeds, the first thing to try is a top speed below some height over the ground, not a change to the ships.
+- **The capital ships draw from far off:** their meshes and lights need a far plane and level of detail beyond anything on a ground map now (Phase O3 checks frame time with `perf_probe`).
+
+## Part 5: Scoring
+
+Conquest's rules, with the capital ships added (**proposal** numbers):
+
+- Each side starts with **500 tickets** (reinforcements; decision 7), twice Conquest's 250 for the bigger battle. A death costs one, and holding more posts bleeds the other side, as in Conquest. The bleed keeps the map's Conquest rate (**proposal**), so a battle runs longer than Conquest on the same map; the first campaign measures how much longer (Part 8).
+- **Space must not decide the battle alone** (decision 6). A whole capital ship costs its side **200 tickets, 40% of the start**, so the ground posts and their bleed still decide most battles.
+- **Its systems share 150 of those tickets,** split evenly among them (each ship's systems are counted in O1; with six, a system costs 25).
+- **A capital ship with every critical system destroyed is lost:** its side loses the other 50 tickets, and can no longer spawn in its hangar or land there. **It doesn't end the battle:** the side fights on from the ground, and its pilots summon on the ground pads it holds.
+- Telemetry watches what share of each side's lost tickets came from systems (Part 8). These costs come down if the air war decides too many battles.
+- A side wins when the other runs out of tickets, or by holding every ground post for `VictoryTime`. The capital ship can't be captured, so holding every post is a ground-only win.
+
+## Part 6: Bots
+
+- **Proposal:** about a quarter of a side's bots fly; the rest fight on the ground. Bots already take flyers, dogfight and strafe.
+- What's new for them: launching from a hangar high above the ground and diving into the fight; attacking capital ship systems as in Space Assault; flying home to land and board; summoning at a held ground pad.
+- Bots fly flat ships, as everywhere else.
+
+## Part 7: Queue and terminal
+
+- **A new `GameMode`, `orbital_assault`** (id `orbital`, the next free value; 5 stays retired with XL). A battlefield offers it with `Mode = orbital <layer>`.
+- **It queues as a ground battle** (`queues_space` is false for it): the battle is fought on a ground map. The War Terminal gets a sixth mode button, *Orbital Assault*. "Any Mode" stays ground-only (**proposal**), so nobody lands in it by accident.
+- It is one more queue (by era and side, like the others). Bots fill a battle's empty places as always, so a thin queue still starts.
+- **Team size:** the map's Conquest `TeamSize` (**proposal**). Pilots come out of it; the mode doesn't add places.
+
+## Part 8: Telemetry
+
+- `swbfo_server --telemetry` and `swbfo_balance` record, per side: ground kills against air kills, systems destroyed and when, capital ships lost, summons by pad (hangar or ground, and which post), time spent in the air, and how often a battle ends by tickets lost to systems versus on the ground.
+- The first campaign compares Yavin 4 in Orbital Assault with Yavin 4 in Conquest: battle length, how the win splits between sides, and K/D for soldiers and pilots.
+
+---
+
+## Phases
+
+| Phase | Work | State |
+|---|---|---|
+| **O0** | War Terminals: every battle terminal queues for every mode; Ground Battle and Space Terminals merged; the mode, not the terminal, decides ground or space. Tests: `quest_test` (`test_war_terminal_queue`). | done (2026-12-12) |
+| **O1** | Measure each era's capital ships in their space maps; `bf2tool` export of one capital ship (objects, collision, turrets, systems, hangar, landing regions) to place by transform. | planned |
+| **O2** | Core: `GameMode::orbital_assault`, `CapitalShip =` and `Pad =` in battlefield files, pads owned by their post, the flight bounds, scoring (Part 5), the War Terminal's mode button. Yavin 4 in both eras. Tests. | planned |
+| **O3** | Client: capital ships drawn from far off, ground pads drawn, HUD ticket costs for systems, the terminal button; frame time checked on Yavin 4. | planned |
+| **O4** | Bots: the air share, hangar launches, systems, landing and boarding, ground pads. | planned |
+| **O5** | Hoth and Endor (pads where they fit); a `swbfo_balance` campaign and tuning. | planned |
+
+## Open decisions
+
+None now. The midsize maps, Endor and a lost capital ship were settled 2026-12-13 (decisions 4 to 6).

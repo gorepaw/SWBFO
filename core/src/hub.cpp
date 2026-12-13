@@ -330,19 +330,17 @@ HubConfig load_hub(const std::filesystem::path& path) {
             r.position = point(s.get("Position").value_or(""), "a [recruiter]'s Position");
             r.position.y = s.number("Height", 0.0);
             r.radius = s.number("Radius", r.radius);
-            // Type = ground (Ground Battle Terminal), space (Space Terminal) or
-            // both; by default from its name.
+            // Type = both (a War Terminal: every mode, ground and space; the
+            // default), or ground or space for a test hub's.
             const std::string type = s.get("Type").value_or("");
             if (same_name(type, "space")) {
                 r.kind = net::Recruiter::space;
-            } else if (same_name(type, "both")) {
-                r.kind = net::Recruiter::both;
             } else if (same_name(type, "ground")) {
                 r.kind = net::Recruiter::ground;
-            } else if (!type.empty()) {
-                throw std::runtime_error(where + ": a [recruiter]'s Type is ground, space or both");
+            } else if (type.empty() || same_name(type, "both")) {
+                r.kind = net::Recruiter::both;
             } else {
-                r.kind = r.name.find("Space") != std::string::npos ? net::Recruiter::space : net::Recruiter::ground;
+                throw std::runtime_error(where + ": a [recruiter]'s Type is ground, space or both");
             }
             hub.recruiters.push_back(std::move(r));
         } else if (s.name == "mission_terminal") {
@@ -1178,10 +1176,9 @@ void Hub::queue(uint32_t entity, int team, uint8_t mode, uint8_t terminal, const
         const int side = std::clamp(team, 0, max_side);
         QueueKey key;
         key.sides = queue_pair_for_side(side);
-        // A Space Terminal queues for space battles; a ground terminal for
-        // ground ones; one doing both, by the mode asked for.
-        key.space = terminal == net::Recruiter::space ||
-                    (terminal == net::Recruiter::both && mode == uint8_t(GameMode::space_assault));
+        // A War Terminal queues for space battles or ground ones by the mode
+        // asked for (a test hub's ground or space terminal, its own).
+        key.space = net::Recruiter::queues_space(terminal, mode);
         // Either flag mode queues for Capture the Flag (queue_mode).
         key.mode = key.space ? uint8_t(GameMode::space_assault)
                    : mode == uint8_t(GameMode::space_assault) ? uint8_t(GameMode::conquest)

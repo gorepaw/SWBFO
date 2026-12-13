@@ -369,7 +369,7 @@ The mayor places them; the **treasury** pays their maintenance ("Civic structure
 | Garage | A vehicle terminal: call and swap speeders and mounts (repairs too, once vehicles wear) |
 | Gardens | Outdoor decor: look only, civic |
 | Mission terminals (proposal: Village) | General, artisan, scout and bounty terminals with missions around the city |
-| War terminals (proposal: Township) | Ground and Space queues, as [Design](DESIGN.md) promises player cities |
+| War terminals (proposal: Township) | Every battle queue, ground and space, as [Design](DESIGN.md) promises player cities |
 
 ### Treasury and taxes
 

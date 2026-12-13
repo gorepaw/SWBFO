@@ -1,11 +1,11 @@
-# A hub's battle terminal, in Battlefront II's style. A Ground Battle
-# Terminal queues for Battlefront's ground battles, a Space Terminal (in the
-# Starport) for its space battles and, once more planets open, interplanetary
-# travel. Either way the player picks the era first (Galactic Civil War or
-# Clone Wars: its two sides, each under its icon, to fight for), and on the
-# ground the game mode (Conquest, Capture the Flag (either flag mode), Hunt
-# or any). A terminal doing both (an outpost's, where the starport has no Space
-# Terminal to spare) adds Space Assault to the modes. While queued: where and when the battle is, and leaving the queue.
+# A hub's War Terminal, in Battlefront II's style: every mode, ground and
+# space (kind "both"; the Ground Battle and Space Terminals were merged
+# 2026-12-12). The player picks the era first (Galactic Civil War or Clone
+# Wars: its two sides, each under its icon, to fight for), then the game mode
+# (Conquest, Capture the Flag (either flag mode), Hunt, any ground mode, or
+# Space Assault). A test hub's "ground" terminal leaves Space Assault out, a
+# "space" one has no modes. While queued: where and when the battle is, and
+# leaving the queue.
 # Keys work too: 1 and 2 pick a side of the era shown, the leave-queue key
 # leaves, Esc or the use key closes it. An admin also picks the battlefield
 # (any of the hub's that fits the era, ground or space, and mode shown).
