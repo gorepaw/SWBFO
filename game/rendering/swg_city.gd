@@ -160,7 +160,7 @@ static func _hang_lamp_light(lamp: Node3D, box: AABB) -> void:
 	light.add_to_group(Lighting.LAMP_GROUP)
 	var glow := MeshInstance3D.new()
 	var quad := QuadMesh.new()
-	quad.size = Vector2(1.1, 1.1)
+	quad.size = Vector2(1.8, 1.8)  # (most of it is the faint outer haze)
 	quad.material = _glow_material()
 	glow.mesh = quad
 	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -169,27 +169,50 @@ static func _hang_lamp_light(lamp: Node3D, box: AABB) -> void:
 	lamp.add_child(light)
 
 
+# The glow's falloff: a tight bright core in a wide faint haze, easing to
+# nothing with no slope at the rim. (A straight-line fade read as an orb:
+# its edge, where the ramp hit zero, showed as a disc.)
+static func _glow_alpha(r: float) -> float:
+	var core := exp(-pow(r / 0.12, 2.0))
+	var haze := exp(-pow(r / 0.42, 2.0))
+	var rim := 1.0 - smoothstep(0.6, 1.0, r)
+	return clampf((0.55 * core + 0.45 * haze) * rim, 0.0, 1.0)
+
+
 static func _glow_material() -> Material:
 	if _lamp_glow == null:
+		var offsets := PackedFloat32Array()
+		var colors := PackedColorArray()
+		var inner := Color(1.0, 0.9, 0.72)
+		var outer := Color(1.0, 0.68, 0.38)
+		for i in 25:
+			var r := float(i) / 24.0
+			var c := inner.lerp(outer, sqrt(r))
+			c.a = _glow_alpha(r)
+			offsets.append(r)
+			colors.append(c)
 		var gradient := Gradient.new()
-		gradient.set_color(0, Color(1.0, 0.88, 0.66, 1.0))
-		gradient.set_color(1, Color(1.0, 0.7, 0.4, 0.0))
+		gradient.offsets = offsets
+		gradient.colors = colors
 		var texture := GradientTexture2D.new()
 		texture.gradient = gradient
 		texture.fill = GradientTexture2D.FILL_RADIAL
 		texture.fill_from = Vector2(0.5, 0.5)
 		texture.fill_to = Vector2(0.5, 0.0)
-		texture.width = 64
-		texture.height = 64
+		texture.width = 128
+		texture.height = 128
 		var material := StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 		material.albedo_texture = texture
-		material.albedo_color = Color(1.4, 1.2, 1.0)
+		material.albedo_color = Color(1.0, 1.0, 1.0)
 		material.no_depth_test = false
 		material.disable_receive_shadows = true
+		# Soften where the quad cuts the lamp head or a wall behind it.
+		material.proximity_fade_enabled = true
+		material.proximity_fade_distance = 0.6
 		_lamp_glow = material
 	return _lamp_glow
 
