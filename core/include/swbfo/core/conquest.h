@@ -229,6 +229,9 @@ struct Natives {
     std::string look;       // their model: a character (characters/<look>), or "species:<id>"
     int count = 0;
     std::vector<int> friends;
+    // Reinforcements a native's death costs each friendly side in Conquest
+    // (TicketCost; 0: none, so a side's natives fight for it for free).
+    double ticket_cost = 0;
 };
 
 // Where a conquest match is fought: a bounded part of a planet, two teams
@@ -421,7 +424,8 @@ struct Battlefield {
 
 // Reads a battlefield file (see game/battlefields/). Its `[natives]`, if
 // any: Name, Look, Count, Friends (team numbers, 1 the first [team]; none:
-// enemies of all) and Loadout lines, as a [team]'s. A post's `Altitude = low
+// enemies of all), TicketCost (what a native's death costs its friends'
+// reinforcements in Conquest; 0 by default) and Loadout lines, as a [team]'s. A post's `Altitude = low
 // high` bounds its capture region in height, and its spawn points may give
 // their heights (`SpawnPoint = x z y`), as does its console's place
 // (`Console = x z y`). Positions in it are

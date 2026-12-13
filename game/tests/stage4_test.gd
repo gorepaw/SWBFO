@@ -227,12 +227,33 @@ func _initialize() -> void:
 	wt_scr.sides = [{"name": "Rebellion"}, {"name": "Empire"}]
 	assert(wt_scr._modes().size() == WarTerminalScreen.GROUND_MODES.size() + 1, "a both terminal offers space")
 	var picked: Array = []
-	wt_scr.side_chosen.connect(func(_side: int, mode: String) -> void: picked.append(mode))
+	var picks: Array = []
+	wt_scr.side_chosen.connect(func(_side: int, mode: String, battlefield: String) -> void:
+		picked.append(mode)
+		picks.append(battlefield))
 	wt_scr._on_click("mode:assault", Vector2.ZERO)
 	wt_scr._on_click("side:0", Vector2.ZERO)
 	wt_scr.kind = "ground"
 	assert(wt_scr._modes().size() == WarTerminalScreen.GROUND_MODES.size(), "a ground terminal doesn't")
 	assert(picked == ["assault"], "queued for space from a both terminal: %s" % [picked])
+	assert(picks == [""], "no pick without an admin's list")
+	# An admin picks the battlefield: those of the era, ground or space, and mode shown, then the hub's choice again.
+	wt_scr.battles = [
+		{"id": "endor", "name": "Endor", "era": 0, "space": false, "modes": PackedStringArray(["conquest", "ctf"])},
+		{"id": "hoth", "name": "Hoth", "era": 0, "space": false, "modes": PackedStringArray(["conquest"])},
+		{"id": "kashyyyk_cw", "name": "Kashyyyk", "era": 1, "space": false, "modes": PackedStringArray(["conquest"])},
+		{"id": "space_yavin", "name": "Yavin", "era": 0, "space": true, "modes": PackedStringArray(["assault"])}]
+	wt_scr._on_click("mode:ctf", Vector2.ZERO)
+	assert(wt_scr._pick_choices().size() == 1, "ctf: Endor alone")
+	wt_scr._on_click("mode:conquest", Vector2.ZERO)
+	wt_scr._on_click("pick:1", Vector2.ZERO)
+	wt_scr._on_click("pick:1", Vector2.ZERO)
+	assert(wt_scr._pick == "hoth", "cycled to Hoth: %s" % wt_scr._pick)
+	wt_scr._on_click("pick:1", Vector2.ZERO)
+	assert(wt_scr._pick == "", "then the hub's choice")
+	wt_scr._on_click("pick:-1", Vector2.ZERO)
+	wt_scr._on_click("side:1", Vector2.ZERO)
+	assert(picks.back() == "hoth", "the pick goes with the side: %s" % [picks])
 	wt_scr.free()
 	var hhud := HubHud.new(art)
 	hhud.free()

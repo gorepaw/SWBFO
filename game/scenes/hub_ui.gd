@@ -72,7 +72,7 @@ const TARGET_HOLO_ID := 1 << 40  # practice targets' hologram ids, past any enti
 
 # Stage 11: `mode` is the game mode id wanted ("conquest", "ctf", "1flag",
 # "hunt", "any"; "assault" at a Space Terminal); "" when leaving.
-signal queue_requested(side: int, mode: String)
+signal queue_requested(side: int, mode: String, battlefield: String)
 signal item_bought(def_id: String, use_fp: bool)
 signal loadout_saved(slot_index: int, loadout: Dictionary)
 signal ship_loadout_saved(loadout: Dictionary)  # docs/SHIPS.md
@@ -216,8 +216,9 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	layer.add_child(_feed_hud)
 	_terminal_screen = WarTerminalScreen.new(art)
 	_terminal_screen.visible = false
-	_terminal_screen.side_chosen.connect(func(side: int, mode: String) -> void: queue_requested.emit(side, mode))
-	_terminal_screen.leave_requested.connect(func() -> void: queue_requested.emit(-1, ""))
+	_terminal_screen.side_chosen.connect(func(side: int, mode: String, battlefield: String) -> void:
+		queue_requested.emit(side, mode, battlefield))
+	_terminal_screen.leave_requested.connect(func() -> void: queue_requested.emit(-1, "", ""))
 	_terminal_screen.closed.connect(close_terminal)
 	layer.add_child(_terminal_screen)
 
@@ -2914,6 +2915,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		_terminal_screen.starts_in = float(status.get("starts_in", 0))
 		_terminal_screen.in_queue = int(status.get("in_queue", 0))
 		_terminal_screen.keys = {"leave": _key_name("leave_queue"), "close": "Esc"}
+		_terminal_screen.battles = client.get_battle_choices()  # an admin's: picking the battlefield
 		_terminal_screen.queue_redraw()
 	_hub_hud.visible = in_hub and not (pause_visible or is_any_screen_open())
 	# The prompt is for what the interact key would use: the one aimed at.

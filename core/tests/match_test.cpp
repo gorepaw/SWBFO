@@ -73,6 +73,7 @@ void test_battlefield_file() {
           mapped.natives->team.loadouts.size() == 1 && &mapped.team(natives_team) == &mapped.natives->team);
     CHECK(mapped.allied(natives_team, 0) && mapped.allied(0, natives_team) && !mapped.allied(natives_team, 1) &&
           mapped.allied(1, 1) && !mapped.allied(0, 1) && !mapped.allied(-1, -1));
+    CHECK(mapped.natives->ticket_cost == 0);  // (none unless TicketCost says)
     CHECK(mapped.min_x == -512 && mapped.max_z == 512);
     CHECK(mapped.posts[0].owner == 1 && mapped.posts[1].owner == 0 && mapped.posts[2].owner == -1);
     CHECK(mapped.posts[0].spawn_points.size() == 2 && mapped.posts[0].spawn_points[1] == Vec3(12, 0, 146));
@@ -275,6 +276,21 @@ void test_tickets_run_out() {
     CHECK(!match.can_spawn(1, 2));
     const auto events = run(match, dt, {});
     CHECK(has(events, MatchEvent::ended, 0) && match.state().winner == 0);
+
+    // A native's death costs nothing, unless its battlefield's TicketCost
+    // charges it to its friends.
+    Battlefield with_natives = three_posts();
+    with_natives.natives = Natives{.team = {"Wookiees", {Loadout{}}}, .look = "wookiee", .count = 5, .friends = {0}};
+    Conquest free_natives(with_natives);
+    run(free_natives, 1.1, {});
+    free_natives.killed(natives_team);
+    CHECK(free_natives.state().tickets[0] == with_natives.tickets && free_natives.state().tickets[1] == with_natives.tickets);
+    with_natives.natives->ticket_cost = 1;
+    Conquest costly_natives(with_natives);
+    run(costly_natives, 1.1, {});
+    costly_natives.killed(natives_team);
+    CHECK(costly_natives.state().tickets[0] == with_natives.tickets - 1 &&
+          costly_natives.state().tickets[1] == with_natives.tickets);
 }
 
 // A match server and clients on flat ground.

@@ -622,6 +622,83 @@ void test_wookiee_profile_in_battle() {
     CHECK(saw_wookiee_in_battle);
 }
 
+// An admin (here: no accounts, so everyone) sees the hub's battlefields at a
+// terminal and picks where the next battle is fought.
+void test_admin_picks_battlefield() {
+    std::vector<float> flat(4, 0.0f);
+    const Heightfield ground(2, 200.0, -100, -100, flat);
+    const World world(ground);
+    MemoryCharacterStore store;
+
+    Battlefield field;
+    field.name = "Dunes";
+    field.min_x = field.min_z = -90;
+    field.max_x = field.max_z = 90;
+    Team reb{"Rebellion"}, imp{"Empire"};
+    Loadout l;
+    l.name = "Trooper";
+    reb.loadouts = {l};
+    imp.loadouts = {l};
+    field.teams = {reb, imp};
+    field.posts = {{"North", {0, 0, -20}, 5, 0, true}, {"South", {0, 0, 20}, 5, 1, true}};
+    Battlefield canyon = field;
+    canyon.name = "Canyon";
+
+    HubConfig hub_cfg;
+    hub_cfg.name = "Mos Eisley";
+    hub_cfg.sides = {"Rebellion", "Empire"};
+    hub_cfg.battlefields = {{"dunes", field, {0, 1}}, {"canyon", canyon, {0, 1}}};
+    hub_cfg.recruiters = {{"Terminal", {0, 0, 0}, 10}};
+    hub_cfg.team_size = 1;
+    hub_cfg.queue_time = 0.5;
+    hub_cfg.return_delay = 0.1;
+
+    struct LoopNet : HubNetwork {
+        net::LoopbackHub hub;
+        uint16_t next_port = 100;
+        std::unique_ptr<net::Link> open_server(uint16_t& port) override {
+            port = next_port++;
+            return std::make_unique<net::LoopbackLink>(hub, net::Endpoint{1, port});
+        }
+        std::unique_ptr<net::Link> open_client() override {
+            return std::make_unique<net::LoopbackLink>(hub, net::Endpoint{2, next_port++});
+        }
+        net::Endpoint local(uint16_t port) const override { return {1, port}; }
+    } net;
+
+    // Every pick, many times over: the hub's own choice would land on Dunes
+    // about half of them.
+    for (const char* wanted : {"dunes", "canyon", "dunes", "canyon"}) {
+        uint16_t hub_port = 0;
+        auto hub_link = net.open_server(hub_port);
+        GameServer hub_server(*hub_link, world, ServerConfig{}, &store);
+        Hub hub(hub_server, hub_port, world, hub_cfg, net);
+        hub.load_battle_world = [](const Battlefield&) { return std::shared_ptr<const World>{}; };
+        auto client_link = net.open_client();
+        std::string sent_to;
+        ClientSession session(*client_link, world, ClientConfig{.server = {1, hub_port}, .name = "Admin"},
+                              [&](const std::string& id) {
+                                  sent_to = id;
+                                  return id.starts_with("canyon") ? canyon : field;
+                              });
+        bool queued = false;
+        for (double now = 0; now < 5.0 && sent_to.empty(); now += 1.0 / 60) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            session.update(now);
+            hub_server.update(now);
+            hub.update(now);
+            if (session.generation() == 0 && session.client().spawned() && !queued) {
+                const auto& battles = session.client().battles();
+                CHECK(battles.size() == 2 && battles[1].id == "canyon" && battles[1].name == "Canyon" &&
+                      !battles[1].space && battles[1].sides == 0);
+                session.client().queue(0, uint8_t(GameMode::conquest), wanted);
+                queued = true;
+            }
+        }
+        CHECK(sent_to.starts_with(wanted));
+    }
+}
+
 void test_stage4_hub_loop() {
     std::vector<float> flat(4, 0.0f);
     const Heightfield ground(2, 200.0, -100, -100, flat);
@@ -922,6 +999,7 @@ int main() {
     test_late_player_takes_a_bots_place();
     test_people();
     test_wookiee_profile_in_battle();
+    test_admin_picks_battlefield();
     test_stage4_hub_loop();
     test_stock_bot_roster();
     test_many_looks();

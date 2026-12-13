@@ -795,6 +795,7 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
                 natives.friends.push_back(number - 1);
             }
         }
+        natives.ticket_cost = std::max(0.0, s->number("TicketCost", 0));
         for (const auto& [key, value] : s->values) {
             if (iequals(key, "Loadout")) {
                 natives.team.loadouts.push_back(load_loadout(path.parent_path() / value));
@@ -1435,7 +1436,18 @@ void Conquest::move_doors(double dt, std::span<const Unit> units) {
 }
 
 void Conquest::killed(int team, bool is_flyer) {
-    if (state_.phase != Phase::live || team < 0 || team >= 2) {
+    if (state_.phase != Phase::live || team < 0) {
+        return;
+    }
+    if (team >= 2) {
+        // A native: its friends' reinforcements, if its battlefield says (TicketCost).
+        if (team == natives_team && battlefield_.natives && battlefield_.natives->ticket_cost > 0 &&
+            battlefield_.score_limit <= 0 && battlefield_.mode == GameMode::conquest) {
+            for (const int ally : battlefield_.natives->friends) {
+                double& tickets = state_.tickets[size_t(ally)];
+                tickets = std::max(0.0, tickets - battlefield_.natives->ticket_cost);
+            }
+        }
         return;
     }
     if (battlefield_.score_limit > 0) {

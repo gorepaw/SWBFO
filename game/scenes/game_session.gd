@@ -3115,8 +3115,8 @@ func _setup_scene() -> void:
 	_specialist_ui.screen_closed.connect(func() -> void:
 		if _bot == "" and (_pause_menu == null or not _pause_menu.visible):
 			_capture_mouse(true))
-	_hub_ui.queue_requested.connect(func(side: int, mode: String) -> void:
-		_client.queue(side, mode if mode != "" else "conquest"))
+	_hub_ui.queue_requested.connect(func(side: int, mode: String, battlefield: String) -> void:
+		_client.queue(side, mode if mode != "" else "conquest", battlefield))
 	_hub_ui.item_bought.connect(func(def_id: String, use_fp: bool) -> void: _client.buy_item(def_id, use_fp))
 	_hub_ui.loadout_saved.connect(func(slot: int, lo: Dictionary) -> void: _client.save_loadout(slot, lo))
 	_hub_ui.ship_loadout_saved.connect(func(lo: Dictionary) -> void: _client.save_ship_loadout(lo))

@@ -185,7 +185,11 @@ public:
     // leave the queue (-1). Repeated until the server's status shows it.
     // `mode`: the core::GameMode wanted (Stage 11; net::QueueRequest::any_mode
     // for any); a Space Terminal queues for Space Assault whatever it says.
-    void queue(int team, uint8_t mode = 0);
+    // `battlefield`: an admin's pick of where the next battle is fought (a
+    // net::BattleChoice id from battles()); empty: the hub's choice.
+    void queue(int team, uint8_t mode = 0, const std::string& battlefield = {});
+    // A hub's battlefields, if this is an admin's client (Welcome::battles).
+    const std::vector<net::BattleChoice>& battles() const { return battles_; }
     // Authoritative inventory & loadouts synced from the server.
     uint32_t inventory_rev() const { return inventory_rev_; }
     const std::vector<ItemInstance>& items() const { return items_; }
@@ -472,6 +476,7 @@ private:
     std::vector<net::VehicleState> vehicles_;
     std::vector<net::CorpseLootState> corpses_;
     std::vector<std::string> factions_;
+    std::vector<net::BattleChoice> battles_;
     std::map<std::string, int64_t> reputation_;
     std::vector<std::string> looks_;
     net::PlayerStatus player_status_;
@@ -483,6 +488,7 @@ private:
     uint32_t switch_asked_at_ = 0;  // the input sequence it was asked at
     int wanted_queue_ = -2;  // -2: no request
     uint8_t wanted_mode_ = 0;
+    std::string wanted_battlefield_;
     int queue_attempts_ = 0;  // requests sent: the hub may refuse (no such battle here), so only a few
     double last_queue_request_ = -1e9;
     uint32_t inventory_rev_ = 0;

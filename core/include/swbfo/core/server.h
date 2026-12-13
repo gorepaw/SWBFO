@@ -287,6 +287,8 @@ public:
     // The war terminals players can queue at and the sides they queue for,
     // told to clients as they join.
     void set_recruiters(std::vector<net::Recruiter> recruiters, std::vector<std::string> factions);
+    // A hub's battlefields, for its admins' terminals (Welcome::battles).
+    void set_battle_choices(std::vector<net::BattleChoice> battles) { battle_choices_ = std::move(battles); }
     // Faction quartermasters in a hub, told to clients as they join.
     void set_quartermasters(std::vector<net::Quartermaster> quartermasters);
     // Open-world vendors (junk dealers, gear/supplies vendors) in a hub.
@@ -689,9 +691,23 @@ public:
     // Stage 11: `mode` is the core::GameMode asked for (or
     // net::QueueRequest::any_mode), `terminal` the net::Recruiter::Kind of
     // the terminal it stands at (ground, space or both).
-    std::function<void(uint32_t entity, int team, uint8_t mode, uint8_t terminal)> on_queue;
+    // `battlefield`: an admin's pick of where the next battle is fought
+    // (net::QueueRequest::battlefield; anyone else's arrives empty).
+    std::function<void(uint32_t entity, int team, uint8_t mode, uint8_t terminal, const std::string& battlefield)>
+        on_queue;
     // A match just ended.
     std::function<void(const MatchResult&)> on_match_ended;
+    // A soldier died in this match (the balance simulator's --detail: where
+    // battles are lost, and to what). `attacker` 0: no one (a fall, the
+    // sea, out of bounds); the victim itself: its own blast.
+    struct MatchKill {
+        uint32_t victim = 0, attacker = 0;
+        int victim_team = -1, attacker_team = -1;
+        Vec3 victim_at{}, attacker_at{};  // game space
+        std::string weapon;               // the attacker's weapon's name, "vehicle:<class>" from one, or empty
+        std::string victim_vehicle;       // the class it died in (a seat of), or empty
+    };
+    std::function<void(const MatchKill&)> on_match_kill;
     // A player in this match asked to go back to the hub that sent them (the
     // pause menu's Leave Match). Unset: a match no hub runs; nothing happens.
     std::function<void(uint32_t entity)> on_leave_match;
@@ -1947,6 +1963,7 @@ private:
     std::vector<net::Explosion> explosions_;  // this tick's
     std::vector<net::Impact> impacts_;        // this tick's
     std::vector<net::Recruiter> recruiters_;
+    std::vector<net::BattleChoice> battle_choices_;
     std::vector<net::Quartermaster> quartermasters_;
     std::vector<net::Vendor> vendors_;
     size_t town_vendors_ = 0;  // vendors_' first: the towns' (Welcome's); then civic_services_

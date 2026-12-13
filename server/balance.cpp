@@ -6,7 +6,8 @@
 //                 [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]
 //                 [--modes conquest,ctf,1flag,hunt] [--only <text>]... [--threads <n>]
 //                 [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]
-//                 [--label <text>] [--flag-trace] [--space-trace]
+//                 [--label <text>] [--flag-trace] [--space-trace] [--detail]
+//                 [--battlefield <file>]...
 //   swbfo_balance report <file> [--run <id>]... [--min <n>]
 //   swbfo_balance flags [--hub hubs/mos_eisley.ini]
 //   swbfo_balance hangars [--hub hubs/mos_eisley.ini]
@@ -26,6 +27,12 @@
 // time (default 30) to play, as slow: a battle the bots struggle to think
 // through, which a live hub would feel too. --flag-trace logs, under each flag
 // battle, every carry: how far its carrier had to go and how near it came.
+// --detail records how each battle went (balance_detail_* tables): every
+// kill (who, by what, where), posts changing hands, spawns by post, the
+// tickets, posts and soldiers alive every 10 s, vehicles' and turrets' use,
+// objectives falling, and each bot's points; for one battlefield studied
+// closely. --battlefield fights these files instead of the hub's (variants
+// of one battlefield), with the hub's roster.
 //
 // `report` sums up the runs in a file (all of them, or --run's): each era's
 // sides on the ground and in space, with a 95% interval on the win rate,
@@ -94,7 +101,8 @@ int usage() {
                  "                     [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]\n"
                  "                     [--modes conquest,ctf,1flag,hunt] [--only <text>]... [--threads <n>]\n"
                  "                     [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]\n"
-                 "                     [--label <text>] [--flag-trace] [--space-trace]\n"
+                 "                     [--label <text>] [--flag-trace] [--space-trace] [--detail]\n"
+                 "                     [--battlefield <file>]...\n"
                  "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n"
                  "       swbfo_balance flags [--hub hubs/mos_eisley.ini]\n"
                  "       swbfo_balance hangars [--hub hubs/mos_eisley.ini]\n";
@@ -150,6 +158,35 @@ public:
              " systems_from_ships INTEGER NOT NULL, systems_on_foot INTEGER NOT NULL,"
              " systems_other INTEGER NOT NULL, first_system REAL NOT NULL,"
              " player_deaths_aloft INTEGER NOT NULL, player_seconds_aloft REAL NOT NULL)");
+        // --detail (one battlefield studied closely): teams are the
+        // battlefield's indices (0, 1; natives 2), positions Battlefront x z y.
+        exec("CREATE TABLE IF NOT EXISTS balance_detail_kills ("
+             " match_id INTEGER NOT NULL REFERENCES balance_matches(id) ON DELETE CASCADE, t REAL NOT NULL,"
+             " victim_team INTEGER NOT NULL, attacker_team INTEGER NOT NULL, self INTEGER NOT NULL,"
+             " weapon TEXT NOT NULL, victim_vehicle TEXT NOT NULL, victim TEXT NOT NULL, attacker TEXT NOT NULL,"
+             " vx REAL NOT NULL, vz REAL NOT NULL, vy REAL NOT NULL, ax REAL NOT NULL, az REAL NOT NULL,"
+             " ay REAL NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS balance_detail_posts ("
+             " match_id INTEGER NOT NULL REFERENCES balance_matches(id) ON DELETE CASCADE, t REAL NOT NULL,"
+             " post TEXT NOT NULL, from_team INTEGER NOT NULL, to_team INTEGER NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS balance_detail_timeline ("
+             " match_id INTEGER NOT NULL REFERENCES balance_matches(id) ON DELETE CASCADE, t REAL NOT NULL,"
+             " tickets1 REAL NOT NULL, tickets2 REAL NOT NULL, owners TEXT NOT NULL, contested TEXT NOT NULL,"
+             " alive1 INTEGER NOT NULL, alive2 INTEGER NOT NULL, alive3 INTEGER NOT NULL,"
+             " driving1 INTEGER NOT NULL, driving2 INTEGER NOT NULL, driving3 INTEGER NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS balance_detail_spawns ("
+             " match_id INTEGER NOT NULL REFERENCES balance_matches(id) ON DELETE CASCADE, t REAL NOT NULL,"
+             " team INTEGER NOT NULL, post TEXT NOT NULL, x REAL NOT NULL, z REAL NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS balance_detail_vehicles ("
+             " match_id INTEGER NOT NULL REFERENCES balance_matches(id) ON DELETE CASCADE, team INTEGER NOT NULL,"
+             " class TEXT NOT NULL, seconds REAL NOT NULL, spawned INTEGER NOT NULL, destroyed INTEGER NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS balance_detail_objectives ("
+             " match_id INTEGER NOT NULL REFERENCES balance_matches(id) ON DELETE CASCADE, t REAL NOT NULL,"
+             " name TEXT NOT NULL, destroyed INTEGER NOT NULL)");
+        exec("CREATE TABLE IF NOT EXISTS balance_detail_players ("
+             " match_id INTEGER NOT NULL REFERENCES balance_matches(id) ON DELETE CASCADE, name TEXT NOT NULL,"
+             " team INTEGER NOT NULL, points INTEGER NOT NULL, headshots INTEGER NOT NULL,"
+             " vehicles_destroyed INTEGER NOT NULL, best_streak INTEGER NOT NULL)");
         exec("CREATE INDEX IF NOT EXISTS balance_matches_run ON balance_matches(run_id)");
         exec("CREATE INDEX IF NOT EXISTS balance_participants_match ON balance_participants(match_id)");
     }
@@ -235,6 +272,52 @@ struct Outcome {
     // timed out.
     bool space_monitored = false;
     std::array<core::SpaceSideTelemetry, 2> space_sides{};
+    // --detail: how the battle went, moment by moment. Teams are the
+    // battlefield's indices (0, 1; natives 2); positions Battlefront x z y.
+    bool detailed = false;
+    struct Kill {
+        double t = 0;
+        int victim_team = -1, attacker_team = -1;  // attacker -1: no one
+        bool self = false;
+        std::string weapon, victim_vehicle, victim, attacker;
+        core::Vec3 victim_at{}, attacker_at{};
+    };
+    struct PostChange {
+        double t = 0;
+        int post = 0, from = -1, to = -1;  // -1: neutral
+    };
+    struct Sample {
+        double t = 0;
+        std::array<double, 2> tickets{};
+        std::string owners, contested;  // a character a post: 1, 2 or - (neutral); 1 contested, else 0
+        std::array<int, 3> alive{}, driving{};
+    };
+    struct Spawn {
+        double t = 0;
+        int team = -1, post = -1;  // post -1: none near (a mobile spawn)
+        core::Vec3 at{};
+    };
+    struct VehicleUse {
+        double seconds = 0;  // with someone at its controls
+        int spawned = 0, destroyed = 0;
+    };
+    struct ObjectiveChange {
+        double t = 0;
+        std::string name;
+        bool destroyed = false;  // else: standing again
+    };
+    struct PlayerExtra {
+        std::string name;
+        int team = -1, points = 0, headshots = 0, vehicles_destroyed = 0, best_streak = 0;
+    };
+    std::vector<Kill> kills;
+    std::vector<PostChange> post_changes;
+    std::vector<Sample> samples;
+    std::vector<Spawn> spawns;
+    std::map<std::pair<int, std::string>, VehicleUse> vehicle_use;  // by team and class
+    std::vector<ObjectiveChange> objectives;
+    std::vector<PlayerExtra> extras;
+    std::vector<std::string> post_names;
 };
 
 struct Job {
@@ -255,6 +338,7 @@ struct Shared {
     double max_wall_seconds = 1800;
     bool flag_trace = false;  // --flag-trace: what became of each flag run, on the log
     bool space_trace = false;  // --space-trace: where a space battle's soldiers are, on the log
+    bool detail = false;  // --detail: kills, captures, spawns, vehicles and a timeline, in balance_detail_*
 };
 
 // Its worlds, by bake: one per worker, since a battle's server marks what's
@@ -547,8 +631,136 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         constexpr double step = 1.0 / 120;
         double now = 0;
         bool slow = false;
+
+        // --detail: everything about how it went, as it went.
+        const auto bf = [&](core::Vec3 p) { return core::Vec3{p.x / field.source_x, p.y, p.z}; };
+        std::map<uint32_t, std::string> names;  // entity -> name, as first seen
+        const auto name_of = [&](uint32_t id) -> std::string {
+            if (id == 0) return "";
+            auto& n = names[id];
+            if (n.empty()) n = server.name_of(id);
+            return n;
+        };
+        std::vector<int> owners_seen;
+        std::vector<bool> standing;  // per destructible, last look
+        std::map<uint32_t, bool> alive_seen;
+        struct SeenVehicle {
+            bool alive = false;
+            int team = -1;
+            std::string cls;
+        };
+        std::map<uint32_t, SeenVehicle> vehicles_seen;
+        const auto class_name = [&](int cls) {
+            return cls >= 0 && size_t(cls) < field.vehicles.size() ? field.vehicles[size_t(cls)].name
+                                                                   : std::string("?");
+        };
+        // The post whose spawn points a soldier appeared at (within 12 m), else -1.
+        const auto spawn_post = [&](core::Vec3 at) {
+            int best = -1;
+            double nearest = 12;
+            for (size_t i = 0; i < field.posts.size(); ++i) {
+                const core::CommandPost& post = field.posts[i];
+                for (const auto* points : {&post.spawn_points, &post.ally_spawn_points}) {
+                    for (const core::Vec3& p : *points) {
+                        const double d = std::hypot(p.x - at.x, p.z - at.z);
+                        if (d < nearest) {
+                            nearest = d;
+                            best = int(i);
+                        }
+                    }
+                }
+                if (post.spawn_points.empty()) {
+                    const double d = std::hypot(post.position.x - at.x, post.position.z - at.z);
+                    if (d < post.spawn_radius + 4 && d < nearest) {
+                        nearest = d;
+                        best = int(i);
+                    }
+                }
+            }
+            return best;
+        };
+        if (shared.detail) {
+            out.detailed = true;
+            for (const core::CommandPost& post : field.posts) out.post_names.push_back(post.label.empty() ? post.name : post.label);
+            server.on_match_kill = [&](const core::GameServer::MatchKill& k) {
+                Outcome::Kill kill;
+                kill.t = now;
+                kill.victim_team = k.victim_team;
+                kill.attacker_team = k.attacker == 0 ? -1 : k.attacker_team;
+                kill.self = k.attacker != 0 && k.attacker == k.victim;
+                kill.weapon = k.weapon;
+                kill.victim_vehicle = k.victim_vehicle;
+                kill.victim = name_of(k.victim);
+                kill.attacker = name_of(k.attacker);
+                kill.victim_at = bf(k.victim_at);
+                kill.attacker_at = k.attacker != 0 ? bf(k.attacker_at) : core::Vec3{};
+                out.kills.push_back(std::move(kill));
+            };
+        }
+        const auto trace_detail = [&](int ticks) {
+            const core::Conquest* match = server.match();
+            if (match == nullptr) return;
+            const core::MatchState& state = match->state();
+            if (state.phase != core::Phase::live) return;
+            // Posts changing hands (or going neutral).
+            owners_seen.resize(state.posts.size(), -2);
+            for (size_t i = 0; i < state.posts.size(); ++i) {
+                const int owner = state.posts[i].owner;
+                if (owners_seen[i] != -2 && owners_seen[i] != owner) {
+                    out.post_changes.push_back({now, int(i), owners_seen[i], owner});
+                }
+                owners_seen[i] = owner;
+            }
+            // Objectives falling and standing again.
+            standing.resize(state.destructibles.size(), true);
+            for (size_t i = 0; i < state.destructibles.size() && i < field.destructibles.size(); ++i) {
+                const bool up = state.destructibles[i] > 0;
+                if (up != standing[i]) out.objectives.push_back({now, field.destructibles[i].name, !up});
+                standing[i] = up;
+            }
+            // Spawns: a soldier alive that wasn't at the last look.
+            for (const uint32_t id : server.entities()) {
+                const bool alive = server.alive(id);
+                bool& was = alive_seen[id];
+                if (alive && !was) {
+                    if (const auto who = server.describe(id)) {
+                        const int post = spawn_post(who->state.position);
+                        out.spawns.push_back({now, int(who->team), post, bf(who->state.position)});
+                    }
+                }
+                was = alive;
+            }
+            if (ticks % 120 != 0) return;
+            // Once a second: vehicles and turrets, in use and destroyed.
+            for (const core::net::VehicleState& v : server.vehicles()) {
+                SeenVehicle& seen = vehicles_seen[v.id];
+                const std::string cls = class_name(int(v.vehicle));
+                if (v.alive && !seen.alive) ++out.vehicle_use[{int(v.team), cls}].spawned;
+                if (!v.alive && seen.alive) ++out.vehicle_use[{seen.team, seen.cls}].destroyed;
+                if (v.alive && v.driver != 0) out.vehicle_use[{int(v.team), cls}].seconds += 1;
+                seen = {v.alive, int(v.team), cls};
+            }
+            // Every 10 seconds: the state of the battle.
+            if (ticks % 1200 != 0) return;
+            Outcome::Sample s;
+            s.t = now;
+            s.tickets = state.tickets;
+            for (const core::PostState& p : state.posts) {
+                s.owners += p.owner < 0 ? '-' : char('1' + p.owner);
+                s.contested += p.contested ? '1' : '0';
+            }
+            for (const uint32_t id : server.entities()) {
+                const auto who = server.describe(id);
+                if (!who || who->team < 0 || who->team > 2 || !server.alive(id)) continue;
+                ++s.alive[size_t(who->team)];
+                s.driving[size_t(who->team)] += who->state.vehicle >= 0;
+            }
+            out.samples.push_back(std::move(s));
+        };
+
         for (int ticks = 0; !result && now < shared.max_seconds; ++ticks) {
             server.update(now);
+            if (shared.detail && ticks % 4 == 0) trace_detail(ticks);
             if (shared.flag_trace && !field.flags.empty() && ticks % 4 == 0) {
                 trace_clock = now;
                 trace_flags();
@@ -635,6 +847,10 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                 part.primary_weapon = p.primary_weapon;
                 part.weapon_kills = p.weapon_kills;
                 out.participants.push_back(std::move(part));
+                if (out.detailed) {
+                    out.extras.push_back({p.name, p.team, p.points, int(p.headshots), int(p.vehicles_destroyed),
+                                          p.best_streak});
+                }
             }
         }
     } catch (const std::exception& error) {
@@ -676,6 +892,51 @@ void record(Db& db, int64_t run, const Outcome& o) {
                         t.first_system, int64_t(t.player_deaths_aloft), t.player_seconds_aloft});
             }
         }
+        if (o.detailed) {
+            const auto post_name = [&](int i) {
+                return i >= 0 && size_t(i) < o.post_names.size() ? o.post_names[size_t(i)] : std::string("-");
+            };
+            for (const Outcome::Kill& k : o.kills) {
+                db.run("INSERT INTO balance_detail_kills (match_id, t, victim_team, attacker_team, self, weapon,"
+                       " victim_vehicle, victim, attacker, vx, vz, vy, ax, az, ay)"
+                       " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       {match, k.t, int64_t(k.victim_team), int64_t(k.attacker_team), int64_t(k.self), k.weapon,
+                        k.victim_vehicle, k.victim, k.attacker, k.victim_at.x, k.victim_at.z, k.victim_at.y,
+                        k.attacker_at.x, k.attacker_at.z, k.attacker_at.y});
+            }
+            for (const Outcome::PostChange& c : o.post_changes) {
+                db.run("INSERT INTO balance_detail_posts (match_id, t, post, from_team, to_team) VALUES (?, ?, ?, ?, ?)",
+                       {match, c.t, post_name(c.post), int64_t(c.from), int64_t(c.to)});
+            }
+            for (const Outcome::Sample& s : o.samples) {
+                db.run("INSERT INTO balance_detail_timeline (match_id, t, tickets1, tickets2, owners, contested,"
+                       " alive1, alive2, alive3, driving1, driving2, driving3)"
+                       " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       {match, s.t, s.tickets[0], s.tickets[1], s.owners, s.contested, int64_t(s.alive[0]),
+                        int64_t(s.alive[1]), int64_t(s.alive[2]), int64_t(s.driving[0]), int64_t(s.driving[1]),
+                        int64_t(s.driving[2])});
+            }
+            for (const Outcome::Spawn& s : o.spawns) {
+                db.run("INSERT INTO balance_detail_spawns (match_id, t, team, post, x, z) VALUES (?, ?, ?, ?, ?, ?)",
+                       {match, s.t, int64_t(s.team), post_name(s.post), s.at.x, s.at.z});
+            }
+            for (const auto& [key, use] : o.vehicle_use) {
+                db.run("INSERT INTO balance_detail_vehicles (match_id, team, class, seconds, spawned, destroyed)"
+                       " VALUES (?, ?, ?, ?, ?, ?)",
+                       {match, int64_t(key.first), key.second, use.seconds, int64_t(use.spawned),
+                        int64_t(use.destroyed)});
+            }
+            for (const Outcome::ObjectiveChange& c : o.objectives) {
+                db.run("INSERT INTO balance_detail_objectives (match_id, t, name, destroyed) VALUES (?, ?, ?, ?)",
+                       {match, c.t, c.name, int64_t(c.destroyed)});
+            }
+            for (const Outcome::PlayerExtra& p : o.extras) {
+                db.run("INSERT INTO balance_detail_players (match_id, name, team, points, headshots,"
+                       " vehicles_destroyed, best_streak) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       {match, p.name, int64_t(p.team), int64_t(p.points), int64_t(p.headshots),
+                        int64_t(p.vehicles_destroyed), int64_t(p.best_streak)});
+            }
+        }
         db.exec("COMMIT");
     } catch (...) {
         db.exec("ROLLBACK");
@@ -703,7 +964,8 @@ int run_command(int argc, char** argv) {
     std::vector<std::string> only;
     uint64_t seed = uint64_t(std::time(nullptr));
     double max_minutes = 60, max_wall_minutes = 30;
-    bool flag_trace = false, space_trace = false;
+    bool flag_trace = false, space_trace = false, detail = false;
+    std::vector<std::string> battlefield_files;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has = i + 1 < argc;
@@ -720,6 +982,8 @@ int run_command(int argc, char** argv) {
         else if (arg == "--max-wall-minutes" && has) max_wall_minutes = std::atof(argv[++i]);
         else if (arg == "--flag-trace") flag_trace = true;
         else if (arg == "--space-trace") space_trace = true;
+        else if (arg == "--detail") detail = true;
+        else if (arg == "--battlefield" && has) battlefield_files.push_back(argv[++i]);
         else if (arg == "--only" && has) only.push_back(argv[++i]);
         else if (arg == "--ground") space = false;
         else if (arg == "--space") ground = false;
@@ -767,6 +1031,17 @@ int run_command(int argc, char** argv) {
         shared.max_wall_seconds = max_wall_minutes * 60;
         shared.flag_trace = flag_trace;
         shared.space_trace = space_trace;
+        shared.detail = detail;
+        // --battlefield: these files instead of the hub's (a variant of one
+        // battlefield, say); the hub still gives the roster and team size.
+        if (!battlefield_files.empty()) {
+            hub.battlefields.clear();
+            for (const std::string& file : battlefield_files) {
+                core::HubBattlefield bf{std::filesystem::path(file).stem().string(), core::load_battlefield(file)};
+                bf.path = file;
+                hub.battlefields.push_back(std::move(bf));
+            }
+        }
 
         // Every battlefield and mode wanted, then that many rounds of them.
         std::vector<Job> combos;
@@ -800,9 +1075,15 @@ int run_command(int argc, char** argv) {
             }
         }
         const std::string settings = std::format(
-            "hub={} matches={} threads={} team_size={} max_minutes={} max_wall_minutes={} ground={} space={} only={} "
-            "modes={}",
-            hub_path, matches, threads, team_size > 0 ? std::to_string(team_size) : "hub", max_minutes,
+            "hub={} battlefields={} matches={} threads={} team_size={} max_minutes={} max_wall_minutes={} ground={} "
+            "space={} only={} modes={} detail={}",
+            hub_path,
+            [&] {
+                std::string s;
+                for (const auto& f : battlefield_files) s += (s.empty() ? "" : ",") + f;
+                return s;
+            }(),
+            matches, threads, team_size > 0 ? std::to_string(team_size) : "hub", max_minutes,
             max_wall_minutes, ground, space,
             [&] {
                 std::string s;
@@ -813,7 +1094,8 @@ int run_command(int argc, char** argv) {
                 std::string s;
                 if (modes) for (const auto m : *modes) s += (s.empty() ? "" : ",") + std::string(core::game_mode_id(m));
                 return s;
-            }());
+            }(),
+            detail);
         db.run("INSERT INTO balance_runs (started_at, version, label, seed, settings) VALUES (?, ?, ?, ?, ?)",
                {int64_t(std::time(nullptr)), std::string(core::version()), label, int64_t(seed), settings});
         const int64_t run = db.last_id();

@@ -307,7 +307,7 @@ godot::PackedStringArray SwbfoClient::get_factions() const {
     return out;
 }
 
-void SwbfoClient::queue(int64_t team, const godot::String& mode) {
+void SwbfoClient::queue(int64_t team, const godot::String& mode, const godot::String& battlefield) {
     if (client()) {
         // Stage 11: the game mode by id ("conquest", "ctf", "1flag", "hunt"),
         // or "any".
@@ -318,8 +318,31 @@ void SwbfoClient::queue(int64_t team, const godot::String& mode) {
         } else if (const auto parsed = core::parse_game_mode(id)) {
             wanted = uint8_t(*parsed);
         }
-        client()->queue(int(team), wanted);
+        client()->queue(int(team), wanted, battlefield.utf8().get_data());
     }
+}
+
+// An admin's client: the hub's battlefields its terminals can pick from
+// ([{id, name, era (0 Galactic Civil War, 1 Clone Wars), space, modes: [mode
+// ids]}]); anyone else's: none.
+godot::Array SwbfoClient::get_battle_choices() const {
+    godot::Array out;
+    if (client()) {
+        for (const core::net::BattleChoice& b : client()->battles()) {
+            godot::Dictionary entry;
+            entry["id"] = godot::String::utf8(b.id.c_str());
+            entry["name"] = godot::String::utf8(b.name.c_str());
+            entry["era"] = int64_t(b.sides);
+            entry["space"] = b.space;
+            godot::PackedStringArray modes;
+            for (const uint8_t m : b.modes) {
+                modes.push_back(godot::String::utf8(std::string(core::game_mode_id(core::GameMode(m))).c_str()));
+            }
+            entry["modes"] = modes;
+            out.push_back(entry);
+        }
+    }
+    return out;
 }
 
 godot::Array SwbfoClient::get_game_modes() const {
@@ -3281,7 +3304,9 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_vehicles"), &SwbfoClient::get_vehicles);
     ClassDB::bind_method(D_METHOD("get_corpses"), &SwbfoClient::get_corpses);
     ClassDB::bind_method(D_METHOD("get_factions"), &SwbfoClient::get_factions);
-    ClassDB::bind_method(D_METHOD("queue", "team", "mode"), &SwbfoClient::queue, DEFVAL("conquest"));
+    ClassDB::bind_method(D_METHOD("queue", "team", "mode", "battlefield"), &SwbfoClient::queue, DEFVAL("conquest"),
+                         DEFVAL(""));
+    ClassDB::bind_method(D_METHOD("get_battle_choices"), &SwbfoClient::get_battle_choices);
     ClassDB::bind_method(D_METHOD("get_game_modes"), &SwbfoClient::get_game_modes);
     ClassDB::bind_method(D_METHOD("get_player_status"), &SwbfoClient::get_player_status);
     ClassDB::bind_method(D_METHOD("get_inventory"), &SwbfoClient::get_inventory);

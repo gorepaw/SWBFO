@@ -995,7 +995,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         send(from, net::Welcome{client->entity, config_.tick_rate, tick_, client->character, recruiters_, factions_,
                                 looks_, quartermasters_,
                                 std::vector<net::Vendor>(vendors_.begin(), vendors_.begin() + std::ptrdiff_t(town_vendors_)),
-                                quest_npcs_, mission_terminals_, workbenches_});
+                                quest_npcs_, mission_terminals_, workbenches_,
+                                client->admin ? battle_choices_ : std::vector<net::BattleChoice>{}});
     }
     if (client == nullptr) {
         return;  // not connected: ignore everything but Hello
@@ -1030,7 +1031,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         }
         if (on_queue && !client->transfer && (queue->team < 0 || (client->life == Life::alive && terminal))) {
             const uint8_t kind = terminal ? uint8_t(terminal->kind) : uint8_t(net::Recruiter::ground);
-            on_queue(client->entity, queue->team, queue->mode, kind);
+            on_queue(client->entity, queue->team, queue->mode, kind, client->admin ? queue->battlefield : std::string());
             if (queue->team >= 0) {
                 quest_event(*client, "queue", kind == uint8_t(net::Recruiter::space) ? "space" : "ground");
             }
@@ -4076,6 +4077,28 @@ void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t at
 }
 
 void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
+    if (on_match_kill && conquest_ && !victim.gm) {
+        MatchKill k;
+        k.victim = victim.entity;
+        k.attacker = attacker;
+        k.victim_team = victim.team;
+        k.victim_at = victim.state.position;
+        const auto classes = vehicle_classes();
+        if (victim.state.vehicle >= 0 && size_t(victim.state.vehicle) < classes.size()) {
+            k.victim_vehicle = classes[size_t(victim.state.vehicle)].name;
+        }
+        if (const Client* by = attacker != 0 ? find(attacker) : nullptr) {
+            k.attacker_team = by->team;
+            k.attacker_at = by->state.position;
+            if (by->state.vehicle >= 0) {
+                const size_t ci = size_t(by->state.vehicle);
+                k.weapon = ci < classes.size() ? "vehicle:" + classes[ci].name : std::string("vehicle");
+            } else if (const WeaponDef* w = weapon_in_slot(loadout_of(*by), by->state.combat.weapon)) {
+                k.weapon = w->name;
+            }
+        }
+        on_match_kill(k);
+    }
     if (victim.state.vehicle >= 0) {
         const auto classes = vehicle_classes();
         // (state.vehicle is its class, not an index into vehicles_.)

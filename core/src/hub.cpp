@@ -651,6 +651,21 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         snap_floor(recruiter.position);
     }
     server_.set_recruiters(config_.recruiters, config_.sides);
+    {
+        // Its battlefields, for admins' terminals (picking the next battle).
+        std::vector<net::BattleChoice> choices;
+        for (const HubBattlefield& bf : config_.battlefields) {
+            net::BattleChoice c;
+            c.id = bf.id;
+            c.name = bf.field.name;
+            c.space = bf.field.is_space();
+            c.sides = uint8_t(std::min(bf.sides[0], bf.sides[1]) / 2);
+            if (c.space) c.modes.push_back(uint8_t(bf.field.mode));
+            else for (const GameMode m : bf.field.modes) c.modes.push_back(uint8_t(m));
+            choices.push_back(std::move(c));
+        }
+        server_.set_battle_choices(std::move(choices));
+    }
     for (net::Quartermaster& qm : config_.quartermasters) {
         snap_floor(qm.position);
         if (qm.town.starts_with("group:") && qm.town_name.empty()) {
@@ -741,9 +756,8 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     load_battle_world = [](const Battlefield& field) -> std::shared_ptr<const World> {
         return field.terrain.empty() ? nullptr : load_world(field.terrain);
     };
-    server_.on_queue = [this](uint32_t entity, int team, uint8_t mode, uint8_t terminal) {
-        queue(entity, team, mode, terminal);
-    };
+    server_.on_queue = [this](uint32_t entity, int team, uint8_t mode, uint8_t terminal,
+                              const std::string& battlefield) { queue(entity, team, mode, terminal, battlefield); };
     server_.on_join = [this](uint32_t entity, const std::string& name) {
         if (auto it = notices_.find(name); it != notices_.end()) {
             server_.notify(entity, it->second);
@@ -1137,10 +1151,17 @@ std::pair<int, int> Hub::queue_pair_for_side(int side) const {
     return {0, 1};
 }
 
-void Hub::queue(uint32_t entity, int team, uint8_t mode, uint8_t terminal) {
+void Hub::queue(uint32_t entity, int team, uint8_t mode, uint8_t terminal, const std::string& battlefield) {
     for (auto& [key, q] : queues_) {
         std::erase_if(q, [&](const Queued& entry) { return entry.entity == entity; });
     }
+    // (A client repeats its request until its status shows it: a pick it
+    // already made isn't news.)
+    std::optional<std::pair<QueueKey, std::string>> had_pick;
+    for (const auto& [key, pick] : picks_) {
+        if (pick.second == entity) had_pick = {key, pick.first};
+    }
+    std::erase_if(picks_, [&](const auto& pick) { return pick.second.second == entity; });
     if (net::PlayerStatus* status = server_.status(entity)) {
         status->queue = net::PlayerStatus::none;
         status->team = -1;
@@ -1173,7 +1194,37 @@ void Hub::queue(uint32_t entity, int team, uint8_t mode, uint8_t terminal) {
                             config_.sides[size_t(side)]));
             return;
         }
-        queues_[key].push_back({entity, name, side, now_});
+        // An admin's pick of battlefield (net::QueueRequest::battlefield): the
+        // queue's next battle is fought there.
+        if (!battlefield.empty()) {
+            const auto it = std::find_if(config_.battlefields.begin(), config_.battlefields.end(),
+                                         [&](const HubBattlefield& bf) { return bf.id == battlefield; });
+            if (it == config_.battlefields.end() || !offers(*it, key)) {
+                server_.notify(entity, std::format("{} isn't fought for the {} at this terminal in that mode",
+                                                   it == config_.battlefields.end() ? battlefield : it->field.name,
+                                                   config_.sides[size_t(side)]));
+                return;
+            }
+            picks_[key] = {battlefield, entity};
+            const bool news = !had_pick || had_pick->first != key || had_pick->second != battlefield;
+            if (const auto nit = next_.find(key);
+                nit != next_.end() && config_.battlefields[nit->second.battlefield].id != battlefield) {
+                if (awaited(key)) {
+                    if (news) {
+                        server_.notify(entity, std::format("The next battle here is already set: {} comes after it",
+                                                           it->field.name));
+                    }
+                } else {
+                    abandoned_.push_back(std::move(nit->second.loaded));
+                    next_.erase(nit);
+                }
+            }
+            if (news) {
+                server_.notify(entity, std::format("Next battle here: {}", it->field.name));
+                say(std::format("{} (admin) picked {} for the next battle", name, it->field.name));
+            }
+        }
+        queues_[key].push_back({entity, name, side, now_, battlefield});
         say(std::format("{} queued for the {} ({}, {})", name, config_.sides[size_t(side)],
                         key.space ? "space" : "ground",
                         key.mode == net::QueueRequest::any_mode ? std::string_view("any mode")
@@ -1283,7 +1334,17 @@ bool Hub::offers(const HubBattlefield& bf, const QueueKey& key) {
 
 void Hub::choose_next(const QueueKey& key) {
     std::vector<size_t> choices;
-    for (size_t i = 0; i < config_.battlefields.size(); ++i) {
+    // An admin's pick, if it still stands.
+    if (const auto pit = picks_.find(key); pit != picks_.end()) {
+        for (size_t i = 0; i < config_.battlefields.size(); ++i) {
+            if (config_.battlefields[i].id == pit->second.first && offers(config_.battlefields[i], key)) {
+                choices.push_back(i);
+            }
+        }
+        if (choices.empty()) picks_.erase(pit);
+    }
+    const bool picked = !choices.empty();
+    for (size_t i = 0; !picked && i < config_.battlefields.size(); ++i) {
         if (offers(config_.battlefields[i], key) && config_.battlefields[i].id != last_battlefield_) {
             choices.push_back(i);
         }
@@ -1358,6 +1419,7 @@ void Hub::start_battle(const QueueKey& key) {
     b->world = nit->second.loaded.get().world;
     const std::string file_id = config_.battlefields[nit->second.battlefield].id;
     next_.erase(nit);
+    picks_.erase(key);  // an admin's pick is this battle
     last_battlefield_ = file_id;
     if (b->world) {
         worlds_[file_id] = b->world;
@@ -1711,8 +1773,10 @@ void Hub::update(double now) {
         std::vector<Queued> waiting;
         std::swap(waiting, queue);
         for (const Queued& player : waiting) {
-            auto open = std::find_if(battles_.begin(), battles_.end(),
-                                     [&](const auto& b) { return b->key == key && has_room(*b, player.team); });
+            auto open = std::find_if(battles_.begin(), battles_.end(), [&](const auto& b) {
+                return b->key == key && has_room(*b, player.team) &&
+                       (player.pick.empty() || b->field.id == battlefield_id(player.pick, b->field.field.mode));
+            });
             if (open != battles_.end()) {
                 send(**open, player);
             } else {

@@ -1227,6 +1227,16 @@ struct Encoder {
             put_vec3(out, wb.position);
             out.put(wb.radius);
         }
+        out.put(uint8_t(std::min<size_t>(m.battles.size(), 255)));
+        for (size_t i = 0; i < m.battles.size() && i < 255; ++i) {
+            const BattleChoice& b = m.battles[i];
+            out.put_string(b.id);
+            out.put_string(b.name);
+            out.put(b.sides);
+            out.put(uint8_t(b.space));
+            out.put(uint8_t(std::min<size_t>(b.modes.size(), game_mode_count)));
+            for (size_t j = 0; j < b.modes.size() && j < game_mode_count; ++j) out.put(b.modes[j]);
+        }
     }
     void operator()(const Refused& m) {
         out.put(uint8_t(Type::refused));
@@ -1432,6 +1442,7 @@ struct Encoder {
         out.put(uint8_t(Type::queue_request));
         out.put(m.team);
         out.put(m.mode);
+        out.put_string(m.battlefield);
     }
     void operator()(const Transfer& m) {
         out.put(uint8_t(Type::transfer));
@@ -2513,6 +2524,22 @@ Message decode(std::span<const uint8_t> packet) {
             wb.radius = in.get<double>();
             m.workbenches.push_back(std::move(wb));
         }
+        const size_t battles = in.get<uint8_t>();
+        for (size_t i = 0; i < battles; ++i) {
+            BattleChoice b;
+            b.id = in.get_string();
+            b.name = in.get_string();
+            b.sides = in.get<uint8_t>();
+            b.space = in.get<uint8_t>() != 0;
+            const size_t modes = in.get<uint8_t>();
+            if (modes > game_mode_count) throw PacketError("too many game modes");
+            for (size_t j = 0; j < modes; ++j) {
+                const uint8_t mode = in.get<uint8_t>();
+                if (mode >= game_mode_count) throw PacketError("bad game mode");
+                b.modes.push_back(mode);
+            }
+            m.battles.push_back(std::move(b));
+        }
         message = m;
         break;
     }
@@ -2785,6 +2812,8 @@ Message decode(std::span<const uint8_t> packet) {
         if (m.mode >= game_mode_count && m.mode != QueueRequest::any_mode) {
             throw PacketError("bad game mode");
         }
+        m.battlefield = in.get_string();
+        if (m.battlefield.size() > 64) throw PacketError("bad battlefield");
         message = m;
         break;
     }

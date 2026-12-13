@@ -7,10 +7,11 @@
 # any). A terminal doing both (an outpost's, where the starport has no Space
 # Terminal to spare) adds Space Assault to the modes. While queued: where and when the battle is, and leaving the queue.
 # Keys work too: 1 and 2 pick a side of the era shown, the leave-queue key
-# leaves, Esc or the use key closes it.
+# leaves, Esc or the use key closes it. An admin also picks the battlefield
+# (any of the hub's that fits the era, ground or space, and mode shown).
 extends "res://ui/bf2_screen.gd"
 
-signal side_chosen(side: int, mode: String)
+signal side_chosen(side: int, mode: String, battlefield: String)
 signal leave_requested
 signal closed
 
@@ -23,6 +24,7 @@ var battlefield := ""    # where the next battle is fought, once chosen
 var starts_in := 0.0     # seconds
 var in_queue := 0
 var keys := {}           # {leave, close}: key names for the hints
+var battles: Array = []  # an admin's: the hub's battlefields [{id, name, era, space, modes}]; else empty
 
 const ERAS := ["Galactic Civil War", "Clone Wars"]
 # Battlefront II's ground modes, by id (core::game_mode_id), and "any".
@@ -38,6 +40,7 @@ const SPACE_MODE := ["assault", "Space Assault", "Points for kills and for the e
 
 var _era := 0
 var _mode := "conquest"
+var _pick := ""  # an admin's pick of battlefield (its id); "": the hub's choice
 
 
 func _is_space() -> bool:
@@ -67,7 +70,26 @@ func _era_sides() -> Array:
 func pick(n: int) -> void:
 	var shown := _era_sides()
 	if queued < 0 and n >= 0 and n < shown.size():
-		side_chosen.emit(int(shown[n]), "assault" if _is_space() else _mode)
+		side_chosen.emit(int(shown[n]), "assault" if _is_space() else _mode, _pick)
+
+
+# An admin's battlefields to pick from: the era, ground or space, and mode shown.
+func _pick_choices() -> Array:
+	var out: Array = []
+	for b: Dictionary in battles:
+		if int(b.get("era", 0)) != _shown_era() or bool(b.get("space", false)) != _is_space():
+			continue
+		if not _is_space() and _mode != "any" and not (b.get("modes", PackedStringArray()) as PackedStringArray).has(_mode):
+			continue
+		out.append(b)
+	return out
+
+
+func _pick_name() -> String:
+	for b: Dictionary in battles:
+		if str(b.get("id", "")) == _pick:
+			return str(b.get("name", _pick))
+	return "Any (the hub's choice)"
 
 
 func _paint() -> void:
@@ -109,6 +131,18 @@ func _paint() -> void:
 		text("gamefont_tiny", "Space Assault: points for kills and for the enemy capital ship's systems.",
 				Vector2(box.get_center().x, y), "Center", DIM)
 		y += 22 * u
+	# An admin's pick of battlefield.
+	if not battles.is_empty() and queued < 0:
+		var choices := _pick_choices()
+		if _pick != "" and not choices.any(func(b: Dictionary) -> bool: return str(b.get("id", "")) == _pick):
+			_pick = ""
+		var row := Rect2(box.get_center().x - 230 * u, y, 460 * u, 26 * u)
+		button(Rect2(row.position, Vector2(34, 26) * u), "<", "pick:-1", false, false, not choices.is_empty())
+		button(Rect2(Vector2(row.end.x - 34 * u, row.position.y), Vector2(34, 26) * u), ">", "pick:1", false, false,
+				not choices.is_empty())
+		text("gamefont_small", "Battlefield: %s" % _pick_name(), Vector2(row.get_center().x, row.position.y + 4 * u),
+				"Center", ACCENT if _pick != "" else TEXT)
+		y += 34 * u
 	# The era's two sides.
 	var shown := _era_sides()
 	var card_w := 240.0
@@ -170,8 +204,14 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_era = int(id.substr(4))
 	elif id.begins_with("mode:") and queued < 0:
 		_mode = id.substr(5)
+	elif id.begins_with("pick:") and queued < 0:
+		# Cycles through "" (the hub's choice) and the battlefields that fit.
+		var ids: Array = [""]
+		for b: Dictionary in _pick_choices():
+			ids.append(str(b.get("id", "")))
+		_pick = str(ids[posmod(ids.find(_pick) + int(id.substr(5)), ids.size())])
 	elif id.begins_with("side:"):
-		side_chosen.emit(int(id.substr(5)), "assault" if _is_space() else _mode)
+		side_chosen.emit(int(id.substr(5)), "assault" if _is_space() else _mode, _pick)
 	elif id == "leave":
 		leave_requested.emit()
 	elif id == "close":

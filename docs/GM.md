@@ -13,6 +13,12 @@ On the Bazaar (`bazaar_action`, `server_specialists.cpp`):
   - **Buying** from the general store's standing stock: free.
 - Each store listing and store purchase is logged in the server's output (`admin <name> listed ...`, `admin <name> bought listing ...`).
 
+At a hub's Ground Battle and Space terminals:
+
+- **Picking the battlefield.** An admin's Welcome carries the hub's battlefields (`Welcome::battles`: id, name, era, ground or space, modes). The terminal shows a **Battlefield** row (`<` / `>`) that cycles through those fitting the era, ground or space, and mode shown, and back to "Any" (the hub's choice). The pick travels in `QueueRequest::battlefield`; the server passes it on only for an admin (`client->admin`), so anyone else's is dropped.
+- The hub makes it that queue's next battle (`Hub::picks_`): a next battle already chosen elsewhere is dropped, unless the players of a finished battle are being carried into it, in which case the pick is the battle after. The admin isn't sent into a running battle of the queue on another battlefield. The pick goes when its battle starts, or when the admin leaves the queue. The log reads `<name> (admin) picked <battlefield> for the next battle`.
+- Test: `hub_test` (`test_admin_picks_battlefield`).
+
 ## Game Master characters
 
 A Game Master (GM) is a separate character, made as one in the creator. The **Game Master** toggle is shown only to an admin account; the main menu reads the role byte of the launcher's token, unchecked, just to decide whether to show it. The client sends `Hello::gm`. The server honors it only when it creates the character, and only for an admin, then saves extra `gm = 1`. Normal characters on the same account never become GMs. A GM whose account stops being an admin keeps the flag but loses the powers (`Client::gm = admin && extra gm`).

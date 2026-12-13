@@ -252,6 +252,7 @@ private:
         std::string name;
         int team = 0;
         double since = 0;
+        std::string pick;  // an admin's pick of battlefield (its id): no other battle of the queue takes them
     };
     // A queue (Stage 11): the two sides it's between (an era: Galactic
     // Civil War or Clone Wars), ground or space battles, and the game mode
@@ -346,7 +347,7 @@ private:
         std::shared_future<Loaded> loaded;
     };
 
-    void queue(uint32_t entity, int team, uint8_t mode, uint8_t terminal);
+    void queue(uint32_t entity, int team, uint8_t mode, uint8_t terminal, const std::string& battlefield = {});
     // Someone who walks: the crowd wandering, or a set piece's route.
     struct Walker {
         uint32_t entity = 0;
@@ -389,6 +390,9 @@ private:
     // copy of a std::async future waits for it when it goes.
     std::vector<std::shared_future<Next::Loaded>> abandoned_;
     std::string last_battlefield_;
+    // Admins' picks of where a queue's next battle is fought: battlefield
+    // id, and the admin's entity (their leaving the queue drops it).
+    std::map<QueueKey, std::pair<std::string, uint32_t>> picks_;
     std::map<std::string, std::weak_ptr<const World>> worlds_;  // battlefield id -> loaded world
     std::unique_ptr<NavGrid> streets_;  // where the hub's people walk
     // Each crowd's somewhere on its ground that wander_point searches toward.

@@ -22,7 +22,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 117;
+inline constexpr uint16_t protocol_version = 118;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -233,6 +233,18 @@ struct TargetState {
     friend bool operator==(const TargetState&, const TargetState&) = default;
 };
 
+// One of a hub's battlefields, as its war terminals offer it to an admin
+// picking where the next battle is fought (Welcome::battles).
+struct BattleChoice {
+    std::string id;     // its file's name without .ini (HubBattlefield::id)
+    std::string name;   // what players see it called
+    uint8_t sides = 0;  // the era: 0 the hub's first two sides (Galactic Civil War), 1 the next two
+    bool space = false;
+    std::vector<uint8_t> modes;  // core::GameMode ids it's fought in (a space battle: its one)
+
+    friend bool operator==(const BattleChoice&, const BattleChoice&) = default;
+};
+
 // Server -> client: the handshake answer.
 struct Welcome {
     uint32_t entity_id = 0;  // the client's own character
@@ -251,6 +263,9 @@ struct Welcome {
     std::vector<QuestNpc> quest_npcs;
     std::vector<MissionTerminal> mission_terminals;
     std::vector<Workbench> workbenches;
+    // A hub's battlefields, sent to an admin's client only: its war
+    // terminals let an admin pick where the next battle is fought.
+    std::vector<BattleChoice> battles;
 };
 
 // Client -> hub, repeated until the hub's PlayerStatus shows it: queue for a
@@ -261,6 +276,9 @@ struct QueueRequest {
     // battles are Space Assault whatever this says), or any_mode.
     static constexpr uint8_t any_mode = 0xFF;
     uint8_t mode = 0;
+    // An admin's pick of where the next battle is fought (a BattleChoice
+    // id); empty: wherever the hub chooses. Anyone else's is ignored.
+    std::string battlefield;
 };
 
 // Server -> client, repeated until the client leaves: go to another server

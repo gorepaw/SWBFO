@@ -73,7 +73,14 @@ void test_protocol() {
 
     // Stage 4 messages round-trip
     const Message qreq = decode(encode(QueueRequest{1}));
-    CHECK(std::get<QueueRequest>(qreq).team == 1);
+    CHECK(std::get<QueueRequest>(qreq).team == 1 && std::get<QueueRequest>(qreq).battlefield.empty());
+    // An admin's pick of battlefield, and the hub's list an admin picks from.
+    const Message pick = decode(encode(QueueRequest{2, 0, "kashyyyk_cw"}));
+    CHECK(std::get<QueueRequest>(pick).battlefield == "kashyyyk_cw");
+    Welcome admin_welcome;
+    admin_welcome.battles = {{"kashyyyk_cw", "Kashyyyk", 1, false, {0, 2, 3, 4}}, {"space_yavin", "Yavin", 0, true, {1}}};
+    const Message admin_back = decode(encode(admin_welcome));
+    CHECK(std::get<Welcome>(admin_back).battles == admin_welcome.battles);
 
     InventorySync isync;
     isync.revision = 4;

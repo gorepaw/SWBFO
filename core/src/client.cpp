@@ -66,9 +66,10 @@ const Loadout& GameClient::loadout() const {
     return config_.loadout;
 }
 
-void GameClient::queue(int team, uint8_t mode) {
+void GameClient::queue(int team, uint8_t mode, const std::string& battlefield) {
     wanted_queue_ = std::clamp(team, -1, 3);
     wanted_mode_ = mode;
+    wanted_battlefield_ = battlefield;
     queue_attempts_ = 0;
     last_queue_request_ = -1e9;
 }
@@ -547,7 +548,8 @@ void GameClient::update(double now) {
         if (done || queue_attempts_ >= 6) {
             wanted_queue_ = -2;  // done, or the hub won't have it (it said why)
         } else {
-            link_.send(config_.server, net::encode(net::QueueRequest{int8_t(wanted_queue_), wanted_mode_}));
+            link_.send(config_.server,
+                       net::encode(net::QueueRequest{int8_t(wanted_queue_), wanted_mode_, wanted_battlefield_}));
             last_queue_request_ = now;
             ++queue_attempts_;
         }
@@ -638,6 +640,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
             mission_terminals_ = welcome->mission_terminals;
             workbenches_ = welcome->workbenches;
             factions_ = welcome->factions;
+            battles_ = welcome->battles;
             looks_ = welcome->looks;
             last_comm_ = 0;  // a new server counts its comms from 1
         }
