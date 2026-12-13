@@ -1690,12 +1690,16 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             // mesa's top, and its cliff, under that, passed for ground.)
             const Heightfield& terrain = world.terrain();
             const double look = std::min(250.0, speed * (1.5 + 1.0 / std::max(0.3, cls.pitch_rate))) + span;
-            const double belly = std::max(0.5, 0.5 * cls.height());
+            // (From its hull's middle, not its guns, and along its belly
+            // too: a gunship's hangs 2.7 m under it, and caught a wall's
+            // top by Geonosis' cp3 pad that its middle cleared.)
+            const Vec3 middle = me.position + Vec3{0, 0.5 * (cls.bounds_min.y + cls.bounds_max.y), 0};
+            const double belly = std::max(0.5, 0.5 * (cls.bounds_max.y - cls.bounds_min.y));
             const double wide = span + std::max(3.0, 0.5 * span);  // and a margin: its way's only foreseen
             const auto blocked = [&](double to_yaw, double to_up) -> std::optional<World::RayHit> {
                 constexpr double step = 0.25;  // s
                 double yaw = double(me.yaw), up = double(me.pitch);
-                Vec3 at = eye;
+                Vec3 at = middle;
                 for (double flown = 0; flown < look;) {
                     yaw += std::clamp(wrap_angle(to_yaw - yaw), -cls.turn_rate * step, cls.turn_rate * step);
                     up += std::clamp(to_up - up, -cls.pitch_rate * step, cls.pitch_rate * step);
@@ -1704,14 +1708,22 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                     const Vec3 next = at + dir * leg;
                     flown += leg;
                     const Vec3 side{std::cos(yaw), 0, -std::sin(yaw)}, front{-std::sin(yaw), 0, -std::cos(yaw)};
-                    for (const Vec3 off : {Vec3{}, side * wide, side * -wide, front * wide - Vec3{0, belly, 0}}) {
-                        const Vec3 a = at + off, b = next + off + dir * (flown >= look ? wide : 0.0);
-                        if (const auto hit = world.raycast_hit(a, b, blocks_vehicles)) {
-                            const Vec3 at_hit = a + (b - a) * hit->t;
-                            if (hit->normal.y <= 0.57 && at_hit.y > terrain.height_at(at_hit.x, at_hit.z) + 1.5) {
-                                return hit;
-                            }
+                    const Vec3 down{0, belly, 0};
+                    // Out from its middle to each edge, then on along its way
+                    // (an edge's ray starts a radius and more out: by a
+                    // wall, behind its face, and saw nothing).
+                    const auto wall = [&](Vec3 a, Vec3 b) -> std::optional<World::RayHit> {
+                        const auto hit = world.raycast_hit(a, b, blocks_vehicles);
+                        if (!hit) return std::nullopt;
+                        const Vec3 at_hit = a + (b - a) * hit->t;
+                        if (hit->normal.y > 0.57 || at_hit.y <= terrain.height_at(at_hit.x, at_hit.z) + 1.5) return std::nullopt;
+                        return hit;
+                    };
+                    for (const Vec3 off : {Vec3{}, side * wide, side * -wide, front * wide - down, Vec3{} - down}) {
+                        if (off.length() > 0) {
+                            if (const auto hit = wall(at, at + off)) return hit;
                         }
+                        if (const auto hit = wall(at + off, next + off + dir * (flown >= look ? wide : 0.0))) return hit;
                     }
                     at = next;
                 }
