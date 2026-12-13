@@ -699,8 +699,8 @@ bool NavGrid::leads_back(Vec3 from, Vec3 landing, size_t most) const {
         return true;  // nothing to go by
     }
     bool shut_in = false;
-    route(landing, back, &shut_in, most);
-    if (!shut_in && most == 0) {  // (cut short, it may only have looked too little)
+    route(landing, back, &shut_in, most > 0 ? most : settings_.drop_expansions);
+    if (!shut_in && most == 0) {  // (with `most`, it may only have looked too little)
         leads_back_.emplace(key, true);
     }
     return !shut_in;

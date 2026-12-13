@@ -60,6 +60,13 @@ public:
         // hangar round the glacier into the second hangar and back, need
         // about 250000; with fewer a route ends on the glacier over the flag.
         size_t max_expansions = 300000;
+        // Cells leads_back looks at: pockets bigger than this (5000 m2 of
+        // half-meter cells) lead back as far as it's concerned. A drop from
+        // where the ground below can't climb back to (a cliff top, a ledge
+        // only a jetpack reaches) sees everything it may before it gives up,
+        // at each new landing a bot looks over: with max_expansions' worth, a
+        // simulated Felucia battle took 17 s a second of play (1.5 s with this).
+        size_t drop_expansions = 20000;
         // Shut in where the grid sees no way on (somewhere a soldier got to
         // that the grid says it can't), a route starts straight out to the
         // nearest place within this far that leads on.
@@ -98,7 +105,8 @@ public:
     // Whether a soldier with feet at `from` who drops to `landing` can walk
     // back from there (off a walkway onto Kamino's pod roofs, no way up from
     // them: no). Remembered: a pocket once found is known in all of it.
-    // With `most`, looking at no more than that many surfaces: a pocket is
+    // At most Settings::drop_expansions surfaces, or with `most`, no more
+    // than that many (not remembered when it finds a way back): a pocket is
     // smaller, so somewhere that leads on past them leads back (cheap where
     // `from` is far, or out of reach: only small pockets are found).
     bool leads_back(Vec3 from, Vec3 landing, size_t most = 0) const;
