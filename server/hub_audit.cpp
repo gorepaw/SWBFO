@@ -59,6 +59,7 @@
 // Exit code 0 if everything is reachable, 1 if not, 2 on bad arguments.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <format>
@@ -70,6 +71,7 @@
 #include <numbers>
 #include <optional>
 
+#include "swbfo/core/city_battle.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/galaxy.h"
 #include "swbfo/core/hub.h"
@@ -85,7 +87,8 @@ namespace core = swbfo::core;
 int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
                  "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
-                 "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n";
+                 "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
+                 "                       [--battle-posts]\n";
     return 2;
 }
 
@@ -267,6 +270,7 @@ int main(int argc, char** argv) {
     bool races_only = false;
     std::string fit_race;
     bool kills = false;
+    bool battle_posts = false;
     double map_x = 0, map_z = 0, map_r = 0;
     std::optional<std::pair<core::Vec3, core::Vec3>> route;
     double layer_box[5] = {};
@@ -303,6 +307,8 @@ int main(int argc, char** argv) {
             quests = races_only = true;
         } else if (arg == "--kills") {
             kills = true;
+        } else if (arg == "--battle-posts") {
+            battle_posts = true;
         } else {
             return usage();
         }
@@ -327,6 +333,56 @@ int main(int argc, char** argv) {
             settings.max_expansions = 2'000'000;
             settings.clearance = clearance;
             const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
+            if (battle_posts) {
+                // Each town's city battle posts (docs/CITY_BATTLES.md), as a
+                // battle turned 0 places them: where (Galaxies x z), and
+                // whether each is walkable and reached from the town's middle.
+                for (const core::HubTown& town : hub.towns) {
+                    if (!only_town.empty() && !same_name(only_town, town.name) && !same_name(only_town, town.id)) continue;
+                    const auto started = std::chrono::steady_clock::now();
+                    core::CityPostPlan plan = core::plan_city_posts(
+                        *world, town.name, town.center, town.radius, 0, [&](core::Vec3 a, core::Vec3 b) {
+                            const std::vector<core::Vec3> path = grid.find_path(a, b, core::city_post_route_most);
+                            return !path.empty() && std::hypot(path.back().x - b.x, path.back().z - b.z) < 4;
+                        });
+                    const double planned_ms =
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+                    if (!town.battle_posts.empty()) plan.posts = town.battle_posts;
+                    std::cout << std::format("  {} (radius {:.0f}): {} posts{}, planned in {:.0f} ms\n", town.name, town.radius,
+                                             plan.posts.size(), town.battle_posts.empty() ? "" : " (its file's)", planned_ms);
+                    if (plan.posts.size() < 8) ++unreachable;
+                    // Reached from one another: from the post that reaches the most.
+                    const size_t n = plan.posts.size();
+                    std::vector<core::Vec3> at(n);
+                    for (size_t i = 0; i < n; ++i) at[i] = on_ground(*world, plan.posts[i].position);
+                    std::vector<std::vector<char>> reaches(n, std::vector<char>(n, 0));
+                    size_t hub_post = 0;
+                    int best = -1;
+                    for (size_t i = 0; i < n; ++i) {
+                        int count = 0;
+                        for (size_t j = 0; j < n; ++j) {
+                            if (i == j) continue;
+                            const std::vector<core::Vec3> path = grid.find_path(at[i], at[j]);
+                            reaches[i][j] = !path.empty() && std::hypot(path.back().x - at[j].x, path.back().z - at[j].z) < 4;
+                            count += reaches[i][j];
+                        }
+                        if (count > best) best = count, hub_post = i;
+                    }
+                    for (size_t i = 0; i < n; ++i) {
+                        const bool reached = i == hub_post || reaches[hub_post][i];
+                        if (!reached) ++unreachable;
+                        std::cout << std::format("    {:<34} {:8.0f} {:8.0f}  {}{}\n", plan.posts[i].shown_name(),
+                                                 -at[i].x, at[i].z, grid.walkable(at[i]) ? "walkable" : "NOT WALKABLE",
+                                                 reached ? "" : ", NOT REACHED from the others");
+                    }
+                    for (int s = 0; s < core::city_battle_sides; ++s) {
+                        const core::Vec3 st = plan.staging[size_t(s)];
+                        std::cout << std::format("    staging {:<26} {:8.0f} {:8.0f}\n",
+                                                 std::string(core::pvp_side_name(s)), -st.x, st.z);
+                    }
+                }
+                continue;
+            }
             if (!fit_race.empty()) {
                 // A race's checkpoints moved where its legs can be driven:
                 // from the first, each in turn kept if the way from where the

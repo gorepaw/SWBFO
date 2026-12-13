@@ -1,0 +1,453 @@
+// City battles and PvP flags (docs/CITY_BATTLES.md). The flag's rules: a
+// quartermaster's flag at once, its unflag 5 minutes later, a battle's flag
+// over it and back to it 5 minutes after the battle. The battle's rules: a
+// post taken by one side alone, contested by two, reinforcements bled and
+// spent, a side out, the last side left the winner, a battle nobody fights
+// in abandoned. Posts placed on open ground. On a server: flagged players of
+// different sides may hurt each other and no one else; in a battle's area
+// a player is asked for a side and put on the one with the fewest players,
+// a flagged one joins their own; a death costs a reinforcement and no
+// credits; a fighter respawns at their side's staging point; after the
+// battle the flag runs out and the quartermaster's comes back.
+
+#include <algorithm>
+#include <chrono>
+#include <thread>
+#include <cmath>
+#include <vector>
+
+#include "swbfo/core/city_battle.h"
+#include "swbfo/core/client.h"
+#include "swbfo/core/heightfield.h"
+#include "swbfo/core/hub.h"
+#include "swbfo/core/net/link.h"
+#include "swbfo/core/net/protocol.h"
+#include "swbfo/core/persistence.h"
+#include "swbfo/core/pvp.h"
+#include "swbfo/core/server.h"
+#include "swbfo/core/world.h"
+#include "test.h"
+
+using namespace swbfo::core;
+using swbfo::test::near;
+
+namespace {
+
+void test_flag_rules() {
+    CHECK(pvp_side_of("Rebellion") == 0 && pvp_side_of("empire") == 1 && pvp_side_of("rep") == 2 &&
+          pvp_side_of("separatists") == 3 && pvp_side_of("neutral") == -1);
+    PvpFlag f;
+    CHECK(!f.flagged() && encode_pvp_flag(f).empty());
+    // A quartermaster's flag: at once.
+    CHECK(pvp_request_flag(f, 1, 1000) == PvpChange::flagged && f.side == 1 && f.kind == PvpFlagKind::quartermaster);
+    CHECK(pvp_request_flag(f, 1, 1000) == PvpChange::nothing);
+    // Its unflag: 5 minutes later, called off by flagging again.
+    CHECK(pvp_request_unflag(f, 1000) == PvpChange::unflag_started && f.unflag_at == 1000 + pvp_unflag_seconds);
+    CHECK(pvp_update(f, 1299) == PvpChange::nothing && f.flagged());
+    CHECK(pvp_request_flag(f, 1, 1100) == PvpChange::unflag_stopped && f.unflag_at == 0);
+    // Changing sides: the old flag holds for the 5 minutes, then the new one.
+    CHECK(pvp_request_flag(f, 0, 2000) == PvpChange::unflag_started && f.side == 1 && f.next_side == 0);
+    CHECK(pvp_update(f, 2000 + pvp_unflag_seconds) == PvpChange::flagged && f.side == 0 && f.unflag_at == 0);
+    // Saved and read back.
+    CHECK(decode_pvp_flag(encode_pvp_flag(f)) == f);
+    CHECK(!decode_pvp_flag("garbage").flagged() && !decode_pvp_flag("9 1 0 -1 0 -1").flagged());
+    // A battle's flag over it: the quartermaster's back 5 minutes after the battle.
+    CHECK(pvp_battle_flag(f, 3) == PvpChange::flagged && f.kind == PvpFlagKind::battle && f.prior_side == 0);
+    CHECK(pvp_update(f, 99999) == PvpChange::nothing);  // (its battle goes on)
+    pvp_battle_over(f, 5000);
+    CHECK(f.battle_ends_at == 5000 + pvp_battle_flag_seconds);
+    CHECK(pvp_update(f, 5000 + pvp_battle_flag_seconds) == PvpChange::returned && f.side == 0 &&
+          f.kind == PvpFlagKind::quartermaster);
+    // Unflagging under a battle's flag: nothing to go back to.
+    PvpFlag g;
+    pvp_request_flag(g, 2, 0);
+    pvp_battle_flag(g, 2);
+    CHECK(pvp_request_unflag(g, 10) == PvpChange::later && g.prior_side == -1);
+    pvp_battle_over(g, 10);
+    CHECK(pvp_update(g, 10 + pvp_battle_flag_seconds) == PvpChange::unflagged && !g.flagged());
+    // A battle's flag with no flag before it ends in none.
+    PvpFlag h;
+    pvp_battle_flag(h, 1);
+    pvp_battle_over(h, 0);
+    CHECK(pvp_update(h, pvp_battle_flag_seconds) == PvpChange::unflagged && !h.flagged());
+}
+
+CommandPost post_at(double x, double z) {
+    CommandPost p;
+    p.name = "cp";
+    p.label = "Post";
+    p.position = {x, 0, z};
+    p.radius = 8;
+    return p;
+}
+
+CityBattleSetup small_setup() {
+    CityBattleSetup s;
+    s.town_name = "Testville";
+    s.center = {0, 0, 0};
+    s.area_radius = 100;
+    s.posts = {post_at(20, 0), post_at(-20, 0)};
+    s.staging = {Vec3{0, 0, 90}, Vec3{90, 0, 0}, Vec3{0, 0, -90}, Vec3{-90, 0, 0}};
+    s.tickets = 3;
+    s.bleed = 0.5;
+    s.warning = 1;
+    s.results = 2;
+    s.abandon_after = 30;
+    return s;
+}
+
+bool has(const std::vector<CityBattleEvent>& events, CityBattleEvent::Kind kind, int side = -2) {
+    return std::any_of(events.begin(), events.end(),
+                       [&](const CityBattleEvent& e) { return e.kind == kind && (side == -2 || e.side == side); });
+}
+
+void test_battle_rules() {
+    CityBattle b{small_setup()};
+    CHECK(b.state().phase == CityPhase::forming && b.state().posts.size() == 2);
+    CHECK(has(b.step(1.0, {}), CityBattleEvent::went_live) && b.state().phase == CityPhase::live);
+    // One side alone in a post takes it (10 s from neutral for one soldier).
+    const std::vector<CityBattle::Unit> taking{{0, {20, 0, 0}}};
+    std::vector<CityBattleEvent> events;
+    for (int i = 0; i < 101 && b.state().posts[0].owner < 0; ++i) {
+        const auto e = b.step(0.1, taking);
+        events.insert(events.end(), e.begin(), e.end());
+    }
+    CHECK(has(events, CityBattleEvent::captured, 0) && b.state().posts[0].owner == 0);
+    CHECK(b.can_spawn(0, 0) && !b.can_spawn(1, 0));
+    // Two sides in one: contested, nothing changes.
+    const std::vector<CityBattle::Unit> both{{1, {-20, 0, 0}}, {2, {-21, 0, 0}}, {0, {20, 0, 0}}};
+    b.step(5.0, both);
+    CHECK(b.state().posts[1].contested && b.state().posts[1].charge == 0);
+    // Bled: the three without a post lose `bleed` a second; the leader nothing.
+    CHECK(near(b.state().tickets[0], 3) && b.state().tickets[1] < 3 && b.state().tickets[3] < 3);
+    // Respawning: at its post for the side holding one, at its staging point otherwise.
+    const Vec3 at_post = b.respawn_point(0, {30, 0, 30});
+    CHECK(std::hypot(at_post.x - 20, at_post.z) <= 6.01);
+    const Vec3 staged = b.respawn_point(3, {});
+    CHECK(std::hypot(staged.x + 90, staged.z) <= 4.01);
+    // Out of reinforcements: out, and the last side left wins.
+    CHECK(b.killed(1).size() + b.killed(1).size() + b.killed(1).size() >= 1);
+    CHECK(!b.fighting(1));
+    for (int i = 0; i < 40 && b.state().phase == CityPhase::live; ++i) b.step(0.5, taking);
+    CHECK(b.state().phase == CityPhase::ended && b.state().winner == 0 && !b.fighting(0));
+    CHECK(!b.finished());
+    b.step(2.0, {});
+    CHECK(b.finished());
+
+    // Nobody fighting for abandon_after: over, no winner.
+    CityBattle quiet{small_setup()};
+    quiet.step(1.0, {});
+    events.clear();
+    for (int i = 0; i < 31 && quiet.state().phase == CityPhase::live; ++i) {
+        const auto e = quiet.step(1.0, {});
+        events.insert(events.end(), e.begin(), e.end());
+    }
+    CHECK(has(events, CityBattleEvent::ended, -1) && quiet.state().winner == -1);
+}
+
+void test_post_placement() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    const CityPostPlan plan = plan_city_posts(world, "Testville", {0, 0, 0}, 200, 0.3);
+    CHECK(plan.posts.size() == 8);
+    int inner = 0, outer = 0;
+    for (size_t i = 0; i < plan.posts.size(); ++i) {
+        const double d = std::hypot(plan.posts[i].position.x, plan.posts[i].position.z);
+        inner += d < 120;
+        outer += d > 160;
+        for (size_t j = i + 1; j < plan.posts.size(); ++j) {
+            CHECK(plan.posts[i].label != plan.posts[j].label);
+        }
+    }
+    CHECK(inner == 4 && outer == 4);
+    CHECK(plan.posts[0].label.starts_with("Testville "));
+    CHECK(std::any_of(plan.posts.begin(), plan.posts.end(),
+                      [](const CommandPost& p) { return p.label.ends_with("Outskirts"); }));
+    for (const Vec3& s : plan.staging) CHECK(std::hypot(s.x, s.z) > 240);
+    CHECK(compass_name(0, 10) == "North" && compass_name(-10, 0) == "East" && compass_name(10, -10) == "South-West");
+}
+
+void test_wire() {
+    net::Snapshot snap;
+    CityBattleState b;
+    b.phase = CityPhase::live;
+    b.town = "Theed";
+    b.center = {1, 2, 3};
+    b.area_radius = 300;
+    b.tickets = {150, 140.5f, 0, 12};
+    b.fighters = {3, 4, 0, 9};
+    b.posts.push_back({"Theed North", {5, 6, 7}, 8, 2, 2, 1.0f, true});
+    b.winner = -1;
+    snap.city_battle = b;
+    net::EntityState e;
+    e.id = 7;
+    e.pvp_side = 3;
+    e.gm = true;
+    snap.entities.push_back(e);
+    snap.you.pvp_side = 1;
+    snap.you.pvp_kind = 2;
+    snap.you.unflag_in = 250;
+    snap.you.battle_flag_in = 120;
+    snap.you.pick_in = 7.5f;
+    const auto decoded = std::get<net::Snapshot>(net::decode(net::encode(snap)));
+    CHECK(decoded.city_battle && *decoded.city_battle == b);
+    CHECK(decoded.entities.size() == 1 && decoded.entities[0].pvp_side == 3 && decoded.entities[0].gm);
+    CHECK(decoded.you.pvp_side == 1 && decoded.you.pvp_kind == 2 && decoded.you.unflag_in == 250 &&
+          decoded.you.battle_flag_in == 120 && near(decoded.you.pick_in, 7.5));
+    net::Snapshot none;
+    none.entities.push_back(net::EntityState{});
+    const auto plain = std::get<net::Snapshot>(net::decode(net::encode(none)));
+    CHECK(!plain.city_battle && plain.entities[0].pvp_side == -1 && plain.you.pick_in < 0);
+}
+
+void test_server() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    int64_t wall = 1'000'000;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    config.wall_clock = [&] { return wall; };
+    GameServer server{server_link, world, config, &store};
+    // The Empire's quartermaster at the spawn, the Rebellion's and the Separatists' farther off.
+    server.set_quartermasters({{"Imperial Quartermaster", "empire", {0, 0, 0}, 6, "", ""},
+                               {"Rebel Quartermaster", "rebellion", {200, 0, 0}, 6, "", ""},
+                               {"Separatist Quartermaster", "separatists", {-200, 0, 0}, 6, "", ""}});
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (const char* name : {"Ann", "Bob", "Cy", "Dee"}) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        clients.push_back(std::make_unique<GameClient>(*links.back(), world, ClientConfig{.server = server_at, .name = name}));
+    }
+    GameClient& ann = *clients[0];
+    GameClient& bob = *clients[1];
+    GameClient& cy = *clients[2];
+    GameClient& dee = *clients[3];
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        server.set_state(who.entity_id(), s);
+    };
+    const auto side_seen = [](const GameClient& viewer, uint32_t entity) {
+        for (const auto& r : viewer.remotes()) {
+            if (r.id == entity) return int(r.pvp_side);
+        }
+        return -9;
+    };
+    run(1.0);
+    for (auto& c : clients) CHECK(c->status() == GameClient::Status::connected);
+    // Everyone away from the quartermasters but Ann, at the Empire's.
+    put(bob, {100, 0, 100});
+    put(cy, {100, 0, -100});
+    put(dee, {-100, 0, 100});
+    run(0.2);
+
+    // Flagged at a quartermaster: at once, worn over the head, saved.
+    ann.service(net::ServiceRequest::pvp_flag, "", 0, 0);
+    run(0.5);
+    CHECK(ann.player_status().pvp_side == 1 && ann.player_status().pvp_kind == uint8_t(PvpFlagKind::quartermaster));
+    CHECK(side_seen(bob, ann.entity_id()) == 1 && side_seen(ann, bob.entity_id()) == -1);
+    CHECK(!store.get_extra(ann.character_id(), "pvp_flag").empty());
+    // Only a faction quartermaster flags you.
+    bob.service(net::ServiceRequest::pvp_flag, "", 0, 0);
+    run(0.3);
+    CHECK(bob.player_status().pvp_side == -1);
+    // A flagged player and an unflagged one: no harm either way.
+    CHECK(!server.may_hurt(ann.entity_id(), bob.entity_id()) && !server.may_hurt(bob.entity_id(), ann.entity_id()));
+    // Bob flags for the Rebellion: they may fight, both ways.
+    put(bob, {200, 0, 0});
+    run(0.2);
+    bob.service(net::ServiceRequest::pvp_flag, "", 0, 0);
+    run(0.3);
+    CHECK(bob.player_status().pvp_side == 0);
+    CHECK(server.may_hurt(ann.entity_id(), bob.entity_id()) && server.may_hurt(bob.entity_id(), ann.entity_id()));
+    // Bob unflags: still flagged for the 5 minutes, then not.
+    bob.service(net::ServiceRequest::pvp_unflag, "", 0, 0);
+    run(0.3);
+    CHECK(bob.player_status().pvp_side == 0 && bob.player_status().unflag_in > 290);
+    wall += pvp_unflag_seconds;
+    run(1.5);
+    CHECK(bob.player_status().pvp_side == -1 && !server.may_hurt(ann.entity_id(), bob.entity_id()));
+    CHECK(store.get_extra(bob.character_id(), "pvp_flag").empty());
+
+    // A city battle round the spawn: Ann (the Empire's) joins her side; Bob
+    // picks the Separatists; Cy picks nothing and gets the side with the
+    // fewest players (the Rebellion, of the two with none); Dee stays out.
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = 120;
+    setup.posts = {post_at(40, 0), post_at(-40, 0)};
+    server.start_city_battle(setup);
+    put(bob, {30, 0, 30});
+    put(cy, {-30, 0, -30});
+    put(dee, {-250, 0, 0});
+    run(1.5);
+    CHECK(server.city_battle() && server.city_battle()->state().phase == CityPhase::live);
+    CHECK(ann.city_battle() && ann.city_battle()->town == "Testville" && dee.city_battle());
+    run(0.5);
+    CHECK(ann.player_status().pvp_kind == uint8_t(PvpFlagKind::battle) && ann.player_status().pvp_side == 1);
+    CHECK(bob.player_status().pick_in > 8 && cy.player_status().pick_in > 8 && dee.player_status().pick_in < 0);
+    // The town's services are closed (a quartermaster's flag still changes).
+    bob.service(net::ServiceRequest::battle_side, "", 3, 0);
+    run(0.5);
+    CHECK(bob.player_status().pvp_side == 3 && bob.player_status().pick_in < 0);
+    run(10.0);
+    CHECK(cy.player_status().pvp_side == 0 && cy.player_status().pvp_kind == uint8_t(PvpFlagKind::battle));
+    CHECK(server.may_hurt(cy.entity_id(), bob.entity_id()) && !server.may_hurt(cy.entity_id(), dee.entity_id()));
+    CHECK(ann.city_battle()->fighters[0] == 1 && ann.city_battle()->fighters[1] == 1 &&
+          ann.city_battle()->fighters[3] == 1);
+    // Bob dies: a reinforcement, no credits; back at the Separatists' staging point.
+    server.award_credits(bob.entity_id(), 1000);
+    run(0.3);
+    const int64_t credits = bob.player_status().credits;
+    server.npc_melee(ann.entity_id(), bob.entity_id(), 1e6, DamageType::ballistic);
+    run(0.5);
+    CHECK(near(server.city_battle()->state().tickets[3], 149));
+    CHECK(bob.player_status().credits == credits);
+    run(config.respawn_delay + 0.5);
+    const MoveState* back = server.state_of(bob.entity_id());
+    CHECK(back && std::hypot(back->position.x - setup.staging[3].x, back->position.z - setup.staging[3].z) < 5);
+    // Over: the battle's flags run out 5 minutes later; Ann's quartermaster flag comes back.
+    server.end_city_battle();
+    run(0.5);
+    CHECK(!ann.city_battle() && ann.player_status().pvp_kind == uint8_t(PvpFlagKind::battle) &&
+          ann.player_status().battle_flag_in > 290);
+    wall += pvp_battle_flag_seconds;
+    run(1.5);
+    CHECK(ann.player_status().pvp_side == 1 && ann.player_status().pvp_kind == uint8_t(PvpFlagKind::quartermaster));
+    CHECK(bob.player_status().pvp_side == -1 && cy.player_status().pvp_side == -1);
+}
+
+class TestNetwork : public HubNetwork {
+public:
+    explicit TestNetwork(net::LoopbackHub& hub) : hub_(hub) {}
+    std::unique_ptr<net::Link> open_server(uint16_t& port) override {
+        port = next_port_++;
+        return std::make_unique<net::LoopbackLink>(hub_, net::Endpoint{1, port});
+    }
+    std::unique_ptr<net::Link> open_client() override {
+        return std::make_unique<net::LoopbackLink>(hub_, net::Endpoint{next_client_++, 1});
+    }
+    net::Endpoint local(uint16_t port) const override { return {1, port}; }
+
+private:
+    net::LoopbackHub& hub_;
+    uint16_t next_port_ = 100;
+    uint32_t next_client_ = 1000;
+};
+
+// The hub's schedule: none at start-up or on a planet without players, one
+// on the next half hour with a player on, the town's people gone for it and
+// back after, and a battle going holding the next.
+void test_hub_schedule() {
+    Heightfield ground{401, 1.0, -200, -200, std::vector<float>(401 * 401, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    int64_t wall = 1800 * 1000 + 100;
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig server_config;
+    server_config.spawn = {0, 0, 0};
+    server_config.wall_clock = [&] { return wall; };
+    GameServer server(hub_link, world, server_config, &store);
+    Battlefield field;
+    field.name = "Test Field";
+    field.teams[0] = {"Rebellion", {Loadout{}}};
+    field.teams[1] = {"Empire", {Loadout{}}};
+    field.posts = {post_at(0, 0)};
+    HubConfig config;
+    config.name = "Alpha";
+    config.recruiters = {{"Terminal", {0, 0, 20}, 4}};
+    config.sides = {"Rebellion", "Empire"};
+    config.battlefields = {{"test_field", field, {0, 1}}};
+    HubTown alpha;
+    alpha.id = "alpha";
+    alpha.name = "Alpha";
+    alpha.radius = 80;
+    config.towns = {alpha};
+    config.looks = {"object/mobile/shared_dressed_commoner_tatooine_human_male_01.iff"};
+    config.people = {HubPerson{.name = "Vendor", .look = 0, .position = {6, 0, 6}}};
+    config.city_battle_interval = 1800;
+    Hub hub(server, 1, world, config, network);
+    double now = 0;
+    std::optional<GameClient> player;
+    net::LoopbackLink player_link{links, {10, 1}};
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            hub.update(now);
+            if (player) player->update(now);
+        }
+    };
+    // No players: the half hour passes with no battle.
+    run(0.5);
+    wall += 1800;
+    run(0.5);
+    CHECK(server.city_battle() == nullptr);
+    player.emplace(player_link, world, ClientConfig{.server = {1, 1}, .name = "Pat"});
+    run(1.0);
+    CHECK(player->status() == GameClient::Status::connected);
+    const auto sees_vendor = [&] {
+        return std::any_of(player->remotes().begin(), player->remotes().end(),
+                           [](const net::EntityState& r) { return r.look > 0; });
+    };
+    CHECK(sees_vendor());
+    // The next half hour: a battle for Alpha (once its posts are worked
+    // out, on a thread of their own), its people gone.
+    const auto wait_for_battle = [&] {
+        // (Real time: the planning thread doesn't run on the test's clock.)
+        for (int i = 0; i < 600 && server.city_battle() == nullptr; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            run(0.1);
+        }
+    };
+    wall += 1800;
+    run(0.2);
+    wait_for_battle();
+    CHECK(server.city_battle() && server.city_battle()->setup().town_name == "Alpha");
+    CHECK(server.city_battle() && server.city_battle()->setup().posts.size() == 8);
+    CHECK(server.war_zone({0, 0, 0}) && !server.war_zone({190, 0, 190}));
+    run(0.5);
+    CHECK(!sees_vendor() && player->city_battle() && player->city_battle()->phase == CityPhase::forming);
+    // Still going at the next half hour: none other starts.
+    const CityBattle* first = server.city_battle();
+    wall += 1800;
+    run(0.5);
+    CHECK(server.city_battle() == first);
+    // An admin can't start another meanwhile.
+    CHECK(server.on_city_battle_request && server.on_city_battle_request("").starts_with("A battle is on"));
+    // Over: its people come back.
+    server.end_city_battle();
+    run(0.5);
+    CHECK(server.city_battle() == nullptr && sees_vendor() && !player->city_battle());
+    // An admin starts one by name; a name that isn't a town's, none.
+    CHECK(server.on_city_battle_request("nowhere").starts_with("No town"));
+    CHECK(server.on_city_battle_request("alp").starts_with("A battle for Alpha"));
+    CHECK(server.on_city_battle_request("").starts_with("A battle for Alpha is being set up"));
+    wait_for_battle();
+    CHECK(server.city_battle() != nullptr);
+}
+
+}  // namespace
+
+int main() {
+    test_flag_rules();
+    test_battle_rules();
+    test_post_placement();
+    test_wire();
+    test_server();
+    test_hub_schedule();
+    return swbfo::test::finish("city_battle_test");
+}

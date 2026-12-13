@@ -78,7 +78,7 @@ void GameServer::fire_cone(Client& shooter, const Shot& shot, const WeaponDef& w
     for (Client& target : clients_) {
         const bool teammate = allied(shooter.team, target.team) && !config_.friendly_fire;
         if (target.entity == shooter.entity || target.life != Life::alive || teammate || shielded_by_vehicle(target) ||
-            (pvp_blocked && !bounty_pvp_allowed(shooter.entity, target.entity))) {
+            (pvp_blocked && !pvp_allowed(shooter.entity, target.entity))) {
             continue;
         }
         const Vec3 chest = body_at(target, double(tick_) - rewind) + Vec3{0, 1.1, 0};

@@ -165,6 +165,8 @@ public:
     void request_spawn(int loadout, int post);
     // The match as of the newest snapshot, if there is one.
     const std::optional<MatchState>& match() const { return match_; }
+    // The open world's city battle on this planet, if one's on (docs/CITY_BATTLES.md).
+    const std::optional<CityBattleState>& city_battle() const { return city_battle_; }
 
     // A hub's war terminals and the sides its battles are between.
     const std::vector<net::Recruiter>& recruiters() const { return recruiters_; }
@@ -419,6 +421,7 @@ private:
     net::EntityState self_;
     CharacterStats character_stats_;  // of loadout()
     std::optional<MatchState> match_;
+    std::optional<CityBattleState> city_battle_;
     std::optional<net::SpawnRequest> spawn_request_;
     double last_spawn_request_ = -1e9;
     // Hubs

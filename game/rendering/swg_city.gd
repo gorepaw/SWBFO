@@ -96,6 +96,8 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 			node.add_to_group(DOORS_GROUP)
 		parent.add_child(node)
 		placed[placed.size() - 1] = node
+		if str(object.get("template", "")).contains("/terminal/"):
+			node.add_to_group(TERMINALS_GROUP)
 		if object.get("building", false):
 			CantinaLights.hang(node, model)  # (a cantina's disco balls)
 		count += 1
@@ -244,6 +246,9 @@ static func _land_shuttles(parent: Node, dir: String, pads: Array[Node3D], shutt
 
 
 const DOORS_GROUP := &"swg_doors"  # the sliding doors' nodes (a mark on one goes with it)
+# Galaxies terminals (object/tangible/terminal/...): a city battle hides those in its area
+# (docs/CITY_BATTLES.md: the town's terminals are gone while it's on).
+const TERMINALS_GROUP := &"swg_terminals"
 # The structures' footprints (on the parent: their outlines, game x z, for
 # the radar): a building's, a wall's, a tent's; not a prop's (smaller than
 # FOOTPRINT_AREA m^2 or lower than FOOTPRINT_HEIGHT m).

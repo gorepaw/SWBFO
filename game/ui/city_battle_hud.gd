@@ -1,0 +1,225 @@
+# City battles and PvP flags on the HUD (docs/CITY_BATTLES.md), in Battlefront
+# II's style. Draws only, and takes no clicks: the game keeps the mouse.
+#
+#   - In or near a battle's area: at the top, the town and the phase (its
+#     countdown), the four sides' reinforcements and fighters (yours marked,
+#     a side out struck through), and a square per post in its owner's color;
+#     standing in a post, its name and capture bar under them.
+#   - Farther off on the planet: one line, "Battle for Theed".
+#   - Asked to pick a side: the four, with their keys (1-4) and the seconds
+#     left; handle_input takes those keys while it's up.
+#   - Flagged: your side at the bottom left, and a pending unflag's or a
+#     battle flag's countdown.
+extends "res://ui/bf2_screen.gd"
+
+const SIDES := ["Rebellion", "Empire", "Republic", "Separatists"]
+# Each side's color (the HUD's; the holograms carry the insignia).
+const SIDE_COLORS := [Color(1.0, 0.5, 0.3), Color(0.72, 0.78, 0.9), Color(1.0, 0.82, 0.35), Color(0.45, 0.65, 1.0)]
+const NEUTRAL := Color(0.75, 0.75, 0.75)
+const NEAR_FACTOR := 1.6   # within this many area radii, the full panel
+const PANEL_W := 420.0
+const SERVICE_PICK := 30   # net::ServiceRequest::battle_side
+
+var covered := false  # a screen's up: nothing but the pick shown
+
+var _battle: Dictionary = {}
+var _status: Dictionary = {}
+var _own := Vector3.ZERO
+
+
+func _init(shared_art: RefCounted = null) -> void:
+	super._init(shared_art)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	focus_mode = Control.FOCUS_NONE
+
+
+static func side_name(side: int) -> String:
+	return SIDES[side] if side >= 0 and side < SIDES.size() else "None"
+
+
+static func side_color(side: int) -> Color:
+	return SIDE_COLORS[side] if side >= 0 and side < SIDE_COLORS.size() else NEUTRAL
+
+
+# The holograms' name for a side (TeamTags: the insignia's), "neutral" for none.
+static func insignia(side: int) -> String:
+	return ["alliance", "empire", "republic", "cis"][side] if side >= 0 and side < 4 else "neutral"
+
+
+func update(client: Object, own_position: Vector3) -> void:
+	if client == null or not client.has_method("get_city_battle") or not client.get_match().is_empty():
+		_battle = {}
+		_status = {}
+		visible = false
+		return
+	_battle = client.get_city_battle()
+	_status = client.get_player_status()
+	_own = own_position
+	visible = not _battle.is_empty() or int(_status.get("pvp_side", -1)) >= 0
+	if visible:
+		queue_redraw()
+
+
+func picking() -> bool:
+	return float(_status.get("pick_in", -1.0)) >= 0.0 and not _battle.is_empty()
+
+
+# A side's key while the pick is up (1-4, the number row or the keypad):
+# that side picked. True if it took the key.
+func handle_input(event: InputEvent, client: Object) -> bool:
+	if not picking() or client == null or not (event is InputEventKey) or not event.pressed or event.is_echo():
+		return false
+	var key := (event as InputEventKey).physical_keycode
+	var side := -1
+	for i in 4:
+		if key == KEY_1 + i or key == KEY_KP_1 + i:
+			side = i
+	if side < 0:
+		return false
+	var tickets: Array = _battle.get("tickets", [])
+	if side < tickets.size() and float(tickets[side]) <= 0.0:
+		return true  # (out: taken, nothing sent)
+	client.service(SERVICE_PICK, "", side, 0)
+	return true
+
+
+func _near() -> bool:
+	if _battle.is_empty():
+		return false
+	var c: Vector3 = _battle["center"]
+	return Vector2(_own.x - c.x, _own.z - c.z).length() <= float(_battle["area_radius"]) * NEAR_FACTOR
+
+
+func _paint() -> void:
+	if picking():
+		_paint_pick()
+	if covered:
+		return
+	if not _battle.is_empty():
+		if _near():
+			_paint_panel()
+		elif str(_battle.get("phase", "")) != "ended":
+			text("gamefont_small", "Battle for %s%s" % [_battle["town"], "" if str(_battle["phase"]) == "live" else " soon"],
+					Vector2(size.x * 0.5, 6 * u), "Center", ACCENT, 0.9)
+	_paint_flag()
+
+
+func _clock(seconds: float) -> String:
+	var s := maxi(0, ceili(seconds))
+	return "%d:%02d" % [s / 60, s % 60]
+
+
+func _paint_panel() -> void:
+	var own_side := int(_status.get("pvp_side", -1))
+	var box := Rect2((size.x - PANEL_W * u) * 0.5, 4 * u, PANEL_W * u, 78 * u)
+	draw_rect(box, Color(0.04, 0.06, 0.1, 0.72))
+	frame(box, "border_popup")
+	var phase := str(_battle.get("phase", ""))
+	var title := "BATTLE FOR %s" % str(_battle["town"]).to_upper()
+	var sub := ""
+	match phase:
+		"forming": sub = "begins in %s" % _clock(float(_battle["time_left"]))
+		"live": sub = _clock(float(_battle.get("elapsed", 0.0)))
+		"ended":
+			var w := int(_battle.get("winner", -1))
+			sub = "%s wins" % side_name(w) if w >= 0 else "the fighting died down"
+	text("gamefont_small", title, Vector2(box.position.x + 10 * u, box.position.y + 5 * u), "Left", ACCENT)
+	text("gamefont_tiny", sub, Vector2(box.end.x - 10 * u, box.position.y + 7 * u), "Right", TEXT, 0.9)
+	# The four sides.
+	var tickets: Array = _battle.get("tickets", [])
+	var fighters: Array = _battle.get("fighters", [])
+	var col_w := (box.size.x - 20 * u) / 4.0
+	for i in 4:
+		var x := box.position.x + 10 * u + i * col_w
+		var y := box.position.y + 24 * u
+		var out := i < tickets.size() and float(tickets[i]) <= 0.0 and phase == "live"
+		var color: Color = side_color(i) if not out else DIM
+		var label := side_name(i) + (" *" if i == own_side else "")
+		text("gamefont_tiny", label, Vector2(x, y), "Left", color, 0.85)
+		var t := int(ceil(float(tickets[i]))) if i < tickets.size() else 0
+		text("gamefont_small", "OUT" if out else str(t), Vector2(x, y + 12 * u), "Left", color)
+		if i < fighters.size():
+			text("gamefont_tiny", "%d" % int(fighters[i]), Vector2(x + col_w - 12 * u, y + 15 * u), "Right", DIM, 0.75)
+		if i == own_side:
+			draw_rect(Rect2(x - 3 * u, y - 1 * u, col_w - 6 * u, 32 * u), Color(color, 0.12))
+	# The posts: a square each in its owner's color (a capture under way: its charge).
+	var posts: Array = _battle.get("posts", [])
+	var sq := 10.0 * u
+	var gap := 4.0 * u
+	var row_w := posts.size() * (sq + gap) - gap
+	var px := box.position.x + (box.size.x - row_w) * 0.5
+	var py := box.end.y - sq - 5 * u
+	var inside: Dictionary = {}
+	for i in posts.size():
+		var p: Dictionary = posts[i]
+		var r := Rect2(px + i * (sq + gap), py, sq, sq)
+		var owner := int(p.get("owner", -1))
+		draw_rect(r, Color(0, 0, 0, 0.6))
+		if owner >= 0:
+			draw_rect(r.grow(-1 * u), side_color(owner))
+		elif int(p.get("holder", -1)) >= 0:
+			var ch := clampf(float(p.get("charge", 0.0)), 0.0, 1.0)
+			draw_rect(Rect2(r.position.x + 1 * u, r.end.y - 1 * u - (sq - 2 * u) * ch, sq - 2 * u, (sq - 2 * u) * ch),
+					side_color(int(p["holder"])))
+		if bool(p.get("contested", false)):
+			draw_rect(r, Color(1, 1, 1, 0.9), false, 1.5)
+		var at: Vector3 = p["position"]
+		if Vector2(_own.x - at.x, _own.z - at.z).length() <= float(p.get("radius", 8.0)):
+			inside = p
+	if not inside.is_empty():
+		_paint_capture(inside, box)
+
+
+func _paint_capture(p: Dictionary, panel: Rect2) -> void:
+	var bar := Rect2((size.x - 220 * u) * 0.5, panel.end.y + 8 * u, 220 * u, 8 * u)
+	var owner := int(p.get("owner", -1))
+	var holder := int(p.get("holder", -1))
+	var label := str(p.get("name", ""))
+	if bool(p.get("contested", false)):
+		label += " (contested)"
+	text("gamefont_tiny", label, Vector2(size.x * 0.5, bar.position.y - 1 * u), "Center", TEXT, 0.85)
+	bar.position.y += 13 * u
+	draw_rect(bar, Color(0, 0, 0, 0.65))
+	var ch := clampf(float(p.get("charge", 0.0)), 0.0, 1.0)
+	var who := owner if owner >= 0 else holder
+	if who >= 0:
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * ch, bar.size.y)), side_color(who))
+	frame(bar.grow(2 * u), "border_popup", Color.WHITE, 6.0)
+
+
+func _paint_pick() -> void:
+	var box := Rect2((size.x - 460 * u) * 0.5, size.y * 0.36, 460 * u, 78 * u)
+	draw_rect(box, Color(0.04, 0.06, 0.1, 0.88))
+	frame(box, "border_popup")
+	text("gamefont_small", "THE BATTLE FOR %s: PICK A SIDE" % str(_battle.get("town", "")).to_upper(),
+			Vector2(box.position.x + 12 * u, box.position.y + 7 * u), "Left", ACCENT)
+	text("gamefont_small", "%d" % ceili(float(_status.get("pick_in", 0.0))),
+			Vector2(box.end.x - 12 * u, box.position.y + 7 * u), "Right", Color(1.0, 0.45, 0.35))
+	var tickets: Array = _battle.get("tickets", [])
+	var col_w := (box.size.x - 24 * u) / 4.0
+	for i in 4:
+		var out := i < tickets.size() and float(tickets[i]) <= 0.0 and str(_battle.get("phase", "")) == "live"
+		var x := box.position.x + 12 * u + i * col_w
+		var r := Rect2(x, box.position.y + 30 * u, col_w - 8 * u, 36 * u)
+		draw_rect(r, Color(side_color(i), 0.16 if not out else 0.05))
+		frame(r, "border_popup", side_color(i) if not out else DIM, 6.0)
+		text("gamefont_small", "[%d]" % (i + 1), Vector2(r.position.x + 6 * u, r.position.y + 3 * u), "Left",
+				ACCENT if not out else DIM, 0.9)
+		text("gamefont_tiny", side_name(i), Vector2(r.position.x + 6 * u, r.position.y + 19 * u), "Left",
+				side_color(i) if not out else DIM, 0.9)
+	text("gamefont_tiny", "No pick: the side with the fewest players.",
+			Vector2(size.x * 0.5, box.end.y + 4 * u), "Center", DIM, 0.8)
+
+
+func _paint_flag() -> void:
+	var side := int(_status.get("pvp_side", -1))
+	if side < 0:
+		return
+	var line := "PvP: %s" % side_name(side)
+	var unflag := int(_status.get("unflag_in", 0))
+	var ends := int(_status.get("battle_flag_in", 0))
+	if int(_status.get("pvp_kind", 0)) == 2:
+		line += " (battle flag%s)" % (", ends in %s" % _clock(ends) if ends > 0 else "")
+	elif unflag > 0:
+		line += " (changes in %s)" % _clock(unflag)
+	text("gamefont_tiny", line, Vector2(14 * u, size.y * 0.24), "Left", side_color(side), 0.85)

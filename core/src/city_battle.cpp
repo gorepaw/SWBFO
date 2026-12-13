@@ -1,0 +1,339 @@
+#include "swbfo/core/city_battle.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <numbers>
+#include <optional>
+
+#include "swbfo/core/world.h"
+
+namespace swbfo::core {
+
+bool CityBattleSetup::in_area(Vec3 p) const {
+    const double dx = p.x - center.x, dz = p.z - center.z;
+    return dx * dx + dz * dz <= area_radius * area_radius;
+}
+
+CityBattle::CityBattle(CityBattleSetup setup) : setup_(std::move(setup)) {
+    state_.phase = CityPhase::forming;
+    state_.town = setup_.town_name;
+    state_.center = setup_.center;
+    state_.area_radius = float(setup_.area_radius);
+    state_.time_left = float(setup_.warning);
+    state_.tickets.fill(float(setup_.tickets));
+    state_.staging = setup_.staging;
+    for (const CommandPost& post : setup_.posts) {
+        CityPostState p;
+        p.name = post.shown_name();
+        p.position = post.position;
+        p.radius = float(post.radius);
+        state_.posts.push_back(std::move(p));
+    }
+}
+
+bool CityBattle::fighting(int side) const {
+    return side >= 0 && side < city_battle_sides && state_.phase != CityPhase::ended &&
+           state_.tickets[size_t(side)] > 0;
+}
+
+bool CityBattle::can_spawn(int side, size_t post) const {
+    return fighting(side) && post < state_.posts.size() && state_.posts[post].owner == side &&
+           !state_.posts[post].contested;
+}
+
+Vec3 CityBattle::respawn_point(int side, Vec3 near, uint32_t salt) const {
+    int best = -1;
+    double best_d = 1e30;
+    for (size_t i = 0; i < state_.posts.size(); ++i) {
+        if (!can_spawn(side, i)) continue;
+        const Vec3 d = state_.posts[i].position - near;
+        const double dd = d.x * d.x + d.z * d.z;
+        if (dd < best_d) best_d = dd, best = int(i);
+    }
+    Vec3 at = best >= 0 ? state_.posts[size_t(best)].position
+                        : state_.staging[size_t(std::clamp(side, 0, city_battle_sides - 1))];
+    // Spread round it (a post's spawn ring, as Battlefront's posts without
+    // spawn points): `salt` turns each fighter a different way.
+    const double angle = double(salt % 16) * (std::numbers::pi / 8);
+    const double ring = best >= 0 ? setup_.posts[size_t(best)].spawn_radius : 4.0;
+    at.x += std::cos(angle) * ring;
+    at.z += std::sin(angle) * ring;
+    return at;
+}
+
+void CityBattle::finish(int winner, std::vector<CityBattleEvent>& events) {
+    if (state_.phase == CityPhase::ended) return;
+    state_.phase = CityPhase::ended;
+    state_.winner = int8_t(winner);
+    state_.time_left = float(setup_.results);
+    events.push_back({CityBattleEvent::ended, winner, -1});
+}
+
+void CityBattle::abandon(std::vector<CityBattleEvent>& events) { finish(-1, events); }
+
+void CityBattle::check_out(int side, std::vector<CityBattleEvent>* events) {
+    if (state_.phase != CityPhase::live) return;
+    std::vector<CityBattleEvent> local;
+    std::vector<CityBattleEvent>& out = events != nullptr ? *events : local;
+    // A side out loses its posts (no one left to hold them).
+    for (CityPostState& post : state_.posts) {
+        if (post.owner == side) post.owner = -1, post.charge = 0;
+        if (post.holder == side) post.holder = -1, post.charge = 0;
+    }
+    out.push_back({CityBattleEvent::side_out, side, -1});
+    int left = -1, count = 0;
+    for (int s = 0; s < city_battle_sides; ++s) {
+        if (state_.tickets[size_t(s)] > 0) left = s, ++count;
+    }
+    if (count <= 1) finish(count == 1 ? left : -1, out);
+}
+
+std::vector<CityBattleEvent> CityBattle::killed(int side) {
+    std::vector<CityBattleEvent> events;
+    if (state_.phase != CityPhase::live || !fighting(side)) return events;
+    float& t = state_.tickets[size_t(side)];
+    t = std::max(0.0f, t - 1.0f);
+    if (t <= 0) check_out(side, &events);
+    return events;
+}
+
+void CityBattle::capture(double dt, std::span<const Unit> units, std::vector<CityBattleEvent>& events) {
+    for (size_t i = 0; i < state_.posts.size(); ++i) {
+        const CommandPost& def = setup_.posts[i];
+        CityPostState& post = state_.posts[i];
+        std::array<int, city_battle_sides> present{};
+        for (const Unit& unit : units) {
+            if (fighting(unit.side) && def.contains(unit.position)) ++present[size_t(unit.side)];
+        }
+        int sides_in = 0, side = -1;
+        for (int s = 0; s < city_battle_sides; ++s) {
+            if (present[size_t(s)] > 0) ++sides_in, side = s;
+        }
+        post.contested = sides_in > 1;
+        if (sides_in != 1) continue;  // nobody, or contested: it keeps its charge
+        const double soldiers = std::min(present[size_t(side)], max_capturing_soldiers);
+        if (post.owner == side) {
+            post.charge = float(std::min(1.0, post.charge + soldiers * dt / def.neutralize_time));
+        } else if (post.owner >= 0) {
+            post.charge = float(post.charge - soldiers * dt / def.neutralize_time);
+            if (post.charge <= 0) {
+                post.owner = post.holder = -1;
+                post.charge = 0;
+                events.push_back({CityBattleEvent::neutralized, side, int(i)});
+            }
+        } else if (post.holder >= 0 && post.holder != side) {
+            post.charge = float(post.charge - soldiers * dt / def.capture_time);
+            if (post.charge <= 0) post.holder = -1, post.charge = 0;
+        } else {
+            post.holder = int8_t(side);
+            post.charge = float(post.charge + soldiers * dt / def.capture_time);
+            if (post.charge >= 1) {
+                post.owner = int8_t(side);
+                post.charge = 1;
+                events.push_back({CityBattleEvent::captured, side, int(i)});
+            }
+        }
+    }
+}
+
+std::vector<CityBattleEvent> CityBattle::step(double dt, std::span<const Unit> units) {
+    std::vector<CityBattleEvent> events;
+    switch (state_.phase) {
+    case CityPhase::forming:
+        state_.time_left = float(std::max(0.0, state_.time_left - dt));
+        if (state_.time_left <= 0) {
+            state_.phase = CityPhase::live;
+            events.push_back({CityBattleEvent::went_live, -1, -1});
+        }
+        return events;
+    case CityPhase::ended:
+        state_.time_left = float(std::max(0.0, state_.time_left - dt));
+        return events;
+    case CityPhase::live:
+        break;
+    }
+    state_.elapsed += float(dt);
+    empty_for_ = units.empty() ? empty_for_ + dt : 0;
+    if (empty_for_ >= setup_.abandon_after) {
+        abandon(events);
+        return events;
+    }
+    capture(dt, units, events);
+    // Bleed: each side loses `bleed` a second for each post it holds fewer
+    // than the side holding the most.
+    std::array<int, city_battle_sides> held{};
+    for (const CityPostState& post : state_.posts) {
+        if (post.owner >= 0 && post.owner < city_battle_sides) ++held[size_t(post.owner)];
+    }
+    const int most = *std::max_element(held.begin(), held.end());
+    for (int s = 0; s < city_battle_sides && state_.phase == CityPhase::live; ++s) {
+        float& t = state_.tickets[size_t(s)];
+        if (t <= 0 || held[size_t(s)] >= most) continue;
+        t = float(std::max(0.0, t - setup_.bleed * (most - held[size_t(s)]) * dt));
+        if (t <= 0) check_out(s, &events);
+    }
+    return events;
+}
+
+// Placement ------------------------------------------------------------------
+
+bool open_ground_for_post(const World& world, Vec3 at, double& ground) {
+    const double terrain = world.terrain().height_at(at.x, at.z);
+    if (world.terrain().water_at(at.x, at.z).value_or(-1e9) > terrain + 0.3) return false;  // in water
+    const World::Ground g = world.ground_at(at.x, at.z, terrain + 1.0, 0.45);
+    if (g.on_floor || g.water || g.height < -1e8 || g.normal.y < std::cos(18.0 * std::numbers::pi / 180)) {
+        return false;  // on a building's floor, swimming, a hole, or too steep
+    }
+    // Under no roof or arch, and clear of buildings, walls and trees round
+    // its console and capture ring.
+    if (world.floor_between(at.x, at.z, g.height + 0.5, g.height + 40)) return false;
+    if (world.near_structure(Vec3{at.x, g.height, at.z}, 5.0)) return false;
+    for (int k = 0; k < 9; ++k) {
+        const double a = k * (2 * std::numbers::pi / 8);
+        const double r = k == 8 ? 0.0 : 4.0;
+        const Vec3 feet{at.x + std::cos(a) * r, g.height, at.z + std::sin(a) * r};
+        const World::Ground here = world.ground_at(feet.x, feet.z, g.height + 1.0, 0.45);
+        if (here.on_floor || std::abs(here.height - g.height) > 1.5) return false;
+        if (world.overlaps_walls(Vec3{feet.x, here.height, feet.z}, 0.6, 1.8, 0.45)) return false;
+    }
+    ground = g.height;
+    return true;
+}
+
+std::string compass_name(double dx, double dz) {
+    // Game x is Galaxies' -x: east is -x, north +z.
+    const double east = -dx, north = dz;
+    double deg = std::atan2(east, north) * 180 / std::numbers::pi;  // 0 north, 90 east
+    if (deg < 0) deg += 360;
+    static constexpr const char* names[8] = {"North", "North-East", "East", "South-East",
+                                             "South", "South-West", "West", "North-West"};
+    return names[int(std::floor((deg + 22.5) / 45.0)) % 8];
+}
+
+CityPostPlan plan_city_posts(const World& world, const std::string& town_name, Vec3 center, double radius,
+                             double turn, const PostReachable& reachable) {
+    CityPostPlan plan;
+    radius = std::max(radius, 60.0);
+    // Searches outward from a wanted spot, on rings 4 m apart, for open
+    // ground not too near a post placed already (and, with `must_reach`,
+    // reached from there: at most a dozen such spots tried).
+    std::optional<Vec3> must_reach;
+    const auto place = [&](Vec3 wanted, Vec3& out) {
+        int tried = 0;
+        for (double r = 0; r <= 80; r += 4) {
+            const int steps = r == 0 ? 1 : std::max(8, int(2 * std::numbers::pi * r / 4));
+            for (int k = 0; k < steps; ++k) {
+                const double a = k * (2 * std::numbers::pi / steps);
+                const Vec3 at{wanted.x + std::cos(a) * r, 0, wanted.z + std::sin(a) * r};
+                double ground = 0;
+                if (!open_ground_for_post(world, at, ground)) continue;
+                const bool crowded = std::any_of(plan.posts.begin(), plan.posts.end(), [&](const CommandPost& p) {
+                    return std::hypot(p.position.x - at.x, p.position.z - at.z) < 30;
+                });
+                if (crowded) continue;
+                if (must_reach) {
+                    if (++tried > 12) return false;
+                    if (!reachable(*must_reach, Vec3{at.x, ground, at.z})) continue;
+                }
+                out = Vec3{at.x, ground, at.z};
+                return true;
+            }
+        }
+        return false;
+    };
+    std::vector<std::pair<double, double>> wanted_at;  // each post's angle and distance
+    const auto add = [&](double angle, double distance, bool outskirts) {
+        const Vec3 wanted{center.x + std::cos(angle) * distance, 0, center.z + std::sin(angle) * distance};
+        Vec3 at;
+        if (!place(wanted, at)) return;
+        wanted_at.emplace_back(angle, distance);
+        CommandPost post;
+        post.name = std::format("cp{}", plan.posts.size() + 1);
+        post.label = std::format("{} {}{}", town_name, compass_name(at.x - center.x, at.z - center.z),
+                                 outskirts ? " Outskirts" : "");
+        post.position = at;
+        post.radius = 8;
+        post.spawn_radius = 5;
+        post.low = at.y - 4;
+        post.high = at.y + 6;
+        plan.posts.push_back(std::move(post));
+    };
+    for (int i = 0; i < 4; ++i) add(turn + i * std::numbers::pi / 2, radius * 0.4, false);
+    for (int i = 0; i < 4; ++i) add(turn + std::numbers::pi / 4 + i * std::numbers::pi / 2, radius, true);
+    if (reachable && plan.posts.size() > 1) {
+        // The inner post reaching the most others is where the rest are
+        // reached from; one it doesn't reach is placed again.
+        const size_t inner = std::min<size_t>(4, plan.posts.size());
+        size_t from = 0;
+        int best = -1;
+        std::vector<std::vector<char>> reaches(inner, std::vector<char>(plan.posts.size(), 1));
+        for (size_t i = 0; i < inner; ++i) {
+            int count = 0;
+            for (size_t j = 0; j < plan.posts.size(); ++j) {
+                if (i == j) continue;
+                reaches[i][j] = reachable(plan.posts[i].position, plan.posts[j].position);
+                count += reaches[i][j];
+            }
+            if (count > best) best = count, from = i;
+        }
+        must_reach = plan.posts[from].position;
+        std::vector<CommandPost> kept;
+        for (size_t j = 0; j < plan.posts.size(); ++j) {
+            if (j == from || reaches[from][j]) {
+                kept.push_back(plan.posts[j]);
+                continue;
+            }
+            // Searched again from where it was wanted, the others standing.
+            CommandPost post = plan.posts[j];
+            std::vector<CommandPost> others = plan.posts;
+            others.erase(others.begin() + std::ptrdiff_t(j));
+            std::swap(plan.posts, others);
+            const auto [angle, distance] = wanted_at[j];
+            const Vec3 wanted{center.x + std::cos(angle) * distance, 0, center.z + std::sin(angle) * distance};
+            Vec3 at;
+            const bool found = place(wanted, at);
+            std::swap(plan.posts, others);
+            if (!found) continue;
+            post.position = at;
+            post.low = at.y - 4;
+            post.high = at.y + 6;
+            kept.push_back(std::move(post));
+        }
+        plan.posts = std::move(kept);
+    }
+    // Short of 8: more spots, between the rings' (inside them, then
+    // outside), reached from the same post.
+    for (const double share : {0.7, 0.2, 1.2}) {
+        for (int k = 0; k < 8 && plan.posts.size() < 8; ++k) {
+            add(turn + std::numbers::pi / 8 + k * std::numbers::pi / 4, radius * share, share > 1);
+        }
+    }
+    must_reach.reset();
+    // The same label twice (two posts the same way): number them.
+    for (size_t i = 0; i < plan.posts.size(); ++i) {
+        int n = 1;
+        for (size_t j = i + 1; j < plan.posts.size(); ++j) {
+            if (plan.posts[j].label == plan.posts[i].label) plan.posts[j].label += std::format(" {}", ++n);
+        }
+    }
+    for (int s = 0; s < city_battle_sides; ++s) {
+        const double a = turn + s * std::numbers::pi / 2;
+        const Vec3 wanted{center.x + std::cos(a) * radius * 1.35, 0, center.z + std::sin(a) * radius * 1.35};
+        Vec3 at = wanted;
+        double ground = 0;
+        bool found = false;
+        for (double r = 0; r <= 120 && !found; r += 6) {
+            for (int k = 0; k < std::max(1, int(r / 3)) && !found; ++k) {
+                const double b = k * (2 * std::numbers::pi / std::max(1, int(r / 3)));
+                const Vec3 p{wanted.x + std::cos(b) * r, 0, wanted.z + std::sin(b) * r};
+                if (open_ground_for_post(world, p, ground)) at = Vec3{p.x, ground, p.z}, found = true;
+            }
+        }
+        if (!found) at.y = world.terrain().height_at(at.x, at.z);
+        plan.staging[size_t(s)] = at;
+    }
+    return plan;
+}
+
+}  // namespace swbfo::core

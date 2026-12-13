@@ -20,6 +20,8 @@ const SwgBuilding = preload("res://rendering/swg_building.gd")
 const RoomLights = preload("res://rendering/room_lights.gd")  # who's in a room lit by its lights
 const ChatPanel = preload("res://ui/chat_panel.gd")
 const GroupHud = preload("res://ui/group_hud.gd")
+const CityBattleHud = preload("res://ui/city_battle_hud.gd")
+const CityBattlePosts = preload("res://rendering/city_battle_posts.gd")
 const ChatBubbles = preload("res://ui/chat_bubbles.gd")
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const CapitalShips = preload("res://rendering/capital_ships.gd")  # Orbital Assault's
@@ -177,6 +179,8 @@ var _hub_ui: HubUI
 var _specialist_ui: SpecialistUIScript  # Stage 12: ability bar, datapad, bazaar, field effects
 var _chat: ChatPanel  # the server's chat, bottom right (Enter to talk)
 var _group_hud: GroupHud  # your group at the left, loot rolls and invites over the bottom middle
+var _city_hud: CityBattleHud  # a city battle (docs/CITY_BATTLES.md), its side pick, your PvP flag
+var _city_posts: CityBattlePosts  # a city battle's command posts in the world
 var _chat_bubbles: ChatBubbles  # what's said aloud (/say, /yell), over the speakers' heads
 var _battle_ui: BattleUI
 var _catalog_store: Object
@@ -650,6 +654,8 @@ func step_frame(delta: float) -> void:
 				or (_pause_menu != null and _pause_menu.visible) or _battle_ui.is_screen_up() \
 				or (_specialist_ui != null and _specialist_ui.has_ui())
 		_group_hud.update(_client)
+	if _city_hud != null:
+		_update_city_battle(delta)
 	if _action_looks != null and _client != null:
 		var actions: Variant = _client.get_field().get("actions", {}) if _client.is_spawned() else {}
 		if not actions is Dictionary:
@@ -850,6 +856,8 @@ func _input(event: InputEvent) -> void:
 		return  # a deed being placed: its keys and clicks
 	if _decorate.active() and _decorate_input(event, escape):
 		return  # decorating: its keys and clicks
+	if _city_hud != null and _city_hud.handle_input(event, _client):
+		return  # a city battle's side picked (1-4)
 	if _group_hud != null and (_specialist_ui == null or not _specialist_ui.has_ui()) \
 			and _group_hud.handle_input(event, _client):
 		return  # a loot roll's or a group invite's answer
@@ -1830,6 +1838,7 @@ func _ensure_character_appearance(character: Dictionary, state: Dictionary, is_o
 
 func _update_remotes(own_team: int) -> void:
 	var seen := {}
+	var own_pvp_side := int(_client.get_player_status().get("pvp_side", -1)) if _client.get_match().is_empty() else -1
 	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		var id: int = remote["id"]
 		seen[id] = true
@@ -1860,6 +1869,12 @@ func _update_remotes(own_team: int) -> void:
 		var holo_height := float(_remotes[id]["eye_height"]) + 0.65 if int(remote["team"]) == NATIVES_TEAM else 2.25
 		var shown_holo := _battle_ui.show_team_tag(id, _remotes[id]["model"], int(remote["team"]), own_team,
 				bool(remote["alive"]), friend, holo_height)
+		var pvp_side := int(remote.get("pvp_side", -1))
+		if not shown_holo and _hub_ui != null and pvp_side >= 0 and _client.get_match().is_empty():
+			# Flagged for PvP (docs/CITY_BATTLES.md): their side's insignia, green
+			# if it's yours too.
+			shown_holo = _hub_ui.show_combat_hologram(id, _remotes[id]["model"], CityBattleHud.insignia(pvp_side),
+					pvp_side == own_pvp_side, bool(remote["alive"]))
 		if not shown_holo and _hub_ui != null and _client.get_match().is_empty():
 			var factions: PackedStringArray = _client.get_factions()
 			var team := int(remote["team"])
@@ -1879,6 +1894,23 @@ func _update_remotes(own_team: int) -> void:
 			_battle_ui.forget_team_tag(id)
 			if _hub_ui != null:
 				_hub_ui.forget_hologram(id)
+
+
+# A city battle (docs/CITY_BATTLES.md) on the HUD and in the world, each
+# frame in the open world: its panel, the side pick, your flag; its posts;
+# and the hub's place holograms kept out of its area (its people are gone).
+func _update_city_battle(delta: float) -> void:
+	_city_hud.covered = (_hub_ui != null and _hub_ui.is_any_screen_open()) \
+			or (_pause_menu != null and _pause_menu.visible) or _battle_ui.is_screen_up()
+	var own := _last_own_position if _last_own_position != Vector3.INF else \
+			(_camera.global_position if _camera != null else Vector3.ZERO)
+	_city_hud.update(_client, own)
+	var battle: Dictionary = _client.get_city_battle() if _client != null and _client.get_match().is_empty() else {}
+	if _hub_ui != null:
+		_hub_ui.war_zone = {} if battle.is_empty() or str(battle.get("phase", "")) == "ended" else \
+				{"center": battle["center"], "radius": float(battle["area_radius"])}
+	if _city_posts != null:
+		_city_posts.update(battle, int(_client.get_player_status().get("pvp_side", -1)) if not battle.is_empty() else -1, delta)
 
 
 # A soldier's name tag over its head (made the first time, and again should
@@ -3132,6 +3164,12 @@ func _setup_scene() -> void:
 	_group_hud.settings = _settings
 	_group_hud.visible = false
 	layer.add_child(_group_hud)
+	_city_hud = CityBattleHud.new(_battle_ui.art())
+	_city_hud.visible = false
+	layer.add_child(_city_hud)
+	_city_posts = CityBattlePosts.new()
+	_city_posts.hub_ui = _hub_ui
+	add_child(_city_posts)
 	_chat = ChatPanel.new(_battle_ui.art())
 	layer.add_child(_chat)
 	_chat.said.connect(func(line: String) -> void:

@@ -250,6 +250,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
         }
     }
     hub.team_size = std::clamp(int(main->number("TeamSize", hub.team_size)), 1, 32);
+    hub.city_battle_interval = std::max(0.0, main->number("CityBattleInterval", 0));  // docs/CITY_BATTLES.md
     hub.queue_time = std::max(0.0, main->number("QueueTime", hub.queue_time));
     hub.return_delay = std::max(0.0, main->number("ReturnDelay", hub.return_delay));
     // Its people. A look per template, in the order they come.
@@ -271,6 +272,21 @@ HubConfig load_hub(const std::filesystem::path& path) {
             throw std::runtime_error(where + ": " + what + " needs x z");
         }
         return Vec3{-x, 0, z};  // Galaxies to game coordinates
+    };
+    // BattlePost = x z <name>: a city battle's post placed by hand (docs/CITY_BATTLES.md).
+    const auto battle_post = [&](std::string_view text) {
+        std::istringstream fields{std::string(text)};
+        double x = 0, z = 0;
+        if (!(fields >> x >> z)) throw std::runtime_error(where + ": BattlePost needs x z <name>");
+        std::string name;
+        std::getline(fields >> std::ws, name);
+        CommandPost post;
+        post.name = "battle_post";
+        post.label = name.empty() ? "Command Post" : name;
+        post.position = Vec3{-x, 0, z};
+        post.radius = 8;
+        post.spawn_radius = 5;
+        return post;
     };
     // A town's sections follow its [town] (the hub file's own come first).
     std::string town_id = path.stem().string();
@@ -417,6 +433,8 @@ HubConfig load_hub(const std::filesystem::path& path) {
             for (const auto& [key, value] : s.values) {
                 if (same_name(key, "CloningFacility")) {
                     town.cloning.push_back(point(value, "a [town]'s CloningFacility"));
+                } else if (same_name(key, "BattlePost")) {
+                    town.battle_posts.push_back(battle_post(value));
                 }
             }
             hub.towns.push_back(std::move(town));
@@ -464,6 +482,8 @@ HubConfig load_hub(const std::filesystem::path& path) {
         for (const auto& [key, value] : main->values) {
             if (same_name(key, "CloningFacility")) {
                 own.cloning.push_back(point(value, "CloningFacility"));
+            } else if (same_name(key, "BattlePost")) {
+                own.battle_posts.push_back(battle_post(value));
             }
         }
         hub.towns.insert(hub.towns.begin(), std::move(own));
@@ -583,6 +603,8 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
     : server_(server), port_(port), world_(world), config_(std::move(config)), network_(network),
       bot_roster_(build_stock_bot_roster()) {
     server_.set_pvp_enabled(false);
+    // An admin's /citybattle (docs/CITY_BATTLES.md).
+    server_.on_city_battle_request = [this](const std::string& town) { return start_city_battle(town); };
     if (config_.socials) {
         server_.set_socials(config_.socials);
     }
@@ -930,6 +952,7 @@ void Hub::add_people() {
                          [&](const net::QuestNpc& n) { return n.name == person.name; })) {
             quest_npcs.push_back({entity, person.name, at, std::any_of(givers.begin(), givers.end(), named)});
         }
+        people_entities_.push_back(entity);
         if (person.route.size() >= 1) {
             walkers_.push_back({.entity = entity, .route = person.route});
         } else {
@@ -948,6 +971,7 @@ void Hub::add_people() {
         // Each in colors of their own (the set pieces keep their looks').
         const auto colors = uint16_t(std::uniform_int_distribution<int>(1, 65535)(random_));
         const uint32_t entity = server_.add_npc("Citizen", *at, yaw, uint16_t(look + 1), 0, colors);
+        people_entities_.push_back(entity);
         // Some linger a while before they set off.
         Walker walker{.entity = entity, .crowd = c};
         walker.pause_until = std::uniform_real_distribution<double>(0, 10)(random_);
@@ -1043,8 +1067,8 @@ std::optional<Vec3> Hub::ground_point(size_t crowd_index) {
 void Hub::walk_people() {
     for (Walker& walker : walkers_) {
         const MoveState* state = server_.state_of(walker.entity);
-        if (state == nullptr) {
-            continue;
+        if (state == nullptr || (city_run_ && city_run_->hidden.contains(walker.entity))) {
+            continue;  // (gone for a city battle)
         }
         if (!server_.npc_awake_at(state->position)) {
             // No one near: it stands where it is (unsimulated), and isn't stuck.
@@ -1760,6 +1784,7 @@ void Hub::update(double now) {
         people_added_ = true;  // on the first update, so the log says so
         add_people();
     }
+    update_city_battle();  // docs/CITY_BATTLES.md
     // People and creatures are steered once a server tick (Stage 13): the
     // server only reads their input when it ticks, and this is called far
     // more often than that (every pass of the server's loop).

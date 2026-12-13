@@ -13,6 +13,7 @@ const ItemGrade = preload("res://ui/item_grade.gd")
 signal item_bought(def_id: String, use_fp: bool)
 signal fp_donated(amount: int)  # Faction Points given for standing (ServiceRequest donate_faction_points)
 signal closed
+signal pvp_requested(flag: bool)  # Flag (ServiceRequest pvp_flag) or Unflag (pvp_unflag) here
 
 const FP_STEP := 100  # given in hundreds, 100 FP for 100 standing (net::fp_donation_step)
 
@@ -69,6 +70,9 @@ var professions: Array = []        # SwbfoClient.get_professions(): the Mk finis
 var faction_points := 0
 var credits := 0
 var gm := false  # a Game Master (docs/GM.md): anything here, for nothing
+# Your PvP flag (docs/CITY_BATTLES.md; the status's): {side, kind, unflag_in}.
+# A faction's quartermaster flags you for its side.
+var pvp: Dictionary = {}
 var reputation: Dictionary = {}    # faction_id -> int rep
 var catalog: Array = []          # from SwbfoCharacterStore.get_catalog()
 var inventory: Array = []        # owned items
@@ -368,6 +372,8 @@ func _paint() -> void:
 			rinfo["next_name"], int(rinfo["next_v"]), earn], Vector2(x, y), "Left", DIM)
 	y += 16 * u
 	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
+	if town == "" and PVP_SIDES.has(faction):
+		_paint_pvp(Rect2(box.end.x - 268 * u, y, 150 * u, 28 * u))
 
 	# Tabs: only categories this quartermaster stocks; a chosen one it doesn't
 	# falls back to All.
@@ -381,7 +387,7 @@ func _paint() -> void:
 	for cat: Array in shown_cats:
 		var bw := 96.0 * u if cat[0] != "instrument" else 112.0 * u
 		# As many to a row as fit before Close; the rest on the next.
-		if cx + bw > box.end.x - 118 * u and cx > x:
+		if cx + bw > box.end.x - (276 if town == "" and PVP_SIDES.has(faction) else 118) * u and cx > x:
 			cx = x
 			y += 32 * u
 		button(Rect2(cx, y, bw, 28 * u), cat[1], "cat:" + cat[0], _category == cat[0])
@@ -527,6 +533,29 @@ func _kind_label(w: Dictionary, teaches: PackedStringArray) -> String:
 
 # The header's Faction Points giver, right-aligned at `right`: - (fewer), Give,
 # + (more); a shift-click steps ten times as far. Returns its left edge.
+# The PvP flag's button, left of Close: flag for this side (or switch to it,
+# or call an unflag off: its countdown on it), or unflag. Flags change sides
+# or go after 5 minutes, and a battle's flag holds until its battle's over.
+const PVP_SIDES := ["rebellion", "empire", "republic", "separatists"]  # pvp.h's order
+
+
+func _paint_pvp(rect: Rect2) -> void:
+	var mine := PVP_SIDES.find(faction)
+	var side := int(pvp.get("side", -1))
+	var kind := int(pvp.get("kind", 0))  # 1 a quartermaster's flag, 2 a battle's
+	var unflag_in := int(pvp.get("unflag_in", 0))
+	var label := "Flag for PvP"
+	var flag := true
+	if side == mine and kind == 1 and unflag_in > 0:
+		label = "Stay Flagged %d:%02d" % [unflag_in / 60, unflag_in % 60]
+	elif side == mine:
+		label = "Unflag"
+		flag = false
+	elif side >= 0:
+		label = "Switch Sides"
+	button(rect, label, "pvp_flag" if flag else "pvp_unflag")
+
+
 func _paint_donate(right: float, y: float) -> float:
 	_donate = clampi(_donate, FP_STEP, maxi(FP_STEP, faction_points / FP_STEP * FP_STEP))
 	var h := 24.0 * u
@@ -605,5 +634,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 		_donate += step if id == "fp_more" else -step
 	elif id == "fp_give":
 		fp_donated.emit(_donate)
+	elif id == "pvp_flag" or id == "pvp_unflag":
+		pvp_requested.emit(id == "pvp_flag")
 	elif id == "close":
 		closed.emit()

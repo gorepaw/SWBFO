@@ -478,6 +478,69 @@ int8_t get_team(ByteReader& in) {
     return team;
 }
 
+// A city battle (docs/CITY_BATTLES.md): its town, area, phase, sides and posts.
+void put_city_battle(ByteWriter& out, const CityBattleState& b) {
+    out.put(uint8_t(b.phase));
+    out.put_string(b.town);
+    put_vec3(out, b.center);
+    out.put(b.area_radius);
+    out.put(b.time_left);
+    out.put(b.elapsed);
+    for (int s = 0; s < city_battle_sides; ++s) {
+        out.put(b.tickets[size_t(s)]);
+        out.put(b.fighters[size_t(s)]);
+        put_vec3(out, b.staging[size_t(s)]);
+    }
+    out.put(uint8_t(std::min<size_t>(b.posts.size(), 32)));
+    for (size_t i = 0; i < b.posts.size() && i < 32; ++i) {
+        const CityPostState& p = b.posts[i];
+        out.put_string(p.name);
+        put_vec3(out, p.position);
+        out.put(p.radius);
+        out.put(p.owner);
+        out.put(p.holder);
+        out.put(p.charge);
+        out.put(uint8_t(p.contested));
+    }
+    out.put(b.winner);
+}
+
+CityBattleState get_city_battle(ByteReader& in) {
+    CityBattleState b;
+    const uint8_t phase = in.get<uint8_t>();
+    if (phase > uint8_t(CityPhase::ended)) throw PacketError("bad city battle phase");
+    b.phase = CityPhase(phase);
+    b.town = in.get_string();
+    b.center = get_vec3(in);
+    b.area_radius = in.get<float>();
+    b.time_left = in.get<float>();
+    b.elapsed = in.get<float>();
+    for (int s = 0; s < city_battle_sides; ++s) {
+        b.tickets[size_t(s)] = in.get<float>();
+        b.fighters[size_t(s)] = in.get<uint16_t>();
+        b.staging[size_t(s)] = get_vec3(in);
+    }
+    const size_t posts = in.get<uint8_t>();
+    if (posts > 32) throw PacketError("too many city battle posts");
+    for (size_t i = 0; i < posts; ++i) {
+        CityPostState p;
+        p.name = in.get_string();
+        p.position = get_vec3(in);
+        p.radius = in.get<float>();
+        p.owner = in.get<int8_t>();
+        p.holder = in.get<int8_t>();
+        if (p.owner < -1 || p.owner >= city_battle_sides || p.holder < -1 || p.holder >= city_battle_sides) {
+            throw PacketError("bad city battle post side");
+        }
+        p.charge = in.get<float>();
+        p.contested = in.get<uint8_t>() != 0;
+        b.posts.push_back(std::move(p));
+    }
+    b.winner = in.get<int8_t>();
+    if (b.winner < -1 || b.winner >= city_battle_sides) throw PacketError("bad city battle winner");
+    return b;
+}
+
 MatchState get_match(ByteReader& in) {
     MatchState m;
     const uint8_t phase = in.get<uint8_t>();
@@ -1287,8 +1350,10 @@ struct Encoder {
             }
             out.put(entity.pose);
             out.put(entity.actor_kind);
+            // (Bits 4-6: its PvP side + 1, 0 none.)
+            const uint8_t pvp = uint8_t(std::clamp<int>(entity.pvp_side + 1, 0, 7));
             out.put(uint8_t(uint8_t(entity.passive) | (uint8_t(entity.quiet) << 1) | (uint8_t(entity.bot) << 2) |
-                            (uint8_t(entity.gm) << 3)));
+                            (uint8_t(entity.gm) << 3) | uint8_t(pvp << 4)));
             out.put(entity.colors);
             out.put(entity.scale);
             out.put(entity.species);
@@ -1398,6 +1463,10 @@ struct Encoder {
         if (m.match) {
             put_match(out, *m.match);
         }
+        out.put(uint8_t(m.city_battle.has_value()));
+        if (m.city_battle) {
+            put_city_battle(out, *m.city_battle);
+        }
         out.put(uint8_t(m.you.queue));
         out.put(m.you.team);
         out.put(m.you.in_queue);
@@ -1424,6 +1493,11 @@ struct Encoder {
         out.put(m.you.missile_lock);
         out.put(m.you.incoming_missile);
         out.put(uint8_t(uint8_t(m.you.admin) | (uint8_t(m.you.gm) << 1)));
+        out.put(m.you.pvp_side);
+        out.put(m.you.pvp_kind);
+        out.put(m.you.unflag_in);
+        out.put(m.you.battle_flag_in);
+        out.put(m.you.pick_in);
         put_field(out, m.field);
         out.put(uint8_t(m.ship_classes_sent));
         if (m.ship_classes_sent) {
@@ -2594,6 +2668,8 @@ Message decode(std::span<const uint8_t> packet) {
                 entity.quiet = (flags & 2) != 0;
                 entity.bot = (flags & 4) != 0;
                 entity.gm = (flags & 8) != 0;
+                const int pvp = (flags >> 4) & 7;
+                entity.pvp_side = pvp >= 1 && pvp <= pvp_side_count ? int8_t(pvp - 1) : int8_t(-1);
             }
             entity.colors = in.get<uint16_t>();
             entity.scale = std::max<uint8_t>(1, in.get<uint8_t>());
@@ -2738,6 +2814,9 @@ Message decode(std::span<const uint8_t> packet) {
         if (in.get<uint8_t>() != 0) {
             m.match = get_match(in);
         }
+        if (in.get<uint8_t>() != 0) {
+            m.city_battle = get_city_battle(in);
+        }
         const uint8_t queue = in.get<uint8_t>();
         if (queue > PlayerStatus::queued) {
             throw PacketError("bad queue state");
@@ -2776,6 +2855,17 @@ Message decode(std::span<const uint8_t> packet) {
             m.you.admin = (privileges & 1) != 0;
             m.you.gm = (privileges & 2) != 0;
         }
+        m.you.pvp_side = in.get<int8_t>();
+        if (m.you.pvp_side < -1 || m.you.pvp_side >= pvp_side_count) {
+            throw PacketError("bad pvp side");
+        }
+        m.you.pvp_kind = in.get<uint8_t>();
+        if (m.you.pvp_kind > uint8_t(PvpFlagKind::battle)) {
+            throw PacketError("bad pvp flag");
+        }
+        m.you.unflag_in = in.get<uint16_t>();
+        m.you.battle_flag_in = in.get<uint16_t>();
+        m.you.pick_in = in.get<float>();
         m.field = get_field(in);
         m.ship_classes_sent = in.get<uint8_t>() != 0;
         if (m.ship_classes_sent) {

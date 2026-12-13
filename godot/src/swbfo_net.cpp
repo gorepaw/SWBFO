@@ -105,6 +105,7 @@ void describe(godot::Dictionary& out, const core::net::EntityState& entity) {
     out["passive"] = entity.passive;
     out["quiet"] = entity.quiet;
     out["gm"] = entity.gm;  // a Game Master character (docs/GM.md)
+    out["pvp_side"] = int64_t(entity.pvp_side);  // the open world's PvP flag (docs/CITY_BATTLES.md): 0..3, -1 none
     out["colors"] = int64_t(entity.colors);  // 0: the look's own colors; else a seed to vary them by
     out["scale"] = double(entity.scale) / 100.0;  // its drawn size (a Tactical Strain companion's smaller)
     out["species"] = godot::String::utf8(core::species_def(core::Species(entity.species)).id.c_str());
@@ -389,6 +390,16 @@ godot::Dictionary SwbfoClient::get_player_status() const {
         out["incoming_missile"] = double(status.incoming_missile);  // m; -1: none
         out["admin"] = status.admin;  // an admin account's character (docs/GM.md)
         out["gm"] = status.gm;        // a Game Master character
+        // PvP (docs/CITY_BATTLES.md): the side flagged for (0 Rebellion, 1
+        // Empire, 2 Republic, 3 Separatists; -1 none), how (0 none, 1 a
+        // quartermaster's, 2 a battle's), seconds to a pending unflag and to
+        // a battle flag's end (0: none), and seconds left to pick a side in
+        // a city battle (-1: not asked).
+        out["pvp_side"] = int64_t(status.pvp_side);
+        out["pvp_kind"] = int64_t(status.pvp_kind);
+        out["unflag_in"] = int64_t(status.unflag_in);
+        out["battle_flag_in"] = int64_t(status.battle_flag_in);
+        out["pick_in"] = double(status.pick_in);
         out["assist_target"] = int64_t(client()->assist_target());  // the ship the guns' aim assist holds
     }
     return out;
@@ -2588,6 +2599,47 @@ bool SwbfoClient::is_allied(int a, int b) const {
     return battlefield() ? battlefield()->allied(a, b) : a >= 0 && a == b;
 }
 
+// The open world's city battle on this planet (docs/CITY_BATTLES.md), empty
+// if none: its town, center, area_radius, phase ("forming", "live",
+// "ended"), time_left, elapsed, tickets and fighters (4 each, side order),
+// staging (4 points), winner, and posts (name, position, radius, owner,
+// holder, charge, contested).
+godot::Dictionary SwbfoClient::get_city_battle() const {
+    godot::Dictionary out;
+    if (!client() || !client()->city_battle()) return out;
+    const core::CityBattleState& b = *client()->city_battle();
+    out["town"] = godot::String::utf8(b.town.c_str());
+    out["center"] = to_godot(b.center);
+    out["area_radius"] = double(b.area_radius);
+    out["phase"] = b.phase == core::CityPhase::forming ? "forming" : b.phase == core::CityPhase::live ? "live" : "ended";
+    out["time_left"] = double(b.time_left);
+    out["elapsed"] = double(b.elapsed);
+    godot::Array tickets, fighters, staging;
+    for (int s = 0; s < core::city_battle_sides; ++s) {
+        tickets.push_back(double(b.tickets[size_t(s)]));
+        fighters.push_back(int64_t(b.fighters[size_t(s)]));
+        staging.push_back(to_godot(b.staging[size_t(s)]));
+    }
+    out["tickets"] = tickets;
+    out["fighters"] = fighters;
+    out["staging"] = staging;
+    out["winner"] = int64_t(b.winner);
+    godot::Array posts;
+    for (const core::CityPostState& p : b.posts) {
+        godot::Dictionary entry;
+        entry["name"] = godot::String::utf8(p.name.c_str());
+        entry["position"] = to_godot(p.position);
+        entry["radius"] = double(p.radius);
+        entry["owner"] = int64_t(p.owner);
+        entry["holder"] = int64_t(p.holder);
+        entry["charge"] = double(p.charge);
+        entry["contested"] = p.contested;
+        posts.push_back(entry);
+    }
+    out["posts"] = posts;
+    return out;
+}
+
 godot::Dictionary SwbfoClient::get_match() const {
     godot::Dictionary out;
     if (!client() || !client()->match()) {
@@ -3433,6 +3485,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_battlefield"), &SwbfoClient::get_battlefield);
     ClassDB::bind_method(D_METHOD("is_allied", "a", "b"), &SwbfoClient::is_allied);
     ClassDB::bind_method(D_METHOD("get_match"), &SwbfoClient::get_match);
+    ClassDB::bind_method(D_METHOD("get_city_battle"), &SwbfoClient::get_city_battle);
     ClassDB::bind_method(D_METHOD("request_spawn", "loadout", "post"), &SwbfoClient::request_spawn);
     ClassDB::bind_method(D_METHOD("set_input", "controls"), &SwbfoClient::set_input);
     ClassDB::bind_method(D_METHOD("get_bolts"), &SwbfoClient::get_bolts);

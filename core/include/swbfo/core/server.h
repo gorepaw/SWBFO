@@ -18,6 +18,7 @@
 #include "swbfo/core/awards.h"
 #include "swbfo/core/bot_seat.h"
 #include "swbfo/core/chat.h"
+#include "swbfo/core/city_battle.h"
 #include "swbfo/core/socials.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
@@ -30,6 +31,7 @@
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/profession.h"
+#include "swbfo/core/pvp.h"
 #include "swbfo/core/quest.h"
 #include "swbfo/core/sabacc.h"
 #include "swbfo/core/ships.h"
@@ -641,6 +643,29 @@ public:
     void remove_npc(uint32_t entity);
     // Where the players in the world are (alive or dead, not waiting to spawn).
     std::vector<Vec3> player_positions() const;
+
+    // City battles (docs/CITY_BATTLES.md, server_city_battle.cpp): one in
+    // the open world at a time, which its hub starts and takes down. While
+    // it's on, everyone in its area fights on a side (pvp.h) and its
+    // services are closed; its result goes to on_city_battle_event.
+    void start_city_battle(CityBattleSetup setup);
+    const CityBattle* city_battle() const { return city_battle_ ? &*city_battle_ : nullptr; }
+    // Over and its result shown (CityBattle::finished): the hub takes it down.
+    void end_city_battle();
+    // Whether services at `at` are closed (inside a city battle's area, from
+    // its announcement to its end).
+    bool war_zone(Vec3 at) const { return city_battle_ && city_battle_->setup().in_area(at); }
+    // Players on this server (not bots; in the world).
+    size_t player_count() const;
+    // A connected character's PvP flag (pvp.h); null if not connected.
+    const PvpFlag* pvp_flag_of(uint32_t entity) const;
+    // The wall clock (unix seconds; ServerConfig::wall_clock if set): city battles' schedule.
+    int64_t wall_time() const { return wall_now(); }
+    // Whether `a` may hurt player `b` outside a match (pvp_allowed), for tests and tools.
+    bool may_hurt(uint32_t a, uint32_t b) const { return pvp_allowed(a, b); }
+    std::function<void(const CityBattleEvent&)> on_city_battle_event;
+    // An admin's /citybattle [town]: the hub starts one now; what to tell them.
+    std::function<std::string(const std::string& town)> on_city_battle_request;
     // Whether an NPC there is simulated (a player is within npc_sim_radius,
     // as of the last tick; always in a match). Steering one that isn't is wasted.
     bool npc_awake_at(Vec3 position) const;
@@ -937,6 +962,15 @@ private:
         std::string city_here_name;
         bool city_looked = false;
         std::string zone_here;  // T9: the MapZone they're in ("" none), told when it changes
+        // PvP (docs/CITY_BATTLES.md, Part 1): their flag (the "pvp_flag"
+        // extra), loaded as they join the world. In a city battle: the side
+        // they fight on (-1: not a fighter), when they must have picked one
+        // by (server time; < 0: not asked), and since when they've fought.
+        PvpFlag pvp;
+        int battle_side = -1;
+        double pick_deadline = -1;
+        double fought_since = -1;
+        double fought_seconds = 0;
         net::SlotSpin slot_spin;        // their last Lugjack spin (InventorySync)
         double next_slot_spin = 0;      // when they may spin again (slot_spin_interval)
         net::RouletteSpin roulette_spin;  // their last Jubilee Wheel spin (InventorySync)
@@ -1612,6 +1646,28 @@ private:
     void mark_entity(uint32_t entity, int team, uint32_t owner, double seconds, uint8_t kind);
     void specialist_kill(uint32_t victim, uint32_t killer, bool npc);
     bool bounty_pvp_allowed(uint32_t shooter, uint32_t victim) const;
+    // Whether `shooter` may hurt player `victim` outside a match: a bounty
+    // hunter and their mark, or players flagged for different sides
+    // (server_city_battle.cpp). Every weapon, blast, gadget and companion asks.
+    bool pvp_allowed(uint32_t shooter, uint32_t victim) const;
+    bool faction_pvp_allowed(const Client& a, const Client& b) const;
+    // PvP flags and city battles (server_city_battle.cpp).
+    void load_pvp_flag(Client& client);
+    void save_pvp_flag(const Client& client);
+    void tell_pvp_change(const Client& client, PvpChange change);
+    void pvp_service(Client& client, const net::ServiceRequest& req);
+    void update_pvp(double dt);
+    void update_city_battle(double dt);
+    void city_battle_events(const std::vector<CityBattleEvent>& events);
+    void join_city_battle(Client& client, int side);
+    void leave_city_battle(Client& client);
+    // A fighter (or one under a battle's flag) left the server mid-battle:
+    // their battle flag runs out pvp_battle_flag_seconds from now, saved.
+    void city_battle_departed(const Client& client);
+    // A fighter died in the battle: a reinforcement spent. Whether it was.
+    bool city_battle_death(Client& victim);
+    // Where a fighter of the battle respawns (nullopt: not a fighter).
+    std::optional<Vec3> city_battle_respawn(Client& client, Vec3 fell_at);
     double vehicle_damage_factor(uint32_t driver) const;
     // A Bio-Engineer's new sample's quality (Master Geneticist's better, a Field Harvester's lower).
     double sample_quality(Client& client, bool harvested);
@@ -1940,6 +1996,8 @@ private:
     void chat_depart(Client& client, double now);
     CharacterStore* store_;
     std::optional<Conquest> conquest_;
+    std::optional<CityBattle> city_battle_;  // docs/CITY_BATTLES.md
+    double pvp_tick_wait_ = 0;
     double match_live_time_ = 0;    // Stage 11: seconds the current match has been live
     uint16_t match_captures_ = 0;   // Stage 11: posts taken/neutralized and flags captured this match
     std::vector<Client> clients_;

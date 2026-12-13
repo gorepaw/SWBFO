@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "swbfo/core/chat.h"
+#include "swbfo/core/city_battle.h"
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/crafting.h"
 #include "swbfo/core/groups.h"
@@ -22,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 121;
+inline constexpr uint16_t protocol_version = 122;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -351,6 +352,16 @@ struct PlayerStatus {
     // Master character also can't die and buys from NPC vendors for nothing.
     bool admin = false;
     bool gm = false;
+    // PvP (docs/CITY_BATTLES.md): the side they're flagged for (-1: none;
+    // pvp.h's sides) and how (PvpFlagKind), whole seconds until a pending
+    // unflag (or change of sides) takes effect and a battle's flag ends (0:
+    // none), and in a city battle's area unflagged, seconds left to pick a
+    // side (< 0: not asked).
+    int8_t pvp_side = -1;
+    uint8_t pvp_kind = 0;
+    uint16_t unflag_in = 0;
+    uint16_t battle_flag_in = 0;
+    float pick_in = -1;
 
     friend bool operator==(const PlayerStatus&, const PlayerStatus&) = default;
 };
@@ -398,6 +409,7 @@ struct EntityState {
     bool quiet = false;       // its shots don't show it on enemies' radar (a perk's: Low Profile)
     bool bot = false;         // a hub's bot (actor_kind 0), not a player: bots look like players now
     bool gm = false;          // a Game Master character (docs/GM.md): marked over its head
+    int8_t pvp_side = -1;     // outside a match: the PvP side it's flagged for (pvp.h), its hologram's; -1 none
     uint16_t colors = 0;      // a look's colors: 0 its own; else a seed the client varies them by
     uint8_t scale = 100;      // percent of its look's size it's drawn at (a Tactical Strain companion: smaller)
     uint8_t species = 0;      // index into core::all_species() (0 = human .. 9 = ithorian)
@@ -617,6 +629,7 @@ struct Snapshot {
     std::vector<VehicleState> vehicles; // in a match
     std::vector<CorpseLootState> corpses;  // nearby lootable dead creatures/bandits
     std::optional<MatchState> match;  // in a conquest match
+    std::optional<CityBattleState> city_battle;  // the open world's, on this planet (docs/CITY_BATTLES.md)
     PlayerStatus you;                 // differs per client
     FieldState field;                 // Stage 12: marks, cloaks, deployables... as this client sees them
     // A match's ships' derived classes (docs/SHIPS.md, Derived classes),
@@ -710,6 +723,12 @@ struct ServiceRequest {
         // `amount` Faction Points (a multiple of fp_donation_step) to the war faction's
         // or city's quartermaster you stand at, for as much standing with it.
         donate_faction_points = 27,
+        // PvP (docs/CITY_BATTLES.md): flag for the faction of the faction
+        // quartermaster you stand at; unflag there (in pvp_unflag_seconds);
+        // in a city battle's area, fight for side `amount` (0..3).
+        pvp_flag = 28,
+        pvp_unflag = 29,
+        battle_side = 30,
     };
     uint8_t action = 0;
     std::string id;

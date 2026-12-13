@@ -926,6 +926,7 @@ void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
     corpses_ = snapshot->corpses;
     field_ = snapshot->field;
     match_ = snapshot->match;
+    city_battle_ = snapshot->city_battle;
     if (match_) {
         // What's been destroyed, gone from our world too (so we move as the
         // server has us move).

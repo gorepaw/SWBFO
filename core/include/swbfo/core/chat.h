@@ -142,6 +142,7 @@ struct ChatCommand {
         unplace,  // /unplace: the nearest structure taken away (admins)
         deed,     // /deed: `text` a structure type, whose deed is given (admins)
         decor,    // /decor: `text` a decor item (its id or the start of one), given (admins)
+        battle,   // /citybattle: `text` a town (or none: at random), a city battle started there now (admins; docs/CITY_BATTLES.md)
         // Groups (groups.h): /invite <name> (or whom you aim at), /join,
         // /decline, /leave, /kick <name>, /leader <name>; /g <text> to it.
         invite,

@@ -1,0 +1,122 @@
+# City Battles: Conquest in the Open World
+
+**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server) and C3 (the client) are in; bots (C4) and ships on the ground (C5) next. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). Every half hour, on each planet, one Galaxies town becomes a four-way battlefield. Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
+
+Anything marked **proposal** is a number or rule of ours: a starting value, to be tuned in play and with `swbfo_balance`.
+
+---
+
+## Decisions
+
+The user's choices (2026-12-13):
+
+1. **A battle every half hour on each planet,** at :00 and :30, in one of its towns at random.
+2. **The town's people and terminals disappear** for the battle and come back after.
+3. **Eight command posts,** in and around the town.
+4. **Four sides,** each against the other three: Rebellion, Empire, Republic, Separatists. **150 reinforcements each.**
+5. **Everyone in the battle area fights.** A player in it, or walking into it, picks a side within 10 seconds. With no pick, they join the side with the fewest players.
+6. **The pick is a PvP flag.** Flagged players wear their side's hologram over their heads, as soldiers do in queued battles, and players flagged for different sides can hurt each other anywhere.
+7. **A faction quartermaster flags you for its faction any time,** battle or not.
+8. **Flags after a battle:** a flag the battle gave you ends 5 minutes after the battle (you're back to what you had). A quartermaster's flag stays until you unflag at a quartermaster, which takes effect after 5 minutes, so nobody unflags mid-fight.
+9. **8 bots a side,** drafted from the queued battles' bot roster. Unlike queued battles, **no bot leaves when a player joins,** and there's no team size: players add to their side, so numbers can turn a battle.
+10. **Last side standing wins, with no time limit.** A planet starts no new battle while one is still going.
+11. **Nothing runs where no one is:** no battle on a planet without players, and no bots while no player is near.
+12. **Landing pads are permanent, at and around every starport,** and ships work on the ground in full: summon, fly, land, strafe. Capital ships over the biggest cities wait for [Orbital Assault](ORBITAL_ASSAULT.md).
+
+---
+
+## Part 1: PvP flags
+
+A character has a **side** (none, or one of the four) and a **kind** of flag:
+
+| Kind | Given by | Ends |
+|---|---|---|
+| none | | |
+| quartermaster | Talking to a faction quartermaster (Flag for the Empire) | Unflag at any faction quartermaster: 5 minutes later |
+| battle | A city battle's pick (or its auto-pick) | 5 minutes after that battle ends; back to what you had before |
+
+- **Who can hurt whom:** players flagged for different sides, anywhere in the open world. Same side, unflagged, or flagged against unflagged: never. The bounty rule (a hunter and their mark) stays as it was. Both go through one check (`GameServer::pvp_allowed`), so every weapon, blast, gadget, companion and perk follows it.
+- **The hologram:** a flagged player's side insignia over their head (`EntityState::pvp_side`), blue if it's your side, red if not, as in queued battles. The world's holograms already carry all four insignia.
+- **Saved** with the character (the `pvp_flag` extra): the side, the kind, a pending unflag's time, and for a battle flag, what to go back to.
+- **Changing sides** at another faction's quartermaster is an unflag and a flag: the old flag stays for the 5 minutes, then the new one starts. **proposal**
+- **Faction quartermasters:** only Mos Eisley has all four today. The other planets' starports getting them is a follow-up.
+- **No death penalty between players:** a flagged player killed by another player loses no credits. **proposal**
+
+## Part 2: The battle
+
+### Schedule
+
+- On the wall clock (UTC), at every :00 and :30, each planet with at least one player on it and no battle going starts one. **proposal:** a battle starts with a 60 s warning to the planet ("Battle for Theed in 60 s"). Its posts appear and its people leave when it goes live.
+- **The town:** any of the planet's hub towns at random, not the last one again where the planet has more than one.
+- **Abandoned:** with no player in the battle area for 10 minutes, the fighting dies down: the battle ends with no winner. Without this, a battle nobody visits would never end, and no other could start on its planet. **proposal**
+
+### The area
+
+- A circle around the town's center, **1.5 times its radius, at least 200 m** **proposal**. Inside it, everyone fights.
+- **Hidden:** the hub's people in the area (crowd, set pieces, quest people, vendors, trainers) and its terminals (war, mission, travel, bank, bazaar...). The server refuses their services; clients hide the terminal props and their holograms.
+- **Kept:** buildings, player structures, wildlife.
+
+### Posts
+
+- **Eight,** placed when the battle starts: four inside the town (at 40% of its radius) and four on its outskirts (at its radius), the two rings turned 45 degrees apart and the whole set turned at random. **proposal**
+- Each is moved to the nearest open ground: walkable terrain, not on a roof or in a building, not in water, reachable on the town's streets.
+- A post nothing walks to from the others is placed again nearby, or left out. A town still short of 8 (hills, walls, water) gets more spots, between the rings and inside and outside them, until it has 8 or there's nowhere left to try. Planning runs on a thread of its own, so the server never waits on it, and `swbfo_hub_audit --battle-posts` prints each town's posts.
+- A town file can place its own instead: `BattlePost = x z <name>` lines in its `[town]` (or `[hub]`) section.
+- Named by where they stand: "Theed North", "Theed South-East Outskirts".
+- All start **neutral.**
+- **Capturing** is Battlefront's ([Conquest](ARCHITECTURE.md)): standing in a post takes it, faster with more (up to 3), first neutralizing it from its owner. With two or more sides in it, it's contested and nothing changes.
+
+### Sides and reinforcements
+
+- **150 reinforcements each.** Each death of a side's fighter in the area, player or bot, costs one.
+- **Bleed:** each second, every side loses 1/30 of a reinforcement for each post it holds fewer than the side holding the most. **proposal**
+- **Out:** a side with no reinforcements left is out. Its fighters can't respawn in the battle, and its players are sent to the area's edge. Walking back in, they pick one of the sides still fighting.
+- **Won:** when one side is left.
+
+### Fighters
+
+- **Joining:** a player in the area with no flag gets the pick: four sides, 10 seconds, then the side with the fewest players. A player flagged already joins their side without being asked.
+- **Respawning:** dead in the area, a fighter picks a post their side holds, or their side's **staging point** (one per side, outside the town at its four compass points, turned with the posts **proposal**), so a side with no posts still respawns while it has reinforcements.
+- **No death penalty** in a battle: no credits lost. **proposal**
+- **Leaving** the area: no longer a fighter, still flagged (Part 1).
+
+### Rewards
+
+- **proposal:** every player who fought (in the area for at least 2 minutes of it) earns 100 Faction Points with their side; the winning side's players earn 400 and the side's battle standing; kills earn profession experience as a match's do.
+
+### Bots
+
+- **8 a side,** drafted as a queued battle's are (`draft_battle_bots`, from the side's roster), on a thread of their own like a battle's.
+- **Only while a player is near:** they join when a player comes within the area or 300 m of it, and leave 2 minutes after the last one goes. **proposal**
+- They play as in a Conquest match: go for posts their side doesn't hold, defend, shoot any other side's fighters. They spend reinforcements as players do.
+
+### What clients see
+
+- The snapshot's `city_battle`: the town, the area, the phase, each post (place, name, owner, charge, contested) and each side's reinforcements. Sent to every player on the planet, so the map and a notice can show it from anywhere.
+- The player's status: their side and flag kind, the pick's countdown, a pending unflag's countdown.
+- **The pick:** four insignia buttons and the countdown.
+- **The HUD:** the four sides' reinforcements, the posts (on the minimap and the world map), the capture bar in a post.
+- **Posts in the world:** Battlefront's command post (`com_bldg_controlzone`, from an exported map) with its hologram in the owner's insignia, as in queued battles.
+
+## Part 3: Ships on the ground
+
+Landing pads stand **permanently** at and around every starport ([Ships](SHIPS.md) Part 4 for the hangars' pads).
+
+- **Pads:** flat, ship-sized spots on open ground beside each starport, planned like the hangars' pads (one large pad every chassis fits, small pads for the rest), drawn as marked spots. **proposal:** 4 a starport, at least one large.
+- **Summoning:** on a pad, the Mount key lists your ship loadouts, as in a hangar. The ship is yours alone; anyone may summon on any pad.
+- **Flying:** over the whole planet, under a ceiling **proposal: 1500 m over the ground**. Landing anywhere flat enough; landing on a pad and getting out puts the ship away.
+- **Fighting:** ship guns hit only what PvP allows: creatures and NPCs, and players flagged against you. Strafing a city battle is the point.
+- Bots don't summon ships in city battles at first. **proposal**
+
+---
+
+## Phases
+
+| Phase | What | Status |
+|---|---|---|
+| C1 | PvP flags: sides and kinds, the quartermaster's flag and unflag, `pvp_allowed`, the hologram over flagged players, saved with the character | done |
+| C2 | The battle on the server: schedule, town, area, hidden people and services, posts, sides, picks, respawns, reinforcements, the end, rewards; `city_battle` in snapshots | done |
+| C3 | The battle on the client: the pick, the HUD, posts in the world and on the maps, terminals hidden, the quartermasters' Flag and Unflag | done |
+| C4 | Bots: 8 a side, only while players are near | |
+| C5 | Ships on the ground: starport pads, summoning, flight over a planet, landing | |
+| C6 | Capital ships over the biggest cities (after Orbital Assault) | later |

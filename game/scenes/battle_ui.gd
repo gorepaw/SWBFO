@@ -5,6 +5,7 @@ class_name BattleUI
 extends Node
 
 const CENTER_FONT := "gamefont_large"  # the middle of the screen's messages ("Eliminated")
+const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 const Bf2Hud = preload("res://ui/bf2_hud.gd")
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const Bf2Map = preload("res://rendering/bf2_map.gd")
@@ -954,6 +955,12 @@ func _update_hub_minimap(client: Object) -> void:
 	_bf2_hud.map_range = HUB_MAP_RANGE
 	_bf2_hud.bindings["player1.map.enable"] = true
 	_bf2_hud.map_markers.append_array(hub_markers)
+	# A city battle's posts (docs/CITY_BATTLES.md), in their owners' colors.
+	var city: Dictionary = client.get_city_battle() if client != null and client.has_method("get_city_battle") else {}
+	for p: Dictionary in city.get("posts", []):
+		var at: Vector3 = p["position"]
+		_bf2_hud.map_markers.append({"position": Vector2(at.x, at.z), "kind": "post",
+				"color": CityBattleHud.side_color(int(p.get("owner", -1)))})
 
 
 # The world's structures' outlines (SwgCity's footprints) for the radar,

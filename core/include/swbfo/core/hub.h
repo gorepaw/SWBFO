@@ -10,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -81,12 +82,19 @@ struct HubTown {
     Vec3 center;                // game space
     double radius = 400;        // meters
     std::vector<Vec3> cloning;  // its cloning facilities, game space
+    // Its city battle's posts, if its file places them (BattlePost = x z
+    // <name>, Galaxies x z; docs/CITY_BATTLES.md): else plan_city_posts'.
+    std::vector<CommandPost> battle_posts;
 };
 
 struct HubConfig {
     std::string name = "Hub";
     std::vector<HubTown> towns;  // the hub's own town first
     std::vector<MapZone> zones;  // T9: [zone]s (the Quarantine Zone)
+    // City battles (docs/CITY_BATTLES.md): one starts in a town at random
+    // every this many seconds of the wall clock (CityBattleInterval; 1800:
+    // at :00 and :30), on a planet with players and none going. 0: none.
+    double city_battle_interval = 0;
     // Its planet's terrain bake's name (e.g. "naboo"): players coming back
     // from a battle are sent to this planet's world (Stage 13). Empty: the home one.
     std::string planet;
@@ -405,6 +413,40 @@ private:
     std::unique_ptr<WorldPopulation> population_;
     std::vector<Walker> walkers_;
     size_t standing_ = 0;
+    // City battles (docs/CITY_BATTLES.md): every person the hub put out (set
+    // pieces and crowd), the battle going on (its town, and the people it
+    // hid), the schedule's last slot (wall clock / interval; -1: not yet
+    // looked) and the last battle's town.
+    std::vector<uint32_t> people_entities_;
+    struct CityRun {
+        size_t town = 0;
+        std::set<uint32_t> hidden;
+        double looked = -1e9;
+        std::shared_ptr<NavGrid> ground;  // its area's (posts reached; its bots' routes)
+    };
+    std::optional<CityRun> city_run_;
+    // The next one's posts being worked out on a thread of their own (its
+    // town, its area's grid, the plan, and what calls it off).
+    struct CityPlanning {
+        size_t town = 0;
+        std::shared_ptr<NavGrid> ground;
+        std::shared_ptr<std::atomic<bool>> cancel;
+        std::future<CityPostPlan> plan;
+        CityPlanning() = default;
+        CityPlanning(const CityPlanning&) = delete;
+        CityPlanning& operator=(const CityPlanning&) = delete;
+        ~CityPlanning();
+    };
+    std::optional<CityPlanning> city_planning_;
+    int64_t city_slot_ = -1;
+    size_t last_city_town_ = SIZE_MAX;
+    void update_city_battle();
+    // Sets one up in the town named (its name or id, any case; empty: at
+    // random), starting once its posts are worked out; what happened, for an admin.
+    std::string start_city_battle(const std::string& town);
+    void begin_city_battle();
+    void hide_city_people();
+    void restore_city_people();
     bool people_added_ = false;
     uint32_t steered_tick_ = UINT32_MAX;  // the server tick people were last steered on
     std::map<std::string, std::string> notices_;  // player -> how their battle went, for when they're back

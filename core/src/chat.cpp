@@ -221,6 +221,7 @@ ChatCommand parse_chat_command(std::string_view line) {
     if (is({"unplace"})) return {K::unplace, {}, std::string(rest)};
     if (is({"deed"})) return {K::deed, {}, std::string(rest)};
     if (is({"decor"})) return {K::decor, {}, std::string(rest)};
+    if (is({"citybattle"})) return {K::battle, {}, std::string(rest)};
     if (is({"invite", "inv"})) return {K::invite, std::string(first_word(rest).first), {}};
     if (is({"join", "accept"})) return {K::join, {}, {}};
     if (is({"decline"})) return {K::decline, {}, {}};

@@ -105,6 +105,8 @@ signal specialist_requested(action: int, id: String, amount: int, item_id: int, 
 signal service_requested(action: int, id: String, amount: int, item_id: int)
 const SERVICE_LIFT := 11  # ServiceRequest::lift (amount: 1 up, -1 down)
 const SERVICE_DONATE_FP := 27  # ServiceRequest::donate_faction_points (amount: FP, in hundreds)
+const SERVICE_PVP_FLAG := 28    # ServiceRequest::pvp_flag (at a faction's quartermaster: its side)
+const SERVICE_PVP_UNFLAG := 29  # ServiceRequest::pvp_unflag
 const SPECIALIST_BOOK := "professions/specialists.ini"  # (as SpecialistUI's BOOK_PATH)
 
 var _hub_hud: HubHud
@@ -150,6 +152,10 @@ var _inv_client: Object  # the client the inventory last opened for (its vault p
 var _trainer_client: Object  # ...and the trainer screen (its Quests button opens the offers)
 var _trainer_entity := -1    # the trainer's person (-1: none): the Quests button talks to them again
 var _holograms_looked := false
+# A city battle's area (docs/CITY_BATTLES.md): {"center": Vector3, "radius":
+# float}, or empty. The town's terminals and people are gone while it's on,
+# so the places inside wear no hologram (game_session sets it each frame).
+var war_zone := {}
 var _holo_anchors := {}       # place key -> Node3D standing where it is
 var _over_roofs := {}         # place key -> its hologram's height over a building's roof (cloning)
 var _over_props := {}         # place key -> its hologram's height over its terminal's or station's top
@@ -228,6 +234,8 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_qm_screen.visible = false
 	_qm_screen.item_bought.connect(func(def_id: String, use_fp: bool) -> void: item_bought.emit(def_id, use_fp))
 	_qm_screen.fp_donated.connect(func(amount: int) -> void: service_requested.emit(SERVICE_DONATE_FP, "", amount, 0))
+	_qm_screen.pvp_requested.connect(func(flag: bool) -> void:
+		service_requested.emit(SERVICE_PVP_FLAG if flag else SERVICE_PVP_UNFLAG, "", 0, 0))
 	_qm_screen.closed.connect(close_all_screens)
 	layer.add_child(_qm_screen)
 
@@ -2481,6 +2489,10 @@ func _height_over_roof(client: Object, at: Vector3) -> float:
 
 func _place_hologram(key: String, at: Vector3, side: String, color: Color, seen: Dictionary,
 		height := HOLO_HEIGHT, scale := PLACE_HOLO_SCALE, outline := Color(0, 0, 0, 0)) -> void:
+	if not war_zone.is_empty():
+		var c: Vector3 = war_zone["center"]
+		if Vector2(at.x - c.x, at.z - c.z).length() <= float(war_zone["radius"]):
+			return  # (not seen: forgotten, for the battle)
 	# Several at one spot (a trainer of two professions who gives quests
 	# too) stand one over another, not all in one place; the same icon there
 	# twice is shown once.
@@ -2591,6 +2603,8 @@ func _sync_screen_data(client: Object) -> void:
 		_qm_screen.credits = int(status.get("credits", 0))
 		_qm_screen.gm = bool(status.get("gm", false))  # (docs/GM.md)
 		_qm_screen.faction_points = int(status.get("faction_points", 0))
+		_qm_screen.pvp = {"side": int(status.get("pvp_side", -1)), "kind": int(status.get("pvp_kind", 0)),
+				"unflag_in": int(status.get("unflag_in", 0))}
 		_qm_screen.reputation = client.get_reputation()
 		if client.has_method("get_blueprints"):
 			_qm_screen.known = client.get_blueprints()

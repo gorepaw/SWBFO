@@ -1,0 +1,158 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "swbfo/core/conquest.h"
+#include "swbfo/core/pvp.h"
+#include "swbfo/core/vec3.h"
+
+namespace swbfo::core {
+
+class World;
+
+// City battles (docs/CITY_BATTLES.md, Part 2): a four-way conquest over a
+// Galaxies town, in the open world. The four sides are pvp sides (pvp.h:
+// 0 the Rebellion .. 3 the Separatists), each against the other three.
+inline constexpr int city_battle_sides = pvp_side_count;
+
+struct CityBattleSetup {
+    std::string town_id;    // its HubTown's id
+    std::string town_name;  // "Theed"
+    Vec3 center;            // game space
+    double area_radius = 200;  // m: inside it, everyone fights
+    // Its command posts (neutral at the start), and each side's staging
+    // point: where its fighters respawn holding no post (outside the town).
+    std::vector<CommandPost> posts;
+    std::array<Vec3, city_battle_sides> staging{};
+    double tickets = 150;          // reinforcements a side
+    double bleed = 1.0 / 30;       // a second, per post held fewer than the side holding the most
+    double warning = 60;           // seconds from its announcement to its going live
+    double results = 20;           // seconds the result shows before it's over
+    double abandon_after = 600;    // seconds live with no fighter in the area: it ends, no winner
+
+    bool in_area(Vec3 p) const;
+};
+
+enum class CityPhase : uint8_t { forming = 0, live = 1, ended = 2 };
+
+// A post as clients see it (net's: in the snapshot's city_battle).
+struct CityPostState {
+    std::string name;
+    Vec3 position;
+    float radius = 8;
+    int8_t owner = -1;   // side holding it; -1: neutral
+    int8_t holder = -1;  // side the charge belongs to
+    float charge = 0;    // 0..1
+    bool contested = false;
+    friend bool operator==(const CityPostState&, const CityPostState&) = default;
+};
+
+// A city battle as the server runs it and clients draw it.
+struct CityBattleState {
+    CityPhase phase = CityPhase::forming;
+    std::string town;   // its name
+    Vec3 center;
+    float area_radius = 0;
+    float time_left = 0;  // forming: seconds to going live; ended: to its end
+    float elapsed = 0;    // seconds live
+    std::array<float, city_battle_sides> tickets{};
+    std::array<uint16_t, city_battle_sides> fighters{};  // in the area now (players and bots)
+    std::array<Vec3, city_battle_sides> staging{};
+    std::vector<CityPostState> posts;
+    int8_t winner = -1;  // when ended: the side left; -1: none (abandoned)
+    friend bool operator==(const CityBattleState&, const CityBattleState&) = default;
+};
+
+struct CityBattleEvent {
+    enum Kind : uint8_t { went_live, captured, neutralized, side_out, ended };
+    Kind kind = went_live;
+    int side = -1;  // who took or neutralized it; who's out; ended: the winner (-1 none)
+    int post = -1;
+};
+
+// The rules, without networking: Conquest's capturing (one side alone in a
+// post takes it, more soldiers faster, up to max_capturing_soldiers; two or
+// more sides in it: contested), reinforcements spent by deaths and bled for
+// holding fewer posts than the leader, a side with none left out, and the
+// last side left the winner. No time limit (the user's): a battle nobody
+// fights in for abandon_after ends with no winner.
+class CityBattle {
+public:
+    explicit CityBattle(CityBattleSetup setup);
+
+    struct Unit {
+        int side = -1;
+        Vec3 position;
+    };
+    // Advances by `dt`. `units`: the living fighters in the area.
+    std::vector<CityBattleEvent> step(double dt, std::span<const Unit> units);
+    // A fighter of `side` died in the battle: one reinforcement spent.
+    // Returns what that did (the side out; the battle won).
+    std::vector<CityBattleEvent> killed(int side);
+    // Whether `side` still fights (has reinforcements, the battle not over).
+    bool fighting(int side) const;
+    // Whether a fighter of `side` may respawn at post `post` now.
+    bool can_spawn(int side, size_t post) const;
+    // Where a fighter of `side` respawns, dead at `near`: the nearest post
+    // its side holds (not contested), else its staging point.
+    Vec3 respawn_point(int side, Vec3 near, uint32_t salt = 0) const;
+    // Every fighter count, for the state (the server's tally).
+    void set_fighters(const std::array<uint16_t, city_battle_sides>& fighters) { state_.fighters = fighters; }
+    // Over and its result shown: the server takes it down.
+    bool finished() const { return state_.phase == CityPhase::ended && state_.time_left <= 0; }
+    // Ends it now (abandoned, the server stopping): no winner.
+    void abandon(std::vector<CityBattleEvent>& events);
+
+    const CityBattleState& state() const { return state_; }
+    const CityBattleSetup& setup() const { return setup_; }
+
+private:
+    void capture(double dt, std::span<const Unit> units, std::vector<CityBattleEvent>& events);
+    void finish(int winner, std::vector<CityBattleEvent>& events);
+    void check_out(int side, std::vector<CityBattleEvent>* events);
+
+    CityBattleSetup setup_;
+    CityBattleState state_;
+    double empty_for_ = 0;  // seconds live with no fighter in the area
+};
+
+// Where a town's eight posts go (docs/CITY_BATTLES.md, Posts): four inside
+// (at 40% of `radius`), four on the outskirts (at `radius`), the rings 45
+// degrees apart and the set turned by `turn` radians; each moved to the
+// nearest open ground (terrain one walks on, under no roof, clear of walls
+// and buildings, out of deep water) within 80 m, else left out. Named from
+// the town and the compass ("Theed North", "Theed South-East Outskirts").
+// The staging points: at 1.35 times the radius, at the four compass points
+// turned the same way, side 0 first, on the ground. Game space.
+struct CityPostPlan {
+    std::vector<CommandPost> posts;
+    std::array<Vec3, city_battle_sides> staging{};
+};
+// With `reachable` (whether one walks from a to b: a NavGrid's routes), a
+// post no route reaches from the inner post reaching the most others (a
+// walled yard's) is placed again where one does, or left out. Short of 8
+// then (hills, walls, water), more spots are tried, between the rings and
+// inside and outside them, until there are 8 or none is left to try.
+using PostReachable = std::function<bool(Vec3 from, Vec3 to)>;
+// The surfaces a reachability check's route may look at
+// (NavGrid::find_path's `most`): a failed one otherwise searched all of a
+// town's grid, and planning a hilly town took minutes. A route not found in
+// them counts as none: the post is tried somewhere else.
+inline constexpr size_t city_post_route_most = 250000;
+CityPostPlan plan_city_posts(const World& world, const std::string& town_name, Vec3 center, double radius,
+                             double turn, const PostReachable& reachable = {});
+// Whether a post may stand at `at` (game x, z; y found): open ground as
+// plan_city_posts wants it. Sets `ground` to the height there.
+bool open_ground_for_post(const World& world, Vec3 at, double& ground);
+// The compass word for a direction in game space (x east... game x is
+// Galaxies' -x, so the compass is read in Galaxies' frame): "North",
+// "South-East"...
+std::string compass_name(double dx, double dz);
+
+}  // namespace swbfo::core

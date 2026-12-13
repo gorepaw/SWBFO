@@ -842,6 +842,7 @@ net::EntityState GameServer::describe(const Client& c) const {
     out.quiet = c.stats.radar_quiet > 0;
     out.bot = c.bot || c.bot_ticketed;
     out.gm = c.gm;
+    out.pvp_side = conquest_ || !c.pvp.flagged() ? int8_t(-1) : int8_t(c.pvp.side);  // docs/CITY_BATTLES.md
     if (!c.custom_loadouts.empty()) {
         const Loadout& lo = loadout_of(c);
         if (const WeaponDef* w = weapon_in_slot(lo, c.state.combat.weapon)) {
@@ -1020,8 +1021,13 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         client->wants_spawn = *request;
     } else if (const auto* queue = std::get_if<net::QueueRequest>(&message)) {
         // Joining a queue takes standing at a War Terminal (the mode asked
-        // for says ground or space battles); leaving doesn't.
+        // for says ground or space battles); leaving doesn't. A city battle's
+        // terminals are gone while it's on.
         const net::Recruiter* terminal = nullptr;
+        if (queue->team >= 0 && war_zone(client->state.position)) {
+            notify(client->entity, "The town's services are closed during the battle.");
+            return;
+        }
         for (const net::Recruiter& r : recruiters_) {
             const Vec3 d = client->state.position - r.position;
             if (std::hypot(d.x, d.z) <= r.radius + 1) {
@@ -1079,7 +1085,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             client->acked_quest_rev = quest_ack->revision;
         }
     } else if (const auto* quest = std::get_if<net::QuestRequest>(&message)) {
-        handle_quest_request(*client, *quest);
+        if (!war_zone(client->state.position)) handle_quest_request(*client, *quest);  // (its people are gone)
     } else if (const auto* sabacc_ack = std::get_if<net::SabaccAck>(&message)) {
         if (sabacc_ack->revision == client->sabacc_rev) {
             client->acked_sabacc_rev = sabacc_ack->revision;
@@ -1204,7 +1210,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             client->switch_from_input = (client->queue.empty() ? client->last_input : client->queue.back().sequence) + 1;
         }
     } else if (const auto* buy = std::get_if<net::ShopBuyRequest>(&message)) {
-        if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
+        if (war_zone(client->state.position)) {
+            notify(client->entity, "The town's services are closed during the battle.");
+        } else if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
             const ItemDef* def = config_.catalog->find(buy->def_id);
             // Finished gear its blueprint's quartermaster sells (docs/CRAFTING.md,
             // Finished gear): a town's (or guild's) by its town key, a war
@@ -1375,7 +1383,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             }
         }
     } else if (const auto* sell = std::get_if<net::VendorSellRequest>(&message)) {
-        if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
+        if (war_zone(client->state.position)) {
+            notify(client->entity, "The town's services are closed during the battle.");
+        } else if (!conquest_ && store_ != nullptr && config_.catalog != nullptr && client->character != 0) {
             // Only junk dealers buy, and only junk: a new player sold all
             // their starter gear to an outfitter once, not knowing better.
             const bool near_vendor = std::any_of(vendors_.begin(), vendors_.end(), [&](const net::Vendor& v) {
@@ -1494,6 +1504,7 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         chat_depart(*client, now);
         report_left_match(*client);
         retire_ambushes(*client);
+        city_battle_departed(*client);
         save({client, 1});
         clients_.erase(clients_.begin() + (client - clients_.data()));
     }
@@ -1694,6 +1705,7 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             joined.profession_rev = 1;
             load_services_data(joined);
             load_specialist_data(joined);  // Stage 12: before the loadouts are rebuilt below
+            if (!conquest_) load_pvp_flag(joined);  // docs/CITY_BATTLES.md
             structure_login(joined);
             joined.materials = store_->list_materials(joined.character);
             joined.presets = store_->list_presets(joined.character);
@@ -2063,6 +2075,10 @@ void GameServer::step() {
         }
     }
     advance_pickups();
+    if (!conquest_) {
+        update_city_battle(1 / config_.tick_rate);  // docs/CITY_BATTLES.md
+        update_pvp(1 / config_.tick_rate);
+    }
     if (tick_ % 15 == 0) {
         check_quest_positions();
     }
@@ -2158,12 +2174,26 @@ void GameServer::step() {
         base_snapshot.match = conquest_->state();
         put_ship_classes(base_snapshot);  // docs/SHIPS.md
     }
+    if (city_battle_) {
+        base_snapshot.city_battle = city_battle_->state();  // docs/CITY_BATTLES.md
+    }
     for (Client& client : clients_) {
         client.status.credits = client.credits;
         client.status.faction_points = client.faction_points;
         client.status.experience = client.experience;
         client.status.admin = client.admin;
         client.status.gm = client.gm;
+        if (!conquest_) {  // PvP (docs/CITY_BATTLES.md)
+            const int64_t wall = wall_now();
+            client.status.pvp_side = client.pvp.flagged() ? int8_t(client.pvp.side) : int8_t(-1);
+            client.status.pvp_kind = uint8_t(client.pvp.kind);
+            client.status.unflag_in =
+                uint16_t(std::clamp<int64_t>(client.pvp.unflag_at ? client.pvp.unflag_at - wall : 0, 0, 65535));
+            client.status.battle_flag_in = uint16_t(
+                std::clamp<int64_t>(client.pvp.battle_ends_at ? client.pvp.battle_ends_at - wall : 0, 0, 65535));
+            client.status.pick_in =
+                client.pick_deadline >= 0 ? float(std::max(0.0, client.pick_deadline - now_)) : -1.0f;
+        }
         client.status.active_loadout = uint8_t(client.loadout);
         client.status.switching_loadout = int8_t(client.switching_to);
         client.status.switch_progress =
@@ -2396,6 +2426,7 @@ void GameServer::step() {
             if (client.group_present) groups_->absent(client.name, group_where());
             report_left_match(client);
             retire_ambushes(client);
+            city_battle_departed(client);
             save({&client, 1});
         }
         return gone;
@@ -2875,11 +2906,11 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
             out_dist = horiz;
             return !shot_hit(shot.origin, target_pos + Vec3{0, 1.0, 0});
         };
-        if (!pvp_blocked) {
+        {
             for (Client& target : clients_) {
                 const bool teammate = allied(shooter.team, target.team) && !config_.friendly_fire;
                 if (target.entity == shooter.entity || target.life != Life::alive || teammate ||
-                    shielded_by_vehicle(target)) {
+                    (pvp_blocked && !pvp_allowed(shooter.entity, target.entity)) || shielded_by_vehicle(target)) {
                     continue;
                 }
                 const Vec3 target_pos = body_at(target, double(tick_) - rewind);
@@ -3151,7 +3182,7 @@ void GameServer::advance_bolts() {
         for (const Client& target : clients_) {
             if (target.life != Life::alive || target.state.vehicle >= 0 || target.entity == bolt.owner ||
                 (allied(bolt.team, target.team) && !config_.friendly_fire) ||
-                (pvp_blocked && !bounty_pvp_allowed(bolt.owner, target.entity))) {
+                (pvp_blocked && !pvp_allowed(bolt.owner, target.entity))) {
                 continue;
             }
             if (near(target.state.position, r)) return target.state.position + Vec3{0, 1.2, 0};
@@ -3264,7 +3295,7 @@ void GameServer::advance_bolts() {
         const bool pvp_blocked = !conquest_ && !config_.pvp_enabled && bolt.team != hostile_npc_team;
         for (Client& target : clients_) {
             const bool teammate = allied(bolt.team, target.team) && !config_.friendly_fire;
-            if (bounces || harmless || (pvp_blocked && !bounty_pvp_allowed(bolt.owner, target.entity)) ||
+            if (bounces || harmless || (pvp_blocked && !pvp_allowed(bolt.owner, target.entity)) ||
                 target.entity == bolt.owner || target.entity == bolt.passed || target.life != Life::alive ||
                 teammate || shielded_by_vehicle(target)) {
                 continue;  // (a driver inside: its vehicle takes the hit)
@@ -3423,7 +3454,7 @@ void GameServer::advance_bolts() {
             for (const Client& target : clients_) {
                 if (target.entity == bolt.owner || target.life != Life::alive || shielded_by_vehicle(target) ||
                     (allied(bolt.team, target.team) && !config_.friendly_fire) ||
-                    (pvp_blocked && !bounty_pvp_allowed(bolt.owner, target.entity))) {
+                    (pvp_blocked && !pvp_allowed(bolt.owner, target.entity))) {
                     continue;
                 }
                 check(body_at(target, double(tick_) - bolt.rewind) + Vec3{0, 1.0, 0});
@@ -3858,7 +3889,7 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
             loadout_of(target).triggered.empty() ? target.stats.explosion_push_resist : active_stats(target).explosion_push_resist;
         const double push = explosion_push(def, blast.at, target.state.position) *
                             (1.0 - std::clamp(push_resist, 0.0, max_mitigation));
-        const bool hunted = pvp_blocked && bounty_pvp_allowed(bolt.owner, target.entity);  // Stage 12
+        const bool hunted = pvp_blocked && pvp_allowed(bolt.owner, target.entity);  // Stage 12
         if (push > 0 && !(pvp_blocked && !hunted && target.entity != bolt.owner)) {
             Vec3 away = target.state.position + Vec3{0, 1.0, 0} - blast.at;
             away = away.length() > 1e-3 ? away * (1 / away.length()) : Vec3{0, 1, 0};
@@ -4162,6 +4193,10 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
     if (conquest_) {
         conquest_->killed(victim.team, is_flyer);
         drop_pickup(victim.state.position);
+    } else if (city_battle_death(victim)) {
+        drop_pickup(victim.state.position);  // a city battle's fighter: a reinforcement, no credits (docs/CITY_BATTLES.md)
+    } else if (killer != nullptr && killer != &victim && pvp_allowed(killer->entity, victim.entity)) {
+        // Killed by another player (a flag's or a bounty's fight): no credits lost.
     } else if (victim.character != 0) {
         // (Less with their clone kept in a Clone Lab city, H8f.)
         double share = 0.1;
@@ -4282,7 +4317,14 @@ void GameServer::respawn(Client& client) {
     client.state = MoveState{};
     std::string facility;
     const std::optional<Vec3> clone_at = clone_bay(client, fell_at, facility);
-    if (!conquest_ && clone_at) {
+    if (const std::optional<Vec3> post = conquest_ ? std::nullopt : city_battle_respawn(client, fell_at)) {
+        // A city battle's fighter: at a post their side holds, or its staging point.
+        Vec3 pos = world_.clamp(*post);
+        const double terrain = world_.terrain().height_at(pos.x, pos.z);
+        pos.y = world_.support_at(pos.x, pos.z, std::max(terrain, post->y) + 1.0, client.stats.move.step_up).height;
+        if (pos.y < -1e8) pos.y = terrain;
+        client.state.position = pos;
+    } else if (!conquest_ && clone_at) {
         const uint32_t slot = client.entity > 0 ? client.entity - 1 : 0;
         Vec3 pos = world_.clamp(*clone_at + Vec3{1.5 * (slot % 4), 0, 0});
         const double terrain = world_.terrain().height_at(pos.x, pos.z);
@@ -4377,6 +4419,16 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
         return;
     case K::decor:
         decor_command(client, command.text);
+        return;
+    case K::battle:
+        // An admin starts a city battle now (docs/CITY_BATTLES.md): the hub chooses the town.
+        if (!client.admin || conquest_) {
+            tell("Only an admin can start a city battle.");
+        } else if (!on_city_battle_request) {
+            tell("There are no city battles here.");
+        } else {
+            tell(on_city_battle_request(command.text));
+        }
         return;
     case K::invite:
     case K::join:
@@ -4685,6 +4737,7 @@ void GameServer::drop_silent(double now) {
             if (client.group_present) groups_->absent(client.name, group_where());
             report_left_match(client);
             retire_ambushes(client);
+            city_battle_departed(client);
             save({&client, 1});
         }
         return silent;

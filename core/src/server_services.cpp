@@ -297,6 +297,19 @@ void GameServer::save_bank(Client& client) {
 
 void GameServer::handle_service_request(Client& client, const net::ServiceRequest& req) {
     if (conquest_ || store_ == nullptr || client.character == 0 || client.life != Life::alive) return;
+    if (req.action >= net::ServiceRequest::pvp_flag && req.action <= net::ServiceRequest::battle_side) {
+        pvp_service(client, req);  // docs/CITY_BATTLES.md
+        return;
+    }
+    // A city battle's area: its services are closed while it's on (its
+    // terminals and people are gone). A lift, a ship loadout and leaving
+    // a match aren't a service of the town's.
+    if (war_zone(client.state.position) && req.action != net::ServiceRequest::lift &&
+        req.action != net::ServiceRequest::leave_match && req.action != net::ServiceRequest::save_ship_loadout &&
+        req.action != net::ServiceRequest::summon_ship) {
+        notify(client.entity, "The town's services are closed during the battle.");
+        return;
+    }
     if (req.action >= net::ServiceRequest::sabacc_open && req.action <= net::ServiceRequest::sabacc_leave) {
         handle_sabacc_request(client, req);
         return;

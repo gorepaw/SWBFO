@@ -134,7 +134,7 @@ bool GameServer::is_enemy(const Client& a, uint32_t entity) const {
     if (entity == a.entity) return false;
     if (const Client* c = find(entity)) {
         if (conquest_) return !allied(a.team, c->team);
-        return bounty_pvp_allowed(a.entity, entity);
+        return pvp_allowed(a.entity, entity);
     }
     if (const Npc* n = find_npc(entity)) {
         if (n->hidden || n->life != Life::alive || n->actor_kind < 2) return false;
@@ -152,7 +152,7 @@ bool GameServer::hidden_from(uint32_t viewer, uint32_t entity) const {
     if (target == nullptr || who == nullptr || viewer == entity) return false;
     if (conquest_ ? allied(who->team, target->team) : true) {
         // Outside a match players aren't enemies, unless one hunts the other.
-        if (conquest_ || !bounty_pvp_allowed(viewer, entity)) return false;
+        if (conquest_ || !pvp_allowed(viewer, entity)) return false;
     }
     bool hidden = has_effect_flag(target->spec.effects, effect_flag::cloaked);
     if (!hidden) {
@@ -262,7 +262,7 @@ net::FieldState GameServer::field_state_for(uint32_t entity) const {
         // bounty hunt's hunter or mark in the world.
         if (c.owner == entity) continue;
         const Client* owner = find(c.owner);
-        if (owner != nullptr && (conquest_ ? !allied(owner->team, client->team) : bounty_pvp_allowed(entity, c.owner))) {
+        if (owner != nullptr && (conquest_ ? !allied(owner->team, client->team) : pvp_allowed(entity, c.owner))) {
             field.hostile_companions.push_back(c.entity);
         }
     }
@@ -833,7 +833,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         std::vector<Client*> out;
         for (Client& c : clients_) {
             if (c.life != Life::alive || flat_distance(c.state.position, center) > radius) continue;
-            if (&c == &client || (conquest_ ? allied(c.team, client.team) : !bounty_pvp_allowed(me, c.entity))) {
+            if (&c == &client || (conquest_ ? allied(c.team, client.team) : !pvp_allowed(me, c.entity))) {
                 out.push_back(&c);
             }
         }
@@ -887,7 +887,7 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         if (a.target == AbilityTarget::ally) {
             Client* t = target != 0 ? find(target) : &client;
             if (t == nullptr || t->life != Life::alive || !in_reach(t->state.position)) t = &client;
-            if (t != &client && (conquest_ ? !allied(t->team, client.team) : bounty_pvp_allowed(me, t->entity))) t = &client;
+            if (t != &client && (conquest_ ? !allied(t->team, client.team) : pvp_allowed(me, t->entity))) t = &client;
             targets.push_back(t);
         } else if (a.radius > 0) {
             targets = allies_near(from, a.radius * order_scale);
@@ -2198,7 +2198,7 @@ void GameServer::update_specialists(double dt) {
             d.remaining = 0;
             continue;
         }
-        const auto friendly = [&](const Client& c) { return conquest_ ? allied(c.team, d.team) : !bounty_pvp_allowed(d.owner, c.entity); };
+        const auto friendly = [&](const Client& c) { return conquest_ ? allied(c.team, d.team) : !pvp_allowed(d.owner, c.entity); };
         switch (d.kind) {
         case DeployKind::heal_aura:
         case DeployKind::camp:
