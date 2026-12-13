@@ -2470,13 +2470,19 @@ void GameServer::run_match() {
         // So do death regions, at once, and falling through a hole in the
         // terrain with nothing below (flyers in space use min_fly_y instead).
         const auto classes = vehicle_classes();
-        const bool in_flyer = client.state.vehicle >= 0 && size_t(client.state.vehicle) < vehicles_.size() &&
-                              size_t(vehicles_[size_t(client.state.vehicle)].cls) < classes.size() &&
-                              classes[size_t(vehicles_[size_t(client.state.vehicle)].cls)].kind == VehicleKind::flyer;
+        // (A soldier's state.vehicle is its vehicle's class, not its place
+        // in vehicles_: read as the latter, pilots were often taken for
+        // soldiers and killed by the soldiers' bounds.)
+        const bool in_flyer = client.state.vehicle >= 0 && size_t(client.state.vehicle) < classes.size() &&
+                              classes[size_t(client.state.vehicle)].kind == VehicleKind::flyer;
         const double death_y =
             (in_flyer && field.is_space()) ? field.min_fly_y - 50.0 : world_.terrain().lowest() - fall_depth;
+        // (Not Orbital Assault's pilots: its maps' death regions are walls
+        // against soldiers climbing out, Yavin 4's 175 m tall, and pilots have
+        // the sky to the FlyBounds.)
+        const bool exempt = in_flyer && field.mode == GameMode::orbital_assault;
         if (client.life == Life::alive &&
-            (conquest_->deadly(client.state.position, !in_flyer) || client.state.position.y < death_y)) {
+            ((!exempt && conquest_->deadly(client.state.position, !in_flyer)) || client.state.position.y < death_y)) {
             kill(client, 0);
             continue;
         }
@@ -2752,12 +2758,16 @@ void GameServer::spawn_at_post(Client& client, size_t loadout_index, size_t post
         const auto& points = ally ? post.ally_spawn_points : post.spawn_points;
         position = points.empty() ? post.position + Vec3{std::cos(angle), 0, std::sin(angle)} * post.spawn_radius
                                   : points[slot % points.size()];
-        position.x = std::clamp(position.x, field.min_x, field.max_x);
-        position.z = std::clamp(position.z, field.min_z, field.max_z);
+        // (Not a capital ship's hangar's, Orbital Assault's: up in the sky
+        // past the soldiers' bounds, they put its soldiers on the ground below.)
+        if (!post.aboard) {
+            position.x = std::clamp(position.x, field.min_x, field.max_x);
+            position.z = std::clamp(position.z, field.min_z, field.max_z);
+        }
         position = world_.clamp(position);
         // On the surface at the spawn point's height, if it has one; else on
         // the terrain (or what stands on it).
-        from_y = ally || (post.spawn_heights && !post.spawn_points.empty())
+        from_y = ally || post.aboard || (post.spawn_heights && !post.spawn_points.empty())
                      ? position.y
                      : world_.terrain().height_at(position.x, position.z);
         face_yaw = std::atan2(-(position.x - post.position.x), -(position.z - post.position.z));

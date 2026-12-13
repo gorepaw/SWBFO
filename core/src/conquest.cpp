@@ -1499,11 +1499,13 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
             }
         }
         // Let bots on foot target interior critical systems (shield gen,
-        // engine console, life support console, turret mainframe).
+        // engine console, life support console, turret mainframe: the
+        // consoles' kinds end in _int; they stand outside the hangars, and
+        // were missed).
         for (const SpaceSystem& sys : field.space_systems) {
             if (sys.destructible >= 0 && size_t(sys.destructible) < field.destructibles.size() &&
                 (sys.owner_team == 0 || sys.owner_team == 1) &&
-                (sys.kind == "shieldgen" || sys.kind == "autodefense" ||
+                (sys.kind == "shieldgen" || sys.kind == "autodefense" || sys.kind.ends_with("_int") ||
                  field.in_landing_region(field.destructibles[size_t(sys.destructible)].center))) {
                 auto& atk = field.destructibles[size_t(sys.destructible)].attackers;
                 if (std::find(atk.begin(), atk.end(), 1 - sys.owner_team) == atk.end()) {

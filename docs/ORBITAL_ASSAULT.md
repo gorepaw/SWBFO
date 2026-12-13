@@ -1,6 +1,6 @@
 # Orbital Assault: Ground and Space in One Battle
 
-**Status: being built (2026-12-13): O0 (War Terminals), O1 (measurements), O2 (core, Yavin 4 in both eras) and O3 (client) done, O4 (bots) next. See [Phases](#phases).** Orbital Assault is a battle mode of our own, fought on Battlefront II's three large ground maps (Endor, Hoth, Yavin 4). Each side's capital ship hangs in the sky above the battlefield. Soldiers fight for the command posts on the ground. Pilots launch from their capital ship's hangar, or from landing pads on the ground where they fit, to fight the starfighters, strafe the ground and knock out the enemy capital ship's systems. Builds on [Ships](SHIPS.md) (loadouts, chassis, summon pads), the space battles and modes of Stage 11 ([Roadmap](ROADMAP.md)), and the ground flyers bots already fly (Geonosis).
+**Status: being built (2026-12-13): O0 (War Terminals), O1 (measurements), O2 (core, Yavin 4 in both eras), O3 (client) and O4 (bots) done, O5 (Hoth, Endor and a campaign) next. See [Phases](#phases).** Orbital Assault is a battle mode of our own, fought on Battlefront II's three large ground maps (Endor, Hoth, Yavin 4). Each side's capital ship hangs in the sky above the battlefield. Soldiers fight for the command posts on the ground. Pilots launch from their capital ship's hangar, or from landing pads on the ground where they fit, to fight the starfighters, strafe the ground and knock out the enemy capital ship's systems. Builds on [Ships](SHIPS.md) (loadouts, chassis, summon pads), the space battles and modes of Stage 11 ([Roadmap](ROADMAP.md)), and the ground flyers bots already fly (Geonosis).
 
 Anything marked **proposal** is a number or rule of ours: a starting value, to be tuned in play and with `swbfo_balance`.
 
@@ -98,7 +98,7 @@ Battlefront II's ground maps by their playable size (each map's minimap extent):
 ## Part 4: Flight
 
 - **The flight ceiling** is 150 m over the higher capital ship's top, set when the battlefield loads (Yavin 4: about 1,100 m). Past it, a flyer is held down, as in space. On other ground maps there's no ceiling, as before.
-- **The flight boundary** is wider than the soldiers' boundary, so the capital ships and the airspace round them are in bounds. `FlyBounds = x0 z0 x1 z1` gives pilots their own box, with the usual out-of-bounds timer (Yavin 4: the whole terrain and a little past it). The ships' boxes are always in bounds, for soldiers too. `modes_test` checks a pilot stays in bounds all the way from each hangar to the ruins.
+- **The flight boundary** is wider than the soldiers' boundary, so the capital ships and the airspace round them are in bounds. `FlyBounds = x0 z0 x1 z1` gives pilots their own box, with the usual out-of-bounds timer. It must lie inside the terrain (Yavin 4: to 24 m inside its edge, ±1,000 m): at the terrain's edge a flyer is stopped dead, and the stop wrecks it (`modes_test` checks the box). Pilots in Orbital Assault ignore the map's death regions: Yavin 4's is a 175 m wall against soldiers climbing out of the valley, and it shot down fighters crossing it. The ships' boxes are always in bounds, for soldiers too. `modes_test` checks a pilot stays in bounds all the way from each hangar to the ruins.
 - **Speed:** starfighters keep their class's stats. Geonosis already flies them over a ground map. If a 670–850 m battlefield turns out too small for space speeds, the first thing to try is a top speed below some height over the ground, not a change to the ships.
 - **The capital ships draw from far off** (O3): the client draws each from its space map's objects inside the ship's box, moved as the server's cut moves them (`game/rendering/capital_ships.gd`), with its destructibles and doors renumbered so they show damage and open. The camera's far plane (16 km) already reaches them.
 - **Haze:** a ground map's fog ends a few hundred meters out (Yavin's at 350 m), so under it a ship 0.5–2 km away would be flat fog colour. The ships' materials leave the scene's fog out and take a haze of their own instead, rising with the camera's distance from each ship to 60% (**proposal**) at four fog ends away, and none from inside a hangar.
@@ -117,9 +117,30 @@ Conquest's rules, with the capital ships added (built in O2; `SystemTickets` and
 
 ## Part 6: Bots
 
-- **Proposal:** about a quarter of a side's bots fly; the rest fight on the ground. Bots already take flyers, dogfight and strafe.
-- What's new for them: launching from a hangar high above the ground and diving into the fight; attacking capital ship systems as in Space Assault; flying home to land and board; summoning at a held ground pad.
+Built in O4 (`Bot`, `core/src/bot.cpp`). `modes_test` (`test_orbital_assault`) checks the ways they take: from every hangar spawn point a walk to a summon pad, from every hangar pad a way out, and for every system inside a ship a spot to fire on it from, walked to from the deck.
+
+- **The air share** (**proposal**): at each spawn, a quarter of a side's bots are pilots. A pilot spawns in its side's hangar while the ship has one, walks to a free summon pad on the deck and summons a ship. With the hangar gone, it spawns at a post whose ground pad its side holds and summons there; with neither, it fights on foot. A pilot who finds no pad free takes another ship, never a transport (only the one large pad fits those). The rest of the side never spawns in a hangar: soldiers there walked off its edge toward the posts below.
+- **Out of the hangar:** a pilot lifts off its pad and leaves by a way its whole hull clears (`hangar_launch`: rays at its middle, wingtips, top and bottom, out past the ship's box), taking the clear direction nearest the battle. Aimed straight at the battle, fighters from the Mon Calamari cruiser's side pads flew into the lip of its mouth.
+- **Missions** (**proposal**, shares of the pilots): 40% board, 30% strike the enemy ship's systems from outside, 30% fight the battle below, as ground flyers already do (Geonosis).
+  - *Boarders* fly to a point 350 m out in front of the enemy hangar's mouth, line up, come in throttled back, set down on the deck and get out. On foot they go for the systems inside: the shield generator first, because the outside systems' shields fall with it; then the consoles; the turret mainframe last. Each system's firing spot is worked out once per battle (`boarding_spots`): the nearest floor beside it from which a shot meets it, and that a walk from the deck reaches. The nearest floor alone isn't enough: for two of the four shield generators it is down in the generator's pit, under the walkway, with no way down. The defenders know who is shooting their inside systems, and turn on them.
+  - *Strikers* go for the nearest outside system no shield covers, torpedoes first, or for an enemy flyer that comes nearer. Behind a standing shield there's nothing to strike: the pools hold 200,000–500,000 and refill while the generator stands. So until the boarders bring the generator down, strikers fight the battle below.
+- **Edges:** pilots turn back 150 m (or 4 s of flight) before the flight boundary, or 20 m before the terrain's edge if that comes first. Getting out of a flyer follows space's rule aboard a capital ship (only set down in a hangar) and the ground's rule everywhere else.
 - Bots fly flat ships, as everywhere else.
+
+**Measured** (O4: Yavin 4, Galactic Civil War, 8 bots a side, seed 7; `swbfo_balance run --modes orbital --orbital-trace`, sampled each second). Before O4, nobody flew, nobody spawned in a hangar and no system fell.
+
+| | Empire | Rebellion |
+|---|---|---|
+| Flying, on average | 4.0 | 9.1 |
+| On foot aboard its own ship / the enemy's | 2.6 / 0.8 | 2.0 / 1.3 |
+| Ships summoned (all in the hangar) | 88 | 106 |
+| Kills from flyers (of them, other flyers) | 49 (43) | 76 (75) |
+| Pilots lost | 77 | 61 |
+| Boardings (out of a flyer, on foot in the enemy ship) | 12 | 39 |
+| Deaths no one is blamed for (the hangars' automated turrets) | 3 | 12 |
+| Its ship's systems that fell | turret mainframe 539 s, shield generator 543 s, life support and its console 559 s, sensors 567 s | none |
+
+The Rebellion won on tickets at 585 s. The air war is almost all dogfighting: flyers rarely hit soldiers, and strikers wait on the boarders for the shields. O5's campaign looks at both, and at why the Empire keeps fewer of its pilots in the air.
 
 ## Part 7: Queue and terminal
 
@@ -143,7 +164,7 @@ Conquest's rules, with the capital ships added (built in O2; `SystemTickets` and
 | **O1** | Measure each era's capital ships in their space maps: sizes, hangars, systems (Part 2). Finding: none fits over a battlefield, so they hang along its ends; they're cut from the space maps at load, with no new export. | done (2026-12-13) |
 | **O2** | Core: `GameMode::orbital_assault`, `CapitalShip =` (the load-time cut and its transform) and `Pad =` in battlefield files, pads owned by their post, the flight bounds and ceiling, scoring (Part 5), the War Terminal's mode button. Yavin 4 in both eras. Tests: `modes_test` (`test_orbital_assault`). Protocol 121. | done (2026-12-13) |
 | **O3** | Client: capital ships drawn from far off (the space map's objects inside each ship's box, moved, hazed by distance), ground pads drawn (our side's blue, others dim), the summon key and ship insignia, the HUD's ship banner and systems' ticket costs; frame time checked on Yavin 4 (Part 4). `perf_probe` takes a mode and screenshots (`SWBFO_PROBE_SHOTS`). | done (2026-12-13) |
-| **O4** | Bots: the air share, hangar launches, systems, landing and boarding, ground pads. | planned |
+| **O4** | Bots: the air share, hangar launches, systems, landing and boarding, ground pads (Part 6). Also fixed: hangar spawns put on the ground below the ship, the bots' walking grid not reaching into the ships, pilots taken for soldiers by the server's bounds check. Tests: `modes_test` (`test_orbital_assault`). | done (2026-12-13) |
 | **O5** | Hoth and Endor (pads where they fit); a `swbfo_balance` campaign and tuning. | planned |
 
 ## Open decisions

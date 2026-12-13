@@ -6,7 +6,7 @@
 //                 [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]
 //                 [--modes conquest,ctf,1flag,hunt] [--only <text>]... [--threads <n>]
 //                 [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]
-//                 [--label <text>] [--flag-trace] [--space-trace] [--detail]
+//                 [--label <text>] [--flag-trace] [--space-trace] [--orbital-trace] [--detail]
 //                 [--battlefield <file>]...
 //   swbfo_balance report <file> [--run <id>]... [--min <n>]
 //   swbfo_balance flags [--hub hubs/mos_eisley.ini]
@@ -101,7 +101,7 @@ int usage() {
                  "                     [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]\n"
                  "                     [--modes conquest,ctf,1flag,hunt] [--only <text>]... [--threads <n>]\n"
                  "                     [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]\n"
-                 "                     [--label <text>] [--flag-trace] [--space-trace] [--detail]\n"
+                 "                     [--label <text>] [--flag-trace] [--space-trace] [--orbital-trace] [--detail]\n"
                  "                     [--battlefield <file>]...\n"
                  "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n"
                  "       swbfo_balance flags [--hub hubs/mos_eisley.ini]\n"
@@ -268,6 +268,7 @@ struct Outcome {
     std::vector<Participant> participants;
     std::string flag_trace;  // --flag-trace's line
     std::string space_trace;  // --space-trace's line
+    std::string orbital_trace;  // --orbital-trace's line
     // A space battle's sides, watched (docs/SHIPS.md): at its end, or when it
     // timed out.
     bool space_monitored = false;
@@ -338,6 +339,7 @@ struct Shared {
     double max_wall_seconds = 1800;
     bool flag_trace = false;  // --flag-trace: what became of each flag run, on the log
     bool space_trace = false;  // --space-trace: where a space battle's soldiers are, on the log
+    bool orbital_trace = false;  // --orbital-trace: an Orbital Assault's pilots and capital ships, on the log
     bool detail = false;  // --detail: kills, captures, spawns, vehicles and a timeline, in balance_detail_*
 };
 
@@ -759,6 +761,113 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             out.samples.push_back(std::move(s));
         };
 
+        // --orbital-trace (docs/ORBITAL_ASSAULT.md): once a second, each
+        // side's soldiers: flying (and of them, aboard a capital ship's box),
+        // on foot aboard its own ship, aboard the enemy's (boarders), on the
+        // ground, dead; kills from flyers; deaths with no one to blame (falls,
+        // out of bounds); boardings (out of a flyer into the enemy's ship);
+        // ships summoned in a hangar and on a ground pad; and when each
+        // side's systems and shield generator fell.
+        struct OrbitalTally {
+            double flying = 0, flying_aboard = 0, own_ship = 0, enemy_ship = 0, ground = 0, dead = 0;
+            int flyer_kills = 0, flyer_kills_of_flyers = 0, pilot_deaths = 0, unblamed = 0, unblamed_aboard = 0;
+            int boardings = 0, summoned_hangar = 0, summoned_ground = 0;
+            int left_ground = 0, left_own_ship = 0;  // out of a flyer alive: on the ground, aboard its own ship
+            std::string fell;  // "<system> <t>" for each of its systems destroyed
+        };
+        std::array<OrbitalTally, 2> orbital{};
+        int orbital_samples = 0;
+        struct OrbitalSeen {
+            bool flying = false, enemy_ship = false;
+        };
+        std::map<uint32_t, OrbitalSeen> orbital_seen;
+        std::set<uint32_t> orbital_vehicles;
+        std::vector<bool> orbital_standing;
+        const auto ship_of = [&](core::Vec3 at) {
+            for (const core::CapitalShip& ship : field.capital_ships) {
+                if (ship.contains(at)) return ship.team;
+            }
+            return -1;
+        };
+        const auto orbital_flyer = [&](int cls) {
+            return cls >= 0 && size_t(cls) < field.vehicles.size() &&
+                   field.vehicles[size_t(cls)].kind == core::VehicleKind::flyer;
+        };
+        if (shared.orbital_trace && field.mode == core::GameMode::orbital_assault) {
+            auto earlier = server.on_match_kill;
+            server.on_match_kill = [&, earlier](const core::GameServer::MatchKill& k) {
+                if (earlier) earlier(k);
+                if (k.victim_team >= 0 && k.victim_team < 2) {
+                    OrbitalTally& v = orbital[size_t(k.victim_team)];
+                    if (k.attacker == 0 || k.attacker == k.victim) {
+                        ++v.unblamed;
+                        v.unblamed_aboard += ship_of(k.victim_at) >= 0;
+                    }
+                    // (Flying at the last sample: a pilot shot down is out of
+                    // the wreck before the kill, so its vehicle isn't on it.)
+                    if (const auto seen = orbital_seen.find(k.victim); seen != orbital_seen.end() && seen->second.flying) {
+                        ++v.pilot_deaths;
+                    }
+                }
+                if (k.attacker != 0 && k.attacker != k.victim && k.attacker_team >= 0 && k.attacker_team < 2) {
+                    if (const auto who = server.describe(k.attacker); who && orbital_flyer(who->state.vehicle)) {
+                        OrbitalTally& a = orbital[size_t(k.attacker_team)];
+                        ++a.flyer_kills;
+                        if (const auto seen = orbital_seen.find(k.victim); seen != orbital_seen.end() && seen->second.flying) {
+                            ++a.flyer_kills_of_flyers;
+                        }
+                    }
+                }
+            };
+        }
+        const auto trace_orbital = [&] {
+            const core::Conquest* match = server.match();
+            if (match == nullptr || match->state().phase != core::Phase::live) return;
+            const core::MatchState& state = match->state();
+            ++orbital_samples;
+            orbital_standing.resize(state.destructibles.size(), true);
+            for (const core::SpaceSystem& sys : field.space_systems) {
+                if (sys.destructible < 0 || size_t(sys.destructible) >= state.destructibles.size() ||
+                    sys.owner_team < 0 || sys.owner_team > 1) {
+                    continue;
+                }
+                const bool up = state.destructibles[size_t(sys.destructible)] > 0;
+                if (!up && orbital_standing[size_t(sys.destructible)]) {
+                    std::string name = sys.label.empty() ? sys.kind : sys.label;
+                    std::replace(name.begin(), name.end(), ' ', '_');
+                    orbital[size_t(sys.owner_team)].fell += std::format(" {}@{:.0f}", name, now);
+                }
+                orbital_standing[size_t(sys.destructible)] = up;
+            }
+            for (const core::net::VehicleState& v : server.vehicles()) {
+                if (!v.alive || v.owner == 0 || !orbital_flyer(int(v.vehicle)) || v.team > 1) continue;
+                if (orbital_vehicles.insert(v.id).second) {
+                    OrbitalTally& t = orbital[size_t(v.team)];
+                    (ship_of(v.position) >= 0 ? t.summoned_hangar : t.summoned_ground) += 1;
+                }
+            }
+            for (const uint32_t id : server.entities()) {
+                const auto who = server.describe(id);
+                if (!who || (who->team != 0 && who->team != 1)) continue;
+                OrbitalTally& t = orbital[size_t(who->team)];
+                OrbitalSeen& seen = orbital_seen[id];
+                const bool alive = server.alive(id);
+                const bool flying = alive && orbital_flyer(who->state.vehicle);
+                const int ship = alive ? ship_of(who->state.position) : -1;
+                const bool enemy_ship = alive && !flying && ship >= 0 && ship != who->team;
+                if (!alive) t.dead += 1;
+                else if (flying) {
+                    t.flying += 1;
+                    t.flying_aboard += ship >= 0;
+                } else if (ship == who->team) t.own_ship += 1;
+                else if (enemy_ship) t.enemy_ship += 1;
+                else t.ground += 1;
+                if (enemy_ship && seen.flying) ++t.boardings;
+                if (alive && seen.flying && !flying && !enemy_ship) (ship == who->team ? t.left_own_ship : t.left_ground) += 1;
+                seen = {flying, enemy_ship};
+            }
+        };
+
         for (int ticks = 0; !result && now < shared.max_seconds; ++ticks) {
             server.update(now);
             if (shared.detail && ticks % 4 == 0) trace_detail(ticks);
@@ -769,6 +878,9 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             if (shared.space_trace && field.is_space() && ticks % 120 == 0) {
                 trace_clock = now;
                 trace_space();
+            }
+            if (shared.orbital_trace && field.mode == core::GameMode::orbital_assault && ticks % 120 == 0) {
+                trace_orbital();
             }
             bots.update(now);
             now += step;
@@ -799,6 +911,21 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                 taken, captured, lost, nearest_free, nearest_free_up, runs, where, dropped_alive, lost_in_harm,
                 lost_seconds / std::max(lost, 1), double(lost_foes) / std::max(lost, 1),
                 double(lost_friends) / std::max(lost, 1));
+        }
+        if (shared.orbital_trace && orbital_samples > 0) {
+            const double n = orbital_samples;
+            for (int team = 0; team < 2; ++team) {
+                const OrbitalTally& t = orbital[size_t(team)];
+                out.orbital_trace += std::format(
+                    "{}{}: flying {:.1f} ({:.1f} aboard a ship's box), on foot aboard its ship {:.1f}, aboard the "
+                    "enemy's {:.1f}, on the ground {:.1f}, dead {:.1f}; kills from flyers {} ({} of flyers); pilots "
+                    "lost {}; unblamed deaths {} ({} aboard); boardings {}; pilots out on the ground {}, in its own "
+                    "ship {}; summoned {} in its hangar, {} on the ground; its systems fell:{}",
+                    team == 0 ? "" : " | ", field.teams[size_t(team)].name, t.flying / n, t.flying_aboard / n,
+                    t.own_ship / n, t.enemy_ship / n, t.ground / n, t.dead / n, t.flyer_kills,
+                    t.flyer_kills_of_flyers, t.pilot_deaths, t.unblamed, t.unblamed_aboard, t.boardings, t.left_ground,
+                    t.left_own_ship, t.summoned_hangar, t.summoned_ground, t.fell.empty() ? std::string(" none") : t.fell);
+            }
         }
         if (shared.space_trace && space_samples > 0) {
             const double n = space_samples;
@@ -965,7 +1092,7 @@ int run_command(int argc, char** argv) {
     std::vector<std::string> only;
     uint64_t seed = uint64_t(std::time(nullptr));
     double max_minutes = 60, max_wall_minutes = 30;
-    bool flag_trace = false, space_trace = false, detail = false;
+    bool flag_trace = false, space_trace = false, orbital_trace = false, detail = false;
     std::vector<std::string> battlefield_files;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -983,6 +1110,7 @@ int run_command(int argc, char** argv) {
         else if (arg == "--max-wall-minutes" && has) max_wall_minutes = std::atof(argv[++i]);
         else if (arg == "--flag-trace") flag_trace = true;
         else if (arg == "--space-trace") space_trace = true;
+        else if (arg == "--orbital-trace") orbital_trace = true;
         else if (arg == "--detail") detail = true;
         else if (arg == "--battlefield" && has) battlefield_files.push_back(argv[++i]);
         else if (arg == "--only" && has) only.push_back(argv[++i]);
@@ -1032,6 +1160,7 @@ int run_command(int argc, char** argv) {
         shared.max_wall_seconds = max_wall_minutes * 60;
         shared.flag_trace = flag_trace;
         shared.space_trace = space_trace;
+        shared.orbital_trace = orbital_trace;
         shared.detail = detail;
         // --battlefield: these files instead of the hub's (a variant of one
         // battlefield, say); the hub still gives the roster and team size.
@@ -1136,7 +1265,8 @@ int run_command(int argc, char** argv) {
                                          n, jobs.size(), o.map, o.era, o.mode, what, o.sim_seconds, o.wall_seconds,
                                          elapsed / 60)
                           << (o.flag_trace.empty() ? "" : "    " + o.flag_trace + "\n")
-                          << (o.space_trace.empty() ? "" : "    " + o.space_trace + "\n") << std::flush;
+                          << (o.space_trace.empty() ? "" : "    " + o.space_trace + "\n")
+                          << (o.orbital_trace.empty() ? "" : "    " + o.orbital_trace + "\n") << std::flush;
             }
         };
         std::vector<std::thread> pool;

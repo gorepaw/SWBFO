@@ -418,7 +418,10 @@ void GameServer::update_vehicles(double dt) {
 void GameServer::use_vehicle(Client& client) {
     const auto classes = vehicle_classes();
     if (client.state.vehicle >= 0) {
-        if (conquest_ && conquest_->battlefield().is_space() &&
+        // (Aboard a capital ship: anywhere in space, and round one in
+        // Orbital Assault, where out of a flyer elsewhere set one down on
+        // its hull.)
+        if (conquest_ && conquest_->battlefield().aboard(client.state.position) &&
             size_t(client.state.vehicle) < classes.size() &&
             classes[size_t(client.state.vehicle)].kind == VehicleKind::flyer && client.state.seat == 0 &&
             !client.state.grounded) {

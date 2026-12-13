@@ -18,6 +18,24 @@ class BotSeats;
 class NavGrid;
 class RoutePlanner;
 class World;
+struct VehicleClass;
+
+// Orbital Assault (docs/ORBITAL_ASSAULT.md, Part 6). Out of a capital
+// ship's hangar from `from` for a flyer of `cls`: of directions all round
+// (level, a little up and down), the one its hull clears (rays at its middle
+// and out at its sides, top and bottom, to past the ship's box) nearest `out`;
+// else `out`.
+Vec3 hangar_launch(const World& world, const CapitalShip& ship, Vec3 from, Vec3 out, const VehicleClass& cls);
+// Boarding: where to stand to fire on a destructible inside a capital ship
+// (its middle is often out of sight: a shield generator under a floor), the
+// nearest to `from` of the floors round it from which a shot at its middle
+// meets it, and with `nav`, that a walk from `from` reaches; or none.
+std::optional<Vec3> firing_spot(const World& world, const NavGrid* nav, const Battlefield& field, int destructible,
+                                Vec3 from);
+// Each destructible's firing spot for boarders landed on its ship's deck (a
+// system inside a capital ship; none for the rest): worked out once for a
+// battle, on a grid that routes itself (a battle's bots' grid builds apart).
+std::vector<std::optional<Vec3>> boarding_spots(const World& world, const NavGrid& nav, const Battlefield& field);
 
 struct BotSkill {
     double aim_error = 1.2;    // degrees: locked to Hard difficulty
@@ -131,6 +149,11 @@ public:
     // stands, with none) until the answer comes. None: worked out as it
     // thinks, on its grid, however long that takes.
     void set_route_planner(std::shared_ptr<RoutePlanner> planner);
+    // Orbital Assault: where to fire on each system inside a capital ship
+    // from (boarding_spots), shared between bots.
+    void set_boarding_spots(std::shared_ptr<const std::vector<std::optional<Vec3>>> spots) {
+        boarding_spots_ = std::move(spots);
+    }
     // Its route forgotten (a new life; leaving), and the one asked for not wanted.
     void drop_route();
     // The route it's following (corners on the ground), and the next corner.
@@ -168,6 +191,13 @@ private:
     // In space, nothing to board: the nearest free summon pad of its side to
     // walk to, and there its flat ship summoned (docs/SHIPS.md); where to go.
     std::optional<Vec3> seek_pad(GameClient& client, double now);
+    // Orbital Assault, flying a flyer: out of its own hangar, into the
+    // enemy's to board it, or at its systems; sets the client's controls.
+    // False: none of those, it fights the battle below (ride's ground flyer).
+    bool orbital_flight(GameClient& client, const World& world, double now);
+    // Orbital Assault, on foot aboard the enemy's capital ship: the system
+    // there to destroy (its destructible), or -1.
+    int boarding_target(const GameClient& client) const;
     // Where to head now on the way to `destination`: the next corner of its
     // route (planned again when the destination moves, when it's stuck, and
     // now and then), or the destination itself without a grid. Sets pace_.
@@ -226,6 +256,7 @@ private:
     double replan_at_ = 0;     // plans again then (sooner if the destination moves)
     double earliest_plan_ = 0;  // but not before then
     std::shared_ptr<RoutePlanner> planner_;  // works its routes out apart, if set
+    std::shared_ptr<const std::vector<std::optional<Vec3>>> boarding_spots_;
     uint64_t route_asked_ = 0;  // the route it's waiting for (RoutePlanner's ticket), or 0
     Vec3 route_from_;           // ... asked for from here
     Vec3 route_goal_;           // ... to here
@@ -248,6 +279,13 @@ private:
     double break_off_until_ = 0;  // flying over a battle: away from its last strafing run until then
     double avoid_until_ = 0;      // flying over a battle: round what's in its way until then, on
     float avoid_yaw_ = 0, avoid_pitch_ = 0;  // this heading
+    // Orbital Assault (docs/ORBITAL_ASSAULT.md, Part 6), picked each life: a
+    // pilot (about a quarter of a side's bots), and what it flies for.
+    bool pilot_ = false;
+    int mission_ = 0;  // 0: the battle below; 1: boarding the enemy's capital ship; 2: its systems, from outside
+    int board_system_ = -1;  // aboard the enemy's: the system it's after (its destructible), or -1
+    Vec3 board_spot_;        // ... and where it fires from (its center, if it found nowhere)
+    Vec3 launch_dir_;        // out of its own hangar: a way clear of the hull (zero: not chosen)
 };
 
 // Bots connected to a server like players, each with its own UDP socket,

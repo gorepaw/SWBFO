@@ -52,6 +52,185 @@ double wrap_angle(double a) {
     return a - std::numbers::pi;
 }
 
+// Orbital Assault (docs/ORBITAL_ASSAULT.md): the share of a side's bots that
+// fly (proposal), and what a pilot flies for, each life: boarding the enemy's
+// capital ship (its shield generator and consoles are inside), its systems
+// from outside once its shields are down, or the battle below.
+constexpr double orbital_air_share = 0.25;
+constexpr double orbital_boarders = 0.4, orbital_strikers = 0.3;  // of pilots; the rest fight below
+
+// Orbital Assault: whether the battlefield has capital ships over the ground.
+bool orbital(const Battlefield& field) {
+    return field.has_fleet() && !field.is_space() && !field.capital_ships.empty();
+}
+
+// Orbital Assault: team `team`'s capital ship, or none.
+const CapitalShip* capital_ship(const Battlefield& field, int team) {
+    for (const CapitalShip& ship : field.capital_ships) {
+        if (ship.team == team) return &ship;
+    }
+    return nullptr;
+}
+
+// Orbital Assault: whose capital ship `point` is aboard (its box), or -1.
+int ship_at(const Battlefield& field, Vec3 point) {
+    for (const CapitalShip& ship : field.capital_ships) {
+        if (ship.contains(point)) return ship.team;
+    }
+    return -1;
+}
+
+// Orbital Assault: the battle's middle, the ground posts' (the hangars aren't).
+Vec3 battle_middle(const Battlefield& field) {
+    Vec3 sum;
+    int n = 0;
+    for (const CommandPost& post : field.posts) {
+        if (post.aboard) continue;
+        sum = sum + post.position;
+        ++n;
+    }
+    return n > 0 ? sum * (1.0 / n) : field.center();
+}
+
+// Orbital Assault: the way out of a capital ship's hangar, flat: toward the
+// battle (each ship is turned so its hangar opens that way; modes_test flies
+// that way out of each).
+Vec3 hangar_out(const CapitalShip& ship, Vec3 middle) {
+    Vec3 out = middle - ship.at;
+    out.y = 0;
+    const double length = std::hypot(out.x, out.z);
+    return length > 1e-6 ? out * (1.0 / length) : Vec3{0, 0, 1};
+}
+
+// Where a flyer may go: in the pilots' bounds, and 20 m and more inside the
+// terrain's edge (at the edge World::clamp stops it dead, and the stop hurts;
+// Yavin 4's soldiers' boundary runs past it).
+bool flyable(const Battlefield& field, const World& world, Vec3 p) {
+    const Vec3 in = world.clamp(p + Vec3{20, 0, 20}), in2 = world.clamp(p - Vec3{20, 0, 20});
+    return field.contains_flying(p) && std::abs(in.x - p.x - 20) < 1e-6 && std::abs(in.z - p.z - 20) < 1e-6 &&
+           std::abs(in2.x - p.x + 20) < 1e-6 && std::abs(in2.z - p.z + 20) < 1e-6;
+}
+
+} // namespace
+
+// Out of a capital ship's hangar (bot.h).
+Vec3 hangar_launch(const World& world, const CapitalShip& ship, Vec3 from, Vec3 out, const VehicleClass& cls) {
+    const double radius = cls.radius() + 1.0;
+    const double height = std::max(1.0, cls.height());
+    const Vec3 middle = from + Vec3{0, height * 0.5 + 0.5, 0};
+    Vec3 best = out;
+    double best_score = -1e9;
+    for (const double pitch : {0.0, 0.12, -0.12, 0.25, -0.25}) {
+        for (int k = 0; k < 32; ++k) {
+            const double yaw = k * 2 * std::numbers::pi / 32;
+            const Vec3 d{-std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)};
+            double reach = 0;  // to the ship's box' edge, and 20 m on
+            while (reach < 600 && ship.contains(middle + d * reach)) reach += 10;
+            reach += 20;
+            const Vec3 side{-d.z, 0, d.x};
+            const double side_length = std::hypot(side.x, side.z);
+            const Vec3 across = side_length > 1e-6 ? side * (radius / side_length) : Vec3{radius, 0, 0};
+            bool clear = true;
+            for (const Vec3 offset : {Vec3{}, across, across * -1.0, Vec3{0, height * 0.5 + 0.5, 0},
+                                      Vec3{0, -height * 0.5, 0}}) {
+                const Vec3 a = middle + offset;
+                if (world.raycast_hit(a, a + d * reach, blocks_vehicles)) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (!clear) continue;
+            const double score = d.x * out.x + d.z * out.z - std::abs(pitch) * 0.5;
+            if (score > best_score) {
+                best_score = score;
+                best = d;
+            }
+        }
+    }
+    return best;
+}
+
+namespace {
+
+// Whether a destructible is behind a standing shield (its controller alive
+// and the pool up: a capital ship's 200000 or more don't come down to fire).
+bool behind_shield(const Battlefield& field, const MatchState& match, int destructible) {
+    for (size_t i = 0; i < field.shield_links.size(); ++i) {
+        const ShieldLink& s = field.shield_links[i];
+        if (s.controller >= 0 && size_t(s.controller) < match.destructibles.size() &&
+            match.destructibles[size_t(s.controller)] > 0 && (i >= match.shields.size() || match.shields[i] > 0) &&
+            std::find(s.targets.begin(), s.targets.end(), destructible) != s.targets.end()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether a capital ship's system is inside it (no shield covers it: its
+// shield generator, consoles and turret mainframe), reached only by boarding.
+bool inside_system(const Battlefield& field, const SpaceSystem& sys) {
+    return std::none_of(field.shield_links.begin(), field.shield_links.end(), [&](const ShieldLink& s) {
+        return std::find(s.targets.begin(), s.targets.end(), sys.destructible) != s.targets.end();
+    });
+}
+
+} // namespace
+
+// Boarding: where to fire on a destructible inside a capital ship from (bot.h).
+std::optional<Vec3> firing_spot(const World& world, const NavGrid* nav, const Battlefield& field, int destructible,
+                                Vec3 from) {
+    const Vec3 c = field.destructibles[size_t(destructible)].center;
+    const int ship = ship_at(field, c);
+    std::vector<std::pair<double, Vec3>> seen;  // (how far from `from`, the feet)
+    for (double r = 2; r <= 16; r += 1.5) {
+        for (int k = 0; k < 16; ++k) {
+            const double angle = k * std::numbers::pi / 8;
+            const double x = c.x + r * std::cos(angle), z = c.z + r * std::sin(angle);
+            for (const double up : {-6.0, -3.0, 0.0, 3.0, 6.0}) {
+                const double floor = world.support_at(x, z, c.y + up, 0.5).height;
+                if (floor < c.y + up - 3.5) continue;
+                const Vec3 feet{x, floor, z};
+                if (ship_at(field, feet) != ship || field.deadly(feet)) continue;
+                const auto hit = world.raycast_hit(feet + Vec3{0, eye_height, 0}, c);
+                if (!hit || hit->destructible != destructible) continue;
+                seen.emplace_back((feet - from).length(), feet);
+            }
+        }
+    }
+    std::sort(seen.begin(), seen.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    if (!nav) return seen.empty() ? std::nullopt : std::optional<Vec3>(seen.front().second);
+    // The nearest a walk from `from` gets to (a shield generator's nearest
+    // can be down in its pit, under the walkway round it, with no way down).
+    int tries = 0;
+    for (const auto& [distance, feet] : seen) {
+        if (!nav->walkable(feet)) continue;
+        if (++tries > 64) break;
+        const std::vector<Vec3> path = nav->find_path(from, feet);
+        if (!path.empty() && (path.back() - feet).length() < 1.5) return feet;
+    }
+    return std::nullopt;
+}
+
+std::vector<std::optional<Vec3>> boarding_spots(const World& world, const NavGrid& nav, const Battlefield& field) {
+    std::vector<std::optional<Vec3>> spots(field.destructibles.size());
+    for (const SpaceSystem& sys : field.space_systems) {
+        if (sys.destructible < 0 || size_t(sys.destructible) >= spots.size() || !inside_system(field, sys)) continue;
+        const CapitalShip* ship = capital_ship(field, sys.owner_team);
+        if (ship == nullptr) continue;
+        const Vec3 deck{ship->at.x, world.support_at(ship->at.x, ship->at.z, ship->at.y, 0.5).height, ship->at.z};
+        spots[size_t(sys.destructible)] = firing_spot(world, &nav, field, sys.destructible, deck);
+    }
+    return spots;
+}
+
+namespace {
+
+// Whether a system stands (and is one of the battlefield's).
+bool system_standing(const Battlefield& field, const MatchState& match, const SpaceSystem& sys) {
+    return sys.destructible >= 0 && size_t(sys.destructible) < field.destructibles.size() &&
+           size_t(sys.destructible) < match.destructibles.size() && match.destructibles[size_t(sys.destructible)] > 0;
+}
+
 // Whether going along `move` from `feet` takes it over a deadly edge, up to
 // `reach` on (what a soldier slides on stopping, a meter and a half and more
 // at a run; less where its route turns, at a catwalk's corner; more for a
@@ -241,11 +420,45 @@ void Bot::choose_spawn(GameClient& client) {
         }
         return;
     }
+    // Orbital Assault (docs/ORBITAL_ASSAULT.md, Part 6): about a quarter of
+    // a side's bots fly, from its capital ship's hangar while it has one, else
+    // from a post beside a landing pad it holds (none: on foot). The rest
+    // fight on the ground, never from a hangar (a soldier there walked off
+    // its edge for the posts below).
+    const bool in_orbit = orbital(field);
+    pilot_ = false;
+    if (in_orbit) {
+        pilot_ = random() < orbital_air_share;
+        const double pick = random();
+        mission_ = pick < orbital_boarders ? 1 : pick < orbital_boarders + orbital_strikers ? 2 : 0;
+        if (pilot_) {
+            std::vector<int> posts;
+            for (size_t i = 0; i < match.posts.size() && i < field.posts.size(); ++i) {
+                if (field.posts[i].aboard && match.posts[i].owner == team) posts.push_back(int(i));
+            }
+            if (posts.empty()) {
+                for (const GroundPad& pad : field.ground_pads) {
+                    if (pad.post >= 0 && size_t(pad.post) < match.posts.size() &&
+                        match.posts[size_t(pad.post)].owner == team) {
+                        posts.push_back(pad.post);
+                    }
+                }
+            }
+            if (!posts.empty()) {
+                const int post = posts[size_t(random() * double(posts.size())) % posts.size()];
+                client.request_spawn(int(loadout), post);
+                requested_ = true;
+                spawn_post_ = post;
+                return;
+            }
+            pilot_ = false;
+        }
+    }
     // The owned post closest to one we don't hold; now and then any owned post.
     int best = -1;
     double best_distance = std::numeric_limits<double>::max();
     for (size_t i = 0; i < match.posts.size(); ++i) {
-        if (match.posts[i].owner != team) {
+        if (match.posts[i].owner != team || (in_orbit && field.posts[i].aboard)) {
             continue;
         }
         double distance = random() < 0.25 ? 0 : std::numeric_limits<double>::max() / 2;
@@ -291,6 +504,10 @@ void Bot::choose_objective(const GameClient& client, double now) {
     }
     if (best < 0) {
         best = int(random() * double(match.posts.size())) % int(match.posts.size());
+        // (Orbital Assault: a post on the ground, not up in a hangar.)
+        for (size_t tries = 0; tries < match.posts.size() && field.posts[size_t(best)].aboard; ++tries) {
+            best = (best + 1) % int(match.posts.size());
+        }
     }
     // In the post it's after already, now and then somewhere else in it: one
     // spot held for good, a post's defenders and attackers can stand either
@@ -903,6 +1120,8 @@ void Bot::update(GameClient& client, const World& world, double now) {
         }
         objective_ = -1;
         powerup_ = -1;
+        board_system_ = -1;
+        launch_dir_ = {};
         cover_.reset();
         retreat_until_ = 0;
         pickup_ = 0;
@@ -946,6 +1165,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
 
     // Where to go.
     std::optional<Vec3> destination;
+    int aboard_ship = -1;  // Orbital Assault: whose capital ship it's aboard on foot, or -1
     if (in_match) {
         if (objective_ < 0 || now >= next_objective_) {
             choose_objective(client, now);
@@ -981,6 +1201,36 @@ void Bot::update(GameClient& client, const World& world, double now) {
         }
         if (powerup_ >= 0 || pickup_ != 0) {
             destination = powerup_spot_;
+        }
+        // Orbital Assault: on foot aboard a capital ship. The enemy's,
+        // boarded from its hangar: to the systems inside, its shield generator
+        // first (once in sight it's fired on as anything its side wants
+        // destroyed: breach_). Its own: a pilot waiting in its hangar for a
+        // ship (seek_pad, below), never off its edge for a post.
+        if (const Battlefield& f = *client.config().battlefield; orbital(f)) {
+            aboard_ship = ship_at(f, me.position);
+            if (aboard_ship >= 0 && aboard_ship != self.team) {
+                powerup_ = -1;
+                pickup_ = 0;
+                const int sys = boarding_target(client);
+                if (sys != board_system_) {
+                    board_system_ = sys;
+                    // (Worked out for the battle, else the nearest it's in sight from.)
+                    std::optional<Vec3> spot;
+                    if (sys >= 0 && boarding_spots_ && size_t(sys) < boarding_spots_->size()) {
+                        spot = (*boarding_spots_)[size_t(sys)];
+                    }
+                    if (sys >= 0 && !spot) spot = firing_spot(world, nullptr, f, sys, me.position);
+                    board_spot_ = sys >= 0 ? spot.value_or(f.destructibles[size_t(sys)].center)
+                                           : capital_ship(f, aboard_ship)->at;
+                }
+                destination = board_spot_;
+            } else if (aboard_ship == self.team) {
+                powerup_ = -1;
+                pickup_ = 0;
+                pilot_ = true;
+                destination = capital_ship(f, self.team)->at;
+            }
         }
     }
 
@@ -1052,11 +1302,22 @@ void Bot::update(GameClient& client, const World& world, double now) {
     // In space, a ship before a fight: from its hangar a soldier sees enemy
     // fighters going by and stood shooting at them with its rifle (Felucia:
     // 18 of 32 stood in the hangar by empty fighters).
-    const bool space = in_match && client.config().battlefield->is_space();
-    if (in_match && (target == nullptr || space) && powerup_ < 0 && pickup_ == 0 && !chasing_flag_) {
-        choose_vehicle(client, now);
-        if (space && vehicle_ == 0) {
-            if (const auto pad = seek_pad(client, now)) destination = *pad;
+    // (Orbital Assault: so in its own capital ship's hangar. A pilot on the
+    // ground goes for a landing pad its side holds, not a vehicle; none, it
+    // fights on foot. Boarding the enemy's, it's after its systems.)
+    const bool space = in_match && (client.config().battlefield->is_space() || aboard_ship == int(self.team));
+    const bool pad_pilot = in_match && pilot_ && aboard_ship < 0 && orbital(*client.config().battlefield);
+    if (in_match && aboard_ship >= 0 && !space) {
+        vehicle_ = 0;
+    } else if (in_match && (target == nullptr || space || pad_pilot) && powerup_ < 0 && pickup_ == 0 &&
+               !chasing_flag_) {
+        if (!pad_pilot) choose_vehicle(client, now);
+        if ((space || pad_pilot) && vehicle_ == 0) {
+            if (const auto pad = seek_pad(client, now)) {
+                destination = *pad;
+            } else if (pad_pilot) {
+                pilot_ = false;
+            }
         }
         for (const net::VehicleState& v : client.vehicles()) {
             if (v.id != vehicle_) continue;
@@ -1113,7 +1374,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
                    retreat_until_ <= now) {
             retreat_until_ = now + 5 + random() * 3;
         }
-        if (!cover_ && powerup_ < 0 && now < retreat_until_) {
+        if (!cover_ && powerup_ < 0 && now < retreat_until_ && aboard_ship < 0) {
             // The nearest post its team holds that's further from the enemy.
             const Vec3 threat = target != nullptr ? target->state.position : me.position;
             const auto& posts = client.config().battlefield->posts;
@@ -1141,7 +1402,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         // Over or under a post (on the hillside over Polis Massa's CP3, in
         // its cave) isn't there yet.
         double off_height = 0;
-        if (in_match && powerup_ < 0 && pickup_ == 0 && !cover_ && !chasing_flag_) {
+        if (in_match && powerup_ < 0 && pickup_ == 0 && !cover_ && !chasing_flag_ && aboard_ship < 0 && !pad_pilot) {
             const CommandPost& post = client.config().battlefield->posts[size_t(objective_)];
             off_height = std::max({0.0, post.low - 0.5 - me.position.y, me.position.y - post.high});
         }
@@ -1334,8 +1595,10 @@ void Bot::choose_vehicle(const GameClient& client, double now) {
     // every pilot walks to its hangar, from wherever on its ship it spawned
     // (Felucia's Separatists spawn decks away from theirs: 13 of 32 wandered
     // the corridors while fighters stood empty), up or down a deck or two.
-    const double look_reach = field.is_space() ? 250 : 40;
-    const double look_rise = field.is_space() ? 40 : 12;
+    // (Aboard a capital ship in Orbital Assault, as in space.)
+    const bool on_ship = field.aboard(client.predicted().position);
+    const double look_reach = on_ship ? 250 : 40;
+    const double look_rise = on_ship ? 40 : 12;
     const int team = client.self().team;
     if (team == natives_team) {
         return;  // Ewoks don't ride speeder bikes
@@ -1349,14 +1612,16 @@ void Bot::choose_vehicle(const GameClient& client, double now) {
                            std::any_of(cls.seats.begin(), cls.seats.end(), [](const VehicleSeat& s) {
                                return weapon_in_slot(s.loadout, 0) != nullptr;
                            });
-        if (cls.kind == VehicleKind::turret && (!armed || field.is_space())) return false;
+        if (cls.kind == VehicleKind::turret && (!armed || field.aboard(v.position))) return false;
         const bool aboard = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(),
                                                          [](uint32_t g) { return g != 0; });
         if (aboard && !field.allied(v.team, team)) return false;
         // In space a bot summons its own (seek_pad): the hangars' loaners are
         // the players' (docs/SHIPS.md), and a summoned ship is its owner's
         // to fly; an ally's transport's gunner seats are free to take.
-        if (cls.kind == VehicleKind::flyer && field.is_space()) {
+        // (So aboard a capital ship in Orbital Assault, and any summoned
+        // ship: one on a ground pad is its owner's too.)
+        if (cls.kind == VehicleKind::flyer && (field.aboard(v.position) || v.owner != 0)) {
             if (v.owner == 0 || !field.allied(v.team, team)) return false;
             return std::find(v.gunners.begin(), v.gunners.end(), 0u) != v.gunners.end();
         }
@@ -1407,7 +1672,7 @@ void Bot::choose_vehicle(const GameClient& client, double now) {
         if (std::abs(v.position.y - client.predicted().position.y) > look_rise) continue;
         if (std::find(reserved.begin(), reserved.end(), v.id) != reserved.end()) continue;
         const double d = horizontal_distance(v.position, client.predicted().position);
-        const bool pad_flyer = !field.is_space() && v.vehicle < classes.size() &&
+        const bool pad_flyer = !field.aboard(v.position) && v.vehicle < classes.size() &&
                                classes[v.vehicle].kind == VehicleKind::flyer;
         if (free_seat(v) && d < best && d < (pad_flyer ? 75.0 : look_reach)) {
             best = d;
@@ -1432,7 +1697,12 @@ std::optional<Vec3> Bot::seek_pad(GameClient& client, double now) {
     if (!stock) return std::nullopt;
     const VehicleClass& mine = classes[size_t(*stock)];
     const auto taken = [&](const ShipPad& pad) {
-        if (!ship_fits_pad(mine, pad)) return true;
+        // Another side's (a ground pad, Orbital Assault's: its post's holder's).
+        const int owner = pad.post < 0 ? pad.team
+                          : client.match() && size_t(pad.post) < client.match()->posts.size()
+                              ? int(client.match()->posts[size_t(pad.post)].owner)
+                              : -1;
+        if (owner != team || !ship_fits_pad(mine, pad)) return true;
         return std::any_of(client.vehicles().begin(), client.vehicles().end(), [&](const net::VehicleState& v) {
             return v.alive && v.vehicle < classes.size() && pad_blocked(pad, classes[v.vehicle], v.position);
         });
@@ -1446,14 +1716,20 @@ std::optional<Vec3> Bot::seek_pad(GameClient& client, double now) {
         double best = 250;
         for (size_t i = 0; i < plan->pads.size(); ++i) {
             const ShipPad& pad = plan->pads[i];
-            if (pad.team != team || std::abs(pad.position.y - me.position.y) > 40 || taken(pad)) continue;
+            if (std::abs(pad.position.y - me.position.y) > 40 || taken(pad)) continue;
             const double d = horizontal_distance(pad.position, me.position);
             if (d < best) {
                 best = d;
                 pad_ = int(i);
             }
         }
-        if (pad_ < 0) return std::nullopt;
+        if (pad_ < 0) {
+            // None its role's ship fits free (a transport's large pads are
+            // few, and one stood waiting forever): another role next time.
+            // (ship_roles' last is the transport.)
+            ship_role_ = int(random() * double(ship_roles.size() - 1)) % int(ship_roles.size() - 1);
+            return std::nullopt;
+        }
         pad_until_ = now + 8 + best / 3;  // walking there, and a little more
     }
     const ShipPad& pad = plan->pads[size_t(pad_)];
@@ -1548,6 +1824,8 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         }
         undriven_since_ = target != nullptr ? -1 : (undriven_since_ < 0 ? now : undriven_since_);
         leave = undriven_since_ >= 0 && now - undriven_since_ > 20;
+    } else if (cls.kind == VehicleKind::flyer && orbital(field) && orbital_flight(client, world, now)) {
+        return;  // (Orbital Assault: out of its hangar, boarding, or at the enemy's systems; controls set)
     } else if (cls.kind == VehicleKind::flyer && !field.is_space()) {
         // Over a ground battle (Geonosis' gunships and starfighters): up off
         // its pad, then well above the ground to the fight, diving on an
@@ -1645,7 +1923,9 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             }
             // The battlefield's edge ahead: back toward its middle.
             const double speed = std::max(me.velocity.length(), cls.min_speed);
-            if (!field.contains(me.position + flat_fwd * std::max(150.0, speed * 4)) || !field.contains(me.position)) {
+            // (Orbital Assault's flyers have the sky round the battlefield too, inside the terrain: flyable.)
+            if (!flyable(field, world, me.position + flat_fwd * std::max(150.0, speed * 4)) ||
+                !flyable(field, world, me.position)) {
                 goal = field.center();
                 goal.y = ground(goal.x, goal.z) + cruise;
                 diving = false;
@@ -1965,6 +2245,203 @@ void Bot::ride(GameClient& client, const World& world, double now) {
     client.set_input(controls);
 }
 
+bool Bot::orbital_flight(GameClient& client, const World& world, double now) {
+    const Battlefield& field = *client.config().battlefield;
+    const MatchState& match = *client.match();
+    const MoveState& me = client.predicted();
+    const auto classes = client.vehicle_classes();
+    const int team = client.self().team;
+    if (me.vehicle < 0 || size_t(me.vehicle) >= classes.size() || team < 0 || team > 1) return false;
+    const VehicleClass& cls = classes[size_t(me.vehicle)];
+    const Vec3 middle = battle_middle(field);
+    const CapitalShip* own = capital_ship(field, team);
+    const CapitalShip* enemy = capital_ship(field, 1 - team);
+    GameClient::Controls controls;
+    controls.yaw = me.yaw;
+
+    // Out of its own hangar: lifted off its pad, then out of the hangar's
+    // mouth by a way its hull clears, at full throttle. (Not simply toward the
+    // battle: a Mon Calamari cruiser's mouth is narrower than its bay, and
+    // fighters from its side pads flew into its lip.)
+    if (own != nullptr && own->contains(me.position) && (me.grounded || field.in_landing_region(me.position))) {
+        if (me.grounded || launch_dir_.length() < 0.5) {
+            launch_dir_ = hangar_launch(world, *own, me.position, hangar_out(*own, middle), cls);
+        }
+        controls.forward = 1;
+        controls.jump = me.grounded;
+        controls.yaw = float(yaw_toward(launch_dir_));
+        controls.pitch = float(std::clamp(std::asin(std::clamp(launch_dir_.y, -1.0, 1.0)), -0.35, 0.35));
+        if (me.grounded) controls.pitch = std::max(float(controls.pitch), 0.12f);
+        client.set_input(controls);
+        return true;
+    }
+    launch_dir_ = {};
+    if (enemy == nullptr) return false;
+
+    // What's left of the enemy's ship: inside it, worth boarding for (its
+    // shield generator, its consoles), and outside, the nearest its shields
+    // no longer cover.
+    bool inside_left = false;
+    const SpaceSystem* outside = nullptr;
+    double outside_distance = 1e30;
+    for (const SpaceSystem& sys : field.space_systems) {
+        if (sys.owner_team != 1 - team || !system_standing(field, match, sys)) continue;
+        if (inside_system(field, sys)) {
+            const bool controller = std::any_of(field.shield_links.begin(), field.shield_links.end(),
+                                                [&](const ShieldLink& s) { return s.controller == sys.destructible; });
+            inside_left = inside_left || controller || sys.tickets > 0;
+            continue;
+        }
+        if (behind_shield(field, match, sys.destructible)) continue;
+        const double d = (field.destructibles[size_t(sys.destructible)].center - me.position).length();
+        if (d < outside_distance) {
+            outside_distance = d;
+            outside = &sys;
+        }
+    }
+    const bool boarding = mission_ == 1 && inside_left;
+    const bool striking = !boarding && mission_ != 0 && outside != nullptr;
+    if (!boarding && !striking) return false;
+
+    // An enemy flyer near: fired on as it comes before its nose.
+    const std::vector<GameClient::Remote> remotes = client.remotes();
+    const GameClient::Remote* foe = nullptr;
+    double foe_distance = 300;  // m (ASSUMPTION)
+    for (const GameClient::Remote& other : remotes) {
+        if (field.allied(team, other.team) || !other.alive() || other.state.vehicle < 0 ||
+            size_t(other.state.vehicle) >= classes.size() ||
+            classes[size_t(other.state.vehicle)].kind != VehicleKind::flyer) {
+            continue;
+        }
+        const double d = (other.state.position - me.position).length();
+        if (d < foe_distance) {
+            foe_distance = d;
+            foe = &other;
+        }
+    }
+    const Vec3 eye = me.position;
+    const Vec3 fwd = aim_direction(me.yaw, me.pitch);
+    const auto facing = [&](Vec3 point) {
+        const Vec3 d = point - eye;
+        const double length = d.length();
+        return length > 1e-6 ? (fwd.x * d.x + fwd.y * d.y + fwd.z * d.z) / length : 0.0;
+    };
+    // At `goal`: round what its hull would meet ahead (as in space), and up
+    // over the ground of its next three seconds (it rises from the battle).
+    const double speed = std::max(me.velocity.length(), cls.min_speed);
+    const auto fly_at = [&](Vec3 goal) {
+        Vec3 aim = goal;
+        const Vec3 flat{-std::sin(double(me.yaw)), 0, -std::cos(double(me.yaw))};
+        // The pilots' edge ahead (past a ship's stern on a run at its
+        // engines): back toward the battle, at its height. (At the terrain's
+        // edge a flyer is stopped dead, and the stop hurts.)
+        if (!flyable(field, world, me.position + flat * std::max(150.0, speed * 4)) ||
+            !flyable(field, world, me.position)) {
+            aim = {middle.x, me.position.y, middle.z};
+        }
+        const auto ahead = world.raycast_hit(eye, eye + fwd * 85.0, blocks_vehicles);
+        if (ahead && ahead->t < 0.75) aim = me.position + (ahead->normal + Vec3{0, 0.5, 0}) * 150.0;
+        double need = -1e9;
+        for (const double t : {0.0, 1.0, 2.0, 3.0}) {
+            const Vec3 p = me.position + flat * (speed * t);
+            need = std::max(need, world.ground_at(p.x, p.z, me.position.y + 150, 0).height + 15);
+        }
+        const Vec3 d = aim - eye;
+        controls.yaw = float(yaw_toward(d));
+        double pitch = std::atan2(d.y, std::max(1.0, std::hypot(d.x, d.z)));
+        if (me.position.y < need) pitch = std::max(pitch, 0.5);
+        controls.pitch = float(std::clamp(pitch, -0.9, 0.9));
+        controls.forward = 1;
+        return ahead && ahead->t < 0.75;
+    };
+
+    bool dodging = false;
+    if (boarding) {
+        // Boarding: to a point well out in front of its hangar's mouth, then
+        // straight in, throttled back; in, down onto its deck and out (the
+        // use button, as a player: aboard a capital ship only in a hangar,
+        // GameServer::use_vehicle).
+        // (Over its deck: its landing region reaches out past the hangar's
+        // mouth and under it, and out over the hull there boarders landed
+        // on the outside of the ship, with no way in.)
+        const double deck = world.support_at(enemy->at.x, enemy->at.z, enemy->at.y, 0.5).height;
+        const double below = world.ground_at(me.position.x, me.position.z, me.position.y, 0.5).height;
+        // (And well inside: a shelf at the deck's height out at the
+        // Mon Calamari cruiser's mouth, 46 m from its middle, leads nowhere.)
+        if (enemy->contains(me.position) && field.in_landing_region(me.position) && std::abs(below - deck) < 2.0 &&
+            horizontal_distance(me.position, enemy->at) < 25.0) {
+            controls.forward = -1;
+            controls.pitch = -0.3f;
+            controls.yaw = float(yaw_toward(enemy->at - me.position));
+            if (now >= next_use_) {
+                use_until_ = now + 0.1;
+                next_use_ = now + 0.5;
+            }
+            controls.use = now < use_until_;
+            client.set_input(controls);
+            return true;
+        }
+        const Vec3 out = hangar_out(*enemy, middle);
+        const Vec3 rel = me.position - enemy->at;
+        const double along = rel.x * out.x + rel.z * out.z;
+        const double across = std::hypot(rel.x - out.x * along, rel.z - out.z * along);
+        const bool lined_up = along > 20 && across < 0.2 * along + 6 && std::abs(rel.y) < 0.2 * along + 6;
+        if (lined_up) {
+            const Vec3 d = enemy->at - eye;
+            controls.yaw = float(yaw_toward(d));
+            controls.pitch = float(std::clamp(std::atan2(d.y, std::max(1.0, std::hypot(d.x, d.z))), -0.9, 0.9));
+            controls.forward = along < 250 ? -1 : 1;
+        } else {
+            dodging = fly_at(enemy->at + out * 350.0);
+            controls.sprint = along > 600 && me.energy > 40.0;
+        }
+        controls.fire = foe != nullptr && facing(foe->state.position) > 0.97 && !dodging;
+    } else {
+        // At its systems, as in space: an enemy flyer near first, else the
+        // nearest system, fired on once its nose is on it; torpedoes at it.
+        const Vec3 at = field.destructibles[size_t(outside->destructible)].center;
+        const Vec3 goal = foe != nullptr ? foe->state.position : at;
+        dodging = fly_at(goal);
+        const double distance = (goal - eye).length();
+        controls.fire = !dodging && distance < 550 && facing(goal) > 0.94;
+        controls.sprint = distance > 400 && me.energy > 40.0;
+        if (second_loaded(me, cls.loadout)) {
+            const net::PlayerStatus& status = client.player_status();
+            controls.secondary = foe == nullptr ? controls.fire
+                                                : status.missile_target != 0 && status.missile_lock >= 1.0f;
+        }
+    }
+    client.set_input(controls);
+    return true;
+}
+
+int Bot::boarding_target(const GameClient& client) const {
+    const Battlefield& field = *client.config().battlefield;
+    if (!client.match()) return -1;
+    const MatchState& match = *client.match();
+    const Vec3 at = client.predicted().position;
+    const int ship = ship_at(field, at);
+    if (ship < 0 || ship == int(client.self().team)) return -1;
+    // The nearest standing inside it; its shield generator first (its
+    // shields fall with it: the fighters' way in), the turret mainframe last
+    // (it costs its side nothing).
+    int best = -1;
+    double best_score = 1e30;
+    for (const SpaceSystem& sys : field.space_systems) {
+        if (sys.owner_team != ship || !system_standing(field, match, sys) || !inside_system(field, sys)) continue;
+        const Vec3 c = field.destructibles[size_t(sys.destructible)].center;
+        if (ship_at(field, c) != ship) continue;
+        const bool controller = std::any_of(field.shield_links.begin(), field.shield_links.end(),
+                                            [&](const ShieldLink& s) { return s.controller == sys.destructible; });
+        const double score = (c - at).length() * (controller ? 0.25 : sys.tickets > 0 ? 1.0 : 3.0);
+        if (score < best_score) {
+            best_score = score;
+            best = sys.destructible;
+        }
+    }
+    return best;
+}
+
 int Bot::find_breach(const GameClient& client, const World& world, Vec3 destination, Vec3 eye) const {
     constexpr double short_by = 4;  // m its route ends from where it's going
     constexpr double near_end = 6;  // m from that end the thing in the way is
@@ -2013,10 +2490,16 @@ constexpr double bot_interpolation_delay = 0.1;
 BotPlayers::BotPlayers(std::span<const ClientConfig> custom_bots, const World& world, const ClientConfig& base,
                        LinkFactory open_link, BotSkill skill)
     : world_(world), field_(base.battlefield) {
+    std::shared_ptr<const std::vector<std::optional<Vec3>>> spots;
     if (base.battlefield) {
         navigation_ = std::make_shared<NavGrid>(world, *base.battlefield);
         destructibles_ = base.battlefield->destructibles;
         destroyed_.assign(destructibles_.size(), 0);
+        if (orbital(*base.battlefield)) {
+            // (Now, while its grid still routes itself: plan_routes_apart.)
+            spots = std::make_shared<const std::vector<std::optional<Vec3>>>(
+                boarding_spots(world, *navigation_, *base.battlefield));
+        }
     }
     grids_.push_back(navigation_);
     for (size_t i = 0; i < custom_bots.size(); ++i) {
@@ -2025,6 +2508,7 @@ BotPlayers::BotPlayers(std::span<const ClientConfig> custom_bots, const World& w
         auto link = open_link ? open_link() : std::make_unique<net::UdpLink>();
         players_.push_back(std::make_unique<Player>(std::move(link), world, std::move(config), uint64_t(i + 1)));
         players_.back()->bot.set_navigation(navigation_);
+        players_.back()->bot.set_boarding_spots(spots);
         players_.back()->bot.set_skill(skill);
     }
     // The battlefield's natives, on their own team.

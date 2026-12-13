@@ -14,6 +14,9 @@
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/hub.h"
 #include "swbfo/core/ships.h"
+#include "swbfo/core/bot.h"
+#include "swbfo/core/nav.h"
+#include "swbfo/core/vehicle.h"
 #include "swbfo/core/world.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/persistence.h"
@@ -628,6 +631,16 @@ void test_orbital_assault(const std::filesystem::path& game) {
             CHECK(std::abs(total - orbital_system_tickets) < 1e-6 && scored >= 7);
         }
         CHECK(hangars[0] == 1 && hangars[1] == 1);
+        // The pilots' box inside the terrain, by 10 m and more: at its edge a
+        // flyer is stopped dead (World::clamp), and the stop hurts it.
+        CHECK(field.fly_bounds.has_value());
+        if (field.fly_bounds) {
+            const auto& b = *field.fly_bounds;
+            for (const Vec3 corner : {Vec3{b[0] - 10, 0, b[1] - 10}, Vec3{b[2] + 10, 0, b[3] + 10}}) {
+                const Vec3 kept = world->clamp(corner);
+                CHECK(std::abs(kept.x - corner.x) < 1e-6 && std::abs(kept.z - corner.z) < 1e-6);
+            }
+        }
         // The ground pads: each level and clear, and its post's holder's.
         const HangarPlan plan = plan_hangars(field, *world);
         int ground_pads = 0;
@@ -676,6 +689,74 @@ void test_orbital_assault(const std::filesystem::path& game) {
             CHECK(mine && plan.pads[*mine].post == pad.post && !pad_at(plan, feet, 0, posts));
         }
         CHECK(ground_pads == 4);
+        // The bots' ways (O4). From each hangar's spawn points, walked to a
+        // summon pad of its side (on the hangar's own deck: the nav grid
+        // reaches up into the ships' boxes).
+        const NavGrid nav(*world, field);
+        for (const CommandPost& post : field.posts) {
+            if (!post.aboard) continue;
+            for (const Vec3& from : post.spawn_points) {
+                const Vec3 feet{from.x, world->support_at(from.x, from.z, from.y + 1, 0.5).height, from.z};
+                double nearest = 1e9;
+                for (const ShipPad& pad : plan.pads) {
+                    if (pad.post >= 0 || pad.team != post.owner) continue;
+                    const auto path = nav.find_path(feet, pad.position);
+                    nearest = std::min(nearest, ((path.empty() ? feet : path.back()) - pad.position).length());
+                }
+                if (nearest >= 2.0) {
+                    std::printf("FAIL %s: hangar spawn %.1f %.1f %.1f: no route to a pad (%.1f m short)\n", file, from.x,
+                                from.y, from.z, nearest);
+                }
+                CHECK(nav.walkable(feet) && nearest < 2.0);
+            }
+        }
+        // From each hangar pad, a way out its hull clears (an X-wing's 12 m
+        // wingspan; a Mon Calamari cruiser's mouth is narrower than its bay).
+        VehicleClass fighter;
+        fighter.bounds_min = {-6, 0, -6};
+        fighter.bounds_max = {6, 3, 6};
+        for (const ShipPad& pad : plan.pads) {
+            if (pad.post >= 0) continue;
+            const CapitalShip& ship = field.capital_ships[0].team == pad.team ? field.capital_ships[0] : field.capital_ships[1];
+            Vec3 out = middle - ship.at;
+            out.y = 0;
+            out = out * (1.0 / std::sqrt(out.dot(out)));
+            const Vec3 d = hangar_launch(*world, ship, pad.position, out, fighter);
+            const Vec3 from = pad.position + Vec3{0, 2.0, 0};
+            Vec3 end = from;
+            while (ship.contains(end) && (end - from).length() < 600) end = end + d * 10.0;
+            const bool clear = !ship.contains(end) && !world->raycast_hit(from, end + d * 20.0, blocks_vehicles);
+            if (!clear) std::printf("FAIL %s: no way out of the hangar from the pad at %.1f %.1f %.1f\n", file, pad.position.x, pad.position.y, pad.position.z);
+            CHECK(clear);
+        }
+        // Each system inside a ship (no shield covers it): somewhere beside it
+        // to fire on it from, walked to from its hangar's deck, and where the
+        // walk ends it's in sight (a shield generator's nearest spot can be
+        // down in its pit, a floor below the walkway round it, with no way
+        // down: not that one).
+        const std::vector<std::optional<Vec3>> spots = boarding_spots(*world, nav, field);
+        for (const SpaceSystem& sys : field.space_systems) {
+            if (sys.destructible < 0) continue;
+            const bool inside = std::none_of(field.shield_links.begin(), field.shield_links.end(), [&](const ShieldLink& l) {
+                return std::find(l.targets.begin(), l.targets.end(), sys.destructible) != l.targets.end();
+            });
+            if (!inside) continue;
+            const CapitalShip& ship = field.capital_ships[0].team == sys.owner_team ? field.capital_ships[0] : field.capital_ships[1];
+            const Vec3 deck{ship.at.x, world->support_at(ship.at.x, ship.at.z, ship.at.y, 0.5).height, ship.at.z};
+            const Vec3 c = field.destructibles[size_t(sys.destructible)].center;
+            const std::optional<Vec3> spot = spots[size_t(sys.destructible)];
+            const auto path = spot ? nav.find_path(deck, *spot) : std::vector<Vec3>{};
+            const Vec3 end = path.empty() ? deck : path.back();
+            const auto sight = world->raycast_hit(end + Vec3{0, 1.6, 0}, c);
+            const bool reached = spot && !path.empty() && (end - *spot).length() < 1.5 && sight &&
+                                 sight->destructible == sys.destructible;
+            if (!reached) {
+                std::printf("FAIL %s: team %d's %s: %s (spot %.1f %.1f %.1f, the walk ends %.1f %.1f %.1f)\n", file,
+                            sys.owner_team, sys.kind.c_str(), spot ? "not fired on" : "nowhere to fire from",
+                            spot ? spot->x : 0.0, spot ? spot->y : 0.0, spot ? spot->z : 0.0, end.x, end.y, end.z);
+            }
+            CHECK(reached);
+        }
         // Losing a ship: each scored system its share, then 50 more, and
         // its hangar neutral; the battle goes on.
         Conquest match(field);

@@ -41,6 +41,7 @@ Battlefield area_of(const Battlefield& field) {
     area.max_x = field.max_x;
     area.max_z = field.max_z;
     area.boundaries = field.boundaries;
+    area.capital_ships = field.capital_ships;  // Orbital Assault's: aboard is in bounds
     area.death_regions = field.death_regions;
     area.damage_regions = field.damage_regions;
     return area;
@@ -78,8 +79,20 @@ NavGrid::NavGrid(const World& world, const Battlefield& field, const MoveParams&
         low = {-far, 0, -far};
         high = {far, 0, far};
     }
-    const double min_x = std::max(field.min_x, low.x), max_x = std::min(field.max_x, high.x);
-    const double min_z = std::max(field.min_z, low.z), max_z = std::min(field.max_z, high.z);
+    double min_x = std::max(field.min_x, low.x), max_x = std::min(field.max_x, high.x);
+    double min_z = std::max(field.min_z, low.z), max_z = std::min(field.max_z, high.z);
+    // And Orbital Assault's capital ships, out past the ground's bounds:
+    // soldiers walk from a hangar's spawns to its pads, and boarders inside.
+    for (const CapitalShip& ship : field.capital_ships) {
+        for (int corner = 0; corner < 8; ++corner) {
+            const Vec3 p = ship.place({corner & 1 ? ship.box_max.x : ship.box_min.x, ship.box_min.y,
+                                       corner & 2 ? ship.box_max.z : ship.box_min.z});
+            min_x = std::min(min_x, std::max(p.x, low.x));
+            max_x = std::max(max_x, std::min(p.x, high.x));
+            min_z = std::min(min_z, std::max(p.z, low.z));
+            max_z = std::max(max_z, std::min(p.z, high.z));
+        }
+    }
     x0_ = min_x;
     z0_ = min_z;
     width_ = std::max(0, int(std::ceil((max_x - min_x) / settings_.cell)));
@@ -274,7 +287,11 @@ void NavGrid::build(Tile& tile, int tile_x, int tile_z) const {
             if (ground.height > probe + move_.step_up + 1e-6 || ground.height < -1e8) {
                 break;  // nothing more below (the terrain's under us, or a hole)
             }
-            bool open = on_field && ground.normal.y >= min_normal_y &&
+            // (Aboard a capital ship, Orbital Assault's, at its deck's height:
+            // the cell's middle at the ground is outside its box.)
+            const bool here = on_field || (!area_.capital_ships.empty() &&
+                                           area_.contains({c.x, ground.height + 1, c.z}));
+            bool open = here && ground.normal.y >= min_normal_y &&
                         !area_.harmful({c.x, ground.height, c.z});
             if (open) {
                 // No wall within the (widened) body...
