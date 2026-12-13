@@ -252,6 +252,10 @@ struct Participant {
     std::map<std::string, uint16_t> weapon_kills;
 };
 
+// A battle won on tickets (its end told by them, not a score): Conquest and
+// Orbital Assault. (Orbital Assault's showed as "0 - 0", its scores.)
+bool ticket_mode(bool space, const std::string& mode) { return !space && (mode == "conquest" || mode == "orbital"); }
+
 struct Outcome {
     std::string battlefield, map, mode, era;
     bool space = false;
@@ -346,10 +350,16 @@ struct Shared {
 // Its worlds, by bake: one per worker, since a battle's server marks what's
 // destroyed in its world (and sets it all again at the start of the next).
 // (Orbital Assault's has its capital ships' collision too: its own.)
+// A thread's worlds, by terrain: one is the same for every battlefield on it,
+// but Orbital Assault's has its battlefield's capital ships in it too, so
+// that's by battlefield (as Hub::world_key). (By terrain, Yavin 4's Clone
+// Wars ships stood in its Galactic Civil War battles played on a thread that
+// had played a Clone Wars one, and the other way round: their hangars weren't
+// where the pads were, and no one could summon a ship.)
 struct WorldCache {
     std::map<std::string, std::shared_ptr<const core::World>> worlds;
-    std::shared_ptr<const core::World> get(const core::Battlefield& field) {
-        auto& world = worlds[field.terrain.string() + (field.fleet_collision ? "@orbital" : "")];
+    std::shared_ptr<const core::World> get(const std::string& battlefield, const core::Battlefield& field) {
+        auto& world = worlds[field.fleet_collision ? battlefield + "@orbital" : field.terrain.string()];
         if (!world) world = core::load_battle_world(field);
         return world;
     }
@@ -373,7 +383,7 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         if (field.terrain.empty()) {
             throw std::runtime_error("its map names no terrain (a hub would fight it on the planet's)");
         }
-        const std::shared_ptr<const core::World> world = worlds.get(field);
+        const std::shared_ptr<const core::World> world = worlds.get(job.battlefield->id, field);
         out.team_size = shared.team_size_forced ? shared.team_size
                         : field.team_size > 0   ? field.team_size
                                                 : shared.team_size;
@@ -1255,8 +1265,8 @@ int run_command(int argc, char** argv) {
                 std::string what;
                 if (o.outcome == "finished") {
                     what = std::format("{} {:.0f} - {:.0f} {}, {}", o.teams[0],
-                                       o.space || o.mode != "conquest" ? o.scores[0] : o.tickets[0],
-                                       o.space || o.mode != "conquest" ? o.scores[1] : o.tickets[1], o.teams[1],
+                                       ticket_mode(o.space, o.mode) ? o.tickets[0] : o.scores[0],
+                                       ticket_mode(o.space, o.mode) ? o.tickets[1] : o.scores[1], o.teams[1],
                                        o.winner < 0 ? std::string("draw") : o.teams[size_t(o.winner)] + " won");
                 } else {
                     what = o.outcome + (o.error.empty() ? "" : ": " + o.error);
@@ -1319,7 +1329,7 @@ int side_rank(const std::string& name) {
 // Wins for the matchup's first side (A) and second (B).
 struct Tally {
     int a = 0, b = 0, draws = 0;
-    double margin = 0;  // A's lead at the end, summed: tickets (conquest) or score
+    double margin = 0;  // A's lead at the end, summed: tickets (ticket_mode) or score
     double duration = 0;
     int n() const { return a + b + draws; }
     void add(const MatchRow& m, bool flipped) {
@@ -1327,8 +1337,7 @@ struct Tally {
         if (win < 0) ++draws;
         else if (win == 0) ++a;
         else ++b;
-        const bool by_tickets = !m.space && m.mode == "conquest";
-        const std::array<double, 2>& v = by_tickets ? m.tickets : m.scores;
+        const std::array<double, 2>& v = ticket_mode(m.space, m.mode) ? m.tickets : m.scores;
         margin += flipped ? v[1] - v[0] : v[0] - v[1];
         duration += m.duration;
     }
@@ -1405,8 +1414,7 @@ int report_command(int argc, char** argv) {
                      if (m.outcome == "timeout") {
                          ++timeouts;
                          // A stalemate, by map: how often, and who was ahead.
-                         const bool by_tickets = !m.space && m.mode == "conquest";
-                         const auto& v = by_tickets ? m.tickets : m.scores;
+                         const auto& v = ticket_mode(m.space, m.mode) ? m.tickets : m.scores;
                          const std::string key = std::format("{} ({})", m.map, m.mode);
                          ++stalemates[key][v[0] > v[1] ? 0 : v[1] > v[0] ? 1 : 2];
                          stalemate_sides[key] = m.teams;
@@ -1503,7 +1511,7 @@ int report_command(int argc, char** argv) {
             return 0;
         }
         std::cout << "\nA's win rate is over decisive battles, with its 95% interval; \"even\" means the interval\n"
-                     "holds 50%. Margin: A's lead at the end in tickets (conquest) or score (other modes).\n";
+                     "holds 50%. Margin: A's lead at the end in tickets (Conquest, Orbital Assault) or score (other modes).\n";
         for (const auto& [key, mu] : matchups) {
             std::cout << std::format("\n=== {} (A) vs {} (B), {} ===\n", mu.a, mu.b, mu.space ? "space" : "ground");
             std::cout << "  all           " << mu.all.line() << "\n";
@@ -1618,7 +1626,7 @@ int flags_command(int argc, char** argv) {
                 if (mode != core::GameMode::ctf && mode != core::GameMode::one_flag) continue;
                 const core::Battlefield field = core::load_battlefield(bf.path, mode);
                 if (!seen.insert(field.name + "|" + std::string(core::game_mode_id(mode))).second) continue;
-                const auto world = worlds.get(field);
+                const auto world = worlds.get(bf.id, field);
                 std::cout << std::format("{} ({})\n", field.name, core::game_mode_id(mode));
                 const core::NavGrid nav(*world, field);
                 // Where a route from `from` to `to` ends up: how far short of `to`.
@@ -1718,7 +1726,7 @@ int hangars_command(int argc, char** argv) {
         for (const core::HubBattlefield& bf : hub.battlefields) {
             const core::Battlefield& field = bf.field;
             if (!field.is_space()) continue;
-            const auto world = worlds.get(field);
+            const auto world = worlds.get(bf.id, field);
             std::cout << field.name << "\n";
             for (const core::VehicleSpawn& spawn : field.vehicle_spawns) {
                 const int cls = spawn.vehicle[0] >= 0 ? spawn.vehicle[0] : spawn.vehicle[1];
