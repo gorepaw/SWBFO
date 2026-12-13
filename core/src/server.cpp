@@ -2092,6 +2092,7 @@ void GameServer::step() {
     update_extractions(now_);
     if (tick_ % uint32_t(std::max(1.0, config_.tick_rate)) == 0) update_city_crossings();
     update_zones(1 / config_.tick_rate);  // T9
+    if (!gates_.empty() && tick_ % uint32_t(std::max(1.0, config_.tick_rate)) == 0) tick_gates();  // docs/DUNGEONS.md, E4
     update_specialists(1 / config_.tick_rate);
     update_sabacc();
 
@@ -2398,7 +2399,7 @@ void GameServer::step() {
             (client.career_sync_tick == 0 || tick_ - client.career_sync_tick >= 8)) {
             send_career_sync(client);
         }
-        if (config_.structures && !client.bot && client.acked_structures_rev != structures_rev_ &&
+        if ((config_.structures || !gates_.empty()) && !client.bot && client.acked_structures_rev != structures_rev_ &&
             (client.structures_sync_tick == 0 || tick_ - client.structures_sync_tick >= 8)) {
             send_structure_sync(client);
         }
@@ -4026,6 +4027,7 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
         if (on_npc_killed) {
             on_npc_killed(npc.entity, attacker);
         }
+        gate_guard_killed(npc.entity, attacker);  // docs/DUNGEONS.md, E4
         specialist_kill(npc.entity, attacker, true);  // Stage 12
     }
 }

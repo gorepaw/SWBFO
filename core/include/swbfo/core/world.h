@@ -114,6 +114,15 @@ struct StructureCollision {
     double clear_x = 0, clear_z = 0, clear_radius = 0;
 };
 
+// A gate's doorway (docs/DUNGEONS.md, E4) as a structure's: the upright
+// rectangle from the sill's ends `from`..`to` up `height`, two triangles
+// facing `outside`, met only from that side.
+StructureCollision gate_doorway(Vec3 from, Vec3 to, double height, Vec3 outside, uint64_t id);
+// A gate's id among structures' (the doorways' owner in World::set_gates and
+// a client's locked list): high, so no placed structure's comes near.
+inline constexpr uint64_t gate_id_base = 0x4741544500000000ull;  // "GATE"
+inline uint64_t gate_id(size_t index) { return gate_id_base + index; }
+
 // Everything characters collide with: the terrain, placed buildings and a
 // map's props.
 // The server and every client build the same World, so movement predicts
@@ -243,6 +252,13 @@ public:
     // one, never half of either (the old is kept a few seconds after).
     void set_structures(std::vector<StructureCollision> structures) const;
     size_t structure_count() const;
+    // A dungeon's gates (docs/DUNGEONS.md, E4: the Death Watch Bunker's
+    // section doors): doorways shut to whoever's `locked` (resolve_walls)
+    // holds their id, as a locked structure's are, and only from their
+    // outside, so anyone past one walks back out. Set whole (a planet's
+    // [gate]s, when the server starts or a client joins); as set_structures,
+    // state on a const World that readers see whole.
+    void set_gates(std::vector<StructureCollision> gates) const;
     bool destroyed(size_t index) const {
         return index < destroyed_.size() && destroyed_[index].load(std::memory_order_relaxed);
     }
@@ -330,6 +346,10 @@ private:
     mutable std::mutex structures_mutex_;
     mutable std::shared_ptr<const StructureLayer> structures_owned_;
     mutable std::vector<std::pair<double, std::shared_ptr<const StructureLayer>>> structures_retired_;
+    // The gates (set_gates): a layer of doorways only, read through the
+    // pointer; every set ever made is kept (a few per session, small).
+    mutable std::atomic<const StructureLayer*> gates_{nullptr};
+    mutable std::vector<std::shared_ptr<const StructureLayer>> gates_kept_;
     // A map triangle as a solid; false if it's degenerate or stops nothing.
     static bool make_solid(const MapCollision::Triangle& t, Solid& out);
     std::vector<Building> buildings_;

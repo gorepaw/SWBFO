@@ -1,6 +1,7 @@
 #include "swg/portal_layout.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include "swg/iff.h"
@@ -250,6 +251,45 @@ std::vector<std::array<Vec3, 2>> floor_walls(const FloorMesh& floor) {
         }
     }
     return walls;
+}
+
+float wall_height_below(const FloorMesh& floor, Vec3 a, Vec3 b, float most) {
+    constexpr float above = 0.3f;  // a floor this near over the edge is its own, or a step
+    constexpr float gap = 0.05f;   // how far under the floor over it a wall stops
+    // A floor over this near beside the edge counts: a ramp's side often
+    // stops just short of the wall under it, and a body (0.3 m round) on a
+    // ramp over a wall is stopped by it unless the wall's top is under its
+    // feet on the ramp's low side too.
+    constexpr float reach = 0.45f;
+    float height = most;
+    // Across the edge, seen from above.
+    float ax = -(b.z - a.z), az = b.x - a.x;
+    const float length = std::sqrt(ax * ax + az * az);
+    if (length < 1e-6f) return height;
+    ax *= reach / length;
+    az *= reach / length;
+    for (int s = 0; s < 7 * 3; ++s) {  // along it, short of its ends (which may be the floor's own corners), on it and to each side
+        const float f = float(s / 3 + 1) / 8.0f;
+        const float side = float(s % 3) - 1.0f;
+        Vec3 p = a + (b - a) * f;
+        p.x += ax * side;
+        p.z += az * side;
+        for (const FloorMesh::Triangle& t : floor.triangles) {
+            const Vec3& u = floor.vertices[t.corners[0]];
+            const Vec3& v = floor.vertices[t.corners[1]];
+            const Vec3& w = floor.vertices[t.corners[2]];
+            // p under the triangle (seen from above), and the triangle's height there.
+            const float d = (v.z - w.z) * (u.x - w.x) + (w.x - v.x) * (u.z - w.z);
+            if (std::abs(d) < 1e-6f) continue;
+            const float l0 = ((v.z - w.z) * (p.x - w.x) + (w.x - v.x) * (p.z - w.z)) / d;
+            const float l1 = ((w.z - u.z) * (p.x - w.x) + (u.x - w.x) * (p.z - w.z)) / d;
+            const float l2 = 1.0f - l0 - l1;
+            if (l0 < -1e-4f || l1 < -1e-4f || l2 < -1e-4f) continue;
+            const float over = l0 * u.y + l1 * v.y + l2 * w.y - p.y;
+            if (over > above && over - gap < height) height = std::max(above, over - gap);
+        }
+    }
+    return height;
 }
 
 } // namespace swbfo::swg

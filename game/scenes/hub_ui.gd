@@ -1518,6 +1518,12 @@ func _usable_objects(client: Object) -> Array:
 			var spot: Vector3 = o["position"]
 			entry["key"] = "%s:%d@%.0f,%.0f" % [str(q["id"]), int(o["index"]), spot.x, spot.z]
 			out.append(entry)
+	# A dungeon's gate panels (docs/DUNGEONS.md, E4), used as quest objects are.
+	if client.has_method("get_gate_panels"):
+		for o: Dictionary in client.get_gate_panels():
+			var entry := o.duplicate()
+			entry["key"] = str(o["quest_id"])
+			out.append(entry)
 	return out
 
 

@@ -198,6 +198,37 @@ void test_floor() {
     CHECK(floor_walls(old).size() == 3);
 }
 
+// A wall rises 3 m from its edge, unless the floor runs over it: then to
+// just under that (the Death Watch Bunker's storage room, whose ramp passes
+// over the room's floor's edge, and a 3 m wall poked through the ramp).
+void test_wall_under_a_ramp() {
+    FloorMesh floor;
+    // The room's floor at y 0, x 0-4, z 0-4; its edge at z 4 is a wall.
+    floor.vertices = {{0, 0, 0}, {4, 0, 0}, {4, 0, 4}, {0, 0, 4},
+                      // A ramp over that edge: from y 1 at z 0 up to y 3 at z 8.
+                      {0, 1, 0}, {4, 1, 0}, {4, 3, 8}, {0, 3, 8}};
+    floor.triangles = {{{0, 1, 2}, {-1, -1, 1}, {false, false, true}, {-1, -1, -1}},
+                       {{0, 2, 3}, {0, -1, -1}, {true, false, false}, {-1, -1, -1}},
+                       {{4, 5, 6}, {-1, -1, 3}, {true, true, true}, {-1, -1, -1}},
+                       {{4, 6, 7}, {2, -1, -1}, {true, true, true}, {-1, -1, -1}}};
+    // The ramp over z 4 is at y 2: the wall stops just under it.
+    const float under_ramp = wall_height_below(floor, {4, 0, 4}, {0, 0, 4}, 3.0f);
+    CHECK(under_ramp > 1.8f && under_ramp < 2.0f);
+    // The edge at x 4 runs under the ramp from y 1 to y 2: the lowest bounds it.
+    const float side = wall_height_below(floor, {4, 0, 0}, {4, 0, 4}, 3.0f);
+    CHECK(side > 1.0f && side < 1.3f);
+    // A ramp whose side stops 0.1 m short of that edge (as the Death Watch
+    // Bunker's storeroom's does) still bounds it.
+    FloorMesh narrow = floor;
+    narrow.vertices[5].x = narrow.vertices[6].x = 3.9f;
+    const float beside = wall_height_below(narrow, {4, 0, 0}, {4, 0, 4}, 3.0f);
+    CHECK(beside > 1.0f && beside < 1.3f);
+    // Nothing over an edge out past the ramp: the full 3 m.
+    FloorMesh room = floor;
+    room.triangles.resize(2);
+    CHECK(wall_height_below(room, {4, 0, 4}, {0, 0, 4}, 3.0f) == 3.0f);
+}
+
 void test_rejects_bad_references() {
     Bytes bytes = two_cell_building();
     // Point r0's portal at cell 7 (the target field follows passable, portal, clockwise).
@@ -219,6 +250,7 @@ void test_rejects_bad_references() {
 int main() {
     test_portal_layout();
     test_floor();
+    test_wall_under_a_ramp();
     test_rejects_bad_references();
 
     if (failures == 0) {

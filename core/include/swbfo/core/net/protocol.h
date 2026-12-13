@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 122;
+inline constexpr uint16_t protocol_version = 123;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1150,6 +1150,22 @@ struct CityMark {
     friend bool operator==(const CityMark&, const CityMark&) = default;
 };
 
+// docs/DUNGEONS.md, E4: a dungeon's gate as a client needs it: its doorway
+// (game space: the sill's ends, its height, a point on the side it stops),
+// its panel (y NaN: on the floor) and whether it's shut to this player.
+struct GateInfo {
+    std::string name;
+    Vec3 from, to;
+    float height = 3.5f;
+    Vec3 outside;
+    bool has_panel = false;
+    Vec3 panel;
+    std::string panel_look;
+    bool shut = true;
+
+    friend bool operator==(const GateInfo&, const GateInfo&) = default;
+};
+
 struct StructureSync {
     uint32_t revision = 0;
     std::vector<StructureEntry> structures;  // at most max_structures_synced
@@ -1159,6 +1175,9 @@ struct StructureSync {
     std::vector<Vendor> services;
     // H8g: the planet's cities (at most max_city_marks).
     std::vector<CityMark> cities;
+    // docs/DUNGEONS.md, E4: the planet's gates, in its [gate] order (a gate's
+    // index, its id's offset from gate_id_base), at most max_gates_synced.
+    std::vector<GateInfo> gates;
 
     friend bool operator==(const StructureSync&, const StructureSync&) = default;
 };
@@ -1168,6 +1187,7 @@ struct StructureSync {
 inline constexpr size_t max_structures_synced = 1000;
 inline constexpr size_t max_city_services = 255;
 inline constexpr size_t max_city_marks = 64;
+inline constexpr size_t max_gates_synced = 64;
 inline constexpr size_t max_structure_name = 24;  // a sign's most characters
 
 // Client -> server: acknowledges StructureSync `revision`.

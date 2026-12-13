@@ -91,6 +91,7 @@ struct HubConfig {
     std::string name = "Hub";
     std::vector<HubTown> towns;  // the hub's own town first
     std::vector<MapZone> zones;  // T9: [zone]s (the Quarantine Zone)
+    std::vector<MapGate> gates;  // docs/DUNGEONS.md: [gate]s (the Death Watch Bunker's doors)
     // City battles (docs/CITY_BATTLES.md): one starts in a town at random
     // every this many seconds of the wall clock (CityBattleInterval; 1800:
     // at :00 and :30), on a planet with players and none going. 0: none.

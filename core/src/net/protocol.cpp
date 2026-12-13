@@ -2038,6 +2038,20 @@ struct Encoder {
             out.put(c.rank);
             out.put(uint8_t(c.registered));
         }
+        const size_t gates = std::min(m.gates.size(), max_gates_synced);
+        out.put(uint8_t(gates));
+        for (size_t i = 0; i < gates; ++i) {
+            const GateInfo& g = m.gates[i];
+            out.put_string(g.name);
+            put_vec3(out, g.from);
+            put_vec3(out, g.to);
+            out.put(g.height);
+            put_vec3(out, g.outside);
+            out.put(uint8_t(g.has_panel));
+            put_vec3(out, g.panel);
+            out.put_string(g.panel_look);
+            out.put(uint8_t(g.shut));
+        }
     }
     void operator()(const StructureAck& m) {
         out.put(uint8_t(Type::structure_ack));
@@ -3503,6 +3517,21 @@ Message decode(std::span<const uint8_t> packet) {
             c.rank = in.get<uint8_t>();
             c.registered = in.get<uint8_t>() != 0;
             m.cities.push_back(std::move(c));
+        }
+        const size_t gates = in.get<uint8_t>();
+        if (gates > max_gates_synced) throw PacketError("too many gates");
+        for (size_t i = 0; i < gates; ++i) {
+            GateInfo g;
+            g.name = in.get_string();
+            g.from = get_vec3(in);
+            g.to = get_vec3(in);
+            g.height = in.get<float>();
+            g.outside = get_vec3(in);
+            g.has_panel = in.get<uint8_t>() != 0;
+            g.panel = get_vec3(in);
+            g.panel_look = in.get_string();
+            g.shut = in.get<uint8_t>() != 0;
+            m.gates.push_back(std::move(g));
         }
         message = std::move(m);
         break;

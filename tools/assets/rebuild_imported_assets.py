@@ -593,6 +593,9 @@ def run(steps, log_dir):
 # and their chunks' smoke and landing bursts.
 # swgtool export-city 6: Tatooine's starport's back gates open (doors that
 # slide up) into tunnels to its courtyard (swg/building_patch.h).
+# swgtool export-city 7: a building's walls stop under the floor that runs
+# over them (wall_height_below): the Death Watch Bunker's storage room's
+# ramp was barred by its floor's edge's wall poking up through it.
 # swgtool export-people 3: creatures' special attack clips (special_1, _2,
 # ranged: core/npc_special.h's poses). swgtool export-effects 2: particle
 # emitters of version 0014 (the combat specials', creatures' spits).
@@ -606,7 +609,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 8, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 4, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
-                   "swgtool export-city": 6, "swgtool export-species": 9, "swgtool export-character": 4,
+                   "swgtool export-city": 7, "swgtool export-species": 9, "swgtool export-character": 4,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 3,
                    "swgtool export-effects": 2, "swgtool export-flora": 4}
 # Repo files a command reads without naming them.

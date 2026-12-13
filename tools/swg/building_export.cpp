@@ -55,15 +55,17 @@ int add_floor_mesh(Gltf& gltf, const FloorMesh& floor, const std::string& name) 
 
 constexpr float wall_height = 3.0f;
 
-// Collision walls: a vertical quad rising from each uncrossable floor edge.
+// Collision walls: a vertical quad rising from each uncrossable floor edge
+// (to under the floor over it, if one is: wall_height_below).
 // Each quad is emitted with both windings so it blocks from either side.
 int add_wall_mesh(Gltf& gltf, const FloorMesh& floor, const std::string& name) {
     std::vector<Vec3> positions;
     std::vector<uint32_t> indices;
     for (const auto& [a, b] : floor_walls(floor)) {
         const uint32_t base = uint32_t(positions.size());
-        positions.insert(positions.end(), {to_gltf(a), to_gltf(b), to_gltf(b + Vec3{0, wall_height, 0}),
-                                           to_gltf(a + Vec3{0, wall_height, 0})});
+        const float h = wall_height_below(floor, a, b, wall_height);
+        positions.insert(positions.end(), {to_gltf(a), to_gltf(b), to_gltf(b + Vec3{0, h, 0}),
+                                           to_gltf(a + Vec3{0, h, 0})});
         indices.insert(indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
         indices.insert(indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
     }
@@ -90,7 +92,7 @@ void add_collision(core::BuildingCollision& collision, const FloorMesh& floor, i
                                     to_core(floor.vertices[size_t(t.corners[2])]), cell});
     }
     for (const auto& [a, b] : floor_walls(floor)) {
-        collision.walls.push_back({to_core(a), to_core(b), wall_height});
+        collision.walls.push_back({to_core(a), to_core(b), wall_height_below(floor, a, b, wall_height)});
     }
 }
 

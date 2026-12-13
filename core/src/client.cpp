@@ -796,6 +796,27 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 for (const net::StructureEntry& e : structures_.structures) {
                     if (e.locked) locked_structures_.push_back(e.id);
                 }
+                // A dungeon's gates (docs/DUNGEONS.md, E4): those shut to us,
+                // and their doorways in the world when they're new.
+                for (size_t i = 0; i < structures_.gates.size(); ++i) {
+                    if (structures_.gates[i].shut) locked_structures_.push_back(gate_id(i));
+                }
+                const auto doorway_of = [](const net::GateInfo& g) {
+                    return std::tuple(g.from.x, g.from.y, g.from.z, g.to.x, g.to.y, g.to.z, g.height, g.outside.x, g.outside.z);
+                };
+                bool new_gates = structures_.gates.size() != applied_gates_.size();
+                for (size_t i = 0; !new_gates && i < structures_.gates.size(); ++i) {
+                    new_gates = doorway_of(structures_.gates[i]) != doorway_of(applied_gates_[i]);
+                }
+                if (new_gates) {
+                    std::vector<StructureCollision> doorways;
+                    for (size_t i = 0; i < structures_.gates.size(); ++i) {
+                        const net::GateInfo& g = structures_.gates[i];
+                        doorways.push_back(gate_doorway(g.from, g.to, g.height, g.outside, gate_id(i)));
+                    }
+                    world_.set_gates(std::move(doorways));
+                    applied_gates_ = structures_.gates;
+                }
                 if (config_.structures && moved) {
                     std::vector<PlacedStructure> placed;
                     placed.reserve(structures_.structures.size());

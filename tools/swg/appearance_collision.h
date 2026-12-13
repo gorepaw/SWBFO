@@ -25,7 +25,8 @@ struct AppearanceCollision {
 };
 
 // The floors and walls of a floor (.flr), in glTF space, with `transform`
-// (SWG space) applied first. Walls are `wall_height` high.
+// (SWG space) applied first. Walls are `wall_height` high, or less under
+// the same floor over them (wall_height_below).
 void add_floor_collision(const FloorMesh& floor, const Mat4& transform, AppearanceCollision& out,
                          float wall_height = 3);
 

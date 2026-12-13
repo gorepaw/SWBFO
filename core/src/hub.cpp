@@ -6,6 +6,7 @@
 #include <cmath>
 #include <numbers>
 #include <format>
+#include <limits>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -462,6 +463,49 @@ HubConfig load_hub(const std::filesystem::path& path) {
             zone.immune = s.get("Immune").value_or("");
             zone.immune_hint = s.get("ImmuneHint").value_or("");
             hub.zones.push_back(std::move(zone));
+        } else if (s.name == "gate") {
+            MapGate gate;
+            gate.name = s.get("Name").value_or("Door");
+            const auto pair = [&](const char* key, bool needed) -> std::optional<std::pair<double, double>> {
+                std::istringstream in(s.get(key).value_or(""));
+                double x = 0, z = 0;
+                if (in >> x >> z) return std::pair{x, z};
+                if (needed) throw std::runtime_error(where + ": [gate] " + gate.name + " needs " + key + " = x z (Galaxies)");
+                return std::nullopt;
+            };
+            const auto [fx, fz] = *pair("From", true);
+            const auto [tx, tz] = *pair("To", true);
+            const auto [ox, oz] = *pair("Outside", true);
+            const double floor = s.number("Floor", 0);
+            gate.from = {-fx, floor, fz};
+            gate.to = {-tx, floor, tz};
+            gate.outside = {-ox, floor, oz};
+            gate.height = std::max(0.5, s.number("Height", gate.height));
+            if (const auto panel = s.get("Panel")) {
+                std::istringstream in(*panel);
+                double x = 0, z = 0, y = std::numeric_limits<double>::quiet_NaN();
+                if (!(in >> x >> z)) throw std::runtime_error(where + ": [gate] " + gate.name + ": Panel = x z [y]");
+                in >> y;
+                gate.has_panel = true;
+                gate.panel = {-x, y, z};
+            }
+            gate.panel_look = s.get("PanelLook").value_or(gate.panel_look);
+            gate.quest = s.get("Quest").value_or("");
+            gate.key = s.get("Key").value_or("");
+            gate.keep_key = same_name(s.get("KeepKey").value_or("no"), "yes");
+            for (const auto& [key, value] : s.values) {
+                if (!same_name(key, "Guard")) continue;
+                std::istringstream in(value);
+                std::string type;
+                int count = 1;
+                if (!(in >> type)) continue;
+                if (!(in >> count)) count = 1;
+                gate.guards.emplace_back(type, std::clamp(count, 1, 12));
+            }
+            gate.key_holder = s.get("KeyHolder").value_or("");
+            gate.reset = std::max(10.0, s.number("Reset", gate.reset));
+            gate.reach = std::max(2.0, s.number("Reach", gate.reach));
+            hub.gates.push_back(std::move(gate));
         }
     }
     if (hub.recruiters.empty()) {
@@ -644,6 +688,7 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         server_.set_cloning_facilities(std::move(facilities));
     }
     server_.set_zones(config_.zones);  // T9
+    server_.set_gates(config_.gates);  // docs/DUNGEONS.md, E4
     const auto snap_floor = [&](Vec3& p) {
         const double reach = floor_reach(world_, p);
         p = world_.clamp(p);

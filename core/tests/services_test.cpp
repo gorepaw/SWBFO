@@ -496,6 +496,103 @@ void test_lift() {
     std::filesystem::remove(db_path);
 }
 
+// docs/DUNGEONS.md, E4: a gate is a wall from its outside to whoever it's
+// shut to, never from its inside; its panel opens it for the key's holder
+// (taking the key) and their group, for its Reset; a client is told which
+// gates are shut to it.
+void test_gates() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_gates_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    CHECK(catalog.find("deed_civic_cityhall_tatooine") != nullptr);
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+
+    // The doorway: across x = 10, from z -3 to 3; outside is toward the origin.
+    MapGate gate;
+    gate.name = "Test Door";
+    gate.from = {10, 0, -3};
+    gate.to = {10, 0, 3};
+    gate.outside = {0, 0, 0};
+    gate.has_panel = true;
+    gate.panel = {7, std::numeric_limits<double>::quiet_NaN(), 4};
+    gate.key = "deed_civic_cityhall_tatooine";
+    gate.reset = 60;
+    const std::vector<uint64_t> locked{gate_id(0)};
+    world.set_gates({gate_doorway(gate.from, gate.to, gate.height, gate.outside, gate_id(0))});
+    const auto walk = [&](Vec3 from, Vec3 to, std::span<const uint64_t> shut) {
+        Vec3 velocity{};
+        return world.resolve_walls(from, to, 0.4, 1.8, 0.4, velocity, blocks_characters, shut);
+    };
+    // (A step: a tenth of a metre, a sprint's at 60 Hz.)
+    CHECK(walk({9.6, 0, 0}, {9.7, 0, 0}, locked).x < 9.61);       // shut: kept off from outside
+    CHECK(walk({10.1, 0, 0}, {10.0, 0, 0}, locked).x < 10.01);    // walked out from inside
+    CHECK(walk({9.6, 0, 0}, {9.7, 0, 0}, {}).x > 9.69);           // open
+    CHECK(walk({9.6, 0, 5}, {9.7, 0, 5}, locked).x > 9.69);       // beside it: nothing there
+
+    {
+        SqliteCharacterStore store(db_path);
+        const CharacterRecord rook = store.create("Rook", {0, 0, 0}, 0);
+        store.grant_item({0, rook.id, "deed_civic_cityhall_tatooine"});
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_gates({gate});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Rook"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        const auto shut = [&] { return client.structures().gates.size() == 1 && client.structures().gates[0].shut; };
+        const auto keys = [&] {
+            return std::count_if(client.items().begin(), client.items().end(),
+                                 [](const ItemInstance& i) { return i.def_id == "deed_civic_cityhall_tatooine"; });
+        };
+        CHECK(shut());
+        CHECK(keys() == 1);
+
+        // Too far from the panel: nothing.
+        client.use_quest_object("gate:0", 0);
+        run(0.3);
+        CHECK(shut() && keys() == 1);
+
+        // At the panel with the key: it opens, the key given up.
+        MoveState at = *server.state_of(client.entity_id());
+        at.position = {7, 0, 3};
+        server.set_state(client.entity_id(), at);
+        run(0.3);
+        client.use_quest_object("gate:0", 0);
+        run(0.5);
+        CHECK(!shut());
+        CHECK(keys() == 0);
+        CHECK(client.player_status().notice.find("opens") != std::string::npos);
+
+        // No key now, and no guard to bring: refused; and after its Reset it shuts.
+        run(61);
+        CHECK(shut());
+        client.use_quest_object("gate:0", 0);
+        run(0.3);
+        CHECK(shut());
+        CHECK(client.player_status().notice.find("Access denied") != std::string::npos);
+        client.disconnect();
+        run(0.2);
+    }
+    std::filesystem::remove(db_path);
+}
+
 int main() {
     test_lift();
     test_trivial_quests_grey();
@@ -503,5 +600,6 @@ int main() {
     test_services();
     test_travel();
     test_rescue_beacon();
+    test_gates();
     return swbfo::test::finish("services_test");
 }

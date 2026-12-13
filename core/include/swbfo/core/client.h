@@ -449,6 +449,7 @@ private:
     std::chrono::steady_clock::time_point structures_at_ = std::chrono::steady_clock::now();
     std::optional<Heightfield::Area> structure_changes_;
     std::vector<uint64_t> locked_structures_;  // those StructureSync says are locked to us
+    std::vector<net::GateInfo> applied_gates_;  // the gates last put in the world (docs/DUNGEONS.md, E4)
     uint16_t place_serial_ = 0;
     std::optional<net::StructurePlaceReply> place_reply_;
     std::optional<net::StructureReply> structure_reply_;

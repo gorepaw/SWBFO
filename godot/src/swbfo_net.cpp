@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <string>
@@ -922,6 +923,28 @@ godot::Array SwbfoClient::get_quest_npcs() const {
             entry["giver"] = n.giver;
             out.push_back(entry);
         }
+    }
+    return out;
+}
+
+godot::Array SwbfoClient::get_gate_panels() const {
+    godot::Array out;
+    if (!client()) return out;
+    const auto& gates = client()->structures().gates;
+    for (size_t i = 0; i < gates.size(); ++i) {
+        const core::net::GateInfo& g = gates[i];
+        if (!g.has_panel) continue;
+        godot::Dictionary panel;
+        panel["quest_id"] = godot::String::utf8(std::format("gate:{}", i).c_str());
+        panel["index"] = int64_t(0);
+        panel["name"] = godot::String::utf8((g.name + " Panel").c_str());
+        panel["look"] = godot::String::utf8(g.panel_look.c_str());
+        const bool has_height = !std::isnan(g.panel.y);
+        panel["position"] = to_godot(core::Vec3{g.panel.x, has_height ? g.panel.y : 0.0, g.panel.z});
+        panel["has_height"] = has_height;
+        panel["reach"] = 4.0;
+        panel["shut"] = g.shut;
+        out.push_back(panel);
     }
     return out;
 }
@@ -3410,6 +3433,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("use_item", "item_id"), &SwbfoClient::use_item);
     ClassDB::bind_method(D_METHOD("get_quest_npcs"), &SwbfoClient::get_quest_npcs);
     ClassDB::bind_method(D_METHOD("get_mission_terminals"), &SwbfoClient::get_mission_terminals);
+    ClassDB::bind_method(D_METHOD("get_gate_panels"), &SwbfoClient::get_gate_panels);
     ClassDB::bind_method(D_METHOD("get_quests"), &SwbfoClient::get_quests);
     ClassDB::bind_method(D_METHOD("get_professions"), &SwbfoClient::get_professions);
     ClassDB::bind_method(D_METHOD("get_career"), &SwbfoClient::get_career);

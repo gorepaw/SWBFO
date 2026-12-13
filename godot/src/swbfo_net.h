@@ -228,6 +228,10 @@ public:
     // skipping takes instead: a quest's title; empty: the step passes)}.
     godot::Array get_quest_npcs() const;
     godot::Array get_mission_terminals() const;
+    // docs/DUNGEONS.md, E4: the planet's gate panels, as quest objects are
+    // ([{quest_id ("gate:<index>"), index (0), name, look, position, has_height,
+    // reach, shut}]): used with use_quest_object(quest_id, 0).
+    godot::Array get_gate_panels() const;
     godot::Dictionary get_quests() const;
     // Our experience in each profession we have any in: [{id, xp}].
     godot::Array get_professions() const;

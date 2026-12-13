@@ -807,6 +807,15 @@ void GameServer::update_escorts(Client& client) {
 }
 
 void GameServer::handle_quest_request(Client& client, const net::QuestRequest& request) {
+    // A gate's panel (docs/DUNGEONS.md, E4): "gate:<index>", quests or none.
+    if (request.action == net::QuestRequest::use && request.quest_id.starts_with("gate:")) {
+        if (client.life != Life::alive || conquest_) return;
+        try {
+            use_gate_panel(client, size_t(std::stoul(request.quest_id.substr(5))));
+        } catch (const std::exception&) {
+        }
+        return;
+    }
     if (quest_book_ == nullptr || conquest_) return;
     const auto held = [&](const std::string& item) { return held_count(client, item); };
     switch (request.action) {

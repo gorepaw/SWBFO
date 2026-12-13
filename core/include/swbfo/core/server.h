@@ -172,6 +172,34 @@ struct MapZone {
     bool contains(Vec3 p) const { return p.x >= min_x && p.x <= max_x && p.z >= min_z && p.z <= max_z; }
 };
 
+// A dungeon's gate (docs/DUNGEONS.md, E4): a doorway shut to whoever it
+// isn't open to, crossed freely from its inside, opened at its panel.
+// [gate]: Name; From = x z and To = x z (the doorway's sides, Galaxies);
+// Floor (its sill's height) and Height; Outside = x z (a point on the side
+// it stops); Panel = x z [y] and PanelLook (the security terminal beside
+// it); Quest (whoever's done it opens it, for their group); Key (an item
+// whose holder opens it, given up unless KeepKey = yes); Guard = <type>
+// [count], repeated (what the panel's alarm brings when nobody may open it, the first
+// carrying the Key, unless a KeyHolder = <type> comes with them, carrying
+// it: Galaxies' Death Watch lieutenants); Reset (seconds it stays open; 600) and Reach (how near
+// the panel a group member must be to go through: 30 m).
+struct MapGate {
+    std::string name;
+    Vec3 from, to;  // game space, the sill's ends
+    double height = 3.5;
+    Vec3 outside;   // game space
+    bool has_panel = false;
+    Vec3 panel;     // game space; y NaN: on the floor there
+    std::string panel_look = "object/static/structure/general/shared_data_terminal_wall_s1.iff";
+    std::string quest;
+    std::string key;
+    bool keep_key = false;
+    std::vector<std::pair<std::string, int>> guards;  // Guard = repeats
+    std::string key_holder;
+    double reset = 600;
+    double reach = 30;
+};
+
 struct PlayerResult {
     std::string name;
     int team = -1;
@@ -485,6 +513,8 @@ public:
     }
     // T9: the hub's zones (MapZone), and the one a point is in (nullptr: none).
     void set_zones(std::vector<MapZone> zones) { zones_ = std::move(zones); }
+    // docs/DUNGEONS.md, E4: the planet's [gate]s, into the world's collision too.
+    void set_gates(std::vector<MapGate> gates);
     const MapZone* zone_at(Vec3 p) const;
     // A planet's towns, for city reputation: a quest earns its giver's
     // nearest town's, a mission its target's (a profession terminal's job: its terminal's)
@@ -1720,6 +1750,14 @@ private:
     bool locked_to(const PlacedStructure& structure, const std::string& name) const;
     // Brings a client's locked_structures up to date.
     void refresh_locks(Client& client) const;
+    // docs/DUNGEONS.md, E4 (server_gates.cpp): whether gate `index` is shut
+    // to a player; its panel used; its key carrier killed; open times run
+    // out (each second); and everyone told of a change.
+    bool gate_shut_to(size_t index, const std::string& name) const;
+    void use_gate_panel(Client& client, size_t index);
+    void gate_guard_killed(uint32_t npc_entity, uint32_t killer_entity);
+    void tick_gates();
+    void gates_changed();
     // A structure's terminal (StructureRequest), answered with StructureReply.
     void handle_structure_request(Client& client, const net::StructureRequest& request);
     net::StructureDetail structure_detail(const PlacedStructure& structure, const std::string& planet,
@@ -2108,6 +2146,15 @@ private:
     std::optional<Vec3> cloning_facility_;
     std::vector<std::pair<std::string, Vec3>> cloning_facilities_;
     std::vector<MapZone> zones_;  // T9
+    // docs/DUNGEONS.md, E4: the [gate]s, and each one's state: who it's open
+    // to until when, its alarm's guards and the one carrying its key.
+    std::vector<MapGate> gates_;
+    struct GateState {
+        std::map<std::string, double> open_until;  // player name -> now_ it shuts on them
+        std::vector<uint32_t> guards;
+        uint32_t key_carrier = 0;
+    };
+    std::vector<GateState> gate_states_;
     double zone_clock_ = 0;
     std::vector<TownArea> towns_;
     std::map<std::string, Vec3> arrivals_;  // Stage 13: players expected from another planet

@@ -577,6 +577,45 @@ void World::set_structures(std::vector<StructureCollision> structures) const {
     structures_.store(structures_owned_.get(), std::memory_order_release);
 }
 
+StructureCollision gate_doorway(Vec3 from, Vec3 to, double height, Vec3 outside, uint64_t id) {
+    StructureCollision out;
+    out.id = id;
+    const Vec3 up{0, height, 0};
+    Vec3 a = from, b = to, c = to + up, d = from + up;
+    // Facing `outside`: the normal of (a, b, c) is ((b - a) x (c - a)).
+    const Vec3 u = b - a, v = c - a;
+    const double nx = u.y * v.z - u.z * v.y, nz = u.x * v.y - u.y * v.x;
+    const Vec3 mid = (from + to) * 0.5;
+    if (nx * (outside.x - mid.x) + nz * (outside.z - mid.z) < 0) {
+        std::swap(a, b);
+        std::swap(c, d);
+    }
+    out.doors.push_back({a, b, c, blocks_characters, 0});
+    out.doors.push_back({a, c, d, blocks_characters, 0});
+    out.min_x = std::min(from.x, to.x), out.max_x = std::max(from.x, to.x);
+    out.min_z = std::min(from.z, to.z), out.max_z = std::max(from.z, to.z);
+    return out;
+}
+
+void World::set_gates(std::vector<StructureCollision> gates) const {
+    auto layer = std::make_shared<StructureLayer>();
+    for (const StructureCollision& gate : gates) {
+        for (const MapCollision::Triangle& t : gate.doors) {
+            Solid solid;
+            if (!make_solid(t, solid)) continue;
+            const uint32_t di = uint32_t(layer->door_solids.size());
+            layer->door_solids.push_back(solid);
+            layer->door_owner.push_back(gate.id);
+            StructureLayer::each_cell(solid.min_x, solid.max_x, solid.min_z, solid.max_z,
+                                      [&](int64_t k) { layer->door_cells[k].push_back(di); });
+        }
+    }
+    std::lock_guard lock(structures_mutex_);
+    const StructureLayer* now = layer->door_solids.empty() ? nullptr : layer.get();
+    if (now != nullptr) gates_kept_.push_back(std::move(layer));
+    gates_.store(now, std::memory_order_release);
+}
+
 size_t World::structure_count() const {
     const StructureLayer* layer = structures_.load(std::memory_order_acquire);
     return layer != nullptr ? layer->structures.size() : 0;
@@ -1246,6 +1285,11 @@ Vec3 World::push_out(Vec3 from, Vec3 position, double radius, double height, dou
         if (!locked.empty()) {
             if (const StructureLayer* layer = structures_.load(std::memory_order_acquire)) {
                 layer->visit_doors(position.x - radius, position.x + radius, position.z - radius,
+                                   position.z + radius, locked, push_solid);
+            }
+            // A dungeon's gates shut to it (docs/DUNGEONS.md, E4).
+            if (const StructureLayer* gates = gates_.load(std::memory_order_acquire)) {
+                gates->visit_doors(position.x - radius, position.x + radius, position.z - radius,
                                    position.z + radius, locked, push_solid);
             }
         }

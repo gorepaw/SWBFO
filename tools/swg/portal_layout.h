@@ -74,4 +74,11 @@ FloorMesh parse_floor(std::span<const uint8_t> bytes);
 // The floor's walls: boundary edges that can't be crossed, as vertex pairs.
 std::vector<std::array<Vec3, 2>> floor_walls(const FloorMesh& floor);
 
+// How high a wall along a-b (one of floor_walls') may rise: `most`, or less
+// where the same floor runs over it (a ramp over a room's edge under it), to
+// a little under that floor, so it doesn't stick up through it. Galaxies'
+// edges bound only their own floor; a wall through the ramp above would bar
+// the ramp (the Death Watch Bunker's storage room).
+float wall_height_below(const FloorMesh& floor, Vec3 a, Vec3 b, float most);
+
 } // namespace swbfo::swg

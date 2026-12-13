@@ -52,6 +52,7 @@ add_library(swbfo_core STATIC
   src/server_tow.cpp
   src/server_quests.cpp
   src/server_sabacc.cpp
+  src/server_gates.cpp
   src/server_groups.cpp
   src/server_ships.cpp
   src/server_city_battle.cpp
