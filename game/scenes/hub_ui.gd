@@ -144,7 +144,7 @@ var _scanner: MultiScanner3D
 var _settings: Settings
 var _world_root: Node3D
 var _recruiter_nodes: Array = []
-var _bare_recruiters: Array = []  # battle terminals the city draws none for: a hologram stands for each
+var _bare_recruiters: Array = []  # every War Terminal (drawn or not): a hologram stands over each
 var _recruiters_added := false
 var _corpse_nodes: Dictionary = {}  # corpse_entity -> {icon (its loot beam), color}
 var _catalog_by_id: Dictionary = {}  # item id -> catalog entry (for loot beams' colors)
@@ -1181,9 +1181,10 @@ func on_world_arrived() -> void:
 	_notice_id = 0
 
 
-# The battle terminals the city doesn't draw (a Galaxies terminal stands for
-# most): each gets a hologram, as the world's other places do (a starfighter
-# for space battles, Battlefront's command post icon for ground ones).
+# The War Terminals: each gets a hologram, as the world's other places do (a
+# starfighter for space battles, the Republic's and Empire's insignia spliced
+# for the rest), over the Galaxies terminal the city draws for most, or about
+# a terminal's height where it draws none.
 func add_recruiters(client: Object, world: Node3D) -> void:
 	if _recruiters_added or client == null or world == null:
 		return
@@ -1191,16 +1192,7 @@ func add_recruiters(client: Object, world: Node3D) -> void:
 	if recruiters.is_empty():
 		return
 	_recruiters_added = true
-	var terminals: Array[Vector3] = []
-	for node: Node in world.get_children():
-		if node.has_meta("recruiter"):
-			terminals.append((node as Node3D).position)
-	for recruiter: Dictionary in recruiters:
-		var position: Vector3 = recruiter["position"]
-		var drawn := terminals.any(func(at: Vector3) -> bool:
-			return Vector2(at.x - position.x, at.z - position.z).length() < 1.5)
-		if not drawn:
-			_bare_recruiters.append(recruiter)
+	_bare_recruiters.append_array(recruiters)
 
 
 # Keys 1 and 2 at an open battle terminal: a side of the era it shows.
@@ -2200,6 +2192,8 @@ func _world_holograms() -> TeamTags:
 			var tags := TeamTags.new("res://imported_assets", {"images": {
 					"alliance": models + "com_icon_alliance.gltf", "empire": models + "com_icon_imperial.gltf",
 					"republic": models + "com_icon_republic.gltf", "cis": models + "com_icon_cis.gltf",
+					# (A War Terminal's: the Republic's left half, the Empire's right.)
+					"war": "splice:%scom_icon_republic.gltf|%scom_icon_imperial.gltf" % [models, models],
 					"neutral": "hud/textures/hud_flag_icon.png", "quest": "gen:quest", "coins": "gen:coins",
 					"chest": "gen:chest", "star": "gen:star", "trainer": "gen:trainer", "trainer_perk": "gen:trainer_perk",
 					"cross": "gen:cross", "clone": "gen:clone",
@@ -2344,7 +2338,7 @@ func _place_holograms(client: Object) -> void:
 		if (r["position"] as Vector3).distance_squared_to(eye) > far:
 			continue
 		var rkey := "recruiter:%d" % ri
-		_place_hologram(rkey, r["position"], "fighter" if str(r.get("kind", "")) == "space" else "neutral",
+		_place_hologram(rkey, r["position"], "fighter" if str(r.get("kind", "")) == "space" else "war",
 				TERMINAL_COLOR, seen, _height_over_prop(rkey, r["position"], HOLO_OVER_PROP, BARE_TERMINAL_HOLO_HEIGHT))
 	var wbs: Array = ClientLists.of(client, &"get_workbenches")
 	for wbi in wbs.size():

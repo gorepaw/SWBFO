@@ -16,8 +16,10 @@
 # (a shop's green, a quest's yellow, crafting's purple) in place of friend
 # and enemy, and a "side"'s symbol may be a flat image (a .png: a glowing
 # quad, as Battlefront's command post icon; or "gen:<name>", one of
-# PlaceSymbols'). They're drawn on render layer LAYER (pictures of the world
-# from overhead leave them out).
+# PlaceSymbols'; or "splice:<left>|<right>", two models cut down the middle
+# and joined, as the War Terminals' Republic-and-Empire insignia). They're
+# drawn on render layer LAYER (pictures of the world from overhead leave
+# them out).
 extends RefCounted
 
 const PlaceSymbols = preload("res://rendering/place_symbols.gd")
@@ -317,11 +319,22 @@ func _template(side: String) -> Node3D:
 		var path := _dir.path_join(_images[side])
 		_templates[side] = _flat_template(load(path) if ResourceLoader.exists(path) else null)
 		return _templates[side]
-	var document := GLTFDocument.new()
-	var state := GLTFState.new()
-	if document.append_from_file(ProjectSettings.globalize_path(_dir.path_join(_images[side])), state) != OK:
-		return null
-	var scene: Node3D = document.generate_scene(state)
+	var scene: Node3D
+	if str(_images[side]).begins_with("splice:"):
+		var halves := str(_images[side]).substr(7).split("|")
+		var left := _load_model(halves[0]) if halves.size() == 2 else null
+		var right := _load_model(halves[1]) if halves.size() == 2 else null
+		if left == null or right == null:
+			return null
+		scene = Node3D.new()
+		scene.add_child(_half(left, -1.0))
+		scene.add_child(_half(right, 1.0))
+		left.free()
+		right.free()
+	else:
+		scene = _load_model(str(_images[side]))
+		if scene == null:
+			return null
 	var bounds := AABB()
 	var first := true
 	for mesh: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
@@ -345,6 +358,82 @@ func _template(side: String) -> Node3D:
 	scene.set_meta("width", maxf(bounds.size.x, bounds.size.y))
 	_templates[side] = scene
 	return scene
+
+
+# A model (a .gltf under the map dir) as its file has it; null if it won't load.
+func _load_model(file: String) -> Node3D:
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(ProjectSettings.globalize_path(_dir.path_join(file)), state) != OK:
+		return null
+	return document.generate_scene(state) as Node3D
+
+
+# One side of a model, cut at its x = 0 (keep: -1 the left, its x < 0; 1 the
+# right), a mesh per surface it has, as one node (in the model's frame). Each
+# triangle the cut crosses is cut along it, so the two halves meet edge to edge.
+static func _half(model: Node3D, keep: float) -> Node3D:
+	var root := Node3D.new()
+	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		var frame := Transform3D.IDENTITY
+		var node: Node = mesh
+		while node != null and node != model:
+			frame = (node as Node3D).transform * frame
+			node = node.get_parent()
+		var cut := ArrayMesh.new()
+		for surface in mesh.mesh.get_surface_count():
+			if mesh.mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+				continue
+			var arrays := mesh.mesh.surface_get_arrays(surface)
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL] if arrays[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+			var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			if indices.is_empty():
+				indices.resize(points.size())
+				for i in points.size():
+					indices[i] = i
+			var out_points := PackedVector3Array()
+			var out_normals := PackedVector3Array()
+			var out_uvs := PackedVector2Array()
+			for t in range(0, indices.size() - 2, 3):
+				# Sutherland-Hodgman against the plane, one triangle in: 0, 3 or 4 corners out.
+				var corners: Array = []
+				for k in 3:
+					var i := indices[t + k]
+					corners.append([frame * points[i], frame.basis * normals[i] if not normals.is_empty() else Vector3.BACK,
+							uvs[i] if not uvs.is_empty() else Vector2.ZERO])
+				var kept: Array = []
+				for k in 3:
+					var a: Array = corners[k]
+					var b: Array = corners[(k + 1) % 3]
+					var da: float = (a[0] as Vector3).x * keep
+					var db: float = (b[0] as Vector3).x * keep
+					if da >= 0.0:
+						kept.append(a)
+					if (da >= 0.0) != (db >= 0.0):
+						var f := da / (da - db)
+						kept.append([(a[0] as Vector3).lerp(b[0], f), (a[1] as Vector3).lerp(b[1], f).normalized(),
+								(a[2] as Vector2).lerp(b[2], f)])
+				for k in range(1, kept.size() - 1):
+					for c: Array in [kept[0], kept[k], kept[k + 1]]:
+						out_points.append(c[0])
+						out_normals.append(c[1])
+						out_uvs.append(c[2])
+			if out_points.is_empty():
+				continue
+			var out := []
+			out.resize(Mesh.ARRAY_MAX)
+			out[Mesh.ARRAY_VERTEX] = out_points
+			out[Mesh.ARRAY_NORMAL] = out_normals
+			out[Mesh.ARRAY_TEX_UV] = out_uvs
+			cut.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out)
+			cut.surface_set_material(cut.get_surface_count() - 1, mesh.mesh.surface_get_material(surface))
+		if cut.get_surface_count() > 0:
+			var half := MeshInstance3D.new()
+			half.mesh = cut
+			root.add_child(half)
+	return root
 
 
 # A flat symbol (an image): a glowing square, a meter across, drawn as the
