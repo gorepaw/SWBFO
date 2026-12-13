@@ -761,13 +761,20 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
         if (pose == "speederbike_9pose") pose = "barc_9pose";
         if (!pose.empty()) out << "RiderPose = human_" << pose << "\n";
         // Where it goes: its PilotPosition hardpoint (the pose lifts the
-        // rider from there to the seat).
+        // rider from there to the seat). The game keeps only a pose's lift
+        // of the hips (tools/retarget, soldier.gd's _hold_dummyroot), so a
+        // pose that also carries the hips along the vehicle has that added
+        // here: the STAP's stap_ride puts them 1.045 m back of its hardpoint
+        // (frame 0's root, measured), which sets the feet on its footpegs
+        // and the hands on its rear handles. Without it the rider stood a
+        // metre forward, inside the column.
         if (const auto at = vehicle.get("PilotPosition"); at && !pose.empty()) {
+            const double carried_z = pose == "stap_ride" ? -1.045 : 0.0;
             const Skeleton skeleton = library.read_skeleton_of(geometry);
             for (const ModelBone& b : skeleton.bones) {
                 if (lowercase(b.name) == lowercase(first_token(*at))) {
                     const auto p = skeleton.model_transform(b.name).position;
-                    out << std::format("RiderSeat = {:.3f} {:.3f} {:.3f}\n", p[0], p[1], p[2]);
+                    out << std::format("RiderSeat = {:.3f} {:.3f} {:.3f}\n", p[0], p[1], p[2] + carried_z);
                 }
             }
         }

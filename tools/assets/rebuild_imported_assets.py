@@ -655,7 +655,9 @@ def run(steps, log_dir):
 # Galaxies' jog in its place.
 # swgtool export-character 4: a body of its own skeleton (the battle droid's)
 # takes the body clips retargeted from the human's; --humanoid-names.
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 8, "bf2tool export-effects": 6,
+# bf2tool export-vehicle 9: the STAP's RiderSeat 1.045 m back (its pose
+# carries the hips there; the game keeps only their lift).
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 4, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
                    "swgtool export-city": 8, "swgtool export-species": 9, "swgtool export-character": 4,
