@@ -252,6 +252,12 @@ struct Field {
     std::vector<std::unique_ptr<GameClient>> clients;
 
     explicit Field(const Battlefield& battlefield) {
+        start(battlefield);
+    }
+    Field(const Battlefield& battlefield, Heightfield terrain) : ground(std::move(terrain)) {
+        start(battlefield);
+    }
+    void start(const Battlefield& battlefield) {
         ServerConfig config;
         config.battlefield = battlefield;
         config.respawn_delay = 2;
@@ -1038,6 +1044,91 @@ void test_bot_missiles_and_warning() {
 
 } // namespace
 
+// A bot by a parked flyer in a ground battle takes it up, over the ridge in
+// its way (never into the ground), and strafes the enemy beyond, staying on
+// the battlefield.
+void test_bot_flies() {
+    Battlefield field;
+    field.teams[0] = {"Republic", {Loadout{}}, "rep"};
+    field.teams[1] = {"Separatists", {Loadout{}}, "cis"};
+    field.min_x = field.min_z = -700;
+    field.max_x = field.max_z = 700;
+    field.posts = {{.name = "West", .position = {-100, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {300, 0, 0}, .owner = 1}};
+    field.warmup = 100;
+    VehicleClass flyer;
+    flyer.name = "test_gunship";
+    flyer.label = "Gunship";
+    flyer.kind = VehicleKind::flyer;
+    flyer.max_health = 3000;
+    flyer.min_speed = 30;
+    flyer.max_speed = flyer.forward_speed = 60;
+    flyer.acceleration = 20;
+    flyer.turn_rate = 1;
+    flyer.pitch_rate = 0.8;
+    flyer.takeoff_height = 3;
+    flyer.takeoff_time = 1;
+    flyer.landed_height = 0.5;
+    flyer.bounds_min = {-3, 0, -5};
+    flyer.bounds_max = {3, 3, 5};
+    WeaponDef gun;
+    gun.name = "gunship_gun";
+    gun.rounds_per_clip = 0;
+    gun.heat_per_shot = 0.02;
+    gun.heat_recover_rate = 0.5;
+    gun.shot_delay = 0.2;
+    gun.damage = 30;
+    gun.bolt_speed = 300;
+    gun.bolt_life = 2;
+    flyer.loadout.weapons = {gun, std::nullopt, std::nullopt};
+    field.vehicles = {flyer};
+    VehicleSpawn spawn;
+    spawn.name = "gunship";
+    spawn.position = {-90, 0, 8};
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    field.vehicle_spawns = {spawn};
+    // A ridge 45 m high across the way, x 120 to 170.
+    std::vector<float> heights(801 * 801, 0.0f);
+    for (int row = 0; row < 801; ++row) {
+        for (int col = 0; col < 801; ++col) {
+            const double x = -(-800 + col * 2.0);  // (game x runs opposite to the columns)
+            if (x >= 120 && x <= 170) heights[size_t(row) * 801 + size_t(col)] = 45.0f;
+        }
+    }
+    Field f(field, Heightfield{801, 2.0, -800, -800, std::move(heights)});
+    GameClient& pilot = f.join("bot", 0);
+    GameClient& enemy = f.join("enemy", 1);
+    f.run(0.3);
+    pilot.request_spawn(0, 0);
+    enemy.request_spawn(0, 1);
+    f.run(0.5);
+    CHECK(pilot.alive() && enemy.alive());
+    Bot bot(11);
+    bool flew = false, crashed = false, strayed = false, hurt = false;
+    double highest = 0;
+    const double full = enemy.self().health;
+    f.run(60, [&] {
+        bot.update(pilot, f.world, f.now);
+        enemy.set_input({});
+        const MoveState& me = pilot.predicted();
+        if (me.vehicle == 0 && !me.grounded) {
+            flew = true;
+            const double over = me.position.y - f.world.ground_at(me.position.x, me.position.z, me.position.y + 100, 0).height;
+            highest = std::max(highest, over);
+            strayed |= !field.contains(me.position);
+        }
+        crashed |= flew && !pilot.alive();
+        hurt |= !enemy.alive() || enemy.self().health < full;
+    });
+    std::printf("bot flies: highest %.0f m over the ground, hurt the enemy %d\n", highest, int(hurt));
+    CHECK(flew);
+    CHECK(highest > 20);
+    CHECK(!crashed);
+    CHECK(!strayed);
+    CHECK(hurt);
+}
+
 int main() {
     test_hover();
     test_walker();
@@ -1047,6 +1138,7 @@ int main() {
     test_player_bumps_bot();
     test_bot_drives();
     test_bot_missiles_and_warning();
+    test_bot_flies();
     test_turret();
     test_flyer();
     test_tow_cable();

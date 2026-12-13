@@ -237,6 +237,8 @@ private:
     double reverse_until_ = 0;    // driving: backing off what it ran into until then
     int stuck_count_ = 0;         // driving: times stuck since it last got going
     double undriven_since_ = -1;  // gunning a vehicle no one drives since
+    double grounded_since_ = -1;  // flying over a battle: sat on the ground since (it takes off)
+    double break_off_until_ = 0;  // flying over a battle: away from its last strafing run until then
 };
 
 // Bots connected to a server like players, each with its own UDP socket,
