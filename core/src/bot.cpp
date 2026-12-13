@@ -1343,12 +1343,16 @@ void Bot::choose_vehicle(const GameClient& client, double now) {
         }
         if (nearest != 0) reserved.push_back(nearest);
     }
-    double best = look_reach;
+    // (A flyer on a ground battle's pad is worth a longer walk: Geonosis'
+    // vultures stand 40 to 55 m from their posts' spawns, and none flew.)
+    double best = 1e9;
     for (const net::VehicleState& v : client.vehicles()) {
         if (std::abs(v.position.y - client.predicted().position.y) > look_rise) continue;
         if (std::find(reserved.begin(), reserved.end(), v.id) != reserved.end()) continue;
         const double d = horizontal_distance(v.position, client.predicted().position);
-        if (free_seat(v) && d < best) {
+        const bool pad_flyer = !field.is_space() && v.vehicle < classes.size() &&
+                               classes[v.vehicle].kind == VehicleKind::flyer;
+        if (free_seat(v) && d < best && d < (pad_flyer ? 75.0 : look_reach)) {
             best = d;
             vehicle_ = v.id;
         }
@@ -1502,9 +1506,12 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         constexpr double dive_from = 250;  // m (flat) out from it: down on it
         const auto ground = [&](double x, double z) { return world.ground_at(x, z, me.position.y + 150, 0).height; };
         const Vec3 flat_fwd{-std::sin(double(me.yaw)), 0, -std::cos(double(me.yaw))};
+        const Vec3 flat_right{-flat_fwd.z, 0, flat_fwd.x};
+        const double span = cls.radius();  // half its width: a gunship's wings caught what its middle missed
         const Vec3 fwd = aim_direction(me.yaw, me.pitch);
         if (me.grounded) {
             if (grounded_since_ < 0) grounded_since_ = now;
+            break_off_until_ = 0;
             controls.jump = true;  // taking off: it lifts straight up, then away
             controls.forward = 1;
             leave = now - grounded_since_ > 8;  // it won't lift: out, to fight on foot
@@ -1537,16 +1544,33 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                 const Vec3 point = prey->state.position + Vec3{0, 1.2, 0};
                 prey_distance = (point - eye).length();
                 goal = point + prey->state.velocity * (prey_distance / std::max(1.0, weapon.bolt_speed));
-                if (horizontal_distance(goal, me.position) > dive_from) {
-                    goal.y = std::max(goal.y, ground(goal.x, goal.z) + cruise);  // high, getting there
+                // Another flyer, up: chased straight in, as in space (no
+                // runs: breaking off and turning in, two fighters flew
+                // side by side breaking off forever).
+                const bool airborne = prey->state.vehicle >= 0 && size_t(prey->state.vehicle) < classes.size() &&
+                                      classes[size_t(prey->state.vehicle)].kind == VehicleKind::flyer &&
+                                      prey->state.position.y - ground(prey->state.position.x, prey->state.position.z) > 8;
+                const Vec3 to = point - eye;
+                const Vec3 flat_to{to.x, 0, to.z};
+                const double facing = flat_to.length() > 1e-6 ? (flat_fwd.x * to.x + flat_fwd.z * to.z) / flat_to.length() : 1;
+                // Down on it only headed its way: otherwise round onto it,
+                // high; behind it and too near to come round onto (inside
+                // half again its turn's radius: a vulture's is 95 m), out
+                // for room first, long enough to come round.
+                const double turn_radius = std::max(me.velocity.length(), cls.min_speed) / std::max(0.2, cls.turn_rate);
+                if (airborne) {
+                    diving = true;
+                } else if (horizontal_distance(goal, me.position) > dive_from || facing < 0.8) {
+                    goal.y = std::max(goal.y, ground(goal.x, goal.z) + cruise);
+                    if (facing < 0 && prey_distance < 1.5 * turn_radius) {
+                        break_off_until_ = now + 2.0 / std::max(0.2, cls.turn_rate) + random();
+                    }
                 } else {
                     diving = true;
                 }
-                const Vec3 to = point - eye;
-                const double facing = prey_distance > 1e-6 ? (fwd.x * to.x + fwd.y * to.y + fwd.z * to.z) / prey_distance : 1;
-                // Past it, or about to fly into it: up and away, round for another.
-                if (diving && (prey_distance < pull_up || (facing < 0.2 && prey_distance < 150))) {
-                    break_off_until_ = now + 3 + random() * 2;
+                // About to fly into it: up and away, round for another.
+                if (diving && prey_distance < (airborne ? 25.0 : pull_up)) {
+                    break_off_until_ = now + 2.5 + random();
                     diving = false;
                 }
             }
@@ -1573,7 +1597,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             const Vec3 d = goal - eye;
             controls.yaw = float(std::atan2(-d.x, -d.z));
             double pitch = std::atan2(d.y, std::max(1.0, std::hypot(d.x, d.z)));
-            float aim_yaw_at = controls.yaw, aim_pitch_at = float(pitch);  // where its guns should point
+            float aim_yaw_at = float(controls.yaw), aim_pitch_at = float(pitch);  // where its guns should point
             if (diving && aim_at_target(eye, prey->state.position, prey->state.velocity, weapon, gravity,
                                         skill_.aim_error, now, aim_phase_, aim_yaw_at, aim_pitch_at)) {
                 controls.yaw = aim_yaw_at;
@@ -1582,14 +1606,43 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             // Never lower than its clearance over the ground of the next
             // three seconds of its way (diving no steeper than leaves it
             // that over the ground a moment on), and up over whatever's in it.
+            // Diving, only the ground short of what it dives on: a rise
+            // beyond (Geonosis' mesas) kept its nose up all the way in, and
+            // it pulls up before it gets there.
+            const double reach = diving ? std::max(0.0, horizontal_distance(goal, me.position) - pull_up) : 1e9;
+            // (Under its wingtips too, and the wider it is the higher: its
+            // middle skims the ground, but its wings meet a slope.)
             double need = -1e9;
-            for (const double t : {0.5, 1.0, 2.0, 3.0}) {
-                const Vec3 p = me.position + flat_fwd * (speed * t);
-                need = std::max(need, ground(p.x, p.z) + clearance);
+            for (const double t : {0.0, 0.5, 1.0, 2.0, 3.0}) {
+                const Vec3 p = me.position + flat_fwd * std::min(speed * t, reach);
+                for (const double side : {-span, 0.0, span}) {
+                    const Vec3 q = p + flat_right * side;
+                    need = std::max(need, ground(q.x, q.z) + clearance + 0.5 * span);
+                }
             }
-            const auto ahead = world.raycast_hit(eye, eye + fwd * (speed * 2.5), blocks_vehicles);
+            // What's ahead to fly into, from its middle and wingtips: not the
+            // ground (a flyer skims over it), but what stands on it; looked
+            // for further ahead the slower its nose comes up (a gunship's
+            // 0.8 a second flew it into the rocks by its pad).
+            std::optional<World::RayHit> ahead;
+            const Vec3 ray = fwd * std::min(250.0, speed * (1.5 + 1.0 / std::max(0.3, cls.pitch_rate)));
+            for (const double side : {0.0, -span, span}) {
+                const Vec3 from = eye + flat_right * side;
+                if (const auto hit = world.raycast_hit(from, from + ray, blocks_vehicles)) {
+                    const Vec3 at_hit = from + ray * hit->t;
+                    if (at_hit.y > ground(at_hit.x, at_hit.z) + 1.5) {
+                        ahead = hit;
+                        break;
+                    }
+                }
+            }
             if (ahead) {
+                // Up, and turned away from it (its face's way), as in space.
+                const Vec3 away = ahead->normal + Vec3{0, 0.7, 0};
+                controls.yaw = float(std::atan2(-away.x, -away.z));
                 pitch = std::max(pitch, 0.9);
+            } else if (!diving && me.position.y - ground(me.position.x, me.position.z) < 15) {
+                pitch = std::max(pitch, 0.6);  // climbing out, off its pad or out of a run
             } else if (me.position.y < need) {
                 pitch = std::max(pitch, 0.5);
             } else {
@@ -1622,7 +1675,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                 const net::PlayerStatus& status = client.player_status();
                 controls.secondary = status.missile_target != 0 && status.missile_lock >= 1.0f;
             }
-            controls.sprint = !diving && (now < break_off_until_ || prey_distance > 500) && me.energy > 40.0;
+            controls.sprint = !diving && now >= break_off_until_ && prey_distance > 500 && me.energy > 40.0;
             client.set_input(controls);
             return;
         }
