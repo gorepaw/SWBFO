@@ -646,7 +646,7 @@ std::string_view game_mode_name(GameMode mode) {
     case GameMode::space_assault: return "Space Assault";
     case GameMode::ctf: return "Capture the Flag";
     case GameMode::one_flag: return "1-Flag CTF";
-    case GameMode::hunt: return "Hunt";
+    case GameMode::hunt: return "Deathmatch";
     case GameMode::orbital_assault: return "Orbital Assault";
     }
     return "Conquest";

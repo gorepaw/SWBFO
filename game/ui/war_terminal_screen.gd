@@ -2,10 +2,10 @@
 # space (kind "both"; the Ground Battle and Space Terminals were merged
 # 2026-12-12). The player picks the era first (Galactic Civil War or Clone
 # Wars: its two sides, each under its icon, to fight for), then the game mode
-# (Conquest, Capture the Flag (either flag mode), Hunt, any ground mode, or
-# Space Assault). A test hub's "ground" terminal leaves Space Assault out, a
-# "space" one has no modes. While queued: where and when the battle is, and
-# leaving the queue.
+# in two rows: Conquest, Capture the Flag (either flag mode), Deathmatch; then
+# Space Assault, Orbital Assault, any ground mode. A test hub's "ground"
+# terminal leaves Space Assault out, a "space" one has no modes. While queued:
+# where and when the battle is, and leaving the queue.
 # Keys work too: 1 and 2 pick a side of the era shown, the leave-queue key
 # leaves, Esc or the use key closes it. An admin also picks the battlefield
 # (any of the hub's that fits the era, ground or space, and mode shown).
@@ -32,7 +32,8 @@ const GROUND_MODES := [
 	["conquest", "Conquest", "Hold command posts; holding more bleeds their reinforcements."],
 	# Both flag modes, one queue (core::queue_mode): two flags or one, as the battlefield has it.
 	["ctf", "Capture the Flag", "Carry a flag into their base: theirs, or the one in the middle. 5 captures win."],
-	["hunt", "Hunt", "No posts to take: the first side to the kill limit wins."],
+	# Deathmatch: Battlefront II's Hunt (its id stays "hunt").
+	["hunt", "Deathmatch", "No posts to take: the first side to the kill limit wins."],
 	# Ground and sky at once (docs/ORBITAL_ASSAULT.md): on the large maps that offer it.
 	["orbital", "Orbital Assault",
 			"Take the posts below two capital ships; each ship's systems cost its side reinforcements."],
@@ -52,6 +53,16 @@ func _is_space() -> bool:
 
 func _modes() -> Array:
 	return GROUND_MODES + [SPACE_MODE] if kind == "both" else GROUND_MODES
+
+
+# The mode buttons' two rows: the infantry modes, then the ships' and "any".
+func _mode_rows() -> Array:
+	var rows: Array = [[], []]
+	for m: Array in GROUND_MODES:
+		rows[0 if m[0] in ["conquest", "ctf", "hunt"] else 1].append(m)
+	if kind == "both":
+		rows[1].push_front(SPACE_MODE)
+	return rows
 
 
 # The era queued in follows the side; otherwise the one picked.
@@ -101,7 +112,7 @@ func _paint() -> void:
 	if kind != "both" and _mode == "assault":
 		_mode = "conquest"
 	var space_only := kind == "space"
-	var box := centered(660, 540 if not space_only else 470, Vector2(0, 14))
+	var box := centered(660, 570 if not space_only else 470, Vector2(0, 14))
 	text("gamefont_large", title, Vector2(size.x * 0.5, box.position.y - 44 * u), "Center", ACCENT)
 	frame(box)
 	var y := box.position.y + 12 * u
@@ -120,15 +131,17 @@ func _paint() -> void:
 	y += 34 * u
 	# The mode (ground): Battlefront II's.
 	if not space_only:
-		var modes := _modes()
-		var gap := 6.0 * u
-		var mode_w := minf(100.0 * u, (box.size.x - 24 * u - (modes.size() - 1) * gap) / modes.size())
-		var mx := box.get_center().x - (modes.size() * mode_w + (modes.size() - 1) * gap) * 0.5
-		for i in modes.size():
-			var m: Array = modes[i]
-			button(Rect2(mx + i * (mode_w + gap), y, mode_w, 26 * u), str(m[1]), "mode:%s" % m[0], _mode == m[0], false,
-					queued < 0)
-		y += 32 * u
+		var gap := 10.0 * u
+		var mode_w := 196.0 * u
+		var mode_h := 32.0 * u
+		for row: Array in _mode_rows():
+			var mx := box.get_center().x - (row.size() * mode_w + (row.size() - 1) * gap) * 0.5
+			for i in row.size():
+				var m: Array = row[i]
+				button(Rect2(mx + i * (mode_w + gap), y, mode_w, mode_h), str(m[1]), "mode:%s" % m[0], _mode == m[0],
+						false, queued < 0)
+			y += mode_h + 8 * u
+		y -= 2 * u
 		text("gamefont_tiny", _mode_blurb(), Vector2(box.get_center().x, y + 2 * u), "Center", DIM)
 		y += 22 * u
 	else:
