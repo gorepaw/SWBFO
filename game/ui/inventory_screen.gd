@@ -86,9 +86,9 @@ const CATEGORIES := [
 	["jewelry", "Jewelry"],
 	["instrument", "Instruments"],
 	["sabacc_card", "Sabacc"],
-	["deed", "Deeds"],
-	["decor", "Decor"],
+	["housing", "Deeds/Decor"],
 	["misc", "Junk/Med"],
+	["other", "Misc"],  # whatever no other tab takes (_category_kinds)
 ]
 # Always at the top of every list it's in, whatever the sort: the Rescue
 # Beacon everyone carries (the way home when you're stuck).
@@ -713,6 +713,25 @@ func _pct(m: Dictionary, key: String) -> String:
 	return "stock" if d == 0 else ("%+d%%" % d)
 
 
+# The tab (CATEGORIES' id) an item kind is listed under; "" for none of
+# them, which Misc ("other") lists.
+static func _tab_of_kind(kind: String) -> String:
+	match kind:
+		"weapon", "armor", "deflector_shield", "ammo", "jewelry", "instrument", "sabacc_card", "clothing":
+			return kind
+		"bodysuit":
+			return "clothing"  # (bodysuits with the clothes)
+		"vehicle":
+			return "vehicle"
+		"ship_chassis", "ship_part":
+			return "ship"
+		"deed", "decor":
+			return "housing"
+		"junk", "supply", "quest":
+			return "misc"
+	return ""
+
+
 func _paint_inventory(box: Rect2) -> void:
 	frame(box)
 	var x := box.position.x + 10 * u
@@ -754,16 +773,10 @@ func _paint_inventory(box: Rect2) -> void:
 		if needle != "" and not ItemTooltip.item_name(def, inst).to_lower().contains(needle) \
 				and not str(inst.get("custom_name", "")).to_lower().contains(needle):
 			continue
-		if _category == "misc":
-			if k != "junk" and k != "supply" and k != "quest":
+		if _category == "other":
+			if _tab_of_kind(k) != "":
 				continue
-		elif _category == "clothing":
-			if k != "clothing" and k != "bodysuit":  # (bodysuits with the clothes)
-				continue
-		elif _category == "ship":
-			if k != "ship_chassis" and k != "ship_part":
-				continue
-		elif _category != "all" and k != _category:
+		elif _category != "all" and _tab_of_kind(k) != _category:
 			continue
 		_filtered.append(inst)
 

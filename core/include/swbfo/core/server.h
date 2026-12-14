@@ -1035,6 +1035,7 @@ private:
         double health = 0;
         Life life = Life::alive;
         uint32_t respawn_tick = 0;
+        bool held_for_reinforcements = false;  // told their side's reinforcements are all in the field
         uint8_t spawn_count = 0;
         int team = -1;
         size_t loadout = 0;          // index into the team's loadouts (in a match)
@@ -1482,6 +1483,12 @@ private:
     bool is_mobile_spawn(const Vehicle& vehicle, int team, const Battlefield& field,
                          std::span<const VehicleClass> classes) const;
     bool can_spawn_at(int team, size_t post) const;
+    // Whether `client`'s side (a match's team, a city battle's side) already
+    // has as many soldiers alive as reinforcements left: no one else may
+    // spawn for it until one falls.
+    bool reinforcements_fielded(const Client& client) const;
+    // Holds `client` back for that (told once). Returns whether it did.
+    bool hold_for_reinforcements(Client& client);
     void spawn_at_post(Client& client, size_t loadout, size_t post);
     void return_to_waiting(Client& client);
     void rebuild_client_loadouts(Client& client);

@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 127;
+inline constexpr uint16_t protocol_version = 128;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -56,6 +56,10 @@ struct Hello {
     // Made as a Game Master (docs/GM.md): honored only when the server
     // creates the character, and only for an admin account's.
     bool gm = false;
+    // Just made in the creator (sent on the first join only): a character
+    // of this account's saved under the name is one the player deleted on
+    // their machine, so the server removes it and starts the new one fresh.
+    bool fresh = false;
 };
 
 // A hub's war terminal: standing within `radius` of it, a player can queue

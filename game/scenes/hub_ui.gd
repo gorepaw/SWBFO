@@ -24,6 +24,7 @@ const TrainerScreen = preload("res://ui/trainer_screen.gd")
 const BankScreen = preload("res://ui/bank_screen.gd")
 const KeypadScreen = preload("res://ui/keypad_screen.gd")
 const InfoTerminalScreen = preload("res://ui/info_terminal_screen.gd")
+const WelcomeScreen = preload("res://ui/welcome_screen.gd")
 const SlotMachineScreen = preload("res://ui/slot_machine_screen.gd")
 const RouletteScreen = preload("res://ui/roulette_screen.gd")
 const SabaccScreen = preload("res://ui/sabacc_screen.gd")
@@ -127,6 +128,12 @@ var _bank_screen: BankScreen
 var _keypad_screen: KeypadScreen  # a dungeon door's keypad (docs/DUNGEONS.md, D2)
 var _keypad_client: Object  # ...and the client it sends the number through
 var _info_screen: InfoTerminalScreen
+# A new character's welcome (once a character: _maybe_welcome), and its name
+# (game_session sets it), and how long it's been in the world this time.
+var _welcome_screen: WelcomeScreen
+var character_name := ""
+var _welcome_wait := 0.0
+const WELCOMED_FILE := "user://welcomed.cfg"
 var _slot_screen: SlotMachineScreen  # the Lugjack (a "Slot Machine" gambling service)
 var _roulette_screen: RouletteScreen  # the Jubilee Wheel (a "Roulette Wheel" gambling service)
 var _sabacc_screen: SabaccScreen  # Sabacc (a "Sabacc Table" gambling service)
@@ -199,6 +206,14 @@ var _offer_serial := -1            # the offer serial when we asked; -1: not wai
 var _offers_from_person := false   # the offers are a person's (taking one ends the talk), not a terminal's
 var _offer_at := Vector3.ZERO      # where the offer was asked for
 var _marker_nodes: Dictionary = {}  # key -> Sprite3D: the objective chevrons over people and mobs
+# Where this frame's world chevrons over quest people and objects stand: the
+# tracked waypoint's HUD chevron gives way to one there (two looked doubled).
+var _objective_spots: Array[Vector3] = []
+# The person we last talked to (or whose shop or service we used): game_session
+# turns them to face us while a screen is open, and for TALK_FACE_SECONDS after
+# a plain word; then back. {"entity" (-1: whoever stands at "at"), "at", "time"}.
+var _talk_face := {}
+const TALK_FACE_SECONDS := 4.0
 # Quests' objects to use (a use step's: a terminal, a datapad, a crate).
 var _quest_object_nodes := {}       # "quest id:index" -> Node3D standing there
 var _quest_object_floors := {}      # "quest id:index" -> where it stands (one without a height: on the floor)
@@ -364,6 +379,11 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_info_screen.closed.connect(close_all_screens)
 	layer.add_child(_info_screen)
 
+	_welcome_screen = WelcomeScreen.new(art)
+	_welcome_screen.visible = false
+	_welcome_screen.closed.connect(close_all_screens)
+	layer.add_child(_welcome_screen)
+
 	_slot_screen = SlotMachineScreen.new(art)
 	_slot_screen.visible = false
 	_slot_screen.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
@@ -512,6 +532,26 @@ func is_prompt_up() -> bool:
 	return _hub_hud != null and _hub_hud.is_visible_in_tree() and _hub_hud.tooltip != ""
 
 
+# Who should face the player this frame (see _talk_face): {"entity", "at"},
+# or {} once the talk is over (no screen open, its seconds gone) or the
+# player has walked off.
+func talk_face(delta: float, own: Vector3) -> Dictionary:
+	if _talk_face.is_empty():
+		return {}
+	var at: Vector3 = _talk_face["at"]
+	if Vector2(at.x - own.x, at.z - own.z).length() > TALK_REACH * 2.0:
+		_talk_face = {}
+		return {}
+	if is_any_screen_open():
+		_talk_face["time"] = maxf(float(_talk_face["time"]), 1.0)
+	else:
+		_talk_face["time"] = float(_talk_face["time"]) - delta
+		if float(_talk_face["time"]) <= 0.0:
+			_talk_face = {}
+			return {}
+	return _talk_face
+
+
 func is_any_screen_open() -> bool:
 	return (_terminal_screen != null and _terminal_screen.visible) \
 			or (_qm_screen != null and _qm_screen.visible) \
@@ -526,6 +566,7 @@ func is_any_screen_open() -> bool:
 			or (_bank_screen != null and _bank_screen.visible) \
 			or (_keypad_screen != null and _keypad_screen.visible) \
 			or (_info_screen != null and _info_screen.visible) \
+			or (_welcome_screen != null and _welcome_screen.visible) \
 			or (_slot_screen != null and _slot_screen.visible) \
 			or (_roulette_screen != null and _roulette_screen.visible) \
 			or (_sabacc_screen != null and _sabacc_screen.visible) \
@@ -600,6 +641,11 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 	# junk dealer buys junk too).
 	# (Or the one whose shop or service you're aiming at: the junk dealer.)
 	var person: Dictionary = picks["npc"] if aimed == "npc" or _same_spot(picks["npc"], picks.get(aimed, {})) else {}
+	# Whoever stands there turns to face us while we talk (talk_face).
+	if not person.is_empty():
+		_talk_face = {"entity": int(person["entity"]), "at": person["position"], "time": TALK_FACE_SECONDS}
+	elif aimed in ["qm", "vendor", "service"] and (picks[aimed] as Dictionary).has("position"):
+		_talk_face = {"entity": -1, "at": (picks[aimed] as Dictionary)["position"], "time": TALK_FACE_SECONDS}
 	if not person.is_empty():
 		# A turn-in waiting with them: this press hands it in, and that's all
 		# (talking to them, their offers or shop, takes another press).
@@ -824,6 +870,33 @@ func _gain(key: String, amount: int) -> void:
 	g["amount"] = int(g["amount"]) + amount
 	g["quiet"] = 0.0
 	_gains[key] = g
+
+
+# A new character's welcome (welcome_screen.gd): a few seconds into its first
+# time in Mos Eisley with no quest taken or done yet, once a character on
+# this machine (WELCOMED_FILE remembers whom), and never over another screen.
+func _maybe_welcome(client: Object, delta: float) -> void:
+	if _welcome_screen == null or character_name == "" or _welcome_wait < 0.0:
+		return
+	_welcome_wait += delta
+	if _welcome_wait < 3.0 or is_any_screen_open():
+		return
+	_welcome_wait = -1.0  # (decided, for this session)
+	var seen := ConfigFile.new()
+	seen.load(WELCOMED_FILE)
+	if seen.has_section_key("welcomed", character_name):
+		return
+	var quests: Dictionary = client.get_quests()
+	var fresh: bool = (quests.get("active", []) as Array).is_empty() and (quests.get("completed", []) as Array).is_empty()
+	var near_ilsa := false
+	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
+		near_ilsa = near_ilsa or str(npc["name"]) == "Ilsa Marn"
+	if not fresh or not near_ilsa:
+		return  # (a veteran, or somewhere other than Mos Eisley)
+	seen.set_value("welcomed", character_name, true)
+	seen.save(WELCOMED_FILE)
+	_hide_all_screens()
+	_welcome_screen.open_welcome()
 
 
 # The professions' defs for a trainer's `detail` (their ids, comma-separated).
@@ -1119,6 +1192,8 @@ func _hide_all_screens() -> bool:
 		_keypad_screen.visible = false
 	if _info_screen != null:
 		_info_screen.visible = false
+	if _welcome_screen != null:
+		_welcome_screen.visible = false
 	if _slot_screen != null:
 		_slot_screen.visible = false
 	if _roulette_screen != null:
@@ -1211,11 +1286,34 @@ func terminal_pick(n: int) -> void:
 
 # What's in reach to use, by kind (each kind's own pick, the one aimed at).
 func _interact_picks(client: Object) -> Dictionary:
-	return {"quest_object": at_quest_object(client), "apply": at_apply_target(client), "lift": at_lift(client),
+	var picks := {"quest_object": at_quest_object(client), "apply": at_apply_target(client), "lift": at_lift(client),
 			"recruiter": at_recruiter(client), "qm": at_quartermaster(client), "service": at_service(client),
 			"vendor": at_vendor(client), "wb": at_workbench(client), "npc": at_quest_npc(client),
 			"terminal": at_mission_terminal(client), "corpse": at_lootable_corpse(client),
 			"container": at_container(client), "stall": at_player_vendor(client)}
+	# A city battle's town has put its terminals and people away (war_zone):
+	# none of them answers until it's over (players' own buildings still do).
+	for kind: String in ["recruiter", "qm", "service", "vendor", "wb", "npc", "terminal"]:
+		picks[kind] = _unless_war(picks[kind])
+	return picks
+
+
+# A town's terminal or person to use, or {} while a city battle has put it
+# away (in_war_zone; a player's building isn't the town's).
+func _unless_war(pick: Dictionary) -> Dictionary:
+	if not pick.is_empty() and pick.has("position") and str(pick.get("kind", "")) != "structure" \
+			and in_war_zone(pick["position"]):
+		return {}
+	return pick
+
+
+# Inside a city battle's area (war_zone), where the town's terminals and
+# people are put away while it's on.
+func in_war_zone(at: Vector3) -> bool:
+	if war_zone.is_empty():
+		return false
+	var c: Vector3 = war_zone["center"]
+	return Vector2(at.x - c.x, at.z - c.z).length() <= float(war_zone["radius"])
 
 
 # Which kind's pick the interact key uses: the one most nearly where you're
@@ -1804,6 +1902,14 @@ func _update_quest_hud(client: Object) -> void:
 		var camera := _world_root.get_viewport().get_camera_3d() if _world_root != null else null
 		if camera != null and meters > 3.0:
 			waypoint = _screen_marker(camera, _waypoint_marker(client, at, own), distance)
+			# A world chevron already over the person or object there: just the
+			# distance, under it, not a second chevron by it.
+			if bool(waypoint.get("onscreen", false)):
+				for spot in _objective_spots:
+					if Vector2(spot.x - at.x, spot.z - at.z).length() < 4.0 and not camera.is_position_behind(spot):
+						waypoint = {"at": camera.unproject_position(spot), "onscreen": true, "distance": distance,
+								"icon": false}
+						break
 	# Against the clock: what's left (a race's limit, before its start).
 	var timer := {}
 	if quest.has("time_left"):
@@ -1942,11 +2048,14 @@ func _update_objective_markers(client: Object) -> void:
 	var companions: Dictionary = field.get("companions", {})  # companion entity -> owner
 	var hostile_companions: PackedInt64Array = field.get("hostile_companions", PackedInt64Array())
 	var seen := {}
+	_objective_spots.clear()
 	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
-		if people.has(str(npc["name"])):
+		if people.has(str(npc["name"])) and not in_war_zone(npc["position"]):
 			var key := "n%d" % int(npc["entity"])
 			seen[key] = true
-			_place_marker(key, full, 0.0012, GIVER_COLOR, (npc["position"] as Vector3) + Vector3.UP * (HOLO_HEIGHT + 0.85))
+			var over := (npc["position"] as Vector3) + Vector3.UP * (HOLO_HEIGHT + 0.85)
+			_place_marker(key, full, 0.0012, GIVER_COLOR, over)
+			_objective_spots.append(over)
 	for r: Dictionary in ClientLists.of(client, &"get_remotes"):
 		var kind := int(r.get("actor_kind", 0))
 		if kind < 2 or not bool(r["alive"]) or (r["position"] as Vector3).distance_to(own) > MARKER_RANGE:
@@ -1973,7 +2082,7 @@ func _update_objective_markers(client: Object) -> void:
 			_place_marker(key, _single_chevron, 0.0012, RED_CHEVRON if fights else WHITE_CHEVRON, at + Vector3.UP * height)
 	for t: Dictionary in ClientLists.of(client, &"get_mission_terminals"):
 		var at: Vector3 = t["position"]
-		if at.distance_to(own) <= MARKER_RANGE:
+		if at.distance_to(own) <= MARKER_RANGE and not in_war_zone(at):
 			var key := "mt%d" % int(t["index"])
 			seen[key] = true
 			_place_marker(key, _single_chevron, 0.0012, _mission_terminal_color(str(t.get("kind", "general"))),
@@ -2023,6 +2132,7 @@ func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, see
 		node.position = floor_at
 		seen["qo" + key] = true
 		_place_marker("qo" + key, chevron, 0.0009, GIVER_COLOR, floor_at + Vector3.UP * 1.6)
+		_objective_spots.append(floor_at + Vector3.UP * 1.6)
 	for key: String in _quest_object_nodes.keys():
 		if not wanted.has(key):
 			if is_instance_valid(_quest_object_nodes[key]):
@@ -2901,6 +3011,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	_check_profession_level_ups(client)
 	if in_hub:
 		_watch_gains(client, delta)
+		_maybe_welcome(client, delta)
 	var status: Dictionary = client.get_player_status()
 	if int(status.get("notice_id", 0)) != _notice_id:
 		_notice_id = int(status["notice_id"])
@@ -2952,16 +3063,17 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 
 	# (The dead reach nothing: what was open closes, and nothing opens.)
 	var reach: bool = in_hub and bool(client.get_presented()["alive"])
-	var terminal: Dictionary = at_recruiter(client) if reach else {}
-	var qm: Dictionary = at_quartermaster(client) if reach else {}
-	var vendor: Dictionary = at_vendor(client) if reach else {}
-	var service: Dictionary = at_service(client) if reach else {}
-	var wb: Dictionary = at_workbench(client) if reach else {}
+	# (A city battle's town answers with none of its terminals or people: in_war_zone.)
+	var terminal: Dictionary = _unless_war(at_recruiter(client)) if reach else {}
+	var qm: Dictionary = _unless_war(at_quartermaster(client)) if reach else {}
+	var vendor: Dictionary = _unless_war(at_vendor(client)) if reach else {}
+	var service: Dictionary = _unless_war(at_service(client)) if reach else {}
+	var wb: Dictionary = _unless_war(at_workbench(client)) if reach else {}
 	var box: Dictionary = at_container(client) if reach else {}
 	var stall: Dictionary = at_player_vendor(client) if reach else {}
 	var corpse: Dictionary = at_lootable_corpse(client) if reach else {}
-	var quest_npc: Dictionary = at_quest_npc(client) if reach else {}
-	var mission_terminal: Dictionary = at_mission_terminal(client) if reach else {}
+	var quest_npc: Dictionary = _unless_war(at_quest_npc(client)) if reach else {}
+	var mission_terminal: Dictionary = _unless_war(at_mission_terminal(client)) if reach else {}
 	var quest_object: Dictionary = at_quest_object(client) if reach else {}
 	var lift: Dictionary = at_lift(client) if reach else {}
 	var apply: Dictionary = at_apply_target(client) if reach else {}
@@ -3248,7 +3360,7 @@ func _update_hub_text_hud(client: Object, center_label: Label, match_label: Rich
 				ceili(status["starts_in"])]
 		return
 	match_label.text = ""
-	var terminal := at_recruiter(client)
+	var terminal := _unless_war(at_recruiter(client))
 	if not terminal.is_empty() and factions.size() >= 2 and center_label.text == "":
 		var opts: PackedStringArray = []
 		for i in mini(factions.size(), 4):

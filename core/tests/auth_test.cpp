@@ -248,6 +248,75 @@ void test_game_masters_need_an_admin() {
     CHECK(alt.status() == GameClient::Status::connected && alt.player_status().admin && !alt.player_status().gm);
 }
 
+// A character deleted on the player's machine and made again under the same
+// name (Hello::fresh) starts anew instead of resuming the old one; another
+// account's asking is still refused, and a plain rejoin resumes.
+void test_fresh_character_replaces_old() {
+    Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    Signer signer;
+    MemoryCharacterStore store;
+    LoopbackHub hub;
+    const Endpoint server_at{1, 1};
+    LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.auth_key = signer.key;
+    config.server_id = "galaxy-1";
+    GameServer server{server_link, world, config, &store};
+    double now = 0;
+    auto run = [&](std::vector<GameClient*> clients, double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60) {
+            server.update(now);
+            for (GameClient* c : clients) c->update(now);
+        }
+    };
+    ClientConfig first_config{.server = server_at, .name = "Mara"};
+    first_config.join_token = signer.sign(4242, "Kyle", "galaxy-1", unix_now() + 600);
+    LoopbackLink first_link{hub, {2, 1}};
+    GameClient first{first_link, world, first_config};
+    run({&first}, 0.5);
+    CHECK(first.status() == GameClient::Status::connected);
+    first.disconnect();
+    run({&first}, 0.5);
+    const auto old_record = store.find_by_name("Mara");
+    CHECK(old_record.has_value());
+    if (!old_record) return;
+    store.update_economy(old_record->id, 12345, 0, 999, 0);
+    store.set_extra(old_record->id, "inspiration", "kept?");
+
+    // Another account's fresh character by that name: refused, nothing lost.
+    ClientConfig thief_config{.server = server_at, .name = "Mara"};
+    thief_config.join_token = signer.sign(7, "Jan", "galaxy-1", unix_now() + 600);
+    thief_config.fresh = true;
+    LoopbackLink thief_link{hub, {3, 1}};
+    GameClient thief{thief_link, world, thief_config};
+    run({&thief}, 0.5);
+    CHECK(thief.status() == GameClient::Status::refused);
+    CHECK(store.find_by_name("Mara") && store.find_by_name("Mara")->id == old_record->id);
+
+    // The account's own: a new record, none of the old one's credits or extras.
+    ClientConfig fresh_config = first_config;
+    fresh_config.fresh = true;
+    LoopbackLink fresh_link{hub, {4, 1}};
+    GameClient fresh{fresh_link, world, fresh_config};
+    run({&fresh}, 0.5);
+    CHECK(fresh.status() == GameClient::Status::connected);
+    const auto new_record = store.find_by_name("Mara");
+    CHECK(new_record && new_record->id != old_record->id && new_record->credits != 12345);
+    CHECK(new_record && store.get_extra(new_record->id, "inspiration").empty());
+    CHECK(new_record && store.get_extra(new_record->id, "account") == "4242");
+    CHECK(!store.find(old_record->id));
+    fresh.disconnect();
+    run({&fresh}, 0.5);
+
+    // Coming back normally (no flag) resumes the new one.
+    LoopbackLink back_link{hub, {5, 1}};
+    GameClient back{back_link, world, first_config};
+    run({&back}, 0.5);
+    CHECK(back.status() == GameClient::Status::connected);
+    CHECK(new_record && store.find_by_name("Mara") && store.find_by_name("Mara")->id == new_record->id);
+}
+
 } // namespace
 
 int main() {
@@ -255,5 +324,6 @@ int main() {
     test_checking_tokens();
     test_server_admits_token_holders();
     test_game_masters_need_an_admin();
+    test_fresh_character_replaces_old();
     return swbfo::test::finish("auth_test");
 }

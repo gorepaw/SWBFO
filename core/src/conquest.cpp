@@ -1719,6 +1719,16 @@ bool Conquest::can_spawn(int team, size_t post) const {
            state_.posts[post].owner == team && (state_.phase != Phase::live || state_.tickets[size_t(team)] > 0);
 }
 
+std::optional<double> Conquest::reinforcements(int team) const {
+    // As killed() spends them: not in Space Assault, deathmatch or the flag modes.
+    if (state_.phase != Phase::live || team < 0 || team >= 2 || battlefield_.score_limit > 0 ||
+        battlefield_.mode == GameMode::deathmatch || battlefield_.mode == GameMode::ctf ||
+        battlefield_.mode == GameMode::one_flag) {
+        return std::nullopt;
+    }
+    return state_.tickets[size_t(team)];
+}
+
 bool Conquest::powerup_alive(size_t index) const {
     return index < state_.powerup_health.size() && state_.powerup_health[index] > 0.0f;
 }

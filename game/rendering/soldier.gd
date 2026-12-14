@@ -1221,17 +1221,30 @@ func _hold_dummyroot() -> void:
 
 # The ride pose's lift of the hips to the seat is in the model's own size,
 # so a body drawn smaller (a short character: model.scale under 1) sat that
-# much lower, into its saddle, and a taller one over it. Raised (or lowered)
-# by the difference, its hips are where the pose puts a full-sized body's.
+# much lower, into its saddle, and a taller one over it. A smaller one is
+# raised by the difference, its hips where the pose puts a full-sized body's.
+# A taller one keeps its feet where a full-sized body's are instead (its
+# lowest bone): lowered to the hips, a Wookiee's longer legs came out
+# through the bottom of a landspeeder; it sits a little higher instead.
 func _seat_hips() -> void:
 	if _skeleton == null or is_equal_approx(model.scale.y, 1.0):
 		return
-	var hips := _skeleton.find_bone("root")
-	if hips < 0:
-		hips = _skeleton.find_bone("bone_pelvis")
-	if hips < 0:
+	var to_model := model.global_transform.affine_inverse() * _skeleton.global_transform
+	var bone := -1
+	if model.scale.y < 1.0:
+		bone = _skeleton.find_bone("root")
+		if bone < 0:
+			bone = _skeleton.find_bone("bone_pelvis")
+	else:
+		var lowest := INF
+		for b in _skeleton.get_bone_count():
+			var y := (to_model * _skeleton.get_bone_global_pose(b).origin).y
+			if y < lowest:
+				lowest = y
+				bone = b
+	if bone < 0:
 		return
-	var in_model := model.global_transform.affine_inverse() * (_skeleton.global_transform * _skeleton.get_bone_global_pose(hips).origin)
+	var in_model := to_model * _skeleton.get_bone_global_pose(bone).origin
 	model.position.y += in_model.y * (1.0 - model.scale.y)
 
 

@@ -67,6 +67,7 @@ public:
     // Whether a character the server hasn't seen is made as a Game Master
     // (docs/GM.md; the server honors it for an admin account only).
     void set_game_master(bool gm);
+    void set_fresh_character(bool fresh);
     // Lets a bot (core::Bot) drive the character instead of set_input.
     void set_bot(bool enabled);
     // `server` is "a.b.c.d:port". `bake_prefix` is an OS path to the terrain
@@ -449,6 +450,7 @@ private:
     std::string join_token_;
     std::string species_, gender_, appearance_;
     bool gm_ = false;  // a new character made as a Game Master (net::Hello::gm)
+    bool fresh_ = false;  // just made in the creator (net::Hello::fresh)
     std::unique_ptr<core::Bot> bot_;
     int bot_generation_ = 0;
     std::shared_ptr<const core::NavGrid> navigation_;  // the bot's, for the current battlefield

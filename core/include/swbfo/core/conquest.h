@@ -662,6 +662,10 @@ public:
     void add_score(int team, double points);
     // Whether a soldier of `team` may spawn at `post` now.
     bool can_spawn(int team, size_t post) const;
+    // The reinforcements `team` has left while its deaths spend them (the
+    // match live, a mode that counts them): no more of it may be alive at
+    // once. None: no such cap now.
+    std::optional<double> reinforcements(int team) const;
     // Whether health/ammo droid `index` is intact.
     bool powerup_alive(size_t index) const;
     // Damages health/ammo droid `index`. Returns true on the hit that destroys it.

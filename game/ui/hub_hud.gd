@@ -268,6 +268,10 @@ func _paint_waypoint() -> void:
 	var icon_size := 30 * u
 	var color := Color(ACCENT, 0.9)
 	if bool(waypoint.get("onscreen", false)):
+		if not bool(waypoint.get("icon", true)):
+			# (A world chevron stands at `at`: the distance under it.)
+			text("gamefont_tiny", str(waypoint.get("distance", "")), at + Vector2(0, 14 * u), "Center", color)
+			return
 		var t: Texture2D = art.texture("hud_objective_icon")
 		if t != null:
 			draw_texture_rect(t, Rect2(at - Vector2(icon_size * 0.5, icon_size), Vector2(icon_size, icon_size)), false, color)

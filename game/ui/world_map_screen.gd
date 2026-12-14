@@ -65,11 +65,18 @@ var _rendering: SubViewport
 var _render_center := Vector3.ZERO
 var _render_extent := 0.0
 var _render_frames := 0
+# Dragged with the left button (the town's views, not the planet's): the
+# view's middle this far (game x, z) from you, and the drag going on.
+var _pan := Vector2.ZERO
+var _panning := false
+var _map_rect := Rect2()   # where the map is, this frame
 
 
 func open_map() -> void:
 	visible = true
 	_list_scroll = 0
+	_pan = Vector2.ZERO
+	_panning = false
 	_request_picture()
 	queue_redraw()
 
@@ -94,14 +101,21 @@ func _process(_delta: float) -> void:
 	queue_redraw()
 
 
-# The town from overhead, `ZOOMS[_zoom]` across around you: an orthographic
-# camera high over the loaded world, north (+z) up, in light without fog.
+# The view's middle in the town's views: you, moved by the drag.
+func _pan_center() -> Vector3:
+	return Vector3(player_position.x + _pan.x, player_position.y, player_position.z + _pan.y)
+
+
+# The town from overhead, `ZOOMS[_zoom]` across around the view's middle: an
+# orthographic camera high over the loaded world, north (+z) up, in light
+# without fog.
 func _request_picture() -> void:
 	if _zoom >= ZOOMS.size() or not is_inside_tree():
 		return
 	var extent: float = ZOOMS[_zoom]
+	var center := _pan_center()
 	if _picture != null and is_equal_approx(_picture_extent, extent) \
-			and Vector2(player_position.x - _picture_center.x, player_position.z - _picture_center.z).length() < extent * 0.15:
+			and Vector2(center.x - _picture_center.x, center.z - _picture_center.z).length() < extent * 0.15:
 		return
 	_free_render()
 	var viewport := SubViewport.new()
@@ -122,10 +136,10 @@ func _request_picture() -> void:
 	camera.environment = environment
 	viewport.add_child(camera)
 	add_child(viewport)
-	camera.transform = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.BACK), player_position + Vector3.UP * 1500.0)
+	camera.transform = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.BACK), center + Vector3.UP * 1500.0)
 	camera.current = true
 	_rendering = viewport
-	_render_center = player_position
+	_render_center = center
 	_render_extent = extent
 	_render_frames = 0
 
@@ -142,9 +156,8 @@ func _view() -> Dictionary:
 		return {"center": Vector2((float(planet["left_x"]) + float(planet["right_x"])) * 0.5,
 				(float(planet["top_z"]) + float(planet["bottom_z"])) * 0.5),
 				"extent": absf(float(planet["right_x"]) - float(planet["left_x"]))}
-	if _picture != null:
-		return {"center": Vector2(_picture_center.x, _picture_center.z), "extent": _picture_extent}
-	return {"center": Vector2(player_position.x, player_position.z), "extent": float(ZOOMS[mini(_zoom, ZOOMS.size() - 1)])}
+	var center := _pan_center()
+	return {"center": Vector2(center.x, center.z), "extent": float(ZOOMS[mini(_zoom, ZOOMS.size() - 1)])}
 
 
 # A game position on the map: north (+z) up, east (Galaxies' +x, the game's
@@ -164,6 +177,7 @@ func _paint() -> void:
 	_paint_range_slider(Vector2(box.end.x - 400 * u, box.position.y + 14 * u))
 
 	var map_rect := Rect2(box.position + Vector2(18, 48) * u, Vector2(490, 490) * u)
+	_map_rect = map_rect
 	draw_rect(map_rect, Color(0.05, 0.06, 0.08))
 	var view := _view()
 	var planet_view := _zoom >= ZOOMS.size() and not planet.is_empty()
@@ -173,8 +187,18 @@ func _paint() -> void:
 		draw_set_transform(Vector2(map_rect.end.x, map_rect.position.y), 0.0, Vector2(-1, 1))
 		draw_texture_rect(planet["texture"], Rect2(Vector2.ZERO, map_rect.size), false)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	elif _picture != null and _rendering == null:
-		draw_texture_rect(_picture, map_rect, false)
+	elif _picture != null:
+		# Where the picture's ground falls in the view (dragged, or rendered at
+		# another zoom), the part inside the map drawn (a new one's on its way).
+		var shown := map_rect.size.x * _picture_extent / float(view["extent"])
+		var picture_rect := Rect2(_to_map(_picture_center, view, map_rect) - Vector2(shown, shown) * 0.5, Vector2(shown, shown))
+		var inside := picture_rect.intersection(map_rect)
+		if inside.has_area():
+			var texels := _picture.get_size() / picture_rect.size
+			draw_texture_rect_region(_picture, inside,
+					Rect2((inside.position - picture_rect.position) * texels, inside.size * texels))
+		if _rendering != null:
+			text("gamefont_tiny", "Surveying...", map_rect.position + Vector2(8, 6) * u, "Left", DIM)
 	else:
 		text("gamefont_small", "Surveying...", map_rect.get_center() - Vector2(0, 8) * u, "Center", DIM)
 	draw_rect(map_rect, Color(0.55, 0.62, 0.75, 0.6), false, maxf(1.0, u))
@@ -309,7 +333,7 @@ func _paint() -> void:
 
 	var span := float(view["extent"])
 	var scale := "%d m across" % roundi(span) if span < 1000 else "%.1f km across" % (span / 1000.0)
-	text("gamefont_tiny", ("The planet" if planet_view else scale) + "    Mouse wheel: zoom    M / Esc: close",
+	text("gamefont_tiny", ("The planet" if planet_view else scale + "    Drag: move") + "    Wheel: zoom    M / Esc: close",
 			Vector2(map_rect.position.x, map_rect.end.y + 4 * u), "Left", DIM)
 
 	# What the cursor is over, named beside it.
@@ -451,6 +475,29 @@ func _on_click(id: String, at: Vector2) -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		_mouse = (event as InputEventMouseMotion).position
+	# Dragging the town's map moves it (the planet's shows it all already).
+	var town_view := _zoom < ZOOMS.size() or planet.is_empty()
+	if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		var press := event as InputEventMouseButton
+		if press.pressed and town_view and _map_rect.has_point(press.position):
+			_panning = true
+			accept_event()
+			return
+		if not press.pressed and _panning:
+			_panning = false
+			_request_picture()
+			queue_redraw()
+			accept_event()
+			return
+	if event is InputEventMouseMotion and _panning:
+		var per_meter := _map_rect.size.x / float(_view()["extent"])
+		# (Right on the map is east, the game's -x; up is north, +z.)
+		_pan += (event as InputEventMouseMotion).relative / per_meter
+		if _rendering == null:
+			_request_picture()  # (one at a time: a new one each motion would never finish)
+		queue_redraw()
+		accept_event()
+		return
 	if event is InputEventMouseButton and event.pressed \
 			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] \
 			and _list_rect.has_point((event as InputEventMouseButton).position):

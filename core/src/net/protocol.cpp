@@ -1226,7 +1226,7 @@ struct Encoder {
         out.put_string(m.species);
         out.put_string(m.gender);
         out.put_long_string(m.appearance);
-        out.put(uint8_t(m.gm));
+        out.put(uint8_t(uint8_t(m.gm) | (uint8_t(m.fresh) << 1)));
     }
     void operator()(const Welcome& m) {
         out.put(uint8_t(Type::welcome));
@@ -2541,7 +2541,9 @@ Message decode(std::span<const uint8_t> packet) {
         m.species = in.get_string();
         m.gender = in.get_string();
         m.appearance = in.get_long_string();
-        m.gm = in.get<uint8_t>() != 0;
+        const uint8_t flags = in.get<uint8_t>();
+        m.gm = (flags & 1) != 0;
+        m.fresh = (flags & 2) != 0;
         message = m;
         break;
     }

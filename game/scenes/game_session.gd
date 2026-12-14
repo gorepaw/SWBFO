@@ -120,6 +120,8 @@ var _pitch := -0.2
 var _mouse_captured := false
 var _own: Dictionary = {}
 var _remotes: Dictionary = {}
+var _face_target := {}      # this frame's hub_ui.talk_face: who turns to face us
+var _face_own := Vector3.ZERO
 var _delta := 0.0
 var _saw_remote := false
 var _solo := false
@@ -412,6 +414,10 @@ func start_session(config: Dictionary) -> bool:
 	# and the account is an admin's.
 	if _client.has_method("set_game_master"):
 		_client.set_game_master(bool(_config.get("gm", false)))
+	# Just made in the creator: the server replaces an old character of the
+	# account's by that name (deleting one only reaches this machine).
+	if _client.has_method("set_fresh_character"):
+		_client.set_fresh_character(bool(_config.get("fresh", false)))
 	if _client.start(server_addr, bake_path, player_name) != OK:
 		_emit_or_menu(1)
 		return false
@@ -1883,6 +1889,9 @@ func _update_remotes(own_team: int) -> void:
 	var own_pvp_side := int(_client.get_player_status().get("pvp_side", -1)) if _client.get_match().is_empty() else -1
 	var spawn_started := Time.get_ticks_usec()
 	var spawned := 0
+	# The person we're talking to faces us (hub_ui.talk_face; _update_person).
+	_face_own = _client.get_presented()["position"]
+	_face_target = _hub_ui.talk_face(_delta, _face_own) if _hub_ui != null and _client.get_match().is_empty() else {}
 	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		var id: int = remote["id"]
 		seen[id] = true
@@ -2010,6 +2019,25 @@ func _gm_tag(character: Dictionary, gm: bool, height: float) -> void:
 	(mark as Label3D).visible = true
 
 
+# A person's model's turn: its own (`own_turn`), or, while we talk to them,
+# eased round to face us, and eased back to its own once we're done.
+func _talk_facing(id: int, person: Dictionary, at: Vector3, own_turn: float) -> float:
+	var talking := false
+	if not _face_target.is_empty():
+		var entity := int(_face_target["entity"])
+		var spot: Vector3 = _face_target["at"]
+		talking = id == entity if entity >= 0 else Vector2(at.x - spot.x, at.z - spot.z).length() < 1.5
+	var blend := move_toward(float(person.get("face_blend", 0.0)), 1.0 if talking else 0.0, _delta * 3.0)
+	person["face_blend"] = blend
+	if talking:
+		var toward := Vector2(_face_own.x - at.x, _face_own.z - at.z)
+		if toward.length() > 0.2:
+			person["face_turn"] = atan2(toward.x, toward.y)  # (its model faces +z)
+	if blend <= 0.0 or not person.has("face_turn"):
+		return own_turn
+	return lerp_angle(own_turn, float(person["face_turn"]), smoothstep(0.0, 1.0, blend))
+
+
 func _update_person(id: int, state: Dictionary) -> void:
 	var actor_kind := int(state.get("actor_kind", 1))
 	if not _remotes.has(id):
@@ -2111,7 +2139,7 @@ func _update_person(id: int, state: Dictionary) -> void:
 		return
 	var model: Node3D = person["model"]
 	model.position = state["position"]
-	model.rotation.y = float(state["yaw"]) + PI
+	model.rotation.y = _talk_facing(id, person, state["position"], float(state["yaw"]) + PI)
 	var player := person["player"] as AnimationPlayer
 	if player == null:
 		return
@@ -3222,6 +3250,10 @@ func _setup_scene() -> void:
 	_hub_ui = HubUI.new()
 	add_child(_hub_ui)
 	_hub_ui.setup(layer, self, _battle_ui.art(), _settings)
+	# A new character's welcome, once a character: only for play begun at the
+	# main menu (not tests, tools or screenshots).
+	if bool(_config.get("welcome", false)):
+		_hub_ui.character_name = str(_config.get("name", ""))
 	_hub_ui.set_audio(_audio)
 	_hub_ui.model_top = func(id: int) -> float:
 		return float((_remotes.get(id, {}) as Dictionary).get("top", 0.0))

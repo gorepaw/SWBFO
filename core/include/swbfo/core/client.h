@@ -44,6 +44,7 @@ struct ClientConfig {
     // The character's look (net::Hello), for a server that hasn't seen it yet.
     std::string species, gender, appearance;
     bool gm = false;                   // made as a Game Master (net::Hello; an admin account's only)
+    bool fresh = false;                // just made in the creator (net::Hello); dropped once welcomed
     int team = -1;                     // asked for: -1 any; natives_team, a battlefield's natives (bots)
     // Outside a match: the world's vehicle classes (the server's, in its order).
     std::vector<VehicleClass> world_vehicles;

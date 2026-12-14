@@ -278,6 +278,10 @@ void SwbfoClient::set_game_master(bool gm) {
     gm_ = gm;
 }
 
+void SwbfoClient::set_fresh_character(bool fresh) {
+    fresh_ = fresh;
+}
+
 int64_t SwbfoClient::get_generation() const {
     return session_ ? session_->generation() : 0;
 }
@@ -2794,6 +2798,7 @@ godot::Error SwbfoClient::start(const godot::String& server, const godot::String
     config.gender = gender_;
     config.appearance = appearance_;
     config.gm = gm_;
+    config.fresh = fresh_;
     config.battlefield = battlefield_;
     config.world_vehicles = world_vehicles_;
     config.structures = structures_;
@@ -3426,6 +3431,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_character_look", "species", "gender", "appearance"),
                          &SwbfoClient::set_character_look);
     ClassDB::bind_method(D_METHOD("set_game_master", "gm"), &SwbfoClient::set_game_master);
+    ClassDB::bind_method(D_METHOD("set_fresh_character", "fresh"), &SwbfoClient::set_fresh_character);
     ClassDB::bind_method(D_METHOD("get_generation"), &SwbfoClient::get_generation);
     ClassDB::bind_method(D_METHOD("get_bake"), &SwbfoClient::get_bake);
     ClassDB::bind_method(D_METHOD("get_session_error"), &SwbfoClient::get_session_error);

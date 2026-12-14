@@ -42,6 +42,9 @@ const FRIEND := Color(0.35, 0.6, 1.0)  # as the game's FRIEND_COLOR, ENEMY_COLOR
 const ENEMY := Color(1.0, 0.3, 0.25)
 const BLOCKED_FRIEND := Color(0.6, 0.6, 0.62)
 const BLOCKED_FRIEND_ALPHA := 0.3
+# A spliced insignia's halves (the War Terminals' Republic-and-Empire): each
+# in its own color, whatever the tint, so the terminals stand out.
+const SPLICE_COLORS := {"SpliceLeft": FRIEND, "SpliceRight": ENEMY}
 const LAYER := 2  # render layer (its bit) of what's drawn over the world for the player
 const UNZOOMED_FOV := &"unzoomed_fov"  # camera meta: its field of view (degrees) with no zoom
 
@@ -213,8 +216,12 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 			color = ENEMY
 			alpha = BRIGHTNESS * seen
 		pivot.visible = alpha > 0.01
+		var own_colors: Dictionary = tag.get("own_colors", {})
 		for material: StandardMaterial3D in tag["materials"]:
-			material.albedo_color = Color(color, alpha * flicker)
+			var shade := color
+			if own_colors.has(material):
+				shade = (own_colors[material] as Color).lerp(BLOCKED_FRIEND, 1.0 - seen)
+			material.albedo_color = Color(shade, alpha * flicker)
 		var ring: MeshInstance3D = tag.get("ring")
 		if ring != null:
 			var outline: Color = tag["outline"]
@@ -274,14 +281,24 @@ func _make(model: Node3D, side: String, height := HEIGHT) -> Dictionary:
 	model.add_child(pivot)
 	follow.remote_path = follow.get_path_to(pivot)
 	var materials: Array = []
+	var own_colors := {}  # material -> its half's color (a spliced insignia's), in place of the tint
 	for mesh: MeshInstance3D in image.find_children("*", "MeshInstance3D", true, false):
 		mesh.layers = LAYER
+		var half := ""
+		var up: Node = mesh
+		while up != null and up != image:
+			if SPLICE_COLORS.has(str(up.name)):
+				half = str(up.name)
+			up = up.get_parent()
 		for surface in mesh.mesh.get_surface_count():
 			var glow := (mesh.get_surface_override_material(surface) as StandardMaterial3D).duplicate() as StandardMaterial3D
 			mesh.set_surface_override_material(surface, glow)
 			materials.append(glow)
+			if half != "":
+				own_colors[glow] = SPLICE_COLORS[half]
 	pivot.tree_exiting.connect(follow.queue_free)  # forgotten: its follower goes too
-	return {"pivot": pivot, "follow": follow, "materials": materials, "side": side, "width": template.get_meta("width", 1.0)}
+	return {"pivot": pivot, "follow": follow, "materials": materials, "own_colors": own_colors, "side": side,
+			"width": template.get_meta("width", 1.0)}
 
 
 # A flat symbol's outline, over it (null: the symbol has none, or is a model).
@@ -327,8 +344,13 @@ func _template(side: String) -> Node3D:
 		if left == null or right == null:
 			return null
 		scene = Node3D.new()
-		scene.add_child(_half(left, -1.0))
-		scene.add_child(_half(right, 1.0))
+		# (Each half in its own side's color: SPLICE_COLORS, by these names.)
+		var left_half := _half(left, -1.0)
+		left_half.name = "SpliceLeft"
+		var right_half := _half(right, 1.0)
+		right_half.name = "SpliceRight"
+		scene.add_child(left_half)
+		scene.add_child(right_half)
 		left.free()
 		right.free()
 	else:

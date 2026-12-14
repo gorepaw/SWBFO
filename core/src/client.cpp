@@ -540,7 +540,7 @@ void GameClient::update(double now) {
     if (status_ == Status::connecting && now - last_hello_ >= config_.hello_interval) {
         link_.send(config_.server, net::encode(net::Hello{config_.name, config_.ticket, int8_t(config_.team),
                                                           config_.join_token, config_.species, config_.gender,
-                                                          config_.appearance, config_.gm}));
+                                                          config_.appearance, config_.gm, config_.fresh}));
         last_hello_ = now;
     }
     if (status_ == Status::connected && spawn_request_ && self_.life == Life::waiting &&
@@ -634,6 +634,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
     if (const auto* welcome = std::get_if<net::Welcome>(&message)) {
         if (status_ == Status::connecting) {
             status_ = Status::connected;
+            config_.fresh = false;  // made now: the next server (a battle, a planet) resumes it
             // (Another server: another planet's resources, whatever its revision.)
             resources_rev_ = 0;
             resources_asked_ = -1e9;

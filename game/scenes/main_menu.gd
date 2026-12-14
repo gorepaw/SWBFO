@@ -249,7 +249,7 @@ func _setup_ui() -> void:
 
 	_creator_screen = CharacterCreatorScreen.new(_art)
 	_creator_screen.visible = false
-	_creator_screen.character_created.connect(_launch_character)
+	_creator_screen.character_created.connect(func(record: Dictionary) -> void: _launch_character(record, true))
 	_creator_screen.closed.connect(func() -> void: _show_mode("main"))
 	layer.add_child(_creator_screen)
 
@@ -327,7 +327,8 @@ func _on_menu_action(action: String) -> void:
 			get_tree().quit(0)
 
 
-func _launch_character(record: Dictionary) -> void:
+# `fresh`: just made in the creator (see the server's hint below).
+func _launch_character(record: Dictionary, fresh := false) -> void:
 	var sp := str(record.get("species", "human"))
 	var gen := str(record.get("gender", "male"))
 	var char_name := str(record.get("name", "player"))
@@ -350,7 +351,14 @@ func _launch_character(record: Dictionary) -> void:
 		"appearance": str(record.get("appearance", "{}")),
 		"gm": bool(record.get("gm", false)),  # made as a Game Master (docs/GM.md)
 		"return_to_menu": true,
+		"welcome": true,  # a new character's welcome screen (hub_ui._maybe_welcome)
 	}
+	if fresh:
+		# Made anew (perhaps after deleting one by that name): welcomed again.
+		var welcomed := ConfigFile.new()
+		if welcomed.load("user://welcomed.cfg") == OK and welcomed.has_section_key("welcomed", char_name):
+			welcomed.erase_section_key("welcomed", char_name)
+			welcomed.save("user://welcomed.cfg")
 	var subtitle := "Entering as %s..." % char_name
 	if _join_address != "":
 		# Join that server instead of hosting one: it keeps the character.
@@ -359,6 +367,10 @@ func _launch_character(record: Dictionary) -> void:
 		GameSession.pending_config["server"] = _join_address
 		if _join_token != "":
 			GameSession.pending_config["join_token"] = _join_token
+		# New here: deleting a character only reaches this machine, so the
+		# server is told to start an old one of the account's by this name anew.
+		if fresh:
+			GameSession.pending_config["fresh"] = true
 		subtitle = "Joining %s as %s..." % [_join_address, char_name]
 	LoadingScreen.pending = {
 		"title": "MOS EISLEY, TATOOINE",

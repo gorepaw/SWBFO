@@ -412,6 +412,29 @@ void test_match_server() {
     CHECK(killed && a.self().kills == 1 && b.self().deaths == 2 && a.match()->tickets[1] < tickets);
 }
 
+// A team never has more soldiers alive than reinforcements left: with two
+// left, the third waits until the match lets them in.
+void test_reinforcements_cap_the_field() {
+    Battlefield battlefield = three_posts();
+    battlefield.warmup = 1;
+    battlefield.tickets = 2;
+    Field field(battlefield);
+    GameClient& a = field.join("a");
+    field.join("b");
+    GameClient& c = field.join("c");
+    field.join("d");
+    GameClient& e = field.join("e");
+    field.run(1.5);
+    CHECK(a.self().team == 0 && c.self().team == 0 && e.self().team == 0 && a.match()->phase == Phase::live);
+    a.request_spawn(0, 0);
+    c.request_spawn(0, 0);
+    e.request_spawn(0, 0);
+    field.run(0.5);
+    const int alive = int(a.alive()) + int(c.alive()) + int(e.alive());
+    CHECK(alive == 2);
+    CHECK(a.match()->tickets[0] == 2);
+}
+
 void add_wall(MapCollision& collision, Vec3 low, Vec3 high, int16_t part = 0) {
     const auto corner = [&](int i) {
         return Vec3{i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z};
@@ -1223,6 +1246,7 @@ int main() {
     test_capture();
     test_tickets_run_out();
     test_match_server();
+    test_reinforcements_cap_the_field();
     test_death_region();
     test_damage_region();
     test_health_droid();

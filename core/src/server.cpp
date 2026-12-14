@@ -1695,10 +1695,21 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
     const bool city_bot = joined.bot_ticketed && city_bots_.contains(name);
     if (store_ != nullptr && !city_bot) {
         try {
-            if (auto saved = store_->find_by_name(name)) {
-                if (account != 0 && store_->get_extra(saved->id, "account") != std::to_string(account)) {
-                    return refuse("that character belongs to another account");
-                }
+            auto saved = store_->find_by_name(name);
+            if (saved && account != 0 && store_->get_extra(saved->id, "account") != std::to_string(account)) {
+                return refuse("that character belongs to another account");
+            }
+            // Made anew in the creator after the player deleted the old one
+            // (a delete only reaches their own machine): the old one goes,
+            // as an account deletion removes it. An account's only: on a
+            // server without accounts a name proves nothing.
+            if (saved && hello.fresh && account != 0) {
+                store_->remove(saved->id);
+                say(std::format("{} was made anew: the old character by that name is removed (account {})", name,
+                                account));
+                saved.reset();
+            }
+            if (saved) {
                 joined.character = saved->id;
                 joined.state.yaw = saved->yaw;
                 joined.species = species_from_name(saved->species).value_or(Species::human);
@@ -2154,7 +2165,7 @@ void GameServer::step() {
         run_match();
     } else {
         for (Client& client : clients_) {
-            if (client.life == Life::dead && tick_ >= client.respawn_tick) {
+            if (client.life == Life::dead && tick_ >= client.respawn_tick && !hold_for_reinforcements(client)) {
                 respawn(client);
             }
         }
@@ -2713,6 +2724,7 @@ void GameServer::run_match() {
         if (client.life != Life::waiting || !client.wants_spawn) {
             continue;
         }
+        if (hold_for_reinforcements(client)) continue;
         const size_t loadout = client.wants_spawn->loadout;
         const size_t post = client.wants_spawn->post;
         const size_t avail_loadouts =
@@ -2757,6 +2769,36 @@ bool GameServer::is_mobile_spawn(const Vehicle& vehicle, int team, const Battlef
         return (vehicle.state.position - origin).length() > 25.0;
     }
     return false;
+}
+
+bool GameServer::reinforcements_fielded(const Client& client) const {
+    std::optional<double> left;
+    int side = -1;
+    if (conquest_) {
+        side = client.team;
+        left = conquest_->reinforcements(side);
+    } else if (city_battle_ && client.battle_side >= 0 && city_battle_->fighting(client.battle_side) &&
+               city_battle_->state().phase == CityPhase::live) {
+        side = client.battle_side;
+        left = double(city_battle_->state().tickets[size_t(side)]);
+    }
+    if (!left) return false;
+    const auto alive = std::count_if(clients_.begin(), clients_.end(), [&](const Client& c) {
+        return &c != &client && !c.transfer && c.life == Life::alive && (conquest_ ? c.team : c.battle_side) == side;
+    });
+    return double(alive) >= std::ceil(*left);
+}
+
+bool GameServer::hold_for_reinforcements(Client& client) {
+    if (!reinforcements_fielded(client)) {
+        client.held_for_reinforcements = false;
+        return false;
+    }
+    if (!client.held_for_reinforcements && !client.bot) {
+        notify(client.entity, "Every reinforcement your side has left is already in the field: you'll go in when one falls");
+    }
+    client.held_for_reinforcements = true;
+    return true;
 }
 
 bool GameServer::can_spawn_at(int team, size_t post) const {
