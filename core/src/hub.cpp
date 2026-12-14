@@ -469,6 +469,8 @@ HubConfig load_hub(const std::filesystem::path& path) {
                     town.cloning.push_back(point(value, "a [town]'s CloningFacility"));
                 } else if (same_name(key, "BattlePost")) {
                     town.battle_posts.push_back(battle_post(value));
+                } else if (same_name(key, "BattleStaging")) {
+                    town.battle_staging.push_back(point(value, "a [town]'s BattleStaging"));
                 } else if (same_name(key, "LandingPad")) {
                     town.landing_pads.push_back(landing_pad(value));
                 } else if (same_name(key, "Shuttleport")) {
@@ -758,6 +760,8 @@ HubConfig load_hub(const std::filesystem::path& path) {
                 own.cloning.push_back(point(value, "CloningFacility"));
             } else if (same_name(key, "BattlePost")) {
                 own.battle_posts.push_back(battle_post(value));
+            } else if (same_name(key, "BattleStaging")) {
+                own.battle_staging.push_back(point(value, "BattleStaging"));
             } else if (same_name(key, "LandingPad")) {
                 own.landing_pads.push_back(landing_pad(value));
             }
@@ -1322,6 +1326,7 @@ void Hub::add_people() {
     }
     streets.min_x = lo_x, streets.max_x = hi_x, streets.min_z = lo_z, streets.max_z = hi_z;
     streets_ = std::make_unique<NavGrid>(world_, streets);
+    server_.set_companion_navigation(streets_.get());  // (companions find their way over the same ground)
 
     // Who quests send players to talk to: their givers and the people in their steps.
     std::vector<std::string> quest_people = config_.quests.givers();
@@ -1539,6 +1544,7 @@ void Hub::walk_people() {
 }
 
 Hub::~Hub() {
+    server_.set_companion_navigation(nullptr);
     server_.on_queue = nullptr;
     server_.on_join = nullptr;
     server_.on_spawn_mark = nullptr;

@@ -90,6 +90,9 @@ struct HubTown {
     // Its city battle's posts, if its file places them (BattlePost = x z
     // <name>, Galaxies x z; docs/CITY_BATTLES.md): else plan_city_posts'.
     std::vector<CommandPost> battle_posts;
+    // Its staging points, if its file places them (BattleStaging = x z, at
+    // least one a side): else plan_city_posts' (docs/CITY_BATTLES.md).
+    std::vector<Vec3> battle_staging;
     // Its starport's landing pads, if its file places them (LandingPad = x z
     // yaw large|small, Galaxies x z and yaw; docs/CITY_BATTLES.md, Part 3):
     // a starport within its radius gets these instead of plan_starport_pads'.

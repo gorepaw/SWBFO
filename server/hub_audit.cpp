@@ -612,10 +612,10 @@ int main(int argc, char** argv) {
                         *world, town.name, town.center, town.radius, 0, [&](core::Vec3 a, core::Vec3 b) {
                             const std::vector<core::Vec3> path = grid.find_path(a, b, core::city_post_route_most);
                             return !path.empty() && std::hypot(path.back().x - b.x, path.back().z - b.z) < 4;
-                        });
+                        },
+                        town.battle_posts, town.battle_staging);
                     const double planned_ms =
                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-                    if (!town.battle_posts.empty()) plan.posts = town.battle_posts;
                     std::cout << std::format("  {} (radius {:.0f}): {} posts{}, planned in {:.0f} ms\n", town.name, town.radius,
                                              plan.posts.size(), town.battle_posts.empty() ? "" : " (its file's)", planned_ms);
                     if (plan.posts.size() < 8) ++unreachable;
@@ -678,7 +678,7 @@ int main(int argc, char** argv) {
                     int staged = 0, stranded = 0;
                     for (int t = 0; t < 4; ++t) {
                         const double turn = t * std::numbers::pi / 8;
-                        const core::CityPostPlan turned = core::plan_city_posts(*world, town.name, middle, town.radius, turn, walks);
+                        const core::CityPostPlan turned = core::plan_city_posts(*world, town.name, middle, town.radius, turn, walks, town.battle_posts, town.battle_staging);
                         if (turned.posts.empty()) continue;
                         for (int s = 0; s < core::city_battle_sides; ++s) {
                             const core::Vec3 st = turned.staging[size_t(s)];

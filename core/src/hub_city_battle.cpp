@@ -129,16 +129,8 @@ std::string Hub::start_city_battle(const std::string& wanted) {
             const std::vector<Vec3> path = grid->find_path(from, to, city_post_route_most);
             return !path.empty() && std::hypot(path.back().x - to.x, path.back().z - to.z) < 4;
         };
-        CityPostPlan plan = plan_city_posts(*world, town.name, center, town.radius, turn, reachable);
-        if (!town.battle_posts.empty()) {
-            plan.posts = town.battle_posts;  // placed by hand
-            for (CommandPost& post : plan.posts) {
-                post.position.y = world->terrain().height_at(post.position.x, post.position.z);
-                post.low = post.position.y - 4;
-                post.high = post.position.y + 6;
-            }
-        }
-        return plan;
+        return plan_city_posts(*world, town.name, center, town.radius, turn, reachable, town.battle_posts,
+                               town.battle_staging);
     });
     say(std::format("city battle: setting up {}", town.name));
     return std::format("A battle for {} begins soon.", town.name);

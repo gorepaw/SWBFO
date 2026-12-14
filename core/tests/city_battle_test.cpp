@@ -196,6 +196,39 @@ void test_post_placement() {
         CHECK(std::hypot(s.x, s.z) < city_area_radius(400) - 10);
         CHECK(nearest_post(big, s) <= city_staging_post_reach + 1 && nearest_post(big, s) > city_staging_post_reach - 15);
     }
+    // A town file's own posts (BattlePost), all of them west of the middle:
+    // they're the posts, on the ground (the heightfield's 0, whatever their
+    // y), the hub the nearest the middle, and the staging points planned
+    // round them (within reach of one, not of where the planner's would be).
+    std::vector<CommandPost> placed(3);
+    for (size_t i = 0; i < placed.size(); ++i) {
+        placed[i].label = std::format("Placed {}", i);
+        placed[i].position = {30.0 + 40.0 * double(i), 25, 10};
+    }
+    const CityPostPlan by_hand = plan_city_posts(world, "Testville", {0, 0, 0}, 200, 0.3, {}, placed);
+    CHECK(by_hand.posts.size() == 3 && by_hand.posts[2].label == "Placed 2");
+    for (const CommandPost& p : by_hand.posts) CHECK(std::abs(p.position.y) < 0.01 && std::abs(p.low + 4) < 0.01);
+    CHECK(std::abs(by_hand.hub.x - 30) < 0.01);
+    for (const Vec3& s : by_hand.staging) {
+        CHECK(nearest_post(by_hand, s) <= city_staging_post_reach + 1);
+        CHECK(nearest_post(by_hand, s) >= city_staging_post_clear);
+    }
+    // A town file's staging points (BattleStaging): a side each, on the
+    // ground, handed round by the turn (a quarter turn on, the next one).
+    const std::vector<Vec3> staging_spots{{-60, 9, 0}, {0, 9, -60}, {60, 9, 0}, {0, 9, 60}};
+    const CityPostPlan staged = plan_city_posts(world, "Testville", {0, 0, 0}, 200, 0.3, {}, placed, staging_spots);
+    const CityPostPlan turned = plan_city_posts(world, "Testville", {0, 0, 0}, 200, 0.3 + std::numbers::pi / 2, {}, placed, staging_spots);
+    for (int s = 0; s < city_battle_sides; ++s) {
+        const Vec3 at = staged.staging[size_t(s)];
+        CHECK(std::abs(at.x - staging_spots[size_t(s)].x) < 0.01 && std::abs(at.z - staging_spots[size_t(s)].z) < 0.01);
+        CHECK(std::abs(at.y) < 0.01);
+        const Vec3 next = staging_spots[size_t(s + 1) % staging_spots.size()];
+        CHECK(std::abs(turned.staging[size_t(s)].x - next.x) < 0.01 && std::abs(turned.staging[size_t(s)].z - next.z) < 0.01);
+    }
+    // Every staging point clear of the posts (none on one), the planner's too.
+    for (const CityPostPlan* p : {&plan, &walled, &big}) {
+        for (const Vec3& s : p->staging) CHECK(nearest_post(*p, s) >= city_staging_post_clear);
+    }
     CHECK(compass_name(0, 10) == "North" && compass_name(-10, 0) == "East" && compass_name(10, -10) == "South-West");
 }
 

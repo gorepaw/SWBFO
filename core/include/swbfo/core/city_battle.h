@@ -146,6 +146,11 @@ struct CityPostPlan {
 // walled yard's) is placed again where one does, or left out. Short of 8
 // then (hills, walls, water), more spots are tried, between the rings and
 // inside and outside them, until there are 8 or none is left to try.
+// `placed`, a town file's BattlePost lines, are its posts instead (set on
+// the ground there; the hub the one nearest its middle), and its staging
+// points are planned round them. `staging`, its BattleStaging lines (at
+// least city_battle_sides of them), are its staging points instead, handed
+// round the sides by the turn.
 using PostReachable = std::function<bool(Vec3 from, Vec3 to)>;
 // A city battle's area round a town of `town_radius` m: 1.5 times it, at
 // least 200 m.
@@ -156,13 +161,19 @@ inline constexpr double city_staging_past_town = 80;
 // Meters from its nearest post a staging point is wanted, at most: pulled in
 // along its way from the town's edge until it is.
 inline constexpr double city_staging_post_reach = 150;
+// Meters a staging point keeps from every post, at least: one on a post
+// brought a side holding none back on it (the Trade Outpost's, a mountain at
+// its back, fell back to the first open ground: its square's post).
+inline constexpr double city_staging_post_clear = 30;
 // The surfaces a reachability check's route may look at
 // (NavGrid::find_path's `most`): a failed one otherwise searched all of a
 // town's grid, and planning a hilly town took minutes. A route not found in
 // them counts as none: the post is tried somewhere else.
 inline constexpr size_t city_post_route_most = 250000;
 CityPostPlan plan_city_posts(const World& world, const std::string& town_name, Vec3 center, double radius,
-                             double turn, const PostReachable& reachable = {});
+                             double turn, const PostReachable& reachable = {},
+                             const std::vector<CommandPost>& placed = {},
+                             const std::vector<Vec3>& staging = {});
 // Whether a post may stand at `at` (game x, z; y found): open ground as
 // plan_city_posts wants it. Sets `ground` to the height there.
 bool open_ground_for_post(const World& world, Vec3 at, double& ground);
