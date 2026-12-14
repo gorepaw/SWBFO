@@ -118,7 +118,7 @@ Server and clients run the same planner on the same map, so they agree. Clients 
 
 **Summoning** (the Mount key, H, on a pad): a picker lists all the player's ship loadouts: any side's chassis flies for theirs. Every space battle knows all 16 chassis classes besides its map's own (`load_battlefield`), and each side's large pad takes the largest of them (the gunship), so every chassis has a pad on either side. The small pads stay sized for the side's own ships but its transport: another side's ship lands on them where it fits (a TIE on the Rebels'), else on the large pad (an ARC-170 on the Rebels'). Sizing the small pads for every side's ships too cost the tight hangars up to half their pads (Yavin's Rebels 4 to 2, Hoth's 6 to 3), so they weren't. Picking one puts that ship on the pad with the player in the cockpit. Rules:
 
-- Only on foot, on a free pad of your own side (nothing on it) that the ship fits (a transport needs the large pad).
+- Only on foot, on a pad of your own side. If the ship doesn't fit it, or another ship stands on it, the ship lands on the nearest free pad in the same hangar (or at the same ground post) that it fits, within 120 m, with you in its cockpit there. Only when no such pad exists is the summon refused ("needs a larger pad", "That pad is taken"). Before this, a player flying another side's chassis had to find the large pad themselves (live play, 2026-12-13).
 - One summoned ship each: summoning again sends your last one away if it's empty.
 - After your ship is destroyed, 10 s before the next (**proposal**; Battlefront's hangar spawn time was 5 s).
 - A ship left empty away from the pads for 40 s goes away, as Battlefront's ExpireTimeField did.

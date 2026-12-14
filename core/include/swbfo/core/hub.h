@@ -387,6 +387,7 @@ private:
         struct Loaded {
             Battlefield field;
             std::shared_ptr<const World> world;
+            BotNavigation navigation;  // its bots' ways (prepare_bot_navigation), not on the hub's loop
         };
         std::shared_future<Loaded> loaded;
     };

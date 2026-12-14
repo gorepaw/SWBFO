@@ -15,6 +15,7 @@ namespace {
 constexpr double ship_classes_burst = 1.0;     // s: sent every snapshot this long after a change...
 constexpr double ship_classes_interval = 2.0;  // ...and every this many s after that
 constexpr double wreck_time = 3;               // as server_vehicles.cpp's: a vehicle this long gone is taken away
+constexpr double summon_pad_reach = 120;       // m: how far a pad too small or taken looks for one beside it
 
 } // namespace
 
@@ -251,32 +252,52 @@ void GameServer::summon_ship(Client& client, int64_t which) {
     const auto classes = vehicle_classes();
     const VehicleClass& vehicle = classes[size_t(cls)];
     SpaceSideTelemetry& tally = space_tally_[size_t(client.team)].out;
-    if (!ship_fits_pad(vehicle, at)) {
-        notify(client.entity, std::format("The {} needs a larger pad", vehicle.label));
-        ++tally.pads_refused;
-        return;
-    }
-    for (const Vehicle& v : vehicles_) {
-        if (v.dead_for >= 0 || size_t(v.cls) >= classes.size()) continue;
-        if (pad_blocked(at, classes[size_t(v.cls)], v.state.position)) {
-            notify(client.entity, "That pad is taken");
+    const auto taken = [&](const ShipPad& p) {
+        return std::any_of(vehicles_.begin(), vehicles_.end(), [&](const Vehicle& v) {
+            return v.dead_for < 0 && size_t(v.cls) < classes.size() && pad_blocked(p, classes[size_t(v.cls)], v.state.position);
+        });
+    };
+    // Too small or taken: the nearest pad beside it that's free and the ship
+    // fits (its hangar's, or its post's on the ground), the pilot put aboard
+    // there. (A side's small pads fit its own fighters, so a pilot flying
+    // another side's chassis lands on the large one.)
+    size_t chosen = *pad;
+    if (!ship_fits_pad(vehicle, at) || taken(at)) {
+        std::optional<size_t> best;
+        double best_d = summon_pad_reach;
+        for (size_t i = 0; i < hangar_->pads.size(); ++i) {
+            const ShipPad& p = hangar_->pads[i];
+            const bool beside = at.post >= 0 ? p.post == at.post : p.post < 0 && p.team == at.team;
+            if (!beside || !ship_fits_pad(vehicle, p) || taken(p)) continue;
+            const double d = std::hypot(p.position.x - at.position.x, p.position.z - at.position.z);
+            if (d < best_d) {
+                best_d = d;
+                best = i;
+            }
+        }
+        if (!best) {
+            notify(client.entity, ship_fits_pad(vehicle, at) ? std::string("That pad is taken")
+                                                              : std::format("The {} needs a larger pad", vehicle.label));
             ++tally.pads_refused;
             return;
         }
+        chosen = *best;
     }
+    const ShipPad& landing = hangar_->pads[chosen];
 
     Vehicle v;
     v.id = next_entity_++;
     v.cls = cls;
     v.team = client.team;
     v.owner = client.entity;
-    v.pad = int(*pad);
+    v.pad = int(chosen);
     v.summoned_at = perk_clock();
     v.health = vehicle.max_health;
     v.shield = vehicle.max_shield;
-    v.state.position = at.position;
-    v.state.position.y = world_.ground_at(at.position.x, at.position.z, at.position.y + 2, 3).height + vehicle.landed_height;
-    v.state.yaw = float(at.yaw);
+    v.state.position = landing.position;
+    v.state.position.y =
+        world_.ground_at(landing.position.x, landing.position.z, landing.position.y + 2, 3).height + vehicle.landed_height;
+    v.state.yaw = float(landing.yaw);
     v.state.vehicle = int8_t(cls);
     v.state.grounded = true;
     reset_loadout(v.state, vehicle.loadout, CharacterStats{});

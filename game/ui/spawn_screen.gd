@@ -130,6 +130,8 @@ func _paint_map(box: Rect2) -> void:
 		var p: Dictionary = posts[i]
 		var at: Vector2 = to_view.call(p["position"])
 		var r := 11.0 * u
+		if p.get("aboard", false):  # a capital ship's hangar, off the map: at its edge, toward the ship
+			at = _pin_inside(view, at, r)
 		if i == post and flash != null:
 			draw_texture_rect(flash, Rect2(at - Vector2(r, r) * 1.9, Vector2(r, r) * 3.8), false, Color(1, 1, 1, 0.9))
 		var icon: Texture2D = art.texture("hud_flag_icon")  # the posts' map icon
@@ -144,6 +146,20 @@ func _paint_map(box: Rect2) -> void:
 		text("gamefont_tiny", str(p["name"]), at + Vector2(0, r + 2 * u), "Center", TEXT)
 		if p.get("ours", false):
 			region(Rect2(at - Vector2(r, r) * 1.6, Vector2(r, r) * 3.2), "post:%d" % i)
+
+
+# `at` drawn within the map: on the line from its center toward `at`, kept in
+# far enough that the icon and its label below it fit.
+func _pin_inside(view: Rect2, at: Vector2, r: float) -> Vector2:
+	var center := view.get_center()
+	var half := view.size * 0.5 - Vector2(r * 1.6, r * 2.6)
+	var d := at - center
+	var t := 1.0
+	if absf(d.x) > half.x:
+		t = minf(t, half.x / absf(d.x))
+	if absf(d.y) > half.y:
+		t = minf(t, half.y / absf(d.y))
+	return center + d * t
 
 
 func _on_click(id: String, at: Vector2) -> void:

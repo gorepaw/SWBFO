@@ -884,7 +884,8 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 		for i in map_posts.size():
 			var at: Vector3 = _battlefield["posts"][i]["position"]
 			posts.append({"name": _post_label(i), "position": Vector2(at.x, at.z),
-					"color": _post_color(int(map_posts[i]["owner"]), team), "ours": owned.has(i)})
+					"color": _post_color(int(map_posts[i]["owner"]), team), "ours": owned.has(i),
+					"aboard": bool(_battlefield["posts"][i].get("aboard", false))})
 		var mobiles := mobile_spawns(client, team)
 		for m in mobiles.size():
 			var mat: Vector3 = mobiles[m]["position"]

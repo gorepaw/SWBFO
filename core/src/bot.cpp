@@ -1293,8 +1293,8 @@ void Bot::update(GameClient& client, const World& world, double now) {
                 if (hangar_since_ < 0) hangar_since_ = now;
                 if (now - hangar_since_ > hangar_patience) {
                     hangar_since_ = now;  // (none held on the ground: a while longer)
-                    if (const int post = ground_post(f, *match, self.team); post >= 0) {
-                        client.redeploy(self.loadout, post);
+                    if (const int ground = ground_post(f, *match, self.team); ground >= 0) {
+                        client.redeploy(self.loadout, ground);
                         pilot_ = false;
                         pad_ = -1;
                         objective_ = -1;
@@ -2573,19 +2573,28 @@ BotPlayers::BotPlayers(int count, const World& world, const ClientConfig& base, 
 // late or lost, so it needs none of the players' longer buffer.
 constexpr double bot_interpolation_delay = 0.1;
 
+BotNavigation prepare_bot_navigation(const World& world, const Battlefield& field) {
+    BotNavigation out;
+    auto grid = std::make_shared<NavGrid>(world, field);
+    if (orbital(field)) {
+        // (Now, while its grid still routes itself: plan_routes_apart.)
+        out.boarding_spots = std::make_shared<const std::vector<std::optional<Vec3>>>(boarding_spots(world, *grid, field));
+    }
+    out.grid = std::move(grid);
+    return out;
+}
+
 BotPlayers::BotPlayers(std::span<const ClientConfig> custom_bots, const World& world, const ClientConfig& base,
-                       LinkFactory open_link, BotSkill skill)
+                       LinkFactory open_link, BotSkill skill, const BotNavigation* prepared)
     : world_(world), field_(base.battlefield) {
     std::shared_ptr<const std::vector<std::optional<Vec3>>> spots;
     if (base.battlefield) {
-        navigation_ = std::make_shared<NavGrid>(world, *base.battlefield);
+        const BotNavigation ways =
+            prepared != nullptr && prepared->grid ? *prepared : prepare_bot_navigation(world, *base.battlefield);
+        navigation_ = ways.grid;
+        spots = ways.boarding_spots;
         destructibles_ = base.battlefield->destructibles;
         destroyed_.assign(destructibles_.size(), 0);
-        if (orbital(*base.battlefield)) {
-            // (Now, while its grid still routes itself: plan_routes_apart.)
-            spots = std::make_shared<const std::vector<std::optional<Vec3>>>(
-                boarding_spots(world, *navigation_, *base.battlefield));
-        }
     }
     grids_.push_back(navigation_);
     for (size_t i = 0; i < custom_bots.size(); ++i) {

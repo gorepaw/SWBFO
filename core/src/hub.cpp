@@ -1820,10 +1820,13 @@ void Hub::choose_next(const QueueKey& key) {
         // Setting up another mode and loading a map take seconds: in the
         // background, not in the loop every player's ticks share.
         next.loaded = std::async(std::launch::async,
-                                 [field = bf.field, path = bf.path, mode, cached, load = load_battle_world] {
+                                 [field = bf.field, path = bf.path, mode, cached, load = load_battle_world,
+                                  hub_world = &world_] {
                                      Next::Loaded out;
                                      out.field = mode != field.mode ? load_battlefield(path, mode) : field;
                                      out.world = cached ? cached : load(out.field);
+                                     // Its bots' ways too (BotNavigation: on the loop, 13 s once).
+                                     out.navigation = prepare_bot_navigation(out.world ? *out.world : *hub_world, out.field);
                                      return out;
                                  })
                           .share();
@@ -1859,6 +1862,7 @@ void Hub::start_battle(const QueueKey& key) {
     b->field = nit->second.chosen;
     b->field.field = nit->second.loaded.get().field;
     b->world = nit->second.loaded.get().world;
+    const BotNavigation navigation = nit->second.loaded.get().navigation;
     const std::string file_id = config_.battlefields[nit->second.battlefield].id;
     next_.erase(nit);
     picks_.erase(key);  // an admin's pick is this battle
@@ -2081,7 +2085,7 @@ void Hub::start_battle(const QueueKey& key) {
         bot_configs.push_back(std::move(bot.config));
     }
     b->bots = std::make_unique<BotPlayers>(bot_configs, world, bot_config, [this] { return network_.open_client(); },
-                                           config_.bot_skill);
+                                           config_.bot_skill, &navigation);
     b->bots->set_seats(b->server->bot_seats);
     if (network_.independent_links()) {
         // On threads of their own. Their routes apart from their thinking

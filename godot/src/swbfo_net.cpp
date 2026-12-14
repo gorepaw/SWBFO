@@ -3394,7 +3394,17 @@ godot::Dictionary SwbfoClient::lift_at(const godot::Vector3& feet) const {
 }
 
 bool SwbfoClient::in_battlefield(const godot::Vector3& point) const {
-    return !battlefield() || battlefield()->contains({point.x, point.y, point.z});
+    if (!battlefield()) {
+        return true;
+    }
+    // As the server judges it (Server::tick): a pilot by the flight bounds
+    // (Orbital Assault's sky between the ground and the ships), others by the map.
+    const auto classes = client() ? client()->vehicle_classes() : std::span<const core::VehicleClass>{};
+    const int vehicle = client() ? client()->predicted().vehicle : -1;
+    const bool in_flyer =
+        vehicle >= 0 && size_t(vehicle) < classes.size() && classes[size_t(vehicle)].kind == core::VehicleKind::flyer;
+    const core::Vec3 at{point.x, point.y, point.z};
+    return in_flyer ? battlefield()->contains_flying(at) : battlefield()->contains(at);
 }
 
 void SwbfoClient::_bind_methods() {

@@ -37,6 +37,18 @@ std::optional<Vec3> firing_spot(const World& world, const NavGrid* nav, const Ba
 // battle, on a grid that routes itself (a battle's bots' grid builds apart).
 std::vector<std::optional<Vec3>> boarding_spots(const World& world, const NavGrid& nav, const Battlefield& field);
 
+// A battle's bots' ways, worked out before they join: seconds on a big map,
+// most for Orbital Assault (its grid reaches up onto the capital ships'
+// decks, and the boarding spots are walked to). A hub works them out in the
+// background with the battle's world (Hub::Next::Loaded): on its own loop
+// Yavin 4's Clone Wars one held the galaxy up 13 s, and a player sent there
+// timed out before the battle was up.
+struct BotNavigation {
+    std::shared_ptr<const NavGrid> grid;
+    std::shared_ptr<const std::vector<std::optional<Vec3>>> boarding_spots;  // Orbital Assault's; else none
+};
+BotNavigation prepare_bot_navigation(const World& world, const Battlefield& field);
+
 struct BotSkill {
     double aim_error = 1.2;    // degrees: locked to Hard difficulty
     double reaction = 0.25;    // seconds from spotting an enemy to shooting
@@ -301,8 +313,10 @@ public:
     // (default: a UDP socket on a free port). Throws if one can't be opened.
     BotPlayers(int count, const World& world, const ClientConfig& base, LinkFactory open_link = {},
                BotSkill skill = {});
+    // `prepared`: their ways, worked out already for this world and
+    // battlefield (prepare_bot_navigation); none, they're worked out here.
     BotPlayers(std::span<const ClientConfig> custom_bots, const World& world, const ClientConfig& base,
-               LinkFactory open_link = {}, BotSkill skill = {});
+               LinkFactory open_link = {}, BotSkill skill = {}, const BotNavigation* prepared = nullptr);
     ~BotPlayers();
     BotPlayers(const BotPlayers&) = delete;
     BotPlayers& operator=(const BotPlayers&) = delete;

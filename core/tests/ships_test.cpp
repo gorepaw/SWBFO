@@ -772,6 +772,80 @@ void test_summon() {
     CHECK(server.space_telemetry()[0].pad_seconds > 0);
 }
 
+// A ship too big for the pad its pilot stands on (a side's small pads take
+// its own fighters) lands on the nearest one in the hangar it fits, the pilot
+// put aboard there.
+void test_summon_finds_pad() {
+    const Battlefield field = hangar_field();
+    const Heightfield ground(9, 300.0, -1200.0, -1200.0, std::vector<float>(81, 0.0f));
+    const World world{ground};
+    net::LoopbackHub hub;
+    net::LoopbackLink server_link{hub, {1, 1}};
+    ServerConfig cfg;
+    cfg.battlefield = field;
+    cfg.respawn_delay = 1;
+    GameServer server(server_link, world, cfg);
+    net::LoopbackLink link{hub, {10, 1}};
+    ClientConfig cc{.server = {1, 1}, .name = "Wedge"};
+    cc.battlefield = server.match()->battlefield();
+    GameClient client(link, world, cc);
+    double t = 0;
+    const auto step = [&](double seconds) {
+        for (int i = 0; i < int(std::round(seconds * 60)); ++i, t += 1.0 / 60) {
+            server.update(t);
+            client.update(t);
+        }
+    };
+    step(0.3);
+    client.request_spawn(0, 0);
+    step(0.5);
+    CHECK(client.spawned());
+    const uint32_t me = client.self().id;
+    ShipSpec spec;
+    spec.slot = 4;
+    spec.name = "Hauler";
+    spec.vehicle = "all_fly_gunship_sc";
+    spec.faction = "rebellion";
+    spec.role = "transport";
+    server.set_player_ships(me, {spec});
+
+    const HangarPlan& plan = *server.hangar_plan();
+    const VehicleClass& gunship = field.vehicles[1];
+    const auto small = std::find_if(plan.pads.begin(), plan.pads.end(),
+                                    [&](const ShipPad& p) { return p.team == 0 && !ship_fits_pad(gunship, p); });
+    CHECK(small != plan.pads.end());
+    if (small == plan.pads.end()) return;
+    // Onto the small pad.
+    GameClient::Controls walk;
+    for (int i = 0; i < 900; ++i) {
+        const Vec3 at = client.predicted().position;
+        const double dx = small->position.x - at.x, dz = small->position.z - at.z;
+        if (std::hypot(dx, dz) < 0.8) break;
+        walk.yaw = float(std::atan2(-dx, -dz));  // a game yaw of 0 faces -z
+        walk.forward = 1;
+        client.set_input(walk);
+        step(1.0 / 60);
+    }
+    client.set_input(GameClient::Controls{});
+    step(0.2);
+    const auto stood = pad_at(plan, client.predicted().position, 0);
+    CHECK(stood && !ship_fits_pad(gunship, plan.pads[*stood]));
+
+    client.summon_ship(4);
+    step(1.5);
+    const auto mine = std::find_if(client.vehicles().begin(), client.vehicles().end(),
+                                   [&](const net::VehicleState& v) { return v.driver == me; });
+    CHECK(mine != client.vehicles().end());
+    if (mine != client.vehicles().end()) {
+        CHECK(mine->owner == me);
+        const auto under = std::find_if(plan.pads.begin(), plan.pads.end(), [&](const ShipPad& p) {
+            return p.team == 0 && std::hypot(p.position.x - mine->position.x, p.position.z - mine->position.z) < 0.5;
+        });
+        CHECK(under != plan.pads.end() && ship_fits_pad(gunship, *under));
+    }
+    CHECK(server.space_telemetry()[0].pads_refused == 0);
+}
+
 // The space section of match telemetry: summed by faction, printed, and
 // kept by the SQLite store.
 void test_space_telemetry() {
@@ -968,6 +1042,7 @@ int main() {
     swbfo::core::test_ship_catalog();
     swbfo::core::test_hangar_plan();
     swbfo::core::test_summon();
+    swbfo::core::test_summon_finds_pad();
     swbfo::core::test_space_telemetry();
     swbfo::core::test_exported_hangars();
     swbfo::core::test_world_ships();
