@@ -70,18 +70,23 @@ func _initialize() -> void:
 	layer.add_child(_hud)
 	_client = FakeClient.new()
 
-	# 1. Nothing: hidden. Flagged: shown. In a match: hidden.
+	# 1. Nothing: hidden. Flagged alone: hidden too (the flag is the loadout
+	# box's, ui/hub_hud.gd). A battle on: shown; in a match: hidden.
 	_hud.update(_client, Vector3.ZERO)
 	assert(not _hud.visible)
 	_client.status["pvp_side"] = 1
 	_client.status["pvp_kind"] = 1
 	_client.status["unflag_in"] = 200
 	_hud.update(_client, Vector3.ZERO)
+	assert(not _hud.visible)
+	_client.battle = _battle()
+	_hud.update(_client, Vector3(40, 0, 0))
 	assert(_hud.visible)
 	_client.match_info = {"mode": "conquest"}
-	_hud.update(_client, Vector3.ZERO)
+	_hud.update(_client, Vector3(40, 0, 0))
 	assert(not _hud.visible)
 	_client.match_info = {}
+	_client.battle = {}
 
 	# 2. The pick.
 	_client.battle = _battle()

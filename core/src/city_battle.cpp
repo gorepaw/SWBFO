@@ -332,14 +332,27 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
     // fights for no side), from which a route walks in to a post (the
     // nearest, or the one the others are reached from: one taken, they come
     // back there). Wanted at 1.35 times the radius, but no more than
-    // city_staging_past_town past it (Mos Eisley's was 245 m past its outer
-    // posts, a long walk back), and, none there walking in (a hill's far
-    // side, a dell: Bela Vistal's), pulled in a step at a time; none walking
-    // in at all, the first open ground.
+    // city_staging_past_town past it, and nearer in along its way while its
+    // nearest post is farther than city_staging_post_reach (a big town's
+    // inner posts stand at 40% of its radius: Mos Eisley's points were 500 m
+    // and more from any, a long walk back). None there walking in (a hill's
+    // far side, a dell: Bela Vistal's), pulled in a step at a time; none
+    // walking in at all, the first open ground.
     const double area = city_area_radius(radius) - 15;
-    const double first = std::min(radius * 1.35, radius + city_staging_past_town);
+    const double beyond = std::min(radius * 1.35, radius + city_staging_past_town);
     for (int s = 0; s < city_battle_sides; ++s) {
         const double a = turn + s * std::numbers::pi / 2;
+        const auto nearest_post = [&](double out) {
+            const Vec3 p{center.x + std::cos(a) * out, 0, center.z + std::sin(a) * out};
+            double best = 1e300;
+            for (const CommandPost& post : plan.posts) {
+                best = std::min(best, std::hypot(post.position.x - p.x, post.position.z - p.z));
+            }
+            return best;
+        };
+        double first = beyond;
+        while (!plan.posts.empty() && first > 20 && nearest_post(first) > city_staging_post_reach) first -= 10;
+        if (first <= 20) first = beyond;  // (no post near its way in at all: as it was)
         std::optional<Vec3> chosen, open;
         for (const double share : {1.35, 1.15, 0.95, 0.75, 0.55, 0.35}) {
             if (share < 1.35 && radius * share >= first) continue;  // (no farther than the first)
@@ -386,7 +399,7 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
         }
         if (!chosen) chosen = open;
         if (!chosen) {
-            const double out = std::min(first, area - 10);
+            const double out = std::min(beyond, area - 10);
             Vec3 at{center.x + std::cos(a) * out, 0, center.z + std::sin(a) * out};
             at.y = world.terrain().height_at(at.x, at.z);
             chosen = at;

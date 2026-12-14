@@ -131,7 +131,8 @@ private:
 // the town and the compass ("Theed North", "Theed South-East Outskirts").
 // The staging points: at the four compass points turned the same way, side
 // 0 first, on the ground inside the battle's area (city_area_radius), at
-// 1.35 times the radius (at most city_staging_past_town past it) or, with `reachable`, nearer where a route walks
+// 1.35 times the radius (at most city_staging_past_town past it, and within
+// city_staging_post_reach of a post) or, with `reachable`, nearer where a route walks
 // in from there to a post (its nearest, or `hub`). Game space.
 struct CityPostPlan {
     std::vector<CommandPost> posts;
@@ -152,6 +153,9 @@ inline double city_area_radius(double town_radius) { return std::max(200.0, 1.5 
 // Meters past a town's radius its staging points are wanted, at most (else
 // 1.35 times the radius): a big town's were far out in the desert.
 inline constexpr double city_staging_past_town = 80;
+// Meters from its nearest post a staging point is wanted, at most: pulled in
+// along its way from the town's edge until it is.
+inline constexpr double city_staging_post_reach = 150;
 // The surfaces a reachability check's route may look at
 // (NavGrid::find_path's `most`): a failed one otherwise searched all of a
 // town's grid, and planning a hilly town took minutes. A route not found in
