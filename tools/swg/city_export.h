@@ -48,7 +48,7 @@ struct CityExport {
     // snapshot lacks, a bunker or a cave for a Legacy site: Template,
     // Position = x z, Yaw, optional Height), and whose people ([npc] and [crowd] templates)
     // are exported to <bake>_city/people/ (a glTF each, named by the
-    // template's file without "shared_", with clips walk, idle and sit).
+    // template's file without "shared_", with clips walk, idle, sit and dead).
     // Optional.
     std::filesystem::path hub;
     std::vector<std::filesystem::path> more_hubs;  // the other towns' files, likewise

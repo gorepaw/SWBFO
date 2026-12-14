@@ -40,14 +40,19 @@ struct HubBattlefield {
     std::filesystem::path path;      // its file, for loading it in its other modes (Stage 11)
 };
 
-// One of a hub's people (an [npc]): standing or sitting somewhere, or
-// walking a route back and forth.
+// A hub person's pose (net::EntityState::pose) lying dead (Pose = dead: a
+// quest's body, Galaxies' npc_death_pose_1). Past a creature's attack and
+// special poses (2, 4 to 6) and a surrendered NPC's (3).
+inline constexpr uint8_t hub_pose_dead = 7;
+
+// One of a hub's people (an [npc]): standing, sitting or lying dead
+// somewhere, or walking a route back and forth.
 struct HubPerson {
     std::string name;
     int look = 0;              // index into HubConfig::looks
     Vec3 position;             // game space
     double yaw = 0;            // game yaw (Godot's rotation.y: 0 faces -Z)
-    uint8_t pose = 0;          // 0 standing, 1 sitting
+    uint8_t pose = 0;          // 0 standing, 1 sitting, hub_pose_dead lying dead
     std::vector<Vec3> route;   // if walking: the points walked to in turn, game space
     double radius = 0;         // its body's, meters (a creature's); 0 for a person's
 };

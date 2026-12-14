@@ -449,13 +449,16 @@ void test_people() {
                                       "Position = 10 10\nRoute = 10 10; -10 10\nRadius = 1.7\n"
                                       "[npc]\nName = Drinker\nTemplate = object/mobile/shared_commoner.iff\n"
                                       "Position = 0 -10\nYaw = 90\nPose = sit\n"
+                                      "[npc]\nName = Body\nTemplate = object/mobile/shared_commoner.iff\n"
+                                      "Position = 5 -10\nPose = dead\n"
                                       "[crowd]\nCount = 6\nArea = 0 0 30\nTemplate = object/mobile/shared_commoner.iff\n"
                                       "Template = object/mobile/shared_twilek.iff\n";
     const HubConfig config = load_hub(dir / "hub.ini");
     std::filesystem::remove_all(dir);
     CHECK(config.looks.size() == 3 && config.looks[0] == "object/mobile/shared_guard.iff");
-    CHECK(config.people.size() == 2 && config.people[0].route.size() == 2 && config.people[0].route[1] == Vec3(10, 0, 10));
+    CHECK(config.people.size() == 3 && config.people[0].route.size() == 2 && config.people[0].route[1] == Vec3(10, 0, 10));
     CHECK(config.people[1].pose == 1 && config.people[1].look == 1);
+    CHECK(config.people[2].pose == hub_pose_dead && config.people[2].look == 1);
     CHECK(config.people[0].radius == 1.7 && config.people[1].radius == 0);  // a creature's body; a person's
     // Galaxies' yaw 90 faces its +X, the game's -X: a game yaw of pi/2.
     CHECK(std::abs(config.people[1].yaw - std::numbers::pi / 2) < 1e-9);
@@ -470,7 +473,7 @@ void test_people() {
     GameServer server(hub_link, world, server_config);
     Hub hub(server, 1, world, config, network);
     hub.update(0);
-    CHECK(hub.people_count() == 8 && server.npcs().size() == 8);
+    CHECK(hub.people_count() == 9 && server.npcs().size() == 9);
 
     net::LoopbackLink player_link{links, {10, 1}};
     GameClient player(player_link, world, ClientConfig{.server = {1, 1}, .name = "visitor"});
@@ -486,7 +489,7 @@ void test_people() {
             }
         }
     }
-    // The crowd and the guard got somewhere; the drinker sat where he was.
+    // The crowd and the guard got somewhere; the drinker sat where he was, the body lay.
     int moved = 0;
     for (const auto& [id, at] : first) {
         Vec3 d = server.state_of(id)->position - at;
@@ -497,13 +500,14 @@ void test_people() {
     CHECK(moved >= 5);
     // The player sees them, and how they look.
     CHECK(player.looks().size() == 3 && player.looks()[2] == "object/mobile/shared_twilek.iff");
-    int seen = 0, sitting = 0, varied = 0;
+    int seen = 0, sitting = 0, dead = 0, varied = 0;
     for (const auto& remote : player.remotes()) {
         seen += remote.look > 0;
         sitting += remote.pose == 1;
+        dead += remote.pose == hub_pose_dead;
         varied += remote.colors != 0;
     }
-    CHECK(seen == 8 && sitting == 1);
+    CHECK(seen == 9 && sitting == 1 && dead == 1);
     CHECK(varied == 6);  // the crowd, each in colors of their own; the set pieces in their looks'
 }
 

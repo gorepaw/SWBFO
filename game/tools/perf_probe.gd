@@ -284,6 +284,7 @@ func _common(tag: String) -> void:
 
 
 func _probe_world() -> void:
+	await _shots()
 	_census()
 	# Around, to find the heaviest view.
 	var worst_yaw := 0.0

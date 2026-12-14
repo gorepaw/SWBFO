@@ -12,6 +12,7 @@ const ActionLooks = preload("res://rendering/action_looks.gd")
 const NpcSpecials = preload("res://rendering/npc_specials.gd")
 # A combat NPC that gave up (GameServer::surrendered_pose).
 const SURRENDERED_POSE := 3
+const DEAD_PERSON_POSE := 7  # a hub person lying dead (core/hub.h's hub_pose_dead)
 # A creature's special attacks (core/npc_special.h: pose_special_1, _2,
 # pose_ranged): the clip each plays (swgtool export-people).
 const CREATURE_SPECIAL_CLIPS := {4: "special_1", 5: "special_2", 6: "ranged"}
@@ -2174,6 +2175,8 @@ func _update_person(id: int, state: Dictionary) -> void:
 		player.speed_scale = spd
 		return
 	var clip := "sit" if int(state.get("pose", 0)) == 1 else ("walk" if speed > 0.3 else "idle")
+	if int(state.get("pose", 0)) == DEAD_PERSON_POSE:
+		clip = "dead"  # (a quest's body: core/hub.h's hub_pose_dead)
 	if player.current_animation != clip and player.has_animation(clip):
 		var anim := player.get_animation(clip)
 		anim.loop_mode = Animation.LOOP_LINEAR

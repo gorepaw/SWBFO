@@ -335,7 +335,10 @@ HubConfig load_hub(const std::filesystem::path& path) {
             person.position.y = s.number("Height", 0.0);  // a floor's, indoors (absolute)
             // Galaxies' yaw faces +Z at 0 and turns toward +X; the game's faces -Z.
             person.yaw = std::numbers::pi - s.number("Yaw", 0) * std::numbers::pi / 180;
-            person.pose = same_name(s.get("Pose").value_or("stand"), "sit") ? 1 : 0;
+            {
+                const std::string pose = s.get("Pose").value_or("stand");
+                person.pose = same_name(pose, "sit") ? 1 : same_name(pose, "dead") ? hub_pose_dead : 0;
+            }
             person.radius = std::clamp(s.number("Radius", 0), 0.0, 5.0);
             if (const auto route = s.get("Route")) {
                 std::string_view rest = *route;

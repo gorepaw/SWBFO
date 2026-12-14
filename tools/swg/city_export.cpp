@@ -201,6 +201,8 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
         {"walk", clip_prefix + (female ? "_loc_walk_female.ans" : "_loc_walk_male.ans")},
         {"idle", clip_prefix + "_idl_standing_idle1.ans"},
         {"sit", clip_prefix + "_idl_sitting_chair_idle.ans"},
+        // Lying dead (a hub [npc]'s Pose = dead: a quest's body).
+        {"dead", clip_prefix + "_npc_death_pose_1.ans"},
     };
     if (kind != "all_b") {  // a creature
         // Where a skeleton names its clips its own way (a droideka's
