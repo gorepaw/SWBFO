@@ -119,6 +119,8 @@ Every town holds city battles, so every town is on its planet's shuttle network.
 
 It is the town's own structure: public, owned by no one, never saved (it is put up again every start) and never packed up. Its travel terminal, named `<Town> Shuttleport`, is one of the towns' services (sent in the Welcome), so tickets cost the planet's fare and no city fee. Eight towns get one: Wayfar and Mos Taike (Tatooine), the Imperial Prison (Dathomir), the Pirate Outpost (Lok) and Endor's four villages (the Gondula fishing and lakeside villages, the Panshee and southeast Panshee villages). The log says where each went (`<town>'s <type> put up at x y z`) or why one couldn't (`<town>: no shuttleport (...)`).
 
+**Set down off the pad:** Galaxies' shuttleport models (all three styles share one collision) wall their landing pad round with a closed 3 m barrier, and the travel terminal stands in the middle of it, so a shuttle that set travellers down at the terminal shut them in (all eight towns did, Wayfar's first reported). A shuttleport type's `Arrival = x z` (structures.ini, its own space as its export's Bounds) is where a shuttle sets them down instead: `9.5 -1`, in the walkway just outside the pad's east barrier, about 10 m from the terminal (within its 21 m reach). It applies to every shuttleport structure, a town's or a player city's. `swbfo_hub_audit --shuttleports` puts each planet's town shuttleports up as the hub does and walks out from all twelve spots a shuttle sets people down at; `--town` draws a shut-in one's ground.
+
 ---
 
 ## Phases

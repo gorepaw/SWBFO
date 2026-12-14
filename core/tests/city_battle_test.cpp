@@ -676,6 +676,7 @@ void test_hub_shuttleports() {
     port.exported = true;
     port.min_x = -8, port.max_x = 8, port.min_z = -10, port.max_z = 10;
     port.function = "shuttleport";
+    port.arrival = Vec3{7, 0, -6};  // off its (walled) pad
     book->add(port);
     config.structures = book;
     // Alpha has a shuttleport already (Galaxies x negated).
@@ -707,6 +708,23 @@ void test_hub_shuttleports() {
         CHECK(beta->kind == "travel" && beta->detail == "Beta" && gamma->detail == "Gamma");
         CHECK(std::hypot(beta->position.x - 100, beta->position.z - 100) < 60);    // in Beta (game x negated)
         CHECK(std::hypot(gamma->position.x + 110, gamma->position.z - 95) < 15);  // by where Gamma's file put it
+        // A shuttle sets travellers down at its Arrival, not its middle (the
+        // terminal, on the pad Galaxies walls round): Gamma's turned a quarter.
+        for (const PlacedStructure& s : server.structures()) {
+            if (std::hypot(s.placement.position.x + 110, s.placement.position.z - 95) > 1) continue;
+            const Vec3 want = place_point(s.placement, *port.arrival);
+            const Vec3 down = server.travel_set_down(*gamma, MoveParams{}, 0);
+            CHECK(std::hypot(down.x - want.x, down.z - want.z) < 4);  // (spread out round it, 1.5 m apart)
+            CHECK(std::hypot(down.x - gamma->position.x, down.z - gamma->position.z) > 5);
+            CHECK(std::abs(down.y) < 0.01);
+        }
+        // A travel point that's no structure's: at its stop.
+        if (const net::Vendor* alpha = vendor("Alpha Shuttleport")) {
+            const Vec3 at_alpha = server.travel_set_down(*alpha, MoveParams{}, 0);
+            CHECK(std::hypot(at_alpha.x - alpha->position.x, at_alpha.z - alpha->position.z) < 4);
+        } else {
+            CHECK(false);
+        }
     }
     // Never packed up.
     if (!server.structures().empty()) CHECK(!server.remove_structure(server.structures().front().id));

@@ -295,6 +295,46 @@ void GameServer::save_bank(Client& client) {
     client.last_sync_tick = 0;
 }
 
+Vec3 GameServer::travel_set_down(const net::Vendor& to, const MoveParams& move, uint32_t slot) const {
+    // Beside its stop: a shuttleport structure's (a town's or a city's) has
+    // its terminal in its middle, on its landing pad, walled round in
+    // Galaxies' models: off the pad, at its Arrival.
+    Vec3 stop = to.position;
+    if (config_.structures && to.kind == "travel") {
+        for (const PlacedStructure& s : structures_) {
+            const StructureType& t = config_.structures->types()[size_t(s.type)];
+            if (t.function != "shuttleport" || !t.arrival) continue;
+            const Vec3 terminal = civic_spot(t, s).first;
+            if (std::hypot(terminal.x - stop.x, terminal.z - stop.z) > 0.5) continue;
+            stop = place_point(s.placement, *t.arrival);
+            stop.y = s.placement.position.y;
+            break;
+        }
+    }
+    // Spread out a little, on the same floor and in the same room. A
+    // starport's stop is indoors (a side room's terminal): a spot through its
+    // wall stood arrivals on the terrain under the building, below its floor.
+    const auto stand_at = [&](Vec3 at) {
+        at = world_.clamp(at);
+        const double ground = world_.terrain().height_at(at.x, at.z);
+        const double reach = stop.y > ground + 0.5 ? stop.y + 1.0 : ground + 1.0;
+        at.y = world_.support_at(at.x, at.z, reach, move.step_up).height;
+        return at;
+    };
+    Vec3 pos = stand_at(stop);
+    if (pos.y < -1e8) pos.y = world_.terrain().height_at(pos.x, pos.z);
+    for (uint32_t k = 0; k < 12; ++k) {
+        const uint32_t s = (slot + k) % 12;
+        const Vec3 spot = stand_at(stop + Vec3{1.5 * double(s % 4) - 2.25, 0, 1.5 * double(s / 4)});
+        const Vec3 up{0, 1.0, 0};
+        if (spot.y > -1e8 && std::abs(spot.y - pos.y) < 0.6 && !world_.walk_blocked(pos + up, spot + up) &&
+            !world_.overlaps_walls(spot, move.radius, move.height, move.step_up)) {
+            return spot;
+        }
+    }
+    return pos;
+}
+
 void GameServer::handle_service_request(Client& client, const net::ServiceRequest& req) {
     if (conquest_ || store_ == nullptr || client.character == 0 || client.life != Life::alive) return;
     if (req.action >= net::ServiceRequest::pvp_flag && req.action <= net::ServiceRequest::battle_side) {
@@ -520,32 +560,8 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         client.credits -= fare;
         save_economy_now();
         if (fee > 0) city_income(from->position, fee, "travel_fee", client.name);
-        // Off the shuttle at the far end, spread out a little: beside its stop,
-        // on the same floor and in the same room. A starport's stop is
-        // indoors (a side room's terminal): a spot through its wall stood
-        // arrivals on the terrain under the building, below its floor.
-        const MoveParams& move = client.stats.move;
-        const auto stand_at = [&](Vec3 at) {
-            at = world_.clamp(at);
-            const double ground = world_.terrain().height_at(at.x, at.z);
-            const double reach = to->position.y > ground + 0.5 ? to->position.y + 1.0 : ground + 1.0;
-            at.y = world_.support_at(at.x, at.z, reach, move.step_up).height;
-            return at;
-        };
-        Vec3 pos = stand_at(to->position);
-        if (pos.y < -1e8) pos.y = world_.terrain().height_at(pos.x, pos.z);
-        const uint32_t slot = client.entity > 0 ? client.entity - 1 : 0;
-        for (uint32_t k = 0; k < 12; ++k) {
-            const uint32_t s = (slot + k) % 12;
-            const Vec3 spot = stand_at(to->position + Vec3{1.5 * double(s % 4) - 2.25, 0, 1.5 * double(s / 4)});
-            const Vec3 up{0, 1.0, 0};
-            if (spot.y > -1e8 && std::abs(spot.y - pos.y) < 0.6 && !world_.walk_blocked(pos + up, spot + up) &&
-                !world_.overlaps_walls(spot, move.radius, move.height, move.step_up)) {
-                pos = spot;
-                break;
-            }
-        }
-        client.state.position = pos;  // weapons and all as they were
+        client.state.position = travel_set_down(*to, client.stats.move, client.entity > 0 ? client.entity - 1 : 0);
+        // (weapons and all as they were)
         client.state.velocity = {};
         client.history.clear();
         ++client.spawn_count;  // clients jump there rather than glide

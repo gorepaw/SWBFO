@@ -53,6 +53,10 @@ struct StructureType {
     // Civic.
     int city_rank = 0;
     std::string function;  // city_hall, bank, cloning, ...
+    // A shuttleport's: where its shuttle sets travellers down (Arrival, x z
+    // in its own space, as its export's Bounds), off its landing pad. Galaxies'
+    // pads are walled round, so its middle, where its terminal is, shuts them in.
+    std::optional<Vec3> arrival;
 
     // From the export (exported false if it hasn't been).
     bool exported = false;

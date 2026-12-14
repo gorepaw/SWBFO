@@ -87,6 +87,11 @@ void StructureBook::parse(const Ini& ini, const std::string& where) {
         t.takes = section.get("Takes").value_or("");
         t.city_rank = int(section.number("CityRank", 0));
         t.function = section.get("Function").value_or("");
+        if (const auto arrival = section.get("Arrival")) {
+            const auto a = numbers(*arrival);
+            if (a.size() != 2) throw std::runtime_error(where + ": structure " + t.id + ": Arrival needs x z");
+            t.arrival = Vec3{a[0], 0, a[1]};
+        }
         types_.push_back(std::move(t));
     }
 }

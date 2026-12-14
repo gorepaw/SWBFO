@@ -52,6 +52,9 @@
 // --fit-race <quest id> prints, instead, a race's checkpoints moved (the
 // nearest spot within 45 m) where the way from the one before gets to them.
 //
+// --shuttleports checks, instead, that a shuttle doesn't set players down
+// shut in at a town's own shuttleport (see audit_shuttleports).
+//
 // --kills checks, instead (no terrain needed), that clearing where each
 // quest step sends players is enough, never a wait on respawns: what the
 // hub's fitting grows (QuestBook::fit_spawns) and what it can't fix (see
@@ -67,6 +70,7 @@
 #include <format>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -79,8 +83,11 @@
 #include "swbfo/core/galaxy.h"
 #include "swbfo/core/hub.h"
 #include "swbfo/core/nav.h"
+#include "swbfo/core/net/link.h"
 #include "swbfo/core/quest.h"
+#include "swbfo/core/server.h"
 #include "swbfo/core/ships.h"
+#include "swbfo/core/structures.h"
 #include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
 
@@ -92,7 +99,7 @@ int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
                  "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
-                 "                       [--battle-posts] [--pads] [--pad-map]\n";
+                 "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports]\n";
     return 2;
 }
 
@@ -262,6 +269,118 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
     return problems;
 }
 
+// The hub's battles and planets on loopback links (nothing is sent: only the
+// hub's start-up runs).
+class LoopNetwork : public core::HubNetwork {
+public:
+    explicit LoopNetwork(core::net::LoopbackHub& hub) : hub_(hub) {}
+    std::unique_ptr<core::net::Link> open_server(uint16_t& port) override {
+        port = next_port_++;
+        return std::make_unique<core::net::LoopbackLink>(hub_, core::net::Endpoint{1, port});
+    }
+    std::unique_ptr<core::net::Link> open_client() override {
+        return std::make_unique<core::net::LoopbackLink>(hub_, core::net::Endpoint{next_client_++, 1});
+    }
+    core::net::Endpoint local(uint16_t port) const override { return {1, port}; }
+
+private:
+    core::net::LoopbackHub& hub_;
+    uint16_t next_port_ = 100;
+    uint32_t next_client_ = 1000;
+};
+
+// --shuttleports: the towns' own shuttleports (Hub's civic shuttleports, for
+// towns without a travel point), put up as the hub puts them up (its server's
+// world then holds their walls and flattened ground), and from each spot a
+// shuttle sets players down at (GameServer::travel_set_down, all twelve), a
+// way out: walked to 40 m or more off, toward one of the spots on a ring 60 m
+// round it. Reported: NO SHUTTLEPORT (none went up) and SHUT IN (with the
+// farthest it gets); with --town, a shut in one's ground is drawn.
+int audit_shuttleports(const core::PlanetConfig& planet, const std::string& only_town, double clearance) {
+    core::HubConfig hub = core::load_hub(planet.hub);
+    hub.planet = planet.stem();
+    const std::shared_ptr<const core::StructureBook> book = hub.structures;
+    if (!book) return 0;
+    const auto world = core::load_world(planet.bake);
+    core::ServerConfig config;
+    config.planet = planet.name;
+    if (hub.spawn) config.spawn = *hub.spawn;
+    core::net::LoopbackHub links;
+    LoopNetwork network(links);
+    uint16_t port = 0;
+    const auto link = network.open_server(port);
+    core::GameServer server(*link, *world, config, nullptr);
+    std::vector<std::string> refused;
+    server.log = [&](const std::string& line) {
+        if (line.find("no shuttleport") != std::string::npos) refused.push_back(line);
+    };
+    const core::Hub running(server, port, *world, std::move(hub), network);
+    for (const std::string& line : refused) std::cout << "  NO SHUTTLEPORT " << line << "\n";
+    int problems = int(refused.size());
+    core::Battlefield field;
+    field.name = planet.name + " shuttleports";
+    core::NavGrid::Settings settings;
+    settings.max_expansions = 400'000;
+    settings.clearance = clearance;
+    const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
+    const core::MoveParams move;
+    for (const core::PlacedStructure& s : server.structures()) {
+        const core::StructureType& t = book->types()[size_t(s.type)];
+        if (!s.town || t.function != "shuttleport") continue;
+        const std::string town = s.name.substr(0, s.name.size() - std::string(" Shuttleport").size());
+        if (!only_town.empty() && !same_name(only_town, town)) continue;
+        const auto v = std::find_if(server.vendors().begin(), server.vendors().end(), [&](const core::net::Vendor& x) {
+            return x.kind == "travel" && x.detail == town;
+        });
+        if (v == server.vendors().end()) continue;
+        // How far out a way from `down` gets (40 m or more: out).
+        const auto gets_out = [&](core::Vec3 down) {
+            double farthest = 0;
+            for (int k = 0; k < 12 && farthest < 40; ++k) {
+                const double a = k * std::numbers::pi / 6;
+                const core::Vec3 far = on_ground(*world, {down.x + std::cos(a) * 60, 0.0, down.z + std::sin(a) * 60});
+                for (const core::Vec3& c : grid.find_path(down, far)) {
+                    farthest = std::max(farthest, std::hypot(c.x - down.x, c.z - down.z));
+                }
+            }
+            return farthest;
+        };
+        const core::Vec3 first = server.travel_set_down(*v, move, 0);
+        int shut = 0;
+        double least = 1e9;
+        for (uint32_t slot = 0; slot < 12; ++slot) {
+            const double got = gets_out(server.travel_set_down(*v, move, slot));
+            if (got < 40) ++shut;
+            least = std::min(least, got);
+        }
+        if (shut > 0) ++problems;
+        std::cout << std::format("  {:<30} {} at {:.1f} {:.1f} (quarter {}), set down at {:.1f} {:.1f} {:.1f}: {}\n", town,
+                                 t.id, -s.placement.position.x, s.placement.position.z,
+                                 core::structure_quarter(s.placement.yaw), -first.x, first.y, first.z,
+                                 shut == 0 ? std::string("ok")
+                                           : std::format("SHUT IN at {} of 12 spots (gets {:.0f} m out)", shut, least));
+        if (only_town.empty() || shut == 0) continue;
+        // The ground 30 m round the first spot, a character a meter, north at
+        // the top: '.' walked to from it, 'x' walkable but not, '#' not; 'o' it.
+        for (int row = -30; row <= 30; ++row) {
+            std::string line = "    ";
+            for (int col = -30; col <= 30; ++col) {
+                const core::Vec3 at = on_ground(*world, {first.x - col, first.y + 1.0, first.z - row});
+                char c = '#';
+                if (row == 0 && col == 0) {
+                    c = 'o';
+                } else if (grid.walkable(at)) {
+                    const std::vector<core::Vec3> path = grid.find_path(first, at);
+                    c = !path.empty() && std::hypot(path.back().x - at.x, path.back().z - at.z) < 0.4 ? '.' : 'x';
+                }
+                line += c;
+            }
+            std::cout << line << "\n";
+        }
+    }
+    return problems;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -276,6 +395,7 @@ int main(int argc, char** argv) {
     bool kills = false;
     bool battle_posts = false;
     bool pads = false, pad_map = false;
+    bool shuttleports = false;
     double map_x = 0, map_z = 0, map_r = 0;
     std::optional<std::pair<core::Vec3, core::Vec3>> route;
     double layer_box[5] = {};
@@ -318,6 +438,8 @@ int main(int argc, char** argv) {
             pads = true;
         } else if (arg == "--pad-map") {
             pads = pad_map = true;
+        } else if (arg == "--shuttleports") {
+            shuttleports = true;
         } else {
             return usage();
         }
@@ -327,6 +449,11 @@ int main(int argc, char** argv) {
         const core::GalaxyConfig galaxy = core::load_galaxy(galaxy_path);
         for (const core::PlanetConfig& planet : galaxy.planets) {
             if (!only.empty() && !same_name(only, planet.name)) continue;
+            if (shuttleports) {
+                std::cout << std::format("{}:\n", planet.name);
+                unreachable += audit_shuttleports(planet, only_town, clearance);
+                continue;
+            }
             const core::HubConfig hub = core::load_hub(planet.hub);
             if (kills) {
                 std::cout << std::format("{} ({}):\n", planet.name, hub.name);

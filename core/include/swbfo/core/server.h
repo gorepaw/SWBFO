@@ -767,6 +767,10 @@ public:
     static constexpr double town_structure_max_rise = 10;
     std::optional<Placement> town_structure_spot(const std::string& type_id, Vec3 wanted, double reach,
                                                  const std::vector<std::pair<Vec3, double>>& clear_of = {}) const;
+    // Where a shuttle to a travel point sets a traveller down: beside its stop
+    // (a shuttleport structure's Arrival, off its walled pad), on the same
+    // floor, spread out a little by `slot` (0..11) where there's room.
+    Vec3 travel_set_down(const net::Vendor& to, const MoveParams& move, uint32_t slot) const;
     // Takes a structure away. An owned one is packed up: its deed goes back
     // to its owner (docs/HOUSING.md, Maintenance: nothing is destroyed).
     bool remove_structure(uint64_t id);
