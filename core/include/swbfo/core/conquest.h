@@ -437,6 +437,19 @@ struct Battlefield {
     std::array<Team, 2> teams;
     std::optional<Natives> natives;
     std::vector<CommandPost> posts;
+    // Posts a share of a team's bots guard (`Defend = <team number> <share>
+    // <post>`, the post by the name players see or its map's): each bot
+    // rolls for it each life, and while the post is lost its guards retake
+    // it. Without them every bot goes for the nearest post its side doesn't
+    // hold, and a post behind the fighting is left to whoever walks in
+    // (Felucia's Destroyed Gunship, the Republic's: the Separatists took it
+    // in every simulated battle, and with it the bleed).
+    struct DefendGoal {
+        int team = 0;  // index
+        double share = 0;
+        int post = -1;
+    };
+    std::vector<DefendGoal> defend;
     std::vector<Barrier> barriers;
     // Its vehicles' classes (each once), and where they spawn.
     std::vector<VehicleClass> vehicles;

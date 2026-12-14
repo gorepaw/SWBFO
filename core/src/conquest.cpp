@@ -1558,6 +1558,30 @@ Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
         }
         it->attackers.push_back(team - 1);
     }
+    // Posts a share of a team's bots guard. A line naming a post this mode
+    // doesn't have (another mode's posts) is for that mode.
+    for (const auto& [key, value] : main->values) {
+        if (!iequals(key, "Defend")) {
+            continue;
+        }
+        std::istringstream fields(value);
+        Battlefield::DefendGoal goal;
+        std::string name;
+        if (!(fields >> goal.team >> goal.share) || goal.team < 1 || goal.team > 2 || goal.share <= 0 ||
+            goal.share > 1 || !std::getline(fields >> std::ws, name) || name.empty()) {
+            throw std::runtime_error(where + ": Defend is \"<team number> <share, 0 to 1> <post>\", got \"" + value +
+                                     "\"");
+        }
+        goal.team -= 1;
+        for (size_t i = 0; i < field.posts.size(); ++i) {
+            if (iequals(field.posts[i].label, name) || iequals(field.posts[i].name, name)) {
+                goal.post = int(i);
+            }
+        }
+        if (goal.post >= 0) {
+            field.defend.push_back(goal);
+        }
+    }
     // The mode it's set up for. A space battlefield's own is Space Assault.
     if (field.is_space()) {
         // Every starfighter a chassis is built on (game/items/ships.ini),

@@ -1056,6 +1056,43 @@ void test_bots_play_a_match() {
     CHECK(ended && captures >= 2 && kills >= 5);
 }
 
+// A post a team guards (Battlefield::defend): a bot of it spawns there and
+// keeps to it, where without the line it heads for the nearest post its side
+// doesn't hold.
+void test_bots_guard_a_post() {
+    const auto play = [](bool guard) {
+        Battlefield battlefield = three_posts();
+        battlefield.warmup = 1;
+        battlefield.posts.push_back({.name = "West rear", .position = {-60, 0, -40}, .owner = 0});
+        if (guard) {
+            battlefield.defend.push_back({.team = 0, .share = 1, .post = 3});
+        }
+        Field field(battlefield);
+        GameClient& client = field.join("guard");
+        Bot bot(5);
+        bot.set_navigation(std::make_shared<NavGrid>(field.world, battlefield));
+        const Vec3 rear = battlefield.posts[3].position, middle = battlefield.posts[1].position;
+        double farthest = 0, nearest_middle = 1e9;
+        double alive_since = -1;  // (a life's first moment is at the origin, before its spawn spot comes)
+        field.run(60, [&] {
+            bot.update(client, field.world, field.now);
+            alive_since = client.alive() ? (alive_since < 0 ? field.now : alive_since) : -1;
+            if (alive_since >= 0 && field.now > alive_since + 1) {
+                const Vec3 at = client.predicted().position;
+                farthest = std::max(farthest, std::hypot(at.x - rear.x, at.z - rear.z));
+                nearest_middle = std::min(nearest_middle, std::hypot(at.x - middle.x, at.z - middle.z));
+            }
+        }, 1.0 / 30);
+        std::printf("bot %s: at most %.0f m from the rear post, came within %.0f m of the middle one\n",
+                    guard ? "guarding" : "free", farthest, nearest_middle);
+        return std::pair{farthest, nearest_middle};
+    };
+    const auto [guard_farthest, guard_middle] = play(true);
+    const auto [free_farthest, free_middle] = play(false);
+    CHECK(guard_farthest < 15 && guard_middle > 40);
+    CHECK(free_middle < 10);
+}
+
 } // namespace
 
 // Bots come to a drop slowly, to land near its foot (off a narrow ledge).
@@ -1132,6 +1169,7 @@ int main() {
     test_dropped_pickups();
     test_spawn_under_floor();
     test_bots_play_a_match();
+    test_bots_guard_a_post();
     test_bots_in_seats();
     test_bots_play_ctf(false);
     test_bots_play_ctf(true);

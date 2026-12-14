@@ -396,6 +396,7 @@ void Bot::choose_spawn(GameClient& client) {
     const auto& loadouts = field.team(team).loadouts;
     const size_t avail_loadouts =
         client.custom_loadouts().empty() ? loadouts.size() : client.custom_loadouts().size();
+    guard_post_ = -1;  // (rolled again below, on the ground)
     // Mostly the first loadout, sometimes another across all available loadouts.
     const size_t loadout =
         avail_loadouts == 0 ? 0 : (random() < 0.5 ? 0 : size_t(random() * double(avail_loadouts)) % avail_loadouts);
@@ -454,6 +455,15 @@ void Bot::choose_spawn(GameClient& client) {
             pilot_ = false;
         }
     }
+    // A post its side guards (Battlefield::defend): this life, that share of
+    // its bots are its guards, and spawn at the owned post nearest it (it,
+    // while it's held).
+    for (const Battlefield::DefendGoal& goal : field.defend) {
+        if (goal.team == team && size_t(goal.post) < match.posts.size() && random() < goal.share) {
+            guard_post_ = goal.post;
+            break;
+        }
+    }
     // The owned post closest to one we don't hold; now and then any owned post.
     int best = -1;
     double best_distance = std::numeric_limits<double>::max();
@@ -462,7 +472,10 @@ void Bot::choose_spawn(GameClient& client) {
             continue;
         }
         double distance = random() < 0.25 ? 0 : std::numeric_limits<double>::max() / 2;
-        for (size_t j = 0; j < match.posts.size(); ++j) {
+        if (guard_post_ >= 0) {
+            distance = horizontal_distance(field.posts[i].position, field.posts[size_t(guard_post_)].position);
+        }
+        for (size_t j = 0; j < match.posts.size() && guard_post_ < 0; ++j) {
             if (match.posts[j].owner != team) {
                 distance = std::min(distance,
                                     horizontal_distance(field.posts[i].position, field.posts[j].position));
@@ -501,6 +514,10 @@ void Bot::choose_objective(const GameClient& client, double now) {
             best_distance = distance;
             best = int(i);
         }
+    }
+    // A guard keeps to its post, held or not (lost: it's the post to retake).
+    if (guard_post_ >= 0 && size_t(guard_post_) < match.posts.size()) {
+        best = guard_post_;
     }
     if (best < 0) {
         best = int(random() * double(match.posts.size())) % int(match.posts.size());

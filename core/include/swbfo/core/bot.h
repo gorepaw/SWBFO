@@ -209,6 +209,7 @@ private:
     BotSkill skill_;
     bool requested_ = false;  // asked to spawn since it last died
     int spawn_post_ = -1;     // the post it asked to spawn at
+    int guard_post_ = -1;     // this life, the post it guards (Battlefield::defend), or -1
     int objective_ = -1;
     int powerup_ = -1;
     uint32_t pickup_ = 0;     // dropped pickup id it's heading for
