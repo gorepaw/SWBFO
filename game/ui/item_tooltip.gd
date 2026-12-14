@@ -319,6 +319,18 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 				col = GOOD if diff > 0 else BAD
 		lines.append({"text": txt, "color": col})
 
+	# A set piece (docs/DUNGEONS.md, E5): its set, its pieces and the bonuses
+	# by how many are worn.
+	var item_set: Dictionary = def.get("set", {})
+	if not item_set.is_empty():
+		var pieces: PackedStringArray = item_set.get("pieces", PackedStringArray())
+		lines.append({"text": "%s set (%d pieces)" % [str(item_set.get("name", "")), pieces.size()],
+				"color": Bf2Screen.ACCENT})
+		for b: Dictionary in item_set.get("bonuses", []):
+			lines.append({"text": "  %d worn: %s" % [int(b.get("pieces", 2)), format_modifier(b)], "color": Bf2Screen.DIM})
+	if bool(def.get("no_trade", false)) and kind != "quest":
+		lines.append({"text": "No Trade", "color": Bf2Screen.DIM})
+
 	if not equipped_def.is_empty():
 		lines.append({"text": "Equipped: %s" % item_name(equipped_def, equipped_inst), "color": Bf2Screen.DIM})
 	return lines

@@ -713,6 +713,14 @@ std::string group_reputation_key(std::string_view group) {
     return "group:" + std::string(group);
 }
 
+std::string token_vendor_key(std::string_view vendor) {
+    return std::string(token_vendor_prefix) + std::string(vendor);
+}
+
+bool is_token_vendor(std::string_view town) { return town.starts_with(token_vendor_prefix); }
+
+bool item_no_trade(const ItemDef& def) { return def.kind == ItemKind::quest || def.no_trade; }
+
 std::string group_rank_key(std::string_view group) {
     return "rank:" + std::string(group);
 }
@@ -891,6 +899,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
     species_looks_.clear();
     dyes_.clear();
     dye_palettes_.clear();
+    item_sets_.clear();
 
     // The file, then each [include]d one after it, read as one.
     const std::string where = catalog_ini.string();
@@ -954,6 +963,33 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         }
         if (s.name == "blueprint") {
             blueprints.push_back(&s);
+            continue;
+        }
+        if (s.name == "set") {
+            // An item set (docs/DUNGEONS.md, E5): "Bonus = <pieces>: <modifier>".
+            ItemSet set;
+            set.id = s.get("Id").value_or("");
+            set.name = s.get("Name").value_or(set.id);
+            if (set.id.empty() || item_set(set.id) != nullptr) {
+                throw std::runtime_error(where + ": a [set] needs an Id of its own");
+            }
+            for (const auto& [k, v] : s.values) {
+                if (k != "Bonus") continue;
+                const size_t colon = v.find(':');
+                ItemSetBonus bonus;
+                try {
+                    bonus.pieces = colon == std::string::npos ? 0 : std::stoi(v.substr(0, colon));
+                } catch (const std::exception&) {
+                    bonus.pieces = 0;
+                }
+                if (bonus.pieces < 2) {
+                    throw std::runtime_error(where + ": [set] " + set.id + "'s Bonus is '<pieces, 2 or more>: <modifier>'");
+                }
+                bonus.modifier = parse_catalog_modifier(v.substr(colon + 1), where + " ([set] " + set.id + ")");
+                set.bonuses.push_back(bonus);
+            }
+            if (set.bonuses.empty()) throw std::runtime_error(where + ": [set] " + set.id + " has no Bonus");
+            item_sets_.push_back(std::move(set));
             continue;
         }
         if (s.name == "sabacc_offer" || s.name == "offer") {
@@ -1258,6 +1294,32 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             if (!def.decor_terminal.empty() && def.decor_terminal != "network" && def.decor_terminal != "vendor") {
                 throw std::runtime_error(where + " (" + def.id + "): Terminal is network or vendor");
             }
+        }
+        // A token quartermaster's ware (docs/DUNGEONS.md, E5): its tokens,
+        // "<token id> <count>", comma-separated or a line each.
+        if (const auto vendor = s.get("TokenVendor")) def.town = token_vendor_key(*vendor);
+        for (const auto& [k, v] : s.values) {
+            if (k != "CostTokens") continue;
+            std::stringstream parts(v);
+            for (std::string part; std::getline(parts, part, ',');) {
+                std::istringstream in(part);
+                std::string token;
+                int count = 0;
+                if (!(in >> token)) continue;
+                if (!(in >> count) || count <= 0) {
+                    throw std::runtime_error(where + " (" + def.id + "): CostTokens is '<token id> <count>, ...'");
+                }
+                def.cost_tokens.emplace_back(token, count);
+            }
+        }
+        if (is_token_vendor(def.town) != !def.cost_tokens.empty()) {
+            throw std::runtime_error(where + " (" + def.id + "): a token quartermaster's ware has both a TokenVendor "
+                                     "and CostTokens");
+        }
+        def.no_trade = ascii_lower(s.get("NoTrade").value_or("no")) == "yes";
+        def.item_set = s.get("Set").value_or("");
+        if (!def.item_set.empty() && def.kind != ItemKind::jewelry) {
+            throw std::runtime_error(where + " (" + def.id + "): only jewelry is a piece of a Set");
         }
         // What drops from foes: an instrument, or a boss's jewelry.
         if (def.kind == ItemKind::instrument || def.kind == ItemKind::jewelry) {
@@ -1572,6 +1634,15 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
         if (!def.hit_effect.empty() && hit_effect(def.hit_effect) == nullptr) {
             throw std::runtime_error(where + ": " + def.id + " has OnHit = " + def.hit_effect + ", no [hit_effect] of that Id");
         }
+        for (const auto& [token, count] : def.cost_tokens) {
+            const ItemDef* t = find(token);
+            if (t == nullptr || t->kind != ItemKind::quest) {
+                throw std::runtime_error(where + ": " + def.id + " costs " + token + ", which isn't a quest item (a token)");
+            }
+        }
+        if (!def.item_set.empty() && item_set(def.item_set) == nullptr) {
+            throw std::runtime_error(where + ": " + def.id + " has Set = " + def.item_set + ", no [set] of that Id");
+        }
     }
 }
 
@@ -1623,6 +1694,13 @@ bool dye_allowed(const ItemCatalog& catalog, const ItemDef& piece, std::string_v
 const ReputationGroup* ItemCatalog::group(std::string_view id) const {
     for (const ReputationGroup& g : groups_) {
         if (g.id == id) return &g;
+    }
+    return nullptr;
+}
+
+const ItemSet* ItemCatalog::item_set(std::string_view id) const {
+    for (const ItemSet& set : item_sets_) {
+        if (set.id == id) return &set;
     }
     return nullptr;
 }
@@ -2134,6 +2212,26 @@ Loadout ItemCatalog::build_loadout(const CharacterLoadout& cl, std::span<const I
     }
     out.armor_class = loadout_armor_class(armor_classes);
     out.armor_pieces = armor_classes;
+
+    // Item sets (docs/DUNGEONS.md, E5): the different pieces of each worn,
+    // and every bonus that many reach.
+    std::map<std::string, std::vector<std::string>, std::less<>> set_pieces;
+    for (const auto& [slot, item_id] : cl.gear_ids) {
+        const ItemInstance* inst = find_inst(item_id);
+        const ItemDef* def = inst ? find(inst->def_id) : nullptr;
+        if (def == nullptr || def->item_set.empty() || !item_fits_slot(*def, slot, false)) continue;
+        std::vector<std::string>& ids = set_pieces[def->item_set];
+        if (std::find(ids.begin(), ids.end(), def->id) == ids.end()) ids.push_back(def->id);
+    }
+    for (const auto& [set_id, ids] : set_pieces) {
+        const ItemSet* set = item_set(set_id);
+        if (set == nullptr) continue;
+        Gear bonus{"set:" + set_id, "", {}};
+        for (const ItemSetBonus& b : set->bonuses) {
+            if (int(ids.size()) >= b.pieces) bonus.modifiers.push_back(b.modifier);
+        }
+        if (!bonus.modifiers.empty()) out.gear.push_back(std::move(bonus));
+    }
 
     // Health along the level curve: the weighted mark of what's worn (the
     // weights sum to 1 over every slot).

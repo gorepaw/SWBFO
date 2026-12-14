@@ -1669,6 +1669,9 @@ private:
     void grant_group_rewards(Client& client, const QuestReward& reward);
     // A quest reward's standing, ranks and blessing as the offer says them.
     std::vector<std::string> reward_standing_lines(const QuestReward& reward) const;
+    // A token quartermaster's ware (docs/DUNGEONS.md, E5): its CostTokens
+    // taken from the buyer's inventory, and its CostCredits.
+    void buy_token_ware(Client& client, const net::Quartermaster& qm, const ItemDef& def);
     // A city quartermaster's sale: one of its town's blueprints, for credits
     // at the standing it needs.
     void buy_city_blueprint(Client& client, const net::Quartermaster& qm, const ItemDef& def);

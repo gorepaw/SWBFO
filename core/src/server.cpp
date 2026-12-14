@@ -1338,7 +1338,9 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                     const Vec3 d = client->state.position - v.position;
                     return std::hypot(d.x, d.z) <= v.radius + 1.5;
                 });
-                if (matched_qm != nullptr && !matched_qm->town.empty()) {
+                if (matched_qm != nullptr && is_token_vendor(matched_qm->town)) {
+                    buy_token_ware(*client, *matched_qm, *def);
+                } else if (matched_qm != nullptr && !matched_qm->town.empty()) {
                     buy_city_blueprint(*client, *matched_qm, *def);
                 } else if (buy->use_faction_points && matched_qm != nullptr) {
                     if (def->cost_faction_points <= 0) {

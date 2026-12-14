@@ -74,9 +74,33 @@ struct ReputationGroup {
 std::string group_reputation_key(std::string_view group);
 std::string group_rank_key(std::string_view group);
 
+// An item set ([set]; docs/DUNGEONS.md, E5): pieces that, worn together, add
+// bonuses. Each Bonus line ("Bonus = 3: max_energy * 1.03") comes with that
+// many different pieces worn, and the bonuses add up (four pieces: the 2's,
+// the 3's and the 4's).
+struct ItemSetBonus {
+    int pieces = 2;
+    StatModifier modifier;
+
+    friend bool operator==(const ItemSetBonus&, const ItemSetBonus&) = default;
+};
+struct ItemSet {
+    std::string id;    // "heroism"
+    std::string name;  // "Heroism"
+    std::vector<ItemSetBonus> bonuses;
+
+    friend bool operator==(const ItemSet&, const ItemSet&) = default;
+};
+
 // A city's reputation, kept with the factions' ("town:anchorhead"): its hub
 // or town file's stem.
 std::string town_reputation_key(std::string_view town);
+// A token quartermaster's town key ("tokens:heroism", docs/DUNGEONS.md, E5):
+// it sells for tokens, the heroics' No Trade currency (an item's CostTokens),
+// and credits, at no standing.
+inline constexpr std::string_view token_vendor_prefix = "tokens:";
+std::string token_vendor_key(std::string_view vendor);
+bool is_token_vendor(std::string_view town);
 // City reputation a finished quest earns with its town (a mission's, less),
 // and a profession terminal's job.
 int64_t quest_town_reputation(int quest_level, bool mission);
@@ -244,6 +268,18 @@ struct ItemDef {
     // that town (town_reputation_key); a guild faction's: "group:<id>". A
     // faction quartermaster's has no town: its Faction, for CostFactionPoints.
     std::string town;
+    // What a token quartermaster asks for it besides its CostCredits
+    // (`CostTokens = axkva_min_token 2, ...`: each a token item and how many;
+    // `TokenVendor = heroism` puts it in that one's stock, its town
+    // "tokens:heroism"). A token is a quest item: No Trade, never sold.
+    std::vector<std::pair<std::string, int>> cost_tokens;
+    // A piece of an item set (`Set = heroism`, a [set]'s Id): worn with
+    // others of it, their set's bonuses (ItemSet). Jewelry only, for now.
+    std::string item_set;
+    // `NoTrade = yes`: it stays with whoever has it, as quest items do (no
+    // vendor stall, house container or sale; their own bank is fine). A
+    // token quartermaster's jewelry (item_no_trade).
+    bool no_trade = false;
     // A Sabacc side-deck card (Kind = sabacc_card): its Card spec, "plus 3",
     // "flip_2_4" ... (sabacc_card_from_spec).
     std::string sabacc_card;
@@ -498,6 +534,9 @@ struct ItemInstance {
 // (and clothing, meals, structure kits, what you ride, deeds, containers and
 // stations, their own way).
 bool item_takes_grade(const ItemDef& def);
+// Whether it stays with its owner: a quest item (a heroic's token too) or
+// one marked NoTrade.
+bool item_no_trade(const ItemDef& def);
 // A speeder's or mount's grade (a Shipwright's craft; bought ones are
 // Standard) is its hull: the damage it takes is times this (1 / its
 // grade_stat_mult: Flawed x1.09 ... Exceptional x0.86).
@@ -689,6 +728,8 @@ public:
     // The guild factions ([group]s), and one by id; nullptr if none.
     const std::vector<ReputationGroup>& groups() const { return groups_; }
     const ReputationGroup* group(std::string_view id) const;
+    const std::vector<ItemSet>& item_sets() const { return item_sets_; }
+    const ItemSet* item_set(std::string_view id) const;
     const std::vector<ItemDef>& all() const { return items_; }
     // A [hit_effect] section's effect by its Id; nullptr if there's none.
     const HitEffect* hit_effect(std::string_view id) const;
@@ -720,6 +761,7 @@ private:
     std::map<std::string, size_t, std::less<>> index_;
     std::vector<HitEffect> hit_effects_;
     std::vector<ReputationGroup> groups_;
+    std::vector<ItemSet> item_sets_;
     std::vector<SpeciesArmorLook> species_looks_;
     std::map<std::string, WeaponDef, std::less<>> bf2_bases_;
     std::vector<DyeColor> dyes_;

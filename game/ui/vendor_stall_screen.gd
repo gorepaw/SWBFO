@@ -144,7 +144,8 @@ func _carried() -> Array:
 	var out: Array = []
 	for item: Dictionary in inventory:
 		var def: Dictionary = _defs.get(str(item.get("def_id", "")), {})
-		if str(def.get("kind", "")) == "quest" or str(item.get("def_id", "")) == "rescue_beacon":
+		if str(def.get("kind", "")) == "quest" or bool(def.get("no_trade", false)) \
+				or str(item.get("def_id", "")) == "rescue_beacon":
 			continue
 		out.append(item)
 	return out

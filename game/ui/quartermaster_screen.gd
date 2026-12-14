@@ -144,6 +144,23 @@ func _gui_input(event: InputEvent) -> void:
 	super._gui_input(event)
 
 
+# A token quartermaster (docs/DUNGEONS.md, E5: town "tokens:<id>"): its wares
+# cost heroic tokens (and credits), at no standing.
+func _tokens() -> bool:
+	return town.begins_with("tokens:")
+
+
+# A ware's token price as the row says it ("2 Axkva Min, 2 Mos Espa"), and
+# whether `held` (def id: count) covers it.
+func _token_price(w: Dictionary, held: Dictionary) -> Array:
+	var parts: PackedStringArray = []
+	var ok := true
+	for t: Dictionary in w.get("cost_tokens", []):
+		parts.append("%d %s" % [int(t.get("count", 0)), str(t.get("name", "")).trim_suffix(" Token of Heroism")])
+		ok = ok and int(held.get(str(t.get("id", "")), 0)) >= int(t.get("count", 0))
+	return [", ".join(parts), ok]
+
+
 func _def(id: String) -> Dictionary:
 	if _by_id_n != catalog.size():
 		_by_id.clear()
@@ -249,6 +266,10 @@ func _build_wares() -> void:
 			w["_fp"] = town == ""
 			w["_cost"] = int(def.get("cost_fp", 0)) if town == "" else int(def.get("cost_credits", 0))
 			w["_group"] = str(w["_name"]).trim_prefix("Blueprint: ")
+			if _tokens():
+				w["_rep"] = 0
+				w["_rank"] = ""
+				w["_group"] = ""
 		_wares.append(w)
 
 
@@ -346,7 +367,11 @@ func _paint() -> void:
 	var x := box.position.x + 18 * u
 	var y := box.position.y + 14 * u
 	var rinfo: Dictionary
-	if town != "":
+	if _tokens():
+		rinfo = {"val": 0, "tier": "", "next_v": 0, "next_name": "", "frac": 0.0}
+		text("gamefont_medium", town_name, Vector2(x, y), "Left", TEXT)
+		text("gamefont_medium", "%d Cr" % credits, Vector2(box.end.x - 18 * u, y), "Right", ACCENT)
+	elif town != "":
 		rinfo = _rep_info(town if town.begins_with("group:") else "town:" + town)  # (a guild faction's: its key)
 		text("gamefont_medium", "%s   [%s: %d]" % [town_name, rinfo["tier"], int(rinfo["val"])], Vector2(x, y), "Left", TEXT)
 		text("gamefont_medium", "%d Cr   |   %d FP" % [credits, faction_points],
@@ -362,14 +387,19 @@ func _paint() -> void:
 			text("gamefont_medium", "%d FP" % faction_points, Vector2(_paint_donate(box.end.x - 18 * u, y) - 10 * u, y),
 					"Right", ACCENT)
 	y += 24 * u
-	var rep_bar := Rect2(x, y, box.size.x - 36 * u, 6 * u)
-	draw_rect(rep_bar, Color(0.08, 0.1, 0.14, 0.9))
-	draw_rect(Rect2(rep_bar.position, Vector2(rep_bar.size.x * float(rinfo["frac"]), rep_bar.size.y)), Color(0.35, 0.78, 0.98, 0.9))
-	y += 10 * u
-	var earn := "The town's quests and mission terminals raise your standing, as do Faction Points given here." \
-			if town != "" else "Battles and missions for your side raise your standing."
-	text("gamefont_tiny", "Next: %s at %d.  %s  Gear is Standard, at the Mk your level allows." % [
-			rinfo["next_name"], int(rinfo["next_v"]), earn], Vector2(x, y), "Left", DIM)
+	if _tokens():
+		y += 10 * u
+		text("gamefont_tiny", "Each heroic pays its Token of Heroism once a run. Tokens and what they buy are No Trade.",
+				Vector2(x, y), "Left", DIM)
+	else:
+		var rep_bar := Rect2(x, y, box.size.x - 36 * u, 6 * u)
+		draw_rect(rep_bar, Color(0.08, 0.1, 0.14, 0.9))
+		draw_rect(Rect2(rep_bar.position, Vector2(rep_bar.size.x * float(rinfo["frac"]), rep_bar.size.y)), Color(0.35, 0.78, 0.98, 0.9))
+		y += 10 * u
+		var earn := "The town's quests and mission terminals raise your standing, as do Faction Points given here." \
+				if town != "" else "Battles and missions for your side raise your standing."
+		text("gamefont_tiny", "Next: %s at %d.  %s  Gear is Standard, at the Mk your level allows." % [
+				rinfo["next_name"], int(rinfo["next_v"]), earn], Vector2(x, y), "Left", DIM)
 	y += 16 * u
 	button(Rect2(box.end.x - 110 * u, y, 92 * u, 28 * u), "Close", "close", false, true)
 	if town == "" and PVP_SIDES.has(faction):
@@ -494,11 +524,19 @@ func _paint() -> void:
 				"Left", name_color)
 		var rank_ok := cur_rep >= int(w["_rep"])
 		var kind_label := _kind_label(w, teaches)
-		text("gamefont_tiny", "%s  |  Req: %s" % [kind_label, w["_rank"]], Vector2(x + 360 * u, ry + 11 * u), "Left",
-				DIM if rank_ok else Color(1.0, 0.45, 0.35))
 		var cost := int(w["_cost"])
 		var fp: bool = w["_fp"]
 		var can := gm or (rank_ok and (faction_points if fp else credits) >= cost)
+		if _tokens():
+			var price: Array = _token_price(w, owned_counts)
+			text("gamefont_tiny", fit_text("gamefont_tiny", "%s  |  %s" % [kind_label, price[0]], 250 * u),
+					Vector2(x + 360 * u, ry + 11 * u), "Left", DIM if bool(price[1]) else Color(1.0, 0.45, 0.35))
+			can = gm or (bool(price[1]) and credits >= cost)
+			button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u),
+					"Take (GM)" if gm else ("Buy +%d Cr" % cost if cost > 0 else "Buy"), "buy_cr:" + did, false, false, can)
+			continue
+		text("gamefont_tiny", "%s  |  Req: %s" % [kind_label, w["_rank"]], Vector2(x + 360 * u, ry + 11 * u), "Left",
+				DIM if rank_ok else Color(1.0, 0.45, 0.35))
 		var btn_label := "Take (GM)" if gm else ("Buy %d %s" % [cost, "FP" if fp else "Cr"]) if rank_ok \
 				else ("Need %s" % w["_rank"])
 		button(Rect2(box.end.x - 168 * u, ry + 4 * u, 140 * u, 28 * u), btn_label,

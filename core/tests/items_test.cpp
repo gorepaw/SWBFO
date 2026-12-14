@@ -667,6 +667,40 @@ int main() {
                       near(js.effect_resistance, 0.045));
                 CHECK(real.build_loadout(jewel_lo, worn, Species::human).armor_class == "none");  // (not armor)
             }
+            {
+                // The Heroism set (docs/DUNGEONS.md, E5): bought for heroic
+                // tokens, No Trade, its bonuses by the different pieces worn.
+                const ItemDef* token = real.find("heroic_token_axkva_min");
+                const ItemDef* necklace = real.find("jw_heroism_necklace");
+                CHECK(token && token->kind == ItemKind::quest && item_no_trade(*token));
+                CHECK(necklace && necklace->no_trade && item_no_trade(*necklace) && necklace->item_set == "heroism" &&
+                      is_token_vendor(necklace->town) && necklace->town == "tokens:heroism" &&
+                      necklace->cost_tokens.size() == 3 &&
+                      necklace->cost_tokens[0].first == "heroic_token_axkva_min" && necklace->cost_tokens[0].second == 2);
+                CHECK(ring && !item_no_trade(*ring));
+                const ItemSet* heroism = real.item_set("heroism");
+                CHECK(heroism && heroism->name == "Heroism" && heroism->bonuses.size() == 4);
+                const std::vector<ItemInstance> owned{{1, 1, "jw_heroism_necklace"}, {2, 1, "jw_heroism_bracelet"},
+                                                      {3, 1, "jw_heroism_ring"}, {4, 1, "jw_heroism_band"},
+                                                      {5, 1, "jw_heroism_ring"}};
+                const auto stats_with = [&](std::map<std::string, uint64_t> ids) {
+                    CharacterLoadout lo;
+                    lo.gear_ids = std::move(ids);
+                    return stats_for(real.build_loadout(lo, owned, Species::human), Species::human);
+                };
+                const CharacterStats none = stats_with({});
+                const CharacterStats one = stats_with({{"neck", 1}});
+                const CharacterStats same_twice = stats_with({{"ring1", 3}, {"ring2", 5}});
+                const CharacterStats two = stats_with({{"neck", 1}, {"wrist", 2}});
+                const CharacterStats four = stats_with({{"neck", 1}, {"wrist", 2}, {"ring1", 3}, {"ring2", 4}});
+                CHECK(near(one.move.max_energy, none.move.max_energy) &&
+                      near(one.effect_resistance, none.effect_resistance + 0.021));
+                CHECK(near(same_twice.move.max_energy, none.move.max_energy));  // (the same piece twice is one)
+                CHECK(near(two.move.max_energy, none.move.max_energy * 1.03, 1e-4));
+                CHECK(near(four.move.max_energy, none.move.max_energy * 1.03 * 1.03 * 1.03, 1e-3) &&
+                      near(four.mitigation, none.mitigation + 0.015) &&
+                      near(four.effect_resistance, none.effect_resistance + 0.084));
+            }
             // A stim's buff has its own slot; a meal's is Well Fed.
             const ItemDef* scope = real.find("q_multi_scope");
             const ItemDef* pie = real.find("q_angelas_meat_pie");

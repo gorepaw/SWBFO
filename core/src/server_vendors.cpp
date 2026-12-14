@@ -280,7 +280,7 @@ void GameServer::handle_vendor_request(Client& client, const net::VendorRequest&
                                        [&](const ItemInstance& i) { return i.id == request.item; });
         if (item == client.items.end()) return answer(false, "You don't have that.");
         const ItemDef* def = config_.catalog->find(item->def_id);
-        if (def == nullptr || def->kind == ItemKind::quest || item->def_id == rescue_beacon_item) {
+        if (def == nullptr || item_no_trade(*def) || item->def_id == rescue_beacon_item) {
             return answer(false, "That isn't for sale.");
         }
         if (in_loadout(client.char_loadouts, item->id) || item_in_ship_loadouts(client.ship_loadouts, item->id)) {

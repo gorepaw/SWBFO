@@ -235,6 +235,46 @@ void GameServer::buy_city_blueprint(Client& client, const net::Quartermaster& qm
     notify(client.entity, std::format("Purchased {} (-{} Cr)", def.display_name, cost));
 }
 
+void GameServer::buy_token_ware(Client& client, const net::Quartermaster& qm, const ItemDef& def) {
+    if (store_ == nullptr || client.character == 0 || config_.catalog == nullptr) return;
+    if (def.town != qm.town) {
+        notify(client.entity, qm.name + " doesn't sell that");
+        return;
+    }
+    // A Game Master (docs/GM.md): for nothing.
+    if (!client.gm) {
+        for (const auto& [token, count] : def.cost_tokens) {
+            if (held_count(client, token) < count) {
+                notify(client.entity, std::format("Needs {} {}", count, item_name(token)));
+                return;
+            }
+        }
+        if (client.credits < def.cost_credits) {
+            notify(client.entity, "Not enough credits");
+            return;
+        }
+    }
+    std::string paid;
+    if (!client.gm) {
+        for (const auto& [token, count] : def.cost_tokens) {
+            take_items(client, token, count);
+            paid += std::format("{}{} {}", paid.empty() ? "" : ", ", count, item_name(token));
+        }
+        if (def.cost_credits > 0) {
+            client.credits -= def.cost_credits;
+            paid += std::format("{}{} Cr", paid.empty() ? "" : ", ", def.cost_credits);
+            save_economy(client);
+        }
+    }
+    store_->grant_item({0, client.character, def.id, ItemGrade::standard, "", "{}", 1});
+    client.items = store_->list_items(client.character);
+    ++client.inventory_rev;
+    client.last_sync_tick = 0;
+    notify(client.entity, paid.empty() ? std::format("Purchased {}", def.display_name)
+                                       : std::format("Purchased {} (-{})", def.display_name, paid));
+    quest_event(client, "buy", "quartermaster,tokens," + def.id);
+}
+
 void GameServer::buy_quartermaster_gear(Client& client, const net::Quartermaster& qm, const ItemDef& def,
                                         const ItemDef& bp) {
     if (store_ == nullptr || client.character == 0) return;

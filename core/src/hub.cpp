@@ -360,8 +360,12 @@ HubConfig load_hub(const std::filesystem::path& path) {
             // blueprints for its reputation (docs/CRAFTING.md). One with a
             // Group is a guild faction's (Jabba's, the RSF's): its name
             // comes from the catalog's [group].
+            // One with a TokenVendor sells for heroic tokens (docs/DUNGEONS.md, E5).
             if (const auto group = s.get("Group")) {
                 qm.town = group_reputation_key(*group);
+            } else if (const auto tokens = s.get("TokenVendor")) {
+                qm.town = token_vendor_key(*tokens);
+                qm.town_name = qm.name;
             } else if (!s.get("Faction")) {
                 qm.town = town_id;
                 qm.town_name = town_name;

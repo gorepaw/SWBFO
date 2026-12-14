@@ -179,6 +179,7 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["cost_fp"] = int64_t(d.cost_faction_points);
     out["cost_credits"] = int64_t(d.cost_credits);
     out["sell_value"] = int64_t(d.sell_value);
+    out["no_trade"] = core::item_no_trade(d);  // stays with its owner: no stall, container or sale
     out["salvageable"] = core::salvageable(d);  // the workbench's Salvage tab lists only these
     // Grades: whether its copies have one, and the grade its def fixes (-1: none).
     out["graded"] = core::item_takes_grade(d);
@@ -186,6 +187,42 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
     out["heal_amount"] = d.heal_amount;
     out["teaches"] = godot::String::utf8(d.teaches.c_str());
     out["town"] = godot::String::utf8(d.town.c_str());  // a city quartermaster's blueprint: its town's id
+    if (!d.cost_tokens.empty()) {
+        // A token quartermaster's price (docs/DUNGEONS.md, E5): [{id, name, count}].
+        godot::Array tokens;
+        for (const auto& [token, count] : d.cost_tokens) {
+            godot::Dictionary td;
+            td["id"] = godot::String::utf8(token.c_str());
+            const core::ItemDef* t = catalog.find(token);
+            td["name"] = godot::String::utf8((t ? t->display_name : token).c_str());
+            td["count"] = int64_t(count);
+            tokens.push_back(td);
+        }
+        out["cost_tokens"] = tokens;
+    }
+    if (const core::ItemSet* set = d.item_set.empty() ? nullptr : catalog.item_set(d.item_set)) {
+        // A set piece: its set's name and bonuses, for the tooltip.
+        godot::Dictionary sd;
+        sd["id"] = godot::String::utf8(set->id.c_str());
+        sd["name"] = godot::String::utf8(set->name.c_str());
+        godot::Array bonuses;
+        for (const core::ItemSetBonus& b : set->bonuses) {
+            godot::Dictionary bd;
+            bd["pieces"] = int64_t(b.pieces);
+            const std::string_view sname = core::stat_name(b.modifier.stat);
+            bd["stat_name"] = godot::String::utf8(sname.data(), int(sname.size()));
+            bd["add"] = b.modifier.add;
+            bd["multiply"] = b.modifier.multiply;
+            bonuses.push_back(bd);
+        }
+        sd["bonuses"] = bonuses;
+        godot::PackedStringArray pieces;
+        for (const core::ItemDef& other : catalog.all()) {
+            if (other.item_set == set->id) pieces.push_back(godot::String::utf8(other.display_name.c_str()));
+        }
+        sd["pieces"] = pieces;
+        out["set"] = sd;
+    }
     out["basic"] = d.basic;
     // Finished gear its blueprint's quartermaster sells too (docs/CRAFTING.md): that blueprint's id.
     out["sold_with_blueprint"] = godot::String::utf8(d.sold_with_blueprint.c_str());
