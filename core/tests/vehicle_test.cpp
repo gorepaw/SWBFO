@@ -371,6 +371,59 @@ void test_match_vehicles() {
     CHECK(a.vehicles().size() == 1 && a.vehicles()[0].alive && a.vehicles()[0].driver == 0);
 }
 
+// A damage region round a bike: on foot it hurts; in the bike, the rider
+// loses nothing to it. One that names no vehicle rate (Polis Massa's
+// vacuum) leaves the bike be too; one that does (Mustafar's lava) burns
+// the bike, and the rider dies with it.
+void test_vehicle_in_damage_region() {
+    for (const double vehicle_rate : {0.0, 60.0}) {
+        Battlefield field;
+        field.teams[0] = {"Empire", {Loadout{}}, "imp"};
+        field.teams[1] = {"Rebellion", {Loadout{}}, "all"};
+        field.min_x = field.min_z = -150;
+        field.max_x = field.max_z = 150;
+        field.posts = {{.name = "West", .position = {-60, 0, 0}, .owner = 0},
+                       {.name = "East", .position = {60, 0, 0}, .owner = 1}};
+        field.warmup = 100;
+        field.vehicles = {bike()};
+        VehicleSpawn spawn;
+        spawn.name = "bikes";
+        spawn.position = {-55, 0, 10};
+        spawn.post = 0;
+        spawn.vehicle = {0, -1};
+        spawn.respawn_time = 30;
+        field.vehicle_spawns = {spawn};
+        field.damage_regions.push_back({{.center = {-55, 0, 10}, .size = {3, 3, 3}}, 20, vehicle_rate});
+        Field f(field);
+        GameClient& a = f.join("a");
+        f.run(0.3);
+        a.request_spawn(0, 0);
+        f.run(0.5);
+        CHECK(a.alive() && a.vehicles().size() == 1);
+        const Vec3 at = a.vehicles().empty() ? Vec3{} : a.vehicles()[0].position;
+        f.run(4, [&] {
+            const Vec3 d = at - a.predicted().position;
+            a.set_input({.forward = std::hypot(d.x, d.z) > 1.5 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)});
+        });
+        const double on_foot = a.health();
+        f.run(0.1, [&] { a.set_input({.use = true}); });
+        f.run(0.3, [&] { a.set_input({}); });
+        CHECK(a.self().state.vehicle == 0);
+        const double aboard = a.health();
+        f.run(2.5, [&] { a.set_input({}); });
+        std::printf("damage region (vehicles %.0f a second): %.0f health on foot by the bike, %.0f aboard, %.0f "
+                    "2.5 s later; bike %s\n",
+                    vehicle_rate, on_foot, aboard, a.health(),
+                    !a.vehicles().empty() && a.vehicles()[0].alive ? "intact" : "destroyed");
+        CHECK(on_foot < a.character_stats().max_health);  // hurt on foot
+        if (vehicle_rate == 0) {
+            CHECK(a.alive() && a.health() == aboard && a.vehicles()[0].alive);
+        } else {
+            CHECK(!a.alive() && a.self().deaths == 1);
+        }
+    }
+}
+
 // A gunner's seat: a teammate gets in behind the driver, rides where the
 // vehicle goes, can't be joined by the other side, gets out with its own
 // gun, and dies with the vehicle.
@@ -1253,6 +1306,7 @@ int main() {
     test_walker();
     test_vehicle_file();
     test_match_vehicles();
+    test_vehicle_in_damage_region();
     test_gunner_seat();
     test_player_bumps_bot();
     test_bot_drives();

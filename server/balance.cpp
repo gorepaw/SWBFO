@@ -105,7 +105,8 @@ int usage() {
                  "                     [--battlefield <file>]...\n"
                  "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n"
                  "       swbfo_balance flags [--hub hubs/mos_eisley.ini]\n"
-                 "       swbfo_balance hangars [--hub hubs/mos_eisley.ini]\n";
+                 "       swbfo_balance hangars [--hub hubs/mos_eisley.ini]\n"
+                 "       swbfo_balance posts [--hub hubs/mos_eisley.ini] [--only <text>]...\n";
     return 2;
 }
 
@@ -1789,7 +1790,86 @@ int hangars_command(int argc, char** argv) {
     return 0;
 }
 
+// `posts [--hub <file>] [--only <text>]...`: on every conquest map the hub
+// queues, the bots' routes (NavGrid, as they find them) from each side's
+// first spawn point at each post it starts with to every post: how far
+// short of it a route ends, and how many metres of it run through a death
+// or damage region (Battlefield::harmful, at its feet as it walks it). A
+// route that ends short leaves a bot walking straight at the post from
+// there (Bot::steer), into whatever lies between.
+int posts_command(int argc, char** argv) {
+    std::string hub_path = "hubs/mos_eisley.ini";
+    std::vector<std::string> only;
+    for (int i = 2; i < argc; ++i) {
+        if (std::string(argv[i]) == "--hub" && i + 1 < argc) hub_path = argv[++i];
+        else if (std::string(argv[i]) == "--only" && i + 1 < argc) only.push_back(argv[++i]);
+        else return usage();
+    }
+    try {
+        const core::HubConfig hub = core::load_hub(hub_path);
+        WorldCache worlds;
+        int bad = 0;
+        for (const core::HubBattlefield& bf : hub.battlefields) {
+            if (!only.empty() && std::none_of(only.begin(), only.end(), [&](const std::string& o) {
+                    return bf.id.find(o) != std::string::npos;
+                })) {
+                continue;
+            }
+            if (bf.field.is_space() ||
+                std::find(bf.field.modes.begin(), bf.field.modes.end(), core::GameMode::conquest) ==
+                    bf.field.modes.end()) {
+                continue;
+            }
+            const core::Battlefield field = core::load_battlefield(bf.path, core::GameMode::conquest);
+            const auto world = worlds.get(bf.id, field);
+            const core::NavGrid nav(*world, field);
+            std::cout << std::format("{} ({})\n", field.name, bf.id);
+            const auto stand = [&](core::Vec3 at, bool heights) {
+                if (!heights) at.y = world->ground_at(at.x, at.z, 1e4, 0.0).height;
+                return at;
+            };
+            for (const core::CommandPost& from_post : field.posts) {
+                if (from_post.owner != 0 && from_post.owner != 1) continue;
+                const core::Vec3 from = from_post.spawn_points.empty()
+                                            ? stand(from_post.position, false)
+                                            : stand(from_post.spawn_points.front(), from_post.spawn_heights);
+                for (const core::CommandPost& to_post : field.posts) {
+                    if (&to_post == &from_post || !to_post.capturable) continue;
+                    core::Vec3 to = to_post.position;
+                    to.y = to_post.console ? world->ground_at(to.x, to.z, to_post.console->y + 1.0, 0.0).height
+                                           : world->ground_at(to.x, to.z, 1e4, 0.0).height;
+                    const auto path = nav.find_path(from, to);
+                    const double short_of =
+                        path.empty() ? 1e4 : std::hypot(path.back().x - to.x, path.back().z - to.z);
+                    double harm = 0;
+                    core::Vec3 last = from;
+                    for (const core::Vec3& corner : path) {
+                        const double length = std::hypot(corner.x - last.x, corner.z - last.z);
+                        const int steps = std::max(1, int(length / 0.5));
+                        for (int k = 1; k <= steps; ++k) {
+                            const core::Vec3 p = last + (corner - last) * (double(k) / steps);
+                            if (field.harmful(p)) harm += length / steps;
+                        }
+                        last = corner;
+                    }
+                    const bool ok = short_of <= 3 && harm == 0;
+                    bad += !ok;
+                    std::cout << std::format("  {} from {} to {}: ends {:.1f} m short, {:.1f} m in harm{}\n",
+                                             field.teams[size_t(from_post.owner)].name, from_post.shown_name(),
+                                             to_post.shown_name(), short_of, harm, ok ? "" : "  <-");
+                }
+            }
+        }
+        std::cout << std::format("{} routes short or through harm\n", bad);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << "\n";
+        return 1;
+    }
+}
+
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "posts") return posts_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "hangars") return hangars_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "flags") return flags_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "run") return run_command(argc, argv);

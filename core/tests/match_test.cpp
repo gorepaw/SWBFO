@@ -91,6 +91,7 @@ void test_battlefield_file() {
                                                       "Boundary = 0 0 100 0 0 100\n"
                                                       "DeathRegion = box 10 0 20 2 1 4 0 0 1 0 1 0 -1 0 0\n"
                                                       "DamageRegion = 50 sphere 40 0 40 3 3 3 1 0 0 0 1 0 0 0 1\n"
+                                                      "DamageRegion = 60 box 80 0 10 2 2 2 1 0 0 0 1 0 0 0 1 vehicles 0\n"
                                                       "Powerup = 20 1 30 3 2 0 1\n"
                                                       "Door = 50 0 60 3 1 50 1.5 64 2 1.5 0.2 1 0 0 0 1 0 0 0 1\n"
                                                       "Destructible = 850 10 1 40 1.5 1.3 1.5 20 0 2 3.5 comp 5\n"
@@ -113,7 +114,13 @@ void test_battlefield_file() {
     CHECK(bounded.deadly({10, -1.5, 20}) && !bounded.deadly({10, 1.5, 20}));
     // A damage region: it hurts, it doesn't kill;
     // bots keep out of it as out of a death region.
-    CHECK(bounded.damage_regions.size() == 1 && bounded.damage_regions[0].rate == 50);
+    // Vehicles take its rate where the map file names none (as before files
+    // said), or what it names (Polis Massa's vacuum: none).
+    CHECK(bounded.damage_regions.size() == 2 && bounded.damage_regions[0].rate == 50 &&
+          bounded.damage_regions[0].vehicle_rate == 50 && bounded.damage_regions[1].rate == 60 &&
+          bounded.damage_regions[1].vehicle_rate == 0);
+    CHECK(bounded.vehicle_damage_rate({40, 0, 40}) == 50 && bounded.damage_rate({80, 0, 10}) == 60 &&
+          bounded.vehicle_damage_rate({80, 0, 10}) == 0);
     CHECK(bounded.damage_rate({40, 0, 40}) == 50 && bounded.damage_rate({40, 2.5, 40}) == 50 &&
           bounded.damage_rate({-40, 0, 40}) == 0 && bounded.damage_rate({40, 0, 44}) == 0);
     CHECK(!bounded.deadly({40, 0, 40}) && bounded.harmful({40, 0, 40}) && bounded.harmful({10, 0, 20}) &&

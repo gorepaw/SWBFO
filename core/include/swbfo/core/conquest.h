@@ -100,6 +100,10 @@ struct DeathRegion {
 struct DamageRegion {
     DeathRegion where;  // its shape and place, as a death region's
     double rate = 0;
+    // What a vehicle in it loses a second (Battlefront's vehiclescale: the
+    // lava's, 200 times its rate; none for Polis Massa's vacuum, which names
+    // only soldiers). Its crew, inside, lose nothing to it.
+    double vehicle_rate = 0;
 };
 
 // A door (Battlefront's "door" class: Polis Massa's, Tantive IV's,
@@ -515,6 +519,9 @@ struct Battlefield {
     // How much health a second a soldier standing at `feet` loses to damage
     // regions (feet or body in them, as for death regions).
     double damage_rate(Vec3 feet) const;
+    // How much health a second a vehicle at `at` loses to them (their
+    // vehicle_rate; its crew lose nothing).
+    double vehicle_damage_rate(Vec3 at) const;
     // Somewhere not to be: deadly, or hurting. Bots keep out.
     bool harmful(Vec3 feet) const { return deadly(feet) || damage_rate(feet) > 0; }
     Vec3 center() const;
@@ -539,8 +546,9 @@ struct Battlefield {
 // and death regions (`DeathRegion = box|sphere|cylinder x y z sx sy sz` and
 // the rotation's rows, 9 numbers, as Battlefront stores them), and damage
 // regions (`DamageRegion = <health a second>` and a death region's shape,
-// place and rotation), and its health and ammo droids (`Powerup = x y z
-// radius delay health ammo`, see PowerupStation), and its doors (`Door = x y z
+// place and rotation, then `vehicles <health a second>`), and its health
+// and ammo droids (`Powerup = x y z radius delay health ammo`, see
+// PowerupStation), and its doors (`Door = x y z
 // radius open_time` for the trigger, then its box as a death region's, `x y
 // z sx sy sz` and 9 rotation numbers; see Door), and what can be destroyed
 // (`Destructible = health x y z hx hy hz damage inner outer regen name`: its

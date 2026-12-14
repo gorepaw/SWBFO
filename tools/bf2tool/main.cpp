@@ -2806,9 +2806,12 @@ int cmd_export_map(const std::vector<std::string>& args) {
     }
     // Damage regions: the map's own, always on (no script adds them): a
     // region whose class is "damageregion damagerate=<n> personscale=<n>
-    // ...", hurting soldiers in it by damagerate times personscale a second
-    // (the scales default to 1). Mustafar's lava, some 1000 a second; the
-    // heat near it, 50.
+    // vehiclescale=<n> ...", hurting soldiers in it by damagerate times
+    // personscale a second (personscale defaults to 1) and vehicles by
+    // damagerate times vehiclescale (0 unless it's named: Polis Massa's
+    // vacuum names only soldiers, so AATs hover through it, and their
+    // crews with them). Mustafar's lava, some 1000 a second; the heat near
+    // it, 50.
     size_t damage_regions = 0;
     for (const WorldItem& region : level.regions) {
         std::istringstream words(lowercase(region.name));
@@ -2816,7 +2819,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
         if (!included(region) || !(words >> word) || word != "damageregion") {
             continue;
         }
-        double rate = 0, scale = 1;
+        double rate = 0, scale = 1, vehicle_scale = 0;
         while (words >> word) {
             const size_t equals = word.find('=');
             if (equals == std::string::npos) {
@@ -2828,6 +2831,8 @@ int cmd_export_map(const std::vector<std::string>& args) {
                 rate = value;
             } else if (key == "personscale") {
                 scale = value;
+            } else if (key == "vehiclescale") {
+                vehicle_scale = value;
             }
         }
         if (rate * scale <= 0) {
@@ -2842,7 +2847,7 @@ int cmd_export_map(const std::vector<std::string>& args) {
                 ini << std::format(" {:.4f}", r[size_t(column * 3 + row)]);
             }
         }
-        ini << "\n";
+        ini << std::format(" vehicles {:g}\n", rate * vehicle_scale);
         ++damage_regions;
     }
     for (const std::string& line : powerups) {

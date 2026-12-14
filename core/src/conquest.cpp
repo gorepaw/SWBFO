@@ -248,6 +248,13 @@ void read_regions(Battlefield& field, const Ini::Section& section, const std::st
             // rotation conjugated by the mirror.
             region.center.x *= field.source_x;
             region.basis = source_basis(m, field.source_x);
+            // A damage region's, then: `vehicles <n>`, what a vehicle in it
+            // loses a second (without it: its rate, as map files had it
+            // before they said).
+            double vehicle_rate = rate;
+            for (std::string word; damage && fields >> word;) {
+                ok = ok && iequals(word, "vehicles") && bool(fields >> vehicle_rate) && vehicle_rate >= 0;
+            }
             // Then: `standing <n>` (or a bare n), `timed <first> <on> <off>`, `characters`.
             for (std::string word; !damage && !landing && fields >> word;) {
                 if (iequals(word, "timed")) {
@@ -262,10 +269,11 @@ void read_regions(Battlefield& field, const Ini::Section& section, const std::st
                 }
             }
             if (!ok) {
-                throw std::runtime_error(where + ": " + key + " has a bad standing or timed part: \"" + value + "\"");
+                throw std::runtime_error(where + ": " + key + " has a bad vehicles, standing or timed part: \"" +
+                                         value + "\"");
             }
             if (damage) {
-                field.damage_regions.push_back({region, rate});
+                field.damage_regions.push_back({region, rate, vehicle_rate});
             } else if (landing) {
                 field.landing_regions.push_back(region);
             } else {
@@ -485,6 +493,16 @@ double Battlefield::damage_rate(Vec3 feet) const {
     for (const DamageRegion& region : damage_regions) {
         if (region.where.contains(feet) || region.where.contains(body)) {
             rate += region.rate;
+        }
+    }
+    return rate;
+}
+
+double Battlefield::vehicle_damage_rate(Vec3 at) const {
+    double rate = 0;
+    for (const DamageRegion& region : damage_regions) {
+        if (region.vehicle_rate > 0 && region.where.contains(at)) {
+            rate += region.vehicle_rate;
         }
     }
     return rate;

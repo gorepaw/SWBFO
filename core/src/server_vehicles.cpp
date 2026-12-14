@@ -175,6 +175,18 @@ void GameServer::update_vehicles(double dt) {
                     }
                     if (v.dead_for >= 0) continue;
                 }
+                // In a damage region (Mustafar's lava): the vehicle burns,
+                // not its crew.
+                if (const double rate = conquest_ ? conquest_->battlefield().vehicle_damage_rate(v.state.position) : 0;
+                    rate > 0) {
+                    std::vector<Blast> blasts;
+                    damage_vehicle(v, rate * dt, 0, blasts);
+                    for (size_t b = 0; b < blasts.size(); ++b) {
+                        const Blast blast = blasts[b];  // explode() may add more
+                        explode(blast, blasts);
+                    }
+                    if (v.dead_for >= 0) continue;
+                }
                 award_vehicle_regen(v, dt);  // a Technician's (Battlefront's Vehicle Regen)
             }
         }

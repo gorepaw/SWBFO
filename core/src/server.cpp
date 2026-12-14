@@ -2574,8 +2574,10 @@ void GameServer::run_match() {
             continue;
         }
         // Damage regions hurt so much a second, armor or not (Mustafar's
-        // lava, at once).
-        if (client.life == Life::alive) {
+        // lava, at once); not a crew inside a vehicle (the vehicle takes
+        // the region's vehicle rate: Polis Massa's vacuum, none, so AAT
+        // crews it hovered out into burned in it, a dozen a battle).
+        if (client.life == Life::alive && client.state.vehicle < 0) {
             if (const double rate = field.damage_rate(client.state.position); rate > 0) {
                 client.health = std::max(0.0, client.health - rate * dt);
                 if (client.health <= 0) {
