@@ -2368,6 +2368,12 @@ func show_combat_hologram(id: int, model: Node3D, side: String, friend: bool, al
 	return true
 
 
+# Health and shield left (0..1; < 0: not shown) on `id`'s hologram (PvP's).
+func set_hologram_vitals(id: int, health: float, shield: float) -> void:
+	if _holograms != null:
+		_holograms.set_vitals(id, health, shield)
+
+
 func forget_hologram(id: int) -> void:
 	if _holograms != null:
 		_holograms.forget(id)

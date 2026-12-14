@@ -1932,12 +1932,19 @@ func _update_remotes(own_team: int) -> void:
 			shown_holo = _hub_ui.show_combat_hologram(id, _remotes[id]["model"], CityBattleHud.insignia(pvp_side),
 					pvp_side == own_pvp_side, bool(remote["alive"]), holo_height,
 					CityBattleHud.side_color(pvp_side, own_pvp_side))
+			# Its color drains with their health, its ring with their shield.
+			var max_health := float(remote.get("max_health", 0.0))
+			var max_shield := float(remote.get("max_shield", 0.0))
+			_hub_ui.set_hologram_vitals(id,
+					float(remote.get("health", 0.0)) / max_health if max_health > 0.0 else -1.0,
+					float(remote.get("shield", 0.0)) / max_shield if max_shield > 0.0 else -1.0)
 		if not shown_holo and _hub_ui != null and _client.get_match().is_empty():
 			var factions: PackedStringArray = _client.get_factions()
 			var team := int(remote["team"])
 			var faction := factions[team].to_lower() if team >= 0 and team < factions.size() else ""
 			var side := "alliance" if faction.contains("rebel") else ("empire" if faction.contains("imp") or faction.contains("empire") else "neutral")
 			shown_holo = _hub_ui.show_combat_hologram(id, _remotes[id]["model"], side, friend or own_team < 0, bool(remote["alive"]))
+			_hub_ui.set_hologram_vitals(id, -1.0, -1.0)
 		tag.visible = not shown_holo
 		if tag.visible:
 			var rname := str(remote.get("name", ""))

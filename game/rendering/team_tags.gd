@@ -11,6 +11,7 @@
 #   tags.update(camera, delta, raycast)                 # raycast(from, to) -> fraction or < 0
 #   tags.forget(id)                                     # gone
 #   tags.show_upright(id, ship, "cis", friend, alive, height, scale, max_size)  # a starfighter's
+#   tags.set_vitals(id, health, shield)                  # 0..1 each (< 0: not shown), after show
 #
 # In the world they mark people and places by what they're for: a `tint`
 # (a shop's green, a quest's yellow, crafting's purple) in place of friend
@@ -46,6 +47,50 @@ const BLOCKED_FRIEND_ALPHA := 0.3
 # in its own color, whatever the tint, so the terminals stand out.
 const SPLICE_COLORS := {"SpliceLeft": FRIEND, "SpliceRight": ENEMY}
 const LAYER := 2  # render layer (its bit) of what's drawn over the world for the player
+# Vitals (set_vitals: PvP's): the insignia filled in its color from the
+# bottom up to the health left, grey above; a crackling ring round it, as
+# far round (clockwise from the top) as the shield left.
+const DRAINED := Color(0.42, 0.42, 0.45)
+const SHIELD_COLOR := Color(0.45, 0.85, 1.0)
+const SHIELD_RING := 1.4  # its width, of the insignia's widest
+const VITALS_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_test_disabled, shadows_disabled;
+uniform vec4 color : source_color = vec4(1.0);
+uniform vec4 drained : source_color = vec4(0.4, 0.4, 0.4, 1.0);
+uniform sampler2D tex : source_color, hint_default_white;
+uniform float fill_y = 100000.0;
+uniform float edge = 0.03;
+varying float world_y;
+void vertex() {
+	world_y = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
+}
+void fragment() {
+	vec4 t = texture(tex, UV);
+	vec4 c = world_y <= fill_y ? color : drained;
+	float line = 1.0 - smoothstep(0.0, edge, abs(world_y - fill_y));
+	ALBEDO = t.rgb * c.rgb + line * color.rgb * 0.8;
+	ALPHA = clamp(t.a * max(c.a, line * color.a), 0.0, 1.0);
+}
+"""
+const SHIELD_SHADER := """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_test_disabled, shadows_disabled;
+uniform vec4 color : source_color = vec4(0.45, 0.85, 1.0, 1.0);
+uniform float fill = 1.0;
+void fragment() {
+	vec2 p = vec2(UV.x * 2.0 - 1.0, 1.0 - UV.y * 2.0);
+	float r = length(p);
+	float around = fract(atan(p.x, p.y) / TAU + 1.0);
+	float band = smoothstep(0.80, 0.86, r) * (1.0 - smoothstep(0.92, 0.98, r));
+	float shown = 1.0 - smoothstep(fill - 0.004, fill, around);
+	float crackle = 0.65 + 0.35 * sin(TIME * 9.0 + around * 48.0) * sin(TIME * 5.3 - around * 29.0);
+	ALBEDO = color.rgb;
+	ALPHA = clamp(band * shown * crackle * color.a, 0.0, 1.0);
+}
+"""
+static var _vitals_shader: Shader
+static var _shield_shader: Shader
 const UNZOOMED_FOV := &"unzoomed_fov"  # camera meta: its field of view (degrees) with no zoom
 
 var _dir := ""
@@ -121,6 +166,57 @@ func show_upright(id: int, model: Node3D, side: String, friend: bool, alive: boo
 		var follow: RemoteTransform3D = tag.get("follow")
 		if follow != null and is_instance_valid(follow):
 			follow.update_position = false  # (in the ship's own frame: it would roll with it)
+
+
+# A tag's vitals (show first): health and shield left, each 0..1; < 0 for
+# none (health: filled whole; shield: no ring).
+func set_vitals(id: int, health: float, shield: float) -> void:
+	var tag: Dictionary = _tags.get(id, {})
+	if tag.is_empty():
+		return
+	if not tag.has("vital_materials"):
+		if health < 0.0 and shield < 0.0:
+			return
+		_add_vitals(tag)
+	tag["health"] = health
+	tag["shield"] = shield
+
+
+func _add_vitals(tag: Dictionary) -> void:
+	if _vitals_shader == null:
+		_vitals_shader = Shader.new()
+		_vitals_shader.code = VITALS_SHADER
+		_shield_shader = Shader.new()
+		_shield_shader.code = SHIELD_SHADER
+	var pivot: Node3D = tag["pivot"]
+	var vital_materials: Array = []
+	for mesh: MeshInstance3D in pivot.find_children("*", "MeshInstance3D", true, false):
+		for surface in mesh.mesh.get_surface_count():
+			var glow := mesh.get_surface_override_material(surface) as StandardMaterial3D
+			if glow == null:
+				continue
+			var vital := ShaderMaterial.new()
+			vital.shader = _vitals_shader
+			vital.render_priority = 1
+			if glow.albedo_texture != null:
+				vital.set_shader_parameter("tex", glow.albedo_texture)
+			mesh.set_surface_override_material(surface, vital)
+			vital_materials.append(vital)
+	tag["vital_materials"] = vital_materials
+	var ring := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	var across := maxf(_width(tag), float(tag.get("tall", 1.0))) * SHIELD_RING
+	quad.size = Vector2(across, across)
+	ring.mesh = quad
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.layers = LAYER
+	var energy := ShaderMaterial.new()
+	energy.shader = _shield_shader
+	energy.render_priority = 1
+	ring.material_override = energy
+	ring.visible = false
+	pivot.add_child(ring)
+	tag["shield_ring"] = ring
 
 
 func forget(id: int) -> void:
@@ -235,6 +331,23 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		var size := clampf(at.distance_to(eye) * SIZE_PER_METER, MIN_SIZE, float(tag.get("max_size", MAX_SIZE))) \
 				* float(tag.get("scale", 1.0)) / zoom
 		pivot.global_basis = Basis(Vector3.UP, facing).scaled(Vector3.ONE * size / _width(tag))
+		if tag.has("vital_materials"):
+			var health := float(tag.get("health", -1.0))
+			# Its middle at the pivot: the fill's line that far up its height.
+			var half := float(tag.get("tall", 1.0)) * size / _width(tag) * 0.5
+			var fill_y := 1e5 if health < 0.0 else at.y - half + 2.0 * half * clampf(health, 0.0, 1.0)
+			for vital: ShaderMaterial in tag["vital_materials"]:
+				vital.set_shader_parameter("color", Color(color, alpha * flicker))
+				vital.set_shader_parameter("drained", Color(DRAINED, alpha * flicker * 0.7))
+				vital.set_shader_parameter("fill_y", fill_y)
+				vital.set_shader_parameter("edge", half * 0.06)
+			var shield_ring: MeshInstance3D = tag["shield_ring"]
+			var shield := float(tag.get("shield", -1.0))
+			shield_ring.visible = shield > 0.0
+			if shield_ring.visible:
+				var energy := shield_ring.material_override as ShaderMaterial
+				energy.set_shader_parameter("fill", clampf(shield, 0.0, 1.0))
+				energy.set_shader_parameter("color", Color(SHIELD_COLOR.lerp(BLOCKED_FRIEND, 1.0 - seen), alpha))
 		# Its lower edge at `height`, not its middle: grown with distance, it
 		# hung down over the soldier's helmet.
 		var follow: RemoteTransform3D = tag.get("follow")
@@ -298,7 +411,7 @@ func _make(model: Node3D, side: String, height := HEIGHT) -> Dictionary:
 				own_colors[glow] = SPLICE_COLORS[half]
 	pivot.tree_exiting.connect(follow.queue_free)  # forgotten: its follower goes too
 	return {"pivot": pivot, "follow": follow, "materials": materials, "own_colors": own_colors, "side": side,
-			"width": template.get_meta("width", 1.0)}
+			"width": template.get_meta("width", 1.0), "tall": template.get_meta("tall", 1.0)}
 
 
 # A flat symbol's outline, over it (null: the symbol has none, or is a model).
@@ -378,6 +491,7 @@ func _template(side: String) -> Node3D:
 		return null
 	scene.position = -bounds.get_center()
 	scene.set_meta("width", maxf(bounds.size.x, bounds.size.y))
+	scene.set_meta("tall", bounds.size.y)
 	_templates[side] = scene
 	return scene
 
