@@ -82,6 +82,7 @@ var _vo_enemy_low := false
 var _vo_us_low := false
 var _outside := 0.0
 var _was_choosing := false
+var _was_results := false
 
 var _map_meta: Dictionary = {}
 var hub_ui_ref: Object      # the hub's UI, for its practice targets' readouts (null in a match)
@@ -205,6 +206,11 @@ func has_bf2_hud() -> bool:
 func is_screen_up() -> bool:
 	return (_score_screen != null and _score_screen.visible) or (_spawn_screen != null and _spawn_screen.visible) \
 			or is_ship_picker_open()
+
+
+# A match's end results are up: the pointer is theirs (a click doesn't take the mouse back).
+func is_results_up() -> bool:
+	return _was_results
 
 
 # The spawn carousel's model for our `index`th loadout, named `name`: its
@@ -882,8 +888,19 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 				if game["phase"] == "live" and score_limit <= 0 and ceili(game["tickets"][team]) <= 0 else ""
 		_spawn_screen.queue_redraw()
 	var ended: bool = not game.is_empty() and game["phase"] == "ended"
+	# The results at a match's end: the pointer free over them (to scroll a
+	# side's soldiers, drag its bar), and the mouse held again after unless
+	# the spawn screen took over.
+	var results := ended and team >= 0
+	if results and not _was_results and bot_mode == "":
+		capture_mouse_cb.call(false)
+	elif not results and _was_results and bot_mode == "" and not pause_visible and not choosing:
+		capture_mouse_cb.call(true)
+	_was_results = results
 	_score_screen.visible = not game.is_empty() and team >= 0 and not pause_visible \
 			and (ended or (Input.is_action_pressed("scores") and bot_mode == ""))
+	# Clicks of its own only at the end (its bars); held Tab mid-match, the game's.
+	_score_screen.mouse_filter = Control.MOUSE_FILTER_STOP if results else Control.MOUSE_FILTER_IGNORE
 	_bf2_hud.visible = not (pause_visible or _spawn_screen.visible or _score_screen.visible or terminal_open)
 	if _score_screen.visible:
 		var everyone: Array = client.get_remotes()

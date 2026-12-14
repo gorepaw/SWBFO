@@ -31,8 +31,9 @@ func _init(shared_art: RefCounted = null) -> void:
 
 
 # The wheel scrolls the panel under the pointer, or both while the mouse is
-# held for aiming (Tab mid-match, no pointer). Read in _input: the screen
-# takes no GUI events, so it never blocks the game under it.
+# held for aiming (Tab mid-match, no pointer). Read in _input: held Tab, the
+# screen takes no GUI events, so it never blocks the game under it; at a
+# match's end the pointer's free and its clicks drag the bars (battle_ui.gd).
 func _input(event: InputEvent) -> void:
 	if not visible or not (event is InputEventMouseButton) or not event.pressed:
 		return

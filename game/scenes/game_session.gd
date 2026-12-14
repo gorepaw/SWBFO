@@ -898,7 +898,8 @@ func _input(event: InputEvent) -> void:
 		var highest := 1.38 if (_first_person or flying) else 0.6
 		var up := -1.0 if _settings.invert_mouse else 1.0
 		_pitch = clampf(_pitch - motion.relative.y * sensitivity * up, lowest, highest)
-	elif event is InputEventMouseButton and event.pressed and not _mouse_captured and not screen_spawn:
+	elif event is InputEventMouseButton and event.pressed and not _mouse_captured and not screen_spawn \
+			and not _battle_ui.is_results_up():
 		_capture_mouse(true)
 		_lock_spawn_fire()
 	elif event is InputEventMouseButton and event.pressed and choosing and not screen_spawn:
@@ -1764,7 +1765,7 @@ func _held_weapon(own: Dictionary) -> Dictionary:
 func _resume() -> void:
 	if _settings.first_person != _view_setting:
 		_first_person = _settings.first_person
-	if not (_battle_ui.has_bf2_hud() and _battle_ui.is_choosing_spawn(_client)):
+	if not (_battle_ui.has_bf2_hud() and _battle_ui.is_choosing_spawn(_client)) and not _battle_ui.is_results_up():
 		_capture_mouse(true)
 
 
@@ -3254,7 +3255,8 @@ func _setup_scene() -> void:
 			_client.send_chat(line, _battle_ui.aimed_entity() if _battle_ui != null else 0))
 	_chat.closed.connect(func() -> void:
 		if _bot == "" and (_pause_menu == null or not _pause_menu.visible) \
-				and (_hub_ui == null or not _hub_ui.is_terminal_open()):
+				and (_hub_ui == null or not _hub_ui.is_terminal_open()) \
+				and (_battle_ui == null or not _battle_ui.is_results_up()):
 			_capture_mouse(true))
 	_specialist_ui.screen_opened.connect(func() -> void: _capture_mouse(false))
 	_specialist_ui.waypoint_requested.connect(_hub_ui.set_waypoint)  # (H9)
