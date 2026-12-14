@@ -176,6 +176,17 @@ var _notice_id := 0
 var _notice := ""        # a battle's outcome ("Victory at ..."): the big headline in the middle
 var _notice_time := 0.0
 var _notice_lines: PackedStringArray = []
+# Refusals worth a popup in the middle (over any screen), by how the
+# server's notice begins: [title, what it says (empty: the notice itself)].
+const POPUP_NOTICES := {
+	"Leave your vehicle before calling for rescue": ["RESCUE BEACON",
+			"Your rescue beacon can't be used while you're riding a vehicle or mount. Dismount, then use it again."],
+	"Your rescue beacon is recharging": ["RESCUE BEACON", ""],
+	"No clone bay answers your beacon": ["RESCUE BEACON", ""],
+}
+const POPUP_SECONDS := 5.0
+var _popup := {}         # {title, text}: shown POPUP_SECONDS
+var _popup_time := 0.0
 # The rest of the notices: a stack of boxes at the left, under the comm
 # window, each kept FEED_SECONDS (newest last; FEED_MOST at once).
 const FEED_SECONDS := 8.0
@@ -810,6 +821,17 @@ func loot_all_and_harvest(_client: Object) -> void:
 
 func show_local_notice(msg: String) -> void:
 	_push_feed(msg)
+
+
+# Shows `msg` as a popup if it's one of POPUP_NOTICES. Returns whether it was.
+func _popup_for(msg: String) -> bool:
+	for start: String in POPUP_NOTICES:
+		if msg.begins_with(start):
+			var what: Array = POPUP_NOTICES[start]
+			_popup = {"title": what[0], "text": what[1] if str(what[1]) != "" else msg}
+			_popup_time = POPUP_SECONDS
+			return true
+	return false
 
 
 func _push_feed(msg: String) -> void:
@@ -2976,6 +2998,7 @@ func _update_targets(client: Object, delta: float) -> void:
 func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool,
 		center_label: Label, match_label: RichTextLabel) -> void:
 	_notice_time = maxf(0.0, _notice_time - delta)
+	_popup_time = maxf(0.0, _popup_time - delta)
 	for f: Dictionary in _feed:
 		f["time"] = float(f["time"]) - delta
 	_feed = _feed.filter(func(f: Dictionary) -> bool: return float(f["time"]) > 0.0)
@@ -3021,6 +3044,8 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		elif _is_outcome(incoming):
 			_notice = incoming
 			_notice_time = 10.0
+			UiSounds.play(&"notice")
+		elif _popup_for(incoming):
 			UiSounds.play(&"notice")
 		elif incoming != "":
 			_push_feed(incoming)
@@ -3215,7 +3240,9 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 	# The feed is drawn by its own HUD, over any screen open.
 	_hub_hud.feed = []
 	_feed_hud.feed = feed
-	_feed_hud.visible = in_hub and not pause_visible and not feed.is_empty()
+	_feed_hud.popup = {} if _popup_time <= 0.0 else {"title": str(_popup.get("title", "")),
+			"text": str(_popup.get("text", "")), "alpha": clampf(_popup_time, 0.0, 1.0)}
+	_feed_hud.visible = in_hub and not pause_visible and (not feed.is_empty() or not _feed_hud.popup.is_empty())
 	var floaters: Array = []
 	for f: Dictionary in _floaters:
 		floaters.append({"text": str(f["text"]), "color": f["color"], "t": float(f["age"]) / GAIN_SECONDS})

@@ -33,6 +33,9 @@ var floaters: Array = []  # gains floating up by the crosshair: [{text, color, t
 # second HUD, over its screens, so a notice from one (a job you can't take)
 # is seen over it.
 var feed_only := false
+# A refusal explained in the middle of the screen, over any screen open (the
+# feed HUD draws it): {title, text, alpha}; empty: none.
+var popup := {}
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -44,6 +47,8 @@ func _paint() -> void:
 	if feed_only:
 		if not feed.is_empty():
 			_paint_feed()
+		if not popup.is_empty() and float(popup.get("alpha", 0.0)) > 0.0:
+			_paint_popup()
 		return
 	if not info.is_empty():
 		_paint_info()
@@ -318,6 +323,27 @@ func _paint_queue() -> void:
 	var seconds := ceili(float(queue.get("starts_in", 0)))
 	text("gamefont_large", "0:%02d" % seconds if seconds > 0 else "--", Vector2(box.end.x - 16 * u, box.position.y + 24 * u),
 			"Right", ACCENT)
+
+
+# A boxed title and its explanation, a little above the middle.
+func _paint_popup() -> void:
+	var alpha := clampf(float(popup.get("alpha", 0.0)), 0.0, 1.0)
+	var max_w := minf(NOTICE_MAX_W * u, size.x - 80 * u)
+	var lines := _wrap_line(str(popup.get("text", "")), max_w, "gamefont_small")
+	var lh: float = art.line_height("gamefont_small", u) + 3 * u
+	var title_h: float = art.line_height("gamefont_medium", u) + 8 * u
+	var pad := 18 * u
+	var box_w := max_w + pad * 2.0
+	var box_h := pad * 2.0 + title_h + lines.size() * lh
+	var box := Rect2(Vector2((size.x - box_w) * 0.5, size.y * 0.3 - box_h * 0.5), Vector2(box_w, box_h))
+	draw_rect(box, Color(0.03, 0.05, 0.09, 0.85 * alpha))
+	draw_rect(box, Color(ACCENT, 0.8 * alpha), false, maxf(1.0, 1.5 * u))
+	var y := box.position.y + pad
+	text("gamefont_medium", str(popup.get("title", "")), Vector2(size.x * 0.5, y), "Center", Color(ACCENT, alpha))
+	y += title_h
+	for line in lines:
+		text("gamefont_small", line, Vector2(size.x * 0.5, y), "Center", Color(TEXT, alpha))
+		y += lh
 
 
 # Back from a battle: Victory, Defeat or Draw, and the rest of the notice.
