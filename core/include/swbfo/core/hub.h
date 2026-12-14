@@ -271,6 +271,10 @@ public:
     // Its people (made on the first update).
     size_t people_count() const { return walkers_.size() + standing_; }
     size_t battle_count() const { return battles_.size(); }
+    // Whether a next battle is still being set up in the background (its
+    // world and its bots' ways, Next::Loaded). A test on a clock of its own
+    // waits for it, so how long that takes doesn't move its battles.
+    bool loading() const;
     // Its wildlife and bandits (null: none, or not yet made).
     const WorldPopulation* population() const { return population_.get(); }
     // Its boss fights (docs/DUNGEONS.md, E2: its spawns' [encounter]s), made with its population.

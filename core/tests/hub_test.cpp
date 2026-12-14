@@ -259,6 +259,9 @@ void test_queue_battle_and_back() {
 
     double now = 0;
     for (; now < 400; now += 1.0 / 60) {
+        // (A battle set up in the background: this clock waits for it, so how
+        // long it takes here doesn't move the battles.)
+        while (hub.loading()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         for (Player& p : players) {
             if (p.generation != p.session.generation()) {
                 p.generation = p.session.generation();

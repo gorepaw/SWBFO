@@ -1840,6 +1840,13 @@ void Hub::choose_next(const QueueKey& key) {
     }
 }
 
+bool Hub::loading() const {
+    return std::any_of(next_.begin(), next_.end(), [](const auto& entry) {
+        const auto& loaded = entry.second.loaded;
+        return loaded.valid() && loaded.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    });
+}
+
 bool Hub::next_ready(const QueueKey& key) {
     const auto nit = next_.find(key);
     if (nit == next_.end() || nit->second.loaded.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
