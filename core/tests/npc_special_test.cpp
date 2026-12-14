@@ -436,6 +436,124 @@ Radius = 15
     CHECK(a.server.npc_info(gorvo)->health > hurt + 250);
 }
 
+// docs/DUNGEONS.md, E3: a trap (its crystal broken frees its victim; left,
+// its damage lands), Shared Pain sending harm back, a cloak wearing off, a
+// type's Resists, and a burn spreading to a player near.
+void test_boss_traps_and_buffs() {
+    const NpcSpecialBook book = NpcSpecialBook::parse(R"(
+[npc_special]
+Id = banishment
+Name = Banishment Crystal
+Delivery = trap
+TrapHealth = 300
+TrapTime = 2
+Damage = 2
+
+[npc_special]
+Id = sharedpain
+Delivery = buff
+Reflect = 0.5
+Duration = 5
+
+[npc_special]
+Id = vanish
+Delivery = buff
+Cloak = yes
+Duration = 1
+
+[npc_special]
+Id = greenfire
+Delivery = melee
+Damage = 0
+Dot = fire
+DotDamage = 0.1
+DotTime = 10
+Spread = 6
+)", "test");
+    const NpcSpecial* trap = book.find("banishment");
+    const NpcSpecial* pain = book.find("sharedpain");
+    const NpcSpecial* vanish = book.find("vanish");
+    const NpcSpecial* fire = book.find("greenfire");
+    CHECK(trap && trap->delivery == SpecialDelivery::trap && trap->trap_health == 300 && trap->trap_time == 2);
+    CHECK(pain && pain->delivery == SpecialDelivery::buff && pain->reflect == 0.5 && pain->duration == 5);
+    CHECK(vanish && vanish->cloak && fire && fire->spread == 6);
+    if (!trap || !pain || !vanish || !fire) return;
+    Arena a;
+    LoopbackLink cli2{a.hub, {3, 1}};
+    GameClient other{cli2, a.world, ClientConfig{.server = {1, 1}, .name = "Friend", .loadout = a.scfg.loadout}};
+    const auto step = [&](double secs) {
+        for (const double end = a.now + secs; a.now < end; a.now += 1.0 / 60.0) {
+            a.client.update(a.now);
+            other.update(a.now);
+            a.server.update(a.now);
+        }
+    };
+    GameServer::NpcCombatSpec spec;
+    spec.actor_kind = 3;
+    spec.max_health = 5000;
+    const uint32_t axkva = a.server.add_combat_npc("Axkva Min", {0, 0, -12}, 0, 1, spec);
+    step(0.6);
+    CHECK(a.client.spawned() && other.spawned());
+    const uint32_t me = a.me();
+
+    // A trap, its crystal broken: freed, unhurt.
+    double hp = a.server.health_of(me);
+    const uint32_t crystal = a.server.npc_special_trap(axkva, *trap, 1, 60, me);
+    CHECK(crystal != 0 && a.server.boss_trap_count() == 1);
+    CHECK(a.server.has_special_state(me, "npc:trapped"));
+    CHECK(a.server.npc_special_trap(axkva, *trap, 1, 60, me) == 0);  // (one at a time)
+    a.server.npc_melee(me, crystal, 1e6, DamageType::laser);
+    step(0.3);
+    CHECK(a.server.boss_trap_count() == 0 && !a.server.npc_info(crystal));
+    CHECK(a.server.health_of(me) == hp);
+    step(0.2);
+    CHECK(!a.server.has_special_state(me, "npc:trapped"));
+    // ...left: its damage once its time's up.
+    a.server.npc_special_trap(axkva, *trap, 1, 60, me);
+    step(1.0);
+    CHECK(a.server.health_of(me) == hp);
+    step(1.3);
+    CHECK(a.server.health_of(me) < hp - 60);
+    CHECK(a.server.boss_trap_count() == 0);
+
+    // Shared Pain: a hit on it sends half back.
+    step(3.0);
+    hp = a.server.health_of(me);
+    a.server.npc_special_buff(axkva, *pain);
+    a.server.npc_melee(me, axkva, 40, DamageType::laser);
+    CHECK(a.server.health_of(me) < hp);
+    // A cloak: out of sight, then back.
+    a.server.npc_special_buff(axkva, *vanish);
+    CHECK(a.server.npc_info(axkva)->hidden);
+    step(1.3);
+    CHECK(!a.server.npc_info(axkva)->hidden);
+
+    // Resists: a quarter from lasers, twice from electro.
+    GameServer::NpcCombatSpec ward = spec;
+    ward.taken[size_t(DamageType::laser)] = 0.25;
+    ward.taken[size_t(DamageType::electro)] = 2.0;
+    const uint32_t elemental = a.server.add_combat_npc("Elemental", {6, 0, -12}, 0, 1, ward);
+    step(0.1);
+    a.server.npc_melee(me, elemental, 100, DamageType::laser);
+    const double after_laser = 5000 - a.server.npc_info(elemental)->health;
+    a.server.npc_melee(me, elemental, 100, DamageType::electro);
+    const double after_electro = 5000 - a.server.npc_info(elemental)->health - after_laser;
+    CHECK(after_laser > 0 && after_electro > after_laser * 6);
+
+    // Green Fire: on me, it spreads to my friend by me.
+    MoveState by = *a.server.state_of(other.entity_id());
+    by.position = a.server.state_of(me)->position + Vec3{2, 0, 0};
+    a.server.set_state(other.entity_id(), by);
+    a.server.npc_special_hit(axkva, me, *fire, 1, 50);
+    CHECK(a.server.has_special_state(me, "npc:fire"));
+    bool spread = false;
+    for (int i = 0; i < 8 && !spread; ++i) {
+        step(1.0);
+        spread = a.server.has_special_state(other.entity_id(), "npc:fire");
+    }
+    CHECK(spread);
+}
+
 }  // namespace
 
 int main() {
@@ -444,5 +562,6 @@ int main() {
     test_states_on_a_player();
     test_population_uses_specials();
     test_boss_specials();
+    test_boss_traps_and_buffs();
     return swbfo::test::finish("npc_special_test");
 }

@@ -114,7 +114,82 @@ uint32_t GameServer::npc_special_heal(uint32_t healer, const NpcSpecial& s, int 
     return worst->entity;
 }
 
+uint32_t GameServer::npc_special_trap(uint32_t attacker, const NpcSpecial& s, int rank, double raw, uint32_t victim) {
+    Client* c = find(victim);
+    if (c == nullptr || c->life != Life::alive || find_npc(attacker) == nullptr) return 0;
+    if (std::any_of(boss_traps_.begin(), boss_traps_.end(), [&](const BossTrap& t) { return t.victim == victim; })) {
+        return 0;  // (one at a time)
+    }
+    NpcCombatSpec spec;
+    spec.actor_kind = 2;
+    spec.passive = true;
+    spec.max_health = s.trap_health;
+    spec.walk_speed = 0;
+    spec.run_speed = 0;
+    spec.hit_radius = 0.7;
+    spec.hit_height = 2.2;
+    uint16_t look = 0;
+    for (size_t i = 0; i < looks_.size(); ++i) {
+        if (looks_[i] == s.look) look = uint16_t(i + 1);
+    }
+    const uint32_t crystal = add_combat_npc(s.name.empty() ? "Crystal" : s.name, c->state.position, 0, look, spec);
+    // Held where they stand: hardly a step, no jump.
+    TimedEffect e = debuff("npc:trapped", "Trapped", attacker, s.trap_time);
+    e.modifiers.push_back({Stat::run_speed, 0, 0.02});
+    e.modifiers.push_back({Stat::sprint_factor, 0, 0.1});
+    e.modifiers.push_back({Stat::jump_height, 0, 0.0});
+    give_effect(*c, std::move(e));
+    boss_traps_.push_back({crystal, victim, attacker, std::make_shared<const NpcSpecial>(s), rank, raw, s.trap_time});
+    return crystal;
+}
+
+void GameServer::npc_special_buff(uint32_t npc_entity, const NpcSpecial& s) {
+    Npc* n = find_npc(npc_entity);
+    if (n == nullptr || n->life != Life::alive) return;
+    const double until = perk_clock() + s.duration;
+    if (s.reflect > 0) {
+        n->reflect = s.reflect;
+        n->reflect_until = until;
+    }
+    if (s.cloak) {
+        n->hidden = true;
+        n->unhide_at = until;
+    }
+}
+
 void GameServer::update_boss_hazards(double dt) {
+    // Traps: the crystal broken frees its victim; its time up, the damage.
+    for (BossTrap& t : boss_traps_) {
+        t.remaining -= dt;
+        Client* c = find(t.victim);
+        const Npc* crystal = find_npc(t.crystal);
+        const bool broken = crystal == nullptr || crystal->life != Life::alive;
+        const auto release = [&] {
+            if (c == nullptr) return;
+            for (TimedEffect& e : c->spec.effects) {
+                if (e.id == "npc:trapped") e.remaining = 0;
+            }
+        };
+        if (c == nullptr || c->life != Life::alive || broken) {
+            release();
+            t.remaining = -1;
+        } else if (t.remaining <= 0) {
+            damage(*c, t.raw * special_damage(*t.special, t.rank), t.special->damage_type.value_or(DamageType::electro),
+                   t.owner);
+            release();
+            t.remaining = -1;
+        }
+        if (t.remaining < 0) remove_npc(t.crystal);
+    }
+    std::erase_if(boss_traps_, [](const BossTrap& t) { return t.remaining < 0; });
+    // Cloaks and Shared Pain wearing off.
+    const double clock = perk_clock();
+    for (Npc& n : npcs_) {
+        if (n.unhide_at > 0 && clock >= n.unhide_at) {
+            n.unhide_at = 0;
+            n.hidden = false;
+        }
+    }
     for (BossHazard& h : boss_hazards_) {
         const NpcSpecial& s = *h.special;
         // (Its caster dead or gone: what it left still goes off.)
@@ -307,6 +382,7 @@ void GameServer::special_states(Client& v, const NpcSpecial& s, double base, uin
         TimedEffect e = debuff(std::string(special_effect_prefix) + s.dot, dot_name(s.dot), attacker, s.dot_time);
         e.damage_per_second = base * s.dot_damage;
         e.damage_type = s.dot_type;
+        e.spread = s.spread;
         if (s.max_health < 1) e.modifiers.push_back({Stat::max_health, 0, s.max_health});
         give_effect(v, std::move(e));
     }

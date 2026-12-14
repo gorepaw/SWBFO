@@ -552,6 +552,9 @@ public:
         // Ponda Baba): down as the dead are, but kneeling (surrendered_pose),
         // with nothing to loot.
         bool surrenders = false;
+        // What it takes of each damage type (docs/DUNGEONS.md, E3: a type's
+        // Resists; Suin Chalo's elementals each weak to one), by DamageType.
+        std::array<double, damage_type_count> taken{1, 1, 1, 1, 1, 1};
     };
     // A combat NPC's pose once it has given up (NpcCombatSpec::surrenders).
     static constexpr uint8_t surrendered_pose = 3;
@@ -607,6 +610,11 @@ public:
     void npc_special_marker(uint32_t attacker, const NpcSpecial& special, int rank, double raw, Vec3 at, double delay);
     void npc_special_field(uint32_t attacker, const NpcSpecial& special, int rank, double raw, Vec3 at, double delay);
     uint32_t npc_special_heal(uint32_t healer, const NpcSpecial& special, int rank);
+    // A trap's crystal at `victim` (its entity; 0: none), who's held till it
+    // breaks or its time's up (then its damage); a buff on the NPC itself.
+    uint32_t npc_special_trap(uint32_t attacker, const NpcSpecial& special, int rank, double raw, uint32_t victim);
+    void npc_special_buff(uint32_t npc_entity, const NpcSpecial& special);
+    size_t boss_trap_count() const { return boss_traps_.size(); }
     size_t boss_hazard_count() const { return boss_hazards_.size(); }
     // Players (and their companions) within `radius` of `at` an NPC's special may hit.
     std::vector<uint32_t> special_victims(uint32_t attacker, Vec3 at, double radius) const;
@@ -1345,6 +1353,9 @@ private:
         bool hidden = false;
         bool surrenders = false;  // NpcCombatSpec::surrenders
         bool invulnerable = false;  // an encounter's shielded boss (set_npc_invulnerable)
+        std::array<double, damage_type_count> taken{1, 1, 1, 1, 1, 1};  // NpcCombatSpec::taken
+        double reflect = 0, reflect_until = 0;  // E3's buff: a share of harm sent back, till (perk_clock)
+        double unhide_at = 0;                   // E3's cloak: seen again then (perk_clock; 0: not cloaked)
         // A humanoid's special riding on its next shot, until then
         // (arm_npc_special).
         std::shared_ptr<const BoltSpecial> armed;
@@ -2420,6 +2431,14 @@ private:
         bool field = false;
     };
     std::vector<BossHazard> boss_hazards_;
+    struct BossTrap {
+        uint32_t crystal = 0, victim = 0, owner = 0;
+        std::shared_ptr<const NpcSpecial> special;
+        int rank = 1;
+        double raw = 0;
+        double remaining = 0;
+    };
+    std::vector<BossTrap> boss_traps_;
     uint32_t next_boss_hazard_ = 1;
     void update_boss_hazards(double dt);
     std::map<uint32_t, uint8_t> npc_action_serials_;

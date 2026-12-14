@@ -518,6 +518,7 @@ uint32_t GameServer::add_combat_npc(const std::string& name, Vec3 position, doub
     npc.weapon_model = spec.weapon_model;
     npc.anim_set = spec.anim_set;
     npc.surrenders = spec.surrenders;
+    npc.taken = spec.taken;
     npc.state.position = world_.clamp(position);
     npc.state.position.y = world_.support_at(npc.state.position.x, npc.state.position.z,
                                              position.y + lift, params.step_up).height;
@@ -4073,10 +4074,17 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
     raw *= gunnery(attacker) * level_factor(attacker, npc.entity) * award_damage_factor(attacker, nullptr) *
            intimidated_factor(attacker);
     raw = companion_hit(npc.entity, attacker, raw, type) * npc_damage_taken(npc.entity);  // Stage 12
+    raw *= npc.taken[size_t(type)];  // (docs/DUNGEONS.md, E3: its type's Resists)
     if (raw <= 0) {
         return;
     }
     const double amount = raw * (1.0 - npc.mitigation);
+    // Shared Pain (E3's buff): a share sent back on a player who dealt it.
+    if (npc.reflect > 0 && perk_clock() < npc.reflect_until) {
+        if (Client* back = find(attacker); back != nullptr && back->life == Life::alive) {
+            damage(*back, amount * npc.reflect, type, npc.entity);
+        }
+    }
     npc.health = std::max(0.0, npc.health - amount);
     specialist_hit(attacker, npc.entity);  // (Spotter)
     npc.last_attacker = attacker;

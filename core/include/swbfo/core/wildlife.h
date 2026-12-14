@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -64,6 +65,8 @@ struct CreatureArchetype {
     // Specials = its Galaxies special attacks, as SWGEmu's mobiles name them
     // (npc_special.h: knockdownattack, mildpoison, creatureareaattack...).
     std::vector<std::string> specials;
+    // Resists = <damage type> <share>, ...: what it takes of each (docs/DUNGEONS.md, E3).
+    std::array<double, damage_type_count> taken{1, 1, 1, 1, 1, 1};
     // Spit = what it spits, Galaxies' creature weapon (spit_small_yellow,
     // spit_spray_toxicgreen: npc_specials.ini's [spit]s), with its
     // creaturerangedattack special; empty: none.
@@ -105,6 +108,8 @@ struct BanditArchetype {
     // headshot2, melee1hdizzyhit1, forcelightningcone1), those its weapon
     // can use (npc_special.h: a shot's ride on its next shot).
     std::vector<std::string> specials;
+    // Resists = <damage type> <share>, ...: what it takes of each (docs/DUNGEONS.md, E3).
+    std::array<double, damage_type_count> taken{1, 1, 1, 1, 1, 1};
 };
 
 struct CampSpawn {

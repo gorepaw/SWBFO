@@ -16,6 +16,8 @@ std::optional<SpecialDelivery> special_delivery_from_name(std::string_view name)
     if (name == "marker") return SpecialDelivery::marker;
     if (name == "field") return SpecialDelivery::field;
     if (name == "heal") return SpecialDelivery::heal;
+    if (name == "trap") return SpecialDelivery::trap;
+    if (name == "buff") return SpecialDelivery::buff;
     return std::nullopt;
 }
 
@@ -28,6 +30,8 @@ std::string_view special_delivery_name(SpecialDelivery delivery) {
     case SpecialDelivery::marker: return "marker";
     case SpecialDelivery::field: return "field";
     case SpecialDelivery::heal: return "heal";
+    case SpecialDelivery::trap: return "trap";
+    case SpecialDelivery::buff: return "buff";
     }
     return "melee";
 }
@@ -142,6 +146,12 @@ NpcSpecialBook NpcSpecialBook::parse_sections_(const Ini& ini, const std::string
                                         : n.delivery == SpecialDelivery::field ? "zone_fire" : "");
         if ((n.delivery == SpecialDelivery::marker || n.delivery == SpecialDelivery::field) && n.radius <= 0) n.radius = 3;
         if (n.delivery == SpecialDelivery::heal && n.radius <= 0) n.radius = 20;
+        n.spread = std::clamp(s.number("Spread", 0), 0.0, 40.0);
+        n.trap_health = std::max(1.0, s.number("TrapHealth", 400));
+        n.trap_time = std::clamp(s.number("TrapTime", 6), 0.5, 30.0);
+        n.reflect = std::clamp(s.number("Reflect", 0), 0.0, 2.0);
+        if (const auto c = s.get("Cloak")) n.cloak = *c == "yes" || *c == "true" || *c == "1";
+        if (n.delivery == SpecialDelivery::buff && n.duration <= 0) n.duration = 8;
         book.specials_.push_back(std::move(n));
     }
     return book;

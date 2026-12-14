@@ -862,6 +862,8 @@ void test_encounter_parsing() {
         std::FILE* f = std::fopen(path.string().c_str(), "w");
         CHECK(f != nullptr);
         if (f == nullptr) return;
+        std::fputs("[creature_type]\nId = fire_elemental\nName = Fire Elemental\nTemplate = object/mobile/shared_x.iff\n"
+                   "Resists = laser 0.25, electro 2\n\n", f);
         std::fputs("[encounter]\nName = Suin Chalo\nRoom = -4080 -140 12 132.5\n"
                    "Boss = suin_chalo -4082 -150 132.5 90\n"
                    "Wave = start fire_elemental 1 -4075 -145 132.5\nWave = 30s water_elemental 2 -4078 -146\n"
@@ -873,6 +875,12 @@ void test_encounter_parsing() {
     }
     const WorldSpawns spawns = load_world_spawns(path);
     std::filesystem::remove(path);
+    CHECK(spawns.creatures.size() == 1);
+    if (!spawns.creatures.empty()) {
+        const auto& taken = spawns.creatures.front().taken;
+        CHECK(taken[size_t(DamageType::laser)] == 0.25 && taken[size_t(DamageType::electro)] == 2.0);
+        CHECK(taken[size_t(DamageType::bio)] == 1.0);
+    }
     CHECK(spawns.encounters.size() == 1);
     if (spawns.encounters.empty()) return;
     const EncounterConfig& e = spawns.encounters.front();

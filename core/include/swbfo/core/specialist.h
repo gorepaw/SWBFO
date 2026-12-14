@@ -267,6 +267,9 @@ struct TimedEffect {
     double damage_per_second = 0;
     DamageType damage_type = DamageType::bio;
     uint16_t flags = 0;
+    // A boss's burn that spreads (docs/DUNGEONS.md, E3: Green Fire): to
+    // players this near who haven't it, about once a second (the server's).
+    double spread = 0;
 
     friend bool operator==(const TimedEffect&, const TimedEffect&) = default;
 };

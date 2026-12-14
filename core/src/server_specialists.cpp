@@ -2018,6 +2018,22 @@ void GameServer::update_effects(Client& client, double dt) {
         // A heal over time (a medpack's; a vehicle guard's heal_per_second is its share of damage).
         if (e.heal_per_second > 0 && (e.flags & effect_flag::vehicle_guard) == 0) heal(client, e.heal_per_second * dt);
     }
+    // A boss's burn that spreads (docs/DUNGEONS.md, E3: Green Fire): about
+    // once a second, to a player near who hasn't it, for the time it has left.
+    std::vector<TimedEffect> spreading;
+    for (const TimedEffect& e : spec.effects) {
+        if (e.spread > 0 && e.remaining > 0.5 && random_unit() < dt) spreading.push_back(e);
+    }
+    for (const TimedEffect& e : spreading) {
+        for (Client& other : clients_) {
+            if (other.entity == client.entity || other.life != Life::alive) continue;
+            if (std::hypot(other.state.position.x - client.state.position.x,
+                           other.state.position.z - client.state.position.z) > e.spread) continue;
+            const bool has = std::any_of(other.spec.effects.begin(), other.spec.effects.end(),
+                                         [&](const TimedEffect& o) { return o.id == e.id; });
+            if (!has) give_effect(other, e);
+        }
+    }
     if (client.life != Life::alive) return;
     update_dizzy(client);  // (an NPC special's: dizzy, sprinting or rolling stumbles)
     const size_t before = spec.effects.size();

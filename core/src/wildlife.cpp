@@ -139,6 +139,24 @@ EncounterConfig parse_encounter(const Ini::Section& s, const std::string& where)
     return e;
 }
 
+// Resists = laser 0.25, electro 2: what a type takes of each damage type.
+std::array<double, damage_type_count> parse_resists(std::string_view text, const std::string& where) {
+    std::array<double, damage_type_count> taken{1, 1, 1, 1, 1, 1};
+    std::string entry;
+    std::istringstream all{std::string(text)};
+    while (std::getline(all, entry, ',')) {
+        std::istringstream in{entry};
+        std::string name;
+        double share = 1;
+        if (!(in >> name)) continue;
+        if (!(in >> share)) throw std::runtime_error(where + ": Resists " + entry + " needs a type and a share");
+        const auto type = damage_type_from_name(name);
+        if (!type) throw std::runtime_error(where + ": Resists: no damage type " + name);
+        taken[size_t(*type)] = std::clamp(share, 0.0, 4.0);
+    }
+    return taken;
+}
+
 CreatureBehavior parse_behavior(std::string_view text) {
     if (same_ci(text, "herd")) return CreatureBehavior::herd;
     if (same_ci(text, "territorial")) return CreatureBehavior::territorial;
@@ -227,6 +245,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             }
             a.lair_health = std::max(0.0, s.number("LairHealth", 0));
             a.specials = split_list(s.get("Specials").value_or(""));
+            a.taken = parse_resists(s.get("Resists").value_or(""), where);
             a.spit = s.get("Spit").value_or("");
             out.creatures.push_back(std::move(a));
         } else if (s.name == "lair") {
@@ -273,6 +292,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
                 b.boss = yes == "yes" || yes == "true" || yes == "1";
             }
             b.specials = split_list(s.get("Specials").value_or(""));
+            b.taken = parse_resists(s.get("Resists").value_or(""), where);
             out.bandits.push_back(std::move(b));
         } else if (s.name == "camp") {
             CampSpawn c;
@@ -375,6 +395,12 @@ bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype
         case SpecialDelivery::heal:
             server_.npc_special_heal(mob.entity, s, rank);
             break;
+        case SpecialDelivery::trap:
+            server_.npc_special_trap(mob.entity, s, rank, raw, mob.target);
+            break;
+        case SpecialDelivery::buff:
+            server_.npc_special_buff(mob.entity, s);
+            break;
         }
         return true;
     }
@@ -408,7 +434,9 @@ bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype
                 break;
             case SpecialDelivery::marker:
             case SpecialDelivery::field: in_reach = dist <= (s.reach > 0 ? s.reach : 30.0); break;
-            case SpecialDelivery::heal: in_reach = true; break;
+            case SpecialDelivery::trap: in_reach = dist <= (s.reach > 0 ? s.reach : 30.0); break;
+            case SpecialDelivery::heal:
+            case SpecialDelivery::buff: in_reach = true; break;
             }
             if (in_reach) usable.push_back(int(i));
         }
@@ -448,12 +476,17 @@ void WorldPopulation::bandit_special(BanditMob& mob, double dist, double now) {
     // A boss's circles and heals (docs/DUNGEONS.md, E3), as it begins; else
     // its next shot carries it, the tell showing while it's armed.
     if (s.delivery == SpecialDelivery::marker || s.delivery == SpecialDelivery::field ||
-        s.delivery == SpecialDelivery::heal) {
+        s.delivery == SpecialDelivery::heal || s.delivery == SpecialDelivery::trap ||
+        s.delivery == SpecialDelivery::buff) {
         server_.npc_special_tell(mob.entity, s, mob.target, s.windup);
         const WeaponDef* w = weapon_in_slot(mob.loadout, primary_slot);
         const MoveState* me = server_.state_of(mob.entity);
         if (s.delivery == SpecialDelivery::heal) {
             server_.npc_special_heal(mob.entity, s, uses[pick].rank);
+        } else if (s.delivery == SpecialDelivery::trap) {
+            server_.npc_special_trap(mob.entity, s, uses[pick].rank, w ? w->damage : 50.0, mob.target);
+        } else if (s.delivery == SpecialDelivery::buff) {
+            server_.npc_special_buff(mob.entity, s);
         } else if (me != nullptr) {
             place_circles(mob.entity, s, uses[pick].rank, w ? w->damage : 50.0, mob.target, me->position);
         }
@@ -598,6 +631,7 @@ void WorldPopulation::spawn_all() {
             spec.actor_kind = 2;
             spec.passive = arch->behavior == CreatureBehavior::passive;
             spec.max_health = arch->health;
+            spec.taken = arch->taken;
             spec.level = arch->level;
             spec.hit_radius = arch->radius;
             spec.hit_height = arch->height;
@@ -637,6 +671,7 @@ void WorldPopulation::spawn_all() {
             GameServer::NpcCombatSpec spec;
             spec.actor_kind = 3;
             spec.max_health = arch->health;
+            spec.taken = arch->taken;
             spec.level = arch->level;
             spec.surrenders = arch->surrenders;
             spec.hit_radius = 0.45;
@@ -1359,6 +1394,7 @@ std::vector<uint32_t> WorldPopulation::spawn_mark(const std::string& name, Vec3 
         spec.actor_kind = 3;
         // The mark himself is tougher than his gang, more so the higher the tier.
         spec.max_health = m == 0 ? arch.health * (1.5 + 0.25 * tier) : arch.health;
+        spec.taken = arch.taken;
         spec.level = arch.level;
         spec.hit_radius = 0.45;
         spec.hit_height = 1.8;
@@ -1415,6 +1451,7 @@ uint32_t WorldPopulation::spawn_quarry(const std::string& name, Vec3 center, int
     spec.actor_kind = 2;
     spec.passive = arch.behavior == CreatureBehavior::passive;
     spec.max_health = arch.health * (2.0 + 0.5 * tier);  // a beast of a kind
+    spec.taken = arch.taken;
     spec.level = arch.level;
     spec.hit_radius = arch.radius;
     spec.hit_height = arch.height;
@@ -1479,6 +1516,7 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
             spec.actor_kind = 2;
             spec.passive = arch->behavior == CreatureBehavior::passive;
             spec.max_health = arch->health;
+            spec.taken = arch->taken;
             spec.level = arch->level;
             spec.hit_radius = arch->radius;
             spec.hit_height = arch->height;
@@ -1510,6 +1548,7 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
             GameServer::NpcCombatSpec spec;
             spec.actor_kind = 3;
             spec.max_health = arch->health;
+            spec.taken = arch->taken;
             spec.level = arch->level;
             spec.surrenders = arch->surrenders;
             spec.hit_radius = 0.45;

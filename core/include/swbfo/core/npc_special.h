@@ -38,6 +38,10 @@ enum class SpecialDelivery : uint8_t {
     field,   // a circle under whom it's after, burning for Duration: a pulse a second on all
              // in its Radius (fire rings, Force Storms, gas)
     heal,    // mends the most hurt of its side within its Radius (itself too), Heal of their health
+    trap,    // a crystal (Look) at whom it's after, who's held there TrapTime s, then takes its
+             // Damage unless they or theirs break the crystal first (TrapHealth): Banishment Crystals
+    buff,    // on itself, for Duration: Reflect of the harm it takes back on who dealt it (Shared
+             // Pain); Cloak = yes, out of sight and reach (Lelli Hi)
 };
 std::optional<SpecialDelivery> special_delivery_from_name(std::string_view name);
 std::string_view special_delivery_name(SpecialDelivery delivery);
@@ -92,6 +96,11 @@ struct NpcSpecial {
     double heal = 0;
     bool each = false;
     std::string look;
+    double spread = 0;       // m: its dot spreads to players this near (Green Fire)
+    double trap_health = 0;  // a trap's crystal
+    double trap_time = 0;    // s held before its damage
+    double reflect = 0;      // a buff's share of harm sent back
+    bool cloak = false;      // a buff's: hidden
 };
 
 // What intimidated characters deal (Galaxies: intimidated, its target's
