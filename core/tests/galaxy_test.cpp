@@ -563,17 +563,18 @@ void test_corvette_crew() {
 }
 
 
-// Axkva Min's heroic (H1), a player at the stronghold's door: the Elder's
-// fight waits for them, the rest wake one by one as each before is won (its
-// flag), each fight's bosses on their room's floor, and the last one raises
-// axkva_min_defeated for the run's quest.
-void test_axkva_min() {
+// A heroic's instance, a player at its way in: the first fight waits for
+// them, the rest wake one by one as each before is won (its flag), each
+// fight's bosses on their room's floor, and the last one sets `done`. Axkva
+// Min's (H1): six fights, the last raising axkva_min_defeated for the run's
+// quest; Exar Kun's (H3): eight, the Massassi Blade and Exar Kun one room.
+void test_heroic(const char* id, size_t count, const char* done) {
     const auto root = repo_root();
     const GalaxyConfig galaxy = load_galaxy(root / "game" / "hubs" / "galaxy.ini");
-    const InstanceConfig* instance = galaxy.instance("axkva_min");
+    const InstanceConfig* instance = galaxy.instance(id);
     CHECK(instance != nullptr);
     if (instance == nullptr || !std::filesystem::exists(instance->bake.string() + ".json")) {
-        std::printf("(no dathomir yet: the stronghold unchecked)\n");
+        std::printf("(no terrain yet: %s unchecked)\n", id);
         return;
     }
     const std::shared_ptr<const World> world = load_world(instance->bake);
@@ -602,8 +603,8 @@ void test_axkva_min() {
     run(1);
     CHECK(player.status() == GameClient::Status::connected);
     const auto& fights = hub.encounters();
-    CHECK(fights.size() == 6);
-    if (fights.size() != 6) return;
+    CHECK(fights.size() == count);
+    if (fights.size() != count) return;
     CHECK(fights[0]->phase() == Encounter::Phase::ready && fights[0]->bosses().size() == 1);
     for (size_t i = 1; i < fights.size(); ++i) CHECK(fights[i]->phase() == Encounter::Phase::waiting);
     const auto kill = [&](uint32_t e) { server.npc_melee(player.entity_id(), e, 1e7, DamageType::laser); };
@@ -649,7 +650,7 @@ void test_axkva_min() {
         }
         run(1);
     }
-    CHECK(server.has_flag("axk_done"));
+    CHECK(server.has_flag(done));
 }
 } // namespace
 
@@ -660,7 +661,8 @@ int main() {
         test_instances();
         test_game_instances();
         test_corvette_crew();
-        test_axkva_min();
+        test_heroic("axkva_min", 6, "axk_done");
+        test_heroic("exar_kun", 8, "ek_done");
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         return 1;

@@ -3669,6 +3669,34 @@ void test_axkva_min_quests() {
     CHECK(journal[0].done);
 }
 
+// Exar Kun's heroic (H3): Controlling Spirit gives the Medallion of Exar Kun;
+// the run, repeatable once it's done, takes its group down when the Ancient
+// Brazier is lit (a use step that boards) and pays its token when the Spirit
+// of Exar Kun falls in the temple.
+void test_exar_kun_quests() {
+    QuestBook book;
+    book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "exar_kun.ini");
+    const QuestDef* spirit = book.find("exar_kun_controlling_spirit");
+    const QuestDef* run = book.find("exar_kun_heroic");
+    CHECK(spirit && run);
+    if (spirit == nullptr || run == nullptr) return;
+    CHECK(spirit->giver == "Professor Wagglehorn" && spirit->reward.items == std::vector<std::string>{"exar_kun_medallion"});
+    CHECK(spirit->steps.size() == 10 && spirit->steps.back().kind == QuestStepKind::talk_to);
+    CHECK(run->repeatable && run->giver == "Rebel Dig Site Guard" &&
+          run->prerequisites == std::vector<std::string>{"exar_kun_controlling_spirit"} &&
+          run->reward.items == std::vector<std::string>{"heroic_token_exar_kun"});
+    CHECK(run->steps.size() == 2 && run->steps[0].kind == QuestStepKind::use && run->steps[0].instance == "exar_kun");
+    CHECK(QuestBook::instance_of(*run, 1) == "exar_kun");
+    if (run->steps[0].spots.empty()) return;
+    std::vector<QuestProgress> journal{{.id = "exar_kun_heroic"}};
+    QuestEffects fx = book.on_use(journal, "exar_kun_heroic", 0, run->steps[0].spots[0]);
+    CHECK(journal[0].step == 1 && fx.boarding.size() == 1 && fx.boarding[0].second == "exar_kun");
+    book.on_event(journal, "exar_kun_defeated", "axkva_min");  // (not here)
+    CHECK(!journal[0].done);
+    book.on_event(journal, "exar_kun_defeated", "exar_kun");
+    CHECK(journal[0].done);
+}
+
 void test_corvette_missions() {
     QuestBook book;
     book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "corellian_corvette.ini");
@@ -3751,6 +3779,7 @@ int main() {
     test_instance_steps();
     test_corvette_missions();
     test_axkva_min_quests();
+    test_exar_kun_quests();
     test_missions();
     test_targets_and_waiting_givers();
     test_clearing_is_enough();
