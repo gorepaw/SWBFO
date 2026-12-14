@@ -496,12 +496,12 @@ void GameServer::clear_city_vehicles() {
     for (Client& client : clients_) {
         if (client.state.vehicle < 0) continue;
         const bool in_city = std::any_of(vehicles_.begin(), vehicles_.end(), [&](const Vehicle& v) {
-            return v.city_spawn >= 0 && (v.driver == client.entity ||
+            return (v.city_spawn >= 0 || v.city_ship) && (v.driver == client.entity ||
                                          std::find(v.gunners.begin(), v.gunners.end(), client.entity) != v.gunners.end());
         });
         if (in_city) leave_vehicle(client);
     }
-    std::erase_if(vehicles_, [](const Vehicle& v) { return v.city_spawn >= 0; });
+    std::erase_if(vehicles_, [](const Vehicle& v) { return v.city_spawn >= 0 || v.city_ship; });
     city_spawned_.clear();
     city_spawn_wait_.clear();
 }

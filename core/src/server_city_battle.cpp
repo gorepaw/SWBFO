@@ -250,7 +250,15 @@ std::optional<Vec3> GameServer::city_battle_respawn(Client& client, Vec3 fell_at
     if (!city_battle_) return std::nullopt;
     const CityBattleSetup& s = city_battle_->setup();
     if (client.battle_side >= 0 && city_battle_->fighting(client.battle_side)) {
-        return city_battle_->respawn_point(client.battle_side, fell_at, client.entity);
+        // A bot pilot asks for the post nearest its pad (Part 5; a request's
+        // post past the posts: its staging point).
+        Vec3 near = fell_at;
+        if ((client.bot || client.bot_ticketed) && client.wants_spawn) {
+            const auto& posts = city_battle_->state().posts;
+            const size_t post = client.wants_spawn->post;
+            near = post < posts.size() ? posts[post].position : city_battle_->state().staging[size_t(client.battle_side)];
+        }
+        return city_battle_->respawn_point(client.battle_side, near, client.entity);
     }
     // Anyone else who'd come back inside the area (fell there, or cloned
     // in the town): at its edge, the way they fell.

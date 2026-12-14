@@ -916,4 +916,37 @@ std::optional<int> stock_ship_class(const Battlefield& field, int team, std::str
     return any;
 }
 
+std::optional<int> world_stock_ship_class(std::span<const VehicleClass> classes, int side, std::string_view role) {
+    static constexpr std::array<std::string_view, 4> prefixes{"all_", "imp_", "rep_", "cis_"};
+    if (side < 0 || size_t(side) >= prefixes.size()) return std::nullopt;
+    std::vector<int> mine;
+    for (size_t i = 0; i < classes.size(); ++i) {
+        const VehicleClass& c = classes[i];
+        if (c.kind != VehicleKind::flyer || !c.name.starts_with(prefixes[size_t(side)])) continue;
+        if (std::find(world_ship_classes.begin(), world_ship_classes.end(), c.name) == world_ship_classes.end()) continue;
+        mine.push_back(int(i));
+    }
+    if (mine.empty()) return std::nullopt;
+    // Its role: bombs a bomber, troops a transport, the fastest of the rest
+    // the interceptor, the others fighters.
+    int fastest = -1;
+    for (const int i : mine) {
+        const VehicleClass& c = classes[size_t(i)];
+        if (carries_bombs(c) || carries_troops(c)) continue;
+        if (fastest < 0 || c.max_speed > classes[size_t(fastest)].max_speed) fastest = i;
+    }
+    const auto role_of = [&](int i) -> std::string_view {
+        const VehicleClass& c = classes[size_t(i)];
+        if (carries_bombs(c)) return ship_roles[2];
+        if (carries_troops(c)) return ship_roles[3];
+        int others = 0;  // (a lone one of the rest: a fighter)
+        for (const int k : mine) others += !carries_bombs(classes[size_t(k)]) && !carries_troops(classes[size_t(k)]);
+        return i == fastest && others > 1 ? ship_roles[1] : ship_roles[0];
+    };
+    for (const int i : mine) {
+        if (role_of(i) == role) return i;
+    }
+    return mine.front();
+}
+
 } // namespace swbfo::core

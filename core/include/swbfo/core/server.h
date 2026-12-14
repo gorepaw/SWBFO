@@ -1289,6 +1289,7 @@ private:
         int cls = 0;     // an index into the battlefield's vehicles
         int spawn = -1;  // an index into its vehicle spawns
         int city_spawn = -1;  // a city battle's: an index into its vehicle spawns (docs/CITY_BATTLES.md, Part 4)
+        bool city_ship = false;  // ...or a bot pilot's stock ship (Part 5): gone with the battle too
         int team = -1;
         MoveState state;
         double health = 0;

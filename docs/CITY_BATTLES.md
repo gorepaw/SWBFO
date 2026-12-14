@@ -1,6 +1,6 @@
 # City Battles: Conquest in the Open World
 
-**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server), C3 (the client), C4 (bots), C5 (ships on the ground) and C6 (ground vehicles at the posts) are in; bot pilots (C7) and capital ships over the big cities (C8, C9) are next. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). Every half hour, on each planet, one Galaxies town becomes a four-way battlefield. Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
+**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server), C3 (the client), C4 (bots), C5 (ships on the ground), C6 (ground vehicles at the posts) and C7 (bot pilots) are in; capital ships over the big cities (C8, C9) are next. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). Every half hour, on each planet, one Galaxies town becomes a four-way battlefield. Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
 
 Anything marked **proposal** is a number or rule of ours: a starting value, to be tuned in play and with `swbfo_balance`.
 
@@ -148,7 +148,7 @@ Battlefront II's own vehicles (`game/imported_assets/vehicles`), each side's (de
 ## Part 5: Bot pilots
 
 - **The air share** (**proposal**, Orbital Assault's): at each spawn a quarter of a side's bots are pilots, while fewer than a quarter of its fighters are in the air.
-- **Where a pilot gets its ship:** its side's capital ship's hangar where the town has capital ships (Part 6), else the nearest starport pad within 600 m of the battle's area (**proposal**); with neither, it fights on foot. Bots fly flat ships, their side's stock (as in space). A pilot spawns at its side's staging point or post nearest the pad and walks there.
+- **Where a pilot gets its ship:** its side's capital ship's hangar where the town has capital ships (Part 6), else the nearest starport pad within 600 m of the battle's area (**proposal**); with neither, it fights on foot. Bots fly flat ships, their side's stock (as in space): of the world's sixteen ships, its side's (`all_`, `imp_`, `rep_`, `cis_`), of a role rolled as in space, read off the class as `stock_ship_class` does (`world_stock_ship_class`). Only a bot summons a stock ship, and only in a live battle, on a pad within reach of it. A pilot who died asks to come back at its side's post nearest the pad (its staging point if that's nearer: the held post nearest it), runs there without sidestepping (a flag carrier's way: it shoots only those ahead), and summons on the pad. Its ship flies for its side and goes with the battle. The bots' walking grid reaches 660 m past the area for it.
 - **What it flies for:** the battle below (strafing runs on the posts its side doesn't hold, as Geonosis' flyers do), and any flyer of another side that comes near. Over a capital ship town, boarding and systems too (Part 6, C9).
 - **Edges:** pilots stay within the area plus 800 m (**proposal**), and turn back before the flight ceiling.
 
@@ -174,6 +174,6 @@ Battlefront II's own vehicles (`game/imported_assets/vehicles`), each side's (de
 | C4 | Bots: 8 a side, only while players are near | done |
 | C5 | Ships on the ground: starport pads, summoning, flight over a planet, landing | done |
 | C6 | Ground vehicles at the posts: the world's ground classes, spawns planned with the posts, given to a post's holder, riding and damage rules, bots driving them (Part 4) | done |
-| C7 | Bot pilots from the starport pads near the town (Part 5) | next |
-| C8 | Capital ships over the big cities, step 1: lifted, placed, solid, drawn; the hangar a spawn point with summon pads; bot pilots launch from it (Part 6) | |
+| C7 | Bot pilots from the starport pads near the town (Part 5) | done |
+| C8 | Capital ships over the big cities, step 1: lifted, placed, solid, drawn; the hangar a spawn point with summon pads; bot pilots launch from it (Part 6) | next |
 | C9 | Capital ships, step 2: systems and turrets cost reinforcements; a lost ship loses its hangar (Part 6) | |

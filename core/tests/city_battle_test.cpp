@@ -351,6 +351,34 @@ void test_city_vehicles() {
     CHECK(server.vehicles().empty() && server.state_of(ann.entity_id())->vehicle < 0);
 }
 
+// A city battle's pilots' ships (Part 5): a side's of the world's ship
+// classes, by role; none of the role, any of its side's.
+void test_world_stock_ships() {
+    std::vector<VehicleClass> classes;
+    const auto add = [&](const char* name, double speed, bool troops) {
+        VehicleClass v;
+        v.name = name;
+        v.kind = VehicleKind::flyer;
+        v.max_speed = speed;
+        v.is_transport = troops;
+        classes.push_back(v);
+    };
+    VehicleClass bike;
+    bike.name = "imp_hover_speederbike";  // (not a ship)
+    classes.push_back(bike);
+    add("imp_fly_tiefighter_sc", 50, false);
+    add("imp_fly_tieinterceptor", 70, false);
+    add("imp_fly_trooptrans", 30, true);
+    add("all_fly_xwing_sc", 50, false);
+    add("imp_fly_custom", 90, false);  // (not one of world_ship_classes)
+    CHECK(world_stock_ship_class(classes, 1, "fighter") == 1);
+    CHECK(world_stock_ship_class(classes, 1, "interceptor") == 2);
+    CHECK(world_stock_ship_class(classes, 1, "transport") == 3);
+    CHECK(world_stock_ship_class(classes, 1, "bomber") == 1);  // none: its first
+    CHECK(world_stock_ship_class(classes, 0, "interceptor") == 4);  // a lone one
+    CHECK(!world_stock_ship_class(classes, 2, "fighter") && !world_stock_ship_class(classes, 7, "fighter"));
+}
+
 void test_wire() {
     net::Snapshot snap;
     CityBattleState b;
@@ -648,6 +676,17 @@ void test_hub_bots() {
         v.bounds_max = {0.6, 1.2, 1.6};
         server_config.world_vehicles.push_back(v);
     }
+    for (const char* name : {"all_fly_xwing_sc", "imp_fly_tiefighter_sc", "rep_fly_arc170fighter_sc",
+                             "cis_fly_droidfighter_sc"}) {  // each side's ship (Part 5)
+        VehicleClass v;
+        v.name = name;
+        v.label = name;
+        v.kind = VehicleKind::flyer;
+        v.max_health = 600;
+        v.bounds_min = {-4, -1, -5};
+        v.bounds_max = {4, 2, 5};
+        server_config.world_vehicles.push_back(v);
+    }
     GameServer server(hub_link, world, server_config, &store);
     HubConfig config;
     config.name = "Alpha";
@@ -656,18 +695,22 @@ void test_hub_bots() {
     alpha.name = "Alpha";
     alpha.radius = 80;
     config.towns = {alpha};
+    config.vendors = {{"Alpha Starport", "starport", {0, 0, 150}, 2, ""}};  // its pads, 150 m out
     Hub hub(server, 1, world, config, network);
     double now = 0;
     std::optional<GameClient> player;
     net::LoopbackLink player_link{links, {10, 1}};
     bool bot_drove = false;  // a bot at a post's vehicle's controls, ever
+    bool bot_flew = false;   // ...at its side's ship's, from the starport's pads
     const auto run = [&](double seconds) {
         for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
             server.update(now);
             hub.update(now);
             if (player) player->update(now);
-            for (const net::VehicleState& v : server.vehicles())
-                if (v.driver != 0 && (!player || v.driver != player->entity_id())) bot_drove = true;
+            for (const net::VehicleState& v : server.vehicles()) {
+                if (v.driver == 0 || (player && v.driver == player->entity_id())) continue;
+                (server.world_vehicle_classes()[v.vehicle].kind == VehicleKind::flyer ? bot_flew : bot_drove) = true;
+            }
         }
     };
     player.emplace(player_link, world, ClientConfig{.server = {1, 1}, .name = "Pat"});
@@ -706,8 +749,11 @@ void test_hub_bots() {
     CHECK(fighters() >= 8);
     run(75);
     CHECK(server.city_battle() != nullptr && fighters() == 0);
-    // Taken posts' vehicles, bots driving them (Parts 4 and 5).
+    // Taken posts' vehicles, bots driving them, and pilots flying from the
+    // starport (Parts 4 and 5).
+    CHECK(!server.world_pads().empty());
     CHECK(bot_drove);
+    CHECK(bot_flew);
 }
 
 }  // namespace
@@ -929,6 +975,7 @@ int main() {
     test_wire();
     test_server();
     test_city_vehicles();
+    test_world_stock_ships();
     test_hub_schedule();
     test_hub_bots();
     try {

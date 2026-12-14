@@ -204,7 +204,13 @@ private:
     void choose_city_vehicle(const GameClient& client, double now, double reach = 40);
     // In space, nothing to board: the nearest free summon pad of its side to
     // walk to, and there its flat ship summoned (docs/SHIPS.md); where to go.
+    // (In a city battle, docs/CITY_BATTLES.md, Part 5: a starport's pad
+    // near the battle, and its side's stock ship of the world's classes.)
     std::optional<Vec3> seek_pad(GameClient& client, double now);
+    // A city battle's pilot, picked each life (Part 5): the air share's, with
+    // a pad near the battle to fly from. Dead, it asks to come back at the
+    // post nearest that pad.
+    void choose_city_pilot(GameClient& client, bool dead);
     // Orbital Assault, flying a flyer: out of its own hangar, into the
     // enemy's to board it, or at its systems; sets the client's controls.
     // False: none of those, it fights the battle below (ride's ground flyer).
@@ -260,6 +266,7 @@ private:
     int queue_team_ = 0;
     bool queue_team_set_ = false;  // set_queue_team, or picked from the hub's sides
     int city_post_ = -1;           // a city battle's post it's after (city_objective)
+    bool city_pilot_chosen_ = false;  // this life's choose_city_pilot made
     double next_city_post_ = 0;
     Vec3 city_offset_;             // where in it
     std::shared_ptr<const NavGrid> navigation_;

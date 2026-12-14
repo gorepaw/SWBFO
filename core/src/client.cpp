@@ -543,7 +543,10 @@ void GameClient::update(double now) {
                                                           config_.appearance, config_.gm, config_.fresh}));
         last_hello_ = now;
     }
-    if (status_ == Status::connected && spawn_request_ && self_.life == Life::waiting &&
+    // (In the open world one dead asks too: a city battle's bot pilot asks to come
+    // back by its pad, docs/CITY_BATTLES.md, Part 5.)
+    const bool asks = self_.life == Life::waiting || (self_.life == Life::dead && !match_);
+    if (status_ == Status::connected && spawn_request_ && asks &&
         now - last_spawn_request_ >= config_.spawn_request_interval) {
         link_.send(config_.server, net::encode(*spawn_request_));
         last_spawn_request_ = now;

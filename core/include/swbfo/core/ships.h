@@ -148,6 +148,12 @@ std::string_view bot_ship_role(double roll);
 // fastest of the rest; a fighter what's left.
 std::optional<int> stock_ship_class(const Battlefield& field, int team, std::string_view role);
 std::string_view flyer_role(const Battlefield& field, int vehicle_index);
+// A city battle's side's (docs/CITY_BATTLES.md, Part 5: 0 the Rebellion,
+// 1 the Empire, 2 the Republic, 3 the Separatists) stock ship of a role
+// among the world's classes: one of world_ship_classes of its side (all_,
+// imp_, rep_, cis_), its role read off it as stock_ship_class's; none of
+// that role, any of the side's. An index into `classes`.
+std::optional<int> world_stock_ship_class(std::span<const VehicleClass> classes, int side, std::string_view role);
 
 // Summoning (proposals): after a summoned ship is destroyed, the wait
 // before its owner's next; how long one may stand empty away from the pads.

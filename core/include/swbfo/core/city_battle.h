@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -178,6 +179,15 @@ inline constexpr double city_staging_post_reach = 150;
 inline constexpr double city_staging_post_clear = 30;
 // Meters past a city battle's area a bot's flyer may go (Part 5, proposal).
 inline constexpr double city_flight_margin = 800;
+// Bot pilots (Part 5, proposals, Orbital Assault's share): a quarter of a
+// side's bots fly while fewer than a quarter of its fighters are up, from a
+// starport pad this far past the battle's area at most.
+inline constexpr double city_air_share = 0.25;
+inline constexpr double city_pad_reach = 600;
+// Whether a world pad at `pad` serves a city battle's pilots.
+inline bool city_pad_in_reach(const CityBattleState& battle, Vec3 pad) {
+    return std::hypot(pad.x - battle.center.x, pad.z - battle.center.z) <= battle.area_radius + city_pad_reach;
+}
 // The surfaces a reachability check's route may look at
 // (NavGrid::find_path's `most`): a failed one otherwise searched all of a
 // town's grid, and planning a hilly town took minutes. A route not found in

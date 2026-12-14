@@ -335,7 +335,15 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
         notify(client.entity, "Ships are summoned on a starport's landing pads");
         return;
     }
-    if (client.life != Life::alive || client.state.vehicle >= 0 || client.bot) return;
+    // A bot flies only in a city battle (Part 5): its side's flat ship of a
+    // role, from a pad near the battle.
+    const bool stock = which >= summon_stock_base && which < summon_stock_base + int64_t(ship_roles.size());
+    const bool bot = client.bot || client.bot_ticketed;
+    const bool city_pilot = bot && stock && city_battle_ && city_battle_->state().phase == CityPhase::live &&
+                            client.battle_side >= 0 && city_battle_->fighting(client.battle_side);
+    if (client.life != Life::alive || client.state.vehicle >= 0 || (bot && !city_pilot) || (stock && !bot)) {
+        return;
+    }
     const double now = perk_clock();
     if (now < client.summon_ready_at) {
         notify(client.entity, std::format("Your next ship is ready in {:.0f} s", std::ceil(client.summon_ready_at - now)));
@@ -347,20 +355,33 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
         return;
     }
     const ShipPad& at = world_hangar_.pads[*pad];
-    const std::vector<ShipSpec> ships = build_player_ships(client.entity);
-    const auto spec = std::find_if(ships.begin(), ships.end(), [&](const ShipSpec& s) { return s.slot == int(which); });
-    if (spec == ships.end()) {
-        notify(client.entity, "No ship in that ship loadout");
-        return;
-    }
+    if (city_pilot && !city_pad_in_reach(city_battle_->state(), at.position)) return;
     int cls = -1;
-    for (size_t i = 0; i < config_.world_vehicles.size(); ++i) {
-        const VehicleClass& c = config_.world_vehicles[i];
-        if (c.kind == VehicleKind::flyer && c.name == spec->vehicle) cls = int(i);
-    }
-    if (cls < 0) {
-        notify(client.entity, std::format("{} can't fly here", spec->name));
-        return;
+    std::string name;
+    ShipMods mods;
+    if (city_pilot) {
+        const auto found = world_stock_ship_class(config_.world_vehicles, client.battle_side,
+                                                  ship_roles[size_t(which - summon_stock_base)]);
+        if (!found) return;
+        cls = *found;
+        name = config_.world_vehicles[size_t(cls)].label;
+    } else {
+        const std::vector<ShipSpec> ships = build_player_ships(client.entity);
+        const auto spec = std::find_if(ships.begin(), ships.end(), [&](const ShipSpec& s) { return s.slot == int(which); });
+        if (spec == ships.end()) {
+            notify(client.entity, "No ship in that ship loadout");
+            return;
+        }
+        for (size_t i = 0; i < config_.world_vehicles.size(); ++i) {
+            const VehicleClass& c = config_.world_vehicles[i];
+            if (c.kind == VehicleKind::flyer && c.name == spec->vehicle) cls = int(i);
+        }
+        if (cls < 0) {
+            notify(client.entity, std::format("{} can't fly here", spec->name));
+            return;
+        }
+        name = spec->name;
+        mods = spec->mods;
     }
     {
         const auto classes = vehicle_classes();
@@ -383,14 +404,15 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
             }
         }
     }
-    cls = derive_class(cls, spec->mods);
+    if (!city_pilot) cls = derive_class(cls, mods);
     const auto classes = vehicle_classes();
     const VehicleClass& vehicle = classes[size_t(cls)];
 
     Vehicle v;
     v.id = next_entity_++;
     v.cls = cls;
-    v.team = client.team;
+    v.team = city_pilot ? client.battle_side : client.team;  // (a city battle's flies for its side)
+    v.city_ship = city_pilot;
     v.owner = client.entity;
     v.pad = int(*pad);
     v.health = vehicle.max_health;
@@ -418,7 +440,7 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
     client.switching_to = -1;
     client.summoned_ship = v.id;
     vehicles_.push_back(v);
-    notify(client.entity, std::format("{} summoned", spec->name));
+    notify(client.entity, std::format("{} summoned", name));
 }
 
 // Once a second of a live space battle: each side's pilots (at a flyer's

@@ -4492,6 +4492,7 @@ void GameServer::respawn(Client& client) {
         client.state.position = spawn_point(client.entity - 1);
     }
     client.state.yaw = yaw;
+    client.wants_spawn.reset();  // (a city battle's bot pilot's, used)
     reset_loadout(client.state, loadout_of(client), client.stats);
     client.history.clear();
     ++client.spawn_count;

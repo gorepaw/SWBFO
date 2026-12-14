@@ -111,9 +111,10 @@ std::string Hub::start_city_battle(const std::string& wanted) {
     const double turn = std::uniform_real_distribution<double>(0, 2 * std::numbers::pi)(random_);
     // The battle area's ground, where its posts must be reached (and, C4,
     // where its bots will find their way): a grid of its own, built lazily.
+    // Out to the starport pads its pilots walk to (Part 5), and a margin.
     Battlefield ground;
     ground.name = town.name + " battle";
-    const double reach = area + 60;
+    const double reach = area + city_pad_reach + 60;
     ground.min_x = center.x - reach, ground.max_x = center.x + reach;
     ground.min_z = center.z - reach, ground.max_z = center.z + reach;
     auto grid = std::make_shared<NavGrid>(world_, ground);

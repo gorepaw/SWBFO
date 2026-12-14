@@ -392,6 +392,55 @@ void Bot::go_to_recruiter(GameClient& client, double now) {
     client.set_input(controls);
 }
 
+void Bot::choose_city_pilot(GameClient& client, bool dead) {
+    city_pilot_chosen_ = true;
+    pilot_ = false;
+    pad_ = -1;
+    ship_role_ = -1;  // (a role rolled again for its ship)
+    const auto& city = client.city_battle();
+    const int side = client.self().pvp_side;
+    const HangarPlan* plan = client.hangar_plan();
+    if (!city || plan == nullptr || side < 0 || side >= city_battle_sides) return;
+    // The air share: fewer than it of its side up (a pilot who lives keeps
+    // flying, and a side drained into the air: Orbital Assault's O5 campaign).
+    const auto classes = client.vehicle_classes();
+    int fighters = 1, flying = 0;  // (itself, on foot)
+    for (const GameClient::Remote& other : client.remotes()) {
+        if (other.pvp_side != side || other.actor_kind != 0) continue;
+        ++fighters;
+        flying += other.alive() && other.state.vehicle >= 0 && size_t(other.state.vehicle) < classes.size() &&
+                  classes[size_t(other.state.vehicle)].kind == VehicleKind::flyer;
+    }
+    if (!(random() < city_air_share && flying < city_air_share * fighters)) return;
+    // A pad near the battle (the one nearest it); none, it fights on foot.
+    const ShipPad* pad = nullptr;
+    double nearest = std::numeric_limits<double>::max();
+    for (const ShipPad& p : plan->pads) {
+        if (!city_pad_in_reach(*city, p.position)) continue;
+        const double d = horizontal_distance(p.position, city->center);
+        if (d < nearest) {
+            nearest = d;
+            pad = &p;
+        }
+    }
+    if (pad == nullptr) return;
+    pilot_ = true;
+    if (!dead) return;
+    // Back at the post its side holds nearest that pad, or its staging point
+    // (a post past the posts) if that's nearer.
+    int post = 255;
+    double best = horizontal_distance(city->staging[size_t(side)], pad->position);
+    for (size_t i = 0; i < city->posts.size() && i < 255; ++i) {
+        if (city->posts[i].owner != side) continue;
+        const double d = horizontal_distance(city->posts[i].position, pad->position);
+        if (d < best) {
+            best = d;
+            post = int(i);
+        }
+    }
+    client.request_spawn(0, post);
+}
+
 Vec3 Bot::city_objective(const GameClient& client, double now) {
     const CityBattleState& city = *client.city_battle();
     const int side = client.self().pvp_side;
@@ -1203,6 +1252,16 @@ void Bot::update(GameClient& client, const World& world, double now) {
         if (in_match && self.life == Life::waiting && !requested_ && match->phase != Phase::ended) {
             choose_spawn(client);
         }
+        // A city battle's: its next life's part picked now (a pilot asks to
+        // come back by its pad: docs/CITY_BATTLES.md, Part 5).
+        if (!in_match && !requested_) {
+            city_pilot_chosen_ = false;
+            pilot_ = false;
+            if (const auto& city = client.city_battle(); city && city->phase == CityPhase::live && self.pvp_side >= 0) {
+                choose_city_pilot(client, true);
+                requested_ = true;
+            }
+        }
         objective_ = -1;
         powerup_ = -1;
         board_system_ = -1;
@@ -1236,6 +1295,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         return;
     }
 
+    if (in_city && !city_pilot_chosen_) choose_city_pilot(client, false);  // (its first life)
     if ((in_match || in_city) && client.predicted().vehicle >= 0) {
         ride(client, world, now);  // (a city battle's vehicles too: docs/CITY_BATTLES.md, Part 4)
         return;
@@ -1435,6 +1495,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
     // fights on foot. Boarding the enemy's, it's after its systems.)
     const bool space = in_match && (client.config().battlefield->is_space() || aboard_ship == int(self.team));
     const bool pad_pilot = in_match && pilot_ && aboard_ship < 0 && orbital(*client.config().battlefield);
+    const bool city_pilot = in_city && pilot_;  // docs/CITY_BATTLES.md, Part 5: to its pad
     if (in_match && aboard_ship >= 0 && !space) {
         vehicle_ = 0;
     } else if (((in_match && (target == nullptr || space || pad_pilot) && !chasing_flag_) ||
@@ -1442,15 +1503,17 @@ void Bot::update(GameClient& client, const World& world, double now) {
                powerup_ < 0 && pickup_ == 0) {
         // (A city battle's: one close by even in a fight, its towns being
         // full of enemies; out of one, any within a match's reach.)
-        if (in_city) {
+        if (city_pilot) {
+            vehicle_ = 0;  // (a ship, not a post's vehicle)
+        } else if (in_city) {
             choose_city_vehicle(client, now, target != nullptr ? city_vehicle_reach_fighting : 40);
         } else if (!pad_pilot) {
             choose_vehicle(client, now);
         }
-        if ((space || pad_pilot) && vehicle_ == 0) {
+        if ((space || pad_pilot || city_pilot) && vehicle_ == 0) {
             if (const auto pad = seek_pad(client, now)) {
                 destination = *pad;
-            } else if (pad_pilot) {
+            } else if (pad_pilot || city_pilot) {
                 pilot_ = false;
             }
         }
@@ -1611,7 +1674,8 @@ void Bot::update(GameClient& client, const World& world, double now) {
             controls.fire = false;
             controls.pitch = grenade_pitch_;
         }
-        if ((carrying_flag_ || (escorting_ && to_go > 6)) && move.length() > 0) {
+        // (So a city battle's pilot for its pad: docs/CITY_BATTLES.md, Part 5.)
+        if ((carrying_flag_ || ((escorting_ || city_pilot) && to_go > 6)) && move.length() > 0) {
             // A flag carrier runs for home: full pace, no sidestep. Someone
             // ahead (within 60 degrees of its way) it shoots on the run;
             // anyone else it turns its back on and sprints (sprinting is
@@ -1868,19 +1932,24 @@ void Bot::choose_city_vehicle(const GameClient& client, double now, double reach
 
 std::optional<Vec3> Bot::seek_pad(GameClient& client, double now) {
     const HangarPlan* plan = client.hangar_plan();
-    const int team = client.self().team;
-    if (plan == nullptr || team < 0 || team > 1) return std::nullopt;
+    // (A city battle's: its PvP side's, from the world's pads near it.)
+    const bool city = !client.config().battlefield && client.city_battle().has_value();
+    const int team = city ? client.self().pvp_side : client.self().team;
+    if (plan == nullptr || team < 0 || team > (city ? city_battle_sides - 1 : 1)) return std::nullopt;
     if (ship_role_ < 0) ship_role_ = int(std::find(ship_roles.begin(), ship_roles.end(), bot_ship_role(random())) -
                                          ship_roles.begin());
     const MoveState& me = client.predicted();
     const auto classes = client.vehicle_classes();
     // Its role's ship must fit (a transport needs the side's large pad).
-    const auto stock = stock_ship_class(*client.config().battlefield, team, ship_roles[size_t(ship_role_)]);
+    const auto stock = city ? world_stock_ship_class(classes, team, ship_roles[size_t(ship_role_)])
+                            : stock_ship_class(*client.config().battlefield, team, ship_roles[size_t(ship_role_)]);
     if (!stock) return std::nullopt;
     const VehicleClass& mine = classes[size_t(*stock)];
     const auto taken = [&](const ShipPad& pad) {
+        if (city && !city_pad_in_reach(*client.city_battle(), pad.position)) return true;
         // Another side's (a ground pad, Orbital Assault's: its post's holder's).
-        const int owner = pad.post < 0 ? pad.team
+        const int owner = city ? team
+                          : pad.post < 0 ? pad.team
                           : client.match() && size_t(pad.post) < client.match()->posts.size()
                               ? int(client.match()->posts[size_t(pad.post)].owner)
                               : -1;
@@ -1895,10 +1964,11 @@ std::optional<Vec3> Bot::seek_pad(GameClient& client, double now) {
     if (pad_ < 0) {
         // The nearest free one on its deck (pilots spawn decks away on some
         // ships: within reach of the walk to the hangar, as choose_vehicle's).
-        double best = 250;
+        // (A city battle's: any near the battle, on the planet's ground.)
+        double best = city ? std::numeric_limits<double>::max() : 250;
         for (size_t i = 0; i < plan->pads.size(); ++i) {
             const ShipPad& pad = plan->pads[i];
-            if (std::abs(pad.position.y - me.position.y) > 40 || taken(pad)) continue;
+            if ((!city && std::abs(pad.position.y - me.position.y) > 40) || taken(pad)) continue;
             const double d = horizontal_distance(pad.position, me.position);
             if (d < best) {
                 best = d;
