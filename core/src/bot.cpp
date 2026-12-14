@@ -92,6 +92,31 @@ Vec3 battle_middle(const Battlefield& field) {
     return n > 0 ? sum * (1.0 / n) : field.center();
 }
 
+// Orbital Assault: seconds a pilot waits in its own hangar for a ship before it
+// goes back to spawn on the ground (proposal; a walk to a pad takes 10-20 s).
+constexpr double hangar_patience = 45;
+
+// Orbital Assault: a post on the ground `team` holds and may spawn at, the
+// one nearest a post it doesn't hold (choose_spawn's), or -1.
+int ground_post(const Battlefield& field, const MatchState& match, int team) {
+    int best = -1;
+    double best_distance = std::numeric_limits<double>::max();
+    for (size_t i = 0; i < match.posts.size() && i < field.posts.size(); ++i) {
+        if (match.posts[i].owner != team || field.posts[i].aboard) continue;
+        double distance = std::numeric_limits<double>::max() / 2;
+        for (size_t j = 0; j < match.posts.size() && j < field.posts.size(); ++j) {
+            if (match.posts[j].owner != team && !field.posts[j].aboard) {
+                distance = std::min(distance, horizontal_distance(field.posts[i].position, field.posts[j].position));
+            }
+        }
+        if (distance < best_distance) {
+            best_distance = distance;
+            best = int(i);
+        }
+    }
+    return best;
+}
+
 // Orbital Assault: the way out of a capital ship's hangar, flat: toward the
 // battle (each ship is turned so its hangar opens that way; modes_test flies
 // that way out of each).
@@ -429,7 +454,19 @@ void Bot::choose_spawn(GameClient& client) {
     const bool in_orbit = orbital(field);
     pilot_ = false;
     if (in_orbit) {
-        pilot_ = random() < orbital_air_share;
+        // ... and only while fewer than that share of its side fly: a pilot
+        // who lives keeps flying, so a side whose pilots won the dogfights
+        // drained into the air (the O5 campaign: 13 to 20 of 32 flying, 9 or
+        // 10 left for the posts, and it lost every battle).
+        const auto classes = client.vehicle_classes();
+        int side = 1, flying = 0;  // (itself: on foot, waiting)
+        for (const GameClient::Remote& other : client.remotes()) {
+            if (other.team != team || other.actor_kind != 0) continue;
+            ++side;
+            flying += other.alive() && other.state.vehicle >= 0 && size_t(other.state.vehicle) < classes.size() &&
+                      classes[size_t(other.state.vehicle)].kind == VehicleKind::flyer;
+        }
+        pilot_ = random() < orbital_air_share && flying < orbital_air_share * side;
         const double pick = random();
         mission_ = pick < orbital_boarders ? 1 : pick < orbital_boarders + orbital_strikers ? 2 : 0;
         if (pilot_) {
@@ -1147,7 +1184,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         target_ = 0;
         drop_route();
         vehicle_ = 0;
-        stuck_since_ = undriven_since_ = -1;
+        stuck_since_ = undriven_since_ = hangar_since_ = -1;
         client.set_input(controls);
         return;
     }
@@ -1247,7 +1284,26 @@ void Bot::update(GameClient& client, const World& world, double now) {
                 pickup_ = 0;
                 pilot_ = true;
                 destination = capital_ship(f, self.team)->at;
+                // No ship by now (every pad taken, or none its ship fits):
+                // back to spawn, at a post on the ground (GameClient::redeploy).
+                // Waiting there for good it never died, so never spawned
+                // again, and its side drained into its hangar (the O5
+                // campaign, its hangars misplaced by a simulator bug; every
+                // pad taken would do the same).
+                if (hangar_since_ < 0) hangar_since_ = now;
+                if (now - hangar_since_ > hangar_patience) {
+                    hangar_since_ = now;  // (none held on the ground: a while longer)
+                    if (const int post = ground_post(f, *match, self.team); post >= 0) {
+                        client.redeploy(self.loadout, post);
+                        pilot_ = false;
+                        pad_ = -1;
+                        objective_ = -1;
+                        vehicle_ = 0;
+                        drop_route();
+                    }
+                }
             }
+            if (aboard_ship != self.team) hangar_since_ = -1;
         }
     }
 

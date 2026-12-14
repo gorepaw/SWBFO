@@ -429,6 +429,12 @@ void GameClient::request_spawn(int loadout, int post) {
     last_spawn_request_ = -1e9;  // send at once
 }
 
+void GameClient::redeploy(int loadout, int post) {
+    if (status_ != Status::connected || self_.life != Life::alive) return;
+    link_.send(config_.server, net::encode(net::SpawnRequest{uint8_t(std::clamp(loadout, 0, 255)),
+                                                             uint8_t(std::clamp(post, 0, 255))}));
+}
+
 std::span<const VehicleClass> GameClient::vehicle_classes() const {
     if (!match_classes_.empty()) return match_classes_;  // with its ships' derived ones
     if (!config_.battlefield) {

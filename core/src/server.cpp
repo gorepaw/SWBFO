@@ -1061,6 +1061,27 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             client->queue.pop_front();
         }
     } else if (const auto* request = std::get_if<net::SpawnRequest>(&message)) {
+        // Alive, a bot on foot in its own capital ship's hangar (Orbital
+        // Assault: a pilot no pad came free for, GameClient::redeploy) goes
+        // back to spawn, at no ticket's cost: waiting there for good, it
+        // never died, so never spawned again, and its side drained into its
+        // hangar (Bot::update). Anyone else alive, it's ignored.
+        if (client->life == Life::alive) {
+            if (!(client->bot || client->bot_ticketed) || !conquest_ || client->state.vehicle >= 0 ||
+                client->team < 0 || client->team > 1) {
+                return;
+            }
+            const Battlefield& field = conquest_->battlefield();
+            const bool home = std::any_of(field.capital_ships.begin(), field.capital_ships.end(), [&](const CapitalShip& s) {
+                return s.team == client->team && s.contains(client->state.position);
+            });
+            if (field.mode != GameMode::orbital_assault || !home || request->post >= field.posts.size() ||
+                field.posts[request->post].aboard) {
+                return;
+            }
+            return_to_waiting(*client);
+            ++space_tally_[size_t(client->team)].out.pilots_redeployed;
+        }
         client->wants_spawn = *request;
     } else if (const auto* queue = std::get_if<net::QueueRequest>(&message)) {
         // Joining a queue takes standing at a War Terminal (the mode asked

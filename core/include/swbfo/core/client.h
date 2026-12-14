@@ -163,6 +163,10 @@ public:
     // post, until the character spawns. Spawning again after dying needs a
     // new request.
     void request_spawn(int loadout, int post);
+    // Alive: asks once to spawn again, at `post`, now. The server grants it
+    // only to a bot standing in its own capital ship (Orbital Assault: a
+    // pilot no pad came free for, Bot::update); anyone else, it ignores.
+    void redeploy(int loadout, int post);
     // The match as of the newest snapshot, if there is one.
     const std::optional<MatchState>& match() const { return match_; }
     // The open world's city battle on this planet, if one's on (docs/CITY_BATTLES.md).

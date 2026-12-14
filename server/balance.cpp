@@ -924,17 +924,18 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
         }
         if (shared.orbital_trace && orbital_samples > 0) {
             const double n = orbital_samples;
+            const auto sides = server.space_telemetry();
             for (int team = 0; team < 2; ++team) {
                 const OrbitalTally& t = orbital[size_t(team)];
                 out.orbital_trace += std::format(
                     "{}{}: flying {:.1f} ({:.1f} aboard a ship's box), on foot aboard its ship {:.1f}, aboard the "
                     "enemy's {:.1f}, on the ground {:.1f}, dead {:.1f}; kills from flyers {} ({} of flyers); pilots "
                     "lost {}; unblamed deaths {} ({} aboard); boardings {}; pilots out on the ground {}, in its own "
-                    "ship {}; summoned {} in its hangar, {} on the ground; its systems fell:{}",
+                    "ship {}; summoned {} in its hangar, {} on the ground; gave up on a pad {}; its systems fell:{}",
                     team == 0 ? "" : " | ", field.teams[size_t(team)].name, t.flying / n, t.flying_aboard / n,
                     t.own_ship / n, t.enemy_ship / n, t.ground / n, t.dead / n, t.flyer_kills,
                     t.flyer_kills_of_flyers, t.pilot_deaths, t.unblamed, t.unblamed_aboard, t.boardings, t.left_ground,
-                    t.left_own_ship, t.summoned_hangar, t.summoned_ground, t.fell.empty() ? std::string(" none") : t.fell);
+                    t.left_own_ship, t.summoned_hangar, t.summoned_ground, sides[size_t(team)].pilots_redeployed, t.fell.empty() ? std::string(" none") : t.fell);
             }
         }
         if (shared.space_trace && space_samples > 0) {

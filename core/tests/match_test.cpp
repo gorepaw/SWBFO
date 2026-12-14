@@ -855,6 +855,67 @@ void test_destructibles() {
     bots.disconnect();
 }
 
+// Orbital Assault: a bot on foot in its own capital ship (a pilot no pad
+// came free for) goes back to spawn at a post on the ground when it asks
+// (GameClient::redeploy), at no ticket's cost; a player there may not, nor a
+// bot anywhere else, nor to spawn in a hangar.
+void test_orbital_redeploy() {
+    Battlefield battlefield = three_posts();
+    battlefield.mode = GameMode::orbital_assault;
+    // The West's "ship": a box round its post, standing on the ground (no
+    // deck up in the sky here to stand on).
+    CapitalShip ship;
+    ship.team = 0;
+    ship.box_min = {-12, -5, -12};
+    ship.box_max = {12, 30, 12};
+    ship.at = {-60, 0, 0};
+    battlefield.capital_ships = {ship};
+    battlefield.posts[0].aboard = true;
+    battlefield.posts[0].capturable = false;
+    battlefield.posts[1].owner = 0;  // the Middle: the West's, on the ground
+    Field field(battlefield);
+    field.server->bot_ticket = 77;
+    field.links.push_back(std::make_unique<net::LoopbackLink>(field.hub, net::Endpoint{90, 1}));
+    ClientConfig bot_config{.server = {1, 1}, .name = "bot"};
+    bot_config.battlefield = battlefield;
+    bot_config.ticket = 77;
+    field.clients.push_back(std::make_unique<GameClient>(*field.links.back(), field.world, bot_config));
+    GameClient& bot = *field.clients.back();
+    GameClient& other = field.join("other");
+    GameClient& player = field.join("player");
+    field.run(0.5);
+    CHECK(bot.self().team == 0 && other.self().team == 1 && player.self().team == 0);
+    field.run(1.5);  // (the warmup over: everyone back to spawn)
+    bot.request_spawn(0, 0);
+    player.request_spawn(0, 0);
+    other.request_spawn(0, 2);
+    field.run(3);
+    const auto at = [&](GameClient& c) {
+        const MoveState* s = field.server->state_of(c.entity_id());
+        return s ? s->position : Vec3{1e9, 0, 0};
+    };
+    const auto flat = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.z - b.z); };
+    CHECK(bot.alive() && player.alive() && field.server->match()->state().phase == Phase::live);
+    CHECK(ship.contains(at(bot)) && ship.contains(at(player)));
+    const double tickets = field.server->match()->state().tickets[0];
+    // Not to the hangar again; the player not at all.
+    bot.redeploy(0, 0);
+    player.redeploy(0, 1);
+    field.run(0.5);
+    CHECK(ship.contains(at(bot)) && ship.contains(at(player)));
+    // The bot to the Middle.
+    bot.redeploy(0, 1);
+    field.run(0.5);
+    CHECK(bot.alive() && flat(at(bot), battlefield.posts[1].position) < 15);
+    CHECK(field.server->match()->state().tickets[0] == tickets);
+    CHECK(field.server->space_telemetry()[0].pilots_redeployed == 1);
+    // On the ground now: no more.
+    const Vec3 there = at(bot);
+    bot.redeploy(0, 1);
+    field.run(0.5);
+    CHECK(flat(at(bot), there) < 3 && field.server->space_telemetry()[0].pilots_redeployed == 1);
+}
+
 // Bots in seats at their server (GameServer::bot_seats, both in one
 // process: a hub's battles): each is shown the server's snapshots as built
 // and moved by the controls it holds there, one a tick. They play as bots
@@ -1171,6 +1232,7 @@ int main() {
     test_bots_play_a_match();
     test_bots_guard_a_post();
     test_bots_in_seats();
+    test_orbital_redeploy();
     test_bots_play_ctf(false);
     test_bots_play_ctf(true);
     test_bot_places_mines();

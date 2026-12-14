@@ -43,6 +43,9 @@ struct SpaceSideTelemetry {
     double first_system = -1;         // seconds into the match it destroyed its first (-1: none)
     uint16_t player_deaths_aloft = 0; // its players' (not bots') deaths flying...
     double player_seconds_aloft = 0;  // ...and their seconds flying
+    // Orbital Assault: its bots sent back to spawn from its own capital ship's
+    // hangar, no pad free for them there (GameClient::redeploy). Not stored.
+    uint16_t pilots_redeployed = 0;
 
     friend bool operator==(const SpaceSideTelemetry&, const SpaceSideTelemetry&) = default;
 };
