@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "swbfo/core/bot.h"
+#include "swbfo/core/encounter.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/npc_special.h"
 #include "swbfo/core/quest.h"
@@ -122,6 +123,8 @@ struct WorldSpawns {
     std::vector<LairSpawn> lairs;
     std::vector<BanditArchetype> bandits;
     std::vector<CampSpawn> camps;
+    // Boss fights (docs/DUNGEONS.md, E2): the hub runs them (Encounter).
+    std::vector<EncounterConfig> encounters;
     // What the types' Specials name (game/hubs/npc_specials.ini, the hub's).
     NpcSpecialBook specials;
 };
@@ -341,6 +344,9 @@ private:
     bool creature_special(CreatureMob& mob, const CreatureArchetype& arch, Vec3 pos, const MoveState& target,
                           double dist, double now);
     void bandit_special(BanditMob& mob, double dist, double now);
+    // A marker's or field's circles (docs/DUNGEONS.md, E3): under its target,
+    // or (Each) under every player within its Reach of `from`.
+    void place_circles(uint32_t entity, const NpcSpecial& s, int rank, double raw, uint32_t target, Vec3 from);
     void update_lairs(double now);
     void update_bandits(double now);
     void update_activity(double now);

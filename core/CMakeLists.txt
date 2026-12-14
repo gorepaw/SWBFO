@@ -71,6 +71,7 @@ add_library(swbfo_core STATIC
   src/telemetry.cpp
   src/vehicle.cpp
   src/wildlife.cpp
+  src/encounter.cpp
   src/world.cpp)
 target_include_directories(swbfo_core PUBLIC include)
 # Packed snapshots (net/pack.h) deflate against the last acknowledged one.

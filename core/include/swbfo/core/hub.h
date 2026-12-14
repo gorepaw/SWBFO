@@ -273,6 +273,8 @@ public:
     size_t battle_count() const { return battles_.size(); }
     // Its wildlife and bandits (null: none, or not yet made).
     const WorldPopulation* population() const { return population_.get(); }
+    // Its boss fights (docs/DUNGEONS.md, E2: its spawns' [encounter]s), made with its population.
+    const std::vector<std::unique_ptr<Encounter>>& encounters() const { return encounters_; }
     // The bots' skill in battles from now on, and in those being fought.
     void set_bot_skill(BotSkill skill);
     // The last battle's result, if one has ended.
@@ -445,6 +447,7 @@ private:
     // Each crowd's somewhere on its ground that wander_point searches toward.
     std::vector<std::optional<Vec3>> crowd_streets_;
     std::unique_ptr<WorldPopulation> population_;
+    std::vector<std::unique_ptr<Encounter>> encounters_;
     std::vector<Walker> walkers_;
     size_t standing_ = 0;
     // City battles (docs/CITY_BATTLES.md): every person the hub put out (set

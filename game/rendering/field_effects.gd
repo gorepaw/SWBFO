@@ -47,6 +47,11 @@ const HAZARD_COLORS := {
 	"smoke": Color(0.6, 0.62, 0.65, 0.75),
 	"strike": Color(1.0, 0.2, 0.1, 0.25),
 	"electro": Color(0.4, 0.6, 1.0, 0.3),
+	# Bosses' fields (docs/DUNGEONS.md, E3): flat circles on the ground.
+	"zone_fire": Color(1.0, 0.45, 0.1, 0.35),
+	"zone_storm": Color(0.55, 0.35, 1.0, 0.35),
+	"zone_gas": Color(0.5, 0.2, 0.7, 0.35),
+	"zone_green": Color(0.3, 1.0, 0.35, 0.35),
 }
 
 var _root: Node3D
@@ -339,7 +344,7 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 		if mesh == null:
 			mesh = MeshInstance3D.new()
 			var r := float(h.get("radius", 3.0))
-			if str(h["kind"]) == "strike":
+			if str(h["kind"]) == "strike" or str(h["kind"]).begins_with("zone_"):
 				var disc := CylinderMesh.new()
 				disc.top_radius = r
 				disc.bottom_radius = r
@@ -353,7 +358,8 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 			mesh.material_override = _material(HAZARD_COLORS.get(str(h["kind"]), Color(0.8, 0.8, 0.8, 0.3)))
 			_root.add_child(mesh)
 			_hazards[key] = mesh
-		mesh.global_position = (h["position"] as Vector3) + Vector3(0, 0.1 if str(h["kind"]) == "strike" else 0.6, 0)
+		var flat: bool = str(h["kind"]) == "strike" or str(h["kind"]).begins_with("zone_")
+		mesh.global_position = (h["position"] as Vector3) + Vector3(0, 0.1 if flat else 0.6, 0)
 		if str(h["kind"]) == "strike":
 			mesh.visible = fmod(_time, 0.4) < 0.25
 	for key: String in _hazards.keys():

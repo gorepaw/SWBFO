@@ -13,6 +13,9 @@ std::optional<SpecialDelivery> special_delivery_from_name(std::string_view name)
     if (name == "area") return SpecialDelivery::area;
     if (name == "ranged") return SpecialDelivery::ranged;
     if (name == "shot") return SpecialDelivery::shot;
+    if (name == "marker") return SpecialDelivery::marker;
+    if (name == "field") return SpecialDelivery::field;
+    if (name == "heal") return SpecialDelivery::heal;
     return std::nullopt;
 }
 
@@ -22,6 +25,9 @@ std::string_view special_delivery_name(SpecialDelivery delivery) {
     case SpecialDelivery::area: return "area";
     case SpecialDelivery::ranged: return "ranged";
     case SpecialDelivery::shot: return "shot";
+    case SpecialDelivery::marker: return "marker";
+    case SpecialDelivery::field: return "field";
+    case SpecialDelivery::heal: return "heal";
     }
     return "melee";
 }
@@ -128,6 +134,14 @@ NpcSpecialBook NpcSpecialBook::parse_sections_(const Ini& ini, const std::string
             n.dot_type = n.dot == "bleed" ? DamageType::ballistic : n.dot == "fire" ? DamageType::laser : DamageType::bio;
         }
         n.max_health = std::clamp(s.number("MaxHealth", 1), 0.3, 1.0);
+        // E3's.
+        n.duration = std::clamp(s.number("Duration", n.delivery == SpecialDelivery::field ? 8 : 0), 0.0, 60.0);
+        n.heal = std::clamp(s.number("Heal", 0), 0.0, 1.0);
+        if (const auto each = s.get("Each")) n.each = *each == "yes" || *each == "true" || *each == "1";
+        n.look = s.get("Look").value_or(n.delivery == SpecialDelivery::marker ? "strike"
+                                        : n.delivery == SpecialDelivery::field ? "zone_fire" : "");
+        if ((n.delivery == SpecialDelivery::marker || n.delivery == SpecialDelivery::field) && n.radius <= 0) n.radius = 3;
+        if (n.delivery == SpecialDelivery::heal && n.radius <= 0) n.radius = 20;
         book.specials_.push_back(std::move(n));
     }
     return book;

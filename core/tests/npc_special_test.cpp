@@ -359,6 +359,83 @@ void test_population_uses_specials() {
     CHECK(told && posed && knocked);
 }
 
+// docs/DUNGEONS.md, E3: a boss's circles and heals. A marker bursts after its
+// delay on whoever's in it (not on whoever isn't); a field burns a pulse a
+// second for its Duration, then it's gone; a heal mends the most hurt of its
+// side near it.
+void test_boss_specials() {
+    const NpcSpecialBook book = NpcSpecialBook::parse(R"(
+[npc_special]
+Id = orbitalstrike
+Delivery = marker
+Radius = 4
+Damage = 1
+Windup = 1.5
+Each = yes
+Reach = 40
+
+[npc_special]
+Id = firering
+Delivery = field
+Radius = 3
+Damage = 0.25
+Duration = 3
+Look = zone_fire
+
+[npc_special]
+Id = nightsisterheal
+Delivery = heal
+Heal = 0.3
+Radius = 15
+)", "test");
+    const NpcSpecial* strike = book.find("orbitalstrike");
+    const NpcSpecial* ring = book.find("firering");
+    const NpcSpecial* heal = book.find("nightsisterheal");
+    CHECK(strike && strike->delivery == SpecialDelivery::marker && strike->each && strike->look == "strike");
+    CHECK(ring && ring->delivery == SpecialDelivery::field && ring->duration == 3 && ring->look == "zone_fire");
+    CHECK(heal && heal->delivery == SpecialDelivery::heal && heal->heal == 0.3 && heal->radius == 15);
+    if (!strike || !ring || !heal) return;
+    Arena a;
+    GameServer::NpcCombatSpec spec;
+    spec.actor_kind = 3;
+    spec.max_health = 1000;
+    const uint32_t kimaru = a.server.add_combat_npc("Kimaru", {0, 0, -12}, 0, 1, spec);
+    const uint32_t gorvo = a.server.add_combat_npc("Gorvo", {4, 0, -12}, 0, 1, spec);
+    a.step(0.6);
+    CHECK(a.client.spawned());
+    const uint32_t me = a.me();
+    const Vec3 here = a.server.state_of(me)->position;
+
+    // A marker on me and one well off: only mine hurts, and only once it bursts.
+    const double hp = a.server.health_of(me);
+    a.server.npc_special_marker(kimaru, *strike, 1, 40, here, 1.0);
+    a.server.npc_special_marker(kimaru, *strike, 1, 40, here + Vec3{20, 0, 20}, 1.0);
+    CHECK(a.server.boss_hazard_count() == 2);
+    a.step(0.5);
+    CHECK(a.server.health_of(me) == hp);
+    a.step(0.8);
+    CHECK(a.server.health_of(me) < hp - 20);
+    CHECK(a.server.boss_hazard_count() == 0);
+
+    // A field: a pulse a second while it burns, then gone.
+    const double before = a.server.health_of(me);
+    a.server.npc_special_field(kimaru, *ring, 1, 40, here, 0.0);
+    a.step(0.2);
+    const double one = a.server.health_of(me);
+    CHECK(one < before);
+    a.step(2.2);
+    CHECK(a.server.health_of(me) < one);
+    a.step(1.5);
+    CHECK(a.server.boss_hazard_count() == 0);
+
+    // The heal: Gorvo the most hurt (Kimaru whole).
+    a.server.npc_melee(me, gorvo, 600, DamageType::laser);
+    const double hurt = a.server.npc_info(gorvo)->health;
+    CHECK(hurt < 1000);
+    CHECK(a.server.npc_special_heal(kimaru, *heal, 1) == gorvo);
+    CHECK(a.server.npc_info(gorvo)->health > hurt + 250);
+}
+
 }  // namespace
 
 int main() {
@@ -366,5 +443,6 @@ int main() {
     test_real_data_resolves();
     test_states_on_a_player();
     test_population_uses_specials();
+    test_boss_specials();
     return swbfo::test::finish("npc_special_test");
 }

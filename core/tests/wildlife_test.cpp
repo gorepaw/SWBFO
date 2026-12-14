@@ -721,6 +721,176 @@ void test_ambush() {
     for (const uint32_t e : ambush) CHECK(!server.npc_info(e));
 }
 
+// docs/DUNGEONS.md, E2: an encounter. It waits for its Requires flag, its
+// boss comes, and a player walking into its room starts it: its first wave
+// comes, the boss shielded while they live; at half health another, once
+// the room's clear the last; the boss dead, it's won and sets its flag. A
+// second, its room left empty, starts over: its adds gone, its boss whole.
+void test_encounter() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    const auto creature = [&](const char* id, double health) {
+        CreatureArchetype c;
+        c.id = id;
+        c.name = id;
+        c.template_path = "object/mobile/shared_worrt.iff";
+        c.behavior = CreatureBehavior::passive;  // (they stand still unless hit)
+        c.health = health;
+        c.damage = 1;
+        c.leash_radius = 60;
+        spawns.creatures.push_back(c);
+    };
+    creature("gorvo", 1000);
+    creature("acolyte", 50);
+    EncounterConfig cfg;
+    cfg.name = "Gorvo";
+    cfg.center = {60, 0, 0};
+    cfg.radius = 10;
+    cfg.bosses.push_back({"gorvo", {60, 0, 5}, false, 0});
+    EncounterWave first;
+    first.type = "acolyte";
+    first.count = 2;
+    first.at = {60, 0, -5};
+    EncounterWave half = first;
+    half.when = EncounterWave::When::health;
+    half.value = 50;
+    half.count = 1;
+    EncounterWave last = half;
+    last.when = EncounterWave::When::cleared;
+    cfg.waves = {first, half, last};
+    cfg.shielded = true;
+    cfg.requires_flag = "bridge";
+    cfg.sets = "gorvo_dead";
+    cfg.reset_seconds = 3;
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{"object/mobile/shared_worrt.iff", uint8_t(1)}});
+    pop.spawn_all();
+    Encounter fight(server, pop, world, cfg);
+    EncounterConfig other = cfg;
+    other.name = "Kimaru";
+    other.center = {-60, 0, 0};
+    other.bosses = {{"gorvo", {-60, 0, 5}, false, 0}};
+    other.requires_flag.clear();
+    other.sets.clear();
+    Encounter second(server, pop, world, other);
+    ClientConfig ccfg;
+    ccfg.server = {1, 1};
+    ccfg.name = "Hero";
+    ccfg.loadout = scfg.loadout;
+    GameClient client(cli_link, world, ccfg);
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            client.update(now);
+            server.update(now);
+            pop.update(now);
+            fight.update(now);
+            second.update(now);
+        }
+    };
+    const auto put = [&](Vec3 at) {
+        MoveState s = *server.state_of(client.entity_id());
+        s.position = at;
+        s.velocity = {};
+        server.set_state(client.entity_id(), s);
+    };
+    const auto kill = [&](uint32_t e) { server.npc_melee(client.entity_id(), e, 1e6, DamageType::laser); };
+    run(0.6);
+    CHECK(client.spawned());
+    CHECK(fight.phase() == Encounter::Phase::waiting && fight.bosses().empty());
+    server.set_flag("bridge");
+    run(0.2);
+    CHECK(fight.phase() == Encounter::Phase::ready && fight.bosses().size() == 1);
+    const uint32_t gorvo = fight.bosses().front();
+    put({60, 0, 0});
+    run(0.3);
+    CHECK(fight.phase() == Encounter::Phase::fighting);
+    CHECK(fight.adds_alive().size() == 2);
+    CHECK(server.npc_invulnerable(gorvo));
+    const double whole = server.npc_info(gorvo)->health;
+    server.npc_melee(client.entity_id(), gorvo, 100, DamageType::laser);
+    CHECK(server.npc_info(gorvo)->health == whole);  // shielded
+    for (const uint32_t e : fight.adds_alive()) kill(e);
+    run(0.2);
+    CHECK(!server.npc_invulnerable(gorvo));
+    // Down to under half: the second wave, the shield up again.
+    while (server.npc_info(gorvo)->health > whole * 0.5) {
+        server.npc_melee(client.entity_id(), gorvo, 50, DamageType::laser);
+    }
+    run(0.2);
+    CHECK(fight.adds_alive().size() == 1);
+    CHECK(server.npc_invulnerable(gorvo));
+    for (const uint32_t e : fight.adds_alive()) kill(e);
+    run(0.2);
+    CHECK(fight.adds_alive().size() == 1);  // the room clear: the last wave
+    for (const uint32_t e : fight.adds_alive()) kill(e);
+    run(0.2);
+    CHECK(!server.has_flag("gorvo_dead"));
+    kill(gorvo);
+    run(0.2);
+    CHECK(fight.phase() == Encounter::Phase::won);
+    CHECK(server.has_flag("gorvo_dead"));
+    // The second: started, then left.
+    put({-60, 0, 0});
+    run(0.3);
+    CHECK(second.phase() == Encounter::Phase::fighting && second.adds_alive().size() == 2);
+    const uint32_t kimaru = second.bosses().front();
+    const std::vector<uint32_t> its_adds = second.adds_alive();
+    put({0, 0, 120});
+    run(4.0);
+    CHECK(second.resets() == 1 && second.phase() == Encounter::Phase::ready);
+    CHECK(second.adds_alive().empty());
+    for (const uint32_t e : its_adds) CHECK(!server.npc_info(e));
+    CHECK(!server.npc_info(kimaru) && second.bosses().size() == 1);
+    const auto fresh = server.npc_info(second.bosses().front());
+    CHECK(fresh && fresh->health == fresh->max_health);
+    CHECK(fight.phase() == Encounter::Phase::won);  // (a won one stays won)
+}
+
+// docs/DUNGEONS.md, E2: an [encounter] in a spawns file.
+void test_encounter_parsing() {
+    const auto path = std::filesystem::temp_directory_path() / "swbfo_encounter_test.ini";
+    {
+        std::FILE* f = std::fopen(path.string().c_str(), "w");
+        CHECK(f != nullptr);
+        if (f == nullptr) return;
+        std::fputs("[encounter]\nName = Suin Chalo\nRoom = -4080 -140 12 132.5\n"
+                   "Boss = suin_chalo -4082 -150 132.5 90\n"
+                   "Wave = start fire_elemental 1 -4075 -145 132.5\nWave = 30s water_elemental 2 -4078 -146\n"
+                   "Wave = 50% earth_elemental 1 -4079 -147 132.5\nWave = cleared air_elemental 1 -4079 -147\n"
+                   "Shielded = yes\nRequires = kimaru_dead\nSets = suin_dead\nEvent = axkva_suin\n"
+                   "StartText = The air burns.\nResetSeconds = 45\n",
+                   f);
+        std::fclose(f);
+    }
+    const WorldSpawns spawns = load_world_spawns(path);
+    std::filesystem::remove(path);
+    CHECK(spawns.encounters.size() == 1);
+    if (spawns.encounters.empty()) return;
+    const EncounterConfig& e = spawns.encounters.front();
+    CHECK(e.name == "Suin Chalo" && e.center.x == 4080 && e.center.z == -140 && e.radius == 12);
+    CHECK(e.has_height && e.center.y == 132.5);
+    CHECK(e.bosses.size() == 1 && e.bosses[0].type == "suin_chalo" && e.bosses[0].has_height);
+    CHECK(e.waves.size() == 4);
+    if (e.waves.size() == 4) {
+        CHECK(e.waves[0].when == EncounterWave::When::start && e.waves[0].type == "fire_elemental");
+        CHECK(e.waves[1].when == EncounterWave::When::seconds && e.waves[1].value == 30 && e.waves[1].count == 2);
+        CHECK(!e.waves[1].has_height);
+        CHECK(e.waves[2].when == EncounterWave::When::health && e.waves[2].value == 50);
+        CHECK(e.waves[3].when == EncounterWave::When::cleared);
+    }
+    CHECK(e.shielded && e.requires_flag == "kimaru_dead" && e.sets == "suin_dead" && e.event == "axkva_suin");
+    CHECK(e.start_text == "The air burns." && e.reset_seconds == 45);
+}
+
 } // namespace
 
 // A bandit after a player who flies off (in a ship, over open ground, in
@@ -784,6 +954,8 @@ int main() {
     test_bandit_pvp_disabled_and_cloning();
     test_interest_and_dormancy();
     test_ambush();
+    test_encounter();
+    test_encounter_parsing();
     test_bandit_gives_up_a_far_target();
     return swbfo::test::finish("wildlife_test");
 }

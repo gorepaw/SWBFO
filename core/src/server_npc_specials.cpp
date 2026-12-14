@@ -61,6 +61,7 @@ void GameServer::npc_special_tell(uint32_t npc_entity, const NpcSpecial& special
 }
 
 void GameServer::update_npc_actions(double dt) {
+    update_boss_hazards(dt);
     for (NpcAction& a : npc_actions_) a.remaining -= dt;
     std::erase_if(npc_actions_, [&](const NpcAction& a) {
         const Npc* n = find_npc(a.action.entity);
@@ -70,6 +71,91 @@ void GameServer::update_npc_actions(double dt) {
     if (npc_action_serials_.size() > npcs_.size() + 64) {
         std::erase_if(npc_action_serials_, [&](const auto& kv) { return find_npc(kv.first) == nullptr; });
     }
+}
+
+void GameServer::npc_special_marker(uint32_t attacker, const NpcSpecial& s, int rank, double raw, Vec3 at,
+                                    double delay) {
+    BossHazard h;
+    h.id = next_boss_hazard_++;
+    h.owner = attacker;
+    h.special = std::make_shared<const NpcSpecial>(s);
+    h.rank = rank;
+    h.raw = raw;
+    h.position = at;
+    h.delay = std::max(0.0, delay);
+    boss_hazards_.push_back(std::move(h));
+}
+
+void GameServer::npc_special_field(uint32_t attacker, const NpcSpecial& s, int rank, double raw, Vec3 at,
+                                   double delay) {
+    npc_special_marker(attacker, s, rank, raw, at, delay);
+    BossHazard& h = boss_hazards_.back();
+    h.field = true;
+    h.remaining = std::max(1.0, s.duration);
+}
+
+uint32_t GameServer::npc_special_heal(uint32_t healer, const NpcSpecial& s, int rank) {
+    const Npc* me = find_npc(healer);
+    if (me == nullptr || me->life != Life::alive) return 0;
+    // Its side: NPCs that fight players (creatures, outlaws), not the players' companions.
+    Npc* worst = nullptr;
+    for (Npc& n : npcs_) {
+        if (n.actor_kind < 2 || n.life != Life::alive || n.hidden || n.max_health <= 0) continue;
+        if (std::any_of(companions_.begin(), companions_.end(), [&](const ActiveCompanion& a) { return a.entity == n.entity; })) {
+            continue;
+        }
+        if (flat_distance(n.state.position, me->state.position) > s.radius) continue;
+        if (n.health >= n.max_health) continue;
+        if (worst == nullptr || n.health / n.max_health < worst->health / worst->max_health) worst = &n;
+    }
+    if (worst == nullptr) return 0;
+    const double share = s.heal * (1.0 + s.rank_damage * double(std::max(0, rank - 1)));
+    heal_npc(worst->entity, worst->max_health * share);
+    return worst->entity;
+}
+
+void GameServer::update_boss_hazards(double dt) {
+    for (BossHazard& h : boss_hazards_) {
+        const NpcSpecial& s = *h.special;
+        // (Its caster dead or gone: what it left still goes off.)
+        const auto hit_all = [&] {
+            for (const uint32_t v : special_victims(h.owner, h.position, s.radius)) {
+                const double amount = h.raw * special_damage(s, h.rank);
+                const DamageType type = s.damage_type.value_or(DamageType::explosive);
+                if (Client* c = find(v); c != nullptr && c->life == Life::alive) {
+                    if (amount > 0) damage(*c, amount, type, h.owner);
+                    special_states(*c, s, h.raw, h.owner, h.position);
+                } else if (Npc* n = find_npc(v); n != nullptr && n->life == Life::alive) {
+                    if (amount > 0) damage_npc(*n, amount, type, h.owner);
+                    special_states(*n, s, h.raw, h.owner, h.position);
+                }
+            }
+        };
+        if (h.delay > 0) {
+            h.delay -= dt;
+            if (h.delay > 0) continue;
+            if (!h.field) {
+                hit_all();
+                h.remaining = -1;  // (gone)
+                continue;
+            }
+            h.next_pulse = 0;
+        }
+        if (!h.field) {
+            if (h.remaining >= 0) {
+                hit_all();
+                h.remaining = -1;
+            }
+            continue;
+        }
+        h.remaining -= dt;
+        h.next_pulse -= dt;
+        if (h.next_pulse <= 0 && h.remaining > 0) {
+            h.next_pulse += 1.0;
+            hit_all();
+        }
+    }
+    std::erase_if(boss_hazards_, [](const BossHazard& h) { return h.remaining < 0 || (h.field && h.remaining <= 0 && h.delay <= 0); });
 }
 
 std::vector<uint32_t> GameServer::special_victims(uint32_t attacker, Vec3 at, double radius) const {

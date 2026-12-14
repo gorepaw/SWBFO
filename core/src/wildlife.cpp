@@ -51,6 +51,94 @@ Vec3 parse_xz(std::string_view text, const std::string& what) {
     return {-x, 0, z};  // Galaxies to game coordinates
 }
 
+// A spot: Galaxies x z, then a height (the floor's) if given, then a yaw
+// (Galaxies degrees) if given.
+struct ParsedSpot {
+    Vec3 at;
+    bool has_height = false;
+    double yaw = 0;
+};
+ParsedSpot parse_spot(std::istringstream& in, const std::string& what) {
+    double x = 0, z = 0;
+    if (!(in >> x >> z)) throw std::runtime_error(what + " needs x z");
+    ParsedSpot spot{{-x, 0, z}};
+    double h = 0, yaw = 0;
+    if (in >> h) {
+        spot.at.y = h;
+        spot.has_height = true;
+        if (in >> yaw) spot.yaw = std::numbers::pi - yaw * std::numbers::pi / 180;  // (a hub person's)
+    }
+    return spot;
+}
+
+// docs/DUNGEONS.md, E2: an [encounter].
+//   Room = x z radius [height]
+//   Boss = <type> x z [height [yaw]]                   (each one)
+//   Wave = <when> <type> <count> x z [height]           (each one; when: start,
+//          cleared, <n>s seconds after the start, <n>% a boss's health)
+//   Shielded, Requires, Sets, Event, StartText, WinText, ResetSeconds
+EncounterConfig parse_encounter(const Ini::Section& s, const std::string& where) {
+    EncounterConfig e;
+    e.name = s.get("Name").value_or("Encounter");
+    const std::string what = where + ": [encounter] " + e.name;
+    {
+        std::istringstream in{std::string(s.get("Room").value_or(""))};
+        double x = 0, z = 0, r = 0, h = 0;
+        if (!(in >> x >> z >> r)) throw std::runtime_error(what + ": Room needs x z radius");
+        e.center = {-x, 0, z};
+        e.radius = std::max(2.0, r);
+        if (in >> h) {
+            e.center.y = h;
+            e.has_height = true;
+        }
+    }
+    for (const auto& [k, v] : s.values) {
+        if (same_ci(k, "Boss")) {
+            std::istringstream in{v};
+            EncounterBoss b;
+            if (!(in >> b.type)) throw std::runtime_error(what + ": Boss needs a type");
+            const ParsedSpot spot = parse_spot(in, what + ": Boss " + b.type);
+            b.at = spot.at;
+            b.has_height = spot.has_height;
+            b.yaw = spot.yaw;
+            e.bosses.push_back(std::move(b));
+        } else if (same_ci(k, "Wave")) {
+            std::istringstream in{v};
+            EncounterWave w;
+            std::string when;
+            if (!(in >> when >> w.type >> w.count)) throw std::runtime_error(what + ": Wave needs when, a type and a count");
+            if (same_ci(when, "start")) {
+                w.when = EncounterWave::When::start;
+            } else if (same_ci(when, "cleared")) {
+                w.when = EncounterWave::When::cleared;
+            } else if (when.size() > 1 && (when.back() == 's' || when.back() == '%')) {
+                w.when = when.back() == 's' ? EncounterWave::When::seconds : EncounterWave::When::health;
+                try {
+                    w.value = std::stod(when.substr(0, when.size() - 1));
+                } catch (const std::exception&) {
+                    throw std::runtime_error(what + ": Wave's when \"" + when + "\" isn't start, cleared, <n>s or <n>%");
+                }
+            } else {
+                throw std::runtime_error(what + ": Wave's when \"" + when + "\" isn't start, cleared, <n>s or <n>%");
+            }
+            w.count = std::clamp(w.count, 1, 30);
+            const ParsedSpot spot = parse_spot(in, what + ": Wave " + w.type);
+            w.at = spot.at;
+            w.has_height = spot.has_height;
+            e.waves.push_back(std::move(w));
+        }
+    }
+    if (e.bosses.empty() && e.waves.empty()) throw std::runtime_error(what + " needs a Boss or a Wave");
+    if (const auto sh = s.get("Shielded")) e.shielded = same_ci(*sh, "yes") || same_ci(*sh, "true") || *sh == "1";
+    e.requires_flag = s.get("Requires").value_or("");
+    e.sets = s.get("Sets").value_or("");
+    e.event = s.get("Event").value_or("");
+    e.start_text = s.get("StartText").value_or("");
+    e.win_text = s.get("WinText").value_or("");
+    e.reset_seconds = std::max(1.0, s.number("ResetSeconds", e.reset_seconds));
+    return e;
+}
+
 CreatureBehavior parse_behavior(std::string_view text) {
     if (same_ci(text, "herd")) return CreatureBehavior::herd;
     if (same_ci(text, "territorial")) return CreatureBehavior::territorial;
@@ -206,6 +294,8 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
                 throw std::runtime_error(where + ": [camp] needs at least one Member");
             }
             out.camps.push_back(std::move(c));
+        } else if (s.name == "encounter") {
+            out.encounters.push_back(parse_encounter(s, where));
         }
     }
     return out;
@@ -279,6 +369,12 @@ bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype
         case SpecialDelivery::ranged:
             if (spit) server_.npc_special_spit(mob.entity, mouth, chest, s, rank, raw, *spit);
             break;
+        case SpecialDelivery::marker:
+        case SpecialDelivery::field:
+            break;  // (its circle went down as it began)
+        case SpecialDelivery::heal:
+            server_.npc_special_heal(mob.entity, s, rank);
+            break;
         }
         return true;
     }
@@ -294,6 +390,7 @@ bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype
         mob.attack_pose_until = mob.pending_at + 0.5;
         server_.set_npc_pose(mob.entity, s.clip);
         server_.npc_special_tell(mob.entity, s, mob.target, s.windup);
+        if (index >= 0) place_circles(mob.entity, s, uses[size_t(index)].rank, raw, mob.target, pos);
     };
     // One of its specials, now and then, each on its own cooldown.
     if (now >= mob.next_special && !uses.empty()) {
@@ -309,6 +406,9 @@ bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype
             case SpecialDelivery::ranged:
                 in_reach = spit.has_value() && dist <= (s.reach > 0 ? s.reach : 30.0) && sees();
                 break;
+            case SpecialDelivery::marker:
+            case SpecialDelivery::field: in_reach = dist <= (s.reach > 0 ? s.reach : 30.0); break;
+            case SpecialDelivery::heal: in_reach = true; break;
             }
             if (in_reach) usable.push_back(int(i));
         }
@@ -345,9 +445,42 @@ void WorldPopulation::bandit_special(BanditMob& mob, double dist, double now) {
     const NpcSpecial& s = spawns_.specials.specials()[uses[pick].special];
     mob.special_ready[pick] = now + s.cooldown;
     mob.next_special = now + special_interval * (1.0 + 0.5 * random_unit());
-    // Its next shot carries it; the tell shows while it's armed.
+    // A boss's circles and heals (docs/DUNGEONS.md, E3), as it begins; else
+    // its next shot carries it, the tell showing while it's armed.
+    if (s.delivery == SpecialDelivery::marker || s.delivery == SpecialDelivery::field ||
+        s.delivery == SpecialDelivery::heal) {
+        server_.npc_special_tell(mob.entity, s, mob.target, s.windup);
+        const WeaponDef* w = weapon_in_slot(mob.loadout, primary_slot);
+        const MoveState* me = server_.state_of(mob.entity);
+        if (s.delivery == SpecialDelivery::heal) {
+            server_.npc_special_heal(mob.entity, s, uses[pick].rank);
+        } else if (me != nullptr) {
+            place_circles(mob.entity, s, uses[pick].rank, w ? w->damage : 50.0, mob.target, me->position);
+        }
+        return;
+    }
     server_.arm_npc_special(mob.entity, s, uses[pick].rank);
     server_.npc_special_tell(mob.entity, s, mob.target, std::min(1.0, s.windup));
+}
+
+void WorldPopulation::place_circles(uint32_t entity, const NpcSpecial& s, int rank, double raw, uint32_t target,
+                                    Vec3 from) {
+    if (s.delivery != SpecialDelivery::marker && s.delivery != SpecialDelivery::field) return;
+    std::vector<Vec3> spots;
+    if (s.each) {
+        for (const uint32_t v : server_.special_victims(entity, from, s.reach > 0 ? s.reach : 30.0)) {
+            if (const MoveState* st = server_.state_of(v)) spots.push_back(st->position);
+        }
+    } else if (const MoveState* st = server_.state_of(target)) {
+        spots.push_back(st->position);
+    }
+    for (const Vec3 at : spots) {
+        if (s.delivery == SpecialDelivery::marker) {
+            server_.npc_special_marker(entity, s, rank, raw, at, s.windup);
+        } else {
+            server_.npc_special_field(entity, s, rank, raw, at, s.windup);
+        }
+    }
 }
 
 double WorldPopulation::random_unit() {

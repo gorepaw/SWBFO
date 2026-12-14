@@ -572,6 +572,17 @@ public:
     std::optional<NpcInfo> npc_info(uint32_t entity) const;
     void set_npc_pose(uint32_t entity, uint8_t pose);
     void heal_npc(uint32_t entity, double amount);
+    // docs/DUNGEONS.md, E2 (encounters, the hub's): a boss shielded takes no
+    // harm (its adds alive); the players there are (not bots), alive or not;
+    // the flags consoles set (MapGate::Console::sets; a gate's Requires);
+    // and an encounter's quest event, raised for everyone aboard an instance,
+    // elsewhere for the players in `players`.
+    void set_npc_invulnerable(uint32_t entity, bool on);
+    bool npc_invulnerable(uint32_t entity) const;
+    std::vector<uint32_t> players() const;
+    bool has_flag(std::string_view flag) const { return flags_.contains(flag); }
+    void set_flag(const std::string& flag) { flags_.insert(flag); }
+    void raise_quest_event(const std::string& name, const std::vector<uint32_t>& players);
     void respawn_npc(uint32_t entity, Vec3 position, double yaw);
     void set_npc_hidden(uint32_t entity, bool hidden);
     void npc_melee(uint32_t attacker_entity, uint32_t victim_entity, double raw_damage, DamageType type);
@@ -589,6 +600,16 @@ public:
     // `from` at `at`, hurting and leaving its states on what it meets.
     void npc_special_spit(uint32_t attacker, Vec3 from, Vec3 at, const NpcSpecial& special, int rank, double raw,
                           size_t spit);
+    // docs/DUNGEONS.md, E3, a boss's: a marker's circle at `at`, bursting after
+    // `delay` on all in its radius; a field's, burning from `delay` on for its
+    // Duration, a pulse a second; a heal of the most hurt of its side in its
+    // radius (whom, 0: none).
+    void npc_special_marker(uint32_t attacker, const NpcSpecial& special, int rank, double raw, Vec3 at, double delay);
+    void npc_special_field(uint32_t attacker, const NpcSpecial& special, int rank, double raw, Vec3 at, double delay);
+    uint32_t npc_special_heal(uint32_t healer, const NpcSpecial& special, int rank);
+    size_t boss_hazard_count() const { return boss_hazards_.size(); }
+    // Players (and their companions) within `radius` of `at` an NPC's special may hit.
+    std::vector<uint32_t> special_victims(uint32_t attacker, Vec3 at, double radius) const;
     // A humanoid's: its next shot within the special's Windup carries it
     // (each pellet, or its blow): harder, and its states where it lands.
     void arm_npc_special(uint32_t npc_entity, const NpcSpecial& special, int rank);
@@ -1323,6 +1344,7 @@ private:
         uint32_t last_damaged_tick = 0;
         bool hidden = false;
         bool surrenders = false;  // NpcCombatSpec::surrenders
+        bool invulnerable = false;  // an encounter's shielded boss (set_npc_invulnerable)
         // A humanoid's special riding on its next shot, until then
         // (arm_npc_special).
         std::shared_ptr<const BoltSpecial> armed;
@@ -1821,7 +1843,6 @@ private:
     void special_states(Client& victim, const NpcSpecial& s, double base, uint32_t attacker, Vec3 from);
     void special_states(Npc& victim, const NpcSpecial& s, double base, uint32_t attacker, Vec3 from);
     void bolt_special_hit(const Bolt& bolt, uint32_t victim, Vec3 at);
-    std::vector<uint32_t> special_victims(uint32_t attacker, Vec3 at, double radius) const;
     double intimidated_factor(uint32_t attacker) const;
     void update_dizzy(Client& client);
     void update_npc_actions(double dt);
@@ -2385,6 +2406,22 @@ private:
         double remaining = 0;
     };
     std::vector<NpcAction> npc_actions_;
+    // E3: bosses' circles on the ground (npc_special_marker, _field).
+    struct BossHazard {
+        uint32_t id = 0;
+        uint32_t owner = 0;  // the NPC's
+        std::shared_ptr<const NpcSpecial> special;
+        int rank = 1;
+        double raw = 0;
+        Vec3 position;
+        double delay = 0;      // s until it bursts (a marker) or starts burning (a field)
+        double remaining = 0;  // a field's burning left
+        double next_pulse = 0;
+        bool field = false;
+    };
+    std::vector<BossHazard> boss_hazards_;
+    uint32_t next_boss_hazard_ = 1;
+    void update_boss_hazards(double dt);
     std::map<uint32_t, uint8_t> npc_action_serials_;
     // Until when (perk_clock) an entity is spared another knockdown
     // (rest_knockdown), another special's stagger (rest_stagger), or

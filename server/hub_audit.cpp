@@ -1040,6 +1040,14 @@ int main(int argc, char** argv) {
                         check_spot("lair of " + lair.type_id, at, lair.height.has_value(),
                                    std::min(lair.radius, 15.0), false);
                     }
+                    // Boss fights (docs/DUNGEONS.md, E2): each room, and each boss's spot in reach.
+                    for (const core::EncounterConfig& e : hub.spawns->encounters) {
+                        check_spot("encounter " + e.name, e.center, e.has_height, std::min(e.radius, 15.0), false);
+                        for (const core::EncounterBoss& b : e.bosses) {
+                            check_spot(std::format("encounter {} (boss {})", e.name, b.type), b.at, b.has_height,
+                                       4.0, false);
+                        }
+                    }
                 }
                 // Panels alone out in the country (docs/DUNGEONS.md: a container,
                 // a console, a switch; the Corvette's documents), used as quest

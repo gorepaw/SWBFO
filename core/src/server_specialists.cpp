@@ -279,6 +279,11 @@ net::FieldState GameServer::field_state_for(uint32_t entity) const {
     for (const PendingStrike& s : strikes_) {
         field.hazards.push_back({0, "strike", s.position, float(s.radius), float(s.remaining)});
     }
+    // Bosses' circles (docs/DUNGEONS.md, E3): a marker's till it bursts, a field's while it burns.
+    for (const BossHazard& h : boss_hazards_) {
+        field.hazards.push_back({h.id, h.special->look, h.position, float(h.special->radius),
+                                 float(h.delay > 0 ? h.delay : h.remaining)});
+    }
     return field;
 }
 

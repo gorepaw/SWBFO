@@ -607,6 +607,34 @@ void GameServer::heal_npc(uint32_t entity, double amount) {
     }
 }
 
+void GameServer::set_npc_invulnerable(uint32_t entity, bool on) {
+    if (Npc* npc = find_npc(entity)) npc->invulnerable = on;
+}
+
+bool GameServer::npc_invulnerable(uint32_t entity) const {
+    const Npc* npc = find_npc(entity);
+    return npc != nullptr && npc->invulnerable;
+}
+
+std::vector<uint32_t> GameServer::players() const {
+    std::vector<uint32_t> out;
+    for (const Client& client : clients_) {
+        if (!client.bot) out.push_back(client.entity);
+    }
+    return out;
+}
+
+void GameServer::raise_quest_event(const std::string& name, const std::vector<uint32_t>& players) {
+    // (As a console's: everyone aboard an instance, the instance's id its detail.)
+    const std::string detail = config_.instance ? config_.instance->id : std::string();
+    for (Client& c : clients_) {
+        if (c.bot) continue;
+        if (config_.instance || std::find(players.begin(), players.end(), c.entity) != players.end()) {
+            quest_event(c, name, detail);
+        }
+    }
+}
+
 void GameServer::respawn_npc(uint32_t entity, Vec3 position, double yaw) {
     detach_corpse_loot(entity);
     Npc* npc = find_npc(entity);
@@ -4039,7 +4067,7 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
 }
 
 void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t attacker) {
-    if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || raw <= 0) {
+    if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || raw <= 0 || npc.invulnerable) {
         return;
     }
     raw *= gunnery(attacker) * level_factor(attacker, npc.entity) * award_damage_factor(attacker, nullptr) *

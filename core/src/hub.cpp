@@ -773,8 +773,24 @@ HubConfig load_hub(const std::filesystem::path& path) {
         for (LairSpawn& l : more.lairs) hub.spawns->lairs.push_back(std::move(l));
         for (BanditArchetype& b : more.bandits) hub.spawns->bandits.push_back(std::move(b));
         for (CampSpawn& c : more.camps) hub.spawns->camps.push_back(std::move(c));
+        for (EncounterConfig& e : more.encounters) hub.spawns->encounters.push_back(std::move(e));
     }
     if (hub.spawns) {
+        // An encounter's foes are the spawns' types (one it can't make would be won at once).
+        for (const EncounterConfig& e : hub.spawns->encounters) {
+            const auto known = [&](const std::string& type) {
+                return std::any_of(hub.spawns->creatures.begin(), hub.spawns->creatures.end(),
+                                   [&](const CreatureArchetype& c) { return c.id == type; }) ||
+                       std::any_of(hub.spawns->bandits.begin(), hub.spawns->bandits.end(),
+                                   [&](const BanditArchetype& b) { return b.id == type; });
+            };
+            for (const EncounterBoss& b : e.bosses) {
+                if (!known(b.type)) throw std::runtime_error(std::format("{}: encounter {}: no type {}", path.string(), e.name, b.type));
+            }
+            for (const EncounterWave& w : e.waves) {
+                if (!known(w.type)) throw std::runtime_error(std::format("{}: encounter {}: no type {}", path.string(), e.name, w.type));
+            }
+        }
         // Faction troopers (every planet's): only the faction terminals' squads.
         if (const auto troops = path.parent_path() / "faction_troops.ini"; std::filesystem::exists(troops)) {
             // Brought up to the planet's outlaws' levels (scale_troops_to_planet).
@@ -1374,6 +1390,10 @@ void Hub::add_people() {
         population_ = std::make_unique<WorldPopulation>(server_, world_, streets_.get(), *config_.spawns,
                                                         server_.catalog(), look_map);
         population_->spawn_all();
+        for (const EncounterConfig& e : config_.spawns->encounters) {
+            encounters_.push_back(std::make_unique<Encounter>(server_, *population_, world_, e));
+        }
+        if (!encounters_.empty()) say(std::format("{} encounter(s)", encounters_.size()));
         say(std::format("populated world with {} creature(s) and {} bandit(s)", population_->creature_count(),
                         population_->bandit_count()));
         // Bounty marks: outlaws of the population's, with its gangs' wits.
@@ -2183,6 +2203,7 @@ void Hub::update(double now) {
         walk_people();
         if (population_) {
             population_->update(now);
+            for (const auto& e : encounters_) e->update(now);
         }
     }
     // Player structures placed or taken away: routes over them worked out anew.

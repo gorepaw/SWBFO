@@ -32,6 +32,12 @@ enum class SpecialDelivery : uint8_t {
     area,    // everyone within Radius of the attacker (a creature's area attacks)
     ranged,  // a spit: a slow bolt at whom it's after, hitting what it meets
     shot,    // a humanoid's: its weapon's next shot carries it (its bolt, its blow)
+    // docs/DUNGEONS.md, E3 (a boss's):
+    marker,  // a circle on the ground under whom it's after (Each: under everyone in Reach),
+             // bursting after its Windup on all in its Radius (orbital strikes, red circles)
+    field,   // a circle under whom it's after, burning for Duration: a pulse a second on all
+             // in its Radius (fire rings, Force Storms, gas)
+    heal,    // mends the most hurt of its side within its Radius (itself too), Heal of their health
 };
 std::optional<SpecialDelivery> special_delivery_from_name(std::string_view name);
 std::string_view special_delivery_name(SpecialDelivery delivery);
@@ -78,6 +84,14 @@ struct NpcSpecial {
     double dot_time = 0;
     DamageType dot_type = DamageType::bio;
     double max_health = 1;   // while the dot lasts (a disease's)
+    // E3: a field's lifetime (s); a heal's share of its patient's health; a
+    // marker under everyone in Reach (Each), not only its target; and how
+    // clients draw its circle (FieldHazard::kind: "strike" a flashing disc,
+    // "zone_fire", "zone_storm", "zone_gas"...).
+    double duration = 0;
+    double heal = 0;
+    bool each = false;
+    std::string look;
 };
 
 // What intimidated characters deal (Galaxies: intimidated, its target's
