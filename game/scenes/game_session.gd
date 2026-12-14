@@ -748,6 +748,10 @@ func step_frame(delta: float) -> void:
 # TRAVEL_STREAM_LIMIT s more.
 func _begin_travel_hold(hold: float) -> void:
 	_travel_up = true
+	# Arriving: unzoomed (a zoom step taken before the trip stayed, and read
+	# as the camera stuck zoomed in).
+	_zoom_step = 0
+	_zoom = 1.0
 	_travel_hold = hold
 	_travel_limit = hold + TRAVEL_STREAM_LIMIT
 
@@ -994,7 +998,8 @@ func _input(event: InputEvent) -> void:
 		_pitch = clampf(_pitch, -1.2, 0.6)
 	elif event.is_action_pressed("stow_weapon") and not event.is_echo():
 		_toggle_stowed()
-	elif event.is_action_pressed("zoom") and not event.is_echo() and not _stowed and _scanner_code() == 0:
+	elif event.is_action_pressed("zoom") and not event.is_echo() and not _stowed and _scanner_code() == 0 \
+			and (_hub_ui == null or not _hub_ui.is_any_screen_open()):
 		var steps := _zoom_steps()
 		_zoom_step = 0 if steps.is_empty() else (_zoom_step + 1) % (steps.size() + 1)
 		_zoom_weapon = _weapon
