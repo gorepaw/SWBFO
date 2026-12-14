@@ -1109,6 +1109,7 @@ func aimed_entity() -> int:
 func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 	var out: Array = []
 	var in_world: bool = client.get_match().is_empty()
+	var own_side := int(client.get_player_status().get("pvp_side", -1)) if in_world else -1
 	var from := camera.global_position
 	var forward := -camera.global_basis.z
 	for remote: Dictionary in ClientLists.of(client, &"get_remotes"):
@@ -1129,12 +1130,19 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 						and _ray_body(from, forward, model, drawn["body"]) >= 0.0):
 			continue
 		var friend: bool = not person and team >= 0 and client.is_allied(team, int(remote["team"]))
+		# The open world's players and bots are all of one team: flagged for
+		# PvP, both (a city battle's, docs/CITY_BATTLES.md), the side says.
+		var their_side := int(remote.get("pvp_side", -1))
+		var foe := false
+		if in_world and not person and own_side >= 0 and their_side >= 0:
+			friend = their_side == own_side
+			foe = not friend
 		# A creature's, bandit's or lair's combat level, shown by its name (the open world's).
 		var level := int(remote.get("level", 0)) if in_world and kind in [2, 3, 5] else 0
 		var entry := {"key": "e%d" % int(remote["id"]), "name": str(remote.get("name", "")), "level": level,
 				"at": (remote["position"] as Vector3) + Vector3.UP * (0.7 if kind == 2 else 1.1),
 				"team": int(remote["team"]), "friend": friend,
-				"hostile": kind >= 2 or (not person and not friend), "peaceful": person and kind < 2,
+				"hostile": kind >= 2 or foe or (not person and not friend), "peaceful": person and kind < 2,
 				"health": float(remote.get("health", 0.0)), "max_health": float(remote.get("max_health", 0.0))}
 		if model != null:
 			entry["body_model"] = model

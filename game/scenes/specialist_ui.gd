@@ -506,6 +506,7 @@ func _aim(client: Object, camera: Camera3D, target: String, reach: float, with_g
 	var own := _own(client)
 	var own_team := int(own.get("team", -1))
 	var in_match: bool = not client.get_match().is_empty()
+	var own_side := -1 if in_match else int(client.get_player_status().get("pvp_side", -1))
 	var best_id := 0
 	var best_along := INF
 	var best := {}
@@ -520,7 +521,7 @@ func _aim(client: Object, camera: Camera3D, target: String, reach: float, with_g
 		var fits := false
 		match target:
 			"ally":
-				fits = kind == 0 and (not in_match or team == own_team)
+				fits = kind == 0 and (team == own_team if in_match else not _pvp_foe(own_side, r))
 			"enemy":
 				fits = (in_match and kind == 0 and team != own_team) or (not in_match and (kind == 2 or kind == 3)) \
 						or (not in_match and kind == 0)
@@ -547,6 +548,14 @@ func _aim(client: Object, camera: Camera3D, target: String, reach: float, with_g
 			best_id = int(locked["id"])
 		_ally_lock = best_id
 	return {"entity": best_id, "ground": ground, "remote": best}
+
+
+# The open world: whether remote `r` is one we may fight (both flagged for
+# PvP, for other sides: a city battle's, docs/CITY_BATTLES.md), so no ally
+# (the server refuses to heal or buff them).
+static func _pvp_foe(own_side: int, r: Dictionary) -> bool:
+	var side := int(r.get("pvp_side", -1))
+	return own_side >= 0 and side >= 0 and side != own_side
 
 
 # Whom an ally ability (book entry `a`) would reach, from `aim` (_aim's for

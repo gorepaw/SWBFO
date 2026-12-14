@@ -263,7 +263,9 @@ func _check_dart() -> void:
 class AimClient extends RefCounted:
 	var remotes: Array = []
 	var perks: Array = []
+	var pvp_side := -1
 	func is_spawned() -> bool: return true
+	func get_player_status() -> Dictionary: return {"pvp_side": pvp_side}
 	func get_presented() -> Dictionary: return {"position": Vector3.ZERO, "team": 1, "life": "alive"}
 	func get_match() -> Dictionary: return {}
 	func get_remotes() -> Array: return remotes
@@ -339,6 +341,20 @@ func _check_ally_aim(abilities: Dictionary) -> void:
 	ClientLists.next_step()  # (the remotes are read once a step)
 	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 0)
 	client.perks = ["doc_perk_defibrillator"]
+	ClientLists.next_step()
+	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 7)
+	# A city battle: one flagged for another side is no ally (to one flagged
+	# too); for ours, or with either unflagged, still one.
+	var foe := near.merged({"pvp_side": 2}, true)
+	client.remotes = [foe]
+	client.pvp_side = 1
+	ClientLists.next_step()
+	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 0)
+	client.remotes = [near.merged({"pvp_side": 1}, true)]
+	ClientLists.next_step()
+	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 7)
+	client.remotes = [foe]
+	client.pvp_side = -1
 	ClientLists.next_step()
 	assert(int(ui._aim(client, camera, "ally", ui.ALLY_REACH, false)["entity"]) == 7)
 	ui.queue_free()

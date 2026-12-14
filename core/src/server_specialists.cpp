@@ -933,7 +933,8 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         const bool doctor = a.profession == "doctor";
         // Defibrillator (a Doctor's 65): a heal on an ally fallen in the last 10 s brings them back.
         if (t != nullptr && t != &client && t->life == Life::dead && doctor && in_reach(t->state.position) &&
-            (!conquest_ || allied(t->team, client.team)) && granted(client, "doctor", "defibrillator")) {
+            (conquest_ ? allied(t->team, client.team) : !pvp_allowed(me, t->entity)) &&
+            granted(client, "doctor", "defibrillator")) {
             const uint32_t delay = uint32_t(std::lround(config_.respawn_delay * config_.tick_rate));
             const uint32_t fell = t->respawn_tick > delay ? t->respawn_tick - delay : 0;
             if (tick_ - fell <= uint32_t(10 * config_.tick_rate)) {
@@ -948,7 +949,8 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
             }
         }
         if (t == nullptr || t->life != Life::alive || !in_reach(t->state.position) ||
-            (t != &client && conquest_ && !allied(t->team, client.team))) {
+            // (the open world: not one you may fight, as a city battle's other sides)
+            (t != &client && (conquest_ ? !allied(t->team, client.team) : pvp_allowed(me, t->entity)))) {
             notify(client.entity, "No ally in reach");
             return false;
         }

@@ -1898,7 +1898,8 @@ void test_faction_missions(const SpecialistBook& book, const ProfessionBook& pro
 }
 
 // A Doctor's heals: Field Triage reaching everyone near, Lingering Bacta
-// after, and the Defibrillator bringing back the just-fallen.
+// after, and the Defibrillator bringing back the just-fallen; never one
+// flagged for another side (a city battle's foe).
 void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
     Heightfield ground{101, 2.0, -100, -100, std::vector<float>(101 * 101, 0.0f)};
     World world{ground};
@@ -1909,10 +1910,18 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
                     "doc_perk_heal_dart,doc_perk_lingering_bacta,doc_perk_defibrillator,doc_perk_triage");
     store.create("Left", {6, 0, 0}, 0);
     store.create("Right", {6, 0, 4}, 0);
+    // The medic flagged for the Empire, a foe for the Republic (out of Triage's reach of the others).
+    const CharacterRecord foe_rec = store.create("Foe", {-6, 0, 0}, 0);
+    PvpFlag flag;
+    pvp_request_flag(flag, 1, 0);
+    store.set_extra(medic.id, "pvp_flag", encode_pvp_flag(flag));
+    flag = {};
+    pvp_request_flag(flag, 2, 0);
+    store.set_extra(foe_rec.id, "pvp_flag", encode_pvp_flag(flag));
     net::LoopbackHub links;
     net::Endpoint server_ep{1, 1};
     net::LoopbackLink srv_link{links, server_ep};
-    net::LoopbackLink m_link{links, {2, 1}}, l_link{links, {3, 1}}, r_link{links, {4, 1}};
+    net::LoopbackLink m_link{links, {2, 1}}, l_link{links, {3, 1}}, r_link{links, {4, 1}}, f_link{links, {5, 1}};
     ServerConfig config;
     config.catalog = &catalog;
     config.professions = &professions;
@@ -1923,6 +1932,7 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     GameClient m(m_link, world, ClientConfig{.server = server_ep, .name = "Medic"});
     GameClient l(l_link, world, ClientConfig{.server = server_ep, .name = "Left"});
     GameClient r(r_link, world, ClientConfig{.server = server_ep, .name = "Right"});
+    GameClient f(f_link, world, ClientConfig{.server = server_ep, .name = "Foe"});
     double now = 0;
     const auto run = [&](double seconds) {
         for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
@@ -1930,12 +1940,14 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
             m.update(now);
             l.update(now);
             r.update(now);
+            f.update(now);
         }
     };
     run(1.0);
     CHECK(m.status() == GameClient::Status::connected && l.status() == GameClient::Status::connected &&
-          r.status() == GameClient::Status::connected);
-    const uint32_t el = l.entity_id(), er = r.entity_id();
+          r.status() == GameClient::Status::connected && f.status() == GameClient::Status::connected);
+    const uint32_t el = l.entity_id(), er = r.entity_id(), ef = f.entity_id();
+    CHECK(server.may_hurt(m.entity_id(), ef) && !server.may_hurt(m.entity_id(), el));
     const auto dart = [&](uint32_t at) {
         net::SpecialistRequest q;
         q.action = net::SpecialistRequest::use_ability;
@@ -1967,6 +1979,19 @@ void test_doctor_heals(const SpecialistBook& book, const ProfessionBook& profess
     dart(el);
     run(0.5);
     CHECK(server.alive(el) && server.health_of(el) > 100);
+    run(7.0);
+    // The foe: hurt, then fallen, neither healed nor brought back.
+    server.npc_melee(0, ef, 200, DamageType::ballistic);
+    run(0.5);
+    const double hurt_f = server.health_of(ef);
+    dart(ef);
+    run(0.5);
+    CHECK(hurt_f < 350 && server.health_of(ef) < hurt_f + 40);  // (a dart heals 80 and more)
+    server.npc_melee(0, ef, 5000, DamageType::ballistic);
+    run(0.5);
+    dart(ef);
+    run(0.5);
+    CHECK(!server.alive(ef));
 }
 
 // Marked for Death (a Bounty Hunter's 25B, which was the Wrist Rocket): a
