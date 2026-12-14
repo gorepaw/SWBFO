@@ -1061,26 +1061,36 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
             client->queue.pop_front();
         }
     } else if (const auto* request = std::get_if<net::SpawnRequest>(&message)) {
-        // Alive, a bot on foot in its own capital ship's hangar (Orbital
-        // Assault: a pilot no pad came free for, GameClient::redeploy) goes
-        // back to spawn, at no ticket's cost: waiting there for good, it
-        // never died, so never spawned again, and its side drained into its
-        // hangar (Bot::update). Anyone else alive, it's ignored.
+        // Alive, a bot on foot aboard a capital ship (Orbital Assault,
+        // GameClient::redeploy) goes back to spawn at a post on the ground.
+        // From its own ship's hangar (a pilot no pad came free for) at no
+        // ticket's cost: waiting there for good, it never died, so never
+        // spawned again, and its side drained into its hangar. From the
+        // enemy's (a boarder done there) as a death, its ticket spent, as a
+        // player would leave: boarders that stayed drained their side into
+        // the enemy's ship (Bot::update). Anyone else alive, it's ignored.
         if (client->life == Life::alive) {
             if (!(client->bot || client->bot_ticketed) || !conquest_ || client->state.vehicle >= 0 ||
                 client->team < 0 || client->team > 1) {
                 return;
             }
             const Battlefield& field = conquest_->battlefield();
-            const bool home = std::any_of(field.capital_ships.begin(), field.capital_ships.end(), [&](const CapitalShip& s) {
-                return s.team == client->team && s.contains(client->state.position);
-            });
-            if (field.mode != GameMode::orbital_assault || !home || request->post >= field.posts.size() ||
+            int ship = -1;
+            for (const CapitalShip& s : field.capital_ships) {
+                if (s.contains(client->state.position)) ship = s.team;
+            }
+            if (field.mode != GameMode::orbital_assault || ship < 0 || request->post >= field.posts.size() ||
                 field.posts[request->post].aboard) {
                 return;
             }
-            return_to_waiting(*client);
-            ++space_tally_[size_t(client->team)].out.pilots_redeployed;
+            if (ship == client->team) {
+                return_to_waiting(*client);
+                ++space_tally_[size_t(client->team)].out.pilots_redeployed;
+            } else {
+                kill(*client, 0);
+                ++space_tally_[size_t(client->team)].out.boarders_redeployed;
+                return;  // (its next spawn asked for as after any death)
+            }
         }
         client->wants_spawn = *request;
     } else if (const auto* queue = std::get_if<net::QueueRequest>(&message)) {

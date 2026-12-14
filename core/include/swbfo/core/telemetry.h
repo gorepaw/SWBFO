@@ -46,6 +46,8 @@ struct SpaceSideTelemetry {
     // Orbital Assault: its bots sent back to spawn from its own capital ship's
     // hangar, no pad free for them there (GameClient::redeploy). Not stored.
     uint16_t pilots_redeployed = 0;
+    // ... and from the enemy's, a boarder done there, as a death. Not stored.
+    uint16_t boarders_redeployed = 0;
 
     friend bool operator==(const SpaceSideTelemetry&, const SpaceSideTelemetry&) = default;
 };

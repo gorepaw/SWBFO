@@ -58,6 +58,15 @@ double wrap_angle(double a) {
 // from outside once its shields are down, or the battle below.
 constexpr double orbital_air_share = 0.25;
 constexpr double orbital_boarders = 0.4, orbital_strikers = 0.3;  // of pilots; the rest fight below
+// ... boarding only while fewer than this share of its side are on foot aboard
+// the enemy's ship (proposal). Boarders lived long there and none came back, so
+// a side drained into the enemy's ship: in O5's second campaign the losing side
+// had 6 to 11 of 32 aboard it and 15 or 16 left for the posts.
+constexpr double orbital_boarders_aboard = 0.125;
+// Seconds a boarder stays aboard the enemy's ship before it goes back to spawn
+// on the ground (at a ticket's cost, as a death), and with nothing left there to
+// fire on (proposal).
+constexpr double boarder_patience = 120, boarder_idle_patience = 10;
 
 // Orbital Assault: whether the battlefield has capital ships over the ground.
 bool orbital(const Battlefield& field) {
@@ -78,6 +87,19 @@ int ship_at(const Battlefield& field, Vec3 point) {
         if (ship.contains(point)) return ship.team;
     }
     return -1;
+}
+
+// Orbital Assault: whether `team` has as many on foot aboard the enemy's
+// capital ship as may board (orbital_boarders_aboard of its side; the asking
+// bot counted in its side, not aboard).
+bool boarders_full(const GameClient& client, const Battlefield& field, int team) {
+    int side = 1, aboard = 0;
+    for (const GameClient::Remote& other : client.remotes()) {
+        if (other.team != team || other.actor_kind != 0) continue;
+        ++side;
+        aboard += other.alive() && other.state.vehicle < 0 && ship_at(field, other.state.position) == 1 - team;
+    }
+    return aboard >= orbital_boarders_aboard * side;
 }
 
 // Orbital Assault: the battle's middle, the ground posts' (the hangars aren't).
@@ -469,6 +491,11 @@ void Bot::choose_spawn(GameClient& client) {
         pilot_ = random() < orbital_air_share && flying < orbital_air_share * side;
         const double pick = random();
         mission_ = pick < orbital_boarders ? 1 : pick < orbital_boarders + orbital_strikers ? 2 : 0;
+        if (mission_ == 1 && boarders_full(client, field, team)) {
+            // (Enough aboard: at its systems from outside, or the battle below,
+            // as the rest of the pilots split.)
+            mission_ = random() < orbital_strikers / (1 - orbital_boarders) ? 2 : 0;
+        }
         if (pilot_) {
             std::vector<int> posts;
             for (size_t i = 0; i < match.posts.size() && i < field.posts.size(); ++i) {
@@ -1184,7 +1211,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         target_ = 0;
         drop_route();
         vehicle_ = 0;
-        stuck_since_ = undriven_since_ = hangar_since_ = -1;
+        stuck_since_ = undriven_since_ = hangar_since_ = boarded_since_ = board_idle_since_ = -1;
         client.set_input(controls);
         return;
     }
@@ -1279,6 +1306,29 @@ void Bot::update(GameClient& client, const World& world, double now) {
                                            : capital_ship(f, aboard_ship)->at;
                 }
                 destination = board_spot_;
+                // Done there (nothing left to fire on), or there long enough:
+                // back to spawn, at a post on the ground, as a death (its
+                // ticket spent; GameClient::redeploy). Boarders that stayed
+                // drained their side into the enemy's ship (O5's second campaign).
+                if (boarded_since_ < 0) boarded_since_ = now;
+                if (sys >= 0) {
+                    board_idle_since_ = -1;
+                } else if (board_idle_since_ < 0) {
+                    board_idle_since_ = now;
+                }
+                if (now - boarded_since_ > boarder_patience ||
+                    (board_idle_since_ >= 0 && now - board_idle_since_ > boarder_idle_patience)) {
+                    boarded_since_ = board_idle_since_ = now;  // (none held on the ground: a while longer)
+                    if (const int ground = ground_post(f, *match, self.team); ground >= 0) {
+                        client.redeploy(self.loadout, ground);
+                        pilot_ = false;
+                        mission_ = 0;
+                        objective_ = -1;
+                        vehicle_ = 0;
+                        board_system_ = -1;
+                        drop_route();
+                    }
+                }
             } else if (aboard_ship == self.team) {
                 powerup_ = -1;
                 pickup_ = 0;
@@ -1304,6 +1354,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
                 }
             }
             if (aboard_ship != self.team) hangar_since_ = -1;
+            if (aboard_ship < 0 || aboard_ship == self.team) boarded_since_ = board_idle_since_ = -1;
         }
     }
 
@@ -2385,7 +2436,8 @@ bool Bot::orbital_flight(GameClient& client, const World& world, double now) {
             outside = &sys;
         }
     }
-    const bool boarding = mission_ == 1 && inside_left;
+    // (Enough of its side aboard by the time it's there: at the systems outside.)
+    const bool boarding = mission_ == 1 && inside_left && !boarders_full(client, field, team);
     const bool striking = !boarding && mission_ != 0 && outside != nullptr;
     if (!boarding && !striking) return false;
 

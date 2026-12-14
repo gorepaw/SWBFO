@@ -164,9 +164,10 @@ public:
     // post, until the character spawns. Spawning again after dying needs a
     // new request.
     void request_spawn(int loadout, int post);
-    // Alive: asks once to spawn again, at `post`, now. The server grants it
-    // only to a bot standing in its own capital ship (Orbital Assault: a
-    // pilot no pad came free for, Bot::update); anyone else, it ignores.
+    // Alive: asks once to spawn again, at `post`. The server grants it only
+    // to a bot on foot aboard a capital ship (Orbital Assault, Bot::update):
+    // in its own, a pilot no pad came free for, at once; in the enemy's, a
+    // boarder done there, as a death. Anyone else, it ignores.
     void redeploy(int loadout, int post);
     // The match as of the newest snapshot, if there is one.
     const std::optional<MatchState>& match() const { return match_; }

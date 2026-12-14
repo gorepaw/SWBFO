@@ -300,6 +300,8 @@ private:
     Vec3 board_spot_;        // ... and where it fires from (its center, if it found nowhere)
     Vec3 launch_dir_;        // out of its own hangar: a way clear of the hull (zero: not chosen)
     double hangar_since_ = -1;  // on foot in its own capital ship's hangar since (no ship yet), or -1
+    double boarded_since_ = -1;     // on foot aboard the enemy's capital ship since, or -1
+    double board_idle_since_ = -1;  // ... with nothing left there to fire on since, or -1
 };
 
 // Bots connected to a server like players, each with its own UDP socket,

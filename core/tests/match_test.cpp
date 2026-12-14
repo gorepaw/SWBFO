@@ -892,7 +892,13 @@ void test_orbital_redeploy() {
     ship.box_min = {-12, -5, -12};
     ship.box_max = {12, 30, 12};
     ship.at = {-60, 0, 0};
-    battlefield.capital_ships = {ship};
+    // The East's, out past the Middle, where a boarder of the West's ends up.
+    CapitalShip enemy = ship;
+    enemy.team = 1;
+    enemy.box_min = {-8, -5, -8};
+    enemy.box_max = {8, 30, 8};
+    enemy.at = {30, 0, 30};
+    battlefield.capital_ships = {ship, enemy};
     battlefield.posts[0].aboard = true;
     battlefield.posts[0].capturable = false;
     battlefield.posts[1].owner = 0;  // the Middle: the West's, on the ground
@@ -937,6 +943,24 @@ void test_orbital_redeploy() {
     bot.redeploy(0, 1);
     field.run(0.5);
     CHECK(flat(at(bot), there) < 3 && field.server->space_telemetry()[0].pilots_redeployed == 1);
+    // Aboard the enemy's ship (a boarder done there): to the Middle too, but
+    // as a death, its ticket spent.
+    MoveState boarded = *field.server->state_of(bot.entity_id());
+    boarded.position = {30, 0, 30};
+    field.server->set_state(bot.entity_id(), boarded);
+    field.run(0.5);
+    CHECK(enemy.contains(at(bot)));
+    const double before = field.server->match()->state().tickets[0];
+    bot.redeploy(0, 0);  // (never to a hangar)
+    field.run(0.5);
+    CHECK(bot.alive() && enemy.contains(at(bot)));
+    bot.redeploy(0, 1);
+    field.run(0.5);
+    CHECK(!bot.alive() && field.server->space_telemetry()[0].boarders_redeployed == 1);
+    bot.request_spawn(0, 1);  // (as after any death: a Bot asks once it's waiting)
+    field.run(8);
+    CHECK(field.server->match()->state().tickets[0] < before);
+    CHECK(bot.alive() && flat(at(bot), battlefield.posts[1].position) < 15);
 }
 
 // Bots in seats at their server (GameServer::bot_seats, both in one
