@@ -118,6 +118,10 @@ Vec3 battle_middle(const Battlefield& field) {
 // goes back to spawn on the ground (proposal; a walk to a pad takes 10-20 s).
 constexpr double hangar_patience = 45;
 
+// A city battle's (docs/CITY_BATTLES.md, Part 5): how near a free vehicle of
+// its side a bot in a fight goes for it, m (ASSUMPTION).
+constexpr double city_vehicle_reach_fighting = 15;
+
 // Orbital Assault: a post on the ground `team` holds and may spawn at, the
 // one nearest a post it doesn't hold (choose_spawn's), or -1.
 int ground_post(const Battlefield& field, const MatchState& match, int team) {
@@ -1232,8 +1236,8 @@ void Bot::update(GameClient& client, const World& world, double now) {
         return;
     }
 
-    if (in_match && client.predicted().vehicle >= 0) {
-        ride(client, world, now);
+    if ((in_match || in_city) && client.predicted().vehicle >= 0) {
+        ride(client, world, now);  // (a city battle's vehicles too: docs/CITY_BATTLES.md, Part 4)
         return;
     }
     const MoveState& me = client.predicted();
@@ -1433,9 +1437,16 @@ void Bot::update(GameClient& client, const World& world, double now) {
     const bool pad_pilot = in_match && pilot_ && aboard_ship < 0 && orbital(*client.config().battlefield);
     if (in_match && aboard_ship >= 0 && !space) {
         vehicle_ = 0;
-    } else if (in_match && (target == nullptr || space || pad_pilot) && powerup_ < 0 && pickup_ == 0 &&
-               !chasing_flag_) {
-        if (!pad_pilot) choose_vehicle(client, now);
+    } else if (((in_match && (target == nullptr || space || pad_pilot) && !chasing_flag_) ||
+                in_city) &&
+               powerup_ < 0 && pickup_ == 0) {
+        // (A city battle's: one close by even in a fight, its towns being
+        // full of enemies; out of one, any within a match's reach.)
+        if (in_city) {
+            choose_city_vehicle(client, now, target != nullptr ? city_vehicle_reach_fighting : 40);
+        } else if (!pad_pilot) {
+            choose_vehicle(client, now);
+        }
         if ((space || pad_pilot) && vehicle_ == 0) {
             if (const auto pad = seek_pad(client, now)) {
                 destination = *pad;
@@ -1714,6 +1725,10 @@ void Bot::update(GameClient& client, const World& world, double now) {
 
 void Bot::choose_vehicle(const GameClient& client, double now) {
     const auto classes = client.vehicle_classes();
+    if (!client.config().battlefield) {
+        choose_city_vehicle(client, now);
+        return;
+    }
     const auto& field = *client.config().battlefield;
     // m: a vehicle further off isn't worth the walk (ASSUMPTION); in space
     // every pilot walks to its hangar, from wherever on its ship it spawned
@@ -1808,6 +1823,49 @@ void Bot::choose_vehicle(const GameClient& client, double now) {
     }
 }
 
+// A city battle's (docs/CITY_BATTLES.md, Part 4): a free vehicle of its
+// side within 40 m, now and then, the one nearest a player of its side left
+// to them, as in a match.
+void Bot::choose_city_vehicle(const GameClient& client, double now, double reach) {
+    const auto classes = client.vehicle_classes();
+    const int side = client.self().pvp_side;
+    const auto free_seat = [&](const net::VehicleState& v) {
+        if (!v.alive || v.vehicle >= classes.size() || v.owner != 0 || v.team != side) return false;
+        return v.driver == 0 || std::find(v.gunners.begin(), v.gunners.end(), 0u) != v.gunners.end();
+    };
+    if (vehicle_ != 0) {
+        const auto it = std::find_if(client.vehicles().begin(), client.vehicles().end(),
+                                     [&](const net::VehicleState& v) { return v.id == vehicle_; });
+        if (it == client.vehicles().end() || !free_seat(*it) || now >= vehicle_until_) {
+            vehicle_ = 0;
+            next_vehicle_ = now + 5 + random() * 5;
+        }
+        return;
+    }
+    if (now < next_vehicle_ || side < 0) return;
+    next_vehicle_ = now + 2 + random() * 2;
+    std::vector<uint32_t> reserved;
+    for (const GameClient::Remote& other : client.remotes()) {
+        if (other.bot || other.actor_kind != 0 || !other.alive() || other.state.vehicle >= 0 || other.pvp_side != side) {
+            continue;
+        }
+        for (const net::VehicleState& v : client.vehicles()) {
+            if (free_seat(v) && horizontal_distance(v.position, other.state.position) < 45) reserved.push_back(v.id);
+        }
+    }
+    double best = reach;  // m (ASSUMPTION, 40: a match's)
+    for (const net::VehicleState& v : client.vehicles()) {
+        if (!free_seat(v) || std::abs(v.position.y - client.predicted().position.y) > 12) continue;
+        if (std::find(reserved.begin(), reserved.end(), v.id) != reserved.end()) continue;
+        const double d = horizontal_distance(v.position, client.predicted().position);
+        if (d < best) {
+            best = d;
+            vehicle_ = v.id;
+        }
+    }
+    if (vehicle_ != 0) vehicle_until_ = now + 4 + best / 3;
+}
+
 std::optional<Vec3> Bot::seek_pad(GameClient& client, double now) {
     const HangarPlan* plan = client.hangar_plan();
     const int team = client.self().team;
@@ -1871,9 +1929,31 @@ void Bot::ride(GameClient& client, const World& world, double now) {
     controls.yaw = me.yaw;
     vehicle_ = 0;  // in
     const auto classes = client.vehicle_classes();
-    const auto& field = *client.config().battlefield;
-    const auto& match = *client.match();
+    // In a match its battlefield's; in a city battle (docs/CITY_BATTLES.md,
+    // Part 4) there's none: its enemies are those flagged for another side,
+    // its objective a post city_objective picks, and it keeps to the area.
+    static const Battlefield no_field;
+    static const MatchState no_match;
+    const bool in_city = !client.config().battlefield && client.city_battle().has_value();
+    const auto& field = client.config().battlefield ? *client.config().battlefield : no_field;
+    const auto& match = client.match() ? *client.match() : no_match;
     const net::EntityState& self = client.self();
+    const auto hostile = [&](const GameClient::Remote& other) {
+        return in_city ? other.pvp_side >= 0 && other.pvp_side != self.pvp_side : !field.allied(self.team, other.team);
+    };
+    const auto battle_center = [&] { return in_city ? client.city_battle()->center : field.center(); };
+    const auto objective_at = [&]() -> Vec3 {
+        if (in_city) return city_objective(client, now);
+        if (objective_ < 0 || now >= next_objective_) choose_objective(client, now);
+        return objective_ >= 0 ? field.posts[size_t(objective_)].position + offset_ : field.center();
+    };
+    // Where a flyer may go: a match's flyable; a city battle's area and
+    // city_flight_margin round it.
+    const auto may_fly = [&](Vec3 p) {
+        if (!in_city) return flyable(field, world, p);
+        const CityBattleState& city = *client.city_battle();
+        return std::hypot(p.x - city.center.x, p.z - city.center.z) <= city.area_radius + city_flight_margin;
+    };
     const VehicleClass& cls = classes[size_t(me.vehicle)];
     const VehicleSeat* seat = vehicle_seat(cls, me.seat);
     const net::VehicleState* riding = nullptr;
@@ -1912,7 +1992,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                classes[size_t(other.state.vehicle)].kind == VehicleKind::flyer;
     };
     for (const GameClient::Remote& other : remotes) {
-        if (field.allied(self.team, other.team) || !other.alive()) continue;
+        if (!hostile(other) || !other.alive()) continue;
         const double distance = (other.state.position - at).length();
         if (cls.kind != VehicleKind::flyer && cls.kind != VehicleKind::turret && distance > ground_to_air_range &&
             flying(other)) {
@@ -1961,7 +2041,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         }
         undriven_since_ = target != nullptr ? -1 : (undriven_since_ < 0 ? now : undriven_since_);
         leave = undriven_since_ >= 0 && now - undriven_since_ > 20;
-    } else if (cls.kind == VehicleKind::flyer && orbital(field) && orbital_flight(client, world, now)) {
+    } else if (cls.kind == VehicleKind::flyer && !in_city && orbital(field) && orbital_flight(client, world, now)) {
         return;  // (Orbital Assault: out of its hangar, boarding, or at the enemy's systems; controls set)
     } else if (cls.kind == VehicleKind::flyer && !field.is_space()) {
         // Over a ground battle (Geonosis' gunships and starfighters): up off
@@ -1991,7 +2071,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             const GameClient::Remote* prey = nullptr;
             double prey_score = 1200;  // m: further than that, it patrols
             for (const GameClient::Remote& other : remotes) {
-                if (field.allied(self.team, other.team) || !other.alive()) continue;
+                if (!hostile(other) || !other.alive()) continue;
                 double weight = 1.0;
                 if (other.state.vehicle >= 0 && size_t(other.state.vehicle) < classes.size()) {
                     weight = classes[size_t(other.state.vehicle)].kind == VehicleKind::flyer ? 0.5 : 0.67;
@@ -2051,8 +2131,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                     goal.y = ground(goal.x, goal.z) + cruise + 15;
                 } else if (prey == nullptr) {
                     // Round its objective, a lap of 120 m out.
-                    if (objective_ < 0 || now >= next_objective_) choose_objective(client, now);
-                    const Vec3 post = objective_ >= 0 ? field.posts[size_t(objective_)].position : field.center();
+                    const Vec3 post = objective_at();
                     const double round = std::atan2(me.position.x - post.x, me.position.z - post.z) + 0.6;
                     goal = post + Vec3{std::sin(round), 0, std::cos(round)} * 120.0;
                     goal.y = ground(goal.x, goal.z) + cruise;
@@ -2061,9 +2140,8 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             // The battlefield's edge ahead: back toward its middle.
             const double speed = std::max(me.velocity.length(), cls.min_speed);
             // (Orbital Assault's flyers have the sky round the battlefield too, inside the terrain: flyable.)
-            if (!flyable(field, world, me.position + flat_fwd * std::max(150.0, speed * 4)) ||
-                !flyable(field, world, me.position)) {
-                goal = field.center();
+            if (!may_fly(me.position + flat_fwd * std::max(150.0, speed * 4)) || !may_fly(me.position)) {
+                goal = battle_center();
                 goal.y = ground(goal.x, goal.z) + cruise;
                 diving = false;
             }
@@ -2307,11 +2385,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
         // Driving: toward its objective along its route; turned on an enemy
         // in range (its guns turn only so far from its heading), firing once
         // they bear.
-        if (objective_ < 0 || now >= next_objective_) {
-            choose_objective(client, now);
-        }
-        const CommandPost& post = field.posts[size_t(objective_)];
-        const Vec3 destination = post.position + offset_;
+        const Vec3 destination = objective_at();
         const double to_go = horizontal_distance(destination, me.position);
         Vec3 move;
         if (to_go > 4) {

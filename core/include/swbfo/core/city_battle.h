@@ -22,6 +22,15 @@ class World;
 // 0 the Rebellion .. 3 the Separatists), each against the other three.
 inline constexpr int city_battle_sides = pvp_side_count;
 
+// A city battle's vehicle spawn (docs/CITY_BATTLES.md, Part 4): beside
+// post `post`, giving the side holding it a light vehicle, or a medium one.
+struct CityVehicleSpawn {
+    Vec3 position;  // game space, on the ground
+    double yaw = 0;
+    int post = -1;
+    bool medium = false;
+};
+
 struct CityBattleSetup {
     std::string town_id;    // its HubTown's id
     std::string town_name;  // "Theed"
@@ -31,6 +40,7 @@ struct CityBattleSetup {
     // point: where its fighters respawn holding no post (outside the town).
     std::vector<CommandPost> posts;
     std::array<Vec3, city_battle_sides> staging{};
+    std::vector<CityVehicleSpawn> vehicle_spawns;  // Part 4
     double tickets = 150;          // reinforcements a side
     double bleed = 1.0 / 30;       // a second, per post held fewer than the side holding the most
     double warning = 60;           // seconds from its announcement to its going live
@@ -137,6 +147,7 @@ private:
 struct CityPostPlan {
     std::vector<CommandPost> posts;
     std::array<Vec3, city_battle_sides> staging{};
+    std::vector<CityVehicleSpawn> vehicle_spawns;  // plan_city_vehicle_spawns'
     // With `reachable`, the post the others (and the staging points) are
     // reached from; else the first.
     Vec3 hub{};
@@ -165,6 +176,8 @@ inline constexpr double city_staging_post_reach = 150;
 // brought a side holding none back on it (the Trade Outpost's, a mountain at
 // its back, fell back to the first open ground: its square's post).
 inline constexpr double city_staging_post_clear = 30;
+// Meters past a city battle's area a bot's flyer may go (Part 5, proposal).
+inline constexpr double city_flight_margin = 800;
 // The surfaces a reachability check's route may look at
 // (NavGrid::find_path's `most`): a failed one otherwise searched all of a
 // town's grid, and planning a hilly town took minutes. A route not found in
@@ -174,6 +187,25 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
                              double turn, const PostReachable& reachable = {},
                              const std::vector<CommandPost>& placed = {},
                              const std::vector<Vec3>& staging = {});
+// Ground vehicles at the posts (docs/CITY_BATTLES.md, Part 4, proposals):
+// a spawn this far from its post (clear of its capture ring), a medium one
+// at an outskirts post of a town this big, and Battlefront's SpawnTime and
+// ExpireTimeField.
+inline constexpr double city_vehicle_spawn_near = 12, city_vehicle_spawn_far = 30;
+inline constexpr double city_medium_vehicle_town = 250;
+inline constexpr double city_vehicle_respawn = 60;
+inline constexpr double city_vehicle_expire = 40;
+// The Battlefront classes a side's light or medium spawn gives (one at
+// random each time; ships.h's world_ground_classes).
+std::span<const std::string_view> city_vehicle_classes(int side, bool medium);
+// A spawn beside each post: open ground city_vehicle_spawn_near to _far
+// from it, clear of every post's ring and the others' spawns, and with
+// `reachable`, walked to from it. A post with none gets none. Medium at an
+// outskirts post (70% of `radius` and more out) of a town of
+// city_medium_vehicle_town m and more. Faces away from the post.
+std::vector<CityVehicleSpawn> plan_city_vehicle_spawns(const World& world, std::span<const CommandPost> posts,
+                                                       Vec3 center, double radius,
+                                                       const PostReachable& reachable = {});
 // Whether a post may stand at `at` (game x, z; y found): open ground as
 // plan_city_posts wants it. Sets `ground` to the height there.
 bool open_ground_for_post(const World& world, Vec3 at, double& ground);

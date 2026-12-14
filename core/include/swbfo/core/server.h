@@ -1288,6 +1288,7 @@ private:
         uint32_t id = 0;
         int cls = 0;     // an index into the battlefield's vehicles
         int spawn = -1;  // an index into its vehicle spawns
+        int city_spawn = -1;  // a city battle's: an index into its vehicle spawns (docs/CITY_BATTLES.md, Part 4)
         int team = -1;
         MoveState state;
         double health = 0;
@@ -1500,6 +1501,10 @@ private:
     // Vehicles (server_vehicles.cpp).
     std::span<const VehicleClass> vehicle_classes() const;
     void update_vehicles(double dt);
+    // A city battle's vehicles (docs/CITY_BATTLES.md, Part 4): each post's
+    // spawn gives its holder one; all of them gone with the battle.
+    void update_city_vehicles(double dt);
+    void clear_city_vehicles();
     void use_vehicle(Client& client);
     void leave_vehicle(Client& client);
     Vehicle* vehicle_of(uint32_t driver);
@@ -2315,6 +2320,8 @@ private:
     std::vector<Vehicle> vehicles_;
     std::vector<double> spawn_wait_;    // per vehicle spawn: seconds until it gives another
     std::vector<uint32_t> spawned_;     // per vehicle spawn: its vehicle (0: none)
+    std::vector<double> city_spawn_wait_;  // ...a city battle's (Part 4)
+    std::vector<uint32_t> city_spawned_;
     // Ships (docs/SHIPS.md): the battle's vehicle classes, its own then the
     // ships' derived ones (vehicle_classes(); reserved so they never move),
     // each derived one's base and modifiers (base -1: a free index), when

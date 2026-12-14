@@ -159,6 +159,7 @@ void Hub::begin_city_battle() {
     setup.area_radius = area_radius_for(town);
     setup.posts = std::move(plan.posts);
     setup.staging = plan.staging;
+    setup.vehicle_spawns = std::move(plan.vehicle_spawns);
     const size_t posts = setup.posts.size();
     server_.start_city_battle(std::move(setup));
     city_run_ = CityRun{index, {}, -1e9, std::move(grid)};
@@ -211,6 +212,9 @@ void Hub::start_city_bots() {
     ClientConfig base;
     base.server = network_.local(port_);
     base.ticket = server_.bot_ticket;
+    // The world's vehicle classes, a player's client's (a post's vehicles, Part 5).
+    const auto world_classes = server_.world_vehicle_classes();
+    base.world_vehicles.assign(world_classes.begin(), world_classes.end());
     // Eight a side from its roster, somewhere in it at random; names not
     // taken twice.
     std::vector<ClientConfig> configs;

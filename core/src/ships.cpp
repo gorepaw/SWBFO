@@ -663,6 +663,17 @@ std::vector<VehicleClass> load_world_ships(const std::filesystem::path& dir) {
     return out;
 }
 
+std::vector<VehicleClass> load_world_ground_vehicles(const std::filesystem::path& dir) {
+    std::vector<VehicleClass> out;
+    for (const std::string_view name : world_ground_classes) {
+        const std::string stem(name);
+        const std::filesystem::path file = dir / stem / (stem + ".ini");
+        if (!std::filesystem::exists(file)) break;
+        out.push_back(load_vehicle_class(file));
+    }
+    return out;
+}
+
 std::filesystem::path world_ships_dir(const std::filesystem::path& world_vehicles_dir) {
     std::filesystem::path dir = world_vehicles_dir;
     if (!dir.has_filename()) dir = dir.parent_path();  // (a trailing slash)

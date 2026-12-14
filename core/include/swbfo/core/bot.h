@@ -200,6 +200,8 @@ private:
     void ride(GameClient& client, const World& world, double now);
     // On foot, out of a fight: the vehicle near it to get into (vehicle_).
     void choose_vehicle(const GameClient& client, double now);
+    // docs/CITY_BATTLES.md, Part 4: within `reach` m (less in a fight)
+    void choose_city_vehicle(const GameClient& client, double now, double reach = 40);
     // In space, nothing to board: the nearest free summon pad of its side to
     // walk to, and there its flat ship summoned (docs/SHIPS.md); where to go.
     std::optional<Vec3> seek_pad(GameClient& client, double now);

@@ -303,6 +303,69 @@ void plan_staging(const World& world, CityPostPlan& plan, Vec3 center, double ra
 
 }  // namespace
 
+std::span<const std::string_view> city_vehicle_classes(int side, bool medium) {
+    // (pvp.h's sides: the Rebellion, the Empire, the Republic, the Separatists.)
+    static constexpr std::array<std::string_view, 1> rebel_light{"imp_hover_speederbike"};
+    static constexpr std::array<std::string_view, 1> rebel_medium{"all_hover_combatspeeder"};
+    static constexpr std::array<std::string_view, 1> empire_light{"imp_hover_speederbike"};
+    static constexpr std::array<std::string_view, 2> empire_medium{"imp_walk_atst", "imp_hover_fightertank"};
+    static constexpr std::array<std::string_view, 2> republic_light{"rep_hover_barcspeeder", "rep_walk_oneman_atst"};
+    static constexpr std::array<std::string_view, 1> republic_medium{"rep_hover_fightertank"};
+    static constexpr std::array<std::string_view, 1> cis_light{"cis_hover_stap"};
+    static constexpr std::array<std::string_view, 2> cis_medium{"cis_hover_aat", "cis_tread_hailfire"};
+    switch (side) {
+        case 0: return medium ? std::span<const std::string_view>(rebel_medium) : rebel_light;
+        case 1: return medium ? std::span<const std::string_view>(empire_medium) : empire_light;
+        case 2: return medium ? std::span<const std::string_view>(republic_medium) : republic_light;
+        case 3: return medium ? std::span<const std::string_view>(cis_medium) : cis_light;
+        default: return {};
+    }
+}
+
+std::vector<CityVehicleSpawn> plan_city_vehicle_spawns(const World& world, std::span<const CommandPost> posts,
+                                                       Vec3 center, double radius, const PostReachable& reachable) {
+    std::vector<CityVehicleSpawn> out;
+    for (size_t i = 0; i < posts.size(); ++i) {
+        const CommandPost& post = posts[i];
+        int tried = 0;  // routes looked for (at most 6 a post)
+        std::optional<CityVehicleSpawn> found;
+        for (double r = city_vehicle_spawn_near; r <= city_vehicle_spawn_far && !found && tried < 6; r += 3) {
+            for (int k = 0; k < 16 && !found && tried < 6; ++k) {
+                // (Starting outward, away from the town's middle.)
+                const double out_angle = std::atan2(post.position.z - center.z, post.position.x - center.x);
+                const double a = out_angle + k * (2 * std::numbers::pi / 16);
+                const Vec3 p{post.position.x + std::cos(a) * r, 0, post.position.z + std::sin(a) * r};
+                const bool crowded =
+                    std::any_of(posts.begin(), posts.end(), [&](const CommandPost& other) {
+                        return std::hypot(other.position.x - p.x, other.position.z - p.z) <
+                               city_vehicle_spawn_near - 1;
+                    }) ||
+                    std::any_of(out.begin(), out.end(), [&](const CityVehicleSpawn& other) {
+                        return std::hypot(other.position.x - p.x, other.position.z - p.z) < 10;
+                    });
+                if (crowded) continue;
+                double ground = 0;
+                if (!open_ground_for_post(world, p, ground)) continue;
+                const Vec3 at{p.x, ground, p.z};
+                if (reachable) {
+                    ++tried;
+                    if (!reachable(post.position, at)) continue;
+                }
+                CityVehicleSpawn spawn;
+                spawn.position = at;
+                // Facing away from its post (game yaw: forward is -sin, -cos).
+                spawn.yaw = std::atan2(-(at.x - post.position.x), -(at.z - post.position.z));
+                spawn.post = int(i);
+                spawn.medium = radius >= city_medium_vehicle_town &&
+                               std::hypot(post.position.x - center.x, post.position.z - center.z) >= 0.7 * radius;
+                found = spawn;
+            }
+        }
+        if (found) out.push_back(*found);
+    }
+    return out;
+}
+
 CityPostPlan plan_city_posts(const World& world, const std::string& town_name, Vec3 center, double radius,
                              double turn, const PostReachable& reachable, const std::vector<CommandPost>& placed,
                              const std::vector<Vec3>& staging) {
@@ -344,6 +407,7 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
         } else {
             plan_staging(world, plan, center, radius, turn, plan.hub, reachable);
         }
+        plan.vehicle_spawns = plan_city_vehicle_spawns(world, plan.posts, center, radius, reachable);
         return plan;
     }
     // Searches outward from a wanted spot, on rings 4 m apart, for open
@@ -463,6 +527,7 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
     } else {
         plan_staging(world, plan, center, radius, turn, hub, reachable);
     }
+    plan.vehicle_spawns = plan_city_vehicle_spawns(world, plan.posts, center, radius, reachable);
     return plan;
 }
 

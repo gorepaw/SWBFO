@@ -3,7 +3,8 @@ extends SceneTree
 # Ships in the open world (docs/CITY_BATTLES.md, Part 3): the world's vehicle
 # classes are its own (game/vehicles) and then the sixteen Battlefront ships
 # flown from the starports' pads (game/imported_assets/vehicles), as the
-# server has them; each ship's model is there to draw. Needs the imported
+# server has them; each ship's model is there to draw. Then the ground
+# vehicles a city battle's posts give (Part 4), each drawn too. Needs the imported
 # assets (bf2tool export-vehicle). Run:
 #   godot --headless --path game --script res://tests/world_ships_test.gd
 
@@ -13,6 +14,10 @@ const SHIPS := ["all_fly_xwing_sc", "all_fly_awing", "all_fly_ywing_sc", "all_fl
 		"imp_fly_tiefighter_sc", "imp_fly_tieinterceptor", "imp_fly_tiebomber_sc", "imp_fly_trooptrans",
 		"rep_fly_arc170fighter_sc", "rep_fly_anakinstarfighter_sc", "rep_fly_vwing", "rep_fly_gunship_sc",
 		"cis_fly_droidfighter_sc", "cis_fly_tridroidfighter", "cis_fly_greviousfighter", "cis_fly_droidgunship"]
+# core/include/swbfo/core/ships.h's world_ground_classes, in its order.
+const GROUND := ["imp_hover_speederbike", "all_hover_combatspeeder", "imp_walk_atst", "imp_hover_fightertank",
+		"rep_hover_barcspeeder", "rep_walk_oneman_atst", "rep_hover_fightertank", "cis_hover_stap",
+		"cis_hover_aat", "cis_tread_hailfire"]
 
 var _failures := 0
 
@@ -31,7 +36,8 @@ func _process(_delta: float) -> bool:
 	for f: String in DirAccess.get_files_at("res://vehicles"):
 		if f.ends_with(".ini"):
 			own += 1
-	_check(classes.size() == own + SHIPS.size(), "%d world classes (%d own + %d ships)" % [classes.size(), own, SHIPS.size()])
+	_check(classes.size() == own + SHIPS.size() + GROUND.size(),
+			"%d world classes (%d own + %d ships + %d ground)" % [classes.size(), own, SHIPS.size(), GROUND.size()])
 	var root := Node3D.new()
 	get_root().add_child(root)
 	var vehicles := Vehicles.new()
@@ -42,6 +48,12 @@ func _process(_delta: float) -> bool:
 		_check(str(c.get("name", "")) == SHIPS[i], "class %d is %s (%s)" % [index, SHIPS[i], str(c.get("name", ""))])
 		_check(str(c.get("kind", "")) == "flyer", "%s flies" % SHIPS[i])
 		_check(vehicles._template(index) != null, "%s's model (%s) loads" % [SHIPS[i], str(c.get("model", ""))])
+	for i: int in GROUND.size():
+		var index := own + SHIPS.size() + i
+		var c: Dictionary = classes[index] if index < classes.size() else {}
+		_check(str(c.get("name", "")) == GROUND[i], "class %d is %s (%s)" % [index, GROUND[i], str(c.get("name", ""))])
+		_check(str(c.get("kind", "")) != "flyer", "%s stays on the ground" % GROUND[i])
+		_check(vehicles._template(index) != null, "%s's model (%s) loads" % [GROUND[i], str(c.get("model", ""))])
 	# A summoned one, derived from the X-wing, is drawn as the X-wing.
 	vehicles.derived = {classes.size(): own}
 	_check(vehicles._template(classes.size()) != null, "a derived X-wing draws")

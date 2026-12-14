@@ -334,7 +334,8 @@ void GameServer::update_vehicles(double dt) {
     });
     release_ship_classes();  // the derived classes of ships now gone
     if (!conquest_) {
-        return;  // the world's are called by their owners
+        update_city_vehicles(dt);  // a city battle's at its posts; the rest are called by their owners
+        return;
     }
     const Battlefield& field = conquest_->battlefield();
     const MatchState& match = conquest_->state();
@@ -414,6 +415,97 @@ void GameServer::update_vehicles(double dt) {
     }
 }
 
+void GameServer::update_city_vehicles(double dt) {
+    if (!city_battle_) {
+        if (!city_spawned_.empty()) clear_city_vehicles();
+        return;
+    }
+    const CityBattleSetup& setup = city_battle_->setup();
+    const CityBattleState& state = city_battle_->state();
+    const auto classes = vehicle_classes();
+    city_spawn_wait_.resize(setup.vehicle_spawns.size(), 0);
+    city_spawned_.resize(setup.vehicle_spawns.size(), 0);
+    for (Vehicle& v : vehicles_) {
+        if (v.city_spawn < 0 || size_t(v.city_spawn) >= setup.vehicle_spawns.size() || v.dead_for >= 0) continue;
+        // Left empty away from its spawn, it goes (Battlefront's ExpireTimeField).
+        const CityVehicleSpawn& spawn = setup.vehicle_spawns[size_t(v.city_spawn)];
+        const bool manned = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(), [](uint32_t g) { return g != 0; });
+        const Vec3 d = v.state.position - spawn.position;
+        v.away = !manned && std::hypot(d.x, d.z) > 10 ? v.away + dt : 0;
+        if (v.away > city_vehicle_expire) {
+            v.dead_for = wreck_time;  // gone, not blown up
+            city_spawn_wait_[size_t(v.city_spawn)] = city_vehicle_respawn;
+        }
+    }
+    for (size_t i = 0; i < setup.vehicle_spawns.size(); ++i) {
+        const CityVehicleSpawn& spawn = setup.vehicle_spawns[i];
+        city_spawn_wait_[i] = std::max(0.0, city_spawn_wait_[i] - dt);
+        const int holder = spawn.post >= 0 && size_t(spawn.post) < state.posts.size() ? state.posts[size_t(spawn.post)].owner : -1;
+        auto current = std::find_if(vehicles_.begin(), vehicles_.end(),
+                                    [&](const Vehicle& v) { return city_spawned_[i] != 0 && v.id == city_spawned_[i]; });
+        if (current != vehicles_.end() && current->dead_for >= 0) {
+            // Destroyed: the next after SpawnTime.
+            city_spawned_[i] = 0;
+            city_spawn_wait_[i] = std::max(city_spawn_wait_[i], city_vehicle_respawn);
+            continue;
+        }
+        if (current != vehicles_.end()) {
+            // An idle one at its spawn goes over to the post's new holder at once.
+            const bool idle_at_home = current->driver == 0 &&
+                                      std::all_of(current->gunners.begin(), current->gunners.end(), [](uint32_t g) { return g == 0; }) &&
+                                      current->away == 0 && current->health >= classes[size_t(current->cls)].max_health;
+            if (!(idle_at_home && holder != current->team)) continue;
+            current->dead_for = wreck_time;
+            city_spawned_[i] = 0;
+        } else {
+            city_spawned_[i] = 0;
+        }
+        if (holder < 0 || state.phase != CityPhase::live || city_spawn_wait_[i] > 0) continue;
+        // One of its side's classes for the spawn, at random.
+        const std::span<const std::string_view> names = city_vehicle_classes(holder, spawn.medium);
+        if (names.empty()) continue;
+        const std::string_view name = names[std::min(names.size() - 1, size_t(random_unit() * double(names.size())))];
+        int wanted = -1;
+        for (size_t k = 0; k < classes.size() && wanted < 0; ++k) {
+            if (classes[k].name == name) wanted = int(k);
+        }
+        if (wanted < 0) continue;  // (not exported here)
+        const VehicleClass& cls = classes[size_t(wanted)];
+        Vehicle v;
+        v.id = next_entity_++;
+        v.cls = wanted;
+        v.city_spawn = int(i);
+        v.team = holder;
+        v.health = cls.max_health;
+        v.state.position = spawn.position;
+        v.state.position.y = world_.ground_at(spawn.position.x, spawn.position.z, spawn.position.y + 2, 3).height +
+                             (cls.kind == VehicleKind::hover ? cls.altitude : 0);
+        v.state.yaw = float(spawn.yaw);
+        v.state.vehicle = int8_t(wanted);
+        v.state.grounded = true;
+        reset_loadout(v.state, cls.loadout, CharacterStats{});
+        v.gunners.assign(cls.seats.size(), 0);
+        v.gunner_combat.assign(cls.seats.size(), CombatState{});
+        city_spawned_[i] = v.id;
+        vehicles_.push_back(v);
+    }
+}
+
+void GameServer::clear_city_vehicles() {
+    // Their riders set down beside them, then the vehicles gone.
+    for (Client& client : clients_) {
+        if (client.state.vehicle < 0) continue;
+        const bool in_city = std::any_of(vehicles_.begin(), vehicles_.end(), [&](const Vehicle& v) {
+            return v.city_spawn >= 0 && (v.driver == client.entity ||
+                                         std::find(v.gunners.begin(), v.gunners.end(), client.entity) != v.gunners.end());
+        });
+        if (in_city) leave_vehicle(client);
+    }
+    std::erase_if(vehicles_, [](const Vehicle& v) { return v.city_spawn >= 0; });
+    city_spawned_.clear();
+    city_spawn_wait_.clear();
+}
+
 // The use button: out of the vehicle ridden in, or into the nearest one
 // within reach with a free seat: its driver's if free, else its first free
 // gunner's (only beside one's own side). In a battle a player takes a seat
@@ -469,6 +561,9 @@ void GameServer::use_vehicle(Client& client) {
         // is a player's of its side to fly too).
         const bool others = v.owner != 0 && v.owner != client.entity && bot_in(v.owner) == nullptr;
         if (v.dead_for >= 0 || (others && (!conquest_ || !allied(v.team, client.team)))) continue;
+        // A city battle's: its side's fighters' alone (Part 4).
+        const bool city = v.city_spawn >= 0;
+        if (city && client.battle_side != v.team) continue;
         const VehicleClass& cls = classes[size_t(v.cls)];
         if (cls.kind == VehicleKind::turret && conquest_ && conquest_->battlefield().aboard(v.state.position)) {
             continue;  // a capital ship's defense turrets are automated or manned via turret chairs
@@ -476,7 +571,7 @@ void GameServer::use_vehicle(Client& client) {
         int seat = -1;
         const bool aboard = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(),
                                                          [](uint32_t g) { return g != 0; });
-        const bool ours = allied(v.team, client.team);
+        const bool ours = city || allied(v.team, client.team);
         // The driver's seat, free or a bot's; else a free gunner's; else a
         // bot's gunner seat.
         if (!others && (v.driver == 0 || (ours && bot_in(v.driver) != nullptr))) {
@@ -492,7 +587,7 @@ void GameServer::use_vehicle(Client& client) {
                 if (bot_in(v.gunners[k]) != nullptr) seat = int(k + 1);
             }
         }
-        if (seat < 0 || (aboard && !allied(v.team, client.team))) continue;
+        if (seat < 0 || (aboard && !ours)) continue;
         const double reach = cls.kind == VehicleKind::flyer ? enter_reach + 1.5 : enter_reach;
         const double d = distance_to_vehicle(chest, v.state.position, v.state.yaw, cls);
         if (d <= reach && d < best_distance) {
@@ -573,7 +668,7 @@ void GameServer::use_vehicle(Client& client) {
     award_vehicle_taken(client, *best);  // (before it's theirs)
     best->driver = client.entity;
     best->driver_combat = client.state.combat;
-    best->team = client.team;
+    if (best->city_spawn < 0) best->team = client.team;  // (a city battle's keeps its side)
     best->away = 0;
     MoveState state = best->state;
     state.vehicle = int8_t(best->cls);
@@ -719,6 +814,10 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     if (!conquest_ && !config_.pvp_enabled && attacker != 0 && find(attacker) != nullptr) {
         const uint32_t rider = v.driver != 0 ? v.driver : v.owner;
         if (rider != 0 && rider != attacker && find(rider) != nullptr && !pvp_allowed(attacker, rider)) return;
+    }
+    // A city battle's (Part 4): empty, hurt only by another side's fighters.
+    if (!conquest_ && v.city_spawn >= 0 && v.driver == 0 && attacker != 0) {
+        if (const Client* a = find(attacker); a != nullptr && (a->battle_side < 0 || a->battle_side == v.team)) return;
     }
     // A Pilot's Flares: explosives do nothing for a moment.
     if (const Client* driver = explosive && v.driver != 0 ? find(v.driver) : nullptr) {

@@ -32,6 +32,7 @@
 #include "swbfo/core/structures.h"
 #include "swbfo/core/pvp.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/ships.h"
 #include "swbfo/core/world.h"
 #include "test.h"
 
@@ -229,7 +230,125 @@ void test_post_placement() {
     for (const CityPostPlan* p : {&plan, &walled, &big}) {
         for (const Vec3& s : p->staging) CHECK(nearest_post(*p, s) >= city_staging_post_clear);
     }
+    // A vehicle spawn beside every post (Part 4): its own, clear of its
+    // ring, facing away from it; light in a 200 m town, medium at a big
+    // town's outskirts posts only.
+    CHECK(plan.vehicle_spawns.size() == plan.posts.size());
+    for (const CityVehicleSpawn& v : plan.vehicle_spawns) {
+        const Vec3 at = plan.posts[size_t(v.post)].position;
+        const double d = std::hypot(v.position.x - at.x, v.position.z - at.z);
+        CHECK(d >= city_vehicle_spawn_near - 0.01 && d <= city_vehicle_spawn_far + 0.01 && !v.medium);
+        const Vec3 facing{-std::sin(v.yaw), 0, -std::cos(v.yaw)};
+        CHECK(facing.x * (v.position.x - at.x) + facing.z * (v.position.z - at.z) > 0);
+    }
+    int medium = 0;
+    for (const CityVehicleSpawn& v : big.vehicle_spawns) {
+        const Vec3 at = big.posts[size_t(v.post)].position;
+        CHECK(v.medium == (std::hypot(at.x, at.z) > 300));
+        medium += v.medium;
+    }
+    CHECK(big.vehicle_spawns.size() == 8 && medium == 4);
+    // Every side's classes are there, light and medium.
+    for (int side = 0; side < city_battle_sides; ++side) {
+        CHECK(!city_vehicle_classes(side, false).empty() && !city_vehicle_classes(side, true).empty());
+    }
     CHECK(compass_name(0, 10) == "North" && compass_name(-10, 0) == "East" && compass_name(10, -10) == "South-West");
+}
+
+// A city battle's vehicles (Part 4): a post's spawn gives its holder one
+// once it's taken; only its side gets in; all gone with the battle.
+void test_city_vehicles() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    for (const std::string_view name : world_ground_classes) {
+        VehicleClass v;
+        v.name = std::string(name);
+        v.label = std::string(name);
+        v.max_health = 300;
+        v.altitude = 0.8;
+        v.bounds_min = {-0.6, 0, -1.6};
+        v.bounds_max = {0.6, 1.2, 1.6};
+        config.world_vehicles.push_back(v);
+    }
+    GameServer server{server_link, world, config, &store};
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (const char* name : {"Ann", "Bob"}) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        clients.push_back(std::make_unique<GameClient>(*links.back(), world, ClientConfig{.server = server_at, .name = name}));
+    }
+    GameClient& ann = *clients[0];
+    GameClient& bob = *clients[1];
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        server.set_state(who.entity_id(), s);
+    };
+    const auto press_use = [&](GameClient& who) {
+        GameClient::Controls use;
+        use.use = true;
+        who.set_input(use);
+        run(0.15);
+        who.set_input(GameClient::Controls{});
+        run(0.3);
+    };
+    run(1.0);
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = 120;
+    setup.posts = {post_at(40, 0), post_at(-40, 0)};
+    setup.vehicle_spawns = {CityVehicleSpawn{{40, 0, 20}, 0, 0, false}};
+    server.start_city_battle(setup);
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 1, 0);  // the Empire
+    bob.service(net::ServiceRequest::battle_side, "", 3, 0);  // the Separatists
+    run(0.5);
+    CHECK(ann.player_status().pvp_side == 1 && bob.player_status().pvp_side == 3);
+    // Neutral: no vehicle.
+    CHECK(server.vehicles().empty());
+    // Ann takes the post: the Empire's speeder bike at its spawn.
+    put(ann, {40, 0, 0});
+    run(setup.posts[0].capture_time + 2);
+    CHECK(server.city_battle()->state().posts[0].owner == 1);
+    run(0.5);
+    const auto vehicles = server.vehicles();
+    CHECK(vehicles.size() == 1);
+    if (vehicles.size() == 1) {
+        const net::VehicleState& v = vehicles[0];
+        CHECK(v.team == 1 && v.owner == 0 && std::hypot(v.position.x - 40, v.position.z - 20) < 0.5);
+        CHECK(server.world_vehicle_classes()[v.vehicle].name == "imp_hover_speederbike");
+    }
+    // Bob (the Separatists') can't get in; Ann can, and it stays the Empire's.
+    put(bob, {41.5, 0, 20});
+    run(0.2);
+    press_use(bob);
+    CHECK(server.state_of(bob.entity_id())->vehicle < 0);
+    put(bob, {-60, 0, 60});
+    put(ann, {41.5, 0, 20});
+    run(0.2);
+    press_use(ann);
+    CHECK(server.state_of(ann.entity_id())->vehicle >= 0);
+    CHECK(!server.vehicles().empty() && server.vehicles()[0].driver == ann.entity_id() && server.vehicles()[0].team == 1);
+    // Over: Ann's set down, the vehicle's gone.
+    server.end_city_battle();
+    run(0.5);
+    CHECK(server.vehicles().empty() && server.state_of(ann.entity_id())->vehicle < 0);
 }
 
 void test_wire() {
@@ -519,6 +638,16 @@ void test_hub_bots() {
     ServerConfig server_config;
     server_config.spawn = {0, 0, 0};
     server_config.wall_clock = [&] { return wall; };
+    for (const std::string_view name : world_ground_classes) {  // the posts' vehicles (Part 4)
+        VehicleClass v;
+        v.name = std::string(name);
+        v.label = std::string(name);
+        v.max_health = 300;
+        v.altitude = 0.8;
+        v.bounds_min = {-0.6, 0, -1.6};
+        v.bounds_max = {0.6, 1.2, 1.6};
+        server_config.world_vehicles.push_back(v);
+    }
     GameServer server(hub_link, world, server_config, &store);
     HubConfig config;
     config.name = "Alpha";
@@ -531,11 +660,14 @@ void test_hub_bots() {
     double now = 0;
     std::optional<GameClient> player;
     net::LoopbackLink player_link{links, {10, 1}};
+    bool bot_drove = false;  // a bot at a post's vehicle's controls, ever
     const auto run = [&](double seconds) {
         for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
             server.update(now);
             hub.update(now);
             if (player) player->update(now);
+            for (const net::VehicleState& v : server.vehicles())
+                if (v.driver != 0 && (!player || v.driver != player->entity_id())) bot_drove = true;
         }
     };
     player.emplace(player_link, world, ClientConfig{.server = {1, 1}, .name = "Pat"});
@@ -548,6 +680,7 @@ void test_hub_bots() {
     }
     CHECK(server.city_battle() != nullptr);
     if (server.city_battle() == nullptr) return;
+    CHECK(!server.city_battle()->state().posts.empty());
     const auto fighters = [&] {
         int n = 0;
         for (const uint16_t f : server.city_battle()->state().fighters) n += f;
@@ -573,6 +706,8 @@ void test_hub_bots() {
     CHECK(fighters() >= 8);
     run(75);
     CHECK(server.city_battle() != nullptr && fighters() == 0);
+    // Taken posts' vehicles, bots driving them (Parts 4 and 5).
+    CHECK(bot_drove);
 }
 
 }  // namespace
@@ -793,6 +928,7 @@ int main() {
     test_post_placement();
     test_wire();
     test_server();
+    test_city_vehicles();
     test_hub_schedule();
     test_hub_bots();
     try {

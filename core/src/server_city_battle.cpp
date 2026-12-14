@@ -206,6 +206,7 @@ void GameServer::end_city_battle() {
         }
     }
     say(std::format("city battle: {} over", city_battle_->setup().town_name));
+    clear_city_vehicles();
     city_battle_.reset();
     city_bots_.clear();
 }

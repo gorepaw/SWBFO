@@ -172,6 +172,15 @@ inline constexpr std::array<std::string_view, 16> world_ship_classes{
 // one not exported is left out (and so is every one after it: the order
 // must be the same everywhere, and a gap would shift the rest).
 std::vector<VehicleClass> load_world_ships(const std::filesystem::path& dir);
+// The ground vehicles a city battle's posts give (docs/CITY_BATTLES.md,
+// Part 4: Battlefront II's light and medium ones), after the ships in the
+// world's classes, in this order everywhere.
+inline constexpr std::array<std::string_view, 10> world_ground_classes{
+    "imp_hover_speederbike", "all_hover_combatspeeder", "imp_walk_atst",  "imp_hover_fightertank",
+    "rep_hover_barcspeeder", "rep_walk_oneman_atst",    "rep_hover_fightertank", "cis_hover_stap",
+    "cis_hover_aat",         "cis_tread_hailfire"};
+// Those classes, as load_world_ships loads the ships.
+std::vector<VehicleClass> load_world_ground_vehicles(const std::filesystem::path& dir);
 // Where they are, beside the world's own vehicles' folder (game/vehicles):
 // game/imported_assets/vehicles.
 std::filesystem::path world_ships_dir(const std::filesystem::path& world_vehicles_dir);

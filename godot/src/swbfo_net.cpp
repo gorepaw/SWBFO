@@ -232,6 +232,10 @@ godot::Error SwbfoClient::set_world_vehicles(const godot::String& dir) {
         for (core::VehicleClass& ship : core::load_world_ships(core::world_ships_dir(to_std(dir)))) {
             world_vehicles_.push_back(std::move(ship));
         }
+        // And the ground vehicles a city battle's posts give (Part 4).
+        for (core::VehicleClass& ground : core::load_world_ground_vehicles(core::world_ships_dir(to_std(dir)))) {
+            world_vehicles_.push_back(std::move(ground));
+        }
     } catch (const std::exception& error) {
         godot::UtilityFunctions::push_error("set_world_vehicles: ", error.what());
         return godot::ERR_CANT_OPEN;
@@ -3647,6 +3651,10 @@ godot::Error SwbfoServer::set_world_vehicles(const godot::String& dir) {
         // them (docs/CITY_BATTLES.md, Part 3): game/imported_assets/vehicles.
         for (core::VehicleClass& ship : core::load_world_ships(core::world_ships_dir(to_std(dir)))) {
             world_vehicles_.push_back(std::move(ship));
+        }
+        // And the ground vehicles a city battle's posts give (Part 4).
+        for (core::VehicleClass& ground : core::load_world_ground_vehicles(core::world_ships_dir(to_std(dir)))) {
+            world_vehicles_.push_back(std::move(ground));
         }
     } catch (const std::exception& error) {
         godot::UtilityFunctions::push_error("set_world_vehicles: ", error.what());

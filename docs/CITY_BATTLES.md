@@ -1,6 +1,6 @@
 # City Battles: Conquest in the Open World
 
-**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server), C3 (the client), C4 (bots) and C5 (ships on the ground) are in; capital ships (C6) wait for Orbital Assault. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). Every half hour, on each planet, one Galaxies town becomes a four-way battlefield. Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
+**Status: being built (2026-12-13). C1 (PvP flags), C2 (the battle on the server), C3 (the client), C4 (bots), C5 (ships on the ground) and C6 (ground vehicles at the posts) are in; bot pilots (C7) and capital ships over the big cities (C8, C9) are next. See [Phases](#phases).** City battles are the design's "live conquest zones in the open world" ([Design](DESIGN.md#battles-and-hubs)). Every half hour, on each planet, one Galaxies town becomes a four-way battlefield. Its people and terminals leave, eight command posts appear in and around it, and the Rebellion, the Empire, the Republic and the Separatists fight over them until one side is left. Queued matches on Battlefront II's maps stay as they are ([BF2 maps](ROADMAP.md)).
 
 Anything marked **proposal** is a number or rule of ours: a starting value, to be tuned in play and with `swbfo_balance`.
 
@@ -21,7 +21,13 @@ The user's choices (2026-12-13):
 9. **8 bots a side,** drafted from the queued battles' bot roster. Unlike queued battles, **no bot leaves when a player joins,** and there's no team size: players add to their side, so numbers can turn a battle.
 10. **Last side standing wins, with no time limit.** A planet starts no new battle while one is still going.
 11. **Nothing runs where no one is:** no battle on a planet without players, and no bots while no player is near.
-12. **Landing pads are permanent, at and around every starport,** and ships work on the ground in full: summon, fly, land, strafe. Capital ships over the biggest cities wait for [Orbital Assault](ORBITAL_ASSAULT.md).
+12. **Landing pads are permanent, at and around every starport,** and ships work on the ground in full: summon, fly, land, strafe.
+
+Then (2026-12-13, later):
+
+13. **Ground vehicles at the posts:** Battlefront II's light and medium vehicles, each side its own: bikes, speeders and the AT-RT, then tanks and small walkers (the AT-ST, the hover tanks, the AAT, the hailfire). No AT-AT, AT-TE, spider walker or snail tank.
+14. **Bots fly,** from their side's capital ship's hangar, and from the starport pads near the town.
+15. **Capital ships over the big cities only,** one a side, in two steps: first the ships themselves (solid, a hangar to spawn in with summon pads, landing and boarding), then their systems and turrets, which cost their side reinforcements as in Orbital Assault. Orbital Assault's battlefields are too small for its ships; the open world has the room.
 
 ---
 
@@ -121,6 +127,41 @@ It is the town's own structure: public, owned by no one, never saved (it is put 
 
 **Set down off the pad:** Galaxies' shuttleport models (all three styles share one collision) wall their landing pad round with a closed 3 m barrier, and the travel terminal stands in the middle of it, so a shuttle that set travellers down at the terminal shut them in (all eight towns did, Wayfar's first reported). A shuttleport type's `Arrival = x z` (structures.ini, its own space as its export's Bounds) is where a shuttle sets them down instead: `9.5 -1`, in the walkway just outside the pad's east barrier, about 10 m from the terminal (within its 21 m reach). It applies to every shuttleport structure, a town's or a player city's. `swbfo_hub_audit --shuttleports` puts each planet's town shuttleports up as the hub does and walks out from all twelve spots a shuttle sets people down at; `--town` draws a shut-in one's ground.
 
+## Part 4: Ground vehicles at the posts
+
+Battlefront II's own vehicles (`game/imported_assets/vehicles`), each side's (decision 13):
+
+| Side | Light | Medium |
+|---|---|---|
+| Rebellion | speeder bike (`imp_hover_speederbike`, as on Endor) | combat speeder (`all_hover_combatspeeder`) |
+| Empire | speeder bike (`imp_hover_speederbike`) | AT-ST (`imp_walk_atst`), hover tank (`imp_hover_fightertank`) |
+| Republic | BARC speeder (`rep_hover_barcspeeder`), AT-RT (`rep_walk_oneman_atst`) | fighter tank (`rep_hover_fightertank`) |
+| Separatists | STAP (`cis_hover_stap`) | AAT (`cis_hover_aat`), hailfire (`cis_tread_hailfire`) |
+
+- **The world's vehicle classes** take them after its sixteen ships (`world_ground_classes`, `ships.h`), in the same order on the server and every client, so nothing already numbered moves.
+- **A spawn beside every post** (**proposal**), planned with the posts: open, level ground for the vehicle 12 to 30 m from the post (clear of its capture ring), walked to from it. An inner post's spawn gives its holder a light vehicle; an outskirts post's, in a town of 250 m and more, a medium one (**proposal**), else a light one. Where a side has two of a kind, a spawn picks one at random each time.
+- **Its holder's:** a post's spawn gives a vehicle to the side holding it, and none while it's neutral. Destroyed, or left empty away from its spawn for 40 s (Battlefront's `ExpireTimeField`), it comes again after 60 s (`SpawnTime`). An idle one at its spawn goes over to a post's new holder at once, as in a match.
+- **Riding:** only fighters of its side get in (**proposal**: Battlefront's vehicles are their team's). Anyone flagged against its side may shoot it, as they may its rider; empty, it's its side's.
+- **Bots drive them** as in a match: one near a free vehicle of its side takes it now and then and drives it at the posts it goes for. Out of a fight it goes for one within 40 m; in one (a town's always full of enemies) only one within 15 m (**proposal**). A free vehicle within 45 m of a player of its side is left to them.
+- **When the battle ends** they all go, ridden or not; their riders are set down beside them.
+
+## Part 5: Bot pilots
+
+- **The air share** (**proposal**, Orbital Assault's): at each spawn a quarter of a side's bots are pilots, while fewer than a quarter of its fighters are in the air.
+- **Where a pilot gets its ship:** its side's capital ship's hangar where the town has capital ships (Part 6), else the nearest starport pad within 600 m of the battle's area (**proposal**); with neither, it fights on foot. Bots fly flat ships, their side's stock (as in space). A pilot spawns at its side's staging point or post nearest the pad and walks there.
+- **What it flies for:** the battle below (strafing runs on the posts its side doesn't hold, as Geonosis' flyers do), and any flyer of another side that comes near. Over a capital ship town, boarding and systems too (Part 6, C9).
+- **Edges:** pilots stay within the area plus 800 m (**proposal**), and turn back before the flight ceiling.
+
+## Part 6: Capital ships over the big cities
+
+- **The big cities** (decision 15): towns of 400 m and more (**proposal**): Theed, Mos Eisley, Keren, Kor Vella, Coronet, Tyrena, Doaba Guerfel, Deeja Peak, Dearic, Mos Espa, Mos Entha, Nym's Stronghold and Vreni Island.
+- **Four ships, one a side:** the Empire's Star Destroyer and the Rebellion's Mon Calamari cruiser from Space Yavin (spa1), the Republic's Acclamator and the Separatists' Providence from Space Kashyyyk (spa3) (**proposal**), lifted out as Orbital Assault lifts them (`lift_capital_ship`: objects, collision, turrets, systems, hangar).
+- **Where they hang:** each over its side's staging direction, its hangar facing the town, its hull clear of the battle's area by 100 m and more (**proposal**), its keel 400 m over the ground under its hangar. A city's four ships are 1.2 to 2.9 km long, so they stand 1 to 2 km from its middle; there's terrain under all of them.
+- **Solid while the battle runs:** their collision goes into the world for the battle and comes out after. Flying into one is flying into a wall.
+- **The hangar** (C8) is a spawn point for its side, as in Orbital Assault: players and bots spawn there on foot, summon on its pads (players their own ships, bots their stock), and take off. Landing in another side's hangar and fighting aboard works as in space.
+- **Systems and turrets** (C9): the ships' systems and automated turrets, as in Orbital Assault. A side's systems share **45** of its 150 reinforcements, and a lost ship costs **15** more (**proposal**: Orbital Assault's 30% and 10%), and its hangar is lost: its side spawns on the ground only. Losing a ship doesn't end the battle.
+- **Clients** draw the ships as Orbital Assault does (`capital_ships.gd`, its haze), from the snapshot's battle: the town's four ships, where each hangs.
+
 ---
 
 ## Phases
@@ -132,4 +173,7 @@ It is the town's own structure: public, owned by no one, never saved (it is put 
 | C3 | The battle on the client: the pick, the HUD, posts in the world and on the maps, terminals hidden, the quartermasters' Flag and Unflag | done |
 | C4 | Bots: 8 a side, only while players are near | done |
 | C5 | Ships on the ground: starport pads, summoning, flight over a planet, landing | done |
-| C6 | Capital ships over the biggest cities (after Orbital Assault) | later |
+| C6 | Ground vehicles at the posts: the world's ground classes, spawns planned with the posts, given to a post's holder, riding and damage rules, bots driving them (Part 4) | done |
+| C7 | Bot pilots from the starport pads near the town (Part 5) | next |
+| C8 | Capital ships over the big cities, step 1: lifted, placed, solid, drawn; the hangar a spawn point with summon pads; bot pilots launch from it (Part 6) | |
+| C9 | Capital ships, step 2: systems and turrets cost reinforcements; a lost ship loses its hangar (Part 6) | |

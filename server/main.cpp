@@ -482,6 +482,10 @@ int main(int argc, char** argv) {
             for (auto& ship : swbfo::core::load_world_ships(swbfo::core::world_ships_dir("vehicles"))) {
                 config.world_vehicles.push_back(std::move(ship));
             }
+            // And the ground vehicles a city battle's posts give (Part 4).
+            for (auto& vehicle : swbfo::core::load_world_ground_vehicles(swbfo::core::world_ships_dir("vehicles"))) {
+                config.world_vehicles.push_back(std::move(vehicle));
+            }
         }
         std::cout << std::format("professions: {}, specialists: {}, crafting: {}, world vehicles: {}\n",
                                  config.professions ? professions.all().size() : 0,
