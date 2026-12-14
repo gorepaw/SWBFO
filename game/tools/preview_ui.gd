@@ -120,7 +120,8 @@ func _next() -> void:
 		_quests.open_log()
 	if shot == "quests":
 		_sample_quest_hud()
-	_hub.tracker = {"title": "Pests at the Gate", "step": "Kill kreetles", "progress": "2/5", "distance": "540 m",
+	# (A title too long for one line: the tracker wraps it.)
+	_hub.tracker = {"title": "Something is Obviously Wrong: The Frame", "step": "Kill kreetles", "progress": "2/5", "distance": "540 m",
 			"log_key": "L", "line": "starter"} if shot == "quests" else {}
 	_hub.waypoint = {"at": Vector2(1215, 300), "onscreen": false, "angle": -0.35, "distance": "540 m"} \
 			if shot == "quests" else {}

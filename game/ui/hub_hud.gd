@@ -117,10 +117,14 @@ func _paint_switching() -> void:
 func _paint_tracker() -> void:
 	var step := str(tracker.get("step", ""))
 	var progress := str(tracker.get("progress", ""))
-	var lines := _wrap_line(step + ("  " + progress if progress != "" else ""), 268 * u)
+	var lines := _wrap_line(step + ("  " + progress if progress != "" else ""), 258 * u)
+	# A long title wraps too (it ran out past the frame's right side), each
+	# line after the first pushing the step down a title's row.
+	var titles := _wrap_line(str(tracker.get("title", "")), 258 * u, "gamefont_small")
+	var extra := 20 * maxi(titles.size() - 1, 0)
 	var timer: Dictionary = tracker.get("timer", {})
 	var box := Rect2(Vector2(size.x - 296 * u, 150 * u),
-			Vector2(282 * u, (58 + 15 * lines.size() + (24 if not timer.is_empty() else 0)) * u))
+			Vector2(282 * u, (58 + extra + 15 * lines.size() + (24 if not timer.is_empty() else 0)) * u))
 	# Its questline's emblem and name head it, the frame in the line's color.
 	var quest_line := str(tracker.get("line", ""))
 	var emblem := QuestLines.has_emblem(quest_line)
@@ -134,8 +138,9 @@ func _paint_tracker() -> void:
 	var distance := str(tracker.get("distance", ""))
 	if distance != "":
 		text("gamefont_tiny", distance, Vector2(box.end.x - 12 * u, box.position.y + 8 * u), "Right", ACCENT)
-	text("gamefont_small", str(tracker.get("title", "")), box.position + Vector2(12, 24) * u, "Left", ACCENT)
-	var y := box.position.y + 44 * u
+	for i in titles.size():
+		text("gamefont_small", titles[i], box.position + Vector2(12, 24 + 20 * i) * u, "Left", ACCENT)
+	var y := box.position.y + (44 + extra) * u
 	for line in lines:
 		text("gamefont_tiny", line, Vector2(box.position.x + 12 * u, y), "Left", TEXT)
 		y += 15 * u
