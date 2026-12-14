@@ -111,15 +111,9 @@ void Encounter::update(double now) {
             if (config_.waves[i].when == EncounterWave::When::start) spawn_wave(i, here.front());
         }
     }
-    // Fighting.
+    // Fighting. (Its win counts with nobody left in the room too: a boss
+    // dead of a wound after a wipe, or killed from outside it, stays dead.)
     const std::vector<uint32_t> here = players_in_room(encounter_reset_margin);
-    if (here.empty()) {
-        if (empty_since_ < 0) empty_since_ = now;
-        if (now - empty_since_ >= config_.reset_seconds) reset();
-        return;
-    }
-    empty_since_ = -1;
-    const uint32_t target = here.front();
     // The bosses' lowest share of their health, of those still up.
     double lowest = 1.0;
     bool any_boss = false;
@@ -129,7 +123,7 @@ void Encounter::update(double now) {
         any_boss = true;
         if (info->max_health > 0) lowest = std::min(lowest, info->health / info->max_health);
     }
-    for (size_t i = 0; i < config_.waves.size(); ++i) {
+    for (size_t i = 0; i < config_.waves.size() && !here.empty(); ++i) {
         if (wave_done_[i]) continue;
         const EncounterWave& wave = config_.waves[i];
         bool due = false;
@@ -149,7 +143,7 @@ void Encounter::update(double now) {
             break;
         }
         }
-        if (due) spawn_wave(i, target);
+        if (due) spawn_wave(i, here.front());
     }
     const bool adds_up = !adds_alive().empty();
     if (config_.shielded) {
@@ -160,7 +154,16 @@ void Encounter::update(double now) {
     if (bosses_.empty()) {
         won = !adds_up && std::all_of(wave_done_.begin(), wave_done_.end(), [](bool d) { return d; });
     }
-    if (!won) return;
+    if (!won) {
+        // With no living player in it (or near) for ResetSeconds: over again.
+        if (here.empty()) {
+            if (empty_since_ < 0) empty_since_ = now;
+            if (now - empty_since_ >= config_.reset_seconds) reset();
+        } else {
+            empty_since_ = -1;
+        }
+        return;
+    }
     phase_ = Phase::won;
     if (!config_.sets.empty()) server_.set_flag(config_.sets);
     if (!config_.event.empty()) server_.raise_quest_event(config_.event, here);

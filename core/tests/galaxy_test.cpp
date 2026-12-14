@@ -9,6 +9,7 @@
 #include <set>
 
 #include "swbfo/core/client.h"
+#include "swbfo/core/encounter.h"
 #include "swbfo/core/galaxy.h"
 #include "swbfo/core/hub.h"
 #include "swbfo/core/items.h"
@@ -561,6 +562,95 @@ void test_corvette_crew() {
     CHECK(most >= 40);
 }
 
+
+// Axkva Min's heroic (H1), a player at the stronghold's door: the Elder's
+// fight waits for them, the rest wake one by one as each before is won (its
+// flag), each fight's bosses on their room's floor, and the last one raises
+// axkva_min_defeated for the run's quest.
+void test_axkva_min() {
+    const auto root = repo_root();
+    const GalaxyConfig galaxy = load_galaxy(root / "game" / "hubs" / "galaxy.ini");
+    const InstanceConfig* instance = galaxy.instance("axkva_min");
+    CHECK(instance != nullptr);
+    if (instance == nullptr || !std::filesystem::exists(instance->bake.string() + ".json")) {
+        std::printf("(no dathomir yet: the stronghold unchecked)\n");
+        return;
+    }
+    const std::shared_ptr<const World> world = load_world(instance->bake);
+    HubConfig config = load_hub(instance->hub);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig server_config;
+    server_config.catalog = &catalog;
+    server_config.spawn = *instance->arrival;
+    server_config.base_stats.max_health = 1e9;  // (no wipes: the fights are what's tested)
+    GameServer server(hub_link, *world, server_config);
+    Hub hub(server, 1, *world, std::move(config), network);
+    net::LoopbackLink player_link{links, {10, 1}};
+    GameClient player(player_link, *world, ClientConfig{.server = {1, 1}, .name = "Heroine"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30) {
+            player.update(now);
+            server.update(now);
+            hub.update(now);
+        }
+    };
+    run(1);
+    CHECK(player.status() == GameClient::Status::connected);
+    const auto& fights = hub.encounters();
+    CHECK(fights.size() == 6);
+    if (fights.size() != 6) return;
+    CHECK(fights[0]->phase() == Encounter::Phase::ready && fights[0]->bosses().size() == 1);
+    for (size_t i = 1; i < fights.size(); ++i) CHECK(fights[i]->phase() == Encounter::Phase::waiting);
+    const auto kill = [&](uint32_t e) { server.npc_melee(player.entity_id(), e, 1e7, DamageType::laser); };
+    for (size_t i = 0; i < fights.size(); ++i) {
+        Encounter& fight = *fights[i];
+        CHECK(fight.phase() == Encounter::Phase::ready);
+        const EncounterConfig& c = fight.config();
+        for (const uint32_t boss : fight.bosses()) {
+            const MoveState* s = server.state_of(boss);
+            CHECK(s != nullptr && std::abs(s->position.y - c.center.y) < 1.0);
+            if (s != nullptr && std::abs(s->position.y - c.center.y) >= 1.0) {
+                std::printf("%s: a boss at %.2f, its room's floor %.2f\n", c.name.c_str(), s->position.y, c.center.y);
+            }
+        }
+        // In: it starts; its adds (and its bosses' shields) dealt with, it's won.
+        if (const MoveState* state = server.state_of(player.entity_id())) {
+            MoveState moved = *state;
+            moved.position = c.center;
+            server.set_state(player.entity_id(), moved);
+        }
+        run(0.5);
+        CHECK(fight.phase() == Encounter::Phase::fighting);
+        // (Then well out of their reach: the fight goes on, its kills land
+        // anywhere, and it's won long before an empty room starts it over.)
+        if (const MoveState* state = server.state_of(player.entity_id())) {
+            MoveState moved = *state;
+            moved.position = *instance->arrival + Vec3{0, 0, 150};
+            moved.position.y = world->terrain().height_at(moved.position.x, moved.position.z);
+            server.set_state(player.entity_id(), moved);
+        }
+        for (int round = 0; round < 12 && fight.phase() == Encounter::Phase::fighting; ++round) {
+            for (const uint32_t add : fight.adds_alive()) kill(add);
+            run(0.5);
+            for (const uint32_t boss : fight.bosses()) kill(boss);
+            run(0.5);
+        }
+        CHECK(fight.phase() == Encounter::Phase::won);
+        if (fight.phase() != Encounter::Phase::won) {
+            std::printf("%s: not won (phase %d, %zu adds alive, resets %d)\n", c.name.c_str(), int(fight.phase()),
+                        fight.adds_alive().size(), fight.resets());
+            for (const uint32_t b : fight.bosses()) std::printf("  boss %u alive %d invulnerable %d\n", b, int(server.alive(b)), int(server.npc_invulnerable(b)));
+            return;
+        }
+        run(1);
+    }
+    CHECK(server.has_flag("axk_done"));
+}
 } // namespace
 
 int main() {
@@ -570,6 +660,7 @@ int main() {
         test_instances();
         test_game_instances();
         test_corvette_crew();
+        test_axkva_min();
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         return 1;

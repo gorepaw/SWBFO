@@ -3642,6 +3642,33 @@ void test_instance_steps() {
 // its document, trades it for a pass, boards at the pilot's step, does its
 // job and escapes aboard, and reports back. Played through: the Rebel
 // Destroy, the Imperial Assassinate and the Neutral Rescue.
+// Axkva Min's heroic (H1): the Nightsister Headdress gives the Key of Exile;
+// the run, repeatable once it's done, takes its group in at the Exile's word
+// and pays its Token of Heroism when Axkva Min dies aboard.
+void test_axkva_min_quests() {
+    QuestBook book;
+    book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "axkva_min.ini");
+    const QuestDef* headdress = book.find("axkva_min_headdress");
+    const QuestDef* run = book.find("axkva_min_heroic");
+    CHECK(headdress && run);
+    if (headdress == nullptr || run == nullptr) return;
+    CHECK(headdress->giver == "Rohak" && headdress->reward.items == std::vector<std::string>{"axkva_key_of_exile"});
+    CHECK(headdress->steps.size() == 15 && headdress->steps.back().kind == QuestStepKind::talk_to);
+    CHECK(run->repeatable && run->giver == "Nightsister Exile" &&
+          run->prerequisites == std::vector<std::string>{"axkva_min_headdress"} &&
+          run->reward.items == std::vector<std::string>{"heroic_token_axkva_min"});
+    CHECK(run->steps.size() == 2 && run->steps[0].instance == "axkva_min");
+    CHECK(QuestBook::instance_of(*run, 1) == "axkva_min");
+    const auto none = [](const std::string&) { return 0; };
+    std::vector<QuestProgress> journal{{.id = "axkva_min_heroic"}};
+    QuestEffects fx = book.on_talk(journal, "Nightsister Exile", none);
+    CHECK(journal[0].step == 1 && fx.boarding.size() == 1 && fx.boarding[0].second == "axkva_min");
+    book.on_event(journal, "axkva_min_defeated", "corvette_rebel");  // (not here)
+    CHECK(!journal[0].done);
+    fx = book.on_event(journal, "axkva_min_defeated", "axkva_min");
+    CHECK(journal[0].done);
+}
+
 void test_corvette_missions() {
     QuestBook book;
     book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "corellian_corvette.ini");
@@ -3723,6 +3750,7 @@ int main() {
     test_book_steps();
     test_instance_steps();
     test_corvette_missions();
+    test_axkva_min_quests();
     test_missions();
     test_targets_and_waiting_givers();
     test_clearing_is_enough();

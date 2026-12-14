@@ -1,6 +1,6 @@
 # Dungeons and Heroics
 
-**Status: in progress (2026-12-13); the user approved every decision on 2026-12-13, decision 8 as no lockout. The user chose the order on 2026-12-13: dungeons and heroics first, then the Battlefront II campaign, then player Jedi, then original Old Republic quests. Built: E4's gates, keypads, switches and containers (below), E7's forge rooms, the Death Watch Bunker (D1) but for its bomb droid, valve puzzle and jetpack, the Geonosian Bio-Lab (D2) but for its debris and trash heap, E1's instances and the Corellian Corvette (D3) whole, the first part of E2's encounters, E3's boss abilities and E5's tokens, token quartermaster and Heroism set. Before it, only what the [Themeparks](THEMEPARKS.md) placed: the Death Watch Bunker and Yavin's Geonosian complex as sites, the Warren (T10) and the Quarantine Zone's prison (T9) as dungeons of their own.**
+**Status: in progress (2026-12-13); the user approved every decision on 2026-12-13, decision 8 as no lockout. The user chose the order on 2026-12-13: dungeons and heroics first, then the Battlefront II campaign, then player Jedi, then original Old Republic quests. Built: E4's gates, keypads, switches and containers (below), E7's forge rooms, the Death Watch Bunker (D1) but for its bomb droid, valve puzzle and jetpack, the Geonosian Bio-Lab (D2) but for its debris and trash heap, E1's instances and the Corellian Corvette (D3) whole, the first part of E2's encounters, E3's boss abilities, E5's tokens, token quartermaster and Heroism set, and Axkva Min's heroic (H1). Before it, only what the [Themeparks](THEMEPARKS.md) placed: the Death Watch Bunker and Yavin's Geonosian complex as sites, the Warren (T10) and the Quarantine Zone's prison (T9) as dungeons of their own.**
 
 Galaxies' group content beyond the themeparks: three dungeons with quest chains of their own (the Corellian Corvette, the Death Watch Bunker, the Geonosian Bio-Lab) and the six heroics of 2007-09 (Axkva Min, the Tusken King, Exar Kun, IG-88, the Lost Star Destroyer, the Battle of Echo Base). This plan says what each was, what our files have for it, what the engine lacks, and how to build it.
 
@@ -121,6 +121,21 @@ An instance of `dungeon1`'s ship, one of three looks by faction. All nine missio
 ### H1. Axkva Min
 
 Pre-quest **The Nightsister Headdress**: Rohak, the scroll of heraldry and its three waves, the four shards (the Patriots' torch, Dantooine's Dark Jedi statue, the bloodline skull in the cave, the Singing Mountain gong) and the fusing at Blueleaf Temple: the Key of Exile. The instance: the Nightsister Stronghold's interior (to check its rooms take five fights), down from the cave past an Elder and two Spellweavers. Nandina and Gorvo, Lelli Hi, Kimaru, Suin Chalo and her four elementals, Axkva Min and her Banishment Crystals.
+
+- **Built (2026-12-13).**
+  - **The instance.** galaxy.ini's `axkva_min` is on Dathomir's own bake: Galaxy reuses the planet's loaded world for it rather than loading a copy.
+    - Its hub is `hubs/instances/axkva_min.ini`: the group comes in inside the stronghold's door, and the Stronghold Door is its exit to Dathomir before the building.
+    - Its fights are in `hubs/dungeons/spawns/axkva_min.ini`, placed in the building's own rooms (from its floors: thm_dath_night_sister_stronghold.pob).
+    - The fights, in order: the Elder and two Spellweavers in the hall (r2); Nandina, who mends Gorvo, in r3; Lelli Hi, who cloaks and lays gas mines under everyone, in r5; Kimaru's storms and rings of fire in r6; Suin Chalo in r7, shielded while her elementals live (they come at 80/60/40/20% of her health, each hurt almost only by its own damage type); Axkva Min upstairs in r12, with her Crystals of Banishment, Green Fire spreading within 15 m, and her regeneration.
+    - Each fight Requires the one before's flag. Sisters hold the rooms between.
+  - **Abilities and loot.** The bosses' abilities are in `npc_specials.ini` (`axk_*`, E3's deliveries). The loot is in `hubs/dungeons/axkva_loot.ini`: Dathomir's Nightsister gear, finer from the bosses, with a boss's jewelry chance. Galaxies' own heroic loot waits on its models.
+  - **The pre-quest.** The Nightsister Headdress (`hubs/dungeons/quests/axkva_min.ini`) starts with Rohak at the Science Outpost. Its foes are in `hubs/dungeons/spawns/dathomir.ini` and `dantooine.ini`; its people (Rohak, and our Nightsister Exile at the stronghold's door) are in `hubs/dungeons/heroics/dathomir.ini`. It runs: the scroll and its three waves of guards, the four shards (each with its keeper), Mount Chaolt, then Blueleaf Temple. It rewards 30000 XP, 8000 credits and the Nightsister Key of Exile.
+  - **The run.** `axkva_min_heroic` is repeatable once the pre-quest is done, with no lockout. Talking to the Exile takes the group in. Axkva Min's death (the event `axkva_min_defeated`) finishes it: 30000 XP, 8000 credits and the Axkva Min Token of Heroism.
+  - **Tests.** `galaxy_test` runs the six fights in order (each boss on its room's floor). `quest_test` checks the quests.
+  - **Engine fixes along the way.**
+    - An encounter's win now counts with nobody left in its room: a boss killed from outside it, or dead of a wound after a wipe, no longer comes back at the reset.
+    - An ambush's spot on a building's top floor (a floor over the terrain with none above it) is indoors, so its foes stand on that floor.
+  - **Assumptions and gaps.** Levels, health and ability numbers are ASSUMPTIONs, to tune. The Banishment Crystal has no look of its own yet, and the Stronghold Door's banner is a static object (to check in game).
 
 ### H2. The Tusken King
 

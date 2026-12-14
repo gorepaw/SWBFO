@@ -310,7 +310,21 @@ Galaxy::Instance* Galaxy::start(const InstanceConfig& config) {
         hub.bot_skill = BotSkill::preset("hard");
         std::shared_ptr<const World>& world = instance_worlds_[config.stem()];
         if (!world) {
-            world = load_world(config.bake);
+            // On a planet's own ground (the Nightsister Stronghold's on
+            // Dathomir): that planet's world, not a second copy of it.
+            const auto same = [](const std::filesystem::path& a, const std::filesystem::path& b) {
+                std::error_code ea, eb;
+                const auto ca = std::filesystem::weakly_canonical(a, ea);
+                const auto cb = std::filesystem::weakly_canonical(b, eb);
+                return !ea && !eb ? ca == cb : a.lexically_normal() == b.lexically_normal();
+            };
+            for (const auto& planet : planets_) {
+                if (planet->world && same(planet->config.bake, config.bake)) {
+                    world = planet->world;
+                    break;
+                }
+            }
+            if (!world) world = load_world(config.bake);
         }
         instance->world = world;
         instance->arrival = config.arrival ? *config.arrival

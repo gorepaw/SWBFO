@@ -1484,8 +1484,13 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
     // the player: Nym's caves, his palace's arena), they come from round the
     // room, on its floor and in sight, 4-10 m off: 15 m out would be in the
     // rock, or on the hillside over it.
-    const bool indoors = center.y < world_.terrain().height_at(center.x, center.z) - 3.0 ||
-                         world_.floor_between(center.x, center.z, center.y + 2.5, center.y + 60.0);
+    // A building's top floor too (the Nightsister Stronghold's upstairs): on
+    // a floor well over the terrain, with none over it.
+    const double terrain_y = world_.terrain().height_at(center.x, center.z);
+    const bool indoors = center.y < terrain_y - 3.0 ||
+                         world_.floor_between(center.x, center.z, center.y + 2.5, center.y + 60.0) ||
+                         (center.y > terrain_y + 2.0 &&
+                          std::abs(world_.ground_at(center.x, center.z, center.y + 1.0, 0.5).height - center.y) < 0.5);
     // Each from a different side, out of the open ground round the player.
     const auto around = [&] {
         if (on_spot) return random_point_around(center, 0.5, indoors ? std::optional<double>(center.y) : std::nullopt);
