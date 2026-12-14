@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
 #include <format>
 #include <set>
@@ -15,6 +16,7 @@
 #include "swbfo/core/crafting.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/performance.h"
@@ -2877,9 +2879,12 @@ void test_droid_operations(const SpecialistBook& book, const ProfessionBook& pro
     server.npc_melee(beast, spec->companion_entity, 200, DamageType::melee);
     const auto hurt = server.npc_info(spec->companion_entity);
     CHECK(hurt && hurt->health < hurt->max_health - 100);
+    // (Gone off: the droids would otherwise fight it, and mend only clear of a fight.)
+    server.set_npc_hidden(beast, true);
     run(9.0);
     const auto mended = server.npc_info(spec->companion_entity);
     CHECK(hurt && mended && mended->health > hurt->health + 20);
+    server.set_npc_hidden(beast, false);
     // Self-Destruct: both droids blow up on the bantha; half the wait after.
     const double before = server.npc_info(beast) ? server.npc_info(beast)->health : 0;
     net::SpecialistRequest boom;
@@ -2959,6 +2964,140 @@ void test_creature_handler(const SpecialistBook& book, const ProfessionBook& pro
     CHECK(spec->active_companion == 3 && spec->second_companion == 0 && spec->companion_entity != 0);
     order(net::SpecialistRequest::companion_dismiss, 0);
     CHECK(spec->active_companion == 0 && spec->second_companion == 0);
+}
+
+void add_box(MapCollision& collision, Vec3 low, Vec3 high) {
+    const auto corner = [&](int i) {
+        return Vec3{i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z};
+    };
+    const int faces[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}};
+    for (const auto& f : faces) {
+        collision.triangles.push_back({corner(f[0]), corner(f[2]), corner(f[1])});
+        collision.triangles.push_back({corner(f[0]), corner(f[3]), corner(f[2])});
+    }
+}
+
+// Companions find their way round a wall to where they're sent (a hub's
+// grid), and go for an enemy player unbidden in the open world (opposing PvP
+// flags), leaving one who isn't flagged alone.
+void test_companion_ai(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
+    const auto flat_distance = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.z - b.z); };
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    const int64_t master = professions.xp_for_level(100);
+    const std::string datapad =
+        format_companion({1, "womp_rat", "Biter", "tamed", 0.5, 1, 1, 1, 0, {}, false}) + "\n";
+    {
+        // A wall 30 m wide across the way to its post.
+        MapCollision wall;
+        add_box(wall, {-15, 0, -10.5}, {15, 3, -9.5});
+        World world{ground};
+        world.add_map_collision(wall);
+        Battlefield streets;
+        streets.min_x = streets.min_z = -60;
+        streets.max_x = streets.max_z = 60;
+        const NavGrid grid(world, streets);
+        MemoryCharacterStore store;
+        const CharacterRecord rec = store.create("Handler", {0, 0, 0}, 0);
+        store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", master, 0}});
+        store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+        store.set_extra(rec.id, "datapad", datapad);
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink link{links, {2, 1}};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &professions;
+        config.specialists = &book;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_looks({"object/mobile/shared_womp_rat.iff"});
+        server.set_companion_navigation(&grid);
+        GameClient client(link, world, ClientConfig{.server = server_ep, .name = "Handler"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(1.0);
+        CHECK(client.status() == GameClient::Status::connected);
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::companion_summon;
+        r.amount = 1;
+        client.specialist_request(r);
+        run(0.5);
+        const auto pet = server.companion_of(client.entity_id());
+        CHECK(pet.has_value());
+        if (!pet) return;
+        const Vec3 post{0, 0, -20};
+        r.action = net::SpecialistRequest::companion_command;
+        r.amount = int64_t(CompanionMode::guard);
+        r.position = post;
+        client.specialist_request(r);
+        run(15.0);
+        const auto at = server.npc_info(pet->entity);
+        CHECK(at && flat_distance(at->state.position, post) < 2.0);
+        if (at) std::printf("companion round a wall: %.1f m from its post\n", flat_distance(at->state.position, post));
+    }
+    {
+        World world{ground};
+        MemoryCharacterStore store;
+        const CharacterRecord rec = store.create("Handler", {0, 0, 0}, 0);
+        store.save_professions(rec.id, std::vector<ProfessionProgress>{{"creature_handler", master, 0}});
+        store.set_extra(rec.id, "perks:creature_handler", "ch_perk_tamer");
+        store.set_extra(rec.id, "datapad", datapad);
+        const CharacterRecord rival = store.create("Rival", {0, 0, -15}, 0);
+        store.create("Bystander", {6, 0, -4}, 0);
+        const auto now_s = int64_t(std::time(nullptr));
+        PvpFlag ours, theirs;
+        pvp_request_flag(ours, 0, now_s);
+        pvp_request_flag(theirs, 1, now_s);
+        store.set_extra(rec.id, "pvp_flag", encode_pvp_flag(ours));
+        store.set_extra(rival.id, "pvp_flag", encode_pvp_flag(theirs));
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink a_link{links, {2, 1}};
+        net::LoopbackLink b_link{links, {3, 1}};
+        net::LoopbackLink c_link{links, {4, 1}};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &professions;
+        config.specialists = &book;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_looks({"object/mobile/shared_womp_rat.iff"});
+        GameClient a(a_link, world, ClientConfig{.server = server_ep, .name = "Handler"});
+        GameClient b(b_link, world, ClientConfig{.server = server_ep, .name = "Rival"});
+        GameClient c(c_link, world, ClientConfig{.server = server_ep, .name = "Bystander"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+                server.update(now);
+                a.update(now);
+                b.update(now);
+                c.update(now);
+            }
+        };
+        run(1.0);
+        CHECK(a.status() == GameClient::Status::connected && b.status() == GameClient::Status::connected &&
+              c.status() == GameClient::Status::connected);
+        const double rival_full = server.health_of(b.entity_id());
+        const double bystander_full = server.health_of(c.entity_id());
+        net::SpecialistRequest r;
+        r.action = net::SpecialistRequest::companion_summon;
+        r.amount = 1;
+        a.specialist_request(r);
+        run(6.0);
+        const auto pet = server.companion_of(a.entity_id());
+        CHECK(pet && pet->target == b.entity_id());
+        CHECK(server.health_of(b.entity_id()) < rival_full);
+        CHECK(near(server.health_of(c.entity_id()), bystander_full));
+    }
 }
 
 // A Field Harvester shoots banthas for their DNA (half of them give a sample),
@@ -3331,6 +3470,7 @@ int main() {
     test_pilot(root, book, professions, catalog);
     test_bio_engineer(book, professions, catalog);
     test_creature_handler(book, professions, catalog);
+    test_companion_ai(book, professions, catalog);
     test_droid_engineer(root, book, professions, catalog);
     test_droid_operations(book, professions, catalog);
     test_match(book, professions);

@@ -10,6 +10,7 @@
 #include <numbers>
 
 #include "swbfo/core/server.h"
+#include "swbfo/core/nav.h"
 #include "swbfo/core/performance.h"
 
 namespace swbfo::core {
@@ -24,8 +25,55 @@ constexpr size_t max_samples = 100;  // (SpecialistSync carries up to 128)
 constexpr size_t max_companions = 20;
 constexpr int64_t slice_cost = 250;
 
+// Companions on the move (update_companions). Surfaces a route may look at
+// (NavGrid::find_path's `most`, as a hub's walkers: across Mos Eisley about
+// 13000); without a way in that many, it goes as near as was found.
+constexpr size_t companion_route_budget = 20000;
+constexpr int companion_routes_per_tick = 2;  // searches all companions share a tick
+constexpr double companion_stuck_replan = 1.5;  // s without getting anywhere: a new route
+constexpr double companion_stuck_giveup = 5.0;  // s: back to its owner's side
+// Whom it fights unbidden: seconds a hit on its owner (or it), or its
+// owner's on someone, keeps that one its business; how far around it (or its
+// guard point) it goes for an enemy player, or creatures its owner fights;
+// how far from there it chases one before giving up.
+constexpr double companion_grudge_seconds = 6;
+constexpr double companion_pvp_reach = 30;
+constexpr double companion_npc_reach = 25;
+constexpr double companion_chase_reach = 45;
+
 double flat_distance(Vec3 a, Vec3 b) {
     return std::hypot(a.x - b.x, a.z - b.z);
+}
+
+// The point a companion at `me` heads for on its way to `goal`: the next
+// corner of its route over `nav`, worked out anew when the goal has moved on
+// from where it led, it's old, or the companion stopped getting anywhere
+// (`searches` left this tick allowing). Straight at the goal on its last leg,
+// where that leads there, or with no route (off the grid).
+Vec3 route_step(ActiveCompanion& c, const NavGrid& nav, Vec3 me, Vec3 goal, int& searches) {
+    const double apart = flat_distance(me, goal);
+    const bool moved = flat_distance(goal, c.route_goal) > std::max(2.0, apart * 0.2) && c.route_age > 0.5;
+    const bool stuck = c.stuck > companion_stuck_replan && c.route_age > companion_stuck_replan;
+    if ((c.route.empty() && c.route_age >= 0) || moved || stuck || c.route_age > 4.0) {
+        if (searches > 0) {
+            --searches;
+            c.route_age = 0;
+            c.route_goal = goal;
+            c.corner = 0;
+            if (nav.clear_line(me, goal)) {
+                c.route.assign(1, goal);
+            } else {
+                c.route = nav.find_path(me, goal, companion_route_budget);
+                if (c.route.empty()) c.route_age = -1;  // (nowhere to go from here: again in a second)
+            }
+        }
+    }
+    if (c.route.empty()) return goal;
+    while (c.corner + 1 < c.route.size() && flat_distance(me, c.route[c.corner]) < 0.8) ++c.corner;
+    if (c.corner + 1 >= c.route.size()) {
+        return flat_distance(c.route.back(), goal) < 2.5 ? goal : c.route.back();
+    }
+    return c.route[c.corner];
 }
 
 int64_t epoch_seconds() {
@@ -772,6 +820,8 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
             }
             if (mode == CompanionMode::guard) c.guard_at = request.position;
             c.mode = mode;
+            c.route.clear();  // (somewhere new to go)
+            c.route_age = 0;
             ++client.spec.revision;
             client.spec.sync_tick = 0;
         }
@@ -1717,7 +1767,29 @@ double GameServer::npc_damage_taken(uint32_t npc_entity) const {
     return taken;
 }
 
+const NavGrid* GameServer::companion_navigation() {
+    if (companion_nav_ != nullptr) return companion_nav_;
+    // A match's: worked out over its battlefield where companions go (tiles
+    // as they're needed), anew when something is destroyed or stands again.
+    if (!conquest_ || !config_.battlefield) return nullptr;
+    if (!match_nav_) match_nav_ = std::make_shared<NavGrid>(world_, *config_.battlefield);
+    uint64_t standing = 1469598103934665603ull;
+    for (size_t d = 0; d < config_.battlefield->destructibles.size(); ++d) {
+        standing = (standing ^ (world_.destroyed(d) ? d + 1 : 0)) * 1099511628211ull;
+    }
+    if (standing != match_nav_destroyed_) {
+        // (All of it: what a destruction moves, a gate, a bridge, may be far from it.)
+        match_nav_destroyed_ = standing;
+        match_nav_->forget(-1e9, 1e9, -1e9, 1e9);
+        for (ActiveCompanion& c : companions_) c.route.clear();
+    }
+    return match_nav_.get();
+}
+
 void GameServer::update_companions(double dt) {
+    int searches = companion_routes_per_tick;
+    const NavGrid* nav = companions_.empty() ? nullptr : companion_navigation();
+    const auto grudge = uint32_t(companion_grudge_seconds * config_.tick_rate);
     for (size_t i = 0; i < companions_.size();) {
         ActiveCompanion& c = companions_[i];
         Client* owner = find(c.owner);
@@ -1763,50 +1835,106 @@ void GameServer::update_companions(double dt) {
         // How big it is: it keeps its flank, not its middle, near its owner.
         const CompanionTemplate* tpl = config_.specialists ? config_.specialists->companion(c.template_id) : nullptr;
         const double size = tpl ? tpl->radius : 0.5;
-        // Too far from its owner: brought back to them.
-        if (flat_distance(me, home) > companion_leash && c.recall_cooldown <= 0) {
+        // Brought back to its owner's side: too far from them, or stuck
+        // where it was going.
+        const auto bring_back = [&] {
             MoveState s = npc->state;
             s.position = world_.clamp(home + Vec3{0.9 + size * 0.71, 0, 0.9 + size * 0.71});
             s.position.y = world_.ground_at(s.position.x, s.position.z, home.y + 1, 0.5).height;
             if (s.position.y < -1e8) s.position.y = home.y;
             s.velocity = {};
             npc->state = s;
+            npc->input = MoveInput{.yaw = npc->state.yaw};
             c.recall_cooldown = 2;
+            if (c.mode == CompanionMode::attack) c.mode = CompanionMode::follow;
             c.target = 0;
+            c.route.clear();
+            c.stuck = 0;
+            c.progress_at = s.position;
+        };
+        if (flat_distance(me, home) > companion_leash && c.recall_cooldown <= 0) {
+            bring_back();
             continue;
         }
-        // Its target: the one it was told to attack, or (following or
-        // guarding) whatever its owner is fighting, or an enemy that comes near.
+        c.route_age += dt;
+        // Its target: the one it was told to attack; else (following or
+        // guarding) whom its owner is fighting, whoever is hurting its owner
+        // or it, the one it's after already, or the nearest enemy: where
+        // players fight (a match, a PvP flag, a bounty) a player or their
+        // companion in its sight or its owner's, or a creature its owner fights.
         const auto target_alive = [&](uint32_t e) {
             if (e == 0) return false;
             if (const Client* t = find(e)) return t->life == Life::alive && is_enemy(*owner, e) && !hidden_from(owner->entity, e);
             if (const Npc* t = find_npc(e)) return t->life == Life::alive && !t->hidden && is_enemy(*owner, e);
             return false;
         };
+        const auto state_of = [&](uint32_t e) -> const MoveState* {
+            if (const Client* t = find(e)) return &t->state;
+            if (const Npc* t = find_npc(e)) return &t->state;
+            return nullptr;
+        };
         if (!target_alive(c.target)) {
             c.target = 0;
             if (c.mode == CompanionMode::attack) c.mode = CompanionMode::follow;
         }
         const Vec3 anchor = c.mode == CompanionMode::guard ? c.guard_at : home;
-        if (c.target == 0 && c.stats.role != CompanionRole::support) {
-            double best = conquest_ ? 18.0 : 25.0;
-            for (const Npc& n : npcs_) {
-                if (n.actor_kind < 2 || n.actor_kind == 4 || n.hidden || n.life != Life::alive) continue;
-                const bool fighting_owner = n.last_attacker == owner->entity && tick_ - n.last_damaged_tick < 150;
-                const double d = flat_distance(n.state.position, anchor);
-                if (fighting_owner && d < best) {
-                    best = d;
-                    c.target = n.entity;
-                }
-            }
-            if (conquest_) {
+        c.rethink -= dt;
+        if (c.mode != CompanionMode::attack && c.stats.role != CompanionRole::support && c.rethink <= 0) {
+            c.rethink = 0.25;
+            // (Not after one off over the horizon, or up in the air.)
+            const auto within = [&](uint32_t e, double reach) {
+                const MoveState* s = state_of(e);
+                return s != nullptr && flat_distance(s->position, anchor) <= reach &&
+                       std::abs(s->position.y - me.y) < 8.0;
+            };
+            const auto fresh = [&](uint32_t e, uint32_t at) {
+                return e != 0 && tick_ - at < grudge && target_alive(e) && within(e, companion_chase_reach);
+            };
+            uint32_t pick = 0;
+            if (fresh(c.focus, c.focus_tick)) {
+                pick = c.focus;
+            } else if (fresh(c.threat, c.threat_tick)) {
+                pick = c.threat;
+            } else if (c.target != 0 && within(c.target, companion_chase_reach)) {
+                pick = c.target;
+            } else {
+                const Vec3 eye = me + Vec3{0, 1.0, 0};
+                const Vec3 owner_eye = home + Vec3{0, 1.6, 0};
+                const auto seen = [&](Vec3 at) {
+                    const Vec3 aim = at + Vec3{0, 1.0, 0};
+                    return !shot_hit(eye, aim) || !shot_hit(owner_eye, aim);
+                };
+                double best = 1e30;
                 for (const Client& t : clients_) {
+                    if (t.life != Life::alive || t.entity == owner->entity) continue;
                     const double d = flat_distance(t.state.position, anchor);
-                    if (t.life == Life::alive && d < best && is_enemy(*owner, t.entity) && !hidden_from(owner->entity, t.entity)) {
+                    if (d < companion_pvp_reach && d < best && within(t.entity, companion_pvp_reach) &&
+                        is_enemy(*owner, t.entity) && !hidden_from(owner->entity, t.entity) && seen(t.state.position)) {
                         best = d;
-                        c.target = t.entity;
+                        pick = t.entity;
                     }
                 }
+                for (const Npc& n : npcs_) {
+                    if (n.actor_kind < 2 || n.hidden || n.life != Life::alive || n.entity == c.entity) continue;
+                    const double d = flat_distance(n.state.position, anchor);
+                    if (n.actor_kind == 4) {
+                        // An enemy's companion: weighed a little further off (its owner first).
+                        if (d < companion_pvp_reach && d + 8 < best && within(n.entity, companion_pvp_reach) &&
+                            is_enemy(*owner, n.entity) && seen(n.state.position)) {
+                            best = d + 8;
+                            pick = n.entity;
+                        }
+                    } else if (n.last_attacker == owner->entity && tick_ - n.last_damaged_tick < grudge &&
+                               d < companion_npc_reach && d < best) {
+                        best = d;
+                        pick = n.entity;
+                    }
+                }
+            }
+            if (pick != c.target) {
+                c.target = pick;
+                c.route.clear();
+                c.route_age = 0;
             }
         }
         // Support: heal its owner and their side nearby. Recon: spot enemies.
@@ -1832,49 +1960,86 @@ void GameServer::update_companions(double dt) {
                 }
             }
         }
-        // Steering: toward the target, the guard point, or its owner's side.
+        // Steering: toward the target, the guard point, or its owner's side,
+        // by its route over the ground where there's a grid to find one on.
         MoveInput input;
         input.yaw = npc->state.yaw;
         Vec3 goal = anchor;
         double stop = c.mode == CompanionMode::guard ? 1.0 : 2.5 + size;
         Vec3 target_at = me;
+        const bool melee = c.stats.attack_range < 4;
+        bool in_reach = false;  // its hit can land: near enough, a clear line for a shot
         if (c.target != 0) {
-            if (const Client* tc = find(c.target)) target_at = tc->state.position;
-            else if (const Npc* tn = find_npc(c.target)) target_at = tn->state.position;
-            goal = target_at;
-            stop = c.stats.attack_range * 0.8;
+            if (const MoveState* ts = state_of(c.target)) {
+                target_at = ts->position;
+                const double apart = flat_distance(target_at, me);
+                goal = target_at;
+                // A biter runs at where its quarry is going, not where it was.
+                if (melee && apart > c.stats.attack_range) {
+                    const double lead = std::min(0.6, apart / std::max(1.0, c.stats.speed));
+                    goal = target_at + Vec3{ts->velocity.x * lead, 0, ts->velocity.z * lead};
+                }
+                if (apart <= c.stats.attack_range + 0.5) {
+                    in_reach = melee || !shot_hit(me + Vec3{0, 1.0, 0}, target_at + Vec3{0, 1.0, 0});
+                }
+                // It stands to hit once it can; till then it closes in.
+                stop = in_reach ? c.stats.attack_range * (melee ? 0.6 : 0.8) : 0.5;
+            }
         }
-        const Vec3 d{goal.x - me.x, 0, goal.z - me.z};
-        const double dist = std::hypot(d.x, d.z);
+        const double dist = flat_distance(goal, me);
         if (dist > stop) {
-            input.yaw = float(std::atan2(-d.x, -d.z));
+            const Vec3 step = nav != nullptr ? route_step(c, *nav, me, goal, searches) : goal;
+            const Vec3 d{step.x - me.x, 0, step.z - me.z};
+            if (std::hypot(d.x, d.z) > 0.05) input.yaw = float(std::atan2(-d.x, -d.z));
             input.forward = 127;
-            if (dist > stop + 6) input.buttons = MoveInput::sprint;
+            // At a run after a target (a sprint while its legs last), or to
+            // keep up with its owner; a walk only the last few meters to
+            // their side or its post.
+            const double owner_pace = std::hypot(owner->state.velocity.x, owner->state.velocity.z);
+            if (c.target != 0 || dist > stop + 3 || (c.mode != CompanionMode::guard && owner_pace > 3.5)) {
+                input.buttons = MoveInput::sprint;
+            }
+        }
+        // Getting nowhere: a new route (route_step), a hop over a lip if it's
+        // small enough, and at last back to its owner's side.
+        if (input.forward == 0 || flat_distance(me, c.progress_at) > 1.0) {
+            c.progress_at = me;
+            c.stuck = 0;
+        } else {
+            c.stuck += dt;
+            if (c.stuck > 0.75 && c.stuck < 1.0 && size < 1.0) input.buttons |= MoveInput::jump;
+            if (c.stuck > companion_stuck_giveup) {
+                c.stuck = 0;
+                c.route.clear();
+                if (flat_distance(me, home) > 6 + size && c.recall_cooldown <= 0) {
+                    bring_back();
+                    continue;
+                }
+                if (c.mode != CompanionMode::attack) {
+                    c.target = 0;
+                    c.rethink = 2;
+                }
+            }
         }
         npc->input = input;
         npc->pose = 0;
         // Attacking: within reach, its hit lands (a droid's needs a clear line).
-        if (c.target != 0 && c.next_attack <= 0 && c.stats.damage > 0 &&
-            flat_distance(target_at, me) <= c.stats.attack_range + 0.5) {
-            const Vec3 eye = me + Vec3{0, 1.0, 0};
+        if (c.target != 0 && c.next_attack <= 0 && c.stats.damage > 0 && in_reach) {
             const Vec3 aim = target_at + Vec3{0, 1.0, 0};
-            const bool clear = c.stats.attack_range < 4 || !shot_hit(eye, aim);
-            if (clear) {
-                c.next_attack = c.stats.attack_cooldown;
-                const double amount = c.stats.damage * (c.overcharge > 0 ? c.overcharge_factor : 1);
-                // Its owner gets the credit (and the creature's attention).
-                if (Client* tc = find(c.target)) {
-                    damage(*tc, amount, c.stats.damage_type, owner->entity);
-                } else if (Npc* tn = find_npc(c.target)) {
-                    damage_npc(*tn, amount, c.stats.damage_type, owner->entity);
-                }
-                if (c.stats.attack_range >= 4) {
-                    impacts_.push_back({c.entity, 0, aim, {0, 1, 0}, true});
-                }
-                npc->pose = 2;
-                npc->input.yaw = float(std::atan2(-(target_at.x - me.x), -(target_at.z - me.z)));
-                earn_specialist_xp(*owner, c.template_id.starts_with("droid_") ? "droid_operations" : "creature_handler", 2);
+            c.next_attack = c.stats.attack_cooldown;
+            const double amount = c.stats.damage * (c.overcharge > 0 ? c.overcharge_factor : 1);
+            // Its owner gets the credit (and the creature's attention).
+            if (Client* tc = find(c.target)) {
+                damage(*tc, amount, c.stats.damage_type, owner->entity);
+            } else if (Npc* tn = find_npc(c.target)) {
+                damage_npc(*tn, amount, c.stats.damage_type, owner->entity);
             }
+            if (!melee) {
+                impacts_.push_back({c.entity, 0, aim, {0, 1, 0}, true});
+            }
+            npc->pose = 2;
+            npc->input.yaw = float(std::atan2(-(target_at.x - me.x), -(target_at.z - me.z)));
+            earn_specialist_xp(*owner, c.template_id.starts_with("droid_") ? "droid_operations" : "creature_handler", 2);
         }
     }
 }
@@ -4367,6 +4532,21 @@ void GameServer::post_bounty(Client& client, const std::string& target, int64_t 
 // you shoot shows to yours).
 void GameServer::specialist_hit(uint32_t attacker, uint32_t victim) {
     if (attacker == 0 || attacker == victim) return;
+    // Companions take up their owner's fights (update_companions): whom
+    // they hurt, and whoever hurts them or the companion.
+    const auto grudge = uint32_t(companion_grudge_seconds * config_.tick_rate);
+    for (ActiveCompanion& c : companions_) {
+        if (attacker == c.owner && victim != c.entity) {
+            if (c.focus != victim) c.rethink = 0;  // (at once)
+            c.focus = victim;
+            c.focus_tick = tick_;
+        } else if ((victim == c.owner || victim == c.entity) && attacker != c.owner &&
+                   (c.threat == attacker || c.threat == 0 || tick_ - c.threat_tick >= grudge / 2)) {
+            if (c.threat != attacker) c.rethink = 0;
+            c.threat = attacker;
+            c.threat_tick = tick_;
+        }
+    }
     Client* shooter = find(attacker);
     Client* hit = find(victim);
     if (conquest_ && hit != nullptr && (shooter != nullptr || find_npc(attacker) != nullptr) &&

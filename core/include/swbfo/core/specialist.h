@@ -706,6 +706,23 @@ struct ActiveCompanion {
     double overcharge_factor = 1;
     double recall_cooldown = 0;  // seconds until a leash teleport may happen again
     bool hardened = false;       // its record's Hardened Circuits
+    // Whom it fights unbidden (server ticks of when): whom its owner last
+    // hurt, and the last enemy to hurt its owner or it (kept while that one
+    // keeps at it, so two attackers don't pull it back and forth).
+    uint32_t focus = 0;
+    uint32_t focus_tick = 0;
+    uint32_t threat = 0;
+    uint32_t threat_tick = 0;
+    double rethink = 0;  // seconds until it looks over whom to fight again
+    // Its way there over the ground (GameServer::companion_navigation's
+    // corners), worked out anew when where it's going moves on, it gets old
+    // or it stops getting anywhere.
+    std::vector<Vec3> route;
+    size_t corner = 0;
+    Vec3 route_goal;
+    double route_age = 0;  // seconds
+    Vec3 progress_at;      // where it was when it last got anywhere
+    double stuck = 0;      // seconds trying to move without getting anywhere
 };
 
 // A character's Stage 12 state on the server: its kit's cooldowns, the

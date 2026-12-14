@@ -383,6 +383,8 @@ inline constexpr double out_of_combat_delay = 10.0;
 // Hubs and the matches they launch (see Hub) use the hooks below: war
 // terminals and queue requests, admission by ticket, transfers to another
 // server, and the match's result.
+class NavGrid;
+
 class GameServer {
 public:
     GameServer(net::Link& link, const World& world, ServerConfig config, CharacterStore* store = nullptr);
@@ -527,6 +529,10 @@ public:
         looks_ = std::move(looks);
         add_companion_looks();  // Stage 12: after the hub's own, so theirs keep their indices
     }
+    // Where companions find their way (a hub's streets, read on the thread
+    // that ticks this server; nullptr: none). Without one, a match works its
+    // own out over its battlefield; elsewhere they head straight on.
+    void set_companion_navigation(const NavGrid* grid) { companion_nav_ = grid; }
     // Adds one standing on the ground under `position` (from a meter
     // over it), facing `yaw`; returns its entity. `colors`: 0 for its look's
     // own colors, else a seed clients vary them by (net::EntityState).
@@ -2415,6 +2421,10 @@ private:
     std::vector<Hazard> hazards_;
     std::vector<PendingStrike> strikes_;
     std::vector<ActiveCompanion> companions_;
+    const NavGrid* companion_nav_ = nullptr;     // set_companion_navigation's
+    std::shared_ptr<NavGrid> match_nav_;         // a match's own, worked out where companions go
+    uint64_t match_nav_destroyed_ = 0;           // (what of the battlefield stood when it last looked: a hash)
+    const NavGrid* companion_navigation();
     std::vector<Mark> marks_;
     std::vector<NpcEffect> npc_effects_;
     // NPC specials' tells (npc_special_tell): NPCs' field actions, each
