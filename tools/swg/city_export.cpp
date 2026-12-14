@@ -617,6 +617,32 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
             log << std::format("[ground] {} at {} {}: {} put on the ground\n", wanted, x, z, moved);
         }
     }
+    // A hub file's [remove]s: snapshot objects left out, drawn and collided
+    // nowhere (Bestine's sandstone wall standing inside its hospital's
+    // corner). Each names its object's Template and Position (x z, within 3 m).
+    constexpr int removed_parent = -9;  // (placed only from parents 0, -1, -2 and -3)
+    for (const CityExport& one : per_hub) {
+        const core::Ini hub = core::Ini::load(one.hub);
+        for (const core::Ini::Section& section : hub.sections()) {
+            if (section.name != "remove") continue;
+            const std::string wanted = normalize_path(section.get("Template").value_or(""));
+            std::istringstream fields(section.get("Position").value_or(""));
+            double x = 0, z = 0;
+            if (wanted.empty() || !(fields >> x >> z)) {
+                throw std::runtime_error(one.hub.string() + ": a [remove] needs Template and Position = x z");
+            }
+            size_t removed = 0;
+            for (SnapshotNode& node : nodes) {
+                if (node.parent_id != 0 || normalize_path(node.template_name) != wanted ||
+                    std::hypot(node.position.x - x, node.position.z - z) > 3.0) {
+                    continue;
+                }
+                node.parent_id = removed_parent;
+                ++removed;
+            }
+            log << std::format("[remove] {} at {} {}: {} left out\n", wanted, x, z, removed);
+        }
+    }
     std::vector<CityArea> areas = city.areas;
     if (areas.empty()) {
         areas.push_back({city.bake.filename().string(), city.center_x, city.center_z, city.radius});

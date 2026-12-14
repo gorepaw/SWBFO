@@ -646,6 +646,8 @@ def run(steps, log_dir):
 # [forge]'s or [switch]'s PanelLook, a [container]'s Look: docs/DUNGEONS.md, D2)
 # are exported as quest objects' looks are; the Geonosian Bio-Lab's end cave's
 # sill lowered (swg/building_patch.h: a patch may change a cell's floor).
+# swgtool export-city 9: a hub file's [remove]s leave snapshot objects out
+# (Bestine's sandstone wall inside its hospital's corner).
 # swgtool export-people 3: creatures' special attack clips (special_1, _2,
 # ranged: core/npc_special.h's poses). swgtool export-effects 2: particle
 # emitters of version 0014 (the combat specials', creatures' spits).
@@ -661,7 +663,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 4, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
-                   "swgtool export-city": 8, "swgtool export-species": 9, "swgtool export-character": 4,
+                   "swgtool export-city": 9, "swgtool export-species": 9, "swgtool export-character": 4,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 3,
                    "swgtool export-effects": 2, "swgtool export-flora": 4}
 # Repo files a command reads without naming them.
