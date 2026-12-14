@@ -5,6 +5,7 @@ class_name BattleUI
 extends Node
 
 const CENTER_FONT := "gamefont_large"  # the middle of the screen's messages ("Eliminated")
+const BANNER_FONT := "gamefont_tiny"   # the top of the screen's match banner (capital ships, flags)
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 const Bf2Hud = preload("res://ui/bf2_hud.gd")
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
@@ -188,10 +189,17 @@ func setup(layer: CanvasLayer, world_root: Node3D, audio: Bf2Audio, hud_dir: Str
 	_match_label.fit_content = true
 	_match_label.scroll_active = false
 	_match_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	_match_label.position = Vector2(-300, 8)
-	_match_label.size = Vector2(600, 90)
+	_match_label.position = Vector2(-450, 8)
+	_match_label.size = Vector2(900, 90)
 	_match_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_match_label.add_theme_constant_override("outline_size", 4)
+	# In Battlefront's font too where there's one (sized in _update_match_hud).
+	if _bf2_hud != null and _bf2_hud.art != null and _bf2_hud.art.godot_font(BANNER_FONT) != null:
+		_match_label.add_theme_font_override("normal_font", _bf2_hud.art.godot_font(BANNER_FONT))
+		_match_label.add_theme_constant_override("outline_size", 0)
+		_match_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+		_match_label.add_theme_constant_override("shadow_offset_x", 2)
+		_match_label.add_theme_constant_override("shadow_offset_y", 2)
 	layer.add_child(_match_label)
 	for screen: Control in [_spawn_screen, _score_screen]:
 		if screen != null:
@@ -326,6 +334,11 @@ func add_posts() -> void:
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		material.albedo_color = NEUTRAL_COLOR
+		# A space map's hangars: no marker at all (Battlefront marks none);
+		# the entry keeps _posts in step with the match's posts.
+		if bool(_battlefield.get("is_space", false)):
+			_posts.append({"material": material, "label": null, "nodes": []})
+			continue
 		var position: Vector3 = post["position"]
 		var beam := MeshInstance3D.new()
 		var cylinder := CylinderMesh.new()
@@ -531,6 +544,8 @@ func update_posts(game: Dictionary, own_team: int, elapsed: float) -> void:
 		var material: StandardMaterial3D = _posts[i]["material"]
 		material.albedo_color = Color(color, 0.75)
 		var label: Label3D = _posts[i]["label"]
+		if label == null:
+			continue
 		var text: String = _post_label(i)
 		if bool(state["contested"]):
 			text += " (contested)"
@@ -1329,6 +1344,10 @@ func _update_match_hud(client: Object, delta: float, hub_ui: Node, generation: i
 		var font_size := roundi(float(_bf2_hud.art.line_height(CENTER_FONT)) * _center.get_viewport_rect().size.y / 600.0)
 		if _center.get_theme_font_size("font_size") != font_size:
 			_center.add_theme_font_size_override("font_size", font_size)
+	if _match_label.has_theme_font_override("normal_font"):
+		var banner_size := roundi(float(_bf2_hud.art.line_height(BANNER_FONT)) * _match_label.get_viewport_rect().size.y / 600.0)
+		if _match_label.get_theme_font_size("normal_font_size") != banner_size:
+			_match_label.add_theme_font_size_override("normal_font_size", banner_size)
 	var game: Dictionary = client.get_match()
 	if game.is_empty() or not client.is_spawned():
 		_match_label.text = ""
@@ -1602,10 +1621,10 @@ func _space_systems_banner(game: Dictionary, team: int, score_limit: int) -> Str
 			shields[steam] = "%d%%" % ceili(100.0 * pools[link] / maxf(1.0, float(sys.get("max_shield", 1.0))))
 	var ally := team if team >= 0 and team < 2 else 0
 	var enemy := 1 - ally
-	return "[center][color=#%s]Allied Shields %s (%d/%d)[/color]  |  Goal %d  |  [color=#%s]Enemy Shields %s (%d/%d)[/color][/center]" % [
+	return "[center][color=#%s]Allied Shields %s (%d/%d)[/color]\n[color=#%s]Enemy Shields %s (%d/%d)[/color]\nGoal %d[/center]" % [
 			FRIEND_COLOR.to_html(false), shields[ally], counts[ally][0], counts[ally][1],
-			score_limit,
-			ENEMY_COLOR.to_html(false), shields[enemy], counts[enemy][0], counts[enemy][1]]
+			ENEMY_COLOR.to_html(false), shields[enemy], counts[enemy][0], counts[enemy][1],
+			score_limit]
 
 
 # Orbital Assault (docs/ORBITAL_ASSAULT.md): each side's capital ship, its
@@ -1635,7 +1654,7 @@ func _orbital_banner(game: Dictionary, team: int) -> String:
 		if counts[side][1] > 0 and counts[side][0] == 0:
 			return "Capital Ship LOST"
 		return "Capital Ship: Shields %s, Systems %d/%d" % [shields[side], counts[side][0], counts[side][1]]
-	return "[center][color=#%s]Allied %s[/color]  |  [color=#%s]Enemy %s[/color][/center]" % [
+	return "[center][color=#%s]Allied %s[/color]\n[color=#%s]Enemy %s[/color][/center]" % [
 			FRIEND_COLOR.to_html(false), said.call(ally), ENEMY_COLOR.to_html(false), said.call(1 - ally)]
 
 
