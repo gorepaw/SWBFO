@@ -660,6 +660,41 @@ void test_spawn_under_floor() {
 
 // Health and ammo droids take a fair amount of damage, blow up when destroyed,
 // stop healing/rearming, bots stop walking to them, and they reset on match live.
+// A blaster does a tenth of its damage to what a map lets be destroyed
+// (Battlefront's BuildingScale 0.1: Mustafar's lava-bridge console, 150
+// health, took two rifle bolts; it takes twenty).
+void test_building_scale() {
+    Battlefield battlefield = three_posts();
+    battlefield.warmup = 60;
+    battlefield.destructibles.push_back(
+        {.name = "console", .max_health = 1000, .center = {-50, 1, 0}, .half_size = {0.5, 1, 1}});
+    const WeaponDef rifle = default_archetype_weapon(WeaponArchetype::rifle_auto);
+    CHECK(near(rifle.building_factor, 0.1));
+    battlefield.teams[0].loadouts[0].weapons[primary_slot] = rifle;
+    Field field(battlefield);
+    MapCollision console;
+    add_wall(console, {-50.5, 0, -1}, {-49.5, 2, 1}, 1);
+    field.world.add_map_collision(console);
+    GameClient& a = field.join("a");
+    field.run(0.4);
+    a.request_spawn(0, 0);
+    field.run(0.4);
+    MoveState placed = *field.server->state_of(a.entity_id());
+    placed.position = {-56, 0, 0};
+    field.server->set_state(a.entity_id(), placed);
+    field.run(0.2);
+    const Vec3 to_it = Vec3{-50, 1, 0} - (a.predicted().position + Vec3{0, eye_height, 0});
+    const float yaw = float(std::atan2(-to_it.x, -to_it.z));
+    const float pitch = float(std::atan2(to_it.y, std::hypot(to_it.x, to_it.z)));
+    field.run(1.0, [&] { a.set_input({.yaw = yaw, .pitch = pitch, .fire = true}); });
+    field.run(0.5, [&] { a.set_input({.yaw = yaw, .pitch = pitch}); });
+    const double lost = 1000 - double(a.match()->destructibles[0]);
+    const double bolts = lost / (rifle.damage * 0.1);
+    std::printf("building scale: %.0f of the console's 1000 health gone, %.1f bolts at %.1f\n", lost, bolts,
+                rifle.damage * 0.1);
+    CHECK(bolts >= 2 && std::abs(bolts - std::round(bolts)) < 0.05);
+}
+
 void test_destructible_droids() {
     Battlefield battlefield = three_posts();
     battlefield.warmup = 60;
@@ -1360,6 +1395,7 @@ int main() {
     test_natives();
     test_doors();
     test_destructibles();
+    test_building_scale();
     test_drop_pace();
     test_battlefield_file();
     test_capture();

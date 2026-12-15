@@ -240,6 +240,11 @@ struct WeaponDef {
     // ASSUMPTION: a weapon that names no VehicleScale does full damage (1).
     double vehicle_factor = 1;
     double explosion_vehicle_factor = 1;
+    // Against what a map lets be destroyed (a console, a shield generator,
+    // a barricade), Battlefront's BuildingScale likewise: its blasters' 0.1,
+    // its rocket's 1 and that rocket's blast 0.25. 1 where none is named.
+    double building_factor = 1;
+    double explosion_building_factor = 1;
     double bolt_speed = 300;         // ordnance Velocity, m/s
     double bolt_gravity = 1;         // ordnance Gravity, a multiple of world gravity
     double bolt_life = 0.8;          // ordnance LifeSpan, seconds

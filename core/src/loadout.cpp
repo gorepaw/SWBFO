@@ -546,6 +546,9 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
     w.vehicle_factor = person_scale > 0 ? s.number("VehicleScale", 1.0) / person_scale : 0;
     const double explosion_person = s.number("ExplosionPersonScale", 1.0);
     w.explosion_vehicle_factor = explosion_person > 0 ? s.number("ExplosionVehicleScale", 1.0) / explosion_person : 0;
+    w.building_factor = person_scale > 0 ? s.number("BuildingScale", person_scale) / person_scale : 0;
+    w.explosion_building_factor =
+        explosion_person > 0 ? s.number("ExplosionBuildingScale", explosion_person) / explosion_person : 0;
     w.bolt_speed = s.number("Velocity", w.bolt_speed);
     w.bolt_gravity = s.number("Gravity", w.bolt_gravity);
     w.bolt_life = s.number("LifeSpan", w.bolt_life);

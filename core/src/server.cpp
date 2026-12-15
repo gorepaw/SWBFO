@@ -3818,8 +3818,9 @@ void GameServer::advance_bolts() {
         if (nearest) {
             const Vec3 at = from + (to - from) * *nearest;
             if (!bounces && !harmless && world_hit && world_hit->t == *nearest && world_hit->destructible >= 0) {
-                damage_destructible(size_t(world_hit->destructible), bolt_damage(def, def.bolt_life - bolt.life),
-                                    bolt.owner, blasts, def.shield_factor);
+                damage_destructible(size_t(world_hit->destructible),
+                                    bolt_damage(def, def.bolt_life - bolt.life) * def.building_factor, bolt.owner,
+                                    blasts, def.shield_factor);
             }
             if (!bounces) {
                 if (def.explosion_damage > 0 && def.explosion_outer > 0) {
@@ -4204,12 +4205,12 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
                 continue;
             }
             const double distance = (objects[i].nearest(blast.at) - blast.at).length();
-            const double amount =
-                distance <= def.explosion_inner ? def.explosion_damage
-                : distance >= def.explosion_outer
-                    ? 0.0
-                    : def.explosion_damage * (def.explosion_outer - distance) /
-                          (def.explosion_outer - def.explosion_inner);
+            const double full = def.explosion_damage * def.explosion_building_factor;  // (its BuildingScale)
+            const double amount = distance <= def.explosion_inner ? full
+                                  : distance >= def.explosion_outer
+                                      ? 0.0
+                                      : full * (def.explosion_outer - distance) /
+                                            (def.explosion_outer - def.explosion_inner);
             if (amount > 0) {
                 damage_destructible(i, amount, bolt.owner, blasts);
             }

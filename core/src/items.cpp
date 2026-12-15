@@ -55,6 +55,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.zoom_min = 2.5;
         w.zoom_max = 2.5;
         w.vehicle_factor = 0.1;
+        w.building_factor = 0.1;  // (Battlefront's BuildingScale)
         w.damage_transition_delay = 0.4;
         w.damage_transition_period = 0.2;
         w.damage_final = 40;
@@ -69,6 +70,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.zoom_max = 2.5;
         w.damage = 75;
         w.vehicle_factor = 0.1;
+        w.building_factor = 0.1;  // (Battlefront's BuildingScale)
         w.damage_transition_delay = 0.2;
         w.damage_transition_period = 0.1;
         w.damage_final = 50;
@@ -92,6 +94,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.zoom_first_person = true;
         w.damage = 300;
         w.vehicle_factor = 0.1;
+        w.building_factor = 0.1;  // (Battlefront's BuildingScale)
         w.bolt_speed = 2000;
         w.bolt_life = 0.15;
         w.fuse = 0.15;
@@ -114,6 +117,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.zoom_max = 2;
         w.damage = 65;
         w.vehicle_factor = 0.1;
+        w.building_factor = 0.1;  // (Battlefront's BuildingScale)
         w.shield_factor = 0.25;
         w.bolt_speed = 2000;
         w.bolt_life = 0.1;
@@ -140,6 +144,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.zoom_max = 2.5;
         w.damage = 45;
         w.vehicle_factor = 0.1;
+        w.building_factor = 0.1;  // (Battlefront's BuildingScale)
         w.bolt_speed = 200;
         w.damage_transition_delay = 0.4;
         w.damage_transition_period = 0.2;
@@ -170,6 +175,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.zoom_max = 2;
         w.damage = 500;
         w.explosion_vehicle_factor = 0;
+        w.explosion_building_factor = 0.25;  // (its explosion's BuildingScale)
         w.bolt_speed = 100;
         w.bolt_gravity = 0;
         w.bolt_life = 10;
@@ -339,6 +345,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.push_inner = 4.5;
         w.push_outer = 4.5;
         w.explosion_vehicle_factor = 1.5;
+        w.explosion_building_factor = 0.1;
         w.fire_sound = "com_weap_throw";
         w.muzzle_flash.clear();
         break;
@@ -509,6 +516,7 @@ WeaponDef gadget_weapon(std::string_view kind) {
         w.fuse = w.bolt_life = 60;
         w.explosion_damage = 1200;
         w.explosion_vehicle_factor = 2.5;
+        w.explosion_building_factor = 0.75 / 0.4;  // (BuildingScale 0.75)
         w.explosion_inner = 0.5;
         w.explosion_outer = 3.5;
         w.explosion_push = 12;
@@ -526,6 +534,7 @@ WeaponDef gadget_weapon(std::string_view kind) {
         w.timer_on_contact = false;
         w.explosion_damage = 1500;
         w.explosion_vehicle_factor = 5000.0 / 1500.0;
+        w.explosion_building_factor = 2500.0 / 1500.0;  // (BuildingScale 0.5)
         w.explosion_inner = 3;
         w.explosion_outer = 6;
         w.explosion_push = 16;

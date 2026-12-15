@@ -168,6 +168,7 @@ HeatPerShot = 0.15
 MaxDamage = 150
 PersonScale = 1
 VehicleScale = 0.1
+BuildingScale = 0.5
 )";
     const VehicleClass v = load_vehicle_class(dir / "test_bike" / "test_bike.ini");
     CHECK(v.label == "Speederbike" && v.max_health == 80 && near(v.altitude, 0.85));
@@ -175,6 +176,8 @@ VehicleScale = 0.1
     CHECK(v.model == dir / "test_bike" / "test_bike.gltf");
     CHECK(v.loadout.weapons[0] && v.loadout.weapons[0]->name == "test_bike_cannon");
     CHECK(v.loadout.weapons[0] && near(v.loadout.weapons[0]->vehicle_factor, 0.1));
+    CHECK(v.loadout.weapons[0] && near(v.loadout.weapons[0]->building_factor, 0.5) &&
+          near(v.loadout.weapons[0]->explosion_building_factor, 1));  // (none named: full)
 
     // A walker: its pace, its run on energy (an AT-ST's BoostSpeed), its
     // steps' own pace and its camera's distance.

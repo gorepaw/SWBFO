@@ -336,7 +336,8 @@ void write_weapon(std::ostream& out, const char* section, const CarriedWeapon& c
         out << "WeaponChangeSound = " << change_sound << "\n";
     }
     out << "; ordnance: " << ordnance.type << " (" << ordnance.base << ")\n";
-    for (const char* key : {"MaxDamage", "PersonScale", "VehicleScale", "ShieldScale", "Velocity", "Acceleration", "MinSpeed",
+    for (const char* key : {"MaxDamage", "PersonScale", "VehicleScale", "ShieldScale", "BuildingScale", "Velocity",
+                            "Acceleration", "MinSpeed",
                             "TurnRate", "Gravity", "Rebound", "LifeSpan",
                             "DamageTransitionDelay", "DamageTransitionPeriod", "DamageFinalDamage",
                             "LaserTexture", "LaserGlowColor", "LaserLength", "LaserWidth", "GlowLength", "BlurLength",
@@ -413,6 +414,7 @@ void write_weapon(std::ostream& out, const char* section, const CarriedWeapon& c
                                     std::pair{"DamageRadiusOuter", "ExplosionRadiusOuter"},
                                     std::pair{"PersonScale", "ExplosionPersonScale"},
                                     std::pair{"VehicleScale", "ExplosionVehicleScale"},
+                                    std::pair{"BuildingScale", "ExplosionBuildingScale"},
                                     std::pair{"Push", "ExplosionPush"},
                                     std::pair{"PushRadiusInner", "ExplosionPushRadiusInner"},
                                     std::pair{"PushRadiusOuter", "ExplosionPushRadiusOuter"},
