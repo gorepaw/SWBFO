@@ -605,12 +605,20 @@ void test_heroic(const char* id, size_t count, const char* done) {
     const auto& fights = hub.encounters();
     CHECK(fights.size() == count);
     if (fights.size() != count) return;
-    CHECK(fights[0]->phase() == Encounter::Phase::ready && fights[0]->bosses().size() == 1);
+    CHECK(fights[0]->phase() == Encounter::Phase::ready &&
+          fights[0]->bosses().size() == fights[0]->config().bosses.size());
     for (size_t i = 1; i < fights.size(); ++i) CHECK(fights[i]->phase() == Encounter::Phase::waiting);
     const auto kill = [&](uint32_t e) { server.npc_melee(player.entity_id(), e, 1e7, DamageType::laser); };
     for (size_t i = 0; i < fights.size(); ++i) {
         Encounter& fight = *fights[i];
-        CHECK(fight.phase() == Encounter::Phase::ready);
+        // (Ready; or, sharing the room the last fight was in, under way
+        // already: the player's still in it, IG-88's courtyard.)
+        const bool same_room =
+            i > 0 && (fights[i - 1]->config().center - fight.config().center).length() < 1.0;
+        CHECK(fight.phase() == Encounter::Phase::ready || (same_room && fight.phase() == Encounter::Phase::fighting));
+        if (fight.phase() != Encounter::Phase::ready && !same_room) {
+            std::printf("%s: not ready (phase %d)\n", fight.config().name.c_str(), int(fight.phase()));
+        }
         const EncounterConfig& c = fight.config();
         for (const uint32_t boss : fight.bosses()) {
             const MoveState* s = server.state_of(boss);
@@ -685,6 +693,7 @@ int main() {
         test_heroic("axkva_min", 6, "axk_done");
         test_heroic("exar_kun", 8, "ek_done");
         test_heroic("tusken_king", 11, "tk_done");
+        test_heroic("ig88", 4, "ig_done");
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         return 1;

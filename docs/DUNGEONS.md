@@ -1,6 +1,6 @@
 # Dungeons and Heroics
 
-**Status: in progress (2026-12-13); the user approved every decision on 2026-12-13, decision 8 as no lockout. The user chose the order on 2026-12-13: dungeons and heroics first, then the Battlefront II campaign, then player Jedi, then original Old Republic quests. Built: E4's gates, keypads, switches and containers (below), E7's forge rooms, the Death Watch Bunker (D1) but for its bomb droid, valve puzzle and jetpack, the Geonosian Bio-Lab (D2) but for its debris and trash heap, E1's instances and the Corellian Corvette (D3) whole, the first part of E2's encounters, E3's boss abilities, E5's tokens, token quartermaster and Heroism set, E2's wards, and the heroics of Axkva Min (H1), the Tusken King (H2) and Exar Kun (H3). Before it, only what the [Themeparks](THEMEPARKS.md) placed: the Death Watch Bunker and Yavin's Geonosian complex as sites, the Warren (T10) and the Quarantine Zone's prison (T9) as dungeons of their own.**
+**Status: in progress (2026-12-13); the user approved every decision on 2026-12-13, decision 8 as no lockout. The user chose the order on 2026-12-13: dungeons and heroics first, then the Battlefront II campaign, then player Jedi, then original Old Republic quests. Built: E4's gates, keypads, switches and containers (below), E7's forge rooms, the Death Watch Bunker (D1) but for its bomb droid, valve puzzle and jetpack, the Geonosian Bio-Lab (D2) but for its debris and trash heap, E1's instances and the Corellian Corvette (D3) whole, the first part of E2's encounters, E3's boss abilities, E5's tokens, token quartermaster and Heroism set, E2's wards, and the heroics of Axkva Min (H1), the Tusken King (H2), Exar Kun (H3) and IG-88 (H4). Before it, only what the [Themeparks](THEMEPARKS.md) placed: the Death Watch Bunker and Yavin's Geonosian complex as sites, the Warren (T10) and the Quarantine Zone's prison (T9) as dungeons of their own.**
 
 Galaxies' group content beyond the themeparks: three dungeons with quest chains of their own (the Corellian Corvette, the Death Watch Bunker, the Geonosian Bio-Lab) and the six heroics of 2007-09 (Axkva Min, the Tusken King, Exar Kun, IG-88, the Lost Star Destroyer, the Battle of Echo Base). This plan says what each was, what our files have for it, what the engine lacks, and how to build it.
 
@@ -187,9 +187,32 @@ Pre-quest **Controlling Spirit** (Tyrena, Talus's silent outpost and Magnus Gren
 
 Pre-quest **Nym's Slicer** (Kaibe, Tupit and Galody on Endor, the Security Mainframe). The compound built ([decision 5](#decisions)), the retinal scanner, the Tao-Ni guards. Four phases in the courtyard: explosive battle droids from four doors, a droideka at each door, the two giant flamethrower droids and their mouse droids, IG-88 with droidekas that keep him invulnerable.
 
+- **Built (2026-12-14).**
+  - **The compound.** It's `hubs/dungeons/sites/lok.ini`, exported with Lok's towns (`rebuild_imported_assets.py` now reads `hubs/dungeons/sites/<planet>.ini` beside the Legacy's and the themeparks'). It stands at Galaxies' spot, -7677 3511.
+    - A courtyard of Imperial strong walls: five 16 m walls a side on Galaxies' 17.4 m column pitch, 87 m across.
+    - Four doors, two in each side wall, each closed behind by a storage shed (the factory's bays). The main gate is in the south wall, with two guard towers outside it. The machine factory stands behind the north wall.
+    - Our noise cuts canyons there, so a wide `[trail]` lays the ground flat at 62 m.
+  - **The instance.** galaxy.ini's `ig88` is on Lok's own bake, eight players. Its time limit is a day, so a forgotten copy still ends (decision 8: none). The way out is to the front of Nym's Stronghold, as Galaxies'.
+  - **The fights**, in `hubs/dungeons/spawns/ig88.ini`, each Requiring the one before's flag:
+    - The Factory Doors: explosive battle droids from all four doors, two a door every 20 s, five times. They go off by whoever's near.
+    - The Droidekas: one from each door.
+    - The Flame Droids: two giants walk in at the main gate, with flamethrowers, rockets and blasts on the ground under people.
+    - IG-88: shielded while his droideka guards live (two pairs, at 20 s and at half health).
+    - Stepping into the courtyard starts the first fight. Galaxies started it with a kick at a mouse droid, and the TE has no mouse droid model.
+  - **Abilities and loot.** The abilities are in `npc_specials.ini` (`ig_*`, `ig88_*`). The loot is in `hubs/dungeons/ig88_loot.ini`.
+  - **The pre-quest**, Nym's Slicer, in `hubs/dungeons/quests/ig88.ini`:
+    - From Kaibe behind Nym's cantina (`hubs/dungeons/heroics/lok.ini`) to Tupit and Galody at Endor's Smuggler Outpost (`hubs/dungeons/heroics/endor.ini`).
+    - Their jobs are at the Tao-Ni droid yard north-east of it (`hubs/dungeons/sites/endor.ini`, at the guide's spots). Tupit wants the personnel files, the electronic key and the handheld retinal loader. Galody wants ten security droids' capacitors (the droids are in `hubs/dungeons/spawns/endor.ini`), then the mainframe overloaded and its circuit board.
+    - Both jobs done, back to Kaibe, who gives the Handheld Retinal Loader.
+  - **The run.** `ig88_heroic` is repeatable, from Kaibe. The retinal scanner at the compound's gate takes the group in, past the Tao-Ni Security Elite Protectors (`hubs/dungeons/spawns/lok.ini`). IG-88's end (`ig88_defeated`) pays 32000 XP, 9000 credits and the Droid Factory Token.
+  - **Tests.** `galaxy_test` runs the four fights. `quest_test` checks the quests and the scanner's boarding.
+  - **Assumptions and gaps.** Levels, health and ability numbers are ASSUMPTIONs. Waiting on models: the giant flamethrower droids (here super battle droids), the mouse droids (the kick, and the two the giants aim by), and the reward box.
+
 ### H5. The Lost Star Destroyer
 
 Pre-quest (the escape pod on Yavin 4, the flight recorder's wire puzzle, the Black Sun stronghold on Endor). Boarding in our space game ([decision 6](#decisions)). Aboard: Krix Swiftshadow and the grenadiers, the dark trooper waves and the Squad Leader, the second waves, Flight Officer Oakata (optional), Watch Captain Prat and the IT-O droids, the Black Sun Boarders, Commander Kenkirk, Grand Admiral Sait. The Four Sages of Dwartii (a collection).
+
+- **Decision 6's check (2026-12-14): it fails.** `space_dungeon_star_destroyer` names `appearance/thm_spc_star_destroyer_s01.pob`, and in the TE that file is empty (0 bytes; Jump to Lightspeed's interior isn't on the discs), so Galaxies' interior can't be exported. Where the seven fights go instead needs the user's choice: Battlefront II's own Star Destroyer interior (the hangar and rooms our space maps' capital ships have), or one built from Galaxies' Imperial pieces.
 
 ### H6. The Battle of Echo Base
 

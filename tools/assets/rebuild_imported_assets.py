@@ -387,9 +387,11 @@ def plan(bf2, swg, scratch):
         # [place]s the caves and bunkers the snapshot lacks.
         # The planet's landmarks (game/hubs/landmarks/: Fort Tusken, the
         # Massassi temples, the Nightsisters' stronghold...), likewise, and the
-        # themeparks' (docs/THEMEPARKS.md: Nym's caves and bunker...).
+        # themeparks' (docs/THEMEPARKS.md: Nym's caves and bunker...), and
+        # the dungeons' (docs/DUNGEONS.md: IG-88's compound on Lok...).
         for sites in [os.path.join("game", "hubs", "legacy", "sites", slug + ".ini"),
                       os.path.join("game", "hubs", "themeparks", "sites", slug + ".ini"),
+                      os.path.join("game", "hubs", "dungeons", "sites", slug + ".ini"),
                       os.path.join("game", "hubs", "landmarks", slug + ".ini")]:
             if os.path.exists(sites):
                 for sv in all_sections(sites, "site"):

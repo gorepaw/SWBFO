@@ -3727,6 +3727,40 @@ void test_tusken_king_quests() {
     CHECK(journal[0].done);
 }
 
+// IG-88's heroic (docs/DUNGEONS.md, H4): Nym's Slicer from Kaibe to Tupit and
+// Galody on Endor, their two jobs at the Tao-Ni yard, both before the way
+// back to Kaibe; then the run: the retinal scanner boards, IG-88's end
+// finishes it.
+void test_ig88_quests() {
+    QuestBook book;
+    book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "ig88.ini");
+    const QuestDef* slicer = book.find("nyms_slicer");
+    const QuestDef* tupit = book.find("nyms_slicer_tupit");
+    const QuestDef* galody = book.find("nyms_slicer_galody");
+    const QuestDef* back = book.find("nyms_slicer_kaibe");
+    const QuestDef* run = book.find("ig88_heroic");
+    CHECK(slicer && tupit && galody && back && run);
+    if (!slicer || !tupit || !galody || !back || !run) return;
+    CHECK(slicer->giver == "Kaibe" && slicer->steps.size() == 1 && slicer->steps[0].planet == "endor");
+    CHECK(tupit->giver == "Tupit" && tupit->steps.size() == 4 && galody->giver == "Galody" &&
+          galody->steps.size() == 4 && galody->steps[0].kind == QuestStepKind::kill && galody->steps[0].count == 10);
+    CHECK(back->prerequisites == (std::vector<std::string>{"nyms_slicer_tupit", "nyms_slicer_galody"}) &&
+          back->steps.size() == 1 && back->steps[0].npc == "Kaibe" && back->steps[0].planet == "lok" &&
+          back->reward.items == std::vector<std::string>{"ig88_retinal_loader"});
+    CHECK(run->repeatable && run->giver == "Kaibe" &&
+          run->prerequisites == std::vector<std::string>{"nyms_slicer_kaibe"} &&
+          run->reward.items == std::vector<std::string>{"heroic_token_droid_factory"});
+    CHECK(run->steps.size() == 2 && run->steps[0].instance == "ig88" && !run->steps[0].spots.empty());
+    if (run->steps[0].spots.empty()) return;
+    std::vector<QuestProgress> journal{{.id = "ig88_heroic"}};
+    QuestEffects fx = book.on_use(journal, "ig88_heroic", 0, run->steps[0].spots[0]);
+    CHECK(journal[0].step == 1 && fx.boarding.size() == 1 && fx.boarding[0].second == "ig88");
+    book.on_event(journal, "ig88_defeated", "tusken_king");  // (not here)
+    CHECK(!journal[0].done);
+    book.on_event(journal, "ig88_defeated", "ig88");
+    CHECK(journal[0].done);
+}
+
 void test_corvette_missions() {
     QuestBook book;
     book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "corellian_corvette.ini");
@@ -3811,6 +3845,7 @@ int main() {
     test_axkva_min_quests();
     test_exar_kun_quests();
     test_tusken_king_quests();
+    test_ig88_quests();
     test_missions();
     test_targets_and_waiting_givers();
     test_clearing_is_enough();
