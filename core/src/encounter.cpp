@@ -272,7 +272,17 @@ bool Encounter::due(EncounterWave::When when, double value, size_t before, doubl
 void Encounter::update(double now) {
     if (phase_ == Phase::won) return;
     if (phase_ == Phase::waiting) {
-        if (!config_.requires_flag.empty() && !server_.has_flag(config_.requires_flag)) return;
+        // (Requires: every one of its flags, a comma list: Echo Base's hangar
+        // after the command center and its three supply crates.)
+        for (size_t at = 0; at < config_.requires_flag.size();) {
+            size_t end = config_.requires_flag.find(',', at);
+            if (end == std::string::npos) end = config_.requires_flag.size();
+            std::string_view flag = std::string_view(config_.requires_flag).substr(at, end - at);
+            while (!flag.empty() && (flag.front() == ' ' || flag.front() == '\t')) flag.remove_prefix(1);
+            while (!flag.empty() && (flag.back() == ' ' || flag.back() == '\t')) flag.remove_suffix(1);
+            if (!flag.empty() && !server_.has_flag(flag)) return;
+            at = end + 1;
+        }
         spawn_bosses();
         phase_ = Phase::ready;
     }

@@ -10,6 +10,7 @@
 #include <format>
 #include <map>
 #include <fstream>
+#include <tuple>
 #include <vector>
 
 #include "swbfo/core/client.h"
@@ -3761,6 +3762,30 @@ void test_ig88_quests() {
     CHECK(journal[0].done);
 }
 
+// The Battle of Echo Base (docs/DUNGEONS.md, H6): a liaison a side, their
+// side's standing, the group boarding that side's instance, its win.
+void test_echo_base_quests() {
+    QuestBook book;
+    book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "echo_base.ini");
+    for (const auto& [id, giver, side] : {std::tuple{"echo_base_imperial", "Imperial Liaison Varrin", "empire"},
+                                          std::tuple{"echo_base_rebel", "Rebel Liaison Daelo", "rebellion"}}) {
+        const QuestDef* def = book.find(id);
+        CHECK(def != nullptr);
+        if (def == nullptr) continue;
+        CHECK(def->repeatable && def->giver == giver && def->standing.size() == 1 && def->standing[0].key == side &&
+              def->reward.items == std::vector<std::string>{"heroic_token_echo_base"});
+        CHECK(def->steps.size() == 2 && def->steps[0].instance == id);
+        std::vector<QuestProgress> journal{{.id = id}};
+        const QuestEffects fx = book.on_talk(journal, giver, [](const std::string&) { return 0; });
+        CHECK(journal[0].step == 1 && fx.boarding.size() == 1 && fx.boarding[0].second == id);
+        book.on_event(journal, "echo_base_won", id == std::string("echo_base_imperial") ? "echo_base_rebel"
+                                                                                         : "echo_base_imperial");
+        CHECK(!journal[0].done);  // (the other side's)
+        book.on_event(journal, "echo_base_won", id);
+        CHECK(journal[0].done);
+    }
+}
+
 void test_corvette_missions() {
     QuestBook book;
     book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "corellian_corvette.ini");
@@ -3846,6 +3871,7 @@ int main() {
     test_exar_kun_quests();
     test_tusken_king_quests();
     test_ig88_quests();
+    test_echo_base_quests();
     test_missions();
     test_targets_and_waiting_givers();
     test_clearing_is_enough();

@@ -12,6 +12,7 @@
 #include "swbfo/core/encounter.h"
 #include "swbfo/core/galaxy.h"
 #include "swbfo/core/hub.h"
+#include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/server.h"
@@ -579,6 +580,13 @@ void test_heroic(const char* id, size_t count, const char* done) {
     }
     const std::shared_ptr<const World> world = load_world(instance->bake);
     HubConfig config = load_hub(instance->hub);
+    // Its consoles' flags (Echo Base's supply crates): used when a fight
+    // waits on them.
+    std::set<std::string> console_flags;
+    const Ini hub_file = Ini::load(instance->hub);
+    for (const Ini::Section& s : hub_file.sections()) {
+        if (s.name == "console" && s.get("Sets")) console_flags.insert(std::string(*s.get("Sets")));
+    }
     ItemCatalog catalog;
     catalog.load(root / "game" / "items" / "swg_catalog.ini");
     net::LoopbackHub links;
@@ -611,6 +619,12 @@ void test_heroic(const char* id, size_t count, const char* done) {
     const auto kill = [&](uint32_t e) { server.npc_melee(player.entity_id(), e, 1e7, DamageType::laser); };
     for (size_t i = 0; i < fights.size(); ++i) {
         Encounter& fight = *fights[i];
+        if (fight.phase() == Encounter::Phase::waiting && !console_flags.empty()) {
+            for (const std::string& flag : console_flags) {
+                if (fight.config().requires_flag.find(flag) != std::string::npos) server.set_flag(flag);
+            }
+            run(0.5);
+        }
         // (Ready; or, sharing the room the last fight was in, under way
         // already: the player's still in it, IG-88's courtyard.)
         const bool same_room =
@@ -620,11 +634,17 @@ void test_heroic(const char* id, size_t count, const char* done) {
             std::printf("%s: not ready (phase %d)\n", fight.config().name.c_str(), int(fight.phase()));
         }
         const EncounterConfig& c = fight.config();
-        for (const uint32_t boss : fight.bosses()) {
-            const MoveState* s = server.state_of(boss);
-            CHECK(s != nullptr && std::abs(s->position.y - c.center.y) < 1.0);
-            if (s != nullptr && std::abs(s->position.y - c.center.y) >= 1.0) {
-                std::printf("%s: a boss at %.2f, its room's floor %.2f\n", c.name.c_str(), s->position.y, c.center.y);
+        // (Each boss on its floor: its own height's, else its room's; a room
+        // with no height, Echo Base's fields, has its bosses' own.)
+        for (size_t k = 0; k < fight.bosses().size() && k < c.bosses.size(); ++k) {
+            const MoveState* s = server.state_of(fight.bosses()[k]);
+            const bool given = c.bosses[k].has_height || c.has_height;
+            const double floor = c.bosses[k].has_height ? c.bosses[k].at.y : c.center.y;
+            const bool on_it = s != nullptr && (std::abs(s->position.y - floor) < 1.0 ||
+                                                (c.has_height && std::abs(s->position.y - c.center.y) < 1.0));
+            CHECK(s != nullptr && (!given || on_it));
+            if (s != nullptr && given && !on_it) {
+                std::printf("%s: a boss at %.2f, its floor %.2f\n", c.name.c_str(), s->position.y, floor);
             }
         }
         // In: it starts; its adds (and its bosses' shields) dealt with, it's won.
@@ -694,6 +714,8 @@ int main() {
         test_heroic("exar_kun", 8, "ek_done");
         test_heroic("tusken_king", 11, "tk_done");
         test_heroic("ig88", 4, "ig_done");
+        test_heroic("echo_base_imperial", 10, "eb_done");
+        test_heroic("echo_base_rebel", 6, "eb_done");
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         return 1;

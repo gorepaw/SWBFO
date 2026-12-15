@@ -1,6 +1,6 @@
 # Dungeons and Heroics
 
-**Status: in progress (2026-12-13); the user approved every decision on 2026-12-13, decision 8 as no lockout. The user chose the order on 2026-12-13: dungeons and heroics first, then the Battlefront II campaign, then player Jedi, then original Old Republic quests. Built: E4's gates, keypads, switches and containers (below), E7's forge rooms, the Death Watch Bunker (D1) but for its bomb droid, valve puzzle and jetpack, the Geonosian Bio-Lab (D2) but for its debris and trash heap, E1's instances and the Corellian Corvette (D3) whole, the first part of E2's encounters, E3's boss abilities, E5's tokens, token quartermaster and Heroism set, E2's wards, and the heroics of Axkva Min (H1), the Tusken King (H2), Exar Kun (H3) and IG-88 (H4). Before it, only what the [Themeparks](THEMEPARKS.md) placed: the Death Watch Bunker and Yavin's Geonosian complex as sites, the Warren (T10) and the Quarantine Zone's prison (T9) as dungeons of their own.**
+**Status: in progress (2026-12-13); the user approved every decision on 2026-12-13, decision 8 as no lockout. The user chose the order on 2026-12-13: dungeons and heroics first, then the Battlefront II campaign, then player Jedi, then original Old Republic quests. Built: E4's gates, keypads, switches and containers (below), E7's forge rooms, the Death Watch Bunker (D1) but for its bomb droid, valve puzzle and jetpack, the Geonosian Bio-Lab (D2) but for its debris and trash heap, E1's instances and the Corellian Corvette (D3) whole, the first part of E2's encounters, E3's boss abilities, E5's tokens, token quartermaster and Heroism set, E2's wards, and the heroics of Axkva Min (H1), the Tusken King (H2), Exar Kun (H3), IG-88 (H4) and the Battle of Echo Base (H6, without E8: below). Before it, only what the [Themeparks](THEMEPARKS.md) placed: the Death Watch Bunker and Yavin's Geonosian complex as sites, the Warren (T10) and the Quarantine Zone's prison (T9) as dungeons of their own.**
 
 Galaxies' group content beyond the themeparks: three dungeons with quest chains of their own (the Corellian Corvette, the Death Watch Bunker, the Geonosian Bio-Lab) and the six heroics of 2007-09 (Axkva Min, the Tusken King, Exar Kun, IG-88, the Lost Star Destroyer, the Battle of Echo Base). This plan says what each was, what our files have for it, what the engine lacks, and how to build it.
 
@@ -217,6 +217,32 @@ Pre-quest (the escape pod on Yavin 4, the flight recorder's wire puzzle, the Bla
 ### H6. The Battle of Echo Base
 
 On Battlefront II's Hoth ([decision 4](#decisions)), Imperial or Rebel. The three phases, the objectives scored for tokens (all of them: Champion of Echo Base), the Wampa cave.
+
+- **Built (2026-12-14), as encounters, not E8.** It's an instance hub on the battlefield's bake, its phases as encounters and wards the way the other heroics have theirs. E8's battle mode (scored objectives, a token per objective) isn't built.
+  - **The instances.** galaxy.ini's `echo_base_imperial` and `echo_base_rebel` are both on `maps/hot1/hot1`, eight players each. Their time limit is a day (decision 8: none). The way out is to the liaison in Mos Eisley.
+    - **A Battlefront bake mirrors x.** An instance hub on a Battlefront map writes the map's x negated (the shield console, the map's -423.5 204.95, is 423.5 204.95 in the hub). The heights come from the world itself (its floors under Echo Base, about -0.5 to -1 m), not the .r32.
+  - **The Empire's run** (`hubs/dungeons/spawns/echo_base_imperial.ini`, ten fights, each Requiring the one before's flag):
+    - The three Lines of Defense, each with two Rebel turret batteries and waves of troopers and commandos, then the Shield Generator and its chief technician. An AT-AT ward walks up with the group to each and must live (MustLive); snowtroopers fight beside it.
+    - Inside: the Trench Bunker, then the Command Center (Lieutenant Scohen Shnaus). Then the three supply crates in the corridors (`[console]`s in the hub, each guarded at first touch). Then the Hangar, its chief and Darth Vader as a ward fighting with the group.
+    - The three transports, each held by two Phalanx Guards and a Phalanx Commander (shields that turn shots back). The last one stands in the tunnel out. Its fall is `echo_base_won`.
+  - **The Rebels' run** (`hubs/dungeons/spawns/echo_base_rebel.ini`, six fights):
+    - The three Lines of Defense: AT-STs, then AT-ATs as bosses, snowtroopers and storm commandos. Sappers walk to each trench (four ward deaths lose it).
+    - The Shield Generator: an AT-AT and Major Brenn Tantor, with the generator's two technicians to keep alive.
+    - The Evacuation: ten evacuees from the command center to the hangar in five pairs, storm commandos hunting them (six deaths lose it).
+    - The Transports: the pilots from the hangar to the second hangar.
+  - **Abilities and loot.** The abilities are in `npc_specials.ini` (`eb_*`). The loot is in `hubs/dungeons/echo_base_loot.ini`.
+  - **The quests** are in `hubs/dungeons/quests/echo_base.ini`, repeatable. Imperial Liaison Varrin and Rebel Liaison Daelo stand beside their side's quartermaster in Mos Eisley (`hubs/dungeons/heroics/tatooine.ini`; decision 3 said a starport). The side's friendly standing is needed, and talking to the liaison takes the group in. The win pays 32000 XP, 9000 credits and the Echo Base Token.
+  - **Engine and tool work.**
+    - An encounter's `Requires` takes a comma list (all of them).
+    - The client draws people from a Battlefront bake's own `_city/people` export when it has one.
+    - `swgtool export-people` now exports an instance's looks with the planet's (the instances whose Bake is its bake: their spawns' bandit and ward types, their `[npc]`s). Before this, instance-only looks were never exported: IG-88, Axkva Min's and Exar Kun's foes, the Tusken King's militia wards.
+    - `rebuild_imported_assets.py` gives a Battlefront bake with instances a `people` step.
+  - **Tests.** `galaxy_test` runs both sides' fights; it uses a hub's consoles when a fight waits on them. `quest_test` checks the two quests, their boarding and their win. `wildlife_test` checks a two-flag Requires.
+  - **Assumptions and gaps.**
+    - Levels, health and ability numbers are ASSUMPTIONs, as are the spots of the lines and the generator (the map's trenches and the shield post).
+    - All of it is on foot: no AT-STs or snowspeeders to drive inside an instance yet. No scored objectives and no Champion of Echo Base, one token a run. No Wampa cave.
+    - Nothing has checked that players can walk to every fight (`hub_audit` reads planets, not instances).
+    - Galaxies' named leaders (Veers, Rieekan) have no TE models, so they appear only in the quest texts.
 
 ---
 

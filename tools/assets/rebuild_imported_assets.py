@@ -429,11 +429,21 @@ def plan(bf2, swg, scratch):
             k, v = s.split("=", 1)
             cur.setdefault(k.strip(), v.strip())
     planet_slugs = {p["Bake"].rsplit("/", 1)[-1] for p in planets}
-    by_bake = {}
+    by_bake, on_maps = {}, {}
     for i in instances:
         slug = i["Bake"].rsplit("/", 1)[-1]
-        if slug not in planet_slugs:
+        if "/maps/" in i["Bake"].replace("\\", "/"):
+            # On a Battlefront map (Echo Base's Hoth, docs/DUNGEONS.md, H6):
+            # the map's export (above) is its world; its people are its
+            # instances' (export-people finds all of a bake's in galaxy.ini).
+            on_maps.setdefault(i["Bake"], i)
+        elif slug not in planet_slugs:
             by_bake.setdefault(slug, []).append(i)
+    for bake_rel, i in sorted(on_maps.items()):
+        prefix = os.path.normpath(os.path.join("game", "hubs", bake_rel))
+        steps.append(Step("planets", "people " + bake_rel.rsplit("/", 1)[-1], [
+            tool("swgtool"), "export-people", swg, prefix, "--hub", os.path.join("game", "hubs", i["Hub"]),
+            "--bf2-lvl", ingame]))
     for slug, group in sorted(by_bake.items()):
         cx, cz, samples, spacing = VOID_BAKES[slug]
         prefix = os.path.join(OUT, "terrain", slug)
@@ -660,13 +670,17 @@ def run(steps, log_dir):
 # Galaxies' jog in its place.
 # swgtool export-character 4: a body of its own skeleton (the battle droid's)
 # takes the body clips retargeted from the human's; --humanoid-names.
+# swgtool export-people 4: the people of the instances on a planet's ground
+# (galaxy.ini's [instance]s on its bake: their hubs' spawns and [npc]s) and
+# encounters' wards ([ward_type]s): Axkva Min, Exar Kun's foes and IG-88
+# weren't exported, so weren't drawn (docs/DUNGEONS.md, E1).
 # bf2tool export-vehicle 9: the STAP's RiderSeat 1.045 m back (its pose
 # carries the hips there; the game keeps only their lift).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 4, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
                    "swgtool export-city": 9, "swgtool export-species": 9, "swgtool export-character": 4,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 3,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 4,
                    "swgtool export-effects": 2, "swgtool export-flora": 4}
 # Repo files a command reads without naming them. export-items reads the whole
 # catalog: swg_catalog.ini and every file its Path lines pull in (see
@@ -675,6 +689,35 @@ IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.i
                                      os.path.join("game", "items", "held_props.ini")],
                    "export-decor": [os.path.join("game", "items", "decor.ini"),
                                     os.path.join("game", "items", "placeables.ini")]}
+
+
+def instance_inputs(bake_prefix):
+    """The hub and spawn files of galaxy.ini's instances whose Bake is
+    `bake_prefix` (a planet's: game/imported_assets/terrain/<slug>)."""
+    galaxy = os.path.join("game", "hubs", "galaxy.ini")
+    out, cur = [], None
+    if not os.path.isfile(galaxy):
+        return out
+    instances = []
+    for ln in open(galaxy, encoding="utf-8"):
+        st = ln.strip()
+        if st.startswith("["):
+            cur = {} if st == "[instance]" else None
+            if cur is not None:
+                instances.append(cur)
+        elif cur is not None and "=" in st and not st.startswith(";"):
+            k, v = st.split("=", 1)
+            cur.setdefault(k.strip(), v.strip())
+    want = os.path.normpath(bake_prefix)
+    for i in instances:
+        if "Bake" not in i or "Hub" not in i:
+            continue
+        if os.path.normpath(os.path.join("game", "hubs", i["Bake"])) != want:
+            continue
+        hub = os.path.join("game", "hubs", i["Hub"])
+        out.append(hub)
+        out += [os.path.normpath(os.path.join(os.path.dirname(hub), v)) for v in ini_values(hub, "Spawns")]
+    return out
 
 
 def implicit_inputs(command):
@@ -705,6 +748,10 @@ def step_key(argv, copy):
             # Its spawn files: export-people exports their creatures' and
             # outlaws' looks.
             inputs += [os.path.join("game", "hubs", v) for v in ini_values(t, "Spawns")]
+            # The instances on its planet's ground and their spawns:
+            # export-people exports their looks with the planet's.
+            if argv[1:2] == ["export-people"] and len(argv) > 3:
+                inputs += instance_inputs(argv[3])
             for v in ini_values(t, "Quests"):
                 q = os.path.join("game", "hubs", v)
                 if os.path.isdir(q):

@@ -768,7 +768,7 @@ void test_encounter() {
     last.when = EncounterWave::When::cleared;
     cfg.waves = {first, half, last};
     cfg.shielded = true;
-    cfg.requires_flag = "bridge";
+    cfg.requires_flag = "bridge, lift";  // (all of a list)
     cfg.sets = "gorvo_dead";
     cfg.reset_seconds = 3;
     WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{"object/mobile/shared_worrt.iff", uint8_t(1)}});
@@ -807,6 +807,9 @@ void test_encounter() {
     CHECK(client.spawned());
     CHECK(fight.phase() == Encounter::Phase::waiting && fight.bosses().empty());
     server.set_flag("bridge");
+    run(0.2);
+    CHECK(fight.phase() == Encounter::Phase::waiting);
+    server.set_flag("lift");
     run(0.2);
     CHECK(fight.phase() == Encounter::Phase::ready && fight.bosses().size() == 1);
     const uint32_t gorvo = fight.bosses().front();

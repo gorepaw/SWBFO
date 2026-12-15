@@ -3140,7 +3140,9 @@ func _build_world(bake: String) -> bool:
 		Bf2Map.add_objects(_world, bake)
 	elif SwgCity.has_city(bake):
 		SwgCity.add_objects(_world, bake, true)
-	if not Bf2Map.is_bf2(meta as Dictionary):
+	# A Battlefront map's own people only where it has them (an instance on
+	# one, Echo Base's: docs/DUNGEONS.md, H6); a battle's keep the planet's.
+	if not Bf2Map.is_bf2(meta as Dictionary) or DirAccess.dir_exists_absolute("res://" + bake + "_city/people"):
 		_people_bake = bake
 	_doors = SwgCity.doors_in(_world)
 	if bake == _start_bake:

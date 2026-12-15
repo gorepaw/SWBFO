@@ -339,31 +339,70 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
             }
         }
     }
+    // Its spawn files (Spawns = lines), and those of the instances on its
+    // ground (galaxy.ini's [instance]s whose Bake is this bake: Exar Kun's
+    // temple, IG-88's compound), whose people clients draw from this export
+    // too, as they're on this planet's world; and those instances' own
+    // people ([npc]s in their hub files).
+    std::vector<std::filesystem::path> spawn_files;
+    const auto add_spawns = [&](const core::Ini& ini, const std::filesystem::path& dir) {
+        if (const core::Ini::Section* main_sec = ini.section("hub")) {
+            for (const auto& [spawn_key, spawns] : main_sec->values) {  // Spawns = repeated
+                if (spawn_key == "Spawns") spawn_files.push_back(dir / spawns);
+            }
+        }
+    };
+    add_spawns(hub, city.hub.parent_path());
+    // game/hubs/: the hub's folder, or an instance hub's (instances/) above it
+    // (a Battlefront map's people are its instances': Echo Base's).
+    std::filesystem::path hubs_dir = city.hub.parent_path();
+    if (!std::filesystem::exists(hubs_dir / "galaxy.ini") && std::filesystem::exists(hubs_dir.parent_path() / "galaxy.ini")) {
+        hubs_dir = hubs_dir.parent_path();
+    }
+    const std::filesystem::path galaxy_file = hubs_dir / "galaxy.ini";
+    if (std::filesystem::exists(galaxy_file) && !city.bake.empty()) {
+        std::error_code ec;
+        const auto ours = std::filesystem::weakly_canonical(city.bake, ec);
+        const core::Ini galaxy = core::Ini::load(galaxy_file);
+        for (const core::Ini::Section& section : galaxy.sections()) {
+            if (section.name != "instance") continue;
+            const auto bake = section.get("Bake");
+            const auto instance_hub = section.get("Hub");
+            if (!bake || !instance_hub) continue;
+            if (std::filesystem::weakly_canonical(galaxy_file.parent_path() / *bake, ec) != ours) continue;
+            const std::filesystem::path path = galaxy_file.parent_path() / *instance_hub;
+            if (!std::filesystem::exists(path)) continue;
+            const core::Ini instance = core::Ini::load(path);
+            add_spawns(instance, path.parent_path());
+            for (const core::Ini::Section& person : instance.sections()) {
+                if (person.name != "npc") continue;
+                if (const auto tpl = person.get("Template")) add_look(*tpl, false);
+            }
+        }
+    }
     // Creature lairs' dens (a creature type's Lair, else the default the
     // server gives it): still looks.
     std::vector<std::string> still_looks{core::default_lair_template};
-    if (const core::Ini::Section* main_sec = hub.section("hub")) {
-        for (const auto& [spawn_key, spawns] : main_sec->values) {  // Spawns = repeated
-            if (spawn_key != "Spawns") continue;
-            const core::Ini sp_ini = core::Ini::load(city.hub.parent_path() / spawns);
-            for (const core::Ini::Section& section : sp_ini.sections()) {
-                if (section.name == "creature_type" || section.name == "bandit_type") {
-                    if (const auto tpl = section.get("Template")) {
-                        add_look(*tpl, section.name == "bandit_type");
-                    }
+    for (const std::filesystem::path& spawns : spawn_files) {
+        const core::Ini sp_ini = core::Ini::load(spawns);
+        for (const core::Ini::Section& section : sp_ini.sections()) {
+            // (An encounter's wards fight as outlaws do: their clips.)
+            if (section.name == "creature_type" || section.name == "bandit_type" || section.name == "ward_type") {
+                if (const auto tpl = section.get("Template")) {
+                    add_look(*tpl, section.name != "creature_type");
                 }
-                if (section.name == "creature_type") {
-                    if (const auto lair = section.get("Lair");
-                        lair && std::find(still_looks.begin(), still_looks.end(), *lair) == still_looks.end()) {
-                        still_looks.push_back(*lair);
-                    }
+            }
+            if (section.name == "creature_type") {
+                if (const auto lair = section.get("Lair");
+                    lair && std::find(still_looks.begin(), still_looks.end(), *lair) == still_looks.end()) {
+                    still_looks.push_back(*lair);
                 }
             }
         }
     }
     // Faction troopers (game/hubs/faction_troops.ini, every planet's): the
     // faction terminals' destroy missions send squads of them.
-    const std::filesystem::path troops = city.hub.parent_path() / "faction_troops.ini";
+    const std::filesystem::path troops = hubs_dir / "faction_troops.ini";
     if (std::filesystem::exists(troops)) {
         const core::Ini troop_ini = core::Ini::load(troops);
         for (const core::Ini::Section& section : troop_ini.sections()) {
@@ -374,7 +413,7 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
     }
     // Stage 12: companions (tamed creatures, assembled droids) are drawn as
     // the hub's people too: game/professions/specialists.ini, next to game/hubs/.
-    const std::filesystem::path specialists = city.hub.parent_path().parent_path() / "professions" / "specialists.ini";
+    const std::filesystem::path specialists = hubs_dir.parent_path() / "professions" / "specialists.ini";
     if (std::filesystem::exists(specialists)) {
         const core::Ini sp_ini = core::Ini::load(specialists);
         for (const core::Ini::Section& section : sp_ini.sections()) {

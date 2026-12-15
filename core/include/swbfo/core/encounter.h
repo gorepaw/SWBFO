@@ -86,7 +86,7 @@ struct EncounterConfig {
     std::vector<EncounterWave> waves;
     // Shielded = yes: its bosses take no harm while any of its adds lives.
     bool shielded = false;
-    std::string requires_flag;  // Requires: a flag (a console's Sets, another encounter's) before it wakes
+    std::string requires_flag;  // Requires: flags (a console's Sets, another encounter's; a comma list, all) before it wakes
     std::string sets;           // Sets: the flag it sets when won
     std::string event;          // Event: the quest event it raises when won
     std::string start_text;     // told to those in its room as it starts
