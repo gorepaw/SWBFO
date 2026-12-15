@@ -589,6 +589,9 @@ public:
     void set_npc_invulnerable(uint32_t entity, bool on);
     bool npc_invulnerable(uint32_t entity) const;
     std::vector<uint32_t> players() const;
+    // An encounter's ward (E2): a friend the wild goes for as for a player or
+    // an escort's person (escort_targets), whom hostile shots hit.
+    void set_npc_ward(uint32_t entity, bool on);
     bool has_flag(std::string_view flag) const { return flags_.contains(flag); }
     void set_flag(const std::string& flag) { flags_.insert(flag); }
     void raise_quest_event(const std::string& name, const std::vector<uint32_t>& players);
@@ -2411,6 +2414,7 @@ private:
         uint64_t until = 0;  // unix seconds
     };
     std::map<std::string, KnownAccount> known_accounts_;
+    std::vector<uint32_t> wards_;           // E2: encounters' wards (set_npc_ward)
     // Stage 12: what specialists have put in the field, the companions
     // fielded, marks shown to a side, and the bazaar.
     struct Mark {

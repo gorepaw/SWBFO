@@ -855,6 +855,152 @@ void test_encounter() {
     CHECK(fight.phase() == Encounter::Phase::won);  // (a won one stays won)
 }
 
+// docs/DUNGEONS.md, E2: an encounter's wards. One that walks a path is safe at
+// its end (an encounter of wards alone is won so); a fighter hits the foes
+// near it; the foes' side sees them as players; FailDeaths of them dead, or
+// one that had to live, and the fight is lost and starts over.
+void test_encounter_wards() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns spawns;
+    CreatureArchetype raider;
+    raider.id = "raider";
+    raider.name = "raider";
+    raider.template_path = "object/mobile/shared_worrt.iff";
+    raider.behavior = CreatureBehavior::passive;
+    raider.health = 1000;
+    raider.damage = 1;
+    raider.leash_radius = 60;
+    spawns.creatures.push_back(raider);
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{"object/mobile/shared_worrt.iff", uint8_t(1)}});
+    pop.spawn_all();
+    WardType citizen;
+    citizen.id = "citizen";
+    citizen.name = "a citizen";
+    citizen.template_path = "object/mobile/shared_worrt.iff";
+    citizen.health = 500;
+    WardType militia = citizen;
+    militia.id = "militia";
+    militia.name = "a militiaman";
+    militia.damage = 30;
+    militia.cooldown = 1;
+    WardType kav = citizen;
+    kav.id = "kav";
+    kav.name = "Kav";
+    // The walk: two citizens from the room to safety 10 m on.
+    EncounterConfig walk;
+    walk.name = "Walk";
+    walk.center = {60, 0, 0};
+    walk.radius = 10;
+    EncounterWard walkers;
+    walkers.type = "citizen";
+    walkers.def = citizen;
+    walkers.count = 2;
+    walkers.at = {60, 0, 0};
+    walkers.path = {{60, 0, 6}, {60, 0, 10}};
+    walk.wards = {walkers};
+    Encounter escort(server, pop, world, walk);
+    // The hold: a militiaman by a raider, three citizens and Kav.
+    EncounterConfig hold;
+    hold.name = "Hold";
+    hold.center = {-60, 0, 0};
+    hold.radius = 10;
+    hold.bosses.push_back({"raider", {-60, 0, 8}, false, 0});
+    EncounterWard guard;
+    guard.type = "militia";
+    guard.def = militia;
+    guard.at = {-60, 0, 4};
+    EncounterWard crowd = guard;
+    crowd.type = "citizen";
+    crowd.def = citizen;
+    crowd.count = 3;
+    crowd.at = {-64, 0, 0};
+    EncounterWard leader = guard;
+    leader.type = "kav";
+    leader.def = kav;
+    leader.at = {-56, 0, 0};
+    hold.wards = {guard, crowd, leader};
+    hold.fail_deaths = 2;
+    hold.must_live = {"kav"};
+    hold.fail_text = "Too many have died.";
+    Encounter stand(server, pop, world, hold);
+    ClientConfig ccfg;
+    ccfg.server = {1, 1};
+    ccfg.name = "Hero";
+    ccfg.loadout = scfg.loadout;
+    GameClient client(cli_link, world, ccfg);
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            client.update(now);
+            server.update(now);
+            pop.update(now);
+            escort.update(now);
+            stand.update(now);
+        }
+    };
+    const auto put = [&](Vec3 at) {
+        MoveState s = *server.state_of(client.entity_id());
+        s.position = at;
+        s.velocity = {};
+        server.set_state(client.entity_id(), s);
+    };
+    run(0.6);
+    CHECK(client.spawned());
+    put({60, 0, 0});
+    run(0.3);
+    CHECK(escort.phase() == Encounter::Phase::fighting && escort.wards_alive().size() == 2);
+    for (const uint32_t w : escort.wards_alive()) CHECK(server.escortee(w) && server.alive(w));
+    run(12);
+    CHECK(escort.wards_saved() == 2 && escort.phase() == Encounter::Phase::won);
+    if (escort.phase() != Encounter::Phase::won) {
+        for (const uint32_t w : escort.wards_alive()) {
+            const auto s = server.state_of(w);
+            std::printf("walker at %.1f %.1f\n", s ? s->position.x : 0.0, s ? s->position.z : 0.0);
+        }
+    }
+    // The hold: the militiaman wears the raider down.
+    put({-60, 0, 0});
+    run(0.3);
+    CHECK(stand.phase() == Encounter::Phase::fighting && stand.wards_alive().size() == 5);
+    const uint32_t boss = stand.bosses().front();
+    const double whole = server.npc_info(boss)->health;
+    run(2.5);
+    CHECK(server.npc_info(boss)->health < whole);
+    // One citizen dead: on. Two: lost, and over again.
+    std::vector<uint32_t> citizens;
+    for (const uint32_t w : stand.wards_alive()) {
+        if (server.npc_info(w)->name == "a citizen") citizens.push_back(w);
+    }
+    CHECK(citizens.size() == 3);
+    if (citizens.size() < 2) return;
+    server.npc_melee(boss, citizens[0], 1e6, DamageType::melee);
+    run(0.2);
+    CHECK(stand.ward_deaths() == 1 && stand.failures() == 0);
+    server.npc_melee(boss, citizens[1], 1e6, DamageType::melee);
+    run(0.2);
+    CHECK(stand.failures() == 1 && stand.phase() == Encounter::Phase::fighting && stand.ward_deaths() == 0);
+    CHECK(stand.wards_alive().size() == 5);  // (back again: it started over with the player still there)
+    // Kav dead: lost at once.
+    uint32_t leader_entity = 0;
+    for (const uint32_t w : stand.wards_alive()) {
+        const auto s = server.state_of(w);
+        if (s && s->position.x > -57.5) leader_entity = w;
+    }
+    CHECK(leader_entity != 0);
+    server.npc_melee(stand.bosses().front(), leader_entity, 1e6, DamageType::melee);
+    run(0.2);
+    CHECK(stand.failures() == 2);
+}
+
 // docs/DUNGEONS.md, E2: an [encounter] in a spawns file.
 void test_encounter_parsing() {
     const auto path = std::filesystem::temp_directory_path() / "swbfo_encounter_test.ini";
@@ -869,7 +1015,13 @@ void test_encounter_parsing() {
                    "Wave = start fire_elemental 1 -4075 -145 132.5\nWave = 30s water_elemental 2 -4078 -146\n"
                    "Wave = 50% earth_elemental 1 -4079 -147 132.5\nWave = cleared air_elemental 1 -4079 -147\n"
                    "Shielded = yes\nRequires = kimaru_dead\nSets = suin_dead\nEvent = axkva_suin\n"
-                   "StartText = The air burns.\nResetSeconds = 45\n",
+                   "StartText = The air burns.\nResetSeconds = 45\n"
+                   "Wave = 25% executioner 1 -4079 -147 132.5 hunt\n"
+                   "Ward = start prisoner 4 -4070 -150 132.5 to -4075 -150, -4090 -150\n"
+                   "Ward = 20s kav 1 -4070 -151\nFailDeaths = 4\nMustLive = kav\nFailText = The prisoners are dead.\n\n"
+                   "[ward_type]\nId = prisoner\nName = a Lost Soul\nTemplate = object/mobile/shared_x.iff\nHealth = 800\n\n"
+                   "[ward_type]\nId = kav\nName = Kav Goldor\nTemplate = object/mobile/shared_x.iff\nDamage = 40\n"
+                   "Range = 30\nAttackCooldown = 2\nDamageType = ballistic\n",
                    f);
         std::fclose(f);
     }
@@ -887,8 +1039,8 @@ void test_encounter_parsing() {
     CHECK(e.name == "Suin Chalo" && e.center.x == 4080 && e.center.z == -140 && e.radius == 12);
     CHECK(e.has_height && e.center.y == 132.5);
     CHECK(e.bosses.size() == 1 && e.bosses[0].type == "suin_chalo" && e.bosses[0].has_height);
-    CHECK(e.waves.size() == 4);
-    if (e.waves.size() == 4) {
+    CHECK(e.waves.size() >= 4);
+    if (e.waves.size() >= 4) {
         CHECK(e.waves[0].when == EncounterWave::When::start && e.waves[0].type == "fire_elemental");
         CHECK(e.waves[1].when == EncounterWave::When::seconds && e.waves[1].value == 30 && e.waves[1].count == 2);
         CHECK(!e.waves[1].has_height);
@@ -897,6 +1049,20 @@ void test_encounter_parsing() {
     }
     CHECK(e.shielded && e.requires_flag == "kimaru_dead" && e.sets == "suin_dead" && e.event == "axkva_suin");
     CHECK(e.start_text == "The air burns." && e.reset_seconds == 45);
+    CHECK(e.waves.size() == 5 && e.waves.back().hunt && e.waves.back().has_height && !e.waves[0].hunt);
+    CHECK(e.wards.size() == 2);
+    if (e.wards.size() == 2) {
+        CHECK(e.wards[0].type == "prisoner" && e.wards[0].count == 4 && e.wards[0].has_height);
+        CHECK(e.wards[0].path.size() == 2 && e.wards[0].path[1].x == 4090 && e.wards[0].path[1].z == -150);
+        CHECK(e.wards[1].when == EncounterWave::When::seconds && e.wards[1].value == 20 && e.wards[1].path.empty());
+    }
+    CHECK(e.fail_deaths == 4 && e.must_live == std::vector<std::string>{"kav"} && e.fail_text == "The prisoners are dead.");
+    CHECK(spawns.wards.size() == 2);
+    if (spawns.wards.size() == 2) {
+        CHECK(spawns.wards[0].name == "a Lost Soul" && spawns.wards[0].health == 800 && spawns.wards[0].damage == 0);
+        CHECK(spawns.wards[1].damage == 40 && spawns.wards[1].range == 30 && spawns.wards[1].cooldown == 2 &&
+              spawns.wards[1].damage_type == DamageType::ballistic);
+    }
 }
 
 } // namespace
@@ -963,6 +1129,7 @@ int main() {
     test_interest_and_dormancy();
     test_ambush();
     test_encounter();
+    test_encounter_wards();
     test_encounter_parsing();
     test_bandit_gives_up_a_far_target();
     return swbfo::test::finish("wildlife_test");

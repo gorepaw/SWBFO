@@ -782,6 +782,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
         for (BanditArchetype& b : more.bandits) hub.spawns->bandits.push_back(std::move(b));
         for (CampSpawn& c : more.camps) hub.spawns->camps.push_back(std::move(c));
         for (EncounterConfig& e : more.encounters) hub.spawns->encounters.push_back(std::move(e));
+        for (WardType& w : more.wards) hub.spawns->wards.push_back(std::move(w));
     }
     if (hub.spawns) {
         // An encounter's foes are the spawns' types (one it can't make would be won at once).
@@ -797,6 +798,23 @@ HubConfig load_hub(const std::filesystem::path& path) {
             }
             for (const EncounterWave& w : e.waves) {
                 if (!known(w.type)) throw std::runtime_error(std::format("{}: encounter {}: no type {}", path.string(), e.name, w.type));
+            }
+        }
+        // Its wards' kinds, filled in (a type the spawns lack is refused).
+        for (EncounterConfig& e : hub.spawns->encounters) {
+            const auto ward_type = [&](const std::string& type) -> const WardType* {
+                for (const WardType& w : hub.spawns->wards) {
+                    if (w.id == type) return &w;
+                }
+                return nullptr;
+            };
+            for (EncounterWard& w : e.wards) {
+                const WardType* def = ward_type(w.type);
+                if (def == nullptr) throw std::runtime_error(std::format("{}: encounter {}: no ward type {}", path.string(), e.name, w.type));
+                w.def = *def;
+            }
+            for (const std::string& type : e.must_live) {
+                if (ward_type(type) == nullptr) throw std::runtime_error(std::format("{}: encounter {}: MustLive {} isn't a ward type", path.string(), e.name, type));
             }
         }
         // Faction troopers (every planet's): only the faction terminals' squads.
@@ -819,6 +837,9 @@ HubConfig load_hub(const std::filesystem::path& path) {
         }
         for (const BanditArchetype& b : hub.spawns->bandits) {
             look_of(b.template_path);
+        }
+        for (const WardType& w : hub.spawns->wards) {
+            look_of(w.template_path);
         }
     }
     // Quests = a file or a folder of them, repeated (a planet's own, and the
@@ -1399,8 +1420,11 @@ void Hub::add_people() {
         population_ = std::make_unique<WorldPopulation>(server_, world_, streets_.get(), *config_.spawns,
                                                         server_.catalog(), look_map);
         population_->spawn_all();
-        for (const EncounterConfig& e : config_.spawns->encounters) {
-            encounters_.push_back(std::make_unique<Encounter>(server_, *population_, world_, e));
+        for (EncounterConfig e : config_.spawns->encounters) {
+            for (EncounterWard& w : e.wards) {
+                if (const auto it = look_map.find(w.def.template_path); it != look_map.end()) w.def.look = it->second;
+            }
+            encounters_.push_back(std::make_unique<Encounter>(server_, *population_, world_, std::move(e)));
         }
         if (!encounters_.empty()) say(std::format("{} encounter(s)", encounters_.size()));
         say(std::format("populated world with {} creature(s) and {} bandit(s)", population_->creature_count(),

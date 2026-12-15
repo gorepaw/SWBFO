@@ -130,6 +130,8 @@ struct WorldSpawns {
     std::vector<CampSpawn> camps;
     // Boss fights (docs/DUNGEONS.md, E2): the hub runs them (Encounter).
     std::vector<EncounterConfig> encounters;
+    // Their wards' kinds ([ward_type]): an encounter's Ward lines name them.
+    std::vector<WardType> wards;
     // What the types' Specials name (game/hubs/npc_specials.ini, the hub's).
     NpcSpecialBook specials;
 };

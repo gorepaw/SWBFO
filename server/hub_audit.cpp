@@ -23,7 +23,9 @@
 // --map <x> <z> <r> draws, instead, the ground r m around Galaxies x z, a
 // character a meter: '.' reached from where players come into the town, 'x'
 // walkable but not reached (shut in), ' ' not walkable, '~' deep water (a swim
-// floor); its people as the letters listed.
+// floor); its people as the letters listed. With --walk, quickly: '#' walkable
+// on the ground, '^' walkable higher up (a roof, an upper floor), no path
+// searched to each (a big area, its reach worked out by the reader).
 //
 // --quests checks, instead, what the planet's quests and spawns place out
 // in the country (the Legacy's "still to check in game"): each use step's
@@ -397,6 +399,7 @@ int main(int argc, char** argv) {
     bool pads = false, pad_map = false;
     bool shuttleports = false;
     double map_x = 0, map_z = 0, map_r = 0;
+    bool map_walk = false;  // --walk: walkable only, no path to each cell
     std::optional<std::pair<core::Vec3, core::Vec3>> route;
     double layer_box[5] = {};
     bool layers = false;
@@ -413,6 +416,8 @@ int main(int argc, char** argv) {
             map_x = -std::atof(argv[++i]);  // game space
             map_z = std::atof(argv[++i]);
             map_r = std::atof(argv[++i]);
+        } else if (arg == "--walk") {
+            map_walk = true;
         } else if (arg == "--reach" && i + 1 < argc) {
             reach = std::atof(argv[++i]);
         } else if (arg == "--clearance" && i + 1 < argc) {
@@ -982,7 +987,9 @@ int main(int argc, char** argv) {
                         for (const auto& [letter, p] : marks) {
                             if (std::abs(p->position.x - at.x) < 0.5 && std::abs(p->position.z - at.z) < 0.5) c = letter;
                         }
-                        if (c == ' ' && local.walkable(at)) {
+                        if (c == ' ' && map_walk && local.walkable(at)) {
+                            c = at.y - world->terrain().height_at(at.x, at.z) > 1.5 ? '^' : '#';
+                        } else if (c == ' ' && local.walkable(at)) {
                             const std::vector<core::Vec3> path = local.find_path(from, at);
                             const bool got = !path.empty() && std::hypot(path.back().x - at.x, path.back().z - at.z) < 0.4;
                             c = got ? '.' : 'x';

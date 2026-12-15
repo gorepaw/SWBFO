@@ -551,6 +551,7 @@ void GameServer::remove_npc(uint32_t entity) {
         return;
     }
     detach_corpse_loot(entity);
+    std::erase(wards_, entity);
     const size_t index = it->second;
     npc_index_.erase(it);
     if (index + 1 != npcs_.size()) {
@@ -610,6 +611,11 @@ void GameServer::heal_npc(uint32_t entity, double amount) {
 
 void GameServer::set_npc_invulnerable(uint32_t entity, bool on) {
     if (Npc* npc = find_npc(entity)) npc->invulnerable = on;
+}
+
+void GameServer::set_npc_ward(uint32_t entity, bool on) {
+    std::erase(wards_, entity);
+    if (on && entity != 0) wards_.push_back(entity);
 }
 
 bool GameServer::npc_invulnerable(uint32_t entity) const {
@@ -814,11 +820,13 @@ std::vector<uint32_t> GameServer::escort_targets() const {
             if (run.entity != 0) out.push_back(run.entity);
         }
     }
+    out.insert(out.end(), wards_.begin(), wards_.end());
     return out;
 }
 
 bool GameServer::escortee(uint32_t entity) const {
     if (entity == 0) return false;
+    if (std::find(wards_.begin(), wards_.end(), entity) != wards_.end()) return true;
     for (const Client& client : clients_) {
         for (const EscortRun& run : client.escorts) {
             if (run.entity == entity) return true;

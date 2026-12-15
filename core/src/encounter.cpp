@@ -9,9 +9,15 @@
 
 namespace swbfo::core {
 
+namespace {
+// A walking ward has reached a point of its path this near it.
+constexpr double ward_point_reach = 1.2;
+}
+
 Encounter::Encounter(GameServer& server, WorldPopulation& population, const World& world, EncounterConfig config)
     : server_(server), population_(population), world_(world), config_(std::move(config)) {
     wave_done_.assign(config_.waves.size(), false);
+    ward_done_.assign(config_.wards.size(), false);
 }
 
 bool Encounter::in_room(Vec3 p, double extra) const {
@@ -59,11 +65,123 @@ void Encounter::spawn_bosses() {
 void Encounter::spawn_wave(size_t index, uint32_t target) {
     wave_done_[index] = true;
     const EncounterWave& wave = config_.waves[index];
+    if (wave.hunt) {
+        // After the newest ward still standing (a player if none is).
+        for (auto it = wards_.rbegin(); it != wards_.rend(); ++it) {
+            if (!it->over && alive(it->entity)) {
+                target = it->entity;
+                break;
+            }
+        }
+    }
     for (const uint32_t e :
          population_.spawn_ambush(wave.type, wave.count, on_floor(wave.at, wave.has_height), target, true)) {
         adds_.push_back(e);
         add_wave_.push_back(index);
     }
+}
+
+void Encounter::spawn_ward(size_t index) {
+    ward_done_[index] = true;
+    const EncounterWard& w = config_.wards[index];
+    for (int i = 0; i < w.count; ++i) {
+        // A few abreast, a row behind another.
+        Vec3 at = w.at + Vec3{double(i % 3 - 1) * 1.2, 0, double(i / 3) * 1.2};
+        at.y = w.has_height ? w.at.y + 0.3 : world_.terrain().height_at(at.x, at.z) + 2;  // (on what stands there)
+        double yaw = 0;
+        if (!w.path.empty()) yaw = std::atan2(-(w.path.front().x - at.x), -(w.path.front().z - at.z));
+        GameServer::NpcCombatSpec spec;
+        spec.actor_kind = 4;  // a friend's (as an escort's person or a companion is)
+        spec.max_health = w.def.health;
+        spec.walk_speed = 2.2;
+        spec.run_speed = 5.0;
+        const uint32_t e = server_.add_combat_npc(w.def.name, at, yaw, w.def.look, spec, 0);
+        if (e == 0) continue;
+        server_.set_npc_ward(e, true);
+        wards_.push_back({e, index});
+    }
+}
+
+void Encounter::clear_wards() {
+    for (const WardRun& run : wards_) {
+        server_.set_npc_ward(run.entity, false);
+        server_.remove_npc(run.entity);
+    }
+    wards_.clear();
+}
+
+std::vector<uint32_t> Encounter::wards_alive() const {
+    std::vector<uint32_t> out;
+    for (const WardRun& run : wards_) {
+        if (!run.over && alive(run.entity)) out.push_back(run.entity);
+    }
+    return out;
+}
+
+bool Encounter::update_wards(double now) {
+    bool lost = false;
+    const std::vector<uint32_t> foes = wards_.empty() ? std::vector<uint32_t>{} : population_.mob_entities();
+    for (WardRun& run : wards_) {
+        if (run.over) continue;
+        const EncounterWard& w = config_.wards[run.line];
+        const auto info = server_.npc_info(run.entity);
+        if (!info || info->life != Life::alive) {
+            run.over = true;
+            ++ward_deaths_;
+            if (std::find(config_.must_live.begin(), config_.must_live.end(), w.type) != config_.must_live.end()) {
+                lost = true;
+            }
+            continue;
+        }
+        const Vec3 me = info->state.position;
+        MoveInput input;
+        input.yaw = info->state.yaw;
+        // A fighter: at the nearest foe it can see within its range, if any.
+        if (w.def.damage > 0) {
+            uint32_t best = 0;
+            double best_d = w.def.range;
+            Vec3 best_at;
+            for (const uint32_t f : foes) {
+                const auto fi = server_.npc_info(f);
+                if (!fi || fi->life != Life::alive || fi->hidden) continue;
+                const double d = (fi->state.position - me).length();
+                if (d >= best_d) continue;
+                if (world_.raycast(me + Vec3{0, 1.6, 0}, fi->state.position + Vec3{0, 1.2, 0})) continue;
+                best = f;
+                best_d = d;
+                best_at = fi->state.position;
+            }
+            if (best != 0) {
+                input.yaw = float(std::atan2(-(best_at.x - me.x), -(best_at.z - me.z)));
+                if (now >= run.next_blow) {
+                    server_.npc_melee(run.entity, best, w.def.damage, w.def.damage_type);
+                    run.next_blow = now + w.def.cooldown;
+                }
+                server_.steer_npc(run.entity, input);
+                continue;
+            }
+        }
+        // A walker: on to its next point, safe at the last.
+        if (run.next < w.path.size()) {
+            const Vec3 p = w.path[run.next];
+            if (std::hypot(p.x - me.x, p.z - me.z) <= ward_point_reach) {
+                ++run.next;
+                if (run.next >= w.path.size()) {
+                    run.over = true;
+                    ++wards_saved_;
+                    server_.set_npc_ward(run.entity, false);
+                    server_.remove_npc(run.entity);
+                    continue;
+                }
+            }
+            const Vec3 q = w.path[run.next];
+            input.yaw = float(std::atan2(-(q.x - me.x), -(q.z - me.z)));
+            input.forward = 127;
+        }
+        server_.steer_npc(run.entity, input);
+    }
+    if (config_.fail_deaths > 0 && ward_deaths_ >= config_.fail_deaths) lost = true;
+    return !lost;
 }
 
 std::vector<uint32_t> Encounter::adds_alive() const {
@@ -83,14 +201,38 @@ void Encounter::reset() {
     std::vector<uint32_t> all = bosses_;
     all.insert(all.end(), adds_.begin(), adds_.end());
     population_.retire_mark(all);
+    clear_wards();
     bosses_.clear();
     adds_.clear();
     add_wave_.clear();
     wave_done_.assign(config_.waves.size(), false);
+    ward_done_.assign(config_.wards.size(), false);
+    ward_deaths_ = 0;
+    wards_saved_ = 0;
     empty_since_ = -1;
     ++resets_;
     spawn_bosses();
     phase_ = Phase::ready;
+}
+
+// Whether a wave or a ward line is due: at the start; `value` seconds in; a
+// boss down to `value` percent; or (cleared) every add of the waves before
+// `before` come and dead.
+bool Encounter::due(EncounterWave::When when, double value, size_t before, double now, double lowest) const {
+    switch (when) {
+    case EncounterWave::When::start: return true;
+    case EncounterWave::When::seconds: return now - started_ >= value;
+    case EncounterWave::When::health: return !bosses_.empty() && lowest * 100.0 <= value;
+    case EncounterWave::When::cleared:
+        for (size_t j = 0; j < before && j < wave_done_.size(); ++j) {
+            if (!wave_done_[j]) return false;
+        }
+        for (size_t k = 0; k < adds_.size(); ++k) {
+            if (add_wave_[k] < before && alive(adds_[k])) return false;
+        }
+        return true;
+    }
+    return false;
 }
 
 void Encounter::update(double now) {
@@ -107,6 +249,9 @@ void Encounter::update(double now) {
         started_ = now;
         empty_since_ = -1;
         tell(config_.start_text);
+        for (size_t i = 0; i < config_.wards.size(); ++i) {
+            if (config_.wards[i].when == EncounterWave::When::start) spawn_ward(i);
+        }
         for (size_t i = 0; i < config_.waves.size(); ++i) {
             if (config_.waves[i].when == EncounterWave::When::start) spawn_wave(i, here.front());
         }
@@ -123,36 +268,40 @@ void Encounter::update(double now) {
         any_boss = true;
         if (info->max_health > 0) lowest = std::min(lowest, info->health / info->max_health);
     }
+    for (size_t i = 0; i < config_.wards.size() && !here.empty(); ++i) {
+        if (!ward_done_[i] && due(config_.wards[i].when, config_.wards[i].value, config_.waves.size(), now, lowest)) {
+            spawn_ward(i);
+        }
+    }
     for (size_t i = 0; i < config_.waves.size() && !here.empty(); ++i) {
-        if (wave_done_[i]) continue;
-        const EncounterWave& wave = config_.waves[i];
-        bool due = false;
-        switch (wave.when) {
-        case EncounterWave::When::start: due = true; break;
-        case EncounterWave::When::seconds: due = now - started_ >= wave.value; break;
-        case EncounterWave::When::health: due = !bosses_.empty() && lowest * 100.0 <= wave.value; break;
-        case EncounterWave::When::cleared: {
-            // Every add of the waves before it come and dead.
-            due = true;
-            for (size_t j = 0; j < i && due; ++j) {
-                if (!wave_done_[j]) due = false;
-            }
-            for (size_t k = 0; k < adds_.size() && due; ++k) {
-                if (add_wave_[k] < i && alive(adds_[k])) due = false;
-            }
-            break;
+        if (!wave_done_[i] && due(config_.waves[i].when, config_.waves[i].value, i, now, lowest)) {
+            spawn_wave(i, here.front());
         }
-        }
-        if (due) spawn_wave(i, here.front());
+    }
+    // Its wards: too many dead (or one that had to live), and it's lost.
+    if (!update_wards(now)) {
+        ++failures_;
+        tell(config_.fail_text.empty() ? std::string("The fight is lost.") : config_.fail_text);
+        reset();
+        return;
     }
     const bool adds_up = !adds_alive().empty();
     if (config_.shielded) {
         for (const uint32_t e : bosses_) server_.set_npc_invulnerable(e, adds_up);
     }
-    // Won: its bosses dead (with none, its waves all come and dead).
+    // Won: its bosses dead (with none, its waves all come and dead), and no
+    // ward still walking (one of wards alone: every ward line come, too).
     bool won = !any_boss;
     if (bosses_.empty()) {
         won = !adds_up && std::all_of(wave_done_.begin(), wave_done_.end(), [](bool d) { return d; });
+    }
+    if (won) {
+        won = std::none_of(wards_.begin(), wards_.end(), [&](const WardRun& run) {
+            return !run.over && !config_.wards[run.line].path.empty();
+        });
+        if (config_.bosses.empty() && config_.waves.empty()) {
+            won = won && std::all_of(ward_done_.begin(), ward_done_.end(), [](bool d) { return d; });
+        }
     }
     if (!won) {
         // With no living player in it (or near) for ResetSeconds: over again.
@@ -165,6 +314,7 @@ void Encounter::update(double now) {
         return;
     }
     phase_ = Phase::won;
+    clear_wards();
     if (!config_.sets.empty()) server_.set_flag(config_.sets);
     if (!config_.event.empty()) server_.raise_quest_event(config_.event, here);
     tell(config_.win_text);

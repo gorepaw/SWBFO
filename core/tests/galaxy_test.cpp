@@ -635,16 +635,21 @@ void test_heroic(const char* id, size_t count, const char* done) {
             moved.position.y = world->terrain().height_at(moved.position.x, moved.position.z);
             server.set_state(player.entity_id(), moved);
         }
-        for (int round = 0; round < 12 && fight.phase() == Encounter::Phase::fighting; ++round) {
+        // (Its wards walking to safety hold it up a while: 40 rounds.)
+        for (int round = 0; round < 40 && fight.phase() == Encounter::Phase::fighting; ++round) {
             for (const uint32_t add : fight.adds_alive()) kill(add);
             run(0.5);
             for (const uint32_t boss : fight.bosses()) kill(boss);
             run(0.5);
         }
         CHECK(fight.phase() == Encounter::Phase::won);
+        // (Its walking wards got through: none of them fell on the way.)
+        CHECK(c.wards.empty() || (fight.wards_saved() > 0 && fight.ward_deaths() == 0));
+        if (!c.wards.empty()) std::printf("%s: %d ward(s) safe, %d dead\n", c.name.c_str(), fight.wards_saved(), fight.ward_deaths());
         if (fight.phase() != Encounter::Phase::won) {
-            std::printf("%s: not won (phase %d, %zu adds alive, resets %d)\n", c.name.c_str(), int(fight.phase()),
-                        fight.adds_alive().size(), fight.resets());
+            std::printf("%s: not won (phase %d, %zu adds alive, %zu wards out, resets %d, lost %d)\n", c.name.c_str(),
+                        int(fight.phase()), fight.adds_alive().size(), fight.wards_alive().size(), fight.resets(),
+                        fight.failures());
             for (const uint32_t b : fight.bosses()) std::printf("  boss %u alive %d invulnerable %d\n", b, int(server.alive(b)), int(server.npc_invulnerable(b)));
             return;
         }

@@ -8,6 +8,7 @@
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 
 #include "swbfo/core/ini.h"
 #include "swbfo/core/nav.h"
@@ -71,11 +72,28 @@ ParsedSpot parse_spot(std::istringstream& in, const std::string& what) {
     return spot;
 }
 
+// A wave's or a ward's when: start, cleared, <n>s, <n>%.
+std::pair<EncounterWave::When, double> parse_when(const std::string& when, const std::string& what) {
+    if (same_ci(when, "start")) return {EncounterWave::When::start, 0};
+    if (same_ci(when, "cleared")) return {EncounterWave::When::cleared, 0};
+    if (when.size() > 1 && (when.back() == 's' || when.back() == '%')) {
+        try {
+            return {when.back() == 's' ? EncounterWave::When::seconds : EncounterWave::When::health,
+                    std::stod(when.substr(0, when.size() - 1))};
+        } catch (const std::exception&) {
+        }
+    }
+    throw std::runtime_error(what + "'s when \"" + when + "\" isn't start, cleared, <n>s or <n>%");
+}
+
 // docs/DUNGEONS.md, E2: an [encounter].
 //   Room = x z radius [height]
 //   Boss = <type> x z [height [yaw]]                   (each one)
-//   Wave = <when> <type> <count> x z [height]           (each one; when: start,
-//          cleared, <n>s seconds after the start, <n>% a boss's health)
+//   Wave = <when> <type> <count> x z [height] [hunt]    (each one; when: start,
+//          cleared, <n>s seconds after the start, <n>% a boss's health; hunt:
+//          after the newest ward)
+//   Ward = <when> <ward type> <count> x z [height] [to x z, x z, ...]
+//   FailDeaths, MustLive (ward types), FailText
 //   Shielded, Requires, Sets, Event, StartText, WinText, ResetSeconds
 EncounterConfig parse_encounter(const Ini::Section& s, const std::string& where) {
     EncounterConfig e;
@@ -103,32 +121,61 @@ EncounterConfig parse_encounter(const Ini::Section& s, const std::string& where)
             b.yaw = spot.yaw;
             e.bosses.push_back(std::move(b));
         } else if (same_ci(k, "Wave")) {
-            std::istringstream in{v};
+            std::string line = v;
             EncounterWave w;
+            // (A last word "hunt": after the newest ward.)
+            if (const size_t last = line.find_last_not_of(" \t"); last != std::string::npos) {
+                const size_t start = line.find_last_of(" \t", last);
+                const std::string word = line.substr(start == std::string::npos ? 0 : start + 1, last - (start == std::string::npos ? 0 : start + 1) + 1);
+                if (same_ci(word, "hunt")) {
+                    w.hunt = true;
+                    line = line.substr(0, start == std::string::npos ? 0 : start);
+                }
+            }
+            std::istringstream in{line};
             std::string when;
             if (!(in >> when >> w.type >> w.count)) throw std::runtime_error(what + ": Wave needs when, a type and a count");
-            if (same_ci(when, "start")) {
-                w.when = EncounterWave::When::start;
-            } else if (same_ci(when, "cleared")) {
-                w.when = EncounterWave::When::cleared;
-            } else if (when.size() > 1 && (when.back() == 's' || when.back() == '%')) {
-                w.when = when.back() == 's' ? EncounterWave::When::seconds : EncounterWave::When::health;
-                try {
-                    w.value = std::stod(when.substr(0, when.size() - 1));
-                } catch (const std::exception&) {
-                    throw std::runtime_error(what + ": Wave's when \"" + when + "\" isn't start, cleared, <n>s or <n>%");
-                }
-            } else {
-                throw std::runtime_error(what + ": Wave's when \"" + when + "\" isn't start, cleared, <n>s or <n>%");
-            }
+            std::tie(w.when, w.value) = parse_when(when, what + ": Wave");
             w.count = std::clamp(w.count, 1, 30);
             const ParsedSpot spot = parse_spot(in, what + ": Wave " + w.type);
             w.at = spot.at;
             w.has_height = spot.has_height;
             e.waves.push_back(std::move(w));
+        } else if (same_ci(k, "Ward")) {
+            // <when> <type> <count> x z [height] [to x z, x z, ...]
+            std::string head = v, path;
+            for (size_t at = 0; (at = head.find("to", at)) != std::string::npos; ++at) {
+                const bool word = (at == 0 || head[at - 1] == ' ' || head[at - 1] == '\t') &&
+                                  (at + 2 == head.size() || head[at + 2] == ' ' || head[at + 2] == '\t');
+                if (!word) continue;
+                path = head.substr(at + 2);
+                head = head.substr(0, at);
+                break;
+            }
+            std::istringstream in{head};
+            EncounterWard w;
+            std::string when;
+            if (!(in >> when >> w.type >> w.count)) throw std::runtime_error(what + ": Ward needs when, a type and a count");
+            std::tie(w.when, w.value) = parse_when(when, what + ": Ward");
+            w.count = std::clamp(w.count, 1, 30);
+            const ParsedSpot spot = parse_spot(in, what + ": Ward " + w.type);
+            w.at = spot.at;
+            w.has_height = spot.has_height;
+            std::string point;
+            std::istringstream points{path};
+            while (std::getline(points, point, ',')) {
+                if (point.find_first_not_of(" \t") == std::string::npos) continue;
+                w.path.push_back(parse_xz(point, what + ": Ward " + w.type + "'s to"));
+            }
+            e.wards.push_back(std::move(w));
         }
     }
-    if (e.bosses.empty() && e.waves.empty()) throw std::runtime_error(what + " needs a Boss or a Wave");
+    if (e.bosses.empty() && e.waves.empty() && e.wards.empty()) {
+        throw std::runtime_error(what + " needs a Boss, a Wave or a Ward");
+    }
+    e.fail_deaths = std::max(0, int(s.number("FailDeaths", 0)));
+    e.must_live = split_list(s.get("MustLive").value_or(""));
+    e.fail_text = s.get("FailText").value_or("");
     if (const auto sh = s.get("Shielded")) e.shielded = same_ci(*sh, "yes") || same_ci(*sh, "true") || *sh == "1";
     e.requires_flag = s.get("Requires").value_or("");
     e.sets = s.get("Sets").value_or("");
@@ -316,6 +363,22 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             out.camps.push_back(std::move(c));
         } else if (s.name == "encounter") {
             out.encounters.push_back(parse_encounter(s, where));
+        } else if (s.name == "ward_type") {
+            WardType w;
+            w.id = s.get("Id").value_or("");
+            w.name = s.get("Name").value_or(w.id);
+            w.template_path = s.get("Template").value_or("");
+            if (w.id.empty() || w.template_path.empty()) throw std::runtime_error(where + ": [ward_type] needs Id and Template");
+            w.health = std::max(10.0, s.number("Health", w.health));
+            w.damage = std::max(0.0, s.number("Damage", 0));
+            w.range = std::max(2.0, s.number("Range", w.range));
+            w.cooldown = std::max(0.3, s.number("AttackCooldown", w.cooldown));
+            if (const auto t = s.get("DamageType")) {
+                const auto parsed = damage_type_from_name(*t);
+                if (!parsed) throw std::runtime_error(where + ": [ward_type] " + w.id + ": DamageType " + *t + "?");
+                w.damage_type = *parsed;
+            }
+            out.wards.push_back(std::move(w));
         }
     }
     return out;
