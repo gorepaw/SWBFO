@@ -2006,7 +2006,16 @@ void Hub::start_battle(const QueueKey& key) {
             (player.team == 0 || player.team == 1) ? b->field.field.teams[size_t(player.team)].name : std::string();
         server_.award_battle_rewards(player.name, fought_faction, reward);
         // What went to their professions (at the BattlePace), for the line.
-        const int64_t profession_xp = server_.award_profession_xp(player.name, player.profession_xp, reward.xp, true);
+        // Kills from a vehicle (weapon_kills' "vehicle:<class>") earned
+        // Pilot's share; the rest goes to the loadout's professions.
+        uint16_t vehicle_kills = 0;
+        for (const auto& [weapon, kills] : player.weapon_kills) {
+            if (weapon.starts_with("vehicle")) vehicle_kills = uint16_t(vehicle_kills + kills);
+        }
+        std::map<std::string, int64_t> earned = player.profession_xp;
+        const int64_t piloted = battle_vehicle_kill_xp(reward.xp, vehicle_kills, player.xp_gain);
+        if (piloted > 0) earned["pilot"] += piloted;
+        const int64_t profession_xp = server_.award_profession_xp(player.name, earned, reward.xp - piloted, true);
         server_.apply_match_ammo_consumption(player.name, player.remaining_std_ammo, player.remaining_hvy_ammo);
         server_.apply_match_inspiration(player.name, player.inspiration);
         // Their career (Statistics): the battle's figures and medals.

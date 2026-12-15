@@ -120,7 +120,13 @@ struct BattleReward {
     friend bool operator==(const BattleReward&, const BattleReward&) = default;
 };
 
+// What a battle's reward gives each kill in experience.
+inline constexpr int64_t battle_kill_xp = 25;
 BattleReward compute_battle_reward(bool won, bool draw, uint16_t kills, uint16_t captures);
+// The share of a battle's reward experience (`xp`, its Inspirations already
+// in it: `xp_gain`) its kills from a vehicle earned: Pilot's, not the
+// loadout's professions'. At most `xp`.
+int64_t battle_vehicle_kill_xp(int64_t xp, uint16_t vehicle_kills, double xp_gain);
 // Leaving a battle before its end: what the kills and captures earned, without
 // the outcome's share.
 BattleReward compute_left_battle_reward(uint16_t kills, uint16_t captures);

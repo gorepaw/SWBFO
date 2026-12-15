@@ -1580,6 +1580,18 @@ void test_server_professions() {
         server.award_xp(me, 30, false);  // a womp rat's, out in the world
         run(0.2);
         CHECK(mine && profession_xp(*mine, "carbines") == 1230);
+        // A kill made from a vehicle (a starfighter's guns) trains Pilot, not
+        // the carbine on the loadout (bug report 20).
+        {
+            const MoveState afoot = *server.state_of(me);
+            MoveState seated = afoot;
+            seated.vehicle = 0;
+            server.set_state(me, seated);
+            server.award_xp(me, 30, false);
+            CHECK(profession_xp(*mine, "pilot") == 30 && profession_xp(*mine, "carbines") == 1230);
+            server.set_state(me, afoot);
+            run(0.2);
+        }
 
         // Hits taken in no armor train Unarmored: a point for each 10 damage
         // (110 is 11).

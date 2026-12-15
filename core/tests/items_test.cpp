@@ -220,6 +220,10 @@ int main() {
     // Leaving early keeps the kills' and captures' share, not the outcome's.
     const BattleReward left = compute_left_battle_reward(4, 2);
     CHECK(left.xp == 220 && left.faction_points == 103 && left.credits == 161);
+    // Kills from a vehicle: their share of the experience is Pilot's (at the
+    // Inspiration's gain), never more than the reward's.
+    CHECK(battle_vehicle_kill_xp(gear_win.xp, 3, 1.0) == 75 && battle_vehicle_kill_xp(gear_win.xp, 3, 1.2) == 90 &&
+          battle_vehicle_kill_xp(40, 3, 1.0) == 40 && battle_vehicle_kill_xp(gear_win.xp, 0, 1.0) == 0);
     static_assert(max_character_loadouts == 5);
 
     // Worn models: appearance overrides armor visually; a Wookiee's chest armor doesn't show

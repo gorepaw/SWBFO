@@ -22,6 +22,12 @@ std::string GameServer::held_profession(const Client& client) const {
 }
 
 std::string GameServer::credit_profession(const Client& client) const {
+    // From a vehicle (a starfighter's guns, a speeder's, a gunner's seat):
+    // Pilot's, not the ground loadout's, nor its own missile's archetype.
+    if (config_.professions != nullptr && client.state.vehicle >= 0) {
+        const ProfessionDef* pilot = config_.professions->find("pilot");
+        return pilot != nullptr && pilot->available ? pilot->id : std::string();
+    }
     if (config_.professions != nullptr && credit_.owner == client.entity && !credit_.archetype.empty()) {
         const ProfessionDef* def = config_.professions->for_archetype(credit_.archetype);
         if (def != nullptr && def->available) return def->id;
