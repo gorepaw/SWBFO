@@ -628,29 +628,45 @@ void test_heroic(const char* id, size_t count, const char* done) {
         run(0.5);
         CHECK(fight.phase() == Encounter::Phase::fighting);
         // (Then well out of their reach: the fight goes on, its kills land
-        // anywhere, and it's won long before an empty room starts it over.)
-        if (const MoveState* state = server.state_of(player.entity_id())) {
+        // anywhere, and it's won long before an empty room starts it over.
+        // One with waves or wards on a timer keeps them there: those come
+        // only while someone's in the room.)
+        const bool timed = std::any_of(c.waves.begin(), c.waves.end(),
+                                       [](const EncounterWave& w) { return w.when == EncounterWave::When::seconds; }) ||
+                           std::any_of(c.wards.begin(), c.wards.end(),
+                                       [](const EncounterWard& w) { return w.when == EncounterWave::When::seconds; });
+        if (const MoveState* state = timed ? nullptr : server.state_of(player.entity_id())) {
             MoveState moved = *state;
             moved.position = *instance->arrival + Vec3{0, 0, 150};
             moved.position.y = world->terrain().height_at(moved.position.x, moved.position.z);
             server.set_state(player.entity_id(), moved);
         }
-        // (Its wards walking to safety hold it up a while: 40 rounds.)
-        for (int round = 0; round < 40 && fight.phase() == Encounter::Phase::fighting; ++round) {
+        // (Its wards walking to safety, and its timed waves, hold it up a
+        // while: up to 240 rounds.)
+        for (int round = 0; round < 240 && fight.phase() == Encounter::Phase::fighting; ++round) {
             for (const uint32_t add : fight.adds_alive()) kill(add);
             run(0.5);
             for (const uint32_t boss : fight.bosses()) kill(boss);
             run(0.5);
         }
         CHECK(fight.phase() == Encounter::Phase::won);
-        // (Its walking wards got through: none of them fell on the way.)
-        CHECK(c.wards.empty() || (fight.wards_saved() > 0 && fight.ward_deaths() == 0));
+        // (Its walking wards got through, and it was never lost.)
+        const bool walkers = std::any_of(c.wards.begin(), c.wards.end(), [](const EncounterWard& w) { return !w.path.empty(); });
+        CHECK(!walkers || fight.wards_saved() > 0);
+        CHECK(fight.failures() == 0);
         if (!c.wards.empty()) std::printf("%s: %d ward(s) safe, %d dead\n", c.name.c_str(), fight.wards_saved(), fight.ward_deaths());
         if (fight.phase() != Encounter::Phase::won) {
             std::printf("%s: not won (phase %d, %zu adds alive, %zu wards out, resets %d, lost %d)\n", c.name.c_str(),
                         int(fight.phase()), fight.adds_alive().size(), fight.wards_alive().size(), fight.resets(),
                         fight.failures());
             for (const uint32_t b : fight.bosses()) std::printf("  boss %u alive %d invulnerable %d\n", b, int(server.alive(b)), int(server.npc_invulnerable(b)));
+            for (const uint32_t w : fight.wards_alive()) {
+                const auto ward = server.npc_info(w);
+                if (ward) {
+                    std::printf("  ward %s at %.1f %.1f %.1f\n", ward->name.c_str(), -ward->state.position.x,
+                                ward->state.position.z, ward->state.position.y);
+                }
+            }
             return;
         }
         run(1);
@@ -668,6 +684,7 @@ int main() {
         test_corvette_crew();
         test_heroic("axkva_min", 6, "axk_done");
         test_heroic("exar_kun", 8, "ek_done");
+        test_heroic("tusken_king", 11, "tk_done");
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         return 1;

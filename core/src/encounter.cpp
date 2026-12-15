@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "swbfo/core/nav.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
@@ -12,6 +13,13 @@ namespace swbfo::core {
 namespace {
 // A walking ward has reached a point of its path this near it.
 constexpr double ward_point_reach = 1.2;
+// ... and a corner of its way there this near it.
+constexpr double ward_corner_reach = 0.6;
+// A walker that moved less than this in the while between looks is stuck.
+constexpr double ward_stuck_move = 0.5;
+constexpr double ward_stuck_look = 2.0;  // s
+// Surfaces one of its routes looks at, at most (it needn't get there).
+constexpr size_t ward_route_most = 20000;
 }
 
 Encounter::Encounter(GameServer& server, WorldPopulation& population, const World& world, EncounterConfig config)
@@ -161,10 +169,22 @@ bool Encounter::update_wards(double now) {
                 continue;
             }
         }
-        // A walker: on to its next point, safe at the last.
+        // A walker: on to its next point, safe at the last, round what
+        // stands in the way (the hub's grid, if it has one).
         if (run.next < w.path.size()) {
+            const NavGrid* nav = population_.nav();
+            bool stuck = false;
+            if (now >= run.look_at) {
+                stuck = run.look_at > 0 && std::hypot(me.x - run.was.x, me.z - run.was.z) < ward_stuck_move;
+                run.was = me;
+                run.look_at = now + ward_stuck_look;
+            }
+            // At its point, or stuck at the end of its way there (as near
+            // it as there's a way to): on to the next.
             const Vec3 p = w.path[run.next];
-            if (std::hypot(p.x - me.x, p.z - me.z) <= ward_point_reach) {
+            const bool as_near =
+                stuck && run.routed == run.next && !run.route.empty() && run.corner >= run.route.size();
+            if (std::hypot(p.x - me.x, p.z - me.z) <= ward_point_reach || as_near) {
                 ++run.next;
                 if (run.next >= w.path.size()) {
                     run.over = true;
@@ -175,7 +195,21 @@ bool Encounter::update_wards(double now) {
                 }
             }
             const Vec3 q = w.path[run.next];
-            input.yaw = float(std::atan2(-(q.x - me.x), -(q.z - me.z)));
+            if (nav && (run.routed != run.next || stuck)) {
+                run.route = nav->find_path(me, q, ward_route_most);
+                run.corner = 0;
+                run.routed = run.next;
+            }
+            Vec3 aim = q;
+            while (run.corner < run.route.size()) {
+                const Vec3 c = run.route[run.corner];
+                if (std::hypot(c.x - me.x, c.z - me.z) > ward_corner_reach) {
+                    aim = c;
+                    break;
+                }
+                ++run.corner;
+            }
+            input.yaw = float(std::atan2(-(aim.x - me.x), -(aim.z - me.z)));
             input.forward = 127;
         }
         server_.steer_npc(run.entity, input);

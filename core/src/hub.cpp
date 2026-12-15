@@ -1340,6 +1340,14 @@ void Hub::add_people() {
     if (config_.spawns) {
         for (const LairSpawn& l : config_.spawns->lairs) grow(l.position, l.radius + 100);
         for (const CampSpawn& c : config_.spawns->camps) grow(c.position, c.radius + 100);
+        // (an instance's fights: their rooms, and the ways their wards walk)
+        for (const EncounterConfig& e : config_.spawns->encounters) {
+            grow(e.center, e.radius + 40);
+            for (const EncounterWard& w : e.wards) {
+                grow(w.at, 20);
+                for (const Vec3& p : w.path) grow(p, 20);
+            }
+        }
     }
     if (lo_x > hi_x) {
         lo_x = lo_z = -500;

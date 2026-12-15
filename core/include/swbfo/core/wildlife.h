@@ -197,6 +197,8 @@ public:
     size_t creature_count() const { return creatures_.size(); }
     size_t bandit_count() const { return bandits_.size(); }
     std::vector<uint32_t> mob_entities() const;
+    // The grid its creatures find their way over (none: straight lines).
+    const NavGrid* nav() const { return nav_; }
     // A LairSpawn's den (spawn_all's: in the order of the spawns' lairs); 0 if none.
     uint32_t lair_den(size_t lair) const { return lair < lair_states_.size() ? lair_states_[lair].structure : 0; }
     int64_t xp_for(uint32_t entity) const;

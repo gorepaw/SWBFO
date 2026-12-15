@@ -161,6 +161,15 @@ private:
         size_t line = 0;   // config_.wards' index
         size_t next = 0;   // its path's next point
         double next_blow = 0;
+        // A walker's way to its next point (round what stands between),
+        // the corner of it it's making for, the point it's the way to, and
+        // where it was when last looked at (not moved since: the way's
+        // worked out again).
+        std::vector<Vec3> route;
+        size_t corner = 0;
+        size_t routed = size_t(-1);
+        Vec3 was;
+        double look_at = 0;
         bool over = false; // dead (counted) or safe
     };
     std::vector<WardRun> wards_;

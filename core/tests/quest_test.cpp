@@ -3697,6 +3697,36 @@ void test_exar_kun_quests() {
     CHECK(journal[0].done);
 }
 
+// The Tusken King's heroic (H2): Tusken Scholar sends you to Srimaur, Tusken
+// Relics (after it) gives the Chieftain's Skull and ends at Kav Goldor; the
+// run, repeatable, takes its group in at Kav's word and pays the Mos Espa
+// Token when the King falls in his Mos Espa.
+void test_tusken_king_quests() {
+    QuestBook book;
+    book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "tusken_king.ini");
+    const QuestDef* scholar = book.find("tusken_scholar");
+    const QuestDef* relics = book.find("tusken_relics");
+    const QuestDef* run = book.find("tusken_king_heroic");
+    CHECK(scholar && relics && run);
+    if (scholar == nullptr || relics == nullptr || run == nullptr) return;
+    CHECK(scholar->giver == "Tusken Fanatic" && scholar->steps.size() == 1);
+    CHECK(relics->giver == "Srimaur" && relics->prerequisites == std::vector<std::string>{"tusken_scholar"} &&
+          relics->reward.items == std::vector<std::string>{"tusken_relic_skull"});
+    CHECK(relics->steps.size() == 6 && relics->steps.back().npc == "Kav Goldor");
+    CHECK(run->repeatable && run->giver == "Kav Goldor" &&
+          run->prerequisites == std::vector<std::string>{"tusken_relics"} &&
+          run->reward.items == std::vector<std::string>{"heroic_token_mos_espa"});
+    CHECK(run->steps.size() == 2 && run->steps[0].instance == "tusken_king");
+    const auto none = [](const std::string&) { return 0; };
+    std::vector<QuestProgress> journal{{.id = "tusken_king_heroic"}};
+    QuestEffects fx = book.on_talk(journal, "Kav Goldor", none);
+    CHECK(journal[0].step == 1 && fx.boarding.size() == 1 && fx.boarding[0].second == "tusken_king");
+    book.on_event(journal, "tusken_king_defeated", "exar_kun");  // (not here)
+    CHECK(!journal[0].done);
+    book.on_event(journal, "tusken_king_defeated", "tusken_king");
+    CHECK(journal[0].done);
+}
+
 void test_corvette_missions() {
     QuestBook book;
     book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "corellian_corvette.ini");
@@ -3780,6 +3810,7 @@ int main() {
     test_corvette_missions();
     test_axkva_min_quests();
     test_exar_kun_quests();
+    test_tusken_king_quests();
     test_missions();
     test_targets_and_waiting_givers();
     test_clearing_is_enough();
