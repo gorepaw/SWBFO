@@ -2611,6 +2611,29 @@ godot::Dictionary SwbfoClient::get_battlefield() const {
         space_systems.push_back(entry);
     }
     out["space_systems"] = space_systems;
+    // The rest that can be destroyed (Kashyyyk's barricades and gate panel,
+    // Kamino's computers, ...): where they are, how big, how much health, and
+    // which sides want them destroyed (bug report 25: their health shown).
+    godot::Array destructible_parts;
+    for (size_t i = 0; i < field.destructibles.size(); ++i) {
+        const core::Destructible& d = field.destructibles[i];
+        if (d.invulnerable() || std::any_of(field.space_systems.begin(), field.space_systems.end(), [&](const auto& s) {
+                return s.destructible == int(i);
+            })) {
+            continue;
+        }
+        godot::Dictionary entry;
+        entry["destructible"] = int64_t(i);
+        entry["name"] = godot::String::utf8(d.name.c_str());
+        entry["position"] = to_godot(d.center);
+        entry["half_size"] = to_godot(d.half_size);
+        entry["max_health"] = d.max_health;
+        godot::PackedInt32Array attackers;
+        for (const int a : d.attackers) attackers.push_back(a);
+        entry["attackers"] = attackers;
+        destructible_parts.push_back(entry);
+    }
+    out["destructible_parts"] = destructible_parts;
     godot::Array turret_chairs;
     for (const core::TurretChair& chair : field.turret_chairs) {
         godot::Dictionary entry;

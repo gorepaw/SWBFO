@@ -36,6 +36,22 @@ var _structures_shown: Array = []
 const POST_BEAM_HEIGHT := 30.0
 const SHIP_TAG_SCALE := 1.5       # a ship's insignia, times a soldier's size at a distance (ASSUMPTION)
 const SHIP_TAG_MAX_SIZE := 16.0   # m, before SHIP_TAG_SCALE (24 m drawn): it holds its size on screen to about 900 m (ASSUMPTION)
+# What the reticle's on (or was shot lately) that isn't anyone (bug report
+# 25): a capital ship's system or a barricade wears its side's insignia over
+# it, filled with its health and ringed with the shield over it, as a
+# soldier's does. One at a time, under this id among the team tags (theirs
+# are entities' and vehicles', never negative).
+const PART_TAG_ID := -7
+const PART_TAG_OVER := 1.0        # m over its bounds' top
+# Battlefront's names for a map's destructibles are its own ("woodl"): what
+# players see them called, by how the name starts; none: no name.
+const PART_NAMES := {"wood": "Barricade", "gatepanel": "Gate Panel", "libcase": "Archive Case",
+		"comp": "Computer", "panel": "Control Panel", "grate": "Grate", "turbineconsole": "Turbine Console",
+		"nab_prop_fireworks": "Fireworks"}
+# Battlefront's target readout (its name and health bar) stands at the top
+# of the screen, where a match's banner is: moved down under it.
+const TARGET_READOUT := "player1targetnamegroup"
+const TARGET_READOUT_TOP := 0.014  # its name's top, in screen heights (Battlefront's: its group's -0.051 and the name's 0.065 in it)
 
 signal ship_picked(slot: int)  # a ship loadout to summon (docs/SHIPS.md)
 signal ship_picker_toggled(open: bool)
@@ -69,6 +85,8 @@ var _hit_flash := 0.0
 var _shield_flash := 0.0       # a capital ship's shield took our shot
 var _shield_notice := 0.0      # until we're told again
 var _aimed := {}            # what the reticle is on this frame (an aim candidate; {} nothing)
+var _part_key := ""         # the part wearing the part hologram (PART_TAG_ID; "": none)
+var _part_anchor: Node3D    # where it stands
 var _shot_target := ""      # what you last hit (its candidate key), shown for SHOT_TARGET_TIME
 var _shot_time := 0.0
 # The open world's tactical refill (status tactical_next: whole seconds to
@@ -90,6 +108,7 @@ var hub_ui_ref: Object      # the hub's UI, for its practice targets' readouts (
 var remotes_ref: Dictionary = {}  # game_session's drawn people and creatures by id ({model, body: its AABB})
 var hub_markers: Array = []  # a hub's radar markers (HubUI.radar_markers), set before each update
 var driving := {}            # the vehicle we drive ({label, health, max_health, ...}), set before each update
+var pilot_aim := Vector2.INF  # the look (yaw, pitch) last sent: a pilot's guns fire its way, within their limits
 var _lock_spin := 0.0        # radians the torpedoes' lock circle has turned while locking
 var _world_bake := ""
 var _battlefield: Dictionary = {}
@@ -279,6 +298,10 @@ func set_world_context(bake: String, meta: Dictionary, battlefield: Dictionary) 
 
 func clear_posts() -> void:
 	_team_tags = null
+	_part_key = ""
+	if _part_anchor != null and is_instance_valid(_part_anchor):
+		_part_anchor.queue_free()
+	_part_anchor = null
 	_flag_view.clear()
 	for post: Dictionary in _posts:
 		var nodes: Array = post.get("nodes", [])
@@ -334,9 +357,10 @@ func add_posts() -> void:
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		material.albedo_color = NEUTRAL_COLOR
-		# A space map's hangars: no marker at all (Battlefront marks none);
-		# the entry keeps _posts in step with the match's posts.
-		if bool(_battlefield.get("is_space", false)):
+		# A space map's hangars, and Orbital Assault's up in its capital ships
+		# (bug report 26): no marker at all (Battlefront marks none); the
+		# entry keeps _posts in step with the match's posts.
+		if bool(_battlefield.get("is_space", false)) or bool(post.get("aboard", false)):
 			_posts.append({"material": material, "label": null, "nodes": []})
 			continue
 		var position: Vector3 = post["position"]
@@ -399,6 +423,69 @@ func show_ship_tag(id: int, ship: Node3D, team: int, own_team: int, friend: bool
 		return false
 	_team_tags.show_upright(id, ship, side, friend or team == own_team, true, height, SHIP_TAG_SCALE, SHIP_TAG_MAX_SIZE)
 	return true
+
+
+# The part hologram (PART_TAG_ID) over `target` if it's a ship's system or
+# a barricade with a side; else none.
+func _update_part_tag(target: Dictionary) -> void:
+	var team := int(target.get("team", -1))
+	var side := _holo_side(team) if team == 0 or team == 1 else ""
+	if _team_tags == null or _world_root == null or not bool(target.get("part", false)) or side == "":
+		_forget_part_tag()
+		return
+	var key := str(target["key"])
+	if key != _part_key:
+		_forget_part_tag()
+		_part_key = key
+	if _part_anchor == null or not is_instance_valid(_part_anchor):
+		_part_anchor = Node3D.new()
+		_world_root.add_child(_part_anchor)
+	_part_anchor.global_position = target["center"]
+	var half: Vector3 = (target["half"] as Vector3).abs()
+	# A capital ship's system is fought from hundreds of meters, as its ships are.
+	var far := key.begins_with("s")
+	_team_tags.show_upright(PART_TAG_ID, _part_anchor, side, bool(target["friend"]), true, half.y + PART_TAG_OVER,
+			SHIP_TAG_SCALE if far else 1.0, SHIP_TAG_MAX_SIZE if far else TeamTags.MAX_SIZE)
+	var most := float(target.get("max_health", 0.0))
+	_team_tags.set_vitals(PART_TAG_ID, clampf(float(target["health"]) / most, 0.0, 1.0) if most > 0.0 else -1.0,
+			float(target.get("shield", -1.0)))
+
+
+func _forget_part_tag() -> void:
+	if _part_key != "" and _team_tags != null:
+		_team_tags.forget(PART_TAG_ID)
+	_part_key = ""
+
+
+static func _part_name(name: String) -> String:
+	var lower := name.to_lower()
+	for start: String in PART_NAMES:
+		if lower.begins_with(start):
+			return PART_NAMES[start]
+	return ""
+
+
+# Battlefront's target readout moved down under the match's banner (bug
+# report 27: in Orbital Assault the shields' lines covered it), back up with
+# none.
+func _place_target_readout() -> void:
+	if _bf2_hud == null:
+		return
+	var screen_h := maxf(1.0, _match_label.get_viewport_rect().size.y)
+	var bottom := (_match_label.position.y + _match_label.get_content_height() + 6.0) / screen_h \
+			if _match_label.text != "" else 0.0
+	if bottom > TARGET_READOUT_TOP:
+		_bf2_hud.nudges[TARGET_READOUT] = Vector2(0.0, bottom - TARGET_READOUT_TOP)
+	else:
+		_bf2_hud.nudges.erase(TARGET_READOUT)
+
+
+# Health and shield left (0..1; < 0: not shown) on `id`'s insignia: its
+# color drains with the health, a ring runs round it for the shield, as a
+# PvP flag's in the world (bug report 26). After show_team_tag/show_ship_tag.
+func set_team_tag_vitals(id: int, health: float, shield: float) -> void:
+	if _team_tags != null:
+		_team_tags.set_vitals(id, health, shield)
 
 
 func forget_team_tag(id: int) -> void:
@@ -715,6 +802,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 	_bf2_hud.locked_target = {}
 	_bf2_hud.map_player = {}
 	if not client.is_spawned():
+		_forget_part_tag()
 		_bf2_hud.queue_redraw()
 		return
 	var own: Dictionary = client.get_presented()
@@ -770,6 +858,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 				if str(c["key"]) == assist_key:
 					target = c
 					break
+		_update_part_tag(target)
 		var tint := Color8(220, 220, 220)
 		if not target.is_empty():
 			tint = FRIEND_COLOR if bool(target["friend"]) else (ENEMY_COLOR if bool(target["hostile"]) else tint)
@@ -783,7 +872,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 					var mine := int(client.get_player_status().get("combat_level", 1))
 					b["player1.weapon1.target.className.suffix"] = "  [Lv %d]" % level
 					b["player1.weapon1.target.className.suffixColor"] = QuestScreen.level_color(level, mine)
-			if bool(target["hostile"]) and float(target["max_health"]) > 0.0:
+			if (bool(target["hostile"]) or bool(target.get("part", false))) and float(target["max_health"]) > 0.0:
 				b["player1.weapon1.target.healthFraction"] = maxf(0.001,
 						clampf(float(target["health"]) / float(target["max_health"]), 0.0, 1.0))
 		b["player1.weapon1.target.teamColor"] = tint
@@ -838,6 +927,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 		_bf2_hud.map_player = {"position": Vector2(position.x, position.z), "yaw": yaw}
 	else:
 		_bf2_hud.shield_fraction = -1.0
+		_forget_part_tag()
 	if not game.is_empty() and team >= 0:
 		var score_limit := int(game.get("score_limit", 0))
 		var scores: Array = game.get("scores", [0, 0])
@@ -1205,7 +1295,23 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 			out.append({"key": "s%d" % d_idx, "name": sname, "at": sys["position"], "team": steam,
 					"friend": friend, "hostile": not friend, "peaceful": false,
 					"health": float(dest_health[d_idx]), "max_health": float(sys.get("max_health", 0.0)),
-					"range": 1400.0, "margin": 65.0, "box": sys.get("half_size", Vector3.ZERO)})
+					"range": 1400.0, "margin": 65.0, "box": sys.get("half_size", Vector3.ZERO),
+					"part": true, "center": sys["position"], "half": sys.get("half_size", Vector3.ZERO),
+					"shield": clampf(left / maxf(1.0, float(sys.get("max_shield", 1.0))), 0.0, 1.0) if shielded else -1.0})
+		# The rest that can be destroyed (a barricade, a gate panel, a computer):
+		# whose they are, the side that doesn't want them gone.
+		for part: Dictionary in _battlefield.get("destructible_parts", []):
+			var p_idx := int(part["destructible"])
+			if p_idx < 0 or p_idx >= dest_health.size() or dest_health[p_idx] <= 0.0:
+				continue
+			var attackers: PackedInt32Array = part.get("attackers", PackedInt32Array())
+			var pteam := 1 - attackers[0] if attackers.size() == 1 else -1
+			var pfriend: bool = team >= 0 and pteam >= 0 and client.is_allied(team, pteam)
+			out.append({"key": "d%d" % p_idx, "name": _part_name(str(part.get("name", ""))), "at": part["position"],
+					"team": pteam, "friend": pfriend, "hostile": attackers.has(team), "peaceful": false,
+					"health": float(dest_health[p_idx]), "max_health": float(part.get("max_health", 0.0)),
+					"range": 400.0, "margin": 2.0, "box": part.get("half_size", Vector3.ZERO),
+					"part": true, "center": part["position"], "half": part.get("half_size", Vector3.ZERO), "shield": -1.0})
 	if in_world and hub_ui_ref != null:
 		for t: Dictionary in client.get_targets():
 			if not bool(t["alive"]):
@@ -1352,6 +1458,7 @@ func _update_match_hud(client: Object, delta: float, hub_ui: Node, generation: i
 	var game: Dictionary = client.get_match()
 	if game.is_empty() or not client.is_spawned():
 		_match_label.text = ""
+		_place_target_readout()
 		var own_state: Dictionary = client.get_presented() if client.is_spawned() else {}
 		if client.get_status() in ["transferring", "connecting"] and generation > 0:
 			_center.text = "Traveling..."
@@ -1395,6 +1502,7 @@ func _update_match_hud(client: Object, delta: float, hub_ui: Node, generation: i
 			_match_label.text = _space_systems_banner(game, team, score_limit)
 		else:
 			_match_label.text = ""
+	_place_target_readout()
 
 	var position: Vector3 = own["position"]
 	var inside: bool = client.in_battlefield(position)
@@ -1448,9 +1556,16 @@ func _mode_banner(game: Dictionary, team: int, score_limit: int) -> String:
 func _flyer_aim_point(own: Dictionary, camera: Camera3D) -> Vector2:
 	if driving.is_empty() or str(driving.get("kind", "")) != "flyer" or int(own.get("seat", 0)) != 0 or camera == null:
 		return Vector2(-1, -1)
+	# Where the guns fire: the look sent (bug report 27: from the cockpit the
+	# camera's the nose, and the reticle sat there while the shots went the
+	# look's way, as much as 5 degrees over it), held round the nose as the
+	# server holds it (vehicle_aim).
 	var forward := -camera.global_basis.z
 	var look_yaw := atan2(-forward.x, -forward.z)
 	var look_pitch := asin(clampf(forward.y, -1.0, 1.0))
+	if pilot_aim.is_finite():
+		look_yaw = pilot_aim.x
+		look_pitch = pilot_aim.y
 	var nose_yaw := float(own.get("yaw", 0.0))
 	var nose_pitch := float(own.get("pitch", 0.0))
 	var yaw := nose_yaw + clampf(wrapf(look_yaw - nose_yaw, -PI, PI), float(driving.get("yaw_min", -0.26)),

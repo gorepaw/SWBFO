@@ -1107,6 +1107,7 @@ func _update_ship_tags(own_team: int) -> void:
 			var friend: bool = own_team >= 0 and _client.is_allied(own_team, team)
 			if _battle_ui.show_ship_tag(id, ship, team, own_team, friend, top.y + SHIP_TAG_OVER):
 				seen[id] = true
+				_battle_ui.set_team_tag_vitals(id, _vital(v, "health", "max_health"), _vital(v, "shield", "max_shield"))
 	for id: int in _ship_tags:
 		if not seen.has(id):
 			_battle_ui.forget_team_tag(id)
@@ -1587,6 +1588,7 @@ func _controls() -> Dictionary:
 	var forward := Input.get_action_strength("move_forward") - Input.get_action_strength("move_back")
 	var right := Input.get_action_strength("move_right") - Input.get_action_strength("move_left")
 	var aim := _aim()
+	_battle_ui.pilot_aim = aim
 	var can_fire := _fire_lockout <= 0.0 and not _wait_fire_release and not _battle_ui.aiming_at_peaceful() \
 			and not _placement.active() and not _decorate.active()
 	if _scanner_code() != 0 and Input.is_action_just_pressed("fire"):
@@ -1701,9 +1703,14 @@ func _aim() -> Vector2:
 		eye = Vehicles.to_world(own["position"], float(own["yaw"]),
 				_vehicles.class_of(driving).get("eye", Vector3.UP))
 	var flying := driving >= 0 and seat == 0 and str(_vehicles.class_of(driving).get("kind", "")) == "flyer"
-	if flying and _first_person:
+	if flying:
+		# The mouse's look steers, and the guns fire its way within their
+		# limits round the nose (the reticle's drawn there: BattleUI.pilot_aim).
 		# From the cockpit the camera is fixed to the nose: aimed by it, the
-		# nose would only ever turn toward itself. The mouse's look steers.
+		# nose would only ever turn toward itself. From behind, aimed at a point
+		# AIM_DISTANCE down the camera's line, which rides over the guns, the
+		# shots crossed it there and climbed over the reticle past it (bug
+		# report 27: the droid gunship's way over).
 		return Vector2(_yaw, _pitch)
 	var target := _camera.global_position - _camera.global_basis.z * AIM_DISTANCE
 	var gunning := driving >= 0 and (seat > 0 or str(_vehicles.class_of(driving).get("kind", "")) != "flyer")
@@ -1999,6 +2006,9 @@ func _update_remotes(own_team: int) -> void:
 		var holo_height := float(_remotes[id]["eye_height"]) + 0.65 if int(remote["team"]) == NATIVES_TEAM else 2.25
 		var shown_holo := _battle_ui.show_team_tag(id, _remotes[id]["model"], int(remote["team"]), own_team,
 				bool(remote["alive"]), friend, holo_height)
+		if shown_holo:  # (bug report 26: health and shield, as PvP's)
+			_battle_ui.set_team_tag_vitals(id, _vital(remote, "health", "max_health"),
+					_vital(remote, "shield", "max_shield"))
 		var pvp_side := int(remote.get("pvp_side", -1))
 		if not shown_holo and _hub_ui != null and pvp_side >= 0 and _client.get_match().is_empty():
 			# Flagged for PvP (docs/CITY_BATTLES.md): their side's insignia in its
@@ -2032,6 +2042,13 @@ func _update_remotes(own_team: int) -> void:
 			_battle_ui.forget_team_tag(id)
 			if _hub_ui != null:
 				_hub_ui.forget_hologram(id)
+
+
+# How much of `key` is left, 0..1, of `max_key`; -1 with no maximum (a
+# hologram's vitals: none shown).
+static func _vital(d: Dictionary, key: String, max_key: String) -> float:
+	var most := float(d.get(max_key, 0.0))
+	return clampf(float(d.get(key, 0.0)) / most, 0.0, 1.0) if most > 0.0 else -1.0
 
 
 # A city battle (docs/CITY_BATTLES.md) on the HUD and in the world, each
