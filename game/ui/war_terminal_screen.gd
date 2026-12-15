@@ -112,7 +112,9 @@ func _paint() -> void:
 	if kind != "both" and _mode == "assault":
 		_mode = "conquest"
 	var space_only := kind == "space"
-	var box := centered(660, 570 if not space_only else 470, Vector2(0, 14))
+	# As tall as what it holds (a fixed 570 of the screen's 600 left dead
+	# space, and put the title above the screen's top: bug report 22).
+	var box := centered(660, _box_height(space_only), Vector2(0, 14))
 	text("gamefont_large", title, Vector2(size.x * 0.5, box.position.y - 44 * u), "Center", ACCENT)
 	frame(box)
 	var y := box.position.y + 12 * u
@@ -185,6 +187,20 @@ func _paint() -> void:
 	if queued >= 0:
 		hint = "%s  leave the queue     %s  close" % [keys.get("leave", "X"), keys.get("close", "Esc")]
 	text("gamefont_tiny", hint, Vector2(size.x * 0.5, box.end.y + 14 * u), "Center", DIM)
+
+
+# The box's height (units): _paint's rows (the era buttons, the heading, the
+# modes and their blurb, an admin's battlefield row), the side cards, and the
+# bottom's 92 under a 12 gap. The battlefield row counts while queued too
+# (hidden then), so queueing doesn't resize the window.
+func _box_height(space_only: bool) -> float:
+	var h := 12.0 + 34.0
+	if sides.size() > 2:
+		h += 38.0
+	h += (_mode_rows().size() * 40.0 - 2.0 + 22.0) if not space_only else 22.0
+	if not battles.is_empty():
+		h += 34.0
+	return h + 196.0 + 12.0 + 92.0
 
 
 func _mode_blurb() -> String:
