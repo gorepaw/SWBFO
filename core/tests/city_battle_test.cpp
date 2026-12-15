@@ -772,8 +772,8 @@ void test_hub_schedule() {
     run(1.0);
     CHECK(player->status() == GameClient::Status::connected);
     const auto sees_vendor = [&] {
-        return std::any_of(player->remotes().begin(), player->remotes().end(),
-                           [](const net::EntityState& r) { return r.look > 0; });
+        const auto remotes = player->remotes();  // (a copy: one, not two, to walk)
+        return std::any_of(remotes.begin(), remotes.end(), [](const net::EntityState& r) { return r.look > 0; });
     };
     CHECK(sees_vendor());
     // The next half hour: a battle for Alpha (once its posts are worked
