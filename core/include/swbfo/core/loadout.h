@@ -224,6 +224,10 @@ struct WeaponDef {
     double spread_recover_rate = 2;  // SpreadRecoverRate, degrees per second
     double spread_limit = 1.25;      // SpreadLimit, most bloom (ASSUMPTION)
     int shots_per_salvo = 1;         // ShotsPerSalvo: pellets per shot, each spread on its own and using a round
+    // AITargetPerson: whether Battlefront's bots fire it at people. Its
+    // rocket launchers' is 0 (they're for vehicles and buildings): a bot
+    // holding one takes out its sidearm for people (Bot::update).
+    bool ai_people = true;
     // Aiming down it: magnification from ZoomMin to ZoomMax (the E-11's 2.5;
     // a sniper rifle's 2 to 8, stepped), through its scope in first person
     // if ZoomFirstPerson. 1: no zoom. The client's alone (how it's drawn).

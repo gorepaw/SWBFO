@@ -514,6 +514,7 @@ WeaponDef weapon_from_section(const Ini& ini, size_t section, const std::string&
     w.spread_recover_rate = s.number("SpreadRecoverRate", w.spread_recover_rate);
     w.spread_limit = s.number("SpreadLimit", 0);
     w.shots_per_salvo = std::max(1, int(s.number("ShotsPerSalvo", w.shots_per_salvo)));
+    w.ai_people = s.number("AITargetPerson", w.ai_people ? 1 : 0) != 0;
     w.salvo_count = std::max(1, int(s.number("SalvoCount", w.salvo_count)));
     w.salvo_delay = std::max(0.0, s.number("SalvoDelay", w.salvo_delay));
     w.max_pressed_time = std::max(0.0, s.number("MaxPressedTime", w.max_pressed_time));

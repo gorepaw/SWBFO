@@ -154,6 +154,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         break;
     case WeaponArchetype::heavy_launcher:
         w.name = "imp_weap_inf_rocket_launcher";
+        w.ai_people = false;  // (its AITargetPerson)
         w.projectile = Projectile::missile;
         w.damage_type = DamageType::explosive;
         w.ammo = 4;

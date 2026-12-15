@@ -1435,6 +1435,16 @@ void Bot::update(GameClient& client, const World& world, double now) {
 
     // Whom to shoot: the nearest enemy in range and in sight (in a city
     // battle: anyone flagged for another side).
+    // A gun Battlefront's bots fire at no one on foot (its rocket launchers,
+    // AITargetPerson 0) goes on vehicles in range first; for people it takes
+    // out its sidearm. (Ours fired rockets at whoever was nearest. 20 battles
+    // each on Polis Massa, Utapau and Felucia: no change in who wins, and
+    // rocket kills on people fall from about 22 a battle to 2-5.)
+    const WeaponDef* primary = weapon_in_slot(loadout, primary_slot);
+    const WeaponDef* sidearm = weapon_in_slot(loadout, sidearm_slot);
+    const bool armor_gun = primary != nullptr && !primary->ai_people && sidearm != nullptr && !is_unarmed(*sidearm);
+    const GameClient::Remote* armor = nullptr;
+    double armor_distance = skill_.fire_range;
     const GameClient::Remote* target = nullptr;
     double target_distance = skill_.fire_range;
     double nearest_any = std::numeric_limits<double>::max();
@@ -1452,11 +1462,21 @@ void Bot::update(GameClient& client, const World& world, double now) {
             destination = other.state.position;
         }
         const Vec3 chest = other.state.position + Vec3{0, 1.2, 0};
+        if (armor_gun && other.state.vehicle >= 0 && distance < armor_distance && !world.raycast(eye, chest)) {
+            armor_distance = distance;
+            armor = &other;
+        }
         if (distance < target_distance && !world.raycast(eye, chest)) {
             target_distance = distance;
             target = &other;
         }
     }
+    if (armor != nullptr) {
+        target = armor;
+        target_distance = armor_distance;
+    }
+    // The gun for it (the launcher with no one in sight, ready for armor).
+    const int gun = armor_gun && target != nullptr && target->state.vehicle < 0 ? sidearm_slot : primary_slot;
     if (target == nullptr) {
         target_ = 0;
     } else if (target->id != target_) {
@@ -1637,7 +1657,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
                                            skill_.aim_error, now, aim_phase_, aim_yaw, aim_pitch);
         controls.yaw = aim_yaw;
         controls.pitch = aim_pitch;
-        controls.fire = has_arc && now - target_since_ >= skill_.reaction;
+        controls.fire = has_arc && now - target_since_ >= skill_.reaction && (!armor_gun || me.combat.weapon == gun);
         // Now and then its tactical item: a grenade at someone close; a mine
         // or trap down in front of it, in the way of someone coming (not at
         // them: it would fall short anyway); a tactical shot (a tangle, a
@@ -1789,7 +1809,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
             }
         }
     }
-    controls.weapon = uint8_t(preferred_hand_slot(loadout));  // a real weapon over fists
+    controls.weapon = uint8_t(armor_gun ? gun : preferred_hand_slot(loadout));  // a real weapon over fists
     controls.use = use || now < use_until_;
     client.set_input(controls);
 }

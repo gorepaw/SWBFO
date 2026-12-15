@@ -298,7 +298,7 @@ void write_weapon(std::ostream& out, const char* section, const CarriedWeapon& c
                             "FlashLength", "FlashLightColor", "FlashLightRadius", "FlashLightDuration",
                             "SalvoCount", "SalvoDelay", "MaxPressedTime", "LockOnRange", "LockTime",
                             "LockOnAngle", "LockOffAngle", "TargetLockMaxDistance", "TargetLockMaxDistanceLose",
-                            "AutoAimSize"}) {
+                            "AutoAimSize", "AITargetPerson"}) {
         if (const auto value = weapon.get(key)) {
             // A charged weapon lists its pellets for a tap and for a full
             // charge (the bowcaster's 7, then 1): ours charges up to the most.

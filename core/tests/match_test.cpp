@@ -13,6 +13,7 @@
 #include "swbfo/core/bot.h"
 #include "swbfo/core/client.h"
 #include "swbfo/core/conquest.h"
+#include "swbfo/core/items.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/server.h"
@@ -1260,6 +1261,47 @@ void test_bot_places_mines() {
     CHECK(field.server->mine_count() >= 1 && from_enemy > 8);
 }
 
+// A rocket launcher Battlefront's bots fire at no one on foot
+// (AITargetPerson 0): a rocketeer bot takes out its sidearm for an enemy on
+// foot, and hurts him with it; no rocket goes his way.
+void test_rocketeer_bot_uses_its_sidearm_on_people() {
+    Battlefield battlefield = three_posts();
+    battlefield.warmup = 60;
+    Loadout& kit = battlefield.teams[0].loadouts[0];
+    kit.weapons[primary_slot] = default_archetype_weapon(WeaponArchetype::heavy_launcher);
+    kit.weapons[sidearm_slot] = default_archetype_weapon(WeaponArchetype::pistol);
+    Field field(battlefield);
+    GameClient& bot_client = field.join("bot");
+    GameClient& enemy = field.join("enemy");
+    Bot bot(3);
+    field.run(0.3);
+    bot_client.request_spawn(0, 0);
+    enemy.request_spawn(0, 2);
+    field.run(0.3);
+    CHECK(bot_client.alive() && enemy.alive());
+    const auto keep_off = [&] {
+        MoveState e_state = *field.server->state_of(enemy.entity_id());
+        e_state.position = bot_client.predicted().position + Vec3{12, 0, 0};
+        field.server->set_state(enemy.entity_id(), e_state);
+    };
+    keep_off();
+    const double before = enemy.health();
+    size_t shots = 0, from_launcher = 0, from_sidearm = 0;
+    field.run(4.0, [&] {
+        keep_off();
+        bot.update(bot_client, field.world, field.now);
+        const auto fired = bot_client.take_shots();
+        shots += fired.size();
+        if (!fired.empty() && bot_client.predicted().combat.weapon == primary_slot) ++from_launcher;
+        if (!fired.empty() && bot_client.predicted().combat.weapon == sidearm_slot) ++from_sidearm;
+    }, 1.0 / 30);
+    std::printf("rocketeer bot at an enemy on foot 12 m off: %zu shots (%zu with the sidearm, %zu with the launcher), %.0f damage\n",
+                shots, from_sidearm, from_launcher, before - enemy.health());
+    CHECK(!default_archetype_weapon(WeaponArchetype::heavy_launcher).ai_people);
+    // (It takes the launcher back up once he's dead, so count the shots, not the slot at the end.)
+    CHECK(from_sidearm > 0 && from_launcher == 0 && enemy.health() < before);
+}
+
 void test_drop_pace() {
     const std::vector<Vec3> path{{0, 10, 0}, {3, 10, 0}, {3.5, 7, 0}, {10, 7, 0}};
     CHECK(std::abs(drop_pace({-5, 10, 0}, path, 0) - 1.0) < 1e-9);   // far from it
@@ -1291,5 +1333,6 @@ int main() {
     test_bots_play_ctf(false);
     test_bots_play_ctf(true);
     test_bot_places_mines();
+    test_rocketeer_bot_uses_its_sidearm_on_people();
     return swbfo::test::finish("match_test");
 }

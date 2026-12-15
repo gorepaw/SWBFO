@@ -109,6 +109,7 @@ void test_protocol() {
     rifle.max_pressed_time = 1.25;
     rifle.cone_length = 25;
     rifle.max_targets = 3;
+    rifle.ai_people = false;  // Battlefront's AITargetPerson, for bots
     rl.weapons[0] = rifle;
     rl.weapons[secondary_slot] = gadget_weapon("drone");
     isync.resolved_loadouts.push_back(rl);
@@ -127,7 +128,7 @@ void test_protocol() {
               got.weapons[0]->modifiers.size() == 1 && got.weapons[0]->modifiers[0].multiply == 0.85 * 1.1);
         CHECK(got.weapons[0]->salvo_count == 3 && got.weapons[0]->salvo_delay == 0.1 &&
               got.weapons[0]->max_pressed_time == 1.25 && got.weapons[0]->cone_length == 25 &&
-              got.weapons[0]->max_targets == 3);
+              got.weapons[0]->max_targets == 3 && !got.weapons[0]->ai_people);
         const auto& drone = got.weapons[secondary_slot];
         CHECK(drone.has_value() && drone->drone && drone->trigger_single && drone->deploy_health == 100 &&
               drone->projectile == Projectile::grenade);

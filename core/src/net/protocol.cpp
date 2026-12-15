@@ -797,7 +797,7 @@ void put_weapon_def(ByteWriter& out, const WeaponDef& w) {
     }
     out.put(uint8_t(std::clamp(w.max_targets, 0, 255)));
     out.put(uint8_t(uint8_t(w.guided) | (uint8_t(w.trigger_single) << 1) | (uint8_t(w.remote_detonate) << 2) |
-                    (uint8_t(w.drone) << 3)));
+                    (uint8_t(w.drone) << 3) | (uint8_t(!w.ai_people) << 4)));
     out.put(w.dispense);
     out.put(uint8_t(w.hit_effect.has_value()));
     if (w.hit_effect) {
@@ -937,6 +937,7 @@ WeaponDef get_weapon_def(ByteReader& in) {
         w.trigger_single = (flags & 2) != 0;
         w.remote_detonate = (flags & 4) != 0;
         w.drone = (flags & 8) != 0;
+        w.ai_people = (flags & 16) == 0;
     }
     w.dispense = in.get<uint8_t>();
     if (in.get<uint8_t>() != 0) {
