@@ -716,6 +716,7 @@ int main() {
         test_heroic("ig88", 4, "ig_done");
         test_heroic("echo_base_imperial", 10, "eb_done");
         test_heroic("echo_base_rebel", 6, "eb_done");
+        test_heroic("lsd", 10, "lsd_done");
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         return 1;

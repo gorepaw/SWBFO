@@ -1,6 +1,6 @@
 # Dungeons and Heroics
 
-**Status: in progress (2026-12-13); the user approved every decision on 2026-12-13, decision 8 as no lockout. The user chose the order on 2026-12-13: dungeons and heroics first, then the Battlefront II campaign, then player Jedi, then original Old Republic quests. Built: E4's gates, keypads, switches and containers (below), E7's forge rooms, the Death Watch Bunker (D1) but for its bomb droid, valve puzzle and jetpack, the Geonosian Bio-Lab (D2) but for its debris and trash heap, E1's instances and the Corellian Corvette (D3) whole, the first part of E2's encounters, E3's boss abilities, E5's tokens, token quartermaster and Heroism set, E2's wards, and the heroics of Axkva Min (H1), the Tusken King (H2), Exar Kun (H3), IG-88 (H4) and the Battle of Echo Base (H6, without E8: below). Before it, only what the [Themeparks](THEMEPARKS.md) placed: the Death Watch Bunker and Yavin's Geonosian complex as sites, the Warren (T10) and the Quarantine Zone's prison (T9) as dungeons of their own.**
+**Status: in progress (2026-12-13); the user approved every decision on 2026-12-13, decision 8 as no lockout. The user chose the order on 2026-12-13: dungeons and heroics first, then the Battlefront II campaign, then player Jedi, then original Old Republic quests. Built: E4's gates, keypads, switches and containers (below), E7's forge rooms, the Death Watch Bunker (D1) but for its bomb droid, valve puzzle and jetpack, the Geonosian Bio-Lab (D2) but for its debris and trash heap, E1's instances and the Corellian Corvette (D3) whole, the first part of E2's encounters, E3's boss abilities, E5's tokens, token quartermaster and Heroism set, E2's wards, and the heroics of Axkva Min (H1), the Tusken King (H2), Exar Kun (H3), IG-88 (H4), the Lost Star Destroyer (H5) and the Battle of Echo Base (H6, without E8: below): all six heroics. Before it, only what the [Themeparks](THEMEPARKS.md) placed: the Death Watch Bunker and Yavin's Geonosian complex as sites, the Warren (T10) and the Quarantine Zone's prison (T9) as dungeons of their own.**
 
 Galaxies' group content beyond the themeparks: three dungeons with quest chains of their own (the Corellian Corvette, the Death Watch Bunker, the Geonosian Bio-Lab) and the six heroics of 2007-09 (Axkva Min, the Tusken King, Exar Kun, IG-88, the Lost Star Destroyer, the Battle of Echo Base). This plan says what each was, what our files have for it, what the engine lacks, and how to build it.
 
@@ -212,7 +212,39 @@ Pre-quest **Nym's Slicer** (Kaibe, Tupit and Galody on Endor, the Security Mainf
 
 Pre-quest (the escape pod on Yavin 4, the flight recorder's wire puzzle, the Black Sun stronghold on Endor). Boarding in our space game ([decision 6](#decisions)). Aboard: Krix Swiftshadow and the grenadiers, the dark trooper waves and the Squad Leader, the second waves, Flight Officer Oakata (optional), Watch Captain Prat and the IT-O droids, the Black Sun Boarders, Commander Kenkirk, Grand Admiral Sait. The Four Sages of Dwartii (a collection).
 
-- **Decision 6's check (2026-12-14): it fails.** `space_dungeon_star_destroyer` names `appearance/thm_spc_star_destroyer_s01.pob`, and in the TE that file is empty (0 bytes; Jump to Lightspeed's interior isn't on the discs), so Galaxies' interior can't be exported. Where the seven fights go instead needs the user's choice: Battlefront II's own Star Destroyer interior (the hangar and rooms our space maps' capital ships have), or one built from Galaxies' Imperial pieces.
+- **Decision 6's check (2026-12-14): it holds after all.** The TE's last patch (`patch_11_00`) deletes the Star Destroyer interior by shipping its 144 files empty (`docs/PHASE0.md`: that's how later patches delete). `patch_05` still has all of them: the `.pob` (55 cells), 106 meshes and 174 floors. `TreLibrary::restore_deleted` reads such a file from the newest copy that isn't a deletion. `swgtool export-building` and `export-city` take it as `--restore-deleted`, and the rebuild script passes it for a void bake with a dungeons sites file.
+- **Built (2026-12-14).**
+  - **The ship.** Galaxies' own interior (`space_dungeon_star_destroyer`) is placed on `dungeon1` by `hubs/dungeons/sites/dungeon1.ini`, at 150 2000, clear of the Corvettes. A spot in the building's own x z is the hub's (150 - x, 2000 + z).
+    - The rooms, in the order the fights use them: the main hangar; hallway02 and the navigation computer; the power core; the second hangar and the tractor beam; main engineering, with the reactor lift down to the reactor deck (engineering, decontamination, the reactor, the thrusters); the officers' quarters and their lift up to the radar, communications and the command deck.
+  - **The instance.** galaxy.ini's `lsd`, eight players, an hour (decision 8). The way out is to Yavin 4's Mining Outpost.
+  - **The fights**, in `hubs/dungeons/spawns/lsd.ini`, each Requiring the one before's flag:
+    - Krix Swiftshadow and four grenadiers in the main hangar. The grenadiers' proton grenades are marks under everyone, deadly up close; Krix spreads fire.
+    - The Dark Troopers: four waves of three on a timer, then the Squad Leader.
+    - The Power Core: a stormtrooper raises the alarm, then three waves.
+    - Flight Officer Oakata (bonus, as SWG Legends has him): his honor guard at the tractor beam. Nothing waits on him.
+    - Watch Captain Prat and two IT-O interrogators (disease, fire and Thyroid Rupture on everyone near), with Black Sun grenadiers and dark troopers, in main engineering. His fall opens the reactor deck.
+    - The Black Sun boarders and engineers on the reactor deck in three fights. At the reactor ring, three boarders come one at a time.
+    - Commander Kenkirk (orbital strikes) in the officers' quarters.
+    - Grand Admiral Sait and his honor guard on the command deck. His fall is `lsd_defeated`.
+    - Spots are snapped by the generator to the nearest real floor on their deck (the power core has a pit at its middle, main engineering's floor is catwalks).
+  - **Abilities and loot.** The abilities are in `npc_specials.ini` (`lsd_*`). The loot is in `hubs/dungeons/lsd_loot.ini`.
+  - **The quests**, in `hubs/dungeons/quests/lsd.ini`:
+    - The givers are Major Appleton (empire standing), Lieutenant Thulough (rebellion standing) and Hirael Chindiaye (no standing), by the Mining Outpost's cloning facility (`hubs/dungeons/heroics/yavin4.ini`; decision 3).
+    - The pre-quest has these steps:
+      - The starport's data (not for the Imperial).
+      - The escape pod's console at -2265 -330 (`hubs/dungeons/sites/yavin4.ini`), which gives the Salvaged Flight Recorder.
+      - Its data port.
+      - Ten of the Black Sun at their stronghold on Endor.
+      - Back to the giver.
+    - The heroic is repeatable. A space battle with the Blackguard's escort comes first, skippable as the Legacy's are. Then the giver takes the group aboard. Sait's end pays 32000 XP, 9000 credits and the Black Sun Token.
+  - **The Black Sun stronghold** (`hubs/dungeons/sites/endor.ini`, `hubs/dungeons/spawns/endor.ini`): the guides' -5197 6962 is a cliff in our ground, so it stands on the plateau at -5262 6955, on a pad at 597 m. It's sheds and crates, not Galaxies' bunker.
+  - **Tests.** `galaxy_test` runs the ten fights. `quest_test` checks the six quests, the skipped battle, the boarding and the win.
+  - **Assumptions and gaps.**
+    - Levels, health and ability numbers are ASSUMPTIONs.
+    - The flight recorder's wire puzzle (Galaxies' Mastermind) is a plain use step, and the starport data costs nothing (Galaxies' 1,100 credits).
+    - There are no force fields, holograms or the elevator repair as gates: the fights' Requires order them.
+    - Nothing has checked that players can walk the ship (`hub_audit` reads planets).
+    - Not built: the Four Sages of Dwartii collection, the reward box and schematics, the difficulty modes, and the boarding buffs (Forced Entry, Smuggled).
 
 ### H6. The Battle of Echo Base
 

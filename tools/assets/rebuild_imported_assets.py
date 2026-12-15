@@ -461,6 +461,16 @@ def plan(bf2, swg, scratch):
             c = hv["Center"].split()
             city += ["--area", hv["Name"], c[0], c[1], hv["Radius"]]
             hubs.append(hub)
+        # The dungeons' sites on it (docs/DUNGEONS.md, H5: the Star
+        # Destroyer, whose interior a later patch deleted by emptying it, so
+        # it's read from the patch before).
+        sites = os.path.join("game", "hubs", "dungeons", "sites", slug + ".ini")
+        if os.path.exists(sites):
+            for sv in all_sections(sites, "site"):
+                a = sv["Area"].split()
+                city += ["--site", sv["Name"], a[0], a[1], a[2]]
+            hubs.append(sites)
+            city.append("--restore-deleted")
         for h in hubs:
             city += ["--hub", h]
         steps.append(Step("planets", "city " + slug, city))

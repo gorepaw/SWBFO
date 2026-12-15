@@ -154,10 +154,23 @@ void TreLibrary::add_directory(const std::filesystem::path& dir, bool skip_unrea
                 continue;
             }
             auto& candidates = index_[key];
+            const auto size_of = [&](const Location& l) { return archives_[l.archive]->entries()[l.entry].size; };
+            // (The newest non-empty copy, kept while the winner is a deletion.)
+            const auto keep_undeleted = [&](const Location& l) {
+                if (size_of(l) == 0) return;
+                const auto [it, inserted] = undeleted_.try_emplace(key, l);
+                if (!inserted && higher_priority(archive_names_[l.archive], archive_names_[it->second.archive])) {
+                    it->second = l;
+                }
+            };
+            const Location here{archive, entry};
             if (candidates.empty()) {
-                candidates.push_back({archive, entry});
+                candidates.push_back(here);
             } else if (higher_priority(archive_names_[archive], archive_names_[candidates[0].archive])) {
-                candidates[0] = {archive, entry};
+                if (entries[entry].size == 0) keep_undeleted(candidates[0]);
+                candidates[0] = here;
+            } else if (size_of(candidates[0]) == 0) {
+                keep_undeleted(here);
             }
         }
     }
@@ -182,6 +195,12 @@ std::vector<uint8_t> TreLibrary::read(std::string_view path) {
     const auto it = index_.find(key);
     if (it == index_.end()) {
         throw std::runtime_error("not found in any archive: " + std::string(path));
+    }
+    if (restore_deleted_ && !verified() && archives_[it->second.front().archive]->entries()[it->second.front().entry].size == 0) {
+        if (const auto full = undeleted_.find(key); full != undeleted_.end()) {
+            TreArchive& archive = *archives_[full->second.archive];
+            return archive.read(archive.entries()[full->second.entry]);
+        }
     }
     for (const Location& location : it->second) {
         TreArchive& archive = *archives_[location.archive];

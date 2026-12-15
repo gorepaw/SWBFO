@@ -85,7 +85,7 @@ files byte-identical to the reference's are read.
   swgtool terrain-trace <dir> --trn <path.trn> --at <x> <z>
   swgtool export-water <dir> <out_prefix> --trn <path.trn>
   swgtool ground-preview <dir> <bake_prefix> --trn <path.trn>
-  swgtool export-building <dir> <out_dir> --pob <path.pob> --name <name>
+  swgtool export-building <dir> <out_dir> --pob <path.pob> --name <name> [--restore-deleted]
   swgtool pob-check <dir>
   swgtool snapshot <dir> <path.ws> [--match <text>] [--near <x> <z> <radius>] [--inside <id>]
   swgtool export-structures <dir> <structures.ini> <out_dir>
@@ -93,7 +93,7 @@ files byte-identical to the reference's are read.
   swgtool export-decor <dir> <catalog.ini> <out_dir>
   swgtool export-city <dir> <bake_prefix> --snapshot <path.ws> --center <x> <z> --radius <m> [--hub <hub.ini>]...
   swgtool export-city <dir> <bake_prefix> --snapshot <path.ws> --area <name> <x> <z> <radius>...
-                     [--site <name> <x> <z> <radius>]... [--hub <hub.ini>]...
+                     [--site <name> <x> <z> <radius>]... [--hub <hub.ini>]... [--restore-deleted]
   swgtool export-people <dir> <bake_prefix> --hub <hub.ini> [--bf2-lvl <ingame.lvl>]
 )";
 
@@ -1246,6 +1246,9 @@ int cmd_export_building(const std::vector<std::string>& args) {
         return 2;
     }
     TreLibrary library(args[0]);
+    // (Files a later patch deleted by emptying them, from the patch before:
+    // the Star Destroyer interior, docs/DUNGEONS.md, H5.)
+    library.restore_deleted(std::find(args.begin(), args.end(), "--restore-deleted") != args.end());
     export_building(library, pob, name, args[1], std::cerr);
     std::cerr << "wrote " << (std::filesystem::path(args[1]) / (name + ".gltf")).string() << " and .json\n";
     return 0;
@@ -1451,6 +1454,9 @@ int cmd_export_city(const std::vector<std::string>& args) {
         return 2;
     }
     TreLibrary library(args[0]);
+    // (A site's building a later patch deleted: the Star Destroyer's
+    // interior on dungeon1, docs/DUNGEONS.md, H5.)
+    library.restore_deleted(std::find(args.begin(), args.end(), "--restore-deleted") != args.end());
     city.bake = args[1];
     city.snapshot = option(args, "--snapshot");
     if (one_center) {

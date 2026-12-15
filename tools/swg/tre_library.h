@@ -67,6 +67,13 @@ public:
     // True when reading through a reference manifest.
     bool verified() const { return !reference_.empty(); }
 
+    // Later patches delete a file by shipping it empty (docs/PHASE0.md):
+    // patch_11_00 empties the Star Destroyer interior patch_05 has. With
+    // this, a path whose winning copy is such a deletion reads the newest
+    // copy that isn't one (export-building --restore-deleted:
+    // docs/DUNGEONS.md, H5). Not with a manifest.
+    void restore_deleted(bool on) { restore_deleted_ = on; }
+
     const std::vector<std::string>& warnings() const { return warnings_; }
 
     // PROVISIONAL until the client's real search order is determined: patch
@@ -87,6 +94,9 @@ private:
     // Candidates for each path, best first. Without a manifest, only the best.
     std::unordered_map<std::string, std::vector<Location>> index_;
     std::unordered_map<std::string, ReferenceCopy> reference_;
+    // For paths whose winning copy is empty (deleted): the newest that isn't.
+    std::unordered_map<std::string, Location> undeleted_;
+    bool restore_deleted_ = false;
     std::vector<std::string> warnings_;
 };
 

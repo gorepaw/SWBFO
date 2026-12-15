@@ -215,6 +215,28 @@ void test_sources_use_only_reference_copies() {
     std::filesystem::remove_all(root);
 }
 
+// A later patch deletes a file by shipping it empty (patch_11_00 empties the
+// Star Destroyer interior patch_05 has): read as deleted, unless
+// restore_deleted, when the newest copy that isn't a deletion is read.
+void test_restore_deleted() {
+    const auto root = std::filesystem::temp_directory_path() / "swbfo_tre_deleted_test";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    write_tre(root / "patch_04.tre", "5000", {{"a.iff", bytes_of("A4"), false}}, false);
+    write_tre(root / "patch_11_00.tre", "5000", {{"a.iff", Bytes{}, false}, {"b.iff", bytes_of("B11"), false}}, false);
+    write_tre(root / "patch_05.tre", "5000", {{"a.iff", bytes_of("A5"), true}, {"b.iff", bytes_of("B5"), false}},
+              false);
+    {
+        TreLibrary library(root);
+        CHECK(library.read("a.iff").empty());
+        CHECK(library.read("b.iff") == bytes_of("B11"));
+        library.restore_deleted(true);
+        CHECK(library.read("a.iff") == bytes_of("A5"));    // (the newest of the copies before it)
+        CHECK(library.read("b.iff") == bytes_of("B11"));   // (not deleted: as ever)
+    }
+    std::filesystem::remove_all(root);
+}
+
 } // namespace
 
 int main() {
@@ -223,6 +245,7 @@ int main() {
     test_round_trip("6000", true);
     test_rejects_non_tre();
     test_sources_use_only_reference_copies();
+    test_restore_deleted();
 
     if (failures == 0) {
         std::printf("tre_archive_test: all passed\n");

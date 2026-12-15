@@ -3786,6 +3786,43 @@ void test_echo_base_quests() {
     }
 }
 
+// The Lost Star Destroyer (docs/DUNGEONS.md, H5): three investigators, each
+// their side's (the neutral with no standing); the starport data step for
+// all but the Imperial; the recorder from the pod; the Black Sun; then the
+// repeatable heroic, its space battle skippable, the boarding, the win.
+void test_lsd_quests() {
+    QuestBook book;
+    book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "lsd.ini");
+    for (const auto& [side, giver, standing] :
+         {std::tuple{"imperial", "Major Appleton", "empire"}, std::tuple{"rebel", "Lieutenant Thulough", "rebellion"},
+          std::tuple{"neutral", "Hirael Chindiaye", ""}}) {
+        const QuestDef* pre = book.find(std::string("lsd_pre_") + side);
+        const QuestDef* run = book.find(std::string("lsd_heroic_") + side);
+        CHECK(pre && run);
+        if (!pre || !run) continue;
+        const bool imperial = std::string(side) == "imperial";
+        CHECK(pre->giver == giver && pre->steps.size() == (imperial ? 4u : 5u));
+        CHECK(std::string(standing).empty() ? pre->standing.empty()
+                                            : pre->standing.size() == 1 && pre->standing[0].key == standing);
+        const QuestStep& pod = pre->steps[imperial ? 0 : 1];
+        CHECK(pod.kind == QuestStepKind::use && pod.gives == "lsd_flight_recorder");
+        const QuestStep& sun = pre->steps[pre->steps.size() - 2];
+        CHECK(sun.kind == QuestStepKind::kill && sun.target == "Black Sun (Endor Stronghold)" && sun.count == 10 &&
+              sun.planet == "endor");
+        CHECK(run->repeatable && run->giver == giver &&
+              run->prerequisites == std::vector<std::string>{std::string("lsd_pre_") + side} &&
+              run->reward.items == std::vector<std::string>{"heroic_token_black_sun"});
+        CHECK(run->steps.size() == 3 && run->steps[0].kind == QuestStepKind::battle && run->steps[1].instance == "lsd");
+        std::vector<QuestProgress> journal{{.id = run->id}};
+        book.skip(journal, run->id);  // (the space battle, skipped)
+        CHECK(journal[0].step == 1);
+        const QuestEffects fx = book.on_talk(journal, giver, [](const std::string&) { return 0; });
+        CHECK(journal[0].step == 2 && fx.boarding.size() == 1 && fx.boarding[0].second == "lsd");
+        book.on_event(journal, "lsd_defeated", "lsd");
+        CHECK(journal[0].done);
+    }
+}
+
 void test_corvette_missions() {
     QuestBook book;
     book.load(repo_root() / "game" / "hubs" / "dungeons" / "quests" / "corellian_corvette.ini");
@@ -3872,6 +3909,7 @@ int main() {
     test_tusken_king_quests();
     test_ig88_quests();
     test_echo_base_quests();
+    test_lsd_quests();
     test_missions();
     test_targets_and_waiting_givers();
     test_clearing_is_enough();
