@@ -197,6 +197,15 @@ void test_server_admits_token_holders() {
     CHECK(alt.status() == GameClient::Status::connected);
     const auto alt_saved = store.find_by_name("Katarn");
     CHECK(alt_saved && store.get_extra(alt_saved->id, "account") == "4242");
+
+    // Whose a character is, for a battle's bug report (they came by ticket):
+    // playing, or not (the saved character's), and no one for strangers.
+    CHECK(server.account_of("Kyle") == 4242 && server.account_of("Katarn") == 4242);
+    CHECK(server.account_of("deploy-probe") == 0 && server.account_of("Nobody") == 0);
+    back.disconnect();
+    alt.disconnect();
+    run({&back, &alt}, 0.5);
+    CHECK(server.account_of("Kyle") == 4242);
 }
 
 // Game Masters (docs/GM.md): an admin account's character made as one is

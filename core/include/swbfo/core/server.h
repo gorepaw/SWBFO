@@ -504,6 +504,10 @@ public:
     const ProfessionBook* profession_book() const { return config_.professions; }
     // Its store, if it saves (Stage 11: hubs record match telemetry there).
     CharacterStore* store() const { return store_; }
+    // The account a character joined here with (connected, or lately: off in
+    // a battle the hub sent them to); 0 if none. A battle's players come by
+    // ticket, so their bug reports are stamped with it here.
+    uint64_t account_of(const std::string& name) const;
     // A connected player's experience in each profession; nullptr if not connected.
     const std::vector<ProfessionProgress>* professions_of(uint32_t entity) const;
     // Crafting & Material Vault (server_crafting.cpp).

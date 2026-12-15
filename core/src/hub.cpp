@@ -2064,10 +2064,13 @@ void Hub::start_battle(const QueueKey& key) {
         BugReport stamped = report;
         stamped.server = server_.config().server_id.empty() ? "local" : server_.config().server_id;
         if (!b->apart) {
+            if (stamped.account == 0) stamped.account = server_.account_of(stamped.reporter);
             return store->record_bug(stamped);
         }
-        // Kept as the hub's loop comes round (the store is its thread's).
-        later([this, store, stamped, id = b->id] {
+        // Kept as the hub's loop comes round (the store and its accounts are
+        // its thread's).
+        later([this, store, stamped, id = b->id]() mutable {
+            if (stamped.account == 0) stamped.account = server_.account_of(stamped.reporter);
             try {
                 say(std::format("battle {}: its bug report from {} is number {}", id, stamped.reporter,
                                 store->record_bug(stamped)));

@@ -451,6 +451,25 @@ const GameServer::Client* GameServer::find(uint32_t entity) const {
     return it == clients_.end() ? nullptr : &*it;
 }
 
+uint64_t GameServer::account_of(const std::string& name) const {
+    for (const Client& c : clients_) {
+        if (c.name == name && c.account != 0) return c.account;
+    }
+    const auto known = known_accounts_.find(name);
+    if (known != known_accounts_.end()) return known->second.account;
+    // Else whose the saved character is (set when it joined with an account).
+    if (store_ != nullptr) {
+        if (const auto saved = store_->find_by_name(name)) {
+            const std::string account = store_->get_extra(saved->id, "account");
+            if (!account.empty() && account.find_first_not_of("0123456789") == std::string::npos &&
+                account.size() <= 19) {
+                return std::stoull(account);
+            }
+        }
+    }
+    return 0;
+}
+
 std::vector<uint32_t> GameServer::entities() const {
     std::vector<uint32_t> ids;
     for (const Client& client : clients_) {
