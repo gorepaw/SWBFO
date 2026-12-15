@@ -1302,6 +1302,52 @@ void test_rocketeer_bot_uses_its_sidearm_on_people() {
     CHECK(from_sidearm > 0 && from_launcher == 0 && enemy.health() < before);
 }
 
+// A bot doesn't roll aside off a narrow deck into the deadly pit under it
+// (Mustafar's walkway over the lava): a roll carries it about 5 m.
+void test_bot_rolls_not_off_a_deck() {
+    Battlefield battlefield = three_posts();
+    battlefield.warmup = 60;
+    battlefield.posts[0].spawn_points = {{-60, 4, 0}};
+    battlefield.posts[0].spawn_heights = true;
+    battlefield.death_regions.push_back({.center = {-60, 0, 0}, .size = {40, 1.5, 40}});
+    WeaponDef harmless = default_archetype_weapon(WeaponArchetype::pistol);
+    harmless.damage = 0.001;  // (the fight goes on)
+    battlefield.teams[0].loadouts[0].weapons[primary_slot] = harmless;
+    Field field(battlefield);
+    MapCollision deck;
+    add_wall(deck, {-90, 3.7, -2}, {-30, 4, 2});  // 4 m wide
+    field.world.add_map_collision(deck);
+    GameClient& bot_client = field.join("bot");
+    GameClient& enemy = field.join("enemy");
+    Bot bot(5, BotSkill{.cover = 0, .dodge = 1});
+    field.run(0.3);
+    bot_client.request_spawn(0, 0);
+    enemy.request_spawn(0, 2);
+    field.run(0.3);
+    CHECK(bot_client.alive() && enemy.alive() && near(bot_client.predicted().position.y, 4, 0.05));
+    const auto keep_there = [&] {
+        MoveState e_state = *field.server->state_of(enemy.entity_id());
+        e_state.position = {-40, 4, 0};
+        e_state.velocity = {};
+        field.server->set_state(enemy.entity_id(), e_state);
+    };
+    keep_there();
+    double lowest = 1e9;
+    int rolls = 0;
+    bool was_rolling = false;
+    field.run(12.0, [&] {
+        keep_there();
+        bot.update(bot_client, field.world, field.now);
+        const MoveState& me = bot_client.predicted();
+        lowest = std::min(lowest, double(me.position.y));
+        rolls += me.rolling() && !was_rolling;
+        was_rolling = me.rolling();
+    }, 1.0 / 30);
+    std::printf("bot on a 4 m deck over a pit, fighting: %d rolls, lowest feet %.2f, %s\n", rolls, lowest,
+                bot_client.alive() ? "alive" : "dead");
+    CHECK(bot_client.alive() && lowest > 3.5);
+}
+
 void test_drop_pace() {
     const std::vector<Vec3> path{{0, 10, 0}, {3, 10, 0}, {3.5, 7, 0}, {10, 7, 0}};
     CHECK(std::abs(drop_pace({-5, 10, 0}, path, 0) - 1.0) < 1e-9);   // far from it
@@ -1333,6 +1379,7 @@ int main() {
     test_bots_play_ctf(false);
     test_bots_play_ctf(true);
     test_bot_places_mines();
+    test_bot_rolls_not_off_a_deck();
     test_rocketeer_bot_uses_its_sidearm_on_people();
     return swbfo::test::finish("match_test");
 }

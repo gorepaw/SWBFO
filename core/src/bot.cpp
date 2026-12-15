@@ -1798,7 +1798,16 @@ void Bot::update(GameClient& client, const World& world, double now) {
     // a fight (strafing), else crouching behind low cover once there, and
     // standing up out of it.
     if (!me.crouch_held && !me.rolling()) {
-        if (roll && std::abs(controls.right) > 0.3) {
+        // A roll carries it on whatever it steers: at a run about 5 m (on at
+        // RollSpeedFactor, slowing to a third), not the meter or two a
+        // sidestep looks ahead. Not over a deadly edge, then: rolling aside
+        // off Mustafar's walkway into the lava. 20 battles each on Mustafar,
+        // Utapau and Polis Massa: falls (both sides, warmup aside) 10.8 ->
+        // 8.3, 5.2 -> 4.3 and 4.0 -> 3.5 a battle; no change in who wins.
+        const MoveParams& moving = client.character_stats().move;
+        const double roll_reach = moving.run_speed * moving.roll_speed_factor * moving.roll_time * 2 / 3 + 0.5;
+        if (roll && std::abs(controls.right) > 0.3 &&
+            !over_edge(world, field, nav, planner, me.position, move, step_up, roll_reach)) {
             controls.crouch = true;
         } else if (want_crouch != me.crouched && std::hypot(controls.forward, controls.right) < 0.1) {
             controls.crouch = true;
