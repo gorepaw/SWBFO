@@ -666,12 +666,21 @@ EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-map": 5, "bf2tool export-vehicl
                    "swgtool export-city": 9, "swgtool export-species": 9, "swgtool export-character": 4,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 3,
                    "swgtool export-effects": 2, "swgtool export-flora": 4}
-# Repo files a command reads without naming them.
+# Repo files a command reads without naming them. export-items reads the whole
+# catalog: swg_catalog.ini and every file its Path lines pull in (see
+# implicit_inputs), so a worn item added to dungeons.ini exports again.
 IMPLICIT_INPUTS = {"export-items": [os.path.join("game", "items", "swg_catalog.ini"),
-                                     os.path.join("game", "items", "instruments.ini"),
                                      os.path.join("game", "items", "held_props.ini")],
                    "export-decor": [os.path.join("game", "items", "decor.ini"),
                                     os.path.join("game", "items", "placeables.ini")]}
+
+
+def implicit_inputs(command):
+    files = list(IMPLICIT_INPUTS.get(command, []))
+    if command == "export-items":
+        catalog = os.path.join("game", "items", "swg_catalog.ini")
+        files += [os.path.join("game", "items", p) for p in ini_values(catalog, "Path")]
+    return files
 
 
 def step_key(argv, copy):
@@ -700,7 +709,7 @@ def step_key(argv, copy):
                     inputs += [os.path.join(q, f) for f in sorted(os.listdir(q)) if f.endswith(".ini")]
                 else:
                     inputs.append(q)
-    inputs += IMPLICIT_INPUTS.get(argv[1] if len(argv) > 1 else "", [])
+    inputs += implicit_inputs(argv[1] if len(argv) > 1 else "")
     for f in sorted(set(inputs)):
         if os.path.isfile(f):
             h.update(f.replace("\\", "/").encode())
@@ -742,7 +751,18 @@ def emit_recipe(path, bf2):
         elif s.expand == "space_vehicles":
             group = space_vehicle_steps(bf2, done=planned_vehicles)
         elif s.expand == "check":
-            required = sorted({p for p, _why in required_paths()})
+            needed = required_paths()
+            required = sorted({p for p, _why in needed})
+            # A path the recipe requires but this machine's export never made
+            # can't be made on a player's either: their extraction would end
+            # in "expected files weren't made" every time. Refuse to ship it.
+            absent = sorted({(p, why) for p, why in needed
+                             if not os.path.exists(p) and not os.path.exists(p + ".r32")})
+            if absent:
+                for p, why in absent[:20]:
+                    print("required but not exported: %s  (named by %s)" % (p, why), file=sys.stderr)
+                sys.exit("%d required path(s) missing from %s; export them, or fix what names them, "
+                         "before emitting a recipe" % (len(absent), OUT))
             continue
         else:
             group = [s]
