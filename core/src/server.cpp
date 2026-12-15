@@ -1045,7 +1045,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                              std::vector<net::Vendor>(vendors_.begin(), vendors_.begin() + std::ptrdiff_t(town_vendors_)),
                              quest_npcs_, mission_terminals_, workbenches_,
                              client->admin ? battle_choices_ : std::vector<net::BattleChoice>{}};
-        for (const ShipPad& pad : world_hangar_.pads) {
+        for (size_t i = 0; i < world_hangar_.pads.size() && i < starport_pads_; ++i) {
+            const ShipPad& pad = world_hangar_.pads[i];  // (the starports'; a city ship's, clients lift)
             welcome.pads.push_back({pad.position, float(pad.yaw), float(pad.half_width), float(pad.half_length)});
         }
         send(from, welcome);

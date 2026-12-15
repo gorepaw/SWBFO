@@ -325,7 +325,12 @@ void GameServer::summon_ship(Client& client, int64_t which) {
 void GameServer::set_world_pads(std::vector<ShipPad> pads) {
     if (pads.size() > net::max_world_pads) pads.resize(net::max_world_pads);
     for (ShipPad& pad : pads) pad.team = -1;
+    // (A city battle's hangars' pads, after them, stay.)
+    std::vector<ShipPad> hangars(world_hangar_.pads.begin() + std::ptrdiff_t(std::min(starport_pads_, world_hangar_.pads.size())),
+                                 world_hangar_.pads.end());
+    starport_pads_ = pads.size();
     world_hangar_.pads = std::move(pads);
+    world_hangar_.pads.insert(world_hangar_.pads.end(), hangars.begin(), hangars.end());
 }
 
 // In the open world (docs/CITY_BATTLES.md, Part 3): one of the player's own
@@ -349,13 +354,18 @@ void GameServer::summon_world_ship(Client& client, int64_t which) {
         notify(client.entity, std::format("Your next ship is ready in {:.0f} s", std::ceil(client.summon_ready_at - now)));
         return;
     }
-    const auto pad = pad_at(world_hangar_, client.state.position, -1);
+    // A starport's pad, anyone's; or, fighting in a city battle, a pad in
+    // its side's capital ship's hangar (Part 6).
+    std::optional<size_t> pad = pad_at(world_hangar_, client.state.position, -1);
+    if (!pad && city_battle_ && client.battle_side >= 0) {
+        pad = pad_at(world_hangar_, client.state.position, client.battle_side);
+    }
     if (!pad) {
         notify(client.entity, "Stand on one of a starport's landing pads");
         return;
     }
     const ShipPad& at = world_hangar_.pads[*pad];
-    if (city_pilot && !city_pad_in_reach(city_battle_->state(), at.position)) return;
+    if (city_pilot && at.team < 0 && !city_pad_in_reach(city_battle_->state(), at.position)) return;
     int cls = -1;
     std::string name;
     ShipMods mods;

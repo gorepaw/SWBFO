@@ -49,6 +49,40 @@ MoveState lerp_state(const MoveState& a, const MoveState& b, double t) {
 GameClient::GameClient(net::Link& link, const World& world, ClientConfig config)
     : link_(link), world_(world), config_(std::move(config)), character_stats_(stats_for(config_.loadout, config_.base_stats)) {}
 
+GameClient::~GameClient() {
+    if (!city_ships_.empty() && !config_.city_ships) world_.set_battle_collision({});  // (the next client lifts them anew)
+}
+
+void GameClient::set_city_ships(const std::vector<CityShipPlacement>& placed) {
+    const bool had = !city_ships_.empty();
+    city_ship_placements_ = placed;
+    city_ships_.clear();
+    if (config_.city_ships) {  // (a hub's bot: the server's, its world theirs)
+        for (const CityShip& ship : *config_.city_ships) {
+            if (std::find(placed.begin(), placed.end(), ship.placement) != placed.end()) city_ships_.push_back(ship);
+        }
+    } else if (!placed.empty() && config_.find_battlefield) {
+        const CityShipSpace space = [&](int side) -> const Battlefield* {
+            const std::string id(city_ship_battlefield(side));
+            auto it = city_ship_fields_.find(id);
+            if (it == city_ship_fields_.end()) {
+                std::optional<Battlefield> field = config_.find_battlefield(id);
+                if (!field) return nullptr;
+                it = city_ship_fields_.emplace(id, std::move(*field)).first;
+            }
+            return &it->second;
+        };
+        city_ships_ = lift_city_ships(placed, space);
+    }
+    if ((had || !city_ships_.empty()) && !config_.city_ships) world_.set_battle_collision(city_ships_collision(city_ships_));
+    world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
+    for (CityShip& ship : city_ships_) {
+        world_hangar_.pads.insert(world_hangar_.pads.end(), ship.pads.begin(), ship.pads.end());
+        ship.collision.clear();
+        ship.collision.shrink_to_fit();
+    }
+}
+
 std::optional<Heightfield::Area> GameClient::take_structure_changes() {
     std::optional<Heightfield::Area> changes;
     changes.swap(structure_changes_);
@@ -666,6 +700,8 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
                 pad.radius = std::hypot(pad.half_width, pad.half_length);
                 world_hangar_.pads.push_back(pad);
             }
+            starport_pads_ = world_hangar_.pads.size();
+            city_ship_placements_.clear();  // (lifted anew from the next snapshot: their pads go after these)
             if (!config_.battlefield) {
                 match_classes_.clear();
                 ship_classes_.clear();
@@ -975,6 +1011,9 @@ void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
     field_ = snapshot->field;
     match_ = snapshot->match;
     city_battle_ = snapshot->city_battle;
+    if (static const std::vector<CityShipPlacement> none; (city_battle_ ? city_battle_->ships : none) != city_ship_placements_) {
+        set_city_ships(city_battle_ ? city_battle_->ships : none);
+    }
     if (match_) {
         // What's been destroyed, gone from our world too (so we move as the
         // server has us move).
@@ -1297,8 +1336,10 @@ std::vector<GameClient::Remote> GameClient::remotes() const {
 ClientSession::ClientSession(net::Link& link, const World& world, ClientConfig config, BattlefieldFinder battlefields,
                              WorldFinder worlds, PlanetFinder planets, std::string home_planet)
     : link_(link), world_(world), config_(std::move(config)), battlefields_(std::move(battlefields)),
-      worlds_(std::move(worlds)), planets_(std::move(planets)), home_planet_(std::move(home_planet)),
-      client_(std::make_unique<GameClient>(link_, world_, config_)) {}
+      worlds_(std::move(worlds)), planets_(std::move(planets)), home_planet_(std::move(home_planet)) {
+    if (!config_.find_battlefield) config_.find_battlefield = battlefields_;  // (a city battle's ships' space maps)
+    client_ = std::make_unique<GameClient>(link_, world_, config_);
+}
 
 void ClientSession::update(double now) {
     if (client_->status() == GameClient::Status::transferring) {

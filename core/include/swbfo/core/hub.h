@@ -21,6 +21,7 @@
 #include "swbfo/core/loot.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/conquest.h"
+#include "swbfo/core/city_ships.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
 #include "swbfo/core/server.h"
@@ -491,7 +492,7 @@ private:
         size_t town = 0;
         std::shared_ptr<NavGrid> ground;
         std::shared_ptr<std::atomic<bool>> cancel;
-        std::future<CityPostPlan> plan;
+        std::future<CityBattlePlan> plan;
         CityPlanning() = default;
         CityPlanning(const CityPlanning&) = delete;
         CityPlanning& operator=(const CityPlanning&) = delete;

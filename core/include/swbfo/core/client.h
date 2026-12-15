@@ -21,6 +21,7 @@
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/persistence.h"
 #include "swbfo/core/ships.h"
+#include "swbfo/core/city_ships.h"
 
 namespace swbfo::core {
 
@@ -51,6 +52,13 @@ struct ClientConfig {
     // Player structures' types (the server's structures.ini and export), to
     // put the structures it sends into the world; none: they aren't.
     std::shared_ptr<const StructureBook> structures;
+    // Battlefield files by id (ClientSession's finder): a city battle's
+    // capital ships come out of space battlefields (docs/CITY_BATTLES.md,
+    // Part 6); none: they aren't lifted (not drawn or solid here).
+    std::function<std::optional<Battlefield>(const std::string& id)> find_battlefield;
+    // A hub's bots, in the server's own world (the ships' collision in it
+    // already): its ships, lifted; the world is left alone.
+    std::shared_ptr<const std::vector<CityShip>> city_ships;
 };
 
 // Game client. Predicts its own character by running each input locally as
@@ -79,6 +87,9 @@ public:
     };
 
     GameClient(net::Link& link, const World& world, ClientConfig config);
+    ~GameClient();
+    GameClient(const GameClient&) = delete;
+    GameClient& operator=(const GameClient&) = delete;
 
     // Input for the next ticks: axes -1..1, yaw and pitch in radians, the
     // weapon slot wanted (see MoveInput).
@@ -173,6 +184,9 @@ public:
     const std::optional<MatchState>& match() const { return match_; }
     // The open world's city battle on this planet, if one's on (docs/CITY_BATTLES.md).
     const std::optional<CityBattleState>& city_battle() const { return city_battle_; }
+    // Its capital ships (Part 6), lifted as the server lifts them: solid in
+    // our world while it's on, their hangars' pads in hangar_plan().
+    std::span<const CityShip> city_ships() const { return city_ships_; }
 
     // A hub's war terminals and the sides its battles are between.
     const std::vector<net::Recruiter>& recruiters() const { return recruiters_; }
@@ -429,6 +443,10 @@ private:
     CharacterStats character_stats_;  // of loadout()
     std::optional<MatchState> match_;
     std::optional<CityBattleState> city_battle_;
+    std::vector<CityShipPlacement> city_ship_placements_;  // the ships lifted (city_ships_), as the snapshot had them
+    std::vector<CityShip> city_ships_;                     // (their collision in world_, not kept here)
+    std::map<std::string, Battlefield> city_ship_fields_;  // space battlefields, loaded once
+    void set_city_ships(const std::vector<CityShipPlacement>& placed);
     std::optional<net::SpawnRequest> spawn_request_;
     double last_spawn_request_ = -1e9;
     // Hubs
@@ -514,6 +532,7 @@ private:
     std::vector<net::Snapshot::ShipClass> ship_classes_;
     std::optional<HangarPlan> hangar_;
     HangarPlan world_hangar_;  // the open world's landing pads, from the Welcome (docs/CITY_BATTLES.md, Part 3)
+    size_t starport_pads_ = 0;  // world_hangar_'s first (the Welcome's); then a city battle's ships' (Part 6)
     std::optional<net::Transfer> transfer_;
     std::vector<net::BoltState> bolts_;  // others', from the newest snapshot
     double bolts_time_ = 0;

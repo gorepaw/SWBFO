@@ -32,6 +32,17 @@ struct CityVehicleSpawn {
     bool medium = false;
 };
 
+// A big town's capital ship (docs/CITY_BATTLES.md, Part 6), as clients see
+// it: its side's ship (city_ship_battlefield's), its hangar's middle at
+// `at`, turned `yaw` (a game yaw: CapitalShip's). Server and clients lift
+// it the same way from this (lift_city_ship, city_ships.h).
+struct CityShipPlacement {
+    int8_t side = -1;
+    Vec3 at;
+    float yaw = 0;
+    friend bool operator==(const CityShipPlacement&, const CityShipPlacement&) = default;
+};
+
 struct CityBattleSetup {
     std::string town_id;    // its HubTown's id
     std::string town_name;  // "Theed"
@@ -42,6 +53,7 @@ struct CityBattleSetup {
     std::vector<CommandPost> posts;
     std::array<Vec3, city_battle_sides> staging{};
     std::vector<CityVehicleSpawn> vehicle_spawns;  // Part 4
+    std::vector<CityShipPlacement> ships;          // Part 6: a big town's
     double tickets = 150;          // reinforcements a side
     double bleed = 1.0 / 30;       // a second, per post held fewer than the side holding the most
     double warning = 60;           // seconds from its announcement to its going live
@@ -77,6 +89,7 @@ struct CityBattleState {
     std::array<uint16_t, city_battle_sides> fighters{};  // in the area now (players and bots)
     std::array<Vec3, city_battle_sides> staging{};
     std::vector<CityPostState> posts;
+    std::vector<CityShipPlacement> ships;  // Part 6 (the setup's)
     int8_t winner = -1;  // when ended: the side left; -1: none (abandoned)
     friend bool operator==(const CityBattleState&, const CityBattleState&) = default;
 };

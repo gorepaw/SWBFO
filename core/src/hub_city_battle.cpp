@@ -120,18 +120,34 @@ std::string Hub::start_city_battle(const std::string& wanted) {
     auto grid = std::make_shared<NavGrid>(world_, ground);
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     const World* world = &world_;
+    // A big town's capital ships (Part 6): from the hub's space battlefields.
+    std::array<const Battlefield*, city_battle_sides> spaces{};
+    if (town.radius >= city_ship_town) {
+        for (int side = 0; side < city_battle_sides; ++side) {
+            for (const HubBattlefield& bf : config_.battlefields) {
+                if (bf.id == city_ship_battlefield(side)) spaces[size_t(side)] = &bf.field;
+            }
+        }
+    }
     city_planning_.emplace();
     city_planning_->town = index;
     city_planning_->ground = grid;
     city_planning_->cancel = cancel;
-    city_planning_->plan = std::async(std::launch::async, [world, grid, cancel, town, center, turn] {
+    city_planning_->plan = std::async(std::launch::async, [world, grid, cancel, town, center, turn, area, spaces] {
         const auto reachable = [&](Vec3 from, Vec3 to) {
             if (*cancel) return false;
             const std::vector<Vec3> path = grid->find_path(from, to, city_post_route_most);
             return !path.empty() && std::hypot(path.back().x - to.x, path.back().z - to.z) < 4;
         };
-        return plan_city_posts(*world, town.name, center, town.radius, turn, reachable, town.battle_posts,
-                               town.battle_staging);
+        CityBattlePlan plan;
+        plan.posts = plan_city_posts(*world, town.name, center, town.radius, turn, reachable, town.battle_posts,
+                                     town.battle_staging);
+        if (!plan.posts.posts.empty() && std::any_of(spaces.begin(), spaces.end(), [](auto* s) { return s != nullptr; })) {
+            const CityShipSpace space = [&](int side) { return spaces[size_t(side)]; };
+            const auto placed = plan_city_ships(*world, center, area, plan.posts.staging, space);
+            plan.ships = lift_city_ships(placed, space, &plan.ship_error);
+        }
+        return plan;
     });
     say(std::format("city battle: setting up {}", town.name));
     return std::format("A battle for {} begins soon.", town.name);
@@ -140,8 +156,12 @@ std::string Hub::start_city_battle(const std::string& wanted) {
 void Hub::begin_city_battle() {
     CityPlanning& planning = *city_planning_;
     CityPostPlan plan;
+    std::vector<CityShip> ships;
     try {
-        plan = planning.plan.get();
+        CityBattlePlan planned = planning.plan.get();
+        plan = std::move(planned.posts);
+        ships = std::move(planned.ships);
+        if (!planned.ship_error.empty()) say(std::format("city battle: a ship left out: {}", planned.ship_error));
     } catch (const std::exception& error) {
         say(std::format("city battle: planning failed: {}", error.what()));
     }
@@ -161,12 +181,35 @@ void Hub::begin_city_battle() {
     setup.posts = std::move(plan.posts);
     setup.staging = plan.staging;
     setup.vehicle_spawns = std::move(plan.vehicle_spawns);
+    for (const CityShip& ship : ships) setup.ships.push_back(ship.placement);
     const size_t posts = setup.posts.size();
-    server_.start_city_battle(std::move(setup));
+    const size_t ship_count = ships.size();
+    server_.start_city_battle(std::move(setup), std::move(ships));
+    if (ship_count > 0 && server_.city_battle() != nullptr) {
+        // Its bots' grid anew, now the ships are in the world (tiles built
+        // while planning have none), out past their hulls: pilots walk
+        // their hangars' decks (Part 6).
+        const CityBattleSetup& s = server_.city_battle()->setup();
+        double reach = s.area_radius + city_pad_reach + 60;
+        for (const CityShip& ship : server_.city_ships()) {
+            for (const double x : {ship.ship.box_min.x, ship.ship.box_max.x}) {
+                for (const double z : {ship.ship.box_min.z, ship.ship.box_max.z}) {
+                    const Vec3 p = ship.ship.place({x, 0, z});
+                    reach = std::max(reach, std::max(std::abs(p.x - s.center.x), std::abs(p.z - s.center.z)) + 50);
+                }
+            }
+        }
+        Battlefield ground;
+        ground.name = town.name + " battle";
+        ground.min_x = s.center.x - reach, ground.max_x = s.center.x + reach;
+        ground.min_z = s.center.z - reach, ground.max_z = s.center.z + reach;
+        grid = std::make_shared<NavGrid>(world_, ground);
+    }
     city_run_ = CityRun{index, {}, -1e9, std::move(grid)};
     last_city_town_ = index;
     hide_city_people();
-    say(std::format("city battle: {} with {} posts, {} people gone", town.name, posts, city_run_->hidden.size()));
+    say(std::format("city battle: {} with {} posts, {} capital ships, {} people gone", town.name, posts, ship_count,
+                    city_run_->hidden.size()));
 }
 
 void Hub::hide_city_people() {
@@ -216,6 +259,8 @@ void Hub::start_city_bots() {
     // The world's vehicle classes, a player's client's (a post's vehicles, Part 5).
     const auto world_classes = server_.world_vehicle_classes();
     base.world_vehicles.assign(world_classes.begin(), world_classes.end());
+    // The battle's capital ships (Part 6), the server's (its world is theirs).
+    base.city_ships = std::make_shared<const std::vector<CityShip>>(server_.city_ships().begin(), server_.city_ships().end());
     // Eight a side from its roster, somewhere in it at random; names not
     // taken twice.
     std::vector<ClientConfig> configs;

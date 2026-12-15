@@ -616,6 +616,31 @@ void World::set_gates(std::vector<StructureCollision> gates) const {
     gates_.store(now, std::memory_order_release);
 }
 
+void World::set_battle_collision(const std::vector<MapCollision::Triangle>& triangles) const {
+    auto layer = std::make_shared<StructureLayer>();
+    for (const MapCollision::Triangle& t : triangles) {
+        Solid solid;
+        if (!make_solid(t, solid)) continue;
+        const uint32_t si = uint32_t(layer->solids.size());
+        layer->top = std::max(layer->top, solid.max_y);
+        layer->solids.push_back(solid);
+        StructureLayer::each_cell(solid.min_x, solid.max_x, solid.min_z, solid.max_z,
+                                  [&](int64_t k) { layer->solid_cells[k].push_back(si); });
+    }
+    const double now =
+        std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    std::lock_guard lock(structures_mutex_);
+    std::erase_if(battle_retired_, [&](const auto& r) { return now - r.first > 5.0; });
+    if (battle_owned_) battle_retired_.emplace_back(now, std::move(battle_owned_));
+    battle_owned_ = layer->solids.empty() ? nullptr : std::shared_ptr<const StructureLayer>(layer);
+    battle_.store(battle_owned_.get(), std::memory_order_release);
+}
+
+size_t World::battle_collision_count() const {
+    const StructureLayer* layer = battle_.load(std::memory_order_acquire);
+    return layer != nullptr ? layer->solids.size() : 0;
+}
+
 size_t World::structure_count() const {
     const StructureLayer* layer = structures_.load(std::memory_order_acquire);
     return layer != nullptr ? layer->structures.size() : 0;
@@ -623,7 +648,9 @@ size_t World::structure_count() const {
 
 double World::top() const {
     const StructureLayer* layer = structures_.load(std::memory_order_acquire);
-    return layer != nullptr ? std::max(top_, layer->top) : top_;
+    const StructureLayer* battle = battle_.load(std::memory_order_acquire);
+    double top = layer != nullptr ? std::max(top_, layer->top) : top_;
+    return battle != nullptr ? std::max(top, battle->top) : top;
 }
 
 void World::add_map_collision(const MapCollision& collision) {
@@ -758,6 +785,9 @@ void World::for_solids(double min_x, double max_x, double min_z, double max_z, V
     if (const StructureLayer* layer = structures_.load(std::memory_order_acquire)) {
         layer->visit_box(min_x, max_x, min_z, max_z, visit);
     }
+    if (const StructureLayer* battle = battle_.load(std::memory_order_acquire)) {
+        battle->visit_box(min_x, max_x, min_z, max_z, visit);
+    }
     if (grid_start_.empty()) {
         return;
     }
@@ -780,6 +810,9 @@ template <class Visit>
 void World::for_solids_along(Vec3 a, Vec3 b, Visit&& visit) const {
     if (const StructureLayer* layer = structures_.load(std::memory_order_acquire)) {
         layer->visit_along(a, b, visit);
+    }
+    if (const StructureLayer* battle = battle_.load(std::memory_order_acquire)) {
+        battle->visit_along(a, b, visit);
     }
     if (grid_start_.empty()) {
         return;

@@ -667,8 +667,12 @@ int64_t SwbfoClient::get_pad_here() {
     // A battle's pads are a side's (or a post holder's); the open world's,
     // by its starports, anyone's (docs/CITY_BATTLES.md, Part 3).
     const core::Vec3 feet = client()->predicted().position;
-    const auto pad = client()->match() ? core::pad_at(*plan, feet, client()->self().team, client()->match()->posts)
-                                       : core::pad_at(*plan, feet, -1);
+    auto pad = client()->match() ? core::pad_at(*plan, feet, client()->self().team, client()->match()->posts)
+                                 : core::pad_at(*plan, feet, -1);
+    // A city battle's capital ship's hangar: its side's (Part 6).
+    if (!pad && !client()->match() && client()->city_battle() && client()->player_status().pvp_side >= 0) {
+        pad = core::pad_at(*plan, feet, client()->player_status().pvp_side);
+    }
     return pad ? int64_t(*pad) : -1;
 }
 
@@ -2687,6 +2691,29 @@ godot::Dictionary SwbfoClient::get_city_battle() const {
         posts.push_back(entry);
     }
     out["posts"] = posts;
+    // A big town's capital ships (docs/CITY_BATTLES.md, Part 6), lifted here
+    // as on the server: drawn as Orbital Assault's are (capital_ships.gd's
+    // keys; "team" is the side), and each side's hangar, where it spawns.
+    godot::Array ships;
+    for (const core::CityShip& s : client()->city_ships()) {
+        godot::Dictionary entry;
+        entry["team"] = int64_t(s.side);
+        entry["side"] = int64_t(s.side);
+        entry["source"] = godot::String::utf8(s.ship.source.generic_string().c_str());
+        entry["box_min"] = to_godot(s.ship.box_min);
+        entry["box_max"] = to_godot(s.ship.box_max);
+        entry["anchor"] = to_godot(s.ship.anchor);
+        entry["at"] = to_godot(s.ship.at);
+        entry["yaw"] = s.ship.yaw;
+        godot::PackedInt32Array destructibles, doors;
+        for (const int i : s.ship.destructibles) destructibles.push_back(i);
+        for (const int i : s.ship.doors) doors.push_back(i);
+        entry["destructibles"] = destructibles;
+        entry["doors"] = doors;
+        entry["hangar"] = to_godot(s.hangar.position);
+        ships.push_back(entry);
+    }
+    out["ships"] = ships;
     return out;
 }
 

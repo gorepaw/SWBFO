@@ -581,6 +581,15 @@ Battlefield load_battlefield_id(const std::filesystem::path& dir, const std::str
 // A battlefield's world: its terrain and map collision (load_world), and its
 // capital ships' (Battlefield::fleet_collision). nullptr without terrain.
 std::shared_ptr<const World> load_battle_world(const Battlefield& field);
+// Orbital Assault's lift (a CapitalShip line's) of `team`'s capital ship out
+// of `space` (a space battlefield loaded, named `from` in errors), its
+// hangar's middle taken to `at` and turned `yaw`, into `field` (whose
+// team's name or side picks the space map's), its triangles into
+// `collision`. `space_collision`: the space map's, loaded already (else
+// read from its bake). City battles' ships (docs/CITY_BATTLES.md, Part 6)
+// are lifted so. Throws std::runtime_error as a CapitalShip line does.
+void lift_capital_ship(Battlefield& field, int team, const Battlefield& space, const std::string& from, Vec3 at,
+                       double yaw, MapCollision& collision, const MapCollision* space_collision = nullptr);
 
 // Every character is waiting to spawn (choosing a loadout and a post), alive,
 // or dead (down until it may spawn again).

@@ -27,6 +27,7 @@ constexpr int64_t reward_fought = 100;
 constexpr int64_t reward_won = 400;
 // How far past the area's edge someone sent out of it stands (m).
 constexpr double edge_margin = 15;
+constexpr double wreck_time = 3;  // as server_vehicles.cpp's: a vehicle this long gone is taken away
 
 bool is_player(const auto& client) { return !client.bot && !client.bot_ticketed && client.character != 0; }
 
@@ -173,7 +174,7 @@ void GameServer::update_pvp(double dt) {
     }
 }
 
-void GameServer::start_city_battle(CityBattleSetup setup) {
+void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> ships) {
     if (conquest_) return;
     for (Client& client : clients_) {
         client.battle_side = -1;
@@ -181,6 +182,18 @@ void GameServer::start_city_battle(CityBattleSetup setup) {
         client.fought_seconds = 0;
     }
     city_battle_.emplace(std::move(setup));
+    // A big town's capital ships (Part 6): solid in the world, and their
+    // hangars' pads after the starports'.
+    world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
+    if (!ships.empty()) {
+        world_.set_battle_collision(city_ships_collision(ships));
+        for (CityShip& ship : ships) {
+            world_hangar_.pads.insert(world_hangar_.pads.end(), ship.pads.begin(), ship.pads.end());
+            ship.collision.clear();  // (in the world now)
+            ship.collision.shrink_to_fit();
+        }
+    }
+    city_ships_ = std::move(ships);
     const CityBattleSetup& s = city_battle_->setup();
     say(std::format("city battle: {} ({} posts), live in {:.0f} s", s.town_name, s.posts.size(), s.warning));
     for (const Client& client : clients_) {
@@ -207,8 +220,36 @@ void GameServer::end_city_battle() {
     }
     say(std::format("city battle: {} over", city_battle_->setup().town_name));
     clear_city_vehicles();
+    land_city_ship_riders();
+    if (!city_ships_.empty()) world_.set_battle_collision({});
+    city_ships_.clear();
+    world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
     city_battle_.reset();
     city_bots_.clear();
+}
+
+void GameServer::land_city_ship_riders() {
+    if (city_ships_.empty()) return;
+    const auto aboard = [&](Vec3 p) {
+        return std::any_of(city_ships_.begin(), city_ships_.end(), [&](const CityShip& s) { return s.ship.contains(p); });
+    };
+    // Ships left in a hangar, empty: put away.
+    for (Vehicle& v : vehicles_) {
+        if (v.dead_for >= 0 || v.driver != 0 || !aboard(v.state.position)) continue;
+        if (std::any_of(v.gunners.begin(), v.gunners.end(), [](uint32_t g) { return g != 0; })) continue;
+        v.dead_for = wreck_time;
+    }
+    // Anyone on foot aboard: on the ground under them.
+    for (Client& c : clients_) {
+        if (c.life != Life::alive || c.state.vehicle >= 0 || !aboard(c.state.position)) continue;
+        Vec3 at = world_.clamp(c.state.position);
+        const double terrain = world_.terrain().height_at(at.x, at.z);
+        at.y = world_.support_at(at.x, at.z, terrain + 1.0, c.stats.move.step_up).height;
+        if (at.y < -1e8) at.y = terrain;
+        c.state.position = at;
+        c.state.velocity = {};
+        ++c.spawn_count;
+    }
 }
 
 void GameServer::join_city_battle(Client& client, int side) {
@@ -250,10 +291,19 @@ std::optional<Vec3> GameServer::city_battle_respawn(Client& client, Vec3 fell_at
     if (!city_battle_) return std::nullopt;
     const CityBattleSetup& s = city_battle_->setup();
     if (client.battle_side >= 0 && city_battle_->fighting(client.battle_side)) {
+        // Its side's hangar, asked for (Part 6), where its ship hangs.
+        if (client.wants_spawn && client.wants_spawn->post == city_hangar_spawn) {
+            if (const auto i = city_ship_of(city_ships_, client.battle_side)) {
+                const CommandPost& hangar = city_ships_[*i].hangar;
+                if (hangar.spawn_points.empty()) return hangar.position;
+                const Vec3 p = hangar.spawn_points[(client.entity + client.spawn_count) % hangar.spawn_points.size()];
+                return hangar.spawn_heights ? p : Vec3{p.x, hangar.position.y, p.z};
+            }
+        }
         // A bot pilot asks for the post nearest its pad (Part 5; a request's
         // post past the posts: its staging point).
         Vec3 near = fell_at;
-        if ((client.bot || client.bot_ticketed) && client.wants_spawn) {
+        if ((client.bot || client.bot_ticketed) && client.wants_spawn && client.wants_spawn->post != city_hangar_spawn) {
             const auto& posts = city_battle_->state().posts;
             const size_t post = client.wants_spawn->post;
             near = post < posts.size() ? posts[post].position : city_battle_->state().staging[size_t(client.battle_side)];
@@ -358,7 +408,10 @@ void GameServer::update_city_battle(double dt) {
     }
     for (Client& c : clients_) {
         if (c.transfer || (c.character == 0 && !c.bot && !c.bot_ticketed)) continue;
-        const bool inside = s.in_area(c.state.position);
+        // (Aboard a capital ship, Part 6: in the fight too, its hangar outside the area.)
+        const bool inside = s.in_area(c.state.position) ||
+                            std::any_of(city_ships_.begin(), city_ships_.end(),
+                                        [&](const CityShip& ship) { return ship.ship.contains(c.state.position); });
         if (!live || !inside) {
             // Out of the area (or no fighting yet): no fighter, no pick.
             if (c.battle_side >= 0 && !inside && c.life == Life::alive) leave_city_battle(c);

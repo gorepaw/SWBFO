@@ -20,9 +20,11 @@
 #include <format>
 #include <memory>
 #include <numbers>
+#include <set>
 #include <vector>
 
 #include "swbfo/core/city_battle.h"
+#include "swbfo/core/city_ships.h"
 #include "swbfo/core/client.h"
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/hub.h"
@@ -389,6 +391,8 @@ void test_wire() {
     b.tickets = {150, 140.5f, 0, 12};
     b.fighters = {3, 4, 0, 9};
     b.posts.push_back({"Theed North", {5, 6, 7}, 8, 2, 2, 1.0f, true});
+    b.ships.push_back({1, {1200.5, 650.25, -40}, 2.5f});
+    b.ships.push_back({3, {-900, 700, 1500}, -1.25f});
     b.winner = -1;
     snap.city_battle = b;
     net::EntityState e;
@@ -539,6 +543,159 @@ void test_server() {
     run(1.5);
     CHECK(ann.player_status().pvp_side == 1 && ann.player_status().pvp_kind == uint8_t(PvpFlagKind::quartermaster));
     CHECK(bob.player_status().pvp_side == -1 && cy.player_status().pvp_side == -1);
+}
+
+// Capital ships over a big town (docs/CITY_BATTLES.md, Part 6), from the
+// game's own space maps (skipped without them): placed one a side over its
+// staging direction, every hull clear of the area and of the others, its
+// keel over the ground; lifted alike twice (the server and each client);
+// solid in the world while set (one stands on a hangar pad), gone after.
+// On a server: a fighter who asks for their side's hangar respawns in it
+// and stands on its floor (the client lifts the same ships, so predicts the
+// same); the ships go with the battle, and anyone aboard is set down.
+bool space_maps() {
+    return std::filesystem::exists("game/battlefields/space_yavin.ini") &&
+           std::filesystem::exists("game/battlefields/space_kashyyyk.ini") &&
+           std::filesystem::exists("game/imported_assets/maps/spa1/spa1.collision") &&
+           std::filesystem::exists("game/imported_assets/maps/spa3/spa3.collision");
+}
+
+void test_city_ships() {
+    if (!space_maps()) {
+        std::printf("test_city_ships: no space maps here, skipped\n");
+        return;
+    }
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    // An 8 km plain, a town of 500 m in its middle.
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    const World world{ground};
+    const double area = city_area_radius(500);
+    const std::array<Vec3, city_battle_sides> staging{Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900},
+                                                      Vec3{-900, 0, 0}};
+    const auto placed = plan_city_ships(world, {0, 0, 0}, area, staging, space);
+    CHECK(placed.size() == 4);
+    const auto ships = lift_city_ships(placed, space);
+    CHECK(ships.size() == 4);
+    for (size_t i = 0; i < ships.size(); ++i) {
+        const CityShip& ship = ships[i];
+        CHECK(ship.side == int(i) && !ship.collision.empty() && !ship.pads.empty() && ship.ship.team == 0);
+        double lowest = 1e300, nearest = 1e300, farthest = 0;
+        for (const MapCollision::Triangle& t : ship.collision) {
+            for (const Vec3& v : {t.a, t.b, t.c}) {
+                lowest = std::min(lowest, v.y);
+                nearest = std::min(nearest, std::hypot(v.x, v.z));
+                farthest = std::max(farthest, std::hypot(v.x, v.z));
+            }
+        }
+        std::printf("  city ship %d: %zu triangles, %zu pads, hangar %.0f m out at %.0f m up, hull %.0f..%.0f m out, "
+                    "keel %.0f m\n",
+                    ship.side, ship.collision.size(), ship.pads.size(), std::hypot(ship.hangar.position.x, ship.hangar.position.z),
+                    ship.hangar.position.y, nearest, farthest, lowest);
+        CHECK(lowest >= city_ship_keel - 1);
+        CHECK(nearest >= area + city_ship_clear - 1);
+        // Over its side's staging direction.
+        const Vec3 h = ship.hangar.position;
+        CHECK((h.x * staging[i].x + h.z * staging[i].z) / (std::hypot(h.x, h.z) * 900) > 0.9);
+        // Its pads its side's, aboard, in its hangar (nearer the town than the hull's middle).
+        for (const ShipPad& pad : ship.pads) CHECK(pad.team == ship.side && ship.ship.contains(pad.position + Vec3{0, 1, 0}));
+        // Its hangar's spawn points aboard.
+        CHECK(ship.ship.contains(ship.hangar.position));
+    }
+    // Lifted alike again (as a client does).
+    const auto again = lift_city_ships(placed, space);
+    CHECK(again.size() == 4 && again[2].collision.size() == ships[2].collision.size() && again[2].pads == ships[2].pads);
+    // Solid while set: standing on each hangar's first pad; gone after.
+    world.set_battle_collision(city_ships_collision(ships));
+    CHECK(world.battle_collision_count() > 0);
+    for (const CityShip& ship : ships) {
+        const ShipPad& pad = ship.pads.front();
+        const double floor = world.ground_at(pad.position.x, pad.position.z, pad.position.y + 1.5, 2.0).height;
+        CHECK(std::abs(floor - pad.position.y) < 1.0);
+    }
+    world.set_battle_collision({});
+    const ShipPad& pad = ships[0].pads.front();
+    CHECK(world.battle_collision_count() == 0);
+    CHECK(world.ground_at(pad.position.x, pad.position.z, pad.position.y + 1.5, 2.0).height < 1.0);
+    // A side whose ship has no room (the plain too small) has none.
+    constexpr int m = 161;
+    const Heightfield small{m, 10.0, -800, -800, std::vector<float>(size_t(m) * m, 0.0f)};
+    const World small_world{small};
+    CHECK(plan_city_ships(small_world, {0, 0, 0}, area, staging, space).empty());
+}
+
+void test_city_ship_server() {
+    if (!space_maps()) return;
+    const Battlefield yavin = load_battlefield("game/battlefields/space_yavin.ini");
+    const Battlefield kashyyyk = load_battlefield("game/battlefields/space_kashyyyk.ini");
+    const CityShipSpace space = [&](int side) -> const Battlefield* { return side < 2 ? &yavin : &kashyyyk; };
+    constexpr int n = 801;
+    const Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;
+    GameServer server{server_link, world, config, &store};
+    net::LoopbackLink link{hub, net::Endpoint{2, 1}};
+    ClientConfig cc{.server = server_at, .name = "Ann"};
+    int finds = 0;
+    cc.find_battlefield = [&](const std::string& id) -> std::optional<Battlefield> {
+        ++finds;
+        if (id == "space_yavin") return yavin;
+        if (id == "space_kashyyyk") return kashyyyk;
+        return std::nullopt;
+    };
+    GameClient ann{link, world, cc};
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            ann.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(ann.status() == GameClient::Status::connected);
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 150;
+    setup.area_radius = city_area_radius(500);
+    setup.staging = {Vec3{0, 0, -900}, Vec3{900, 0, 0}, Vec3{0, 0, 900}, Vec3{-900, 0, 0}};
+    setup.ships = plan_city_ships(world, setup.center, setup.area_radius, setup.staging, space);
+    std::vector<CityShip> ships = lift_city_ships(setup.ships, space);
+    CHECK(ships.size() == 4);
+    const CapitalShip empire = ships[1].ship;
+    server.start_city_battle(setup, std::move(ships));
+    run(1.5);
+    CHECK(server.city_ships().size() == 4 && world.battle_collision_count() > 0);
+    // The client lifted the same four (each space map found once).
+    CHECK(ann.city_ships().size() == 4 && finds == 2);
+    CHECK(ann.hangar_plan() != nullptr && ann.hangar_plan()->pads.size() >= 4);
+    // Ann fights for the Empire; dies; asks for its hangar.
+    ann.service(net::ServiceRequest::battle_side, "", 1, 0);
+    run(0.5);
+    CHECK(ann.player_status().pvp_side == 1);
+    server.npc_melee(ann.entity_id(), ann.entity_id(), 1e6, DamageType::ballistic);
+    run(0.5);
+    ann.request_spawn(0, city_hangar_spawn);
+    run(config.respawn_delay + 0.5);
+    const MoveState* back = server.state_of(ann.entity_id());
+    CHECK(back && empire.contains(back->position));
+    const double floor_y = back ? back->position.y : 0;
+    run(2.0);  // standing on its floor, not falling through
+    back = server.state_of(ann.entity_id());
+    CHECK(back && std::abs(back->position.y - floor_y) < 1.0 && back->position.y > city_ship_keel);
+    CHECK(std::abs(ann.predicted().position.y - back->position.y) < 1.0);
+    // Over: the ships go, from the world and the client's; Ann's set down.
+    server.end_city_battle();
+    run(0.5);
+    CHECK(server.city_ships().empty() && world.battle_collision_count() == 0 && ann.city_ships().empty());
+    back = server.state_of(ann.entity_id());
+    CHECK(back && back->position.y < 1.0);
 }
 
 class TestNetwork : public HubNetwork {
@@ -754,6 +911,105 @@ void test_hub_bots() {
     CHECK(!server.world_pads().empty());
     CHECK(bot_drove);
     CHECK(bot_flew);
+}
+
+// A big town's battle on a hub (Part 6): its four capital ships placed and
+// lifted with its posts, in the world while it runs; bot pilots come back
+// in their side's hangar and take off from its pads.
+void test_hub_city_ships() {
+    if (!space_maps()) return;
+    constexpr int n = 801;
+    Heightfield ground{n, 10.0, -4000, -4000, std::vector<float>(size_t(n) * n, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    int64_t wall = 1800 * 1000 + 100;
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig server_config;
+    server_config.spawn = {0, 0, 0};
+    server_config.wall_clock = [&] { return wall; };
+    for (const char* name : {"all_fly_xwing_sc", "imp_fly_tiefighter_sc", "rep_fly_arc170fighter_sc",
+                             "cis_fly_droidfighter_sc"}) {
+        VehicleClass v;
+        v.name = name;
+        v.label = name;
+        v.kind = VehicleKind::flyer;
+        v.max_health = 600;
+        v.bounds_min = {-3, -1, -3};
+        v.bounds_max = {3, 2, 3};
+        server_config.world_vehicles.push_back(v);
+    }
+    GameServer server(hub_link, world, server_config, &store);
+    HubConfig config;
+    config.name = "Bigtown";
+    HubTown town;
+    town.id = "bigtown";
+    town.name = "Bigtown";
+    town.radius = city_ship_town;
+    config.towns = {town};
+    for (const char* id : {"space_yavin", "space_kashyyyk"}) {
+        HubBattlefield bf;
+        bf.id = id;
+        bf.path = std::filesystem::path("game/battlefields") / (std::string(id) + ".ini");
+        bf.field = load_battlefield(bf.path);
+        config.battlefields.push_back(std::move(bf));
+    }
+    Hub hub(server, 1, world, config, network);
+    double now = 0;
+    std::optional<GameClient> player;
+    net::LoopbackLink player_link{links, {10, 1}};
+    bool aboard = false;     // a bot alive in its side's hangar, ever
+    bool took_off = false;   // a bot at a ship's controls in a hangar
+    bool came_down = false;  // ...and that ship over the town later
+    std::set<uint32_t> launched;
+    const auto in_ship = [&](Vec3 p) {
+        return std::any_of(server.city_ships().begin(), server.city_ships().end(),
+                           [&](const CityShip& s) { return s.ship.contains(p); });
+    };
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            hub.update(now);
+            if (player) player->update(now);
+            if (server.city_ships().empty()) continue;
+            for (const net::VehicleState& v : server.vehicles()) {
+                if (v.driver == 0 || (player && v.driver == player->entity_id())) continue;
+                if (in_ship(v.position)) {
+                    took_off = true;
+                    launched.insert(v.id);
+                } else if (launched.contains(v.id) && server.city_battle() && server.city_battle()->setup().in_area(v.position)) {
+                    came_down = true;
+                }
+            }
+        }
+        for (const uint32_t id : server.entities()) {
+            const MoveState* s = server.state_of(id);
+            if (s != nullptr && (!player || id != player->entity_id()) && s->vehicle < 0 && in_ship(s->position)) aboard = true;
+        }
+    };
+    player.emplace(player_link, world, ClientConfig{.server = {1, 1}, .name = "Pat"});
+    run(1.0);
+    CHECK(server.on_city_battle_request("bigtown").starts_with("A battle for Bigtown"));
+    for (int i = 0; i < 1200 && server.city_battle() == nullptr; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        run(0.1);
+    }
+    CHECK(server.city_battle() != nullptr);
+    if (server.city_battle() == nullptr) return;
+    CHECK(server.city_ships().size() == 4 && server.city_battle()->state().ships.size() == 4);
+    CHECK(world.battle_collision_count() > 0);
+    run(1.0);
+    CHECK(player->city_ships().empty());  // (Pat's client finds no battlefields: none lifted, none drawn)
+    for (int i = 0; i < 24 && !(aboard && took_off && came_down); ++i) run(10);
+    std::printf("  hub city ships: a bot in a hangar %d, took off from one %d, over the town after %d\n", int(aboard),
+                int(took_off), int(came_down));
+    CHECK(aboard);
+    CHECK(took_off);
+    CHECK(came_down);
+    server.end_city_battle();
+    run(0.5);
+    CHECK(world.battle_collision_count() == 0 && server.world_pads().empty());
 }
 
 }  // namespace
@@ -976,8 +1232,11 @@ int main() {
     test_server();
     test_city_vehicles();
     test_world_stock_ships();
+    test_city_ships();
+    test_city_ship_server();
     test_hub_schedule();
     test_hub_bots();
+    test_hub_city_ships();
     try {
         test_hub_landing_pads();
     test_hub_shuttleports();

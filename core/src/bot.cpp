@@ -412,11 +412,18 @@ void Bot::choose_city_pilot(GameClient& client, bool dead) {
                   classes[size_t(other.state.vehicle)].kind == VehicleKind::flyer;
     }
     if (!(random() < city_air_share && flying < city_air_share * fighters)) return;
+    // Its side's capital ship's hangar (Part 6): a pilot who died comes back
+    // in it, and summons on its pads; one alive walks to a starport's.
+    if (dead && city_ship_of(client.city_ships(), side)) {
+        pilot_ = true;
+        client.request_spawn(0, city_hangar_spawn);
+        return;
+    }
     // A pad near the battle (the one nearest it); none, it fights on foot.
     const ShipPad* pad = nullptr;
     double nearest = std::numeric_limits<double>::max();
     for (const ShipPad& p : plan->pads) {
-        if (!city_pad_in_reach(*city, p.position)) continue;
+        if (p.team >= 0 || !city_pad_in_reach(*city, p.position)) continue;  // (a hangar's: not walked to)
         const double d = horizontal_distance(p.position, city->center);
         if (d < nearest) {
             nearest = d;
@@ -1945,10 +1952,15 @@ std::optional<Vec3> Bot::seek_pad(GameClient& client, double now) {
                             : stock_ship_class(*client.config().battlefield, team, ship_roles[size_t(ship_role_)]);
     if (!stock) return std::nullopt;
     const VehicleClass& mine = classes[size_t(*stock)];
+    // Aboard its side's capital ship over a city (Part 6): its hangar's pads;
+    // on the ground, a starport's.
+    const bool aboard = city && std::any_of(client.city_ships().begin(), client.city_ships().end(),
+                                            [&](const CityShip& s) { return s.ship.contains(me.position); });
     const auto taken = [&](const ShipPad& pad) {
-        if (city && !city_pad_in_reach(*client.city_battle(), pad.position)) return true;
-        // Another side's (a ground pad, Orbital Assault's: its post's holder's).
-        const int owner = city ? team
+        if (city && (pad.team >= 0) != aboard) return true;
+        if (city && pad.team < 0 && !city_pad_in_reach(*client.city_battle(), pad.position)) return true;
+        // Another side's (a ground pad, Orbital Assault's: its post's holder's; a city ship's hangar's, its side's).
+        const int owner = city ? (pad.team >= 0 ? pad.team : team)
                           : pad.post < 0 ? pad.team
                           : client.match() && size_t(pad.post) < client.match()->posts.size()
                               ? int(client.match()->posts[size_t(pad.post)].owner)
@@ -1968,7 +1980,7 @@ std::optional<Vec3> Bot::seek_pad(GameClient& client, double now) {
         double best = city ? std::numeric_limits<double>::max() : 250;
         for (size_t i = 0; i < plan->pads.size(); ++i) {
             const ShipPad& pad = plan->pads[i];
-            if ((!city && std::abs(pad.position.y - me.position.y) > 40) || taken(pad)) continue;
+            if (((!city || aboard) && std::abs(pad.position.y - me.position.y) > 40) || taken(pad)) continue;
             const double d = horizontal_distance(pad.position, me.position);
             if (d < best) {
                 best = d;

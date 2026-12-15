@@ -259,6 +259,12 @@ public:
     // [gate]s, when the server starts or a client joins); as set_structures,
     // state on a const World that readers see whole.
     void set_gates(std::vector<StructureCollision> gates) const;
+    // A city battle's capital ships (docs/CITY_BATTLES.md, Part 6): map
+    // triangles in game space, solid as a map's props are while the battle
+    // runs; set whole (empty: none), as set_structures, state on a const
+    // World that readers see whole (the old set kept a few seconds after).
+    void set_battle_collision(const std::vector<MapCollision::Triangle>& triangles) const;
+    size_t battle_collision_count() const;
     bool destroyed(size_t index) const {
         return index < destroyed_.size() && destroyed_[index].load(std::memory_order_relaxed);
     }
@@ -350,6 +356,11 @@ private:
     // pointer; every set ever made is kept (a few per session, small).
     mutable std::atomic<const StructureLayer*> gates_{nullptr};
     mutable std::vector<std::shared_ptr<const StructureLayer>> gates_kept_;
+    // A city battle's ships (set_battle_collision): solids only, read through
+    // the pointer; kept as the structures' are.
+    mutable std::atomic<const StructureLayer*> battle_{nullptr};
+    mutable std::shared_ptr<const StructureLayer> battle_owned_;
+    mutable std::vector<std::pair<double, std::shared_ptr<const StructureLayer>>> battle_retired_;
     // A map triangle as a solid; false if it's degenerate or stops nothing.
     static bool make_solid(const MapCollision::Triangle& t, Solid& out);
     std::vector<Building> buildings_;

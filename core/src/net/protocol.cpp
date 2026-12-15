@@ -502,6 +502,13 @@ void put_city_battle(ByteWriter& out, const CityBattleState& b) {
         out.put(p.charge);
         out.put(uint8_t(p.contested));
     }
+    // Part 6: a big town's capital ships.
+    out.put(uint8_t(std::min<size_t>(b.ships.size(), city_battle_sides)));
+    for (size_t i = 0; i < b.ships.size() && i < size_t(city_battle_sides); ++i) {
+        out.put(b.ships[i].side);
+        put_vec3(out, b.ships[i].at);
+        out.put(b.ships[i].yaw);
+    }
     out.put(b.winner);
 }
 
@@ -535,6 +542,16 @@ CityBattleState get_city_battle(ByteReader& in) {
         p.charge = in.get<float>();
         p.contested = in.get<uint8_t>() != 0;
         b.posts.push_back(std::move(p));
+    }
+    const size_t ships = in.get<uint8_t>();
+    if (ships > city_battle_sides) throw PacketError("too many city battle ships");
+    for (size_t i = 0; i < ships; ++i) {
+        CityShipPlacement s;
+        s.side = in.get<int8_t>();
+        if (s.side < 0 || s.side >= city_battle_sides) throw PacketError("bad city battle ship side");
+        s.at = get_vec3(in);
+        s.yaw = in.get<float>();
+        b.ships.push_back(s);
     }
     b.winner = in.get<int8_t>();
     if (b.winner < -1 || b.winner >= city_battle_sides) throw PacketError("bad city battle winner");

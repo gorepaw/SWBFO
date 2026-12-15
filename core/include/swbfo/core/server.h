@@ -20,6 +20,7 @@
 #include "swbfo/core/bot_seat.h"
 #include "swbfo/core/chat.h"
 #include "swbfo/core/city_battle.h"
+#include "swbfo/core/city_ships.h"
 #include "swbfo/core/socials.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/conquest.h"
@@ -858,8 +859,12 @@ public:
     // the open world at a time, which its hub starts and takes down. While
     // it's on, everyone in its area fights on a side (pvp.h) and its
     // services are closed; its result goes to on_city_battle_event.
-    void start_city_battle(CityBattleSetup setup);
+    // `ships`: a big town's capital ships (Part 6), lifted from its
+    // setup's placements: solid in the world while it's on, each a hangar
+    // its side spawns in (city_hangar_spawn) with summon pads.
+    void start_city_battle(CityBattleSetup setup, std::vector<CityShip> ships = {});
     const CityBattle* city_battle() const { return city_battle_ ? &*city_battle_ : nullptr; }
+    std::span<const CityShip> city_ships() const { return city_ships_; }
     // Over and its result shown (CityBattle::finished): the hub takes it down.
     void end_city_battle();
     // Whether services at `at` are closed (inside a city battle's area, from
@@ -2276,6 +2281,10 @@ private:
     CharacterStore* store_;
     std::optional<Conquest> conquest_;
     std::optional<CityBattle> city_battle_;  // docs/CITY_BATTLES.md
+    std::vector<CityShip> city_ships_;       // its capital ships (Part 6; their collision in the world)
+    size_t starport_pads_ = 0;               // world_hangar_'s first, the starports'; then the ships' hangars'
+    // Anyone aboard a city ship as it goes, set down on the ground under it.
+    void land_city_ship_riders();
     std::map<std::string, int> city_bots_;   // a city battle's bots' names -> sides (C4)
     void city_bot_joined(Client& joined, Vec3& spawn);
     double pvp_tick_wait_ = 0;

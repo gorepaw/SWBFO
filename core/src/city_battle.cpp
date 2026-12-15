@@ -23,6 +23,7 @@ CityBattle::CityBattle(CityBattleSetup setup) : setup_(std::move(setup)) {
     state_.time_left = float(setup_.warning);
     state_.tickets.fill(float(setup_.tickets));
     state_.staging = setup_.staging;
+    state_.ships = setup_.ships;
     for (const CommandPost& post : setup_.posts) {
         CityPostState p;
         p.name = post.shown_name();

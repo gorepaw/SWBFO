@@ -7,6 +7,7 @@ add_library(swbfo_core STATIC
   src/client.cpp
   src/combat.cpp
   src/city_battle.cpp
+  src/city_ships.cpp
   src/conquest.cpp
   src/crafting.cpp
   src/flora.cpp

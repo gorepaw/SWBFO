@@ -169,6 +169,8 @@ var _generation := 0
 var _explosions_seen := 0
 var _vehicles := Vehicles.new()
 var _fleet := CapitalShips.new()  # Orbital Assault's capital ships, drawn
+var _city_fleet := CapitalShips.new()  # a city battle's (docs/CITY_BATTLES.md, Part 6)
+var _city_fleet_key := ""  # what's drawn: each ship's side and place
 var _own_bolts: Array = []
 var _remote_bolts := {}
 var _kills := 0
@@ -1163,7 +1165,9 @@ func _update_world_pads() -> void:
 		return
 	_world_pads_at = _elapsed
 	var pads: Array = _client.get_hangar_pads()
-	var key := "" if pads.is_empty() else "%d %s" % [pads.size(), str(pads[0]["position"])]
+	# (A city battle's capital ships' hangars' pads after them: each its side's.)
+	var side := int(_client.get_player_status().get("pvp_side", -1))
+	var key := "" if pads.is_empty() else "%d %s %d" % [pads.size(), str(pads[0]["position"]), side]
 	var drawn := _pad_root != null and is_instance_valid(_pad_root)
 	if key == _world_pads_key and drawn == not pads.is_empty():
 		return
@@ -1173,7 +1177,8 @@ func _update_world_pads() -> void:
 		return
 	_pad_root = _build_pads(pads)
 	for node: Node3D in _pad_root.get_children():
-		node.visible = true
+		var team := int(node.get_meta("team", -1))
+		node.visible = team < 0 or team == side
 
 
 func _resolve_ship_choices() -> Array:
@@ -1648,7 +1653,8 @@ func _show_vehicle_prompt() -> void:
 				label.text = "Press %s to land" % crouch  # (it keeps on down: vehicle.cpp)
 		return
 	var found := _vehicles.enterable(ClientLists.of(_client, &"get_vehicles"), own["position"], int(own["team"]),
-			_client.get_entity_id(), bool(_battlefield.get("is_space", false)) or _fleet.aboard(own["position"]))
+			_client.get_entity_id(), bool(_battlefield.get("is_space", false)) or _fleet.aboard(own["position"]) \
+			or _city_fleet.aboard(own["position"]))
 	if not found.is_empty():
 		var key := Settings.binding_name(_settings.bindings["interact"]) if _settings.bindings.has("interact") else "E"
 		var label_text := str(_vehicles.class_of(int(found["vehicle"]["vehicle"])).get("label", "vehicle"))
@@ -1980,6 +1986,25 @@ func _update_city_battle(delta: float) -> void:
 				{"center": battle["center"], "radius": float(battle["area_radius"])}
 	if _city_posts != null:
 		_city_posts.update(battle, int(_client.get_player_status().get("pvp_side", -1)) if not battle.is_empty() else -1, delta)
+	_update_city_fleet(battle)
+
+
+# A big town's capital ships (docs/CITY_BATTLES.md, Part 6): drawn as
+# Orbital Assault's, from the battle's ships (lifted by the client as the
+# server lifts them), while it's on.
+func _update_city_fleet(battle: Dictionary) -> void:
+	var ships: Array = battle.get("ships", [])
+	var key := ""
+	for ship: Dictionary in ships:
+		key += "%d %s %s;" % [int(ship["side"]), str(ship["at"]), str(ship["yaw"])]
+	if key != _city_fleet_key:
+		_city_fleet_key = key
+		if ships.is_empty():
+			_city_fleet.clear()
+		elif _world != null:
+			_city_fleet.build(_world, {"capital_ships": ships}, _game_path)
+	if not ships.is_empty() and _camera != null and is_instance_valid(_camera) and _camera.is_inside_tree():
+		_city_fleet.update(_camera.global_position, _camera.get_world_3d().environment)
 
 
 # A soldier's name tag over its head (made the first time, and again should

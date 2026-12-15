@@ -778,10 +778,8 @@ DeathRegion moved_region(DeathRegion r, const CapitalShip& ship) {
 // turret chairs, doors, droids, the landing region, the collision), its
 // frigates and the other side's ship don't. The space battlefield's side is
 // the one of the same name as `team`'s, else of the same Battlefront side.
-void lift_capital_ship(Battlefield& field, int team, const std::filesystem::path& space_file, Vec3 at, double yaw,
-                       MapCollision& collision, const std::string& where) {
-    const Battlefield src = load_battlefield(space_file);
-    const std::string from = space_file.filename().string();
+void lift_ship(Battlefield& field, int team, const Battlefield& src, const std::string& from, Vec3 at, double yaw,
+               MapCollision& collision, const MapCollision* src_collision, const std::string& where) {
     if (!src.is_space()) {
         throw std::runtime_error(where + ": CapitalShip: " + from + " isn't a space battlefield");
     }
@@ -991,9 +989,16 @@ void lift_capital_ship(Battlefield& field, int team, const std::filesystem::path
     }
     // Its collision: the space map's triangles in the box, a destructible's
     // part renumbered (another's, a frigate's, left behind).
-    if (const std::filesystem::path file = map_collision_path(src.terrain);
-        !src.terrain.empty() && std::filesystem::exists(file)) {
-        for (MapCollision::Triangle t : load_map_collision(file).triangles) {
+    std::optional<MapCollision> loaded;
+    if (src_collision == nullptr) {
+        if (const std::filesystem::path file = map_collision_path(src.terrain);
+            !src.terrain.empty() && std::filesystem::exists(file)) {
+            loaded = load_map_collision(file);
+            src_collision = &*loaded;
+        }
+    }
+    if (src_collision != nullptr) {
+        for (MapCollision::Triangle t : src_collision->triangles) {
             if (!aboard((t.a + t.b + t.c) * (1.0 / 3.0))) continue;
             if (t.part != 0) {
                 const int magnitude = std::abs(int(t.part));
@@ -1013,6 +1018,12 @@ void lift_capital_ship(Battlefield& field, int team, const std::filesystem::path
     }
     ship.destructibles = std::move(renumber);
     field.capital_ships.push_back(std::move(ship));
+}
+
+void lift_capital_ship(Battlefield& field, int team, const std::filesystem::path& space_file, Vec3 at, double yaw,
+                       MapCollision& collision, const std::string& where) {
+    lift_ship(field, team, load_battlefield(space_file), space_file.filename().string(), at, yaw, collision, nullptr,
+              where);
 }
 
 // Orbital Assault's lines (docs/ORBITAL_ASSAULT.md): CapitalShip = <team 1|2>
@@ -1096,6 +1107,11 @@ void read_orbital(Battlefield& field, const Ini::Section& main, const std::files
 }
 
 } // namespace
+
+void lift_capital_ship(Battlefield& field, int team, const Battlefield& space, const std::string& from, Vec3 at,
+                       double yaw, MapCollision& collision, const MapCollision* space_collision) {
+    lift_ship(field, team, space, from, at, yaw, collision, space_collision, from);
+}
 
 // A number a battlefield file may set per mode: `<key>.<mode id>` (Count.ctf)
 // for that mode, else `<key>` for all of them.
