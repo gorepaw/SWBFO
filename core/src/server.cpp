@@ -2177,6 +2177,20 @@ void GameServer::step() {
             client.history.pop_front();
         }
     }
+    // Vehicles' and NPCs' too, turned as they were (bug report 19).
+    const auto record = [&](std::deque<PoseSample>& history, const MoveState& s) {
+        history.push_back({tick_, s.position, s.yaw, s.pitch, s.roll});
+        while (history.size() > keep) history.pop_front();
+    };
+    for (Vehicle& v : vehicles_) {
+        // (A driven one as its driver is: its own state is copied from theirs
+        // a step later.)
+        const Client* driver = v.driver != 0 ? find(v.driver) : nullptr;
+        if (v.dead_for < 0) record(v.history, driver != nullptr ? driver->state : v.state);
+    }
+    for (Npc& npc : npcs_) {
+        if (npc.life == Life::alive && !npc.hidden) record(npc.history, npc.state);
+    }
     update_vehicles(1 / config_.tick_rate);
     update_tow_cables(1 / config_.tick_rate);  // Stage 11
     advance_bolts();
@@ -3321,6 +3335,24 @@ Vec3 GameServer::position_at(const Client& client, double tick) const {
     return client.state.position;
 }
 
+GameServer::PoseSample GameServer::pose_at(const std::deque<PoseSample>& history, const MoveState& now, double tick) {
+    const PoseSample current{0, now.position, now.yaw, now.pitch, now.roll};
+    if (history.empty() || tick >= history.back().tick) return current;
+    if (tick <= history.front().tick) return history.front();
+    for (size_t i = 1; i < history.size(); ++i) {
+        if (tick > history[i].tick) continue;
+        const PoseSample& a = history[i - 1];
+        const PoseSample& b = history[i];
+        const double f = (tick - a.tick) / double(std::max<uint32_t>(1, b.tick - a.tick));
+        const auto turn = [f](float from, float to) {
+            return float(double(from) + std::remainder(double(to) - double(from), 2 * std::numbers::pi) * f);
+        };
+        return {uint32_t(tick), a.position + (b.position - a.position) * f, turn(a.yaw, b.yaw), turn(a.pitch, b.pitch),
+                turn(a.roll, b.roll)};
+    }
+    return current;
+}
+
 void GameServer::advance_bolts() {
     const double dt = 1 / config_.tick_rate;
     // After a match ends, bolts fly on but harm nobody.
@@ -3482,13 +3514,14 @@ void GameServer::advance_bolts() {
                 if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || npc.entity == bolt.passed) continue;
                 if (hostile != (npc.actor_kind == 4 && escortee(npc.entity))) continue;
                 const double h = npc.state.crouched ? std::min(npc.hit_height, crouched_hit_height) : npc.hit_height;
-                const auto t = segment_hits_body(from, to, npc.state.position, npc.state.yaw, npc.hit_radius, h,
-                                                 npc.hit_length);
+                // Where its shooter saw it (bug report 19).
+                const PoseSample seen = pose_at(npc.history, npc.state, double(tick_) - bolt.rewind);
+                const auto t = segment_hits_body(from, to, seen.position, seen.yaw, npc.hit_radius, h, npc.hit_length);
                 if (t && (!nearest || *t < *nearest)) {
                     nearest = t;
                     victim = nullptr;
                     hit_npc = &npc;
-                    victim_top = npc.state.position.y + h;
+                    victim_top = seen.position.y + h;
                     const double speed = bolt.velocity.length();
                     normal = speed > 1e-6 ? bolt.velocity * (-1.0 / speed) : Vec3{0, 1, 0};
                 }
@@ -3575,15 +3608,26 @@ void GameServer::advance_bolts() {
                 }
                 const VehicleClass& cls = classes[size_t(v.cls)];
                 const bool behind_hull = cls.kind == VehicleKind::turret && world_hit && nearest && world_hit->t == *nearest;
+                // Where its shooter saw it (bug report 19): a driven one as
+                // its driver is drawn, a while back; an empty one, as it is;
+                // a flyer's box tilted as it was.
+                const Client* driver = v.driver != 0 ? find(v.driver) : nullptr;
+                const PoseSample seen = driver != nullptr
+                                            ? pose_at(v.history, driver->state, double(tick_) - bolt.rewind)
+                                            : pose_at({}, v.state, 0);
+                const bool tilts = cls.kind == VehicleKind::flyer;
+                const auto hits = [&](Vec3 end) {
+                    return segment_hits_vehicle(from, end, seen.position, seen.yaw, cls, tilts ? seen.pitch : 0.0,
+                                                tilts ? seen.roll : 0.0);
+                };
                 std::optional<double> t;
                 if (behind_hull) {
                     // Looked for a little past the step's end, too.
-                    const Vec3 further = to + (to - from) * sunk;
-                    if (const auto beyond = segment_hits_vehicle(from, further, v.state.position, v.state.yaw, cls)) {
+                    if (const auto beyond = hits(to + (to - from) * sunk)) {
                         t = *beyond * (1 + sunk);
                     }
                 } else {
-                    t = segment_hits_vehicle(from, to, v.state.position, v.state.yaw, cls);
+                    t = hits(to);
                 }
                 if (t && (!nearest || *t < *nearest + (behind_hull ? sunk : 0.0))) {
                     nearest = t;

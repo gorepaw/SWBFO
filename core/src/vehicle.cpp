@@ -48,6 +48,17 @@ Vec3 to_local(Vec3 point, Vec3 position, double yaw) {
     return {d.x * c + d.z * s, d.y, -d.x * s + d.z * c};
 }
 
+// The same for a vehicle tilted as it's drawn (a flyer's nose up `pitch`,
+// banked `roll`: Godot's YXZ order, undone).
+Vec3 to_local(Vec3 point, Vec3 position, double yaw, double pitch, double roll) {
+    const Vec3 p = to_local(point, position, yaw);
+    if (pitch == 0 && roll == 0) return p;
+    const double cp = std::cos(pitch), sp = std::sin(pitch);
+    const double y = p.y * cp - p.z * sp, z = p.y * sp + p.z * cp;
+    const double cr = std::cos(roll), sr = std::sin(roll);
+    return {p.x * cr + y * sr, -p.x * sr + y * cr, z};
+}
+
 } // namespace
 
 double VehicleClass::radius() const {
@@ -699,9 +710,10 @@ Vec3 seat_muzzle(const MoveState& state, const VehicleSeat& seat) {
     return vehicle_to_world(state.position, state.yaw, seat.eye);
 }
 
-std::optional<double> segment_hits_vehicle(Vec3 a, Vec3 b, Vec3 position, double yaw, const VehicleClass& vehicle) {
+std::optional<double> segment_hits_vehicle(Vec3 a, Vec3 b, Vec3 position, double yaw, const VehicleClass& vehicle,
+                                           double pitch, double roll) {
     // Slab test in the vehicle's own space.
-    const Vec3 la = to_local(a, position, yaw), lb = to_local(b, position, yaw);
+    const Vec3 la = to_local(a, position, yaw, pitch, roll), lb = to_local(b, position, yaw, pitch, roll);
     const Vec3 d = lb - la;
     double t0 = 0, t1 = 1;
     const double lo[3] = {vehicle.bounds_min.x, vehicle.bounds_min.y, vehicle.bounds_min.z};

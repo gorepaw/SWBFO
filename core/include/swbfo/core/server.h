@@ -1292,6 +1292,14 @@ private:
     // A soldier's own weapons' state: aboard a vehicle, what's stashed with
     // it (their state there is the vehicle's guns').
     CombatState soldier_combat(const Client& client);
+    // Where a vehicle or an NPC was at a tick, kept a second (`history`), so
+    // a bolt is tested against it where its shooter saw it, as a player's is
+    // (rewinding: bug report 19).
+    struct PoseSample {
+        uint32_t tick = 0;
+        Vec3 position;
+        float yaw = 0, pitch = 0, roll = 0;
+    };
     // A vehicle in a match. Empty, it keeps its own state; driven, its
     // driver's state is its state (MoveState::vehicle), and the driver's
     // own weapons wait here.
@@ -1324,6 +1332,7 @@ private:
         uint32_t towing = 0;
         uint32_t tow_gunner = 0;
         double tow_bearing = 0, tow_wound = 0, tow_time = 0;
+        std::deque<PoseSample> history;  // the last second's poses, for rewinding
     };
     struct RangeTarget {
         uint32_t entity = 0;
@@ -1350,6 +1359,7 @@ private:
         uint32_t entity = 0;
         std::string name;
         MoveState state;
+        std::deque<PoseSample> history;  // the last second's poses, for rewinding
         MoveInput input;
         uint16_t look = 0;
         uint8_t pose = 0;
@@ -1732,6 +1742,9 @@ private:
     net::EntityState describe(const Client& client) const;
     Vec3 spawn_point(uint32_t index) const;
     Vec3 position_at(const Client& client, double tick) const;
+    // A vehicle's or an NPC's pose at `tick`, from its `history` (`now` when
+    // the tick is the latest; bug report 19).
+    static PoseSample pose_at(const std::deque<PoseSample>& history, const MoveState& now, double tick);
     // A rider in the open (VehicleClass::exposed_rider, its pilot's seat):
     // where their feet are, so shots and blasts find them; nullopt for anyone
     // else in a vehicle (it takes their hits) and anyone on foot.

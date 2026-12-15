@@ -224,8 +224,10 @@ Vec3 seat_muzzle(const MoveState& state, const VehicleSeat& seat);
 // vehicle at `position` facing `yaw`.
 Vec3 vehicle_to_world(Vec3 position, double yaw, Vec3 local);
 // Where along the segment a..b (0..1) it first enters the vehicle's box,
-// if it does.
-std::optional<double> segment_hits_vehicle(Vec3 a, Vec3 b, Vec3 position, double yaw, const VehicleClass& vehicle);
+// if it does (the box tilted as a flyer's is drawn: nose up `pitch`, banked
+// `roll`).
+std::optional<double> segment_hits_vehicle(Vec3 a, Vec3 b, Vec3 position, double yaw, const VehicleClass& vehicle,
+                                           double pitch = 0, double roll = 0);
 // How far a point is from the vehicle's box (0 inside).
 double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleClass& vehicle);
 

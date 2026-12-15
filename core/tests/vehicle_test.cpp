@@ -258,10 +258,14 @@ struct Field {
     Field(const Battlefield& battlefield, Heightfield terrain) : ground(std::move(terrain)) {
         start(battlefield);
     }
-    void start(const Battlefield& battlefield) {
+    Field(const Battlefield& battlefield, double max_rewind) {
+        start(battlefield, max_rewind);
+    }
+    void start(const Battlefield& battlefield, double max_rewind = ServerConfig{}.max_rewind) {
         ServerConfig config;
         config.battlefield = battlefield;
         config.respawn_delay = 2;
+        config.max_rewind = max_rewind;
         server = std::make_unique<GameServer>(server_link, world, config);
     }
     GameClient& join(const std::string& name, int team = -1, uint64_t ticket = 0) {
@@ -369,6 +373,119 @@ void test_match_vehicles() {
     // After its spawn time, another at home.
     f.run(4, [&] { b.set_input({}); });
     CHECK(a.vehicles().size() == 1 && a.vehicles()[0].alive && a.vehicles()[0].driver == 0);
+}
+
+// Bug report 19: a bike crossing B's view, B shooting where it sees it
+// (its rider as drawn, led for the bolt's flight): with rewinding, as a
+// soldier's are, the shots land; without, they fall behind it. Bolts
+// landed on it.
+int bike_hits(double max_rewind) {
+    Loadout steady;  // (no spread: its misses are the aim's)
+    WeaponDef rifle;
+    rifle.yaw_spread = rifle.pitch_spread = rifle.spread_per_shot = 0;
+    steady.weapons[0] = rifle;
+    Battlefield field;
+    field.teams[0] = {"Empire", {Loadout{}}, "imp"};
+    field.teams[1] = {"Rebellion", {steady}, "all"};
+    field.min_x = field.min_z = -150;
+    field.max_x = field.max_z = 150;
+    field.posts = {{.name = "West", .position = {-60, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {-30, 0, -45}, .owner = 1}};
+    field.warmup = 100;
+    VehicleClass tough = bike();
+    tough.max_health = 100000;
+    field.vehicles = {tough};
+    VehicleSpawn spawn;
+    spawn.name = "bikes";
+    spawn.position = {-55, 0, 10};
+    spawn.yaw = 0;
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    field.vehicle_spawns = {spawn};
+    Field f(field, max_rewind);
+    GameClient& a = f.join("a");
+    GameClient& b = f.join("b");
+    f.run(0.3);
+    a.request_spawn(0, 0);
+    b.request_spawn(0, 1);
+    f.run(0.5);
+    const Vec3 at = a.vehicles().empty() ? Vec3{} : a.vehicles()[0].position;
+    f.run(4, [&] {
+        const Vec3 d = at - a.predicted().position;
+        a.set_input({.forward = std::hypot(d.x, d.z) > 1.5 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)});
+    });
+    f.run(0.1, [&] { a.set_input({.use = true}); });
+    f.run(0.3, [&] { a.set_input({}); });
+    CHECK(a.predicted().vehicle == 0);
+    const float full = a.vehicles().empty() ? 0 : a.vehicles()[0].health;
+    f.run(2.5, [&] {
+        a.set_input({.forward = 1, .yaw = 0});
+        GameClient::Controls controls;
+        for (const auto& r : b.remotes()) {
+            if (r.id != a.entity_id()) continue;
+            const Vec3 eye = b.predicted().position + Vec3{0, eye_height, 0};
+            const Vec3 middle = r.state.position + Vec3{0, 0.6, 0};
+            const Vec3 led = middle + r.state.velocity * ((middle - eye).length() / 300);
+            const Vec3 d = led - eye;
+            controls.yaw = std::atan2(-d.x, -d.z);
+            controls.pitch = std::atan2(d.y, std::hypot(d.x, d.z));
+            controls.fire = true;
+        }
+        b.set_input(controls);
+    });
+    const float left = a.vehicles().empty() ? full : a.vehicles()[0].health;
+    return int(std::lround((full - left) / 60));
+}
+
+void test_vehicle_lag_compensation() {
+    const int rewound = bike_hits(0.5);
+    const int raw = bike_hits(0);
+    std::printf("vehicle lag compensation: %d hits with rewinding, %d without\n", rewound, raw);
+    CHECK(rewound >= 5 && raw <= rewound / 3);
+}
+
+// A flyer's box turns with it as it's drawn (Godot's YXZ: yaw + pi, then
+// the nose up `pitch`, then banked `roll`): points inside the drawn box hit,
+// points beside it don't (bug report 19).
+void test_tilted_box() {
+    VehicleClass v;
+    v.bounds_min = {-2, 0, -3};
+    v.bounds_max = {2, 1.5, 3};
+    const auto drawn = [](Vec3 local, Vec3 position, double yaw, double pitch, double roll) {
+        // Rz(roll), then Rx(-pitch), then Ry(yaw + pi).
+        Vec3 p{local.x * std::cos(roll) - local.y * std::sin(roll), local.x * std::sin(roll) + local.y * std::cos(roll),
+               local.z};
+        const double x = -pitch;
+        p = {p.x, p.y * std::cos(x) - p.z * std::sin(x), p.y * std::sin(x) + p.z * std::cos(x)};
+        const double y = yaw + std::numbers::pi;
+        p = {p.x * std::cos(y) + p.z * std::sin(y), p.y, -p.x * std::sin(y) + p.z * std::cos(y)};
+        return position + p;
+    };
+    const Vec3 position{10, 20, -5};
+    int inside = 0, outside = 0;
+    for (const double yaw : {0.0, 0.7, -2.4}) {
+        for (const double pitch : {0.0, 0.5, -1.1}) {
+            for (const double roll : {0.0, 0.9, -1.4}) {
+                for (const Vec3 corner : {Vec3{-1.9, 0.1, -2.9}, Vec3{1.9, 1.4, 2.9}, Vec3{1.9, 0.1, -2.9},
+                                          Vec3{-1.9, 1.4, 2.9}}) {
+                    const Vec3 w = drawn(corner, position, yaw, pitch, roll);
+                    inside += segment_hits_vehicle(w - Vec3{0.01, 0, 0}, w + Vec3{0.01, 0, 0}, position, yaw, v,
+                                                   pitch, roll)
+                                  .has_value();
+                    const Vec3 out = drawn(corner * 1.15, position, yaw, pitch, roll);
+                    outside += segment_hits_vehicle(out - Vec3{0.01, 0, 0}, out + Vec3{0.01, 0, 0}, position, yaw,
+                                                    v, pitch, roll)
+                                   .has_value();
+                }
+            }
+        }
+    }
+    CHECK(inside == 3 * 3 * 3 * 4 && outside == 0);
+    // Nose straight up: a bolt across above its flat top hits it.
+    const Vec3 above{10, 22.5, -4.25};
+    CHECK(!segment_hits_vehicle(above + Vec3{-5, 0, 0}, above + Vec3{5, 0, 0}, position, 0, v).has_value());
+    CHECK(segment_hits_vehicle(above + Vec3{-5, 0, 0}, above + Vec3{5, 0, 0}, position, 0, v, std::numbers::pi / 2)
+              .has_value());
 }
 
 // A damage region round a bike: on foot it hurts; in the bike, the rider
@@ -1315,6 +1432,8 @@ int main() {
     test_bot_flies_round_rocks();
     test_turret();
     test_flyer();
+    test_tilted_box();
+    test_vehicle_lag_compensation();
     test_tow_cable();
     test_world_vehicles();
     test_battlefield_vehicle_spawns();

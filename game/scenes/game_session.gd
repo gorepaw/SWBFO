@@ -86,6 +86,10 @@ const MELEE_HIT_SOUNDS := [
 # how near its line a soldier is under it; and gravity (m/s^2) for a shell's arc.
 const RETICLE_REACH := 400.0
 const RETICLE_BODY_RADIUS := 1.0
+# Our own drawn bolts stop at a body this big as it's drawn (_drawn_target_hit),
+# m, times its drawn scale.
+const DRAWN_BODY_RADIUS := 0.45
+const DRAWN_BODY_HEIGHT := 1.8
 const WORLD_GRAVITY := 9.8
 const MUZZLE_BLEND := 20.0
 const BOT_FIRE_RANGE := 40.0
@@ -1704,7 +1708,7 @@ func _aim() -> Vector2:
 	var target := _camera.global_position - _camera.global_basis.z * AIM_DISTANCE
 	var gunning := driving >= 0 and (seat > 0 or str(_vehicles.class_of(driving).get("kind", "")) != "flyer")
 	if gunning:
-		target = _reticle_point(eye, own)
+		target = _reticle_point(eye, own, true)
 	elif driving < 0 and not _first_person:
 		# On foot in third person the camera's over the shoulder, off the
 		# eye's line: aimed at a set AIM_DISTANCE down the camera's line, shots
@@ -1731,8 +1735,9 @@ func _aim() -> Vector2:
 # chase camera's line (the Kashyyyk recoilless cannon's 8 m behind it and 4 m
 # under), so aimed at a point a set AIM_DISTANCE down that line, its shots
 # crossed it there and missed everything nearer or further. The point is
-# where the line meets the ground, a wall or a soldier, from abreast of the
-# gun on (not what stands behind it), or the gun's reach.
+# where the line meets the ground, a wall, a soldier or a vehicle (as it's
+# drawn, bug report 19), from abreast of the gun on (not what stands behind
+# it), or the gun's reach. Not a town's citizens: shots pass through them.
 func _reticle_point(muzzle: Vector3, own: Dictionary, with_npcs := false) -> Vector3:
 	var from := _camera.global_position
 	var dir := -_camera.global_basis.z
@@ -1743,14 +1748,72 @@ func _reticle_point(muzzle: Vector3, own: Dictionary, with_npcs := false) -> Vec
 	var t: float = _client.raycast(from + dir * start, from + dir * best)
 	if t >= 0.0:
 		best = start + reach * t
-	for remote: Dictionary in _client.get_remotes():
-		if not remote["alive"] or (int(remote.get("look", 0)) > 0 and not with_npcs):
+	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
+		if not remote["alive"] or (int(remote.get("look", 0)) > 0 and not with_npcs) \
+				or int(remote.get("actor_kind", 0)) == 1:
 			continue
 		var body: Vector3 = (remote["position"] as Vector3) + Vector3.UP
 		var along := (body - from).dot(dir)
 		if along > start and along < best and (from + dir * along).distance_to(body) < RETICLE_BODY_RADIUS:
 			best = along
+	var hit := _vehicles.segment_hit(from + dir * start, from + dir * best, _client.get_entity_id(),
+			int(own.get("team", -1)))
+	if hit >= 0.0:
+		best = start + (best - start) * hit
 	return from + dir * best
+
+
+# Our own drawn bolt's step a..b: where along it (0..1) it meets what the
+# server's bolt would hit as we see it (bug report 19: a vehicle's drawn box,
+# an enemy soldier's or a creature's or outlaw's body), or -1. It stops there
+# rather than flying on through, as before.
+func _drawn_target_hit(a: Vector3, b: Vector3) -> float:
+	var own: Dictionary = _client.get_presented()
+	var team := int(own.get("team", -1))
+	var best := _vehicles.segment_hit(a, b, _client.get_entity_id(), team)
+	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
+		if not remote["alive"]:
+			continue
+		var kind := int(remote.get("actor_kind", 0))
+		var them := int(remote.get("team", -1))
+		var foe := kind == 2 or kind == 3 or kind == 5 or (kind == 0 and team >= 0 and them >= 0 and them != team)
+		if not foe:
+			continue
+		var scale := float(remote.get("scale", 1.0))
+		var t := _body_hit(a, b, remote["position"], DRAWN_BODY_RADIUS * scale, DRAWN_BODY_HEIGHT * scale)
+		if t >= 0.0 and (best < 0.0 or t < best):
+			best = t
+	return best
+
+
+# Where along a..b (0..1) it enters an upright cylinder standing at `feet`, or -1.
+static func _body_hit(a: Vector3, b: Vector3, feet: Vector3, radius: float, height: float) -> float:
+	var d := b - a
+	var p := Vector2(a.x - feet.x, a.z - feet.z)
+	var q := Vector2(d.x, d.z)
+	var qq := q.dot(q)
+	var t0 := 0.0
+	var t1 := 1.0
+	if qq < 1e-12:
+		if p.length_squared() > radius * radius:
+			return -1.0
+	else:
+		var pq := p.dot(q)
+		var disc := pq * pq - qq * (p.dot(p) - radius * radius)
+		if disc < 0.0:
+			return -1.0
+		var root := sqrt(disc)
+		t0 = maxf(t0, (-pq - root) / qq)
+		t1 = minf(t1, (-pq + root) / qq)
+	if absf(d.y) < 1e-9:
+		if a.y < feet.y or a.y > feet.y + height:
+			return -1.0
+	else:
+		var y0 := (feet.y - a.y) / d.y
+		var y1 := (feet.y + height - a.y) / d.y
+		t0 = maxf(t0, minf(y0, y1))
+		t1 = minf(t1, maxf(y0, y1))
+	return t0 if t0 <= t1 else -1.0
 
 
 # A shell's drop (its gravity: the recoilless cannon's 2.5 times the world's)
@@ -2850,7 +2913,8 @@ func _update_bolts(delta: float) -> void:
 		var node: Node3D = bolt["node"]
 		var prev_pos: Vector3 = bolt["position"]
 		var next_pos: Vector3 = prev_pos + (bolt["velocity"] as Vector3) * delta
-		if float(bolt["life"]) <= 0 or _client.raycast(prev_pos, next_pos) >= 0.0:
+		if float(bolt["life"]) <= 0 or _client.raycast(prev_pos, next_pos) >= 0.0 \
+				or _drawn_target_hit(prev_pos, next_pos) >= 0.0:
 			node.queue_free()
 			_own_bolts.remove_at(i)
 			continue

@@ -212,19 +212,22 @@ void GameServer::assist_shot(const Client& shooter, const Shot& shot, const Weap
         if (!targetable(shooter, v) || v.cls < 0 || size_t(v.cls) >= classes.size()) return;
         const VehicleClass& cls = classes[size_t(v.cls)];
         const Vec3 middle = vehicle_middle(cls);
-        // Held where the shooter saw it (its pilot's place then: others are
-        // drawn in the past), with some slack; else not bent.
-        Vec3 seen = v.state.position;
-        if (const Client* driver = v.driver != 0 ? find(v.driver) : nullptr) seen = position_at(*driver, view_tick);
+        // Held where the shooter saw it (others are drawn in the past), with
+        // some slack; else not bent.
+        const double rewind =
+            std::clamp(double(tick_ + 1) - view_tick, 0.0, config_.max_rewind * config_.tick_rate);
+        const Client* driver = v.driver != 0 ? find(v.driver) : nullptr;
+        const Vec3 seen = driver != nullptr ? pose_at(v.history, driver->state, double(tick_ + 1) - rewind).position
+                                            : v.state.position;
         const AssistTarget as_seen{v.id, seen + middle, v.state.velocity, vehicle_radius(cls)};
         const Vec3 aim = directions.front() * (1.0 / std::max(1e-9, directions.front().length()));
         if (!assist_holds(shot.origin, aim, as_seen, weapon.auto_aim_size, weapon.bolt_speed,
                           weapon.bolt_speed * weapon.bolt_life, assist_server_slack)) {
             return;
         }
-        // Sent where it meets the ship as it is now (bolts hit ships where
-        // they are, not rewound).
-        if (const auto way = lead_direction(shot.origin, v.state.position + middle, v.state.velocity, weapon.bolt_speed,
+        // Sent where it meets the ship as the shooter sees it (bolts hit
+        // ships rewound as players are: bug report 19).
+        if (const auto way = lead_direction(shot.origin, seen + middle, v.state.velocity, weapon.bolt_speed,
                                             weapon.bolt_gravity * shooter.stats.move.gravity)) {
             for (Vec3& d : directions) d = *way;
         }

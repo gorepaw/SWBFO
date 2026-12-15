@@ -599,6 +599,54 @@ func riding(entity: int) -> Dictionary:
 	return {}
 
 
+# Where along a..b (0..1) it first enters a vehicle's box as it's drawn
+# (tilted as a flyer is), or -1: what the reticle and our own drawn bolts
+# stop at, as the server's bolts hit them (bug report 19). Not the vehicle
+# `entity` rides in, nor its side's (shots pass through them).
+func segment_hit(a: Vector3, b: Vector3, entity: int, team: int) -> float:
+	var best := -1.0
+	for entry: Dictionary in _nodes.values():
+		var v: Dictionary = entry.get("state", {})
+		if v.is_empty() or not bool(v.get("alive", true)):
+			continue
+		if int(v.get("driver", 0)) == entity or (v.get("gunners", []) as Array).has(entity):
+			continue
+		if team >= 0 and int(v.get("team", -1)) == team:
+			continue
+		var cls := class_of(int(entry["class"]))
+		if not cls.has("bounds_min") or not cls.has("bounds_max"):
+			continue
+		var node: Node3D = entry["node"]
+		var to_local := node.global_transform.affine_inverse()
+		var t := _box_hit(to_local * a, to_local * b, cls["bounds_min"], cls["bounds_max"])
+		if t >= 0.0 and (best < 0.0 or t < best):
+			best = t
+	return best
+
+
+# Slab test: where along la..lb (0..1) it enters the box lo..hi, or -1.
+static func _box_hit(la: Vector3, lb: Vector3, lo: Vector3, hi: Vector3) -> float:
+	var d := lb - la
+	var t0 := 0.0
+	var t1 := 1.0
+	for k in 3:
+		if absf(d[k]) < 1e-9:
+			if la[k] < lo[k] or la[k] > hi[k]:
+				return -1.0
+			continue
+		var near := (lo[k] - la[k]) / d[k]
+		var far := (hi[k] - la[k]) / d[k]
+		if near > far:
+			var swap := near
+			near = far
+			far = swap
+		t0 = maxf(t0, near)
+		t1 = minf(t1, far)
+		if t0 > t1:
+			return -1.0
+	return t0
+
+
 # World position for a turret operator so their model stays visible at the gun:
 # its gunner's hardpoint, else its class's RiderSeat (the exporter's copy of
 # hp_active), in the drum behind the gun. A skinned turret's hardpoints are
