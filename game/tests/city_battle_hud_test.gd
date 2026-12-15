@@ -27,6 +27,11 @@ class FakeClient:
 	func get_player_status() -> Dictionary: return status
 	func get_match() -> Dictionary: return match_info
 	func service(action: int, id: String, amount: int, item: int) -> void: sent.append([action, id, amount, item])
+	var presented := {"life": "alive"}
+	var spawns: Array = []
+	func is_spawned() -> bool: return true
+	func get_presented() -> Dictionary: return presented
+	func request_spawn(loadout: int, post: int) -> void: spawns.append([loadout, post])
 
 
 var _hud: CityBattleHud

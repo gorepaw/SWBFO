@@ -2002,7 +2002,7 @@ func _update_city_fleet(battle: Dictionary) -> void:
 		if ships.is_empty():
 			_city_fleet.clear()
 		elif _world != null:
-			_city_fleet.build(_world, {"capital_ships": ships}, _game_path)
+			_city_fleet.build_async(_world, {"capital_ships": ships}, _game_path)
 	if not ships.is_empty() and _camera != null and is_instance_valid(_camera) and _camera.is_inside_tree():
 		_city_fleet.update(_camera.global_position, _camera.get_world_3d().environment)
 

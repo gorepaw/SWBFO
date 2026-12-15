@@ -20,6 +20,15 @@ const HAZE_STEP := 0.02   # k changes smaller than this aren't worth repainting
 var _root: Node3D = null
 var _ships: Array[Dictionary] = []  # {box: AABB (space map's), inverse: Transform3D, materials: Array, k}
 
+# build_async's: the models loading on a worker thread (-1: none), what it
+# fills (prefix -> Bf2Map.load_objects), the ships still to draw from it, one
+# a frame ({holder, prefix, cut, ship}), and the loads of builds cleared
+# before they finished ([task, loaded]), freed once they do.
+var _task := -1
+var _loaded := {}
+var _pending: Array[Dictionary] = []
+var _stale: Array = []
+
 
 # Draws the battlefield's capital ships under `parent` (the world); `path_of`
 # turns a bake prefix as the server names it into one the game loads.
@@ -49,11 +58,108 @@ func build(parent: Node3D, battlefield: Dictionary, path_of: Callable) -> int:
 	return _ships.size()
 
 
+# As build, but nothing heavy on the main thread (a city battle's ships come
+# mid-game, docs/CITY_BATTLES.md, Part 6): the models load on a worker thread
+# and each ship is drawn a frame after they're in (update). Their boxes, for
+# aboard, are there at once. Returns how many ships.
+func build_async(parent: Node3D, battlefield: Dictionary, path_of: Callable) -> int:
+	clear()
+	var ships: Array = battlefield.get("capital_ships", [])
+	if ships.is_empty():
+		return 0
+	_root = Node3D.new()
+	_root.name = "CapitalShips"
+	parent.add_child(_root)
+	var cuts := {}  # prefix -> cuts
+	for ship: Dictionary in ships:
+		var anchor: Vector3 = ship["anchor"]
+		var xform := Transform3D(Basis(Vector3.UP, float(ship["yaw"])), ship["at"]) * Transform3D(Basis(), -anchor)
+		var holder := Node3D.new()
+		holder.name = "Team%d" % int(ship["team"])
+		holder.transform = xform
+		_root.add_child(holder)
+		var cut := {"box_min": ship["box_min"], "box_max": ship["box_max"], "xform": xform,
+				"destructibles": ship.get("destructibles", PackedInt32Array()),
+				"doors": ship.get("doors", PackedInt32Array())}
+		var prefix := str(path_of.call(str(ship["source"])))
+		if not cuts.has(prefix):
+			cuts[prefix] = []
+		(cuts[prefix] as Array).append(cut)
+		var box_min: Vector3 = ship["box_min"]
+		_ships.append({"box": AABB(box_min, (ship["box_max"] as Vector3) - box_min), "inverse": xform.affine_inverse(),
+				"materials": [], "k": -1.0})
+		_pending.append({"holder": holder, "prefix": prefix, "cut": cut, "ship": _ships.size() - 1})
+	var loaded := {}
+	_loaded = loaded
+	_task = WorkerThreadPool.add_task(func() -> void: _load(loaded, cuts), false, "capital ships")
+	return _ships.size()
+
+
+static func _load(into: Dictionary, cuts: Dictionary) -> void:
+	for prefix: String in cuts:
+		into[prefix] = Bf2Map.load_objects(prefix, cuts[prefix])
+
+
+# Each frame while build_async's ships aren't all drawn: the next one, once
+# the models are in.
+func _draw_pending() -> void:
+	_free_stale(false)
+	if _task < 0 or not WorkerThreadPool.is_task_completed(_task):
+		return
+	if _pending.is_empty():
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		_free_loaded(_loaded)
+		_loaded = {}
+		return
+	var next: Dictionary = _pending.pop_front()
+	var holder: Node3D = next["holder"]
+	if is_instance_valid(holder):
+		Bf2Map.add_objects(holder, str(next["prefix"]), next["cut"], _loaded.get(next["prefix"], {}))
+		var ship: Dictionary = _ships[int(next["ship"])]
+		ship["materials"] = _hazed_materials(holder)
+		ship["k"] = -1.0
+
+
+static func _free_loaded(loaded: Dictionary) -> void:
+	for entry: Dictionary in loaded.values():
+		Bf2Map.free_models(entry)
+	loaded.clear()
+
+
+# The loads of cleared builds, freed once their tasks are done (all: waiting
+# for them).
+func _free_stale(all: bool) -> void:
+	for stale: Array in _stale.duplicate():
+		if all or WorkerThreadPool.is_task_completed(int(stale[0])):
+			WorkerThreadPool.wait_for_task_completion(int(stale[0]))
+			_free_loaded(stale[1])
+			_stale.erase(stale)
+
+
 func clear() -> void:
+	if _task >= 0:
+		_stale.append([_task, _loaded])
+	_task = -1
+	_loaded = {}
+	_pending.clear()
+	_free_stale(false)
 	if _root != null and is_instance_valid(_root):
 		_root.queue_free()
 	_root = null
 	_ships.clear()
+
+
+# (Inline: no methods of its own can be called as it goes.)
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		if _task >= 0:
+			_stale.append([_task, _loaded])
+		for stale: Array in _stale:
+			WorkerThreadPool.wait_for_task_completion(int(stale[0]))
+			for entry: Dictionary in (stale[1] as Dictionary).values():
+				Bf2Map.free_models(entry)
+		_stale.clear()
 
 
 # Whether `point` (game space) is aboard a ship: inside its box, moved.
@@ -67,6 +173,8 @@ func aboard(point: Vector3) -> bool:
 # Each frame: the haze on each ship for the camera at `camera`, under
 # `environment`'s fog.
 func update(camera: Vector3, environment: Environment) -> void:
+	if _task >= 0 or not _stale.is_empty():
+		_draw_pending()
 	if _ships.is_empty():
 		return
 	var fogged := environment != null and environment.fog_enabled

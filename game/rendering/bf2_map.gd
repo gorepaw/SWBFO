@@ -119,13 +119,16 @@ static func _cuts_texture(prefix: String) -> ImageTexture:
 # by its "destructibles" and "doors" (-1: left behind, not drawn or not
 # opening), and `xform` (where parent puts them) moving the explosions'
 # centers.
-static func add_objects(parent: Node, prefix: String, cut := {}) -> int:
+# `loaded` (load_objects): the objects file read and its models loaded ahead,
+# off the main thread; the models stay the caller's.
+static func add_objects(parent: Node, prefix: String, cut := {}, loaded := {}) -> int:
 	var path := prefix + ".objects.json"
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var parsed: Variant = loaded["objects"] if loaded.has("objects") else read_objects(prefix)
 	if not parsed is Dictionary:
 		printerr("cannot read ", path)
 		return 0
 	var dir := _dir(prefix)
+	var preloaded: Dictionary = loaded.get("models", {})
 	var models := {}  # file -> loaded scene (null if it failed)
 	var count := 0
 	var cutting := not cut.is_empty()
@@ -144,7 +147,7 @@ static func add_objects(parent: Node, prefix: String, cut := {}) -> int:
 			if object.is_empty():
 				continue
 		if not models.has(model):
-			models[model] = _load_model(dir.path_join(model))
+			models[model] = _preloaded_model(dir.path_join(model), preloaded)
 		if models[model] == null:
 			continue
 		var node := (models[model] as Node3D).duplicate() as Node3D
@@ -190,7 +193,7 @@ static func add_objects(parent: Node, prefix: String, cut := {}) -> int:
 			var wreck: Node3D = null
 			if wreck_file != "" and wreck_file != model:
 				if not models.has(wreck_file):
-					models[wreck_file] = _load_model(dir.path_join(wreck_file))
+					models[wreck_file] = _preloaded_model(dir.path_join(wreck_file), preloaded)
 				if models[wreck_file] != null:
 					wreck = (models[wreck_file] as Node3D).duplicate() as Node3D
 					wreck.transform = node.transform
@@ -204,11 +207,53 @@ static func add_objects(parent: Node, prefix: String, cut := {}) -> int:
 			node.add_to_group(DESTRUCTIBLES)
 		parent.add_child(node)
 		count += 1
-	for template: Variant in models.values():
-		if template != null:
-			(template as Node).free()
+	for file: String in models:
+		if models[file] != null and not preloaded.has(dir.path_join(file)):
+			(models[file] as Node).free()
 	print("placed ", count, " objects (", models.size(), " models) from ", path.get_file())
 	return count
+
+
+static func read_objects(prefix: String) -> Variant:
+	return JSON.parse_string(FileAccess.get_file_as_string(prefix + ".objects.json"))
+
+
+# What add_objects needs for `prefix` under each of `cuts`, read and loaded
+# ({objects, models: file -> scene}): safe off the main thread, the scenes
+# outside the tree. The caller frees the models (free_models).
+static func load_objects(prefix: String, cuts: Array) -> Dictionary:
+	var parsed: Variant = read_objects(prefix)
+	if not parsed is Dictionary:
+		return {}
+	var dir := _dir(prefix)
+	var models := {}
+	for object: Dictionary in parsed["objects"]:
+		var model: String = object.get("model", "")
+		if model == "":
+			continue
+		var at: Array = object["position"]
+		var inside := cuts.is_empty()
+		for cut: Dictionary in cuts:
+			var box := AABB(cut["box_min"], (cut["box_max"] as Vector3) - (cut["box_min"] as Vector3))
+			inside = inside or box.has_point(Vector3(at[0], at[1], at[2]))
+		if not inside:
+			continue
+		var files := [model, str((object.get("destructible", {}) as Dictionary).get("destroyed_model", ""))]
+		for file: String in files:
+			if file != "" and not models.has(dir.path_join(file)):
+				models[dir.path_join(file)] = _load_model(dir.path_join(file))
+	return {"objects": parsed, "models": models}
+
+
+static func free_models(loaded: Dictionary) -> void:
+	for template: Variant in (loaded.get("models", {}) as Dictionary).values():
+		if template != null:
+			(template as Node).free()
+	loaded.clear()
+
+
+static func _preloaded_model(path: String, preloaded: Dictionary) -> Node3D:
+	return preloaded[path] if preloaded.has(path) else _load_model(path)
 
 
 # An object of a capital ship's space map, as its cut has it here (add_objects):
