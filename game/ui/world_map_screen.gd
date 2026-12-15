@@ -9,7 +9,10 @@
 # In Battlefront II's frames and fonts.
 #
 #   map.places = [{position, name, kind: "battle" | "quest" | "shop" | "craft" | "service" | "terminal", color}]
-#   map.player_position = ...; map.player_yaw = ...; map.waypoint = {position, name}
+#   map.player_position = ...; map.player_yaw = ...; map.waypoint = {position, name}   # the tracked quest's
+#   map.own_waypoint = {position, name}   # your own: right-click the map (or a place, on it or
+#                                    # in the list) to set it, right-click it to clear it;
+#                                    # own_waypoint_changed tells the HUD
 #   map.planet = {texture, left_x, top_z, right_x, bottom_z}   # the radar's minimap
 #   map.towns = [{name, position}]   # the planet's towns, named on the map zoomed out
 #   map.cities = [{name, position, radius, rank, registered}]   # players' cities (H8g): their
@@ -22,6 +25,7 @@ extends "res://ui/bf2_screen.gd"
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 
 signal closed
+signal own_waypoint_changed(waypoint: Dictionary)  # {position, name}, or {} when cleared
 
 const ZOOMS := [300.0, 700.0, 1600.0]  # meters across, rendered from overhead; then the planet
 const RENDER_SIZE := 1024
@@ -34,6 +38,7 @@ const CRAFT := Color(0.75, 0.5, 1.0)
 const TERMINAL := Color(0.55, 0.85, 1.0)
 const BATTLE := Color(1.0, 0.45, 0.4)
 const CITY := Color(0.45, 0.85, 1.0)  # a player city's limits (H8g)
+const OWN_WAYPOINT := Color(0.55, 0.8, 1.0)  # your own waypoint (the quest's is QUEST's gold)
 const KINDS := [["battle", "Battle Terminals"], ["quest", "Quests"], ["shop", "Shops"], ["craft", "Crafting"],
 		["service", "Services"], ["terminal", "Terminals"]]
 # How far from you the list reaches (the slider by Close): its stops, in
@@ -48,6 +53,7 @@ var places: Array = []
 var player_position := Vector3.ZERO
 var player_yaw := 0.0
 var waypoint := {}
+var own_waypoint := {}
 var planet := {}
 var towns: Array = []
 var cities: Array = []
@@ -259,6 +265,15 @@ func _paint() -> void:
 			var s := 16.0 * u
 			if icon != null:
 				draw_texture_rect(icon, Rect2(at - Vector2(s, s) * 0.5, Vector2(s, s)), false, QUEST)
+	if not own_waypoint.is_empty():
+		var at := _to_map(own_waypoint["position"], view, map_rect)
+		if map_rect.has_point(at):
+			var icon: Texture2D = art.texture("hud_objective_icon")
+			var s := 18.0 * u
+			if icon != null:
+				draw_texture_rect(icon, Rect2(at - Vector2(s, s) * 0.5 + Vector2(1, 1) * u, Vector2(s, s)), false,
+						Color(0, 0, 0, 0.8))
+				draw_texture_rect(icon, Rect2(at - Vector2(s, s) * 0.5, Vector2(s, s)), false, OWN_WAYPOINT)
 	var you := _to_map(player_position, view, map_rect)
 	if map_rect.has_point(you):
 		var icon: Texture2D = art.texture("player_icon")
@@ -333,7 +348,8 @@ func _paint() -> void:
 
 	var span := float(view["extent"])
 	var scale := "%d m across" % roundi(span) if span < 1000 else "%.1f km across" % (span / 1000.0)
-	text("gamefont_tiny", ("The planet" if planet_view else scale + "    Drag: move") + "    Wheel: zoom    M / Esc: close",
+	text("gamefont_tiny", ("The planet" if planet_view else scale + "    Drag: move") +
+			"    Wheel: zoom    Right-click: waypoint    M / Esc: close",
 			Vector2(map_rect.position.x, map_rect.end.y + 4 * u), "Left", DIM)
 
 	# What the cursor is over, named beside it.
@@ -465,6 +481,44 @@ func _fit(value: String, width: float) -> String:
 	return value + "..."
 
 
+# A right-click (bug report 23): on your waypoint, it's cleared; on a place
+# (its marker, or its line in the list), the waypoint goes there, named for
+# it; elsewhere on the map, there. Whether the click was one of these.
+func _right_click_waypoint(at: Vector2) -> bool:
+	var view := _view()
+	if not own_waypoint.is_empty() and _map_rect.has_point(at) \
+			and _to_map(own_waypoint["position"], view, _map_rect).distance_to(at) <= 10 * u:
+		_set_own_waypoint({})
+		return true
+	if _hover.begins_with("place:"):
+		var i := int(_hover.trim_prefix("place:"))
+		if i >= 0 and i < places.size():
+			var place: Dictionary = places[i]
+			var p: Vector3 = place["position"]
+			_set_own_waypoint({"position": Vector3(p.x, 0.0, p.z), "name": str(place.get("name", "Waypoint"))})
+			return true
+	if not _map_rect.has_point(at):
+		return false
+	_set_own_waypoint({"position": _to_world(at, view, _map_rect), "name": "Marked on the map"})
+	return true
+
+
+# _to_map's other way: the game position (x, z; y 0, put on the ground where
+# it's shown) under a point on the map.
+func _to_world(at: Vector2, view: Dictionary, rect: Rect2) -> Vector3:
+	var center: Vector2 = view["center"]
+	var per_meter := rect.size.x / float(view["extent"])
+	var d := (at - rect.get_center()) / per_meter
+	return Vector3(center.x - d.x, 0.0, center.y - d.y)
+
+
+func _set_own_waypoint(wp: Dictionary) -> void:
+	own_waypoint = wp
+	own_waypoint_changed.emit(wp.duplicate())
+	UiSounds.play(&"click")
+	queue_redraw()
+
+
 func _on_click(id: String, at: Vector2) -> void:
 	if id == "close":
 		closed.emit()
@@ -487,6 +541,12 @@ func _gui_input(event: InputEvent) -> void:
 			_panning = false
 			_request_picture()
 			queue_redraw()
+			accept_event()
+			return
+	if event is InputEventMouseButton and event.pressed \
+			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_RIGHT:
+		var at := (event as InputEventMouseButton).position
+		if _right_click_waypoint(at):
 			accept_event()
 			return
 	if event is InputEventMouseMotion and _panning:

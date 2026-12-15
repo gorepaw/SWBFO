@@ -361,6 +361,7 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_map_screen = WorldMapScreen.new(art)
 	_map_screen.visible = false
 	_map_screen.closed.connect(close_all_screens)
+	_map_screen.own_waypoint_changed.connect(func(wp: Dictionary) -> void: _own_waypoint = wp)  # (bug report 23)
 	layer.add_child(_map_screen)
 
 	_trainer_screen = TrainerScreen.new(art)
@@ -1032,7 +1033,8 @@ func toggle_map(client: Object) -> bool:
 				"kind": "battle", "color": WorldMapScreen.BATTLE})
 	var quest := tracked_quest(client)
 	_map_screen.waypoint = {"position": quest["waypoint"], "name": str(quest.get("title", ""))} \
-			if quest.has("waypoint") else _own_waypoint.duplicate()
+			if quest.has("waypoint") else {}
+	_map_screen.own_waypoint = _own_waypoint.duplicate()
 	_map_screen.open_map()
 	UiSounds.play(&"open")
 	_report_opened(client, "map")
@@ -1899,10 +1901,13 @@ func _update_quest_hud(client: Object) -> void:
 			close_all_screens()
 	_update_objective_markers(client)
 	var quest := tracked_quest(client)
+	# Your own waypoint (set on the map, or to a vendor from the bazaar) goes
+	# before the tracked quest's until you're there or clear it (bug report 23).
+	if _show_own_waypoint(client):
+		return
 	if quest.is_empty():
 		_hub_hud.tracker = {}
 		_hub_hud.waypoint = {}
-		_show_own_waypoint(client)
 		return
 	var steps: Array = quest.get("steps", [])
 	var progress := ""
@@ -1966,23 +1971,25 @@ func _open_reward_choice(id: String) -> void:
 			return
 
 
-# Your own waypoint (set_waypoint) on the HUD while no quest is tracked:
-# its marker, and a line naming it; gone once you're within a few meters.
-func _show_own_waypoint(client: Object) -> void:
+# Your own waypoint (set_waypoint, or the map's right-click) on the HUD, before
+# any tracked quest's: its marker, and a line naming it; gone once you're
+# within a few meters. Whether it's shown.
+func _show_own_waypoint(client: Object) -> bool:
 	if _own_waypoint.is_empty():
-		return
+		return false
 	var own: Vector3 = client.get_presented()["position"]
 	var at: Vector3 = _own_waypoint["position"]
 	var meters := Vector2(at.x - own.x, at.z - own.z).length()
 	if meters < 4.0:
 		_own_waypoint = {}
-		return
+		return false
 	var distance := "%d m" % roundi(meters) if meters < 1000 else "%.1f km" % (meters / 1000.0)
 	_hub_hud.tracker = {"title": "Waypoint", "step": str(_own_waypoint["name"]), "line": "", "progress": "",
 			"distance": distance, "log_key": _key_name("quest_log"), "timer": {}}
 	var camera := _world_root.get_viewport().get_camera_3d() if _world_root != null else null
 	if camera != null:
 		_hub_hud.waypoint = _screen_marker(camera, _waypoint_marker(client, at, own), distance)
+	return true
 
 
 # "4:05", "0:09": a quest's clock.
