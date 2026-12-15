@@ -405,15 +405,18 @@ void test_wire() {
     snap.you.unflag_in = 250;
     snap.you.battle_flag_in = 120;
     snap.you.pick_in = 7.5f;
+    snap.next_city_sent = true;
+    snap.next_city = {"Mos Espa", {10.5, 20, -30}, 450, 1234};
     const auto decoded = std::get<net::Snapshot>(net::decode(net::encode(snap)));
     CHECK(decoded.city_battle && *decoded.city_battle == b);
+    CHECK(decoded.next_city_sent && decoded.next_city == snap.next_city);
     CHECK(decoded.entities.size() == 1 && decoded.entities[0].pvp_side == 3 && decoded.entities[0].gm);
     CHECK(decoded.you.pvp_side == 1 && decoded.you.pvp_kind == 2 && decoded.you.unflag_in == 250 &&
           decoded.you.battle_flag_in == 120 && near(decoded.you.pick_in, 7.5));
     net::Snapshot none;
     none.entities.push_back(net::EntityState{});
     const auto plain = std::get<net::Snapshot>(net::decode(net::encode(none)));
-    CHECK(!plain.city_battle && plain.entities[0].pvp_side == -1 && plain.you.pick_in < 0);
+    CHECK(!plain.city_battle && plain.entities[0].pvp_side == -1 && plain.you.pick_in < 0 && !plain.next_city_sent);
 }
 
 void test_server() {
@@ -807,6 +810,74 @@ void test_hub_schedule() {
     CHECK(server.on_city_battle_request("").starts_with("A battle for Alpha is being set up"));
     wait_for_battle();
     CHECK(server.city_battle() != nullptr);
+}
+
+// Bug report 24: the next slot's town picked ahead and sent for the map;
+// the slot's battle is for it, and the one after for another.
+void test_hub_next_battle() {
+    Heightfield ground{1201, 1.0, -600, -600, std::vector<float>(1201 * 1201, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    int64_t wall = 1800 * 1000 + 100;
+    net::LoopbackHub links;
+    TestNetwork network(links);
+    net::LoopbackLink hub_link{links, {1, 1}};
+    ServerConfig server_config;
+    server_config.spawn = {0, 0, 0};
+    server_config.wall_clock = [&] { return wall; };
+    GameServer server(hub_link, world, server_config, &store);
+    Battlefield field;
+    field.name = "Test Field";
+    field.teams[0] = {"Rebellion", {Loadout{}}};
+    field.teams[1] = {"Empire", {Loadout{}}};
+    field.posts = {post_at(0, 0)};
+    HubConfig config;
+    config.name = "Alpha";
+    config.recruiters = {{"Terminal", {0, 0, 20}, 4}};
+    config.sides = {"Rebellion", "Empire"};
+    config.battlefields = {{"test_field", field, {0, 1}}};
+    HubTown alpha;
+    alpha.id = "alpha";
+    alpha.name = "Alpha";
+    alpha.radius = 60;
+    alpha.center = {-150, 0, -150};
+    HubTown beta = alpha;
+    beta.id = "beta";
+    beta.name = "Beta";
+    beta.center = {150, 0, 150};
+    config.towns = {alpha, beta};
+    config.city_battle_interval = 1800;
+    Hub hub(server, 1, world, config, network);
+    double now = 0;
+    std::optional<GameClient> player;
+    net::LoopbackLink player_link{links, {10, 1}};
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            hub.update(now);
+            if (player) player->update(now);
+        }
+    };
+    player.emplace(player_link, world, ClientConfig{.server = {1, 1}, .name = "Pat"});
+    run(6.0);  // (sent every 5 s)
+    CHECK(player->status() == GameClient::Status::connected);
+    const auto first = player->next_city_battle();
+    CHECK(first && (first->town == "Alpha" || first->town == "Beta"));
+    if (!first) return;
+    const bool is_alpha = first->town == "Alpha";
+    CHECK(near(first->center.x, is_alpha ? -150 : 150) && first->area_radius >= 200);
+    CHECK(first->starts_in >= 1690 && first->starts_in <= 1700);  // (to the next half hour)
+    // The half hour: its battle is there, and the next is elsewhere, in a half hour.
+    wall += 1700;
+    for (int i = 0; i < 600 && server.city_battle() == nullptr; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        run(0.1);
+    }
+    CHECK(server.city_battle() && server.city_battle()->setup().town_name == first->town);
+    run(0.5);
+    const auto second = player->next_city_battle();
+    CHECK(second && second->town == (is_alpha ? "Beta" : "Alpha"));
+    CHECK(second && second->starts_in >= 1790 && second->starts_in <= 1800);
 }
 
 // C4, the bots: eight a side join once a battle's live with a player near,
@@ -1235,6 +1306,7 @@ int main() {
     test_city_ships();
     test_city_ship_server();
     test_hub_schedule();
+    test_hub_next_battle();
     test_hub_bots();
     test_hub_city_ships();
     try {

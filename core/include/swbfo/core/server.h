@@ -867,6 +867,9 @@ public:
     std::span<const CityShip> city_ships() const { return city_ships_; }
     // Over and its result shown (CityBattle::finished): the hub takes it down.
     void end_city_battle();
+    // The next one (bug report 24), as the hub has picked it: its town
+    // (empty: none), area and wall time (unix seconds), sent to everyone.
+    void set_next_city_battle(const std::string& town, Vec3 center, double area_radius, int64_t starts_at);
     // Whether services at `at` are closed (inside a city battle's area, from
     // its announcement to its end).
     bool war_zone(Vec3 at) const { return city_battle_ && city_battle_->setup().in_area(at); }
@@ -1540,6 +1543,7 @@ private:
     int derive_class(int base, const ShipMods& mods);
     void release_ship_classes();
     void put_ship_classes(net::Snapshot& snapshot);
+    void put_next_city_battle(net::Snapshot& snapshot);
     double shield_vehicle(Vehicle& vehicle, double amount);
     // Monitoring (docs/SHIPS.md): each side's pilots once a second, and an
     // enemy ship system destroyed by `attacker` (its side's, by how).
@@ -2283,6 +2287,9 @@ private:
     std::optional<CityBattle> city_battle_;  // docs/CITY_BATTLES.md
     std::vector<CityShip> city_ships_;       // its capital ships (Part 6; their collision in the world)
     size_t starport_pads_ = 0;               // world_hangar_'s first, the starports'; then the ships' hangars'
+    NextCityBattle next_city_;               // bug report 24 (its starts_in set as it's sent)
+    int64_t next_city_at_ = 0;               // its wall time
+    double next_city_changed_at_ = -1e9;     // perk_clock(); never set: not sent
     // Anyone aboard a city ship as it goes, set down on the ground under it.
     void land_city_ship_riders();
     std::map<std::string, int> city_bots_;   // a city battle's bots' names -> sides (C4)

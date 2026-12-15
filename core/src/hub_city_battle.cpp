@@ -1,7 +1,7 @@
 // A hub's city battles (docs/CITY_BATTLES.md): every CityBattleInterval
 // seconds of the wall clock (at :00 and :30), a planet with players on it
 // and no battle going starts one in one of its towns, at random (not the
-// last one again). Its posts (its file's, BattlePost, or plan_city_posts')
+// last one again; picked as the slot before passes, for the map). Its posts (its file's, BattlePost, or plan_city_posts')
 // are worked out on a thread of their own: finding which of them a walled
 // yard shuts off takes routes, seconds of them, which in the hub's loop
 // would hold up every planet's ticks. Once they're ready the battle starts
@@ -72,13 +72,35 @@ void Hub::update_city_battle() {
     if (config_.city_battle_interval <= 0 || config_.towns.empty()) return;
     const int64_t slot = server_.wall_time() / int64_t(config_.city_battle_interval);
     if (city_slot_ < 0 || slot == city_slot_) {
-        city_slot_ = slot;  // (none at start-up: the next half hour's is the first)
+        if (city_slot_ < 0) {
+            city_slot_ = slot;  // (none at start-up: the next half hour's is the first)
+            plan_next_city_battle();
+        }
         return;
     }
     city_slot_ = slot;
     // Nothing runs where no one is, and a battle still going holds the next.
-    if (city_run_ || city_planning_ || server_.player_count() == 0) return;
-    start_city_battle({});
+    if (!city_run_ && !city_planning_ && server_.player_count() > 0) start_city_battle({});
+    plan_next_city_battle();
+}
+
+// The next slot's town, unless one's picked that isn't the one being fought
+// for (or set up, or last fought for): at random, not that one; told to the
+// server for the map, with the slot's wall time.
+void Hub::plan_next_city_battle() {
+    if (config_.city_battle_interval <= 0 || config_.towns.empty() || city_slot_ < 0) return;
+    const size_t busy = city_planning_ ? city_planning_->town : city_run_ ? city_run_->town : last_city_town_;
+    if (next_city_town_ >= config_.towns.size() || (next_city_town_ == busy && config_.towns.size() > 1)) {
+        std::vector<size_t> choices;
+        for (size_t i = 0; i < config_.towns.size(); ++i) {
+            if (i != busy || config_.towns.size() == 1) choices.push_back(i);
+        }
+        next_city_town_ = choices[std::uniform_int_distribution<size_t>(0, choices.size() - 1)(random_)];
+    }
+    const HubTown& town = config_.towns[next_city_town_];
+    const Vec3 center{town.center.x, world_.terrain().height_at(town.center.x, town.center.z), town.center.z};
+    server_.set_next_city_battle(town.name, center, area_radius_for(town),
+                                 (city_slot_ + 1) * int64_t(config_.city_battle_interval));
 }
 
 std::string Hub::start_city_battle(const std::string& wanted) {
@@ -98,6 +120,9 @@ std::string Hub::start_city_battle(const std::string& wanted) {
         });
         if (it == config_.towns.end()) return std::format("No town here is called {}.", wanted);
         index = size_t(it - config_.towns.begin());
+    } else if (next_city_town_ < config_.towns.size()) {
+        index = next_city_town_;  // (the one on the map)
+        next_city_town_ = SIZE_MAX;
     } else {
         std::vector<size_t> choices;
         for (size_t i = 0; i < config_.towns.size(); ++i) {
@@ -207,6 +232,7 @@ void Hub::begin_city_battle() {
     }
     city_run_ = CityRun{index, {}, -1e9, std::move(grid)};
     last_city_town_ = index;
+    plan_next_city_battle();  // (an admin's, in the next slot's town: another for that)
     hide_city_people();
     say(std::format("city battle: {} with {} posts, {} capital ships, {} people gone", town.name, posts, ship_count,
                     city_run_->hidden.size()));

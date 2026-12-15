@@ -2717,6 +2717,20 @@ godot::Dictionary SwbfoClient::get_city_battle() const {
     return out;
 }
 
+// The next city battle on this planet (bug report 24), empty if none's
+// coming: its town, center, area_radius and starts_in (seconds to its slot;
+// a battle still on holds it).
+godot::Dictionary SwbfoClient::get_next_city_battle() const {
+    godot::Dictionary out;
+    const auto next = client() ? client()->next_city_battle() : std::nullopt;
+    if (!next) return out;
+    out["town"] = godot::String::utf8(next->town.c_str());
+    out["center"] = to_godot(next->center);
+    out["area_radius"] = double(next->area_radius);
+    out["starts_in"] = double(next->starts_in);
+    return out;
+}
+
 godot::Dictionary SwbfoClient::get_match() const {
     godot::Dictionary out;
     if (!client() || !client()->match()) {
@@ -3577,6 +3591,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("is_allied", "a", "b"), &SwbfoClient::is_allied);
     ClassDB::bind_method(D_METHOD("get_match"), &SwbfoClient::get_match);
     ClassDB::bind_method(D_METHOD("get_city_battle"), &SwbfoClient::get_city_battle);
+    ClassDB::bind_method(D_METHOD("get_next_city_battle"), &SwbfoClient::get_next_city_battle);
     ClassDB::bind_method(D_METHOD("request_spawn", "loadout", "post"), &SwbfoClient::request_spawn);
     ClassDB::bind_method(D_METHOD("set_input", "controls"), &SwbfoClient::set_input);
     ClassDB::bind_method(D_METHOD("get_bolts"), &SwbfoClient::get_bolts);

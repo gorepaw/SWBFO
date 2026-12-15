@@ -94,6 +94,16 @@ struct CityBattleState {
     friend bool operator==(const CityBattleState&, const CityBattleState&) = default;
 };
 
+// The planet's next city battle (bug report 24): the town picked for the
+// coming :00 or :30 and how long until then, for the map.
+struct NextCityBattle {
+    std::string town;  // its name; empty: none coming
+    Vec3 center;
+    float area_radius = 0;
+    uint32_t starts_in = 0;  // s from the snapshot it came in to the slot (a battle on there holds it)
+    friend bool operator==(const NextCityBattle&, const NextCityBattle&) = default;
+};
+
 struct CityBattleEvent {
     enum Kind : uint8_t { went_live, captured, neutralized, side_out, ended };
     Kind kind = went_live;

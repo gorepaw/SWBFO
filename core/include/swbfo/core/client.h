@@ -187,6 +187,9 @@ public:
     // Its capital ships (Part 6), lifted as the server lifts them: solid in
     // our world while it's on, their hangars' pads in hangar_plan().
     std::span<const CityShip> city_ships() const { return city_ships_; }
+    // The next one on this planet (bug report 24), its starts_in counted
+    // down to now; none if none's coming.
+    std::optional<NextCityBattle> next_city_battle() const;
 
     // A hub's war terminals and the sides its battles are between.
     const std::vector<net::Recruiter>& recruiters() const { return recruiters_; }
@@ -447,6 +450,8 @@ private:
     std::vector<CityShip> city_ships_;                     // (their collision in world_, not kept here)
     std::map<std::string, Battlefield> city_ship_fields_;  // space battlefields, loaded once
     void set_city_ships(const std::vector<CityShipPlacement>& placed);
+    std::optional<NextCityBattle> next_city_;            // as last sent
+    std::chrono::steady_clock::time_point next_city_at_;  // when
     std::optional<net::SpawnRequest> spawn_request_;
     double last_spawn_request_ = -1e9;
     // Hubs

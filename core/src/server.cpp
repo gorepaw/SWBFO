@@ -2290,6 +2290,7 @@ void GameServer::step() {
         base_snapshot.match = conquest_->state();
     }
     put_ship_classes(base_snapshot);  // docs/SHIPS.md
+    put_next_city_battle(base_snapshot);  // bug report 24
     if (city_battle_) {
         base_snapshot.city_battle = city_battle_->state();  // docs/CITY_BATTLES.md
     }

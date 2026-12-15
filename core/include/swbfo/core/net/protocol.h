@@ -657,6 +657,10 @@ struct Snapshot {
     };
     bool ship_classes_sent = false;
     std::vector<ShipClass> ship_classes;
+    // The open world's next city battle (bug report 24), when
+    // `next_city_sent`: for a second after it changes and every 5 s.
+    bool next_city_sent = false;
+    NextCityBattle next_city;
 };
 
 // Either direction: leaving.

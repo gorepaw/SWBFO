@@ -1030,7 +1030,14 @@ func toggle_map(client: Object) -> bool:
 	_map_screen.own_side = int(client.get_player_status().get("pvp_side", -1))
 	if not city.is_empty():
 		_map_screen.places.append({"position": city["center"], "name": WorldMapScreen.battle_label(city),
-				"kind": "battle", "color": WorldMapScreen.BATTLE})
+				"kind": "battle", "color": WorldMapScreen.BATTLE, "always": true})
+	# None on: where and when the next one is (bug report 24).
+	var next: Dictionary = client.get_next_city_battle() \
+			if city.is_empty() and client.has_method("get_next_city_battle") else {}
+	_map_screen.next_city_battle = next
+	if not next.is_empty():
+		_map_screen.places.append({"position": next["center"], "name": WorldMapScreen.next_battle_label(next),
+				"kind": "battle", "color": WorldMapScreen.BATTLE, "always": true})
 	var quest := tracked_quest(client)
 	_map_screen.waypoint = {"position": quest["waypoint"], "name": str(quest.get("title", ""))} \
 			if quest.has("waypoint") else {}

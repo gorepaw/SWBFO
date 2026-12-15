@@ -501,6 +501,10 @@ private:
     std::optional<CityPlanning> city_planning_;
     int64_t city_slot_ = -1;
     size_t last_city_town_ = SIZE_MAX;
+    // The next slot's town (bug report 24), picked as the last slot passes
+    // and shown on the map; SIZE_MAX: none yet.
+    size_t next_city_town_ = SIZE_MAX;
+    void plan_next_city_battle();
     void update_city_battle();
     // Sets one up in the town named (its name or id, any case; empty: at
     // random), starting once its posts are worked out; what happened, for an admin.

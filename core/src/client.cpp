@@ -53,6 +53,14 @@ GameClient::~GameClient() {
     if (!city_ships_.empty() && !config_.city_ships) world_.set_battle_collision({});  // (the next client lifts them anew)
 }
 
+std::optional<NextCityBattle> GameClient::next_city_battle() const {
+    if (!next_city_) return std::nullopt;
+    NextCityBattle next = *next_city_;
+    const double since = std::chrono::duration<double>(std::chrono::steady_clock::now() - next_city_at_).count();
+    next.starts_in = uint32_t(std::max(0.0, double(next.starts_in) - since));
+    return next;
+}
+
 void GameClient::set_city_ships(const std::vector<CityShipPlacement>& placed) {
     const bool had = !city_ships_.empty();
     city_ship_placements_ = placed;
@@ -702,6 +710,7 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
             }
             starport_pads_ = world_hangar_.pads.size();
             city_ship_placements_.clear();  // (lifted anew from the next snapshot: their pads go after these)
+            next_city_.reset();  // (another planet's, maybe)
             if (!config_.battlefield) {
                 match_classes_.clear();
                 ship_classes_.clear();
@@ -1011,6 +1020,10 @@ void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
     field_ = snapshot->field;
     match_ = snapshot->match;
     city_battle_ = snapshot->city_battle;
+    if (snapshot->next_city_sent) {
+        next_city_ = snapshot->next_city.town.empty() ? std::nullopt : std::optional(snapshot->next_city);
+        next_city_at_ = std::chrono::steady_clock::now();
+    }
     if (static const std::vector<CityShipPlacement> none; (city_battle_ ? city_battle_->ships : none) != city_ship_placements_) {
         set_city_ships(city_battle_ ? city_battle_->ships : none);
     }

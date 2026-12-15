@@ -1533,6 +1533,13 @@ struct Encoder {
                 for (const uint16_t v : m.ship_classes[i].mods) out.put(v);
             }
         }
+        out.put(uint8_t(m.next_city_sent));
+        if (m.next_city_sent) {
+            out.put_string(m.next_city.town);
+            put_vec3(out, m.next_city.center);
+            out.put(m.next_city.area_radius);
+            out.put(m.next_city.starts_in);
+        }
     }
     void operator()(const Goodbye&) { out.put(uint8_t(Type::goodbye)); }
     void operator()(const SpawnRequest& m) {
@@ -2934,6 +2941,13 @@ Message decode(std::span<const uint8_t> packet) {
                 for (uint16_t& v : c.mods) v = in.get<uint16_t>();
                 m.ship_classes.push_back(c);
             }
+        }
+        m.next_city_sent = in.get<uint8_t>() != 0;
+        if (m.next_city_sent) {
+            m.next_city.town = in.get_string();
+            m.next_city.center = get_vec3(in);
+            m.next_city.area_radius = in.get<float>();
+            m.next_city.starts_in = in.get<uint32_t>();
         }
         message = std::move(m);
         break;

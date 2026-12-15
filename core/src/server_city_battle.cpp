@@ -28,6 +28,10 @@ constexpr int64_t reward_won = 400;
 // How far past the area's edge someone sent out of it stands (m).
 constexpr double edge_margin = 15;
 constexpr double wreck_time = 3;  // as server_vehicles.cpp's: a vehicle this long gone is taken away
+// The next battle (bug report 24): sent every snapshot this long after it
+// changes, and every this many s after that.
+constexpr double next_city_burst = 1;
+constexpr double next_city_interval = 5;
 
 bool is_player(const auto& client) { return !client.bot && !client.bot_ticketed && client.character != 0; }
 
@@ -226,6 +230,27 @@ void GameServer::end_city_battle() {
     world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
     city_battle_.reset();
     city_bots_.clear();
+}
+
+void GameServer::set_next_city_battle(const std::string& town, Vec3 center, double area_radius, int64_t starts_at) {
+    NextCityBattle next;
+    next.town = town;
+    next.center = center;
+    next.area_radius = float(area_radius);
+    if (next == next_city_ && starts_at == next_city_at_ && next_city_changed_at_ > -1e8) return;
+    next_city_ = std::move(next);
+    next_city_at_ = starts_at;
+    next_city_changed_at_ = perk_clock();
+}
+
+void GameServer::put_next_city_battle(net::Snapshot& snapshot) {
+    if (config_.battlefield || next_city_changed_at_ < -1e8) return;
+    const double since = perk_clock() - next_city_changed_at_;
+    const double period_ticks = std::max(1.0, next_city_interval * std::max(1.0, config_.tick_rate));
+    if (since > next_city_burst && tick_ % uint32_t(period_ticks) != 0) return;
+    snapshot.next_city_sent = true;
+    snapshot.next_city = next_city_;
+    snapshot.next_city.starts_in = uint32_t(std::clamp<int64_t>(next_city_at_ - wall_now(), 0, 86400));
 }
 
 void GameServer::land_city_ship_riders() {

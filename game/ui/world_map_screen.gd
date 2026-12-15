@@ -9,6 +9,7 @@
 # In Battlefront II's frames and fonts.
 #
 #   map.places = [{position, name, kind: "battle" | "quest" | "shop" | "craft" | "service" | "terminal", color}]
+#                                    # (always: true: listed first, however far: the city battles)
 #   map.player_position = ...; map.player_yaw = ...; map.waypoint = {position, name}   # the tracked quest's
 #   map.own_waypoint = {position, name}   # your own: right-click the map (or a place, on it or
 #                                    # in the list) to set it, right-click it to clear it;
@@ -19,6 +20,8 @@
 #                                    # limits ringed; a registered one's named
 #   map.city_battle = client.get_city_battle()   # the open world's battle (docs/CITY_BATTLES.md):
 #                                    # its area ringed and named, its posts in their owners' colors
+#   map.next_city_battle = client.get_next_city_battle()   # none on: the next one's town
+#                                    # ringed faintly, named with its local start time (bug report 24)
 #   map.open_map()
 extends "res://ui/bf2_screen.gd"
 
@@ -58,6 +61,7 @@ var planet := {}
 var towns: Array = []
 var cities: Array = []
 var city_battle := {}
+var next_city_battle := {}
 var own_side := -1  # the side the player is flagged for (its posts' colors: CityBattleHud.side_color)
 
 var _zoom := 0
@@ -241,6 +245,15 @@ func _paint() -> void:
 			var label_at := at - Vector2(0, maxf(r, 7.0 * u) - 6.0 * u)
 			if map_rect.grow(-12 * u).has_point(label_at):
 				_town_label(label_at, battle_label(city_battle), false)
+	elif not next_city_battle.is_empty():
+		# None on: where and when the next is, its area ringed faintly.
+		var at := _to_map(next_city_battle["center"], view, map_rect)
+		var r := float(next_city_battle.get("area_radius", 0.0)) * per_meter
+		if map_rect.grow(r).has_point(at):
+			_clipped_ring(at, maxf(r, 7.0 * u), Color(BATTLE, 0.55), map_rect)
+			var label_at := at - Vector2(0, maxf(r, 7.0 * u) - 6.0 * u)
+			if map_rect.grow(-12 * u).has_point(label_at):
+				_town_label(label_at, next_battle_label(next_city_battle), false)
 
 	# The towns' names, zoomed out (the planet, or 1.6 km across), under the markers.
 	if planet_view or _zoom >= ZOOMS.size() - 1:
@@ -293,11 +306,15 @@ func _paint() -> void:
 	for kind: Array in KINDS:
 		var mine: Array = []
 		for i in places.size():
-			if str(places[i].get("kind", "")) == kind[0] and _distance(places[i]) <= LIST_RANGES[list_range]:
+			if str(places[i].get("kind", "")) == kind[0] \
+					and (_distance(places[i]) <= LIST_RANGES[list_range] or bool(places[i].get("always", false))):
 				mine.append(i)
 		if mine.is_empty():
 			continue
 		mine.sort_custom(func(a: int, b: int) -> bool:
+			var first_a := bool(places[a].get("always", false))
+			if first_a != bool(places[b].get("always", false)):
+				return first_a
 			return _distance(places[a]) < _distance(places[b]))
 		if not lines.is_empty():
 			lines.append("")  # a gap between kinds
@@ -369,6 +386,16 @@ static func battle_label(battle: Dictionary) -> String:
 	var phase := str(battle.get("phase", ""))
 	var when := " (soon)" if phase == "forming" else (" (over)" if phase == "ended" else "")
 	return "Battle for %s%s" % [str(battle.get("town", "")), when]
+
+
+# The next battle's name on the map and in its list: the town and when it
+# starts, on this computer's clock.
+static func next_battle_label(next: Dictionary) -> String:
+	# (To the nearest minute, as the slots are: seconds lost on the way don't make 21:00 20:59.)
+	var at := roundi((Time.get_unix_time_from_system() + float(next.get("starts_in", 0))) / 60.0) * 60
+	at += int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+	var when := Time.get_datetime_dict_from_unix_time(at)
+	return "Next battle: %s, %d:%02d" % [str(next.get("town", "")), int(when["hour"]), int(when["minute"])]
 
 
 # A ring round `at`, drawn only where it's inside `clip` (its points outside skipped).

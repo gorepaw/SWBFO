@@ -155,6 +155,7 @@ public:
     // empty outside a match.
     godot::Dictionary get_match() const;
     godot::Dictionary get_city_battle() const;  // docs/CITY_BATTLES.md
+    godot::Dictionary get_next_city_battle() const;  // bug report 24
     // Asks to spawn with one of our team's loadouts at a command post (indexes into
     // get_battlefield()), until the character spawns.
     void request_spawn(int64_t loadout, int64_t post);

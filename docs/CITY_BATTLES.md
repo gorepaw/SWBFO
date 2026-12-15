@@ -54,6 +54,7 @@ A character has a **side** (none, or one of the four) and a **kind** of flag:
 
 - On the wall clock (UTC), at every :00 and :30, each planet with at least one player on it and no battle going starts one. **proposal:** a battle starts with a 60 s warning to the planet ("Battle for Theed in 60 s"). Its posts appear and its people leave when it goes live.
 - **The town:** any of the planet's hub towns at random, not the last one again where the planet has more than one.
+- **The next one on the map** (bug report 24): the next slot's town is picked as the slot before passes (not the one being fought for), and every client on the planet is told it and how long until the slot (a snapshot field sent every 5 s). While no battle is on, the map rings its area faintly and names it with its start time on the player's clock ("Next battle: Coronet, 14:30"), and lists it with the battle terminals. A battle still going at the slot holds it, as before.
 - **Abandoned:** with no player in the battle area for 10 minutes, the fighting dies down: the battle ends with no winner. Without this, a battle nobody visits would never end, and no other could start on its planet. **proposal**
 
 ### The area
