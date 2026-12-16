@@ -204,6 +204,11 @@ inline constexpr double city_staging_post_reach = 150;
 inline constexpr double city_staging_post_clear = 30;
 // Meters past a city battle's area a bot's flyer may go (Part 5, proposal).
 inline constexpr double city_flight_margin = 800;
+// Its reach (bug reports 29 and 33): a fighter stays in the battle, at any
+// height, out to city_flight_margin past its area or this far past its
+// farthest capital ship's hull, whichever is farther (GameServer::city_battle_reach).
+// Joining one still takes walking into the area (or aboard a ship).
+inline constexpr double city_reach_past_ships = 500;
 // Bot pilots (Part 5, proposals, Orbital Assault's share): a quarter of a
 // side's bots fly while fewer than a quarter of its fighters are up, from a
 // starport pad this far past the battle's area at most.

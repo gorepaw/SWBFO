@@ -14,7 +14,7 @@ The user's choices (2026-12-13):
 2. **The town's people and terminals disappear** for the battle and come back after.
 3. **Eight command posts,** in and around the town.
 4. **Four sides,** each against the other three: Rebellion, Empire, Republic, Separatists. **150 reinforcements each.**
-5. **Everyone in the battle area fights.** A player in it, or walking into it, picks a side within 10 seconds. With no pick, they join the side with the fewest players.
+5. **Everyone in the battle area fights.** A player in it, or walking into it, picks a side within 10 seconds. With no pick, they join the side they have the most reputation with (all alike: the one with the fewest players; bug report 29).
 6. **The pick is a PvP flag.** Flagged players wear their side's hologram over their heads, as soldiers do in queued battles, and players flagged for different sides can hurt each other anywhere.
 7. **A faction quartermaster flags you for its faction any time,** battle or not.
 8. **Flags after a battle:** a flag the battle gave you ends 5 minutes after the battle (you're back to what you had). A quartermaster's flag stays until you unflag at a quartermaster, which takes effect after 5 minutes, so nobody unflags mid-fight.
@@ -77,12 +77,13 @@ A character has a **side** (none, or one of the four) and a **kind** of flag:
 
 - **150 reinforcements each.** Each death of a side's fighter in the area, player or bot, costs one.
 - **Bleed:** each second, every side loses 1/30 of a reinforcement for each post it holds fewer than the side holding the most. **proposal**
-- **Out:** a side with no reinforcements left is out. Its fighters can't respawn in the battle, and its players are sent to the area's edge. Walking back in, they pick one of the sides still fighting.
+- **Out:** a side with no reinforcements left is out. Its fighters can't respawn in the battle, and its players are sent to the area's edge. Flagged for it still, they sit the rest of the battle out: walking back in, they're asked for no side and put on none (bug report 33: a Rebel back from the sky was put on the Empire's).
+- **Its reach:** a fighter stays in the battle, at any height, out to 800 m past the area (`city_flight_margin`) or 500 m past the farthest capital ship's hull (`city_reach_past_ships`), whichever is farther (`GameServer::city_battle_reach`): a pilot shot down past the area came back at their cloning bay (bug report 29), and one up by the ships left the battle (33). Their bots play while a player is within it too. Joining still takes walking into the area, or being aboard a ship.
 - **Won:** when one side is left.
 
 ### Fighters
 
-- **Joining:** a player in the area with no flag gets the pick: four sides, 10 seconds, then the side with the fewest players. A player flagged already joins their side without being asked.
+- **Joining:** a player in the area with no flag gets the pick: four sides, 10 seconds, then the side they have the most reputation with, or with all alike the side with the fewest players (then the fewest fighters). A player flagged already joins their side without being asked.
 - **Respawning:** dead in the area, a fighter picks a post their side holds, or their side's **staging point** (one per side, at the town's four compass points, turned with the posts: outside a small town, between a big one's two rings of posts **proposal**), so a side with no posts still respawns while it has reinforcements. A staging point is open ground inside the battle's area, with a route walking in from it to its nearest post or the hub. It is wanted at 1.35 times the town's radius but no more than 80 m past it (`city_staging_past_town`), and from there nearer in along its way, 10 m at a time, until it's within 150 m of a post (`city_staging_post_reach`), and never within 30 m of one (`city_staging_post_clear`: the Trade Outpost's, a mountain at its back, fell back to the first open ground, its square's post, and a side with no posts came back on it). A big town's inner posts stand at 40% of its radius, so Mos Eisley's points were 945 m from its middle and 350 to 570 m from the nearest post, and a side with no posts walked back from the desert; now they're 420 to 465 m out, 140 to 170 m from a post. A small town's barely move (a 200 m town's, 270 m out to 230 m). Then, none there walking in, it's pulled in a step at a time (1.15, 0.95, 0.75, 0.55, 0.35) until one walks in, with up to 8 spots 20 m apart tried a step. In the first live Bela Vistal battle the Separatists' point sat in a dell with no way out. Once their posts were lost they came back there, never died again, and were never counted. Points were also found past the area's edge (567 m out where the area ends at 555 m), and fighters there count for no side. Bela Vistal now reaches all 16 points in the audit's four turns.
 - **No death penalty** in a battle: no credits lost. **proposal**
 - **Leaving** the area: no longer a fighter, still flagged (Part 1).

@@ -46,10 +46,28 @@ size_t GameServer::player_count() const {
 size_t GameServer::players_near_city_battle(double margin) const {
     if (!city_battle_) return 0;
     const CityBattleSetup& s = city_battle_->setup();
+    // (A player up by the capital ships too: the bots left one there, bug report 33.)
+    const double near = std::max(s.area_radius + margin, city_battle_reach());
     return size_t(std::count_if(clients_.begin(), clients_.end(), [&](const Client& c) {
         return is_player(c) && !c.transfer &&
-               std::hypot(c.state.position.x - s.center.x, c.state.position.z - s.center.z) <= s.area_radius + margin;
+               std::hypot(c.state.position.x - s.center.x, c.state.position.z - s.center.z) <= near;
     }));
+}
+
+double GameServer::city_battle_reach() const {
+    if (!city_battle_) return 0;
+    const CityBattleSetup& s = city_battle_->setup();
+    double reach = s.area_radius + city_flight_margin;
+    for (const CityShip& ship : city_ships_) {
+        const CapitalShip& g = ship.ship;
+        for (const double x : {g.box_min.x, g.box_max.x}) {
+            for (const double z : {g.box_min.z, g.box_max.z}) {
+                const Vec3 corner = g.place({x, g.box_min.y, z});
+                reach = std::max(reach, std::hypot(corner.x - s.center.x, corner.z - s.center.z) + city_reach_past_ships);
+            }
+        }
+    }
+    return reach;
 }
 
 void GameServer::city_bot_joined(Client& joined, Vec3& spawn) {
@@ -587,6 +605,7 @@ void GameServer::update_city_battle(double dt) {
     std::vector<CityBattle::Unit> units;
     std::array<uint16_t, city_battle_sides> fighters{};
     std::array<int, city_battle_sides> players{};
+    const double reach = city_battle_reach();
     for (const Client& c : clients_) {
         if (c.battle_side >= 0 && c.battle_side < city_battle_sides) {
             ++fighters[size_t(c.battle_side)];
@@ -599,10 +618,19 @@ void GameServer::update_city_battle(double dt) {
         const bool inside = s.in_area(c.state.position) ||
                             std::any_of(city_ships_.begin(), city_ships_.end(),
                                         [&](const CityShip& ship) { return ship.ship.contains(c.state.position); });
-        if (!live || !inside) {
+        // A fighter stays in it out to its reach, at any height (city_battle_reach):
+        // a pilot shot down past the area came back at their cloning bay
+        // (bug report 29), and one up by the capital ships left it (33).
+        const bool in_reach = c.battle_side >= 0 &&
+                              std::hypot(c.state.position.x - s.center.x, c.state.position.z - s.center.z) <= reach;
+        if (!live || !(inside || in_reach)) {
             // Out of the area (or no fighting yet): no fighter, no pick.
-            if (c.battle_side >= 0 && !inside && c.life == Life::alive) leave_city_battle(c);
+            if (c.battle_side >= 0 && !inside && !in_reach && c.life == Life::alive) leave_city_battle(c);
             c.pick_deadline = -1;
+            continue;
+        }
+        if (c.battle_side >= 0 && !inside) {
+            if (c.life == Life::alive) c.fought_seconds += dt;  // (no post's unit out there)
             continue;
         }
         if (c.battle_side >= 0) {
@@ -614,10 +642,17 @@ void GameServer::update_city_battle(double dt) {
         }
         if (c.life != Life::alive) continue;
         // In the area with no side: their flag's, if that side still
-        // fights; else asked, and after pick_seconds the side with the
-        // fewest players (then fewest fighters).
+        // fights; else asked, and after pick_seconds the side they have the
+        // most reputation with (bug report 29), then the one with the
+        // fewest players, then fewest fighters.
         int side = c.pvp.flagged() && city_battle_->fighting(c.pvp.side) ? c.pvp.side : -1;
         if (side < 0 && city_bots_.contains(c.name)) continue;  // (a bot whose side is out: never another)
+        // Flagged for a side that's out: they sit the rest of it out, never
+        // on another side (bug report 33: a Rebel came back as the Empire's).
+        if (side < 0 && c.pvp.flagged()) {
+            c.pick_deadline = -1;
+            continue;
+        }
         if (side < 0) {
             if (c.pick_deadline < 0) {
                 c.pick_deadline = now_ + pick_seconds;
@@ -627,10 +662,21 @@ void GameServer::update_city_battle(double dt) {
                 continue;
             }
             if (now_ < c.pick_deadline) continue;
+            const auto standing = [&](int k) {
+                const auto it = c.reputation.find(std::string(pvp_side_key(k)));
+                return it == c.reputation.end() ? int64_t(0) : it->second;
+            };
             for (int k = 0; k < city_battle_sides; ++k) {
                 if (!city_battle_->fighting(k)) continue;
-                if (side < 0 || players[size_t(k)] < players[size_t(side)] ||
-                    (players[size_t(k)] == players[size_t(side)] && fighters[size_t(k)] < fighters[size_t(side)])) {
+                if (side < 0) {
+                    side = k;
+                    continue;
+                }
+                const int64_t a = standing(k), b = standing(side);
+                if (a != b) {
+                    if (a > b) side = k;
+                } else if (players[size_t(k)] < players[size_t(side)] ||
+                           (players[size_t(k)] == players[size_t(side)] && fighters[size_t(k)] < fighters[size_t(side)])) {
                     side = k;
                 }
             }

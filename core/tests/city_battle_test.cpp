@@ -5,9 +5,11 @@
 // spent, a side out, the last side left the winner, a battle nobody fights
 // in abandoned. Posts placed on open ground. On a server: flagged players of
 // different sides may hurt each other and no one else; in a battle's area
-// a player is asked for a side and put on the one with the fewest players,
-// a flagged one joins their own; a death costs a reinforcement and no
-// credits; a fighter respawns at their side's staging point; after the
+// a player is asked for a side and put on the one they have the most
+// reputation with (all alike: the one with the fewest players), a flagged
+// one joins their own; a death costs a reinforcement and no credits; a
+// fighter respawns at their side's staging point, a pilot shot down past
+// the area too (out to city_flight_margin, bug report 29); after the
 // battle the flag runs out and the quartermaster's comes back.
 
 #include <algorithm>
@@ -348,10 +350,84 @@ void test_city_vehicles() {
     press_use(ann);
     CHECK(server.state_of(ann.entity_id())->vehicle >= 0);
     CHECK(!server.vehicles().empty() && server.vehicles()[0].driver == ann.entity_id() && server.vehicles()[0].team == 1);
+    // Riding out past the area (bug report 29): still the Empire's fighter;
+    // killed there, back at the post it holds, not a cloning bay.
+    put(ann, {200, 0, 20});
+    run(2.0);
+    CHECK(server.state_of(ann.entity_id())->vehicle >= 0 && !setup.in_area(server.state_of(ann.entity_id())->position));
+    CHECK(server.city_battle()->state().fighters[1] == 1);
+    server.npc_melee(bob.entity_id(), ann.entity_id(), 1e6, DamageType::ballistic);
+    run(0.5);
+    CHECK(!server.alive(ann.entity_id()) && near(server.city_battle()->state().tickets[1], 149));
+    run(ServerConfig{}.respawn_delay + 0.5);
+    const MoveState* back = server.state_of(ann.entity_id());
+    CHECK(back && server.alive(ann.entity_id()) && std::hypot(back->position.x - 40, back->position.z) < 10);
     // Over: Ann's set down, the vehicle's gone.
     server.end_city_battle();
     run(0.5);
     CHECK(server.vehicles().empty() && server.state_of(ann.entity_id())->vehicle < 0);
+}
+
+// A side out of reinforcements (bug report 33): its players sit the rest of
+// the battle out, flagged for it still, and walking back in they're asked
+// for no side and put on none (a Rebel came back as the Empire's).
+void test_side_out() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    GameServer server{server_link, world, config, &store};
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (const char* name : {"Ann", "Bob"}) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        clients.push_back(std::make_unique<GameClient>(*links.back(), world, ClientConfig{.server = server_at, .name = name}));
+    }
+    GameClient& ann = *clients[0];
+    GameClient& bob = *clients[1];
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        server.set_state(who.entity_id(), s);
+    };
+    run(1.0);
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 1;
+    setup.area_radius = 120;
+    setup.posts = {post_at(40, 0), post_at(-40, 0)};
+    server.start_city_battle(setup);
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 1, 0);  // the Empire
+    bob.service(net::ServiceRequest::battle_side, "", 0, 0);  // the Rebellion
+    run(0.5);
+    CHECK(ann.player_status().pvp_side == 1 && bob.player_status().pvp_side == 0);
+    // Bob dies: the Rebellion's last reinforcement; out.
+    server.npc_melee(ann.entity_id(), bob.entity_id(), 1e6, DamageType::ballistic);
+    run(0.5);
+    CHECK(!server.city_battle()->fighting(0) && server.city_battle()->fighting(1));
+    run(ServerConfig{}.respawn_delay + 0.5);
+    CHECK(server.alive(bob.entity_id()));
+    // Back in the area: no pick, no side; flagged the Rebellion's still.
+    put(bob, {-30, 0, 30});
+    run(12.0);
+    CHECK(bob.player_status().pvp_side == 0 && bob.player_status().pick_in < 0);
+    const auto& fighters = server.city_battle()->state().fighters;
+    CHECK(fighters[0] == 0 && fighters[1] == 1 && fighters[2] == 0 && fighters[3] == 0);
+    server.end_city_battle();
 }
 
 // A city battle's pilots' ships (Part 5): a side's of the world's ship
@@ -577,8 +653,10 @@ void test_server() {
     CHECK(store.get_extra(bob.character_id(), "pvp_flag").empty());
 
     // A city battle round the spawn: Ann (the Empire's) joins her side; Bob
-    // picks the Separatists; Cy picks nothing and gets the side with the
-    // fewest players (the Rebellion, of the two with none); Dee stays out.
+    // picks the Separatists; Cy picks nothing and gets the side they have
+    // the most reputation with (the Republic, though the Rebellion has
+    // fewer fighters: none); Dee stays out.
+    server.award_battle_rewards("Cy", "republic", BattleReward{.faction_points = 50});
     CityBattleSetup setup = small_setup();
     setup.tickets = 150;
     setup.area_radius = 120;
@@ -598,9 +676,9 @@ void test_server() {
     run(0.5);
     CHECK(bob.player_status().pvp_side == 3 && bob.player_status().pick_in < 0);
     run(10.0);
-    CHECK(cy.player_status().pvp_side == 0 && cy.player_status().pvp_kind == uint8_t(PvpFlagKind::battle));
+    CHECK(cy.player_status().pvp_side == 2 && cy.player_status().pvp_kind == uint8_t(PvpFlagKind::battle));
     CHECK(server.may_hurt(cy.entity_id(), bob.entity_id()) && !server.may_hurt(cy.entity_id(), dee.entity_id()));
-    CHECK(ann.city_battle()->fighters[0] == 1 && ann.city_battle()->fighters[1] == 1 &&
+    CHECK(ann.city_battle()->fighters[2] == 1 && ann.city_battle()->fighters[1] == 1 &&
           ann.city_battle()->fighters[3] == 1);
     // Bob dies: a reinforcement, no credits; back at the Separatists' staging point.
     server.award_credits(bob.entity_id(), 1000);
@@ -1516,6 +1594,7 @@ int main() {
     test_wire();
     test_server();
     test_city_vehicles();
+    test_side_out();
     test_world_stock_ships();
     test_city_ships();
     test_city_ship_server();

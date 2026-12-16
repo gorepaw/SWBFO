@@ -894,9 +894,13 @@ public:
     // and is never put on another side. Cleared when their battle's over.
     void add_city_bot(const std::string& name, int side) { city_bots_[name] = side; }
     void clear_city_bots() { city_bots_.clear(); }
-    // Players (not bots) within `margin` m of a city battle's area: its bots
-    // play only while there are some.
+    // Players (not bots) within `margin` m of a city battle's area, or
+    // within its reach (city_battle_reach): its bots play only while there
+    // are some.
     size_t players_near_city_battle(double margin) const;
+    // How far from a city battle's middle, on the ground, a fighter stays in
+    // it at any height (city_reach_past_ships); 0 with none.
+    double city_battle_reach() const;
     // A connected character's PvP flag (pvp.h); null if not connected.
     const PvpFlag* pvp_flag_of(uint32_t entity) const;
     // The wall clock (unix seconds; ServerConfig::wall_clock if set): city battles' schedule.
