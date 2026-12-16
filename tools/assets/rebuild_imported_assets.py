@@ -161,6 +161,8 @@ def plan(bf2, swg, scratch):
 
     # bf2
     steps.append(Step("bf2", "hud", [tool("bf2tool"), "export-hud", bf2, "-o", os.path.join(OUT, "hud")]))
+    # The saber heroes' melee combos (docs/JEDI.md), <combo>.combo each.
+    steps.append(Step("bf2", "combos", [tool("bf2tool"), "export-combos", bf2, os.path.join(OUT, "combos")]))
     steps.append(Step("bf2", "loadscreens", [tool("bf2tool"), "export-loadscreens", bf2,
                                               "-o", os.path.join(OUT, "loadscreens")]))
     steps.append(Step("bf2", "audio", [tool("bf2tool"), "export-audio", bf2, "-o", os.path.join(OUT, "audio")]))
@@ -252,7 +254,7 @@ def plan(bf2, swg, scratch):
                                                        "--swg", swg, "--clips-from", action_looks]))
     steps.append(Step("swg", "species", [tool("swgtool"), "export-species", swg, os.path.join(OUT, "species"),
                                          "--bf2-lvl", ingame, "--bf2-melee", os.path.join(bf2, "side", "all.lvl"),
-                                         "--clips-from", action_looks, "--emotes"]))
+                                         "--clips-from", action_looks, "--emotes", "--bf2-sabre", bf2]))
     st = [tool("swgtool"), "export-character", swg, os.path.join(OUT, "characters", "stormtrooper"), "--name",
           "stormtrooper"]
     for s in STORMTROOPER:
@@ -562,12 +564,13 @@ def required_paths():
     for p in ["characters/stormtrooper/stormtrooper.gltf", "audio/sounds.json", "hud/hud.json",
               "vehicles/imp_fly_tiefighter_sc/imp_fly_tiefighter.gltf",
               "vehicles/all_fly_xwing_sc/all_fly_xwing.gltf", "terrain/tatooine_mos_eisley.objects.json",
-              "ui/swg/ui_gambling.dds", "chat/socials.tsv"]:
+              "ui/swg/ui_gambling.dds", "chat/socials.tsv", "combos/all_hero_luke_jedi.combo"]:
         need(os.path.join(OUT, p), "game code")
     for sp in ["human", "zabrak", "twilek", "rodian", "moncal", "trandoshan", "wookiee", "ithorian", "bothan",
                "sullustan"]:
         for g in ["male", "female"]:
             need(os.path.join(OUT, "species", "%s_%s" % (sp, g), "%s_%s.gltf" % (sp, g)), "species")
+            need(os.path.join(OUT, "species", "%s_%s" % (sp, g), "%s_%s_melee.gltf" % (sp, g)), "species")
     return needed
 
 
@@ -678,6 +681,8 @@ def run(steps, log_dir):
 # carries a weapon: the right arm hung stiff and out from the side).
 # swgtool export-species 9, export-character 3, bf2tool export-character 6:
 # Galaxies' jog in its place.
+# swgtool export-species 10: Battlefront II's saber banks whole (human_sabre,
+# human_doublesabre, Vader's) in <species>_melee.gltf (--bf2-sabre).
 # swgtool export-character 4: a body of its own skeleton (the battle droid's)
 # takes the body clips retargeted from the human's; --humanoid-names.
 # swgtool export-people 4: the people of the instances on a planet's ground
@@ -693,7 +698,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 4, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
                    "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
-                   "swgtool export-city": 9, "swgtool export-species": 9, "swgtool export-character": 4,
+                   "swgtool export-city": 9, "swgtool export-species": 10, "swgtool export-character": 4,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 4,
                    "swgtool export-effects": 2, "swgtool export-flora": 4}
 # Repo files a command reads without naming them. export-items reads the whole

@@ -2,14 +2,17 @@
 # by side from the side and the front, to check how they move (Galaxies'
 # own clips, swgtool export-character --swg-anim, or retargeted ones).
 #
-#   godot --path game --script res://tools/pose_clips.gd -- <character.gltf> <output_prefix> [--varied] [--face] [clip...]
+#   godot --path game --script res://tools/pose_clips.gd -- <character.gltf> <output_prefix> [--varied] [--face]
+#         [--clips-from <clips.gltf>] [clip...]
 #
 # Writes <output_prefix><clip>.png: four moments through the clip in a row
 # (the side view), and the same under them from the front. All clips when
 # none are named. In the character's own colors (its .colors.json, if any),
 # or with --varied, each in colors varied as a hub's crowd's are. --face
-# looks closely at the four front views' faces instead. Needs a
-# real window.
+# looks closely at the four front views' faces instead. --clips-from takes
+# the clips from another file of the same skeleton (a species'
+# <species>_melee.gltf or _emotes.gltf, which have no body). Needs a real
+# window.
 extends SceneTree
 
 const MOMENTS := 4
@@ -33,6 +36,12 @@ func _initialize() -> void:
 	args.erase("--varied")
 	var face := args.has("--face")
 	args.erase("--face")
+	var clips_from := ""
+	var at := args.find("--clips-from")
+	if at >= 0 and at + 1 < args.size():
+		clips_from = args[at + 1]
+		args.remove_at(at + 1)
+		args.remove_at(at)
 	var colors := SwgColors.load_colors(args[0])
 	DisplayServer.window_set_size(Vector2i(1280, 720))
 	var environment := Environment.new()
@@ -69,8 +78,54 @@ func _initialize() -> void:
 		camera.position = Vector3(0, 1.62, 3.2)
 		camera.fov = 22
 	root.add_child(camera)
-	_clips = args.slice(2) if args.size() > 2 else _players[0].get_animation_list()
+	if clips_from != "":
+		var borrowed := _borrow(clips_from)
+		if borrowed.is_empty():
+			printerr("no clips in ", clips_from)
+			quit(1)
+			return
+		for i in _players.size():
+			_give(_models[i], _players[i], borrowed)
+		_clips = args.slice(2) if args.size() > 2 else PackedStringArray(borrowed.keys())
+	else:
+		_clips = args.slice(2) if args.size() > 2 else _players[0].get_animation_list()
 	_next()
+
+
+# Another file's clips, by name.
+func _borrow(path: String) -> Dictionary:
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(path, state) != OK:
+		return {}
+	var scene: Node = document.generate_scene(state)
+	var player := scene.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	var out := {}
+	if player != null:
+		for name in player.get_animation_list():
+			out[name] = player.get_animation(name)
+	scene.free()
+	return out
+
+
+# The clips onto `model`'s skeleton (their tracks name the other file's
+# "<root>/Skeleton3D:<bone>"), as game/rendering/emote_clips.gd gives them.
+func _give(model: Node3D, player: AnimationPlayer, clips: Dictionary) -> void:
+	if player == null:
+		return
+	var root := player.get_node_or_null(player.root_node)
+	var found := root.find_children("*", "Skeleton3D", true, false) if root != null else []
+	if found.is_empty():
+		return
+	var to := str(root.get_path_to(found[0]))
+	var library := player.get_animation_library(&"")
+	for name: StringName in clips:
+		var animation := (clips[name] as Animation).duplicate() as Animation
+		for t in animation.get_track_count():
+			animation.track_set_path(t, NodePath("%s:%s" % [to, animation.track_get_path(t).get_concatenated_subnames()]))
+		if library.has_animation(name):
+			library.remove_animation(name)
+		library.add_animation(name, animation)
 
 
 func _process(_delta: float) -> bool:

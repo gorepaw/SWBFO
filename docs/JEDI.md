@@ -1,6 +1,6 @@
 # Player Jedi
 
-**Status: planning (2026-12-15). The user set the direction on 2026-12-15: import Battlefront II's Jedi heroes' animations and use them; build lightsabers; for now, reaching level 100 in both Unarmored and Melee unlocks a "Force" profession; give ordinary melee Battlefront II's lightsaber animations too, since Galaxies' melee clips don't suit an action game. The user decided 3, 5, 6 and 7 on 2026-12-15; 1, 4 and 8 follow the recommendations, open to change.**
+**Status: planning (2026-12-15). The user set the direction on 2026-12-15: import Battlefront II's Jedi heroes' animations and use them; build lightsabers; for now, reaching level 100 in both Unarmored and Melee unlocks a "Force" profession; give ordinary melee Battlefront II's lightsaber animations too, since Galaxies' melee clips don't suit an action game. The user decided 3, 5, 6 and 7 on 2026-12-15; 1, 4 and 8 follow the recommendations, open to change. Built: J1's combo import and saber clip exports (below).**
 
 Second on the content roadmap, after [Dungeons and Heroics](DUNGEONS.md) and before original Old Republic quests. Galaxies' own Jedi path (the Force-sensitive village, hologrinding, the Jedi themepark) stays out, as [Themeparks](THEMEPARKS.md) decided. Battlefront II's heroes are what we take: how they move, swing, block, deflect and use the Force.
 
@@ -70,3 +70,10 @@ Decided by the user on 2026-12-15: 3, 5, 6, 7. Taken as recommended (the user ma
 | **J7** | Balance: simulator campaigns with sabers; numbers tuned | J6 |
 
 Each step ships with tests (combo parsing, server melee states, deflection, the unlock rule, each power) and a verify run, as the dungeons did.
+
+### J1: built (2026-12-15)
+
+- **Combos:** `bf2tool combos <side.lvl>` and `export-combos <_lvl_pc> <out>` (`tools/bf2/combo.h`) read the `comb` chunks into Battlefront's own .combo syntax, `game/imported_assets/combos/<combo>.combo`. Each is named by the saber whose `ComboAnimationBank` names it, in the same sub-level: `all_hero_luke_jedi`, `imp_hero_darthvader`, `imp_hero_emperor`, `rep_hero_macewindu`, `rep_hero_aalya`, `rep_hero_ep3obiwan` (Obi-Wan's and Anakin's), `rep_hero_kiyadi`, `rep_hero_yoda`, `cis_hero_darthmaul`, `cis_hero_countdooku`, `cis_hero_grievous`. The keywords were found by hashing: all but four rare ones (kept as hex). What they hold: per state, its clip and blends, the button and posture windows out (`TimeStart`/`TimeEnd` in frames), `Attack`s (`DamageTime` frames, `Damage` 200-400, `DamageLength` 1.5 m, `DamageWidth`, `Push`, `Edge`: which blade), `Deflect` (arc ±110°, the six deflect clips by side), `AnimatedMove` (lunge from thrust and strafe), `InputLock`, `EnergyCost`/`EnergyRestoreRate` (the hero's Force bar: deflecting drains 10 a second).
+- **Clip names:** `bf2tool saber-clips` hashes what the combos play and the soldier postures and moves: `human_sabre` 35 of 39, `human_doublesabre` 19 of 23, Vader 15 of 15, Yoda 22 of 29, Maul 20 of 24. A hero's clips are `<hero>_sabre_<clip>_full` and override `human_sabre_<clip>_full`.
+- **Exports:** `swgtool export-species --bf2-sabre` puts `human_sabre`, `human_doublesabre` and Vader's banks (69 clips) on every species, each retargeted from its own skeleton (Vader's is taller), in `<species>_melee.gltf` beside the body, to be loaded on first use as the emotes are. Checked with `game/tools/pose_clips.gd --clips-from`: `human_sabre`'s spinning third hit, Maul's flip, Vader's overhead chop.
+- *Not yet:* the four remaining unnamed `human_sabre` clips; the other heroes' banks (for J3's styles); bodysuits' and Galaxies bodies' copies (only species have them).

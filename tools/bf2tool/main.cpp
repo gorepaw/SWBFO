@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "bf2/animation.h"
+#include "bf2/combo.h"
 #include "bf2/effect.h"
 #include "bf2/hash.h"
 #include "bf2/hud.h"
@@ -48,6 +49,9 @@ constexpr const char* usage = R"(usage:
   bf2tool check <dir>
   bf2tool skeleton <file.lvl> <bank>
   bf2tool anims <file.lvl> <bank> [name...]
+  bf2tool combos <side.lvl> [combo]
+  bf2tool saber-clips <_lvl_pc dir> <side> <bank>
+  bf2tool export-combos <_lvl_pc dir> <out dir>
   bf2tool odf <file.lvl> [class]
   bf2tool export-loadout <_lvl_pc dir> <side> <soldier class> -o <loadout.ini> [--items <dir>]
   bf2tool export-weapon <_lvl_pc dir> <side> <weapon class> -o <imported_assets dir>
@@ -136,6 +140,97 @@ std::vector<uint8_t> read_file(const std::filesystem::path& path) {
         throw std::runtime_error(path.string() + ": cannot open");
     }
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(file), {});
+}
+
+// The combos of every side file (all, imp, rep, cis, jed), each once: the
+// first side to have one wins.
+std::vector<SideCombo> all_side_combos(const std::filesystem::path& lvl_pc,
+                                       std::vector<std::vector<uint8_t>>& keep) {
+    std::vector<SideCombo> out;
+    std::set<std::string> seen;
+    for (const char* side : {"all", "imp", "rep", "cis", "jed"}) {
+        const std::filesystem::path path = lvl_pc / "side" / (std::string(side) + ".lvl");
+        if (!std::filesystem::exists(path)) {
+            continue;
+        }
+        keep.push_back(read_file(path));
+        for (SideCombo& combo : read_side_combos(parse_ucfb(keep.back()))) {
+            if (seen.insert(combo.name).second) {
+                out.push_back(std::move(combo));
+            }
+        }
+    }
+    return out;
+}
+
+// combos: a side file's combos in .combo syntax, each headed by its name,
+// bank and the saber naming it; or one, by name.
+int cmd_combos(const std::vector<std::string>& args) {
+    if (args.empty()) {
+        std::cerr << usage;
+        return 2;
+    }
+    const std::vector<uint8_t> bytes = read_file(args[0]);
+    for (const SideCombo& combo : read_side_combos(parse_ucfb(bytes))) {
+        if (args.size() > 1 && combo.name != args[1]) {
+            continue;
+        }
+        std::cout << std::format("// combo {} (bank {}, saber {})\n", combo.name, combo.bank, combo.weapon)
+                  << combo_text(combo.tree) << "\n";
+    }
+    return 0;
+}
+
+// saber-clips: a saber bank's clips by name, found by hashing what every
+// side file's combos play and the soldier postures (saber_clip_candidates).
+int cmd_saber_clips(const std::vector<std::string>& args) {
+    if (args.size() < 3) {
+        std::cerr << usage;
+        return 2;
+    }
+    std::vector<std::vector<uint8_t>> keep;
+    std::set<std::string> clips;
+    for (const SideCombo& combo : all_side_combos(args[0], keep)) {
+        const std::set<std::string> c = combo_clips(combo.tree);
+        clips.insert(c.begin(), c.end());
+    }
+    std::map<uint32_t, std::string> names;
+    for (const std::string& name : saber_clip_candidates(args[2], clips)) {
+        names.emplace(name_hash(name), name);
+    }
+    const std::vector<uint8_t> bytes = read_file(std::filesystem::path(args[0]) / "side" / (args[1] + ".lvl"));
+    const std::vector<Animation> animations = parse_animation_bank(bank_payload(parse_ucfb(bytes), "zaa_", args[2]));
+    size_t known = 0;
+    for (const Animation& animation : animations) {
+        const auto name = names.find(animation.name_hash);
+        known += name != names.end();
+        std::cout << std::format("{:08x} {:>4} frames {:>3} bones  {}\n", animation.name_hash, animation.frame_count,
+                                 animation.tracks.size(), name == names.end() ? "?" : name->second);
+    }
+    std::cerr << std::format("{} of {} clips named\n", known, animations.size());
+    return 0;
+}
+
+// export-combos: every side file's combos as <name>.combo in <out dir>, for
+// the game's melee (core reads them: docs/JEDI.md).
+int cmd_export_combos(const std::vector<std::string>& args) {
+    if (args.size() < 2) {
+        std::cerr << usage;
+        return 2;
+    }
+    const std::filesystem::path out_dir = args[1];
+    std::filesystem::create_directories(out_dir);
+    std::vector<std::vector<uint8_t>> keep;
+    size_t written = 0;
+    for (const SideCombo& combo : all_side_combos(args[0], keep)) {
+        std::ofstream out(out_dir / (combo.name + ".combo"), std::ios::binary);
+        out << std::format("// Battlefront II's {} combo (bank {}, saber {}), exported by bf2tool export-combos.\n",
+                           combo.name, combo.bank, combo.weapon)
+            << combo_text(combo.tree);
+        ++written;
+    }
+    std::cerr << std::format("{} combos\n", written);
+    return written > 0 ? 0 : 1;
 }
 
 int cmd_tree(const std::vector<std::string>& args) {
@@ -4335,6 +4430,15 @@ int main(int argc, char** argv) {
         }
         if (command == "anims") {
             return cmd_anims(args);
+        }
+        if (command == "combos") {
+            return cmd_combos(args);
+        }
+        if (command == "saber-clips") {
+            return cmd_saber_clips(args);
+        }
+        if (command == "export-combos") {
+            return cmd_export_combos(args);
         }
         if (command == "odf") {
             return cmd_odf(args);

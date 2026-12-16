@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "bf2/animation.h"
+#include "bf2/combo.h"
 #include "bf2/hash.h"
 #include "bf2/ucfb.h"
 #include "retarget/retarget.h"
@@ -74,7 +75,7 @@ files byte-identical to the reference's are read.
                            [--bf2-lvl <ingame.lvl> --bf2-bank <bank>... --anim <name>...] [--swg-anim <path.ans>...]
                            [--body-clips [--clips-from <ini>]] [--humanoid-names]
   swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl> [--bf2-melee <side/all.lvl>]] [--species <id>]
-                         [--max-hairs <n>] [--clips-from <ini>] [--emotes]
+                         [--max-hairs <n>] [--clips-from <ini>] [--emotes] [--bf2-sabre <_lvl_pc dir>]
   swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--props <held_props.ini>] [--only <item id>]...
   swgtool export-vehicles <dir> <out_dir>
   swgtool export-effects <dir> <out_dir> <path.prt|path.cef|path.apt>...
@@ -1770,6 +1771,60 @@ int cmd_export_species(const std::vector<std::string>& args) {
         }
     }
 
+    // --bf2-sabre: Battlefront II's saber banks whole, for melee and
+    // lightsabers (docs/JEDI.md): human_sabre (all.lvl), human_doublesabre
+    // (jed.lvl) and Vader's (imp.lvl: two-handed weapons' heavier swings),
+    // each clip named by hashing what the side files' combos play
+    // (bf2::saber_clip_candidates), retargeted from its bank's own skeleton
+    // (Vader's is taller). In a file of their own beside each species'
+    // (<species>_melee.gltf), loaded the first time someone holds a melee
+    // weapon, as the emotes are.
+    struct SaberBank {
+        bf2::AnimationSkeleton skeleton;
+        std::vector<std::pair<std::string, bf2::Animation>> clips;
+    };
+    std::vector<SaberBank> saber_banks;
+    if (const std::string lvl_pc = option(args, "--bf2-sabre"); !lvl_pc.empty()) {
+        auto load = [](const std::filesystem::path& path) {
+            std::ifstream f(path, std::ios::binary);
+            if (!f) {
+                throw std::runtime_error("cannot open " + path.string());
+            }
+            return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
+        };
+        std::set<std::string> combo_clips;
+        for (const char* side : {"all", "imp", "rep", "cis", "jed"}) {
+            const std::vector<uint8_t> lvl = load(std::filesystem::path(lvl_pc) / "side" / (std::string(side) + ".lvl"));
+            for (const bf2::SideCombo& combo : bf2::read_side_combos(bf2::parse_ucfb(lvl))) {
+                const std::set<std::string> c = bf2::combo_clips(combo.tree);
+                combo_clips.insert(c.begin(), c.end());
+            }
+        }
+        for (const auto& [side, bank] : {std::pair{"all", "human_sabre"}, std::pair{"jed", "human_doublesabre"},
+                                         std::pair{"imp", "vader"}}) {
+            const std::vector<uint8_t> lvl = load(std::filesystem::path(lvl_pc) / "side" / (std::string(side) + ".lvl"));
+            const bf2::UcfbNode root = bf2::parse_ucfb(lvl);
+            const bf2::UcfbNode* zaf = bf2::find_named_chunk(root, "zaf_", bank);
+            const bf2::UcfbNode* zaa = bf2::find_named_chunk(root, "zaa_", bank);
+            if (!zaf || !zaf->child("BIN_") || !zaa || !zaa->child("BIN_")) {
+                throw std::runtime_error(std::string("no saber bank ") + bank + " in side/" + side + ".lvl");
+            }
+            std::map<uint32_t, std::string> names;
+            for (const std::string& name : bf2::saber_clip_candidates(bank, combo_clips)) {
+                names.emplace(bf2::name_hash(name), name);
+            }
+            SaberBank sb;
+            sb.skeleton = bf2::parse_animation_skeleton(zaf->child("BIN_")->data);
+            for (bf2::Animation& a : bf2::parse_animation_bank(zaa->child("BIN_")->data)) {
+                if (const auto it = names.find(a.name_hash); it != names.end()) {
+                    sb.clips.emplace_back(it->second, std::move(a));
+                }
+            }
+            std::cerr << std::format("saber bank {}: {} clips\n", bank, sb.clips.size());
+            saber_banks.push_back(std::move(sb));
+        }
+    }
+
     const int c_sp = cust_table.column("SPECIES_GENDER");
     const int c_grp = cust_table.column("CUSTOMIZATION_GROUP");
     const int c_type = cust_table.column("TYPE");
@@ -1838,6 +1893,19 @@ int cmd_export_species(const std::vector<std::string>& args) {
                 }
                 std::ostringstream emotes_log;
                 export_character(library, emotes, sp_dir, emotes_log);
+            }
+            if (!saber_banks.empty()) {
+                CharacterExport melee;
+                melee.name = sg + "_melee";
+                melee.appearances = {tpl.appearance};
+                melee.export_appearance_meshes = false;
+                for (const SaberBank& sb : saber_banks) {
+                    for (const auto& [clip_name, a] : sb.clips) {
+                        melee.clips.push_back(retarget::retarget_animation(skel, sb.skeleton, a, mapping, clip_name));
+                    }
+                }
+                std::ostringstream melee_log;
+                export_character(library, melee, sp_dir, melee_log);
             }
 
             // Collect blend shape names from the species' body/head meshes.
