@@ -3450,10 +3450,18 @@ func _key_name(action: String) -> String:
 
 
 func _queue_level_up(title: String, detail: String) -> void:
+	# The same level up twice (our own count's, then the server's notice, which
+	# adds a perk tier's line): one banner, the fuller one (bug report 39).
 	for queued: Dictionary in _level_up_queue:
-		if str(queued.get("detail", "")) == detail:
+		var had := str(queued.get("detail", ""))
+		if _same_level_up(had, detail):
+			if detail.length() > had.length():
+				queued["detail"] = detail
 			return
-	if str(_level_up_active.get("detail", "")) == detail and _level_up_time > 0.0:
+	var showing := str(_level_up_active.get("detail", ""))
+	if _level_up_time > 0.0 and _same_level_up(showing, detail):
+		if detail.length() > showing.length():
+			_level_up_active["detail"] = detail
 		return
 	if _level_up_active.is_empty():
 		_level_up_active = {"title": title, "detail": detail}
@@ -3461,6 +3469,14 @@ func _queue_level_up(title: String, detail: String) -> void:
 		UiSounds.play(&"level_up")
 	else:
 		_level_up_queue.append({"title": title, "detail": detail})
+
+
+# One level up's banner text and another's: the same, or one of them the
+# other with more after a colon ("Rifleman reached level 25: a trainer...").
+func _same_level_up(a: String, b: String) -> bool:
+	if a == "" or b == "":
+		return false
+	return a == b or a.begins_with(b + ":") or b.begins_with(a + ":")
 
 
 func _check_profession_level_ups(client: Object) -> void:
