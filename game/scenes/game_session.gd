@@ -1165,9 +1165,9 @@ func _update_world_pads() -> void:
 		return
 	_world_pads_at = _elapsed
 	var pads: Array = _client.get_hangar_pads()
-	# (A city battle's capital ships' hangars' pads after them: each its side's.)
-	var side := int(_client.get_player_status().get("pvp_side", -1))
-	var key := "" if pads.is_empty() else "%d %s %d" % [pads.size(), str(pads[0]["position"]), side]
+	# (A city battle's capital ships' hangars' pads after them: each its
+	# side's to summon from, but shown to everyone, bug report 32.)
+	var key := "" if pads.is_empty() else "%d %s" % [pads.size(), str(pads[0]["position"])]
 	var drawn := _pad_root != null and is_instance_valid(_pad_root)
 	if key == _world_pads_key and drawn == not pads.is_empty():
 		return
@@ -1177,8 +1177,7 @@ func _update_world_pads() -> void:
 		return
 	_pad_root = _build_pads(pads)
 	for node: Node3D in _pad_root.get_children():
-		var team := int(node.get_meta("team", -1))
-		node.visible = team < 0 or team == side
+		node.visible = true
 
 
 func _resolve_ship_choices() -> Array:
