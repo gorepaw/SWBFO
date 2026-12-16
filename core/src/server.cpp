@@ -913,6 +913,7 @@ net::EntityState GameServer::describe(const Client& c) const {
             out.weapon_model = w->model;
             out.anim_set = w->anim_set;
             out.combo = w->combo;
+            out.saber = w->saber_color;
         }
         if (c.loadout < c.worn_per_loadout.size()) {
             out.worn = c.worn_per_loadout[c.loadout];

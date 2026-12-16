@@ -77,6 +77,7 @@ struct ComboState {
     uint16_t posture = combo_stand;
     std::string clip;      // "stand_attack1a"
     bool split = false;    // played as an _upper and _lower pair: the legs may walk while the arms swing
+    std::string sound;     // what it sounds as it begins ("saber_swing"; clients play it)
     double duration = -1;  // s; 0: until a transition; -1: its clip's length
     double blend_in = 0.15, blend_out = 0.15;
     std::vector<ComboAttack> attacks;

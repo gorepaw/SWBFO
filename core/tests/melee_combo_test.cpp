@@ -73,6 +73,7 @@ State("IDLE")
 State("ATTACK1")
 {
     Posture("Stand");
+    Sound("saber_swing");
     Animation("stand_attack1a")
     {
         BlendInTime(0.1);
@@ -171,7 +172,7 @@ void parses() {
     CHECK(def.states.size() == 6);
     CHECK(def.idle == 0 && def.states[0].name == "IDLE");
     const ComboState& a1 = def.states[size_t(def.find("ATTACK1"))];
-    CHECK(a1.clip == "stand_attack1a" && std::fabs(a1.blend_in - 0.1) < 1e-9);
+    CHECK(a1.clip == "stand_attack1a" && std::fabs(a1.blend_in - 0.1) < 1e-9 && a1.sound == "saber_swing");
     CHECK(a1.attacks.size() == 2);
     CHECK(std::fabs(a1.attacks[0].start - 2 / 30.0) < 1e-9 && std::fabs(a1.attacks[0].end - 7 / 30.0) < 1e-9);
     CHECK(a1.attacks[0].damage == 400 && a1.attacks[0].edge == 1 && std::fabs(a1.attacks[0].width - 0.95) < 1e-9);

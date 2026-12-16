@@ -249,6 +249,8 @@ ComboState read_state(const Node& node) {
                 if (b.key == "BlendInTime") st.blend_in = number(b, 0);
                 if (b.key == "BlendOutTime") st.blend_out = number(b, 0);
             }
+        } else if (n.key == "Sound") {
+            st.sound = text(n, 0);
         } else if (n.key == "Duration") {
             st.duration = seconds(n, 0);
         } else if (n.key == "Attack") {

@@ -28,6 +28,7 @@
 extends RefCounted
 
 const EmoteClips = preload("res://rendering/emote_clips.gd")
+const SaberBlades = preload("res://rendering/saber_blades.gd")
 const MultiScanner = preload("res://rendering/multi_scanner.gd")
 const PROPS_PATH := "res://items/held_props.ini"
 const IDLE := &"human_rifle_stand_idle_emote_full"
@@ -216,6 +217,9 @@ const MELEE_FOLDERS := {"sword": "sword_1h", "knife": "sword_1h", "baton": "swor
 		"axe": "sword_2h", "polearm": "pole", "special": "unarmed"}
 const BLOCK_HOLD := 0.4   # of the block clip: where its guard is up
 const COMBO_PROBE := &"vader_sabre_stand_attack1a_full"  # only in a species' melee file: it has the combos' clips
+const SABER_HUM := "com_inf_saber_ambient"
+const SABER_ON := "com_inf_saber_on"
+const SABER_OFF := "com_inf_saber_off"
 const COMBO_SNAP := 0.1   # s a combo clip may run ahead of or behind the snapshots' time
 const BLOCK_BLEND := 10.0  # per second, the guard going up or down
 # m/s Galaxies' walk back and crouch walk play at their own pace (the run's:
@@ -346,6 +350,12 @@ var _combo_t := 0.0          # s into it, smoothed between snapshots
 var _combo_w := 0.0          # 0 .. 1 its clip over the rest
 var _combo_on := false       # its melee weapon fights by a combo whose clips it has: they swing, not fire()'s
 var _combo_split := false
+var _saber := SaberBlades.new()  # a lightsaber's blades on the held hilt (docs/JEDI.md, J3)
+var _hum: AudioStreamPlayer3D    # ... its hum, while its blade's out
+var _combo_sound_key := ""       # the combo state whose sound it played last
+# The game's sounds (game_session's Bf2Audio), for lightsabers' hum, on and
+# off, and each combo state's own; null: silent (tests, tools).
+static var audio: Object = null
 var _wants_stowed := false
 
 
@@ -1096,6 +1106,10 @@ func pose(state: Dictionary, delta: float) -> void:
 	if rolling:
 		_leg_yaw = 0.0
 	_pose_combo(state, delta)
+	# A lightsaber's blades, on the hilt in its hand (state's saber: its colour).
+	_saber.attach(_weapon, str(state.get("saber", "")) if _weapon != null else "")
+	_saber.update(delta)
+	_saber_sounds(state)
 
 	_since_shot += delta
 	_swing = maxf(0.0, _swing - delta)
@@ -1429,6 +1443,35 @@ func _pose_combo(state: Dictionary, delta: float) -> void:
 	_tree.set("parameters/combo/blend_amount", _combo_w)
 	if _combo_w > 0.5 and not _combo_split:
 		_leg_yaw = 0.0  # the whole body the clip's, turned as it faces
+
+
+# A lightsaber's sounds (docs/JEDI.md, J3): its hum while the blade's out,
+# its on and off as the blade comes and goes, and each combo state's own
+# (a swing, a guard) as the state begins.
+func _saber_sounds(state: Dictionary) -> void:
+	if audio == null:
+		return
+	if _hum != null and not is_instance_valid(_hum):
+		_hum = null  # (gone with the hilt it was on)
+	var out := _saber.has_blades() and _weapon != null and _weapon.is_visible_in_tree()
+	if out and _hum == null:
+		_hum = audio.start_loop(SABER_HUM, _weapon)
+		_sound_here(SABER_ON)
+	elif not out and _hum != null:
+		_hum.queue_free()
+		_hum = null
+		_sound_here(SABER_OFF)
+	if _combo_key != _combo_sound_key:
+		_combo_sound_key = _combo_key
+		var sound := str(state.get("combo_sound", ""))
+		if sound != "" and _combo_key != "":
+			_sound_here(sound)
+
+
+func _sound_here(sound: String) -> void:
+	var camera := model.get_viewport().get_camera_3d() if model.is_inside_tree() else null
+	if camera != null:
+		audio.play_3d(sound, model.global_position + Vector3(0, 1.2, 0), camera.global_position)
 
 
 func _swing_time() -> float:

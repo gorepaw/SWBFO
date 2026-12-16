@@ -454,14 +454,19 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
     gltf.scene_nodes = {0};
     if (!animated) {
         // Without clips, the bones `bone_rename` names (a weapon's hp_fire)
-        // as empty nodes under the root, where they sit in model space.
+        // as empty nodes under the root, where they sit in model space and
+        // turned as they are (a lightsaber's blade runs along its
+        // hardpoint's z), mirrored as the mesh is (x negated).
         for (const ModelBone& bone : skeleton.bones) {
             const auto r = bone_rename.find(lowercase(bone.name));
             if (r == bone_rename.end()) continue;
-            const auto p = skeleton.model_transform(bone.name).position;
+            const Transform t = skeleton.model_transform(bone.name);
+            const auto& p = t.position;
             swg::Gltf::Node point;
             point.name = r->second;
             point.translation = Vec3{-p[0], p[1], p[2]};
+            const Quat q = matrix_quat(t.rotation);
+            point.rotation = Quat{q.w, q.x, -q.y, -q.z};
             gltf.nodes[0].children.push_back(int(gltf.nodes.size()));
             gltf.nodes.push_back(point);
         }

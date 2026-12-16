@@ -3037,6 +3037,7 @@ void describe_combo(godot::Dictionary& out, const std::string& combo, const core
     const auto clip = def->clips.find(state.clip);
     out["combo_clip"] = godot::String::utf8(clip != def->clips.end() ? clip->second.full.c_str() : "");
     out["combo_state"] = godot::String::utf8(state.name.c_str());
+    out["combo_sound"] = godot::String::utf8(state.sound.c_str());
     out["combo_time"] = double(combat.combo_time);
     out["combo_loop"] = def->duration(state) == 0;
     out["combo_split"] = state.split;
@@ -3056,6 +3057,7 @@ godot::Dictionary SwbfoClient::get_presented() const {
     out["weapon_model"] = godot::String::utf8(held ? held->model.c_str() : "");
     out["anim_set"] = godot::String::utf8(held ? held->anim_set.c_str() : "rifle");
     describe_combo(out, held ? held->combo : std::string(), client()->presented().combat);
+    out["saber"] = godot::String::utf8(held ? held->saber_color.c_str() : "");
     return out;
 }
 
@@ -3452,6 +3454,9 @@ godot::Array SwbfoClient::get_remotes() const {
             describe_combo(entry, !remote.combo.empty() || !remote.anim_set.empty() ? remote.combo
                                   : held ? held->combo : std::string(),
                            remote.state.combat);
+            // Its lightsaber's blade colour (its weapon look's, else its team loadout's).
+            entry["saber"] = godot::String::utf8(!remote.saber.empty() || !remote.anim_set.empty() ? remote.saber.c_str()
+                                                 : held ? held->saber_color.c_str() : "");
             out.push_back(entry);
         }
     }

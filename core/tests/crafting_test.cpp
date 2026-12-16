@@ -313,11 +313,13 @@ void test_families() {
     };
     // Every neutral weapon but the trap (the scout's, later), the Zicx bug
     // bomb (Goru Rainstealer's quest's alone) and the vendors' and loot's
-    // medpacks ("supply_", a Doctor makes their own); every Tailor's piece;
+    // medpacks ("supply_", a Doctor makes their own) and lightsabers (the
+    // Force profession builds those, docs/JEDI.md J3d); every Tailor's piece;
     // every vehicle and Deflector Shield.
     for (const ItemDef& def : catalog.all()) {
         if (def.kind == ItemKind::weapon && def.faction == "neutral" && def.id != "wp_trap_laser" &&
-            def.id != "wp_grenade_zicx" && !def.id.starts_with("supply_")) {
+            def.id != "wp_grenade_zicx" && !def.id.starts_with("supply_") &&
+            def.archetype != WeaponArchetype::lightsaber) {
             CHECK(made(def.id));
         }
         if (def.kind == ItemKind::clothing && def.faction == "neutral" && def.id != "cloth_backpack_lok_revenant" &&

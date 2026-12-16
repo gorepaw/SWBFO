@@ -34,6 +34,7 @@ void test_protocol() {
     snapshot.entities.back().name = "Chewtest";
     snapshot.entities.back().appearance = std::string(320, 'a');
     snapshot.entities.back().combo = "imp_hero_darthvader";
+    snapshot.entities.back().saber = "darkred";
     // A Battlefront II melee combo in flight: its state, clock, held buttons and a buffered press.
     snapshot.entities.back().state.combat.combo = 2;
     snapshot.entities.back().state.combat.combo_time = 0.25f;
@@ -58,7 +59,7 @@ void test_protocol() {
     CHECK(s != nullptr && s->entities[0].id == 7 && s->entities[0].state == snapshot.entities[0].state);
     CHECK(s != nullptr && s->entities[0].species == uint8_t(Species::wookiee) && s->entities[0].gender == 1 &&
           s->entities[0].name == "Chewtest" && s->entities[0].appearance.size() == 320 &&
-          s->entities[0].combo == "imp_hero_darthvader");
+          s->entities[0].combo == "imp_hero_darthvader" && s->entities[0].saber == "darkred");
     CHECK(s != nullptr && s->entities[1].state.combat.combo == 1 && s->entities[1].state.combat.combo_time == 0.5f);
     CHECK(s != nullptr && s->impacts.size() == 1 && s->impacts[0] == snapshot.impacts[0]);
     CHECK(s != nullptr && s->pickups.size() == 1 && s->pickups[0] == snapshot.pickups[0]);
@@ -123,6 +124,7 @@ void test_protocol() {
     rifle.max_targets = 3;
     rifle.ai_people = false;  // Battlefront's AITargetPerson, for bots
     rifle.combo = "all_hero_luke_jedi";
+    rifle.saber_color = "violet";
     rl.weapons[0] = rifle;
     rl.weapons[secondary_slot] = gadget_weapon("drone");
     isync.resolved_loadouts.push_back(rl);
@@ -142,7 +144,7 @@ void test_protocol() {
         CHECK(got.weapons[0]->salvo_count == 3 && got.weapons[0]->salvo_delay == 0.1 &&
               got.weapons[0]->max_pressed_time == 1.25 && got.weapons[0]->cone_length == 25 &&
               got.weapons[0]->max_targets == 3 && !got.weapons[0]->ai_people &&
-              got.weapons[0]->combo == "all_hero_luke_jedi");
+              got.weapons[0]->combo == "all_hero_luke_jedi" && got.weapons[0]->saber_color == "violet");
         const auto& drone = got.weapons[secondary_slot];
         CHECK(drone.has_value() && drone->drone && drone->trigger_single && drone->deploy_health == 100 &&
               drone->projectile == Projectile::grenade);

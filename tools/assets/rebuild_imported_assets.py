@@ -564,7 +564,10 @@ def required_paths():
     for p in ["characters/stormtrooper/stormtrooper.gltf", "audio/sounds.json", "hud/hud.json",
               "vehicles/imp_fly_tiefighter_sc/imp_fly_tiefighter.gltf",
               "vehicles/all_fly_xwing_sc/all_fly_xwing.gltf", "terrain/tatooine_mos_eisley.objects.json",
-              "ui/swg/ui_gambling.dds", "chat/socials.tsv", "combos/all_hero_luke_jedi.combo"]:
+              "ui/swg/ui_gambling.dds", "chat/socials.tsv", "combos/all_hero_luke_jedi.combo",
+              # the lightsabers' blades (soldier.gd), each colour's (lightsabers.ini)
+              "weapons/bf2/greenlightsabre.png", "weapons/bf2/bluelightsabre.png", "weapons/bf2/redlightsabre.png",
+              "weapons/bf2/darkredlightsabre.png", "weapons/bf2/violetlightsaber.png"]:
         need(os.path.join(OUT, p), "game code")
     for sp in ["human", "zabrak", "twilek", "rodian", "moncal", "trandoshan", "wookiee", "ithorian", "bothan",
                "sullustan"]:
@@ -698,9 +701,13 @@ def run(steps, log_dir):
 # bf2tool export-audio 3: a sample bank's entries walked by their end marker,
 # not 48 bytes each (common.bnk's 1438th is 56): the starfighters' cannons,
 # torpedoes and the other 128 samples after it (bug report 28).
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 4, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
+# bf2tool export-weapon 5: a weapon's hardpoints turned as they are (a
+# lightsaber's blade runs along its hp_fire's z), a double saber's hp_fire1
+# and hp_fire2, and a lightsaber's blades, combo and sounds with its blade
+# textures (docs/JEDI.md, J3). export-audio 4: the lightsabers' sounds.
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 5, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
-                   "bf2tool export-loadscreens": 2, "bf2tool export-audio": 3, "swgtool": 1,
+                   "bf2tool export-loadscreens": 2, "bf2tool export-audio": 4, "swgtool": 1,
                    "swgtool export-city": 9, "swgtool export-species": 10, "swgtool export-character": 4,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 4,
                    "swgtool export-effects": 2, "swgtool export-flora": 4}

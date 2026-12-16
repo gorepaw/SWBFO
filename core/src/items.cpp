@@ -17,7 +17,7 @@
 namespace swbfo::core {
 namespace {
 
-const std::array<WeaponArchetypeInfo, 18> archetype_table{{
+const std::array<WeaponArchetypeInfo, 19> archetype_table{{
     {WeaponArchetype::rifle_auto, "rifle_auto", "imp_weap_inf_rifle", "rifle", "primary"},
     {WeaponArchetype::carbine_burst, "carbine_burst", "all_weap_inf_rifle", "rifle", "primary"},
     {WeaponArchetype::sniper, "sniper", "imp_weap_inf_sniper_rifle", "rifle", "primary"},
@@ -39,6 +39,7 @@ const std::array<WeaponArchetypeInfo, 18> archetype_table{{
     {WeaponArchetype::medpack, "medpack", "", "grenade", "secondary"},
     {WeaponArchetype::jump_pack, "jump_pack", "", "grenade", "secondary"},
     {WeaponArchetype::gadget, "gadget", "", "grenade", "secondary"},
+    {WeaponArchetype::lightsaber, "lightsaber", "", "melee", "primary"},
 }};
 
 } // namespace
@@ -433,6 +434,23 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         break;
     case WeaponArchetype::gadget:
         w = gadget_weapon("dispenser");
+        break;
+    case WeaponArchetype::lightsaber:
+        // A blade that cuts through what a vibroblade only bites: faster and
+        // harder than a one-handed sword (about half again its damage a
+        // second), a longer reach and a wider sweep, Battlefront's heroes'
+        // (OptimalRange 2, MaxRange 4). ASSUMPTION: our own numbers, to
+        // tune with the balance simulator (J7).
+        w = default_archetype_weapon(WeaponArchetype::melee);
+        w.name = "swg_lightsaber";
+        w.anim_set = "melee";
+        w.damage = 170;
+        w.melee_range = 2.8;
+        w.melee_arc = 100.0;
+        w.melee_stagger = 0.4;
+        w.shield_disrupt = 3.0;
+        w.fire_sound.clear();  // its combo's states sound its swings
+        w.weapon_change_sound = "com_inf_saber_on";
         break;
     }
     return w;
@@ -1084,6 +1102,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             def.slot = s.get("Slot").value_or(info.default_slot);
             def.anim_set = s.get("AnimSet").value_or(info.anim_set);
             def.combo = s.get("Combo").value_or("");
+            def.blade_color = s.get("BladeColor").value_or(def.archetype == WeaponArchetype::lightsaber ? "blue" : "");
             def.bf2_base = s.get("Bf2Base").value_or(info.bf2_weapon_base);
             def.battlefront = def.bf2_base != info.bf2_weapon_base || s.get("Bf2Weapon").has_value();
         } else {
@@ -1987,13 +2006,18 @@ std::string default_melee_combo(WeaponArchetype archetype, std::string_view swg_
     if (!is_melee_archetype(archetype) || swg_template.find("/melee/special/") != std::string_view::npos) {
         return "";
     }
+    if (archetype == WeaponArchetype::lightsaber) {
+        return "all_hero_luke_jedi";  // (a saber's item names its own: Combo)
+    }
     if (swg_template.find("/melee/polearm/") != std::string_view::npos) {
         return "cis_hero_darthmaul.human_doublesabre";
     }
     return archetype == WeaponArchetype::melee_2h ? "imp_hero_darthvader" : "all_hero_luke_jedi";
 }
 
-bool is_melee_archetype(WeaponArchetype a) { return a == WeaponArchetype::melee || a == WeaponArchetype::melee_2h; }
+bool is_melee_archetype(WeaponArchetype a) {
+    return a == WeaponArchetype::melee || a == WeaponArchetype::melee_2h || a == WeaponArchetype::lightsaber;
+}
 
 bool species_can_use(const ItemDef& def, Species species) {
     return def.species.empty() || std::find(def.species.begin(), def.species.end(), species) != def.species.end();
@@ -2055,6 +2079,7 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     w.combo = def.combo == "none" ? std::string() : !def.combo.empty() ? def.combo
                                                                        : default_melee_combo(def.archetype, def.swg_template);
     w.archetype = weapon_archetype_info(def.archetype).id;
+    w.saber_color = def.blade_color;
 
     // Its grade moves damage by -8% to +16% within its level; its mark scales
     // it along the level curve (x1 at Mk 0 to x2 at Mk X).

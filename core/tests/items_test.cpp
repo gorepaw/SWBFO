@@ -1,6 +1,7 @@
 #include "swbfo/core/items.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/persistence.h"
+#include "swbfo/core/profession.h"
 #include "swbfo/core/specialist.h"
 
 #include <filesystem>
@@ -838,6 +839,34 @@ int main() {
         CHECK(w2.damage / w2.shot_delay > 1.15 * (w1.damage / w1.shot_delay));
         CHECK(w2.melee_range > w1.melee_range && w2.melee_stagger > w1.melee_stagger);
         CHECK(w2.projectile == Projectile::melee && lance && lance->anim_set == "melee_2h");
+
+        // Lightsabers (docs/JEDI.md, J3): a primary on its hero's combo, its
+        // blade's colour on the weapon; stronger than a one-handed sword.
+        const ItemDef* dbl = real.find("ls_bf2_double");
+        CHECK(dbl && dbl->archetype == WeaponArchetype::lightsaber && dbl->slot == "primary" &&
+              dbl->model_path == "weapons/bf2/cis_weap_inf_doublesabre.gltf");
+        if (dbl) {
+            const WeaponDef ws = real.resolve_weapon(*dbl);
+            CHECK(ws.archetype == "lightsaber" && ws.saber_color == "red" &&
+                  ws.combo == "cis_hero_darthmaul.human_doublesabre" && ws.projectile == Projectile::melee);
+            CHECK(ws.damage / ws.shot_delay > 1.3 * (w1.damage / w1.shot_delay) && ws.melee_range > w1.melee_range);
+            CHECK(ws.fire_sound.empty() && ws.weapon_change_sound == "com_inf_saber_on");
+        }
+        for (const char* id : {"ls_bf2_rebel", "ls_bf2_rebel_blue", "ls_bf2_republic", "ls_bf2_imperial"}) {
+            const ItemDef* s = real.find(id);
+            CHECK(s && s->archetype == WeaponArchetype::lightsaber && !s->blade_color.empty() && !s->combo.empty());
+        }
+        CHECK(is_melee_archetype(WeaponArchetype::lightsaber) &&
+              weapon_archetype_from_name("lightsaber") == WeaponArchetype::lightsaber &&
+              weapon_archetype_info(WeaponArchetype::lightsaber).id == "lightsaber");
+        // A saber with no colour named: blue.
+        ItemDef bare;
+        bare.archetype = WeaponArchetype::lightsaber;
+        CHECK(real.resolve_weapon(bare).combo == "all_hero_luke_jedi");
+        // Melee levels it until the Force profession comes (J4).
+        ProfessionBook book;
+        book.load("game/professions/professions.ini");
+        CHECK(book.for_archetype("lightsaber") && book.for_archetype("lightsaber")->id == "melee");
     }
 
     return swbfo::test::finish("items_test");

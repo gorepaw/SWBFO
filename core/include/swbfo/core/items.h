@@ -150,9 +150,11 @@ enum class WeaponArchetype : uint8_t {
     medpack,         // a tactical heal: used, it heals its user, at once or over time (a Doctor's)
     jump_pack,       // a tactical hop: used, it lifts its user up and forward, a few times a life
     gadget,          // a tactical Battlefront II gadget (ItemDef::gadget: a detpack, a recon droid, ...)
+    lightsaber,      // a Jedi's blade (docs/JEDI.md, J3): a primary, on its combo, its blade's color ItemDef::blade_color
 };
 
-// A melee archetype: one-handed (`melee`, a sidearm) or two-handed (`melee_2h`).
+// A melee archetype: one-handed (`melee`, a sidearm), two-handed (`melee_2h`)
+// or a lightsaber.
 bool is_melee_archetype(WeaponArchetype a);
 
 struct WeaponArchetypeInfo {
@@ -256,6 +258,9 @@ struct ItemDef {
     // A melee weapon's combo (the catalog's Combo; "none" for none), else
     // its kind's (default_melee_combo).
     std::string combo;
+    // A lightsaber's blade color (BladeColor: green, blue, red, darkred,
+    // violet; saber_blade_look): its hilt's blades drawn so. Empty: no blade.
+    std::string blade_color;
     std::string faction = "neutral";  // neutral | empire | rebellion | republic | separatists
     RepTier required_rank = RepTier::neutral;
     int64_t cost_faction_points = 0;

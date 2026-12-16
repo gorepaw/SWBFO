@@ -204,6 +204,10 @@ struct WeaponDef {
     // A melee weapon's combo (core/melee_combo.h: find_melee_combo), which
     // its swings follow; empty, or not loaded: one swing a shot_delay.
     std::string combo;
+    // A lightsaber's blade color (ItemDef::blade_color): a blade drawn from
+    // each of its model's blade points (hp_muzzle, hp_fire1, hp_fire2).
+    // Empty: no blade.
+    std::string saber_color;
     // An item's weapon archetype (WeaponArchetypeInfo::id: "pistol",
     // "rifle_auto", ...), which says what profession it levels; empty for
     // Battlefront's own weapons.

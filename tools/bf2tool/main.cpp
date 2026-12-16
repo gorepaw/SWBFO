@@ -698,6 +698,61 @@ int cmd_export_loadout(const std::vector<std::string>& args) {
 // muzzle hp_fire as hp_muzzle), and, where what it fires or puts down has a
 // model of its own (a grenade's, a mine's, a turret's, a droid's), that one.
 // Its WeaponAmmo is the first soldier's in the side that carries it.
+// A lightsaber's own lines (docs/JEDI.md, J3), after its [weapon]: its
+// blades (Saber = <hardpoint> <length> <width> <texture> <r g b>: one per
+// FirePointName, with the LightSaber* lines after it; the export renames
+// hp_fire hp_muzzle), the combo its ComboAnimationBank names (the file
+// export-combos writes: <combo>, or <combo>.<bank> off human_sabre), and its
+// sounds (its class's or its base's: the hum is OnSound). Each blade's
+// texture goes beside the models.
+void write_saber(std::ostream& file, const std::string& name, const OdfLibrary& library, const AssetLibrary& assets,
+                 const std::filesystem::path& model_dir) {
+    const OdfClass* own = library.find(name);
+    if (own == nullptr) return;
+    struct Blade {
+        std::string hardpoint;
+        std::string length = "1.0", width = "0.08", texture, color = "255 255 255";
+    };
+    std::vector<Blade> blades;
+    std::string combo;
+    for (const auto& [hash, value] : own->properties) {
+        if (hash == odf_hash("FirePointName")) {
+            blades.push_back({lowercase(first_token(value))});
+            if (blades.back().hardpoint == "hp_fire") blades.back().hardpoint = "hp_muzzle";
+        } else if (hash == odf_hash("ComboAnimationBank")) {
+            std::istringstream words(lowercase(value));
+            std::string bank, set, combo_name;
+            words >> bank >> set >> combo_name;
+            if (!combo_name.empty()) combo = bank == "human_sabre" ? combo_name : combo_name + "." + bank;
+        } else if (!blades.empty()) {
+            Blade& b = blades.back();
+            if (hash == odf_hash("LightSaberLength")) b.length = value;
+            else if (hash == odf_hash("LightSaberWidth")) b.width = value;
+            else if (hash == odf_hash("LightSaberTexture")) b.texture = lowercase(first_token(value));
+            else if (hash == odf_hash("LightSaberTrailColor")) {
+                std::istringstream rgb(value);
+                int r = 255, g = 255, bl = 255;
+                rgb >> r >> g >> bl;
+                b.color = std::format("{} {} {}", r, g, bl);
+            }
+        }
+    }
+    std::erase_if(blades, [](const Blade& b) { return b.texture.empty(); });
+    if (blades.empty()) return;
+    for (const Blade& b : blades) {
+        file << std::format("Saber = {} {} {} {} {}\n", b.hardpoint, b.length, b.width, b.texture, b.color);
+        if (assets.texture(b.texture) != nullptr) {
+            std::filesystem::create_directories(model_dir);
+            export_texture(assets, b.texture, model_dir / (b.texture + ".png"));
+        }
+    }
+    if (!combo.empty()) file << "Combo = " << combo << "\n";
+    const OdfClass resolved = library.resolve(name);
+    for (const char* key : {"OnSound", "TurnOnSound", "TurnOffSound", "HitSound", "DeflectSound"}) {
+        if (const auto v = resolved.get(key)) file << "Saber" << key << " = " << lowercase(first_token(*v)) << "\n";
+    }
+}
+
 int cmd_export_weapon(const std::vector<std::string>& args) {
     const std::filesystem::path out_root = option(args, "-o");
     if (args.size() < 5 || out_root.empty()) {
@@ -738,7 +793,9 @@ int cmd_export_weapon(const std::vector<std::string>& args) {
     const auto export_one = [&](const std::string& model) -> std::string {
         if (model.empty() || assets.model(model) == nullptr) return {};
         std::filesystem::create_directories(model_dir);
-        export_model(assets, model, model_dir, model_dir, textures, {}, {{"hp_fire", "hp_muzzle"}});
+        // (A double-bladed saber's blades: hp_fire1 and hp_fire2.)
+        export_model(assets, model, model_dir, model_dir, textures, {},
+                     {{"hp_fire", "hp_muzzle"}, {"hp_fire1", "hp_fire1"}, {"hp_fire2", "hp_fire2"}});
         return "weapons/bf2/" + lowercase(model) + ".gltf";
     };
     const std::string held = export_one(lowercase(weapon.get("GeometryName").value_or("")));
@@ -763,6 +820,7 @@ int cmd_export_weapon(const std::vector<std::string>& args) {
     }
     if (!held.empty()) file << "Model = " << held << "\n";
     if (!fired.empty()) file << "OrdnanceModel = " << fired << "\n";
+    write_saber(file, name, library, assets, model_dir);
     if (!file) {
         throw std::runtime_error("cannot write " + item.string());
     }
@@ -3930,6 +3988,15 @@ int cmd_export_audio(const std::vector<std::string>& args) {
              "shell_menu_cancel", "shell_menu_error", "shell_keyboard_key", "shell_keyboard_backspace",
              "droid_death"}) {
         names.insert(core_name);
+    }
+    // Lightsabers (docs/JEDI.md, J3): the hum, on and off, hit, deflect and
+    // block (com_weap_inf_lightsaber's), and the swings the combos' states
+    // sound (Sound("saber_swing") ...).
+    for (const char* saber_name : {"com_inf_saber_ambient", "com_inf_saber_on", "com_inf_saber_off",
+                                   "imp_weap_lightsabre_hit", "imp_weap_lightsabre_deflect", "imp_weap_lightsabre_block",
+                                   "saber_swing", "saber_attack_three", "saber_double", "saber_triple", "saber_throw",
+                                   "saber_twirl"}) {
+        names.insert(saber_name);
     }
 
     // Faction VO & soldier chatter.

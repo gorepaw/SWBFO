@@ -1336,6 +1336,7 @@ func _dispose_resources() -> void:
 		_effects.dispose()
 		_effects = null
 	if _audio != null:
+		Soldier.audio = null
 		_audio.dispose()
 		_audio = null
 	if _world_audio != null:
@@ -3347,6 +3348,7 @@ func _setup_scene() -> void:
 	_effects = Bf2Effects.new(self, EFFECTS_DIR)
 	_audio = Bf2Audio.new(self, AUDIO_DIR)
 	_audio.apply_volumes(_settings)
+	Soldier.audio = _audio  # (its lightsaber's sounds)
 	UiSounds.setup(_audio)
 	if _bot == "":
 		_world_audio = WorldAudio.new(self)

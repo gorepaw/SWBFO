@@ -825,6 +825,7 @@ void put_weapon_def(ByteWriter& out, const WeaponDef& w) {
                     (uint8_t(w.drone) << 3) | (uint8_t(!w.ai_people) << 4)));
     out.put(w.dispense);
     out.put_string(w.combo);
+    out.put_string(w.saber_color);
     out.put(uint8_t(w.hit_effect.has_value()));
     if (w.hit_effect) {
         const HitEffect& e = *w.hit_effect;
@@ -967,6 +968,7 @@ WeaponDef get_weapon_def(ByteReader& in) {
     }
     w.dispense = in.get<uint8_t>();
     w.combo = in.get_string();
+    w.saber_color = in.get_string();
     if (in.get<uint8_t>() != 0) {
         HitEffect e;
         e.id = in.get_string();
@@ -1420,6 +1422,7 @@ struct Encoder {
                 out.put_string(entity.weapon_model);
                 out.put_string(entity.anim_set);
                 out.put_string(entity.combo);
+                out.put_string(entity.saber);
                 out.put_long_string(entity.worn);
             }
         }
@@ -2791,6 +2794,7 @@ Message decode(std::span<const uint8_t> packet) {
                 entity.weapon_model = in.get_string();
                 entity.anim_set = in.get_string();
                 entity.combo = in.get_string();
+                entity.saber = in.get_string();
                 entity.worn = in.get_long_string();
             }
             m.entities.push_back(std::move(entity));
@@ -4117,6 +4121,7 @@ uint32_t static_key(const EntityState& entity) {
     mix(entity.weapon_model);
     mix(entity.anim_set);
     mix(entity.combo);
+    mix(entity.saber);
     mix(entity.worn);
     return hash == 0 ? 1 : hash;
 }

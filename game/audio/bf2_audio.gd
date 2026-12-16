@@ -358,6 +358,34 @@ func dispose() -> void:
 	_wav_cache.clear()
 
 
+# --- loops -------------------------------------------------------------------
+
+# A sound looped from `node` (a lightsaber's hum) until the player returned
+# is freed; null if there's no such sound.
+func start_loop(sound_name: String, node: Node3D, volume_scale := 1.0) -> AudioStreamPlayer3D:
+	var key := _resolve(sound_name)
+	if key == "" or node == null:
+		return null
+	var spec: Dictionary = _sounds[key]
+	var stream := _pick_stream(spec, true)
+	if stream == null:
+		return null
+	if stream.loop_mode != AudioStreamWAV.LOOP_FORWARD:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		stream.loop_begin = 0
+		stream.loop_end = int(stream.get_length() * stream.mix_rate)
+	var p := AudioStreamPlayer3D.new()
+	p.bus = &"SFX"
+	p.stream = stream
+	p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+	p.unit_size = maxf(1.0, float(spec.get("min_distance", 10.0)) * 0.3)
+	p.max_distance = maxf(10.0, float(spec.get("max_distance", 40.0)))
+	p.volume_db = _gain_to_db(spec, volume_scale)
+	node.add_child(p)
+	p.play(randf() * stream.get_length())  # (sabers side by side don't beat)
+	return p
+
+
 # --- engines -------------------------------------------------------------------
 
 # A vehicle's engine (export-audio's "engine" sounds, Battlefront's
