@@ -2324,6 +2324,7 @@ void GameServer::step() {
     }
     put_ship_classes(base_snapshot);  // docs/SHIPS.md
     put_next_city_battle(base_snapshot);  // bug report 24
+    put_city_fleet(base_snapshot);        // C9
     if (city_battle_) {
         base_snapshot.city_battle = city_battle_->state();  // docs/CITY_BATTLES.md
     }
@@ -3196,19 +3197,21 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                     {shooter.entity, uint8_t(shot.weapon), target.position + Vec3{0, 1.0, 0}, {0, 1, 0}, true});
             }
         }
-        if (conquest_) {
+        if (const Battlefield* field = destructible_field()) {
             std::vector<Blast> blasts;
-            const auto& stations = conquest_->battlefield().powerups;
-            for (size_t i = 0; i < stations.size(); ++i) {
-                if (!conquest_->powerup_alive(i)) continue;
-                double dist = 0;
-                if (in_arc(stations[i].position, PowerupStation::hit_radius + 0.6, dist)) {
-                    damage_powerup(i, weapon.damage, shooter.entity, blasts);
+            if (conquest_) {
+                const auto& stations = conquest_->battlefield().powerups;
+                for (size_t i = 0; i < stations.size(); ++i) {
+                    if (!conquest_->powerup_alive(i)) continue;
+                    double dist = 0;
+                    if (in_arc(stations[i].position, PowerupStation::hit_radius + 0.6, dist)) {
+                        damage_powerup(i, weapon.damage, shooter.entity, blasts);
+                    }
                 }
             }
-            const auto& objects = conquest_->battlefield().destructibles;
+            const auto& objects = field->destructibles;
             for (size_t i = 0; i < objects.size(); ++i) {
-                if (!conquest_->destructible_alive(i)) continue;
+                if (!destructible_standing(i)) continue;
                 double dist = 0;
                 if (in_arc(objects[i].nearest(shooter.state.position), 1.0, dist)) {
                     damage_destructible(i, weapon.damage, shooter.entity, blasts);
@@ -3922,6 +3925,10 @@ void GameServer::damage_powerup(size_t index, double amount, uint32_t attacker, 
 
 void GameServer::damage_destructible(size_t index, double amount, uint32_t attacker, std::vector<Blast>& blasts,
                                      double shield_factor) {
+    if (!conquest_ && city_fleet_) {
+        damage_city_part(index, amount, attacker, blasts, shield_factor);
+        return;
+    }
     if (!conquest_ || !conquest_->destructible_alive(index) || amount <= 0) {
         return;
     }
@@ -4059,9 +4066,10 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
         droid_def.explosion_damage = cls.explosion_damage;
         droid_def.explosion_inner = cls.explosion_inner;
         droid_def.explosion_outer = std::max(cls.explosion_outer, 0.1);
-    } else if (blast.destructible >= 0 && conquest_) {
+    } else if (const Battlefield* field = destructible_field();
+               blast.destructible >= 0 && field != nullptr && size_t(blast.destructible) < field->destructibles.size()) {
         // A destroyed object's own explosion, out from its middle.
-        const Destructible& d = conquest_->battlefield().destructibles[size_t(blast.destructible)];
+        const Destructible& d = field->destructibles[size_t(blast.destructible)];
         droid_def.explosion_damage = d.explosion_damage;
         droid_def.explosion_inner = d.explosion_inner;
         droid_def.explosion_outer = d.explosion_outer;
@@ -4196,12 +4204,14 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
                 damage_powerup(i, amount, bolt.owner, blasts);
             }
         }
+    }
+    if (const Battlefield* field = destructible_field()) {
         // Objects whose bounds it reaches (not its own: that's gone).
         // ASSUMPTION: full damage within the inner radius of the nearest
         // point of its bounds, falling to nothing at the outer, unsheltered.
-        const auto& objects = conquest_->battlefield().destructibles;
+        const auto& objects = field->destructibles;
         for (size_t i = 0; i < objects.size(); ++i) {
-            if (int(i) == blast.destructible || !conquest_->destructible_alive(i)) {
+            if (int(i) == blast.destructible || !destructible_standing(i)) {
                 continue;
             }
             const double distance = (objects[i].nearest(blast.at) - blast.at).length();
@@ -4657,6 +4667,8 @@ void GameServer::handle_chat(Client& client, const std::string& text, uint32_t t
         // An admin starts a city battle now (docs/CITY_BATTLES.md): the hub chooses the town.
         if (!client.admin || conquest_) {
             tell("Only an admin can start a city battle.");
+        } else if (command.text.starts_with("sink ")) {
+            tell(sink_city_ship(command.text.substr(5), client.entity));  // (C9: trying a ship's loss)
         } else if (!on_city_battle_request) {
             tell("There are no city battles here.");
         } else {

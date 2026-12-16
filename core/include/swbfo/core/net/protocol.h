@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 129;
+inline constexpr uint16_t protocol_version = 130;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -661,6 +661,12 @@ struct Snapshot {
     // `next_city_sent`: for a second after it changes and every 5 s.
     bool next_city_sent = false;
     NextCityBattle next_city;
+    // The city battle's capital ships' parts (C9, CityFleet::wire): each
+    // part's health and each shield's pool, as shares of their full (0:
+    // destroyed or empty). `city_fleet_sent`: for a second after one
+    // changes and every 5 s, while the battle has ships.
+    bool city_fleet_sent = false;
+    std::vector<uint8_t> city_fleet_health, city_fleet_shields;
 };
 
 // Either direction: leaving.

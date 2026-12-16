@@ -187,6 +187,9 @@ public:
     // Its capital ships (Part 6), lifted as the server lifts them: solid in
     // our world while it's on, their hangars' pads in hangar_plan().
     std::span<const CityShip> city_ships() const { return city_ships_; }
+    // Their parts as the server last sent them (C9: systems, shields, a
+    // ship lost), or null with none lifted.
+    const CityFleet* city_fleet() const { return city_fleet_ ? &*city_fleet_ : nullptr; }
     // The next one on this planet (bug report 24), its starts_in counted
     // down to now; none if none's coming.
     std::optional<NextCityBattle> next_city_battle() const;
@@ -448,6 +451,8 @@ private:
     std::optional<CityBattleState> city_battle_;
     std::vector<CityShipPlacement> city_ship_placements_;  // the ships lifted (city_ships_), as the snapshot had them
     std::vector<CityShip> city_ships_;                     // (their collision in world_, not kept here)
+    std::optional<CityFleet> city_fleet_;                  // their parts (C9)
+    void set_city_fleet(const net::Snapshot& snapshot);
     std::map<std::string, Battlefield> city_ship_fields_;  // space battlefields, loaded once
     void set_city_ships(const std::vector<CityShipPlacement>& placed);
     std::optional<NextCityBattle> next_city_;            // as last sent

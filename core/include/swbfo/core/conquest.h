@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "swbfo/core/loadout.h"
@@ -591,6 +592,39 @@ std::shared_ptr<const World> load_battle_world(const Battlefield& field);
 void lift_capital_ship(Battlefield& field, int team, const Battlefield& space, const std::string& from, Vec3 at,
                        double yaw, MapCollision& collision, const MapCollision* space_collision = nullptr);
 
+// What can be destroyed on a battlefield as a battle has it: a health per
+// Battlefield::destructibles[i] (<= 0: destroyed; one that mends grows back
+// from minus its full health, standing again at 0) and what's left of each
+// Battlefield::shield_links[i]'s pool. Conquest's, and a city battle's
+// capital ships' (docs/CITY_BATTLES.md, Part 6: city_ships.h's CityFleet).
+// (A capital ship's hull, Destructible::invulnerable, only its shield takes.)
+namespace destructibles {
+// Whether destructible `index` stands.
+bool alive(std::span<const float> health, size_t index);
+// Whether it's behind a shield that's up (its controller stands and its
+// pool isn't empty).
+bool shielded(const Battlefield& field, std::span<const float> health, std::span<const double> shields,
+              size_t index);
+// A hit of `amount` on its shield: what gets through (past an emptied pool),
+// and the controller of a shield it brought down (-1 if none), for the
+// caller to destroy.
+struct ShieldHit {
+    double through = 0;
+    int broken = -1;
+};
+ShieldHit hit_shield(const Battlefield& field, std::span<const float> health, std::span<double> shields,
+                     size_t index, double amount);
+// Damages it (not behind a shield, not a hull). Returns true on the hit that destroys it.
+bool damage(const Battlefield& field, std::span<float> health, std::span<const double> shields, size_t index,
+            double amount);
+// `dt` seconds of mending (Destructible::regen) and of shields growing back
+// while their controllers stand.
+void mend(const Battlefield& field, std::span<float> health, std::span<double> shields, double dt);
+// Whether a turret named `turret_name` has its mainframe (or what it goes
+// with) destroyed.
+bool turret_disabled(const Battlefield& field, std::span<const float> health, std::string_view turret_name);
+}  // namespace destructibles
+
 // Every character is waiting to spawn (choosing a loadout and a post), alive,
 // or dead (down until it may spawn again).
 enum class Life : uint8_t { waiting, alive, dead };
@@ -704,13 +738,8 @@ public:
     // Whether destructible `index` is behind a shield that's up (its
     // controller stands and its pool isn't empty).
     bool destructible_shielded(size_t index) const;
-    // A hit of `amount` on destructible `index`'s shield: what gets through
-    // (past an emptied pool), and the controller of a shield it brought down
-    // (-1 if none), for the caller to destroy.
-    struct ShieldHit {
-        double through = 0;
-        int broken = -1;
-    };
+    // A hit of `amount` on destructible `index`'s shield (destructibles::hit_shield).
+    using ShieldHit = destructibles::ShieldHit;
     ShieldHit hit_shield(size_t index, double amount);
     // What's left of a shield link's pool (0..max_shield).
     double shield_left(size_t link) const { return link < state_.shields.size() ? state_.shields[link] : 0.0; }

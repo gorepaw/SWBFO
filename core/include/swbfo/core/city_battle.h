@@ -130,6 +130,8 @@ public:
     // A fighter of `side` died in the battle: one reinforcement spent.
     // Returns what that did (the side out; the battle won).
     std::vector<CityBattleEvent> killed(int side);
+    // `side` loses `tickets` reinforcements (its capital ship's systems, C9).
+    std::vector<CityBattleEvent> lose(int side, double tickets);
     // Whether `side` still fights (has reinforcements, the battle not over).
     bool fighting(int side) const;
     // Whether a fighter of `side` may respawn at post `post` now.

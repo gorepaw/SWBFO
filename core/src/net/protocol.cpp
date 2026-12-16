@@ -1541,6 +1541,15 @@ struct Encoder {
             out.put(m.next_city.area_radius);
             out.put(m.next_city.starts_in);
         }
+        out.put(uint8_t(m.city_fleet_sent));
+        if (m.city_fleet_sent) {
+            const size_t parts = std::min<size_t>(m.city_fleet_health.size(), World::max_destructibles);
+            out.put(uint16_t(parts));
+            for (size_t i = 0; i < parts; ++i) out.put(m.city_fleet_health[i]);
+            const size_t shields = std::min<size_t>(m.city_fleet_shields.size(), 255);
+            out.put(uint8_t(shields));
+            for (size_t i = 0; i < shields; ++i) out.put(m.city_fleet_shields[i]);
+        }
     }
     void operator()(const Goodbye&) { out.put(uint8_t(Type::goodbye)); }
     void operator()(const SpawnRequest& m) {
@@ -2949,6 +2958,16 @@ Message decode(std::span<const uint8_t> packet) {
             m.next_city.center = get_vec3(in);
             m.next_city.area_radius = in.get<float>();
             m.next_city.starts_in = in.get<uint32_t>();
+        }
+        m.city_fleet_sent = in.get<uint8_t>() != 0;
+        if (m.city_fleet_sent) {
+            const size_t parts = in.get<uint16_t>();
+            if (parts > World::max_destructibles) throw PacketError("too many city ship parts");
+            m.city_fleet_health.resize(parts);
+            for (size_t i = 0; i < parts; ++i) m.city_fleet_health[i] = in.get<uint8_t>();
+            const size_t shields = in.get<uint8_t>();
+            m.city_fleet_shields.resize(shields);
+            for (size_t i = 0; i < shields; ++i) m.city_fleet_shields[i] = in.get<uint8_t>();
         }
         message = std::move(m);
         break;

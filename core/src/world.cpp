@@ -786,7 +786,10 @@ void World::for_solids(double min_x, double max_x, double min_z, double max_z, V
         layer->visit_box(min_x, max_x, min_z, max_z, visit);
     }
     if (const StructureLayer* battle = battle_.load(std::memory_order_acquire)) {
-        battle->visit_box(min_x, max_x, min_z, max_z, visit);
+        // (A city battle's ships' parts: there while they stand, their wrecks after.)
+        battle->visit_box(min_x, max_x, min_z, max_z, [&](const Solid& s) {
+            if (present(s)) visit(s);
+        });
     }
     if (grid_start_.empty()) {
         return;
@@ -812,7 +815,9 @@ void World::for_solids_along(Vec3 a, Vec3 b, Visit&& visit) const {
         layer->visit_along(a, b, visit);
     }
     if (const StructureLayer* battle = battle_.load(std::memory_order_acquire)) {
-        battle->visit_along(a, b, visit);
+        battle->visit_along(a, b, [&](const Solid& s) {
+            if (present(s)) visit(s);
+        });
     }
     if (grid_start_.empty()) {
         return;

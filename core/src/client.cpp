@@ -82,13 +82,34 @@ void GameClient::set_city_ships(const std::vector<CityShipPlacement>& placed) {
         };
         city_ships_ = lift_city_ships(placed, space);
     }
-    if ((had || !city_ships_.empty()) && !config_.city_ships) world_.set_battle_collision(city_ships_collision(city_ships_));
+    if ((had || !city_ships_.empty()) && !config_.city_ships) {
+        if (city_fleet_) {
+            for (size_t i = 0; i < city_fleet_->health().size(); ++i) world_.set_destroyed(i, false);
+        }
+        world_.set_battle_collision(city_ships_collision(city_ships_));
+    }
+    city_fleet_.reset();
+    if (!city_ships_.empty()) city_fleet_.emplace(city_ships_, CityBattleSetup{}.tickets);
     world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
     for (CityShip& ship : city_ships_) {
         world_hangar_.pads.insert(world_hangar_.pads.end(), ship.pads.begin(), ship.pads.end());
         ship.collision.clear();
         ship.collision.shrink_to_fit();
     }
+}
+
+// The ships' parts as the server has them (C9): what's destroyed gone from
+// our world too (so we move as the server has us move; a hub's bot shares
+// the server's world, set already), and a lost ship's hangar pads with it.
+void GameClient::set_city_fleet(const net::Snapshot& snapshot) {
+    if (!city_fleet_ || !city_fleet_->set_wire(snapshot.city_fleet_health, snapshot.city_fleet_shields)) return;
+    if (!config_.city_ships) {
+        for (size_t i = 0; i < city_fleet_->health().size(); ++i) world_.set_destroyed(i, !city_fleet_->alive(i));
+    }
+    auto& pads = world_hangar_.pads;
+    pads.erase(std::remove_if(pads.begin() + std::ptrdiff_t(std::min(starport_pads_, pads.size())), pads.end(),
+                              [&](const ShipPad& pad) { return city_fleet_->lost(pad.team); }),
+               pads.end());
 }
 
 std::optional<Heightfield::Area> GameClient::take_structure_changes() {
@@ -1027,6 +1048,7 @@ void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
     if (static const std::vector<CityShipPlacement> none; (city_battle_ ? city_battle_->ships : none) != city_ship_placements_) {
         set_city_ships(city_battle_ ? city_battle_->ships : none);
     }
+    if (snapshot->city_fleet_sent) set_city_fleet(*snapshot);
     if (match_) {
         // What's been destroyed, gone from our world too (so we move as the
         // server has us move).

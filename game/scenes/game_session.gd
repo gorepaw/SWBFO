@@ -602,16 +602,7 @@ func step_frame(delta: float) -> void:
 		Bf2Map.animate_world(get_tree(), delta, game.get("destructibles", PackedFloat32Array()), float(game.get("clock", -1.0)))
 		Bf2Map.update_damage_effects(get_tree(), game.get("destructibles", PackedFloat32Array()), _effects)
 		Bf2Map.update_chunks(delta, _client.raycast)
-		for blast: Dictionary in Bf2Map.update_destructibles(get_tree(), game.get("destructibles", PackedFloat32Array())):
-			Bf2Map.spawn_chunks(self, blast)
-			if _effects != null:
-				var radius := float(blast["radius"])
-				_effects.spawn_explosion(blast["position"], Vector3.UP, radius, str(blast["effect"]),
-						Color(1.0, 0.7, 0.3), radius * 2.0)
-			if _audio != null:
-				var exp_snd := str(blast.get("sound", ""))
-				_audio.play_3d(exp_snd if exp_snd != "" else "com_weap_obj_med_exp",
-						blast["position"], _camera.global_position)
+		_show_destroyed(Bf2Map.update_destructibles(get_tree(), game.get("destructibles", PackedFloat32Array())))
 		if own["life"] == "waiting" and not game.is_empty():
 			_choose_spawn(game, own)
 		else:
@@ -2069,9 +2060,25 @@ func _update_city_battle(delta: float) -> void:
 	_update_city_fleet(battle)
 
 
+# What's just been destroyed (Bf2Map.update_destructibles' blasts): its
+# chunks flying, its explosion and its sound.
+func _show_destroyed(blasts: Array[Dictionary]) -> void:
+	for blast: Dictionary in blasts:
+		Bf2Map.spawn_chunks(self, blast)
+		if _effects != null:
+			var radius := float(blast["radius"])
+			_effects.spawn_explosion(blast["position"], Vector3.UP, radius, str(blast["effect"]),
+					Color(1.0, 0.7, 0.3), radius * 2.0)
+		if _audio != null and _camera != null:
+			var exp_snd := str(blast.get("sound", ""))
+			_audio.play_3d(exp_snd if exp_snd != "" else "com_weap_obj_med_exp",
+					blast["position"], _camera.global_position)
+
+
 # A big town's capital ships (docs/CITY_BATTLES.md, Part 6): drawn as
 # Orbital Assault's, from the battle's ships (lifted by the client as the
-# server lifts them), while it's on.
+# server lifts them), while it's on; their parts smoking as they're hurt and
+# wrecked once destroyed (C9), as a match's.
 func _update_city_fleet(battle: Dictionary) -> void:
 	var ships: Array = battle.get("ships", [])
 	var key := ""
@@ -2085,6 +2092,11 @@ func _update_city_fleet(battle: Dictionary) -> void:
 			_city_fleet.build_async(_world, {"capital_ships": ships}, _game_path)
 	if not ships.is_empty() and _camera != null and is_instance_valid(_camera) and _camera.is_inside_tree():
 		_city_fleet.update(_camera.global_position, _camera.get_world_3d().environment)
+	var health: PackedFloat32Array = battle.get("destructibles", PackedFloat32Array())
+	if not health.is_empty():
+		Bf2Map.update_damage_effects(get_tree(), health, _effects)
+		Bf2Map.update_chunks(get_process_delta_time(), _client.raycast)
+		_show_destroyed(Bf2Map.update_destructibles(get_tree(), health))
 
 
 # A soldier's name tag over its head (made the first time, and again should

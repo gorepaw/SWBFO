@@ -157,23 +157,63 @@ std::string_view city_ship_battlefield(int side) {
     }
 }
 
-CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at) {
+CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, size_t first) {
     if (at.side < 0 || at.side >= city_battle_sides) throw std::runtime_error("city ship: no side");
     const std::shared_ptr<Source> source = source_of(space);
     Battlefield field = stand_in(at.side);
     MapCollision collision;
     lift_capital_ship(field, 0, space, std::string(city_ship_battlefield(at.side)), at.at, double(at.yaw), collision,
                       &source->collision);
+    if (first + field.destructibles.size() > World::max_destructibles) {
+        throw std::runtime_error(std::format("city ship: more than {} parts", World::max_destructibles));
+    }
+    // Its parts, and everything that names them, numbered from `first`.
+    const int shift = int(first);
+    const auto moved = [&](int i) { return i >= 0 ? i + shift : i; };
     CityShip out;
     out.side = at.side;
     out.placement = at;
     out.ship = field.capital_ships.at(0);
+    for (int& i : out.ship.destructibles) i = moved(i);
     out.hangar = field.posts.at(0);
     out.landing = field.landing_regions;
+    out.first = first;
+    out.parts = std::move(field.destructibles);
+    for (Destructible& d : out.parts) d.attackers.clear();  // (a two-sided battle's teams)
+    for (SpaceSystem sys : field.space_systems) {
+        sys.destructible = moved(sys.destructible);
+        sys.owner_team = at.side;
+        sys.tickets = 0;  // (CityFleet's)
+        out.systems.push_back(std::move(sys));
+    }
+    for (ShieldLink link : field.shield_links) {
+        link.controller = moved(link.controller);
+        for (int& t : link.targets) t = moved(t);
+        out.shields.push_back(std::move(link));
+    }
+    for (DestroyLink link : field.destroy_links) {
+        link.source = moved(link.source);
+        for (int& t : link.targets) t = moved(t);
+        out.destroy_links.push_back(std::move(link));
+    }
+    for (TurretMainframe m : field.turret_mainframes) {
+        m.destructible = moved(m.destructible);
+        out.turret_mainframes.push_back(std::move(m));
+    }
+    for (TurretMainframe m : field.destroy_turrets) {
+        m.destructible = moved(m.destructible);
+        out.destroy_turrets.push_back(std::move(m));
+    }
     out.collision.reserve(collision.triangles.size());
     for (MapCollision::Triangle t : collision.triangles) {
-        if (t.part < 0) continue;  // a wreck's: there once its piece is destroyed
-        t.part = 0;
+        if (t.part != 0) {
+            // (A part's n + 1 while it stands, -(n + 1) its wreck's, and
+            // moved_part on top for what destroying it moves.)
+            const int magnitude = std::abs(int(t.part));
+            const int base = magnitude % moved_part;
+            const int renumbered = (base != 0 ? base + shift : 0) + (magnitude >= moved_part ? moved_part : 0);
+            t.part = int16_t(t.part > 0 ? renumbered : -renumbered);
+        }
         out.collision.push_back(t);
     }
     const int team = space_team(space, at.side);
@@ -261,6 +301,7 @@ std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, 
 std::vector<CityShip> lift_city_ships(std::span<const CityShipPlacement> ships, const CityShipSpace& space,
                                       std::string* error) {
     std::vector<CityShip> out;
+    size_t first = 0;
     for (const CityShipPlacement& at : ships) {
         const Battlefield* field = space ? space(at.side) : nullptr;
         if (field == nullptr) {
@@ -268,7 +309,8 @@ std::vector<CityShip> lift_city_ships(std::span<const CityShipPlacement> ships, 
             continue;
         }
         try {
-            out.push_back(lift_city_ship(*field, at));
+            out.push_back(lift_city_ship(*field, at, first));
+            first += out.back().parts.size();
         } catch (const std::exception& e) {
             if (error != nullptr) *error = e.what();
         }
@@ -290,6 +332,93 @@ std::optional<size_t> city_ship_of(std::span<const CityShip> ships, int side) {
         if (ships[i].side == side) return i;
     }
     return std::nullopt;
+}
+
+CityFleet::CityFleet(std::span<const CityShip> ships, double tickets) {
+    field_.name = "city ships";
+    for (const CityShip& ship : ships) {
+        if (field_.destructibles.size() < ship.first + ship.parts.size()) {
+            field_.destructibles.resize(ship.first + ship.parts.size());
+            sides_.resize(ship.first + ship.parts.size(), -1);
+        }
+        std::copy(ship.parts.begin(), ship.parts.end(), field_.destructibles.begin() + std::ptrdiff_t(ship.first));
+        std::fill_n(sides_.begin() + std::ptrdiff_t(ship.first), ship.parts.size(), int8_t(ship.side));
+        field_.space_systems.insert(field_.space_systems.end(), ship.systems.begin(), ship.systems.end());
+        field_.shield_links.insert(field_.shield_links.end(), ship.shields.begin(), ship.shields.end());
+        field_.destroy_links.insert(field_.destroy_links.end(), ship.destroy_links.begin(), ship.destroy_links.end());
+        field_.turret_mainframes.insert(field_.turret_mainframes.end(), ship.turret_mainframes.begin(),
+                                        ship.turret_mainframes.end());
+        field_.destroy_turrets.insert(field_.destroy_turrets.end(), ship.destroy_turrets.begin(),
+                                      ship.destroy_turrets.end());
+    }
+    // What each side's systems cost: city_system_share of its tickets, by Battlefront's points.
+    for (int side = 0; side < city_battle_sides; ++side) {
+        double points = 0;
+        for (const SpaceSystem& sys : field_.space_systems) {
+            if (sys.owner_team == side && sys.points > 0) points += sys.points;
+        }
+        for (SpaceSystem& sys : field_.space_systems) {
+            if (sys.owner_team == side && sys.points > 0 && points > 0) {
+                sys.tickets = city_system_share * tickets * sys.points / points;
+            }
+        }
+    }
+    ship_loss_tickets_ = city_ship_loss_share * tickets;
+    health_.reserve(field_.destructibles.size());
+    for (const Destructible& d : field_.destructibles) health_.push_back(float(d.max_health));
+    for (const ShieldLink& link : field_.shield_links) shields_.push_back(link.max_shield);
+}
+
+std::optional<CityFleet::Loss> CityFleet::destroyed(size_t index) {
+    std::optional<Loss> out;
+    for (const SpaceSystem& sys : field_.space_systems) {
+        if (sys.destructible != int(index) || sys.owner_team < 0 || sys.tickets <= 0) continue;
+        if (!out) out = Loss{sys.owner_team};
+        out->tickets += sys.tickets;
+    }
+    if (out && lost(out->side)) {
+        out->ship = true;
+        out->tickets += ship_loss_tickets_;
+    }
+    return out;
+}
+
+bool CityFleet::lost(int side) const {
+    bool any = false;
+    for (const SpaceSystem& sys : field_.space_systems) {
+        if (sys.owner_team != side || sys.tickets <= 0 || sys.destructible < 0) continue;
+        if (alive(size_t(sys.destructible))) return false;
+        any = true;
+    }
+    return any;
+}
+
+void CityFleet::wire(std::vector<uint8_t>& health, std::vector<uint8_t>& shields) const {
+    const auto share = [](double left, double full) {
+        if (left <= 0 || full <= 0) return uint8_t(0);
+        return uint8_t(std::clamp(std::ceil(left / full * 255.0), 1.0, 255.0));
+    };
+    health.resize(health_.size());
+    for (size_t i = 0; i < health_.size(); ++i) health[i] = share(health_[i], field_.destructibles[i].max_health);
+    shields.resize(shields_.size());
+    for (size_t i = 0; i < shields_.size(); ++i) shields[i] = share(shields_[i], field_.shield_links[i].max_shield);
+}
+
+bool CityFleet::set_wire(std::span<const uint8_t> health, std::span<const uint8_t> shields) {
+    if (health.size() != health_.size() || shields.size() != shields_.size()) return false;
+    bool changed = false;
+    for (size_t i = 0; i < health.size(); ++i) {
+        const float h = float(health[i] / 255.0 * field_.destructibles[i].max_health);
+        changed = changed || (h > 0) != (health_[i] > 0);
+        health_[i] = h;
+    }
+    for (size_t i = 0; i < shields.size(); ++i) shields_[i] = shields[i] / 255.0 * field_.shield_links[i].max_shield;
+    return changed;
+}
+
+std::optional<size_t> city_hangar_of(std::span<const CityShip> ships, const CityFleet* fleet, int side) {
+    if (fleet != nullptr && fleet->lost(side)) return std::nullopt;
+    return city_ship_of(ships, side);
 }
 
 }  // namespace swbfo::core

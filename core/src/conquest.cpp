@@ -1818,14 +1818,15 @@ bool Conquest::repair_powerup(size_t index, double amount) {
     return true;
 }
 
-bool Conquest::destructible_alive(size_t index) const {
-    return index < state_.destructibles.size() && state_.destructibles[index] > 0.0f;
-}
+namespace destructibles {
 
-bool Conquest::destructible_shielded(size_t index) const {
-    for (size_t i = 0; i < battlefield_.shield_links.size(); ++i) {
-        const ShieldLink& link = battlefield_.shield_links[i];
-        if (link.controller >= 0 && destructible_alive(size_t(link.controller)) && shield_left(i) > 0 &&
+bool alive(std::span<const float> health, size_t index) { return index < health.size() && health[index] > 0.0f; }
+
+bool shielded(const Battlefield& field, std::span<const float> health, std::span<const double> shields,
+              size_t index) {
+    for (size_t i = 0; i < field.shield_links.size() && i < shields.size(); ++i) {
+        const ShieldLink& link = field.shield_links[i];
+        if (link.controller >= 0 && alive(health, size_t(link.controller)) && shields[i] > 0 &&
             std::find(link.targets.begin(), link.targets.end(), int(index)) != link.targets.end()) {
             return true;
         }
@@ -1833,14 +1834,15 @@ bool Conquest::destructible_shielded(size_t index) const {
     return false;
 }
 
-Conquest::ShieldHit Conquest::hit_shield(size_t index, double amount) {
-    for (size_t i = 0; i < battlefield_.shield_links.size(); ++i) {
-        const ShieldLink& link = battlefield_.shield_links[i];
-        if (link.controller < 0 || !destructible_alive(size_t(link.controller)) || shield_left(i) <= 0 ||
+ShieldHit hit_shield(const Battlefield& field, std::span<const float> health, std::span<double> shields,
+                     size_t index, double amount) {
+    for (size_t i = 0; i < field.shield_links.size() && i < shields.size(); ++i) {
+        const ShieldLink& link = field.shield_links[i];
+        if (link.controller < 0 || !alive(health, size_t(link.controller)) || shields[i] <= 0 ||
             std::find(link.targets.begin(), link.targets.end(), int(index)) == link.targets.end()) {
             continue;
         }
-        double& pool = state_.shields[i];
+        double& pool = shields[i];
         const double taken = std::min(pool, std::max(0.0, amount));
         pool -= taken;
         ShieldHit out{amount - taken, -1};
@@ -1853,16 +1855,82 @@ Conquest::ShieldHit Conquest::hit_shield(size_t index, double amount) {
     return {amount, -1};
 }
 
-bool Conquest::damage_destructible(size_t index, double amount) {
-    if (!destructible_alive(index) || amount <= 0 || destructible_shielded(index) ||
-        battlefield_.destructibles[index].invulnerable()) {
+bool damage(const Battlefield& field, std::span<float> health, std::span<const double> shields, size_t index,
+            double amount) {
+    if (!alive(health, index) || amount <= 0 || index >= field.destructibles.size() ||
+        shielded(field, health, shields, index) || field.destructibles[index].invulnerable()) {
         return false;
     }
-    state_.destructibles[index] = float(std::max(0.0, double(state_.destructibles[index]) - amount));
-    if (state_.destructibles[index] <= 0.0f && battlefield_.destructibles[index].regen > 0) {
-        state_.destructibles[index] = -float(battlefield_.destructibles[index].max_health);  // grows back from here
+    health[index] = float(std::max(0.0, double(health[index]) - amount));
+    if (health[index] <= 0.0f && field.destructibles[index].regen > 0) {
+        health[index] = -float(field.destructibles[index].max_health);  // grows back from here
     }
-    return state_.destructibles[index] <= 0.0f;
+    return health[index] <= 0.0f;
+}
+
+void mend(const Battlefield& field, std::span<float> health, std::span<double> shields, double dt) {
+    for (size_t i = 0; i < field.destructibles.size() && i < health.size(); ++i) {
+        const Destructible& d = field.destructibles[i];
+        float& h = health[i];
+        if (d.regen <= 0 || h >= float(d.max_health)) {
+            continue;
+        }
+        if (h <= 0.0f) {
+            // Destroyed: growing back; whole, it stands again.
+            h = std::min(0.0f, h + float(d.regen * dt));
+            if (h >= 0.0f) {
+                h = float(d.max_health);
+            }
+        } else {
+            h = std::min(float(d.max_health), h + float(d.regen * dt));
+        }
+    }
+    // Shields grow back while their controller stands (each target its
+    // share, a hit on one setting them all to it: the pool, its share); down
+    // with it.
+    for (size_t i = 0; i < field.shield_links.size() && i < shields.size(); ++i) {
+        const ShieldLink& link = field.shield_links[i];
+        if (link.controller < 0 || !alive(health, size_t(link.controller))) {
+            shields[i] = 0;
+        } else if (shields[i] > 0) {
+            const size_t among = link.objects > 0 ? link.objects : link.targets.size();
+            const double share = link.add_shield / double(std::max<size_t>(1, among));
+            shields[i] = std::min(link.max_shield, shields[i] + share * dt);
+        }
+    }
+}
+
+bool turret_disabled(const Battlefield& field, std::span<const float> health, std::string_view turret_name) {
+    const auto matches = [&](const std::vector<TurretMainframe>& list) {
+        for (const TurretMainframe& link : list) {
+            if (link.destructible < 0 || alive(health, size_t(link.destructible))) {
+                continue;
+            }
+            for (const std::string& t : link.turrets) {
+                if (iequals(t, turret_name)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    return matches(field.turret_mainframes) || matches(field.destroy_turrets);
+}
+
+}  // namespace destructibles
+
+bool Conquest::destructible_alive(size_t index) const { return destructibles::alive(state_.destructibles, index); }
+
+bool Conquest::destructible_shielded(size_t index) const {
+    return destructibles::shielded(battlefield_, state_.destructibles, state_.shields, index);
+}
+
+Conquest::ShieldHit Conquest::hit_shield(size_t index, double amount) {
+    return destructibles::hit_shield(battlefield_, state_.destructibles, state_.shields, index, amount);
+}
+
+bool Conquest::damage_destructible(size_t index, double amount) {
+    return destructibles::damage(battlefield_, state_.destructibles, state_.shields, index, amount);
 }
 
 int Conquest::system_destroyed(size_t index) {
@@ -1897,20 +1965,7 @@ int Conquest::system_destroyed(size_t index) {
 }
 
 bool Conquest::turret_disabled(std::string_view turret_name) const {
-    const auto matches = [&](const std::vector<TurretMainframe>& list) {
-        for (const TurretMainframe& link : list) {
-            if (link.destructible < 0 || destructible_alive(size_t(link.destructible))) {
-                continue;
-            }
-            for (const std::string& t : link.turrets) {
-                if (iequals(t, turret_name)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    };
-    return matches(battlefield_.turret_mainframes) || matches(battlefield_.destroy_turrets);
+    return destructibles::turret_disabled(battlefield_, state_.destructibles, turret_name);
 }
 
 bool Conquest::deadly(Vec3 feet, bool is_character) const {
@@ -1938,37 +1993,7 @@ std::optional<double> Conquest::door_hit(Vec3 a, Vec3 b) const {
     return nearest;
 }
 
-void Conquest::mend(double dt) {
-    for (size_t i = 0; i < battlefield_.destructibles.size() && i < state_.destructibles.size(); ++i) {
-        const Destructible& d = battlefield_.destructibles[i];
-        float& health = state_.destructibles[i];
-        if (d.regen <= 0 || health >= float(d.max_health)) {
-            continue;
-        }
-        if (health <= 0.0f) {
-            // Destroyed: growing back; whole, it stands again.
-            health = std::min(0.0f, health + float(d.regen * dt));
-            if (health >= 0.0f) {
-                health = float(d.max_health);
-            }
-        } else {
-            health = std::min(float(d.max_health), health + float(d.regen * dt));
-        }
-    }
-    // Shields grow back while their controller stands (each target its
-    // share, a hit on one setting them all to it: the pool, its share); down
-    // with it.
-    for (size_t i = 0; i < battlefield_.shield_links.size() && i < state_.shields.size(); ++i) {
-        const ShieldLink& link = battlefield_.shield_links[i];
-        if (link.controller < 0 || !destructible_alive(size_t(link.controller))) {
-            state_.shields[i] = 0;
-        } else if (state_.shields[i] > 0) {
-            const size_t among = link.objects > 0 ? link.objects : link.targets.size();
-            const double share = link.add_shield / double(std::max<size_t>(1, among));
-            state_.shields[i] = std::min(link.max_shield, state_.shields[i] + share * dt);
-        }
-    }
-}
+void Conquest::mend(double dt) { destructibles::mend(battlefield_, state_.destructibles, state_.shields, dt); }
 
 void Conquest::move_doors(double dt, std::span<const Unit> units) {
     for (size_t i = 0; i < battlefield_.doors.size() && i < state_.doors.size(); ++i) {

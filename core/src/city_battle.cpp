@@ -90,11 +90,13 @@ void CityBattle::check_out(int side, std::vector<CityBattleEvent>* events) {
     if (count <= 1) finish(count == 1 ? left : -1, out);
 }
 
-std::vector<CityBattleEvent> CityBattle::killed(int side) {
+std::vector<CityBattleEvent> CityBattle::killed(int side) { return lose(side, 1); }
+
+std::vector<CityBattleEvent> CityBattle::lose(int side, double tickets) {
     std::vector<CityBattleEvent> events;
-    if (state_.phase != CityPhase::live || !fighting(side)) return events;
+    if (state_.phase != CityPhase::live || !fighting(side) || tickets <= 0) return events;
     float& t = state_.tickets[size_t(side)];
-    t = std::max(0.0f, t - 1.0f);
+    t = float(std::max(0.0, double(t) - tickets));
     if (t <= 0) check_out(side, &events);
     return events;
 }

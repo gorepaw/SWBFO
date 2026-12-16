@@ -1,7 +1,10 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <functional>
+#include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -34,20 +37,35 @@ std::string_view city_ship_battlefield(int side);
 struct CityShip {
     int side = -1;
     CityShipPlacement placement;
-    CapitalShip ship;  // where it came from and where it hangs (its team: 0, a stand-in's)
-    // Its collision in game space, solid while the battle runs (its wrecks'
-    // left out: nothing aboard is destroyed in C8).
+    // Where it came from and where it hangs (its team: 0, a stand-in's); its
+    // `destructibles` map the space map's to the battle's (as `first` has them).
+    CapitalShip ship;
+    // Its collision in game space, solid while the battle runs: a part's
+    // triangles while it stands, its wreck's once it's destroyed (C9; parts
+    // numbered as the battle's, `first` on).
     std::vector<MapCollision::Triangle> collision;
     CommandPost hangar;                 // its side's spawn point aboard: position, spawn_points
     std::vector<DeathRegion> landing;   // its hangar's landing regions
     std::vector<ShipPad> pads;          // summon pads in its hangar, `side`'s (team)
+    // What can be destroyed aboard (C9): its parts, the battle's
+    // destructibles `first` to `first + parts.size()` (lift_city_ships
+    // numbers them across a battle's ships, one after another); its systems
+    // (owner_team: `side`; tickets: CityFleet's), shields and the links
+    // between them, by the battle's numbers.
+    size_t first = 0;
+    std::vector<Destructible> parts;
+    std::vector<SpaceSystem> systems;
+    std::vector<ShieldLink> shields;
+    std::vector<DestroyLink> destroy_links;
+    std::vector<TurretMainframe> turret_mainframes, destroy_turrets;
 };
 
 // Lifts `side`'s ship out of `space` (city_ship_battlefield's, loaded) to
-// `at`. Its pads are the space map's hangar's (plan_hangars there), moved
-// with it. The space map's collision, world and hangar plan are read once a
-// process. Throws std::runtime_error as lift_capital_ship does.
-CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at);
+// `at`, its parts numbered from `first`. Its pads are the space map's
+// hangar's (plan_hangars there), moved with it. The space map's collision,
+// world and hangar plan are read once a process. Throws std::runtime_error
+// as lift_capital_ship does.
+CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, size_t first = 0);
 
 // Where a big town's ships hang (Part 6): each over its side's staging
 // direction from the middle, its hangar facing the town (the hull's middle
@@ -62,8 +80,9 @@ std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, 
                                                const CityShipSpace& space);
 
 // The ships of a battle, lifted (lift_city_ship) with their battlefields
-// from `space`; a ship whose battlefield isn't there, or won't lift, is
-// left out (and `error` says why).
+// from `space`, their parts numbered one ship after another; a ship whose
+// battlefield isn't there, won't lift, or would take the parts past
+// World::max_destructibles, is left out (and `error` says why).
 std::vector<CityShip> lift_city_ships(std::span<const CityShipPlacement> ships, const CityShipSpace& space,
                                       std::string* error = nullptr);
 
@@ -84,5 +103,68 @@ struct CityBattlePlan {
 // A request_spawn post for a side's hangar (docs/CITY_BATTLES.md, Part 6):
 // past every post, short of the staging point's (255).
 inline constexpr uint8_t city_hangar_spawn = 254;
+
+// Systems and turrets (C9, proposals: Orbital Assault's 30% and 10%): a
+// side's ship's systems cost this share of its reinforcements together
+// (shared out by Battlefront's points), and losing the ship this share more.
+inline constexpr double city_system_share = 0.3;
+inline constexpr double city_ship_loss_share = 0.1;
+
+// A battle's ships' parts as it runs (docs/CITY_BATTLES.md, Part 6, C9), the
+// same rules as Orbital Assault's (destructibles::): shields take hits
+// first, a destroyed system costs its side its tickets, and the last of a
+// side's scored systems loses its ship (city_ship_loss_share more of its
+// reinforcements, and its hangar: no spawning or summoning there). The
+// server runs it; clients set it from the snapshot's (wire, set_wire).
+class CityFleet {
+public:
+    CityFleet() = default;
+    // `ships` lifted (lift_city_ships); `tickets`: a side's reinforcements.
+    CityFleet(std::span<const CityShip> ships, double tickets);
+
+    // The ships' parts, systems (owner_team: their side), shields and links,
+    // as a battlefield's.
+    const Battlefield& field() const { return field_; }
+    std::span<const float> health() const { return health_; }
+    std::span<const double> shields() const { return shields_; }
+    bool alive(size_t index) const { return destructibles::alive(health_, index); }
+    bool shielded(size_t index) const { return destructibles::shielded(field_, health_, shields_, index); }
+    destructibles::ShieldHit hit_shield(size_t index, double amount) {
+        return destructibles::hit_shield(field_, health_, shields_, index, amount);
+    }
+    // Damages part `index`. True on the hit that destroys it.
+    bool damage(size_t index, double amount) { return destructibles::damage(field_, health_, shields_, index, amount); }
+    void mend(double dt) { destructibles::mend(field_, health_, shields_, dt); }
+    bool turret_disabled(std::string_view turret) const { return destructibles::turret_disabled(field_, health_, turret); }
+    // The side whose ship part `index` is on, or -1.
+    int side_of(size_t index) const { return index < sides_.size() ? sides_[index] : -1; }
+    // Part `index` was destroyed: what its systems cost their side, and
+    // whether that lost the ship (its last scored system).
+    struct Loss {
+        int side = -1;
+        double tickets = 0;  // its systems' and, with the ship, the loss's
+        bool ship = false;
+    };
+    std::optional<Loss> destroyed(size_t index);
+    // Whether `side`'s ship is lost: it had scored systems and none stands.
+    bool lost(int side) const;
+
+    // For the snapshot: each part's health and each shield's pool, as
+    // shares of their full (1..255 standing, 0 destroyed or empty).
+    void wire(std::vector<uint8_t>& health, std::vector<uint8_t>& shields) const;
+    // A client's: set from the snapshot's. Returns whether anything changed.
+    bool set_wire(std::span<const uint8_t> health, std::span<const uint8_t> shields);
+
+private:
+    Battlefield field_;
+    std::vector<float> health_;
+    std::vector<double> shields_;
+    std::vector<int8_t> sides_;  // per part
+    double ship_loss_tickets_ = 0;
+};
+
+// A city battle's capital ship's lost: no spawning or summoning in its
+// hangar. The ship of `side` whose hangar is still its side's, if any.
+std::optional<size_t> city_hangar_of(std::span<const CityShip> ships, const CityFleet* fleet, int side);
 
 }  // namespace swbfo::core

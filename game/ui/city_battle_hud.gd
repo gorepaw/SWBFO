@@ -76,19 +76,20 @@ func update(client: Object, own_position: Vector3) -> void:
 	_status = client.get_player_status()
 	_own = own_position
 	_dead = client.is_spawned() and str(client.get_presented().get("life", "")) == "dead"
-	if _battle.is_empty() and _hangar:
+	if (_battle.is_empty() or _own_ship().is_empty()) and _hangar:
 		_hangar = false
-		client.request_spawn(0, NEAREST_POST)  # (the choice goes with the battle)
+		client.request_spawn(0, NEAREST_POST)  # (the choice goes with the battle, or the ship)
 	visible = not _battle.is_empty()
 	if visible:
 		queue_redraw()
 
 
-# Your side's ship over this battle, if it has one.
+# Your side's ship over this battle, if it has one (and it isn't lost: its
+# hangar's gone with it).
 func _own_ship() -> Dictionary:
 	var side := int(_status.get("pvp_side", -1))
 	for ship: Dictionary in _battle.get("ships", []):
-		if int(ship.get("side", -1)) == side:
+		if int(ship.get("side", -1)) == side and not bool(ship.get("lost", false)):
 			return ship
 	return {}
 

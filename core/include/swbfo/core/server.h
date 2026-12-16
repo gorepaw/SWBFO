@@ -869,6 +869,15 @@ public:
     void start_city_battle(CityBattleSetup setup, std::vector<CityShip> ships = {});
     const CityBattle* city_battle() const { return city_battle_ ? &*city_battle_ : nullptr; }
     std::span<const CityShip> city_ships() const { return city_ships_; }
+    // Their parts as the battle has them (C9: systems, shields), or null.
+    const CityFleet* city_fleet() const { return city_fleet_ ? &*city_fleet_ : nullptr; }
+    // A hit of `amount` from `attacker` on part `index` of them, as a shot's
+    // (a script's, a test's): the same rules, and what it sets off.
+    void city_part_hit(size_t index, double amount, uint32_t attacker);
+    // An admin's `/citybattle sink <side>` (a side's number, 1-4, or the
+    // start of its name): its ship's shields and systems destroyed, as
+    // though shot down. Says what it did.
+    std::string sink_city_ship(const std::string& side, uint32_t admin);
     // Over and its result shown (CityBattle::finished): the hub takes it down.
     void end_city_battle();
     // The next one (bug report 24), as the hub has picked it: its town
@@ -1558,6 +1567,7 @@ private:
     void release_ship_classes();
     void put_ship_classes(net::Snapshot& snapshot);
     void put_next_city_battle(net::Snapshot& snapshot);
+    void put_city_fleet(net::Snapshot& snapshot);
     double shield_vehicle(Vehicle& vehicle, double amount);
     // Monitoring (docs/SHIPS.md): each side's pilots once a second, and an
     // enemy ship system destroyed by `attacker` (its side's, by how).
@@ -1769,6 +1779,14 @@ private:
     // shield takes of it: a fighter's lasers' 0.1 barely scratch one.)
     void damage_destructible(size_t index, double amount, uint32_t attacker, std::vector<Blast>& blasts,
                              double shield_factor = 1.0);
+    // A city battle's ship's part (C9), as damage_destructible: only a
+    // fighter of another side harms it, while the battle's live.
+    void damage_city_part(size_t index, double amount, uint32_t attacker, std::vector<Blast>& blasts,
+                          double shield_factor = 1.0);
+    // What can be destroyed here: the match's battlefield's, or a city
+    // battle's ships' (null: nothing); and whether part `index` stands.
+    const Battlefield* destructible_field() const;
+    bool destructible_standing(size_t index) const;
     void damage_target(RangeTarget& target, double raw, DamageType type, uint32_t attacker);
     // What a shot from a to b first meets: the world, or a shut door.
     std::optional<World::RayHit> shot_hit(Vec3 a, Vec3 b) const;
@@ -2303,6 +2321,9 @@ private:
     std::optional<Conquest> conquest_;
     std::optional<CityBattle> city_battle_;  // docs/CITY_BATTLES.md
     std::vector<CityShip> city_ships_;       // its capital ships (Part 6; their collision in the world)
+    std::optional<CityFleet> city_fleet_;    // their parts (C9), while they're in the world
+    std::vector<uint8_t> city_fleet_health_, city_fleet_shields_;  // as last sent (CityFleet::wire)
+    double city_fleet_changed_at_ = -1e9;    // perk_clock() they last changed
     size_t starport_pads_ = 0;               // world_hangar_'s first, the starports'; then the ships' hangars'
     NextCityBattle next_city_;               // bug report 24 (its starts_in set as it's sent)
     int64_t next_city_at_ = 0;               // its wall time

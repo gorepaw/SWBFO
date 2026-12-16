@@ -2716,7 +2716,12 @@ godot::Dictionary SwbfoClient::get_city_battle() const {
     out["posts"] = posts;
     // A big town's capital ships (docs/CITY_BATTLES.md, Part 6), lifted here
     // as on the server: drawn as Orbital Assault's are (capital_ships.gd's
-    // keys; "team" is the side), and each side's hangar, where it spawns.
+    // keys; "team" is the side), each side's hangar, where it spawns, and
+    // whether the ship's lost (C9: its systems all destroyed, its hangar
+    // gone). Their parts' "destructibles" health (by the battle's numbers,
+    // as the ships' "destructibles" map them; <= 0: destroyed), and their
+    // "systems" (destructible, side, label, position, half_size, max_health).
+    const core::CityFleet* fleet = client()->city_fleet();
     godot::Array ships;
     for (const core::CityShip& s : client()->city_ships()) {
         godot::Dictionary entry;
@@ -2734,9 +2739,30 @@ godot::Dictionary SwbfoClient::get_city_battle() const {
         entry["destructibles"] = destructibles;
         entry["doors"] = doors;
         entry["hangar"] = to_godot(s.hangar.position);
+        entry["lost"] = fleet != nullptr && fleet->lost(s.side);
         ships.push_back(entry);
     }
     out["ships"] = ships;
+    godot::PackedFloat32Array health;
+    godot::Array systems;
+    if (fleet != nullptr) {
+        for (const float h : fleet->health()) health.push_back(h);
+        const core::Battlefield& field = fleet->field();
+        for (const core::SpaceSystem& sys : field.space_systems) {
+            if (sys.destructible < 0 || size_t(sys.destructible) >= field.destructibles.size()) continue;
+            const core::Destructible& d = field.destructibles[size_t(sys.destructible)];
+            godot::Dictionary entry;
+            entry["destructible"] = int64_t(sys.destructible);
+            entry["side"] = int64_t(sys.owner_team);
+            entry["label"] = godot::String::utf8(sys.label.c_str());
+            entry["position"] = to_godot(d.center);
+            entry["half_size"] = to_godot(d.half_size);
+            entry["max_health"] = d.max_health;
+            systems.push_back(entry);
+        }
+    }
+    out["destructibles"] = health;
+    out["systems"] = systems;
     return out;
 }
 

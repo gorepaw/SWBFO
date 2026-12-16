@@ -9,6 +9,7 @@
 // each death costs their side a reinforcement.
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 
@@ -28,8 +29,8 @@ constexpr int64_t reward_won = 400;
 // How far past the area's edge someone sent out of it stands (m).
 constexpr double edge_margin = 15;
 constexpr double wreck_time = 3;  // as server_vehicles.cpp's: a vehicle this long gone is taken away
-// The next battle (bug report 24): sent every snapshot this long after it
-// changes, and every this many s after that.
+// The next battle (bug report 24), and the ships' parts (C9): sent every
+// snapshot this long after they change, and every this many s after that.
 constexpr double next_city_burst = 1;
 constexpr double next_city_interval = 5;
 
@@ -190,6 +191,8 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
     // hangars' pads after the starports'.
     world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
     if (!ships.empty()) {
+        // (Every part standing: the world's state for them, as each client's.)
+        for (size_t i = 0; i < World::max_destructibles; ++i) world_.set_destroyed(i, false);
         world_.set_battle_collision(city_ships_collision(ships));
         for (CityShip& ship : ships) {
             world_hangar_.pads.insert(world_hangar_.pads.end(), ship.pads.begin(), ship.pads.end());
@@ -198,6 +201,13 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
         }
     }
     city_ships_ = std::move(ships);
+    city_fleet_.reset();
+    city_fleet_changed_at_ = -1e9;
+    if (!city_ships_.empty()) {
+        city_fleet_.emplace(city_ships_, city_battle_->setup().tickets);
+        city_fleet_->wire(city_fleet_health_, city_fleet_shields_);
+        city_fleet_changed_at_ = perk_clock();
+    }
     const CityBattleSetup& s = city_battle_->setup();
     say(std::format("city battle: {} ({} posts), live in {:.0f} s", s.town_name, s.posts.size(), s.warning));
     for (const Client& client : clients_) {
@@ -226,6 +236,10 @@ void GameServer::end_city_battle() {
     clear_city_vehicles();
     land_city_ship_riders();
     if (!city_ships_.empty()) world_.set_battle_collision({});
+    if (city_fleet_) {
+        for (size_t i = 0; i < city_fleet_->health().size(); ++i) world_.set_destroyed(i, false);
+    }
+    city_fleet_.reset();
     city_ships_.clear();
     world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
     city_battle_.reset();
@@ -251,6 +265,137 @@ void GameServer::put_next_city_battle(net::Snapshot& snapshot) {
     snapshot.next_city_sent = true;
     snapshot.next_city = next_city_;
     snapshot.next_city.starts_in = uint32_t(std::clamp<int64_t>(next_city_at_ - wall_now(), 0, 86400));
+}
+
+void GameServer::put_city_fleet(net::Snapshot& snapshot) {
+    if (config_.battlefield || !city_fleet_) return;
+    std::vector<uint8_t> health, shields;
+    city_fleet_->wire(health, shields);
+    if (health != city_fleet_health_ || shields != city_fleet_shields_) {
+        city_fleet_health_ = std::move(health);
+        city_fleet_shields_ = std::move(shields);
+        city_fleet_changed_at_ = perk_clock();
+    }
+    const double since = perk_clock() - city_fleet_changed_at_;
+    const double period_ticks = std::max(1.0, next_city_interval * std::max(1.0, config_.tick_rate));
+    if (since > next_city_burst && tick_ % uint32_t(period_ticks) != 0) return;
+    snapshot.city_fleet_sent = true;
+    snapshot.city_fleet_health = city_fleet_health_;
+    snapshot.city_fleet_shields = city_fleet_shields_;
+}
+
+const Battlefield* GameServer::destructible_field() const {
+    if (conquest_) return &conquest_->battlefield();
+    if (city_fleet_) return &city_fleet_->field();
+    return nullptr;
+}
+
+bool GameServer::destructible_standing(size_t index) const {
+    if (conquest_) return conquest_->destructible_alive(index);
+    return city_fleet_ && city_fleet_->alive(index);
+}
+
+void GameServer::damage_city_part(size_t index, double amount, uint32_t attacker, std::vector<Blast>& blasts,
+                                  double shield_factor) {
+    if (!city_fleet_ || !city_battle_ || !city_fleet_->alive(index) || amount <= 0) return;
+    const Battlefield& field = city_fleet_->field();
+    const bool linked = amount >= 1e11;  // (a link's: its shield's controller, what goes with it)
+    const int side = city_fleet_->side_of(index);
+    if (!linked) {
+        // Only while the battle's live, and only a fighter of another side.
+        if (city_battle_->state().phase != CityPhase::live) return;
+        const Client* src = find(attacker);
+        if (src == nullptr || src->battle_side < 0 || src->battle_side == side) return;
+    }
+    if (city_fleet_->shielded(index)) {
+        // Its shield takes it (the weapon's ShieldScale of it), as Orbital
+        // Assault's; what an emptied one doesn't take reaches the part.
+        if (linked || shield_factor <= 0) return;
+        const double into_shield = amount * shield_factor;
+        destructibles::ShieldHit hit = city_fleet_->hit_shield(index, into_shield);
+        if (attacker != 0 && hit.through < into_shield) {
+            events_.push_back({net::CombatEvent::shielded, attacker, uint32_t(index), float(into_shield - hit.through)});
+        }
+        hit.through /= shield_factor;
+        if (hit.broken >= 0) {
+            say(std::format("city battle: {}'s shield is down", field.destructibles[size_t(hit.broken)].name));
+            damage_city_part(size_t(hit.broken), 1e12, attacker, blasts);
+        }
+        if (hit.through <= 0) return;
+        amount = hit.through;
+    }
+    if (field.destructibles[index].invulnerable()) return;  // a hull: only its shield takes hits
+    if (attacker != 0 && !linked) events_.push_back({net::CombatEvent::hit, attacker, 0, float(amount)});
+    if (!city_fleet_->damage(index, amount)) return;
+    const Destructible& d = field.destructibles[index];
+    world_.set_destroyed(index, true);
+    say(std::format("city battle: {} destroyed ({}'s ship)", d.name, pvp_side_name(side)));
+    Blast blast;
+    blast.bolt.owner = attacker;
+    blast.bolt.team = -1;
+    blast.bolt.weapon = net::object_explosion_weapon;
+    blast.at = d.center;
+    blast.normal = {0, 1, 0};
+    blast.destructible = int(index);
+    blasts.push_back(blast);
+    // Its systems cost their side reinforcements; the last of them loses the
+    // ship, and with it its hangar.
+    if (const std::optional<CityFleet::Loss> loss = city_fleet_->destroyed(index)) {
+        if (loss->ship) {
+            const std::string text = std::format("The capital ship of {} is lost: no more spawning in its hangar.",
+                                                 pvp_side_name(loss->side));
+            say("city battle: " + text);
+            const CityBattleSetup& s = city_battle_->setup();
+            for (const Client& c : clients_) {
+                if (is_player(c) && (c.battle_side >= 0 || s.in_area(c.state.position))) notify(c.entity, text);
+            }
+            auto& pads = world_hangar_.pads;
+            pads.erase(std::remove_if(pads.begin() + std::ptrdiff_t(std::min(starport_pads_, pads.size())), pads.end(),
+                                      [&](const ShipPad& pad) { return pad.team == loss->side; }),
+                       pads.end());
+        }
+        city_battle_events(city_battle_->lose(loss->side, loss->tickets));
+        if (!city_battle_) return;
+    }
+    for (const DestroyLink& link : field.destroy_links) {
+        if (link.source != int(index)) continue;
+        for (const int target : link.targets) {
+            if (target >= 0 && size_t(target) != index) damage_city_part(size_t(target), 1e12, attacker, blasts);
+        }
+    }
+}
+
+void GameServer::city_part_hit(size_t index, double amount, uint32_t attacker) {
+    std::vector<Blast> blasts;
+    damage_city_part(index, amount, attacker, blasts);
+    for (size_t i = 0; i < blasts.size(); ++i) explode(blasts[i], blasts);
+}
+
+std::string GameServer::sink_city_ship(const std::string& wanted, uint32_t admin) {
+    if (!city_battle_ || !city_fleet_) return "There's no battle with capital ships on.";
+    int side = -1;
+    if (wanted.size() == 1 && wanted[0] >= '1' && wanted[0] <= '4') side = wanted[0] - '1';
+    for (int s = 0; s < city_battle_sides && side < 0; ++s) {
+        std::string name(pvp_side_name(s).substr(4));  // ("the Empire": "Empire")
+        for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+        std::string want = wanted;
+        for (char& c : want) c = char(std::tolower(static_cast<unsigned char>(c)));
+        if (!want.empty() && name.starts_with(want)) side = s;
+    }
+    if (side < 0 || !city_ship_of(city_ships_, side)) return "No such side's ship here: 1-4 or a side's name.";
+    if (city_fleet_->lost(side)) return std::format("The capital ship of {} is lost already.", pvp_side_name(side));
+    std::vector<Blast> blasts;
+    const Battlefield& field = city_fleet_->field();
+    for (const ShieldLink& link : field.shield_links) {
+        if (link.controller >= 0 && city_fleet_->side_of(size_t(link.controller)) == side) {
+            damage_city_part(size_t(link.controller), 1e12, admin, blasts);
+        }
+    }
+    for (const SpaceSystem& sys : field.space_systems) {
+        if (sys.owner_team == side && sys.destructible >= 0) damage_city_part(size_t(sys.destructible), 1e12, admin, blasts);
+    }
+    for (size_t i = 0; i < blasts.size(); ++i) explode(blasts[i], blasts);
+    return std::format("The capital ship of {} is down.", pvp_side_name(side));
 }
 
 void GameServer::land_city_ship_riders() {
@@ -318,7 +463,7 @@ std::optional<Vec3> GameServer::city_battle_respawn(Client& client, Vec3 fell_at
     if (client.battle_side >= 0 && city_battle_->fighting(client.battle_side)) {
         // Its side's hangar, asked for (Part 6), where its ship hangs.
         if (client.wants_spawn && client.wants_spawn->post == city_hangar_spawn) {
-            if (const auto i = city_ship_of(city_ships_, client.battle_side)) {
+            if (const auto i = city_hangar_of(city_ships_, city_fleet(), client.battle_side)) {
                 const CommandPost& hangar = city_ships_[*i].hangar;
                 if (hangar.spawn_points.empty()) return hangar.position;
                 const Vec3 p = hangar.spawn_points[(client.entity + client.spawn_count) % hangar.spawn_points.size()];
@@ -480,6 +625,7 @@ void GameServer::update_city_battle(double dt) {
         units.push_back({side, c.state.position});
     }
     city_battle_->set_fighters(fighters);
+    if (city_fleet_ && live) city_fleet_->mend(dt);  // (shields growing back)
     city_battle_events(city_battle_->step(dt, units));
 }
 
