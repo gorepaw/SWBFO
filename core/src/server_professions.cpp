@@ -21,6 +21,13 @@ std::string GameServer::held_profession(const Client& client) const {
     return def && def->available ? def->id : std::string();
 }
 
+bool GameServer::profession_open(const Client& client, const std::string& id) const {
+    const ProfessionDef* def = config_.professions != nullptr ? config_.professions->find(id) : nullptr;
+    if (def == nullptr || def->unlock.empty()) return true;
+    return std::any_of(client.quests.begin(), client.quests.end(),
+                       [&](const QuestProgress& q) { return q.done && q.id == def->unlock; });
+}
+
 std::string GameServer::credit_profession(const Client& client) const {
     // From a vehicle (a starfighter's guns, a speeder's, a gunner's seat):
     // Pilot's, not the ground loadout's, nor its own missile's archetype.
@@ -62,6 +69,9 @@ int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, in
     if (!licensed(*book, client.professions, id)) {
         return 0;  // only a licence holder levels it (docs/PERKS.md)
     }
+    if (!profession_open(client, id)) {
+        return 0;  // not open to them yet (the Force: docs/JEDI.md, J4)
+    }
     quest_event(client, "xp", id);  // (Getting Started: "earn Pistols experience")
     const int before = book->level_for(profession_xp(client.professions, id));
     const int after = book->level_for(add_profession_xp(client.professions, id, xp));
@@ -78,6 +88,7 @@ int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, in
     }
     notify(client.entity, text);
     save_professions(client);
+    offer_called_quests(client);  // (Unarmored and Melee at 100: the Force calls)
     return xp;
 }
 
@@ -205,6 +216,12 @@ int64_t GameServer::award_profession_xp(const std::string& name, const std::map<
 void GameServer::apply_professions(const Client& client, const CharacterLoadout& cl, Loadout& loadout) const {
     if (config_.professions != nullptr) {
         apply_profession_perks(loadout, *config_.professions, client.professions);
+    }
+    // The Force pool (docs/JEDI.md, J4), once the Force is open to them.
+    if (config_.professions != nullptr && config_.professions->find("force") != nullptr &&
+        profession_open(client, "force")) {
+        loadout.gear.push_back(
+            Gear{"force", "force", {{Stat::max_force, force_pool_size}, {Stat::force_regen, force_pool_regen}}});
     }
     // Stage 12: its abilities, specialist levels, Companion Slot and slices.
     fill_specialist_loadout(client, cl, loadout);

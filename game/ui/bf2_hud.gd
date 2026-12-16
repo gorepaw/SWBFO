@@ -86,6 +86,7 @@ const TABLE_OUTPUT := "6903ed32"
 
 var bindings := {}        # event -> bool, float, String, Color, Array
 var shield_fraction := -1.0  # 0..1 when wearing a Deflector Shield (PSG), < 0 when none
+var force_fraction := -1.0  # 0..1 the Force pool (docs/JEDI.md, J4), < 0 when the Force isn't open
 var tactical_recharge := -1.0  # the open world: how far the tactical slot's next charge has come (0..1); < 0 none
 var tactical_seconds := 0      # ... and the seconds left
 var minimap := {}         # {texture, left_x, top_z, right_x, bottom_z} (game space), or empty
@@ -202,6 +203,8 @@ func _draw() -> void:
 	draw_set_transform_matrix(Transform2D())
 	if shield_fraction >= 0.0:
 		_draw_shield_bar(screen)
+	if force_fraction >= 0.0:
+		_draw_force_bar()
 	if tactical_recharge >= 0.0:
 		_draw_tactical_ring(screen)
 	if not perks.is_empty():
@@ -221,6 +224,25 @@ func _draw_shield_bar(_screen: Vector2) -> void:
 		draw_rect(Rect2(bar.position, Vector2(bar.size.x * frac, bar.size.y)), Color(0.28, 0.85, 1.0, 0.96))
 
 
+# The Force pool: a thin bar just under the stamina bar, as wide (Battlefront's
+# heroes spent their stamina bar; ours keep stamina for swings and blocks).
+func _draw_force_bar() -> void:
+	if _energy_rect.size.x <= 0.0:
+		return
+	var bar := _force_rect()
+	draw_rect(bar, STAT_TRACK_COLOR)
+	var frac := clampf(force_fraction, 0.0, 1.0)
+	if frac > 0.0:
+		draw_rect(Rect2(bar.position, Vector2(bar.size.x * frac, bar.size.y)), Color(0.62, 0.5, 1.0, 0.96))
+
+
+func _force_rect() -> Rect2:
+	var energy := _energy_rect
+	var tall := maxf(3.0, energy.size.y * 0.55)
+	var gap := maxf(2.0, roundf(energy.size.y * STAT_BAR_GAP))
+	return Rect2(Vector2(energy.position.x, energy.end.y + gap), Vector2(energy.size.x, tall))
+
+
 func _shield_rect() -> Rect2:
 	var health := _health_rect
 	var tall := maxf(3.0, health.size.y * 0.55)
@@ -238,6 +260,8 @@ func _add_stat_panel() -> void:
 			bars.append(_shield_rect())
 	if _energy_rect.size.x > 0.0:
 		bars.append(_energy_rect)
+		if force_fraction >= 0.0:
+			bars.append(_force_rect())
 	if bars.is_empty():
 		return
 	var panel: Rect2 = bars[0]

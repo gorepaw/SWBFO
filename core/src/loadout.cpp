@@ -13,7 +13,7 @@ namespace swbfo::core {
 
 namespace {
 
-constexpr std::array<std::pair<std::string_view, Stat>, 42> stat_names{{
+constexpr std::array<std::pair<std::string_view, Stat>, 44> stat_names{{
     {"max_health", Stat::max_health},
     {"run_speed", Stat::run_speed},
     {"strafe_speed", Stat::strafe_speed},
@@ -56,6 +56,8 @@ constexpr std::array<std::pair<std::string_view, Stat>, 42> stat_names{{
     {"vehicle_speed", Stat::vehicle_speed},
     {"vehicle_boost_drain", Stat::vehicle_boost_drain},
     {"damage_taken", Stat::damage_taken},
+    {"max_force", Stat::max_force},
+    {"force_regen", Stat::force_regen},
 }};
 
 constexpr std::array<std::string_view, damage_type_count> damage_type_names{"ballistic", "laser",     "electro",
@@ -100,6 +102,8 @@ double& stat_value(CharacterStats& stats, Stat stat, double& jump_height) {
     case Stat::vehicle_speed: return stats.vehicle_speed;
     case Stat::vehicle_boost_drain: return stats.vehicle_boost_drain;
     case Stat::damage_taken: return stats.damage_taken;
+    case Stat::max_force: return m.max_force;
+    case Stat::force_regen: return m.force_regen;
     default: return stats.mitigation_by_type[size_t(stat) - size_t(Stat::mitigation_ballistic)];
     }
 }

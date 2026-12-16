@@ -381,6 +381,12 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
             notify(client.entity, "There's no one here to teach that.");
             return;
         }
+        if (!profession_open(client, def->id)) {
+            const QuestDef* opens = quest_book_ != nullptr ? quest_book_->find(def->unlock) : nullptr;
+            notify(client.entity, std::format("{} isn't open to you yet{}.", def->name,
+                                              opens != nullptr ? ": " + opens->title + " opens it" : ""));
+            return;
+        }
         const TrainResult result = req.action == net::ServiceRequest::learn_perk
                                        ? learn_perk(*book, client.professions, req.id, client.credits)
                                        : forget(*book, client.professions, req.id);

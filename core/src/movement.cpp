@@ -86,6 +86,7 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
             next.energy = std::min(params.max_energy, state.energy + restore * dt);
         }
     }
+    next.force = std::clamp(state.force + params.force_regen * dt, 0.0, params.max_force);
     // Crouch: a press standing still crouches or stands up; a press on the
     // move rolls that way, if there's the energy. Sprinting or jumping
     // stands up (a jump from a crouch only stands).

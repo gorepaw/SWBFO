@@ -67,8 +67,12 @@ enum class Stat : uint8_t {
     vehicle_boost_drain,  // times the energy a vehicle's boost burns (Afterburner: 0)
     // A Bounty Hunter's Marked for Death (docs/PERKS.md):
     damage_taken,  // times all damage taken, after mitigation (1: as dealt)
+    // The Force profession's pool (docs/JEDI.md, J4): its size, and what it
+    // refills a second. 0 for anyone the Force isn't open to.
+    max_force,
+    force_regen,
 };
-inline constexpr Stat last_stat = Stat::damage_taken;
+inline constexpr Stat last_stat = Stat::force_regen;
 
 std::optional<Stat> stat_from_name(std::string_view name);
 std::string_view stat_name(Stat stat);

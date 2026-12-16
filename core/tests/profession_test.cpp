@@ -17,6 +17,7 @@
 #include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/profession.h"
+#include "swbfo/core/quest.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/specialist.h"
 #include "swbfo/core/sqlite_store.h"
@@ -54,7 +55,7 @@ double stat_after(const Loadout& lo, Stat stat) {
 void test_roster() {
     ProfessionBook book;
     book.load(repo_root() / "game" / "professions" / "professions.ini");
-    CHECK(book.all().size() == 32);  // Image Designer is gone (an NPC one day), and Combat Medic (into Doctor); Tactician, Shipwright and Politician new
+    CHECK(book.all().size() == 33);  // Image Designer is gone (an NPC one day), and Combat Medic (into Doctor); Tactician, Shipwright, Politician and the Force new
     CHECK(book.find("image_designer") == nullptr && book.find("combat_medic") == nullptr);
     const auto in_wave = [&](const char* wave) {
         return std::count_if(book.all().begin(), book.all().end(), [&](const ProfessionDef& d) { return d.wave == wave; });
@@ -62,6 +63,7 @@ void test_roster() {
     CHECK(in_wave("7A") == 19);
     CHECK(in_wave("7B") == 9);
     CHECK(in_wave("7C") == 4);
+    CHECK(in_wave("8") == 1);  // the Force (docs/JEDI.md, J4)
     int perks = 0, waiting = 0, triggered = 0;
     for (const ProfessionDef& def : book.all()) {
         CHECK(def.available);  // all of them are in play since Stage 12
@@ -98,7 +100,7 @@ void test_roster() {
             }
         }
     }
-    CHECK(perks == 100);
+    CHECK(perks == 110);
     CHECK(triggered == 34);
     // The advanced trees so far, and their pools.
     const ProfessionDef* sl = book.find("squad_leader");
@@ -110,7 +112,7 @@ void test_roster() {
     CHECK(book.find("surveying") && book.find("surveying")->pool == PerkPool::noncombat);
     CHECK(book.find("merchant") && book.find("merchant")->pool == PerkPool::noncombat);
     CHECK(book.find("ranger") && book.find("ranger")->pool == PerkPool::combat);
-    CHECK(waiting == 0);  // every perk works (step 3 built the last of the mechanics)
+    CHECK(waiting == 6);  // the Force's six powers wait for J5 (docs/JEDI.md); every other perk works
     for (const auto& a : {"pistol", "carbine_burst", "scatter", "rifle_auto", "sniper", "heavy_launcher", "melee"}) {
         CHECK(book.for_archetype(a) != nullptr);
     }
@@ -1747,6 +1749,133 @@ void test_server_professions() {
     std::filesystem::remove(db_path);
 }
 
+// The Force (docs/JEDI.md, J4): Unarmored and Melee at 100 call a quest over
+// the comm; until it's done the profession's shut (no saber in a loadout, no
+// Force pool, no trainer); done, it opens: the pool, the saber, its perks.
+void test_server_force() {
+    const auto root = repo_root();
+    const auto db_path = std::filesystem::temp_directory_path() / "swbfo_force_test.sqlite";
+    std::filesystem::remove(db_path);
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    ProfessionBook book;
+    book.load(root / "game" / "professions" / "professions.ini");
+    const ProfessionDef* force = book.find("force");
+    CHECK(force && force->unlock == "force_awakening" && force->category == ProfessionCategory::weapon);
+    CHECK(book.for_archetype("lightsaber") && book.for_archetype("lightsaber")->id == "force");
+    CHECK(book.for_archetype("melee") && book.for_archetype("melee")->id == "melee");
+    CHECK(catalog.find("ls_temple") && catalog.find("quest_temple_kyber"));
+    QuestBook quests;
+    {
+        QuestDef call;
+        call.id = "force_awakening";
+        call.title = "The Call";
+        call.giver = "A Voice in the Force";
+        call.calls = {{"unarmored", 100}, {"melee", 100}};
+        QuestStep go;
+        go.kind = QuestStepKind::go_to;
+        go.text = "Go to the ruins";
+        go.where = Vec3{0, 0, 0};
+        go.radius = 50;
+        call.steps.push_back(go);
+        quests.add(call);
+    }
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    {
+        SqliteCharacterStore store(db_path);
+        uint64_t saber = 0;
+        {
+            const CharacterRecord seeker = store.create("Seeker", {0, 0, 0}, 0);
+            ensure_starter_kit(store, seeker.id);
+            const std::vector<ProfessionProgress> progress{{.id = "unarmored", .xp = book.xp_for_level(100)},
+                                                           {.id = "melee", .xp = book.xp_for_level(99)}};
+            store.save_professions(seeker.id, progress);
+            ItemInstance item;
+            item.owner_id = seeker.id;
+            item.def_id = "ls_temple";
+            saber = store.grant_item(item).id;
+        }
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.professions = &book;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, &store);
+        server.set_quests(&quests, {}, {});
+        server.set_vendors({{"Keeper", "trainer", {0, 0, 0}, 4, "force"}});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Seeker"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        run(0.5);
+        CHECK(client.status() == GameClient::Status::connected);
+        const uint32_t me = client.entity_id();
+        const auto quest_state = [&]() -> const QuestProgress* {
+            const auto* journal = server.quests_of(me);
+            if (journal == nullptr) return nullptr;
+            for (const QuestProgress& q : *journal) {
+                if (q.id == "force_awakening") return &q;
+            }
+            return nullptr;
+        };
+        const auto save_saber = [&] {
+            CharacterLoadout lo = client.char_loadouts().at(0);
+            lo.primary_id = saber;
+            client.save_loadout(lo);
+            run(0.3);
+            return client.char_loadouts().at(0).primary_id == saber;
+        };
+        const auto force_perks = [&]() -> std::vector<std::string> {
+            for (const ProfessionProgress& p : client.professions().professions) {
+                if (p.id == "force") return p.perks;
+            }
+            return {};
+        };
+
+        // Melee at 99: not called; shut.
+        CHECK(quest_state() == nullptr);
+        CHECK(!save_saber());
+        CHECK(client.player_status().notice.find("needs the Force profession") != std::string::npos);
+        CHECK(client.character_stats().move.max_force == 0 && server.state_of(me)->force == 0);
+        server.award_profession_xp("Seeker", {{"force", 1000}}, 0);  // no experience while shut
+        run(0.2);
+        CHECK(profession_xp(*server.professions_of(me), "force") == 0);
+        server.award_credits(me, 5000);
+        run(0.2);
+        client.service(net::ServiceRequest::learn_perk, "force_push", 0, 0);
+        run(0.3);
+        CHECK(force_perks().empty());
+
+        // Melee to 100: the Force calls; standing at the ruins, it's done at once.
+        const int64_t to_100 = (book.xp_for_level(100) - book.xp_for_level(99)) / book.xp_pace() + 1;
+        server.award_profession_xp("Seeker", {{"melee", to_100}}, 0);
+        run(0.5);
+        CHECK(quest_state() != nullptr && quest_state()->done);
+        CHECK(near(client.character_stats().move.max_force, force_pool_size, 1e-9));
+        CHECK(server.state_of(me)->force > 0);
+        CHECK(save_saber());
+        // Its experience counts now; at 5 the trainer teaches Push.
+        server.award_profession_xp("Seeker", {{"force", book.xp_for_level(5) / book.xp_pace() + 1}}, 0);
+        run(0.3);
+        CHECK(book.level_for(profession_xp(*server.professions_of(me), "force")) == 5);
+        client.service(net::ServiceRequest::learn_perk, "force_push", 0, 0);
+        run(0.4);
+        CHECK((force_perks() == std::vector<std::string>{"force_push"}));
+        client.disconnect();
+        run(0.1);
+    }
+    std::filesystem::remove(db_path);
+}
+
 } // namespace
 
 int main() {
@@ -1761,6 +1890,7 @@ int main() {
         test_server_mechanics();
         test_server_melee();
         test_server_professions();
+        test_server_force();
     } catch (const std::exception& error) {
         std::printf("FAIL: %s\n", error.what());
         return 1;

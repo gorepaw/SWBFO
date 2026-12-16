@@ -119,6 +119,7 @@ struct MoveState {
     float pitch = 0;      // the input's aim, for drawing (where the gun points)
     bool grounded = true;
     double energy = 100;  // spent by sprinting
+    double force = 0;     // the Force pool (docs/JEDI.md, J4): powers spend it; MoveParams::max_force
     bool sprinting = false;
     bool crouched = false;
     bool crouch_held = false;  // the crouch button was down last tick (a press starts a crouch or roll)
@@ -167,6 +168,10 @@ struct MoveParams {
     double energy_restore_idle = 15; // EnergyRestoreIdle, per second standing still
     double energy_drain_sprint = 20; // EnergyDrainSprint, per second
     double energy_min_sprint = 20;  // EnergyMinSprint: needed to start sprinting
+    // The Force pool (docs/JEDI.md, J4), refilling all the time (0: none,
+    // the Force not open to the character).
+    double max_force = 0;
+    double force_regen = 0;  // a second
     // Crouched, speeds times these (ControlSpeed crouch: forward, sideways).
     double crouch_factor = 0.70;
     double crouch_strafe = 0.60;

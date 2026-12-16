@@ -1597,6 +1597,13 @@ private:
     net::VehicleState describe(const Vehicle& vehicle) const;
     // Professions (server_professions.cpp).
     std::string held_profession(const Client& client) const;   // the weapon in hand's
+    // Whether a profession is open to the character: its Unlock quest done
+    // (the Force's, docs/JEDI.md J4), or it has none.
+    bool profession_open(const Client& client, const std::string& id) const;
+    // Quests that come over the comm by themselves once the character's
+    // professions reach their levels (QuestDef::calls: the Force's call):
+    // taken for them, once each (server_quests.cpp).
+    void offer_called_quests(Client& client);
     // A kill's (and its experience's): the weapon that dealt it, though
     // another's in hand by then (a Tactician's grenade or mine going off,
     // explode's credit_), else the weapon in hand's.

@@ -43,6 +43,7 @@ godot::Dictionary to_dictionary(const core::MoveState& state) {
     out["pitch"] = double(state.pitch);
     out["grounded"] = state.grounded;
     out["energy"] = state.energy;
+    out["force"] = state.force;  // the Force pool (docs/JEDI.md, J4)
     out["sprinting"] = state.sprinting;
     out["crouched"] = state.crouched;
     out["roll"] = double(state.roll);          // seconds of rolling left (0: not rolling)
@@ -3058,6 +3059,7 @@ godot::Dictionary SwbfoClient::get_presented() const {
     out["anim_set"] = godot::String::utf8(held ? held->anim_set.c_str() : "rifle");
     describe_combo(out, held ? held->combo : std::string(), client()->presented().combat);
     out["saber"] = godot::String::utf8(held ? held->saber_color.c_str() : "");
+    out["max_force"] = client()->character_stats().move.max_force;  // 0: the Force not open to them
     return out;
 }
 

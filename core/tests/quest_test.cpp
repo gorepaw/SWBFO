@@ -984,6 +984,53 @@ void test_people_give() {
     }
 }
 
+// The Force's call (docs/JEDI.md, J4): CallsAt names the levels that bring a
+// quest over the comm; The Call itself, at the Dantooine ruins, and its
+// Keeper, who trains the Force there.
+void test_force_call() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_call_quests";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto load = [&](const std::string& calls) {
+        std::ofstream(dir / "q.ini") << "[quest]\nId = call\nTitle = Call\nCallsAt = " << calls
+                                     << "\n[step]\nKind = talk_to\nNpc = A\n";
+        QuestBook book;
+        book.load(dir / "q.ini");
+        return book.find("call") ? book.find("call")->calls : std::vector<std::pair<std::string, int>>{};
+    };
+    CHECK((load("unarmored 100, melee 100") ==
+           std::vector<std::pair<std::string, int>>{{"unarmored", 100}, {"melee", 100}}));
+    for (const char* bad : {"melee", "melee 101", "melee 0", "melee x"}) {
+        bool threw = false;
+        try {
+            load(bad);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+    std::filesystem::remove_all(dir);
+
+    QuestBook book;
+    book.load(repo_root() / "game" / "hubs" / "jedi" / "quests" / "force_awakening.ini");
+    const QuestDef* call = book.find("force_awakening");
+    CHECK(call != nullptr);
+    if (call == nullptr) return;
+    CHECK((call->calls == std::vector<std::pair<std::string, int>>{{"unarmored", 100}, {"melee", 100}}));
+    CHECK(call->planet == "dantooine" && call->done_from == "Keeper Orren Vaal" && call->steps.size() == 5);
+    CHECK(call->steps[0].kind == QuestStepKind::go_to && call->steps[1].kind == QuestStepKind::use &&
+          call->steps[2].kind == QuestStepKind::kill && call->steps[3].kind == QuestStepKind::use &&
+          call->steps[4].kind == QuestStepKind::talk_to && call->steps[4].npc == "Keeper Orren Vaal");
+    // Every planet's hub has it (the call comes wherever the levels are
+    // reached); Dantooine's has the Keeper, who trains the Force.
+    const HubConfig dantooine = load_hub(repo_root() / "game" / "hubs" / "dantooine_imperial_outpost.ini");
+    CHECK(dantooine.quests.find("force_awakening") != nullptr);
+    CHECK(std::any_of(dantooine.vendors.begin(), dantooine.vendors.end(), [](const net::Vendor& v) {
+        return v.name == "Keeper Orren Vaal" && v.kind == "trainer" && v.detail == "force";
+    }));
+    CHECK(load_hub(repo_root() / "game" / "hubs" / "mos_eisley.ini").quests.find("force_awakening") != nullptr);
+}
+
 void test_reward_choice() {
     const auto dir = std::filesystem::temp_directory_path() / "swbfo_choice_quests";
     std::filesystem::remove_all(dir);
@@ -3130,7 +3177,8 @@ void test_questlines() {
     ProfessionBook roster;
     roster.load(root / "game" / "professions" / "professions.ini");
     for (const ProfessionDef& prof : roster.all()) {
-        if (!prof.available) continue;
+        // (Not one a quest opens late: the Force, at Unarmored and Melee 100.)
+        if (!prof.available || !prof.unlock.empty()) continue;
         const bool taught = std::any_of(starter_steps.begin(), starter_steps.end(), [&](const QuestStep* st) {
             return st->kind == QuestStepKind::event && st->detail == prof.id;
         });
@@ -3948,5 +3996,6 @@ int main() {
     test_collections();
     test_server_collections();
     test_people_give();
+    test_force_call();
     return swbfo::test::finish("quest_test");
 }

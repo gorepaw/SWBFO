@@ -233,6 +233,7 @@ void put_state(ByteWriter& out, const MoveState& state) {
     out.put(state.pitch);
     out.put(uint8_t(state.grounded));
     out.put(state.energy);
+    out.put(state.force);
     out.put(uint8_t(state.sprinting));
     out.put(uint8_t(uint8_t(state.crouched) | (uint8_t(state.crouch_held) << 1) | (uint8_t(state.blocking) << 2) |
                     (uint8_t(state.stowed) << 3)));
@@ -352,6 +353,7 @@ MoveState get_state(ByteReader& in) {
     state.pitch = in.get<float>();
     state.grounded = in.get<uint8_t>() != 0;
     state.energy = in.get<double>();
+    state.force = in.get<double>();
     state.sprinting = in.get<uint8_t>() != 0;
     const uint8_t posture = in.get<uint8_t>();
     state.crouched = (posture & 1) != 0;

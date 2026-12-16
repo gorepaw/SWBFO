@@ -826,6 +826,10 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 			b["player1.healthFraction"] = clampf(float(driving["health"]) / maxf(1.0, float(driving["max_health"])),
 					0.0, 1.0)
 		b["player1.energyFraction"] = clampf(float(own["energy"]) / 100.0, 0.0, 1.0)
+		# The Force pool, once the Force is open (docs/JEDI.md, J4).
+		var max_force := float(own.get("max_force", 0.0))
+		_bf2_hud.force_fraction = clampf(float(own.get("force", 0.0)) / max_force, 0.0, 1.0) \
+				if max_force > 0.0 and driving.is_empty() else -1.0
 		var max_shield := maxf(float(own.get("max_shield", 0.0)), float(client.get_max_shield()))
 		_bf2_hud.shield_fraction = clampf(float(own.get("shield", 0.0)) / max_shield, 0.0, 1.0) \
 				if max_shield > 0.0 and driving.is_empty() else -1.0
@@ -927,6 +931,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 		_bf2_hud.map_player = {"position": Vector2(position.x, position.z), "yaw": yaw}
 	else:
 		_bf2_hud.shield_fraction = -1.0
+		_bf2_hud.force_fraction = -1.0
 		_forget_part_tag()
 	if not game.is_empty() and team >= 0:
 		var score_limit := int(game.get("score_limit", 0))

@@ -91,6 +91,10 @@ struct ProfessionDef {
     std::vector<ProfessionPerkDef> perks;  // by level, A before B
     PerkPool pool = PerkPool::combat;  // whose cap its perks count against
     int first_perk_level = 5;          // 1 for a licence tier (FirstPerk = 1)
+    // A quest a character must have done before it opens to them (Unlock =:
+    // the Force's, docs/JEDI.md J4). Until then it earns nothing, its
+    // trainers teach nothing and its weapons can't be carried. Empty: open.
+    std::string unlock;
 
     // Whether it teaches perks (one without any has nothing to learn).
     bool chooses() const { return !perks.empty(); }
@@ -206,6 +210,10 @@ int combat_level(const ProfessionBook& book, const Loadout& loadout, std::span<c
 // combat levels the attacker is above (or below) its victim: 5% more a level
 // above, 5% less a level below, never under level_damage_floor (20 levels
 // below would be nothing at all).
+// The Force pool (docs/JEDI.md, J4) everyone it's open to carries, and
+// what it refills a second (ASSUMPTIONs, J5 and J7 tune them; perks grow them).
+inline constexpr double force_pool_size = 100;
+inline constexpr double force_pool_regen = 5;
 inline constexpr double level_damage_step = 0.05;
 inline constexpr double level_damage_floor = 0.1;
 double level_damage_factor(int attacker_level, int victim_level);

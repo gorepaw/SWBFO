@@ -222,6 +222,7 @@ void ProfessionBook::parse(const Ini& ini, const std::string& where) {
             if (def.first_perk_level != 1 && def.first_perk_level != perk_levels[0]) {
                 throw std::runtime_error(at + ": FirstPerk is 1 or 5");
             }
+            def.unlock = s.get("Unlock").value_or("");
             professions_.push_back(std::move(def));
         } else if (same(s.name, "perk")) {
             if (professions_.empty()) {

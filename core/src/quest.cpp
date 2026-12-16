@@ -332,6 +332,17 @@ void QuestBook::load(const std::filesystem::path& path) {
                     for (std::string& id : split_list(value)) def.excludes.push_back(std::move(id));
                 } else if (same_ci(key, "Next")) {
                     for (std::string& id : split_list(value)) def.next.push_back(std::move(id));
+                } else if (same_ci(key, "CallsAt")) {
+                    for (const std::string& part : split_list(value)) {
+                        std::istringstream in(part);
+                        std::string profession, extra;
+                        int level = 0;
+                        if (!(in >> profession >> level) || (in >> extra) || level < 1 || level > 100) {
+                            throw std::runtime_error(where + ": " + def.id + ": bad CallsAt '" + part +
+                                                     "' (a profession and a level: melee 100)");
+                        }
+                        def.calls.emplace_back(profession, level);
+                    }
                 } else if (same_ci(key, "Item")) {
                     def.reward.items.push_back(trim(value));
                 } else if (same_ci(key, "Choice")) {

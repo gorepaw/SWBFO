@@ -863,10 +863,10 @@ int main() {
         ItemDef bare;
         bare.archetype = WeaponArchetype::lightsaber;
         CHECK(real.resolve_weapon(bare).combo == "all_hero_luke_jedi");
-        // Melee levels it until the Force profession comes (J4).
+        // The Force profession levels it (J4).
         ProfessionBook book;
         book.load("game/professions/professions.ini");
-        CHECK(book.for_archetype("lightsaber") && book.for_archetype("lightsaber")->id == "melee");
+        CHECK(book.for_archetype("lightsaber") && book.for_archetype("lightsaber")->id == "force");
     }
 
     return swbfo::test::finish("items_test");

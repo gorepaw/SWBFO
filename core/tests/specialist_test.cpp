@@ -78,7 +78,7 @@ void test_shipped_data(const SpecialistBook& book, const ProfessionBook& profess
         }
     }
     CHECK(live == 13);
-    CHECK(professions.all().size() == 32);
+    CHECK(professions.all().size() == 33);  // (the Force since J4)
     // Companions: creatures by their wildlife look, droids with bays; mounts with items in the catalog.
     const CompanionTemplate* dewback = book.companion_for_look("object/mobile/shared_dewback.iff");
     CHECK(dewback && dewback->id == "dewback" && dewback->mountable && !dewback->tactical());

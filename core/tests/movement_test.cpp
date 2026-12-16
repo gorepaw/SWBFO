@@ -97,6 +97,20 @@ void test_running() {
     // Letting go stops quickly.
     const MoveState stopped = run(after, MoveInput{}, flat, 10);
     CHECK(near(stopped.velocity.length(), 0));
+    // The Force's pool (docs/JEDI.md, J4) refills at its rate, up to its
+    // size; with none (anyone else) it stays empty.
+    MoveParams jedi;
+    jedi.max_force = 100;
+    jedi.force_regen = 5;
+    MoveState drained = start;
+    drained.force = 10;
+    const World flat_world(flat);
+    MoveState rested = drained;
+    for (int i = 0; i < 60; ++i) rested = simulate_move(rested, MoveInput{}, flat_world, jedi, dt);  // 2 s
+    CHECK(near(rested.force, 20, 1e-6));
+    for (int i = 0; i < 900; ++i) rested = simulate_move(rested, MoveInput{}, flat_world, jedi, dt);
+    CHECK(near(rested.force, 100, 1e-9));
+    CHECK(run(drained, MoveInput{}, flat, 30).force == 0);
 }
 
 // Crouch: a press standing still crouches (a second stands), slower;

@@ -225,6 +225,15 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                 }
                 continue;
             }
+            // A profession it opens (Unlock =, the Force's: docs/JEDI.md, J4):
+            // its weapons, trainer and pool from now on.
+            if (config_.professions != nullptr) {
+                for (const ProfessionDef& line : config_.professions->all()) {
+                    if (line.unlock != def->id) continue;
+                    notes.push_back(std::format("The {} profession is open to you", line.name));
+                    training_changed(client);
+                }
+            }
             client.credits += def->reward.credits;
             client.experience += def->reward.experience;
             route_xp(client, def->reward.experience, def->mission);  // (a quest isn't paced; a mission is)
@@ -409,6 +418,23 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
         notify(client.entity, text);
     }
     if (changed) settle_quest_steps(client);
+}
+
+void GameServer::offer_called_quests(Client& client) {
+    if (quest_book_ == nullptr || config_.professions == nullptr || client.character == 0) return;
+    for (const QuestDef& def : quest_book_->quests()) {
+        if (def.calls.empty()) continue;
+        const bool reached = std::all_of(def.calls.begin(), def.calls.end(), [&](const auto& call) {
+            return profession_standing(*config_.professions, client.professions, call.first).level >= call.second;
+        });
+        if (!reached || !quest_book_->open_to(def, client.quests, &client.reputation)) continue;
+        if (!quest_book_->can_accept(def, client.quests, &client.reputation)) {
+            notify(client.entity, std::format("Make room in your journal to take on {}", def.title));
+            continue;
+        }
+        say(std::format("{} is called to {}", client.name, def.id));
+        apply_quests(client, quest_book_->accept(client.quests, def));
+    }
 }
 
 void GameServer::settle_quest_steps(Client& client) {

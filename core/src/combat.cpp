@@ -150,6 +150,7 @@ void reset_loadout(MoveState& state, const Loadout& loadout, const CharacterStat
         }
     }
     state.energy = stats.move.max_energy;
+    state.force = stats.move.max_force;
     state.sprinting = false;
 }
 

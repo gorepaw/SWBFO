@@ -1243,6 +1243,16 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
                                                        def->display_name));
                     return false;
                 }
+                // A weapon of a profession not open to them (a lightsaber
+                // before the Force is: docs/JEDI.md, J4).
+                if (def != nullptr && def->kind == ItemKind::weapon && config_.professions != nullptr) {
+                    const ProfessionDef* line =
+                        config_.professions->for_archetype(weapon_archetype_info(def->archetype).id);
+                    if (line != nullptr && !profession_open(*client, line->id)) {
+                        notify(client->entity, std::format("{} needs the {} profession.", def->display_name, line->name));
+                        return false;
+                    }
+                }
                 if (def == nullptr || config_.professions == nullptr ||
                     can_use_mark(*config_.professions, *def, it->mark, client->professions)) {
                     return true;
@@ -1896,6 +1906,8 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
             here.location = config_.planet;
         }
     }
+    // Levels reached while away (a battle's, a match's): a quest they call.
+    if (!conquest_ && clients_.back().character != 0) offer_called_quests(clients_.back());
     return &clients_.back();
 }
 
@@ -3785,11 +3797,15 @@ void GameServer::advance_bolts() {
                     aim = npc->state.position + Vec3{0, npc->hit_height * 0.5, 0};
                 }
                 // Not dead on: anywhere within 4 degrees of its shooter
-                // (ASSUMPTION, J7 tunes it), by the bolt's new id.
+                // (ASSUMPTION, J7 tunes it), by the bolt's new id; dead on
+                // with the Force's Deflection Mastery.
                 bolt.id = next_bolt_++;
                 Vec3 way = aim - at;
                 const double length = way.length();
-                if (length > 1e-6) {
+                const std::vector<std::string>& grants = loadout_of(*victim).grants;
+                const bool true_aim =
+                    std::find(grants.begin(), grants.end(), "force:true_deflection") != grants.end();
+                if (length > 1e-6 && !true_aim) {
                     const Vec3 along = way * (1.0 / length);
                     const double flat = std::hypot(along.x, along.z);
                     const Vec3 side = flat > 1e-6 ? Vec3{-along.z / flat, 0, along.x / flat} : Vec3{1, 0, 0};

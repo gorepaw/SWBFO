@@ -35,6 +35,7 @@ void test_protocol() {
     snapshot.entities.back().appearance = std::string(320, 'a');
     snapshot.entities.back().combo = "imp_hero_darthvader";
     snapshot.entities.back().saber = "darkred";
+    snapshot.entities.back().state.force = 62.5;  // a Force user's pool (docs/JEDI.md, J4)
     // A bolt a lightsaber sent back (still drawn as its shooter's), and the event saying so.
     snapshot.bolts.push_back({41, 7, 1, Projectile::bolt, {1, 2, 3}, {0, 0, -80}, true});
     snapshot.events.push_back({CombatEvent::deflected, 7, 9, 0});
