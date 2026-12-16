@@ -9,6 +9,7 @@
 #include <set>
 #include <sstream>
 
+#include "swbfo/core/melee_combo.h"
 #include "swbfo/core/net/bytes.h"
 #include "swbfo/core/net/pack.h"
 #include "swbfo/core/net/protocol.h"
@@ -2302,8 +2303,8 @@ void GameServer::step() {
     }
     for (const std::vector<Bolt>* list : {&bolts_, &mines_}) {
         for (const Bolt& bolt : *list) {
-            base_snapshot.bolts.push_back(
-                {bolt.id, bolt.owner, bolt.weapon, bolt.def.projectile, bolt.position, bolt.velocity});
+            base_snapshot.bolts.push_back({bolt.id, bolt.drawn_owner(), bolt.drawn_weapon(), bolt.def.projectile,
+                                           bolt.position, bolt.velocity, bolt.deflected});
         }
     }
     base_snapshot.events = std::move(events_);
@@ -3398,6 +3399,27 @@ GameServer::PoseSample GameServer::pose_at(const std::deque<PoseSample>& history
     return current;
 }
 
+std::optional<double> GameServer::saber_deflects(const Client& client, const Bolt& bolt) const {
+    if (bolt.def.projectile != Projectile::bolt || bolt.def.explosion_damage > 0 || bolt.visual) return std::nullopt;
+    const WeaponDef* held = weapon_in_slot(loadout_of(client), client.state.combat.weapon);
+    if (held == nullptr || held->saber_color.empty() || held->projectile != Projectile::melee) return std::nullopt;
+    const ComboDef* combo = find_melee_combo(held->combo);
+    const int at = client.state.combat.combo;
+    if (combo == nullptr || at < 0 || size_t(at) >= combo->states.size()) return std::nullopt;
+    const ComboState& stance = combo->states[size_t(at)];
+    if (!stance.deflect || client.state.energy <= 0 || client.state.energy < stance.deflect_cost) return std::nullopt;
+    // Where the bolt comes from, against where the deflector faces: 0
+    // ahead, positive to its right (degrees).
+    const double yaw = client.state.yaw;
+    const double cx = -bolt.velocity.x, cz = -bolt.velocity.z;
+    if (std::hypot(cx, cz) < 1e-6) return std::nullopt;
+    const double ahead = cx * -std::sin(yaw) + cz * -std::cos(yaw);
+    const double right = cx * std::cos(yaw) - cz * std::sin(yaw);
+    const double angle = std::atan2(right, ahead) * 180.0 / std::numbers::pi;
+    if (angle < stance.deflect_min || angle > stance.deflect_max) return std::nullopt;
+    return stance.deflect_cost;
+}
+
 void GameServer::advance_bolts() {
     const double dt = 1 / config_.tick_rate;
     // After a match ends, bolts fly on but harm nobody.
@@ -3726,7 +3748,7 @@ void GameServer::advance_bolts() {
             if (def.explosion_damage > 0 && def.explosion_outer > 0) {
                 blasts.push_back({bolt, at, normal, false});
             } else {
-                impacts_.push_back({bolt.owner, bolt.weapon, at, normal, false});
+                impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, false});
             }
             return true;
         }
@@ -3738,12 +3760,56 @@ void GameServer::advance_bolts() {
             if (def.explosion_damage > 0 && def.explosion_outer > 0) {
                 blasts.push_back({bolt, at, normal, false});
             } else {
-                impacts_.push_back({bolt.owner, bolt.weapon, at, normal, true});
+                impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, true});
             }
             return true;
         }
         if (victim != nullptr) {
             const Vec3 at = from + (to - from) * *nearest;
+            if (const auto cost = saber_deflects(*victim, bolt)) {
+                // Back at its shooter (docs/JEDI.md J3c): theirs no more but
+                // the deflector's, at full strength again, a new bolt to draw.
+                const uint32_t shooter = bolt.owner;
+                victim->state.energy = std::max(0.0, victim->state.energy - *cost);
+                Vec3 aim = at - bolt.velocity;  // (its shooter gone: straight back)
+                if (const Client* back = find(shooter); back != nullptr && back->life == Life::alive) {
+                    aim = back->state.position + Vec3{0, 1.0, 0};
+                } else if (const Npc* npc = find_npc(shooter); npc != nullptr && npc->life == Life::alive) {
+                    aim = npc->state.position + Vec3{0, npc->hit_height * 0.5, 0};
+                }
+                // Not dead on: anywhere within 4 degrees of its shooter
+                // (ASSUMPTION, J7 tunes it), by the bolt's new id.
+                bolt.id = next_bolt_++;
+                Vec3 way = aim - at;
+                const double length = way.length();
+                if (length > 1e-6) {
+                    const Vec3 along = way * (1.0 / length);
+                    const double flat = std::hypot(along.x, along.z);
+                    const Vec3 side = flat > 1e-6 ? Vec3{-along.z / flat, 0, along.x / flat} : Vec3{1, 0, 0};
+                    const Vec3 up{along.y * side.z - along.z * side.y, along.z * side.x - along.x * side.z,
+                                  along.x * side.y - along.y * side.x};
+                    const uint32_t h = bolt.id * 2654435761u;
+                    const double turn = double(h & 0xffff) / 65535.0 * 2 * std::numbers::pi;
+                    const double off = std::sqrt(double(h >> 16) / 65535.0) * std::tan(4.0 * std::numbers::pi / 180);
+                    way += (side * std::cos(turn) + up * std::sin(turn)) * (off * length);
+                }
+                if (!bolt.deflected) {
+                    bolt.look_owner = bolt.owner;
+                    bolt.look_weapon = bolt.weapon;
+                }
+                bolt.deflected = true;
+                bolt.owner = victim->entity;
+                bolt.team = victim->team;
+                bolt.weapon = victim->state.combat.weapon;
+                bolt.passed = victim->entity;
+                bolt.rewind = 0;
+                bolt.homing = 0;
+                bolt.life = def.bolt_life;
+                bolt.velocity = length > 1e-6 ? way * (bolt.velocity.length() / way.length()) : bolt.velocity * -1.0;
+                bolt.position = at;
+                events_.push_back({net::CombatEvent::deflected, victim->entity, shooter, 0});
+                return false;
+            }
             // A block turns a bolt aside from the front, for stamina (a perk's: Deflect).
             if (victim->state.blocking && def.projectile == Projectile::bolt) {
                 const WeaponDef* guard = weapon_in_slot(loadout_of(*victim), victim->state.combat.weapon);
@@ -3752,7 +3818,7 @@ void GameServer::advance_bolts() {
                 if (guard != nullptr && guard->deflect > 0 && victim->state.energy >= guard->deflect &&
                     from_behind(bolt.velocity * -1.0, victim->state.yaw)) {
                     victim->state.energy -= guard->deflect;
-                    impacts_.push_back({bolt.owner, bolt.weapon, at, normal, false});
+                    impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, false});
                     return true;
                 }
             }
@@ -3776,7 +3842,7 @@ void GameServer::advance_bolts() {
             if (def.explosion_damage > 0 && def.explosion_outer > 0) {
                 blasts.push_back({bolt, at, normal, false});
             } else {
-                impacts_.push_back({bolt.owner, bolt.weapon, at, normal, true});
+                impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, true});
                 if (bolt.pierces > 0) {  // on through the body (a perk's: Piercing Round)
                     --bolt.pierces;
                     bolt.passed = victim->entity;
@@ -3808,7 +3874,7 @@ void GameServer::advance_bolts() {
             if (def.explosion_damage > 0 && def.explosion_outer > 0) {
                 blasts.push_back({bolt, at, normal, false});
             } else {
-                impacts_.push_back({bolt.owner, bolt.weapon, at, normal, true});
+                impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, true});
                 if (bolt.pierces > 0) {  // on through the body (Piercing Round)
                     --bolt.pierces;
                     bolt.passed = hit_npc->entity;
@@ -3827,7 +3893,7 @@ void GameServer::advance_bolts() {
             if (def.explosion_damage > 0 && def.explosion_outer > 0) {
                 blasts.push_back({bolt, at, normal, false});
             } else {
-                impacts_.push_back({bolt.owner, bolt.weapon, at, normal, true});
+                impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, true});
             }
             return true;
         }
@@ -3837,7 +3903,7 @@ void GameServer::advance_bolts() {
             if (def.explosion_damage > 0 && def.explosion_outer > 0) {
                 blasts.push_back({bolt, at, normal, false});
             } else {
-                impacts_.push_back({bolt.owner, bolt.weapon, at, normal, false});
+                impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, false});
             }
             return true;
         }
@@ -3852,7 +3918,7 @@ void GameServer::advance_bolts() {
                 if (def.explosion_damage > 0 && def.explosion_outer > 0) {
                     blasts.push_back({bolt, at, normal, false});
                 } else {
-                    impacts_.push_back({bolt.owner, bolt.weapon, at, normal, false});
+                    impacts_.push_back({bolt.drawn_owner(), bolt.drawn_weapon(), at, normal, false});
                     if (bolt.ricochets > 0 && world_hit && world_hit->t == *nearest) {
                         // Off the wall (a perk's: Ricochet), mirrored about it.
                         --bolt.ricochets;

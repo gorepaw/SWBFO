@@ -75,6 +75,10 @@ const ZOOM_RATE := 12.0
 const AIM_DISTANCE := 40.0
 const UNARMED_WEAPON := "swg_unarmed"  # core unarmed_weapon_name: fists, in an empty hand slot
 const MELEE_HIT_DIR := "res://imported_assets/audio/swg"
+# Battlefront II's lightsaber striking flesh, and turning a bolt (docs/JEDI.md J3c).
+const SABER_HIT := "imp_weap_lightsabre_hit"
+const SABER_DEFLECT := "imp_weap_lightsabre_deflect"
+const SABER_REACH := 4.5  # m: a lit saber's hit from farther off is a bolt it sent back
 # What a melee weapon's name or model says -> its hit sound (else a blade's).
 const MELEE_HIT_SOUNDS := [
 	["knuckler", "wep_knuckler_hit_flesh.wav"],
@@ -2795,8 +2799,12 @@ func _update_events() -> void:
 			if victim != null:
 				victim.flinch()
 			# A melee hit landing (anyone's: yours, a creature's, a bandit's):
-			# Galaxies' sound of that weapon striking flesh.
-			var thud := _melee_hit_sound(int(event["attacker"]))
+			# Galaxies' sound of that weapon striking flesh, or a lightsaber's.
+			var striker := _soldier_of(int(event["attacker"]))
+			if striker != null and victim != null and striker.has_saber() and _audio != null \
+					and striker.model.global_position.distance_to(victim.model.global_position) < SABER_REACH:
+				_audio.play_3d(SABER_HIT, victim.model.global_position + Vector3.UP, _camera.global_position)
+			var thud := "" if striker != null and striker.has_saber() else _melee_hit_sound(int(event["attacker"]))
 			if thud != "" and _audio != null:
 				var at: Vector3 = _camera.global_position
 				if victim != null:
@@ -2808,6 +2816,14 @@ func _update_events() -> void:
 					_hurt_vo_cd[vid] = _elapsed
 					_audio.play_3d(vside + "_inf_com_chatter_wound", victim.model.global_position,
 							_camera.global_position)
+		if event["kind"] == "deflected":
+			# A lightsaber sent a bolt back: a spark off the blade, and its sound.
+			var deflector := _soldier_of(int(event["attacker"]))
+			if deflector != null:
+				var spark := deflector.muzzle()
+				_effects.spawn_impact(spark, Vector3.UP, false, "")
+				if _audio != null:
+					_audio.play_3d(SABER_DEFLECT, spark, _camera.global_position)
 		if event["kind"] == "shielded" and mine:
 			_battle_ui.note_shielded()
 		if event["kind"] == "perk" and mine:
@@ -3018,7 +3034,22 @@ func _bolt_start(bolt: Dictionary) -> Dictionary:
 		return _trap_shot(bolt)
 	var owner_id := int(bolt["owner"])
 	var soldier := _soldier_of(owner_id)
-	if soldier == null or not soldier.model.visible:
+	# (One a lightsaber sent back starts where it is, its shooter not firing.)
+	if soldier == null or not soldier.model.visible or bool(bolt.get("deflected", false)):
+		# (A hidden shooter, a vehicle's gun or missile: its sound still.)
+		if _audio != null and str(bolt.get("fire_sound", "")) != "" and not bool(bolt.get("deflected", false)):
+			if owner_id == _client.get_entity_id():
+				_audio.play_2d(str(bolt["fire_sound"]))
+			else:
+				_audio.play_3d(str(bolt["fire_sound"]), bolt["position"], _camera.global_position)
+		# A vehicle's gun's: drawn leaving its barrel (bug report 31: a
+		# capital ship's turret's came out of its middle).
+		var barrel: Variant = null
+		if not bool(bolt.get("deflected", false)) and str(bolt.get("kind", "")) != "grenade":
+			barrel = _vehicles.fire_point(bolt["position"], bolt["velocity"])
+		if barrel != null:
+			_effects.spawn_muzzle_flash(barrel, bolt["velocity"], bolt)
+			return {"origin": bolt["position"], "offset": (barrel as Vector3) - (bolt["position"] as Vector3)}
 		return {"origin": bolt["position"], "offset": Vector3.ZERO}
 	if not (_remotes.has(owner_id) and bool(_remotes[owner_id].get("quiet", false))):
 		_battle_ui.note_fired(owner_id)  # (on enemies' radar; not a quiet shooter: Low Profile)

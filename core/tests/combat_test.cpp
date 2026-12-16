@@ -1361,6 +1361,63 @@ void test_bot_melee_tactics() {
     CHECK(closest < blade.melee_range && hits >= 3);
 }
 
+// A lightsaber in its combo's deflect stance (docs/JEDI.md J3c): bolts from
+// ahead go back at their shooter and harm them, not the deflector; from
+// behind they hit as ever.
+void test_saber_deflects_bolts() {
+    add_melee_combo("test_combo", parse_combo(kTestCombo));
+    Loadout lo;  // the E-11, and a lightsaber at the sidearm
+    WeaponDef saber = combo_blade();
+    saber.saber_color = "green";
+    lo.weapons[sidearm_slot] = saber;
+    Arena arena(0, 0.5, {}, lo);
+    arena.run(0.3, [] {});
+    const uint32_t a_id = arena.a.entity_id(), b_id = arena.b.entity_id();
+    // B draws the saber and raises its guard, facing A (or turned away).
+    const auto b_guards = [&](bool facing) {
+        const Vec3 d = arena.a.predicted().position - arena.b.predicted().position;
+        GameClient::Controls c;
+        c.yaw = std::atan2(-d.x, -d.z) + (facing ? 0.0 : std::numbers::pi);
+        c.block = true;
+        c.weapon = 1;
+        arena.b.set_input(c);
+    };
+    // Turned away, the guard is no help.
+    arena.run(1.0, [&] {
+        arena.a.set_input(arena.a_aims_at_b(false));
+        b_guards(false);
+    });
+    const double b_before = arena.server.health_of(b_id);
+    arena.run(0.6, [&] {
+        arena.a.set_input(arena.a_aims_at_b(true));
+        b_guards(false);
+    });
+    CHECK(arena.server.health_of(b_id) < b_before);
+    arena.run(1.0, [&] {
+        arena.a.set_input(arena.a_aims_at_b(false));
+        b_guards(true);
+    });
+    arena.a.take_events();
+    const double a_whole = arena.server.health_of(a_id), b_whole = arena.server.health_of(b_id);
+    arena.run(1.0, [&] {
+        arena.a.set_input(arena.a_aims_at_b(true));
+        b_guards(true);
+    });
+    arena.run(0.5, [&] {  // (the last ones home)
+        arena.a.set_input(arena.a_aims_at_b(false));
+        b_guards(true);
+    });
+    int deflected = 0;
+    for (const net::CombatEvent& e : arena.a.take_events()) {
+        if (e.kind == net::CombatEvent::deflected && e.attacker == b_id && e.victim == a_id) ++deflected;
+    }
+    std::printf("saber: %d bolts sent back, shooter %.0f -> %.0f, deflector %.0f -> %.0f\n", deflected, a_whole,
+                arena.server.health_of(a_id), b_whole, arena.server.health_of(b_id));
+    CHECK(deflected >= 3);
+    CHECK(near(arena.server.health_of(b_id), b_whole));
+    CHECK(arena.server.health_of(a_id) < a_whole);
+}
+
 void test_unified_ammo() {
     Loadout lo;
     lo.weapons[primary_slot]->ammo_class = AmmoClass::standard;
@@ -1707,6 +1764,7 @@ void test_bf2_weapons_on_server() {
 
 int main() {
     test_bot_melee_tactics();
+    test_saber_deflects_bolts();
     test_placed_mines_and_traps();
     test_beam_and_flamer();
     test_hit_damage_and_shield_factor();

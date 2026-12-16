@@ -35,6 +35,9 @@ void test_protocol() {
     snapshot.entities.back().appearance = std::string(320, 'a');
     snapshot.entities.back().combo = "imp_hero_darthvader";
     snapshot.entities.back().saber = "darkred";
+    // A bolt a lightsaber sent back (still drawn as its shooter's), and the event saying so.
+    snapshot.bolts.push_back({41, 7, 1, Projectile::bolt, {1, 2, 3}, {0, 0, -80}, true});
+    snapshot.events.push_back({CombatEvent::deflected, 7, 9, 0});
     // A Battlefront II melee combo in flight: its state, clock, held buttons and a buffered press.
     snapshot.entities.back().state.combat.combo = 2;
     snapshot.entities.back().state.combat.combo_time = 0.25f;
@@ -62,6 +65,10 @@ void test_protocol() {
           s->entities[0].combo == "imp_hero_darthvader" && s->entities[0].saber == "darkred");
     CHECK(s != nullptr && s->entities[1].state.combat.combo == 1 && s->entities[1].state.combat.combo_time == 0.5f);
     CHECK(s != nullptr && s->impacts.size() == 1 && s->impacts[0] == snapshot.impacts[0]);
+    CHECK(s != nullptr && s->bolts.size() == 1 && s->bolts[0].deflected && s->bolts[0].owner == 7 &&
+          s->bolts[0].velocity.z == -80);
+    CHECK(s != nullptr && !s->events.empty() && s->events.back().kind == CombatEvent::deflected &&
+          s->events.back().victim == 9);
     CHECK(s != nullptr && s->pickups.size() == 1 && s->pickups[0] == snapshot.pickups[0]);
     CHECK(s != nullptr && s->match && s->match->powerup_health == match.powerup_health);
 

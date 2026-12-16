@@ -1874,6 +1874,11 @@ func _hold_point(bone: String = "hold_r") -> Node3D:
 	return null
 
 
+# Whether a lit lightsaber is in hand (saber_blades.gd).
+func has_saber() -> bool:
+	return _saber.has_blades()
+
+
 func muzzle() -> Vector3:
 	if _muzzle != null and model.visible:
 		return _muzzle.global_position

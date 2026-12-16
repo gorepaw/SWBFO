@@ -1439,6 +1439,13 @@ private:
         // An NPC special it carries (a spit's, an armed shot's): its states
         // and splash where it hits (server_npc_specials.cpp).
         std::shared_ptr<const BoltSpecial> special;
+        // Sent back by a lightsaber (docs/JEDI.md J3c): its owner and team
+        // are the deflector's now, but it's still drawn as its shooter's.
+        bool deflected = false;
+        uint32_t look_owner = 0;
+        uint8_t look_weapon = 0;
+        uint32_t drawn_owner() const { return deflected ? look_owner : owner; }
+        uint8_t drawn_weapon() const { return deflected ? look_weapon : weapon; }
     };
 
     struct Pickup {
@@ -1774,6 +1781,11 @@ private:
     // where their feet are, so shots and blasts find them; nullopt for anyone
     // else in a vehicle (it takes their hits) and anyone on foot.
     std::optional<Vec3> exposed_rider_feet(const Client& client) const;
+    // Whether a blaster bolt hitting this character goes back at its
+    // shooter: a lightsaber held in its combo's deflect stance, the bolt
+    // coming within the stance's arc of ahead, energy left for it (docs/JEDI.md J3c).
+    // The energy it costs if so.
+    std::optional<double> saber_deflects(const Client& client, const Bolt& bolt) const;
     // A body in a vehicle shots can't reach (inside it, or not its pilot).
     bool shielded_by_vehicle(const Client& client) const {
         return client.state.vehicle >= 0 && !exposed_rider_feet(client);

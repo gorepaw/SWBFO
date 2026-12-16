@@ -3085,6 +3085,7 @@ godot::Array SwbfoClient::get_bolts() const {
             const uint8_t slot = uint8_t(bolt.weapon & ~core::net::trap_shot_flag);
             entry["trap"] = (bolt.weapon & core::net::trap_shot_flag) != 0;
             entry["weapon"] = int64_t(slot);
+            entry["deflected"] = bolt.deflected;  // sent back by a lightsaber: drawn from where it is
             entry["position"] = to_godot(bolt.position);
             entry["velocity"] = to_godot(bolt.velocity);
             int team = -1, loadout_index = 0;
@@ -3178,6 +3179,9 @@ godot::Array SwbfoClient::take_events() {
                 break;
             case core::net::CombatEvent::perk:  // attacker = the character, victim = the perk's index
                 entry["kind"] = "perk";
+                break;
+            case core::net::CombatEvent::deflected:  // attacker = the lightsaber's holder, victim = the shooter
+                entry["kind"] = "deflected";
                 break;
             case core::net::CombatEvent::kill:
                 entry["kind"] = "kill";

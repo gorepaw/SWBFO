@@ -1025,8 +1025,10 @@ void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
 
     bolts_.clear();
     for (const net::BoltState& bolt : snapshot->bolts) {
-        // Own bolts were drawn when fired; own missiles and grenades come from here.
-        if (bolt.owner != entity_ || bolt.kind != Projectile::bolt || (bolt.weapon & net::trap_shot_flag) != 0) {
+        // Own bolts were drawn when fired; own missiles and grenades come from
+        // here, and own bolts a lightsaber sent back (drawn from then on).
+        if (bolt.owner != entity_ || bolt.kind != Projectile::bolt || (bolt.weapon & net::trap_shot_flag) != 0 ||
+            bolt.deflected) {
             bolts_.push_back(bolt);
         }
     }

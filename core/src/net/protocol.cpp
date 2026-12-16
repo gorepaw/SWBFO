@@ -1434,6 +1434,7 @@ struct Encoder {
             out.put(uint8_t(bolt.kind));
             put_vec3(out, bolt.position);
             put_vec3(out, bolt.velocity);
+            out.put(uint8_t(bolt.deflected));
         }
         out.put(uint16_t(m.events.size()));
         for (const CombatEvent& event : m.events) {
@@ -2812,13 +2813,14 @@ Message decode(std::span<const uint8_t> packet) {
             bolt.kind = Projectile(kind);
             bolt.position = get_vec3(in);
             bolt.velocity = get_vec3(in);
+            bolt.deflected = in.get<uint8_t>() != 0;
             m.bolts.push_back(bolt);
         }
         const size_t events = in.get<uint16_t>();
         for (size_t i = 0; i < events; ++i) {
             CombatEvent event;
             const uint8_t kind = in.get<uint8_t>();
-            if (kind < CombatEvent::hit || kind > CombatEvent::perk) {
+            if (kind < CombatEvent::hit || kind > CombatEvent::deflected) {
                 throw PacketError("unknown combat event");
             }
             event.kind = CombatEvent::Kind(kind);
