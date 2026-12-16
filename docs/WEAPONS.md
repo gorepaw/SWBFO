@@ -175,7 +175,7 @@ Galaxies' scout traps have their own models too: `wp_grenade_flash_bomb`, `wp_gr
 
 ### Left out
 
-- **Lightsabers:** 13 hilts as one-handed, two-handed and double-bladed (about 40 `.lsb` models). They wait on the Jedi decision (DESIGN's open questions).
+- **Lightsabers:** 13 hilts as one-handed, two-handed and double-bladed (about 40 `.lsb` models). They come with [Player Jedi](JEDI.md).
 - Creature attacks, turrets, droid and vehicle weapons: those belong to NPCs and vehicles, not items.
 
 ## Rules
@@ -273,7 +273,7 @@ The scout traps still wait for the scout rework.
 
 ## Battlefront II's weapons
 
-Every infantry weapon in Battlefront II is an item, built from the game's own numbers: lightsabers and Force powers aside (they wait on the Jedi decision), and the officer's buffs, which are the Squad Leader's abilities. 111 items in `game/items/bf2_weapons.ini`, ids `wp_bf2_<side>_<weapon>`: the Republic's (19), the Separatists' (24), the Empire's (21), the Rebellion's (20), the natives' (Naboo's guards, Gungans, Ewoks, Wookiees, Tuskens and Jawas, the Gamorrean axe: 18) and the heroes' (9).
+Every infantry weapon in Battlefront II is an item, built from the game's own numbers: lightsabers and Force powers aside (they come with [Player Jedi](JEDI.md)), and the officer's buffs, which are the Squad Leader's abilities. 111 items in `game/items/bf2_weapons.ini`, ids `wp_bf2_<side>_<weapon>`: the Republic's (19), the Separatists' (24), the Empire's (21), the Rebellion's (20), the natives' (Naboo's guards, Gungans, Ewoks, Wookiees, Tuskens and Jawas, the Gamorrean axe: 18) and the heroes' (9).
 
 An item names its Battlefront weapon with `Bf2Base = <side>_weap_<name>` (the exported `.ini` in `game/imported_assets/items`, its statistics in full) or `Bf2Weapon` (the model only, where the numbers are ours: gadgets, placed mines, the Gamorrean axe). Such an item is **faithful**: it keeps Battlefront's numbers, and the sidegrade budget doesn't apply to it (`ItemDef::battlefront`). `bf2tool export-weapon` writes the `.ini`s (`rebuild_imported_assets.py` runs it for every weapon).
 

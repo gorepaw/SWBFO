@@ -108,7 +108,7 @@ Every instrument but the Slitherhorn drops only from the open world's humanoid f
 
 - **Politician:** founds and runs player cities ([Housing](HOUSING.md), Part 6). No buttons; a licence at 1, Civic Planner (a city's civic structures 15% cheaper to keep) or Campaigner (48 hours, not 24, for a new city's first citizens), then the city specializations a mayor's city may take ([Perks](PERKS.md#politician)). Its own trainers teach it: a Councilor beside the Trader in each of the 20 towns that have one. Experience comes from running a city: citizens moving in, its founding and its ranks (H8a), and civic structures, weeks in office and taxes spent as those come.
 
-*Parked:* **Jedi / Force** remains parked/undecided per [Design](DESIGN.md#open-questions).
+*Planned:* **Force**, opened by Unarmored and Melee at 100: lightsabers (building and modifying them too) and two Force powers ([Player Jedi](JEDI.md)).
 
 ### Wave 7C — Companions & Bio/Robotics Ecosystem (4 Professions)
 
@@ -156,7 +156,7 @@ Combat Medic is retired so the support professions don't step on each other. Eac
 | Bio-Engineer, Creature Handler, Droid Engineer | **Bio-Engineer**, **Creature Handler**, **Droid Engineer** + **Droid Operations** |
 | Pilot (JTL) | **Pilot** (Stages 6 & 8) |
 | Politician | **Politician** (player cities: [Housing](HOUSING.md), Part 6) |
-| Jedi | Parked / Undecided ([Design](DESIGN.md#open-questions)) |
+| Jedi | **Force**, planned ([Player Jedi](JEDI.md)) |
 | *(New)* | **Unarmored**, **Light/Medium/Heavy Armor** (4), **Surveying & Mining**, **Foraging & Harvesting**, **Salvaging**, **Droid Operations** |
 
 ---

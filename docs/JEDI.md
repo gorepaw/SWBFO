@@ -1,0 +1,72 @@
+# Player Jedi
+
+**Status: planning (2026-12-15). The user set the direction on 2026-12-15: import Battlefront II's Jedi heroes' animations and use them; build lightsabers; for now, reaching level 100 in both Unarmored and Melee unlocks a "Force" profession; give ordinary melee Battlefront II's lightsaber animations too, since Galaxies' melee clips don't suit an action game. The user decided 3, 5, 6 and 7 on 2026-12-15; 1, 4 and 8 follow the recommendations, open to change.**
+
+Second on the content roadmap, after [Dungeons and Heroics](DUNGEONS.md) and before original Old Republic quests. Galaxies' own Jedi path (the Force-sensitive village, hologrinding, the Jedi themepark) stays out, as [Themeparks](THEMEPARKS.md) decided. Battlefront II's heroes are what we take: how they move, swing, block, deflect and use the Force.
+
+---
+
+## What we have
+
+**On the disc** (Battlefront II's side files, `_lvl_pc/side/*.lvl`):
+
+| Bank | Side files | Clips | What it is |
+|---|---|---|---|
+| `human_sabre` | all, imp, rep, cis, jed | 39 | every one-bladed hero's base set: stance, runs, three-hit combos, dash attack, jump attack, blocks, deflects, saber throw and catch, Force use |
+| `human_doublesabre` | jed | 23 | the double-bladed set (Darth Maul's base) |
+| `maul` | cis | 24 | Maul's own moves on top of it |
+| `yoda` | rep | 29 | Yoda's flips and spins (a small body: retargeting to be checked) |
+| `grevious` | cis | 56 | four arms: not a humanoid's, left out |
+| `sidious` 21, `vader` 15, `mace` 13, `dooku` 12, `obiwan` 9, `aalya` 7, `kiadimundi` 6 | imp, rep, cis, jed | | each hero's own moves over `human_sabre` (Aayla's are the two-saber style) |
+
+Luke and Anakin swing on `human_sabre` alone.
+
+- **Combos** (`comb` chunks, 3-5 per side file): Battlefront II's melee state machines, read by its engine for every saber hero. Each one lists states (IDLE, ATTACK1, DEFLECT, BACK_ATTACK, CATCH_SABRE...), the clip each plays, the buttons and postures that lead out (`Fire`/`FireSecondary`, `Press`, Stand/Crouch/Sprint/Jump), the frames where a swing deals damage, and which states block and deflect. Munged, they keep their names as text in the same config chunks as the effects and ODFs, so `bf2tool` can read them.
+- **Saber models:** `all_`, `imp_`, `rep_`, `cis_weap_inf_lightsabre`, `cis_weap_inf_doublesabre`, Aayla's and Grievous' four; blade textures `blue`, `green`, `red`, `darkred lightsabre`. The heroes' weapon classes give the blade (length, width, texture, trail color), damage, deflection and the Force powers' numbers.
+- **Galaxies' hilts:** 13 hilts as one-handed, two-handed and double-bladed (about 40 `.lsb` models, [Weapons](WEAPONS.md)).
+
+**In the game already:**
+- **Retargeting:** Battlefront II clips onto every Galaxies species (`swgtool export-species --bf2-lvl`, `tools/retarget`), 44 soldier clips plus 9 from `human_sabre`.
+- **Melee in `soldier.gd`:** one-handed, two-handed and polearm weapons use `human_sabre`'s three attacks, its stance and its guard. Unarmed keeps Galaxies' clips, as does a body exported without them.
+- **On the server:** melee reach and arc, lunge, stagger, block (leak and stamina), parry window, riposte, bolt deflection, knockback, unblockable hits and combos (`WeaponDef`, `loadout.h`). Melee 45's Deflect perk already turns bolts aside.
+- **Professions:** Unarmored and Melee each run 1-100 with A/B perks at 5/25/45/65/85 ([Perks](PERKS.md)).
+
+## What's missing
+
+- **Combo decoding:** read `comb` into our own combo files (states, clips, timings, damage frames, inputs), and find the clips' names by hashing guesses, as was done for `human_4`.
+- **Exporting the rest of the banks:** all 39 `human_sabre` clips, `human_doublesabre`, and the heroes' banks, from each side file onto every species.
+- **Server combos:** melee swings follow a combo's states and damage frames, not one fixed swing time.
+- **Lightsabers:** the item kind, drawing the blade (glow and trail), its sounds (hum, swing, clash), and bolts deflected (back at the shooter, as Battlefront's heroes do).
+- **The Force profession:** the unlock, the perks, a Force pool, and the powers (push, pull, choke, lightning, saber throw, heal, Force jump and speed), with Battlefront II's numbers and effects.
+- **Bots and foes:** bots that block and deflect, and NPC Force users for the open world.
+
+---
+
+## Decisions
+
+Decided by the user on 2026-12-15: 3, 5, 6, 7. Taken as recommended (the user may still change them): 1, 4, 8.
+
+1. **Unlock.** Recommended: when a character has both Unarmored and Melee at 100, a message comes in, and a short quest builds the first lightsaber; the Force profession opens, and stays open for that character. It starts at level 1 and levels as every other profession does.
+2. **What the Force profession is.** Recommended: it is both the lightsaber's weapon profession (combat level = the average of Force and the armor profession: robes and clothing are Unarmored) and the source of the powers. Ordinary melee stays Melee's.
+3. **Two buttons.** *Decided: as recommended.* At most two buttons, as for every profession. Level 5 gives the first (Force Push or Force Pull), level 45 the second (Saber Throw or Force Lightning, Choke or Heal by the side taken, see 6). Levels 25, 65 and 85 are passive (Force jump, Force speed, deflection, a bigger Force pool).
+4. **Force pool.** Recommended: a Force bar of its own, as Battlefront's heroes had, refilling over time. The powers spend it; swings and blocks keep using stamina.
+5. **Where sabers fight.** *Decided: everywhere at once.* Lightsabers and Force powers work wherever a loadout fights: the open world, dungeons, heroics, city battles and queued Battlefront matches, from the start. The balance simulator still plays them (J7), to tune their numbers, not to gate them.
+6. **Light and dark.** *Decided: none for now.* None at the start; any power can be picked. A light/dark side could come later with the Old Republic quests.
+7. **Where sabers come from.** *Decided: crafting and modifying them are part of the Force profession.* The Jedi builds their own lightsaber and modifies it (the Weaponsmith doesn't make them). Recommended detail: a hilt (Galaxies' 13 and Battlefront's) and a crystal that sets both the blade's color and a stat (no item is only for looks); rare crystals drop; modifying swaps crystals and parts on a saber already built.
+8. **Ordinary melee.** Recommended: one-handed weapons on `human_sabre`'s combos; polearms and staves on `human_doublesabre`'s; two-handed weapons on Vader's heavier swings. Unarmed keeps Galaxies' clips, since Battlefront II has no unarmed fighting. Lightsabers get all of these, plus the heroes' own moves as styles.
+
+---
+
+## Plan
+
+| Step | Work | Needs |
+|---|---|---|
+| **J1** | `bf2tool` reads `comb` into combo files; clip names hashed; every saber bank exported onto every species; a contact sheet of each clip checked | none |
+| **J2** | Ordinary melee on combos: the server follows a combo's states and damage frames; the client plays its clips; one-handed, two-handed and polearm weapons; bots use them | J1, decision 8 |
+| **J3** | Lightsabers: the item kind, blade glow and trail, sounds, deflection back at the shooter, hilts and crystals; building and modifying them under the Force profession | J2, decision 7 |
+| **J4** | The Force profession: the unlock and its quest, perks, the Force pool and HUD bar, trainer text | J3, decisions 1-4 |
+| **J5** | Force powers with Battlefront II's numbers and effects (push, pull, choke, lightning, throw, heal, jump, speed) | J4, decisions 3 and 6 |
+| **J6** | Foes: NPC dark Jedi and Force users in the open world; bots with sabers in matches | J5 |
+| **J7** | Balance: simulator campaigns with sabers; numbers tuned | J6 |
+
+Each step ships with tests (combo parsing, server melee states, deflection, the unlock rule, each power) and a verify run, as the dungeons did.
