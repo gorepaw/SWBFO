@@ -695,6 +695,73 @@ void test_building_scale() {
     CHECK(bolts >= 2 && std::abs(bolts - std::round(bolts)) < 0.05);
 }
 
+// A fusion cutter rebuilds what a map lets be destroyed (Battlefront II's
+// engineers rebuild Mustafar's lava-bridge console, Kashyyyk's barricades):
+// from nothing, standing again once whole. Not for a side that wants it down.
+void test_fusion_cutter_rebuilds() {
+    Battlefield battlefield = three_posts();
+    battlefield.warmup = 60;
+    battlefield.destructibles.push_back(
+        {.name = "console", .max_health = 150, .center = {-50, 1, 0}, .half_size = {0.5, 1, 1}});
+    battlefield.destructibles.push_back(
+        {.name = "gate", .max_health = 150, .center = {-50, 1, 20}, .half_size = {0.5, 1, 1}, .attackers = {0}});
+    WeaponDef rifle = default_archetype_weapon(WeaponArchetype::rifle_auto);
+    rifle.building_factor = 1;
+    const WeaponDef cutter = gadget_weapon("repair");
+    CHECK(cutter.projectile == Projectile::repair && cutter.cone_length >= 3);
+    battlefield.teams[0].loadouts[0].weapons[primary_slot] = rifle;
+    battlefield.teams[0].loadouts[0].weapons[secondary_slot] = cutter;
+    Field field(battlefield);
+    MapCollision parts;
+    add_wall(parts, {-50.5, 0, -1}, {-49.5, 2, 1}, 1);
+    add_wall(parts, {-50.5, 0, 19}, {-49.5, 2, 21}, 2);
+    field.world.add_map_collision(parts);
+    GameClient& a = field.join("a");  // (team 0)
+    field.run(0.4);
+    a.request_spawn(0, 0);
+    field.run(0.4);
+    const auto stand_at = [&](Vec3 at) {
+        MoveState placed = *field.server->state_of(a.entity_id());
+        placed.position = at;
+        field.server->set_state(a.entity_id(), placed);
+        field.run(0.2);
+    };
+    const auto aim_at = [&](Vec3 target) {
+        const Vec3 d = target - (a.predicted().position + Vec3{0, eye_height, 0});
+        return std::pair{float(std::atan2(-d.x, -d.z)), float(std::atan2(d.y, std::hypot(d.x, d.z)))};
+    };
+    const auto health = [&](size_t i) { return double(a.match()->destructibles[i]); };
+    for (size_t i : {0u, 1u}) {
+        const Vec3 at = battlefield.destructibles[i].center;
+        stand_at(at + Vec3{-6, -1, 0});
+        const auto [yaw, pitch] = aim_at(at);
+        field.run(3.0, [&] { a.set_input({.yaw = yaw, .pitch = pitch, .fire = health(i) > 0}); });
+        field.run(0.3, [&] { a.set_input({.yaw = yaw, .pitch = pitch}); });
+        CHECK(health(i) <= 0);
+    }
+    CHECK(!field.world.raycast_hit({-53, 1, 0}, {-47, 1, 0}));  // (its collision gone)
+
+    // Held on the console: rebuilt, whole, its collision back.
+    stand_at({-53, 0, 0});
+    auto [yaw, pitch] = aim_at({-50, 1, 0});
+    double rebuilt_in = -1;
+    const double started = field.now;
+    field.run(4.0, [&] {
+        a.set_input({.yaw = yaw, .pitch = pitch, .secondary = true});
+        if (rebuilt_in < 0 && health(0) > 0) rebuilt_in = field.now - started;
+    });
+    std::printf("fusion cutter: console rebuilt in %.1f s, health %.0f\n", rebuilt_in, health(0));
+    CHECK(rebuilt_in > 0 && near(health(0), 150, 0.5));
+    const auto blocked = field.world.raycast_hit({-53, 1, 0}, {-47, 1, 0});
+    CHECK(blocked && blocked->destructible == 0);
+
+    // The gate its side wants destroyed stays down.
+    stand_at({-53, 0, 20});
+    std::tie(yaw, pitch) = aim_at({-50, 1, 20});
+    field.run(3.0, [&] { a.set_input({.yaw = yaw, .pitch = pitch, .secondary = true}); });
+    CHECK(health(1) <= 0);
+}
+
 void test_destructible_droids() {
     Battlefield battlefield = three_posts();
     battlefield.warmup = 60;
@@ -1396,6 +1463,7 @@ int main() {
     test_doors();
     test_destructibles();
     test_building_scale();
+    test_fusion_cutter_rebuilds();
     test_drop_pace();
     test_battlefield_file();
     test_capture();

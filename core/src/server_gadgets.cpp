@@ -155,8 +155,10 @@ void GameServer::fire_cone(Client& shooter, const Shot& shot, const WeaponDef& w
 void GameServer::fire_repair(Client& shooter, const Shot& shot, const WeaponDef& weapon) {
     // ASSUMPTION: what it mends must be within its reach and roughly ahead
     // (60 degrees either side), the nearest first: an allied vehicle or
-    // turret, a health or ammo droid (rebuilt if destroyed), a droid
-    // companion, or one's own side's placed gadget.
+    // turret, a health or ammo droid (rebuilt if destroyed), what the
+    // battlefield lets be destroyed (rebuilt too: a console, a barricade;
+    // not by a side that wants it down), a droid companion, or one's own
+    // side's placed gadget.
     const Vec3 aim = shot.directions.empty() ? aim_direction(shooter.state.yaw, shooter.state.pitch) : shot.directions[0];
     const double reach = std::max(1.0, weapon.cone_length);
     const double amount = std::max(0.0, weapon.heal);
@@ -187,6 +189,15 @@ void GameServer::fire_repair(Client& shooter, const Shot& shot, const WeaponDef&
                     best = *d;
                     mend = [this, i, amount] { conquest_->repair_powerup(i, amount); };
                 }
+            }
+        }
+        const auto& objects = conquest_->battlefield().destructibles;
+        for (size_t i = 0; i < objects.size(); ++i) {
+            if (!conquest_->repair_destructible(i, shooter.team, 0)) continue;
+            if (const auto d = ahead(objects[i].nearest(shot.origin), 0.5); d && *d < best) {
+                best = *d;
+                const int team = shooter.team;
+                mend = [this, i, team, amount] { conquest_->repair_destructible(i, team, amount); };
             }
         }
     }

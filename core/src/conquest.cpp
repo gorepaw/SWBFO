@@ -1767,6 +1767,36 @@ bool Conquest::powerup_alive(size_t index) const {
     return index < state_.powerup_health.size() && state_.powerup_health[index] > 0.0f;
 }
 
+bool Conquest::repair_destructible(size_t index, int team, double amount) {
+    if (index >= battlefield_.destructibles.size() || index >= state_.destructibles.size()) {
+        return false;
+    }
+    const Destructible& d = battlefield_.destructibles[index];
+    const float top = float(d.max_health);
+    float& health = state_.destructibles[index];
+    if (d.invulnerable() || health >= top ||
+        std::find(d.attackers.begin(), d.attackers.end(), team) != d.attackers.end()) {
+        return false;
+    }
+    if (amount <= 0) {
+        return true;
+    }
+    if (health > 0.0f) {
+        health = std::min(top, health + float(amount));
+    } else {
+        // Destroyed: rebuilt from minus its full health (as one that mends
+        // grows back), standing again, whole, at 0.
+        if (health == 0.0f) {
+            health = -top;
+        }
+        health = std::min(0.0f, health + float(amount));
+        if (health >= 0.0f) {
+            health = top;
+        }
+    }
+    return true;
+}
+
 bool Conquest::damage_powerup(size_t index, double amount) {
     if (index >= state_.powerup_health.size() || amount <= 0 || state_.powerup_health[index] <= 0.0f) {
         return false;

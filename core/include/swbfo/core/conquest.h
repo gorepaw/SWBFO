@@ -691,6 +691,14 @@ public:
     // destroyed one is rebuilt so). Returns whether it was short of its
     // health (with 0, only that).
     bool repair_powerup(size_t index, double amount);
+    // Mends destructible `index` by `amount` for `team` (a fusion cutter's,
+    // as Battlefront II's engineers rebuild a destroyed console or
+    // barricade): one destroyed is rebuilt from nothing, standing again once
+    // whole (what destroying it moved goes back: Mustafar's lava bridge rises).
+    // Not a hull piece, and not for a team that wants it destroyed
+    // (Destructible::attackers). Returns whether it could be mended (with 0,
+    // only that).
+    bool repair_destructible(size_t index, int team, double amount);
     // Whether destructible `index` stands.
     bool destructible_alive(size_t index) const;
     // Whether destructible `index` is behind a shield that's up (its
