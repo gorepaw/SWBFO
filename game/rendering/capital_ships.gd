@@ -9,7 +9,10 @@ extends RefCounted
 # leave the scene's fog out and take a haze of their own instead, by the
 # camera's distance from each ship: the albedo dimmed by k and the fog's color
 # times k added as emission, k rising from nothing at the fog's start to
-# HAZE_MAX at HAZE_REACH times its end. From inside a hangar, none.
+# HAZE_MAX at HAZE_REACH times its end. From inside a hangar, none. What
+# glows takes it too (bug report 35: engines and lit systems stood out of
+# the hazed hull): an unlit surface's color goes toward the fog's, an
+# additive one's fades, a lit one's own glow goes toward the fog's.
 
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 
@@ -194,13 +197,25 @@ func update(camera: Vector3, environment: Environment) -> void:
 		for entry: Dictionary in ship["materials"]:
 			var m: BaseMaterial3D = entry["material"]
 			var base: Color = entry["albedo"]
-			m.albedo_color = Color(base.r * (1.0 - k), base.g * (1.0 - k), base.b * (1.0 - k), base.a)
-			if bool(entry["hazes"]):
-				m.emission = Color(fog.r * k, fog.g * k, fog.b * k)
+			match str(entry["look"]):
+				"unlit":
+					var c := base.lerp(fog, k)
+					m.albedo_color = Color(c.r, c.g, c.b, base.a)
+				"add":
+					m.albedo_color = Color(base.r * (1.0 - k), base.g * (1.0 - k), base.b * (1.0 - k), base.a)
+				_:
+					m.albedo_color = Color(base.r * (1.0 - k), base.g * (1.0 - k), base.b * (1.0 - k), base.a)
+					if bool(entry["hazes"]):
+						m.emission = Color(fog.r * k, fog.g * k, fog.b * k)
+					else:
+						var glow: Color = entry["emission"]
+						m.emission = glow.lerp(fog, k)
+						m.emission_energy_multiplier = lerpf(float(entry["energy"]), 1.0, k)
 
 
 # The ship's materials, each once: copies out of the scene's fog, with what
-# they started as ({material, albedo, hazes: whether its emission is ours}).
+# they started as ({material, albedo, look: "lit", "unlit" or "add", hazes:
+# whether its emission is ours, else emission and energy: its own glow's}).
 func _hazed_materials(holder: Node3D) -> Array:
 	var copies := {}  # original -> entry
 	for mesh: MeshInstance3D in holder.find_children("*", "MeshInstance3D", true, false):
@@ -219,6 +234,12 @@ func _hazed_materials(holder: Node3D) -> Array:
 					copy.emission_enabled = true
 					copy.emission = Color.BLACK
 					copy.emission_energy_multiplier = 1.0
-				copies[original] = {"material": copy, "albedo": copy.albedo_color, "hazes": hazes}
+				var look := "lit"
+				if copy.blend_mode == BaseMaterial3D.BLEND_MODE_ADD:
+					look = "add"
+				elif copy.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED:
+					look = "unlit"
+				copies[original] = {"material": copy, "albedo": copy.albedo_color, "look": look, "hazes": hazes,
+						"emission": copy.emission, "energy": copy.emission_energy_multiplier}
 			mesh.set_surface_override_material(surface, (copies[original] as Dictionary)["material"])
 	return copies.values()
