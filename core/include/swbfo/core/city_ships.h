@@ -83,13 +83,15 @@ struct CityShip {
 // as lift_capital_ship does.
 CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, size_t first = 0);
 
-// Where a big town's ships hang (Part 6): each over its side's staging
-// direction from the middle, its hangar facing the town (the hull's middle
-// beyond the hangar, seen from the town), its hull city_ship_clear clear of
-// the area, of the others' and of the terrain's edge; its keel
-// city_ship_keel over the ground under its hangar (city_ship_ground_clear
-// over the highest under it). `space(side)`: the side's space battlefield,
-// or null (no ship). A side whose ship finds no room has none.
+// Where a big town's ships hang (Part 6), a ring (bug report 33): each a
+// quarter turn from the next, from the first side's staging direction (each
+// the quarter nearest its own side's), its hangar facing the town (the
+// hull's middle beyond the hangar, seen from the town); every hull's near
+// edge the same way from the middle, the least that keeps each
+// city_ship_clear clear of the area and of the others; one keel for all,
+// city_ship_keel over the town's middle and city_ship_ground_clear over the
+// highest ground under any. `space(side)`: the side's space battlefield, or
+// null (no ship). A side whose ship is off the terrain's edge has none.
 using CityShipSpace = std::function<const Battlefield*(int side)>;
 std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, double area_radius,
                                                const std::array<Vec3, city_battle_sides>& staging,

@@ -272,14 +272,27 @@ CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, s
 std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, double area_radius,
                                                const std::array<Vec3, city_battle_sides>& staging,
                                                const CityShipSpace& space) {
-    std::vector<CityShipPlacement> out;
-    std::vector<Rect> placed;
     const Heightfield& terrain = world.terrain();
     const auto on_terrain = [&](P2 p) {
         const Vec3 v{p.x, 0, p.z};
         const Vec3 c = terrain.clamp(v);
         return std::abs(c.x - v.x) < 1e-6 && std::abs(c.z - v.z) < 1e-6;
     };
+    // A ring (bug report 33: one by one, each as near as it fit, at its own
+    // height, they looked haphazard): each ship a quarter turn from the
+    // next, from the first side's staging direction, each the nearest
+    // quarter to its own side's; its hangar facing the town.
+    struct Ship {
+        int side;
+        const CapitalShip* g;
+        double dx, dz;
+        float yaw;
+        P2 at{};
+        Rect rect{};
+        bool room = false;
+    };
+    std::vector<Ship> ships;
+    double first = 0;
     for (int side = 0; side < city_battle_sides; ++side) {
         const Battlefield* field = space ? space(side) : nullptr;
         if (field == nullptr) continue;
@@ -298,42 +311,65 @@ std::vector<CityShipPlacement> plan_city_ships(const World& world, Vec3 center, 
             dx = std::cos(side * std::numbers::pi / 2);
             dz = std::sin(side * std::numbers::pi / 2);
         }
-        const double len = std::hypot(dx, dz);
-        dx /= len;
-        dz /= len;
-        const float yaw = float(std::atan2(vz, vx) - std::atan2(dz, dx));
-        std::optional<P2> found;
-        Rect rect{};
-        for (double r = area_radius + city_ship_clear; r < area_radius + 6000; r += 20) {
-            const P2 at{center.x + dx * r, center.z + dz * r};
-            rect = footprint(*g, at, double(yaw));
-            if (point_rect({center.x, center.z}, rect) < area_radius + city_ship_clear) continue;
-            if (!std::all_of(rect.begin(), rect.end(), on_terrain)) break;  // (further out, no better)
-            if (std::any_of(placed.begin(), placed.end(),
-                            [&](const Rect& other) { return rect_rect(rect, other) < city_ship_clear; })) {
-                continue;
-            }
-            found = at;
-            break;
+        double angle = std::atan2(dz, dx);
+        if (ships.empty()) {
+            first = angle;
+        } else {
+            const double quarter = std::numbers::pi / 2;
+            angle = first + std::round((angle - first) / quarter) * quarter;
         }
-        if (!found) continue;
-        // Its keel: over the ground under its hangar, and clear of the highest under it.
-        double highest = -1e300;
+        dx = std::cos(angle);
+        dz = std::sin(angle);
+        ships.push_back({side, g, dx, dz, float(std::atan2(vz, vx) - angle)});
+    }
+    // Every hull's near edge the same way from the middle: the least that
+    // keeps each city_ship_clear clear of the area and of the others. A
+    // ship off the terrain's edge there has no room (further out, no better).
+    const P2 middle{center.x, center.z};
+    for (double edge = area_radius + city_ship_clear; edge < area_radius + 6000; edge += 25) {
+        bool clear = true;
+        for (size_t i = 0; i < ships.size() && clear; ++i) {
+            Ship& ship = ships[i];
+            ship.room = false;
+            for (double r = 0; r < edge + 6000; r += 2) {
+                const P2 at{center.x + ship.dx * r, center.z + ship.dz * r};
+                const Rect rect = footprint(*ship.g, at, double(ship.yaw));
+                if (point_rect(middle, rect) < edge) continue;  // (still over the area, or short of the edge: on)
+                ship.at = at;
+                ship.rect = rect;
+                ship.room = std::all_of(rect.begin(), rect.end(), on_terrain);
+                break;
+            }
+            if (!ship.room) continue;
+            for (size_t j = 0; j < i; ++j) {
+                if (ships[j].room && rect_rect(ship.rect, ships[j].rect) < city_ship_clear) clear = false;
+            }
+        }
+        if (clear) break;
+    }
+    // One keel for them all: city_ship_keel over the town's middle, and
+    // city_ship_ground_clear over the highest ground under any of them.
+    double keel = terrain.height_at(center.x, center.z) + city_ship_keel;
+    for (const Ship& ship : ships) {
+        if (!ship.room) continue;
+        const Rect& rect = ship.rect;
         for (int i = 0; i <= 8; ++i) {
             for (int j = 0; j <= 8; ++j) {
                 const double u = i / 8.0, w = j / 8.0;
                 const double x = (1 - w) * ((1 - u) * rect[0].x + u * rect[1].x) + w * ((1 - u) * rect[3].x + u * rect[2].x);
                 const double z = (1 - w) * ((1 - u) * rect[0].z + u * rect[1].z) + w * ((1 - u) * rect[3].z + u * rect[2].z);
-                highest = std::max(highest, terrain.height_at(x, z));
+                keel = std::max(keel, terrain.height_at(x, z) + city_ship_ground_clear);
             }
         }
-        const double keel = std::max(terrain.height_at(found->x, found->z) + city_ship_keel, highest + city_ship_ground_clear);
+    }
+    std::vector<CityShipPlacement> out;
+    for (const Ship& ship : ships) {
+        if (!ship.room) continue;
         CityShipPlacement p;
-        p.side = int8_t(side);
-        p.at = {found->x, keel - g->box_min.y + g->anchor.y, found->z};
-        p.yaw = yaw;
+        p.side = int8_t(ship.side);
+        p.at = {ship.at.x, keel - ship.g->box_min.y + ship.g->anchor.y, ship.at.z};
+        p.yaw = ship.yaw;
         out.push_back(p);
-        placed.push_back(rect);
     }
     return out;
 }

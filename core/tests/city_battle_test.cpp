@@ -734,6 +734,12 @@ void test_city_ships() {
                                                       Vec3{-900, 0, 0}};
     const auto placed = plan_city_ships(world, {0, 0, 0}, area, staging, space);
     CHECK(placed.size() == 4);
+    // A ring (bug report 33): a quarter turn apart.
+    for (size_t i = 1; i < placed.size(); ++i) {
+        const double turn = std::atan2(placed[i].at.z, placed[i].at.x) - std::atan2(placed[0].at.z, placed[0].at.x);
+        const double quarters = turn / (std::numbers::pi / 2);
+        CHECK(std::abs(quarters - std::round(quarters)) < 0.01);
+    }
     const auto ships = lift_city_ships(placed, space);
     CHECK(ships.size() == 4);
     for (size_t i = 0; i < ships.size(); ++i) {
