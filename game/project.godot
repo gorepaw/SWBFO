@@ -13,6 +13,8 @@ config_version=5
 config/name="SWBFO"
 run/main_scene="res://scenes/main_menu.tscn"
 config/features=PackedStringArray("4.7", "Double Precision")
+config/icon="res://icon.png"
+config/windows_native_icon="res://swbfo.ico"
 
 [physics]
 

@@ -1,5 +1,10 @@
 """Draws launcher/swbfo.ico: the site's mark (web/site/emblem.svg) as a Windows icon.
 
+The game gets the same: game/swbfo.ico (project.godot's windows_native_icon,
+the window's and taskbar button's icon; stage.py also writes it into the
+staged SWBFO.exe with set_exe_icon.py) and game/icon.png (application/config/icon,
+for other platforms and the project manager).
+
   python -I tools/release/make_icon.py
 
 The emblem's shapes are redrawn here (Pillow has no SVG reader) on a filled
@@ -12,6 +17,8 @@ from PIL import Image, ImageDraw
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "launcher", "swbfo.ico")
+GAME_ICO = os.path.join(ROOT, "game", "swbfo.ico")
+GAME_PNG = os.path.join(ROOT, "game", "icon.png")
 
 BIG = 1024
 SPACE = (3, 5, 11, 255)
@@ -58,8 +65,11 @@ def draw(size):
 def main():
     big = draw(BIG)
     sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    big.save(OUT, sizes=[(s, s) for s in sizes])
-    print("wrote", OUT)
+    for out in (OUT, GAME_ICO):
+        big.save(out, sizes=[(s, s) for s in sizes])
+        print("wrote", out)
+    big.resize((256, 256), Image.LANCZOS).save(GAME_PNG)
+    print("wrote", GAME_PNG)
 
 
 if __name__ == "__main__":

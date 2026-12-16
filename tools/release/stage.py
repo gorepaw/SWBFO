@@ -10,7 +10,8 @@ every path the game and its C++ core build from res:// works as in the editor.
   <out>/game/                       game/ without imported_assets, tests,
                                     databases, editor caches or Debug dlls; its
                                     .godot import cache made fresh by a headless import
-  <out>/game/SWBFO.exe     the double-precision release template
+  <out>/game/SWBFO.exe     the double-precision release template, with the
+                                    site's mark for its icon (set_exe_icon.py)
   <out>/launcher.exe                the launcher (launcher/)
   <out>/tools/                      bf2tool.exe, swgtool.exe, swbfo_extract.exe, the SWG
                                     reference manifest, recipe.json
@@ -161,6 +162,10 @@ def main():
         shutil.copytree(os.path.join(GAME, "imported_assets"), os.path.join(game, "imported_assets"))
 
     shutil.copy2(template, os.path.join(game, "SWBFO.exe"))
+    # The template carries Godot's icon: the site's mark instead (make_icon.py).
+    if subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "release", "set_exe_icon.py"),
+                       os.path.join(game, "SWBFO.exe"), os.path.join(GAME, "swbfo.ico")]).returncode != 0:
+        sys.exit("setting SWBFO.exe's icon failed")
     shutil.copy2(launcher, os.path.join(out, "launcher.exe"))
     os.makedirs(os.path.join(out, "tools"))
     for t in tools:
