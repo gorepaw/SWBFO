@@ -28,9 +28,10 @@ namespace swbfo::bf2 {
 // A side file's combo, named by the saber whose ComboAnimationBank (bank,
 // weapon set, combo: "human_sabre melee imp_hero_darthvader") names it.
 struct SideCombo {
-    std::string name;    // "imp_hero_darthvader"
-    std::string bank;    // "human_sabre"
-    std::string weapon;  // the first saber class naming it, "imp_weap_lightsaber"
+    std::string name;     // "imp_hero_darthvader"
+    std::string bank;     // "human_sabre"
+    std::string overlay;  // the hero's own bank in the same sub-level ("vader"), "" if none
+    std::string weapon;   // the first saber class naming it, "imp_weap_lightsaber"
     std::vector<HudNode> tree;
 };
 
@@ -44,15 +45,25 @@ std::vector<HudNode> read_combo(const UcfbNode& comb);
 // braces; numbers as %g, AnimatedMove's hashes and unknown keywords as hex.
 std::string combo_text(const std::vector<HudNode>& tree);
 
-// Every combo in a side file, each once. A comb chunk sits in the same
-// sub-level (lvl_) as the saber that names it; a sub-level whose combos and
-// named combos don't pair one to one is skipped (its combos are elsewhere
-// too: every hero's saber shares a sub-level with its combo).
+// Every combo in a side file, each once by name and bank (a combo of one
+// name differs between side files and banks: cis.lvl's Maul on human_sabre
+// has a held third hit jed.lvl's on human_doublesabre hasn't). A comb chunk
+// sits in the same sub-level (lvl_) as the saber that names it; a sub-level
+// whose combos and named combos don't pair one to one is skipped (its
+// combos are elsewhere too: every hero's saber shares a sub-level with its
+// combo). The overlay is the sub-level's other animation bank, the hero's
+// own clips over the base bank's (not a low-resolution one, *lz).
 std::vector<SideCombo> read_side_combos(const UcfbNode& root);
 
 // The clip names a combo plays (Animation, DeflectAnimation, ThrowAnimation,
-// BlendTimeTo, SyncType, 27d0b9e7): "stand_attack1a", ...
+// BlendTimeTo, SyncType, 27d0b9e7): "stand_attack1a", ...; for an _upper or
+// _lower half, the whole clip too (its halves are blended apart: the banks
+// hold only the whole).
 std::set<std::string> combo_clips(const std::vector<HudNode>& tree);
+
+// The file name a combo is exported as: <name>.combo, or
+// <name>.<bank>.combo for a bank other than human_sabre.
+std::string combo_file_name(const SideCombo& combo);
 
 // Full names a saber bank's clips may have, for matching its name hashes:
 // <bank prefix>_<clip><suffix>, the clip from `clips` (a combo's) or the

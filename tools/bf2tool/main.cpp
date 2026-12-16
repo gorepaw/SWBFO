@@ -142,10 +142,11 @@ std::vector<uint8_t> read_file(const std::filesystem::path& path) {
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(file), {});
 }
 
-// The combos of every side file (all, imp, rep, cis, jed), each once: the
-// first side to have one wins.
+// The combos of every side file (all, imp, rep, cis, jed), each once by name
+// and bank: the first side to have one wins. `sides` gets the side file each
+// came from (an index into `keep`).
 std::vector<SideCombo> all_side_combos(const std::filesystem::path& lvl_pc,
-                                       std::vector<std::vector<uint8_t>>& keep) {
+                                       std::vector<std::vector<uint8_t>>& keep, std::vector<size_t>* sides = nullptr) {
     std::vector<SideCombo> out;
     std::set<std::string> seen;
     for (const char* side : {"all", "imp", "rep", "cis", "jed"}) {
@@ -155,8 +156,11 @@ std::vector<SideCombo> all_side_combos(const std::filesystem::path& lvl_pc,
         }
         keep.push_back(read_file(path));
         for (SideCombo& combo : read_side_combos(parse_ucfb(keep.back()))) {
-            if (seen.insert(combo.name).second) {
+            if (seen.insert(combo.name + "|" + combo.bank).second) {
                 out.push_back(std::move(combo));
+                if (sides != nullptr) {
+                    sides->push_back(keep.size() - 1);
+                }
             }
         }
     }
@@ -211,8 +215,13 @@ int cmd_saber_clips(const std::vector<std::string>& args) {
     return 0;
 }
 
-// export-combos: every side file's combos as <name>.combo in <out dir>, for
-// the game's melee (core reads them: docs/JEDI.md).
+// export-combos: every side file's combos as <out dir>/<name>.combo (or
+// <name>.<bank>.combo: bf2::combo_file_name), for the game's melee (core
+// reads them: docs/JEDI.md). Each first lists the clips it plays as
+// ClipFrames("stand_attack1a", 13, "human_sabre_stand_attack1a_full"): the
+// clip, its length in frames (30 a second) and the full name it plays as,
+// the hero's own (its overlay bank's) where it has one, else the base bank's,
+// else human_sabre's.
 int cmd_export_combos(const std::vector<std::string>& args) {
     if (args.size() < 2) {
         std::cerr << usage;
@@ -221,12 +230,70 @@ int cmd_export_combos(const std::vector<std::string>& args) {
     const std::filesystem::path out_dir = args[1];
     std::filesystem::create_directories(out_dir);
     std::vector<std::vector<uint8_t>> keep;
+    std::vector<size_t> sides;
+    const std::vector<SideCombo> combos = all_side_combos(args[0], keep, &sides);
+    // A bank's clips: name hash -> frames.
+    std::map<std::string, std::map<uint32_t, uint32_t>> banks;
+    const auto bank_frames = [&](size_t side, const std::string& bank) -> const std::map<uint32_t, uint32_t>& {
+        auto [it, added] = banks.try_emplace(bank);
+        if (added) {
+            const UcfbNode root = parse_ucfb(keep[side]);
+            if (const UcfbNode* zaa = find_named_chunk(root, "zaa_", bank); zaa != nullptr && zaa->child("BIN_")) {
+                for (const Animation& a : parse_animation_bank(zaa->child("BIN_")->data)) {
+                    it->second[a.name_hash] = a.frame_count;
+                }
+            }
+        }
+        return it->second;
+    };
     size_t written = 0;
-    for (const SideCombo& combo : all_side_combos(args[0], keep)) {
-        std::ofstream out(out_dir / (combo.name + ".combo"), std::ios::binary);
-        out << std::format("// Battlefront II's {} combo (bank {}, saber {}), exported by bf2tool export-combos.\n",
-                           combo.name, combo.bank, combo.weapon)
-            << combo_text(combo.tree);
+    for (size_t c = 0; c < combos.size(); ++c) {
+        const SideCombo& combo = combos[c];
+        std::ofstream out(out_dir / combo_file_name(combo), std::ios::binary);
+        out << std::format("// Battlefront II's {} combo (bank {}{}, saber {}), exported by bf2tool export-combos.\n",
+                           combo.name, combo.bank, combo.overlay.empty() ? "" : ", over it " + combo.overlay,
+                           combo.weapon);
+        size_t missing = 0;
+        for (const std::string& clip : combo_clips(combo.tree)) {
+            if (clip.ends_with("_upper") || clip.ends_with("_lower")) {
+                continue;  // a half: the whole is listed (combo_clips)
+            }
+            std::vector<std::pair<std::string, std::string>> prefixes;  // (bank, name prefix)
+            if (!combo.overlay.empty()) {
+                prefixes.push_back({combo.overlay, combo.overlay + "_sabre_"});
+                prefixes.push_back({combo.overlay, combo.overlay + "_"});
+            }
+            prefixes.push_back({combo.bank, combo.bank + "_"});
+            // A bank not human_sabre falls back to it (human_doublesabre has
+            // no throw, catch or back attack: ASSUMPTION, as Battlefront's
+            // banks fall back to the human ones).
+            if (combo.bank != "human_sabre") {
+                prefixes.push_back({"human_sabre", "human_sabre_"});
+            }
+            bool found = false;
+            for (const auto& [bank, prefix] : prefixes) {
+                const auto& frames = bank_frames(sides[c], bank);
+                for (const char* suffix : {"_full", "", "_upper", "_lower"}) {
+                    const std::string full = prefix + clip + suffix;
+                    if (const auto it = frames.find(name_hash(full)); it != frames.end()) {
+                        out << std::format("ClipFrames(\"{}\", {}, \"{}\");\n", clip, it->second, full);
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) {
+                    break;
+                }
+            }
+            if (!found) {
+                ++missing;
+                std::cerr << std::format("{}: no clip {}\n", combo_file_name(combo), clip);
+            }
+        }
+        out << combo_text(combo.tree);
+        if (missing > 0) {
+            std::cerr << std::format("{}: {} clips not in its banks\n", combo_file_name(combo), missing);
+        }
         ++written;
     }
     std::cerr << std::format("{} combos\n", written);

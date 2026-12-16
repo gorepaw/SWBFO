@@ -100,7 +100,12 @@ void collect_clips(const std::vector<HudNode>& nodes, std::set<std::string>& out
     for (const HudNode& node : nodes) {
         if (clip_keywords.contains(node.keyword) && !node.values.empty() && node.values[0].is_text &&
             !node.values[0].text.empty()) {
-            out.insert(node.values[0].text);
+            const std::string& clip = node.values[0].text;
+            out.insert(clip);
+            // An _upper and _lower pair plays one clip in halves.
+            if (clip.ends_with("_upper") || clip.ends_with("_lower")) {
+                out.insert(clip.substr(0, clip.size() - 6));
+            }
         }
         collect_clips(node.children, out);
     }
@@ -149,15 +154,23 @@ void side_combos(const UcfbNode& node, std::vector<SideCombo>& out, std::set<std
                 have = have || c.name == w[2];
             }
             if (!have) {
-                named.push_back({w[2], w[0], cls.type, {}});
+                named.push_back({.name = w[2], .bank = w[0], .overlay = {}, .weapon = cls.type, .tree = {}});
             }
         }
     }
     if (named.size() != combs.size()) {
         return;
     }
+    std::string overlay;
+    for (const UcfbNode& child : node.children) {
+        const std::string bank = child.tag == "zaa_" ? child.name() : std::string();
+        if (overlay.empty() && !bank.empty() && !bank.ends_with("lz") && bank != named[0].bank) {
+            overlay = bank;
+        }
+    }
     for (size_t i = 0; i < combs.size(); ++i) {
-        if (seen.insert(named[i].name).second) {
+        named[i].overlay = overlay;
+        if (seen.insert(named[i].name + "|" + named[i].bank).second) {
             named[i].tree = read_combo(*combs[i]);
             out.push_back(std::move(named[i]));
         }
@@ -195,6 +208,10 @@ std::set<std::string> combo_clips(const std::vector<HudNode>& tree) {
     std::set<std::string> out;
     collect_clips(tree, out);
     return out;
+}
+
+std::string combo_file_name(const SideCombo& combo) {
+    return combo.bank == "human_sabre" ? combo.name + ".combo" : combo.name + "." + combo.bank + ".combo";
 }
 
 std::vector<std::string> saber_clip_candidates(std::string_view bank, const std::set<std::string>& clips) {

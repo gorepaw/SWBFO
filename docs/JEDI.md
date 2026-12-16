@@ -1,6 +1,6 @@
 # Player Jedi
 
-**Status: planning (2026-12-15). The user set the direction on 2026-12-15: import Battlefront II's Jedi heroes' animations and use them; build lightsabers; for now, reaching level 100 in both Unarmored and Melee unlocks a "Force" profession; give ordinary melee Battlefront II's lightsaber animations too, since Galaxies' melee clips don't suit an action game. The user decided 3, 5, 6 and 7 on 2026-12-15; 1, 4 and 8 follow the recommendations, open to change. Built: J1's combo import and saber clip exports (below).**
+**Status: planning (2026-12-15). The user set the direction on 2026-12-15: import Battlefront II's Jedi heroes' animations and use them; build lightsabers; for now, reaching level 100 in both Unarmored and Melee unlocks a "Force" profession; give ordinary melee Battlefront II's lightsaber animations too, since Galaxies' melee clips don't suit an action game. The user decided 3, 5, 6 and 7 on 2026-12-15; 1, 4 and 8 follow the recommendations, open to change. Built: J1's combo import and saber clip exports, and J2's combo runner in core (below).**
 
 Second on the content roadmap, after [Dungeons and Heroics](DUNGEONS.md) and before original Old Republic quests. Galaxies' own Jedi path (the Force-sensitive village, hologrinding, the Jedi themepark) stays out, as [Themeparks](THEMEPARKS.md) decided. Battlefront II's heroes are what we take: how they move, swing, block, deflect and use the Force.
 
@@ -77,3 +77,8 @@ Each step ships with tests (combo parsing, server melee states, deflection, the 
 - **Clip names:** `bf2tool saber-clips` hashes what the combos play and the soldier postures and moves: `human_sabre` 35 of 39, `human_doublesabre` 19 of 23, Vader 15 of 15, Yoda 22 of 29, Maul 20 of 24. A hero's clips are `<hero>_sabre_<clip>_full` and override `human_sabre_<clip>_full`.
 - **Exports:** `swgtool export-species --bf2-sabre` puts `human_sabre`, `human_doublesabre` and Vader's banks (69 clips) on every species, each retargeted from its own skeleton (Vader's is taller), in `<species>_melee.gltf` beside the body, to be loaded on first use as the emotes are. Checked with `game/tools/pose_clips.gd --clips-from`: `human_sabre`'s spinning third hit, Maul's flip, Vader's overhead chop.
 - *Not yet:* the four remaining unnamed `human_sabre` clips; the other heroes' banks (for J3's styles); bodysuits' and Galaxies bodies' copies (only species have them).
+
+### J2: in progress
+
+- **The combo runner** (`core/melee_combo.h`, shared by client and server so a swing predicts as it lands): `parse_combo` reads an exported .combo (its `ClipFrames` give each state's length), `step_combo` steps a fighter through it: attack windows opening, transitions taken (a `Break()` block at once, from its break time; one without when the state ends; an unconditional one when it ends; none, back to IDLE), presses buffered within their windows and spent by the transition they cause, energy costs. Every exported combo parses with every transition and clip resolved (`melee_combo_test`).
+- *Next:* the fighter's combo state on `CombatState` and the wire, swings and hits driven by it on the server (damage in the attack windows, the arc from `DamageLength`/`DamageWidth`), the client playing its clips from `<species>_melee.gltf`, bots.
