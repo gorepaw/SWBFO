@@ -695,9 +695,12 @@ def run(steps, log_dir):
 # and ExplosionBuildingScale (what they do to what a map lets be destroyed),
 # AITargetPerson (bots fire a launcher only at vehicles), LockOnAngle,
 # LockOffAngle and AutoAimSize.
+# bf2tool export-audio 3: a sample bank's entries walked by their end marker,
+# not 48 bytes each (common.bnk's 1438th is 56): the starfighters' cannons,
+# torpedoes and the other 128 samples after it (bug report 28).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 4, "bf2tool export-map": 5, "bf2tool export-vehicle": 9, "bf2tool export-effects": 6,
                    "bf2tool export-loadout": 5, "bf2tool export-character": 6, "bf2tool export-hud": 3,
-                   "bf2tool export-loadscreens": 2, "bf2tool export-audio": 2, "swgtool": 1,
+                   "bf2tool export-loadscreens": 2, "bf2tool export-audio": 3, "swgtool": 1,
                    "swgtool export-city": 9, "swgtool export-species": 10, "swgtool export-character": 4,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 2, "swgtool export-decor": 1, "swgtool export-people": 4,
                    "swgtool export-effects": 2, "swgtool export-flora": 4}

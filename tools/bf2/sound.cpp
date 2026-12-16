@@ -47,6 +47,7 @@ constexpr uint32_t HASH_INFO                = 0x0fb40705;
 constexpr uint32_t HASH_BANK_END            = 0x8ebf7143;
 constexpr uint32_t HASH_STREAM_END          = 0xb969be96;
 constexpr uint32_t HASH_ENTRY_START         = 0x96e382a7;
+constexpr uint32_t HASH_ENTRY_END           = 0x2e789fb4;
 constexpr uint32_t HASH_AUDIO_DATA          = 0xd872e2a5;
 
 constexpr uint32_t HASH_NAME        = 0x8d39bde6;
@@ -408,7 +409,17 @@ void SoundLibrary::add_file(const std::filesystem::path& path) {
             } else {
                 samples_.try_emplace(clip.sample_hash, clip);
             }
-            pos += 48;
+            // An entry is 48 bytes, ending in its end marker, but one can carry
+            // more key/value pairs before it (common.bnk's 1438th: the
+            // starfighters' cannons and the rest after it were lost).
+            size_t end = pos + 44;
+            while (end + 4 <= info.size() && read_u32(info.data() + end) != HASH_ENTRY_END && end < pos + 44 + 64) {
+                end += 8;
+            }
+            if (end + 4 > info.size() || read_u32(info.data() + end) != HASH_ENTRY_END) {
+                break;
+            }
+            pos = end + 4;
         }
     };
 
