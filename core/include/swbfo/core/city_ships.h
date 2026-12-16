@@ -122,7 +122,9 @@ struct CityBattlePlan {
 // past every post, short of the staging point's (255).
 inline constexpr uint8_t city_hangar_spawn = 254;
 
-// Systems and turrets (C9, proposals: Orbital Assault's 30% and 10%): a
+// Systems and turrets (C9, proposals: Orbital Assault's 30% and 10%; its field
+// also carries the ships, their team their side, and their hangars' landing
+// regions, for bot boarders): a
 // side's ship's systems cost this share of its reinforcements together
 // (shared out by Battlefront's points), and losing the ship this share more.
 inline constexpr double city_system_share = 0.3;

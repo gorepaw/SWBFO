@@ -426,6 +426,12 @@ CityFleet::CityFleet(std::span<const CityShip> ships, double tickets) {
                                         ship.turret_mainframes.end());
         field_.destroy_turrets.insert(field_.destroy_turrets.end(), ship.destroy_turrets.begin(),
                                       ship.destroy_turrets.end());
+        // Where it hangs, its team its side, and its hangar's landing regions
+        // (bot boarders: whose ship a point is aboard, and where they land).
+        CapitalShip placed = ship.ship;
+        placed.team = ship.side;
+        field_.capital_ships.push_back(std::move(placed));
+        field_.landing_regions.insert(field_.landing_regions.end(), ship.landing.begin(), ship.landing.end());
     }
     // What each side's systems cost: city_system_share of its tickets, by Battlefront's points.
     for (int side = 0; side < city_battle_sides; ++side) {

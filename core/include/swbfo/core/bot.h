@@ -258,6 +258,15 @@ private:
     // enemy's to board it, or at its systems; sets the client's controls.
     // False: none of those, it fights the battle below (ride's ground flyer).
     bool orbital_flight(GameClient& client, const World& world, double now);
+    // A city battle's boarder (docs/CITY_BATTLES.md, C9), flying: into another
+    // side's capital ship's hangar, down on its deck and out; sets the
+    // client's controls. False: no ship to board (not out of its own hangar
+    // yet, or taking off), it flies as any pilot.
+    bool city_board_flight(GameClient& client, const World& world, double now);
+    // ... on foot aboard another side's ship: where to fire on the system it's
+    // after from (board_system_; its shield generator first), or none (nothing
+    // left there, or it's been aboard too long: back to the battle).
+    std::optional<Vec3> city_boarding(GameClient& client, const World& world, double now);
     // Orbital Assault, on foot aboard the enemy's capital ship: the system
     // there to destroy (its destructible), or -1.
     int boarding_target(const GameClient& client) const;
@@ -265,6 +274,9 @@ private:
     // route (planned again when the destination moves, when it's stuck, and
     // now and then), or the destination itself without a grid. Sets pace_.
     Vec3 steer(Vec3 position, Vec3 destination, double now);
+    // Its routes' searches look at no more than this many surfaces (0: the
+    // grid's own cap): a city battle's (city_route_budget).
+    size_t route_budget_ = 0;
     // Takes a route to `destination` planned from `from` as the one it follows.
     void follow(std::vector<Vec3> path, Vec3 from, Vec3 destination, double now);
 

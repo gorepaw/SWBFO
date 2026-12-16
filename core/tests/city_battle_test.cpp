@@ -922,8 +922,8 @@ void test_city_ship_server() {
     const Vec3 ann_at = server.state_of(ann.entity_id())->position;
     CHECK(!city_ship_mark(ann, ann_at, 1e9));
     for (int round = 0; round < 5; ++round) {
-        for (const ShieldLink& link : fleet->field().shield_links) {
-            if (fleet->side_of(size_t(link.controller)) == 0) server.city_part_hit(size_t(link.controller), 1e9, ann.entity_id());
+        for (const ShieldLink& shield : fleet->field().shield_links) {
+            if (fleet->side_of(size_t(shield.controller)) == 0) server.city_part_hit(size_t(shield.controller), 1e9, ann.entity_id());
         }
     }
     run(1.5);
@@ -1303,6 +1303,8 @@ void test_hub_city_ships() {
     bool aboard = false;     // a bot alive in its side's hangar, ever
     bool took_off = false;   // a bot at a ship's controls in a hangar
     bool came_down = false;  // ...and that ship over the town later
+    bool generator_hurt = false;  // C9: a ship's shield generator hurt (bot boarders)
+    bool boarded = false;         // ...a bot on foot aboard another side's ship
     std::set<uint32_t> launched;
     const auto in_ship = [&](Vec3 p) {
         return std::any_of(server.city_ships().begin(), server.city_ships().end(),
@@ -1314,6 +1316,12 @@ void test_hub_city_ships() {
             hub.update(now);
             if (player) player->update(now);
             if (server.city_ships().empty()) continue;
+            if (const CityFleet* f = server.city_fleet(); f != nullptr && !generator_hurt) {
+                for (const ShieldLink& link : f->field().shield_links) {
+                    const size_t c = size_t(link.controller);
+                    generator_hurt = generator_hurt || f->health()[c] < f->field().destructibles[c].max_health;
+                }
+            }
             for (const net::VehicleState& v : server.vehicles()) {
                 if (v.driver == 0 || (player && v.driver == player->entity_id())) continue;
                 if (in_ship(v.position)) {
@@ -1326,7 +1334,13 @@ void test_hub_city_ships() {
         }
         for (const uint32_t id : server.entities()) {
             const MoveState* s = server.state_of(id);
-            if (s != nullptr && (!player || id != player->entity_id()) && s->vehicle < 0 && in_ship(s->position)) aboard = true;
+            if (s == nullptr || (player && id == player->entity_id()) || s->vehicle >= 0) continue;
+            for (const CityShip& ship : server.city_ships()) {
+                if (!ship.ship.contains(s->position)) continue;
+                aboard = true;
+                const PvpFlag* flag = server.pvp_flag_of(id);
+                boarded = boarded || (flag != nullptr && flag->side != ship.side);
+            }
         }
     };
     player.emplace(player_link, world, ClientConfig{.server = {1, 1}, .name = "Pat"});
@@ -1342,14 +1356,18 @@ void test_hub_city_ships() {
     CHECK(world.battle_collision_count() > 0);
     run(1.0);
     CHECK(player->city_ships().empty());  // (Pat's client finds no battlefields: none lifted, none drawn)
-    for (int i = 0; i < 24 && !(aboard && took_off && came_down); ++i) run(10);
-    std::printf("  hub city ships: a bot in a hangar %d, took off from one %d, over the town after %d\n", int(aboard),
-                int(took_off), int(came_down));
+    // (A few pilots a side: four in ten boarders, three strikers; which ones, by chance.)
+    for (int i = 0; i < 48 && !(aboard && took_off && came_down && boarded && generator_hurt); ++i) run(10);
+    std::printf("  hub city ships: a bot in a hangar %d, took off from one %d, over the town after %d, boarded another side's %d, "
+                "a shield generator hurt %d (%.0f s)\n",
+                int(aboard), int(took_off), int(came_down), int(boarded), int(generator_hurt), now);
+    CHECK(boarded);
+    CHECK(generator_hurt);
     CHECK(aboard);
     CHECK(took_off);
     CHECK(came_down);
-    // C9 step 3: the Separatists' shield generator gone (Pat's doing, for the
-    // Republic): the other sides' bot pilots go for its ship's outside systems.
+    // C9 step 3: the other ships' shield generators gone (Pat's doing, for
+    // the Republic): bot pilots go for their outside systems.
     player->service(net::ServiceRequest::battle_side, "", 2, 0);
     run(0.5);
     const CityFleet* fleet = server.city_fleet();
@@ -1357,24 +1375,26 @@ void test_hub_city_ships() {
     if (fleet == nullptr) return;
     for (int round = 0; round < 5; ++round) {
         for (const ShieldLink& link : fleet->field().shield_links) {
-            if (fleet->side_of(size_t(link.controller)) == 3) server.city_part_hit(size_t(link.controller), 1e9, player->entity_id());
+            if (fleet->side_of(size_t(link.controller)) != 2) server.city_part_hit(size_t(link.controller), 1e9, player->entity_id());
         }
     }
-    std::vector<size_t> outside;  // the Separatists' systems under its shield, now uncovered
+    std::vector<size_t> outside;  // the systems under those shields, now uncovered, still standing
     for (const ShieldLink& link : fleet->field().shield_links) {
-        if (fleet->side_of(size_t(link.controller)) != 3) continue;
+        if (fleet->side_of(size_t(link.controller)) == 2) continue;
         for (const int t : link.targets) {
-            if (t >= 0 && !fleet->shielded(size_t(t))) outside.push_back(size_t(t));
+            if (t >= 0 && fleet->alive(size_t(t)) && !fleet->shielded(size_t(t))) outside.push_back(size_t(t));
         }
     }
+    std::printf("  hub city ships: ships lost %d%d%d%d, %zu outside systems uncovered\n", int(fleet->lost(0)), int(fleet->lost(1)),
+                int(fleet->lost(2)), int(fleet->lost(3)), outside.size());
     CHECK(!outside.empty());
     const std::vector<float> before(fleet->health().begin(), fleet->health().end());
     const auto hurt = [&] {
         return std::any_of(outside.begin(), outside.end(), [&](size_t i) { return fleet->health()[i] < before[i]; });
     };
     double waited = 0;
-    for (; waited < 240 && !hurt(); waited += 10) run(10);
-    std::printf("  hub city ships: the Separatists' outside systems hurt by bot pilots %d (after %.0f s)\n", int(hurt()), waited);
+    for (; waited < 300 && !hurt(); waited += 10) run(10);
+    std::printf("  hub city ships: their outside systems hurt by bot pilots %d (after %.0f s)\n", int(hurt()), waited);
     CHECK(hurt());
     server.end_city_battle();
     run(0.5);
