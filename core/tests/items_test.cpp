@@ -513,7 +513,8 @@ int main() {
                 SAME(fuse); SAME(timer_on_contact); SAME(lock_on_range); SAME(turn_rate); SAME(cone_length);
                 SAME(cone_angle); SAME(max_targets); SAME(cone_max_damage); SAME(explosion_damage);
                 SAME(explosion_inner); SAME(explosion_outer); SAME(explosion_push); SAME(push_inner);
-                SAME(push_outer); SAME(shot_elevate);
+                SAME(push_outer); SAME(shot_elevate); SAME(building_factor);
+                SAME(explosion_building_factor); SAME(ai_people);
 #undef SAME
             }
             ItemCatalog imported;

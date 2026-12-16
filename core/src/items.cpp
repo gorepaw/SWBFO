@@ -255,6 +255,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.zoom_max = 2.5;
         w.damage = 25;
         w.vehicle_factor = 0.1;
+        w.building_factor = 0.1;  // (Battlefront's BuildingScale)
         w.shield_factor = 0.25;
         w.bolt_speed = 20000;
         w.bolt_gravity = 0.1;
@@ -285,6 +286,7 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w.zoom_max = 2.5;
         w.damage = 30;
         w.vehicle_factor = 0.1;
+        w.building_factor = 0.1;  // (Battlefront's BuildingScale)
         w.fuse = 0.8;
         w.cone_length = 10;
         w.cone_angle = 45;
