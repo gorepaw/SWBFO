@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "swbfo/core/bot_seat.h"
+#include "swbfo/core/melee_combo.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/vehicle.h"
 #include "swbfo/core/world.h"
@@ -27,6 +28,27 @@ bool second_loaded(const MoveState& me, const Loadout& loadout) {
     const WeaponDef* second = weapon_in_slot(loadout, 1);
     return second != nullptr && (second->rounds_per_clip <= 0 || me.combat.weapons[1].rounds > 0);
 }
+
+// A foe's melee combo: its weapon look's, else its team loadout's weapon's.
+std::string_view foe_combo(const GameClient& client, const GameClient::Remote& foe) {
+    if (!foe.combo.empty() || !foe.anim_set.empty()) {
+        return foe.combo;
+    }
+    const auto& field = client.config().battlefield;
+    if (field && (foe.team == 0 || foe.team == 1)) {
+        const auto& loadouts = field->team(foe.team).loadouts;
+        if (!loadouts.empty()) {
+            const Loadout& lo = loadouts[std::min<size_t>(foe.loadout, loadouts.size() - 1)];
+            if (const WeaponDef* w = weapon_in_slot(lo, foe.state.combat.weapon)) {
+                return w->combo;
+            }
+        }
+    }
+    return {};
+}
+
+// m within which a bot with a blade leaves its way to charge someone.
+constexpr double melee_charge_range = 25.0;
 
 double random_unit(uint64_t& rng) {
     uint64_t z = (rng += 0x9E3779B97F4A7C15ull);
@@ -1032,6 +1054,70 @@ bool aim_at_target(Vec3 eye, Vec3 target_pos, Vec3 target_vel, const WeaponDef& 
     return arc.has_value();
 }
 
+double melee_stop_distance(const WeaponDef& weapon) {
+    return std::max(0.8, weapon.melee_range * 0.7);
+}
+
+double melee_strike_distance(const WeaponDef& weapon) {
+    return weapon.melee_range + (weapon.melee_lunge > 0 ? 0.8 : 0.3);  // a lunge carries it the last bit
+}
+
+bool combo_attacking(const MoveState& fighter, std::string_view combo) {
+    const ComboDef* def = combo.empty() ? nullptr : find_melee_combo(combo);
+    const int state = fighter.combat.combo;
+    return def != nullptr && state >= 0 && size_t(state) < def->states.size() &&
+           !def->states[size_t(state)].attacks.empty();
+}
+
+MeleeTactics::Act MeleeTactics::step(const MoveState& me, const WeaponDef& weapon, double distance,
+                                     std::optional<bool> foe_swinging, const BotSkill& skill, double now,
+                                     double roll_a, double roll_b) {
+    Act act;
+    const ComboDef* combo = find_melee_combo(weapon.combo);
+    const int state = me.combat.combo;
+    const bool idle = combo == nullptr || state < 0 || size_t(state) >= combo->states.size() || state == combo->idle;
+    if (now < guard_until) {
+        act.block = true;
+        return act;
+    }
+    // A swing it sees begin (or, not knowing, a guess now and then), from
+    // its own stance (not mid-swing), near enough to land.
+    bool threat = false;
+    if (foe_swinging) {
+        threat = *foe_swinging && !foe_was_swinging;
+        foe_was_swinging = *foe_swinging;
+    } else if (now >= next_guess) {
+        next_guess = now + 1.5;
+        threat = true;
+    }
+    const double reach = melee_strike_distance(weapon);
+    if (threat && idle && distance < reach + 1.5 && now >= next_guard &&
+        roll_a < skill.guard * (foe_swinging ? 1.0 : 0.4)) {
+        next_guard = now + 1.0;
+        guard_until = now + 0.3 + roll_b * 0.4;
+        act.block = true;
+        return act;
+    }
+    if (state != last_state) {
+        last_state = state;
+        if (idle) {
+            chaining = true;
+        } else if (!combo->states[size_t(state)].attacks.empty()) {
+            chaining = roll_b < skill.chain;  // this hit goes on into the next, or ends the swing
+        }
+    }
+    if (distance > reach) {
+        return act;
+    }
+    if (combo == nullptr) {
+        act.fire = true;  // the old swing: held, one each shot_delay
+        return act;
+    }
+    const bool held = (me.combat.combo_held & combo_bit(ComboButton::fire)) != 0;
+    act.fire = (idle || chaining) && !held;
+    return act;
+}
+
 void CombatBrain::reset() {
     cover.reset();
     slow_since = -1;
@@ -1084,7 +1170,9 @@ MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, cons
     }
 
     Vec3 destination = target_pos;
-    double stop_dist = 10.0;
+    const bool blade = weapon.projectile == Projectile::melee;
+    const double target_flat = horizontal_distance(target_pos, me.position);
+    double stop_dist = blade ? melee_stop_distance(weapon) : 10.0;
     if (cover) {
         destination = *cover;
         stop_dist = 0.4;
@@ -1134,12 +1222,23 @@ MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, cons
                                        skill.aim_error, now, aim_phase, aim_yaw, aim_pitch);
     input.yaw = aim_yaw;
     input.pitch = aim_pitch;
-    if (has_los && has_arc && now - target_since >= skill.reaction) {
+    if (blade) {
+        // Its blade: at them, and swinging as its combo wants once close
+        // (its foe's swings unknown here: it guards on a guess).
+        input.yaw = float(yaw_toward(target_pos - me.position));
+        const MeleeTactics::Act act = melee.step(me, weapon, target_flat, std::nullopt, skill, now,
+                                                 random_unit(rng), random_unit(rng));
+        if (act.fire && now - target_since >= skill.reaction) input.buttons |= MoveInput::fire;
+        if (act.block) input.buttons |= MoveInput::block;
+        if (!act.block && target_flat > 6 && me.energy > 20 && !cover) input.buttons |= MoveInput::sprint;
+    } else if (has_los && has_arc && now - target_since >= skill.reaction) {
         input.buttons |= MoveInput::fire;
     }
 
     const double s = std::sin(input.yaw), c = std::cos(input.yaw);
-    move = move * 0.6 + Vec3{c, 0, -s} * (strafe * 0.7);
+    // (A blade closes straight in, circling only once there.)
+    const double sidestep = !blade || cover ? 0.7 : target_flat < stop_dist + 0.5 ? 0.3 : 0.0;
+    move = move * (blade && !cover ? 1.0 : 0.6) + Vec3{c, 0, -s} * (strafe * sidestep);
 
     const double speed = std::hypot(me.velocity.x, me.velocity.z);
     if (move.length() > 0.1 && speed < 1.0 && me.grounded) {
@@ -1764,6 +1863,31 @@ void Bot::update(GameClient& client, const World& world, double now) {
             // Keep moving toward the objective while sidestepping.
             const double s = std::sin(controls.yaw), c = std::cos(controls.yaw);
             move = move * 0.6 + Vec3{c, 0, -s} * (strafe_ * 0.7);
+        }
+        // A blade (docs/JEDI.md, J2): at someone near, it charges them and
+        // fights by its combo, guarding when it sees their swing begin;
+        // further off it goes its way.
+        if (weapon.projectile == Projectile::melee && !carrying_flag_ && target_distance < melee_charge_range &&
+            target->state.vehicle < 0) {
+            const Vec3 d{target->state.position.x - me.position.x, 0, target->state.position.z - me.position.z};
+            const double flat = d.length();
+            const double stop = melee_stop_distance(weapon);
+            controls.yaw = float(yaw_toward(d));
+            controls.pitch = 0;
+            const double s = std::sin(controls.yaw), c = std::cos(controls.yaw);
+            move = flat > stop ? d * (1.0 / flat) : Vec3{};
+            if (flat < stop + 0.5) {
+                move = move + Vec3{c, 0, -s} * (strafe_ * 0.3);  // circling once there
+            }
+            const double roll_a = random(), roll_b = random();
+            const MeleeTactics::Act act =
+                melee_.step(me, weapon, flat, combo_attacking(target->state, foe_combo(client, *target)), skill_, now,
+                            roll_a, roll_b);
+            controls.fire = act.fire && now - target_since_ >= skill_.reaction;
+            controls.block = act.block;
+            controls.sprint = !act.block && flat > 6 && me.energy > 20;
+            controls.secondary = false;
+            throw_until_ = 0;
         }
     } else if (breach_ >= 0) {
         // At its middle, on the projectile's arc.

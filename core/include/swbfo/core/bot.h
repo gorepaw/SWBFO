@@ -63,6 +63,8 @@ struct BotSkill {
     double fire_range = 80;    // m
     double cover = 1.0;        // 0..1: how often it takes cover to reload or when hurt
     double dodge = 0.35;       // 0..1: how often it rolls aside in a fight (every few seconds)
+    double chain = 0.75;       // 0..1: with a melee combo, how often a hit goes on into the next
+    double guard = 0.5;        // 0..1: how often it raises its guard against a melee swing coming
 
     // Match bots are locked to Hard difficulty.
     static BotSkill preset(std::string_view difficulty = "hard");
@@ -80,7 +82,40 @@ std::optional<Vec3> find_cover_spot(const World& world, const NavGrid* nav, cons
 bool aim_at_target(Vec3 eye, Vec3 target_pos, Vec3 target_vel, const WeaponDef& weapon, double gravity,
                    double aim_error_deg, double now, double aim_phase, float& out_yaw, float& out_pitch);
 
+// A fighter with a melee weapon (docs/JEDI.md, J2): within its reach it
+// presses fire as its combo wants (a press each other step: a combo counts
+// presses, not a held button), going on into the next hit as often as its
+// skill's chain says; against a swing coming (its foe's combo in an
+// attacking state; not knowing, now and then) it raises its guard a moment,
+// which its own combo shows as its deflect stance. A weapon without a combo
+// is held on fire within reach, as the old swing wants.
+struct MeleeTactics {
+    struct Act {
+        bool fire = false;
+        bool block = false;
+    };
+    int last_state = -2;  // its combo's state last step
+    bool chaining = true;
+    bool foe_was_swinging = false;
+    double guard_until = 0;
+    double next_guard = 0;
+    double next_guess = 0;
+
+    // `distance`: to its foe, flat. `foe_swinging`: whether the foe's combo
+    // is in an attacking state (nullopt: not known). `roll_a`/`roll_b`: two
+    // random numbers 0..1.
+    Act step(const MoveState& me, const WeaponDef& weapon, double distance, std::optional<bool> foe_swinging,
+             const BotSkill& skill, double now, double roll_a, double roll_b);
+};
+// m from a foe a melee weapon closes to (inside its reach), and strikes from.
+double melee_stop_distance(const WeaponDef& weapon);
+double melee_strike_distance(const WeaponDef& weapon);
+// Whether `fighter`'s combo (WeaponDef::combo, by name) is in an attacking
+// state; false for no combo, or one not loaded.
+bool combo_attacking(const MoveState& fighter, std::string_view combo);
+
 struct CombatBrain {
+    MeleeTactics melee;
     std::optional<Vec3> cover;
     bool cover_crouch = false;
     bool cover_reached = false;
@@ -252,6 +287,7 @@ private:
     double next_cover_ = 0;      // thinks about cover again then
     double retreat_until_ = 0;   // falling back to a held post until then
     double next_roll_ = 0;       // may roll aside then
+    MeleeTactics melee_;         // its swings and guard with a melee weapon
     int breach_ = -1;            // the destructible in its way it's shooting, or -1
     double next_breach_ = 0;     // looks for one again then
     Vec3 offset_;            // where in the post it stands

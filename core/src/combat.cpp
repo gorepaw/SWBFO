@@ -186,7 +186,10 @@ constexpr double melee_2h_shot_delay = 0.65;
 // A melee weapon swinging by its combo (docs/JEDI.md, J2): the combo steps
 // on the buttons and the stick, and an attack whose window opens is a hit
 // (one a tick: a second opening the same tick is rare and dropped). Its
-// guard isn't the combos' FireSecondary but the block button's own system.
+// guard is the block button's own system (movement.cpp: blocking, parry),
+// shown by the combo: the combos' FireSecondary press goes in as the guard
+// goes up, and again each step it's down until the combo leaves its
+// deflect stance.
 std::optional<Shot> step_melee_combo(MoveState& state, const MoveInput& input, const WeaponDef& def,
                                      const ComboDef& combo, double dt) {
     CombatState& c = state.combat;
@@ -208,6 +211,10 @@ std::optional<Shot> step_melee_combo(MoveState& state, const MoveInput& input, c
     in.pressed = uint8_t(down & ~c.combo_held);
     in.released = uint8_t(c.combo_held & ~down);
     c.combo_held = down;
+    if (run.state >= 0 && size_t(run.state) < combo.states.size() &&
+        state.blocking != combo.states[size_t(run.state)].deflect) {
+        in.pressed |= combo_bit(ComboButton::fire_secondary);
+    }
     in.posture = !state.grounded ? combo_jump
                  : state.rolling() ? combo_roll
                  : state.sprinting ? combo_sprint

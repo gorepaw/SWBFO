@@ -8,6 +8,7 @@
 #include <fstream>
 #include <numbers>
 
+#include "swbfo/core/bot.h"
 #include "swbfo/core/client.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/items.h"
@@ -1152,6 +1153,7 @@ State("IDLE")
 {
     Duration(0);
     Transition("SWING1") { If() { Break(); Posture("Stand", "Crouch"); Button("Fire", "Press"); } }
+    Transition("GUARD") { If() { Break(); Button("FireSecondary", "Press"); } }
 }
 State("SWING1")
 {
@@ -1164,6 +1166,12 @@ State("SWING2")
 {
     Animation("swing2");
     Attack() { DamageTime(3, 6, "Frames"); Damage(150); }
+}
+State("GUARD")
+{
+    Duration(0);
+    Deflect() { DeflectAngle(-110, 110); }
+    Transition("IDLE") { If() { Break(); Button("FireSecondary", "Press"); } }
 }
 )";
 
@@ -1216,6 +1224,17 @@ void test_melee_combo_swings() {
     CHECK(shots.size() == 3);
     if (shots.size() == 3) CHECK(near(shots[2].melee_scale, 0.5));
 
+    // The guard up (movement's blocking) is the combo's deflect stance,
+    // held while it's up; down, the combo leaves it.
+    state.blocking = true;
+    tick(false, 0);
+    CHECK(state.combat.combo == 3);  // GUARD
+    tick(false, 1);
+    CHECK(state.combat.combo == 3);
+    state.blocking = false;
+    tick(false, 2);
+    CHECK(state.combat.combo == 0);
+
     // A weapon whose combo isn't loaded swings the old way.
     Loadout plain = lo;
     plain.weapons[0]->combo = "not_loaded";
@@ -1251,6 +1270,95 @@ void test_melee_combo_swings() {
         arena.b.set_input({.yaw = std::atan2(delta.x, delta.z)});
     });
     CHECK(near(before - arena.server.health_of(b_id), 100.0 * 400.0 / 300.0 + 100.0));
+}
+
+// Bots with a blade (MeleeTactics): a press each other step within reach,
+// none beyond it; on into the next hit as often as their skill chains; the
+// guard up a moment against a swing they see begin.
+void test_bot_melee_tactics() {
+    add_melee_combo("test_combo", parse_combo(kTestCombo));
+    const WeaponDef blade = combo_blade();
+    BotSkill skill;
+    MoveState me;
+    me.combat.combo = 0;  // IDLE
+    MeleeTactics t;
+    CHECK(!t.step(me, blade, 10.0, false, skill, 0.0, 0.9, 0.9).fire);  // out of reach
+    CHECK(t.step(me, blade, 1.0, false, skill, 0.1, 0.9, 0.9).fire);
+    me.combat.combo_held = combo_bit(ComboButton::fire);
+    CHECK(!t.step(me, blade, 1.0, false, skill, 0.2, 0.9, 0.9).fire);  // released a step: a press, not a hold
+    me.combat.combo_held = 0;
+    // Into a swing: chained (the roll under its skill), it presses on;
+    // not, it lets the swing end.
+    me.combat.combo = 1;
+    skill.chain = 1.0;
+    CHECK(t.step(me, blade, 1.0, false, skill, 0.3, 0.9, 0.5).fire);
+    MeleeTactics u;
+    u.step(me, blade, 1.0, false, skill, 0.0, 0.9, 0.9);
+    skill.chain = 0.0;
+    me.combat.combo = 2;
+    CHECK(!u.step(me, blade, 1.0, false, skill, 0.4, 0.9, 0.5).fire);
+    // A foe's swing begins: from its stance it guards a moment, then fights
+    // on; the same swing going on raises no guard again.
+    me.combat.combo = 0;
+    skill.guard = 1.0;
+    MeleeTactics g;
+    const auto up = g.step(me, blade, 1.5, true, skill, 1.0, 0.1, 0.5);
+    CHECK(up.block && !up.fire);
+    CHECK(g.step(me, blade, 1.5, true, skill, 1.2, 0.9, 0.9).block);
+    const auto after = g.step(me, blade, 1.5, true, skill, 2.0, 0.1, 0.9);
+    CHECK(!after.block && after.fire);
+    // A blade without a combo: fire held within reach (the old swing).
+    WeaponDef plain = blade;
+    plain.combo = "not_loaded";
+    MeleeTactics p;
+    me.combat.combo_held = combo_bit(ComboButton::fire);
+    CHECK(p.step(me, plain, 1.0, false, skill, 0.0, 0.9, 0.9).fire);
+    CHECK(combo_attacking(MoveState{.combat = {.combo = 1}}, "test_combo") &&
+          !combo_attacking(MoveState{.combat = {.combo = 0}}, "test_combo") &&
+          !combo_attacking(MoveState{.combat = {.combo = 1}}, ""));
+
+    // An open-world fighter with a blade (CombatBrain) runs straight in,
+    // sprinting, and swings once there.
+    Heightfield ground{41, 1.0, -20, -20, std::vector<float>(41 * 41, 0.0f)};
+    World world{ground};
+    Loadout lo;
+    lo.weapons = {blade, std::nullopt, std::nullopt};
+    MoveState fighter;
+    reset_loadout(fighter, lo, stats_for(lo));
+    fighter.combat.combo = 0;
+    CombatBrain brain;
+    uint64_t rng = 7;
+    BotSkill bandit;
+    bandit.guard = 0;
+    const MoveInput far = brain.step_combat(fighter, 1.0, lo, stats_for(lo), 5, {0, 0, -12}, {}, world, nullptr,
+                                            bandit, 1.0, rng);
+    CHECK(far.forward > 100 && std::abs(far.right) < 10 && far.held(MoveInput::sprint) && !far.held(MoveInput::fire));
+    const MoveInput close = brain.step_combat(fighter, 1.0, lo, stats_for(lo), 5, {0, 0, -1.2}, {}, world, nullptr,
+                                              bandit, 2.0, rng);
+    CHECK(close.held(MoveInput::fire) && !close.held(MoveInput::sprint));
+
+    // A bot with the blade, 12 m from someone standing: it closes in and
+    // lands its combo's hits, chained (more than its first swing's two).
+    Arena arena(0, 0.5, {}, lo);
+    arena.run(0.3, [] {});
+    const uint32_t b_id = arena.b.entity_id();
+    Bot bot(3, BotSkill::preset());
+    double last = arena.server.health_of(b_id), dealt = 0, closest = 1e9;
+    int hits = 0;
+    arena.run(4.0, [&] {
+        bot.update(arena.a, arena.world, arena.now);
+        arena.b.set_input({});
+        const double h = arena.server.health_of(b_id);
+        if (h < last) {
+            ++hits;
+            dealt += last - h;
+        }
+        last = h;
+        const Vec3 d = arena.b.predicted().position - arena.a.predicted().position;
+        closest = std::min(closest, std::hypot(d.x, d.z));
+    });
+    std::printf("bot blade: closest %.2f m, %d hits, %.0f dealt\n", closest, hits, dealt);
+    CHECK(closest < blade.melee_range && hits >= 3);
 }
 
 void test_unified_ammo() {
@@ -1598,6 +1706,7 @@ void test_bf2_weapons_on_server() {
 }
 
 int main() {
+    test_bot_melee_tactics();
     test_placed_mines_and_traps();
     test_beam_and_flamer();
     test_hit_damage_and_shield_factor();
