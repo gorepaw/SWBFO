@@ -93,6 +93,15 @@ struct CombatState {
     float charge = 0;     // seconds the held weapon's been charging (WeaponDef::max_pressed_time)
     bool tactical_held = false;  // the tactical button was down last tick (a press uses a TriggerSingle gadget)
     std::array<WeaponState, 3> weapons{};  // primary, sidearm, secondary
+    // The held melee weapon's combo (WeaponDef::combo, melee_combo.h): the
+    // state it's in (-1: none), how long it's been in it, presses held over
+    // (bits by ComboButton, with when: s into the state), and the combo's
+    // buttons down last tick (a press is one down now and not then).
+    int8_t combo = -1;
+    float combo_time = 0;
+    uint8_t combo_buffered = 0;
+    uint8_t combo_held = 0;
+    std::array<float, 8> combo_pressed{};
 
     friend bool operator==(const CombatState&, const CombatState&) = default;
 };

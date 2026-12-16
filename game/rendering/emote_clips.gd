@@ -8,6 +8,9 @@
 #
 #   if not player.has_animation(clip) and EmoteClips.is_emote(clip):
 #       EmoteClips.give(player, model, clip)   # true once it has it
+#
+# Battlefront II's saber clips come the same way, from <species>_melee.gltf
+# (--bf2-sabre: what melee combos play), with kind "melee": all its clips.
 extends RefCounted
 
 const PREFIX := "all_b_emt_"
@@ -24,28 +27,29 @@ static func is_emote(clip: StringName) -> bool:
 	return str(clip).begins_with(PREFIX)
 
 
-# The emotes file of `model`'s species ("" none: not a species body).
-static func file_for(model: Node) -> String:
+# The emotes (or `kind`'s) file of `model`'s species ("" none: not a species body).
+static func file_for(model: Node, kind := "emotes") -> String:
 	if model == null or not model.has_meta(MODEL_META):
 		return ""
 	var gltf := str(model.get_meta(MODEL_META))
 	if not gltf.contains("/species/") or not gltf.ends_with(".gltf"):
 		return ""
-	return gltf.trim_suffix(".gltf") + "_emotes.gltf"
+	return gltf.trim_suffix(".gltf") + "_%s.gltf" % kind
 
 
 # Gives `player` (of `model`) its species' emote clips, loading them first
 # (off the main thread) if they aren't yet: whether it has `clip` now.
-static func give(player: AnimationPlayer, model: Node, clip: StringName) -> bool:
+static func give(player: AnimationPlayer, model: Node, clip: StringName, kind := "emotes") -> bool:
 	if player.has_animation(clip):
 		return true
-	var file := file_for(model)
+	var file := file_for(model, kind)
 	if file == "" or not FileAccess.file_exists(file):
 		return false
 	if not _clips.has(file):
 		if not _tasks.has(file):
 			var path := ProjectSettings.globalize_path(file)
-			_tasks[file] = WorkerThreadPool.add_task(func() -> void: _load(file, path), false, "emote clips")
+			var every := kind != "emotes"
+			_tasks[file] = WorkerThreadPool.add_task(func() -> void: _load(file, path, every), false, kind + " clips")
 			return false
 		if not WorkerThreadPool.is_task_completed(int(_tasks[file])):
 			return false
@@ -86,8 +90,8 @@ static func give(player: AnimationPlayer, model: Node, clip: StringName) -> bool
 	return player.has_animation(clip)
 
 
-# (A worker thread's.) The file's clips, read from its glTF.
-static func _load(file: String, path: String) -> void:
+# (A worker thread's.) The file's clips (emotes, or `every` one), read from its glTF.
+static func _load(file: String, path: String, every := false) -> void:
 	var out := {}
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
@@ -97,7 +101,7 @@ static func _load(file: String, path: String) -> void:
 			var source := scene.find_child("AnimationPlayer", true, false) as AnimationPlayer
 			if source != null:
 				for name: StringName in source.get_animation_list():
-					if is_emote(name):
+					if every or is_emote(name):
 						out[name] = source.get_animation(name)
 			scene.free()
 	_mutex.lock()

@@ -268,6 +268,17 @@ void put_state(ByteWriter& out, const MoveState& state) {
     // building (its fraction follows only then).
     out.put(uint8_t((std::min<int>(c.burst, 63) << 2) | (uint8_t(c.tactical_held) << 1) | uint8_t(c.charge > 0)));
     if (c.charge > 0) out.put(c.charge);
+    // A melee combo's state (-1: none), then how long it's been in it, its
+    // buttons held, and the presses held over (each set bit's time).
+    out.put(c.combo);
+    if (c.combo >= 0) {
+        out.put(c.combo_time);
+        out.put(c.combo_held);
+        out.put(c.combo_buffered);
+        for (size_t i = 0; i < c.combo_pressed.size(); ++i) {
+            if (c.combo_buffered & (1u << i)) out.put(c.combo_pressed[i]);
+        }
+    }
 }
 
 // What's drawn of someone else's state (Stage 13): floats (a millimeter at
@@ -293,6 +304,9 @@ void put_remote_state(ByteWriter& out, const MoveState& state) {
     out.put(state.vehicle);
     out.put(state.seat);
     out.put(state.combat.weapon);
+    // Its melee combo's state and time in it, for its clips.
+    out.put(state.combat.combo);
+    if (state.combat.combo >= 0) out.put(state.combat.combo_time);
 }
 
 MoveState get_remote_state(ByteReader& in) {
@@ -325,6 +339,8 @@ MoveState get_remote_state(ByteReader& in) {
     if (state.combat.weapon >= hand_slots) {
         throw PacketError("bad weapon slot");
     }
+    state.combat.combo = in.get<int8_t>();
+    if (state.combat.combo >= 0) state.combat.combo_time = in.get<float>();
     return state;
 }
 
@@ -376,6 +392,15 @@ MoveState get_state(ByteReader& in) {
         c.burst = uint8_t(packed >> 2);
         c.tactical_held = (packed & 2) != 0;
         c.charge = (packed & 1) != 0 ? in.get<float>() : 0.0f;
+    }
+    c.combo = in.get<int8_t>();
+    if (c.combo >= 0) {
+        c.combo_time = in.get<float>();
+        c.combo_held = in.get<uint8_t>();
+        c.combo_buffered = in.get<uint8_t>();
+        for (size_t i = 0; i < c.combo_pressed.size(); ++i) {
+            if (c.combo_buffered & (1u << i)) c.combo_pressed[i] = in.get<float>();
+        }
     }
     if (c.weapon >= hand_slots) {
         throw PacketError("bad weapon slot");
@@ -799,6 +824,7 @@ void put_weapon_def(ByteWriter& out, const WeaponDef& w) {
     out.put(uint8_t(uint8_t(w.guided) | (uint8_t(w.trigger_single) << 1) | (uint8_t(w.remote_detonate) << 2) |
                     (uint8_t(w.drone) << 3) | (uint8_t(!w.ai_people) << 4)));
     out.put(w.dispense);
+    out.put_string(w.combo);
     out.put(uint8_t(w.hit_effect.has_value()));
     if (w.hit_effect) {
         const HitEffect& e = *w.hit_effect;
@@ -940,6 +966,7 @@ WeaponDef get_weapon_def(ByteReader& in) {
         w.ai_people = (flags & 16) == 0;
     }
     w.dispense = in.get<uint8_t>();
+    w.combo = in.get_string();
     if (in.get<uint8_t>() != 0) {
         HitEffect e;
         e.id = in.get_string();
@@ -1392,6 +1419,7 @@ struct Encoder {
                 out.put_long_string(entity.appearance);
                 out.put_string(entity.weapon_model);
                 out.put_string(entity.anim_set);
+                out.put_string(entity.combo);
                 out.put_long_string(entity.worn);
             }
         }
@@ -2762,6 +2790,7 @@ Message decode(std::span<const uint8_t> packet) {
                 entity.appearance = in.get_long_string();
                 entity.weapon_model = in.get_string();
                 entity.anim_set = in.get_string();
+                entity.combo = in.get_string();
                 entity.worn = in.get_long_string();
             }
             m.entities.push_back(std::move(entity));
@@ -4087,6 +4116,7 @@ uint32_t static_key(const EntityState& entity) {
     mix(entity.appearance);
     mix(entity.weapon_model);
     mix(entity.anim_set);
+    mix(entity.combo);
     mix(entity.worn);
     return hash == 0 ? 1 : hash;
 }

@@ -1083,6 +1083,7 @@ void ItemCatalog::load(const std::filesystem::path& catalog_ini, const std::file
             const auto& info = weapon_archetype_info(def.archetype);
             def.slot = s.get("Slot").value_or(info.default_slot);
             def.anim_set = s.get("AnimSet").value_or(info.anim_set);
+            def.combo = s.get("Combo").value_or("");
             def.bf2_base = s.get("Bf2Base").value_or(info.bf2_weapon_base);
             def.battlefront = def.bf2_base != info.bf2_weapon_base || s.get("Bf2Weapon").has_value();
         } else {
@@ -1982,6 +1983,16 @@ bool item_fits_slot(const ItemDef& def, std::string_view slot, bool appearance) 
     }
 }
 
+std::string default_melee_combo(WeaponArchetype archetype, std::string_view swg_template) {
+    if (!is_melee_archetype(archetype) || swg_template.find("/melee/special/") != std::string_view::npos) {
+        return "";
+    }
+    if (swg_template.find("/melee/polearm/") != std::string_view::npos) {
+        return "cis_hero_darthmaul.human_doublesabre";
+    }
+    return archetype == WeaponArchetype::melee_2h ? "imp_hero_darthvader" : "all_hero_luke_jedi";
+}
+
 bool is_melee_archetype(WeaponArchetype a) { return a == WeaponArchetype::melee || a == WeaponArchetype::melee_2h; }
 
 bool species_can_use(const ItemDef& def, Species species) {
@@ -2041,6 +2052,8 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     w.name = def.id;
     w.model = def.model_path;
     w.anim_set = def.anim_set;
+    w.combo = def.combo == "none" ? std::string() : !def.combo.empty() ? def.combo
+                                                                       : default_melee_combo(def.archetype, def.swg_template);
     w.archetype = weapon_archetype_info(def.archetype).id;
 
     // Its grade moves damage by -8% to +16% within its level; its mark scales

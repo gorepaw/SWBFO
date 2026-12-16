@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <string>
@@ -143,5 +144,18 @@ ComboRun start_combo(const ComboDef& def);
 // Advances `run` by `dt`: the clock, then its state's transitions (one a
 // step). A state ending with no transition to take goes back to IDLE.
 ComboStep step_combo(const ComboDef& def, ComboRun& run, const ComboInput& input, double dt);
+
+// The combos a melee weapon may name (WeaponDef::combo), by file stem
+// ("all_hero_luke_jedi", "cis_hero_darthmaul.human_doublesabre"). Loaded
+// once at startup, by the server from its hub folder's ../imported_assets/
+// combos and by the client from res://imported_assets/combos: a weapon whose
+// combo isn't loaded swings the old way (one hit a WeaponDef::shot_delay).
+// Loading again replaces them all; don't while anyone holds a pointer.
+size_t load_melee_combos(const std::filesystem::path& dir);  // how many it read
+const ComboDef* find_melee_combo(std::string_view name);   // nullptr if not loaded
+void add_melee_combo(const std::string& name, ComboDef def);  // one, as tests do
+// Loads `dir`'s combos unless some are loaded already (load_hub and
+// load_battlefield call it with their file's ../imported_assets/combos).
+void ensure_melee_combos(const std::filesystem::path& dir);
 
 } // namespace swbfo::core

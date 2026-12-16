@@ -201,6 +201,9 @@ struct WeaponDef {
     // hold it: Battlefront's animation set ("rifle", "pistol", "bazooka").
     std::string model;
     std::string anim_set = "rifle";
+    // A melee weapon's combo (core/melee_combo.h: find_melee_combo), which
+    // its swings follow; empty, or not loaded: one swing a shot_delay.
+    std::string combo;
     // An item's weapon archetype (WeaponArchetypeInfo::id: "pistol",
     // "rifle_auto", ...), which says what profession it levels; empty for
     // Battlefront's own weapons.

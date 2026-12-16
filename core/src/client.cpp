@@ -1072,6 +1072,7 @@ void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
                 entity.appearance = self_.appearance;
                 entity.weapon_model = self_.weapon_model;
                 entity.anim_set = self_.anim_set;
+                entity.combo = self_.combo;
                 entity.worn = self_.worn;
             }
             reconcile(snapshot->last_input, entity, now);
@@ -1104,6 +1105,7 @@ bool GameClient::fill_static(net::EntityState& entity) {
         cached.appearance = entity.appearance;
         cached.weapon_model = entity.weapon_model;
         cached.anim_set = entity.anim_set;
+        cached.combo = entity.combo;
         cached.worn = entity.worn;
         return true;
     }
@@ -1117,6 +1119,7 @@ bool GameClient::fill_static(net::EntityState& entity) {
     entity.appearance = it->second.appearance;
     entity.weapon_model = it->second.weapon_model;
     entity.anim_set = it->second.anim_set;
+    entity.combo = it->second.combo;
     entity.worn = it->second.worn;
     entity.has_static = true;
     return true;

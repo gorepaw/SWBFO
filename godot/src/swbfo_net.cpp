@@ -15,6 +15,7 @@
 #include <godot_cpp/variant/vector3.hpp>
 
 #include "swbfo/core/awards.h"
+#include "swbfo/core/melee_combo.h"
 #include "swbfo/core/npc_special.h"
 #include "swbfo/core/roulette.h"
 #include "swbfo/core/sabacc.h"
@@ -3017,6 +3018,34 @@ godot::String SwbfoClient::get_refusal() const {
     return client() ? godot::String::utf8(client()->refusal().c_str()) : godot::String();
 }
 
+namespace {
+
+// A melee fighter's Battlefront II combo as soldier.gd draws it: its name
+// (the clips' file loads for it), and out of IDLE the state's clip (its
+// full name in <species>_melee.gltf), how far in, whether it loops (a
+// Duration(0) state: held until it leaves), whether only the arms play it
+// (an _upper/_lower pair: the legs keep walking) and its blends.
+void describe_combo(godot::Dictionary& out, const std::string& combo, const core::CombatState& combat) {
+    out["combo"] = godot::String::utf8(combo.c_str());
+    const core::ComboDef* def = combo.empty() ? nullptr : core::find_melee_combo(combo);
+    if (def == nullptr || combat.combo < 0 || size_t(combat.combo) >= def->states.size() ||
+        combat.combo == def->idle) {
+        out["combo_clip"] = godot::String();
+        return;
+    }
+    const core::ComboState& state = def->states[size_t(combat.combo)];
+    const auto clip = def->clips.find(state.clip);
+    out["combo_clip"] = godot::String::utf8(clip != def->clips.end() ? clip->second.full.c_str() : "");
+    out["combo_state"] = godot::String::utf8(state.name.c_str());
+    out["combo_time"] = double(combat.combo_time);
+    out["combo_loop"] = def->duration(state) == 0;
+    out["combo_split"] = state.split;
+    out["combo_blend_in"] = state.blend_in;
+    out["combo_blend_out"] = state.blend_out;
+}
+
+}  // namespace
+
 godot::Dictionary SwbfoClient::get_presented() const {
     if (!client()) {
         return {};
@@ -3026,6 +3055,7 @@ godot::Dictionary SwbfoClient::get_presented() const {
     const core::WeaponDef* held = core::weapon_in_slot(loadout(), client()->presented().combat.weapon);
     out["weapon_model"] = godot::String::utf8(held ? held->model.c_str() : "");
     out["anim_set"] = godot::String::utf8(held ? held->anim_set.c_str() : "rifle");
+    describe_combo(out, held ? held->combo : std::string(), client()->presented().combat);
     return out;
 }
 
@@ -3419,6 +3449,9 @@ godot::Array SwbfoClient::get_remotes() const {
             entry["anim_set"] = !remote.anim_set.empty()
                                     ? godot::String::utf8(remote.anim_set.c_str())
                                     : godot::String::utf8(held ? held->anim_set.c_str() : "rifle");
+            describe_combo(entry, !remote.combo.empty() || !remote.anim_set.empty() ? remote.combo
+                                  : held ? held->combo : std::string(),
+                           remote.state.combat);
             out.push_back(entry);
         }
     }

@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "swbfo/core/ini.h"
+#include "swbfo/core/melee_combo.h"
 
 namespace swbfo::core {
 
@@ -1121,6 +1122,7 @@ static double mode_number(const Ini::Section& section, std::string_view key, Gam
 }
 
 Battlefield load_battlefield(const std::filesystem::path& path, GameMode mode) {
+    ensure_melee_combos(path.parent_path() / ".." / "imported_assets" / "combos");  // game/battlefields/<file>
     const Ini ini = Ini::load(path);
     const std::string where = path.string();
     Battlefield field;

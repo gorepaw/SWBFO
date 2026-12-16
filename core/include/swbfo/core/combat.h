@@ -58,7 +58,16 @@ struct Shot {
     bool release = false;
     // The ship the aim assist holds (MoveInput::assist; 0: none).
     uint32_t assist = 0;
+    // A melee combo's hit (melee_combo.h): its share of the weapon's damage
+    // (the attack's Damage over the combos' common 300) and its reach (m of
+    // blade: the weapon's melee_range is for 1.5). 0: a plain swing.
+    double melee_scale = 0;
+    double melee_reach = 0;
 };
+
+// What Battlefront II's combo attacks deal against the weapon's own damage:
+// the attack's Damage over this (their swings run 200 to 400).
+inline constexpr double combo_reference_damage = 300.0;
 
 // How a cone's shot is drawn (it hits at once: server_gadgets.cpp): a few
 // streaks through it, harmless, flying its length in `cone_streak_life`.

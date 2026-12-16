@@ -5,6 +5,7 @@
 #include <numbers>
 #include <string_view>
 
+#include "swbfo/core/melee_combo.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -176,6 +177,85 @@ void unlimited_world_ammo(Loadout& loadout) {
 }
 
 namespace {
+
+// The archetypes' swing times (items.cpp default_archetype_weapon): a
+// combo weapon's clock runs at these over its own.
+constexpr double melee_shot_delay = 0.55;
+constexpr double melee_2h_shot_delay = 0.65;
+
+// A melee weapon swinging by its combo (docs/JEDI.md, J2): the combo steps
+// on the buttons and the stick, and an attack whose window opens is a hit
+// (one a tick: a second opening the same tick is rare and dropped). Its
+// guard isn't the combos' FireSecondary but the block button's own system.
+std::optional<Shot> step_melee_combo(MoveState& state, const MoveInput& input, const WeaponDef& def,
+                                     const ComboDef& combo, double dt) {
+    CombatState& c = state.combat;
+    ComboRun run = start_combo(combo);
+    if (c.combo >= 0 && c.combo < int(combo.states.size())) {
+        run.state = c.combo;
+        run.time = c.combo_time;
+        run.buffered = c.combo_buffered;
+        for (size_t i = 0; i < c.combo_pressed.size(); ++i) run.pressed_at[i] = c.combo_pressed[i];
+    }
+    uint8_t down = 0;
+    if (input.held(MoveInput::fire) && c.cooldown <= 0) down |= combo_bit(ComboButton::fire);
+    if (input.held(MoveInput::jump)) down |= combo_bit(ComboButton::jump);
+    if (input.held(MoveInput::crouch)) down |= combo_bit(ComboButton::crouch);
+    if (input.held(MoveInput::sprint)) down |= combo_bit(ComboButton::sprint);
+    if (input.held(MoveInput::reload)) down |= combo_bit(ComboButton::reload);
+    ComboInput in;
+    in.down = down;
+    in.pressed = uint8_t(down & ~c.combo_held);
+    in.released = uint8_t(c.combo_held & ~down);
+    c.combo_held = down;
+    in.posture = !state.grounded ? combo_jump
+                 : state.rolling() ? combo_roll
+                 : state.sprinting ? combo_sprint
+                 : state.crouched  ? combo_crouch
+                                   : combo_stand;
+    const double fwd = input.forward / 127.0, right = input.right / 127.0;
+    in.thrust = std::min(1.0, std::hypot(fwd, right));
+    in.thrust_angle = in.thrust > 0.01 ? std::atan2(right, fwd) * 180.0 / std::numbers::pi : 0.0;
+    in.energy = state.energy;
+
+    const int from = run.state;
+    const ComboStep step = step_combo(combo, run, in, dt);
+    state.energy = std::max(0.0, state.energy - step.energy_cost);
+    c.combo = int8_t(run.state);
+    c.combo_time = float(run.time);
+    c.combo_buffered = run.buffered;
+    // (Only presses held over count; the rest are zero, as the wire leaves them.)
+    for (size_t i = 0; i < c.combo_pressed.size(); ++i) {
+        c.combo_pressed[i] = (run.buffered & (1u << i)) ? float(run.pressed_at[i]) : 0.0f;
+    }
+
+    const ComboState& now = combo.states[size_t(run.state)];
+    if (step.changed && !now.attacks.empty()) {
+        c.idle = 0;
+        // Into a swing: it lunges, as a plain swing does.
+        if (def.melee_lunge > 0) {
+            const Vec3 ahead{-std::sin(double(input.yaw)), 0, -std::cos(double(input.yaw))};
+            state.velocity.x += ahead.x * def.melee_lunge;
+            state.velocity.z += ahead.z * def.melee_lunge;
+            const double horiz = std::hypot(state.velocity.x, state.velocity.z);
+            const double cap = std::max(12.0, def.melee_lunge * 1.4);
+            if (horiz > cap) {
+                state.velocity.x *= cap / horiz;
+                state.velocity.z *= cap / horiz;
+            }
+        }
+    }
+    if (step.attacks.empty()) {
+        return std::nullopt;
+    }
+    const ComboAttack& attack = combo.states[size_t(from)].attacks[size_t(step.attacks.front())];
+    c.idle = 0;
+    Shot shot{state.position + Vec3{0, eye_height_of(state), 0}, {aim_direction(input.yaw, input.pitch)}, c.weapon,
+              input.aiming};
+    shot.melee_scale = attack.damage / combo_reference_damage;
+    shot.melee_reach = attack.length;
+    return shot;
+}
 
 void sync_unified_pool(CombatState& combat, const Loadout& loadout, AmmoClass ac, int new_reserve) {
     if (ac == AmmoClass::none || loadout.unified_ammo(ac) < 0) return;
@@ -379,6 +459,10 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
         c.weapon = wanted;
         c.burst = 0;
         c.charge = 0;
+        c.combo = -1;  // a combo starts over with each weapon brought up
+        c.combo_held = 0;
+        c.combo_buffered = 0;
+        c.combo_pressed = {};
         WeaponState& brought = c.weapons[wanted];
         c.reload = brought.reload > 0 ? double(brought.reload) : 0.0;
         brought.reload = 0;
@@ -445,6 +529,20 @@ std::optional<Shot> simulate_weapons(MoveState& state, const MoveInput& pressed,
     WeaponState& weapon = c.weapons[c.weapon];
     const PerkHandling perk = perk_handling(loadout, state, c.weapon);
     c.spread = std::max(0.0, c.spread - def.spread_recover_rate * perk.recovery * dt);
+    if (def.projectile == Projectile::melee) {
+        if (const ComboDef* combo = find_melee_combo(def.combo)) {
+            // Its clock runs as fast as the weapon swings against its
+            // archetype's (an item's RateMult, a grade) and as perks speed
+            // it (Swift Strikes).
+            const double base = def.anim_set == "melee_2h" ? melee_2h_shot_delay : melee_shot_delay;
+            const double rate = base / std::max(0.05, def.shot_delay) / std::max(0.1, perk.speed);
+            return step_melee_combo(state, input, def, *combo, dt * rate);
+        }
+        c.combo = -1;
+        c.combo_held = 0;
+        c.combo_buffered = 0;
+        c.combo_pressed = {};
+    }
 
     // Sprinting holds a reload where it is (a perk's weapon carries on: Combat Reload).
     if (c.reload > 0 && !(state.sprinting && !def.reload_sprinting)) {

@@ -912,6 +912,7 @@ net::EntityState GameServer::describe(const Client& c) const {
         if (const WeaponDef* w = weapon_in_slot(lo, c.state.combat.weapon)) {
             out.weapon_model = w->model;
             out.anim_set = w->anim_set;
+            out.combo = w->combo;
         }
         if (c.loadout < c.worn_per_loadout.size()) {
             out.worn = c.worn_per_loadout[c.loadout];
@@ -3085,6 +3086,10 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         if (harmless) {
             return;
         }
+        // A combo's hit deals its attack's share and reaches its blade's
+        // length (Shot::melee_scale, melee_reach); a plain swing the weapon's.
+        const double hit_damage = weapon.damage * (shot.melee_scale > 0 ? shot.melee_scale : 1.0);
+        const double reach = shot.melee_reach > 0 ? weapon.melee_range * shot.melee_reach / 1.5 : weapon.melee_range;
         const Vec3 fwd{-std::sin(double(shooter.state.yaw)), 0, -std::cos(double(shooter.state.yaw))};
         const double cos_half = std::cos(weapon.melee_arc * std::numbers::pi / 180.0);
         const double now = perk_clock();
@@ -3109,7 +3114,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
             const Vec3 delta = target_pos - shooter.state.position;
             if (delta.y < -1.2 || delta.y > 2.0) return false;
             const double horiz = std::hypot(delta.x, delta.z);
-            if (horiz > weapon.melee_range + radius) return false;
+            if (horiz > reach + radius) return false;
             if (horiz > 1e-4) {
                 const double dot = (delta.x * fwd.x + delta.z * fwd.z) / horiz;
                 if (dot < cos_half) return false;
@@ -3148,11 +3153,11 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                     facing_block = false;  // Sweeping Blows: through a block (not a parry)
                 }
                 if (parried) {
-                    damage(target, weapon.damage * 0.15, DamageType::melee, shooter.entity, 0.0);
+                    damage(target, hit_damage * 0.15, DamageType::melee, shooter.entity, 0.0);
                     stagger(shooter, 0.6);
                     if (guard != nullptr && guard->riposte) target.perks.riposte_until = now + 1.5;
                 } else if (facing_block) {
-                    damage(target, weapon.damage * (guard != nullptr ? guard->block_leak : 0.45), DamageType::melee,
+                    damage(target, hit_damage * (guard != nullptr ? guard->block_leak : 0.45), DamageType::melee,
                            shooter.entity, 0.0);
                     target.state.energy =
                         std::max(0.0, target.state.energy - 15.0 * (guard != nullptr ? guard->block_cost : 1.0));
@@ -3160,7 +3165,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                     const double share = target.stats.max_health > 0 ? target.health / target.stats.max_health : 1;
                     const bool riposte = take_riposte();
                     damage(target,
-                           perk_shot_damage(&shooter, shot.weapon, weapon, weapon.damage, false, share,
+                           perk_shot_damage(&shooter, shot.weapon, weapon, hit_damage, false, share,
                                             from_behind(target_pos - shooter.state.position, target.state.yaw), riposte),
                            DamageType::melee, shooter.entity, weapon.shield_disrupt, weapon.shield_factor);
                     stagger(target, weapon.melee_stagger * combo(target.entity));
@@ -3182,7 +3187,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                     const double share = npc.max_health > 0 ? npc.health / npc.max_health : 1;
                     const bool riposte = take_riposte();
                     damage_npc(npc,
-                               perk_shot_damage(&shooter, shot.weapon, weapon, weapon.damage, false, share,
+                               perk_shot_damage(&shooter, shot.weapon, weapon, hit_damage, false, share,
                                                 from_behind(npc.state.position - shooter.state.position, npc.state.yaw),
                                                 riposte),
                                DamageType::melee, shooter.entity);
@@ -3209,7 +3214,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
             if (!target.alive) continue;
             double dist = 0;
             if (in_arc(target.position, hit_radius, dist)) {
-                damage_target(target, weapon.damage, DamageType::melee, shooter.entity);
+                damage_target(target, hit_damage, DamageType::melee, shooter.entity);
                 impacts_.push_back(
                     {shooter.entity, uint8_t(shot.weapon), target.position + Vec3{0, 1.0, 0}, {0, 1, 0}, true});
             }
@@ -3222,7 +3227,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                     if (!conquest_->powerup_alive(i)) continue;
                     double dist = 0;
                     if (in_arc(stations[i].position, PowerupStation::hit_radius + 0.6, dist)) {
-                        damage_powerup(i, weapon.damage, shooter.entity, blasts);
+                        damage_powerup(i, hit_damage, shooter.entity, blasts);
                     }
                 }
             }
@@ -3231,7 +3236,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
                 if (!destructible_standing(i)) continue;
                 double dist = 0;
                 if (in_arc(objects[i].nearest(shooter.state.position), 1.0, dist)) {
-                    damage_destructible(i, weapon.damage, shooter.entity, blasts);
+                    damage_destructible(i, hit_damage, shooter.entity, blasts);
                 }
             }
             for (size_t i = 0; i < blasts.size(); ++i) {

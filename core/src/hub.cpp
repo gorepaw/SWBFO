@@ -12,6 +12,7 @@
 #include <stdexcept>
 
 #include "swbfo/core/ini.h"
+#include "swbfo/core/melee_combo.h"
 #include "swbfo/core/net/udp.h"
 #include "swbfo/core/world.h"
 
@@ -857,6 +858,7 @@ HubConfig load_hub(const std::filesystem::path& path) {
     }
     hub.socials = shared_socials(path.parent_path() /
                                  main->get("Socials").value_or("../imported_assets/chat/socials.tsv"));
+    ensure_melee_combos(path.parent_path() / main->get("Combos").value_or("../imported_assets/combos"));
     if (const auto structures =
             path.parent_path() / main->get("Structures").value_or("../structures/structures.ini");
         std::filesystem::exists(structures)) {

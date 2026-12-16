@@ -3,6 +3,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
+#include <sstream>
 #include <stdexcept>
 
 namespace swbfo::core {
@@ -346,6 +348,49 @@ ComboDef parse_combo(std::string_view text_in) {
         }
     }
     return def;
+}
+
+namespace {
+std::map<std::string, ComboDef, std::less<>>& combo_registry() {
+    static std::map<std::string, ComboDef, std::less<>> registry;
+    return registry;
+}
+} // namespace
+
+size_t load_melee_combos(const std::filesystem::path& dir) {
+    std::map<std::string, ComboDef, std::less<>> loaded;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (entry.path().extension() != ".combo") continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        std::stringstream text;
+        text << in.rdbuf();
+        try {
+            loaded.emplace(entry.path().stem().string(), parse_combo(text.str()));
+        } catch (const std::exception&) {
+            // A bad file: its weapons swing the old way.
+        }
+    }
+    const size_t count = loaded.size();
+    combo_registry() = std::move(loaded);
+    return count;
+}
+
+const ComboDef* find_melee_combo(std::string_view name) {
+    if (name.empty()) return nullptr;
+    const auto& registry = combo_registry();
+    const auto it = registry.find(name);
+    return it == registry.end() ? nullptr : &it->second;
+}
+
+void ensure_melee_combos(const std::filesystem::path& dir) {
+    if (combo_registry().empty()) {
+        load_melee_combos(dir);
+    }
+}
+
+void add_melee_combo(const std::string& name, ComboDef def) {
+    combo_registry().insert_or_assign(name, std::move(def));
 }
 
 ComboRun start_combo(const ComboDef& def) {

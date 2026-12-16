@@ -11,6 +11,7 @@
 #include "swbfo/core/client.h"
 #include "swbfo/core/combat.h"
 #include "swbfo/core/items.h"
+#include "swbfo/core/melee_combo.h"
 #include "swbfo/core/net/bytes.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/server.h"
@@ -1141,6 +1142,117 @@ void test_melee_combat() {
     CHECK(arena.a.predicted().stagger > 0.0f);
 }
 
+// A melee weapon with a combo (core/melee_combo.h, docs/JEDI.md J2): a press
+// starts its first swing, whose attacks hit as their windows open, at their
+// share of its damage; a second press in the chain window, the next swing.
+const char* kTestCombo = R"(
+ClipFrames("swing1", 12, "human_sabre_stand_attack1a_full");
+ClipFrames("swing2", 12, "human_sabre_stand_attack1b_full");
+State("IDLE")
+{
+    Duration(0);
+    Transition("SWING1") { If() { Break(); Posture("Stand", "Crouch"); Button("Fire", "Press"); } }
+}
+State("SWING1")
+{
+    Animation("swing1");
+    Attack() { DamageTime(2, 5, "Frames"); Damage(400); DamageLength(1.5); }
+    Attack() { DamageTime(8, 10, "Frames"); Damage(300); DamageLength(3); }
+    Transition("SWING2") { If() { TimeStart(4, "Frames"); TimeEnd(16, "Frames"); Button("Fire", "Press"); } }
+}
+State("SWING2")
+{
+    Animation("swing2");
+    Attack() { DamageTime(3, 6, "Frames"); Damage(150); }
+}
+)";
+
+WeaponDef combo_blade() {
+    WeaponDef blade = default_archetype_weapon(WeaponArchetype::melee);
+    blade.name = "combo_blade";
+    blade.damage = 100;
+    blade.combo = "test_combo";
+    return blade;
+}
+
+void test_melee_combo_swings() {
+    add_melee_combo("test_combo", parse_combo(kTestCombo));
+    Loadout lo;
+    lo.weapons = {combo_blade(), std::nullopt, std::nullopt};
+    MoveState state;
+    reset_loadout(state, lo, stats_for(lo));
+    constexpr double dt = 1.0 / 30.0;  // 0.55 s swings: the combo's clock at its own pace
+    std::vector<Shot> shots;
+    std::vector<int> at;
+    const auto tick = [&](bool fire, int frame) {
+        MoveInput in;
+        in.buttons = fire ? MoveInput::fire : 0;
+        if (auto s = simulate_weapons(state, in, lo, dt)) {
+            shots.push_back(*s);
+            at.push_back(frame);
+        }
+    };
+    tick(true, 0);
+    CHECK(state.combat.combo == 1);  // SWING1
+    for (int f = 1; f < 14; ++f) tick(false, f);
+    CHECK(shots.size() == 2);
+    if (shots.size() == 2) {
+        CHECK(near(shots[0].melee_scale, 400.0 / 300.0) && near(shots[0].melee_reach, 1.5));
+        CHECK(near(shots[1].melee_scale, 1.0) && near(shots[1].melee_reach, 3.0));
+        CHECK(at[0] == 2 && at[1] == 8);
+    }
+    CHECK(state.combat.combo == 0);  // back to IDLE, unchained
+
+    // Held fire is one press: one swing, not a chain.
+    shots.clear();
+    for (int f = 0; f < 30; ++f) tick(true, f);
+    CHECK(shots.size() == 2);
+    // Pressed again in the window: the second swing follows.
+    shots.clear();
+    tick(false, 0);
+    for (int f = 0; f < 14; ++f) tick(f == 0 || f == 6, f);
+    CHECK(state.combat.combo == 2);  // SWING2
+    for (int f = 14; f < 30; ++f) tick(false, f);
+    CHECK(shots.size() == 3);
+    if (shots.size() == 3) CHECK(near(shots[2].melee_scale, 0.5));
+
+    // A weapon whose combo isn't loaded swings the old way.
+    Loadout plain = lo;
+    plain.weapons[0]->combo = "not_loaded";
+    MoveState p;
+    reset_loadout(p, plain, stats_for(plain));
+    MoveInput fire;
+    fire.buttons = MoveInput::fire;
+    const auto shot = simulate_weapons(p, fire, plain, dt);
+    CHECK(shot.has_value() && shot->melee_scale == 0 && p.combat.combo == -1);
+
+    // The server deals a combo hit's share: 400/300 of 100, then 300/300.
+    Arena arena(0, 0.5, {}, lo);
+    arena.run(0.3, [] {});
+    const uint32_t b_id = arena.b.entity_id();
+    arena.run(1.8, [&] {
+        const Vec3 delta = arena.b.predicted().position - arena.a.predicted().position;
+        const double dist = std::hypot(delta.x, delta.z);
+        GameClient::Controls c;
+        c.yaw = std::atan2(-delta.x, -delta.z);
+        c.forward = dist > 1.4 ? 1.0 : 0.0;
+        arena.a.set_input(c);
+        arena.b.set_input({.yaw = std::atan2(delta.x, delta.z)});
+    });
+    const double before = arena.server.health_of(b_id);
+    arena.run(0.05, [&] {
+        const Vec3 delta = arena.b.predicted().position - arena.a.predicted().position;
+        arena.a.set_input({.yaw = std::atan2(-delta.x, -delta.z), .fire = true});
+        arena.b.set_input({.yaw = std::atan2(delta.x, delta.z)});
+    });
+    arena.run(0.6, [&] {
+        const Vec3 delta = arena.b.predicted().position - arena.a.predicted().position;
+        arena.a.set_input({.yaw = std::atan2(-delta.x, -delta.z)});
+        arena.b.set_input({.yaw = std::atan2(delta.x, delta.z)});
+    });
+    CHECK(near(before - arena.server.health_of(b_id), 100.0 * 400.0 / 300.0 + 100.0));
+}
+
 void test_unified_ammo() {
     Loadout lo;
     lo.weapons[primary_slot]->ammo_class = AmmoClass::standard;
@@ -1509,6 +1621,7 @@ int main() {
     test_armor_in_combat();
     test_deflector_shield();
     test_melee_combat();
+    test_melee_combo_swings();
     test_stowed();
     test_scanner_holds_fire();
     test_unified_ammo();

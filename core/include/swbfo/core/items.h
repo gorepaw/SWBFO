@@ -164,6 +164,12 @@ struct WeaponArchetypeInfo {
 };
 
 const WeaponArchetypeInfo& weapon_archetype_info(WeaponArchetype a);
+
+// The Battlefront II combo a Galaxies melee weapon swings by (docs/JEDI.md,
+// decision 8): a polearm Maul's double-saber one, another two-handed weapon
+// Vader's heavier swings, a one-handed one Luke's; fists (the special
+// folder's knucklers) none, as Battlefront has no unarmed fighting.
+std::string default_melee_combo(WeaponArchetype archetype, std::string_view swg_template);
 // What an archetype fires: the Battlefront II weapon it names (its numbers,
 // exactly, so the game balances on Battlefront's with or without the import),
 // or our own where Battlefront has none.
@@ -247,6 +253,9 @@ struct ItemDef {
     std::string slot = "primary";
     WeaponArchetype archetype = WeaponArchetype::rifle_auto;
     std::string anim_set = "rifle";
+    // A melee weapon's combo (the catalog's Combo; "none" for none), else
+    // its kind's (default_melee_combo).
+    std::string combo;
     std::string faction = "neutral";  // neutral | empire | rebellion | republic | separatists
     RepTier required_rank = RepTier::neutral;
     int64_t cost_faction_points = 0;

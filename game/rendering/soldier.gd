@@ -215,6 +215,8 @@ const BF2_MELEE_KINDS := {
 const MELEE_FOLDERS := {"sword": "sword_1h", "knife": "sword_1h", "baton": "sword_1h", "2h_sword": "sword_2h",
 		"axe": "sword_2h", "polearm": "pole", "special": "unarmed"}
 const BLOCK_HOLD := 0.4   # of the block clip: where its guard is up
+const COMBO_PROBE := &"vader_sabre_stand_attack1a_full"  # only in a species' melee file: it has the combos' clips
+const COMBO_SNAP := 0.1   # s a combo clip may run ahead of or behind the snapshots' time
 const BLOCK_BLEND := 10.0  # per second, the guard going up or down
 # m/s Galaxies' walk back and crouch walk play at their own pace (the run's:
 # STOWED_RUNS)
@@ -338,6 +340,12 @@ var _leg_nodes: Array[Dictionary] = []  # {node, role}: the legs' clips (the rif
 var _swing_clip: AnimationNodeAnimation
 var _swing_index := 0
 var _block := 0.0            # 0 .. 1 Galaxies' guard up
+var _combo_clip: AnimationNodeAnimation  # a Battlefront II melee combo's state's clip (docs/JEDI.md)
+var _combo_key := ""         # "<state>|<clip>" it plays
+var _combo_t := 0.0          # s into it, smoothed between snapshots
+var _combo_w := 0.0          # 0 .. 1 its clip over the rest
+var _combo_on := false       # its melee weapon fights by a combo whose clips it has: they swing, not fire()'s
+var _combo_split := false
 var _wants_stowed := false
 
 
@@ -694,6 +702,20 @@ func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 	root.add_node(&"swing", swing)
 	root.connect_node(&"swing", 0, &"block")
 	root.connect_node(&"swing", 1, &"swing_rate")
+	# A Battlefront II combo's state (core melee_combo.h, as the server steps
+	# it): its clip at the time it's at, the whole body, or only the arms for
+	# an _upper/_lower state (the filter, on then).
+	_combo_clip = AnimationNodeAnimation.new()
+	_combo_clip.animation = IDLE
+	root.add_node(&"combo_clip", _combo_clip)
+	root.add_node(&"combo_seek", AnimationNodeTimeSeek.new())
+	root.connect_node(&"combo_seek", 0, &"combo_clip")
+	var combo := AnimationNodeBlend2.new()
+	_filter(combo, upper)
+	combo.filter_enabled = false
+	root.add_node(&"combo", combo)
+	root.connect_node(&"combo", 0, &"swing")
+	root.connect_node(&"combo", 1, &"combo_seek")
 
 	root.add_node(&"reload_stand", _clip(RELOAD))
 	root.add_node(&"reload_crouch", _clip(CROUCH_RELOAD, RELOAD))
@@ -702,7 +724,7 @@ func _build_tree(upper: Array[NodePath]) -> AnimationNodeBlendTree:
 	root.connect_node(&"reload_clip", 1, &"reload_crouch")
 	root.add_node(&"throw_clip", _clip(THROW))
 	root.add_node(&"flinch_clip", _clip(HIT))
-	var last := &"swing"
+	var last := &"combo"
 	for layer: StringName in [&"reload", &"throw", &"flinch"]:
 		var shot := AnimationNodeOneShot.new()
 		shot.fadein_time = 0.12
@@ -1073,6 +1095,7 @@ func pose(state: Dictionary, delta: float) -> void:
 	_rolling = rolling
 	if rolling:
 		_leg_yaw = 0.0
+	_pose_combo(state, delta)
 
 	_since_shot += delta
 	_swing = maxf(0.0, _swing - delta)
@@ -1109,7 +1132,9 @@ func pose(state: Dictionary, delta: float) -> void:
 		_aimer.leg_yaw = _leg_yaw
 		var procedural := _style == "" and _anim_set in ["melee", "melee_2h"]  # Galaxies' clips swing and block themselves
 		_aimer.melee_block = bool(state.get("blocking", false)) and procedural
-		_aimer.melee_swing = clampf(_swing / _swing_time(), 0.0, 1.0) if procedural else 0.0
+		_aimer.melee_swing = clampf(_swing / _swing_time(), 0.0, 1.0) if procedural and not _combo_on else 0.0
+		if _combo_w > 0.0:
+			_aimer.influence *= 1.0 - _combo_w  # (its arms the combo clip's)
 		_aimer.place = 1.0 - _placing / PLACE_TIME if _placing > 0.0 and not first_person else 0.0
 
 
@@ -1357,9 +1382,9 @@ func _pose_simple(state: Dictionary) -> void:
 func fire() -> void:
 	_since_shot = 0.0
 	_kick = 1.0
-	if _anim_set in ["melee", "melee_2h"]:
+	if _anim_set in ["melee", "melee_2h"] and not _combo_on:
 		_swing = _swing_time()
-	if _tree != null and MELEE_KINDS.has(_style):
+	if _tree != null and MELEE_KINDS.has(_style) and not _combo_on:
 		_galaxies_swing()
 	if _tree != null:
 		_tree.set("parameters/shoot_seek/seek_request", 0.0)
@@ -1367,6 +1392,43 @@ func fire() -> void:
 		# roll gives way to the shot, crouched, for the rest of it.
 		if _rolling and bool(_tree.get("parameters/roll/active")):
 			_tree.set("parameters/roll/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
+
+
+# A melee combo's state, as state's combo_* say (SwbfoClient describe_combo):
+# its clip, from its species' melee file (loaded the first time it holds a
+# combo's weapon), sought to where the combo is, eased between snapshots.
+func _pose_combo(state: Dictionary, delta: float) -> void:
+	var combo := str(state.get("combo", ""))
+	var melee := combo != "" and _anim_set in ["melee", "melee_2h"]
+	if melee and not _player.has_animation(COMBO_PROBE):
+		EmoteClips.give(_player, model, COMBO_PROBE, "melee")
+	_combo_on = melee and _player.has_animation(COMBO_PROBE)
+	var clip := StringName(str(state.get("combo_clip", "")))
+	var active := _combo_on and clip != &"" and _player.has_animation(clip) and _swim < 0.5
+	var blend := 0.15
+	if active:
+		var t := float(state.get("combo_time", 0.0))
+		var key := "%s|%s" % [state.get("combo_state", ""), clip]
+		_combo_t = t if key != _combo_key else clampf(_combo_t + delta, t - COMBO_SNAP, t + COMBO_SNAP)
+		_combo_key = key
+		if _combo_clip.animation != clip:
+			_combo_clip.animation = clip
+		var length := _player.get_animation(clip).length
+		var at := fposmod(_combo_t, length) if bool(state.get("combo_loop", false)) and length > 0.0 \
+				else minf(_combo_t, length)
+		_tree.set("parameters/combo_seek/seek_request", at)
+		var split := bool(state.get("combo_split", false))
+		if split != _combo_split:
+			_combo_split = split
+			((_tree.tree_root as AnimationNodeBlendTree).get_node(&"combo") as AnimationNodeBlend2).filter_enabled = split
+		blend = float(state.get("combo_blend_in", 0.15))
+	else:
+		_combo_key = ""
+		blend = float(state.get("combo_blend_out", 0.15))
+	_combo_w = move_toward(_combo_w, 1.0 if active else 0.0, delta / maxf(0.05, blend))
+	_tree.set("parameters/combo/blend_amount", _combo_w)
+	if _combo_w > 0.5 and not _combo_split:
+		_leg_yaw = 0.0  # the whole body the clip's, turned as it faces
 
 
 func _swing_time() -> float:

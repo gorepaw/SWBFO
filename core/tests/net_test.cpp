@@ -33,7 +33,17 @@ void test_protocol() {
     snapshot.entities.back().gender = 1;
     snapshot.entities.back().name = "Chewtest";
     snapshot.entities.back().appearance = std::string(320, 'a');
+    snapshot.entities.back().combo = "imp_hero_darthvader";
+    // A Battlefront II melee combo in flight: its state, clock, held buttons and a buffered press.
+    snapshot.entities.back().state.combat.combo = 2;
+    snapshot.entities.back().state.combat.combo_time = 0.25f;
+    snapshot.entities.back().state.combat.combo_held = 0x1;
+    snapshot.entities.back().state.combat.combo_buffered = 0x4;
+    snapshot.entities.back().state.combat.combo_pressed[2] = 0.125f;
     snapshot.entities.push_back({8, {}});
+    snapshot.entities.back().full_state = false;
+    snapshot.entities.back().state.combat.combo = 1;
+    snapshot.entities.back().state.combat.combo_time = 0.5f;
     snapshot.impacts.push_back({7, 0, {10, 2, -5}, {0, 0, 1}, false});
     snapshot.pickups.push_back({42, PickupKind::dual, {-12.5, 3.0, 8.25}, 24.5f});
     MatchState match;
@@ -47,7 +57,9 @@ void test_protocol() {
     CHECK(s != nullptr && s->server_tick == 1234 && s->last_input == 99 && s->entities.size() == 2);
     CHECK(s != nullptr && s->entities[0].id == 7 && s->entities[0].state == snapshot.entities[0].state);
     CHECK(s != nullptr && s->entities[0].species == uint8_t(Species::wookiee) && s->entities[0].gender == 1 &&
-          s->entities[0].name == "Chewtest" && s->entities[0].appearance.size() == 320);
+          s->entities[0].name == "Chewtest" && s->entities[0].appearance.size() == 320 &&
+          s->entities[0].combo == "imp_hero_darthvader");
+    CHECK(s != nullptr && s->entities[1].state.combat.combo == 1 && s->entities[1].state.combat.combo_time == 0.5f);
     CHECK(s != nullptr && s->impacts.size() == 1 && s->impacts[0] == snapshot.impacts[0]);
     CHECK(s != nullptr && s->pickups.size() == 1 && s->pickups[0] == snapshot.pickups[0]);
     CHECK(s != nullptr && s->match && s->match->powerup_health == match.powerup_health);
@@ -110,6 +122,7 @@ void test_protocol() {
     rifle.cone_length = 25;
     rifle.max_targets = 3;
     rifle.ai_people = false;  // Battlefront's AITargetPerson, for bots
+    rifle.combo = "all_hero_luke_jedi";
     rl.weapons[0] = rifle;
     rl.weapons[secondary_slot] = gadget_weapon("drone");
     isync.resolved_loadouts.push_back(rl);
@@ -128,7 +141,8 @@ void test_protocol() {
               got.weapons[0]->modifiers.size() == 1 && got.weapons[0]->modifiers[0].multiply == 0.85 * 1.1);
         CHECK(got.weapons[0]->salvo_count == 3 && got.weapons[0]->salvo_delay == 0.1 &&
               got.weapons[0]->max_pressed_time == 1.25 && got.weapons[0]->cone_length == 25 &&
-              got.weapons[0]->max_targets == 3 && !got.weapons[0]->ai_people);
+              got.weapons[0]->max_targets == 3 && !got.weapons[0]->ai_people &&
+              got.weapons[0]->combo == "all_hero_luke_jedi");
         const auto& drone = got.weapons[secondary_slot];
         CHECK(drone.has_value() && drone->drone && drone->trigger_single && drone->deploy_health == 100 &&
               drone->projectile == Projectile::grenade);
