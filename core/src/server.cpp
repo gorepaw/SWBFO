@@ -2316,8 +2316,10 @@ void GameServer::step() {
     for (const RangeTarget& t : targets_) {
         base_snapshot.targets.push_back({t.entity, t.name, t.position, float(t.health), float(t.max_health), t.alive});
     }
+    std::set<uint32_t> city_gun_ids;  // (C9: sent only near)
     for (const Vehicle& v : vehicles_) {
         base_snapshot.vehicles.push_back(describe(v));
+        if (v.city_gun >= 0) city_gun_ids.insert(v.id);
     }
     if (conquest_) {
         base_snapshot.match = conquest_->state();
@@ -2443,6 +2445,21 @@ void GameServer::step() {
                                                 add(e);
                                             }
                                         });
+            }
+            // A city battle's capital ships' guns (C9, some 85 of them, each
+            // a vehicle's worth of every snapshot): only to those near one, a
+            // ship's pilots and boarders, past the guns' reach (auto_turret_range,
+            // 380 m), up and down too (kept within the margin once sent). The
+            // town's, a kilometre under the ships, aren't sent them.
+            if (open_world && !city_gun_ids.empty()) {
+                constexpr double city_gun_view_radius = 600;
+                std::erase_if(client_snapshot.vehicles, [&](const net::VehicleState& s) {
+                    if (!city_gun_ids.contains(s.id)) return false;
+                    const Vec3 d = s.position - at;
+                    if (!in_view(s.id, d.dot(d), city_gun_view_radius)) return true;
+                    seen.insert(s.id);
+                    return false;
+                });
             }
             std::erase_if(client.sent_static, [&](const auto& entry) { return !seen.contains(entry.first); });
             client.seen_entities = std::move(seen);

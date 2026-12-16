@@ -719,6 +719,9 @@ void test_city_ship_server() {
     ServerConfig config;
     config.spawn = {0, 0, 0};
     config.pvp_enabled = false;
+    // The ships' guns' classes (C9, step 2), as the world has them after its own.
+    config.world_vehicles = load_world_turrets("game/imported_assets/vehicles");
+    CHECK(config.world_vehicles.size() == world_turret_classes.size());
     GameServer server{server_link, world, config, &store};
     net::LoopbackLink link{hub, net::Endpoint{2, 1}};
     ClientConfig cc{.server = server_at, .name = "Ann"};
@@ -730,11 +733,20 @@ void test_city_ship_server() {
         return std::nullopt;
     };
     GameClient ann{link, world, cc};
+    net::LoopbackLink bo_link{hub, net::Endpoint{3, 1}};
+    ClientConfig bc{.server = server_at, .name = "Bo"};
+    bc.find_battlefield = [&](const std::string& id) -> std::optional<Battlefield> {
+        if (id == "space_yavin") return yavin;
+        if (id == "space_kashyyyk") return kashyyyk;
+        return std::nullopt;
+    };
+    GameClient bo{bo_link, world, bc};
     double now = 0;
     const auto run = [&](double seconds) {
         for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
             server.update(now);
             ann.update(now);
+            bo.update(now);
         }
     };
     run(1.0);
@@ -778,7 +790,37 @@ void test_city_ship_server() {
         std::printf("  city ship %d: parts %zu..%zu, %zu systems, %zu shields\n", s.side, s.first,
                     s.first + s.parts.size(), systems, s.shields.size());
         CHECK(systems > 0);
+        CHECK(!s.turrets.empty());
     }
+    // C9 step 2: each ship's guns, standing for its side; Ann near, sent them.
+    const auto guns_of = [&](int side) {
+        int n = 0;
+        for (const net::VehicleState& v : server.vehicles()) n += v.alive && v.team == side;
+        return n;
+    };
+    std::printf("  city guns: %d %d %d %d\n", guns_of(0), guns_of(1), guns_of(2), guns_of(3));
+    for (int side = 0; side < 4; ++side) CHECK(guns_of(side) >= 15);
+    // Ann, aboard the Empire's, is sent those near her (the town's people, none).
+    std::printf("  Ann aboard is sent %zu guns\n", ann.vehicles().size());
+    CHECK(!ann.vehicles().empty() && ann.vehicles().size() < size_t(guns_of(0) + guns_of(1) + guns_of(2) + guns_of(3)));
+    CHECK(bo.vehicles().empty());
+    // Bo, for the Rebellion, beside Ann in the Empire's hangar: its guns go
+    // for him, not her.
+    bo.service(net::ServiceRequest::battle_side, "", 0, 0);
+    run(0.5);
+    CHECK(bo.player_status().pvp_side == 0);
+    {
+        MoveState beside = *server.state_of(ann.entity_id());
+        beside.position.x += 1.5;
+        server.set_state(bo.entity_id(), beside);
+    }
+    const double ann_health = server.health_of(ann.entity_id());
+    const double bo_health = server.health_of(bo.entity_id());
+    run(8.0);
+    std::printf("  in the Empire's hangar: Ann %.0f of %.0f, Bo %.0f of %.0f\n", server.health_of(ann.entity_id()),
+                ann_health, server.health_of(bo.entity_id()), bo_health);
+    CHECK(server.health_of(ann.entity_id()) >= ann_health);
+    CHECK(server.health_of(bo.entity_id()) < bo_health);
     // Ann's own side's systems: unharmed by her.
     const float empire_tickets = server.city_battle()->state().tickets[1];  // (149: she died once)
     for (const SpaceSystem& sys : fleet->field().space_systems) {
@@ -805,6 +847,24 @@ void test_city_ship_server() {
     for (const SpaceSystem& sys : fleet->field().space_systems) {
         if (sys.owner_team == 0) CHECK(world.destroyed(size_t(sys.destructible)));
     }
+    // Its guns went with it; the others' stand.
+    CHECK(guns_of(0) == 0 && guns_of(1) >= 15);
+    // The Empire's turret mainframe destroyed (Bo's doing): its box turrets stand down.
+    CHECK(!fleet->turret_disabled("mpit1"));
+    for (int round = 0; round < 20; ++round) {
+        for (const SpaceSystem& sys : fleet->field().space_systems) {
+            if (sys.owner_team == 1 && sys.kind == "autodefense") server.city_part_hit(size_t(sys.destructible), 1e9, bo.entity_id());
+        }
+    }
+    CHECK(fleet->turret_disabled("mpit1"));
+    // Far from the ships, Bo is sent none of their guns; Ann, near, all.
+    {
+        MoveState far = *server.state_of(bo.entity_id());
+        far.position = {3800, 0, 3800};
+        server.set_state(bo.entity_id(), far);
+    }
+    run(1.0);
+    CHECK(bo.vehicles().empty() && !ann.vehicles().empty());
     // Over: the ships go, from the world and the client's; Ann's set down.
     server.end_city_battle();
     run(0.5);

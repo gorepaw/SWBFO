@@ -73,6 +73,11 @@ bool GameServer::faction_pvp_allowed(const Client& a, const Client& b) const {
 
 bool GameServer::pvp_allowed(uint32_t shooter, uint32_t victim) const {
     if (conquest_) return false;
+    // A capital ship's guns (C9): at the other sides' fighters.
+    if (const int side = city_gun_side(shooter); side >= 0) {
+        const Client* b = find(victim);
+        return city_battle_ && b != nullptr && b->battle_side >= 0 && b->battle_side != side;
+    }
     const Client* a = find(shooter);
     const Client* b = find(victim);
     if (a == nullptr || b == nullptr || a == b) return false;
@@ -207,6 +212,18 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
         city_fleet_.emplace(city_ships_, city_battle_->setup().tickets);
         city_fleet_->wire(city_fleet_health_, city_fleet_shields_);
         city_fleet_changed_at_ = perk_clock();
+    }
+    // Their guns (step 2), those whose class is here.
+    city_guns_.clear();
+    {
+        const auto classes = vehicle_classes();
+        for (const CityShip& ship : city_ships_) {
+            for (const CityTurret& t : ship.turrets) {
+                const auto it = std::find_if(classes.begin(), classes.end(), [&](const VehicleClass& c) { return c.name == t.cls; });
+                if (it == classes.end()) continue;
+                city_guns_.push_back({ship.side, t.name, int(it - classes.begin()), t.position, t.yaw, t.respawn});
+            }
+        }
     }
     const CityBattleSetup& s = city_battle_->setup();
     say(std::format("city battle: {} ({} posts), live in {:.0f} s", s.town_name, s.posts.size(), s.warning));

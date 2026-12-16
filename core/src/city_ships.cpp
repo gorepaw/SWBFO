@@ -204,6 +204,14 @@ CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, s
         m.destructible = moved(m.destructible);
         out.destroy_turrets.push_back(std::move(m));
     }
+    for (const VehicleSpawn& spawn : field.vehicle_spawns) {
+        // (Its side's class: the stand-in's team 0. The hangar's flyers are
+        // its pads' business.)
+        const int c = spawn.vehicle[0] >= 0 ? spawn.vehicle[0] : spawn.vehicle[1];
+        if (spawn.post >= 0 || c < 0 || size_t(c) >= field.vehicles.size()) continue;
+        if (field.vehicles[size_t(c)].kind != VehicleKind::turret) continue;
+        out.turrets.push_back({spawn.name, field.vehicles[size_t(c)].name, spawn.position, spawn.yaw, spawn.respawn_time});
+    }
     out.collision.reserve(collision.triangles.size());
     for (MapCollision::Triangle t : collision.triangles) {
         if (t.part != 0) {
@@ -220,11 +228,11 @@ CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, s
     for (const ShipPad& pad : source->plan.pads) {
         if (pad.team != team || pad.post >= 0) continue;
         if (!out.ship.contains(out.ship.place(pad.position))) continue;  // (the other side's hangar)
-        ShipPad moved = pad;
-        moved.position = out.ship.place(pad.position);
-        moved.yaw = out.ship.turn(pad.yaw);
-        moved.team = at.side;
-        out.pads.push_back(moved);
+        ShipPad placed = pad;
+        placed.position = out.ship.place(pad.position);
+        placed.yaw = out.ship.turn(pad.yaw);
+        placed.team = at.side;
+        out.pads.push_back(placed);
     }
     return out;
 }

@@ -486,6 +486,10 @@ int main(int argc, char** argv) {
             for (auto& vehicle : swbfo::core::load_world_ground_vehicles(swbfo::core::world_ships_dir("vehicles"))) {
                 config.world_vehicles.push_back(std::move(vehicle));
             }
+            // And the guns aboard a big town's capital ships (Part 6).
+            for (auto& turret : swbfo::core::load_world_turrets(swbfo::core::world_ships_dir("vehicles"))) {
+                config.world_vehicles.push_back(std::move(turret));
+            }
         }
         std::cout << std::format("professions: {}, specialists: {}, crafting: {}, world vehicles: {}\n",
                                  config.professions ? professions.all().size() : 0,

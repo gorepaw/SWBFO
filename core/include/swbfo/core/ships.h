@@ -187,6 +187,18 @@ inline constexpr std::array<std::string_view, 10> world_ground_classes{
     "cis_hover_aat",         "cis_tread_hailfire"};
 // Those classes, as load_world_ships loads the ships.
 std::vector<VehicleClass> load_world_ground_vehicles(const std::filesystem::path& dir);
+// The guns aboard a big town's capital ships (docs/CITY_BATTLES.md, Part 6,
+// C9 step 2): every turret class the four ships carry, after the ground
+// vehicles in the world's classes, in this order everywhere.
+inline constexpr std::array<std::string_view, 17> world_turret_classes{
+    "tur_bldg_chaingun_roof",      "all_bldg_moncal_roundturret", "spa1_prop_all_shipturret",
+    "tur_bldg_spa_all_beam",       "tur_bldg_spa_all_recoilless", "imp_bldg_boxturret",
+    "imp_bldg_frigateturret",      "spa1_prop_imp_shipturret",    "tur_bldg_spa_imp_chaingun",
+    "tur_bldg_spa_imp_recoilless", "rep_bldg_moncal_roundturret", "tur_bldg_spa_rep_beam",
+    "tur_bldg_spa_rep_chaingun",   "cis_bldg_boxturret",          "cis_prop_shipturret",
+    "tur_bldg_spa_cis_chaingun",   "tur_bldg_spa_cis_recoilless"};
+// Those classes, as load_world_ships loads the ships.
+std::vector<VehicleClass> load_world_turrets(const std::filesystem::path& dir);
 // Where they are, beside the world's own vehicles' folder (game/vehicles):
 // game/imported_assets/vehicles.
 std::filesystem::path world_ships_dir(const std::filesystem::path& world_vehicles_dir);

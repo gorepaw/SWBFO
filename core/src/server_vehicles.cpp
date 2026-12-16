@@ -203,11 +203,16 @@ void GameServer::update_vehicles(double dt) {
             }
             // Automated ship / hangar turrets engage enemy flyers and boarders
             // when unmanned and not disabled by mainframe or frigate destruction.
-            if (v.dead_for < 0 && cls.kind == VehicleKind::turret && v.team >= 0 && field_ptr != nullptr &&
-                field_ptr->aboard(v.state.position) && conquest_->state().phase == Phase::live) {
+            // A city battle's capital ships' too (C9), at the other sides'.
+            const bool ship_gun = field_ptr != nullptr && field_ptr->aboard(v.state.position) &&
+                                  conquest_->state().phase == Phase::live;
+            const bool city_gun = !conquest_ && v.city_gun >= 0 && size_t(v.city_gun) < city_guns_.size() &&
+                                  city_fleet_ && city_battle_ && city_battle_->state().phase == CityPhase::live;
+            if (v.dead_for < 0 && cls.kind == VehicleKind::turret && v.team >= 0 && (ship_gun || city_gun)) {
                 const bool disabled =
-                    v.spawn >= 0 && size_t(v.spawn) < field_ptr->vehicle_spawns.size() &&
-                    conquest_->turret_disabled(field_ptr->vehicle_spawns[size_t(v.spawn)].name);
+                    city_gun ? city_fleet_->turret_disabled(city_guns_[size_t(v.city_gun)].name)
+                             : v.spawn >= 0 && size_t(v.spawn) < field_ptr->vehicle_spawns.size() &&
+                                   conquest_->turret_disabled(field_ptr->vehicle_spawns[size_t(v.spawn)].name);
                 v.auto_cooldown = std::max(0.0, v.auto_cooldown - dt);
                 if (!disabled && cls.loadout.weapons[0]) {
                     const WeaponDef& w = *cls.loadout.weapons[0];
@@ -237,7 +242,8 @@ void GameServer::update_vehicles(double dt) {
                         const double inf_range = std::min(max_range, 90.0);
                         double inf_d2 = std::min(best_d2, inf_range * inf_range);
                         for (const Client& c : clients_) {
-                            if (c.life != Life::alive || allied(v.team, c.team) || c.state.vehicle >= 0) continue;
+                            const bool friend_of = city_gun ? c.battle_side < 0 || c.battle_side == v.team : allied(v.team, c.team);
+                            if (c.life != Life::alive || friend_of || c.state.vehicle >= 0) continue;
                             const Vec3 delta = c.state.position - eye;
                             const double d2 = delta.dot(delta);
                             if (d2 >= inf_d2) continue;
@@ -269,7 +275,7 @@ void GameServer::update_vehicles(double dt) {
                                                            float(double(v.state.pitch) + (random_unit() * 2 - 1) * scatter));
                             Bolt bolt;
                             bolt.id = next_bolt_++;
-                            bolt.owner = 0;
+                            bolt.owner = city_gun ? city_gun_owner + uint32_t(v.team) : 0;
                             bolt.team = v.team;
                             bolt.weapon = 0;
                             bolt.position = muzzle;
@@ -429,9 +435,10 @@ void GameServer::update_vehicles(double dt) {
 
 void GameServer::update_city_vehicles(double dt) {
     if (!city_battle_) {
-        if (!city_spawned_.empty()) clear_city_vehicles();
+        if (!city_spawned_.empty() || !city_guns_.empty()) clear_city_vehicles();
         return;
     }
+    update_city_guns(dt);
     const CityBattleSetup& setup = city_battle_->setup();
     const CityBattleState& state = city_battle_->state();
     const auto classes = vehicle_classes();
@@ -513,9 +520,46 @@ void GameServer::clear_city_vehicles() {
         });
         if (in_city) leave_vehicle(client);
     }
-    std::erase_if(vehicles_, [](const Vehicle& v) { return v.city_spawn >= 0 || v.city_ship; });
+    std::erase_if(vehicles_, [](const Vehicle& v) { return v.city_spawn >= 0 || v.city_ship || v.city_gun >= 0; });
     city_spawned_.clear();
     city_spawn_wait_.clear();
+    city_guns_.clear();
+}
+
+void GameServer::update_city_guns(double dt) {
+    const auto classes = vehicle_classes();
+    for (size_t i = 0; i < city_guns_.size(); ++i) {
+        CityGun& gun = city_guns_[i];
+        const bool lost = !city_fleet_ || city_fleet_->lost(gun.side);
+        if (gun.vehicle != 0) {
+            const auto current = std::find_if(vehicles_.begin(), vehicles_.end(), [&](const Vehicle& v) { return v.id == gun.vehicle; });
+            if (current != vehicles_.end() && current->dead_for < 0) {
+                if (!lost) continue;
+                current->dead_for = wreck_time;  // gone with its ship
+            }
+            // Destroyed (or gone): back after its SpawnTime.
+            gun.vehicle = 0;
+            gun.wait = gun.respawn;
+        }
+        gun.wait = std::max(0.0, gun.wait - dt);
+        if (lost || gun.wait > 0 || gun.cls < 0 || size_t(gun.cls) >= classes.size()) continue;
+        const VehicleClass& cls = classes[size_t(gun.cls)];
+        Vehicle v;
+        v.id = next_entity_++;
+        v.cls = gun.cls;
+        v.city_gun = int(i);
+        v.team = gun.side;
+        v.health = cls.max_health;
+        v.state.position = gun.position;  // just where the map has it
+        v.state.yaw = float(gun.yaw);
+        v.state.vehicle = int8_t(gun.cls);
+        v.state.grounded = true;
+        reset_loadout(v.state, cls.loadout, CharacterStats{});
+        v.gunners.assign(cls.seats.size(), 0);
+        v.gunner_combat.assign(cls.seats.size(), CombatState{});
+        gun.vehicle = v.id;
+        vehicles_.push_back(v);
+    }
 }
 
 // The use button: out of the vehicle ridden in, or into the nearest one
@@ -580,6 +624,7 @@ void GameServer::use_vehicle(Client& client) {
         if (cls.kind == VehicleKind::turret && conquest_ && conquest_->battlefield().aboard(v.state.position)) {
             continue;  // a capital ship's defense turrets are automated or manned via turret chairs
         }
+        if (v.city_gun >= 0) continue;  // (a city battle's ships' are automated)
         int seat = -1;
         const bool aboard = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(),
                                                          [](uint32_t g) { return g != 0; });
@@ -823,13 +868,15 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     // In the open world, a player's vehicle is hurt by another player only
     // where they may hurt its rider (or, empty, its owner): a bounty, or
     // flagged for different sides (docs/CITY_BATTLES.md).
-    if (!conquest_ && !config_.pvp_enabled && attacker != 0 && find(attacker) != nullptr) {
+    if (!conquest_ && !config_.pvp_enabled && attacker != 0 && (find(attacker) != nullptr || city_gun_side(attacker) >= 0)) {
         const uint32_t rider = v.driver != 0 ? v.driver : v.owner;
         if (rider != 0 && rider != attacker && find(rider) != nullptr && !pvp_allowed(attacker, rider)) return;
     }
     // A city battle's (Part 4): empty, hurt only by another side's fighters.
-    if (!conquest_ && v.city_spawn >= 0 && v.driver == 0 && attacker != 0) {
+    // A capital ship's guns (C9) likewise, and not by another ship's guns.
+    if (!conquest_ && (v.city_spawn >= 0 || v.city_gun >= 0) && v.driver == 0 && attacker != 0) {
         if (const Client* a = find(attacker); a != nullptr && (a->battle_side < 0 || a->battle_side == v.team)) return;
+        if (v.city_gun >= 0 && city_gun_side(attacker) >= 0) return;
     }
     // A Pilot's Flares: explosives do nothing for a moment.
     if (const Client* driver = explosive && v.driver != 0 ? find(v.driver) : nullptr) {

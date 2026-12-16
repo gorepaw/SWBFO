@@ -34,6 +34,18 @@ std::string_view city_ship_battlefield(int side);
 
 // A city ship lifted (Orbital Assault's lift_capital_ship), the same on the
 // server and every client.
+// One of a capital ship's guns (C9, step 2): its spawn's name (what a
+// mainframe or a destroy link names), its Battlefront class (one of
+// ships.h's world_turret_classes), where it stands in game space, its turn
+// and how long after it's destroyed it's back (its spawn's SpawnTime).
+struct CityTurret {
+    std::string name;
+    std::string cls;
+    Vec3 position;
+    double yaw = 0;
+    double respawn = 45;
+};
+
 struct CityShip {
     int side = -1;
     CityShipPlacement placement;
@@ -58,6 +70,8 @@ struct CityShip {
     std::vector<ShieldLink> shields;
     std::vector<DestroyLink> destroy_links;
     std::vector<TurretMainframe> turret_mainframes, destroy_turrets;
+    // Its automated guns (step 2): the space map's turrets aboard it.
+    std::vector<CityTurret> turrets;
 };
 
 // Lifts `side`'s ship out of `space` (city_ship_battlefield's, loaded) to

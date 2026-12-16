@@ -1322,6 +1322,7 @@ private:
         int spawn = -1;  // an index into its vehicle spawns
         int city_spawn = -1;  // a city battle's: an index into its vehicle spawns (docs/CITY_BATTLES.md, Part 4)
         bool city_ship = false;  // ...or a bot pilot's stock ship (Part 5): gone with the battle too
+        int city_gun = -1;       // ...or a capital ship's gun (C9): an index into city_guns_
         int team = -1;
         MoveState state;
         double health = 0;
@@ -1540,6 +1541,16 @@ private:
     // spawn gives its holder one; all of them gone with the battle.
     void update_city_vehicles(double dt);
     void clear_city_vehicles();
+    // Its capital ships' guns (C9, step 2): each turret aboard stands while
+    // its ship does, back its SpawnTime after it's destroyed.
+    void update_city_guns(double dt);
+    // Their bolts' owner: no one's, their side's (city_gun_owner + the side),
+    // so pvp_allowed can tell whom they may hurt; -1 for any other.
+    static constexpr uint32_t city_gun_owner = 0xEFFFFF00u;
+    static int city_gun_side(uint32_t entity) {
+        return entity >= city_gun_owner && entity < city_gun_owner + uint32_t(city_battle_sides) ? int(entity - city_gun_owner)
+                                                                                                 : -1;
+    }
     void use_vehicle(Client& client);
     void leave_vehicle(Client& client);
     Vehicle* vehicle_of(uint32_t driver);
@@ -2380,6 +2391,19 @@ private:
     std::vector<uint32_t> spawned_;     // per vehicle spawn: its vehicle (0: none)
     std::vector<double> city_spawn_wait_;  // ...a city battle's (Part 4)
     std::vector<uint32_t> city_spawned_;
+    // A city battle's capital ships' guns (C9): each turret aboard, its class
+    // among the world's, its vehicle (0: none) and the seconds until it's back.
+    struct CityGun {
+        int side = -1;
+        std::string name;
+        int cls = -1;
+        Vec3 position;
+        double yaw = 0;
+        double respawn = 45;
+        uint32_t vehicle = 0;
+        double wait = 0;
+    };
+    std::vector<CityGun> city_guns_;
     // Ships (docs/SHIPS.md): the battle's vehicle classes, its own then the
     // ships' derived ones (vehicle_classes(); reserved so they never move),
     // each derived one's base and modifiers (base -1: a free index), when
