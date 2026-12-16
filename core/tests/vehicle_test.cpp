@@ -469,6 +469,76 @@ int bike_hits(double max_rewind) {
     return int(std::lround((full - left) / 60));
 }
 
+// Bug report 38: B shoots at A's chest, A sitting still on a bike. A rider
+// in the open is shot off it: the bolts hurt A, not the bike, though the
+// bike's box closes round them. A rider closed in: the bike takes them.
+// Whether A was hurt, and whether the bike was.
+std::pair<bool, bool> shot_at_rider(bool exposed) {
+    Loadout steady;
+    WeaponDef rifle;
+    rifle.yaw_spread = rifle.pitch_spread = rifle.spread_per_shot = 0;
+    steady.weapons[0] = rifle;
+    Battlefield field;
+    field.teams[0] = {"Empire", {Loadout{}}, "imp"};
+    field.teams[1] = {"Rebellion", {steady}, "all"};
+    field.min_x = field.min_z = -150;
+    field.max_x = field.max_z = 150;
+    field.posts = {{.name = "West", .position = {-60, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {-40, 0, 10}, .owner = 1}};
+    field.warmup = 100;
+    VehicleClass b_bike = bike();
+    b_bike.max_health = 100000;
+    b_bike.bounds_max.y = 1.4;  // (its box over the rider's chest)
+    b_bike.exposed_rider = exposed;
+    b_bike.rider_pose = exposed ? "human_barc_9pose" : "";
+    field.vehicles = {b_bike};
+    VehicleSpawn spawn;
+    spawn.name = "bikes";
+    spawn.position = {-55, 0, 10};
+    spawn.yaw = 0;
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    field.vehicle_spawns = {spawn};
+    Field f(field);
+    GameClient& a = f.join("a");
+    GameClient& b = f.join("b");
+    f.run(0.3);
+    a.request_spawn(0, 0);
+    b.request_spawn(0, 1);
+    f.run(0.5);
+    const Vec3 at = a.vehicles().empty() ? Vec3{} : a.vehicles()[0].position;
+    f.run(4, [&] {
+        const Vec3 d = at - a.predicted().position;
+        a.set_input({.forward = std::hypot(d.x, d.z) > 1.5 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)});
+    });
+    f.run(0.1, [&] { a.set_input({.use = true}); });
+    f.run(0.3, [&] { a.set_input({}); });
+    CHECK(a.predicted().vehicle == 0);
+    const float full = a.vehicles().empty() ? 0 : a.vehicles()[0].health;
+    const double health = a.self().health + a.self().shield;
+    f.run(1.0, [&] {
+        GameClient::Controls controls;
+        if (!a.vehicles().empty() && a.alive()) {
+            const Vec3 chest = a.vehicles()[0].position + Vec3{0, 0.9, 0};
+            const Vec3 d = chest - (b.predicted().position + Vec3{0, eye_height, 0});
+            controls.yaw = std::atan2(-d.x, -d.z);
+            controls.pitch = std::atan2(d.y, std::hypot(d.x, d.z));
+            controls.fire = true;
+        }
+        b.set_input(controls);
+    });
+    const bool rider_hurt = !a.alive() || a.self().health + a.self().shield < health;
+    const bool bike_hurt = !a.vehicles().empty() && a.vehicles()[0].health < full;
+    return {rider_hurt, bike_hurt};
+}
+
+void test_shot_off_a_bike() {
+    const auto [open_rider, open_bike] = shot_at_rider(true);
+    CHECK(open_rider && !open_bike);
+    const auto [closed_rider, closed_bike] = shot_at_rider(false);
+    CHECK(!closed_rider && closed_bike);
+}
+
 void test_vehicle_lag_compensation() {
     const int rewound = bike_hits(0.5);
     const int raw = bike_hits(0);
@@ -1467,6 +1537,7 @@ int main() {
     test_flyer();
     test_tilted_box();
     test_vehicle_lag_compensation();
+    test_shot_off_a_bike();
     test_tow_cable();
     test_world_vehicles();
     test_battlefield_vehicle_spawns();

@@ -3673,6 +3673,13 @@ void GameServer::advance_bolts() {
                     (allied(bolt.team, v.team) && !config_.friendly_fire)) {
                     continue;
                 }
+                // Its rider in the open, hit on the way: the rider takes it,
+                // shot off it (bug report 38). The vehicle's box closes round
+                // them (a bike's, a turret's), and its face came first, so a
+                // rider could be hit only above it.
+                if (victim != nullptr && victim->state.vehicle == int(&v - vehicles_.data())) {
+                    continue;
+                }
                 const VehicleClass& cls = classes[size_t(v.cls)];
                 const bool behind_hull = cls.kind == VehicleKind::turret && world_hit && nearest && world_hit->t == *nearest;
                 // Where its shooter saw it (bug report 19): a driven one as
