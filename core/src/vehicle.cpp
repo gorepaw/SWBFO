@@ -588,7 +588,21 @@ void simulate_vehicle(MoveState& state, const MoveInput& input, const World& wor
         Vec3 position = world.clamp(before.position + Vec3{velocity.x, 0, velocity.z} * dt);
         position = world.resolve_walls(before.position, position, params.radius, params.height, params.step_up,
                                        velocity, blocks_vehicles);
-        const World::Ground ground = world.support_at(position.x, position.z, before.position.y, params.step_up);
+        World::Ground ground = world.support_at(position.x, position.z, before.position.y, params.step_up);
+        // Into a rise more than a step up (at speed): not under it (bug
+        // report 30). Onto it if walkable, else stopped short of it.
+        if (const auto rise = world.terrain_rise(before.position, position.x, position.z,
+                                                 before.position.y + params.step_up);
+            rise && rise->height > ground.height) {
+            if (rise->normal.y >= std::cos(55 * degrees)) {
+                ground = *rise;
+            } else {
+                position.x = before.position.x;
+                position.z = before.position.z;
+                velocity.x = velocity.z = 0;
+                ground = world.support_at(position.x, position.z, before.position.y, params.step_up);
+            }
+        }
         if (state.grounded && position.y - ground.height <= params.snap_down) {
             position.y = ground.height;
             velocity.y = 0;
@@ -613,7 +627,19 @@ void simulate_vehicle(MoveState& state, const MoveInput& input, const World& wor
     position = world.resolve_walls(before.position, position, vehicle.radius(), vehicle.height(), vehicle.step_up,
                                    velocity, blocks_vehicles);
     const double feet = before.position.y - vehicle.altitude;
-    World::Ground ground = world.support_at(position.x, position.z, feet, vehicle.step_up);
+    // The ground under it there, or a rise of the terrain more than a step
+    // over its feet (over a crest at speed, or coming down off one onto the
+    // next): met, not passed under and fallen through (bug report 30).
+    const auto reach_ground = [&](double x, double z) {
+        World::Ground g = world.support_at(x, z, feet, vehicle.step_up);
+        if (const auto rise = world.terrain_rise({before.position.x, feet, before.position.z}, x, z,
+                                                 feet + vehicle.step_up);
+            rise && rise->height > g.height) {
+            g = *rise;
+        }
+        return g;
+    };
+    World::Ground ground = reach_ground(position.x, position.z);
     // Ground too steep to climb (ASSUMPTION: as a soldier's, 55 degrees):
     // it slides along the face (the part of its move up the slope taken
     // out), and stays put only if that's steep too. (It used to stop dead,
@@ -634,7 +660,7 @@ void simulate_vehicle(MoveState& state, const MoveInput& input, const World& wor
                 Vec3 along_face = world.clamp(before.position + move);
                 along_face = world.resolve_walls(before.position, along_face, vehicle.radius(), vehicle.height(),
                                                  vehicle.step_up, velocity, blocks_vehicles);
-                const World::Ground g = world.support_at(along_face.x, along_face.z, feet, vehicle.step_up);
+                const World::Ground g = reach_ground(along_face.x, along_face.z);
                 if (!too_steep(g)) {
                     position.x = along_face.x;
                     position.z = along_face.z;

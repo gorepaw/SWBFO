@@ -201,6 +201,41 @@ void test_slopes_and_jumps() {
     CHECK(state.grounded && near(state.position.y, 0));
 }
 
+// Bug report 30: fast into a rise of the terrain more than a step over
+// where a tick began (a fall onto a hillside), never under it and through.
+void test_fast_into_a_rise() {
+    MoveParams params;
+    // Walkable (48 degrees, 1.1 m a meter) from game x -30: sliding at it
+    // fast (70 m/s, 2.3 m a tick: 2.6 m up, past what ground_at climbs
+    // back onto), it ends on it.
+    const Heightfield hill = make_ground([](double gx, double) { return gx < 30 ? 0.0 : (gx - 30) * 1.1; });
+    const World hill_world(hill);
+    MoveState state;
+    state.position = {-25, 0.2, 50};
+    state.velocity = {-70, 0, 0};
+    state.grounded = false;
+    bool under = false;
+    for (int i = 0; i < 45; ++i) {
+        state = simulate_move(state, MoveInput{}, hill_world, params, dt);
+        under = under || state.position.y < hill.height_at(state.position.x, state.position.z) - 0.01;
+    }
+    CHECK(!under && state.grounded && state.position.x < -32);
+    CHECK(near(state.position.y, hill.height_at(state.position.x, state.position.z), 0.05));
+    // Too steep (63 degrees): stopped at its foot, not through it.
+    const Heightfield cliff = make_ground([](double gx, double) { return gx < 30 ? 0.0 : (gx - 30) * 2; });
+    const World cliff_world(cliff);
+    state = MoveState{};
+    state.position = {-27, 4, 50};
+    state.velocity = {-40, -20, 0};
+    state.grounded = false;
+    under = false;
+    for (int i = 0; i < 45; ++i) {
+        state = simulate_move(state, MoveInput{}, cliff_world, params, dt);
+        under = under || state.position.y < cliff.height_at(state.position.x, state.position.z) - 0.01;
+    }
+    CHECK(!under && state.grounded && state.position.x > -31.5 && state.position.y < 3);
+}
+
 // A square floor of half-size `half` centered at (cx, cz), at `height`.
 void add_floor(BuildingCollision& b, double cx, double cz, double half, double height) {
     const Vec3 p0{cx - half, height, cz - half}, p1{cx + half, height, cz - half};
@@ -792,6 +827,7 @@ int main() {
     test_heightfield();
     test_running();
     test_slopes_and_jumps();
+    test_fast_into_a_rise();
     test_buildings();
     test_map_collision();
     test_flora_trunks();

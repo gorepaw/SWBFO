@@ -122,6 +122,35 @@ void test_hover() {
     CHECK(shot.has_value() && (shot->origin - vehicle_muzzle(driven, v)).length() < 1e-9);
 }
 
+// Bug report 30: a mount boosting (40 m/s, 1.3 m a tick) at a rise too steep
+// to climb (76 degrees: its step past the foot 2.7 m up, past what ground_at
+// climbs back onto) stops at its foot, never under the terrain and through it.
+void test_hover_into_a_rise() {
+    std::vector<float> heights;
+    for (int row = 0; row < 101; ++row) {
+        const double z = -50 + row;
+        const double h = z > -20 ? 2.0 : 2.0 + 4 * (-20 - z);
+        for (int column = 0; column < 101; ++column) heights.push_back(float(h));
+    }
+    const Heightfield ground{101, 1.0, -50, -50, std::move(heights)};
+    World world(ground);
+    const VehicleClass v = bike();
+    MoveState state;
+    state.position = {0, 2.85, -10};
+    state.velocity = {0, 0, -40};
+    state.grounded = true;
+    state.vehicle = 0;
+    MoveInput input;
+    input.forward = 127;
+    input.buttons = MoveInput::sprint;
+    bool under = false;
+    for (int i = 0; i < 45; ++i) {
+        simulate_vehicle(state, input, world, v, dt);
+        under = under || state.position.y < ground.height_at(state.position.x, state.position.z) - 0.01;
+    }
+    CHECK(!under && state.position.z > -21.5 && state.position.y < 6);
+}
+
 void test_walker() {
     Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
     World world(flat);
@@ -1423,6 +1452,7 @@ void test_bot_flies_round_rocks() {
 
 int main() {
     test_hover();
+    test_hover_into_a_rise();
     test_walker();
     test_vehicle_file();
     test_match_vehicles();

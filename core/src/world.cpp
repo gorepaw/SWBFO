@@ -967,6 +967,14 @@ World::Ground World::support_at(double x, double z, double y, double step_up, do
     return best;
 }
 
+std::optional<World::Ground> World::terrain_rise(Vec3 from, double x, double z, double reach) const {
+    const double rise = terrain_.height_at(x, z);
+    if (rise <= reach || terrain_.cut_at(x, z) || from.y < terrain_.height_at(from.x, from.z) - 0.05) {
+        return std::nullopt;
+    }
+    return Ground{rise, terrain_.normal_at(x, z), false};
+}
+
 std::optional<World::RayHit> World::raycast_hit(Vec3 a, Vec3 b, uint8_t blocks) const {
     return cast(a, b, blocks, false);
 }

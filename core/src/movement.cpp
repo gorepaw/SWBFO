@@ -213,6 +213,21 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
     // Terrain too steep to walk up: stay put horizontally. (Building floors
     // are walkable by definition; their stairs are ramps.)
     const double min_normal_y = std::cos(params.max_slope_degrees * std::numbers::pi / 180);
+    // Into a rise of the terrain more than a step over this step's start
+    // (fast, or falling onto a hillside): onto it if it's walkable, else
+    // stay put horizontally; never under it (bug report 30).
+    if (const auto rise = world.terrain_rise(state.position, position.x, position.z,
+                                             state.position.y + params.step_up);
+        rise && rise->height > ground.height) {
+        if (rise->normal.y >= min_normal_y) {
+            ground = *rise;
+        } else {
+            position.x = state.position.x;
+            position.z = state.position.z;
+            next.velocity.x = next.velocity.z = 0;
+            ground = world.support_at(position.x, position.z, state.position.y, params.step_up);
+        }
+    }
     if (next.grounded && !ground.on_floor && ground.height > state.position.y && ground.normal.y < min_normal_y) {
         position.x = state.position.x;
         position.z = state.position.z;

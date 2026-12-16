@@ -592,6 +592,21 @@ void GameServer::use_vehicle(Client& client) {
             client.state.pitch = 0;
             client.state.roll = 0;
         }
+        // A pilot gets out of a flyer landed, or just off the ground, never
+        // up in the air (bug report 30: out high up, they fell, and the
+        // ship hung there). A space battle keeps its own rule above; a
+        // gunner may still jump.
+        if (size_t(client.state.vehicle) < classes.size() &&
+            classes[size_t(client.state.vehicle)].kind == VehicleKind::flyer && client.state.seat == 0 &&
+            !client.state.grounded && !(conquest_ && conquest_->battlefield().is_space())) {
+            const VehicleClass& cls = classes[size_t(client.state.vehicle)];
+            const double floor = world_.ground_at(client.state.position.x, client.state.position.z,
+                                                client.state.position.y + 2.0, 1.5).height;
+            if (client.state.position.y - floor > cls.takeoff_height + 2.0) {
+                notify(client.entity, "Land to get out");
+                return;
+            }
+        }
         leave_vehicle(client);
         return;
     }

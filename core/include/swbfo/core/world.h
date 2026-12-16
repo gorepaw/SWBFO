@@ -192,6 +192,12 @@ public:
     // point), the floor on both sides of it, `seam` off either way. Past a
     // ledge's edge, with floor on one side only, the ground under its middle.
     Ground support_at(double x, double z, double y, double step_up, double seam = 0.25) const;
+    // The terrain at (x, z), if a move there from `from` (feet on or over the
+    // terrain) meets a rise of it higher than `reach`, which ground_at doesn't
+    // find: a fast mover (a mount over a crest, a fall onto a hillside) would
+    // end its step under the ground and fall through it (bug report 30). Not
+    // where the terrain is cut away.
+    std::optional<Ground> terrain_rise(Vec3 from, double x, double z, double reach) const;
 
     // Pushes a character's body (an upright cylinder of `radius` and
     // `height`, feet at position.y) out of the walls it overlaps after moving
