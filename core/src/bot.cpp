@@ -67,6 +67,23 @@ constexpr double orbital_boarders_aboard = 0.125;
 // on the ground (at a ticket's cost, as a death), and with nothing left there to
 // fire on (proposal).
 constexpr double boarder_patience = 120, boarder_idle_patience = 10;
+// A city battle's bot pilot (C9, step 3): a capital ship's system is its mark
+// with no one within this (m, as its prey's score), and it pulls up this far
+// short of it (its hull round it).
+constexpr double city_mark_reach = 600, city_mark_pull_up = 80;
+
+// Whether a shot from `eye` at `at` meets part `part` first, or nothing, or
+// whatever's at it (in its bounds, a little round: a system's middle is often
+// in the hull, its bounds round what shows).
+bool clear_to_part(const World& world, Vec3 eye, Vec3 at, const Destructible& d, int part) {
+    const auto hit = world.raycast_hit(eye, at);
+    if (!hit || hit->destructible == part) return true;
+    const Vec3 p = eye + (at - eye) * hit->t;
+    const Vec3 off = p - d.center;
+    constexpr double slack = 3;
+    return std::abs(off.x) <= d.half_size.x + slack && std::abs(off.y) <= d.half_size.y + slack &&
+           std::abs(off.z) <= d.half_size.z + slack;
+}
 
 // Orbital Assault: whether the battlefield has capital ships over the ground.
 bool orbital(const Battlefield& field) {
@@ -226,6 +243,27 @@ bool inside_system(const Battlefield& field, const SpaceSystem& sys) {
 }
 
 } // namespace
+
+std::optional<std::pair<int, Vec3>> city_ship_mark(const GameClient& client, Vec3 from, double range) {
+    const CityFleet* fleet = client.city_fleet();
+    if (fleet == nullptr) return std::nullopt;
+    const int side = client.self().pvp_side;
+    const Battlefield& field = fleet->field();
+    std::optional<std::pair<int, Vec3>> best;
+    double best_d = range;
+    for (const SpaceSystem& sys : field.space_systems) {
+        if (sys.owner_team == side || sys.destructible < 0 || size_t(sys.destructible) >= field.destructibles.size()) continue;
+        const size_t part = size_t(sys.destructible);
+        if (fleet->lost(sys.owner_team) || !fleet->alive(part) || fleet->shielded(part) || inside_system(field, sys)) continue;
+        const Vec3 at = field.destructibles[part].nearest(from);
+        const double d = (at - from).length();
+        if (d < best_d) {
+            best_d = d;
+            best = std::pair{sys.destructible, at};
+        }
+    }
+    return best;
+}
 
 // Boarding: where to fire on a destructible inside a capital ship from (bot.h).
 std::optional<Vec3> firing_spot(const World& world, const NavGrid* nav, const Battlefield& field, int destructible,
@@ -395,6 +433,7 @@ void Bot::go_to_recruiter(GameClient& client, double now) {
 void Bot::choose_city_pilot(GameClient& client, bool dead) {
     city_pilot_chosen_ = true;
     pilot_ = false;
+    mission_ = 0;
     pad_ = -1;
     ship_role_ = -1;  // (a role rolled again for its ship)
     const auto& city = client.city_battle();
@@ -412,6 +451,9 @@ void Bot::choose_city_pilot(GameClient& client, bool dead) {
                   classes[size_t(other.state.vehicle)].kind == VehicleKind::flyer;
     }
     if (!(random() < city_air_share && flying < city_air_share * fighters)) return;
+    // Some of them strikers (C9, step 3: Orbital Assault's share): at another
+    // side's capital ship's systems, once its shield's down, whoever's about.
+    mission_ = random() < orbital_strikers ? 2 : 0;
     // Its side's capital ship's hangar (Part 6): a pilot who died comes back
     // in it, and summons on its pads; one alive walks to a starport's.
     if (dead && city_ship_of(client.city_ships(), side)) {
@@ -2193,7 +2235,23 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                     prey = &other;
                 }
             }
-            if (prey == nullptr) {
+            // A city battle's (C9, step 3): a striker's, or with no one near
+            // any pilot's, another side's capital ship's system its shield no
+            // longer covers, gone for as if it were a flyer hanging still (the
+            // nearest of its part's bounds).
+            GameClient::Remote mark;
+            int mark_part = -1;
+            if (in_city && (mission_ == 2 || prey == nullptr || prey_score > city_mark_reach)) {
+                if (const auto m = city_ship_mark(client, me.position)) {
+                    mark_part = m->first;
+                    mark.state.position = m->second - Vec3{0, 1.2, 0};
+                    prey = &mark;
+                }
+            }
+            const bool marking = mark_part >= 0;
+            if (marking) {
+                // (Still: no reaction to it, and target_ left as what it sees.)
+            } else if (prey == nullptr) {
                 target_ = 0;
             } else if (prey->id != target_) {
                 target_ = prey->id;
@@ -2209,9 +2267,9 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                 // Another flyer, up: chased straight in, as in space (no
                 // runs: breaking off and turning in, two fighters flew
                 // side by side breaking off forever).
-                const bool airborne = prey->state.vehicle >= 0 && size_t(prey->state.vehicle) < classes.size() &&
-                                      classes[size_t(prey->state.vehicle)].kind == VehicleKind::flyer &&
-                                      prey->state.position.y - ground(prey->state.position.x, prey->state.position.z) > 8;
+                const bool airborne = marking || (prey->state.vehicle >= 0 && size_t(prey->state.vehicle) < classes.size() &&
+                                                  classes[size_t(prey->state.vehicle)].kind == VehicleKind::flyer &&
+                                                  prey->state.position.y - ground(prey->state.position.x, prey->state.position.z) > 8);
                 const Vec3 to = point - eye;
                 const Vec3 flat_to{to.x, 0, to.z};
                 const double facing = flat_to.length() > 1e-6 ? (flat_fwd.x * to.x + flat_fwd.z * to.z) / flat_to.length() : 1;
@@ -2231,7 +2289,8 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                     diving = true;
                 }
                 // About to fly into it: up and away, round for another.
-                if (diving && prey_distance < (airborne ? 25.0 : pull_up)) {
+                // (A ship's system: well short of its hull.)
+                if (diving && prey_distance < (marking ? city_mark_pull_up : airborne ? 25.0 : pull_up)) {
                     break_off_until_ = now + 2.5 + random();
                     diving = false;
                 }
@@ -2239,7 +2298,8 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             if (!diving) {
                 if (now < break_off_until_) {
                     goal = me.position + flat_fwd * 250.0;  // straight on, climbing
-                    goal.y = ground(goal.x, goal.z) + cruise + 15;
+                    // (By a ship's system, up there: on up, not down to cruise.)
+                    goal.y = marking ? me.position.y + 30 : ground(goal.x, goal.z) + cruise + 15;
                 } else if (prey == nullptr) {
                     // Round its objective, a lap of 120 m out.
                     const Vec3 post = objective_at();
@@ -2251,7 +2311,8 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             // The battlefield's edge ahead: back toward its middle.
             const double speed = std::max(me.velocity.length(), cls.min_speed);
             // (Orbital Assault's flyers have the sky round the battlefield too, inside the terrain: flyable.)
-            if (!may_fly(me.position + flat_fwd * std::max(150.0, speed * 4)) || !may_fly(me.position)) {
+            // (Not on its way to a ship's system: the ships hang beyond the area.)
+            if (!marking && (!may_fly(me.position + flat_fwd * std::max(150.0, speed * 4)) || !may_fly(me.position))) {
                 goal = battle_center();
                 goal.y = ground(goal.x, goal.z) + cruise;
                 diving = false;
@@ -2379,7 +2440,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             // 120 m off for one: its aim's wobble misses past that).
             bool bears = false;
             if (diving && !avoiding) {
-                const bool vehicle = prey->state.vehicle >= 0;
+                const bool vehicle = marking || prey->state.vehicle >= 0;
                 const double nose_pitch = std::clamp(double(aim_pitch_at), double(me.pitch) + cls.pitch_min,
                                                      double(me.pitch) + cls.pitch_max);
                 const double turn = wrap_angle(double(aim_yaw_at) - double(me.yaw));
@@ -2387,19 +2448,23 @@ void Bot::ride(GameClient& client, const World& world, double now) {
                                               double(aim_pitch_at) - nose_pitch);
                 bears = off * prey_distance < (vehicle ? 4.0 : 1.5) &&
                         prey_distance < std::min(weapon.bolt_speed * weapon.bolt_life, vehicle ? 1e9 : 120.0) &&
-                        now - target_since_ >= skill_.reaction &&
-                        !world.raycast(eye, prey->state.position + Vec3{0, 1.2, 0});
+                        (marking || now - target_since_ >= skill_.reaction) &&
+                        (marking ? clear_to_part(world, eye, prey->state.position + Vec3{0, 1.2, 0},
+                                                 client.city_fleet()->field().destructibles[size_t(mark_part)], mark_part)
+                                 : !world.raycast(eye, prey->state.position + Vec3{0, 1.2, 0}));
             }
             // Diving, throttled back for longer on it (not down low: slow
             // and level there, it would land).
-            controls.forward = (avoiding || diving) && me.position.y - ground(me.position.x, me.position.z) > 10 ? -1 : 1;
+            // (On a ship's system, only once near: it's kilometres off.)
+            const bool slowing = avoiding || (diving && (!marking || prey_distance < 400));
+            controls.forward = slowing && me.position.y - ground(me.position.x, me.position.z) > 10 ? -1 : 1;
             controls.fire = bears;
             // Missiles (the secondary button) once they've locked on.
             if (second_loaded(me, loadout)) {
                 const net::PlayerStatus& status = client.player_status();
                 controls.secondary = status.missile_target != 0 && status.missile_lock >= 1.0f;
             }
-            controls.sprint = !diving && !avoiding && now >= break_off_until_ && prey_distance > 500 && me.energy > 40.0;
+            controls.sprint = !slowing && (!diving || marking) && now >= break_off_until_ && prey_distance > 500 && me.energy > 40.0;
             client.set_input(controls);
             return;
         }

@@ -23,6 +23,7 @@
 #include <set>
 #include <vector>
 
+#include "swbfo/core/bot.h"
 #include "swbfo/core/city_battle.h"
 #include "swbfo/core/city_ships.h"
 #include "swbfo/core/client.h"
@@ -827,6 +828,23 @@ void test_city_ship_server() {
         if (sys.owner_team == 1) server.city_part_hit(size_t(sys.destructible), 1e9, ann.entity_id());
     }
     CHECK(!fleet->lost(1));
+    // C9 step 3: a bot pilot's mark. Every shield up: none (what's outside is
+    // under them, what's inside is boarders'). The Rebellion's shield
+    // generator gone: one of its ship's outside systems.
+    const Vec3 ann_at = server.state_of(ann.entity_id())->position;
+    CHECK(!city_ship_mark(ann, ann_at, 1e9));
+    for (int round = 0; round < 5; ++round) {
+        for (const ShieldLink& link : fleet->field().shield_links) {
+            if (fleet->side_of(size_t(link.controller)) == 0) server.city_part_hit(size_t(link.controller), 1e9, ann.entity_id());
+        }
+    }
+    run(1.5);
+    const auto mark = city_ship_mark(ann, ann_at, 1e9);
+    CHECK(mark && fleet->side_of(size_t(mark->first)) == 0 && !fleet->shielded(size_t(mark->first)));
+    CHECK(mark && std::any_of(fleet->field().shield_links.begin(), fleet->field().shield_links.end(), [&](const ShieldLink& s) {
+              return std::find(s.targets.begin(), s.targets.end(), mark->first) != s.targets.end();
+          }));
+    if (mark) std::printf("  Ann's mark with the Rebellion's shield down: part %d\n", mark->first);
     // The Rebellion's: every one destroyed (its shields first), 45 + 15 of its 150.
     for (int round = 0; round < 20; ++round) {
         for (const SpaceSystem& sys : fleet->field().space_systems) {
@@ -1172,17 +1190,9 @@ void test_hub_city_ships() {
     ServerConfig server_config;
     server_config.spawn = {0, 0, 0};
     server_config.wall_clock = [&] { return wall; };
-    for (const char* name : {"all_fly_xwing_sc", "imp_fly_tiefighter_sc", "rep_fly_arc170fighter_sc",
-                             "cis_fly_droidfighter_sc"}) {
-        VehicleClass v;
-        v.name = name;
-        v.label = name;
-        v.kind = VehicleKind::flyer;
-        v.max_health = 600;
-        v.bounds_min = {-3, -1, -3};
-        v.bounds_max = {3, 2, 3};
-        server_config.world_vehicles.push_back(v);
-    }
+    // The world's ships, with their guns (C9 step 3: their pilots fire on ships' systems).
+    server_config.world_vehicles = load_world_ships("game/imported_assets/vehicles");
+    CHECK(server_config.world_vehicles.size() == world_ship_classes.size());
     GameServer server(hub_link, world, server_config, &store);
     HubConfig config;
     config.name = "Bigtown";
@@ -1250,6 +1260,34 @@ void test_hub_city_ships() {
     CHECK(aboard);
     CHECK(took_off);
     CHECK(came_down);
+    // C9 step 3: the Separatists' shield generator gone (Pat's doing, for the
+    // Republic): the other sides' bot pilots go for its ship's outside systems.
+    player->service(net::ServiceRequest::battle_side, "", 2, 0);
+    run(0.5);
+    const CityFleet* fleet = server.city_fleet();
+    CHECK(fleet != nullptr);
+    if (fleet == nullptr) return;
+    for (int round = 0; round < 5; ++round) {
+        for (const ShieldLink& link : fleet->field().shield_links) {
+            if (fleet->side_of(size_t(link.controller)) == 3) server.city_part_hit(size_t(link.controller), 1e9, player->entity_id());
+        }
+    }
+    std::vector<size_t> outside;  // the Separatists' systems under its shield, now uncovered
+    for (const ShieldLink& link : fleet->field().shield_links) {
+        if (fleet->side_of(size_t(link.controller)) != 3) continue;
+        for (const int t : link.targets) {
+            if (t >= 0 && !fleet->shielded(size_t(t))) outside.push_back(size_t(t));
+        }
+    }
+    CHECK(!outside.empty());
+    const std::vector<float> before(fleet->health().begin(), fleet->health().end());
+    const auto hurt = [&] {
+        return std::any_of(outside.begin(), outside.end(), [&](size_t i) { return fleet->health()[i] < before[i]; });
+    };
+    double waited = 0;
+    for (; waited < 240 && !hurt(); waited += 10) run(10);
+    std::printf("  hub city ships: the Separatists' outside systems hurt by bot pilots %d (after %.0f s)\n", int(hurt()), waited);
+    CHECK(hurt());
     server.end_city_battle();
     run(0.5);
     CHECK(world.battle_collision_count() == 0 && server.world_pads().empty());

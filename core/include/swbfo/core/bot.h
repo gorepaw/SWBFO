@@ -32,6 +32,14 @@ Vec3 hangar_launch(const World& world, const CapitalShip& ship, Vec3 from, Vec3 
 // meets it, and with `nav`, that a walk from `from` reaches; or none.
 std::optional<Vec3> firing_spot(const World& world, const NavGrid* nav, const Battlefield& field, int destructible,
                                 Vec3 from);
+// A city battle's bot pilot's mark (docs/CITY_BATTLES.md, C9 step 3): the
+// nearest to `from`, within `range`, of the systems on the other sides' capital
+// ships (not lost) that their shields no longer cover, the outside ones (those
+// inside are boarders'), as `client`'s fleet has them: its part and the nearest
+// point of its bounds.
+inline constexpr double city_mark_range = 3000;
+std::optional<std::pair<int, Vec3>> city_ship_mark(const GameClient& client, Vec3 from, double range = city_mark_range);
+
 // Each destructible's firing spot for boarders landed on its ship's deck (a
 // system inside a capital ship; none for the rest): worked out once for a
 // battle, on a grid that routes itself (a battle's bots' grid builds apart).
