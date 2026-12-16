@@ -68,6 +68,37 @@ func _process(_delta: float) -> bool:
 		_check(str(c.get("name", "")) == TURRETS[i], "class %d is %s (%s)" % [index, TURRETS[i], str(c.get("name", ""))])
 		_check(str(c.get("kind", "")) == "turret", "%s is a turret" % TURRETS[i])
 		_check(vehicles._template(index) != null, "%s's model (%s) loads" % [TURRETS[i], str(c.get("model", ""))])
+		# Its bolts drawn from its barrels (bug report 31): a bolt 25 m out
+		# ahead of them, flying on, starts at one; a twin's take turns; one
+		# 50 m to the side isn't its.
+		if vehicles._template(index) == null:
+			continue
+		var node: Node3D = vehicles._template(index).duplicate()
+		root.add_child(node)
+		node.position = Vector3(1000.0 * (i + 1), 0.0, 0.0)
+		node.rotation.y = PI
+		vehicles._nodes[-1 - i] = {"node": node, "class": index}
+		var points: Array = vehicles._find_fire_points(node)
+		_check(not points.is_empty(), "%s has hp_fire points" % TURRETS[i])
+		if points.is_empty():
+			continue
+		var middle := Vector3.ZERO
+		for point: Array in points:
+			middle += vehicles._fire_point_position(point)
+		middle /= points.size()
+		var at := middle + Vector3(0.0, 0.0, -25.0)
+		var first: Variant = vehicles.fire_point(at, Vector3(0.0, 0.0, -300.0))
+		var second: Variant = vehicles.fire_point(at, Vector3(0.0, 0.0, -300.0))
+		var at_one := false
+		for point: Array in points:
+			at_one = at_one or (first is Vector3 and (first as Vector3).distance_to(vehicles._fire_point_position(point)) < 0.01)
+		_check(at_one, "%s's bolt starts at a barrel (%s, barrels round %s)" % [TURRETS[i], str(first), str(middle)])
+		if points.size() == 2 and first is Vector3 and second is Vector3:
+			_check((first as Vector3).distance_to(second) > 0.1, "%s's twin barrels take turns" % TURRETS[i])
+		_check(vehicles.fire_point(at + Vector3(50.0, 0.0, 0.0), Vector3(0.0, 0.0, -300.0)) == null,
+				"a bolt off to the side isn't %s's" % TURRETS[i])
+		vehicles._nodes.erase(-1 - i)
+		node.queue_free()
 	# A summoned one, derived from the X-wing, is drawn as the X-wing.
 	vehicles.derived = {classes.size(): own}
 	_check(vehicles._template(classes.size()) != null, "a derived X-wing draws")

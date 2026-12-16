@@ -221,7 +221,7 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
             for (const CityTurret& t : ship.turrets) {
                 const auto it = std::find_if(classes.begin(), classes.end(), [&](const VehicleClass& c) { return c.name == t.cls; });
                 if (it == classes.end()) continue;
-                city_guns_.push_back({ship.side, t.name, int(it - classes.begin()), t.position, t.yaw, t.respawn});
+                city_guns_.push_back({ship.side, t.name, int(it - classes.begin()), t.position, t.yaw});
             }
         }
     }

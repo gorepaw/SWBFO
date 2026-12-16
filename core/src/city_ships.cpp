@@ -210,7 +210,7 @@ CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, s
         const int c = spawn.vehicle[0] >= 0 ? spawn.vehicle[0] : spawn.vehicle[1];
         if (spawn.post >= 0 || c < 0 || size_t(c) >= field.vehicles.size()) continue;
         if (field.vehicles[size_t(c)].kind != VehicleKind::turret) continue;
-        out.turrets.push_back({spawn.name, field.vehicles[size_t(c)].name, spawn.position, spawn.yaw, spawn.respawn_time});
+        out.turrets.push_back({spawn.name, field.vehicles[size_t(c)].name, spawn.position, spawn.yaw});
     }
     out.collision.reserve(collision.triangles.size());
     for (MapCollision::Triangle t : collision.triangles) {

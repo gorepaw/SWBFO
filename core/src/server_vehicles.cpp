@@ -526,7 +526,7 @@ void GameServer::clear_city_vehicles() {
     city_guns_.clear();
 }
 
-void GameServer::update_city_guns(double dt) {
+void GameServer::update_city_guns(double) {
     const auto classes = vehicle_classes();
     for (size_t i = 0; i < city_guns_.size(); ++i) {
         CityGun& gun = city_guns_[i];
@@ -537,12 +537,12 @@ void GameServer::update_city_guns(double dt) {
                 if (!lost) continue;
                 current->dead_for = wreck_time;  // gone with its ship
             }
-            // Destroyed (or gone): back after its SpawnTime.
+            // Destroyed (or gone): not back this battle (bug report 31: its
+            // map's SpawnTime brought it back; the player disliked that).
             gun.vehicle = 0;
-            gun.wait = gun.respawn;
+            gun.down = true;
         }
-        gun.wait = std::max(0.0, gun.wait - dt);
-        if (lost || gun.wait > 0 || gun.cls < 0 || size_t(gun.cls) >= classes.size()) continue;
+        if (lost || gun.down || gun.cls < 0 || size_t(gun.cls) >= classes.size()) continue;
         const VehicleClass& cls = classes[size_t(gun.cls)];
         Vehicle v;
         v.id = next_entity_++;

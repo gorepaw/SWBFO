@@ -36,14 +36,13 @@ std::string_view city_ship_battlefield(int side);
 // server and every client.
 // One of a capital ship's guns (C9, step 2): its spawn's name (what a
 // mainframe or a destroy link names), its Battlefront class (one of
-// ships.h's world_turret_classes), where it stands in game space, its turn
-// and how long after it's destroyed it's back (its spawn's SpawnTime).
+// ships.h's world_turret_classes), where it stands in game space and its
+// turn. Destroyed, it's down for the rest of the battle (bug report 31).
 struct CityTurret {
     std::string name;
     std::string cls;
     Vec3 position;
     double yaw = 0;
-    double respawn = 45;
 };
 
 struct CityShip {

@@ -683,6 +683,97 @@ func _hardpoint_position(root: Node3D, hp_name: String) -> Variant:
 	return null
 
 
+# Where a vehicle's gun fired a bolt first seen at `at`, going `velocity`,
+# from (bug report 31: the server fires from its eye, so it was drawn
+# leaving a capital ship turret's middle): a model's fire point
+# (_find_fire_points) within `reach` m of the bolt's path back, of the vehicle
+# with the nearest within 80 m, taking turns among its points that near
+# (a twin gun's barrels); or null.
+func fire_point(at: Vector3, velocity: Vector3, reach := 6.0) -> Variant:
+	if velocity.length_squared() < 1e-6:
+		return null
+	var back := -velocity.normalized()
+	var best_entry := {}
+	var best_d := reach
+	var near := []
+	for entry: Dictionary in _nodes.values():
+		var node: Node3D = entry["node"]
+		if not is_instance_valid(node) or not node.visible:
+			continue
+		if not entry.has("fire_points"):
+			entry["fire_points"] = _find_fire_points(node)
+			entry["fire_spread"] = _fire_spread(entry["fire_points"])
+		# (A big gun's barrels stand far from its eye, where the server fires
+		# from: the space maps' ship turrets', 15 m out to each side, 57 m ahead.)
+		var spread := float(entry["fire_spread"])
+		var within := reach + spread
+		if (entry["fire_points"] as Array).is_empty() or node.global_position.distance_to(at) > 80.0 + 2.0 * spread:
+			continue
+		var points := []
+		var nearest := within
+		for point: Array in entry["fire_points"]:
+			var p := _fire_point_position(point)
+			var t := (p - at).dot(back)
+			if t < -2.0:
+				continue  # ahead of the bolt: not its gun
+			var d := (p - (at + back * maxf(t, 0.0))).length()
+			if d < within:
+				points.append(p)
+				nearest = minf(nearest, d - spread)
+		if not points.is_empty() and nearest < best_d:
+			best_d = nearest
+			best_entry = entry
+			near = points
+	if near.is_empty():
+		return null
+	var turn := int(best_entry.get("fire_turn", 0))
+	best_entry["fire_turn"] = turn + 1
+	return near[turn % near.size()]
+
+
+# A model's fire points: [node] or [skeleton, bone]. Most are hp_fire,
+# hp_fire1...; some guns' are hp_gun_r and hp_gun_l (the Mon Calamari
+# round turret's) or hp_rgun and hp_lgun (the space maps' ship turrets').
+func _find_fire_points(root: Node3D) -> Array:
+	var out := []
+	for found: Node in root.find_children("hp_*", "Node3D", true, false):
+		if _is_fire_point(found.name):
+			out.append([found])
+	for skeleton: Skeleton3D in root.find_children("*", "Skeleton3D", true, false):
+		for bone in skeleton.get_bone_count():
+			if _is_fire_point(skeleton.get_bone_name(bone)):
+				out.append([skeleton, bone])
+	return out
+
+
+static func _is_fire_point(hp_name: String) -> bool:
+	if hp_name.begins_with("hp_fire"):
+		return true
+	return hp_name.begins_with("hp_") and not hp_name.contains("gunner") and \
+			(hp_name.ends_with("gun") or hp_name.contains("gun_"))
+
+
+# How far a model's fire points stand from their middle, at most (at rest).
+func _fire_spread(points: Array) -> float:
+	if points.is_empty():
+		return 0.0
+	var middle := Vector3.ZERO
+	for point: Array in points:
+		middle += _fire_point_position(point)
+	middle /= points.size()
+	var most := 0.0
+	for point: Array in points:
+		most = maxf(most, _fire_point_position(point).distance_to(middle))
+	return most
+
+
+func _fire_point_position(point: Array) -> Vector3:
+	if point.size() == 1:
+		return (point[0] as Node3D).global_position
+	var skeleton: Skeleton3D = point[0]
+	return skeleton.global_transform * skeleton.get_bone_global_pose(int(point[1])).origin
+
+
 # The seat a soldier of `team` would get in the nearest vehicle within reach
 # (as the server reckons it: 2.5 m from its body, ASSUMPTION a little less
 # to be sure): {vehicle: its state, seat: 0 the driver's, 1.. a gunner's},

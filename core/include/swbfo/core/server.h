@@ -2411,16 +2411,16 @@ private:
     std::vector<double> city_spawn_wait_;  // ...a city battle's (Part 4)
     std::vector<uint32_t> city_spawned_;
     // A city battle's capital ships' guns (C9): each turret aboard, its class
-    // among the world's, its vehicle (0: none) and the seconds until it's back.
+    // among the world's, its vehicle (0: none yet) and whether it's been
+    // destroyed: down for the rest of the battle (bug report 31).
     struct CityGun {
         int side = -1;
         std::string name;
         int cls = -1;
         Vec3 position;
         double yaw = 0;
-        double respawn = 45;
         uint32_t vehicle = 0;
-        double wait = 0;
+        bool down = false;
     };
     std::vector<CityGun> city_guns_;
     // Ships (docs/SHIPS.md): the battle's vehicle classes, its own then the
