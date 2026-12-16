@@ -18,6 +18,34 @@ namespace swbfo::core {
 
 namespace {
 
+// The point of triangle abc nearest p (Ericson, Real-Time Collision Detection 5.1.5).
+Vec3 nearest_on_triangle(Vec3 p, Vec3 a, Vec3 b, Vec3 c) {
+    const Vec3 ab = b - a, ac = c - a, ap = p - a;
+    const double d1 = ab.dot(ap), d2 = ac.dot(ap);
+    if (d1 <= 0 && d2 <= 0) return a;
+    const Vec3 bp = p - b;
+    const double d3 = ab.dot(bp), d4 = ac.dot(bp);
+    if (d3 >= 0 && d4 <= d3) return b;
+    const double vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) return a + ab * (d1 / (d1 - d3));
+    const Vec3 cp = p - c;
+    const double d5 = ab.dot(cp), d6 = ac.dot(cp);
+    if (d6 >= 0 && d5 <= d6) return c;
+    const double vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) return a + ac * (d2 / (d2 - d6));
+    const double va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    const double denom = 1 / (va + vb + vc);
+    return a + ab * (vb * denom) + ac * (vc * denom);
+}
+
+// How far `p` is from the nearest of `triangles`.
+double distance_to(Vec3 p, std::span<const MapCollision::Triangle> triangles) {
+    double best = 1e300;
+    for (const MapCollision::Triangle& t : triangles) best = std::min(best, (nearest_on_triangle(p, t.a, t.b, t.c) - p).length());
+    return best;
+}
+
 // The space map's team a side's ship is (its [team]'s Name).
 constexpr std::array<std::string_view, city_battle_sides> ship_team{"Rebellion", "Empire", "Republic", "Separatists"};
 
@@ -224,6 +252,10 @@ CityShip lift_city_ship(const Battlefield& space, const CityShipPlacement& at, s
         }
         out.collision.push_back(t);
     }
+    // Its guns on its hull only (bug report 36): a box takes in what's near
+    // the ship on its map too, the Star Destroyer's a frigate's three guns,
+    // 170 m off its hull, left floating.
+    std::erase_if(out.turrets, [&](const CityTurret& t) { return distance_to(t.position, out.collision) > city_turret_on_hull; });
     const int team = space_team(space, at.side);
     for (const ShipPad& pad : source->plan.pads) {
         if (pad.team != team || pad.post >= 0) continue;

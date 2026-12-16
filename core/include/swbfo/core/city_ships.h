@@ -38,6 +38,9 @@ std::string_view city_ship_battlefield(int side);
 // mainframe or a destroy link names), its Battlefront class (one of
 // ships.h's world_turret_classes), where it stands in game space and its
 // turn. Destroyed, it's down for the rest of the battle (bug report 31).
+// Only those within city_turret_on_hull of the ship's collision are its
+// (bug report 36: what its box takes in off the hull floated).
+inline constexpr double city_turret_on_hull = 10;
 struct CityTurret {
     std::string name;
     std::string cls;

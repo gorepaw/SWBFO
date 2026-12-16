@@ -682,6 +682,10 @@ void test_city_ships() {
         for (const ShipPad& pad : ship.pads) CHECK(pad.team == ship.side && ship.ship.contains(pad.position + Vec3{0, 1, 0}));
         // Its hangar's spawn points aboard.
         CHECK(ship.ship.contains(ship.hangar.position));
+        // Its guns on its hull (bug report 36): the Empire's Star Destroyer
+        // keeps none of the frigate's guns that float off it.
+        CHECK(!ship.turrets.empty());
+        for (const CityTurret& t : ship.turrets) CHECK(ship.side != 1 || t.cls != "imp_bldg_frigateturret");
     }
     // Lifted alike again (as a client does).
     const auto again = lift_city_ships(placed, space);
