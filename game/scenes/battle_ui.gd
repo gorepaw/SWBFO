@@ -1084,8 +1084,12 @@ func _update_hub_minimap(client: Object) -> void:
 		var origin_x := float(_map_meta.get("origin_x", 0))
 		var origin_z := float(_map_meta.get("origin_z", 0))
 		var extent := (float(_map_meta.get("samples", 1)) - 1) * float(_map_meta.get("spacing", 1))
-		_bf2_hud.minimap = {"file": file, "texture": ImageTexture.create_from_image(image), "left_x": origin_x,
-				"top_z": origin_z + extent, "right_x": origin_x + extent, "bottom_z": origin_z}
+		# The bake's columns run along Galaxies' +x (origin_x is in Galaxies'
+		# x) and the game's x is its negative, so the picture's left edge
+		# (west) is the game's largest x: left_x > right_x (bug report 45: it
+		# was taken as game x and drew the ground mirrored).
+		_bf2_hud.minimap = {"file": file, "texture": ImageTexture.create_from_image(image), "left_x": -origin_x,
+				"top_z": origin_z + extent, "right_x": -(origin_x + extent), "bottom_z": origin_z}
 	_bf2_hud.map_range = HUB_MAP_RANGE
 	_bf2_hud.bindings["player1.map.enable"] = true
 	_bf2_hud.map_markers.append_array(hub_markers)

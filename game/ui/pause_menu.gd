@@ -155,14 +155,34 @@ func _paint_main() -> void:
 
 
 func _paint_bug() -> void:
-	var box := centered(560, 420)
+	# Everything stacked from the top at its own height (the note and the
+	# server's answer wrap to the box's width, so a long one pushes the rest
+	# down and the box grows with it; it was fixed at 420 and the note ran
+	# off both its sides, bug report 45).
+	var box_width := minf(560.0 * u, size.x - 24.0 * u)
+	var inner := box_width - 48.0 * u
+	var note := "Your build, map, position and graphics card are added for you%s." % (
+			", and the screenshot just taken" if not bug_shot.is_empty() else "")
+	var note_lines := wrap_lines("gamefont_small", note, inner)
+	var feedback_lines := wrap_lines("gamefont_small", _bug_feedback, inner)
+	var small_h: float = art.line_height("gamefont_small", u) + 2.0 * u
+	var tiny_h: float = art.line_height("gamefont_tiny", u) + 2.0 * u
+	var note_y := 58.0 * u
+	var edit_y := note_y + note_lines.size() * small_h + 10.0 * u
+	var edit_h := 200.0 * u
+	var count_y := edit_y + edit_h + 6.0 * u
+	var feedback_y := count_y + tiny_h + 8.0 * u
+	var buttons_y := feedback_y + maxi(feedback_lines.size(), 2) * small_h + 8.0 * u  # (room for two lines kept, so it doesn't jump)
+	var box_height := buttons_y + 34.0 * u + 16.0 * u
+	var box := Rect2((size - Vector2(box_width, box_height)) * 0.5, Vector2(box_width, box_height))
 	frame(box)
 	text("gamefont_large", "Report Bug", Vector2(box.get_center().x, box.position.y + 14 * u), "Center", ACCENT)
-	text("gamefont_small", "Your build, map, position and graphics card are added for you%s." % (
-			", and the screenshot just taken" if not bug_shot.is_empty() else ""),
-			Vector2(box.get_center().x, box.position.y + 58 * u), "Center", DIM)
-	_bug_edit.position = box.position + Vector2(24, 84) * u
-	_bug_edit.size = Vector2(box.size.x - 48 * u, 220 * u)
+	var line_y := box.position.y + note_y
+	for l in note_lines:
+		text("gamefont_small", l, Vector2(box.get_center().x, line_y), "Center", DIM)
+		line_y += small_h
+	_bug_edit.position = box.position + Vector2(24.0 * u, edit_y)
+	_bug_edit.size = Vector2(inner, edit_h)
 	# Typed (and its placeholder) in Battlefront's own font, like the rest of the page.
 	var bug_font: Font = art.godot_font("gamefont_small") if art != null else null
 	if bug_font != null:
@@ -172,14 +192,15 @@ func _paint_bug() -> void:
 	else:
 		_bug_edit.add_theme_font_size_override("font_size", roundi(14 * u))
 	text("gamefont_tiny", "%d / %d" % [_bug_edit.text.length(), BUG_MAX_CHARS],
-			Vector2(box.end.x - 24 * u, box.position.y + 310 * u), "Right", DIM)
-	if _bug_feedback != "":
-		feedback_text("gamefont_small", _bug_feedback, Vector2(box.get_center().x, box.position.y + 334 * u),
-				"Center", ACCENT, box.size.x - 48 * u)
+			Vector2(box.end.x - 24 * u, box.position.y + count_y), "Right", DIM)
+	line_y = box.position.y + feedback_y
+	for l in feedback_lines:
+		text("gamefont_small", l, Vector2(box.get_center().x, line_y), "Center", ACCENT)
+		line_y += small_h
 	var waiting := _bug_client != null
-	button(Rect2(Vector2(box.get_center().x - 170 * u, box.end.y - 50 * u), Vector2(160, 34) * u), "Send", "bug_send",
-			false, false, not waiting and _bug_edit.text.strip_edges() != "")
-	button(Rect2(Vector2(box.get_center().x + 10 * u, box.end.y - 50 * u), Vector2(160, 34) * u),
+	button(Rect2(Vector2(box.get_center().x - 170 * u, box.position.y + buttons_y), Vector2(160, 34) * u), "Send",
+			"bug_send", false, false, not waiting and _bug_edit.text.strip_edges() != "")
+	button(Rect2(Vector2(box.get_center().x + 10 * u, box.position.y + buttons_y), Vector2(160, 34) * u),
 			art.localize("common.back"), "back")
 
 

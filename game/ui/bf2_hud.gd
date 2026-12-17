@@ -842,8 +842,11 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 					draw_texture_rect(disc, Rect2(at.x - half, at.y - half, half * 2.0, half * 2.0), false, marker_color))
 	var north := _texture("hud_map_northpointer")
 	if north != null:
-		var direction := Vector2(0, -1).rotated(yaw)
-		var north_at := xf * Transform2D(yaw, direction * radius * 1.05)
+		# North is +z (the game's -x is east), so it's world (0, 1) put through
+		# the map's turn; the arrow points out from the middle that way. (It
+		# was placed at (0, -1), which is south: bug report 45.)
+		var direction := Vector2(0, 1).rotated(yaw)
+		var north_at := xf * Transform2D(yaw + PI, direction * radius * 1.05)
 		var north_size := radius * 0.18
 		_add(z - 3, func() -> void:
 			draw_set_transform_matrix(north_at)

@@ -192,11 +192,9 @@ func _paint() -> void:
 	var view := _view()
 	var planet_view := _zoom >= ZOOMS.size() and not planet.is_empty()
 	if planet_view:
-		# The planet's ground preview: its columns run west to east the
-		# game's way (+x), so it's flipped to put east on the right.
-		draw_set_transform(Vector2(map_rect.end.x, map_rect.position.y), 0.0, Vector2(-1, 1))
-		draw_texture_rect(planet["texture"], Rect2(Vector2.ZERO, map_rect.size), false)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		# The planet's ground preview: north up, its columns run west to east
+		# (Galaxies' +x), so as it is puts east on the right.
+		draw_texture_rect(planet["texture"], map_rect, false)
 	elif _picture != null:
 		# Where the picture's ground falls in the view (dragged, or rendered at
 		# another zoom), the part inside the map drawn (a new one's on its way).

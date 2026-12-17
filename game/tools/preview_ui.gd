@@ -195,8 +195,8 @@ func _sample_quest_hud() -> void:
 	if image == null:
 		return
 	var extent := (float(meta["samples"]) - 1) * float(meta["spacing"])
-	_hud.minimap = {"texture": ImageTexture.create_from_image(image), "left_x": meta["origin_x"],
-			"top_z": float(meta["origin_z"]) + extent, "right_x": float(meta["origin_x"]) + extent,
+	_hud.minimap = {"texture": ImageTexture.create_from_image(image), "left_x": -float(meta["origin_x"]),
+			"top_z": float(meta["origin_z"]) + extent, "right_x": -(float(meta["origin_x"]) + extent),
 			"bottom_z": meta["origin_z"]}
 	_hud.map_range = 250.0
 	_hud.map_player = {"position": Vector2(-3500, -4800), "yaw": 0.4}
