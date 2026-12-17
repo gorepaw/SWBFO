@@ -430,13 +430,14 @@ def main():
     ap.add_argument("--stats", help="weapon stats JSON written by swbfo_wiki_export")
     ap.add_argument("--export", metavar="EXE", help="run swbfo_wiki_export for the weapon stats...")
     ap.add_argument("--game", help="...on this game folder (default: this checkout's game/)")
+    ap.add_argument("--bf2-items", help="...with Battlefront II's weapons from here (default: <game>/imported_assets/items)")
     args = ap.parse_args()
     if args.worktree:
         files, ref = files_on_disk(), "working tree"
     else:
         ref = git("rev-parse", "--short=12", args.ref).strip()
         files = files_at(ref)
-    stats = derive.load_stats(args.stats, args.export, args.game or os.path.join(ROOT, "game"))
+    stats = derive.load_stats(args.stats, args.export, args.game or os.path.join(ROOT, "game"), args.bf2_items)
     if not stats:
         print("wiki: no weapon stats (--stats or --export): weapons show their multipliers only")
     data = build(files, stats)

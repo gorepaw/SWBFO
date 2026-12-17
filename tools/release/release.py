@@ -59,7 +59,7 @@ SECRETS = os.path.join(os.path.expanduser("~"), ".swbfo")
 WORKTREE = r"E:\swbfo_build\wt_release"
 BUILD = r"E:\swbfo_build\release_wt"
 STAGES = r"E:\swbfo_stage"
-TARGETS = ["swbfo_godot", "bf2tool", "swgtool", "swbfo_extract", "launcher", "swbfo_sign"]
+TARGETS = ["swbfo_godot", "bf2tool", "swgtool", "swbfo_extract", "launcher", "swbfo_sign", "swbfo_wiki_export"]
 # The editor's headless import in stage.py loads these Debug dlls (the main tree's).
 DEBUG_DLLS = [os.path.join("game", "bin", "swbfo.windows.template_debug.double.x86_64.dll"),
               os.path.join("game", "addons", "terrain_3d", "bin", "libterrain.windows.debug.x86_64.dll")]
@@ -149,7 +149,15 @@ def stage_all(commit, portable=True):
 
 def deploy_site(commit):
     """Step 5: the wiki at the released commit, and the site deployed if web/ is as committed."""
-    run([sys.executable, "-I", os.path.join(ROOT, "tools", "wiki", "build_wiki.py"), "--ref", commit])
+    wiki = [sys.executable, "-I", os.path.join(ROOT, "tools", "wiki", "build_wiki.py"), "--ref", commit]
+    # Weapon stats (DPS and the rest) from the release build's swbfo_wiki_export, on the worktree's game
+    # data at the commit and the main tree's imported Battlefront II weapons (stage_all has removed the
+    # worktree's junction by now); a build from before it existed releases without them.
+    export = os.path.join(BUILD, "server", "Release", "swbfo_wiki_export.exe")
+    if os.path.exists(export):
+        wiki += ["--export", export, "--game", os.path.join(WORKTREE, "game"),
+                 "--bf2-items", os.path.join(ROOT, "game", "imported_assets", "items")]
+    run(wiki)
     if git("status", "--porcelain", "--", "web"):
         print("web/ has uncommitted changes: the wiki's data is written, but deploy the site yourself "
               "(npx wrangler deploy, in web/api) once they're settled")

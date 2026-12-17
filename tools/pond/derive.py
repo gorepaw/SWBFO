@@ -660,10 +660,11 @@ STATS = {"dps": "Dps", "sustained_dps": "SustainedDps", "damage": "ShotDamage", 
          "vs_vehicles": "VsVehicles", "damage_type": "HitType"}
 
 
-def load_stats(path=None, exe=None, game="."):
+def load_stats(path=None, exe=None, game=".", bf2_items=None):
     """Weapon stats: a JSON file swbfo_wiki_export wrote, or run it on a game folder."""
     if exe:
-        out = subprocess.run([exe, "--game", game], capture_output=True, check=True)
+        cmd = [exe, "--game", game] + (["--bf2-items", bf2_items] if bf2_items else [])
+        out = subprocess.run(cmd, capture_output=True, check=True)
         return json.loads(out.stdout.decode("utf-8")).get("weapons", {})
     if path:
         with open(path, encoding="utf-8") as f:
