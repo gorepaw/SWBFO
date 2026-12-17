@@ -3948,7 +3948,154 @@ void test_corvette_missions() {
          });
 }
 
+// Bug report 44: a quest more than 10 levels above a character's combat
+// level isn't open to them yet, as one whose prerequisites aren't done.
+void test_level_gate() {
+    QuestBook book;
+    const auto add = [&](const std::string& id, const std::string& giver, int level,
+                         std::vector<std::string> next = {}, std::string first_npc = "") {
+        QuestDef def;
+        def.id = id;
+        def.title = id;
+        def.giver = giver;
+        def.level = level;
+        def.next = std::move(next);
+        QuestStep talk;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = first_npc.empty() ? giver : first_npc;
+        def.steps = {talk};
+        book.add(def);
+    };
+    add("near", "Gav", 11);  // 10 above a level-1 character: offered
+    add("far", "Gav", 12);   // 11 above: not yet
+    add("faraway", "Hal", 30);
+    add("chain_a", "Ana", 1, {"chain_b"});
+    add("chain_b", "", 20, {}, "Zef");  // (Ana's Next; Zef takes it up again)
+    std::vector<QuestProgress> journal;
+    const auto ids = [&](const std::vector<const QuestDef*>& defs) {
+        std::vector<std::string> out;
+        for (const QuestDef* def : defs) out.push_back(def->id);
+        return out;
+    };
+    CHECK(ids(book.offered_by("Gav", journal, nullptr, 1)) == std::vector<std::string>{"near"});
+    CHECK(book.can_accept(*book.find("near"), journal, nullptr, 1));
+    CHECK(!book.can_accept(*book.find("far"), journal, nullptr, 1) && !book.open_to(*book.find("far"), journal, nullptr, 1));
+    CHECK(book.can_accept(*book.find("far"), journal, nullptr, 2));
+    CHECK(book.offered_by("Gav", journal, nullptr, 0).size() == 2);  // (level not known: not held back)
+    CHECK(book.offered_by("Hal", journal, nullptr, 19).empty() && book.offered_by("Hal", journal, nullptr, 20).size() == 1);
+    CHECK(book.why_none("Hal", journal, nullptr, 1) == "Hal has work for you once you're combat level 20.");
+    CHECK(book.why_none("Hal", journal, nullptr, 20).empty());
+    CHECK(book.has_work_left("Hal", journal));  // its marker waits, as for a prerequisite
+    CHECK(quest_open_level(*book.find("faraway")) == 20 && quest_open_level(*book.find("near")) == 1);
+    // A prerequisite missing says so first.
+    {
+        QuestDef def;
+        def.id = "after";
+        def.title = "After";
+        def.giver = "Ula";
+        def.level = 50;
+        def.prerequisites = {"near"};
+        QuestStep talk;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = "Ula";
+        def.steps = {talk};
+        book.add(def);
+    }
+    CHECK(book.why_none("Ula", journal, nullptr, 1) == "Ula has work for you after near (Gav).");
+    // A chain's next quest too far above waits for its regiver.
+    book.accept(journal, *book.find("chain_a"));
+    book.on_talk(journal, "Ana", [](const std::string&) { return 0; });
+    CHECK(journal.back().done);
+    CHECK(book.offered_by("Zef", journal, nullptr, 1).empty() && book.offered_by("Zef", journal, nullptr, 10).size() == 1);
+    CHECK(book.why_none("Zef", journal, nullptr, 9) == "Zef has work for you once you're combat level 10.");
+    // A quest already taken stays: the gate is for taking one on.
+    journal.push_back({"far", 0, 0, false});
+    CHECK(book.why_none("Gav", journal, nullptr, 1).empty());  // ("near" still offered)
+    // The comm's calls and collections aren't held back: their own needs are the gate.
+    QuestDef called;
+    called.level = 100;
+    called.calls = {{"unarmored", 100}};
+    CHECK(quest_level_met(called, 1));
+    QuestDef collection;
+    collection.level = 62;
+    collection.collection = "Nym's Stronghold";
+    CHECK(quest_level_met(collection, 1));
+
+    // Getting Started, and the Legacy's first quests, are all open to a new character.
+    const auto root = repo_root();
+    QuestBook starter;
+    starter.load(root / "game" / "hubs" / "starter" / "mos_eisley.ini");
+    CHECK(!starter.quests().empty());
+    for (const QuestDef& def : starter.quests()) {
+        if (!quest_level_met(def, 1)) std::printf("  Getting Started's %s is held back at level 1\n", def.id.c_str());
+        CHECK(quest_level_met(def, 1));
+    }
+
+    // Through a server (no professions: combat level 1): Gav offers only
+    // "near", Hal none (and says why), and his marker waits; Ana's Next waits.
+    const auto run_server = [&] {
+        ItemCatalog catalog;
+        catalog.load(root / "game" / "items" / "swg_catalog.ini");
+        Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+        World world{ground};
+        net::LoopbackHub links;
+        net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+        net::LoopbackLink srv_link{links, server_ep};
+        net::LoopbackLink cli_link{links, client_ep};
+        ServerConfig config;
+        config.catalog = &catalog;
+        config.pvp_enabled = false;
+        config.spawn = {0, 0, 0};
+        GameServer server(srv_link, world, config, nullptr);
+        server.set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff"});
+        const uint32_t gav = server.add_npc("Gav", {3, 0, 0}, 0, 1);
+        const uint32_t hal = server.add_npc("Hal", {-3, 0, 0}, 0, 1);
+        const uint32_t ana = server.add_npc("Ana", {0, 0, 3}, 0, 1);
+        server.set_quests(&book,
+                          {{gav, "Gav", {3, 0, 0}, true}, {hal, "Hal", {-3, 0, 0}, true}, {ana, "Ana", {0, 0, 3}, true}},
+                          {});
+        GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Newcomer"});
+        double now = 0;
+        const auto run = [&](double seconds) {
+            for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+                server.update(now);
+                client.update(now);
+            }
+        };
+        const auto has = [](const std::vector<std::string>& list, const std::string& name) {
+            return std::find(list.begin(), list.end(), name) != list.end();
+        };
+        run(0.6);
+        client.talk_to(gav);
+        run(0.3);
+        CHECK(has(client.quests().ready_givers, "Gav") && !has(client.quests().ready_givers, "Hal"));
+        CHECK(has(client.quests().waiting_givers, "Hal") && !has(client.quests().easy_givers, "Hal"));
+        CHECK(client.quests().offers.size() == 1 && client.quests().offers[0].id == "near");
+        client.accept_quest("far");  // (never offered)
+        run(0.3);
+        CHECK(client.quests().active.empty());
+        client.talk_to(hal);
+        run(0.3);
+        CHECK(client.quests().offers.empty() &&
+              client.quests().offer_note == "Hal has work for you once you're combat level 20.");
+        client.talk_to(ana);
+        run(0.3);
+        CHECK(client.quests().offers.size() == 1 && client.quests().offers[0].id == "chain_a");
+        client.accept_quest("chain_a");
+        run(0.3);
+        client.talk_to(ana);  // done: its Next, chain_b (level 20), waits
+        run(0.3);
+        CHECK(client.quests().active.empty() && client.quests().completed.size() == 1);
+        CHECK(client.player_status().notice.find("chain_b waits until you're combat level 10: then see Zef") !=
+              std::string::npos);
+        client.disconnect();
+        run(0.1);
+    };
+    run_server();
+}
+
 int main() {
+    test_level_gate();
     test_book_steps();
     test_instance_steps();
     test_corvette_missions();

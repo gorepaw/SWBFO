@@ -222,6 +222,11 @@ using QuestStandings = std::map<std::string, int64_t>;
 
 inline constexpr int max_reward_choices = 8;
 
+// A quest more than this many levels above a character's combat level isn't
+// open to them yet, as one whose prerequisites aren't done: no offer, no
+// marker, refused if asked for (bug report 44).
+inline constexpr int quest_level_reach = 10;
+
 struct QuestDef {
     std::string id;
     std::string title;
@@ -286,6 +291,14 @@ struct QuestDef {
     // a piece (a collect slot's item) the player still needs (piece_for).
     std::vector<std::string> pieces_from;
 };
+
+// Whether a character of combat level `level` is near enough a quest's
+// Level to take it (quest_level_reach; `level` 0: not known, any quest).
+// A quest the comm calls them to (CallsAt: its profession levels are its
+// gate) and collections aren't held back.
+bool quest_level_met(const QuestDef& def, int level);
+// The combat level a quest opens at (1 for one never held back).
+int quest_open_level(const QuestDef& def);
 
 // A reward item naming a collection ("collection:col_nym_weeds"): a piece
 // of it the player still needs (QuestBook::missing_piece), none once done.
@@ -423,28 +436,32 @@ public:
     // player to (Lar's Homestead's Zef Ando), else the one the quest before
     // it ends with; "" for any other quest.
     const std::string& regiver(std::string_view id) const;
-    // What `giver` offers a character with this journal now.
+    // What `giver` offers a character with this journal now. `level`: their
+    // combat level, for quest_level_met (0: not known, not held back).
     std::vector<const QuestDef*> offered_by(std::string_view giver, const std::vector<QuestProgress>& journal,
-                                            const QuestStandings* standings = nullptr) const;
+                                            const QuestStandings* standings = nullptr, int level = 0) const;
     // Why `giver` offers nothing now, for the player: the quest of theirs
     // they're already on, the quest to finish first (and whose it is), a
-    // full journal, or that there's no more; "" when they do offer something.
+    // full journal, the combat level their work opens at, or that there's
+    // no more; "" when they do offer something.
     std::string why_none(std::string_view giver, const std::vector<QuestProgress>& journal,
-                         const QuestStandings* standings = nullptr) const;
+                         const QuestStandings* standings = nullptr, int level = 0) const;
     // What a mission terminal offers now: up to `count` destroy missions
     // between 300 m and 3 km out (from `from`, the terminal; else the hub's
     // origin), a different set every 10 minutes (`now` in seconds), never
-    // one the character already has.
+    // one the character already has, nor one too far above combat level
+    // `level` (quest_level_met; 0: any).
     std::vector<const QuestDef*> missions(double now, const std::vector<QuestProgress>& journal, size_t count = 6,
-                                          const Vec3* from = nullptr) const;
+                                          const Vec3* from = nullptr, int level = 0) const;
     // `standings`: the character's, for quests that need one (none: every
-    // standing 0).
+    // standing 0). `level`: their combat level (quest_level_met; 0: not known).
     bool can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal,
-                    const QuestStandings* standings = nullptr) const;
+                    const QuestStandings* standings = nullptr, int level = 0) const;
     // Whether this journal could take it but for room: not taken, its
-    // prerequisites done and standings met, no quest taken ruling it out.
+    // prerequisites done and standings met, no quest taken ruling it out,
+    // and the character's combat level near enough its own (quest_level_met).
     bool open_to(const QuestDef& def, const std::vector<QuestProgress>& journal,
-                 const QuestStandings* standings = nullptr) const;
+                 const QuestStandings* standings = nullptr, int level = 0) const;
     // Whether its prerequisites, standings and alternatives (RequiresAny) are met.
     bool requirements_met(const QuestDef& def, const std::vector<QuestProgress>& journal,
                           const QuestStandings* standings) const;

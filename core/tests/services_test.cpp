@@ -184,7 +184,7 @@ void test_trivial_quests_grey() {
     Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
     World world{ground};
     QuestBook quests;
-    for (const auto& [id, giver, level] : {std::tuple{"easy", "Easy Ana", 1}, std::tuple{"hard", "Hard Hal", 30}}) {
+    for (const auto& [id, giver, level] : {std::tuple{"easy", "Easy Ana", 1}, std::tuple{"hard", "Hard Hal", 20}}) {
         QuestDef def;
         def.id = id;
         def.title = id;
@@ -228,14 +228,17 @@ void test_trivial_quests_grey() {
         };
         run(0.6);
         CHECK(client.player_status().combat_level == 1);
-        CHECK(has(client.quests().ready_givers, "Easy Ana") && has(client.quests().ready_givers, "Hard Hal"));
+        // Hal's level-20 work is more than 10 above combat level 1: not open
+        // yet, as if a prerequisite were missing (bug report 44).
+        CHECK(has(client.quests().ready_givers, "Easy Ana") && !has(client.quests().ready_givers, "Hard Hal"));
+        CHECK(has(client.quests().waiting_givers, "Hard Hal") && !has(client.quests().easy_givers, "Hard Hal"));
         // Enough weapon experience for level 23, with the armor's 1: combat
         // level 12. Ana's level-1 work is 11 below, trivial; Hal's isn't.
         server.award_xp(client.entity_id(), book.xp_for_level(23), false);  // (unpaced: as it says)
         run(0.8);
         CHECK(client.player_status().combat_level >= 12);
         CHECK(!has(client.quests().ready_givers, "Easy Ana") && has(client.quests().waiting_givers, "Easy Ana"));
-        CHECK(has(client.quests().ready_givers, "Hard Hal"));
+        CHECK(has(client.quests().ready_givers, "Hard Hal"));  // (open from combat level 10)
         // Ana's work is open but too easy (an outlined marker), not locked away.
         CHECK(has(client.quests().easy_givers, "Easy Ana") && !has(client.quests().easy_givers, "Hard Hal"));
         client.disconnect();

@@ -365,6 +365,17 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
                 }
                 // A Next for the other side (or already taken) passes quietly.
                 if (!quest_book_->open_to(*next, client.quests, &client.reputation)) continue;
+                // One too far above them waits, as one whose prerequisites
+                // aren't done (bug report 44): its giver, or whoever takes up
+                // the chain again (regiver), has it once they're close enough.
+                if (const int level = combat_level_of(client); !quest_level_met(*next, level)) {
+                    const std::string& by = next->giver.empty() ? quest_book_->regiver(next->id) : next->giver;
+                    notes.push_back(by.empty() ? std::format("{} waits until you're combat level {}", next->title,
+                                                             quest_open_level(*next))
+                                               : std::format("{} waits until you're combat level {}: then see {}",
+                                                             next->title, quest_open_level(*next), by));
+                    continue;
+                }
                 if (!quest_book_->can_accept(*next, client.quests, &client.reputation)) {
                     notify(client.entity, std::format("Make room in your journal to take on {}", next->title));
                     continue;
@@ -922,14 +933,15 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         if (!turning.empty()) break;
         if (npc->giver) {
             client.offers.clear();
-            for (const QuestDef* def : quest_book_->offered_by(npc->name, client.quests, &client.reputation)) {
+            const int level = combat_level_of(client);  // (work too far above it isn't offered yet)
+            for (const QuestDef* def : quest_book_->offered_by(npc->name, client.quests, &client.reputation, level)) {
                 client.offers.push_back(def->id);
             }
             client.offer_source = npc->name;
             client.offer_note = client.offers.empty()
                                     ? (completed_here ? std::string("__completed__")
                                                       : quest_book_->why_none(npc->name, client.quests,
-                                                                              &client.reputation))
+                                                                              &client.reputation, level))
                                     : "";
             ++client.offer_serial;
             ++client.quest_rev;
@@ -945,8 +957,8 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
         client.job_offers.clear();
         client.offer_note.clear();
         if (terminal.kind.empty() || terminal.kind == "general") {
-            for (const QuestDef* def :
-                 quest_book_->missions(tick_ / config_.tick_rate, client.quests, 6, &terminal.position)) {
+            for (const QuestDef* def : quest_book_->missions(tick_ / config_.tick_rate, client.quests, 6,
+                                                             &terminal.position, combat_level_of(client))) {
                 client.offers.push_back(def->id);
             }
         } else {
@@ -966,7 +978,13 @@ void GameServer::handle_quest_request(Client& client, const net::QuestRequest& r
             break;
         }
         const QuestDef* def = quest_book_->find(request.quest_id);
-        if (def == nullptr || !quest_book_->can_accept(*def, client.quests, &client.reputation)) {
+        const int level = combat_level_of(client);
+        if (def != nullptr && !quest_level_met(*def, level)) {
+            // (Offered at a higher level: their gear's changed since.)
+            notify(client.entity, std::format("{} needs combat level {}", def->title, quest_open_level(*def)));
+            return;
+        }
+        if (def == nullptr || !quest_book_->can_accept(*def, client.quests, &client.reputation, level)) {
             notify(client.entity, def && def->mission ? std::format("You can take at most {} missions at a time",
                                                                     max_active_missions)
                                                       : "You can't take that quest now");
@@ -1424,7 +1442,8 @@ void GameServer::send_quest_sync(Client& client) {
         const int level = combat_level_of(client);
         for (const std::string& giver : quest_book_->givers()) {
             // Work worth doing now; work that's too easy for you is as good as none for now.
-            const auto offered = quest_book_->offered_by(giver, client.quests, &client.reputation);
+            // (Work too far above them isn't open yet: the giver's waiting, as for a prerequisite.)
+            const auto offered = quest_book_->offered_by(giver, client.quests, &client.reputation, level);
             const bool worth = std::any_of(offered.begin(), offered.end(), [&](const QuestDef* def) {
                 return def->level + quest_trivial_gap > level;
             });

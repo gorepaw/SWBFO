@@ -123,6 +123,15 @@ const QuestProgress* find_progress(const std::vector<QuestProgress>& journal, st
 
 } // namespace
 
+int quest_open_level(const QuestDef& def) {
+    if (!def.calls.empty() || !def.collection.empty() || !def.slot_of.empty()) return 1;
+    return std::max(1, def.level - quest_level_reach);
+}
+
+bool quest_level_met(const QuestDef& def, int level) {
+    return level <= 0 || level >= quest_open_level(def);
+}
+
 bool target_matches(std::string_view target, const KillTags& tags) {
     if (target.empty()) {
         return false;
@@ -927,7 +936,8 @@ bool QuestBook::requirements_met(const QuestDef& def, const std::vector<QuestPro
 }
 
 bool QuestBook::open_to(const QuestDef& def, const std::vector<QuestProgress>& journal,
-                        const QuestStandings* standings) const {
+                        const QuestStandings* standings, int level) const {
+    if (!quest_level_met(def, level)) return false;
     if (const QuestProgress* p = find_progress(journal, def.id); p != nullptr && (!p->done || !def.repeatable)) {
         return false;
     }
@@ -936,8 +946,8 @@ bool QuestBook::open_to(const QuestDef& def, const std::vector<QuestProgress>& j
 }
 
 bool QuestBook::can_accept(const QuestDef& def, const std::vector<QuestProgress>& journal,
-                           const QuestStandings* standings) const {
-    if (!open_to(def, journal, standings)) return false;
+                           const QuestStandings* standings, int level) const {
+    if (!open_to(def, journal, standings, level)) return false;
     // Getting Started quests have a pool of their own: they never fill the
     // journal against the rest, nor the rest against them.
     int active = 0, missions = 0, starter = 0;
@@ -1207,8 +1217,8 @@ std::optional<Vec3> QuestBook::nearest_of(std::string_view target, Vec3 from, in
 }
 
 std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestProgress>& journal,
-                                const QuestStandings* standings) const {
-    if (!offered_by(giver, journal, standings).empty()) return "";
+                                const QuestStandings* standings, int level) const {
+    if (!offered_by(giver, journal, standings, level).empty()) return "";
     const std::string name(giver);
     // A daily done already: when it's offered again.
     for (const QuestDef& def : quests_) {
@@ -1274,8 +1284,13 @@ std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestP
         (other != nullptr && other->line == "starter" ? starter : active) += 1;
     }
     bool offers_starter = false, offers_other = false;
+    int opens_at = 0;  // the lowest combat level work held back for it opens at
     for (const QuestDef& def : quests_) {
         if (!local(def) || !gives(def, giver, journal) || !open_to(def, journal, standings)) continue;
+        if (!quest_level_met(def, level)) {
+            opens_at = opens_at == 0 ? quest_open_level(def) : std::min(opens_at, quest_open_level(def));
+            continue;
+        }
         (def.line == "starter" ? offers_starter : offers_other) = true;
     }
     if (offers_starter && starter >= max_active_starter) {
@@ -1284,14 +1299,15 @@ std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestP
     if (offers_other && active >= max_active_quests) {
         return std::format("Your journal is full ({} quests).", max_active_quests);
     }
+    if (opens_at > 0) return std::format("{} has work for you once you're combat level {}.", name, opens_at);
     return std::format("{} has no more work for you.", name);
 }
 
 std::vector<const QuestDef*> QuestBook::offered_by(std::string_view giver, const std::vector<QuestProgress>& journal,
-                                                   const QuestStandings* standings) const {
+                                                   const QuestStandings* standings, int level) const {
     std::vector<const QuestDef*> out;
     for (const QuestDef& def : quests_) {
-        if (local(def) && gives(def, giver, journal) && can_accept(def, journal, standings)) {
+        if (local(def) && gives(def, giver, journal) && can_accept(def, journal, standings, level)) {
             out.push_back(&def);
         }
     }
@@ -1299,7 +1315,7 @@ std::vector<const QuestDef*> QuestBook::offered_by(std::string_view giver, const
 }
 
 std::vector<const QuestDef*> QuestBook::missions(double now, const std::vector<QuestProgress>& journal,
-                                                 size_t count, const Vec3* from) const {
+                                                 size_t count, const Vec3* from, int level) const {
     const Vec3 origin = from != nullptr ? *from : origin_;
     std::vector<std::pair<uint64_t, std::string>> candidates;
     if (spawns_ == nullptr) {
@@ -1326,7 +1342,7 @@ std::vector<const QuestDef*> QuestBook::missions(double now, const std::vector<Q
     std::vector<const QuestDef*> out;
     for (const auto& [key, id] : candidates) {
         if (out.size() >= count) break;
-        if (const QuestDef* def = find(id)) {
+        if (const QuestDef* def = find(id); def != nullptr && quest_level_met(*def, level)) {
             out.push_back(def);
         }
     }
