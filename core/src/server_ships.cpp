@@ -336,6 +336,10 @@ void GameServer::set_world_pads(std::vector<ShipPad> pads) {
 // In the open world (docs/CITY_BATTLES.md, Part 3): one of the player's own
 // ships, on the starport's landing pad they stand on, flying for no side.
 void GameServer::summon_world_ship(Client& client, int64_t which) {
+    if (client.spectating) {
+        notify(client.entity, "Spectators can't ride or fly in the battle");  // bug report 43
+        return;
+    }
     if (world_hangar_.pads.empty() || match_classes_.empty()) {
         notify(client.entity, "Ships are summoned on a starport's landing pads");
         return;

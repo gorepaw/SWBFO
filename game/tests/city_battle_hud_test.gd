@@ -7,12 +7,18 @@
 #    pick up, the keys go by.
 # 3. The posts: one each in the world, its ring in its owner's color; the
 #    town's terminals in the area hidden and shown again when it's over.
-# 4. Drawn without errors: near (the panel, standing in a post), far, the pick.
+# 4. Battlefront's capture display (bug report 42, ui/capture_display.gd):
+#    standing in a neutral post your side charges, its color
+#    filling from the bottom; nothing at your own side's post; another
+#    side's post being neutralized, its color below, neutral above; the top
+#    flashing another side's color while contested. Your side out: spectating.
+# 5. Drawn without errors: near (the panel, standing in a post), far, the pick.
 # Pass a path as the first user argument to save a screenshot.
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
+const CaptureDisplay = preload("res://ui/capture_display.gd")
 const CityBattlePosts = preload("res://rendering/city_battle_posts.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
 
@@ -109,6 +115,33 @@ func _initialize() -> void:
 	assert(not _hud.handle_input(_key(KEY_W), _client))
 	assert(CityBattleHud.insignia(0) == "alliance" and CityBattleHud.insignia(3) == "cis")
 	assert(CityBattleHud.insignia(-1) == "neutral")
+
+	# 4. The capture display. (The Empire's; post 3, neutral, the Empire's
+	# charge at 0.6, stands at 0 0 -40; post 1, the Empire's, at 0 0 40;
+	# post 0, the Rebellion's, at 40 0 0.)
+	_client.status["pick_in"] = -1.0
+	_client.status["pvp_side"] = 1
+	_hud.update(_client, Vector3(0, 0, -40))
+	assert(not _hud._capture.is_empty() and is_equal_approx(float(_hud._capture["split"]), 0.4))
+	assert((_hud._capture["bottom"] as Color).is_equal_approx(CityBattleHud.side_color(1, 1)))
+	assert((_hud._capture["top"] as Color).is_equal_approx(CaptureDisplay.NEUTRAL))
+	_hud.update(_client, Vector3(0, 0, 40))
+	assert(_hud._capture.is_empty())
+	_hud.update(_client, Vector3(40, 0, 0))
+	assert(not _hud._capture.is_empty() and (_hud._capture["bottom"] as Color).is_equal_approx(CityBattleHud.side_color(0, 1)))
+	_hud.update(_client, Vector3(300, 0, 0))
+	assert(_hud._capture.is_empty())
+	var grey := func(side: int) -> Color: return CaptureDisplay.NEUTRAL if side < 0 else CaptureDisplay.ENEMY
+	var flash: Dictionary = CaptureDisplay.state(-1, 0, 0.5, true, 1, 0, grey, 0.1)
+	var steady: Dictionary = CaptureDisplay.state(-1, 0, 0.5, true, 1, 0, grey, 0.6)
+	assert((flash["top"] as Color) == CaptureDisplay.ENEMY and (steady["top"] as Color) == CaptureDisplay.NEUTRAL)
+	assert(CaptureDisplay.state(1, 1, 1.0, false, 1, -1, grey, 0.0).is_empty())
+	# The Republic out (no reinforcements): one of its players spectates.
+	assert(not _hud._spectating())
+	_client.status["pvp_side"] = 2
+	_hud.update(_client, Vector3(40, 0, 0))
+	assert(_hud._spectating())
+	_client.status["pvp_side"] = 1
 
 
 func _process(_delta: float) -> bool:

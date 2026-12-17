@@ -910,6 +910,11 @@ public:
     int64_t wall_time() const { return wall_now(); }
     // Whether `a` may hurt player `b` outside a match (pvp_allowed), for tests and tools.
     bool may_hurt(uint32_t a, uint32_t b) const { return pvp_allowed(a, b); }
+    // Whether a player watches a city battle as a spectator (bug report 43).
+    bool spectating(uint32_t entity) const {
+        const Client* c = find(entity);
+        return c != nullptr && c->spectating;
+    }
     std::function<void(const CityBattleEvent&)> on_city_battle_event;
     // An admin's /citybattle [town]: the hub starts one now; what to tell them.
     std::function<std::string(const std::string& town)> on_city_battle_request;
@@ -1246,6 +1251,11 @@ private:
         double pick_deadline = -1;
         double fought_since = -1;
         double fought_seconds = 0;
+        // Knocked out of the city battle (bug report 43): the side they were
+        // out with (-1: not), and whether they're in its area as a spectator
+        // (seen by no fighter, hurting and hurt by nothing). Each tick's.
+        int city_out = -1;
+        bool spectating = false;
         net::SlotSpin slot_spin;        // their last Lugjack spin (InventorySync)
         double next_slot_spin = 0;      // when they may spin again (slot_spin_interval)
         net::RouletteSpin roulette_spin;  // their last Jubilee Wheel spin (InventorySync)
@@ -2036,6 +2046,13 @@ private:
     void city_battle_departed(const Client& client);
     // A fighter died in the battle: a reinforcement spent. Whether it was.
     bool city_battle_death(Client& victim);
+    // Bug report 43: the side `client` was knocked out of the live battle
+    // with (theirs out of reinforcements; -1: none), a spectator's coming
+    // and going, and whether two are kept apart (a spectator, or one knocked
+    // out and a fighter: neither may hurt the other).
+    int city_out_side(const Client& client) const;
+    void set_city_spectating(Client& client, bool on);
+    bool city_kept_apart(const Client& a, const Client& b) const;
     // Where a fighter of the battle respawns (nullopt: not a fighter).
     std::optional<Vec3> city_battle_respawn(Client& client, Vec3 fell_at);
     double vehicle_damage_factor(uint32_t driver) const;
@@ -2395,6 +2412,7 @@ private:
     // Anyone aboard a city ship as it goes, set down on the ground under it.
     void land_city_ship_riders();
     std::map<std::string, int> city_bots_;   // a city battle's bots' names -> sides (C4)
+    std::map<uint64_t, int> city_sides_;     // its players' characters -> the side each fought for (no rejoining)
     void city_bot_joined(Client& joined, Vec3& spawn);
     double pvp_tick_wait_ = 0;
     double match_live_time_ = 0;    // Stage 11: seconds the current match has been live

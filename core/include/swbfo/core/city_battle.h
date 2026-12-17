@@ -145,6 +145,10 @@ public:
     bool finished() const { return state_.phase == CityPhase::ended && state_.time_left <= 0; }
     // Ends it now (abandoned, the server stopping): no winner.
     void abandon(std::vector<CityBattleEvent>& events);
+    // Where `side` finished (bug report 43): 1 the winner, then the side out
+    // last 2nd, and so on (the first out last of the four); 0 while it's
+    // still fighting, or in a battle that ended with no winner.
+    int placement(int side) const;
 
     const CityBattleState& state() const { return state_; }
     const CityBattleSetup& setup() const { return setup_; }
@@ -157,7 +161,16 @@ private:
     CityBattleSetup setup_;
     CityBattleState state_;
     double empty_for_ = 0;  // seconds live with no fighter in the area
+    std::vector<int> out_order_;  // the sides out, in the order they went
 };
+
+// Faction Points a city battle's player who fought earns by where their side
+// finished (bug report 43): 400 for 1st, 300 for 2nd, 200 for 3rd, 100 for
+// 4th; and 100 in a battle that ended with no winner (placement 0).
+inline constexpr std::array<int64_t, 5> city_placement_points{100, 400, 300, 200, 100};
+inline int64_t city_placement_reward(int placement) {
+    return city_placement_points[size_t(std::clamp(placement, 0, int(city_placement_points.size()) - 1))];
+}
 
 // Where a town's eight posts go (docs/CITY_BATTLES.md, Posts): four inside
 // (at 40% of `radius`), four on the outskirts (at `radius`), the rings 45

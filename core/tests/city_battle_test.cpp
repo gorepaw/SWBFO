@@ -430,6 +430,161 @@ void test_side_out() {
     server.end_city_battle();
 }
 
+// Bug report 43: where the sides finished, in the order they went out (the
+// winner 1st, the last out 2nd, the first out 4th), and its Faction Points:
+// 400, 300, 200, 100; a battle with no winner, 100 for having fought.
+void test_placements() {
+    CityBattleSetup setup = small_setup();
+    setup.bleed = 0;
+    setup.tickets = 1;
+    CityBattle b{setup};
+    b.step(1.0, {});
+    CHECK(b.state().phase == CityPhase::live && b.placement(0) == 0);
+    b.killed(3);
+    CHECK(!b.fighting(3) && b.placement(3) == 0);  // (not until it's over)
+    b.killed(1);
+    b.killed(2);
+    CHECK(b.state().phase == CityPhase::ended && b.state().winner == 0);
+    CHECK(b.placement(0) == 1 && b.placement(2) == 2 && b.placement(1) == 3 && b.placement(3) == 4);
+    CHECK(city_placement_reward(1) == 400 && city_placement_reward(2) == 300 && city_placement_reward(3) == 200 &&
+          city_placement_reward(4) == 100 && city_placement_reward(0) == 100);
+    CityBattle quiet{setup};
+    quiet.step(1.0, {});
+    quiet.killed(3);
+    std::vector<CityBattleEvent> events;
+    quiet.abandon(events);
+    CHECK(quiet.placement(0) == 0 && quiet.placement(3) == 0);
+}
+
+// Bug report 43 on a server: the sides' players earn 400, 300, 200 and 100
+// Faction Points by where their side finished. A side out: its living
+// players in the area are moved out of it and told why; none of them can
+// rejoin (no pick, another side's pick refused); back in the area they're
+// spectators, told so: unseen by the fighters, hurting no one and hurt by
+// nothing, taking no post, counted as no fighter; out again, told that too.
+void test_spectators() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    GameServer server{server_link, world, config, &store};
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (const char* name : {"Ann", "Bob", "Cy", "Dee", "Eve"}) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        clients.push_back(std::make_unique<GameClient>(*links.back(), world, ClientConfig{.server = server_at, .name = name}));
+    }
+    GameClient& ann = *clients[0];
+    GameClient& bob = *clients[1];
+    GameClient& cy = *clients[2];
+    GameClient& dee = *clients[3];
+    GameClient& eve = *clients[4];
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        s.velocity = {};
+        server.set_state(who.entity_id(), s);
+    };
+    const auto sees = [](const GameClient& viewer, uint32_t entity) {
+        const auto remotes = viewer.remotes();
+        return std::any_of(remotes.begin(), remotes.end(), [&](const auto& r) { return r.id == entity; });
+    };
+    const auto told = [](const GameClient& who, std::string_view start) {
+        return who.player_status().notice.find(start) != std::string::npos;
+    };
+    // (One reinforcement a side: one death and it's out.)
+    const auto knock_out = [&](GameClient& who) {
+        server.npc_melee(ann.entity_id(), who.entity_id(), 1e6, DamageType::ballistic);
+        run(0.5);
+    };
+    run(1.0);
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 1;
+    setup.bleed = 0;
+    setup.area_radius = 120;
+    setup.abandon_after = 1e9;
+    setup.posts = {post_at(40, 0), post_at(-40, 0)};
+    server.start_city_battle(setup);
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    put(cy, {60, 0, -60});
+    put(dee, {-60, 0, -60});
+    put(eve, {-50, 0, -60});
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 0, 0);
+    bob.service(net::ServiceRequest::battle_side, "", 1, 0);
+    cy.service(net::ServiceRequest::battle_side, "", 2, 0);
+    dee.service(net::ServiceRequest::battle_side, "", 3, 0);
+    eve.service(net::ServiceRequest::battle_side, "", 3, 0);
+    run(0.5);
+    CHECK(ann.player_status().pvp_side == 0 && eve.player_status().pvp_side == 3);
+    CHECK(sees(ann, eve.entity_id()) && server.may_hurt(ann.entity_id(), eve.entity_id()));
+    run(125.0);  // (long enough to earn a share)
+
+    // The Separatists out: Dee dies; Eve, alive in the area, is
+    // moved out of it and told why.
+    knock_out(dee);
+    CHECK(!server.city_battle()->fighting(3));
+    const MoveState* eve_at = server.state_of(eve.entity_id());
+    CHECK(eve_at && std::hypot(eve_at->position.x, eve_at->position.z) > setup.area_radius);
+    CHECK(told(eve, "Out of the battle for Testville") && told(eve, "moved outside"));
+    CHECK(!server.spectating(eve.entity_id()));
+
+    // Back in: a spectator, told so; no pick, and no other side's.
+    put(eve, {-30, 0, 30});
+    run(0.5);
+    CHECK(server.spectating(eve.entity_id()) && told(eve, "Spectating the battle for Testville"));
+    eve.service(net::ServiceRequest::battle_side, "", 0, 0);
+    run(12.0);
+    CHECK(eve.player_status().pick_in < 0 && server.spectating(eve.entity_id()));
+    CHECK(server.city_battle()->state().fighters[0] == 1 && server.city_battle()->state().fighters[3] == 0);
+    // Unseen by the fighters; no harm either way, by anything.
+    CHECK(!sees(ann, eve.entity_id()) && !sees(bob, eve.entity_id()));
+    CHECK(!server.may_hurt(ann.entity_id(), eve.entity_id()) && !server.may_hurt(eve.entity_id(), ann.entity_id()));
+    server.npc_melee(ann.entity_id(), eve.entity_id(), 1e6, DamageType::ballistic);
+    server.npc_melee(0, eve.entity_id(), 1e6, DamageType::ballistic);
+    const double ann_health = server.health_of(ann.entity_id());
+    server.npc_melee(eve.entity_id(), ann.entity_id(), 50, DamageType::ballistic);
+    run(0.5);
+    CHECK(server.alive(eve.entity_id()) && near(server.health_of(ann.entity_id()), ann_health));
+    // Standing alone in a post takes nothing.
+    put(eve, {40, 0, 0});
+    run(12.0);
+    CHECK(server.city_battle()->state().posts[0].owner == -1 && server.city_battle()->state().posts[0].charge == 0);
+    // Out of the area: no longer a spectator, told so.
+    put(eve, {-200, 0, 0});
+    run(0.5);
+    CHECK(!server.spectating(eve.entity_id()) && told(eve, "No longer spectating"));
+
+    // The Republic out (3rd), then the Empire (2nd): the Rebellion wins.
+    knock_out(cy);
+    knock_out(bob);
+    CHECK(server.city_battle()->state().phase == CityPhase::ended && server.city_battle()->state().winner == 0);
+    run(1.0);
+    const auto rep = [](const GameClient& c, const char* side) {
+        const auto it = c.reputation().find(side);
+        return it == c.reputation().end() ? int64_t(0) : it->second;
+    };
+    CHECK(rep(ann, "rebellion") == 400);
+    CHECK(rep(bob, "empire") == 300);
+    CHECK(rep(cy, "republic") == 200);
+    CHECK(rep(dee, "separatists") == 100 && rep(eve, "separatists") == 100);
+    CHECK(told(bob, "finished 2nd") && told(ann, "1st place"));
+    server.end_city_battle();
+}
+
 // A city battle's pilots' ships (Part 5): a side's of the world's ship
 // classes, by role; none of the role, any of its side's.
 void test_world_stock_ships() {
@@ -1621,6 +1776,8 @@ int main() {
     test_server();
     test_city_vehicles();
     test_side_out();
+    test_placements();
+    test_spectators();
     test_world_stock_ships();
     test_city_ships();
     test_city_ship_server();

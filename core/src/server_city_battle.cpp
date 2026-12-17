@@ -21,11 +21,10 @@ namespace {
 
 // Seconds a player in a city battle's area has to pick a side.
 constexpr double pick_seconds = 10;
-// Seconds of fighting that earn a share of a battle's rewards, and its
-// Faction Points (docs/CITY_BATTLES.md, Rewards: proposal).
+// Seconds of fighting that earn a share of a battle's rewards
+// (docs/CITY_BATTLES.md, Rewards: proposal); its Faction Points go by where
+// the side finished (city_placement_reward, bug report 43).
 constexpr double reward_seconds = 120;
-constexpr int64_t reward_fought = 100;
-constexpr int64_t reward_won = 400;
 // How far past the area's edge someone sent out of it stands (m).
 constexpr double edge_margin = 15;
 constexpr double wreck_time = 3;  // as server_vehicles.cpp's: a vehicle this long gone is taken away
@@ -99,7 +98,58 @@ bool GameServer::pvp_allowed(uint32_t shooter, uint32_t victim) const {
     const Client* a = find(shooter);
     const Client* b = find(victim);
     if (a == nullptr || b == nullptr || a == b) return false;
+    if (city_kept_apart(*a, *b)) return false;  // (bug report 43: a spectator, or one knocked out and a fighter)
     return faction_pvp_allowed(*a, *b) || bounty_pvp_allowed(shooter, victim);
+}
+
+int GameServer::city_out_side(const Client& client) const {
+    if (!city_battle_ || city_battle_->state().phase != CityPhase::live) return -1;
+    // The side they fought for in it (a bot's, a player's character's: kept
+    // through a relog, so their flag running out doesn't let them pick
+    // again), else the side they're flagged for: out, theirs is out.
+    int side = -1;
+    if (client.bot || client.bot_ticketed) {
+        if (const auto it = city_bots_.find(client.name); it != city_bots_.end()) side = it->second;
+    } else if (const auto it = city_sides_.find(client.character); client.character != 0 && it != city_sides_.end()) {
+        side = it->second;
+    }
+    if (side < 0 && client.pvp.flagged()) side = client.pvp.side;
+    return side >= 0 && side < city_battle_sides && !city_battle_->fighting(side) ? side : -1;
+}
+
+bool GameServer::city_kept_apart(const Client& a, const Client& b) const {
+    if (!city_battle_) return false;
+    if (a.spectating || b.spectating) return true;
+    return (a.city_out >= 0 && b.battle_side >= 0) || (b.city_out >= 0 && a.battle_side >= 0);
+}
+
+void GameServer::set_city_spectating(Client& client, bool on) {
+    if (client.spectating == on) return;
+    client.spectating = on;
+    if (!city_battle_) return;
+    const std::string& town = city_battle_->setup().town_name;
+    if (on) {
+        // On foot: nothing they ride or fly may stand in the fight (it would
+        // be seen and hit). Set down on the ground under them.
+        if (client.state.vehicle >= 0) {
+            leave_vehicle(client);
+            Vec3 at = world_.clamp(client.state.position);
+            const double terrain = world_.terrain().height_at(at.x, at.z);
+            at.y = world_.support_at(at.x, at.z, std::max(terrain, at.y) + 1.0, client.stats.move.step_up).height;
+            if (at.y < -1e8) at.y = terrain;
+            client.state.position = at;
+            client.state.velocity = {};
+            ++client.spawn_count;
+        }
+        if (is_player(client)) {
+            notify(client.entity,
+                   std::format("Spectating the battle for {}: your side is out, so no one fighting can see you, "
+                               "and you can't hurt anyone or be hurt. You can't ride or fly here.",
+                               town));
+        }
+    } else if (is_player(client) && city_battle_->state().phase == CityPhase::live) {
+        notify(client.entity, std::format("No longer spectating: you've left the battle for {}.", town));
+    }
 }
 
 void GameServer::load_pvp_flag(Client& client) {
@@ -208,7 +258,10 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
         client.battle_side = -1;
         client.pick_deadline = -1;
         client.fought_seconds = 0;
+        client.city_out = -1;
+        client.spectating = false;
     }
+    city_sides_.clear();
     city_battle_.emplace(std::move(setup));
     // A big town's capital ships (Part 6): solid in the world, and their
     // hangars' pads after the starports'.
@@ -259,6 +312,8 @@ void GameServer::end_city_battle() {
         client.battle_side = -1;
         client.pick_deadline = -1;
         client.fought_seconds = 0;
+        client.city_out = -1;
+        client.spectating = false;
         if (client.pvp.kind == PvpFlagKind::battle && client.pvp.battle_ends_at == 0) {
             pvp_battle_over(client.pvp, wall);
             save_pvp_flag(client);
@@ -279,6 +334,7 @@ void GameServer::end_city_battle() {
     world_hangar_.pads.resize(std::min(world_hangar_.pads.size(), starport_pads_));
     city_battle_.reset();
     city_bots_.clear();
+    city_sides_.clear();
 }
 
 void GameServer::set_next_city_battle(const std::string& town, Vec3 center, double area_radius, int64_t starts_at) {
@@ -463,7 +519,11 @@ void GameServer::join_city_battle(Client& client, int side) {
     save_pvp_flag(client);
     client.battle_side = side;
     client.pick_deadline = -1;
-    if (is_player(client)) {
+    // (Their side for the rest of it: back after leaving, or a relog, they
+    // fight for it again, and with it out they can't join another.)
+    const bool again = client.character != 0 && city_sides_.contains(client.character);
+    if (is_player(client)) city_sides_[client.character] = side;
+    if (is_player(client) && !again) {
         notify(client.entity, std::format("You fight for {} in the battle for {}.", pvp_side_name(side),
                                           city_battle_->setup().town_name));
     }
@@ -553,15 +613,25 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
             tell_fighters(std::format("{} neutralized {}", pvp_side_name(e.side), post));
             break;
         case CityBattleEvent::side_out: {
-            tell_fighters(std::format("{} is out of reinforcements!", pvp_side_name(e.side)));
-            // Its fighters fight no more: the living sent out of the area
-            // (walking back in, they pick a side still fighting); the dead
-            // come back outside it (city_battle_respawn).
+            const std::string side_name(pvp_side_name(e.side));
+            // (Its own players are told below, in the middle of the screen.)
+            for (const Client& c : clients_) {
+                if (is_player(c) && c.battle_side != e.side && (c.battle_side >= 0 || s.in_area(c.state.position))) {
+                    notify(c.entity, std::format("{} is out of reinforcements!", side_name));
+                }
+            }
+            // Its fighters fight no more (bug report 43), and can't rejoin
+            // (city_sides_, city_out_side): the living sent out of the area,
+            // the dead come back outside it (city_battle_respawn). Back in,
+            // they're spectators.
             for (Client& c : clients_) {
                 if (c.battle_side != e.side) continue;
                 c.battle_side = -1;
+                c.city_out = e.side;
+                bool moved = false;
                 if (c.life == Life::alive && s.in_area(c.state.position)) {
                     if (const auto edge = city_battle_respawn(c, c.state.position)) {
+                        if (c.state.vehicle >= 0) leave_vehicle(c);
                         Vec3 at = world_.clamp(*edge);
                         const double terrain = world_.terrain().height_at(at.x, at.z);
                         at.y = world_.support_at(at.x, at.z, terrain + 1.0, c.stats.move.step_up).height;
@@ -569,23 +639,50 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                         c.state.position = at;
                         c.state.velocity = {};
                         ++c.spawn_count;
+                        moved = true;
                     }
                 }
+                if (!is_player(c) || state.phase != CityPhase::live) continue;
+                notify(c.entity,
+                       moved ? std::format("Out of the battle for {}: {} has no reinforcements left, so you were "
+                                           "moved outside its area. You can't rejoin this battle; back inside, "
+                                           "you can only watch as a spectator.",
+                                           s.town_name, side_name)
+                             : std::format("Out of the battle for {}: {} has no reinforcements left. You can't "
+                                           "rejoin this battle; inside its area, you can only watch as a spectator.",
+                                           s.town_name, side_name));
             }
             break;
         }
         case CityBattleEvent::ended: {
             say(std::format("city battle: {} won by {}", s.town_name, pvp_side_name(e.side)));
+            static constexpr std::array<const char*, 5> places{"", "1st", "2nd", "3rd", "4th"};
             for (Client& c : clients_) {
                 if (!is_player(c)) continue;
-                const int side = c.pvp.kind == PvpFlagKind::battle ? c.pvp.side : c.battle_side;
+                // The side they fought for (kept for the battle: a knocked
+                // out side's players' flags may be a quartermaster's).
+                int side = c.pvp.kind == PvpFlagKind::battle ? c.pvp.side : c.battle_side;
+                if (const auto it = city_sides_.find(c.character); c.character != 0 && it != city_sides_.end()) {
+                    side = it->second;
+                }
                 const bool fought = c.fought_seconds >= reward_seconds && side >= 0;
                 if (fought) {
-                    const bool won = side == e.side;
-                    earn_faction_standing(c, std::string(pvp_side_key(side)), won ? reward_won : reward_fought);
-                    notify(c.entity, std::format("{} won the battle for {}. You earned {} Faction Points.",
-                                                 e.side >= 0 ? pvp_side_name(e.side) : "No one", s.town_name,
-                                                 won ? reward_won : reward_fought));
+                    // By where their side finished (bug report 43): 400, 300, 200, 100.
+                    const int place = city_battle_->placement(side);
+                    const int64_t points = city_placement_reward(place);
+                    earn_faction_standing(c, std::string(pvp_side_key(side)), points);
+                    notify(c.entity, place == 1
+                                         ? std::format("{} won the battle for {}. You earned {} Faction Points "
+                                                       "for 1st place.",
+                                                       pvp_side_name(e.side), s.town_name, points)
+                                     : place > 1
+                                         ? std::format("{} won the battle for {}; {} finished {}. You earned {} "
+                                                       "Faction Points.",
+                                                       pvp_side_name(e.side), s.town_name, pvp_side_name(side),
+                                                       places[size_t(place)], points)
+                                         : std::format("{} won the battle for {}. You earned {} Faction Points.",
+                                                       e.side >= 0 ? pvp_side_name(e.side) : "No one", s.town_name,
+                                                       points));
                 } else {
                     notify(c.entity, e.side >= 0
                                          ? std::format("{} won the battle for {}.", pvp_side_name(e.side), s.town_name)
@@ -618,6 +715,13 @@ void GameServer::update_city_battle(double dt) {
         const bool inside = s.in_area(c.state.position) ||
                             std::any_of(city_ships_.begin(), city_ships_.end(),
                                         [&](const CityShip& ship) { return ship.ship.contains(c.state.position); });
+        // Knocked out (bug report 43): no side, no pick; in the area, a spectator.
+        c.city_out = c.battle_side >= 0 ? -1 : city_out_side(c);
+        set_city_spectating(c, c.city_out >= 0 && inside);
+        if (c.city_out >= 0) {
+            c.pick_deadline = -1;
+            continue;
+        }
         // A fighter stays in it out to its reach, at any height (city_battle_reach):
         // a pilot shot down past the area came back at their cloning bay
         // (bug report 29), and one up by the capital ships left it (33).
@@ -646,6 +750,8 @@ void GameServer::update_city_battle(double dt) {
         // most reputation with (bug report 29), then the one with the
         // fewest players, then fewest fighters.
         int side = c.pvp.flagged() && city_battle_->fighting(c.pvp.side) ? c.pvp.side : -1;
+        // Back in it (left the area, or relogged): the side they fought for.
+        if (const auto it = city_sides_.find(c.character); is_player(c) && it != city_sides_.end()) side = it->second;
         if (side < 0 && city_bots_.contains(c.name)) continue;  // (a bot whose side is out: never another)
         // Flagged for a side that's out: they sit the rest of it out, never
         // on another side (bug report 33: a Rebel came back as the Empire's).

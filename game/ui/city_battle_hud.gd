@@ -3,8 +3,10 @@
 #
 #   - In or near a battle's area: at the top, the town and the phase (its
 #     countdown), the four sides' reinforcements and fighters (yours marked,
-#     a side out struck through), and a square per post in its owner's color;
-#     standing in a post, its name and capture bar under them.
+#     a side out struck through), and a square per post in its owner's color.
+#   - Standing in a post: Battlefront's capture display at the right of the
+#     screen (ui/capture_display.gd, bug report 42), as in queued battles.
+#   - Your side out (bug report 43): a line under the panel, spectating.
 #   - Farther off on the planet: one line, "Battle for Theed".
 #   - Asked to pick a side: the four, with their keys (1-4) and the seconds
 #     left; handle_input takes those keys while it's up.
@@ -13,6 +15,7 @@
 #   - Flagged: drawn in the loadout box (ui/hub_hud.gd), not here.
 extends "res://ui/bf2_screen.gd"
 
+const CaptureDisplay = preload("res://ui/capture_display.gd")
 const SIDES := ["Rebellion", "Empire", "Republic", "Separatists"]
 # Each side's color in the open world's battles, wherever a side is shown
 # (this panel, the posts' squares and holograms, the minimap and the world
@@ -37,6 +40,7 @@ var _status: Dictionary = {}
 var _own := Vector3.ZERO
 var _dead := false
 var _hangar := false  # your choice: back in your side's hangar (kept from life to life in a battle)
+var _capture := {}    # the capture display's state (CaptureDisplay.state), {} for none
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -80,8 +84,55 @@ func update(client: Object, own_position: Vector3) -> void:
 		_hangar = false
 		client.request_spawn(0, NEAREST_POST)  # (the choice goes with the battle, or the ship)
 	visible = not _battle.is_empty()
+	_capture = {}
+	if visible and not _dead and str(_battle.get("phase", "")) == "live":
+		_capture = _capture_state(client)
 	if visible:
 		queue_redraw()
+
+
+# Battlefront's capture display for the post you stand in (bug report 42):
+# the state ui/capture_display.gd draws, in the sides' colors.
+func _capture_state(client: Object) -> Dictionary:
+	for p: Dictionary in _battle.get("posts", []):
+		var at: Vector3 = p["position"]
+		if Vector2(_own.x - at.x, _own.z - at.z).length() > float(p.get("radius", 8.0)):
+			continue
+		var own_side := int(_status.get("pvp_side", -1))
+		var holder := int(p.get("holder", -1))
+		var other := -1
+		if bool(p.get("contested", false)):
+			other = own_side if holder != own_side else _other_side_in(client, p, own_side)
+		var color_of := func(side: int) -> Color:
+			return CaptureDisplay.NEUTRAL if side < 0 else _color(side)
+		return CaptureDisplay.state(int(p.get("owner", -1)), holder, float(p.get("charge", 0.0)),
+				bool(p.get("contested", false)), own_side, other, color_of, Time.get_ticks_msec() / 1000.0)
+	return {}
+
+
+# A side other than `own_side` with someone alive in post `p` (who contests
+# it), seen from here; -1 if none is.
+func _other_side_in(client: Object, p: Dictionary, own_side: int) -> int:
+	if not client.has_method("get_remotes"):
+		return -1
+	var at: Vector3 = p["position"]
+	var radius := float(p.get("radius", 8.0))
+	for r: Dictionary in client.get_remotes():
+		var side := int(r.get("pvp_side", -1))
+		if side < 0 or side == own_side or not bool(r.get("alive", true)):
+			continue
+		var there: Vector3 = r["position"]
+		if Vector2(there.x - at.x, there.z - at.z).length() <= radius:
+			return side
+	return -1
+
+
+# Your side out of a live battle (bug report 43): you only watch it.
+func _spectating() -> bool:
+	var side := int(_status.get("pvp_side", -1))
+	var tickets: Array = _battle.get("tickets", [])
+	return str(_battle.get("phase", "")) == "live" and side >= 0 and side < tickets.size() \
+			and float(tickets[side]) <= 0.0
 
 
 # Your side's ship over this battle, if it has one (and it isn't lost: its
@@ -138,6 +189,7 @@ func _paint() -> void:
 		_paint_pick()
 	if covered:
 		return
+	CaptureDisplay.paint(self, art, size, _capture)
 	if not _battle.is_empty():
 		if _near():
 			_paint_panel()
@@ -192,7 +244,6 @@ func _paint_panel() -> void:
 	var row_w := posts.size() * (sq + gap) - gap
 	var px := box.position.x + (box.size.x - row_w) * 0.5
 	var py := box.end.y - sq - 5 * u
-	var inside: Dictionary = {}
 	for i in posts.size():
 		var p: Dictionary = posts[i]
 		var r := Rect2(px + i * (sq + gap), py, sq, sq)
@@ -206,34 +257,18 @@ func _paint_panel() -> void:
 					_color(int(p["holder"])))
 		if bool(p.get("contested", false)):
 			draw_rect(r, Color(1, 1, 1, 0.9), false, 1.5)
-		var at: Vector3 = p["position"]
-		if Vector2(_own.x - at.x, _own.z - at.z).length() <= float(p.get("radius", 8.0)):
-			inside = p
-	if not inside.is_empty():
-		_paint_capture(inside, box)
+	if _spectating():
+		var c: Vector3 = _battle["center"]
+		var in_area := Vector2(_own.x - c.x, _own.z - c.z).length() <= float(_battle["area_radius"])
+		text("gamefont_small", ("SPECTATING: %s is out of the battle" if in_area
+				else "%s is out of the battle: you can't rejoin it") % side_name(own_side),
+				Vector2(size.x * 0.5, box.end.y + 8 * u), "Center", Color(1.0, 0.45, 0.35), 0.9)
 	var ship := _own_ship()
 	if _dead and not ship.is_empty() and phase == "live":
 		var name: String = SHIPS[int(ship["side"])]
 		var line := "Respawning in the %s's hangar   [H] nearest post" % name if _hangar \
 				else "Respawning at the nearest post   [H] the %s's hangar" % name
 		text("gamefont_small", line, Vector2(size.x * 0.5, box.end.y + 22 * u), "Center", ACCENT, 0.9)
-
-
-func _paint_capture(p: Dictionary, panel: Rect2) -> void:
-	var bar := Rect2((size.x - 220 * u) * 0.5, panel.end.y + 8 * u, 220 * u, 8 * u)
-	var owner := int(p.get("owner", -1))
-	var holder := int(p.get("holder", -1))
-	var label := str(p.get("name", ""))
-	if bool(p.get("contested", false)):
-		label += " (contested)"
-	text("gamefont_tiny", label, Vector2(size.x * 0.5, bar.position.y - 1 * u), "Center", TEXT, 0.85)
-	bar.position.y += 13 * u
-	draw_rect(bar, Color(0, 0, 0, 0.65))
-	var ch := clampf(float(p.get("charge", 0.0)), 0.0, 1.0)
-	var who := owner if owner >= 0 else holder
-	if who >= 0:
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * ch, bar.size.y)), _color(who))
-	frame(bar.grow(2 * u), "border_popup", Color.WHITE, 6.0)
 
 
 func _paint_pick() -> void:

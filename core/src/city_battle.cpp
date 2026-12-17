@@ -73,6 +73,14 @@ void CityBattle::finish(int winner, std::vector<CityBattleEvent>& events) {
 
 void CityBattle::abandon(std::vector<CityBattleEvent>& events) { finish(-1, events); }
 
+int CityBattle::placement(int side) const {
+    if (state_.phase != CityPhase::ended || state_.winner < 0 || side < 0 || side >= city_battle_sides) return 0;
+    if (side == state_.winner) return 1;
+    const auto it = std::find(out_order_.begin(), out_order_.end(), side);
+    if (it == out_order_.end()) return 0;
+    return city_battle_sides - int(it - out_order_.begin());
+}
+
 void CityBattle::check_out(int side, std::vector<CityBattleEvent>* events) {
     if (state_.phase != CityPhase::live) return;
     std::vector<CityBattleEvent> local;
@@ -83,6 +91,7 @@ void CityBattle::check_out(int side, std::vector<CityBattleEvent>* events) {
         if (post.holder == side) post.holder = -1, post.charge = 0;
     }
     out.push_back({CityBattleEvent::side_out, side, -1});
+    if (std::find(out_order_.begin(), out_order_.end(), side) == out_order_.end()) out_order_.push_back(side);
     int left = -1, count = 0;
     for (int s = 0; s < city_battle_sides; ++s) {
         if (state_.tickets[size_t(s)] > 0) left = s, ++count;

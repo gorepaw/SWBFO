@@ -27,6 +27,7 @@
 extends Control
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
+const CaptureDisplay = preload("res://ui/capture_display.gd")
 
 const MESH_UNIT := 0.2
 const WEAPON_PROFILE_WIDTH := 2.6  # HUD units a held weapon's profile spans in its panel (ASSUMPTION, by eye)
@@ -60,8 +61,6 @@ const PIXEL_REFERENCE := 480.0   # "Pixels" positions (ASSUMPTION: a 640x480 scr
 const MAP_RADIUS := 0.125        # the small map's radius, in screen heights before its Scale (ASSUMPTION)
 const MAP_RANGE := 90.0          # meters from the player to the small map's edge
 
-# [layout, element name]: added to the layout drawn, at top level.
-const EXTRA_ELEMENTS := [["2playerhud", "player1cpstatus"]]
 const POST_ICON := "hud_flag_icon"   # com_bldg_controlzone's MapTexture
 
 # Element keywords drawn (others, and properties, are skipped).
@@ -101,6 +100,9 @@ var map_player := {}      # {position: Vector2, yaw}
 # from the middle, 0 up)}; {} for none.
 var locked_target := {}
 var messages: Array = []  # [{text, color, age}], newest last
+# Battlefront's capture display while you stand in a command post's region
+# (ui/capture_display.gd's state: {split, top, bottom}); {} for none.
+var capture := {}
 var perks: Array = []     # triggered perks to show (docs/PERKS.md): [{name, time (s left; < 0 held), flash (1..0)}]
 # Our adjustments to Battlefront's placements: element name -> offset, in
 # the 4:3 frame's units (x of 4/3 of the screen height, y of its height).
@@ -128,13 +130,6 @@ func load_layout(dir: String, layout := "1playerhud") -> bool:
 		return false
 	_layout = data["layouts"][layout].duplicate()
 	_discs.clear()
-	# Elements the single-player layout lacks, taken from the per-player
-	# group of the two-player one: the command post capture ring (on the
-	# right, while you're in a post's range).
-	for extra: Array in EXTRA_ELEMENTS:
-		var found := _find(data["layouts"].get(extra[0], []), extra[1])
-		if not found.is_empty():
-			_layout.append(found)
 	for node: Dictionary in data["layouts"].get("hudtransforms", []):
 		_collect_tables(node)
 	_center_team_counts()
@@ -209,6 +204,7 @@ func _draw() -> void:
 		_draw_tactical_ring(screen)
 	if not perks.is_empty():
 		_draw_perks(screen)
+	CaptureDisplay.paint(self, art, screen, capture)
 
 
 # The Deflector Shield's charge: a thin bar just above the health bar, as

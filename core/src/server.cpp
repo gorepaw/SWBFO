@@ -3143,7 +3143,7 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         {
             for (Client& target : clients_) {
                 const bool teammate = allied(shooter.team, target.team) && !config_.friendly_fire;
-                if (target.entity == shooter.entity || target.life != Life::alive || teammate ||
+                if (target.entity == shooter.entity || target.life != Life::alive || teammate || target.spectating ||
                     (pvp_blocked && !pvp_allowed(shooter.entity, target.entity)) || shielded_by_vehicle(target)) {
                     continue;
                 }
@@ -3457,7 +3457,7 @@ void GameServer::advance_bolts() {
         const bool pvp_blocked = !conquest_ && !config_.pvp_enabled && bolt.team != hostile_npc_team;
         for (const Client& target : clients_) {
             if (target.life != Life::alive || target.state.vehicle >= 0 || target.entity == bolt.owner ||
-                (allied(bolt.team, target.team) && !config_.friendly_fire) ||
+                (allied(bolt.team, target.team) && !config_.friendly_fire) || target.spectating ||
                 (pvp_blocked && !pvp_allowed(bolt.owner, target.entity))) {
                 continue;
             }
@@ -3575,8 +3575,8 @@ void GameServer::advance_bolts() {
             const bool teammate = allied(bolt.team, target.team) && !config_.friendly_fire;
             if (bounces || harmless || (pvp_blocked && !pvp_allowed(bolt.owner, target.entity)) ||
                 target.entity == bolt.owner || target.entity == bolt.passed || target.life != Life::alive ||
-                teammate || shielded_by_vehicle(target)) {
-                continue;  // (a driver inside: its vehicle takes the hit)
+                teammate || shielded_by_vehicle(target) || target.spectating) {
+                continue;  // (a driver inside: its vehicle takes the hit; a spectator blocks nothing)
             }
             // Its posture now (not rewound: ASSUMPTION, close enough). A
             // rider in the open (a bike's, a turret's gunner): seated, on it.
@@ -3750,7 +3750,7 @@ void GameServer::advance_bolts() {
             };
             for (const Client& target : clients_) {
                 if (target.entity == bolt.owner || target.life != Life::alive || shielded_by_vehicle(target) ||
-                    (allied(bolt.team, target.team) && !config_.friendly_fire) ||
+                    (allied(bolt.team, target.team) && !config_.friendly_fire) || target.spectating ||
                     (pvp_blocked && !pvp_allowed(bolt.owner, target.entity))) {
                     continue;
                 }
@@ -4226,8 +4226,8 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
     for (Client& target : clients_) {
         const bool teammate = !blast.droid && allied(bolt.team, target.team) &&
                               target.entity != bolt.owner && !config_.friendly_fire;
-        if (target.life != Life::alive || shielded_by_vehicle(target)) {
-            continue;  // (a driver inside: its vehicle takes it)
+        if (target.life != Life::alive || shielded_by_vehicle(target) || target.spectating) {
+            continue;  // (a driver inside: its vehicle takes it; a city battle's spectator, nothing)
         }
         const Vec3 target_pos = target.state.vehicle >= 0 ? body_at(target, double(tick_))
                                 : blast.droid ? target.state.position
@@ -4351,6 +4351,9 @@ void GameServer::damage_npc(Npc& npc, double raw, DamageType type, uint32_t atta
     if (npc.hidden || npc.actor_kind < 2 || npc.life != Life::alive || raw <= 0 || npc.invulnerable) {
         return;
     }
+    if (const Client* by = find(attacker); by != nullptr && by->spectating) {
+        return;  // a city battle's spectator hurts nothing (bug report 43)
+    }
     raw *= gunnery(attacker) * level_factor(attacker, npc.entity) * award_damage_factor(attacker, nullptr) *
            intimidated_factor(attacker);
     raw = companion_hit(npc.entity, attacker, raw, type) * npc_damage_taken(npc.entity);  // Stage 12
@@ -4404,8 +4407,11 @@ void GameServer::damage_target(RangeTarget& target, double raw, DamageType, uint
 // active Deflector Shield before reaching health.
 void GameServer::damage(Client& victim, double raw, DamageType type, uint32_t attacker, double shield_disrupt,
                         double shield_factor) {
-    if (victim.life != Life::alive || victim.gm) {  // (a Game Master takes no harm)
+    if (victim.life != Life::alive || victim.gm || victim.spectating) {  // (a Game Master takes no harm, nor a spectator)
         return;
+    }
+    if (const Client* by = find(attacker); by != nullptr && by->spectating) {
+        return;  // a city battle's spectator hurts no one (bug report 43)
     }
     raw *= gunnery(attacker) * level_factor(attacker, victim.entity) * award_damage_factor(attacker, &victim) *
            intimidated_factor(attacker);
@@ -4511,8 +4517,9 @@ void GameServer::kill(Client& victim, uint32_t attacker, bool is_flyer) {
         leave_vehicle(victim);
     }
     // A Game Master can't die (docs/GM.md): whatever would have killed it
-    // (its vehicle blowing up, say) leaves it whole.
-    if (victim.gm) {
+    // (its vehicle blowing up, say) leaves it whole. Nor a city battle's
+    // spectator (bug report 43).
+    if (victim.gm || victim.spectating) {
         victim.health = victim.stats.max_health;
         victim.shield = victim.stats.shield_capacity;
         return;
@@ -4628,7 +4635,7 @@ void GameServer::advance_pickups() {
         }
         const PickupDef& def = pickup_def(pickup.kind);
         for (Client& client : clients_) {
-            if (client.life != Life::alive) {
+            if (client.life != Life::alive || client.spectating) {  // (a spectator leaves them to the fighters)
                 continue;
             }
             const double dx = client.state.position.x - pickup.position.x;

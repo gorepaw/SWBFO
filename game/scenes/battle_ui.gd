@@ -8,6 +8,7 @@ const CENTER_FONT := "gamefont_large"  # the middle of the screen's messages ("E
 const BANNER_FONT := "gamefont_tiny"   # the top of the screen's match banner (capital ships, flags)
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 const Bf2Hud = preload("res://ui/bf2_hud.gd")
+const CaptureDisplay = preload("res://ui/capture_display.gd")  # Battlefront's capture display (bug report 42)
 const ClientLists = preload("res://scenes/client_lists.gd")  # the client's lists, built once a frame
 const Bf2Map = preload("res://rendering/bf2_map.gd")
 const PostHologram = preload("res://rendering/post_hologram.gd")  # a post's insignia and cone
@@ -798,6 +799,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 		_fired[id] = float(_fired[id]) + delta
 	var b := _bf2_hud.bindings
 	b.clear()
+	_bf2_hud.capture = {}
 	_bf2_hud.map_markers.clear()
 	_bf2_hud.locked_target = {}
 	_bf2_hud.map_player = {}
@@ -1041,7 +1043,11 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 		_score_screen.queue_redraw()
 
 
+# Battlefront's capture display (bug report 42: ui/capture_display.gd, its
+# CaptureDisplay), standing in a post's region on foot (riders don't capture).
 func _update_capture_ring(own: Dictionary, team: int, game: Dictionary) -> void:
+	if game["phase"] == "ended" or int(own.get("vehicle", -1)) >= 0:
+		return
 	var at: Vector3 = own["position"]
 	for i in (game["posts"] as Array).size():
 		var post: Dictionary = _battlefield["posts"][i]
@@ -1051,10 +1057,12 @@ func _update_capture_ring(own: Dictionary, team: int, game: Dictionary) -> void:
 			continue
 		var state: Dictionary = game["posts"][i]
 		var holder := int(state["holder"])
-		var b := _bf2_hud.bindings
-		b["player1.commandPost.charge"] = clampf(float(state["charge"]), 0.0, 1.0) if holder >= 0 else 0.0
-		b["player1.commandPost.color"] = NEUTRAL_COLOR if holder < 0 else (FRIEND_COLOR if holder == team else ENEMY_COLOR)
-		b["player1.commandPost.disputeColor"] = NEUTRAL_COLOR if bool(state["contested"]) else Color(0.75, 0.75, 0.75)
+		# Contested: the other side in it (ours, if another holds the charge).
+		var other := team if holder != team else 1 - team
+		var color_of := func(side: int) -> Color:
+			return CaptureDisplay.NEUTRAL if side < 0 else (CaptureDisplay.FRIEND if side == team else CaptureDisplay.ENEMY)
+		_bf2_hud.capture = CaptureDisplay.state(int(state["owner"]), holder, float(state["charge"]),
+				bool(state["contested"]), team, other, color_of, Time.get_ticks_msec() / 1000.0)
 		return
 
 

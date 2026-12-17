@@ -177,12 +177,17 @@ var _notice := ""        # a battle's outcome ("Victory at ..."): the big headli
 var _notice_time := 0.0
 var _notice_lines: PackedStringArray = []
 # Refusals worth a popup in the middle (over any screen), by how the
-# server's notice begins: [title, what it says (empty: the notice itself)].
+# server's notice begins: [title, what it says (empty: the notice itself),
+# and seconds shown if not POPUP_SECONDS].
 const POPUP_NOTICES := {
 	"Leave your vehicle before calling for rescue": ["RESCUE BEACON",
 			"Your rescue beacon can't be used while you're riding a vehicle or mount. Dismount, then use it again."],
 	"Your rescue beacon is recharging": ["RESCUE BEACON", ""],
 	"No clone bay answers your beacon": ["RESCUE BEACON", ""],
+	# A city battle's side out, and its players' spectating (bug report 43).
+	"Out of the battle for ": ["KNOCKED OUT", "", 9.0],
+	"Spectating the battle for ": ["SPECTATING", "", 8.0],
+	"No longer spectating": ["SPECTATING", ""],
 }
 const POPUP_SECONDS := 5.0
 var _popup := {}         # {title, text}: shown POPUP_SECONDS
@@ -826,12 +831,20 @@ func show_local_notice(msg: String) -> void:
 
 # Shows `msg` as a popup if it's one of POPUP_NOTICES. Returns whether it was.
 func _popup_for(msg: String) -> bool:
-	for start: String in POPUP_NOTICES:
-		if msg.begins_with(start):
-			var what: Array = POPUP_NOTICES[start]
-			_popup = {"title": what[0], "text": what[1] if str(what[1]) != "" else msg}
-			_popup_time = POPUP_SECONDS
-			return true
+	# (Several notices in one tick share a line, "  |  " between them: the
+	# popup's own, the rest to the feed.)
+	var parts := msg.split("  |  ")
+	for i in parts.size():
+		for start: String in POPUP_NOTICES:
+			if parts[i].begins_with(start):
+				var what: Array = POPUP_NOTICES[start]
+				_popup = {"title": what[0], "text": what[1] if str(what[1]) != "" else parts[i]}
+				_popup_time = float(what[2]) if what.size() > 2 else POPUP_SECONDS  # (a long one: longer)
+				var rest := parts.duplicate()
+				rest.remove_at(i)
+				if not rest.is_empty():
+					_push_feed("  |  ".join(rest))
+				return true
 	return false
 
 

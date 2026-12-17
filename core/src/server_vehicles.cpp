@@ -614,6 +614,10 @@ void GameServer::use_vehicle(Client& client) {
         notify(client.entity, std::format("Vehicles and mounts can't go into {}", zone->name));  // T9
         return;
     }
+    if (client.spectating) {
+        notify(client.entity, "Spectators can't ride or fly in the battle");  // bug report 43
+        return;
+    }
     // In a battle a player (never a bot) may put a bot of their side out of
     // its seat: the bot sitting there, if one is.
     const bool player = !client.bot && !client.bot_ticketed;
@@ -755,6 +759,10 @@ void GameServer::call_vehicle(Client& client, const ItemDef& def, const ItemInst
     if (conquest_) {
         return;
     }
+    if (client.spectating) {
+        notify(client.entity, "Spectators can't ride or fly in the battle");  // bug report 43
+        return;
+    }
     // Called already: put away (got out of first).
     for (auto it = vehicles_.begin(); it != vehicles_.end(); ++it) {
         if (it->owner != client.entity) continue;
@@ -878,6 +886,10 @@ void GameServer::damage_vehicle(Vehicle& v, double amount, uint32_t attacker, st
     }
     // A Game Master's (docs/GM.md): what it drives isn't hurt either.
     if (const Client* driver = v.driver != 0 ? find(v.driver) : nullptr; driver != nullptr && driver->gm) {
+        return;
+    }
+    // A city battle's spectator hurts nothing (bug report 43).
+    if (const Client* by = attacker != 0 ? find(attacker) : nullptr; by != nullptr && by->spectating) {
         return;
     }
     // In the open world, a player's vehicle is hurt by another player only

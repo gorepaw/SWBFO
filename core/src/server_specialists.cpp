@@ -198,6 +198,8 @@ bool GameServer::hidden_from(uint32_t viewer, uint32_t entity) const {
     const Client* target = find(entity);
     const Client* who = find(viewer);
     if (target == nullptr || who == nullptr || viewer == entity) return false;
+    // A city battle's spectator (bug report 43): unseen by its fighters.
+    if (target->spectating && who->battle_side >= 0) return true;
     if (conquest_ ? allied(who->team, target->team) : true) {
         // Outside a match players aren't enemies, unless one hunts the other.
         if (conquest_ || !pvp_allowed(viewer, entity)) return false;
@@ -220,7 +222,8 @@ bool GameServer::hidden_from(uint32_t viewer, uint32_t entity) const {
 
 bool GameServer::cloaked(uint32_t entity) const {
     const Client* client = find(entity);
-    return client != nullptr && has_effect_flag(client->spec.effects, effect_flag::cloaked);
+    // (A city battle's spectator too: nothing picks them as a target, bug report 43.)
+    return client != nullptr && (has_effect_flag(client->spec.effects, effect_flag::cloaked) || client->spectating);
 }
 
 void GameServer::show_action(Client& client, std::string action, uint32_t target, Vec3 at) {
@@ -869,6 +872,10 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
 // Abilities
 
 bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t target, Vec3 at) {
+    if (client.spectating) {  // (a city battle's spectator affects nothing in it: bug report 43)
+        notify(client.entity, "Spectators can't use abilities in the battle");
+        return false;
+    }
     const Vec3 from = client.state.position;
     const bool driving = client.state.vehicle >= 0;
     const bool vehicle_ability = a.effect == AbilityEffect::vehicle_repair || a.effect == AbilityEffect::vehicle_guard ||
