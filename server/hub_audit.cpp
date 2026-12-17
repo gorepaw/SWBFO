@@ -607,22 +607,38 @@ int main(int argc, char** argv) {
             settings.clearance = clearance;
             const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
             if (battle_posts) {
-                // Each town's city battle posts (docs/CITY_BATTLES.md), as a
-                // battle turned 0 places them: where (Galaxies x z), and
-                // whether each is walkable and reached from the town's middle.
+                // Each town's city battle posts and staging points
+                // (docs/CITY_BATTLES.md): the same every battle (bug report
+                // 41), its file's BattlePost and BattleStaging lines. Laid out
+                // as the hub lays them (turn 0, on the battle's own grid: the
+                // area, out to the pads its pilots walk to, and 60 m): where
+                // (Galaxies x z), whether each post is walkable and reached to
+                // and from the others, and whether each staging point is in
+                // the area and walked in from. A town without the lines is a
+                // problem (its battles would be planned, not tuned): its
+                // planned ones are printed, for its [town] (or [hub]) section.
                 for (const core::HubTown& town : hub.towns) {
                     if (!only_town.empty() && !same_name(only_town, town.name) && !same_name(only_town, town.id)) continue;
+                    const core::Vec3 middle{town.center.x, world->terrain().height_at(town.center.x, town.center.z),
+                                            town.center.z};
+                    core::Battlefield area;
+                    area.name = town.name + " battle";
+                    const double reach_out = core::city_area_radius(town.radius) + core::city_pad_reach + 60;
+                    area.min_x = middle.x - reach_out, area.max_x = middle.x + reach_out;
+                    area.min_z = middle.z - reach_out, area.max_z = middle.z + reach_out;
+                    const core::NavGrid area_grid(*world, area);
+                    const auto walks = [&](core::Vec3 a, core::Vec3 b) {
+                        const std::vector<core::Vec3> path = area_grid.find_path(a, b, core::city_post_route_most);
+                        return !path.empty() && std::hypot(path.back().x - b.x, path.back().z - b.z) < 4;
+                    };
+                    const bool fixed = !town.battle_posts.empty() && town.battle_staging.size() >= size_t(core::city_battle_sides);
                     const auto started = std::chrono::steady_clock::now();
-                    core::CityPostPlan plan = core::plan_city_posts(
-                        *world, town.name, town.center, town.radius, 0, [&](core::Vec3 a, core::Vec3 b) {
-                            const std::vector<core::Vec3> path = grid.find_path(a, b, core::city_post_route_most);
-                            return !path.empty() && std::hypot(path.back().x - b.x, path.back().z - b.z) < 4;
-                        },
-                        town.battle_posts, town.battle_staging);
+                    const core::CityPostPlan plan = core::plan_city_posts(*world, town.name, middle, town.radius, 0, walks,
+                                                                          town.battle_posts, town.battle_staging);
                     const double planned_ms =
                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-                    std::cout << std::format("  {} (radius {:.0f}): {} posts{}, planned in {:.0f} ms\n", town.name, town.radius,
-                                             plan.posts.size(), town.battle_posts.empty() ? "" : " (its file's)", planned_ms);
+                    std::cout << std::format("  {} (radius {:.0f}): {} posts, {}, in {:.0f} ms\n", town.name, town.radius,
+                                             plan.posts.size(), fixed ? "fixed (its file's)" : "NOT FIXED (planned)", planned_ms);
                     if (plan.posts.size() < 8) ++unreachable;
                     // Reached from one another, both ways (a post on a ledge
                     // reaches those below, and none of them reaches it): to
@@ -652,61 +668,46 @@ int main(int argc, char** argv) {
                                                  -at[i].x, at[i].z, grid.walkable(at[i]) ? "walkable" : "NOT WALKABLE",
                                                  reached ? "" : ", NO WAY TO AND FROM the others");
                     }
-                    for (int s = 0; s < core::city_battle_sides; ++s) {
-                        const core::Vec3 st = plan.staging[size_t(s)];
-                        std::cout << std::format("    staging {:<26} {:8.0f} {:8.0f}\n",
-                                                 std::string(core::pvp_side_name(s)), -st.x, st.z);
-                    }
-                    // The staging points as a battle's bots find their way:
-                    // on the battle area's own grid (the hub's: the area and
-                    // 60 m round it), for four turns (sixteen ways out), each
-                    // inside the area and walked in from to a post (its
-                    // nearest, or the one the others are reached from).
-                    core::Battlefield area;
-                    area.name = town.name + " battle";
-                    const core::Vec3 middle{town.center.x, world->terrain().height_at(town.center.x, town.center.z),
-                                            town.center.z};
-                    const double reach_out = core::city_area_radius(town.radius) + 60;
-                    area.min_x = middle.x - reach_out, area.max_x = middle.x + reach_out;
-                    area.min_z = middle.z - reach_out, area.max_z = middle.z + reach_out;
-                    const core::NavGrid area_grid(*world, area);
-                    const auto walks = [&](core::Vec3 a, core::Vec3 b) {
-                        const std::vector<core::Vec3> path = area_grid.find_path(a, b, core::city_post_route_most);
-                        return !path.empty() && std::hypot(path.back().x - b.x, path.back().z - b.z) < 4;
-                    };
-                    // Where a route from a staging point that doesn't get in
-                    // ends: how far short of the post.
+                    // The four staging points (whichever side a battle hands
+                    // each), as a battle's bots find their way: inside the
+                    // area and walked in from to a post (its nearest, or the
+                    // one the others are reached from).
                     const auto short_by = [&](core::Vec3 a, core::Vec3 b) {
                         const std::vector<core::Vec3> path = area_grid.find_path(a, b, core::city_post_route_most);
                         return path.empty() ? -1.0 : std::hypot(path.back().x - b.x, path.back().z - b.z);
                     };
-                    int staged = 0, stranded = 0;
-                    for (int t = 0; t < 4; ++t) {
-                        const double turn = t * std::numbers::pi / 8;
-                        const core::CityPostPlan turned = core::plan_city_posts(*world, town.name, middle, town.radius, turn, walks, town.battle_posts, town.battle_staging);
-                        if (turned.posts.empty()) continue;
-                        for (int s = 0; s < core::city_battle_sides; ++s) {
-                            const core::Vec3 st = turned.staging[size_t(s)];
-                            ++staged;
-                            const double out = std::hypot(st.x - middle.x, st.z - middle.z);
-                            const bool inside = out <= core::city_area_radius(town.radius);
-                            const auto nearest = std::min_element(
-                                turned.posts.begin(), turned.posts.end(), [&](const auto& a, const auto& b) {
-                                    return std::hypot(a.position.x - st.x, a.position.z - st.z) <
-                                           std::hypot(b.position.x - st.x, b.position.z - st.z);
-                                });
-                            if (inside && (walks(st, nearest->position) || walks(st, turned.hub))) continue;
-                            ++stranded;
-                            ++unreachable;
-                            const double left = short_by(st, turned.hub);
-                            std::cout << std::format("    turn {:4.1f} deg: staging {} at {:.0f} {:.0f} ({:.0f} m out): {}\n",
-                                                     turn * 180 / std::numbers::pi, core::pvp_side_name(s), -st.x, st.z, out,
-                                                     !inside ? std::string("PAST THE AREA")
-                                                     : left < 0 ? std::string("NO WAY IN")
-                                                                : std::format("NO WAY IN (ends {:.0f} m short)", left));
+                    int stranded = 0;
+                    for (int s = 0; s < core::city_battle_sides && !plan.posts.empty(); ++s) {
+                        const core::Vec3 st = plan.staging[size_t(s)];
+                        const double out = std::hypot(st.x - middle.x, st.z - middle.z);
+                        const bool inside = out <= core::city_area_radius(town.radius);
+                        const auto nearest = std::min_element(plan.posts.begin(), plan.posts.end(), [&](const auto& a, const auto& b) {
+                            return std::hypot(a.position.x - st.x, a.position.z - st.z) <
+                                   std::hypot(b.position.x - st.x, b.position.z - st.z);
+                        });
+                        const bool in = inside && (walks(st, nearest->position) || walks(st, plan.hub));
+                        if (!in) ++stranded, ++unreachable;
+                        const double left = in ? 0 : short_by(st, plan.hub);
+                        std::cout << std::format("    staging {}                          {:8.0f} {:8.0f}  {:.0f} m out{}\n", s + 1,
+                                                 -st.x, st.z, out,
+                                                 in        ? std::string()
+                                                 : !inside ? std::string(", PAST THE AREA")
+                                                 : left < 0 ? std::string(", NO WAY IN")
+                                                            : std::format(", NO WAY IN (ends {:.0f} m short)", left));
+                    }
+                    std::cout << std::format("    staging reached: {} of {}\n", core::city_battle_sides - stranded,
+                                             core::city_battle_sides);
+                    if (!fixed) {
+                        ++unreachable;
+                        std::cout << std::format("    for {}'s [town] (or [hub]) section:\n", town.name);
+                        for (const core::CommandPost& post : plan.posts) {
+                            std::cout << std::format("      BattlePost = {:.1f} {:.1f} {}\n", -post.position.x, post.position.z,
+                                                     post.shown_name());
+                        }
+                        for (const core::Vec3& st : plan.staging) {
+                            std::cout << std::format("      BattleStaging = {:.1f} {:.1f}\n", -st.x, st.z);
                         }
                     }
-                    std::cout << std::format("    staging reached: {} of {}\n", staged - stranded, staged);
                 }
                 continue;
             }

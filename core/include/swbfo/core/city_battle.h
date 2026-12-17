@@ -200,7 +200,8 @@ struct CityPostPlan {
 // the ground there; the hub the one nearest its middle), and its staging
 // points are planned round them. `staging`, its BattleStaging lines (at
 // least city_battle_sides of them), are its staging points instead, handed
-// round the sides by the turn.
+// round the sides by the turn. (A hub plans every battle at turn 0, and
+// hands the staging points round with turn_city_staging: bug report 41.)
 using PostReachable = std::function<bool(Vec3 from, Vec3 to)>;
 // A city battle's area round a town of `town_radius` m: 1.5 times it, at
 // least 200 m.
@@ -240,6 +241,18 @@ CityPostPlan plan_city_posts(const World& world, const std::string& town_name, V
                              double turn, const PostReachable& reachable = {},
                              const std::vector<CommandPost>& placed = {},
                              const std::vector<Vec3>& staging = {});
+// Bug report 41: a town's posts and its four staging points are the same
+// every battle, so its fights can be tuned: its file's BattlePost and
+// BattleStaging lines (every town has them; `swbfo_hub_audit --battle-posts`
+// checks them, and prints a town without them its lines), else
+// plan_city_posts' at turn 0. Only which side starts from which point goes
+// round: each battle hands them on `quarters` quarter turns (side s gets the
+// point side s + quarters had at turn 0).
+inline void turn_city_staging(CityPostPlan& plan, int quarters) {
+    const std::array<Vec3, city_battle_sides> was = plan.staging;
+    const int n = city_battle_sides;
+    for (int s = 0; s < n; ++s) plan.staging[size_t(s)] = was[size_t(((s + quarters) % n + n) % n)];
+}
 // Ground vehicles at the posts (docs/CITY_BATTLES.md, Part 4, proposals):
 // a spawn this far from its post (clear of its capture ring), a medium one
 // at an outskirts post of a town this big, and Battlefront's SpawnTime and

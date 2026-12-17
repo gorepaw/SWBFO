@@ -231,6 +231,14 @@ void test_post_placement() {
         const Vec3 next = staging_spots[size_t(s + 1) % staging_spots.size()];
         CHECK(std::abs(turned.staging[size_t(s)].x - next.x) < 0.01 && std::abs(turned.staging[size_t(s)].z - next.z) < 0.01);
     }
+    // The hub's way (bug report 41): planned at turn 0, the points handed on
+    // a quarter turn as the turn would, and back round after four.
+    const auto same = [](Vec3 a, Vec3 b) { return std::abs(a.x - b.x) < 0.01 && std::abs(a.z - b.z) < 0.01; };
+    CityPostPlan handed = staged;
+    turn_city_staging(handed, 1);
+    for (int s = 0; s < city_battle_sides; ++s) CHECK(same(handed.staging[size_t(s)], turned.staging[size_t(s)]));
+    turn_city_staging(handed, 3);
+    for (int s = 0; s < city_battle_sides; ++s) CHECK(same(handed.staging[size_t(s)], staged.staging[size_t(s)]));
     // Every staging point clear of the posts (none on one), the planner's too.
     for (const CityPostPlan* p : {&plan, &walled, &big}) {
         for (const Vec3& s : p->staging) CHECK(nearest_post(*p, s) >= city_staging_post_clear);
@@ -1234,6 +1242,7 @@ void test_hub_schedule() {
     // An admin can't start another meanwhile.
     CHECK(server.on_city_battle_request && server.on_city_battle_request("").starts_with("A battle is on"));
     // Over: its people come back.
+    const CityBattleSetup first_setup = first->setup();
     server.end_city_battle();
     run(0.5);
     CHECK(server.city_battle() == nullptr && sees_vendor() && !player->city_battle());
@@ -1243,6 +1252,27 @@ void test_hub_schedule() {
     CHECK(server.on_city_battle_request("").starts_with("A battle for Alpha is being set up"));
     wait_for_battle();
     CHECK(server.city_battle() != nullptr);
+    // Bug report 41: every battle for a town has the same posts, where they
+    // were, named the same, and the same four staging points (only which
+    // side starts from which may change). Alpha's file places none: both
+    // are planned at turn 0. (Random turns put the second's elsewhere.)
+    const auto same_spot = [](Vec3 a, Vec3 b) { return std::hypot(a.x - b.x, a.z - b.z) < 0.01; };
+    for (int battle = 0; battle < 3 && server.city_battle() != nullptr; ++battle) {
+        const CityBattleSetup& again = server.city_battle()->setup();
+        CHECK(again.posts.size() == first_setup.posts.size());
+        for (size_t i = 0; i < std::min(again.posts.size(), first_setup.posts.size()); ++i) {
+            CHECK(same_spot(again.posts[i].position, first_setup.posts[i].position));
+            CHECK(again.posts[i].label == first_setup.posts[i].label);
+        }
+        for (const Vec3& point : again.staging) {
+            CHECK(std::any_of(first_setup.staging.begin(), first_setup.staging.end(),
+                              [&](const Vec3& was) { return same_spot(point, was); }));
+        }
+        server.end_city_battle();
+        run(0.5);
+        CHECK(server.on_city_battle_request("alp").starts_with("A battle for Alpha"));
+        wait_for_battle();
+    }
 }
 
 // Bug report 24: the next slot's town picked ahead and sent for the map;

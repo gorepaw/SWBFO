@@ -1,8 +1,11 @@
 // A hub's city battles (docs/CITY_BATTLES.md): every CityBattleInterval
 // seconds of the wall clock (at :00 and :30), a planet with players on it
 // and no battle going starts one in one of its towns, at random (not the
-// last one again; picked as the slot before passes, for the map). Its posts (its file's, BattlePost, or plan_city_posts')
-// are worked out on a thread of their own: finding which of them a walled
+// last one again; picked as the slot before passes, for the map). Its posts
+// and staging points are the same every battle (its file's BattlePost and
+// BattleStaging lines, else plan_city_posts' at turn 0: bug report 41), the
+// sides handed round the staging points. They're worked out on a thread of
+// their own: finding which of them a walled
 // yard shuts off takes routes, seconds of them, which in the hub's loop
 // would hold up every planet's ticks. Once they're ready the battle starts
 // (its minute's warning then), the town's people leave for it (hidden, and
@@ -133,7 +136,10 @@ std::string Hub::start_city_battle(const std::string& wanted) {
     const HubTown town = config_.towns[index];
     const Vec3 center{town.center.x, world_.terrain().height_at(town.center.x, town.center.z), town.center.z};
     const double area = area_radius_for(town);
-    const double turn = std::uniform_real_distribution<double>(0, 2 * std::numbers::pi)(random_);
+    // The same posts and staging points every battle (bug report 41: random
+    // ones made tuning a town's fights impossible): its file's, else as
+    // planned at turn 0. Only the sides go round the staging points.
+    const int quarters = std::uniform_int_distribution<int>(0, city_battle_sides - 1)(random_);
     // The battle area's ground, where its posts must be reached (and, C4,
     // where its bots will find their way): a grid of its own, built lazily.
     // Out to the starport pads its pilots walk to (Part 5), and a margin.
@@ -158,15 +164,16 @@ std::string Hub::start_city_battle(const std::string& wanted) {
     city_planning_->town = index;
     city_planning_->ground = grid;
     city_planning_->cancel = cancel;
-    city_planning_->plan = std::async(std::launch::async, [world, grid, cancel, town, center, turn, area, spaces] {
+    city_planning_->plan = std::async(std::launch::async, [world, grid, cancel, town, center, quarters, area, spaces] {
         const auto reachable = [&](Vec3 from, Vec3 to) {
             if (*cancel) return false;
             const std::vector<Vec3> path = grid->find_path(from, to, city_post_route_most);
             return !path.empty() && std::hypot(path.back().x - to.x, path.back().z - to.z) < 4;
         };
         CityBattlePlan plan;
-        plan.posts = plan_city_posts(*world, town.name, center, town.radius, turn, reachable, town.battle_posts,
+        plan.posts = plan_city_posts(*world, town.name, center, town.radius, 0, reachable, town.battle_posts,
                                      town.battle_staging);
+        turn_city_staging(plan.posts, quarters);
         if (!plan.posts.posts.empty() && std::any_of(spaces.begin(), spaces.end(), [](auto* s) { return s != nullptr; })) {
             const CityShipSpace space = [&](int side) { return spaces[size_t(side)]; };
             const auto placed = plan_city_ships(*world, center, area, plan.posts.staging, space);
