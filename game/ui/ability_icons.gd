@@ -182,6 +182,12 @@ static func _draw(image: Image, ability: String) -> bool:
 		"frc_pull":
 			if not _hud_model(image, "hud_force_pull"):
 				_waves(image, Vector2(48, 78), true)
+		"frc_choke":
+			if not _hud_model(image, "hud_force_choke"):
+				_claws(image)
+		"frc_lightning":
+			if not _hud_model(image, "hud_force_lightning"):
+				_bolt(image, C, 1.0)
 		"frc_heal": _force_heal(image)
 		_: return false
 	return true

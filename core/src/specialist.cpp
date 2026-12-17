@@ -122,14 +122,14 @@ uint64_t to_uint(const std::string& text) {
     }
 }
 
-constexpr std::array<std::string_view, 31> effect_names{
+constexpr std::array<std::string_view, 33> effect_names{
     "buff",          "heal",        "heal_area", "damage_area",      "hazard",
     "cleanse",       "revive",      "cloak",     "mark",             "snare",
     "jump",          "deploy",      "strike",    "supply",           "vehicle_repair",
     "vehicle_guard", "companion_repair", "companion_overcharge", "perform", "track",
     "seeker",        "hvt",         "tranquilize", "tame",           "sample_dna",
     "blind",         "vehicle_boost", "vehicle_flare", "companion_self_destruct",
-    "force_push",    "force_pull",
+    "force_push",    "force_pull",    "choke",     "lightning",
 };
 constexpr std::array<std::string_view, 5> target_names{"self", "ally", "enemy", "ground", "creature"};
 constexpr std::array<std::string_view, 9> deploy_names{"none",         "heal_aura", "buff_aura", "sensor",
@@ -245,11 +245,16 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
             a.force = std::max(0.0, s.number("Force", 0));
             a.force_rate = std::max(0.0, s.number("ForceRate", 0));
             a.hold = truthy(s.get("Hold").value_or("false"));
+            a.amount_far = s.number("AmountFar", 0);
+            if ((a.effect == AbilityEffect::choke || a.effect == AbilityEffect::lightning) != a.hold) {
+                throw std::runtime_error(here + ": Choke and Lightning are held (Hold = true), and only they are");
+            }
             a.arc = std::clamp(s.number("Arc", 0), 0.0, 360.0);
             a.targets = std::max(0, int(s.number("Targets", 0)));
             a.knockback = std::max(0.0, s.number("Knockback", 0));
             a.stagger = std::max(0.0, s.number("Stagger", 0));
-            if ((a.effect == AbilityEffect::force_push || a.effect == AbilityEffect::force_pull) &&
+            if ((a.effect == AbilityEffect::force_push || a.effect == AbilityEffect::force_pull ||
+                 a.effect == AbilityEffect::choke || a.effect == AbilityEffect::lightning) &&
                 (a.range <= 0 || a.arc <= 0)) {
                 throw std::runtime_error(here + ": a Force cone needs Range and Arc");
             }

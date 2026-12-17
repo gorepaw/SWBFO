@@ -62,6 +62,14 @@ void test_shipped_data(const SpecialistBook& book, const ProfessionBook& profess
     CHECK(pull && pull->effect == AbilityEffect::force_pull && pull->force == 50 && pull->range == 40 &&
           pull->arc == 50 && pull->targets == 1);
     CHECK(book.ability("frc_heal") && book.ability("frc_heal")->force == 60);
+    // Choke and Lightning are held: a drain a second while the key's down.
+    const AbilityDef* choke = book.ability("frc_choke");
+    const AbilityDef* lightning = book.ability("frc_lightning");
+    CHECK(choke && choke->effect == AbilityEffect::choke && choke->hold && choke->force == 40 &&
+          choke->force_rate == 15 && choke->range == 20 && choke->targets == 1);
+    CHECK(lightning && lightning->effect == AbilityEffect::lightning && lightning->hold && lightning->force_rate == 20 &&
+          lightning->range == 15 && lightning->arc == 80 && lightning->targets == 10 && lightning->amount == 150 &&
+          lightning->amount_far == 100);
     // Every ability belongs to a real, available profession, taught by one
     // of its perks (at the perk's level).
     for (const AbilityDef& a : book.abilities()) {

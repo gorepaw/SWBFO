@@ -73,6 +73,11 @@ enum class AbilityEffect : uint8_t {
     // the user's feet (a pull).
     force_push,
     force_pull,
+    // Held (Hold): Choke lifts the enemy in its cone off the ground and
+    // hurts them, `amount` a second; Lightning strikes every enemy in its
+    // cone, `amount` a second up close to `amount_far` at its end.
+    choke,
+    lightning,
 };
 
 // Who an ability is aimed at.
@@ -120,6 +125,7 @@ struct AbilityDef {
     double force = 0;
     double force_rate = 0;
     bool hold = false;
+    double amount_far = 0;  // (AmountFar: Lightning's at its cone's end; 0: `amount`)
     // A cone's (Arc, degrees across, out to `range`), and the most it
     // touches (Targets, nearest first; 0: any number).
     double arc = 0;
@@ -801,6 +807,14 @@ struct SpecialistState {
     uint32_t channel_target = 0;
     double channel_remaining = 0;
     Vec3 channel_from;
+    // A held Force power under way (docs/JEDI.md, J5b: Choke, Lightning):
+    // its ability, whom (Choke's), how long it's been held, when it next
+    // strikes, and whether it's touched anyone.
+    std::string held;
+    uint32_t held_target = 0;
+    double held_time = 0;
+    double held_pulse = 0;
+    bool held_touched = false;
     std::vector<BazaarListing> bazaar_view;  // the last browse
     std::string bazaar_query;
     std::vector<std::pair<std::string, PriceStats>> bazaar_prices;

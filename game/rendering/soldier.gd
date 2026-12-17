@@ -1889,6 +1889,16 @@ func muzzle() -> Vector3:
 	return model.global_position + Vector3.UP * 1.4
 
 
+# The left hand (world space), where the Force leaves it (BF2's useforce
+# clips reach out with the left); the chest if the skeleton has no wrist.
+func left_hand() -> Vector3:
+	if _skeleton != null and model.visible:
+		var wrist := _skeleton.find_bone("lWrist")
+		if wrist >= 0:
+			return _skeleton.global_transform * _skeleton.get_bone_global_pose(wrist).origin
+	return model.global_position + Vector3.UP * 1.3
+
+
 static func _signed_angle(from: Vector2, to: Vector2) -> float:
 	# Positive turns left (counterclockwise seen from above, as Godot's yaw).
 	return -from.angle_to(to)

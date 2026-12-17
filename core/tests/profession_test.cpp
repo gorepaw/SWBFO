@@ -112,7 +112,7 @@ void test_roster() {
     CHECK(book.find("surveying") && book.find("surveying")->pool == PerkPool::noncombat);
     CHECK(book.find("merchant") && book.find("merchant")->pool == PerkPool::noncombat);
     CHECK(book.find("ranger") && book.find("ranger")->pool == PerkPool::combat);
-    CHECK(waiting == 3);  // the Force's Saber Throw, Choke and Lightning wait (docs/JEDI.md, J5); every other perk works
+    CHECK(waiting == 1);  // the Force's Saber Throw waits (docs/JEDI.md, J5c); every other perk works
     for (const auto& a : {"pistol", "carbine_burst", "scatter", "rifle_auto", "sniper", "heavy_launcher", "melee"}) {
         CHECK(book.for_archetype(a) != nullptr);
     }
@@ -1928,6 +1928,55 @@ void test_server_force() {
         use("frc_heal");
         CHECK(server.health_of(me) > wounded + 200);
         CHECK(server.state_of(me)->force < force_pool_size - 50);
+        // Choke (45, held): the one ahead lifted off the ground by the
+        // throat, helpless and hurt while the key's down, 40 of the pool and
+        // then 15 a second; let go, it drops. (The others out of the way.)
+        server.remove_npc(ahead);
+        server.remove_npc(aside);
+        server.remove_npc(far_one);
+        client.service(net::ServiceRequest::learn_perk, "force_choke", 0, 0);
+        run(8.0);
+        const uint32_t choked = server.add_combat_npc("Womp Rat", {0, 0, -8}, 0, 0, beast);
+        run(0.1);
+        use("frc_choke");
+        const auto lifted = server.npc_info(choked);
+        CHECK(lifted && lifted->state.position.y > 0.5 && lifted->state.stagger > 0.1);
+        CHECK(lifted && lifted->health < lifted->max_health - 50);  // (150 a second)
+        const double choking = server.state_of(me)->force;
+        CHECK(choking < force_pool_size - 40 - 5 && choking > force_pool_size - 40 - 15);
+        net::SpecialistRequest let_go;
+        let_go.action = net::SpecialistRequest::cancel_action;
+        client.specialist_request(let_go);
+        run(1.5);
+        const auto dropped = server.npc_info(choked);
+        CHECK(dropped && dropped->state.position.y < 0.3);
+        CHECK(server.state_of(me)->force > choking + 10);  // (refilling again)
+        // Lightning (85, Heal's pair): every enemy in its cone hurt, more up
+        // close, 20 of the pool a second; held till the pool's out.
+        server.remove_npc(choked);
+        client.service(net::ServiceRequest::forget, "force_heal", 0, 0);
+        client.service(net::ServiceRequest::learn_perk, "force_lightning", 0, 0);
+        run(8.0);
+        const uint32_t near_one = server.add_combat_npc("Womp Rat", {-2, 0, -4}, 0, 0, beast);
+        const uint32_t far_two = server.add_combat_npc("Womp Rat", {3, 0, -12}, 0, 0, beast);
+        const uint32_t behind = server.add_combat_npc("Womp Rat", {0, 0, 6}, 0, 0, beast);
+        run(0.1);
+        use("frc_lightning");
+        run(0.4);
+        const auto struck_near = server.npc_info(near_one);
+        const auto struck_far = server.npc_info(far_two);
+        const auto spared = server.npc_info(behind);
+        CHECK(struck_near && struck_near->health < struck_near->max_health);
+        CHECK(struck_far && struck_far->health < struck_far->max_health);
+        CHECK(struck_near && struck_far &&
+              struck_near->max_health - struck_near->health > struck_far->max_health - struck_far->health);
+        CHECK(spared && spared->health == spared->max_health);
+        CHECK(server.state_of(me)->force < force_pool_size - 15 && server.state_of(me)->force > force_pool_size - 25);
+        run(5.0);  // (100 at 20 a second)
+        CHECK(client.player_status().notice.find("Out of Force") != std::string::npos);
+        const double spent = server.state_of(me)->force;
+        run(1.0);
+        CHECK(server.state_of(me)->force > spent + 10);
         client.disconnect();
         run(0.1);
     }

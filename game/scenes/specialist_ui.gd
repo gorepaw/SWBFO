@@ -677,6 +677,13 @@ func handle_input(event: InputEvent, client: Object, camera: Camera3D, spawn_loa
 		if pressed.call("ability_%d" % (i + 1)):
 			_use(client, camera, i)
 			return true
+		# A held Force power (docs/JEDI.md, J5b: Choke, Lightning): its key let go ends it.
+		var key := "ability_%d" % (i + 1)
+		if InputMap.has_action(key) and event.is_action_released(key):
+			var id := str(bar_ids()[i]) if i < bar_ids().size() else ""
+			if bool(((_book.get("abilities", {}) as Dictionary).get(id, {}) as Dictionary).get("hold", false)):
+				client.specialist(CANCEL_ACTION, "", 0, Vector3.ZERO, 0, 0, "")
+				return true
 	if pressed.call("cancel_action"):
 		if bool(_spec.get("performing", false)) or str(_spec.get("channel", "")) != "":
 			client.specialist(CANCEL_ACTION, "", 0, Vector3.ZERO, 0, 0, "")

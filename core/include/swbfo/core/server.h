@@ -1939,6 +1939,10 @@ private:
     static std::optional<net::ForcePower> force_power_of(const AbilityDef& a);
     std::vector<uint32_t> force_cone(const Client& user, Vec3 aim, double range, double arc, int most) const;
     void force_shove(const Client& user, uint32_t victim, double speed, double down, bool pull);
+    // A held power (Choke, Lightning: J5b) each tick, while its key's down
+    // and the Force lasts; and its end (`why` told the user, if any).
+    void update_held_power(Client& client, double dt);
+    void end_held_power(Client& client, std::string_view why);
     // A sprinting character's shoulder charge (a perk's: Shoulder Charge), each tick.
     void update_charge(Client& client);
     void perk_hit(Client& shooter, int slot, const PerkTarget& target);

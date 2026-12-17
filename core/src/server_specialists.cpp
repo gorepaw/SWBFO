@@ -240,6 +240,8 @@ std::optional<net::FieldAction> GameServer::field_action(const Client& client) c
                   (client.spec.channel == wreck_channel && client.action == "salvage_wreck");
     } else if (client.extract_started >= 0.0) {
         ongoing = client.action.starts_with("survey_") || client.action == "forage";
+    } else if (!client.spec.held.empty()) {
+        ongoing = client.action == client.spec.held;  // (a held Force power)
     }
     if (!ongoing && now_ > client.action_until) return std::nullopt;
     return net::FieldAction{client.entity, client.action, client.action_target, client.action_at,
@@ -799,6 +801,11 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
         return;
     }
     case R::cancel_action:  // the Cancel Action key: a channel under way, or a performance
+        // (A held Force power: its key let go, docs/JEDI.md J5b.)
+        if (!client.spec.held.empty()) {
+            end_held_power(client, "");
+            return;
+        }
         if (!client.spec.channel.empty() || client.spec.performing) {
             if (client.spec.performing) notify(client.entity, "You stop performing");
             client.spec.performing = false;
@@ -1477,6 +1484,31 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         earn_specialist_xp(client, profession, touched.empty() ? a.xp / 4 : a.xp * int64_t(touched.size()));
         return true;
     }
+    case AbilityEffect::choke:
+    case AbilityEffect::lightning: {
+        // Held (docs/JEDI.md, J5b): it starts here, and goes on in
+        // update_held_power while its key is down and the Force lasts.
+        if (!client.spec.held.empty()) return false;
+        if (client.state.force < 1) {
+            notify(client.entity, std::format("{}: not enough Force", a.name));
+            return false;
+        }
+        uint32_t whom = 0;
+        if (a.effect == AbilityEffect::choke) {
+            const std::vector<uint32_t> found = force_cone(client, at, a.range, a.arc, 1);
+            if (found.empty()) {
+                notify(client.entity, std::format("{}: no enemy in reach", a.name));
+                return false;
+            }
+            whom = found.front();
+        }
+        client.spec.held = a.id;
+        client.spec.held_target = whom;
+        client.spec.held_time = 0;
+        client.spec.held_pulse = 0;
+        client.spec.held_touched = false;
+        return true;
+    }
     case AbilityEffect::tame:
     case AbilityEffect::sample_dna: {
         Npc* n = find_npc(target);
@@ -1527,6 +1559,8 @@ std::optional<net::ForcePower> GameServer::force_power_of(const AbilityDef& a) {
     switch (a.effect) {
     case AbilityEffect::force_push: return net::ForcePower::push;
     case AbilityEffect::force_pull: return net::ForcePower::pull;
+    case AbilityEffect::choke: return net::ForcePower::choke;
+    case AbilityEffect::lightning: return net::ForcePower::lightning;
     case AbilityEffect::heal:
     case AbilityEffect::heal_area: return a.force > 0 ? std::optional(net::ForcePower::heal) : std::nullopt;
     default: return std::nullopt;
@@ -1567,6 +1601,109 @@ std::vector<uint32_t> GameServer::force_cone(const Client& user, Vec3 aim, doubl
     std::vector<uint32_t> out;
     for (const auto& [distance, entity] : found) out.push_back(entity);
     return out;
+}
+
+// How often a held power strikes (s): its damage comes in these steps.
+constexpr double held_pulse_seconds = 0.25;
+
+void GameServer::update_held_power(Client& client, double dt) {
+    SpecialistState& spec = client.spec;
+    if (spec.held.empty()) return;
+    const AbilityDef* a = config_.specialists != nullptr ? config_.specialists->ability(spec.held) : nullptr;
+    if (a == nullptr || client.life != Life::alive || client.state.vehicle >= 0 || client.state.stagger > 0.05) {
+        end_held_power(client, "");
+        return;
+    }
+    // Its drain, and none of the pool's refill while it's held (Battlefront's
+    // energy doesn't come back while a power uses it).
+    client.state.force -= (a->force_rate + client.stats.move.force_regen) * dt;
+    if (client.state.force <= 0) {
+        client.state.force = 0;
+        end_held_power(client, "Out of Force");
+        return;
+    }
+    spec.held_time += dt;
+    if (a->duration > 0 && spec.held_time >= a->duration) {
+        end_held_power(client, "");
+        return;
+    }
+    client.action_until = std::max(client.action_until, now_ + 0.3);  // (still shown: ongoing)
+    const uint32_t me = client.entity;
+    const auto hurt = [&](uint32_t e, double amount) {
+        if (Client* c = find(e)) {
+            damage(*c, amount, a->damage_type, me);
+        } else if (Npc* n = find_npc(e)) {
+            damage_npc(*n, amount, a->damage_type, me);
+        }
+    };
+    const Vec3 eye = client.state.position + Vec3{0, 1.4, 0};
+    const Vec3 ahead{-std::sin(double(client.state.yaw)), 0, -std::cos(double(client.state.yaw))};
+    spec.held_pulse -= dt;
+    const bool strike = spec.held_pulse <= 0;
+    if (strike) spec.held_pulse += held_pulse_seconds;
+
+    if (a->effect == AbilityEffect::choke) {
+        // Held up by the throat: lifted toward a body's height off the
+        // ground, held still and helpless, hurt while it lasts; let go if
+        // they get away (out of reach or sight) or die.
+        MoveState* held = nullptr;
+        if (Client* c = find(spec.held_target); c != nullptr && c->life == Life::alive && c->state.vehicle < 0) {
+            held = &c->state;
+            stagger(*c, 0.3);
+        } else if (Npc* n = find_npc(spec.held_target); n != nullptr && n->life == Life::alive && !n->hidden) {
+            held = &n->state;
+            n->state.stagger = std::max(n->state.stagger, 0.3f);
+        }
+        const Vec3 chest = held != nullptr ? held->position + Vec3{0, 1.0, 0} : Vec3{};
+        const auto blocked = held != nullptr ? world_.raycast(eye, chest) : std::nullopt;
+        if (held == nullptr || (chest - eye).length() > a->range + 3 || (blocked && *blocked < 0.98)) {
+            end_held_power(client, "");
+            return;
+        }
+        const double floor = world_.ground_at(held->position.x, held->position.z, held->position.y + 1, 0.5).height;
+        const double lift = (floor < -1e8 ? held->position.y : floor) + 1.2;
+        held->position.y = std::min(lift, held->position.y + 2.0 * dt);
+        held->velocity = {};
+        held->grounded = false;
+        if (strike) {
+            hurt(spec.held_target, a->amount * held_pulse_seconds);
+            events_.push_back({net::CombatEvent::force, me, spec.held_target, float(net::ForcePower::choke)});
+            spec.held_touched = true;
+        }
+        return;
+    }
+    if (a->effect == AbilityEffect::lightning && strike) {
+        // Every enemy in the cone it's turned to, more up close.
+        const double far = a->amount_far > 0 ? a->amount_far : a->amount;
+        for (const uint32_t e : force_cone(client, eye + ahead * 10.0, a->range, a->arc, a->targets)) {
+            const Client* c = find(e);
+            const Npc* n = c == nullptr ? find_npc(e) : nullptr;
+            const Vec3 at = c != nullptr ? c->state.position : n != nullptr ? n->state.position : client.state.position;
+            const double t = std::clamp((at - client.state.position).length() / std::max(1.0, a->range), 0.0, 1.0);
+            hurt(e, (a->amount + (far - a->amount) * t) * held_pulse_seconds);
+            events_.push_back({net::CombatEvent::force, me, e, float(net::ForcePower::lightning)});
+            spec.held_touched = true;
+        }
+    }
+}
+
+void GameServer::end_held_power(Client& client, std::string_view why) {
+    SpecialistState& spec = client.spec;
+    if (spec.held.empty()) return;
+    const AbilityDef* a = config_.specialists != nullptr ? config_.specialists->ability(spec.held) : nullptr;
+    // Choke's victim falls, a moment off balance.
+    if (a != nullptr && a->effect == AbilityEffect::choke) {
+        if (Client* c = find(spec.held_target)) {
+            if (c->life == Life::alive) stagger(*c, 0.5);
+        } else if (Npc* n = find_npc(spec.held_target)) {
+            if (n->life == Life::alive) n->state.stagger = std::max(n->state.stagger, 0.5f);
+        }
+    }
+    if (a != nullptr) earn_specialist_xp(client, a->profession, spec.held_touched ? a->xp : a->xp / 4);
+    spec.held.clear();
+    spec.held_target = 0;
+    client.action_until = std::min(client.action_until, now_);
+    if (!why.empty()) notify(client.entity, std::string(why));
 }
 
 void GameServer::force_shove(const Client& user, uint32_t victim, double speed, double down, bool pull) {
@@ -2377,6 +2514,7 @@ void GameServer::update_specialists(double dt) {
         for (auto& [id, left] : spec.cooldowns) left = std::max(0.0, left - dt);
         spec.companion_cooldown = std::max(0.0, spec.companion_cooldown - dt);
         update_effects(client, dt);
+        update_held_power(client, dt);
         if (client.life != Life::alive) {
             if (!spec.channel.empty()) drop_channel(client);
             spec.performing = false;

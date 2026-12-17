@@ -9,6 +9,7 @@ const Terrain3DBake = preload("res://tools/terrain3d_bake.gd")
 const SwgTerrainStreamer = preload("res://rendering/swg_terrain_streamer.gd")
 const SwgFlora = preload("res://rendering/swg_flora.gd")
 const ActionLooks = preload("res://rendering/action_looks.gd")
+const ForceLightning = preload("res://rendering/force_lightning.gd")
 const NpcSpecials = preload("res://rendering/npc_specials.gd")
 # A combat NPC that gave up (GameServer::surrendered_pose).
 const SURRENDERED_POSE := 3
@@ -230,6 +231,8 @@ var _placement := PlacementMode.new()
 var _decor := DecorView.new()
 var _decorate := DecorateMode.new()
 var _action_looks: ActionLooks  # what characters near are seen doing: Galaxies' animations and effects
+var _force_arcs: ForceLightning  # Force Lightning's bolts, hand to each it strikes
+var _lightning_heard := {}  # entity -> when (s) its lightning's impact was last heard
 var _npc_specials: NpcSpecials  # NPC specials' spits and the states they leave (Galaxies' effects)
 var _world_bake := ""
 var _start_bake := ""
@@ -686,6 +689,21 @@ func step_frame(delta: float) -> void:
 			_npc_specials.update_states(flair, positions, _camera.global_position, _audio)
 		_action_looks.effects = _effects  # (a dart's drawn as a bolt; remade on a transfer)
 		_action_looks.update(actions, positions, _camera.global_position, _audio, delta)
+	if _force_arcs != null and _force_arcs.busy():
+		var where := _entity_positions()
+		var hand_of := func(entity: int) -> Variant:
+			var soldier := _soldier_of(entity)
+			if soldier != null and soldier.model.visible:
+				return soldier.left_hand()
+			var feet: Variant = where.get(entity)
+			return (feet as Vector3) + Vector3.UP * 1.3 if feet is Vector3 else null
+		var chest_of := func(entity: int) -> Variant:
+			var soldier := _soldier_of(entity)
+			if soldier != null and soldier.model.visible:
+				return soldier.model.global_position + Vector3.UP * 1.1
+			var feet: Variant = where.get(entity)
+			return (feet as Vector3) + Vector3.UP if feet is Vector3 else null
+		_force_arcs.update(delta, hand_of, chest_of, _camera.global_position)
 
 	if _audio != null:
 		_audio.update(delta, _camera.global_position)
@@ -2917,6 +2935,15 @@ func _force_event(event: Dictionary) -> void:
 		if not feet is Vector3:
 			return
 		at = (feet as Vector3) + Vector3.UP
+	if power == 3:  # lightning: a bolt each strike (0.25 s); the burst and crackle less often
+		if _force_arcs != null:
+			_force_arcs.strike(int(event["attacker"]), victim)
+		var now := Time.get_ticks_msec() / 1000.0
+		if now - float(_lightning_heard.get(victim, -1.0)) < 0.7:
+			return
+		_lightning_heard[victim] = now
+		if _audio != null:
+			_audio.play_3d("force_lightning_impact", at, _camera.global_position)
 	if FORCE_EFFECTS.has(power):
 		_effects.spawn_burst(FORCE_EFFECTS[power], at, Vector3.UP)
 
@@ -3453,6 +3480,7 @@ func _setup_scene() -> void:
 	add_child(_specialist_ui)
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)
 	_action_looks = ActionLooks.new(self)
+	_force_arcs = ForceLightning.new(self)
 	# A dart leaves its user's muzzle (the pistol they drew: Soldier.throw).
 	_action_looks.muzzle_of = func(entity: int) -> Variant:
 		var soldier := _soldier_of(entity)
