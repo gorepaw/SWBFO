@@ -458,3 +458,6 @@ details.q .a ul, details.q .a ol { margin: 0 0 10px; }
   body > header nav { justify-content: flex-start; min-width: 0; max-width: 100%; }
   .doc table { display: block; max-width: 100%; overflow-x: auto; }
 }
+
+/* The Media page's gallery sits in the page, not over a hero image. */
+.gallery.flat { margin-top: 0; }

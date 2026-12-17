@@ -11,16 +11,15 @@ swbfo.com: static pages in `web/site/`, served by the `swbfo-api` Worker (see [B
 | `guide.html` | New player guide: install, account, controls, the Getting Started questline, first steps |
 | `faq.html` | Help: account, launcher, playing, bug reports, the project |
 | `news.html` | News and patch notes from `news.json` (`news.js` also fills the strip on the home page) |
-| `web/drafts/rules.html` | Code of conduct, a **draft** kept out of the site (not served, not linked) until the owner approves it (OWNER comments in the file); then move it to `web/site/` and link it in the footers |
+| `rules.html` | Code of conduct (owner's calls, 2026-12-16: no bots or multiboxing, no offensive names, consequences at the owner's discretion); how to report a player |
+| `roadmap.html` | Now / next / later / recently finished, no dates (from ROADMAP.md and the owner's content order) |
+| `media.html` | Press kit: facts, the emblem, every screenshot full size, press@ |
 | `about.html` | What the project is, credits and licences, community links |
 | `account.html` and the account flow pages, `privacy.html` | Accounts (BACKEND.md) |
 
-Chosen from a survey of official MMO and emulator sites (2026-12-16): download/install, news and patch notes, a new player guide, features with "what's different", FAQ/help, rules, about with a non-affiliation notice on every page. Not built yet, each needing a decision or server work:
+Chosen from a survey of official MMO and emulator sites (2026-12-16): download/install, news and patch notes, a new player guide, features with "what's different", FAQ/help, rules, roadmap, media, server status, leaderboards and character lookup, about with a non-affiliation notice on every page.
 
-- **Server status and population** on the home page: needs the game server to publish a count (an `/api/status` the Worker reads from the VPS, within the usage caps).
-- **Faction balance / city battle results, leaderboards, character lookup**: need server data published the same way.
-- **Roadmap**: the scope is set; a polish list would need the owner's wording.
-- **Media page** beyond the home page's screenshots.
+Email: every swbfo.com address reaches the owner's one inbox (support@ for help and player reports, security@, press@; the account emails come from noreply@). See BACKEND.md.
 
 ## The wiki
 
