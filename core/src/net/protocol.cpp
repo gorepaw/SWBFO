@@ -71,6 +71,8 @@ enum class Type : uint8_t {
     group_sync,
     group_ack,
     group_request,
+    bug_shot_part,
+    bug_shot_ack,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -2036,6 +2038,20 @@ struct Encoder {
         out.put(uint8_t(Type::bug_report));
         out.put_long_string(m.text);
         out.put_long_string(m.context);
+        out.put(m.shot_token);
+        out.put(m.shot_size);
+    }
+    void operator()(const BugShotPart& m) {
+        out.put(uint8_t(Type::bug_shot_part));
+        out.put(m.token);
+        out.put(m.offset);
+        out.put_blob(m.data);
+    }
+    void operator()(const BugShotAck& m) {
+        out.put(uint8_t(Type::bug_shot_ack));
+        out.put(m.token);
+        out.put(m.received);
+        out.put(uint8_t((m.done ? 1 : 0) | (m.refused ? 2 : 0)));
     }
     void operator()(const CareerSync& m) {
         out.put(uint8_t(Type::career_sync));
@@ -4100,6 +4116,27 @@ Message decode(std::span<const uint8_t> packet) {
         BugReportSend m;
         m.text = in.get_long_string();
         m.context = in.get_long_string();
+        m.shot_token = in.get<uint32_t>();
+        m.shot_size = in.get<uint32_t>();
+        message = std::move(m);
+        break;
+    }
+    case Type::bug_shot_part: {
+        BugShotPart m;
+        m.token = in.get<uint32_t>();
+        m.offset = in.get<uint32_t>();
+        m.data = in.get_blob();
+        message = std::move(m);
+        break;
+    }
+    case Type::bug_shot_ack: {
+        BugShotAck m;
+        m.token = in.get<uint32_t>();
+        m.received = in.get<uint32_t>();
+        const uint8_t flags = in.get<uint8_t>();
+        if (flags > 3) throw PacketError("bad screenshot ack");
+        m.done = (flags & 1) != 0;
+        m.refused = (flags & 2) != 0;
         message = std::move(m);
         break;
     }

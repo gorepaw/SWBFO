@@ -14,6 +14,10 @@ namespace swbfo::core::net {
 static_assert(std::endian::native == std::endian::little, "packets are little-endian; add byte swapping");
 
 // Appends little-endian values to a packet.
+// The most bytes a blob carries (a bug report's screenshot comes in parts
+// this size: one message, about 41 link frames).
+inline constexpr size_t max_blob = 48 * 1024;
+
 class ByteWriter {
 public:
     template <typename T>
@@ -25,6 +29,7 @@ public:
     }
     void put_string(const std::string& value);       // u8 length + bytes, at most 255
     void put_long_string(const std::string& value);  // u16 length + bytes, at most 2048
+    void put_blob(std::span<const uint8_t> value);   // u16 length + bytes, at most max_blob
 
     const std::vector<uint8_t>& data() const { return data_; }
 
@@ -48,6 +53,7 @@ public:
     }
     std::string get_string();
     std::string get_long_string();
+    std::vector<uint8_t> get_blob();
 
     bool at_end() const { return at_ == data_.size(); }
 

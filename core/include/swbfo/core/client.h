@@ -249,7 +249,20 @@ public:
     void send_target_request(net::TargetRequest::Action action, uint32_t vehicle = 0);
     // Sends a bug report (net::BugReportSend): each part cut to 2048 bytes;
     // false when not connected (nothing sent). The server answers with a notice.
-    bool send_bug_report(const std::string& text, const std::string& context);
+    // A screenshot (a JPEG, at most max_bug_shot bytes; bug report 40) goes
+    // after it in parts, each sent once the last is acknowledged.
+    bool send_bug_report(const std::string& text, const std::string& context, std::vector<uint8_t> shot = {});
+    // The screenshot's upload: what's acknowledged of how much, and how it ended.
+    struct BugShotUpload {
+        uint32_t token = 0;
+        uint32_t size = 0;
+        uint32_t acked = 0;
+        bool done = false;
+        bool failed = false;
+    };
+    BugShotUpload bug_shot_upload() const {
+        return {bug_shot_.token, uint32_t(bug_shot_.bytes.size()), bug_shot_.acked, bug_shot_.done, bug_shot_.failed};
+    }
     // Quests: the hub's quest people and mission terminals, our journal and
     // what was last offered (QuestSync), and asking to talk to one of them
     // (by entity), use a terminal (by index), or accept or abandon a quest.
@@ -551,6 +564,17 @@ private:
     std::vector<net::Explosion> explosions_;
     std::vector<net::Impact> impacts_;
     std::vector<ChatLine> chat_;
+    // A bug report's screenshot going up (send_bug_report).
+    struct BugShot {
+        uint32_t token = 0;
+        std::vector<uint8_t> bytes;
+        uint32_t acked = 0;
+        double sent_at = -1;     // its last part's (resent after bug_shot_resend s)
+        double started_at = -1;  // given up after bug_shot_give_up s
+        bool done = false;
+        bool failed = false;
+    } bug_shot_;
+    void send_bug_shot_part(double now);
     uint32_t chat_seen_ = 0;  // the newest chat line's id taken in
     std::vector<net::PickupState> pickups_;
 };

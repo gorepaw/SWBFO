@@ -59,6 +59,17 @@ struct BugReport {
 // Most reports a store keeps: past it, new ones are refused until some are
 // cleared (swbfo_server --bugs <db> --clear), so a flood can't fill the disk.
 inline constexpr int64_t max_bug_reports = 5000;
+// A bug report's screenshot (bug report 40): a JPEG of at most this many
+// bytes, kept as a file beside the store; at most this many bytes of them in
+// all, refusing more until some are cleared (no disk filled by reports). An
+// upload not finished within bug_shot_time s is dropped. The client resends
+// a part unacknowledged after bug_shot_resend s and gives up after
+// bug_shot_give_up s.
+inline constexpr uint32_t max_bug_shot = 512 * 1024;
+inline constexpr uint64_t max_bug_shots_total = 1024ull * 1024 * 1024;
+inline constexpr double bug_shot_time = 120;
+inline constexpr double bug_shot_resend = 1.0;
+inline constexpr double bug_shot_give_up = 90;
 
 // A saved player structure (docs/HOUSING.md, Persistence): which planet,
 // its type by id (StructureBook indices move as the file grows), and the

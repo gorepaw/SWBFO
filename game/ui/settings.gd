@@ -73,6 +73,8 @@ const ACTIONS := [
 	["roll_need", "Loot Roll: Need / Accept Invite", KEY_F6],
 	["roll_greed", "Loot Roll: Greed", KEY_F7],
 	["roll_pass", "Loot Roll: Pass / Decline Invite", KEY_F8],
+	# A screenshot, then Report Bug with it attached (bug report 40).
+	["bug_screenshot", "Report Bug with Screenshot", KEY_F9],
 ]
 
 var bindings := {}           # action -> physical keycode (int) or "mouse:<button>"

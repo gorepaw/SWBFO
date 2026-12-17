@@ -1955,6 +1955,7 @@ void Hub::start_battle(const QueueKey& key) {
     config.chat = server_.chat_channel();  // the hub's chat in its battles too
     config.groups = server_.group_roster();  // and its groups
     config.socials = server_.socials();    // and its emotes
+    config.bug_shot_dir = server_.config().bug_shot_dir;  // its bug reports' screenshots, the hub's
     b->server = std::make_unique<GameServer>(*b->link, world, config);
     b->server->log = [this, id = b->id, later](const std::string& line) {
         later([this, id, line] { say(std::format("battle {}: {}", id, line)); });

@@ -134,6 +134,9 @@ struct ServerConfig {
     // deploy probe, in-process bots) needs none.
     std::optional<PublicKey> auth_key;
     std::string server_id;
+    // Where bug reports' screenshots are kept (bug report 40): a folder
+    // beside the store, each `<reported_at>-<reporter>.jpg`; none: refused.
+    std::string bug_shot_dir;
     // The chat every server in the process shares (its planets', their
     // battles'); none: the server has its own.
     std::shared_ptr<ChatChannel> chat;
@@ -1091,6 +1094,16 @@ private:
         double chat_said_at = 0;
         bool chat_present = false;  // counted on the channel (arrive()d)
         double bug_reported_at = -1e9;  // its last bug report (one a minute)
+        // Its bug report's screenshot coming in (bug report 40): the token
+        // its parts carry, its size, the file it's kept as, what's come so
+        // far and since when; and the last one kept (its final part again,
+        // its acknowledgement lost: acknowledged again).
+        uint32_t shot_token = 0;
+        uint32_t shot_size = 0;
+        std::string shot_name;
+        std::vector<uint8_t> shot;
+        double shot_started = 0;
+        uint32_t shot_kept_token = 0;
         net::PlayerStatus status;
         std::optional<net::Transfer> transfer;  // sent every tick until it leaves
         uint32_t transfer_tick = 0;            // dropped then if it hasn't left
@@ -2365,6 +2378,7 @@ private:
     std::vector<std::string> chat_near(const Client& client, double range) const;
     void do_social(Client& client, const Social& social, const std::string& named, uint32_t target);
     void handle_bug_report(Client& client, const net::BugReportSend& report, double now);
+    void handle_bug_shot(Client& client, const net::BugShotPart& part, double now);
     void send_chat_sync(Client& client);
     void chat_depart(Client& client, double now);
     CharacterStore* store_;

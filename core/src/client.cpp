@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <random>
 #include <tuple>
 #include <utility>
 
@@ -207,9 +208,21 @@ void GameClient::send_target_request(net::TargetRequest::Action action, uint32_t
     }
 }
 
-bool GameClient::send_bug_report(const std::string& text, const std::string& context) {
+bool GameClient::send_bug_report(const std::string& text, const std::string& context, std::vector<uint8_t> shot) {
     if (status_ != Status::connected || text.empty()) {
         return false;
+    }
+    // A screenshot too big to keep goes without it.
+    if (shot.size() > max_bug_shot) shot.clear();
+    bug_shot_ = {};
+    if (!shot.empty()) {
+        // Its token: any number but 0, a new one each report (its parts and
+        // acknowledgements carry it).
+        static std::mt19937 tokens{std::random_device{}()};
+        do {
+            bug_shot_.token = uint32_t(tokens());
+        } while (bug_shot_.token == 0);
+        bug_shot_.bytes = std::move(shot);
     }
     // At most 2048 bytes, cut before a character rather than inside one.
     const auto cut = [](const std::string& value) {
@@ -219,8 +232,22 @@ bool GameClient::send_bug_report(const std::string& text, const std::string& con
         }
         return value.substr(0, n);
     };
-    link_.send(config_.server, net::encode(net::BugReportSend{cut(text), cut(context)}));
+    link_.send(config_.server, net::encode(net::BugReportSend{cut(text), cut(context), bug_shot_.token,
+                                                              uint32_t(bug_shot_.bytes.size())}));
     return true;
+}
+
+// The screenshot's next part: from what the server has, up to a blob's worth.
+void GameClient::send_bug_shot_part(double now) {
+    if (bug_shot_.started_at < 0) bug_shot_.started_at = now;
+    const size_t from = std::min<size_t>(bug_shot_.acked, bug_shot_.bytes.size());
+    const size_t count = std::min(bug_shot_.bytes.size() - from, net::max_blob);
+    net::BugShotPart part;
+    part.token = bug_shot_.token;
+    part.offset = uint32_t(from);
+    part.data.assign(bug_shot_.bytes.begin() + std::ptrdiff_t(from), bug_shot_.bytes.begin() + std::ptrdiff_t(from + count));
+    link_.send(config_.server, net::encode(part));
+    bug_shot_.sent_at = now;
 }
 
 std::vector<ChatLine> GameClient::take_chat() {
@@ -600,6 +627,15 @@ void GameClient::update(double now) {
         status_ = Status::timed_out;
         return;
     }
+    // A bug report's screenshot going up: the next part when the last is
+    // acknowledged (the ack sends it), again when its acknowledgement is lost.
+    if (status_ == Status::connected && bug_shot_.token != 0 && !bug_shot_.done && !bug_shot_.failed) {
+        if (bug_shot_.started_at >= 0 && now - bug_shot_.started_at > bug_shot_give_up) {
+            bug_shot_.failed = true;
+        } else if (bug_shot_.sent_at < 0 || now - bug_shot_.sent_at >= bug_shot_resend) {
+            send_bug_shot_part(now);
+        }
+    }
     if (status_ == Status::connecting && now - last_hello_ >= config_.hello_interval) {
         link_.send(config_.server, net::encode(net::Hello{config_.name, config_.ticket, int8_t(config_.team),
                                                           config_.join_token, config_.species, config_.gender,
@@ -779,6 +815,20 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         if (status_ == Status::connected) {
             if (sync->revision >= sabacc_.revision) sabacc_ = *sync;
             link_.send(config_.server, net::encode(net::SabaccAck{sync->revision}));
+        }
+        return;
+    }
+    if (const auto* ack = std::get_if<net::BugShotAck>(&message)) {
+        if (ack->token != 0 && ack->token == bug_shot_.token && !bug_shot_.done && !bug_shot_.failed) {
+            if (ack->refused) {
+                bug_shot_.failed = true;
+            } else if (ack->done) {
+                bug_shot_.acked = uint32_t(bug_shot_.bytes.size());
+                bug_shot_.done = true;
+            } else if (ack->received > bug_shot_.acked && ack->received <= bug_shot_.bytes.size()) {
+                bug_shot_.acked = ack->received;
+                send_bug_shot_part(now);
+            }
         }
         return;
     }

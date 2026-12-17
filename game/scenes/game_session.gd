@@ -74,6 +74,7 @@ const CROUCHED_EYE_HEIGHT := 1.1
 const CROUCH_CAMERA_DROP := 0.5
 const CROUCH_CAMERA_RATE := 6.0
 const ZOOM_RATE := 12.0
+const BUG_SHOT_MAX := 512 * 1024  # a bug report's screenshot, at most (core/persistence.h max_bug_shot)
 const AIM_DISTANCE := 40.0
 const UNARMED_WEAPON := "swg_unarmed"  # core unarmed_weapon_name: fists, in an empty hand slot
 const MELEE_HIT_DIR := "res://imported_assets/audio/swg"
@@ -163,6 +164,7 @@ var _crouch_view := 0.0
 var _zoom_step := 0
 var _zoom := 1.0
 var _zoom_weapon := -1
+var _bug_shot_watch := false  # a bug report's screenshot going up: its end told (_watch_bug_shot)
 var _pickups: Pickups
 var _effects: Bf2Effects
 var _audio: Bf2Audio
@@ -497,6 +499,7 @@ func _process(delta: float) -> void:
 func step_frame(delta: float) -> void:
 	_elapsed += delta
 	_delta = delta
+	_watch_bug_shot()
 	_update_ships()
 	# Lock Target held: the target cleared (Battlefront's "hold to clear").
 	if _lock_pressed_at >= 0.0 and not _lock_cleared and _elapsed - _lock_pressed_at >= LOCK_HOLD_SECONDS \
@@ -910,6 +913,14 @@ func _input(event: InputEvent) -> void:
 		_capture_mouse(false)
 		_chat.open()
 		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("bug_screenshot") and not event.is_echo() and _pause_menu != null:
+		var shot := _bug_screenshot()  # (before the menu covers it)
+		_capture_mouse(false)
+		_pause_menu.in_match = not _battlefield.is_empty()
+		_pause_menu.can_return = _from_hub and not _battlefield.is_empty()
+		_view_setting = _settings.first_person
+		_pause_menu.open_bug_report(shot)
 		return
 	if escape and _pause_menu != null:
 		_capture_mouse(false)
@@ -1406,8 +1417,10 @@ func _finish(forced_exit: int, to_desktop := false) -> void:
 # take it), into a file in the user folder instead.
 func _report_bug(text: String) -> void:
 	var context := _bug_context()
-	if _server == null and _client != null and _client.send_bug_report(text, context):
+	var shot: PackedByteArray = _pause_menu.bug_shot
+	if _server == null and _client != null and _client.send_bug_report(text, context, shot):
 		_pause_menu.bug_report_sent(_client)
+		_bug_shot_watch = not shot.is_empty()
 		return
 	DirAccess.make_dir_recursive_absolute("user://bug_reports")
 	var path := "user://bug_reports/bug_%s.txt" % Time.get_datetime_string_from_system(false).replace(":", "-")
@@ -1417,7 +1430,43 @@ func _report_bug(text: String) -> void:
 		return
 	file.store_string("%s\n\n%s\n" % [text, context.replace("; ", "\n")])
 	file.close()
+	if not shot.is_empty():
+		var image_file := FileAccess.open(path.get_basename() + ".jpg", FileAccess.WRITE)
+		if image_file != null:
+			image_file.store_buffer(shot)
+			image_file.close()
 	_pause_menu.bug_report_done("Saved to %s" % ProjectSettings.globalize_path(path))
+
+
+# The screen as it is, for a bug report (bug report 40): at most 1600 wide,
+# a JPEG under BUG_SHOT_MAX bytes (core/persistence.h max_bug_shot).
+func _bug_screenshot() -> PackedByteArray:
+	var image := get_viewport().get_texture().get_image()
+	if image == null or image.is_empty():
+		return PackedByteArray()
+	image.convert(Image.FORMAT_RGB8)
+	if image.get_width() > 1600:
+		image.resize(1600, roundi(image.get_height() * 1600.0 / image.get_width()), Image.INTERPOLATE_BILINEAR)
+	for quality: float in [0.8, 0.65, 0.5, 0.35]:
+		var bytes := image.save_jpg_to_buffer(quality)
+		if bytes.size() <= BUG_SHOT_MAX:
+			return bytes
+	return PackedByteArray()
+
+
+# A bug report's screenshot gone up, or not: told once.
+func _watch_bug_shot() -> void:
+	if not _bug_shot_watch or _client == null:
+		return
+	var upload: Dictionary = _client.get_bug_shot_upload()
+	var done := bool(upload.get("done", false))
+	if not done and not bool(upload.get("failed", false)) and not upload.is_empty():
+		return
+	_bug_shot_watch = false
+	var message := "Screenshot sent with your bug report." if done else "The screenshot couldn't be sent (your report was)."
+	if _hub_ui != null:
+		_hub_ui.show_local_notice(message)
+	print(message)
 
 
 # What a bug report says about the game it came from, for whoever reads it.
@@ -1440,6 +1489,14 @@ func _bug_context() -> String:
 		parts.append("at Galaxies (%.1f, %.1f, %.1f)" % [-at.x, at.y, at.z])
 		parts.append("rtt %.0f ms" % float(_client.get_stats().get("rtt_ms", 0.0)))
 	parts.append("%s view" % ("first-person" if _first_person else "third-person"))
+	if _client != null and _camera != null:
+		var own: Dictionary = _client.get_presented()
+		var body: Vector3 = own.get("position", Vector3.ZERO)
+		var riding := int(own.get("vehicle", -1))
+		parts.append("camera %s, fov %.1f, %.2f m from the feet, distance %.2f, zoom %.2f (step %d), crouch view %.2f" % [
+				("riding class %d seat %d" % [riding, int(own.get("seat", 0))]) if riding >= 0
+				else ("performing" if _own_performing() else "on foot"),
+				_camera.fov, _camera.global_position.distance_to(body), _camera_distance, _zoom, _zoom_step, _crouch_view])
 	parts.append("%d fps" % Engine.get_frames_per_second())
 	parts.append("%s %s" % [OS.get_name(), OS.get_version()])
 	parts.append("%s (%s)" % [RenderingServer.get_video_adapter_name(), RenderingServer.get_current_rendering_method()])

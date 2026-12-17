@@ -392,6 +392,8 @@ int main(int argc, char** argv) {
         swbfo::core::ServerConfig config;
         config.auth_key = auth_key;
         config.server_id = server_id;
+        // Bug reports' screenshots: beside the store (bug report 40).
+        if (!db.empty()) config.bug_shot_dir = (std::filesystem::path(db).parent_path() / "bug_shots").string();
         if (!battlefield.empty()) {
             const size_t at = battlefield.rfind('@');
             const auto mode = at == std::string::npos ? std::nullopt

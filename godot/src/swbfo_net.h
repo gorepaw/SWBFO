@@ -130,7 +130,9 @@ public:
     // The Aim Assist option (space battles' starfighter lasers).
     void set_aim_assist(bool on);
     // A bug report (the pause menu's): false when not connected.
-    bool send_bug_report(const godot::String& text, const godot::String& context);
+    bool send_bug_report(const godot::String& text, const godot::String& context,
+                         const godot::PackedByteArray& shot = godot::PackedByteArray());
+    godot::Dictionary get_bug_shot_upload() const;
     // Dropped health, ammo, dual and energy canisters on the ground:
     // [{id, kind, model, position, time_left}].
     godot::Array get_pickups() const;

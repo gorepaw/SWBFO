@@ -6,6 +6,7 @@
 #include <chrono>
 #include <filesystem>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <limits>
 #include <string>
@@ -854,8 +855,25 @@ void SwbfoClient::send_target_request(const godot::String& action, int64_t vehic
     client()->send_target_request(a, uint32_t(std::clamp<int64_t>(vehicle, 0, UINT32_MAX)));
 }
 
-bool SwbfoClient::send_bug_report(const godot::String& text, const godot::String& context) {
-    return client() && client()->send_bug_report(text.utf8().get_data(), context.utf8().get_data());
+bool SwbfoClient::send_bug_report(const godot::String& text, const godot::String& context,
+                                  const godot::PackedByteArray& shot) {
+    std::vector<uint8_t> bytes(size_t(shot.size()));
+    if (!bytes.empty()) std::memcpy(bytes.data(), shot.ptr(), bytes.size());
+    return client() && client()->send_bug_report(text.utf8().get_data(), context.utf8().get_data(), std::move(bytes));
+}
+
+// A bug report's screenshot going up (bug report 40): "size" bytes, "acked"
+// of them so far, and "done" or "failed"; empty with none.
+godot::Dictionary SwbfoClient::get_bug_shot_upload() const {
+    godot::Dictionary out;
+    if (!client()) return out;
+    const auto upload = client()->bug_shot_upload();
+    if (upload.token == 0) return out;
+    out["size"] = int64_t(upload.size);
+    out["acked"] = int64_t(upload.acked);
+    out["done"] = upload.done;
+    out["failed"] = upload.failed;
+    return out;
 }
 
 godot::Array SwbfoClient::take_chat() {
@@ -3709,7 +3727,9 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("send_target_request", "action", "vehicle"), &SwbfoClient::send_target_request,
                          DEFVAL(0));
     ClassDB::bind_method(D_METHOD("set_aim_assist", "on"), &SwbfoClient::set_aim_assist);
-    ClassDB::bind_method(D_METHOD("send_bug_report", "text", "context"), &SwbfoClient::send_bug_report);
+    ClassDB::bind_method(D_METHOD("send_bug_report", "text", "context", "shot"), &SwbfoClient::send_bug_report,
+                         DEFVAL(godot::PackedByteArray()));
+    ClassDB::bind_method(D_METHOD("get_bug_shot_upload"), &SwbfoClient::get_bug_shot_upload);
     ClassDB::bind_method(D_METHOD("get_pickups"), &SwbfoClient::get_pickups);
     ClassDB::bind_method(D_METHOD("get_secondary"), &SwbfoClient::get_secondary);
     ClassDB::bind_method(D_METHOD("get_weapons"), &SwbfoClient::get_weapons);

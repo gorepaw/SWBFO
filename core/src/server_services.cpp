@@ -6,7 +6,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <mutex>
+#include <optional>
 #include <sstream>
 
 #include "swbfo/core/roulette.h"
@@ -16,6 +20,31 @@
 namespace swbfo::core {
 
 namespace {
+
+// Keeps a bug report's screenshot as `dir`/`name`, unless the folder holds
+// max_bug_shots_total bytes already (counted once a process, then kept up to
+// date): every planet's and battle's server in the process shares the count.
+bool keep_bug_shot(const std::string& dir, const std::string& name, const std::vector<uint8_t>& bytes) {
+    static std::mutex mutex;
+    static std::optional<uint64_t> used;
+    std::lock_guard lock(mutex);
+    std::error_code error;
+    std::filesystem::create_directories(dir, error);
+    if (error) return false;
+    if (!used) {
+        used = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, error)) {
+            if (entry.is_regular_file(error)) *used += entry.file_size(error);
+        }
+    }
+    if (*used + bytes.size() > max_bug_shots_total) return false;
+    std::ofstream out(std::filesystem::path(dir) / name, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    if (!out) return false;
+    *used += bytes.size();
+    return true;
+}
+
 
 constexpr int64_t clinic_fee = 25;
 constexpr int64_t travel_fare = 100;  // a shuttle ticket to another of the planet's towns (Stage 13)
@@ -778,6 +807,63 @@ void GameServer::handle_bug_report(Client& client, const net::BugReportSend& rep
                     bug.position.x, bug.position.y, bug.position.z, report.text.substr(0, 200)));
     const bool kept = id != 0 || (!on_bug_report && store_ == nullptr);  // no store: the log is its record
     notify(client.entity, kept ? "Bug report sent. Thank you!" : "Bug report couldn't be saved; please try later");
+    // Its screenshot, to come in parts (bug report 40): kept as
+    // `<reported_at>-<reporter>.jpg`, the report's own time and name (a
+    // battle's report gets its number only on the hub's loop).
+    client.shot_token = 0;
+    client.shot.clear();
+    if (report.shot_token == 0) return;
+    if (!kept || config_.bug_shot_dir.empty() || report.shot_size == 0 || report.shot_size > max_bug_shot) {
+        link_.send(client.endpoint, net::encode(net::BugShotAck{report.shot_token, 0, false, true}));
+        return;
+    }
+    std::string who;
+    for (const char c : client.name) who += std::isalnum(uint8_t(c)) ? c : '_';
+    client.shot_token = report.shot_token;
+    client.shot_size = report.shot_size;
+    client.shot_name = std::format("{}-{}.jpg", bug.reported_at, who.substr(0, 40));
+    client.shot.reserve(report.shot_size);
+    client.shot_started = now;
+}
+
+void GameServer::handle_bug_shot(Client& client, const net::BugShotPart& part, double now) {
+    if (part.token == 0) return;
+    if (part.token == client.shot_kept_token) {
+        link_.send(client.endpoint, net::encode(net::BugShotAck{part.token, 0, true, false}));  // (its acknowledgement was lost)
+        return;
+    }
+    const auto refuse = [&] {
+        link_.send(client.endpoint, net::encode(net::BugShotAck{part.token, 0, false, true}));
+        client.shot_token = 0;
+        client.shot.clear();
+        client.shot.shrink_to_fit();
+    };
+    if (part.token != client.shot_token || now - client.shot_started > bug_shot_time) {
+        refuse();
+        return;
+    }
+    // In order: a part from where we are adds on; any other (a resend of
+    // one we have) is answered with how much we have.
+    if (part.offset == client.shot.size() && client.shot.size() + part.data.size() <= client.shot_size) {
+        client.shot.insert(client.shot.end(), part.data.begin(), part.data.end());
+    }
+    if (client.shot.size() < client.shot_size) {
+        link_.send(client.endpoint, net::encode(net::BugShotAck{part.token, uint32_t(client.shot.size()), false, false}));
+        return;
+    }
+    // A JPEG, or nothing (its first bytes: FF D8 FF).
+    const bool jpeg = client.shot.size() > 3 && client.shot[0] == 0xFF && client.shot[1] == 0xD8 && client.shot[2] == 0xFF;
+    if (!jpeg || !keep_bug_shot(config_.bug_shot_dir, client.shot_name, client.shot)) {
+        say(std::format("{}'s bug report screenshot not kept ({})", client.name, jpeg ? "no room" : "not a JPEG"));
+        refuse();
+        return;
+    }
+    say(std::format("{}'s bug report screenshot kept: {} ({} KB)", client.name, client.shot_name, client.shot.size() / 1024));
+    link_.send(client.endpoint, net::encode(net::BugShotAck{part.token, uint32_t(client.shot.size()), true, false}));
+    client.shot_kept_token = part.token;
+    client.shot_token = 0;
+    client.shot.clear();
+    client.shot.shrink_to_fit();
 }
 
 // T9: zones (MapZone). Each second: who's in which, told when it changes;

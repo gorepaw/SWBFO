@@ -39,6 +39,23 @@ std::string ByteReader::get_long_string() {
     return value;
 }
 
+void ByteWriter::put_blob(std::span<const uint8_t> value) {
+    const size_t length = std::min(value.size(), max_blob);
+    put(uint16_t(length));
+    data_.insert(data_.end(), value.begin(), value.begin() + std::ptrdiff_t(length));
+}
+
+std::vector<uint8_t> ByteReader::get_blob() {
+    const size_t length = get<uint16_t>();
+    if (length > max_blob) {
+        throw PacketError("blob too long");
+    }
+    need(length);
+    std::vector<uint8_t> value(data_.begin() + std::ptrdiff_t(at_), data_.begin() + std::ptrdiff_t(at_ + length));
+    at_ += length;
+    return value;
+}
+
 void ByteReader::need(size_t bytes) const {
     if (data_.size() - at_ < bytes) {
         throw PacketError("packet truncated");

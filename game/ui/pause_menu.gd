@@ -28,6 +28,7 @@ var _bug_feedback := ""
 var _bug_client: Object      # waiting for its server's answer (a notice), else null
 var _bug_notice := 0         # the notice id when sent: a newer one is the answer
 var _bug_wait := 0.0
+var bug_shot := PackedByteArray()  # a screenshot to send with the report (its key's: bug report 40)
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -68,7 +69,18 @@ func is_rebinding() -> bool:
 func open() -> void:
 	_rebinding = ""
 	visible = true
+	bug_shot = PackedByteArray()
 	_show_page("main")
+
+
+# Report Bug straight away, with a screenshot just taken (its key).
+func open_bug_report(shot: PackedByteArray) -> void:
+	_rebinding = ""
+	visible = true
+	bug_shot = shot
+	if _bug_client == null:
+		_bug_feedback = ""
+	_show_page("bug")
 
 
 func _show_page(page: String) -> void:
@@ -97,6 +109,7 @@ func bug_report_done(message: String, sent := true) -> void:
 	_bug_feedback = message
 	if sent:
 		_bug_edit.text = ""
+		bug_shot = PackedByteArray()
 	queue_redraw()
 
 
@@ -145,7 +158,8 @@ func _paint_bug() -> void:
 	var box := centered(560, 420)
 	frame(box)
 	text("gamefont_large", "Report Bug", Vector2(box.get_center().x, box.position.y + 14 * u), "Center", ACCENT)
-	text("gamefont_small", "Your build, map, position and graphics card are added for you.",
+	text("gamefont_small", "Your build, map, position and graphics card are added for you%s." % (
+			", and the screenshot just taken" if not bug_shot.is_empty() else ""),
 			Vector2(box.get_center().x, box.position.y + 58 * u), "Center", DIM)
 	_bug_edit.position = box.position + Vector2(24, 84) * u
 	_bug_edit.size = Vector2(box.size.x - 48 * u, 220 * u)
