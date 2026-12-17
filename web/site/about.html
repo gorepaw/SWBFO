@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>About · SWBFO</title>
+  <meta name="description" content="About SWBFO: an unofficial, non-commercial, open source fan project. What it is, what it isn't, who makes it, and the third-party software and fonts it uses.">
+  <link rel="canonical" href="https://swbfo.com/about.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SWBFO">
+  <meta property="og:url" content="https://swbfo.com/about.html">
+  <meta property="og:title" content="About · SWBFO">
+  <meta property="og:description" content="An unofficial, non-commercial, open source fan project. You bring your own game files.">
+  <meta property="og:image" content="https://swbfo.com/shots/og.jpg">
+  <meta name="theme-color" content="#03050b">
+  <link rel="icon" href="/emblem.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/michroma-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <canvas id="stars" aria-hidden="true"></canvas>
+  <header>
+    <a class="brand" href="/" aria-label="SWBFO, home"><img src="/emblem.svg" alt="" width="30" height="30">SWBFO</a>
+    <nav aria-label="Main"><a href="/#play">Play</a><a href="/game.html">The game</a><a href="/guide.html">Guide</a><a href="/wiki/">Wiki</a><a href="/news.html">News</a><a href="/faq.html">Help</a><a href="/account.html">Account</a><a href="https://discord.gg/8amYCakcZR" rel="noopener">Discord</a><a href="https://github.com/gorepaw/SWBFO" rel="noopener">GitHub</a></nav>
+  </header>
+
+  <main class="page doc">
+    <p class="kicker">About</p>
+    <h1>About SWBFO</h1>
+    <p class="lead">SWBFO is a free, fan-made online game that joins Star Wars Galaxies' open world with Battlefront II's combat and battles.</p>
+
+    <p class="notice">SWBFO is an unofficial fan project. It isn't made, endorsed or supported by Lucasfilm, Disney,
+      Electronic Arts, Daybreak or anyone else who owns Star Wars or these games. Nothing from either game is distributed:
+      the launcher reads your own copies. It's free and non-commercial; nothing is for sale.</p>
+
+    <section>
+      <div class="section-head"><h2>What it is</h2></div>
+      <p>Battlefront II's combat never had a persistent world behind it, and Galaxies' world never had good combat. SWBFO joins them. You walk Galaxies' planets and towns in third person, with professions, crafting, housing and quests. When you queue at a town's war terminal, you're sent into Battlefront II's own ground and space battles. What you earn there comes back to the world with you.</p>
+      <p>It's in open alpha, on Windows only. See <a href="/game.html">The game</a> for what's in it and the <a href="/guide.html">new player guide</a> to start.</p>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>Your own game files</h2></div>
+      <ul>
+        <li>No game assets are included in the code or the downloads, and none ever will be: no models, textures, sounds or maps from either game.</li>
+        <li>The launcher reads your own copies of Battlefront II (2005) and Star Wars Galaxies, on your own computer, and converts what the game needs.</li>
+        <li>Only Galaxies files identical to the original release are used, checked against a list of hashes that contains no game data.</li>
+      </ul>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>Open source</h2></div>
+      <p>The code is open source under the MIT License, on <a href="https://github.com/gorepaw/SWBFO" rel="noopener">GitHub</a>: the game, the server, the launcher, the tools and this website. The license covers only code written for this project. It grants nothing for any Star Wars, Battlefront or Galaxies asset or trademark.</p>
+      <p>You can run your own server from it. There's no step-by-step hosting guide yet.</p>
+      <p>SWBFO is built by one developer, <a href="https://github.com/gorepaw" rel="noopener">gorepaw</a>. Most of the code is written with Anthropic's Claude (Claude Code), so experienced programmers' reviews and help are welcome.</p>
+    </section>
+
+    <section id="credits">
+      <div class="section-head"><h2>Credits</h2></div>
+      <p>SWBFO uses these projects. Thank you to their authors.</p>
+      <div class="table-wrap"><table class="credits">
+        <thead><tr><th>Project</th><th>Used for</th><th>License</th></tr></thead>
+        <tbody>
+          <tr><td><a href="https://godotengine.org" rel="noopener">Godot Engine</a> 4.7 (a custom double-precision build)</td><td>The game engine</td><td>MIT</td></tr>
+          <tr><td><a href="https://github.com/godotengine/godot-cpp" rel="noopener">godot-cpp</a></td><td>The game's C++ extension</td><td>MIT</td></tr>
+          <tr><td><a href="https://github.com/TokisanGames/Terrain3D" rel="noopener">Terrain3D</a></td><td>Planet terrain</td><td>MIT</td></tr>
+          <tr><td>Jolt Physics</td><td>Physics</td><td>MIT</td></tr>
+          <tr><td><a href="https://zlib.net" rel="noopener">zlib</a></td><td>Compression</td><td>zlib License</td></tr>
+          <tr><td><a href="https://sqlite.org" rel="noopener">SQLite</a></td><td>Saving characters and the world</td><td>Public domain</td></tr>
+          <tr><td><a href="https://github.com/nlohmann/json" rel="noopener">nlohmann/json</a></td><td>Reading JSON</td><td>MIT</td></tr>
+          <tr><td><a href="https://github.com/twogood/unshield" rel="noopener">unshield</a></td><td>Reading the InstallShield archives on the Galaxies discs</td><td>MIT</td></tr>
+          <tr><td><a href="https://monocypher.org" rel="noopener">Monocypher</a></td><td>Signatures on updates</td><td>CC0 or BSD 2-Clause</td></tr>
+          <tr><td><a href="https://github.com/ocornut/imgui" rel="noopener">Dear ImGui</a></td><td>The launcher's interface</td><td>MIT</td></tr>
+          <tr><td><a href="https://github.com/googlefonts/Exo-2.0" rel="noopener">Exo 2</a></td><td>This website's text font</td><td>SIL Open Font License 1.1</td></tr>
+          <tr><td><a href="https://github.com/googlefonts/Michroma-font" rel="noopener">Michroma</a></td><td>This website's headings font</td><td>SIL Open Font License 1.1</td></tr>
+        </tbody>
+      </table></div>
+      <p>The two fonts are served from this site, with their licenses: <a href="/fonts/OFL-exo2.txt">Exo 2</a> and <a href="/fonts/OFL-michroma.txt">Michroma</a>. Thanks also to everyone who documented the file formats and content of Galaxies and Battlefront II over the years.</p>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>Community and contact</h2></div>
+      <ul>
+        <li><a href="https://discord.gg/8amYCakcZR" rel="noopener">Discord</a>: ask players, report problems, talk to the maintainer.</li>
+        <li><a href="https://github.com/gorepaw/SWBFO" rel="noopener">GitHub</a>: the code, and issues for bugs and build problems.</li>
+        <li><a href="/faq.html">Help &amp; FAQ</a> and <a href="/privacy.html">privacy</a>.</li>
+      </ul>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>Legal</h2></div>
+      <p>Star Wars and all related properties are trademarks of Lucasfilm Ltd. and Disney. Star Wars Battlefront II and Star Wars Galaxies are properties of their respective owners. SWBFO isn't affiliated with or endorsed by Lucasfilm, Disney, Electronic Arts, Sony Online Entertainment, Daybreak or Pandemic Studios. Nothing is for sale, and access is never paid.</p>
+    </section>
+  </main>
+
+  <footer>
+    <span>SWBFO &middot; a fan project</span>
+    <nav aria-label="Footer"><a href="/#play">Play</a><a href="/game.html">The game</a><a href="/guide.html">Guide</a><a href="/wiki/">Wiki</a><a href="/news.html">News</a><a href="/faq.html">Help</a><a href="/account.html">Account</a><a href="/about.html" aria-current="page">About</a><a href="/privacy.html">Privacy</a><a href="/download/SWBFO-Setup.exe">Download</a><a href="https://discord.gg/8amYCakcZR" rel="noopener">Discord</a><a href="https://github.com/gorepaw/SWBFO" rel="noopener">GitHub</a></nav>
+  </footer>
+  <script src="/stars.js" defer></script>
+</body>
+</html>

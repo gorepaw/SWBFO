@@ -1,0 +1,8 @@
+[
+  {
+    "date": "2026-12-16",
+    "title": "A bigger website and wiki",
+    "tag": "news",
+    "body_html": "<p>The website has new pages:</p><ul><li><a href=\"/game.html\">The game</a>: what's in SWBFO, and how it differs from Galaxies and Battlefront II.</li><li><a href=\"/guide.html\">New player guide</a>: install, account, your first hour in Mos Eisley, professions, credits, gear, travel, battles and groups.</li><li><a href=\"/faq.html\">Help &amp; FAQ</a>: answers on accounts, the launcher, playing, bug reports and the project.</li><li><a href=\"/about.html\">About</a>: the project, the notice, and credits for the software and fonts it uses.</li><li>News, here: news and patch notes.</li></ul><p>Each feature on The game page links into the <a href=\"/wiki/\">wiki</a>, which lists items, quests, creatures, professions, schematics, planets, towns and more, straight from the game's own data. The navigation on every page now reaches all of these.</p>"
+  }
+]

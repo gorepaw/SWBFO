@@ -111,6 +111,23 @@ td.clip { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-spa
 .facets { margin: 4px 0 8px; } .facet .fk { min-width: 92px; font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); }
 .facet .fk i { color: var(--text3); font-style: normal; margin-left: 2px; } .fmore { border-style: dashed; }
 .qhelp { font-size: 11.5px; margin-bottom: 8px; }
+.facet { align-items: flex-start; } .facet .fk { padding-top: 2px; }
+.fchips { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; flex: 1; min-width: 0; }
+.fsearch, .frange input, .colhead input { font: 12px var(--display); color: var(--text); background: rgba(0, 0, 0, .4); border: 1px solid var(--edge); padding: 1px 6px; outline: none; width: 150px; }
+.frange input { width: 90px; } .frange { align-items: center; }
+.fsearch:focus, .frange input:focus, .colhead input:focus { border-color: var(--edge-hi); }
+.tbtn { font: 12px var(--display); color: var(--text2); background: var(--panel2); border: 1px solid var(--edge); padding: 5px 10px; cursor: pointer; }
+.tbtn:hover { border-color: var(--edge-hi); color: var(--text); } .tbtn.mini { padding: 0 6px; } .tbtn.on { color: var(--bg); background: var(--edge-hi); border-color: var(--edge-hi); }
+.colpanel { border: 1px solid var(--edge); background: var(--panel-solid); margin: 0 0 10px; padding: 10px 12px; }
+.colpanel[hidden] { display: none; }
+.colhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.colhead input { width: 200px; padding: 5px 8px; font-size: 13px; }
+.clist { max-height: 340px; overflow-y: auto; overflow-x: hidden; columns: 2 460px; column-gap: 24px; }
+.crow { display: flex; gap: 8px; align-items: center; padding: 2px 4px; border-bottom: 1px solid var(--grid); break-inside: avoid; }
+.crow.sel { background: rgba(79, 216, 255, .06); cursor: grab; } .crow.over { border-top: 2px solid var(--gold); }
+.crow .clab { min-width: 120px; } .crow code { color: var(--text2); } .crow .chip { font-size: 10.5px; } .crow .faint { margin-left: auto; font-size: 11.5px; }
+.crow i { color: var(--gold); font-style: normal; }
+th.raw { text-transform: none; letter-spacing: .03em; font-size: 11.5px; }
 
 /* ---------- pieces */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
@@ -170,48 +187,41 @@ ul.plain { margin: 0; padding-left: 18px; }
 // ------------------------------------------------------------ vocabulary
 const CATS = [
   ["Quests", ["quest"]],
-  ["Items & gear", ["item", "species_armor", "hit_effect", "prop", "gear"]],
+  ["Items & gear", ["item", "set", "species_armor", "gear"]],
+  ["Looks & effects", ["dye", "dye_item", "dye_palette", "action", "state", "spit", "hit_effect", "prop", "chunk"]],
   ["Vendors & blueprints", ["blueprint", "offer", "sabacc_offer", "basic", "group"]],
   ["NPCs & services", ["npc", "service", "vendor", "quartermaster", "recruiter", "mission_terminal", "workbench", "target", "crowd"]],
-  ["Creatures & enemies", ["creature_type", "bandit_type", "lair", "camp", "loot_table"]],
-  ["Professions", ["profession", "perk", "ability", "inspiration", "slice", "droid_module", "companion", "action", "curve"]],
+  ["Creatures & enemies", ["creature_type", "bandit_type", "npc_special", "lair", "camp", "loot_table"]],
+  ["Professions", ["profession", "perk", "ability", "inspiration", "slice", "droid_module", "companion", "curve"]],
   ["Crafting & resources", ["schematic", "family", "resource", "class", "spawns"]],
-  ["Housing", ["structure"]],
-  ["World", ["planet", "hub", "town", "fare", "site", "look", "news_post", "ground"]],
+  ["Housing", ["structure", "specialization", "city", "rank"]],
+  ["Dungeons & instances", ["instance", "encounter", "ward_type", "container", "console", "gate", "switch", "exit", "zone", "forge"]],
+  ["World", ["planet", "hub", "town", "fare", "site", "look", "news_post", "ground", "trail", "remove", "place"]],
   ["Battles", ["battlefield", "battle_post", "loadout", "vehicle", "weapon"]],
   ["Battle maps (imported)", ["map", "command_post", "turret", "turret_chair", "vehicle_spawn"]],
 ];
 const LABEL = {
-  quest: "Quests", item: "Items", species_armor: "Species armor", hit_effect: "Hit effects", prop: "Held props", gear: "Test gear",
+  quest: "Quests", item: "Items", set: "Item sets", species_armor: "Species armor", gear: "Test gear",
+  dye: "Dyes", dye_item: "Dye assignments", dye_palette: "Dye palettes", action: "Action looks", state: "State looks", spit: "Spit effects",
+  hit_effect: "Hit effects", prop: "Held props", chunk: "Wreck chunks",
   blueprint: "Blueprints", offer: "City offers", sabacc_offer: "Sabacc offers", basic: "Basic blueprints", group: "Guild factions",
   npc: "NPCs", service: "Trainers & services", vendor: "Vendors", quartermaster: "Quartermasters", recruiter: "Recruiters",
   mission_terminal: "Mission terminals", workbench: "Workbenches", target: "Training targets", crowd: "Crowds",
-  creature_type: "Creatures", bandit_type: "Bandits & humanoids", lair: "Lairs", camp: "Camps", loot_table: "Loot tables",
+  creature_type: "Creatures", bandit_type: "Bandits & humanoids", npc_special: "NPC specials", lair: "Lairs", camp: "Camps", loot_table: "Loot tables",
   profession: "Professions", perk: "Perks", ability: "Abilities", inspiration: "Inspirations", slice: "Slices", droid_module: "Droid modules",
-  companion: "Companions & pets", action: "Action looks", curve: "XP curve", schematic: "Schematics", family: "Schematic families",
-  resource: "Resources", class: "Resource classes", spawns: "Resource spawn rules", structure: "Structures", planet: "Planets",
-  hub: "Hubs", town: "Towns", fare: "Shuttle fares", site: "Sites & landmarks", look: "Planet skies", news_post: "News posts",
-  ground: "Ground pieces", battlefield: "Battlefields", battle_post: "Battlefield posts", loadout: "Loadouts", vehicle: "Vehicles",
+  companion: "Companions & pets", curve: "XP curve", schematic: "Schematics", family: "Schematic families",
+  resource: "Resources", class: "Resource classes", spawns: "Resource spawn rules", structure: "Structures",
+  specialization: "City specializations", city: "City settings", rank: "City ranks",
+  instance: "Instances", encounter: "Encounters", ward_type: "Ward types", container: "Loot containers", console: "Dungeon consoles",
+  gate: "Gates", switch: "Switches", exit: "Dungeon exits", zone: "Hazard zones", forge: "Forges",
+  planet: "Planets", hub: "Hubs", town: "Towns",
+  fare: "Shuttle fares", site: "Sites & landmarks", look: "Planet skies", news_post: "News posts",
+  ground: "Ground pieces", trail: "Trails", remove: "Removed pieces", place: "Placed pieces",
+  battlefield: "Battlefields", battle_post: "Battlefield posts", loadout: "Loadouts", vehicle: "Vehicles",
   weapon: "BF2 weapon classes", map: "Maps", command_post: "Command posts", turret: "Turrets", turret_chair: "Turret chairs",
   vehicle_spawn: "Vehicle spawns",
 };
 const ONE = (k) => (LABEL[k] || k).replace(/ & .*/, "").replace(/ies$/, "y").replace(/(?<!s)s$/, "");
-// Columns for a kind's table (otherwise its most common keys).
-const COLS = {
-  quest: ["Level", "Giver", "Line", "Xp", "Credits", "Requires"],
-  item: ["Kind", "Slot", "Faction", "CostCredits", "CostFactionPoints", "Archetype"],
-  creature_type: ["Level", "Tier", "Behavior", "Health", "Damage", "LootTable"],
-  bandit_type: ["Level", "Gang", "Tier", "Health", "Weapon", "LootTable"],
-  npc: ["Template"], service: ["Type", "Profession"], vendor: ["Type"], recruiter: ["Type"], mission_terminal: ["Type"], workbench: ["Type"],
-  loot_table: ["CreditsMin", "CreditsMax", "GearChance", "Gear"],
-  profession: ["Category", "Wave", "Available", "Earns"], perk: ["Level", "Choice", "Bonus", "Ability"],
-  ability: ["Profession", "Level", "Effect", "Target", "Cooldown"], schematic: ["Profession", "RequiredLevel", "Output", "Group"],
-  family: ["Profession", "Kind", "RequiredLevel", "Group"], structure: ["Kind", "Style", "Lots", "Maintenance", "CityRank", "Function"],
-  battlefield: ["Mode", "Map", "TeamSize", "Tickets", "Attacker"], weapon: ["Projectile", "ShotDelay", "RoundsPerClip", "MaxRange", "Velocity"],
-  vehicle: ["Kind", "Label", "MaxHealth"], lair: ["Type", "Count", "Position"], camp: ["Member", "Position", "Missions"],
-  blueprint: ["Rank", "Cost", "Faction", "Town", "Items"], companion: ["Kind", "Tier", "Level", "Health", "Damage"],
-  class: ["Category", "Kind", "Quality", "Planet"], resource: ["Category", "Profession", "Quality"],
-};
 // Free text: never read as references.
 const PROSE = new Set(["Description", "Text", "Summary", "Done", "Comm", "Detail", "Body", "Title", "Name", "Label", "Note", "BuffName"]);
 const NOLINK = new Set(["Id", "Position", "Area", "Center", "Spawn", "Yaw", "Height", "Radius", "Template", "Model", "Lair", "Forward", "Triangle", "Row"]);
@@ -240,6 +250,7 @@ const vscode = (f, l) => `vscode://file/${D.root}/${f}:${l}`;
 const ctxChip = (r) => r.c ? `<span class="chip">${esc(r.c)}</span>` : "";
 
 // ------------------------------------------------------------ the pond, indexed
+let PLANETSET = new Set();
 let D = null, R = [], byFile = new Map(), byKey = new Map(), byId = new Map(), byName = new Map(), byKind = new Map(), loose = [], recentKeys = new Set();
 function index() {
   R = D.records;
@@ -284,9 +295,11 @@ function index() {
     visit(r, r.v, null);
     (r.ch || []).forEach((c, i) => visit(r, c.v, `${c.k} ${i + 1}`));
   }
+  PLANETSET = new Set();
+  for (const r of byKind.get("planet") || []) PLANETSET.add(norm(r.n));
+  for (const r of R) if (r.p) PLANETSET.add(norm(r.p));
   vendorStock();
   crafting();
-  for (const r of R) { const v = VIRT[r.k]; r._v = v ? Object.fromEntries(Object.entries(v).map(([k, f]) => [k, f(r)])) : null; }
   loose = [];
   for (const st of stats.values()) {
     if (st.ok >= 3 && st.ok / (st.ok + st.bad) >= 0.5 && st.misses.length) loose.push({ ...st, list: st.misses });
@@ -402,39 +415,6 @@ function crafting() {
   for (const [x, c] of craftOf) if (c.by.k === "family") { x.refs.push({ r: c.by, k: "Makes", where: null }); c.by.refs.push({ r: x, k: "Made by this family", where: null }); }
 }
 const PROF = (p) => String(p || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-// Where an item can be had: made (and, if it's a blueprint's, taught), sold, dropped, given.
-function itemSources(x) {
-  const s = new Set(), c = craftOf.get(x);
-  if (c && (!c.blueprint || c.taught.length)) s.add("crafted");
-  for (const y of x.refs) {
-    if (y.r.k === "vendor" && y.k === "Sells") s.add("vendor");
-    else if (y.r.k === "loot_table") s.add("drop");
-    else if (y.r.k === "quest" && ((y.k === "Item" && !y.where) || y.k === "Choice")) s.add("quest reward");
-    else if (y.r.k === "offer" || y.r.k === "sabacc_offer") s.add("city offer");
-  }
-  if ((parseFloat(val(x, "CostFactionPoints")) || 0) > 0) s.add("quartermaster");
-  // roll_instrument_drop / roll_jewelry_drop (core/src/loot.cpp): no loot table names these.
-  if (["instrument", "jewelry"].includes(itemKind(x)) && (parseInt(val(x, "DropLevel")) || 0) > 0) s.add("rare drop");
-  return s.size ? [...s] : ["none"];
-}
-// Worn or wielded: a gear slot's. The rest is carried, placed, ridden or used up.
-const EQUIP = new Set(["weapon", "ammo", "armor", "clothing", "bodysuit", "deflector_shield", "jewelry", "instrument"]);
-const ITEM_GROUP = { weapon: "Weapons", ammo: "Weapons", armor: "Armor & clothing", clothing: "Armor & clothing", bodysuit: "Armor & clothing",
-  deflector_shield: "Armor & clothing", jewelry: "Armor & clothing", instrument: "Instruments", enhancement: "Mods", supply: "Consumables",
-  vehicle: "Vehicles & ships", ship_chassis: "Vehicles & ships", ship_part: "Vehicles & ships", deed: "Housing", decor: "Housing",
-  sabacc_card: "Sabacc", junk: "Junk", quest: "Quest items" };
-// Computed fields: filterable (Field:value), faceted and shown as columns like a record's own.
-const VIRT = {
-  item: {
-    Group: (r) => ITEM_GROUP[itemKind(r)] || "Other",
-    Equipment: (r) => EQUIP.has(itemKind(r)) ? "yes" : "no",
-    Crafted: (r) => { const c = craftOf.get(r); return !c ? "no" : c.basic ? "basic" : c.blueprint ? (c.taught.length ? "blueprint" : "untaught blueprint") : "yes"; },
-    Crafter: (r) => { const c = craftOf.get(r); return c ? PROF(c.prof) : null; },
-    From: itemSources,
-  },
-  family: { Makes: (r) => String(r.refs.filter((y) => y.k === "Made by this family").length) },
-};
-const VIRT_COLS = { item: ["Crafted", "Crafter", "From"], family: ["Makes"] };
 
 // Among same-named records, prefer one in the referrer's town or planet.
 function pick(list, from) {
@@ -498,8 +478,7 @@ function table(el, id, cols, rows, sc = 0, sd = false) {
     const sorted = [...rows].sort((a, b) => {
       let va = c.get(a), vb = c.get(b);
       if (va == null || va === "") return 1; if (vb == null || vb === "") return -1;
-      const na = parseFloat(va), nb = parseFloat(vb);
-      const r = !isNaN(na) && !isNaN(nb) && /^-?[\d.]/.test(va) && /^-?[\d.]/.test(vb) ? na - nb : String(va).localeCompare(String(vb), undefined, { numeric: true });
+      const r = c.num ? va - vb : COLL.compare(String(va), String(vb));
       return m.sd ? -r : r;
     });
     let h = `<div class="tablewrap"><table><thead><tr>`;
@@ -541,26 +520,79 @@ function changeLine(c) {
     ${c.added.length ? `<div>＋ ${show(c.added)}</div>` : ""}${c.changed.length ? `<div>✎ ${show(c.changed)}</div>` : ""}${c.removed.length ? `<div class="faint">－ ${c.removed.slice(0, 6).map(esc).join(", ")}${c.removed.length > 6 ? " +" + (c.removed.length - 6) : ""}</div>` : ""}</li>`;
 }
 
-function columnsFor(kind, rows) {
-  let keys = COLS[kind];
-  if (!keys) {
+// ------------------------------------------------------------ the schema, as the pond reads it
+// D.schema.kinds[kind] = { fields: {Field: {t, n, d, x}}, cols, facets, presets } (tools/pond/derive.py).
+// A kind the server couldn't derive still lists: its commonest keys as columns, no facets.
+const FALLBACK_SKIP = new Set(["Id", "Template", "Model", "Position", "Yaw", "Height", "Forward"]);
+function kschema(kind) {
+  const cache = D._ks || (D._ks = {});
+  if (cache[kind]) return cache[kind];
+  let s = D.schema?.kinds?.[kind];
+  if (!s) {
     const cnt = new Map();
-    for (const r of rows) for (const [k] of r.v) if (!PROSE.has(k) && !["Id", "Template", "Model", "Position", "Yaw", "Height", "Forward"].includes(k)) cnt.set(k, (cnt.get(k) || 0) + 1);
-    keys = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map((e) => e[0]);
+    for (const r of byKind.get(kind) || []) for (const [k] of r.v) cnt.set(k, (cnt.get(k) || 0) + 1);
+    const fields = {};
+    for (const [k, n] of cnt) fields[k] = { t: "text", n, d: 0 };
+    const cols = [...cnt.entries()].filter(([k]) => !PROSE.has(k) && !FALLBACK_SKIP.has(k)).sort((a, b) => b[1] - a[1]).slice(0, 6).map((e) => e[0]);
+    s = { fields, cols, facets: [], presets: [] };
   }
-  return keys;
+  if (!s.cols.length) {  // nothing configured or derived (planet, state): its commonest plain fields
+    s.cols = Object.entries(s.fields).filter(([k, m]) => k !== "Id" && k !== "Name" && !["coords", "path"].includes(m.t) && !FALLBACK_SKIP.has(k))
+      .sort((x, y) => y[1].n - x[1].n).slice(0, 5).map((e) => e[0]);
+  }
+  s._lo = new Map(Object.keys(s.fields).map((k) => [k.toLowerCase(), k]));
+  return cache[kind] = s;
 }
+const ftype = (kind, fl) => { const s = kschema(kind), k = s._lo.get(fl); return k ? s.fields[k].t : "text"; };
+const fieldLabel = (k) => D.schema?.labels?.[k] || k.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_.]/g, " ");
+const nfmt = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: Number.isInteger(n) ? 0 : 3 });
+const quoteIf = (v) => /[\s,]/.test(String(v)) ? `"${v}"` : String(v);
+
+// A record's values for a field (lower-case name): the computed ones (r.x) win over the file's.
+const NONE = [];
+function fmap(r) {
+  if (r._m) return r._m;
+  const m = new Map();
+  for (const [k, v] of r.v) { const l = k.toLowerCase(); (m.get(l) || m.set(l, []).get(l)).push(v); }
+  if (r.x) for (const k in r.x) { const v = r.x[k]; m.set(k.toLowerCase(), v == null ? [] : (Array.isArray(v) ? v : [v]).map(String)); }
+  if (r.p && !m.has("planet")) m.set("planet", [r.p]);
+  return r._m = m;
+}
+const fvals = (r, fl) => fmap(r).get(fl) || NONE;
+const toNum = (s) => { if (s == null) return NaN; const t = String(s).trim(); if (t === "") return NaN; const n = Number(t); return isFinite(n) ? n : NaN; };
+// The entries of a field: a list field's "a, b, c" by entry.
+function fentries(r, fl, t) {
+  const out = [];
+  for (const v of fvals(r, fl)) {
+    if (t === "list") { for (const e of v.split(/\s*,\s*/)) if (e) out.push(e); }
+    else if (v !== "") out.push(v);
+  }
+  return out;
+}
+// The town a record belongs to: its computed Town, else its context when that isn't a planet.
+const norm = (s) => String(s || "").toLowerCase().replace(/[\s_]/g, "");
+function townOf(r) {
+  if (r._tw !== undefined) return r._tw;
+  let t = r.x && r.x.Town;
+  if (!t && r.c && !PLANETSET.has(norm(r.c))) t = r.c;
+  return r._tw = t || null;
+}
+
 // ------------------------------------------------------------ filters: a kind table's query
 // Words match anywhere. Field:value matches a field (any of a,b,c; * wildcards; "quoted values"; a
-// list value matches by any of its entries), Field>n, <n, >=n, <=n, =n compare numbers, has:Field
-// wants it set, and a leading - turns any of them around. Fields are the record's keys and its
-// kind's computed ones (VIRT), any case.
+// list value matches by any of its entries; on a number field, numerically), Field:a..b a range
+// (a.. and ..b open ones), Field>n, <n, >=n, <=n, =n compare numbers, has:Field wants it set, and a
+// leading - turns any of them around. Fields are the record's keys and its computed ones, any case.
+const RANGE = /^(-?\d+(?:\.\d+)?)?\.\.(-?\d+(?:\.\d+)?)?$/;
+const NUMRE = /^-?\d+(?:\.\d+)?$/;
+const FIELDTOK = /^([A-Za-z_][\w.]*)(:|>=|<=|>|<|=)(.*)$/;
+const tokenize = (q) => String(q).match(/-?(?:[^\s"]+|"[^"]*")+/g) || [];
 function parseQuery(q) {
   const out = [];
-  for (let tok of String(q).match(/-?(?:[^\s"]+|"[^"]*")+/g) || []) {
+  for (let tok of tokenize(q)) {
     const neg = tok.length > 1 && tok[0] === "-";
     if (neg) tok = tok.slice(1);
-    const m = tok.match(/^([A-Za-z_]\w*)(:|>=|<=|>|<|=)(.*)$/);
+    const m = tok.match(FIELDTOK);
     const unq = (s) => s.replace(/"/g, "");
     if (m && m[1].toLowerCase() === "has" && m[2] === ":") out.push({ neg, has: unq(m[3]).toLowerCase() });
     else if (m) out.push({ neg, field: m[1].toLowerCase(), op: m[2], alts: m[2] === ":" ? unq(m[3]).split(",").filter(Boolean) : [unq(m[3])] });
@@ -568,48 +600,38 @@ function parseQuery(q) {
   }
   return out;
 }
-function fieldVals(r, f) {
-  if (r._v) for (const k in r._v) if (k.toLowerCase() === f) { const v = r._v[k]; return v == null ? [] : [].concat(v); }
-  return r.v.filter(([k]) => k.toLowerCase() === f).map(([, v]) => v);
-}
-function condTest(c) {
+function condTest(c, kind) {
   if (c.word != null) return (r) => r._s.includes(c.word);
-  if (c.has != null) return (r) => fieldVals(r, c.has).some((v) => v !== "");
+  if (c.has != null) return (r) => fvals(r, c.has).some((v) => v !== "");
+  const f = c.field;
   if (c.op === ":") {
-    const res = c.alts.map((a) => a.includes("*") ? globRe(a) : null);
-    const hit = (v) => c.alts.some((a, i) => res[i] ? res[i].test(v) || listOf(v).some((t) => res[i].test(t)) : v.toLowerCase() === a.toLowerCase() || listOf(v).some((t) => t.toLowerCase() === a.toLowerCase()));
-    return (r) => fieldVals(r, c.field).some(hit);
+    const isNum = ftype(kind, f) === "num";
+    const alts = c.alts.map((a) => {
+      const m = RANGE.exec(a);
+      if (m && (m[1] || m[2])) return { lo: m[1] ? +m[1] : -Infinity, hi: m[2] ? +m[2] : Infinity };
+      if (isNum && NUMRE.test(a)) return { lo: +a, hi: +a };
+      if (a.includes("*")) return { re: globRe(a) };
+      return { s: a.toLowerCase() };
+    });
+    const hit = (v) => alts.some((a) => {
+      if (a.lo != null) { const n = toNum(v); return n >= a.lo && n <= a.hi; }
+      if (a.re) return a.re.test(v) || listOf(v).some((t) => a.re.test(t));
+      const lv = v.toLowerCase();
+      return lv === a.s || ((lv.includes(",") || lv.includes(" ")) && (lv.split(/\s*,\s*/).includes(a.s) || listOf(lv).includes(a.s)));
+    });
+    return (r) => fvals(r, f).some(hit);
   }
-  const n = parseFloat(c.alts[0]);
+  const n = toNum(c.alts[0]);
+  if (c.op === "=" && isNaN(n)) return condTest({ ...c, op: ":" }, kind);
   const cmp = { ">": (a) => a > n, "<": (a) => a < n, ">=": (a) => a >= n, "<=": (a) => a <= n, "=": (a) => a === n }[c.op];
-  return (r) => !isNaN(n) && fieldVals(r, c.field).some((v) => { const a = parseFloat(v); return !isNaN(a) && cmp(a); });
+  return (r) => !isNaN(n) && fvals(r, f).some((v) => { const a = toNum(v); return !isNaN(a) && cmp(a); });
 }
-const queryTest = (conds) => { const ts = conds.map((c) => { const t = condTest(c); return c.neg ? (r) => !t(r) : t; }); return (r) => ts.every((t) => t(r)); };
+const queryTests = (conds, kind) => conds.map((c) => { const t = condTest(c, kind); return c.neg ? (r) => !t(r) : t; });
 
-// Facets: the kind's fields with a handful of values, computed ones first.
-function facetFields(kind, rows) {
-  const cand = [...Object.keys(VIRT[kind] || {}), ...columnsFor(kind, rows)];
-  const cnt = new Map();
-  for (const r of rows) for (const [k] of r.v) cnt.set(k, (cnt.get(k) || 0) + 1);
-  for (const [k, n] of [...cnt.entries()].sort((a, b) => b[1] - a[1])) if (n >= rows.length * 0.2 && !PROSE.has(k) && !NOLINK.has(k)) cand.push(k);
-  const out = [];
-  for (const k of new Set(cand)) {
-    const seen = new Set();
-    for (const r of rows) { for (const v of fieldVals(r, k.toLowerCase())) seen.add(v); if (seen.size > 40) break; }
-    if (seen.size >= 2 && seen.size <= 40) out.push(k);
-    if (out.length >= 8) break;
-  }
-  return out;
-}
-const PRESETS = {
-  item: [["Everything", ""], ["Equipment", "equipment:yes"], ["Not equipment", "equipment:no"], ["Weapons", "kind:weapon"], ["Armor", "kind:armor"],
-    ["Clothing", "kind:clothing"], ["Craftable", "crafted:yes,basic,blueprint"], ["Not craftable", "crafted:no,\"untaught blueprint\" -kind:junk,quest"],
-    ["No way to get", "from:none"]],
-};
 // The query's tokens for a facet chip: toggle value in Field:… (or, with shift, -Field:…).
 function toggleChip(q, field, value, neg) {
-  const toks = String(q).match(/-?(?:[^\s"]+|"[^"]*")+/g) || [];
-  const f = field.toLowerCase(), qv = /[\s,]/.test(value) ? `"${value}"` : value;
+  const toks = tokenize(q);
+  const f = field.toLowerCase(), qv = quoteIf(value);
   const i = toks.findIndex((t) => (t[0] === "-") === neg && t.replace(/^-/, "").toLowerCase().startsWith(f + ":"));
   if (i < 0) return [...toks, `${neg ? "-" : ""}${field}:${qv}`].join(" ");
   const body = toks[i].replace(/^-/, "").slice(f.length + 1);
@@ -619,62 +641,357 @@ function toggleChip(q, field, value, neg) {
   if (alts.length) toks[i] = `${neg ? "-" : ""}${field}:${alts.join(",")}`; else toks.splice(i, 1);
   return toks.join(" ");
 }
-const facetOpen = new Set();
-function viewKind(kind, filter = "") {
-  const rows = byKind.get(kind) || [];
-  const keys = columnsFor(kind, rows), vcols = VIRT_COLS[kind] || [];
-  const ctxs = [...new Set(rows.map((r) => r.c).filter(Boolean))].sort();
-  const facets = facetFields(kind, rows);
-  setTimeout(() => {
-    const draw = () => {
-      const q = $("#kf").value, c = $("#kc")?.value || "";
-      const conds = parseQuery(q);
-      const base = rows.filter((r) => !c || r.c === c);
-      const list = base.filter(queryTest(conds));
-      $("#kcount").textContent = `${num(list.length)} of ${num(rows.length)}`;
-      document.querySelectorAll("#kp button").forEach((b) => b.classList.toggle("on", b.dataset.q.trim() === q.trim()));
-      // Each facet counts under the rest of the query (its own field's conditions aside).
-      $("#kfacets").innerHTML = facets.map((f) => {
-        const fl = f.toLowerCase(), mine = conds.filter((x) => x.field === fl && x.op === ":");
-        const pos = new Set(mine.filter((x) => !x.neg).flatMap((x) => x.alts.map((a) => a.toLowerCase())));
-        const negs = new Set(mine.filter((x) => x.neg).flatMap((x) => x.alts.map((a) => a.toLowerCase())));
-        const t = queryTest(conds.filter((x) => !mine.includes(x)));
-        const cnt = new Map();
-        for (const r of base) if (t(r)) for (const v of new Set(fieldVals(r, fl))) cnt.set(v, (cnt.get(v) || 0) + 1);
-        for (const v of [...pos, ...negs]) if (![...cnt.keys()].some((k) => k.toLowerCase() === v)) cnt.set(v, 0);
-        const all = [...cnt.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), undefined, { numeric: true }));
-        const shown = facetOpen.has(kind + f) ? all : all.slice(0, 14);
-        return `<div class="facet"><span class="fk">${esc(f)}${VIRT[kind]?.[f] ? '<i title="computed by the pond">*</i>' : ""}</span>${shown.map(([v, n]) => {
-          const st = pos.has(String(v).toLowerCase()) ? "on" : negs.has(String(v).toLowerCase()) ? "off" : "";
-          return `<button class="fchip ${st}" data-f="${esc(f)}" data-v="${esc(v)}" title="click: only this · shift-click: all but this">${esc(v)} <span>${num(n)}</span></button>`;
-        }).join("")}${all.length > shown.length ? `<button class="fmore" data-f="${esc(f)}">+${all.length - shown.length} more</button>` : ""}</div>`;
-      }).join("");
-      $("#kfacets").querySelectorAll(".fchip").forEach((b) => b.onclick = (e) => setQ(toggleChip($("#kf").value, b.dataset.f, b.dataset.v, e.shiftKey)));
-      $("#kfacets").querySelectorAll(".fmore").forEach((b) => b.onclick = () => { facetOpen.add(kind + b.dataset.f); draw(); });
-      table($("#kt"), "k:" + kind, [
-        { label: "Name", get: (r) => r.n, fmt: (r) => rlink(r) + (r.i && r.i !== r.n ? ` <span class="faint mono">${esc(r.i)}</span>` : "") },
-        ...(ctxs.length ? [{ label: "Where", get: (r) => r.c, fmt: (r) => esc(r.c || "") }] : []),
-        ...keys.map((k) => ({ label: k, get: (r) => val(r, k), cls: "clip", fmt: (r) => vals(r, k).map((v) => linkValue(r, k, v, { short: true })).join("<br>") })),
-        ...vcols.map((k) => ({ label: k, get: (r) => [].concat(r._v[k] ?? "").join(", "), cls: "clip", num: k === "Makes", fmt: (r) => esc([].concat(r._v[k] ?? "").join(", ")) })),
-        { label: "Refs", get: (r) => r.refs.length, num: true },
-        { label: "File", get: (r) => r.f + ":" + String(r.l).padStart(6, "0"), fmt: (r) => `<span class="faint">${esc(r.f.replace(/^.*\//, ""))}:${r.l}</span>` },
-      ], list, 0, false);
-    };
-    const setQ = (q) => { $("#kf").value = q; $("#kf").oninput(); };
-    $("#kf").oninput = () => { history.replaceState(null, "", `#/k/${kind}${$("#kf").value ? "/" + enc($("#kf").value) : ""}`); draw(); };
-    document.querySelectorAll("#kp button").forEach((b) => b.onclick = () => setQ(b.dataset.q));
-    if ($("#kc")) $("#kc").onchange = draw;
-    draw();
+// A number facet's bounds as the query has them (>=, >, <=, <, =, :a..b, :n), and the query with them replaced.
+function rangeOf(conds, fl) {
+  let lo = null, hi = null;
+  for (const c of conds) {
+    if (c.neg || c.field !== fl) continue;
+    if (c.op === ">=" || c.op === ">") lo = toNum(c.alts[0]);
+    else if (c.op === "<=" || c.op === "<") hi = toNum(c.alts[0]);
+    else if (c.op === "=") lo = hi = toNum(c.alts[0]);
+    else if (c.op === ":" && c.alts.length === 1) {
+      const m = RANGE.exec(c.alts[0]);
+      if (m && (m[1] || m[2])) { if (m[1]) lo = +m[1]; if (m[2]) hi = +m[2]; }
+      else if (NUMRE.test(c.alts[0])) lo = hi = +c.alts[0];
+    }
+  }
+  return { lo: lo == null || isNaN(lo) ? null : lo, hi: hi == null || isNaN(hi) ? null : hi };
+}
+function setRange(q, field, lo, hi) {
+  const f = field.toLowerCase();
+  const toks = tokenize(q).filter((t) => {
+    if (t[0] === "-") return true;
+    const m = t.match(FIELDTOK);
+    if (!m || m[1].toLowerCase() !== f) return true;
+    if (m[2] !== ":") return false;
+    const v = m[3].replace(/"/g, "");
+    return !(RANGE.test(v) || NUMRE.test(v));
   });
-  const help = `Words match anywhere · Field:value (Kind:weapon, Faction:empire,rebellion, Id:wp_*) · -Field:value excludes · CostCredits>500 · has:Field · facet chips: click for only that, shift-click to exclude`;
+  if (lo != null) toks.push(`${field}>=${lo}`);
+  if (hi != null) toks.push(`${field}<=${hi}`);
+  return toks.join(" ");
+}
+
+// ------------------------------------------------------------ sorting by the field's type
+// Numbers numerically (a record with several values: its largest when descending, smallest when
+// ascending), text with a numeric-aware compare; empty values last either way; ties by name.
+const COLL = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+function sortRows(kind, rows, key, desc) {
+  const fl = key.toLowerCase();
+  let get, isNum = false;
+  if (key === "~name") get = (r) => r.n;
+  else if (key === "~refs") { get = (r) => r.refs.length; isNum = true; }
+  else if (key === "~file") get = (r) => r.f + ":" + String(r.l).padStart(6, "0");
+  else if (ftype(kind, fl) === "num") {
+    isNum = true;
+    get = (r) => { let best = null; for (const v of fvals(r, fl)) { const n = toNum(v); if (!isNaN(n) && (best == null || (desc ? n > best : n < best))) best = n; } return best; };
+  } else get = (r) => {
+    let best = null;
+    for (const v of fvals(r, fl)) if (v !== "" && (best == null || (desc ? COLL.compare(v, best) > 0 : COLL.compare(v, best) < 0))) best = v;
+    return best;
+  };
+  const keyed = rows.map((r) => ({ r, k: get(r) }));
+  keyed.sort((a, b) => {
+    const ea = a.k == null || a.k === "", eb = b.k == null || b.k === "";
+    if (ea || eb) return ea && eb ? COLL.compare(a.r.n, b.r.n) : ea ? 1 : -1;
+    const c = isNum ? a.k - b.k : COLL.compare(a.k, b.k);
+    return c ? (desc ? -c : c) : COLL.compare(a.r.n, b.r.n);
+  });
+  return keyed.map((x) => x.r);
+}
+
+// ------------------------------------------------------------ a kind's view, its state in the hash
+// #/k/item?q=Kind:weapon&s=CostCredits&d=1&p=Tatooine&t=Coronet&c=Kind,Slot,CostCredits
+const ITEM_EXTRA = [["Equipment", "equipment:yes"], ["Not equipment", "equipment:no"],
+  ["Not craftable", "crafted:no,\"untaught blueprint\" -kind:junk,quest"], ["No way to get", "from:none"]];
+function presetsFor(kind, sch) {
+  const out = (sch.presets || []).slice();
+  if (kind === "item") for (const p of ITEM_EXTRA) if (!out.some((o) => o[1] === p[1])) out.push(p);
+  return out;
+}
+function parseKindHash(qs, legacyQ) {
+  const P = new URLSearchParams(qs);
+  return { q: P.get("q") ?? legacyQ ?? "", s: P.get("s") || "~name", d: P.get("d") === "1", p: P.get("p") || "", t: P.get("t") || "",
+    c: P.get("c") ? P.get("c").split(",").filter(Boolean) : null };
+}
+function kindHash(kind, s, defCols) {
+  const p = [];
+  if (s.q) p.push("q=" + enc(s.q));
+  if (s.s && s.s !== "~name") p.push("s=" + enc(s.s));
+  if (s.d) p.push("d=1");
+  if (s.p) p.push("p=" + enc(s.p));
+  if (s.t) p.push("t=" + enc(s.t));
+  if (s.cols.join() !== defCols.join()) p.push("c=" + s.cols.map(enc).join(","));
+  return "#/k/" + enc(kind) + (p.length ? "?" + p.join("&") : "");
+}
+function savedCols(kind, sch) {
+  try {
+    const a = JSON.parse(localStorage.getItem("pond.cols." + kind) || "null");
+    if (Array.isArray(a)) { const ok = a.filter((k) => typeof k === "string" && sch.fields[k]); if (ok.length) return ok; }
+  } catch (e) { /* no storage: the defaults */ }
+  return null;
+}
+const facetOpen = new Set(), facetSearch = new Map();
+let colsOpen = false, viewSeq = 0;
+const csvCell = (s) => { s = String(s ?? ""); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+function cellHtml(r, k, isNum) {
+  const vs = fvals(r, k.toLowerCase());
+  if (!vs.length) return "";
+  if (isNum || (r.x && Object.prototype.hasOwnProperty.call(r.x, k))) return esc(vs.join(", "));
+  return vs.map((v) => linkValue(r, k, v, { short: true })).join("<br>");
+}
+
+function viewKind(kind, params) {
+  const rows = byKind.get(kind) || [];
+  const sch = kschema(kind);
+  const ks = { q: params.q || "", s: params.s || "~name", d: !!params.d, p: params.p || "", t: params.t || "", cols: params.c || savedCols(kind, sch) || sch.cols.slice() };
+  const seq = ++viewSeq;
+  setTimeout(() => { if (seq === viewSeq) wireKind(kind, rows, sch, ks); }, 0);
+  const help = `Words match anywhere · Field:value (Kind:weapon, Faction:empire,rebellion, Id:wp_*; on numbers, numerically) · Field:a..b, Level>=20 <=30 · -Field:value excludes · has:Field · chips: click for only that, shift-click to exclude`;
+  const presets = presetsFor(kind, sch);
   return `<div class="pagehead"><div><span class="kind">${esc(cat(kind))}</span><h2>${esc(LABEL[kind] || kind)}</h2></div></div>
-    <div class="card"><div class="filterbar"><input id="kf" placeholder="Filter ${esc((LABEL[kind] || kind).toLowerCase())}… e.g. Kind:weapon -Faction:empire" value="${esc(filter)}" style="min-width:360px;flex:1" title="${esc(help)}">
-      ${ctxs.length ? `<select id="kc"><option value="">everywhere</option>${ctxs.map((c) => `<option>${esc(c)}</option>`).join("")}</select>` : ""}
+    <div class="card"><div class="filterbar"><input id="kf" placeholder="Filter ${esc((LABEL[kind] || kind).toLowerCase())}… e.g. Kind:weapon -Faction:empire" value="${esc(ks.q)}" style="min-width:320px;flex:1" title="${esc(help)}">
+      <select id="kpl" title="Planet" style="display:none"></select><select id="ktw" title="Town" style="display:none"></select>
+      <button class="tbtn" id="kcolbtn" title="Choose and order the columns">Columns</button><button class="tbtn" id="kcsv" title="Download the filtered, sorted rows with the visible columns">Export CSV</button>
       <span class="faint" id="kcount"></span></div>
-      ${PRESETS[kind] ? `<div class="presets" id="kp">${PRESETS[kind].map(([l, q]) => `<button data-q="${esc(q)}" title="${esc(q || "no filter")}">${esc(l)}</button>`).join("")}</div>` : ""}
+      <div class="colpanel" id="kcols" hidden></div>
+      ${presets.length ? `<div class="presets" id="kp">${presets.map(([l, q]) => `<button data-q="${esc(q)}" title="${esc(q || "no filter")}">${esc(l)}</button>`).join("")}</div>` : ""}
       <div class="facets" id="kfacets"></div><div class="faint qhelp">${esc(help)}</div><div id="kt"></div></div>`;
 }
+
+function wireKind(kind, rows, sch, ks) {
+  const kf = $("#kf");
+  if (!kf) return;
+  const total = rows.length;
+  // Facets: the schema's, minus places and prose; a number field is a range, the rest chips.
+  let fdefs = sch.facets.filter((f) => sch.fields[f] && !["coords", "path"].includes(sch.fields[f].t) && !PROSE.has(f))
+    .map((f) => ({ f, fl: f.toLowerCase(), t: sch.fields[f].t, x: !!sch.fields[f].x }));
+  const li = fdefs.findIndex((d) => d.f === "Level");
+  if (li >= 0 && fdefs.some((d) => d.f === "LevelBand")) { const [l] = fdefs.splice(li, 1); fdefs.splice(fdefs.findIndex((d) => d.f === "LevelBand") + 1, 0, l); }
+  for (const d of fdefs) if (d.t === "num") {
+    let mn = Infinity, mx = -Infinity;
+    for (const r of rows) for (const v of fvals(r, d.fl)) { const n = toNum(v); if (n < mn) mn = n; if (n > mx) mx = n; }
+    d.min = mn; d.max = mx;
+  }
+  fdefs = fdefs.filter((d) => d.t !== "num" || d.min < d.max);
+  const planets = [...new Set(rows.map((r) => r.p).filter(Boolean))].sort();
+  const showTown = !["hub", "town", "planet"].includes(kind);
+  const facetData = new Map();
+  let sorted = [];
+
+  function fillSelect(el, label, values, cur, minCount) {
+    const vs = values.slice();
+    if (cur && !vs.includes(cur)) vs.push(cur);
+    el.style.display = vs.length >= minCount ? "" : "none";
+    el.innerHTML = `<option value="">${esc(label)}</option>` + vs.map((v) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
+  }
+  function chipsHtml(id, d) {
+    const many = d.all.length > 30;
+    const s = many ? (facetSearch.get(id) || "").toLowerCase() : "";
+    const list = s ? d.all.filter(([v]) => String(v).toLowerCase().includes(s)) : d.all;
+    const open = facetOpen.has(id);
+    const limit = open ? 300 : s ? 60 : 14;
+    const active = (v) => d.pos.has(String(v).toLowerCase()) || d.negs.has(String(v).toLowerCase());
+    const shown = list.slice(0, limit);
+    for (const e of list.slice(limit)) if (active(e[0])) shown.push(e);
+    const rest = list.length - shown.length;
+    return shown.map(([v, n]) => {
+      const lv = String(v).toLowerCase(), st = d.pos.has(lv) ? "on" : d.negs.has(lv) ? "off" : "";
+      return `<button class="fchip ${st}" data-f="${esc(d.fd.f)}" data-v="${esc(v)}" title="click: only this · shift-click: all but this">${esc(v)} <span>${num(n)}</span></button>`;
+    }).join("") + (rest > 0 ? (open && rest > 0 && limit === 300 ? `<span class="faint">+${rest}: search to narrow</span>` : `<button class="fmore" data-f="${esc(d.fd.f)}">+${rest} more</button>`) : "")
+      + (!list.length ? `<span class="faint">no value matches</span>` : "");
+  }
+
+  function draw() {
+    const conds = parseQuery(ks.q);
+    const tests = queryTests(conds, kind);
+    if (kf.value !== ks.q) kf.value = ks.q;
+    let base = rows;
+    if (ks.p) base = base.filter((r) => r.p === ks.p);
+    if (ks.t) base = base.filter((r) => townOf(r) === ks.t);
+    fillSelect($("#kpl"), "any planet", planets, ks.p, 1);
+    if (showTown) fillSelect($("#ktw"), "any town", [...new Set((ks.p ? rows.filter((r) => r.p === ks.p) : rows).map(townOf).filter(Boolean))].sort((a, b) => COLL.compare(a, b)), ks.t, 2);
+    // Each condition's verdict per row, once: a facet counts under all the others.
+    const pass = tests.map((t) => { const a = new Uint8Array(base.length); for (let i = 0; i < base.length; i++) a[i] = t(base[i]) ? 1 : 0; return a; });
+    const list = [];
+    for (let i = 0; i < base.length; i++) { let ok = true; for (const a of pass) if (!a[i]) { ok = false; break; } if (ok) list.push(base[i]); }
+    $("#kcount").textContent = `${num(list.length)} of ${num(total)}`;
+    document.querySelectorAll("#kp button").forEach((b) => b.classList.toggle("on", b.dataset.q.trim() === ks.q.trim()));
+    // facets
+    facetData.clear();
+    $("#kfacets").innerHTML = fdefs.map((d) => {
+      const lab = `${fieldLabel(d.f)} · ${d.t}`;
+      const star = d.x ? '<i title="computed by the pond">*</i>' : "";
+      if (d.t === "num") {
+        const rg = rangeOf(conds, d.fl);
+        return `<div class="facet frange" data-f="${esc(d.f)}"><span class="fk" title="${esc(lab)}">${esc(d.f)}${star}</span>
+          <input type="number" step="any" data-end="lo" value="${rg.lo ?? d.min}" aria-label="${esc(d.f)} from"> – <input type="number" step="any" data-end="hi" value="${rg.hi ?? d.max}" aria-label="${esc(d.f)} to">
+          <span class="faint">data ${nfmt(d.min)} – ${nfmt(d.max)}</span></div>`;
+      }
+      const mine = conds.map((c, j) => (c.field === d.fl && c.op === ":") ? j : -1).filter((j) => j >= 0);
+      const mc = mine.map((j) => conds[j]);
+      const pos = new Set(mc.filter((x) => !x.neg).flatMap((x) => x.alts.map((a) => a.toLowerCase())));
+      const negs = new Set(mc.filter((x) => x.neg).flatMap((x) => x.alts.map((a) => a.toLowerCase())));
+      const others = pass.filter((_, j) => !mine.includes(j));
+      const cnt = new Map();
+      for (let i = 0; i < base.length; i++) {
+        let ok = true;
+        for (const a of others) if (!a[i]) { ok = false; break; }
+        if (!ok) continue;
+        for (const v of new Set(fentries(base[i], d.fl, d.t))) cnt.set(v, (cnt.get(v) || 0) + 1);
+      }
+      for (const v of [...pos, ...negs]) if (![...cnt.keys()].some((k) => k.toLowerCase() === v)) cnt.set(v, 0);
+      const all = [...cnt.entries()].sort((a, b) => b[1] - a[1] || COLL.compare(String(a[0]), String(b[0])));
+      if (!all.length) return "";
+      const id = kind + "|" + d.f, data = { fd: d, all, pos, negs };
+      facetData.set(d.f, data);
+      return `<div class="facet" data-f="${esc(d.f)}" data-id="${esc(id)}"><span class="fk" title="${esc(lab + " · " + all.length + " values")}">${esc(d.f)}${star}</span>
+        ${all.length > 30 ? `<input class="fsearch" placeholder="search ${all.length} values" value="${esc(facetSearch.get(id) || "")}">` : ""}<span class="fchips">${chipsHtml(id, data)}</span></div>`;
+    }).join("");
+    // the table
+    sorted = sortRows(kind, list, ks.s, ks.d);
+    const arrow = (k) => k === ks.s ? `<span class="arr">${ks.d ? "▾" : "▴"}</span>` : "";
+    let h = `<div class="tablewrap"><table><thead><tr><th class="sort" data-s="~name" title="Name">Name${arrow("~name")}</th>`;
+    for (const k of ks.cols) {
+      const m = sch.fields[k];
+      h += `<th class="sort raw ${m?.t === "num" ? "num" : ""}" data-s="${esc(k)}" title="${esc(fieldLabel(k) + (m ? " · " + m.t + (m.x ? " · computed by the pond" : "") : ""))}">${esc(k)}${m?.x ? "*" : ""}${arrow(k)}</th>`;
+    }
+    h += `<th class="sort num" data-s="~refs" title="References to this record">Refs${arrow("~refs")}</th><th class="sort" data-s="~file" title="File and line">File${arrow("~file")}</th></tr></thead><tbody>`;
+    if (!sorted.length) h += `<tr><td colspan="${ks.cols.length + 3}" class="empty">nothing here</td></tr>`;
+    const isNum = ks.cols.map((k) => sch.fields[k]?.t === "num");
+    for (const r of sorted.slice(0, 3000)) {
+      h += `<tr class="${recentKeys.has(r.key) ? "flash" : ""}"><td>${rlink(r)}${r.i && r.i !== r.n ? ` <span class="faint mono">${esc(r.i)}</span>` : ""}</td>`
+        + ks.cols.map((k, i) => `<td class="${isNum[i] ? "num" : "clip"}">${cellHtml(r, k, isNum[i])}</td>`).join("")
+        + `<td class="num">${r.refs.length}</td><td><span class="faint">${esc(r.f.replace(/^.*\//, ""))}:${r.l}</span></td></tr>`;
+    }
+    if (sorted.length > 3000) h += `<tr><td colspan="${ks.cols.length + 3}" class="empty">first 3,000 of ${num(sorted.length)}: filter to narrow (Export CSV has them all)</td></tr>`;
+    $("#kt").innerHTML = h + "</tbody></table></div>";
+  }
+  // Every change goes through here: state, the hash (pushed: back/forward steps through views; typing replaces), a redraw.
+  function commit(patch, mode) {
+    Object.assign(ks, patch);
+    const h = kindHash(kind, ks, sch.cols);
+    if (h !== location.hash) history[mode === "push" ? "pushState" : "replaceState"](null, "", h);
+    draw();
+  }
+
+  kf.oninput = () => commit({ q: kf.value }, "replace");
+  document.querySelectorAll("#kp button").forEach((b) => b.onclick = () => commit({ q: b.dataset.q }, "push"));
+  $("#kpl").onchange = (e) => commit({ p: e.target.value, t: "" }, "push");
+  $("#ktw").onchange = (e) => commit({ t: e.target.value }, "push");
+  $("#kt").onclick = (e) => {
+    const th = e.target.closest("th[data-s]");
+    if (th) commit({ s: th.dataset.s, d: th.dataset.s === ks.s ? !ks.d : false }, "push");
+  };
+  const fac = $("#kfacets");
+  fac.onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.classList.contains("fchip")) commit({ q: toggleChip(ks.q, b.dataset.f, b.dataset.v, e.shiftKey) }, "push");
+    else if (b.classList.contains("fmore")) { facetOpen.add(kind + "|" + b.dataset.f); draw(); }
+  };
+  fac.oninput = (e) => {
+    if (!e.target.classList.contains("fsearch")) return;
+    const box = e.target.closest(".facet"), data = facetData.get(box.dataset.f);
+    facetSearch.set(box.dataset.id, e.target.value);
+    facetOpen.delete(box.dataset.id);
+    box.querySelector(".fchips").innerHTML = chipsHtml(box.dataset.id, data);
+  };
+  fac.onchange = (e) => {
+    if (!e.target.dataset.end) return;
+    const box = e.target.closest(".facet"), d = fdefs.find((x) => x.f === box.dataset.f);
+    const read = (end) => { const t = box.querySelector(`[data-end=${end}]`).value.trim(); return t === "" ? null : toNum(t); };
+    let lo = read("lo"), hi = read("hi");
+    if (lo != null && (isNaN(lo) || lo <= d.min)) lo = null;
+    if (hi != null && (isNaN(hi) || hi >= d.max)) hi = null;
+    commit({ q: setRange(ks.q, d.f, lo, hi) }, "push");
+  };
+
+  // Column chooser
+  const colp = $("#kcols");
+  colp.innerHTML = `<div class="colhead"><input id="kcfilter" placeholder="find a field…" autocomplete="off"><button class="tbtn" id="kcreset" title="Back to the kind's default columns">Reset</button>
+    <span class="faint">${Object.keys(sch.fields).length} fields · drag or use the arrows to reorder · * computed by the pond</span></div><div id="kclist" class="clist"></div>`;
+  const setCols = (cols, persist = true) => {
+    ks.cols = cols;
+    if (persist) { try { localStorage.setItem("pond.cols." + kind, JSON.stringify(cols)); } catch (e) { /* not saved */ } }
+    commit({ cols }, "replace");
+    renderColList();
+  };
+  function renderColList() {
+    const filt = ($("#kcfilter").value || "").toLowerCase();
+    const f = sch.fields;
+    const rest = Object.keys(f).filter((k) => !ks.cols.includes(k)).sort((a, b) => f[b].n - f[a].n || COLL.compare(a, b));
+    $("#kclist").innerHTML = [...ks.cols, ...rest].filter((k) => !filt || k.toLowerCase().includes(filt) || fieldLabel(k).toLowerCase().includes(filt)).map((k) => {
+      const on = ks.cols.includes(k), m = f[k];
+      return `<div class="crow ${on ? "sel" : ""}" data-k="${esc(k)}" ${on ? 'draggable="true"' : ""}><input type="checkbox" ${on ? "checked" : ""}>
+        <span class="clab">${esc(fieldLabel(k))}${m?.x ? ' <i title="computed by the pond">*</i>' : ""}</span><code>${esc(k)}</code><span class="chip">${esc(m ? m.t : "?")}</span>
+        <span class="faint">${m ? num(m.n) : 0} of ${num(total)}</span>
+        ${on ? `<button class="tbtn mini" data-mv="-1" title="Move left">↑</button><button class="tbtn mini" data-mv="1" title="Move right">↓</button>` : ""}</div>`;
+    }).join("");
+  }
+  const showCols = () => { colp.hidden = !colsOpen; $("#kcolbtn").classList.toggle("on", colsOpen); if (colsOpen) renderColList(); };
+  showCols();
+  $("#kcolbtn").onclick = () => { colsOpen = !colsOpen; showCols(); };
+  $("#kcfilter").oninput = renderColList;
+  $("#kcreset").onclick = () => { try { localStorage.removeItem("pond.cols." + kind); } catch (e) { /* none */ } setCols(sch.cols.slice(), false); };
+  const clist = $("#kclist");
+  clist.onchange = (e) => {
+    const row = e.target.closest(".crow");
+    if (!row || e.target.type !== "checkbox") return;
+    const k = row.dataset.k, cols = ks.cols.filter((c) => c !== k);
+    if (e.target.checked) cols.push(k);
+    setCols(cols);
+  };
+  clist.onclick = (e) => {
+    const b = e.target.closest("button[data-mv]");
+    if (!b) return;
+    const k = b.closest(".crow").dataset.k, i = ks.cols.indexOf(k), j = i + (+b.dataset.mv);
+    if (i < 0 || j < 0 || j >= ks.cols.length) return;
+    const cols = ks.cols.slice();
+    [cols[i], cols[j]] = [cols[j], cols[i]];
+    setCols(cols);
+  };
+  let dragKey = null;
+  clist.ondragstart = (e) => { const row = e.target.closest(".crow"); if (!row) return; dragKey = row.dataset.k; e.dataTransfer.setData("text/plain", dragKey); e.dataTransfer.effectAllowed = "move"; };
+  clist.ondragover = (e) => { const row = e.target.closest(".crow.sel"); if (!row || dragKey == null) return; e.preventDefault(); clist.querySelectorAll(".over").forEach((x) => x.classList.remove("over")); row.classList.add("over"); };
+  clist.ondrop = (e) => {
+    const row = e.target.closest(".crow.sel");
+    if (!row || dragKey == null) return;
+    e.preventDefault();
+    const to = row.dataset.k, cols = ks.cols.filter((c) => c !== dragKey);
+    cols.splice(cols.indexOf(to) + (ks.cols.indexOf(dragKey) < ks.cols.indexOf(to) ? 1 : 0), 0, dragKey);
+    dragKey = null;
+    setCols(cols);
+  };
+  clist.ondragend = () => { dragKey = null; clist.querySelectorAll(".over").forEach((x) => x.classList.remove("over")); };
+
+  // Export CSV: the filtered, sorted rows with the visible columns.
+  $("#kcsv").onclick = () => {
+    const lines = [["Name", "Id", ...ks.cols].map(csvCell).join(",")];
+    for (const r of sorted) lines.push([r.n, r.i || "", ...ks.cols.map((k) => fvals(r, k.toLowerCase()).join("; "))].map(csvCell).join(","));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["﻿" + lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" }));
+    a.download = `pond-${kind}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  };
+  draw();
+}
 const cat = (k) => (CATS.find((c) => c[1].includes(k)) || ["Other"])[0];
+
+// What the pond worked out about a record (r.x), and its planet (r.p).
+function computedCard(r) {
+  const x = r.x || {};
+  const rows = Object.keys(x).map((k) => [k, k, x[k]]);
+  if (r.p && !("Planet" in x)) rows.unshift(["Planet", "p", r.p]);
+  if (!rows.length) return "";
+  const body = rows.map(([k, raw, v]) => {
+    const vs = [].concat(v ?? []);
+    const shown = !vs.length ? `<span class="faint">none</span>` : vs.map((e) => typeof e === "number" ? esc(nfmt(e)) : `<a href="#/k/${enc(r.k)}?q=${enc(k + ":" + quoteIf(e))}" title="every ${esc((LABEL[r.k] || r.k).toLowerCase())} with this">${esc(e)}</a>`).join(", ");
+    return `<tr><td>${esc(fieldLabel(k))} <span class="faint mono">${esc(raw)}</span></td><td>${shown}</td></tr>`;
+  }).join("");
+  return `<div class="card"><h3>Computed <small>worked out by the pond, not written in the file</small></h3><table class="fields"><tbody>${body}</tbody></table></div>`;
+}
 
 function fieldsTable(r, fields) {
   return `<table class="fields"><tbody>${fields.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${linkValue(r, k, v)}</td></tr>`).join("")}</tbody></table>`;
@@ -732,7 +1049,7 @@ function special(r) {
   }
   if (r.k === "item") {
     const from = new Map();
-    if (r._v) from.set("In short", []);
+    if (r.x?.From) from.set("In short", []);
     from.set(craftOf.has(r) ? "Crafted" : "Not craftable", []);
     const add = (label, x, extra = "") => (from.get(label) || from.set(label, []).get(label)).push(`${rlink(x.r)}${x.r.c ? `<span class="via">${esc(x.r.c)}</span>` : ""}${extra}`);
     for (const x of r.refs) {
@@ -751,9 +1068,9 @@ function special(r) {
       const how = c.basic ? "a basic: anyone with the profession makes it" : !c.blueprint ? "no blueprint needed"
         : c.taught.length ? `needs a blueprint, taught by ${c.taught.slice(0, 8).map((b) => rlink(b)).join(", ")}${c.taught.length > 8 ? ` +${c.taught.length - 8}` : ""}`
         : `<b style="color:var(--warn)">needs a blueprint that nothing teaches</b>`;
-      from.set("Crafted", [`${rlink(c.by)}<span class="via">${esc(PROF(c.prof))}, level ${c.level}</span><span class="via">${how}</span>`, ...(from.get("Crafted") || [])]);
+      from.set("Crafted", [`${rlink(c.by)}<span class="via">${esc(r.x?.Crafter ?? PROF(c.prof))}, level ${esc(r.x?.CraftLevel ?? c.level)}</span><span class="via">${how}</span>`, ...(from.get("Crafted") || [])]);
     } else from.set("Not craftable", [`<span class="faint">no [schematic] or [family] in crafting/schematics.ini makes it</span>`]);
-    if (r._v) from.set("In short", [`<span class="faint">${esc(r._v.From.join(", "))} · ${r._v.Equipment === "yes" ? "equipment" : "not equipment"} · ${esc(r._v.Group)}</span>`, ...(from.get("In short") || [])]);
+    if (r.x?.From) from.set("In short", [`<span class="faint">${esc([].concat(r.x.From).join(", "))} · ${r.x.Equipment === "yes" ? "equipment" : "not equipment"} · ${esc(r.x.ItemGroup ?? "")}${r.x.Droppers ? ` · dropped by ${esc(r.x.Droppers)}` : ""}</span>`, ...(from.get("In short") || [])]);
     if (from.size) h += `<div class="card"><h3>Where it comes from</h3>${[...from.entries()].map(([k, l]) => `<div class="refgroup"><div class="rk">${esc(k)}</div>${l.map((x) => `<span class="refline">${x}</span>`).join("")}</div>`).join("")}</div>`;
   }
   if (r.k === "profession") {
@@ -777,11 +1094,12 @@ function viewRecord(key) {
   const shownByQuest = r.k === "quest";
   const fields = shownByQuest ? r.v.filter(([k]) => !["Summary", "Done"].includes(k)) : r.v;
   return `<div class="pagehead"><div>
-      <div class="meta"><a class="kind" href="#/k/${r.k}" style="text-decoration:none">${esc(ONE(r.k))}</a>${ctxChip(r)}${r.src === "imported" ? '<span class="chip">imported BF2 data</span>' : ""}${parent ? `<span>of ${rlink(parent)}</span>` : ""}</div>
+      <div class="meta"><a class="kind" href="#/k/${r.k}" style="text-decoration:none">${esc(ONE(r.k))}</a>${ctxChip(r)}${r.p && r.p !== r.c ? `<a class="chip" href="#/k/${enc(r.k)}?p=${enc(r.p)}" title="every ${esc((LABEL[r.k] || r.k).toLowerCase())} on this planet">${esc(r.p)}</a>` : ""}${r.src === "imported" ? '<span class="chip">imported BF2 data</span>' : ""}${parent ? `<span>of ${rlink(parent)}</span>` : ""}</div>
       <h2>${esc(r.n)}</h2>
       <div class="meta">${r.i ? `<code>${esc(r.i)}</code>` : ""}<span>${flink(r.f, r.l)}</span></div></div></div>
     ${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}
     ${special(r)}
+    ${computedCard(r)}
     <div class="grid2">
       <div class="card"><h3>Fields <small>${r.v.length}</small></h3>${fieldsTable(r, fields)}</div>
       <div class="card"><h3>Referenced by <small>${new Set(r.refs.map((x) => x.r.key)).size}</small></h3>${refsBlock(r)}</div>
@@ -869,12 +1187,19 @@ function viewSearch(q) {
 // ------------------------------------------------------------ routing
 function route() {
   if (!D) return;
-  const h = decodeURIComponent(location.hash.slice(1) || "/");
+  // A kind's view keeps its state after a "?" (#/k/item?q=…&s=…&d=1&p=…&t=…&c=…); no other route has one.
+  const raw = location.hash.slice(1) || "/";
+  const qi = raw.startsWith("/k/") ? raw.indexOf("?") : -1;
+  const dec = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+  const h = dec(qi < 0 ? raw : raw.slice(0, qi));
   const [, a, ...rest] = h.split("/");
   const arg = rest.join("/");
   let html, active = "";
   if (a === "r") html = viewRecord(arg);
-  else if (a === "k") { const [k, ...f] = rest; html = viewKind(k, f.join("/")); active = "k:" + k; }
+  else if (a === "k") {
+    const [k, ...f] = rest;  // (an older #/k/item/<query> still opens)
+    html = viewKind(k, parseKindHash(qi < 0 ? "" : raw.slice(qi + 1), f.length ? f.join("/") : null)); active = "k:" + k;
+  }
   else if (a === "f") html = viewFile(arg);
   else if (a === "files") { html = viewFiles(); active = "files"; }
   else if (a === "loose") { html = viewLoose(); active = "loose"; }

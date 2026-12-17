@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>New player guide · SWBFO</title>
+  <meta name="description" content="How to install SWBFO, make an account, and spend your first hour in Mos Eisley: quests, professions, credits, gear, travel, battles and groups.">
+  <link rel="canonical" href="https://swbfo.com/guide.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SWBFO">
+  <meta property="og:url" content="https://swbfo.com/guide.html">
+  <meta property="og:title" content="New player guide · SWBFO">
+  <meta property="og:description" content="Install, account, your first hour in Mos Eisley, professions, credits, gear, travel, battles and groups.">
+  <meta property="og:image" content="https://swbfo.com/shots/og.jpg">
+  <meta name="theme-color" content="#03050b">
+  <link rel="icon" href="/emblem.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/michroma-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <canvas id="stars" aria-hidden="true"></canvas>
+  <header>
+    <a class="brand" href="/" aria-label="SWBFO, home"><img src="/emblem.svg" alt="" width="30" height="30">SWBFO</a>
+    <nav aria-label="Main"><a href="/#play">Play</a><a href="/game.html">The game</a><a href="/guide.html" aria-current="page">Guide</a><a href="/wiki/">Wiki</a><a href="/news.html">News</a><a href="/faq.html">Help</a><a href="/account.html">Account</a><a href="https://discord.gg/8amYCakcZR" rel="noopener">Discord</a><a href="https://github.com/gorepaw/SWBFO" rel="noopener">GitHub</a></nav>
+  </header>
+
+  <main class="page doc">
+    <p class="kicker">New player guide</p>
+    <h1>From download to your first battle</h1>
+    <p class="lead">Everything you need for your first hours: what to install, how to start, what to do in Mos Eisley, and where to look things up.</p>
+
+    <nav class="toc" aria-label="Contents">
+      <span class="label">Contents</span>
+      <ol>
+        <li><a href="#install">Install and first launch</a></li>
+        <li><a href="#account">Make an account</a></li>
+        <li><a href="#controls">Controls</a></li>
+        <li><a href="#first-hour">Your first hour in Mos Eisley</a></li>
+        <li><a href="#professions">Choosing professions</a></li>
+        <li><a href="#credits">Earning credits</a></li>
+        <li><a href="#gear">Getting gear</a></li>
+        <li><a href="#travel">Travel</a></li>
+        <li><a href="#battles">Joining battles</a></li>
+        <li><a href="#groups">Grouping and chat</a></li>
+        <li><a href="#falling">When you fall</a></li>
+        <li><a href="#lookup">Where to look things up</a></li>
+      </ol>
+    </nav>
+
+    <section id="install">
+      <div class="section-head"><h2>Install and first launch</h2></div>
+      <p>SWBFO is Windows only for now (Windows 10 or 11, 64-bit). It needs about 6 GB of disk after install. No game files are included: the launcher reads them from your own copies.</p>
+      <h3>You need both games</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Game</th><th>What works</th></tr></thead>
+        <tbody>
+          <tr><td>Star Wars Battlefront II (2005)</td><td>Steam, GOG or the retail disc. They share the same data. <em>Battlefront Classic Collection</em> (2024) is a different build and isn't supported.</td></tr>
+          <tr><td>Star Wars Galaxies</td><td>The Total Experience discs or their disc images, an old retail install, or a SWGEmu or Legends client folder. Only files identical to the original 2005 release are used. SWG Restoration installs can't be used, because their files are encrypted.</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Steps</h3>
+      <ol class="steps-list">
+        <li><strong>Download</strong> <a href="/download/SWBFO-Setup.exe">SWBFO-Setup.exe</a> and run it. It installs for your user only, with no administrator needed. Choose where the game goes. It adds SWBFO to your desktop and Start menu.</li>
+        <li><strong>If Windows warns you</strong> that it protected your PC from an unrecognized app, choose <strong>More info</strong>, then <strong>Run anyway</strong>. The installer isn't code-signed.</li>
+        <li><strong>Let the launcher find your games.</strong> It looks for both, with your permission, and you can point it at them yourself. It then reads what it needs from them once. This takes about ten minutes.</li>
+        <li><strong>Sign in and choose Play online.</strong> The launcher keeps the game up to date from then on.</li>
+      </ol>
+      <p>To uninstall, use Windows' installed apps. The uninstaller can keep the converted files, so a reinstall doesn't have to read your games again.</p>
+    </section>
+
+    <section id="account">
+      <div class="section-head"><h2>Make an account</h2></div>
+      <ol class="steps-list">
+        <li>Go to the <a href="/account.html#signup">account page</a> and choose Create an account.</li>
+        <li>Enter your email, a name (3 to 20 letters, digits, - or _) and a password of at least 10 characters.</li>
+        <li>Open the confirmation link we email you. It works for an hour. If nothing arrives, check spam or junk, and wait a few minutes.</li>
+        <li>Sign in from the launcher.</li>
+      </ol>
+      <p>Your email is used only to sign in and to send confirmation and password-reset links. See <a href="/privacy.html">Privacy</a>.</p>
+      <p>You make a character in the character creator: species, body shape, and colors for skin, hair and markings. All ten of Galaxies' playable species are available. Every species can wear every armor slot.</p>
+    </section>
+
+    <section id="controls">
+      <div class="section-head"><h2>Controls</h2></div>
+      <p>These are the defaults. You can change every key in Options, from the pause menu (Esc).</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Key</th><th>Does</th></tr></thead>
+        <tbody>
+          <tr><td>W A S D, Shift, Space, C</td><td>Move, sprint, jump, crouch or roll</td></tr>
+          <tr><td>Left mouse, right mouse</td><td>Fire, use your tactical (grenade or gadget)</td></tr>
+          <tr><td>Z, R, F, B</td><td>Zoom, reload, swap primary and sidearm, stow or draw your weapon</td></tr>
+          <tr><td>Alt</td><td>Block or parry (melee)</td></tr>
+          <tr><td>V</td><td>First or third person</td></tr>
+          <tr><td>E</td><td>Use: terminals, people, bodies, doors</td></tr>
+          <tr><td>I</td><td>Inventory and loadouts</td></tr>
+          <tr><td>F1 to F5</td><td>Switch loadout</td></tr>
+          <tr><td>1 to 0</td><td>Ability bar</td></tr>
+          <tr><td>L, M, K, P</td><td>Quest log, map, professions, datapad</td></tr>
+          <tr><td>G</td><td>Multi-Scanner for resources</td></tr>
+          <tr><td>H</td><td>Call your speeder or mount</td></tr>
+          <tr><td>Tab</td><td>Scores in a battle</td></tr>
+          <tr><td>X</td><td>Leave the battle queue</td></tr>
+          <tr><td>J</td><td>Cancel an action (a performance, taming)</td></tr>
+          <tr><td>F6, F7, F8</td><td>Group loot rolls: Need, Greed, Pass. Also accept or decline a group invite.</td></tr>
+          <tr><td>F9</td><td>Take a screenshot and open Report Bug</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="first-hour">
+      <div class="section-head"><h2>Your first hour in Mos Eisley</h2></div>
+      <p>You start in Mos Eisley on Tatooine. <strong>Getting Started</strong> is a chain of short quests that teach every part of the city. Its quest givers have a cyan marker on the map (M) and the quest log (L) shows a cyan diamond beside its quests. It has a quest-log pool of its own, so it never uses up your regular quest slots. You can skip it. Nothing else needs it.</p>
+      <p>Start with <strong>Ilsa Marn</strong>. Then follow the order below.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Quest</th><th>What you do</th></tr></thead>
+        <tbody>
+          <tr><td>A Stranger in Mos Eisley</td><td>Open the quest log and the map. Meet the junk dealer east of the plaza. Put credits in the bank, south of the plaza. Have your clone kept at the cloning terminal, also south. Reward: 150 credits, a bacta stim and an old speeder bike.</td></tr>
+          <tr><td>Learning the Ropes</td><td>Visit the combat trainers' hall (north-west), the crafting stations (south-east), Surveyor Pell by the university, and Mendra in front of the theater. Mendra gives the first quest of every trade.</td></tr>
+          <tr><td>Wheels Under You</td><td>Put the speeder bike in your loadout's Mount slot, call it with H and ride to the garage north of the plaza.</td></tr>
+          <tr><td>Dressed for the Desert</td><td>Buy something from the gear vendor, west of the plaza. Save a loadout, try the Override panel (it changes how you look, not what you wear), switch loadouts with F1 to F5, and open the datapad.</td></tr>
+          <tr><td>Target Practice</td><td>Knock down targets at the shooting range, south of the crafting stations. Corporal Dask gives this. Watch your gun's heat: if it overheats, it locks up to cool.</td></tr>
+          <tr><td>Pests at the Gate</td><td>Kill worrts and kreetles outside the walls, loot a body (E over it), and heal at the bacta tank by the Food &amp; Chemical Crafting Station. Reward: 300 credits.</td></tr>
+          <tr><td>Into the Fray</td><td>Queue for a ground battle at the War Terminal in the trainers' hall. You can skip the battle in the quest log. Reward: 300 credits and 50 Faction Points.</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Then, in any order</h3>
+      <ul>
+        <li><strong>Reading the Ground</strong> (Surveyor Pell): learn the free Surveying licence, then dig minerals, gas and chemicals outside the walls. Press G for the scanner, use the mouse wheel to pick a resource, stand on a rich spot and press E. Stand still while it works. Patches run out, so move on.</li>
+        <li><strong>Mendra's trade quests:</strong> one for each weapon type and armor weight (see <a href="#professions">Choosing professions</a>), and one for each other profession in the city.</li>
+        <li><strong>Shuttle Out</strong> and <strong>A Ticket Offworld</strong> teach the shuttleport and the starport (see <a href="#travel">Travel</a>).</li>
+        <li><strong>Junk and Credits</strong>, <strong>The Galactic Bazaar</strong> and <strong>Work on the Board</strong> teach selling, the bank, the bazaar and mission terminals.</li>
+        <li><strong>Choosing Sides</strong> shows the four faction quartermasters and what Faction Points buy.</li>
+        <li><strong>A Hand of Sabacc</strong> and <strong>Games of Chance</strong> (Vekk Lohran, upstairs in the Lucky Despot) teach the casino games.</li>
+      </ul>
+      <p>In the quest log (L), the Getting Started filter shows only these quests.</p>
+    </section>
+
+    <section id="professions">
+      <div class="section-head"><h2>Choosing professions</h2></div>
+      <p>There are no classes. You pick what to level by what you carry and do, and you can change your mind at any time.</p>
+      <ul>
+        <li>Each profession levels from 1 to 100 by doing its work: a weapon profession by fighting with that weapon, armor by taking hits in it, crafting by crafting, and so on.</li>
+        <li>Trainers teach perks. Some professions start with a free level-1 licence. You need the licence to do the work (gather, craft, tame, perform).</li>
+        <li>You can know 10 combat perks and 10 non-combat perks. Giving one up at its trainer is free, and so is learning it again.</li>
+        <li>Open the professions screen (K) to see what each one does and what its perks grant.</li>
+      </ul>
+      <h3>Weapons and armor to start with</h3>
+      <p>The tutorial asks you to pick one weapon type and one armor weight, gather their materials, craft them and wear them. The trainers are in the combat trainers' hall. Artisan Tuvi (weapons) and Armorsmith Mota (armor) teach the crafting licence by the crafting stations.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Choice</th><th>Slot</th><th>You craft</th><th>Materials</th></tr></thead>
+        <tbody>
+          <tr><td>Pistol (Sergeant Tavel)</td><td>Sidearm</td><td>D-18 Blaster Pistol</td><td>4 minerals, 2 gas</td></tr>
+          <tr><td>Carbine (Carbineer Marsha)</td><td>Primary</td><td>Laser Carbine</td><td>6 minerals, 3 gas</td></tr>
+          <tr><td>Rifle (Rifleman Garvin)</td><td>Primary</td><td>Light Laser Rifle</td><td>7 minerals, 3 gas, 1 salvage</td></tr>
+          <tr><td>Heavy weapons (Chief Brask)</td><td>Primary</td><td>Flame Thrower</td><td>8 minerals, 6 gas, 3 chemicals</td></tr>
+          <tr><td>Melee (Bladesman Quinta)</td><td>Sidearm</td><td>Vibroblade</td><td>5 minerals, 2 chemicals</td></tr>
+          <tr><td>Tactician (Chief Brask)</td><td>Tactical</td><td>Buy C-22 Frag Detonators from the gear vendor</td><td></td></tr>
+          <tr><td>Light armor (Skirmisher Zanlis)</td><td>Armor</td><td>Bone armor</td><td>Minerals and organics</td></tr>
+          <tr><td>Medium armor (Vanguard Garlis)</td><td>Armor</td><td>Padded armor</td><td>Minerals, chemicals and flora</td></tr>
+          <tr><td>Heavy armor (Ironguard Moros)</td><td>Armor</td><td>Composite armor</td><td>Minerals, chemicals and organics</td></tr>
+          <tr><td>No armor (Drillmaster Voss)</td><td>Shield</td><td>Personal Shield Generator</td><td>5 minerals, 3 chemicals, 2 salvage</td></tr>
+        </tbody>
+      </table></div>
+      <p>Organics come from harvesting creature bodies (a second E over a body), and need the free Foraging licence from Forager Jortek. Salvage comes from breaking down junk or a bandit's dropped gear, or from a fallen droid, and needs the free Salvaging licence from Salvager Quinka. Flora needs Foraging too.</p>
+      <h3>Other professions</h3>
+      <p>Mendra also sends you to a trainer for each of: Surveying, Foraging, Salvaging, Weaponsmith, Armorsmith, Tailor, Chef, Architect, Shipwright, Droid Engineer, Droid Operations, Bio-Engineer, Creature Handler, Bounty Hunter, Smuggler, Squad Leader, Doctor, Ranger, Entertainer, Pilot, Merchant and Politician. Try any that sounds good. Perks beyond the free licences cost credits the first time you learn them, and paid perks start at level 5.</p>
+    </section>
+
+    <section id="credits">
+      <div class="section-head"><h2>Earning credits</h2></div>
+      <ul>
+        <li><strong>Quests</strong> pay credits and experience. Town quests and the Legacy questline are the steady source.</li>
+        <li><strong>Mission terminals</strong> post work for credits: destroy missions at the plain ones, and trade work at the artisan, scout, entertainer and bounty terminals, plus the Imperial and Rebel ones. Take one, follow the tracker, and clear the lair or camp.</li>
+        <li><strong>Battles</strong> pay credits, experience and Faction Points whichever side wins.</li>
+        <li><strong>Humanoid enemies</strong> (bandits and troopers) drop credits, more the higher their level. Creatures and droids drop none.</li>
+        <li><strong>Junk</strong> from any kill sells to a junk dealer. Junk dealers buy only junk.</li>
+        <li><strong>The bazaar:</strong> list gear and goods for other players to buy while you're away. A basic seller can list 10 items, and Merchant levels add more and cut the fee.</li>
+        <li><strong>Crafting orders, survey jobs and harvest jobs</strong> from artisan terminals.</li>
+        <li><strong>Performing:</strong> an Entertainer earns tips from an audience.</li>
+      </ul>
+      <p>Use a bank terminal (E) for what you'd rather not carry, and for credits you don't want to lose when you fall.</p>
+    </section>
+
+    <section id="gear">
+      <div class="section-head"><h2>Getting gear</h2></div>
+      <ul>
+        <li><strong>Craft it.</strong> The best gear is made. See the table above for starter gear, and the <a href="/wiki/#/k/schematic">schematics in the wiki</a> for what each crafter makes. A crafter can always make one basic item per weapon and armor group. Blueprints for the rest are sold by city quartermasters, once the town trusts you.</li>
+        <li><strong>Buy the basics</strong> from a gear vendor: ammunition, supplies, basic weapons and armor.</li>
+        <li><strong>Faction quartermasters</strong> sell their side's gear for Faction Points earned in battle.</li>
+        <li><strong>Loot it</strong> from enemies. Gear that drops has a mark (Mk I to Mk X) from the enemy's level, and a grade shown by color: white (Flawed), green (Standard), blue (Fine), purple (Exceptional).</li>
+        <li><strong>Buy it from other players</strong> on the Galactic Bazaar.</li>
+      </ul>
+      <p>Your loadout holds a primary weapon, a sidearm, a tactical, armor, a Deflector Shield and a companion, plus a mount. You keep five loadouts. A weapon or armor piece needs the level of its own profession for its mark.</p>
+    </section>
+
+    <section id="travel">
+      <div class="section-head"><h2>Travel</h2></div>
+      <ul>
+        <li><strong>The map (M)</strong> shows every terminal, trainer and quest giver in the city you're in, and the whole planet when you zoom out.</li>
+        <li><strong>Shuttles</strong> carry you between towns on one planet. Buy a ticket at a shuttleport (E at its terminal). Mos Eisley's is north-west of the plaza.</li>
+        <li><strong>Starships</strong> carry you between planets. Buy passage at a starport's terminal. Mos Eisley's is east of the plaza. A ticket costs more than a shuttle's.</li>
+        <li><strong>Speeders and creature mounts</strong> go across open ground. Put one in your loadout's Mount slot and call it with H.</li>
+      </ul>
+      <p>The ten planets are Tatooine, Naboo, Corellia, Talus, Rori, Dantooine, Lok, Yavin 4, Endor and Dathomir. Look at the <a href="/wiki/#/k/planet">planets</a> and <a href="/wiki/#/k/town">towns</a> in the wiki before you go.</p>
+    </section>
+
+    <section id="battles">
+      <div class="section-head"><h2>Joining battles</h2></div>
+      <ol class="steps-list">
+        <li>Go to a War Terminal in a town (Mos Eisley's is in the combat trainers' hall) and press E.</li>
+        <li>Choose a ground or space battle, and pick a side. The battle fills with bots where players are missing.</li>
+        <li>Pick a loadout when you spawn, and capture command posts as in Battlefront II.</li>
+        <li>When it ends, your experience, credits and Faction Points come home with you. Press X to leave the queue.</li>
+      </ol>
+      <p>Every half hour (at :00 and :30 UTC), one town on a planet with players becomes a four-way <strong>city battle</strong>. The map shows the next one. Walk into its area and pick a side within 10 seconds. Picking a side flags you for player-versus-player fights until 5 minutes after the battle. A faction quartermaster can also flag you at any time.</p>
+    </section>
+
+    <section id="groups">
+      <div class="section-head"><h2>Grouping and chat</h2></div>
+      <ul>
+        <li><code>/invite name</code> invites a player. <code>/join</code> accepts and <code>/decline</code> refuses (F6 and F8 do the same). <code>/leave</code> leaves, <code>/kick name</code> removes someone, and <code>/leader name</code> passes the lead.</li>
+        <li>Groups hold up to 20 players. A kill's experience and credits are split between group members within 100 m of it, and each gets quest credit.</li>
+        <li><strong>Loot:</strong> corpses go to members in turn. Green or better gear is rolled for: each member picks Need, Greed or Pass (F6, F7, F8) within 60 seconds. The winner gets it straight into their inventory.</li>
+        <li><strong>Chat:</strong> plain text goes to the whole galaxy. <code>/say</code> reaches 50 m and <code>/yell</code> 100 m. <code>/whisper name text</code> goes to one player, <code>/reply</code> answers the last whisper, <code>/g text</code> goes to your group.</li>
+        <li><code>/help</code> lists the commands. All of Galaxies' socials work as commands (<code>/bow</code>, <code>/wave</code>, <code>/cheer</code> and more). <code>/emotes</code> lists them.</li>
+      </ul>
+    </section>
+
+    <section id="falling">
+      <div class="section-head"><h2>When you fall</h2></div>
+      <ul>
+        <li>You wake at your clone. Set it at a cloning terminal (the tutorial's first quest does this).</li>
+        <li>Every character has a Rescue Beacon that takes you to your clone bay once every 10 minutes. It's never used up.</li>
+        <li>Heal between fights at a bacta tank, or eat a meal out of combat.</li>
+      </ul>
+    </section>
+
+    <section id="lookup">
+      <div class="section-head"><h2>Where to look things up</h2></div>
+      <p>The <a href="/wiki/">wiki</a> is built from the game's own data, so it matches the game. It lists:</p>
+      <ul>
+        <li><a href="/wiki/#/k/item">Items</a>, <a href="/wiki/#/k/schematic">schematics</a> and <a href="/wiki/#/k/vendor">vendors</a>: what things do and what they cost.</li>
+        <li><a href="/wiki/#/k/quest">Quests</a>, with givers, steps and rewards.</li>
+        <li><a href="/wiki/#/k/creature_type">Creatures</a> and <a href="/wiki/#/k/bandit_type">enemies</a>: where they live, their level and what they drop.</li>
+        <li><a href="/wiki/#/k/profession">Professions</a> and their perks.</li>
+        <li><a href="/wiki/#/k/planet">Planets</a>, <a href="/wiki/#/k/town">towns</a>, <a href="/wiki/#/k/quartermaster">quartermasters</a> and <a href="/wiki/#/k/battlefield">battlefields</a>.</li>
+      </ul>
+      <p>Still stuck? Read the <a href="/faq.html">Help &amp; FAQ</a> or ask in the <a href="https://discord.gg/8amYCakcZR" rel="noopener">Discord</a>.</p>
+    </section>
+
+    <div class="buttons">
+      <a class="button primary" href="/download/SWBFO-Setup.exe">Download for Windows</a>
+      <a class="button" href="/account.html#signup">Create an account</a>
+    </div>
+  </main>
+
+  <footer>
+    <span>SWBFO &middot; a fan project</span>
+    <nav aria-label="Footer"><a href="/#play">Play</a><a href="/game.html">The game</a><a href="/guide.html" aria-current="page">Guide</a><a href="/wiki/">Wiki</a><a href="/news.html">News</a><a href="/faq.html">Help</a><a href="/account.html">Account</a><a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/download/SWBFO-Setup.exe">Download</a><a href="https://discord.gg/8amYCakcZR" rel="noopener">Discord</a><a href="https://github.com/gorepaw/SWBFO" rel="noopener">GitHub</a></nav>
+  </footer>
+  <script src="/stars.js" defer></script>
+</body>
+</html>

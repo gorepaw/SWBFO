@@ -29,6 +29,9 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import derive  # noqa: E402  (computed fields and field types, shared with the wiki)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 GAME = os.path.join(ROOT, "game")
@@ -212,6 +215,24 @@ class Pond:
         self.changes = []    # newest last
         self.cache = None
         self.planets = []
+        self.stats = {}
+        self.stats_exe = None
+
+    def load_stats(self):
+        """Weapon stats from swbfo_wiki_export (server/wiki_export.cpp), when a build has one."""
+        exe = self.stats_exe
+        if not exe:
+            for cand in (os.path.join(ROOT, "build", "msvc", "server", "Release", "swbfo_wiki_export.exe"),
+                         os.path.join(ROOT, "build", "server", "swbfo_wiki_export")):
+                if os.path.exists(cand):
+                    exe = cand
+                    break
+        if not exe:
+            return
+        try:
+            self.stats = derive.load_stats(exe=exe, game=GAME)
+        except Exception as e:  # a half-saved item file: keep the last stats
+            print("weapon stats failed:", type(e).__name__, e, flush=True)
 
     def load_planets(self):
         p = os.path.join(GAME, "hubs", "galaxy.ini")
@@ -238,6 +259,8 @@ class Pond:
             return None
         if "hubs/galaxy.ini" in touched or not self.planets:
             self.load_planets()
+        if not self.files or any(rel.startswith(("items/", "imported_assets/items/")) for rel in touched):
+            self.load_stats()
         event = {"t": time.time(), "files": [], "added": [], "removed": [], "changed": []}
         initial = not self.files
         for rel in touched:
@@ -275,25 +298,40 @@ class Pond:
 
     def payload(self):
         with self.cond:
-            if self.cache is None:
-                files = {rel: {"mtime": f["mtime"], "size": f["size"], "src": f["label"], "doc": f["doc"],
-                               "n": len(f["records"]), "error": f["error"]} for rel, f in self.files.items()}
-                records = [r for f in self.files.values() for r in f["records"]]
-                count = {}
-                for r in records:
-                    count[r["key"]] = count.get(r["key"], 0) + 1
-                # the same id in two files (one creature on two planets): tell them apart
-                records = [dict(r, key="%s@%s" % (r["key"], r["f"])) if count[r["key"]] > 1 else r for r in records]
-                count = {}
-                for r in records:
-                    count[r["key"]] = count.get(r["key"], 0) + 1
-                # ...and twice in one file, by line
-                records = [dict(r, key="%s:%d" % (r["key"], r["l"])) if count[r["key"]] > 1 else r for r in records]
-                body = json.dumps({"version": self.version, "generated": time.time(), "root": GAME.replace("\\", "/"),
-                                   "files": files, "records": records, "changes": self.changes},
-                                  separators=(",", ":")).encode()
-                self.cache = (self.version, body, gzip.compress(body, 6))
-            return self.cache
+            if self.cache is not None:
+                return self.cache
+            version = self.version
+            files = {rel: {"mtime": f["mtime"], "size": f["size"], "src": f["label"], "doc": f["doc"],
+                           "n": len(f["records"]), "error": f["error"]} for rel, f in self.files.items()}
+            records = [dict(r) for f in self.files.values() for r in f["records"]]
+            changes = list(self.changes)
+        # Outside the lock: derive takes seconds, and /wait shouldn't.
+        cache = self.build(version, files, records, changes)
+        with self.cond:
+            if self.version == version:
+                self.cache = cache
+        return cache
+
+    def build(self, version, files, records, changes):
+        count = {}
+        for r in records:
+            count[r["key"]] = count.get(r["key"], 0) + 1
+        # the same id in two files (one creature on two planets): tell them apart
+        records = [dict(r, key="%s@%s" % (r["key"], r["f"])) if count[r["key"]] > 1 else r for r in records]
+        count = {}
+        for r in records:
+            count[r["key"]] = count.get(r["key"], 0) + 1
+        # ...and twice in one file, by line
+        records = [dict(r, key="%s:%d" % (r["key"], r["l"])) if count[r["key"]] > 1 else r for r in records]
+        try:
+            derived = derive.derive(records, self.stats)
+        except Exception as e:  # a half-saved file can break a rule: show the records anyway
+            print("derive failed:", type(e).__name__, e, flush=True)
+            derived = {"kinds": {}, "labels": derive.LABELS, "stock": {}, "error": str(e)}
+        body = json.dumps({"version": version, "generated": time.time(), "root": GAME.replace("\\", "/"),
+                           "files": files, "records": records, "changes": changes, "schema": derived},
+                          separators=(",", ":")).encode()
+        return (version, body, gzip.compress(body, 6))
 
     def wait(self, after, timeout):
         with self.cond:
@@ -388,10 +426,12 @@ def main():
     ap.add_argument("--every", type=float, default=2.0, help="seconds between looks for changed files")
     ap.add_argument("--no-open", action="store_true")
     ap.add_argument("--dump", metavar="FILE", help="write the data as JSON and exit")
+    ap.add_argument("--stats-exe", metavar="EXE", help="swbfo_wiki_export for weapon stats (default: build/msvc's, if built)")
     args = ap.parse_args()
     url = "http://127.0.0.1:%d/" % args.port
 
     pond = Pond()
+    pond.stats_exe = args.stats_exe
     if args.dump:
         pond.scan()
         with open(args.dump, "wb") as f:

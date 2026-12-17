@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The game · SWBFO</title>
+  <meta name="description" content="What SWBFO is and what's in it: Galaxies' planets, Battlefront II's battles, professions without classes, crafting, housing and player cities, quests, dungeons, space, Jedi and Sabacc.">
+  <link rel="canonical" href="https://swbfo.com/game.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SWBFO">
+  <meta property="og:url" content="https://swbfo.com/game.html">
+  <meta property="og:title" content="The game · SWBFO">
+  <meta property="og:description" content="Everything in SWBFO: planets, battles, professions, crafting, housing, quests, dungeons, space, Jedi and Sabacc.">
+  <meta property="og:image" content="https://swbfo.com/shots/og.jpg">
+  <meta name="theme-color" content="#03050b">
+  <link rel="icon" href="/emblem.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/michroma-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <canvas id="stars" aria-hidden="true"></canvas>
+  <header>
+    <a class="brand" href="/" aria-label="SWBFO, home"><img src="/emblem.svg" alt="" width="30" height="30">SWBFO</a>
+    <nav aria-label="Main"><a href="/#play">Play</a><a href="/game.html" aria-current="page">The game</a><a href="/guide.html">Guide</a><a href="/wiki/">Wiki</a><a href="/news.html">News</a><a href="/faq.html">Help</a><a href="/account.html">Account</a><a href="https://discord.gg/8amYCakcZR" rel="noopener">Discord</a><a href="https://github.com/gorepaw/SWBFO" rel="noopener">GitHub</a></nav>
+  </header>
+
+  <main class="page doc">
+    <p class="kicker">The game</p>
+    <h1>What's in SWBFO</h1>
+    <p class="lead">SWBFO puts Battlefront II's third-person combat and battles inside Star Wars Galaxies' open world. You walk the planets, learn professions, craft gear, build homes and fight in Battlefront II's maps, with one character and one progression across all of it.</p>
+    <p class="fine">Open alpha. Things are still being built and tuned, and the lists below say what the game is meant to do. The <a href="/wiki/">wiki</a> lists what is in the game right now, from the game's own data.</p>
+
+    <nav class="toc" aria-label="On this page">
+      <span class="label">On this page</span>
+      <ol>
+        <li><a href="#world">Open world and planets</a></li>
+        <li><a href="#battles">Battles and war terminals</a></li>
+        <li><a href="#professions">Professions and perks</a></li>
+        <li><a href="#crafting">Crafting and resources</a></li>
+        <li><a href="#housing">Housing and player cities</a></li>
+        <li><a href="#quests">Quests, themeparks and the Legacy</a></li>
+        <li><a href="#dungeons">Dungeons and heroics</a></li>
+        <li><a href="#space">Space</a></li>
+        <li><a href="#jedi">Jedi</a></li>
+        <li><a href="#sabacc">Sabacc and entertainers</a></li>
+        <li><a href="#different">What's different from Galaxies and Battlefront II</a></li>
+      </ol>
+    </nav>
+
+    <div class="features">
+      <section class="panel feature" id="world">
+        <h2>Open world and planets</h2>
+        <ul>
+          <li>Ten planets with Galaxies' terrain, towns, crowds, wildlife and bandits: Tatooine, Naboo, Corellia, Talus, Rori, Dantooine, Lok, Yavin 4, Endor and Dathomir.</li>
+          <li>Shuttles run between towns on a planet. Starships run between planets, from each starport.</li>
+          <li>Day and night, and weather.</li>
+          <li>Fights are third-person shooting. You fight creatures, bandits and NPC factions, and other players only when you choose to be flagged.</li>
+          <li>Banks, clone bays, junk dealers, gear vendors, garages, a Galactic Bazaar and mission terminals in the towns.</li>
+          <li>Speeders and creature mounts to cross the open ground.</li>
+        </ul>
+        <p class="wiki-links"><span>In the wiki:</span>
+          <a href="/wiki/#/k/planet">Planets</a> <a href="/wiki/#/k/town">Towns</a>
+          <a href="/wiki/#/k/creature_type">Creatures</a> <a href="/wiki/#/k/bandit_type">Bandits and bosses</a>
+          <a href="/wiki/#/k/vendor">Vendors</a></p>
+      </section>
+
+      <section class="panel feature" id="battles">
+        <h2>Battles and war terminals</h2>
+        <ul>
+          <li><strong>Queued battles.</strong> Use a town's War Terminal to queue for a Battlefront II map, played by the original game's rules: Conquest (Galactic Civil War and Clone Wars), Capture the Flag and Deathmatch.</li>
+          <li><strong>Bots</strong> fill the places players don't. They always play at Hard, and the two sides are balanced by giving the bots gear to match yours.</li>
+          <li><strong>What you earn comes home:</strong> experience, credits and Faction Points with the side you fought for.</li>
+          <li><strong>Four sides:</strong> Rebellion, Empire, Republic and Separatists. Faction Points build your standing with a side. Its quartermasters sell its gear.</li>
+          <li><strong>City battles.</strong> On every planet with a player on it, at :00 and :30 each hour (UTC), one town becomes a four-way battlefield with eight command posts. You pick a side within 10 seconds of entering. The last side with reinforcements wins. The map shows the next one.</li>
+        </ul>
+        <p class="wiki-links"><span>In the wiki:</span>
+          <a href="/wiki/#/k/battlefield">Battlefields</a> <a href="/wiki/#/k/quartermaster">Quartermasters</a></p>
+      </section>
+
+      <section class="panel feature" id="professions">
+        <h2>Professions and perks, no classes</h2>
+        <ul>
+          <li>There are no classes. What you can do in a fight comes from the gear in your loadout: primary weapon, sidearm, secondary (grenades and gadgets), armor, a Deflector Shield and a companion. You keep five loadouts and switch with F1 to F5.</li>
+          <li>Every profession levels from 1 to 100 by doing its work. One character can level them all.</li>
+          <li>Trainers teach perks: a choice of two at each of five levels (5, 25, 45, 65 and 85; some professions start at level 1 with a free licence). You know one of each pair.</li>
+          <li>You can know at most 10 combat perks and 10 non-combat perks at once. Giving one up at its trainer is free, and so is learning it again.</li>
+          <li>Armor has four professions: Unarmored, Light, Medium and Heavy. Weapons have Pistols, Carbines, Rifles, Heavy Weapons, Tactician and Melee.</li>
+          <li>Specialist professions add up to two ability buttons each: Bounty Hunter, Smuggler, Squad Leader, Doctor, Ranger, Entertainer, Pilot and others. Merchant and Politician have none.</li>
+          <li>Companions: Creature Handler tames wildlife, Bio-Engineer grows creatures from DNA, and Droid Engineer and Droid Operations build and field droids.</li>
+          <li>Gear makes you stronger within a flat range. A character in level 100 gear has about double the health and damage of a fresh level 1, so aim still decides most fights.</li>
+        </ul>
+        <p class="wiki-links"><span>In the wiki:</span>
+          <a href="/wiki/#/k/profession">Professions</a> <a href="/wiki/#/k/item">Items</a></p>
+      </section>
+
+      <section class="panel feature" id="crafting">
+        <h2>Crafting and resources</h2>
+        <ul>
+          <li>Resources spawn in particular places for a limited time, each with its own stats. A Multi-Scanner (G) shows where they are richest.</li>
+          <li>What you gather goes in a separate Material Vault, sorted by plain stat names.</li>
+          <li>A workbench is one screen: pick a schematic, auto-fill the best materials, and see the stat preview and experimentation odds before you commit.</li>
+          <li>Weaponsmiths, Armorsmiths, Tailors, Chefs, Architects, Shipwrights, Droid Engineers and Bio-Engineers each make their own goods.</li>
+          <li>Gear has marks (Mk I to Mk X) and grades (Flawed, Standard, Fine, Exceptional), and crafted gear can beat what drops.</li>
+          <li>One basic item in each weapon and armor group is always craftable. City quartermasters sell blueprints for the rest.</li>
+          <li>Artisan mission terminals post crafting orders, survey jobs and harvest jobs for credits and experience.</li>
+          <li>Sell on the Galactic Bazaar. Gear vendors sell the basics. Junk dealers buy only junk.</li>
+        </ul>
+        <p class="wiki-links"><span>In the wiki:</span>
+          <a href="/wiki/#/k/schematic">Schematics</a> <a href="/wiki/#/k/item">Items</a>
+          <a href="/wiki/#/k/quartermaster">Quartermasters</a> <a href="/wiki/#/k/vendor">Vendors</a></p>
+      </section>
+
+      <section class="panel feature" id="housing">
+        <h2>Housing and player cities</h2>
+        <ul>
+          <li>An Architect crafts deeds for houses, guild halls, merchant tents, harvesters, generators and factories. Structures stand directly on the planet's terrain.</li>
+          <li>Decorate the inside with furniture and other decor. Decor is for looks only.</li>
+          <li>Each structure draws maintenance credits every hour from a pool you top up. If its owner is gone for 90 days, it's packed up and the deed and contents go back to the owner.</li>
+          <li>Harvesters gather resources while you're away. They are never attacked.</li>
+          <li>A Politician founds a city: a city hall from an Architect, citizens who declare their homes inside it, and ranks that grow with it, from Outpost to Metropolis.</li>
+        </ul>
+        <p class="wiki-links"><span>In the wiki:</span>
+          <a href="/wiki/#/k/structure">Structures</a> <a href="/wiki/#/k/profession">Professions</a></p>
+      </section>
+
+      <section class="panel feature" id="quests">
+        <h2>Quests, themeparks and the Legacy</h2>
+        <ul>
+          <li><strong>Getting Started</strong> is a tutorial questline in Mos Eisley. It covers every profession, vendor, terminal and service in the city. Nothing else requires it.</li>
+          <li><strong>The Legacy Questline</strong> is Galaxies' long story, starting in Mos Eisley and crossing the planets. Space legs queue one of the space battles, and you can skip them.</li>
+          <li><strong>Town quests and mission terminals</strong> give work in every town. A quest more than 10 levels above your combat level isn't offered yet, and its giver tells you the level it opens at.</li>
+          <li><strong>Themeparks:</strong> Jabba's, Nym's, the Meatlump hideout, the Imperial and Rebel storylines, the Marauders, the Witches of Dathomir and the Quarantine Zone.</li>
+        </ul>
+        <p class="wiki-links"><span>In the wiki:</span> <a href="/wiki/#/k/quest">Quests</a></p>
+      </section>
+
+      <section class="panel feature" id="dungeons">
+        <h2>Dungeons and heroics</h2>
+        <ul>
+          <li><strong>Dungeons:</strong> the Corellian Corvette (your group's own copy of the ship), the Death Watch Bunker on Endor and the Geonosian Bio-Lab on Yavin 4.</li>
+          <li><strong>Heroics:</strong> Axkva Min, the Tusken King, Exar Kun, IG-88, the Lost Star Destroyer and the Battle of Echo Base.</li>
+          <li>Groups of up to 8. There's no lockout: you can run one as often as you like, within its time limit.</li>
+          <li>Each heroic drops a token. Tokens buy the Heroism jewelry set, house decor and a Sail Barge mount from a vendor in Mos Eisley's cantina.</li>
+          <li>This content is still being finished.</li>
+        </ul>
+        <p class="wiki-links"><span>In the wiki:</span>
+          <a href="/wiki/#/k/bandit_type">Bandits and bosses</a> <a href="/wiki/#/k/quest">Quests</a></p>
+      </section>
+
+      <section class="panel feature" id="space">
+        <h2>Space</h2>
+        <ul>
+          <li>Use a War Terminal to queue for Space Assault, Battlefront II's space battles on its space maps.</li>
+          <li>You keep up to five ship loadouts. A faction quartermaster sells the chassis (the frame). A Shipwright crafts the parts that go in it: guns, shields and more.</li>
+          <li>You spawn on foot in your side's hangar and call your ship at a summon pad. A loaner of each basic ship waits in each hangar if you have none.</li>
+          <li>A chassis flies for whichever side you fight on.</li>
+          <li>Open-world space flight is not planned. Starships carry you between planets.</li>
+        </ul>
+        <p class="wiki-links"><span>In the wiki:</span>
+          <a href="/wiki/#/k/item">Items</a> (starships and ship parts) <a href="/wiki/#/k/quartermaster">Quartermasters</a></p>
+      </section>
+
+      <section class="panel feature" id="jedi">
+        <h2>Jedi</h2>
+        <ul>
+          <li>The Force is a profession you open by reaching level 100 in both Unarmored and Melee, then finishing a short quest at the Jedi Temple ruins on Dantooine. The Keeper there is the only Force trainer.</li>
+          <li>You build your own lightsaber and modify it. Force users craft sabers, not Weaponsmiths.</li>
+          <li>Three ability buttons, at levels 5, 45 and 85: Push or Pull, Saber Throw or Choke, Lightning or Heal. Levels 25 and 65 add passive perks.</li>
+          <li>Lightsabers and Force powers work everywhere: the open world, dungeons, city battles and queued battles. They use Battlefront II's heroes' animations.</li>
+          <li>There's no light or dark side for now.</li>
+          <li>This is being built, so details may change.</li>
+        </ul>
+        <p class="wiki-links"><span>In the wiki:</span> <a href="/wiki/#/k/profession">Professions</a></p>
+      </section>
+
+      <section class="panel feature" id="sabacc">
+        <h2>Sabacc and entertainers</h2>
+        <ul>
+          <li><strong>Sabacc</strong> follows the Pazaak rules of Knights of the Old Republic II, with the target raised to 23. Play another player at a casino table for a stake of 20, 40, 100 or 200 credits, or play the house. A practice hand is free.</li>
+          <li>You build a 10-card side deck. Cards are items you can keep in the bank or sell. The finer silvered, gilded and prismatic copies drop from outlaws and troopers.</li>
+          <li>The Lucky Despot in Mos Eisley also has a roulette wheel and slot machines.</li>
+          <li><strong>Entertainers</strong> are musicians or dancers. The audience gets an Inspiration buff of its choice: a combat bonus, or faster experience or faction gain. Musicians play instruments, and the finer ones drop from outlaws and troopers.</li>
+        </ul>
+        <p class="wiki-links"><span>In the wiki:</span> <a href="/wiki/#/k/item">Items</a> (Sabacc cards and instruments)</p>
+      </section>
+    </div>
+
+    <section id="different">
+      <div class="section-head"><h2>What's different from Galaxies and Battlefront II</h2></div>
+
+      <h3>From Star Wars Galaxies</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Galaxies</th><th>SWBFO</th></tr></thead>
+        <tbody>
+          <tr><td>Skill boxes and many experience pools</td><td>Each profession runs 1 to 100 and levels by doing it. Perks are chosen at trainers, and the full list of what each grants is in the game.</td></tr>
+          <tr><td>Galaxies' own combat</td><td>Third-person shooting from Battlefront II: sprint, roll, crouch, zoom, grenades, vehicles.</td></tr>
+          <tr><td>Hundredfold gaps between low and top gear, as in a classic MMO</td><td>A flat curve: level 100 gear is about twice a level 1 character's health and damage.</td></tr>
+          <tr><td>A limit on how many skill trees you could master</td><td>Level every profession, but know 10 combat and 10 non-combat perks at a time. Swapping is free.</td></tr>
+          <tr><td>A multi-step crafting wizard</td><td>One screen, one-step crafting, and visible experimentation odds.</td></tr>
+          <tr><td>Clothing for looks, armor for stats</td><td>Every item is equipment. A loadout's Override panel changes how you look without changing what the gear does. Bodysuits and house decor are the exceptions.</td></tr>
+          <tr><td>Jedi through a hidden village and hologrinding</td><td>The Force profession, opened by Unarmored and Melee at level 100 and a quest on Dantooine.</td></tr>
+          <tr><td>Jump to Lightspeed's open space flight</td><td>Space battles queued from a War Terminal. No open-world space flight.</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>From Star Wars Battlefront II</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Battlefront II</th><th>SWBFO</th></tr></thead>
+        <tbody>
+          <tr><td>Matches with nothing carried between them</td><td>One character, one inventory and one progression. Battles pay experience, credits and Faction Points you keep.</td></tr>
+          <tr><td>Classes chosen when you spawn</td><td>Gear slots. Your five loadouts are what you choose from when you spawn in a match.</td></tr>
+          <tr><td>A fixed set of weapons per class</td><td>Galaxies' weapons, each handling like a Battlefront II type (automatic, burst, sniper, scatter, launcher). Same-level weapons trade off rate of fire, damage, heat, accuracy and range.</td></tr>
+          <tr><td>Everyone starts equal</td><td>Gear and levels count, within the flat curve. Bots' gear is matched to the players' so the sides stay even.</td></tr>
+          <tr><td>Bots at a chosen difficulty</td><td>Bots always play at Hard.</td></tr>
+          <tr><td>Maps you launch from a menu</td><td>You queue from a town's War Terminal. City battles also turn Galaxies' towns into battlefields every half hour.</td></tr>
+          <tr><td>Only Battlefront's vehicles</td><td>Battlefront II's vehicles in battles. Galaxies' speeders and creature mounts in the world.</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <div class="buttons">
+      <a class="button primary" href="/guide.html">New player guide</a>
+      <a class="button" href="/wiki/">Browse the wiki</a>
+    </div>
+  </main>
+
+  <footer>
+    <span>SWBFO &middot; a fan project</span>
+    <nav aria-label="Footer"><a href="/#play">Play</a><a href="/game.html" aria-current="page">The game</a><a href="/guide.html">Guide</a><a href="/wiki/">Wiki</a><a href="/news.html">News</a><a href="/faq.html">Help</a><a href="/account.html">Account</a><a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/download/SWBFO-Setup.exe">Download</a><a href="https://discord.gg/8amYCakcZR" rel="noopener">Discord</a><a href="https://github.com/gorepaw/SWBFO" rel="noopener">GitHub</a></nav>
+  </footer>
+  <script src="/stars.js" defer></script>
+</body>
+</html>

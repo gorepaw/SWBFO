@@ -95,3 +95,4 @@ __pycache__/
 /web/site/shots/
 # The wiki's data: written from the game's data at each release (tools/wiki/build_wiki.py).
 /web/site/wiki/data.json
+/web/site/wiki/changes.json

@@ -20,3 +20,8 @@ swbfo_target_warnings(swbfo_hub_audit)
 add_executable(swbfo_balance balance.cpp)
 target_link_libraries(swbfo_balance PRIVATE swbfo_core swbfo::sqlite3)
 swbfo_target_warnings(swbfo_balance)
+
+# Every weapon's stats as the game works them out, as JSON for the website's wiki.
+add_executable(swbfo_wiki_export wiki_export.cpp)
+target_link_libraries(swbfo_wiki_export PRIVATE swbfo_core)
+swbfo_target_warnings(swbfo_wiki_export)

@@ -308,3 +308,153 @@ body > footer a:hover { color: var(--gold-hot); }
   .button { width: 100%; }
   form .button { justify-self: stretch; }
 }
+
+/* ===========================================================================
+   Content pages (game, guide, faq, rules, about): long-form reading layout
+   =========================================================================== */
+.page.doc { max-width: 880px; margin-top: 40px; }
+.doc h1 { font-size: clamp(24px, 3.6vw, 36px); }
+.doc .lead { max-width: 720px; }
+.doc h2 { margin: 0 0 14px; }
+.doc h3 { margin: 26px 0 8px; }
+.doc section { margin: 52px 0; }
+.doc p, .doc li { color: var(--dim); }
+.doc p { margin: 0 0 12px; max-width: 760px; }
+.doc ul, .doc ol { padding-left: 22px; margin: 0 0 14px; max-width: 760px; }
+.doc li { margin: 5px 0; }
+.doc li strong, .doc td strong { color: #fff; }
+.doc code, .doc kbd {
+  font: 0.88em/1 var(--body); padding: 2px 7px; border: 1px solid var(--line-strong);
+  background: rgba(3, 6, 14, 0.7); color: var(--text); white-space: nowrap;
+}
+.doc .more { margin-top: 14px; font-size: 15px; }
+.doc .more a { margin-right: 18px; }
+
+.callout {
+  border: 1px solid var(--line); border-left: 3px solid var(--gold); background: var(--panel);
+  padding: 14px 18px; margin: 0 0 22px; color: var(--dim); font-size: 15px; max-width: 760px;
+}
+.callout p { margin: 0; }
+.callout p + p { margin-top: 8px; }
+.callout strong { color: var(--gold-hot); }
+
+/* A table of contents: a row of anchors */
+.toc { border: 1px solid var(--line); background: var(--panel); padding: 18px 22px; margin: 30px 0 0; max-width: 760px; }
+.toc .label { margin-bottom: 8px; }
+.toc ol, .toc ul { margin: 0; padding-left: 22px; columns: 2 280px; column-gap: 28px; }
+.toc li { margin: 4px 0; break-inside: avoid; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; margin: 0 0 18px; max-width: 100%; }
+.doc table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--panel); }
+.doc th, .doc td { text-align: left; vertical-align: top; padding: 9px 12px; border: 1px solid var(--line); color: var(--dim); }
+.doc th {
+  font-family: var(--display); font-weight: 400; font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase;
+  color: var(--holo); background: rgba(111, 214, 255, 0.05);
+}
+.doc td:first-child { color: var(--text); }
+
+/* The game page: one panel per feature */
+.features { display: grid; gap: 18px; }
+.doc .features > section { margin: 0; }
+.feature { scroll-margin-top: 20px; }
+.feature h2 { font-size: clamp(16px, 2.2vw, 21px); margin-bottom: 12px; }
+.feature ul { margin: 0 0 12px; padding-left: 20px; }
+.feature li { color: var(--dim); }
+.feature .wiki-links { margin: 14px 0 0; font-size: 14px; color: var(--faint); max-width: none; }
+.feature .wiki-links a { margin-right: 6px; }
+.feature .wiki-links span { margin-right: 8px; }
+
+/* FAQ: one <details> per question */
+.faq-group { margin: 44px 0 0; }
+.faq-group h2 { margin-bottom: 16px; }
+details.q { border: 1px solid var(--line); background: var(--panel); margin: 0 0 8px; max-width: 800px; }
+details.q summary {
+  cursor: pointer; padding: 14px 44px 14px 18px; position: relative; list-style: none;
+  color: var(--text); font-weight: 600; line-height: 1.4;
+}
+details.q summary::-webkit-details-marker { display: none; }
+details.q summary::after {
+  content: "+"; position: absolute; right: 18px; top: 50%; transform: translateY(-50%);
+  font-family: var(--display); color: var(--gold); font-size: 18px;
+}
+details.q[open] summary::after { content: "\2212"; }
+details.q summary:hover { background: rgba(111, 214, 255, 0.05); }
+details.q[open] { border-color: var(--line-strong); }
+details.q .a { padding: 2px 18px 14px; }
+details.q .a p, details.q .a li { color: var(--dim); }
+details.q .a p { margin: 0 0 10px; max-width: none; }
+details.q .a ul, details.q .a ol { margin: 0 0 10px; }
+
+/* Rules: the draft banner */
+.draft-banner {
+  border: 1px solid var(--red); border-left-width: 4px; background: rgba(255, 100, 80, 0.08);
+  padding: 12px 18px; margin: 0 0 24px; max-width: 760px; color: #fff;
+  font-family: var(--display); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; line-height: 1.6;
+}
+.rules-list { counter-reset: rule; list-style: none; padding-left: 0 !important; }
+.rules-list > li { counter-increment: rule; position: relative; padding-left: 44px; margin: 14px 0; }
+.rules-list > li::before {
+  content: counter(rule); position: absolute; left: 0; top: 0; width: 30px; height: 30px; text-align: center; line-height: 28px;
+  border: 1px solid var(--line-strong); color: var(--gold); font-family: var(--display); font-size: 12px;
+}
+.rules-list > li > strong { display: block; margin-bottom: 2px; }
+
+/* Guide: numbered steps */
+.steps-list { counter-reset: gstep; list-style: none; padding-left: 0 !important; }
+.steps-list > li { counter-increment: gstep; position: relative; padding-left: 40px; margin: 10px 0; }
+.steps-list > li::before {
+  content: counter(gstep); position: absolute; left: 0; top: 0; width: 28px; height: 28px; text-align: center; line-height: 26px;
+  border: 1px solid var(--line-strong); color: var(--gold); font-family: var(--display); font-size: 11px;
+}
+
+/* News page and the front page's strip */
+.news-filters { display: flex; gap: 8px; margin: 26px 0 22px; flex-wrap: wrap; }
+.news-filters button {
+  background: rgba(3, 6, 14, 0.6); border: 1px solid var(--line); color: var(--dim); cursor: pointer;
+  padding: 10px 18px; font-family: var(--display); font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase;
+}
+.news-filters button:hover { color: var(--text); background: rgba(111, 214, 255, 0.05); }
+.news-filters button[aria-pressed="true"] { color: var(--gold-ink); background: var(--gold); border-color: var(--gold); }
+.news-feed { display: grid; gap: 18px; }
+.news-post h2 { font-size: clamp(16px, 2.2vw, 21px); margin: 0 0 10px; }
+.news-meta { display: flex; gap: 12px; align-items: center; margin: 0 0 8px; font-size: 14px; color: var(--faint); }
+.news-tag {
+  font-family: var(--display); font-size: 9px; letter-spacing: 0.26em; text-transform: uppercase;
+  padding: 3px 8px; border: 1px solid var(--holo-dim); color: var(--holo);
+}
+.news-tag.patch { border-color: var(--gold); color: var(--gold); }
+.news-body p, .news-body li { color: var(--dim); }
+.news-body p { margin: 0 0 10px; }
+.news-body ul { margin: 0 0 10px; padding-left: 20px; }
+.news-empty { color: var(--faint); }
+
+.news-strip { position: relative; z-index: 3; margin: -34px 0 56px; }  /* overlaps the horizon as the gallery does */
+.news-strip a.strip {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 18px;
+  border: 1px solid var(--line); border-left: 3px solid var(--gold); background: var(--panel);
+  color: var(--text); text-decoration: none; backdrop-filter: blur(6px);
+}
+.news-strip a.strip:hover { border-color: var(--line-strong); border-left-color: var(--gold-hot); }
+.news-strip .strip-date { color: var(--faint); font-size: 14px; }
+.news-strip .strip-title { font-weight: 600; }
+.news-strip .strip-more { margin-left: auto; font-family: var(--display); font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--holo); }
+
+/* About: credits table, link list */
+.credits td:nth-child(2), .credits td:nth-child(3) { white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .page.doc { margin-top: 24px; }
+  .doc section { margin: 40px 0; }
+  .doc th, .doc td { padding: 8px 9px; font-size: 14px; }
+  .news-strip .strip-more { margin-left: 0; }
+  .news-strip { margin-top: -20px; }
+  .toc ol, .toc ul { columns: 1; }
+}
+
+/* Narrow screens: the bar's nine links go under the mark and wrap; wide tables scroll inside their box. */
+@media (max-width: 760px) {
+  body > header { flex-direction: column; align-items: flex-start; gap: 8px; }
+  body > header nav { justify-content: flex-start; min-width: 0; max-width: 100%; }
+  .doc table { display: block; max-width: 100%; overflow-x: auto; }
+}

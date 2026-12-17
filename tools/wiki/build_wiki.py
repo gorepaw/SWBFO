@@ -30,8 +30,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools", "pond"))
 import pond  # noqa: E402  (the Data Pond's reader)
+import derive  # noqa: E402  (the Data Pond's computed fields and field types)
 
 OUT = os.path.join(ROOT, "web", "site", "wiki", "data.json")
+HISTORY = 20  # releases kept in changes.json
 SKIP_DIRS = pond.SOURCES[0][2]  # the folders under game/ that hold no game data
 
 # The kinds a player meets; every other kind is placement or engine detail.
@@ -42,7 +44,12 @@ KINDS = {
     "planet", "hub", "town", "fare",
     "vendor", "quartermaster", "offer", "sabacc_offer", "blueprint", "basic", "group",
     "structure", "rank", "battlefield",
+    # dungeons and heroics, places, foes' special attacks, looks, cities
+    "instance", "encounter", "ward_type", "container", "site", "zone", "forge", "npc_special",
+    "set", "dye", "specialization", "city", "vehicle", "npc",
 }
+# NPCs worth a page: the ones quests send you to (the rest only stand in towns).
+QUEST_NPC_KEYS = ("Giver", "DoneFrom", "Npc")
 # Fields that place, draw or wire things up: nothing a player reads.
 DROP_KEYS = {
     "Position", "Height", "Radius", "Yaw", "Forward", "Template", "Model", "ModelMuzzle", "ModelForward",
@@ -118,7 +125,7 @@ def ids_of(value):
     return [g.strip() for g in value.split(",") if g.strip()]
 
 
-def build(files):
+def build(files, stats=None):
     galaxy = dict(files).get("hubs/galaxy.ini", "")
     planet_recs = [r for r in pond.parse_text("hubs/galaxy.ini", galaxy)[1] if r["k"] == "planet"]
     planet_name = {(first(r, "Name") or "").lower().replace(" ", ""): first(r, "Name") for r in planet_recs}
@@ -133,10 +140,13 @@ def build(files):
             if r["c"] and r["c"].lower().replace(" ", "") in planet_name:
                 r["c"] = planet_name[r["c"].lower().replace(" ", "")]
             recs.append(r)
+    derived = derive.derive(recs, stats)
     by_kind = {}
     for r in recs:
         by_kind.setdefault(r["k"], []).append(r)
     kind = lambda k: by_kind.get(k, [])  # noqa: E731
+    quest_npcs = {v for q in kind("quest") for k in QUEST_NPC_KEYS
+                  for v in every(q, k) + [vv for c in q.get("ch") or [] for kk, vv in c["v"] if kk == k]}
 
     # Towns: by id (a [town]'s Id, else its file's name, as hub.cpp has it) and by file (a
     # town's NPCs and services stand in its file; names repeat: four Imperial Outposts).
@@ -235,7 +245,9 @@ def build(files):
     # Kept records: placements and file details dropped, keys made public.
     out, key_of, taken = [], {}, set()
     for r in recs:
-        if r["k"] not in KINDS:
+        if r["k"] not in KINDS or (r["k"] == "npc" and r["n"] not in quest_npcs):
+            continue
+        if r["k"] == "vehicle" and r["src"] != "game":
             continue
         base = "%s:%s" % (r["k"], r["i"] or slug(r["n"]))
         key = base
@@ -255,6 +267,9 @@ def build(files):
             w["c"] = r["c"]
         if r["p"]:
             w["p"] = r["p"]
+        x = {k: v for k, v in (r.get("x") or {}).items() if v is not None and v != [] and k not in DROP_KEYS}
+        if x:
+            w["x"] = x
         if r.get("ch"):
             w["ch"] = [{"k": c["k"], "v": [[k, v] for k, v in c["v"] if k not in DROP_KEYS and not PATHY.search(v)]}
                        for c in r["ch"]]
@@ -301,7 +316,18 @@ def build(files):
         if wares:
             w["wares"] = wares
 
+    schema = {"labels": derived["labels"], "kinds": {}}
+    for k, sch in derived["kinds"].items():
+        if k not in KINDS:
+            continue
+        fields = {f: m for f, m in sch["fields"].items() if f not in DROP_KEYS and m["t"] not in ("path", "coords")}
+        schema["kinds"][k] = {"fields": fields, "cols": [c for c in sch["cols"] if c in fields],
+                              "facets": [c for c in sch["facets"] if c in fields], "presets": sch["presets"]}
+        for extra in ("weapon_cols", "armor_cols"):
+            if extra in sch:
+                schema["kinds"][k][extra] = [c for c in sch[extra] if c in fields]
     return {
+        "schema": schema,
         "records": out,
         "stock": vendor_stock(kind("item"), kind("blueprint"), item_by_id, key_of),
         "npc": {name: key_of[(t["f"], t["key"])] for name, t in npc_town.items()},
@@ -342,21 +368,82 @@ def vendor_stock(items, blueprints, item_by_id, key_of):
     return {"gear_vendor": gear, "garage": garage, "junk_dealer": junk}
 
 
+def history(out, data):
+    """changes.json, beside data.json: what each release changed, newest first, from the
+    data.json it replaces (the one last deployed from this machine)."""
+    hist_path = os.path.join(os.path.dirname(os.path.abspath(out)), "changes.json")
+    try:
+        with open(out, encoding="utf-8") as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        return
+    try:
+        with open(hist_path, encoding="utf-8") as f:
+            hist = json.load(f)
+    except (OSError, ValueError):
+        hist = []
+    if old.get("ref") == data["ref"]:
+        return  # the same release written again
+    entry = diff(old, data)
+    hist = [h for h in hist if h.get("ref") != data["ref"]]
+    if entry["added"] or entry["removed"] or entry["changed"]:
+        hist.insert(0, entry)
+    with open(hist_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(hist[:HISTORY], ensure_ascii=False, separators=(",", ":")))
+
+
+def diff(old, new):
+    """Records added, removed and changed (field by field) between two wiki data files."""
+    before = {r["key"]: r for r in old.get("records", [])}
+    after = {r["key"]: r for r in new["records"]}
+    brief = lambda r: {"key": r["key"], "k": r["k"], "n": r["n"]}  # noqa: E731
+    changed = []
+    for key, r in after.items():
+        o = before.get(key)
+        if o is None:
+            continue
+        a, b = {}, {}
+        for k, v in o["v"]:
+            a.setdefault(k, []).append(v)
+        for k, v in r["v"]:
+            b.setdefault(k, []).append(v)
+        fields = [[k, ", ".join(a.get(k, [])), ", ".join(b.get(k, []))] for k in dict.fromkeys(list(a) + list(b))
+                  if a.get(k) != b.get(k)]
+        steps = (len([c for c in o.get("ch") or [] if c["k"] == "step"]), len([c for c in r.get("ch") or [] if c["k"] == "step"]))
+        if o.get("ch") != r.get("ch"):
+            fields.append(["Steps" if r["k"] == "quest" else "Sections", str(steps[0]), str(steps[1])])
+        if fields or o["n"] != r["n"]:
+            if o["n"] != r["n"]:
+                fields.insert(0, ["Name", o["n"], r["n"]])
+            changed.append(dict(brief(r), f=fields[:40]))
+    return {"ref": new["ref"], "from": old.get("ref"), "built": new["built"],
+            "added": [brief(r) for k, r in after.items() if k not in before],
+            "removed": [brief(r) for k, r in before.items() if k not in after],
+            "changed": changed}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--ref", default="HEAD", help="the commit whose data to show (default HEAD)")
     ap.add_argument("--worktree", action="store_true", help="read the files on disk instead (a preview)")
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--stats", help="weapon stats JSON written by swbfo_wiki_export")
+    ap.add_argument("--export", metavar="EXE", help="run swbfo_wiki_export for the weapon stats...")
+    ap.add_argument("--game", help="...on this game folder (default: this checkout's game/)")
     args = ap.parse_args()
     if args.worktree:
         files, ref = files_on_disk(), "working tree"
     else:
         ref = git("rev-parse", "--short=12", args.ref).strip()
         files = files_at(ref)
-    data = build(files)
+    stats = derive.load_stats(args.stats, args.export, args.game or os.path.join(ROOT, "game"))
+    if not stats:
+        print("wiki: no weapon stats (--stats or --export): weapons show their multipliers only")
+    data = build(files, stats)
     data["ref"] = ref
     data["built"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    history(args.out, data)
     body = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     with open(args.out, "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
