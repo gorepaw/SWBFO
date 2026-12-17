@@ -186,7 +186,7 @@ constexpr double melee_2h_shot_delay = 0.65;
 
 // A melee weapon swinging by its combo (docs/JEDI.md, J2): the combo steps
 // on the buttons and the stick, and an attack whose window opens is a hit
-// (one a tick: a second opening the same tick is rare and dropped). Its
+// (those opening the same tick, a double blade's edges, one hit). Its
 // guard is the block button's own system (movement.cpp: blocking, parry),
 // shown by the combo: the combos' FireSecondary press goes in as the guard
 // goes up, and again each step it's down until the combo leaves its
@@ -256,12 +256,19 @@ std::optional<Shot> step_melee_combo(MoveState& state, const MoveInput& input, c
     if (step.attacks.empty()) {
         return std::nullopt;
     }
-    const ComboAttack& attack = combo.states[size_t(from)].attacks[size_t(step.attacks.front())];
     c.idle = 0;
     Shot shot{state.position + Vec3{0, eye_height_of(state), 0}, {aim_direction(input.yaw, input.pitch)}, c.weapon,
               input.aiming};
-    shot.melee_scale = attack.damage / combo_reference_damage;
-    shot.melee_reach = attack.length;
+    // Every attack starting this tick: a double blade's two edges swing
+    // together (Edge 0 and 1 at the same frames), and each one cuts, so
+    // one hit carries both their damage, at the longer reach.
+    shot.melee_scale = 0;
+    shot.melee_reach = 0;
+    for (const int i : step.attacks) {
+        const ComboAttack& attack = combo.states[size_t(from)].attacks[size_t(i)];
+        shot.melee_scale += attack.damage * combo.damage_scale / combo_reference_damage;
+        shot.melee_reach = std::max(shot.melee_reach, attack.length);
+    }
     return shot;
 }
 

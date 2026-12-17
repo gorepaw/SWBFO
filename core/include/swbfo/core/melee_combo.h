@@ -102,11 +102,25 @@ struct ComboDef {
     std::vector<ComboState> states;
     std::map<std::string, ComboClip> clips;
     int idle = 0;  // IDLE's index
+    // Its attacks' Damage times this (load_melee_combos sets it: see
+    // combo_reference_rate); 1 as parsed.
+    double damage_scale = 1;
 
     int find(std::string_view state) const;  // -1 if missing
     // A state's length in s (its Duration, else its clip's; 0 forever).
     double duration(const ComboState& state) const;
 };
+
+// The damage a combo deals a second, in its Damage over 300 (one hit at a
+// weapon's full damage, combat_reference_damage), for someone standing and
+// pressing Fire every few steps, as bots do: its chain, recoveries and all.
+double combo_damage_rate(const ComboDef& def);
+// The rate every loaded combo is scaled to (ComboDef::damage_scale): Luke's
+// and Vader's own (both 1.867), so a weapon's damage, not which hero's
+// combo swings it, sets how hard it hits. A double blade's (Maul's) hits are
+// smaller and come no faster: unscaled, a polearm or a double saber would
+// deal little more than half a sword's damage a second (docs/JEDI.md, J7).
+inline constexpr double combo_reference_rate = 1.867;
 
 // Parses a .combo file. Throws std::runtime_error on a syntax error or a
 // file without an IDLE state.

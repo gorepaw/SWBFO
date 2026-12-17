@@ -1275,6 +1275,62 @@ void test_melee_combo_swings() {
 // Bots with a blade (MeleeTactics): a press each other step within reach,
 // none beyond it; on into the next hit as often as their skill chains; the
 // guard up a moment against a swing they see begin.
+// A double blade's two edges swinging together (Edge 0 and 1 at the same
+// frames, as Maul's combo has them) cut as one hit with both their damage;
+// and each combo loaded is scaled to the same damage a second (ComboDef::
+// damage_scale, combo_reference_rate), so a combo whose hits are smaller
+// (Maul's beside Vader's) doesn't make its weapons weaker.
+void test_combo_double_edges() {
+    const auto combo = [](const char* attacks) {
+        return std::string(R"(
+ClipFrames("swing", 12, "human_sabre_stand_attack1a_full");
+State("IDLE")
+{
+    Duration(0);
+    Transition("SWING") { If() { Break(); Posture("Stand"); Button("Fire", "Press"); } }
+}
+State("SWING")
+{
+    Animation("swing");
+)") + attacks + "\n}\n";
+    };
+    const std::string twin = combo(R"(Attack() { Edge(0); DamageTime(2, 5, "Frames"); Damage(150); DamageLength(1.5); }
+    Attack() { Edge(1); DamageTime(2, 5, "Frames"); Damage(150); DamageLength(2); })");
+    const std::string single = combo(R"(Attack() { DamageTime(2, 5, "Frames"); Damage(300); })");
+    const std::string half = combo(R"(Attack() { DamageTime(2, 5, "Frames"); Damage(150); })");
+    add_melee_combo("twin_combo", parse_combo(twin));
+    WeaponDef blade = combo_blade();
+    blade.combo = "twin_combo";
+    Loadout lo;
+    lo.weapons = {blade, std::nullopt, std::nullopt};
+    MoveState state;
+    reset_loadout(state, lo, stats_for(lo));
+    std::vector<Shot> shots;
+    for (int f = 0; f < 14; ++f) {
+        MoveInput in;
+        in.buttons = f == 0 ? MoveInput::fire : 0;
+        if (auto s = simulate_weapons(state, in, lo, 1.0 / 30)) shots.push_back(*s);
+    }
+    CHECK(shots.size() == 1);
+    if (shots.size() == 1) CHECK(near(shots[0].melee_scale, 1.0) && near(shots[0].melee_reach, 2.0));
+
+    const double twin_rate = combo_damage_rate(parse_combo(twin));
+    CHECK(twin_rate > 0 && near(twin_rate, combo_damage_rate(parse_combo(single))));
+    CHECK(near(combo_damage_rate(parse_combo(half)), twin_rate / 2));
+    // Loaded, each is scaled to the reference rate.
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_combo_scale_test";
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "single.combo") << single;
+    std::ofstream(dir / "half.combo") << half;
+    CHECK(load_melee_combos(dir) == 2);
+    const ComboDef* s = find_melee_combo("single");
+    const ComboDef* h = find_melee_combo("half");
+    CHECK(s && h && near(h->damage_scale, 2 * s->damage_scale) &&
+          near(combo_damage_rate(*s) * s->damage_scale, combo_reference_rate));
+    std::filesystem::remove_all(dir);
+    add_melee_combo("test_combo", parse_combo(kTestCombo));  // (loading replaced them all)
+}
+
 void test_bot_melee_tactics() {
     add_melee_combo("test_combo", parse_combo(kTestCombo));
     const WeaponDef blade = combo_blade();
@@ -1359,6 +1415,72 @@ void test_bot_melee_tactics() {
     });
     std::printf("bot blade: closest %.2f m, %d hits, %.0f dealt\n", closest, hits, dealt);
     CHECK(closest < blade.melee_range && hits >= 3);
+}
+
+// A melee kit's bot (a blade first, a gun at its sidearm; docs/JEDI.md:
+// melee bots): someone on foot within its rush, it runs at them with the gun
+// out; near, it has the blade out, charging in.
+void test_bot_blade_or_gun() {
+    add_melee_combo("test_combo", parse_combo(kTestCombo));
+    Loadout lo;
+    lo.weapons = {combo_blade(), WeaponDef{}, std::nullopt};
+    Arena arena(0, 0.5, {}, lo);
+    arena.run(0.3, [] {});
+    const uint32_t b_id = arena.b.entity_id();
+    const auto apart = [&] {
+        const Vec3 d = arena.b.predicted().position - arena.a.predicted().position;
+        return std::hypot(d.x, d.z);
+    };
+    // B runs (A standing) well past the bot's charge.
+    const auto b_runs = [&](bool away) {
+        const Vec3 d = arena.a.predicted().position - arena.b.predicted().position;
+        GameClient::Controls c;
+        c.yaw = away ? std::atan2(d.x, d.z) : std::atan2(-d.x, -d.z);
+        c.forward = 1;
+        c.sprint = true;
+        arena.b.set_input(c);
+    };
+    arena.run(8.0, [&] {
+        arena.a.set_input({});
+        if (apart() < 42) {
+            b_runs(true);
+        } else {
+            arena.b.set_input({});
+        }
+    });
+    const double start = apart();
+    CHECK(start > 38);
+    Bot bot(3, BotSkill::preset());
+    arena.run(1.0, [&] {
+        bot.update(arena.a, arena.world, arena.now);
+        arena.b.set_input({});
+    });
+    const double far = apart();
+    const int far_hand = arena.a.predicted().combat.weapon;
+    // B comes back: up close the bot has its blade out and lands it.
+    double last = arena.server.health_of(b_id), closest = 1e9;
+    int blade_hits = 0, near_ticks = 0, near_blade = 0;
+    arena.run(6.0, [&] {
+        bot.update(arena.a, arena.world, arena.now);
+        if (apart() > 3) {
+            b_runs(false);
+        } else {
+            arena.b.set_input({});
+        }
+        const double h = arena.server.health_of(b_id);
+        const int hand = arena.a.predicted().combat.weapon;
+        if (apart() < 6 && h > 0) {  // (dead, it puts the blade away)
+            ++near_ticks;
+            near_blade += hand == primary_slot;
+            blade_hits += h < last && hand == primary_slot;
+        }
+        last = h;
+        closest = std::min(closest, apart());
+    });
+    std::printf("bot blade or gun: %.0f m off holds slot %d; near %d of %d ticks with the blade, %d hits, closest %.2f m\n",
+                far, far_hand, near_blade, near_ticks, blade_hits, closest);
+    CHECK(far > 25 && far < start - 3 && far_hand == sidearm_slot);  // closing in, the gun out
+    CHECK(near_ticks > 0 && near_blade * 10 >= near_ticks * 8 && blade_hits >= 1);
 }
 
 // A lightsaber in its combo's deflect stance (docs/JEDI.md J3c): bolts from
@@ -1800,6 +1922,7 @@ void test_bf2_weapons_on_server() {
 
 int main() {
     test_bot_melee_tactics();
+    test_bot_blade_or_gun();
     test_saber_deflects_bolts();
     test_npc_sabers_seen();
     test_placed_mines_and_traps();
@@ -1826,6 +1949,7 @@ int main() {
     test_deflector_shield();
     test_melee_combat();
     test_melee_combo_swings();
+    test_combo_double_edges();
     test_stowed();
     test_scanner_holds_fire();
     test_unified_ammo();

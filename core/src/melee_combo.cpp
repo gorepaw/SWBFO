@@ -368,7 +368,10 @@ size_t load_melee_combos(const std::filesystem::path& dir) {
         std::stringstream text;
         text << in.rdbuf();
         try {
-            loaded.emplace(entry.path().stem().string(), parse_combo(text.str()));
+            ComboDef def = parse_combo(text.str());
+            const double rate = combo_damage_rate(def);
+            def.damage_scale = rate > 0 ? combo_reference_rate / rate : 1.0;
+            loaded.emplace(entry.path().stem().string(), std::move(def));
         } catch (const std::exception&) {
             // A bad file: its weapons swing the old way.
         }
@@ -389,6 +392,30 @@ void ensure_melee_combos(const std::filesystem::path& dir) {
     if (combo_registry().empty()) {
         load_melee_combos(dir);
     }
+}
+
+double combo_damage_rate(const ComboDef& def) {
+    constexpr double dt = 1.0 / 30, seconds = 30;
+    const uint8_t fire = combo_bit(ComboButton::fire);
+    ComboRun run = start_combo(def);
+    double damage = 0;
+    for (int i = 0; i < int(seconds / dt); ++i) {
+        ComboInput in;
+        in.pressed = i % 4 == 0 ? fire : 0;
+        in.down = i % 4 < 2 ? fire : 0;
+        in.released = i % 4 == 2 ? fire : 0;
+        if (run.state >= 0 && run.state < int(def.states.size()) && def.states[size_t(run.state)].deflect) {
+            in.pressed |= combo_bit(ComboButton::fire_secondary);  // not blocking (simulate_weapons)
+        }
+        const int from = run.state;
+        const ComboStep step = step_combo(def, run, in, dt);
+        for (const int a : step.attacks) {
+            if (from >= 0 && from < int(def.states.size()) && a < int(def.states[size_t(from)].attacks.size())) {
+                damage += def.states[size_t(from)].attacks[size_t(a)].damage;
+            }
+        }
+    }
+    return damage / 300.0 / seconds;
 }
 
 void add_melee_combo(const std::string& name, ComboDef def) {

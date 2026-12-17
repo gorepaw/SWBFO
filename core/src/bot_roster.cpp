@@ -35,7 +35,10 @@ enum class Role : uint8_t { soldier, heavy, sniper, engineer, officer, special }
 // them. A bot fires its primary at whatever range it sees someone and throws
 // its secondary, so no weapon to charge (mortars, bowcasters, arc casters:
 // held down, they never fire), no flamer or melee weapon (in reach only), and
-// no gadget in the secondary (only grenades and mines get used).
+// no gadget in the secondary (only grenades and mines get used). A melee
+// kit (docs/JEDI.md: the user wants bots fighting with melee weapons, now and
+// then as their main one) carries a two-handed blade and a pistol: the
+// pistol at range, the blade once a foe is near (Bot's blade_main).
 struct Kit {
     const char* name;
     const char* primary;
@@ -88,6 +91,9 @@ constexpr Kit rebel_kits[] = {
     {"Rebel Commando", "wp_bf2_all_rifle", "wp_bf2_all_commando_pistol", "wp_grenade_thermal", Role::officer, 4},
     {"Wookiee Warrior", "wp_bf2_wok_torpedo_launcher", "wp_pistol_dl44", "wp_bf2_wok_thermal", Role::special, 4,
      "suit_all_wookiee"},
+    {"Rebel Brawler", "wp_melee_vibro_axe", "wp_pistol_dl44", "wp_grenade_thermal", Role::soldier, 3},
+    {"Wookiee Berserker", "wp_melee_kashyyyk_bladestick", "wp_pistol_dl44", "wp_bf2_wok_thermal", Role::special, 3,
+     "suit_all_wookiee"},
 };
 
 constexpr Skin rebel_skins[] = {
@@ -119,6 +125,7 @@ constexpr Kit empire_kits[] = {
     {"Engineer Veteran", "wp_bf2_imp_award_shotgun", "wp_bf2_imp_pistol", "wp_bf2_imp_mines", Role::engineer, 2},
     {"Imperial Officer", "wp_rifle_e11", "wp_bf2_imp_sonic_blaster", "wp_bf2_imp_thermal", Role::officer, 4},
     {"Storm Commando", "wp_rifle_e11", "wp_bf2_imp_commando_pistol", "wp_bf2_imp_thermal", Role::special, 3},
+    {"Imperial Enforcer", "wp_melee_electric_polearm", "wp_bf2_imp_pistol", "wp_bf2_imp_thermal", Role::soldier, 3},
 };
 
 constexpr Skin empire_skins[] = {
@@ -159,6 +166,11 @@ constexpr Kit republic_kits[] = {
     {"Gungan Warrior", "wp_bf2_gar_rifle", "wp_bf2_gar_pistol", "wp_bf2_gun_booma", Role::soldier, 6,
      "suit_rep_gungan"},
     {"Wookiee Warrior", "wp_bf2_wok_torpedo_launcher", "wp_bf2_rep_pistol", "wp_bf2_wok_thermal", Role::special, 4,
+     "suit_rep_kashyyyk_wookiee"},
+    // (A Gungan's electropole; a Wookiee's bladestick.)
+    {"Gungan Guard", "wp_melee_electric_polearm", "wp_bf2_gar_pistol", "wp_bf2_gun_booma", Role::soldier, 4,
+     "suit_rep_gungan"},
+    {"Wookiee Berserker", "wp_melee_kashyyyk_bladestick", "wp_bf2_rep_pistol", "wp_bf2_wok_thermal", Role::special, 3,
      "suit_rep_kashyyyk_wookiee"},
 };
 
@@ -202,6 +214,8 @@ constexpr Kit separatist_kits[] = {
      Role::heavy, 3, "suit_cis_sbdroid"},
     {"MagnaGuard", "wp_bf2_cis_bulldog", "wp_bf2_cis_commando_pistol", "wp_bf2_cis_thermal", Role::officer, 6,
      "suit_cis_magnaguard"},
+    {"MagnaGuard Electrostaff", "wp_melee_electric_polearm", "wp_bf2_cis_commando_pistol", "wp_bf2_cis_thermal",
+     Role::officer, 6, "suit_cis_magnaguard"},
     {"Geonosian Warrior", "wp_carbine_e5", "wp_pistol_geonosian", "wp_bf2_cis_thermal", Role::soldier, 6,
      "suit_cis_geonosian"},
     // Battlefront II's special unit: its twin blasters and its own shield

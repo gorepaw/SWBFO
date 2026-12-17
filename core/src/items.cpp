@@ -436,15 +436,17 @@ WeaponDef default_archetype_weapon(WeaponArchetype a) {
         w = gadget_weapon("dispenser");
         break;
     case WeaponArchetype::lightsaber:
-        // A blade that cuts through what a vibroblade only bites: faster and
-        // harder than a one-handed sword (about half again its damage a
-        // second), a longer reach and a wider sweep, Battlefront's heroes'
-        // (OptimalRange 2, MaxRange 4). ASSUMPTION: our own numbers, to
-        // tune with the balance simulator (J7).
+        // A blade that cuts through what a vibroblade only bites: harder
+        // than a one-handed sword, a longer reach and a wider sweep,
+        // Battlefront's heroes' (OptimalRange 2, MaxRange 4). Its damage is
+        // the user's rule (docs/JEDI.md, J7): at Mk X (Force 100) only a
+        // little harder than Melee 100's best, the hardest two-hander at
+        // Mk X with Swift Strikes (about 5% over it; every combo deals 1.867
+        // times its weapon's damage a second); at Mk 0 (Force 1) about half.
         w = default_archetype_weapon(WeaponArchetype::melee);
         w.name = "swg_lightsaber";
         w.anim_set = "melee";
-        w.damage = 170;
+        w.damage = 200;
         w.melee_range = 2.8;
         w.melee_arc = 100.0;
         w.melee_stagger = 0.4;

@@ -901,6 +901,7 @@ void test_stock_bot_roster() {
         const auto pool = roster_for_faction(roster, faction);
         CHECK(pool.size() == stock_bots_per_faction);
         std::set<std::string> looks;
+        int blades = 0;
         for (const BotProfileEntry* b : pool) {
             CHECK(b->plans.size() == size_t(max_character_loadouts));
             const BotLoadouts built = build_bot_loadouts(*b, &catalog);
@@ -922,6 +923,11 @@ void test_stock_bot_roster() {
                 for (size_t slot = 0; slot < 3; ++slot) {
                     CHECK(weapon_in_slot(built.loadouts[i], int(slot)) != nullptr);
                     const ItemDef* def = catalog.find(b->plans[i].weapons[slot]);
+                    // A melee kit's blade: Galaxies' own, anyone's (its primary).
+                    if (def != nullptr && slot == 0 && is_melee_archetype(def->archetype)) {
+                        ++blades;
+                        continue;
+                    }
                     // One of Battlefront II's (its class, or a mine's models: Bf2Weapon).
                     CHECK(def != nullptr && (!def->bf2_base.empty() || def->battlefront));
                     if (def == nullptr) continue;
@@ -935,6 +941,7 @@ void test_stock_bot_roster() {
             }
         }
         CHECK(looks.size() >= 4);  // a mix of Battlefront's looks
+        CHECK(blades > 0);  // some carry a melee weapon as their main one (the user's, 2026-12-16)
     }
     // A B1 in a Battlefront class's markings carries that class's kit first.
     {

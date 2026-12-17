@@ -50,6 +50,10 @@ std::string_view foe_combo(const GameClient& client, const GameClient::Remote& f
 
 // m within which a bot with a blade leaves its way to charge someone.
 constexpr double melee_charge_range = 25.0;
+// A melee kit's bot (blade_main) rushes anyone on foot it sees within this,
+// pistol out, to bring its blade to them: holding off with the pistol, it
+// fought as a rifleman would, and never got near enough to swing.
+constexpr double blade_rush_range = 45.0;
 
 double random_unit(uint64_t& rng) {
     uint64_t z = (rng += 0x9E3779B97F4A7C15ull);
@@ -1718,6 +1722,17 @@ void Bot::update(GameClient& client, const World& world, double now) {
     }
     // The gun for it (the launcher with no one in sight, ready for armor).
     const int gun = armor_gun && target != nullptr && target->state.vehicle < 0 ? sidearm_slot : primary_slot;
+    // A blade first (a melee kit's, docs/JEDI.md: melee bots): its sidearm
+    // for anyone further off than it charges (or none in sight), the blade
+    // once someone on foot is near; a band between the two, so it doesn't
+    // swap back and forth at its edge.
+    const bool blade_main = primary != nullptr && primary->projectile == Projectile::melee && sidearm != nullptr &&
+                            !is_unarmed(*sidearm) && sidearm->projectile != Projectile::melee;
+    int hand = preferred_hand_slot(loadout);
+    if (blade_main) {
+        const double reach = melee_charge_range + (me.combat.weapon == primary_slot ? 3.0 : -5.0);
+        hand = target != nullptr && target->state.vehicle < 0 && target_distance < reach ? primary_slot : sidearm_slot;
+    }
     if (target == nullptr) {
         target_ = 0;
     } else if (target->id != target_) {
@@ -1974,6 +1989,28 @@ void Bot::update(GameClient& client, const World& world, double now) {
             const double s = std::sin(controls.yaw), c = std::cos(controls.yaw);
             move = move * 0.6 + Vec3{c, 0, -s} * (strafe_ * 0.7);
         }
+        // A melee kit's bot closes on someone on foot (blade_rush_range), its
+        // pistol out: sprinting while it has the stamina (no shots then: a
+        // shot ends a sprint), else walking in shooting. Near, it draws the
+        // blade (hand, above) and charges (below).
+        if (blade_main && weapon.projectile != Projectile::melee && !carrying_flag_ && !escorting_ && !city_pilot &&
+            target->state.vehicle < 0 && target_distance < blade_rush_range) {
+            const Vec3 d{target->state.position.x - me.position.x, 0, target->state.position.z - me.position.z};
+            const double flat = d.length();
+            if (flat > 0.1) {
+                const double s = std::sin(controls.yaw), c = std::cos(controls.yaw);
+                move = d * (1.0 / flat) + Vec3{c, 0, -s} * (strafe_ * 0.25);
+                if (me.energy > 20 && flat > 12) {
+                    controls.yaw = float(yaw_toward(d));
+                    controls.pitch = 0;
+                    controls.sprint = true;
+                    controls.fire = false;
+                    controls.secondary = false;
+                    throw_until_ = 0;
+                    move = d * (1.0 / flat);
+                }
+            }
+        }
         // A blade (docs/JEDI.md, J2): at someone near, it charges them and
         // fights by its combo, guarding when it sees their swing begin;
         // further off it goes its way.
@@ -2095,7 +2132,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
             }
         }
     }
-    controls.weapon = uint8_t(armor_gun ? gun : preferred_hand_slot(loadout));  // a real weapon over fists
+    controls.weapon = uint8_t(armor_gun ? gun : hand);  // a real weapon over fists
     controls.use = use || now < use_until_;
     client.set_input(controls);
 }
