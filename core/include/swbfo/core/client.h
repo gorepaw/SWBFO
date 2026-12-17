@@ -252,6 +252,10 @@ public:
     // A screenshot (a JPEG, at most max_bug_shot bytes; bug report 40) goes
     // after it in parts, each sent once the last is acknowledged.
     bool send_bug_report(const std::string& text, const std::string& context, std::vector<uint8_t> shot = {});
+    // Reports a player (net::PlayerReportSend; `reason` a net::ReportReason): the name cut to
+    // 32 bytes, the details to net::max_report_chars characters; false when not connected or
+    // no name. The server answers with a notice ("Report sent..." or "Report not sent: why").
+    bool send_player_report(const std::string& target, int reason, const std::string& text);
     // The screenshot's upload: what's acknowledged of how much, and how it ended.
     struct BugShotUpload {
         uint32_t token = 0;

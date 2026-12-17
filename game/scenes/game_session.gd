@@ -920,6 +920,7 @@ func _input(event: InputEvent) -> void:
 		_pause_menu.in_match = not _battlefield.is_empty()
 		_pause_menu.can_return = _from_hub and not _battlefield.is_empty()
 		_view_setting = _settings.first_person
+		_prepare_player_report()
 		_pause_menu.open_bug_report(shot)
 		return
 	if escape and _pause_menu != null:
@@ -927,6 +928,7 @@ func _input(event: InputEvent) -> void:
 		_pause_menu.in_match = not _battlefield.is_empty()
 		_pause_menu.can_return = _from_hub and not _battlefield.is_empty()
 		_view_setting = _settings.first_person
+		_prepare_player_report()
 		_pause_menu.open()
 		return
 	if _from_hub and not _battlefield.is_empty() and event.is_action_pressed("interact") and not event.is_echo() \
@@ -1435,6 +1437,47 @@ func _report_bug(text: String) -> void:
 			image_file.store_buffer(shot)
 			image_file.close()
 	_pause_menu.bug_report_done("Saved to %s" % ProjectSettings.globalize_path(path))
+
+
+# Whom Report Player offers when the menu opens: the player the reticle is on
+# (else a locked target), those near (nearest first) and those lately heard in
+# chat. The server knows who's a real player: a bot picked is refused there.
+func _prepare_player_report() -> void:
+	if _pause_menu == null or _client == null:
+		return
+	var own: Dictionary = _client.get_presented()
+	var own_name := str(own.get("name", ""))
+	var aimed_id: int = _battle_ui.aimed_entity() if _battle_ui != null else 0
+	if aimed_id == 0:
+		aimed_id = int(_client.get_player_status().get("target", 0))
+	var aimed := ""
+	var near: Array = []
+	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
+		var remote_name := str(remote.get("name", ""))
+		if remote_name == "" or remote_name == own_name or int(remote.get("look", 0)) > 0 \
+				or int(remote.get("actor_kind", 0)) != 0:
+			continue  # (a person of the world's, a creature or a bandit isn't a player)
+		if int(remote["id"]) == aimed_id:
+			aimed = remote_name
+		near.append(remote)
+	var from: Vector3 = own.get("position", Vector3.ZERO)
+	near.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return from.distance_squared_to(a["position"]) < from.distance_squared_to(b["position"]))
+	var near_names: Array = []
+	for remote: Dictionary in near:
+		near_names.append(str(remote["name"]))
+	_pause_menu.set_report_candidates(aimed, near_names,
+			_chat.recent_speakers(own_name) if _chat != null else [])
+
+
+# The pause menu's Report Player: to the server we play on, which keeps it
+# with the player's last chat. With none to take it (a game we host
+# ourselves), the menu says so.
+func _report_player(target: String, reason: int, text: String) -> void:
+	if _server == null and _client != null and _client.send_player_report(target, reason, text):
+		_pause_menu.player_report_sent(_client)
+		return
+	_pause_menu.player_report_done("There's no server to send this to here.", false)
 
 
 # The screen as it is, for a bug report (bug report 40): at most 1600 wide,
@@ -3533,6 +3576,7 @@ func _setup_scene() -> void:
 		_pause_menu.leave_requested.connect(func() -> void: _finish(0))
 		_pause_menu.quit_requested.connect(func() -> void: _finish(0, true))
 		_pause_menu.bug_report_requested.connect(_report_bug)
+		_pause_menu.player_report_requested.connect(_report_player)
 		_pause_menu.return_requested.connect(func() -> void:
 			# Leave Match: the match's server sends us back to the hub (a transfer).
 			_client.service(10, "", 0, 0)

@@ -53,6 +53,10 @@ public:
     int64_t record_bug(const BugReport& report) override;
     std::vector<BugReport> list_bugs(size_t limit) override;
     int64_t clear_bugs() override;
+    int64_t record_player_report(const PlayerReport& report) override;
+    std::vector<PlayerReport> list_player_reports(size_t limit) override;
+    int64_t clear_player_reports() override;
+    int64_t count_player_reports_by(uint64_t account, int64_t since) override;
 
     // Player structures (docs/HOUSING.md), in the same database.
     StructureStore* structures() override { return this; }

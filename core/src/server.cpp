@@ -1613,6 +1613,8 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         handle_chat(*client, chat->text, chat->target, now);
     } else if (const auto* bug = std::get_if<net::BugReportSend>(&message)) {
         handle_bug_report(*client, *bug, now);
+    } else if (const auto* player_report = std::get_if<net::PlayerReportSend>(&message)) {
+        handle_player_report(*client, *player_report, now);
     } else if (const auto* part = std::get_if<net::BugShotPart>(&message)) {
         handle_bug_shot(*client, *part, now);
     } else if (const auto* chat_ack = std::get_if<net::ChatAck>(&message)) {

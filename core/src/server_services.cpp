@@ -826,6 +826,115 @@ void GameServer::handle_bug_report(Client& client, const net::BugReportSend& rep
     client.shot_started = now;
 }
 
+// The pause menu's Report Player (docs/BACKEND.md, Reading player reports): who
+// was reported and why, stamped with who sent it, where, and the reported
+// player's last chat lines this server still has. The text is a stranger's:
+// cleaned of control characters and only ever kept and printed. One a minute
+// per player and `max_reports_a_day` per account; yourself, and anyone the
+// server doesn't know (online anywhere in this process, or saved), refused.
+void GameServer::handle_player_report(Client& client, const net::PlayerReportSend& report, double now) {
+    constexpr size_t max_reports_a_day = 20;
+    constexpr size_t evidence_lines = 20;
+    const auto refuse = [&](const std::string& why) { notify(client.entity, "Report not sent: " + why); };
+    const auto lower = [](std::string s) {
+        for (char& c : s) c = char(std::tolower(uint8_t(c)));
+        return s;
+    };
+    if (now - client.player_reported_at < 60) {
+        refuse("one a minute, please; wait a moment and send it again.");
+        return;
+    }
+    const std::string asked = clean_report_text(report.target, 32, false);
+    if (asked.empty()) {
+        refuse("say which player.");
+        return;
+    }
+    if (lower(asked) == lower(client.name)) {
+        refuse("you can't report yourself.");
+        return;
+    }
+    // Who: online on any server of this process (the chat's; any case), else a saved character (spelled as saved).
+    std::string target = chat_->online_name(asked);
+    if (target.empty() && store_ != nullptr) {
+        if (const auto saved = store_->find_by_name(asked)) target = saved->name;  // (as spelled: the menu lists them so)
+    }
+    if (target.empty() || lower(target) == lower(client.name)) {
+        refuse(target.empty() ? "there's no player named " + asked + "." : "you can't report yourself.");
+        return;
+    }
+    // At most max_reports_a_day an account in a day (else, with no accounts, a name):
+    // what this server has seen, and what the store has kept (a hub's other servers').
+    const int64_t wall = wall_now();
+    const std::string who = client.account != 0 ? "a" + std::to_string(client.account) : "n" + client.name;
+    std::vector<int64_t>& made = player_report_log_[who];
+    std::erase_if(made, [&](int64_t at) { return at < wall - 86400; });
+    int64_t today = int64_t(made.size());
+    if (store_ != nullptr && client.account != 0) {
+        today = std::max(today, store_->count_player_reports_by(client.account, wall - 86400));
+    }
+    if (today >= int64_t(max_reports_a_day)) {
+        refuse(std::format("{} reports a day is the most; try again tomorrow.", max_reports_a_day));
+        return;
+    }
+    client.player_reported_at = now;
+    made.push_back(wall);
+
+    PlayerReport stored;
+    stored.reported_at = wall;
+    stored.reporter = client.name;
+    stored.account = client.account;
+    stored.target = target;
+    stored.target_account = account_of(target);
+    stored.server = config_.server_id.empty() ? "local" : config_.server_id;
+    stored.location = config_.battlefield ? "battle " + config_.battlefield->name
+                      : config_.planet.empty() ? std::string("world")
+                                               : config_.planet;
+    stored.reason = net::report_reason_name(report.reason);
+    stored.text = clean_report_text(report.text, net::max_report_chars, true);
+    // What the target said that the chat still holds (it keeps the last chat_kept lines of
+    // everyone's), oldest first: what they said aloud or to everyone, emoted, whispered to
+    // someone (as the whisper they sent) and said to a group. Their own words only.
+    std::vector<std::string> evidence;
+    const std::string wanted = lower(target);
+    for (const ChatLine& line : chat_->since(0)) {
+        if (line.from.empty() || lower(line.from) != wanted) continue;
+        const char* kind = nullptr;
+        switch (line.kind) {
+        case ChatKind::global: kind = "chat"; break;
+        case ChatKind::say: kind = "say"; break;
+        case ChatKind::yell: kind = "yell"; break;
+        case ChatKind::emote: kind = "emote"; break;
+        case ChatKind::whisper_in: kind = "whisper"; break;
+        case ChatKind::group: kind = "group"; break;
+        case ChatKind::whisper_out:
+        case ChatKind::notice: break;  // (not theirs: `from` is the other party, or the system's)
+        }
+        if (kind != nullptr) evidence.push_back(std::format("[{}] {}", kind, clean_report_text(line.text, 400, false)));
+    }
+    if (evidence.size() > evidence_lines) evidence.erase(evidence.begin(), evidence.end() - evidence_lines);
+    for (const std::string& line : evidence) stored.evidence += (stored.evidence.empty() ? "" : "\n") + line;
+
+    int64_t id = 0;
+    try {
+        if (on_player_report) {
+            id = on_player_report(stored);
+        } else if (store_ != nullptr) {
+            id = store_->record_player_report(stored);
+        }
+    } catch (const std::exception& error) {
+        say(std::format("can't record {}'s report on {}: {}", client.name, target, error.what()));
+    }
+    say(std::format("player report {} from {} on {} ({}) at {}, {} line(s) of evidence: {}", id, client.name, target,
+                    stored.reason, stored.location, evidence.size(),
+                    clean_report_text(stored.text, 200, false)));
+    const bool kept = id != 0 || (!on_player_report && store_ == nullptr);  // no store: the log is its record
+    if (kept) {
+        notify(client.entity, "Report sent. Thank you.");
+    } else {
+        refuse("it couldn't be saved; please try later.");
+    }
+}
+
 void GameServer::handle_bug_shot(Client& client, const net::BugShotPart& part, double now) {
     if (part.token == 0) return;
     if (part.token == client.shot_kept_token) {

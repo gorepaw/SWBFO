@@ -92,6 +92,22 @@ func add(lines: Array) -> void:
 		queue_redraw()
 
 
+# Who lately spoke (said aloud, yelled, emoted, whispered to us, in the group,
+# or to everyone), newest first, each once, at most `most`: not `except` (us),
+# not the system's lines. For the pause menu's Report Player.
+func recent_speakers(except: String, most := 6) -> Array:
+	var out: Array = []
+	for i in range(_lines.size() - 1, -1, -1):
+		var line: Dictionary = _lines[i]
+		var from := str(line["from"])
+		if from == "" or from == except or out.has(from) or str(line["kind"]) in ["whisper_out", "notice"]:
+			continue
+		out.append(from)
+		if out.size() >= most:
+			break
+	return out
+
+
 func tick(delta: float) -> void:
 	var showing := _open
 	for line: Dictionary in _lines:

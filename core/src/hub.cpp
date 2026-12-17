@@ -2083,6 +2083,37 @@ void Hub::start_battle(const QueueKey& key) {
         });
         return -1;
     };
+    // Likewise its players' reports on players: stamped with the accounts the hub
+    // knows (a battle's players came by ticket), and kept in the hub's store.
+    b->server->on_player_report = [this, b, later](const PlayerReport& report) -> int64_t {
+        CharacterStore* store = server_.store();
+        if (store == nullptr) return -1;  // nowhere to keep it: the log is its record
+        PlayerReport stamped = report;
+        stamped.server = server_.config().server_id.empty() ? "local" : server_.config().server_id;
+        const auto stamp = [this](PlayerReport& r) {
+            if (r.account == 0) r.account = server_.account_of(r.reporter);
+            if (r.target_account == 0) r.target_account = server_.account_of(r.target);
+        };
+        // (A day's most reports an account makes holds across the servers: the hub's store counts them.)
+        const auto over_the_day = [store](const PlayerReport& r) {
+            return r.account != 0 && store->count_player_reports_by(r.account, r.reported_at - 86400) >= 20;
+        };
+        if (!b->apart) {
+            stamp(stamped);
+            return over_the_day(stamped) ? 0 : store->record_player_report(stamped);
+        }
+        later([this, store, stamped, stamp, over_the_day, id = b->id]() mutable {
+            stamp(stamped);
+            if (over_the_day(stamped)) return;
+            try {
+                say(std::format("battle {}: its player report from {} on {} is number {}", id, stamped.reporter,
+                                stamped.target, store->record_player_report(stamped)));
+            } catch (const std::exception& error) {
+                say(std::format("battle {}: can't record {}'s player report: {}", id, stamped.reporter, error.what()));
+            }
+        });
+        return -1;
+    };
     b->server->on_match_ended = [this, b, reward_player, sent_here, later](const MatchResult& ended) {
       later([this, b, reward_player, sent_here, result = ended] {
         last_result_ = result;

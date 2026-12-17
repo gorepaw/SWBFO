@@ -237,6 +237,34 @@ bool GameClient::send_bug_report(const std::string& text, const std::string& con
     return true;
 }
 
+bool GameClient::send_player_report(const std::string& target, int reason, const std::string& text) {
+    if (status_ != Status::connected || target.empty()) {
+        return false;
+    }
+    // Cut before a character rather than inside one: the name to 32 bytes, the details to
+    // max_report_chars characters (and the wire's 2048 bytes).
+    const auto cut = [](const std::string& value, size_t chars, size_t bytes) {
+        size_t n = 0;
+        size_t counted = 0;
+        while (n < value.size() && counted < chars) {
+            size_t length = 1;
+            const uint8_t c = uint8_t(value[n]);
+            if (c >= 0xF0) length = 4;
+            else if (c >= 0xE0) length = 3;
+            else if (c >= 0xC0) length = 2;
+            if (n + length > value.size() || n + length > bytes) break;
+            n += length;
+            ++counted;
+        }
+        return value.substr(0, n);
+    };
+    link_.send(config_.server, net::encode(net::PlayerReportSend{
+                                   cut(target, 32, 32),
+                                   uint8_t(std::clamp(reason, 0, int(net::report_reason_count) - 1)),
+                                   cut(text, net::max_report_chars, 2048)}));
+    return true;
+}
+
 // The screenshot's next part: from what the server has, up to a blob's worth.
 void GameClient::send_bug_shot_part(double now) {
     if (bug_shot_.started_at < 0) bug_shot_.started_at = now;

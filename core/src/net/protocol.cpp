@@ -73,6 +73,7 @@ enum class Type : uint8_t {
     group_request,
     bug_shot_part,
     bug_shot_ack,
+    player_report,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -2053,6 +2054,12 @@ struct Encoder {
         out.put(m.received);
         out.put(uint8_t((m.done ? 1 : 0) | (m.refused ? 2 : 0)));
     }
+    void operator()(const PlayerReportSend& m) {
+        out.put(uint8_t(Type::player_report));
+        out.put_string(m.target);
+        out.put(m.reason);
+        out.put_long_string(m.text);
+    }
     void operator()(const CareerSync& m) {
         out.put(uint8_t(Type::career_sync));
         out.put(m.revision);
@@ -2559,6 +2566,18 @@ struct Encoder {
 };
 
 } // namespace
+
+const char* report_reason_name(uint8_t reason) {
+    switch (ReportReason(reason)) {
+    case ReportReason::harassment: return "Harassment or hate speech";
+    case ReportReason::offensive_name: return "Offensive name";
+    case ReportReason::cheating: return "Cheating or exploits";
+    case ReportReason::bots: return "Bots or multiboxing";
+    case ReportReason::scamming: return "Scamming";
+    case ReportReason::other: break;
+    }
+    return "Other";
+}
 
 std::vector<uint8_t> encode(const Message& message) {
     ByteWriter out;
@@ -4137,6 +4156,14 @@ Message decode(std::span<const uint8_t> packet) {
         if (flags > 3) throw PacketError("bad screenshot ack");
         m.done = (flags & 1) != 0;
         m.refused = (flags & 2) != 0;
+        message = std::move(m);
+        break;
+    }
+    case Type::player_report: {
+        PlayerReportSend m;
+        m.target = in.get_string();
+        m.reason = in.get<uint8_t>();
+        m.text = in.get_long_string();
         message = std::move(m);
         break;
     }

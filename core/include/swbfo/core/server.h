@@ -1013,6 +1013,9 @@ public:
     // id (0: refused; -1: nowhere to keep it, only logged). Unset: the store keeps it (none: only logged). A hub
     // sets it on its battles, which have no store, to keep them in its own.
     std::function<int64_t(const BugReport& report)> on_bug_report;
+    // A player's report on another player, stamped and with the evidence: as
+    // on_bug_report (0: refused, -1: kept later or only logged).
+    std::function<int64_t(const PlayerReport& report)> on_player_report;
 
 private:
     // What a character's triggered perks remember (server_perks.cpp).
@@ -1099,6 +1102,7 @@ private:
         double chat_said_at = 0;
         bool chat_present = false;  // counted on the channel (arrive()d)
         double bug_reported_at = -1e9;  // its last bug report (one a minute)
+        double player_reported_at = -1e9;  // its last report on a player (one a minute)
         // Its bug report's screenshot coming in (bug report 40): the token
         // its parts carry, its size, the file it's kept as, what's come so
         // far and since when; and the last one kept (its final part again,
@@ -2403,6 +2407,10 @@ private:
     std::vector<std::string> chat_near(const Client& client, double range) const;
     void do_social(Client& client, const Social& social, const std::string& named, uint32_t target);
     void handle_bug_report(Client& client, const net::BugReportSend& report, double now);
+    // Report Player: stamped and kept (handle_player_report, server_services.cpp). The reports
+    // each account (else name) has made on this server in the last day, for the daily cap.
+    void handle_player_report(Client& client, const net::PlayerReportSend& report, double now);
+    std::map<std::string, std::vector<int64_t>> player_report_log_;
     void handle_bug_shot(Client& client, const net::BugShotPart& part, double now);
     void send_chat_sync(Client& client);
     void chat_depart(Client& client, double now);

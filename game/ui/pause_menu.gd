@@ -1,6 +1,6 @@
 # The pause menu (Esc) and its options, in Battlefront II's style: resume,
-# options (OptionsView's pages: settings, keybinds), report a bug, leave, exit
-# to desktop. Settings apply as they change and are saved on leaving the options.
+# options (OptionsView's pages: settings, keybinds), report a bug or a player,
+# leave, exit to desktop. Settings apply as they change and are saved on leaving the options.
 extends "res://ui/bf2_screen.gd"
 
 signal resumed
@@ -10,9 +10,18 @@ signal quit_requested    # Exit to Desktop
 # Report Bug's Send: the session sends it (bug_report_sent) or saves it
 # (bug_report_done).
 signal bug_report_requested(text: String)
+# Report Player's Send: the session sends it (player_report_sent) or can't
+# (player_report_done). `reason` is the index into REPORT_REASONS.
+signal player_report_requested(target: String, reason: int, text: String)
 
 const BUG_MAX_CHARS := 1500
 const BUG_WAIT := 6.0  # seconds to wait for the server's answer
+const REPORT_MAX_CHARS := 1000  # (core net::max_report_chars)
+const REPORT_NAME_CHARS := 32
+const REPORT_PICKS := 6  # names offered to pick
+# In the order of core net::ReportReason: the number sent is the index.
+const REPORT_REASONS: PackedStringArray = ["Harassment or hate speech", "Offensive name", "Cheating or exploits",
+		"Bots or multiboxing", "Scamming", "Other"]
 
 const Settings = preload("res://ui/settings.gd")
 const OptionsView = preload("res://ui/options_view.gd")
@@ -29,6 +38,14 @@ var _bug_client: Object      # waiting for its server's answer (a notice), else 
 var _bug_notice := 0         # the notice id when sent: a newer one is the answer
 var _bug_wait := 0.0
 var bug_shot := PackedByteArray()  # a screenshot to send with the report (its key's: bug report 40)
+var _rep_name: LineEdit      # Report Player's character name
+var _rep_text: TextEdit      # and its details
+var _rep_reason := -1        # the reason chosen (an index into REPORT_REASONS), -1 none
+var _rep_picks: Array = []   # names to pick from: whom the reticle's on, those seen in chat, those near
+var _rep_feedback := ""
+var _rep_client: Object      # waiting for its server's answer (a notice), else null
+var _rep_notice := 0
+var _rep_wait := 0.0
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -38,11 +55,7 @@ func _init(shared_art: RefCounted = null) -> void:
 	_bug_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_bug_edit.placeholder_text = "What went wrong, and what were you doing when it happened?"
 	_bug_edit.context_menu_enabled = false
-	var box := StyleBoxFlat.new()
-	box.bg_color = Color(0.03, 0.04, 0.06, 0.95)
-	box.border_color = Color(0.6, 0.66, 0.78, 0.6)
-	box.set_border_width_all(1)
-	box.set_content_margin_all(8)
+	var box := _edit_box()
 	_bug_edit.add_theme_stylebox_override("normal", box)
 	_bug_edit.add_theme_stylebox_override("focus", box)
 	_bug_edit.add_theme_color_override("font_color", TEXT)
@@ -60,6 +73,52 @@ func _init(shared_art: RefCounted = null) -> void:
 			_bug_edit.accept_event()
 			_show_page("main"))
 	add_child(_bug_edit)
+	_init_report_edits()
+
+
+# The frame of a text box on these pages.
+static func _edit_box() -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0.03, 0.04, 0.06, 0.95)
+	box.border_color = Color(0.6, 0.66, 0.78, 0.6)
+	box.set_border_width_all(1)
+	box.set_content_margin_all(8)
+	return box
+
+
+# Report Player's two boxes: the name (a line) and the details (a few lines).
+func _init_report_edits() -> void:
+	var box := _edit_box()
+	_rep_name = LineEdit.new()
+	_rep_name.visible = false
+	_rep_name.max_length = REPORT_NAME_CHARS
+	_rep_name.placeholder_text = "Character name"
+	_rep_name.context_menu_enabled = false
+	_rep_text = TextEdit.new()
+	_rep_text.visible = false
+	_rep_text.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_rep_text.placeholder_text = "What happened? Say when and where, and what was said or done."
+	_rep_text.context_menu_enabled = false
+	for c: Control in [_rep_name, _rep_text]:
+		c.add_theme_stylebox_override("normal", box)
+		c.add_theme_stylebox_override("focus", box)
+		c.add_theme_color_override("font_color", TEXT)
+		c.gui_input.connect(func(event: InputEvent) -> void:
+			# Esc in the text: back to the menu (the session leaves typed keys alone).
+			if event is InputEventKey and event.pressed and not event.echo \
+					and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+				c.accept_event()
+				_show_page("main"))
+	_rep_name.text_changed.connect(func(_t: String) -> void: queue_redraw())
+	_rep_text.text_changed.connect(func() -> void:
+		if _rep_text.text.length() > REPORT_MAX_CHARS:
+			_rep_text.text = _rep_text.text.left(REPORT_MAX_CHARS)
+			var last := _rep_text.get_line_count() - 1
+			_rep_text.set_caret_line(last)
+			_rep_text.set_caret_column(_rep_text.get_line(last).length())
+		queue_redraw())
+	add_child(_rep_name)
+	add_child(_rep_text)
 
 
 func is_rebinding() -> bool:
@@ -87,10 +146,50 @@ func _show_page(page: String) -> void:
 	_page = page
 	_rebinding = ""
 	_bug_edit.visible = page == "bug"
+	_rep_name.visible = page == "report"
+	_rep_text.visible = page == "report"
 	if page == "bug":
 		_bug_edit.grab_focus()
+	elif page == "report":
+		(_rep_text if _rep_name.text.strip_edges() != "" else _rep_name).grab_focus()
 	else:
 		grab_focus()
+	queue_redraw()
+
+
+# Who Report Player offers, set by the session each time the menu opens: the
+# name the reticle (or the locked target) is on ("" none; it fills the name
+# box), the players near, and those lately seen in chat. At most
+# REPORT_PICKS names, the aimed first, then those from chat, then the near.
+func set_report_candidates(aimed: String, nearby: Array, recent: Array) -> void:
+	_rep_picks = []
+	var ordered: Array = [aimed] + recent.slice(0, 3) + nearby
+	for n: Variant in ordered:
+		var name_text := str(n).strip_edges()
+		if name_text != "" and not _rep_picks.has(name_text) and _rep_picks.size() < REPORT_PICKS:
+			_rep_picks.append(name_text)
+	if aimed != "" and _rep_client == null:
+		_rep_name.text = aimed.left(REPORT_NAME_CHARS)
+	queue_redraw()
+
+
+# The session sent the report to its server: wait for the server's notice.
+func player_report_sent(client: Object) -> void:
+	_rep_client = client
+	_rep_notice = int(client.get_player_status().get("notice_id", 0))
+	_rep_wait = BUG_WAIT
+	_rep_feedback = "Sending..."
+	queue_redraw()
+
+
+# The session couldn't send it, or the server answered: `sent` clears the form.
+func player_report_done(message: String, sent := true) -> void:
+	_rep_client = null
+	_rep_feedback = message
+	if sent:
+		_rep_text.text = ""
+		_rep_name.text = ""
+		_rep_reason = -1
 	queue_redraw()
 
 
@@ -114,6 +213,16 @@ func bug_report_done(message: String, sent := true) -> void:
 
 
 func _process(delta: float) -> void:
+	if _rep_client != null:
+		var rep_status: Dictionary = _rep_client.get_player_status()
+		var answer := str(rep_status.get("notice", ""))
+		if int(rep_status.get("notice_id", 0)) != _rep_notice \
+				and (answer.begins_with("Report sent") or answer.begins_with("Report not sent")):
+			player_report_done(answer, answer.begins_with("Report sent"))
+		else:
+			_rep_wait -= delta
+			if _rep_wait <= 0.0:
+				player_report_done("No answer from the server. Your report is still here: try again in a moment.", false)
 	if _bug_client == null:
 		return
 	var status: Dictionary = _bug_client.get_player_status()
@@ -132,19 +241,22 @@ func _paint() -> void:
 		_paint_main()
 	elif _page == "bug":
 		_paint_bug()
+	elif _page == "report":
+		_paint_report()
 	else:
 		_paint_options()
 
 
 func _paint_main() -> void:
-	var box := centered(300, 400 if can_return else 350)
+	var box := centered(300, 450 if can_return else 400)
 	frame(box)
 	text("gamefont_large", "Paused", Vector2(box.get_center().x, box.position.y + 18 * u), "Center", ACCENT)
 	var row := Rect2(box.position + Vector2(40, 70) * u, Vector2(220, 36) * u)
 	button(row, art.localize("common.resume"), "resume")
 	button(Rect2(row.position + Vector2(0, 50) * u, row.size), "Options", "options")
 	button(Rect2(row.position + Vector2(0, 100) * u, row.size), "Report Bug", "bug")
-	var next_y := 150.0
+	button(Rect2(row.position + Vector2(0, 150) * u, row.size), "Report Player", "report")
+	var next_y := 200.0
 	if can_return:
 		button(Rect2(row.position + Vector2(0, next_y) * u, row.size), "Leave Match", "return")
 		next_y += 50.0
@@ -204,6 +316,83 @@ func _paint_bug() -> void:
 			art.localize("common.back"), "back")
 
 
+# Report Player: who, why (one of REPORT_REASONS), and what happened, stacked
+# from the top like Report Bug's page.
+func _paint_report() -> void:
+	var box_width := minf(560.0 * u, size.x - 24.0 * u)
+	var inner := box_width - 48.0 * u
+	var gap := 8.0 * u
+	var note := "The game's owner reads every report. Your name, where you are and what they lately said in chat are added for you."
+	var note_lines := wrap_lines("gamefont_small", note, inner)
+	var feedback_lines := wrap_lines("gamefont_small", _rep_feedback, inner)
+	var small_h: float = art.line_height("gamefont_small", u) + 2.0 * u
+	var tiny_h: float = art.line_height("gamefont_tiny", u) + 2.0 * u
+	var name_h := 30.0 * u
+	var pick_h := 26.0 * u
+	var reason_h := 28.0 * u
+	var note_y := 58.0 * u
+	var name_y := note_y + note_lines.size() * small_h + 8.0 * u
+	var picks_y := name_y + name_h + 6.0 * u
+	var pick_rows := ceili(_rep_picks.size() / 3.0)
+	var reasons_y := picks_y + (pick_rows * (pick_h + 4.0 * u) + 6.0 * u if pick_rows > 0 else 0.0)
+	var edit_y := reasons_y + 3.0 * (reason_h + 4.0 * u) + 6.0 * u
+	var edit_h := 110.0 * u
+	var count_y := edit_y + edit_h + 4.0 * u
+	var feedback_y := count_y + tiny_h + 6.0 * u
+	var buttons_y := feedback_y + maxi(feedback_lines.size(), 2) * small_h + 8.0 * u
+	var box_height := buttons_y + 34.0 * u + 16.0 * u
+	var box := Rect2((size - Vector2(box_width, box_height)) * 0.5, Vector2(box_width, box_height))
+	frame(box)
+	text("gamefont_large", "Report Player", Vector2(box.get_center().x, box.position.y + 14 * u), "Center", ACCENT)
+	var line_y := box.position.y + note_y
+	for l in note_lines:
+		text("gamefont_small", l, Vector2(box.get_center().x, line_y), "Center", DIM)
+		line_y += small_h
+	_rep_name.position = box.position + Vector2(24.0 * u, name_y)
+	_rep_name.size = Vector2(inner, name_h)
+	_rep_text.position = box.position + Vector2(24.0 * u, edit_y)
+	_rep_text.size = Vector2(inner, edit_h)
+	# Typed (and their placeholders) in Battlefront's own font, like the rest of the page.
+	var rep_font: Font = art.godot_font("gamefont_small") if art != null else null
+	for c: Control in [_rep_name, _rep_text]:
+		if rep_font != null:
+			if not c.has_theme_font_override("font"):
+				c.add_theme_font_override("font", rep_font)
+			c.add_theme_font_size_override("font_size", roundi(art.line_height("gamefont_small", u)))
+		else:
+			c.add_theme_font_size_override("font_size", roundi(14 * u))
+	# Names to pick (3 across).
+	var third := (inner - 2.0 * gap) / 3.0
+	for i in _rep_picks.size():
+		var at := Vector2(box.position.x + 24.0 * u + (i % 3) * (third + gap),
+				box.position.y + picks_y + int(i / 3.0) * (pick_h + 4.0 * u))
+		var picked := str(_rep_picks[i])
+		button(Rect2(at, Vector2(third, pick_h)), fit_text("gamefont_small", picked, third - 24.0 * u),
+				"rep_pick:%d" % i, _rep_name.text.strip_edges().to_lower() == picked.to_lower())
+	# Why (2 across, three rows): the one chosen stays lit.
+	var half := (inner - gap) / 2.0
+	for i in REPORT_REASONS.size():
+		var at := Vector2(box.position.x + 24.0 * u + (i % 2) * (half + gap),
+				box.position.y + reasons_y + int(i / 2.0) * (reason_h + 4.0 * u))
+		button(Rect2(at, Vector2(half, reason_h)), fit_text("gamefont_small", REPORT_REASONS[i], half - 24.0 * u),
+				"rep_reason:%d" % i, _rep_reason == i)
+	text("gamefont_tiny", "%d / %d" % [_rep_text.text.length(), REPORT_MAX_CHARS],
+			Vector2(box.end.x - 24 * u, box.position.y + count_y), "Right", DIM)
+	line_y = box.position.y + feedback_y
+	for l in feedback_lines:
+		text("gamefont_small", l, Vector2(box.get_center().x, line_y), "Center", ACCENT)
+		line_y += small_h
+	button(Rect2(Vector2(box.get_center().x - 170 * u, box.position.y + buttons_y), Vector2(160, 34) * u), "Send",
+			"rep_send", false, false, _rep_client == null and report_ready())
+	button(Rect2(Vector2(box.get_center().x + 10 * u, box.position.y + buttons_y), Vector2(160, 34) * u),
+			art.localize("common.back"), "back")
+
+
+# Whether Report Player has what it needs: a name and a reason.
+func report_ready() -> bool:
+	return _rep_name.text.strip_edges() != "" and _rep_reason >= 0 and _rep_reason < REPORT_REASONS.size()
+
+
 func _paint_options() -> void:
 	var box := centered(780, 580)
 	frame(box)
@@ -233,6 +422,13 @@ func _on_click(id: String, at: Vector2) -> void:
 			var report := _bug_edit.text.strip_edges()
 			if report != "" and _bug_client == null:
 				bug_report_requested.emit(report)
+		"report":
+			if _rep_client == null:
+				_rep_feedback = ""
+			_show_page("report")
+		"rep_send":
+			if report_ready() and _rep_client == null:
+				player_report_requested.emit(_rep_name.text.strip_edges(), _rep_reason, _rep_text.text.strip_edges())
 		"leave":
 			leave_requested.emit()
 		"return":
@@ -240,11 +436,21 @@ func _on_click(id: String, at: Vector2) -> void:
 		"desktop":
 			quit_requested.emit()
 		"back":
-			if _page != "bug":
+			if _page != "bug" and _page != "report":
 				settings.save_file()
 			_show_page("main")
 		_:
-			if id.begins_with("page:"):
+			if id.begins_with("rep_pick:"):
+				var picked := int(id.substr(9))
+				if picked >= 0 and picked < _rep_picks.size() and _rep_client == null:
+					_rep_name.text = str(_rep_picks[picked])
+					queue_redraw()
+			elif id.begins_with("rep_reason:"):
+				var reason := int(id.substr(11))
+				if reason >= 0 and reason < REPORT_REASONS.size():
+					_rep_reason = reason
+					queue_redraw()
+			elif id.begins_with("page:"):
 				_page = id.substr(5)
 				_rebinding = ""
 			elif OptionsView.click(self, id, at, settings):

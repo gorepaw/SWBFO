@@ -404,6 +404,21 @@ SqliteCharacterStore::SqliteCharacterStore(const std::filesystem::path& path) {
              " text TEXT NOT NULL,"
              " context TEXT NOT NULL"
              ") STRICT");
+        // Players' reports on players (CharacterStore::record_player_report), likewise.
+        exec("CREATE TABLE IF NOT EXISTS player_reports ("
+             " id INTEGER PRIMARY KEY,"
+             " reported_at INTEGER NOT NULL,"
+             " reporter TEXT NOT NULL,"
+             " account INTEGER NOT NULL,"
+             " target TEXT NOT NULL,"
+             " target_account INTEGER NOT NULL,"
+             " server TEXT NOT NULL,"
+             " location TEXT NOT NULL,"
+             " reason TEXT NOT NULL,"
+             " text TEXT NOT NULL,"
+             " evidence TEXT NOT NULL"
+             ") STRICT");
+        exec("CREATE INDEX IF NOT EXISTS player_reports_account ON player_reports(account, reported_at)");
         // Player structures (StructureStore; docs/HOUSING.md), likewise outside the versioned tables.
         exec("CREATE TABLE IF NOT EXISTS structures ("
              " id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -1517,6 +1532,98 @@ std::vector<BugReport> SqliteCharacterStore::list_bugs(size_t limit) {
 int64_t SqliteCharacterStore::clear_bugs() {
     exec("DELETE FROM bug_reports");
     return sqlite3_changes64(db_);
+}
+
+int64_t SqliteCharacterStore::record_player_report(const PlayerReport& report) {
+    struct Finalize {
+        sqlite3_stmt* statement;
+        ~Finalize() { sqlite3_finalize(statement); }
+    };
+    {
+        sqlite3_stmt* count = prepare(db_, "SELECT COUNT(*) FROM player_reports");
+        Finalize finalize{count};
+        if (sqlite3_step(count) != SQLITE_ROW) fail(db_, "record_player_report count");
+        if (sqlite3_column_int64(count, 0) >= max_player_reports) return 0;
+    }
+    const auto text = [](sqlite3_stmt* st, int index, const std::string& value) {
+        sqlite3_bind_text(st, index, value.c_str(), int(value.size()), SQLITE_TRANSIENT);
+    };
+    sqlite3_stmt* st = prepare(db_, "INSERT INTO player_reports (reported_at, reporter, account, target, "
+                                    "target_account, server, location, reason, text, evidence) "
+                                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    Finalize finalize{st};
+    const int64_t at = report.reported_at != 0
+                           ? report.reported_at
+                           : int64_t(std::chrono::duration_cast<std::chrono::seconds>(
+                                         std::chrono::system_clock::now().time_since_epoch())
+                                         .count());
+    sqlite3_bind_int64(st, 1, at);
+    text(st, 2, report.reporter);
+    sqlite3_bind_int64(st, 3, sqlite3_int64(report.account));
+    text(st, 4, report.target);
+    sqlite3_bind_int64(st, 5, sqlite3_int64(report.target_account));
+    text(st, 6, report.server);
+    text(st, 7, report.location);
+    text(st, 8, report.reason);
+    text(st, 9, report.text);
+    text(st, 10, report.evidence);
+    if (sqlite3_step(st) != SQLITE_DONE) fail(db_, "record_player_report");
+    return sqlite3_last_insert_rowid(db_);
+}
+
+std::vector<PlayerReport> SqliteCharacterStore::list_player_reports(size_t limit) {
+    struct Finalize {
+        sqlite3_stmt* statement;
+        ~Finalize() { sqlite3_finalize(statement); }
+    };
+    const auto column = [](sqlite3_stmt* st, int index) {
+        const auto* value = reinterpret_cast<const char*>(sqlite3_column_text(st, index));
+        return std::string(value ? value : "");
+    };
+    std::vector<PlayerReport> out;
+    sqlite3_stmt* st = prepare(db_, "SELECT id, reported_at, reporter, account, target, target_account, server, "
+                                    "location, reason, text, evidence FROM player_reports "
+                                    "ORDER BY id DESC LIMIT ?");
+    Finalize finalize{st};
+    sqlite3_bind_int64(st, 1, sqlite3_int64(std::min<size_t>(limit, size_t(1) << 30)));
+    for (;;) {
+        const int step = sqlite3_step(st);
+        if (step == SQLITE_DONE) break;
+        if (step != SQLITE_ROW) fail(db_, "list_player_reports");
+        PlayerReport r;
+        r.id = sqlite3_column_int64(st, 0);
+        r.reported_at = sqlite3_column_int64(st, 1);
+        r.reporter = column(st, 2);
+        r.account = uint64_t(sqlite3_column_int64(st, 3));
+        r.target = column(st, 4);
+        r.target_account = uint64_t(sqlite3_column_int64(st, 5));
+        r.server = column(st, 6);
+        r.location = column(st, 7);
+        r.reason = column(st, 8);
+        r.text = column(st, 9);
+        r.evidence = column(st, 10);
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
+int64_t SqliteCharacterStore::clear_player_reports() {
+    exec("DELETE FROM player_reports");
+    return sqlite3_changes64(db_);
+}
+
+int64_t SqliteCharacterStore::count_player_reports_by(uint64_t account, int64_t since) {
+    if (account == 0) return 0;
+    struct Finalize {
+        sqlite3_stmt* statement;
+        ~Finalize() { sqlite3_finalize(statement); }
+    };
+    sqlite3_stmt* st = prepare(db_, "SELECT COUNT(*) FROM player_reports WHERE account = ? AND reported_at >= ?");
+    Finalize finalize{st};
+    sqlite3_bind_int64(st, 1, sqlite3_int64(account));
+    sqlite3_bind_int64(st, 2, sqlite3_int64(since));
+    if (sqlite3_step(st) != SQLITE_ROW) fail(db_, "count_player_reports_by");
+    return sqlite3_column_int64(st, 0);
 }
 
 // Player structures (StructureStore). Rare (a placement, a payment, the

@@ -59,6 +59,36 @@ struct BugReport {
 // Most reports a store keeps: past it, new ones are refused until some are
 // cleared (swbfo_server --bugs <db> --clear), so a flood can't fill the disk.
 inline constexpr int64_t max_bug_reports = 5000;
+
+// A player's report on another player (the pause menu's Report Player): who
+// and why, what the reporter wrote (untrusted text: kept and printed, never
+// run or fed to anything), and the target's last chat lines the server still
+// had, as evidence.
+struct PlayerReport {
+    int64_t id = 0;
+    int64_t reported_at = 0;   // unix seconds; set by the store when 0
+    std::string reporter;      // the reporting character's name
+    uint64_t account = 0;      // the reporter's account (0: none)
+    std::string target;        // the reported character's name, as the server knows it
+    uint64_t target_account = 0;  // theirs, if the server knows it (0: not known)
+    std::string server;        // the server's id, else "local"
+    std::string location;      // the planet, or "battle <name>"
+    std::string reason;        // net::report_reason_name
+    std::string text;          // what the reporter wrote
+    std::string evidence;      // the target's last chat lines, oldest first, one per line
+
+    friend bool operator==(const PlayerReport&, const PlayerReport&) = default;
+};
+
+// Report text from a player, made safe to keep and print: control characters
+// (escape sequences) and bidirectional overrides out, tabs and carriage
+// returns as spaces, newlines kept only with `keep_newlines` (else a space),
+// cut to `max_chars` characters. It is only ever stored and shown, never run.
+std::string clean_report_text(const std::string& text, size_t max_chars, bool keep_newlines);
+
+// Most player reports a store keeps (as max_bug_reports: refused until cleared,
+// swbfo_server --player-reports <db> --clear).
+inline constexpr int64_t max_player_reports = 5000;
 // A bug report's screenshot (bug report 40): a JPEG of at most this many
 // bytes, kept as a file beside the store; at most this many bytes of them in
 // all, refusing more until some are cleared (no disk filled by reports). An
@@ -199,6 +229,13 @@ public:
     virtual int64_t record_bug(const BugReport&) { return 0; }
     virtual std::vector<BugReport> list_bugs(size_t /*limit*/) { return {}; }
     virtual int64_t clear_bugs() { return 0; }
+    // Player reports (PlayerReport), likewise: recorded (its id; 0 when
+    // refused), newest first, cleared. The accounts' day counts (how many each
+    // account has made since `since` unix seconds) bound what one can send.
+    virtual int64_t record_player_report(const PlayerReport&) { return 0; }
+    virtual std::vector<PlayerReport> list_player_reports(size_t /*limit*/) { return {}; }
+    virtual int64_t clear_player_reports() { return 0; }
+    virtual int64_t count_player_reports_by(uint64_t /*account*/, int64_t /*since*/) { return 0; }
 
     // Player structures (docs/HOUSING.md), kept beside the characters; none:
     // structures last only while the server runs.
@@ -248,6 +285,10 @@ public:
     int64_t record_bug(const BugReport& report) override;
     std::vector<BugReport> list_bugs(size_t limit) override;
     int64_t clear_bugs() override;
+    int64_t record_player_report(const PlayerReport& report) override;
+    std::vector<PlayerReport> list_player_reports(size_t limit) override;
+    int64_t clear_player_reports() override;
+    int64_t count_player_reports_by(uint64_t account, int64_t since) override;
     StructureStore* structures() override { return &structures_; }
     std::vector<ResourceDef> list_resource_spawns() override { return resource_spawns_; }
     void add_resource_spawn(const ResourceDef& def) override;
@@ -258,6 +299,8 @@ private:
     std::vector<MatchTelemetry> matches_;  // Stage 11, oldest first
     std::vector<BugReport> bugs_;          // oldest first
     int64_t next_bug_ = 1;
+    std::vector<PlayerReport> player_reports_;  // oldest first
+    int64_t next_player_report_ = 1;
     std::map<PersistentId, std::map<std::string, std::string>> extras_;
     std::map<PersistentId, CharacterRecord> characters_;
     PersistentId next_id_ = 1;

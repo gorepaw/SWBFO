@@ -1,7 +1,9 @@
 #include "swbfo/core/persistence.h"
 
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace swbfo::core {
@@ -298,6 +300,38 @@ int64_t MemoryCharacterStore::clear_bugs() {
     return int64_t(std::exchange(bugs_, {}).size());
 }
 
+int64_t MemoryCharacterStore::record_player_report(const PlayerReport& report) {
+    if (int64_t(player_reports_.size()) >= max_player_reports) return 0;
+    PlayerReport stored = report;
+    stored.id = next_player_report_++;
+    if (stored.reported_at == 0) {
+        stored.reported_at = int64_t(std::chrono::duration_cast<std::chrono::seconds>(
+                                         std::chrono::system_clock::now().time_since_epoch())
+                                         .count());
+    }
+    player_reports_.push_back(std::move(stored));
+    return player_reports_.back().id;
+}
+
+std::vector<PlayerReport> MemoryCharacterStore::list_player_reports(size_t limit) {
+    std::vector<PlayerReport> out;
+    for (auto it = player_reports_.rbegin(); it != player_reports_.rend() && out.size() < limit; ++it) {
+        out.push_back(*it);
+    }
+    return out;
+}
+
+int64_t MemoryCharacterStore::clear_player_reports() {
+    return int64_t(std::exchange(player_reports_, {}).size());
+}
+
+int64_t MemoryCharacterStore::count_player_reports_by(uint64_t account, int64_t since) {
+    if (account == 0) return 0;
+    return int64_t(std::count_if(player_reports_.begin(), player_reports_.end(), [&](const PlayerReport& r) {
+        return r.account == account && r.reported_at >= since;
+    }));
+}
+
 std::vector<StructureRecord> MemoryStructureStore::list_structures(const std::string& planet) {
     std::vector<StructureRecord> out;
     for (const auto& [id, r] : structures_) {
@@ -371,5 +405,49 @@ void MemoryStructureStore::save_city(const City& city) {
 }
 
 bool MemoryStructureStore::remove_city(PersistentId id) { return cities_.erase(id) > 0; }
+
+std::string clean_report_text(const std::string& text, size_t max_chars, bool keep_newlines) {
+    std::string out;
+    size_t chars = 0;
+    for (size_t i = 0; i < text.size() && chars < max_chars;) {
+        const uint8_t c = uint8_t(text[i]);
+        size_t length = 1;
+        if (c >= 0xF0) length = 4;
+        else if (c >= 0xE0) length = 3;
+        else if (c >= 0xC0) length = 2;
+        if (c >= 0x80 && c < 0xC0) {  // a stray continuation byte
+            ++i;
+            continue;
+        }
+        if (i + length > text.size()) break;  // cut off inside a character
+        if (length == 1) {
+            if (c == '\n' && keep_newlines) {
+                while (!out.empty() && out.back() == ' ') out.pop_back();
+                if (!out.empty() && out.back() != '\n') out += '\n';  // (no runs of blank lines)
+            } else if (c < 0x20 || c == 0x7F) {
+                if (!out.empty() && out.back() != ' ' && out.back() != '\n') out += ' ';
+            } else {
+                out += char(c);
+            }
+            ++chars;
+            ++i;
+            continue;
+        }
+        const std::string_view piece(text.data() + i, length);
+        // C1 controls (U+0080..U+009F) and the bidirectional overrides (U+202A..U+202E, U+2066..U+2069).
+        const bool c1 = c == 0xC2 && uint8_t(piece[1]) >= 0x80 && uint8_t(piece[1]) <= 0x9F;
+        const bool bidi = c == 0xE2 && ((uint8_t(piece[1]) == 0x80 && uint8_t(piece[2]) >= 0xAA && uint8_t(piece[2]) <= 0xAE) ||
+                                        (uint8_t(piece[1]) == 0x81 && uint8_t(piece[2]) >= 0xA6 && uint8_t(piece[2]) <= 0xA9));
+        if (!c1 && !bidi) {
+            out += piece;
+            ++chars;
+        }
+        i += length;
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '\n')) out.pop_back();
+    size_t start = 0;
+    while (start < out.size() && (out[start] == ' ' || out[start] == '\n')) ++start;
+    return out.substr(start);
+}
 
 } // namespace swbfo::core

@@ -1,6 +1,7 @@
 // The pause menu's Report Bug: the message on the wire, the reports a store
 // keeps, and a server stamping and keeping them (or handing them to a hub),
-// with a screenshot sent after one in parts (bug report 40).
+// with a screenshot sent after one in parts (bug report 40). And Report
+// Player: the same, with the reported player's last chat as evidence.
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -227,6 +228,182 @@ void test_screenshot() {
     CHECK(b.bug_shot_upload().failed && store2.list_bugs(10).size() == 1);
 }
 
+// Report Player.
+void test_player_report_wire_and_text() {
+    const net::PlayerReportSend sent{"Bossk", uint8_t(net::ReportReason::scamming), "Took my 5000 credits\nand left"};
+    CHECK(std::get<net::PlayerReportSend>(net::decode(net::encode(sent))) == sent);
+    CHECK(std::string(net::report_reason_name(uint8_t(net::ReportReason::bots))) == "Bots or multiboxing");
+    CHECK(std::string(net::report_reason_name(99)) == "Other");
+    // Untrusted text: escape sequences, control characters and text-direction overrides out.
+    CHECK(clean_report_text("a\x1b[2Jb\x07-c\td", 100, false) == "a [2Jb -c d");
+    CHECK(clean_report_text("line one\r\n\n\nline two  ", 100, true) == "line one\nline two");
+    CHECK(clean_report_text("x\xE2\x80\xAEyz\xC2\x9B!", 100, false) == "xyz!");  // U+202E, U+009B
+    CHECK(clean_report_text("h\xC3\xA9llo", 3, false) == "h\xC3\xA9l");              // cut by characters
+    CHECK(clean_report_text(std::string(5000, 'x'), 1000, false).size() == 1000);
+}
+
+void test_player_report_store() {
+    const auto path = std::filesystem::temp_directory_path() / "swbfo_player_report_test.sqlite";
+    std::filesystem::remove(path);
+    PlayerReport a;
+    a.reporter = "Ahsoka";
+    a.account = 42;
+    a.target = "Bossk";
+    a.target_account = 43;
+    a.server = "tatooine-1";
+    a.location = "Tatooine";
+    a.reason = "Offensive name";
+    a.text = "line one\nline two";
+    a.evidence = "[chat] hello\n[say] there";
+    {
+        SqliteCharacterStore store(path.string());
+        CHECK(store.record_player_report(a) == 1);
+        PlayerReport b = a;
+        b.reporter = "Han";
+        b.account = 44;
+        b.reported_at = 1700000000;
+        CHECK(store.record_player_report(b) == 2);
+        const auto all = store.list_player_reports(10);
+        CHECK(all.size() == 2 && all[0].reporter == "Han" && all[1].reporter == "Ahsoka");  // newest first
+        CHECK(all[0].reported_at == 1700000000 && all[1].reported_at > 1700000000);
+        CHECK(all[1].account == 42 && all[1].target == "Bossk" && all[1].target_account == 43 &&
+              all[1].server == "tatooine-1" && all[1].location == "Tatooine" && all[1].reason == "Offensive name" &&
+              all[1].text == a.text && all[1].evidence == a.evidence);
+        CHECK(store.list_player_reports(1).size() == 1);
+        CHECK(store.count_player_reports_by(42, 0) == 1 && store.count_player_reports_by(44, 0) == 1);
+        CHECK(store.count_player_reports_by(44, 1700000001) == 0 && store.count_player_reports_by(0, 0) == 0);
+        CHECK(store.list_bugs(10).empty());  // (the bug reports' own table)
+    }
+    {
+        SqliteCharacterStore store(path.string());  // kept, and cleared
+        CHECK(store.list_player_reports(10).size() == 2);
+        CHECK(store.clear_player_reports() == 2 && store.list_player_reports(10).empty());
+    }
+    std::filesystem::remove(path);
+    MemoryCharacterStore memory;
+    for (int64_t i = 0; i < max_player_reports; ++i) CHECK(memory.record_player_report(a) == i + 1);
+    CHECK(memory.record_player_report(a) == 0);  // full: refused
+    CHECK(memory.count_player_reports_by(42, 0) == max_player_reports);
+    CHECK(memory.clear_player_reports() == max_player_reports && memory.record_player_report(a) != 0);
+}
+
+void test_player_report_through_a_server() {
+    const Heightfield ground(33, 4.0, -64.0, -64.0, std::vector<float>(33 * 33, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink server_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    LoopbackLink b_link(hub, {3, 1});
+    MemoryCharacterStore store;
+    const auto greedo = store.create_character({0, "Greedo", {0, 0, 0}, 0, "rodian", "male"});
+    store.set_extra(greedo.id, "account", "77");
+    int64_t wall = 1'800'000'000;
+    ServerConfig config;
+    config.planet = "Tatooine";
+    config.wall_clock = [&] { return wall; };
+    GameServer server(server_link, world, config, &store);
+    GameClient a(a_link, world, ClientConfig{.server = {1, 1}, .name = "Ahsoka"});
+    GameClient b(b_link, world, ClientConfig{.server = {1, 1}, .name = "Bossk"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            a.update(now);
+            b.update(now);
+            server.update(now);
+        }
+    };
+    run(1.0);
+    CHECK(a.status() == GameClient::Status::connected && b.status() == GameClient::Status::connected);
+    const auto report = [&](const std::string& target, int reason, const std::string& text) {
+        CHECK(a.send_player_report(target, reason, text));
+        run(0.5);
+        return notice_of(a);
+    };
+    // What Bossk said is the evidence: 25 lines, 20 kept; a line of Ahsoka's isn't theirs.
+    for (int i = 1; i <= 25; ++i) {
+        b.send_chat(std::format("insult {}", i));
+        run(1.6);
+    }
+    a.send_chat("stop it");
+    run(1.6);
+    b.send_chat("/w Ahsoka you'll see");
+    run(1.6);
+    b.send_chat("/me laughs");
+    run(1.6);
+
+    // Not themselves (any case), not a stranger, not nothing: told so, and the minute isn't spent.
+    CHECK(report("ahsoka", 0, "me") == "Report not sent: you can't report yourself.");
+    CHECK(report("Nobody At All", 0, "x").starts_with("Report not sent: there's no player named Nobody At All"));
+    CHECK(report("   ", 0, "x") == "Report not sent: say which player.");
+    CHECK(store.list_player_reports(10).empty());
+
+    // A real one (their name's case as it is; the escape sequence cleaned out).
+    CHECK(report("bOSSK", int(net::ReportReason::harassment), "Keeps\x1b[31m insulting me") ==
+          "Report sent. Thank you.");
+    auto kept = store.list_player_reports(10);
+    CHECK(kept.size() == 1);
+    if (!kept.empty()) {
+        const PlayerReport& r = kept[0];
+        CHECK(r.reporter == "Ahsoka" && r.target == "Bossk" && r.reason == "Harassment or hate speech" &&
+              r.text == "Keeps [31m insulting me" && r.server == "local" && r.location == "Tatooine" &&
+              r.reported_at == wall && r.account == 0 && r.target_account == 0);
+        // The last 20 lines of theirs: insults 7 to 25, the whisper and the emote; nothing of Ahsoka's.
+        std::vector<std::string> lines;
+        for (size_t at = 0; at < r.evidence.size();) {
+            const size_t end = r.evidence.find('\n', at);
+            lines.push_back(r.evidence.substr(at, end == std::string::npos ? end : end - at));
+            at = end == std::string::npos ? r.evidence.size() : end + 1;
+        }
+        CHECK(lines.size() == 20);
+        if (lines.size() == 20) {
+            CHECK(lines[0] == "[chat] insult 8" && lines[17] == "[chat] insult 25");
+            CHECK(lines[18] == "[whisper] you'll see" && lines[19].starts_with("[emote] ") &&
+                  lines[19].find("laughs") != std::string::npos);
+        }
+        CHECK(r.evidence.find("stop it") == std::string::npos);
+    }
+    // Another within the minute: refused, nothing more kept; a minute on, taken.
+    CHECK(report("Bossk", 1, "again") == "Report not sent: one a minute, please; wait a moment and send it again.");
+    CHECK(store.list_player_reports(10).size() == 1);
+    wall += 61;
+    run(61.0);
+    // Offline but saved: a known character; their account is stamped.
+    CHECK(report("Greedo", int(net::ReportReason::offensive_name), "") == "Report sent. Thank you.");
+    kept = store.list_player_reports(10);
+    CHECK(kept.size() == 2 && kept[0].target == "Greedo" && kept[0].target_account == 77 &&
+          kept[0].reason == "Offensive name" && kept[0].text.empty() && kept[0].evidence.empty());
+    // A hub's battle: handed to the hook; the hook refusing is told.
+    std::vector<PlayerReport> handed;
+    int64_t answer = 7;
+    server.on_player_report = [&](const PlayerReport& r) {
+        handed.push_back(r);
+        return answer;
+    };
+    wall += 61;
+    run(61.0);
+    CHECK(report("Bossk", int(net::ReportReason::cheating), "Flying") == "Report sent. Thank you.");
+    CHECK(handed.size() == 1 && handed[0].reason == "Cheating or exploits" && store.list_player_reports(10).size() == 2);
+    answer = 0;
+    wall += 61;
+    run(61.0);
+    CHECK(report("Bossk", int(net::ReportReason::bots), "Bot") == "Report not sent: it couldn't be saved; please try later.");
+    server.on_player_report = nullptr;
+    // A player's day: 20 in all (the four above counted), then none till the day is out.
+    int accepted = 4;
+    std::string last;
+    for (int i = 0; i < 30; ++i) {
+        wall += 61;
+        run(61.0);
+        last = report("Bossk", 0, "again");
+        if (last != "Report sent. Thank you.") break;
+        ++accepted;
+    }
+    CHECK(accepted == 20 && last == "Report not sent: 20 reports a day is the most; try again tomorrow.");
+    wall += 86400;
+    run(61.0);
+    CHECK(report("Bossk", 0, "a new day") == "Report sent. Thank you.");
+}
+
 } // namespace
 
 int main() {
@@ -235,5 +412,8 @@ int main() {
     test_memory_store_cap();
     test_through_a_server();
     test_screenshot();
+    test_player_report_wire_and_text();
+    test_player_report_store();
+    test_player_report_through_a_server();
     return swbfo::test::finish("bug_report_test");
 }

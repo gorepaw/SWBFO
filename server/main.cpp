@@ -51,11 +51,19 @@
 //   swbfo_server --telemetry <db file> [--last <n>]
 //   swbfo_server --remove-accounts <db file> <id file>
 //   swbfo_server --bugs <db file> [--last <n>] [--clear]
+//   swbfo_server --player-reports <db file> [--last <n>] [--clear]
 //
 // --bugs prints the players' bug reports (the pause menu's Report Bug), newest
 // first: who, when, which server and where they stood, what they wrote and
 // what their game said about itself. --clear deletes them all afterwards (a
 // store keeps at most max_bug_reports, refusing more until cleared).
+//
+// --player-reports prints the players' reports on players (the pause menu's
+// Report Player), newest first: who reported whom (with their accounts), why,
+// where, what the reporter wrote, and what the reported player had said in
+// chat. It prints and nothing else: the text is untrusted, so it is shown with
+// control characters out and never run or passed on. --clear deletes them all
+// afterwards (at most max_player_reports are kept, refusing more until cleared).
 //
 // --remove-accounts removes every character belonging to the accounts listed
 // (one account id per line): the accounts API's deleted accounts, fetched
@@ -131,6 +139,7 @@ int usage() {
                  "       swbfo_server --telemetry <db file> [--last <n>]\n"
                  "       swbfo_server --remove-accounts <db file> <id file>\n"
                  "       swbfo_server --bugs <db file> [--last <n>] [--clear]\n"
+                 "       swbfo_server --player-reports <db file> [--last <n>] [--clear]\n"
                  "       swbfo_server --structures <db file> [--owner <name>] [--planet <name>]\n";
     return 2;
 }
@@ -222,6 +231,69 @@ int bug_reports(int argc, char** argv) {
     }
 }
 
+// The players' reports on players in a database, newest first. Their text and
+// the chat lines are a stranger's: printed with control characters out (one
+// that could drive the terminal), indented, and not otherwise touched.
+int player_reports(int argc, char** argv) {
+    size_t last = size_t(-1);
+    bool clear = false;
+    for (int i = 3; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--last" && i + 1 < argc) {
+            last = size_t(std::max(1, std::atoi(argv[++i])));
+        } else if (arg == "--clear") {
+            clear = true;
+        } else {
+            return usage();
+        }
+    }
+    const auto indented = [](const std::string& text) {
+        std::string out;
+        size_t at = 0;
+        const std::string clean = swbfo::core::clean_report_text(text, text.size(), true);
+        while (at <= clean.size()) {
+            const size_t end = clean.find('\n', at);
+            out += "    " + clean.substr(at, end == std::string::npos ? std::string::npos : end - at) + "\n";
+            if (end == std::string::npos) break;
+            at = end + 1;
+        }
+        return out;
+    };
+    try {
+        swbfo::core::SqliteCharacterStore store(argv[2]);
+        const auto reports = store.list_player_reports(last);
+        for (const auto& r : reports) {
+            const auto when = std::chrono::sys_seconds(std::chrono::seconds(r.reported_at));
+            const auto who = [](const std::string& name, uint64_t account) {
+                return swbfo::core::clean_report_text(name, 64, false) +
+                       (account != 0 ? std::format(" (account {})", account) : "");
+            };
+            std::cout << std::format("#{} {:%Y-%m-%d %H:%M} UTC  {}  reported  {}  [{}]  {} / {}\n", r.id, when,
+                                     who(r.reporter, r.account), who(r.target, r.target_account),
+                                     swbfo::core::clean_report_text(r.reason, 64, false),
+                                     swbfo::core::clean_report_text(r.server, 64, false),
+                                     swbfo::core::clean_report_text(r.location, 64, false));
+            if (!r.text.empty()) {
+                std::cout << "  said:\n" << indented(r.text);
+            }
+            if (r.evidence.empty()) {
+                std::cout << "  (no chat from them was still kept)\n";
+            } else {
+                std::cout << "  their last chat:\n" << indented(r.evidence);
+            }
+            std::cout << "\n";
+        }
+        std::cout << std::format("{} report(s)\n", reports.size());
+        if (clear) {
+            std::cout << std::format("cleared {}\n", store.clear_player_reports());
+        }
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "error: " << error.what() << "\n";
+        return 1;
+    }
+}
+
 // H2: the player structures in a database (read only: an admin takes one
 // away in game, /unplace, since a planet's server holds its own). Every
 // character's, or one owner's, or one planet's (with nobody's, an admin's).
@@ -296,6 +368,9 @@ int main(int argc, char** argv) {
     }
     if (argc >= 3 && std::string(argv[1]) == "--bugs") {
         return bug_reports(argc, argv);
+    }
+    if (argc >= 3 && std::string(argv[1]) == "--player-reports") {
+        return player_reports(argc, argv);
     }
     if (argc >= 3 && std::string(argv[1]) == "--structures") {
         return structure_report(argc, argv);

@@ -132,6 +132,9 @@ public:
     // A bug report (the pause menu's): false when not connected.
     bool send_bug_report(const godot::String& text, const godot::String& context,
                          const godot::PackedByteArray& shot = godot::PackedByteArray());
+    // A report on another player (the pause menu's Report Player; `reason` a
+    // net::ReportReason's number): false when not connected.
+    bool send_player_report(const godot::String& target, int64_t reason, const godot::String& text);
     godot::Dictionary get_bug_shot_upload() const;
     // Dropped health, ammo, dual and energy canisters on the ground:
     // [{id, kind, model, position, time_left}].
