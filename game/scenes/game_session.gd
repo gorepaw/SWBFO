@@ -620,8 +620,8 @@ func step_frame(delta: float) -> void:
 		Bf2Map.update_damage_effects(get_tree(), game.get("destructibles", PackedFloat32Array()), _effects)
 		Bf2Map.update_chunks(delta, _client.raycast)
 		_show_destroyed(Bf2Map.update_destructibles(get_tree(), game.get("destructibles", PackedFloat32Array())))
-		if own["life"] == "waiting" and not game.is_empty():
-			_choose_spawn(game, own)
+		if own["life"] == "waiting" and (not game.is_empty() or _battle_ui.is_choosing_spawn(_client)):
+			_choose_spawn(game, own)  # (a city battle's too: bug report 48)
 		else:
 			_battle_ui.spawn_requested_flag = false
 			_update_camera(own["position"], delta)
@@ -953,12 +953,11 @@ func _input(event: InputEvent) -> void:
 		_request_spawn()
 	elif event is InputEventKey and event.pressed and choosing and (event as InputEventKey).physical_keycode != KEY_ESCAPE:
 		var key: int = (event as InputEventKey).physical_keycode
-		var custom_lo: Array = _client.get_custom_loadouts()
-		var loadouts: Array = custom_lo if not custom_lo.is_empty() 				else _battlefield["teams"][int(_client.get_presented()["team"])]["loadouts"]
+		var loadout_count: int = _battle_ui.spawn_loadout_count(_client)
 		if key >= KEY_1 and key <= KEY_9:
-			_battle_ui.spawn_loadout = mini(key - KEY_1, loadouts.size() - 1)
-		elif key in [KEY_A, KEY_D] and loadouts.size() > 1:  # the spawn carousel
-			_battle_ui.spawn_loadout = posmod(_battle_ui.spawn_loadout + (1 if key == KEY_D else -1), loadouts.size())
+			_battle_ui.spawn_loadout = mini(key - KEY_1, loadout_count - 1)
+		elif key in [KEY_A, KEY_D] and loadout_count > 1:  # the spawn carousel
+			_battle_ui.spawn_loadout = posmod(_battle_ui.spawn_loadout + (1 if key == KEY_D else -1), loadout_count)
 		elif key in [KEY_Q, KEY_LEFT]:
 			_battle_ui.cycle_post(_client, -1)
 		elif key in [KEY_E, KEY_RIGHT]:
@@ -1739,9 +1738,15 @@ func _show_vehicle_prompt() -> void:
 					> float(own["position"].y) - 14.0:
 				label.text = "Press %s to land" % crouch  # (it keeps on down: vehicle.cpp)
 		return
+	# (A city battle's vehicles: a fighter's, by their side; none while
+	# spectating, as the server has it: bug report 47.)
+	var open_world: bool = _client.get_match().is_empty()
+	var city_side := int(_client.get_player_status().get("pvp_side", -1)) if open_world else -1
+	if _city_hud != null and _city_hud.is_spectating():
+		city_side = -1
 	var found := _vehicles.enterable(ClientLists.of(_client, &"get_vehicles"), own["position"], int(own["team"]),
 			_client.get_entity_id(), bool(_battlefield.get("is_space", false)) or _fleet.aboard(own["position"]) \
-			or _city_fleet.aboard(own["position"]))
+			or _city_fleet.aboard(own["position"]), open_world, city_side)
 	if not found.is_empty():
 		var key := Settings.binding_name(_settings.bindings["interact"]) if _settings.bindings.has("interact") else "E"
 		var label_text := str(_vehicles.class_of(int(found["vehicle"]["vehicle"])).get("label", "vehicle"))
@@ -3767,7 +3772,7 @@ func _update_powerups(game: Dictionary, delta: float) -> void:
 func _request_spawn() -> void:
 	if _battle_ui.spawn_post >= 0:
 		_lock_spawn_fire()
-		_client.request_spawn(_battle_ui.spawn_loadout, _battle_ui.spawn_post)
+		_client.request_spawn(_battle_ui.spawn_loadout, _battle_ui.spawn_request_post(_client, _battle_ui.spawn_post))
 		_battle_ui.spawn_requested_flag = true
 
 
@@ -3775,6 +3780,7 @@ func _choose_spawn(game: Dictionary, own: Dictionary) -> void:
 	var owned := _battle_ui.owned_posts(game, int(own["team"]), _client)
 	if not owned.has(_battle_ui.spawn_post):
 		_battle_ui.spawn_post = owned[0] if not owned.is_empty() else -1
+		_battle_ui.spawn_requested_flag = false  # (the post asked for lost meanwhile: pick again)
 	if _bot != "" and _bot != "conquest" and not _battle_ui.spawn_requested_flag:
 		_request_spawn()
 	if _battle_ui.spawn_post >= 0:

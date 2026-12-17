@@ -20,6 +20,7 @@
 #include <thread>
 #include <cmath>
 #include <format>
+#include <map>
 #include <memory>
 #include <numbers>
 #include <set>
@@ -288,6 +289,9 @@ void test_city_vehicles() {
         v.altitude = 0.8;
         v.bounds_min = {-0.6, 0, -1.6};
         v.bounds_max = {0.6, 1.2, 1.6};
+        VehicleSeat gunner;  // (one to stay shut to another side, bug report 47)
+        gunner.name = "Gunner";
+        v.seats.push_back(gunner);
         config.world_vehicles.push_back(v);
     }
     GameServer server{server_link, world, config, &store};
@@ -333,6 +337,21 @@ void test_city_vehicles() {
     bob.service(net::ServiceRequest::battle_side, "", 3, 0);  // the Separatists
     run(0.5);
     CHECK(ann.player_status().pvp_side == 1 && bob.player_status().pvp_side == 3);
+    // Bug report 48: into the battle by the spawn screen, as into a queued
+    // one: waiting there (in no one's world) till they pick, here their
+    // sides' staging points, the index past the posts.
+    CHECK(!server.alive(ann.entity_id()) && ann.self().life == Life::waiting && bob.self().life == Life::waiting);
+    run(2.0);
+    CHECK(!server.alive(ann.entity_id()));  // (no pick, no spawn)
+    ann.request_spawn(0, int(setup.posts.size()));
+    bob.request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    CHECK(server.alive(ann.entity_id()) && server.alive(bob.entity_id()));
+    const auto from = [&](const GameClient& who, Vec3 at) {
+        const MoveState* s = server.state_of(who.entity_id());
+        return s != nullptr && std::hypot(s->position.x - at.x, s->position.z - at.z) < 6;
+    };
+    CHECK(from(ann, setup.staging[1]) && from(bob, setup.staging[3]));
     // Neutral: no vehicle.
     CHECK(server.vehicles().empty());
     // Ann takes the post: the Empire's speeder bike at its spawn.
@@ -347,17 +366,37 @@ void test_city_vehicles() {
         CHECK(v.team == 1 && v.owner == 0 && std::hypot(v.position.x - 40, v.position.z - 20) < 0.5);
         CHECK(server.world_vehicle_classes()[v.vehicle].name == "imp_hover_speederbike");
     }
-    // Bob (the Separatists') can't get in; Ann can, and it stays the Empire's.
+    // Bug report 47: empty, it's any side's fighter's to take, as in
+    // Battlefront (Bob, the Separatists', was refused though offered it),
+    // and it's their side's while they drive it.
+    const auto driven_by = [&](const GameClient& who) -> std::optional<net::VehicleState> {
+        for (const net::VehicleState& v : server.vehicles()) {
+            if (v.alive && v.driver == who.entity_id()) return v;
+        }
+        return std::nullopt;
+    };
     put(bob, {41.5, 0, 20});
     run(0.2);
     press_use(bob);
-    CHECK(server.state_of(bob.entity_id())->vehicle < 0);
+    CHECK(server.state_of(bob.entity_id())->vehicle >= 0);
+    CHECK(driven_by(bob) && driven_by(bob)->team == 3);
+    // Driven by another side, its free gunner's seat stays shut to Ann.
+    put(ann, {41.5, 0, 20});
+    run(0.2);
+    press_use(ann);
+    CHECK(server.state_of(ann.entity_id())->vehicle < 0);
+    const auto bobs = driven_by(bob);
+    CHECK(bobs && std::find(bobs->gunners.begin(), bobs->gunners.end(), ann.entity_id()) == bobs->gunners.end());
+    // Out again: empty, and Ann's to take, the Empire's again.
+    put(ann, {-60, 0, 60});
+    press_use(bob);
+    CHECK(server.state_of(bob.entity_id())->vehicle < 0 && !driven_by(bob));
     put(bob, {-60, 0, 60});
     put(ann, {41.5, 0, 20});
     run(0.2);
     press_use(ann);
     CHECK(server.state_of(ann.entity_id())->vehicle >= 0);
-    CHECK(!server.vehicles().empty() && server.vehicles()[0].driver == ann.entity_id() && server.vehicles()[0].team == 1);
+    CHECK(driven_by(ann) && driven_by(ann)->team == 1);
     // Riding out past the area (bug report 29): still the Empire's fighter;
     // killed there, back at the post it holds, not a cloning bay.
     put(ann, {200, 0, 20});
@@ -368,8 +407,17 @@ void test_city_vehicles() {
     run(0.5);
     CHECK(!server.alive(ann.entity_id()) && near(server.city_battle()->state().tickets[1], 149));
     run(ServerConfig{}.respawn_delay + 0.5);
+    // The spawn screen again (bug report 48): a post her side doesn't hold
+    // is no spawn; the one it holds, with her loadout picked, is.
+    CHECK(!server.alive(ann.entity_id()) && ann.self().life == Life::waiting);
+    ann.request_spawn(0, 1);
+    run(1.0);
+    CHECK(!server.alive(ann.entity_id()));
+    ann.request_spawn(0, 0);
+    run(0.5);
     const MoveState* back = server.state_of(ann.entity_id());
     CHECK(back && server.alive(ann.entity_id()) && std::hypot(back->position.x - 40, back->position.z) < 10);
+    CHECK(near(server.city_battle()->state().tickets[1], 149));  // (the death's, no more)
     // Over: Ann's set down, the vehicle's gone.
     server.end_city_battle();
     run(0.5);
@@ -423,6 +471,10 @@ void test_side_out() {
     bob.service(net::ServiceRequest::battle_side, "", 0, 0);  // the Rebellion
     run(0.5);
     CHECK(ann.player_status().pvp_side == 1 && bob.player_status().pvp_side == 0);
+    ann.request_spawn(0, int(setup.posts.size()));  // (the spawn screen: bug report 48)
+    bob.request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    CHECK(server.alive(ann.entity_id()) && server.alive(bob.entity_id()));
     // Bob dies: the Rebellion's last reinforcement; out.
     server.npc_melee(ann.entity_id(), bob.entity_id(), 1e6, DamageType::ballistic);
     run(0.5);
@@ -435,6 +487,164 @@ void test_side_out() {
     CHECK(bob.player_status().pvp_side == 0 && bob.player_status().pick_in < 0);
     const auto& fighters = server.city_battle()->state().fighters;
     CHECK(fighters[0] == 0 && fighters[1] == 1 && fighters[2] == 0 && fighters[3] == 0);
+    server.end_city_battle();
+}
+
+// Bug report 48: an out side's bots leave the field (they came back at the
+// area's edge, killable, again and again, with no reinforcements left), and
+// no side spawns past the reinforcements it has left. The battle ends, and
+// its players' snapshots say so, the moment one side is left.
+void test_out_side_bots() {
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    GameServer server{server_link, world, config, &store};
+    server.bot_ticket = 77;
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    for (const char* name : {"Ann", "Bob", "Cy", "Dee"}) {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        clients.push_back(std::make_unique<GameClient>(*links.back(), world, ClientConfig{.server = server_at, .name = name}));
+    }
+    GameClient& ann = *clients[0];
+    GameClient& bob = *clients[1];
+    GameClient& cy = *clients[2];
+    GameClient& dee = *clients[3];
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        s.velocity = {};
+        server.set_state(who.entity_id(), s);
+    };
+    const auto sees = [](const GameClient& viewer, uint32_t entity) {
+        const auto remotes = viewer.remotes();
+        return std::any_of(remotes.begin(), remotes.end(), [&](const auto& r) { return r.id == entity && r.alive(); });
+    };
+    const auto kill = [&](GameClient& who) {
+        server.npc_melee(ann.entity_id(), who.entity_id(), 1e6, DamageType::ballistic);
+        run(0.5);
+    };
+    const double respawn = ServerConfig{}.respawn_delay;
+    run(1.0);
+    // One reinforcement a side, and the Rebellion (holding no post) bleeding.
+    CityBattleSetup setup = small_setup();
+    setup.tickets = 1;
+    setup.bleed = 0.5;
+    setup.area_radius = 120;
+    setup.abandon_after = 1e9;
+    setup.posts = {post_at(40, 0), post_at(-40, 0), post_at(0, 40), post_at(0, -40)};
+    // Players waiting on the spawn screen (bug report 48) deployed at their
+    // sides' staging points, then put back where the test wants them.
+    const std::map<const GameClient*, Vec3> home{
+        {&ann, {60, 0, 60}}, {&bob, {-60, 0, 60}}, {&cy, {60, 0, -60}}, {&dee, {-60, 0, -60}}};
+    const auto deploy = [&](std::initializer_list<GameClient*> who) {
+        for (GameClient* c : who) c->request_spawn(0, int(setup.posts.size()));
+        run(0.5);
+        for (GameClient* c : who) {
+            CHECK(server.alive(c->entity_id()));
+            put(*c, home.at(c));
+        }
+        run(0.5);
+    };
+    server.start_city_battle(setup);
+    // A Rebel bot, as a hub drafts one (Hub::start_city_bots).
+    server.add_city_bot("RB-7", 0);
+    links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+    clients.push_back(std::make_unique<GameClient>(*links.back(), world,
+                                                   ClientConfig{.server = server_at, .name = "RB-7", .ticket = 77}));
+    GameClient& bot = *clients.back();
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    put(cy, {60, 0, -60});
+    put(dee, {-60, 0, -60});
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 1, 0);  // the Empire
+    bob.service(net::ServiceRequest::battle_side, "", 0, 0);  // the Rebellion
+    cy.service(net::ServiceRequest::battle_side, "", 2, 0);   // the Republic
+    dee.service(net::ServiceRequest::battle_side, "", 3, 0);  // the Separatists
+    run(0.5);
+    deploy({&ann, &cy, &dee});
+    CHECK(bot.status() == GameClient::Status::connected && server.alive(bot.entity_id()));
+    // Bob can't deploy: the bot's in the field, the Rebellion's one
+    // reinforcement.
+    bob.request_spawn(0, int(setup.posts.size()));
+    run(1.0);
+    CHECK(!server.alive(bob.entity_id()) && bob.self().life == Life::waiting);
+    put(bot, {-50, 0, 50});
+    run(1.0);
+    CHECK(server.city_battle()->state().fighters[0] == 2);  // (the bot, and Bob on the spawn screen)
+    CHECK(sees(ann, bot.entity_id()));
+    // The others take a post each; the Rebellion, none, bleeds out, its bot
+    // alive. It leaves the field at once: not moved to the edge, unseen, and
+    // never back while the battle runs.
+    put(ann, {40, 0, 0});
+    put(cy, {0, 0, 40});
+    put(dee, {0, 0, -40});
+    for (int i = 0; i < 300 && server.city_battle()->fighting(0); ++i) run(0.1);
+    CHECK(!server.city_battle()->fighting(0));
+    CHECK(!server.alive(bot.entity_id()) && !sees(ann, bot.entity_id()));
+    run(respawn * 3 + 2);
+    CHECK(!server.alive(bot.entity_id()) && !sees(ann, bot.entity_id()) && !sees(cy, bot.entity_id()));
+    CHECK(server.city_battle()->state().fighters[0] == 0);
+    // Bob, who was waiting to deploy, is set down outside it (bug report 43).
+    CHECK(server.alive(bob.entity_id()) && !setup.in_area(server.state_of(bob.entity_id())->position));
+    // 48.3: the Republic out, then the Separatists: the Empire's left, and
+    // the battle's over that tick, its players told so in their snapshots.
+    kill(cy);
+    CHECK(server.city_battle()->state().phase == CityPhase::live);
+    server.npc_melee(ann.entity_id(), dee.entity_id(), 1e6, DamageType::ballistic);
+    server.update(now);
+    CHECK(server.city_battle()->state().phase == CityPhase::ended && server.city_battle()->state().winner == 1);
+    run(0.2);
+    CHECK(ann.city_battle() && ann.city_battle()->phase == CityPhase::ended && ann.city_battle()->winner == 1);
+    CHECK(dee.city_battle() && dee.city_battle()->phase == CityPhase::ended && dee.city_battle()->tickets[2] <= 0);
+    server.end_city_battle();
+    run(respawn + 1);
+    CHECK(server.alive(bot.entity_id()));  // (the battle over, nothing holds it)
+
+    // No spawn past what a side has left: two reinforcements, the bot and
+    // Bob in the field. The bot falls (one left, Bob still up): it stays
+    // down. Bob falls: out, and the bot never comes back.
+    setup.tickets = 2;
+    setup.bleed = 0;
+    server.start_city_battle(setup);
+    server.add_city_bot("RB-7", 0);
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    put(cy, {60, 0, -60});
+    put(dee, {-60, 0, -60});
+    put(bot, {-50, 0, 50});
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 1, 0);
+    bob.service(net::ServiceRequest::battle_side, "", 0, 0);
+    cy.service(net::ServiceRequest::battle_side, "", 2, 0);
+    dee.service(net::ServiceRequest::battle_side, "", 3, 0);
+    run(0.5);
+    deploy({&ann, &bob, &cy, &dee});
+    put(bot, {-50, 0, 50});
+    run(0.5);
+    CHECK(server.city_battle()->state().fighters[0] == 2);
+    kill(bot);
+    CHECK(near(server.city_battle()->state().tickets[0], 1));
+    run(respawn + 2);
+    CHECK(!server.alive(bot.entity_id()) && near(server.city_battle()->state().tickets[0], 1));
+    kill(bob);
+    CHECK(!server.city_battle()->fighting(0));
+    run(respawn * 3 + 2);
+    CHECK(!server.alive(bot.entity_id()) && !sees(ann, bot.entity_id()));
     server.end_city_battle();
 }
 
@@ -512,18 +722,27 @@ void test_spectators() {
     const auto told = [](const GameClient& who, std::string_view start) {
         return who.player_status().notice.find(start) != std::string::npos;
     };
-    // (One reinforcement a side: one death and it's out.)
-    const auto knock_out = [&](GameClient& who) {
-        server.npc_melee(ann.entity_id(), who.entity_id(), 1e6, DamageType::ballistic);
-        run(0.5);
-    };
     run(1.0);
+    // Two reinforcements a side (no side fields more than it has left: bug
+    // report 48, so the Separatists' two can both be up), and a slow bleed.
     CityBattleSetup setup = small_setup();
-    setup.tickets = 1;
-    setup.bleed = 0;
+    setup.tickets = 2;
+    setup.bleed = 1.0 / 60;
     setup.area_radius = 120;
     setup.abandon_after = 1e9;
-    setup.posts = {post_at(40, 0), post_at(-40, 0)};
+    setup.posts = {post_at(40, 0), post_at(-40, 0), post_at(0, 40), post_at(0, -40)};
+    // Killed till its side's out, deployed again in between.
+    const auto knock_out = [&](GameClient& who, int side) {
+        for (int i = 0; i < 4 && server.city_battle()->fighting(side); ++i) {
+            if (!server.alive(who.entity_id())) {
+                run(ServerConfig{}.respawn_delay + 0.5);
+                who.request_spawn(0, int(setup.posts.size()));
+                run(0.5);
+            }
+            server.npc_melee(ann.entity_id(), who.entity_id(), 1e6, DamageType::ballistic);
+            run(0.5);
+        }
+    };
     server.start_city_battle(setup);
     put(ann, {60, 0, 60});
     put(bob, {-60, 0, 60});
@@ -537,14 +756,30 @@ void test_spectators() {
     dee.service(net::ServiceRequest::battle_side, "", 3, 0);
     eve.service(net::ServiceRequest::battle_side, "", 3, 0);
     run(0.5);
+    for (auto& c : clients) c->request_spawn(0, int(setup.posts.size()));  // (the spawn screen: bug report 48)
+    run(0.5);
+    for (auto& c : clients) CHECK(server.alive(c->entity_id()));
+    put(ann, {60, 0, 60});
+    put(bob, {-60, 0, 60});
+    put(cy, {60, 0, -60});
+    put(dee, {-60, 0, -60});
+    put(eve, {-50, 0, -60});
+    run(0.5);
     CHECK(ann.player_status().pvp_side == 0 && eve.player_status().pvp_side == 3);
     CHECK(sees(ann, eve.entity_id()) && server.may_hurt(ann.entity_id(), eve.entity_id()));
-    run(125.0);  // (long enough to earn a share)
+    // The Rebellion, the Empire and the Republic take a post each (not the
+    // first); the Separatists, none, bleed.
+    put(ann, {-40, 0, 0});
+    put(bob, {0, 0, 40});
+    put(cy, {0, 0, -40});
+    run(setup.posts[1].capture_time + 1);
+    CHECK(server.city_battle()->state().posts[1].owner == 0 && server.city_battle()->state().posts[2].owner == 1 &&
+          server.city_battle()->state().posts[3].owner == 2);
 
-    // The Separatists out: Dee dies; Eve, alive in the area, is
-    // moved out of it and told why.
-    knock_out(dee);
-    CHECK(!server.city_battle()->fighting(3));
+    // The Separatists bled out (long enough in to earn a share): Dee and
+    // Eve, alive in the area, are moved out of it and told why.
+    for (int i = 0; i < 2000 && server.city_battle()->fighting(3); ++i) run(0.1);
+    CHECK(!server.city_battle()->fighting(3) && now > 120);
     const MoveState* eve_at = server.state_of(eve.entity_id());
     CHECK(eve_at && std::hypot(eve_at->position.x, eve_at->position.z) > setup.area_radius);
     CHECK(told(eve, "Out of the battle for Testville") && told(eve, "moved outside"));
@@ -577,8 +812,8 @@ void test_spectators() {
     CHECK(!server.spectating(eve.entity_id()) && told(eve, "No longer spectating"));
 
     // The Republic out (3rd), then the Empire (2nd): the Rebellion wins.
-    knock_out(cy);
-    knock_out(bob);
+    knock_out(cy, 2);
+    knock_out(bob, 1);
     CHECK(server.city_battle()->state().phase == CityPhase::ended && server.city_battle()->state().winner == 0);
     run(1.0);
     const auto rep = [](const GameClient& c, const char* side) {
@@ -840,6 +1075,10 @@ void test_server() {
     CHECK(bob.player_status().pvp_side == 3 && bob.player_status().pick_in < 0);
     run(10.0);
     CHECK(cy.player_status().pvp_side == 2 && cy.player_status().pvp_kind == uint8_t(PvpFlagKind::battle));
+    // On the spawn screen till they deploy (bug report 48): their staging points.
+    for (GameClient* c : {&ann, &bob, &cy}) c->request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    CHECK(server.alive(ann.entity_id()) && server.alive(bob.entity_id()) && server.alive(cy.entity_id()));
     CHECK(server.may_hurt(cy.entity_id(), bob.entity_id()) && !server.may_hurt(cy.entity_id(), dee.entity_id()));
     CHECK(ann.city_battle()->fighters[2] == 1 && ann.city_battle()->fighters[1] == 1 &&
           ann.city_battle()->fighters[3] == 1);
@@ -852,6 +1091,8 @@ void test_server() {
     CHECK(near(server.city_battle()->state().tickets[3], 149));
     CHECK(bob.player_status().credits == credits);
     run(config.respawn_delay + 0.5);
+    bob.request_spawn(0, int(setup.posts.size()));
+    run(0.5);
     const MoveState* back = server.state_of(bob.entity_id());
     CHECK(back && std::hypot(back->position.x - setup.staging[3].x, back->position.z - setup.staging[3].z) < 5);
     // Over: the battle's flags run out 5 minutes later; Ann's quartermaster flag comes back.
@@ -1017,14 +1258,13 @@ void test_city_ship_server() {
     // The client lifted the same four (each space map found once).
     CHECK(ann.city_ships().size() == 4 && finds == 2);
     CHECK(ann.hangar_plan() != nullptr && ann.hangar_plan()->pads.size() >= 4);
-    // Ann fights for the Empire; dies; asks for its hangar.
+    // Ann fights for the Empire; on the spawn screen (bug report 48), asks
+    // for its hangar.
     ann.service(net::ServiceRequest::battle_side, "", 1, 0);
     run(0.5);
-    CHECK(ann.player_status().pvp_side == 1);
-    server.npc_melee(ann.entity_id(), ann.entity_id(), 1e6, DamageType::ballistic);
-    run(0.5);
+    CHECK(ann.player_status().pvp_side == 1 && !server.alive(ann.entity_id()));
     ann.request_spawn(0, city_hangar_spawn);
-    run(config.respawn_delay + 0.5);
+    run(0.5);
     const MoveState* back = server.state_of(ann.entity_id());
     CHECK(back && empire.contains(back->position));
     const double floor_y = back ? back->position.y : 0;
@@ -1061,20 +1301,26 @@ void test_city_ship_server() {
     bo.service(net::ServiceRequest::battle_side, "", 0, 0);
     run(0.5);
     CHECK(bo.player_status().pvp_side == 0);
+    bo.request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    CHECK(server.alive(bo.entity_id()));
     {
         MoveState beside = *server.state_of(ann.entity_id());
         beside.position.x += 1.5;
         server.set_state(bo.entity_id(), beside);
     }
-    const double ann_health = server.health_of(ann.entity_id());
-    const double bo_health = server.health_of(bo.entity_id());
-    run(8.0);
-    std::printf("  in the Empire's hangar: Ann %.0f of %.0f, Bo %.0f of %.0f\n", server.health_of(ann.entity_id()),
-                ann_health, server.health_of(bo.entity_id()), bo_health);
-    CHECK(server.health_of(ann.entity_id()) >= ann_health);
-    CHECK(server.health_of(bo.entity_id()) < bo_health);
+    // (Health and shield: deployed from the spawn screen, Bo has his full.)
+    const auto vitals = [&](uint32_t id) { return server.health_of(id) + server.shield_of(id); };
+    const double ann_health = vitals(ann.entity_id());
+    const double bo_health = vitals(bo.entity_id());
+    // (Their scatter: one gun sees him, 70 m off; up to two minutes for a hit.)
+    for (int i = 0; i < 240 && vitals(bo.entity_id()) >= bo_health; ++i) run(0.5);
+    std::printf("  in the Empire's hangar: Ann %.0f of %.0f, Bo %.0f of %.0f\n", vitals(ann.entity_id()),
+                ann_health, vitals(bo.entity_id()), bo_health);
+    CHECK(vitals(ann.entity_id()) >= ann_health);
+    CHECK(vitals(bo.entity_id()) < bo_health);
     // Ann's own side's systems: unharmed by her.
-    const float empire_tickets = server.city_battle()->state().tickets[1];  // (149: she died once)
+    const float empire_tickets = server.city_battle()->state().tickets[1];
     for (const SpaceSystem& sys : fleet->field().space_systems) {
         if (sys.owner_team == 1) server.city_part_hit(size_t(sys.destructible), 1e9, ann.entity_id());
     }
@@ -1808,6 +2054,7 @@ int main() {
     test_side_out();
     test_placements();
     test_spectators();
+    test_out_side_bots();
     test_world_stock_ships();
     test_city_ships();
     test_city_ship_server();

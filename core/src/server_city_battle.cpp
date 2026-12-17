@@ -117,6 +117,10 @@ int GameServer::city_out_side(const Client& client) const {
     return side >= 0 && side < city_battle_sides && !city_battle_->fighting(side) ? side : -1;
 }
 
+bool GameServer::city_benched(const Client& client) const {
+    return city_battle_ && !is_player(client) && city_bots_.contains(client.name) && city_out_side(client) >= 0;
+}
+
 bool GameServer::city_kept_apart(const Client& a, const Client& b) const {
     if (!city_battle_) return false;
     if (a.spectating || b.spectating) return true;
@@ -526,8 +530,29 @@ void GameServer::join_city_battle(Client& client, int side) {
     if (is_player(client) && !again) {
         notify(client.entity, std::format("You fight for {} in the battle for {}.", pvp_side_name(side),
                                           city_battle_->setup().town_name));
+        // Into the battle as into a queued one (bug report 48): the spawn
+        // screen, a post and a loadout picked there (live; joined while it
+        // forms, when it goes live).
+        if (city_battle_->state().phase == CityPhase::live && client.life == Life::alive) return_to_waiting(client);
     }
     (void)change;
+}
+
+bool GameServer::city_spawn_screen(const Client& client) const {
+    return city_battle_ && is_player(client) && client.battle_side >= 0 && city_battle_->fighting(client.battle_side) &&
+           city_battle_->state().phase == CityPhase::live;
+}
+
+bool GameServer::spawn_city_fighter(Client& client) {
+    if (!client.wants_spawn || !city_spawn_screen(client)) return false;
+    const CityBattleState& st = city_battle_->state();
+    const size_t post = client.wants_spawn->post;
+    const bool can = post == st.posts.size() || post == city_hangar_spawn ||
+                     (post < st.posts.size() && city_battle_->can_spawn(client.battle_side, post));
+    if (!can) return false;  // (a post lost meanwhile: they pick again)
+    if (client.wants_spawn->loadout < client.custom_loadouts.size()) client.loadout = client.wants_spawn->loadout;
+    respawn(client);
+    return true;
 }
 
 void GameServer::leave_city_battle(Client& client) {
@@ -563,6 +588,23 @@ std::optional<Vec3> GameServer::city_battle_respawn(Client& client, Vec3 fell_at
                 if (hangar.spawn_points.empty()) return hangar.position;
                 const Vec3 p = hangar.spawn_points[(client.entity + client.spawn_count) % hangar.spawn_points.size()];
                 return hangar.spawn_heights ? p : Vec3{p.x, hangar.position.y, p.z};
+            }
+        }
+        // A player's pick on the spawn screen (bug report 48, as a queued
+        // battle's): a post their side holds, else (the index past the
+        // posts) their side's staging point.
+        if (is_player(client) && client.wants_spawn && client.wants_spawn->post != city_hangar_spawn) {
+            const CityBattleState& st = city_battle_->state();
+            const size_t post = client.wants_spawn->post;
+            if (post < st.posts.size() && city_battle_->can_spawn(client.battle_side, post)) {
+                return city_battle_->respawn_point(client.battle_side, st.posts[post].position, client.entity);
+            }
+            if (post == st.posts.size()) {
+                Vec3 at = st.staging[size_t(client.battle_side)];
+                const double angle = double((client.entity + client.spawn_count) % 16) * (std::numbers::pi / 8);
+                at.x += std::cos(angle) * 4.0;
+                at.z += std::sin(angle) * 4.0;
+                return at;
             }
         }
         // A bot pilot asks for the post nearest its pad (Part 5; a request's
@@ -602,8 +644,11 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
         switch (e.kind) {
         case CityBattleEvent::went_live:
             say(std::format("city battle: {} live", s.town_name));
-            for (const Client& c : clients_) {
-                if (is_player(c)) notify(c.entity, std::format("The battle for {} has begun!", s.town_name));
+            for (Client& c : clients_) {
+                if (!is_player(c)) continue;
+                notify(c.entity, std::format("The battle for {} has begun!", s.town_name));
+                // Its fighters deploy from the spawn screen (bug report 48).
+                if (c.battle_side >= 0 && c.life == Life::alive) return_to_waiting(c);
             }
             break;
         case CityBattleEvent::captured:
@@ -628,6 +673,17 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                 if (c.battle_side != e.side) continue;
                 c.battle_side = -1;
                 c.city_out = e.side;
+                if (!is_player(c) && city_bots_.contains(c.name)) {
+                    // Its bots leave the field (bug report 48: they came back
+                    // at the area's edge, again and again, with no
+                    // reinforcements spent), unseen and never back while it
+                    // runs (city_benched); they go with the rest after.
+                    if (c.state.vehicle >= 0) leave_vehicle(c);
+                    c.life = Life::dead;
+                    c.health = 0;
+                    c.state.velocity = {};
+                    continue;
+                }
                 bool moved = false;
                 if (c.life == Life::alive && s.in_area(c.state.position)) {
                     if (const auto edge = city_battle_respawn(c, c.state.position)) {
@@ -791,7 +847,7 @@ void GameServer::update_city_battle(double dt) {
         join_city_battle(c, side);
         ++fighters[size_t(side)];
         if (is_player(c)) ++players[size_t(side)];
-        units.push_back({side, c.state.position});
+        if (c.life == Life::alive) units.push_back({side, c.state.position});  // (a player: on the spawn screen now)
     }
     city_battle_->set_fighters(fighters);
     if (city_fleet_ && live) city_fleet_->mend(dt);  // (shields growing back)

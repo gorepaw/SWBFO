@@ -566,7 +566,82 @@ func set_scope_visible(vis: bool, weapon_name: String, range_m := -1.0) -> void:
 
 
 func is_choosing_spawn(client: Object) -> bool:
-	return client != null and client.is_spawned() and not _battlefield.is_empty() and client.get_presented()["life"] == "waiting"
+	if client == null or not client.is_spawned() or client.get_presented()["life"] != "waiting":
+		return false
+	return not _battlefield.is_empty() or not city_spawn(client).is_empty()
+
+
+# A city battle's spawn screen (bug report 48), queued battles' own: a
+# fighter of a side still in a live battle, waiting to deploy (just joined
+# it, or dead), picks a post their side holds (not contested), their side's
+# staging point (after the posts) or, with their side's capital ship up, its
+# hangar (last), and one of their character's loadouts. city_spawn: {battle
+# (the client's get_city_battle), side, ship (their side's, {} for none)},
+# {} when there's no such choice; worked out once a frame.
+const CITY_HANGAR := 254  # request_spawn's post for a side's hangar (city_ships.h)
+var _city := {}
+var _city_frame := -1
+
+
+func city_spawn(client: Object) -> Dictionary:
+	var frame := Engine.get_process_frames()
+	if frame == _city_frame:
+		return _city
+	_city_frame = frame
+	_city = {}
+	if client == null or not _battlefield.is_empty() or not client.has_method("get_city_battle") \
+			or not client.is_spawned() or not client.get_match().is_empty():
+		return _city
+	var battle: Dictionary = client.get_city_battle()
+	var side := int(client.get_player_status().get("pvp_side", -1))
+	var tickets: Array = battle.get("tickets", [])
+	if battle.is_empty() or str(battle.get("phase", "")) != "live" or side < 0 or side >= tickets.size() \
+			or float(tickets[side]) <= 0.0:
+		return _city
+	var ship := {}
+	for s: Dictionary in battle.get("ships", []):
+		if int(s.get("side", -1)) == side and not bool(s.get("lost", false)):
+			ship = s
+	_city = {"battle": battle, "side": side, "ship": ship}
+	return _city
+
+
+# The city spawn screen's choices, in its order: {name, position, post
+# (request_spawn's), held (one to spawn at), owner, aboard}.
+func _city_choices(city: Dictionary) -> Array:
+	var out: Array = []
+	var battle: Dictionary = city["battle"]
+	var side: int = city["side"]
+	for p: Dictionary in battle.get("posts", []):
+		out.append({"name": str(p["name"]), "position": p["position"], "post": out.size(), "owner": int(p["owner"]),
+				"held": int(p["owner"]) == side and not bool(p.get("contested", false))})
+	var staging: Array = battle.get("staging", [])
+	out.append({"name": "Staging point", "position": staging[side] if side < staging.size() else Vector3.ZERO,
+			"post": out.size(), "owner": side, "held": true})
+	var ship: Dictionary = city["ship"]
+	if not ship.is_empty():
+		out.append({"name": "%s hangar" % CityBattleHud.SHIPS[side], "position": ship["hangar"], "post": CITY_HANGAR,
+				"owner": side, "held": true, "aboard": true})
+	return out
+
+
+# What request_spawn is sent for the spawn screen's choice `index`: a
+# queued battle's, the same; a city battle's hangar, CITY_HANGAR.
+func spawn_request_post(client: Object, index: int) -> int:
+	var city := city_spawn(client)
+	if city.is_empty():
+		return index
+	var choices := _city_choices(city)
+	return int(choices[index]["post"]) if index >= 0 and index < choices.size() else -1
+
+
+# How many loadouts the spawn screen offers: the character's, else a queued
+# battle's side's (a city battle with none: the gear worn, one).
+func spawn_loadout_count(client: Object) -> int:
+	var custom: Array = client.get_custom_loadouts()
+	if not custom.is_empty() or _battlefield.is_empty():
+		return maxi(1, custom.size())
+	return (_battlefield["teams"][int(client.get_presented()["team"])]["loadouts"] as Array).size()
 
 
 func mobile_spawns(client: Object, team: int) -> Array[Dictionary]:
@@ -587,6 +662,13 @@ func mobile_spawns(client: Object, team: int) -> Array[Dictionary]:
 
 func owned_posts(game: Dictionary, team: int, client: Object = null) -> Array[int]:
 	var owned: Array[int] = []
+	var city := city_spawn(client) if client != null else {}
+	if not city.is_empty():  # (a city battle's choices it may spawn at: bug report 48)
+		var choices := _city_choices(city)
+		for i in choices.size():
+			if bool(choices[i]["held"]):
+				owned.append(i)
+		return owned
 	var posts: Array = game.get("posts", [])
 	for i in posts.size():
 		if int(posts[i]["owner"]) == team:
@@ -607,6 +689,10 @@ func cycle_post(client: Object, step: int) -> void:
 
 
 func spawn_post_position(client: Object, post_index: int) -> Vector3:
+	var city := city_spawn(client) if client != null else {}
+	if not city.is_empty():
+		var choices := _city_choices(city)
+		return choices[post_index]["position"] if post_index >= 0 and post_index < choices.size() else Vector3.ZERO
 	var posts: Array = _battlefield.get("posts", [])
 	if post_index >= 0 and post_index < posts.size():
 		return posts[post_index]["position"]
@@ -958,13 +1044,20 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 	var own: Dictionary = client.get_presented() if client.is_spawned() else {}
 	var team := int(own.get("team", -1))
 	var choosing: bool = is_choosing_spawn(client) and not game.is_empty() and game["phase"] != "ended"
+	var city := city_spawn(client) if is_choosing_spawn(client) else {}
+	choosing = choosing or not city.is_empty()
+	if choosing and not _was_choosing and not city.is_empty():
+		spawn_loadout = int(own.get("loadout", 0))  # (a city battle's: the loadout worn, to begin with)
+		spawn_requested_flag = false
 	_spawn_screen.visible = choosing and not pause_visible
 	if choosing and not _was_choosing and bot_mode == "":
 		capture_mouse_cb.call(false)
 	elif not choosing and _was_choosing and bot_mode == "" and not pause_visible:
 		capture_mouse_cb.call(true)
 	_was_choosing = choosing
-	if _spawn_screen.visible:
+	if _spawn_screen.visible and not city.is_empty():
+		_fill_city_spawn_screen(client, city)
+	elif _spawn_screen.visible:
 		var custom_lo: Array = client.get_custom_loadouts()
 		var raw_loadouts: Array = custom_lo if not custom_lo.is_empty() else _battlefield["teams"][team]["loadouts"]
 		var loadouts: Array = []
@@ -1041,6 +1134,43 @@ func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, b
 		_score_screen.next_in = float(game.get("time_left", 0.0))
 		_score_screen.leave_hint = return_hint
 		_score_screen.queue_redraw()
+
+
+# A city battle's spawn screen (bug report 48): queued battles' own, with
+# the battle's posts (those your side holds yours to pick), your side's
+# staging point and its ship's hangar, and your character's loadouts.
+func _fill_city_spawn_screen(client: Object, city: Dictionary) -> void:
+	var side: int = city["side"]
+	var loadouts: Array = []
+	for entry: Dictionary in client.get_custom_loadouts():
+		var weapons: Array = []
+		for weapon: String in entry["weapons"] + ([entry["secondary"]] if entry["secondary"] != "" else []):
+			weapons.append(_display_name(weapon))
+		loadouts.append({"name": str(entry["name"]), "weapons": weapons, "max_health": entry["max_health"],
+				"look": _loadout_look(loadouts.size(), str(entry["name"]))})
+	var posts: Array = []
+	var battle: Dictionary = city["battle"]
+	var center: Vector3 = battle.get("center", Vector3.ZERO)
+	var staging: Array = battle.get("staging", [])
+	for choice: Dictionary in _city_choices(city):
+		var at: Vector3 = choice["position"]
+		if bool(choice.get("aboard", false)) and side < staging.size():
+			# The hangar, high off over its side's staging point: drawn just past it.
+			at = center + ((staging[side] as Vector3) - center) * 1.2
+		posts.append({"name": choice["name"], "position": Vector2(at.x, at.z),
+				"color": _post_color(int(choice["owner"]), side), "ours": bool(choice["held"]),
+				"aboard": bool(choice.get("aboard", false))})
+	_spawn_screen.title = str(battle.get("town", ""))
+	_spawn_screen.side = {"name": CityBattleHud.side_name(side),
+			"icon": ["all_icon", "imp_icon", "rep_icon", "cis_icon"][side], "color": FRIEND_COLOR}
+	_spawn_screen.loadouts = loadouts
+	_spawn_screen.loadout = spawn_loadout
+	_spawn_screen.posts = posts
+	_spawn_screen.post = spawn_post
+	_spawn_screen.minimap = {}  # (no battle map: the posts on the panel)
+	_spawn_screen.waiting = spawn_requested_flag
+	_spawn_screen.notice = ""
+	_spawn_screen.queue_redraw()
 
 
 # Battlefront's capture display (bug report 42: ui/capture_display.gd, its
@@ -1479,6 +1609,8 @@ func _update_match_hud(client: Object, delta: float, hub_ui: Node, generation: i
 		var own_state: Dictionary = client.get_presented() if client.is_spawned() else {}
 		if client.get_status() in ["transferring", "connecting"] and generation > 0:
 			_center.text = "Traveling..."
+		elif _spawn_screen != null and _spawn_screen.visible:
+			pass  # (a city battle's spawn screen, bug report 48: it says it all)
 		elif not own_state.is_empty() and not own_state["alive"]:
 			_center.text = "Eliminated. Respawning..."
 		elif hub_ui != null and hub_ui.notice_time() > 0 and hub_ui.notice_text() != "" and not hub_ui.has_ui():

@@ -2053,6 +2053,14 @@ private:
     int city_out_side(const Client& client) const;
     void set_city_spectating(Client& client, bool on);
     bool city_kept_apart(const Client& a, const Client& b) const;
+    // Bug report 48: a city battle's bot whose side is out, off the field
+    // while the battle runs (dead, unseen, never back: no reinforcements).
+    bool city_benched(const Client& client) const;
+    // Bug report 48: whether a city battle's player goes to the spawn screen
+    // (a fighter of a side still in it, the battle live), and their spawn
+    // from it once they've picked (false: not yet: no pick, or a post lost).
+    bool city_spawn_screen(const Client& client) const;
+    bool spawn_city_fighter(Client& client);
     // Where a fighter of the battle respawns (nullopt: not a fighter).
     std::optional<Vec3> city_battle_respawn(Client& client, Vec3 fell_at);
     double vehicle_damage_factor(uint32_t driver) const;

@@ -2256,8 +2256,20 @@ void GameServer::step() {
         run_match();
     } else {
         for (Client& client : clients_) {
-            if (client.life == Life::dead && tick_ >= client.respawn_tick && !hold_for_reinforcements(client)) {
+            if (client.life == Life::dead && tick_ >= client.respawn_tick && city_spawn_screen(client)) {
+                return_to_waiting(client);  // a city battle's: the spawn screen (bug report 48)
+            } else if (client.life == Life::dead && tick_ >= client.respawn_tick && !hold_for_reinforcements(client)) {
                 respawn(client);
+            } else if (client.life == Life::waiting) {
+                // On a city battle's spawn screen: there once they've picked,
+                // with a reinforcement for them; the battle over, or their
+                // side out, back as anyone else (outside its area).
+                if (!city_spawn_screen(client)) {
+                    client.wants_spawn.reset();
+                    respawn(client);
+                } else if (!hold_for_reinforcements(client)) {
+                    spawn_city_fighter(client);
+                }
             }
         }
     }
@@ -2908,6 +2920,10 @@ bool GameServer::reinforcements_fielded(const Client& client) const {
 }
 
 bool GameServer::hold_for_reinforcements(Client& client) {
+    if (city_benched(client)) {  // (an out side's bot: never back, bug report 48)
+        client.held_for_reinforcements = true;
+        return true;
+    }
     if (!reinforcements_fielded(client)) {
         client.held_for_reinforcements = false;
         return false;

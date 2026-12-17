@@ -778,8 +778,11 @@ func _fire_point_position(point: Array) -> Vector3:
 # (as the server reckons it: 2.5 m from its body, ASSUMPTION a little less
 # to be sure): {vehicle: its state, seat: 0 the driver's, 1.. a gunner's},
 # or {}. A gunner's seat only beside one's own side; in the world, only
-# one's own (`me`).
-func enterable(vehicles: Array, position: Vector3, team := -1, me := 0, is_space := false) -> Dictionary:
+# one's own (`me`). With `city` (the open world: no match), one no one owns
+# is a city battle's: a fighter's alone (`city_side`, their side; -1 none, or
+# spectating), its sides those (bug report 47: as the server reckons it).
+func enterable(vehicles: Array, position: Vector3, team := -1, me := 0, is_space := false, city := false,
+		city_side := -1) -> Dictionary:
 	var best := {}
 	var best_d := 2.2
 	var chest := position + Vector3.UP
@@ -790,12 +793,17 @@ func enterable(vehicles: Array, position: Vector3, team := -1, me := 0, is_space
 			continue
 		if int(v.get("owner", 0)) != 0 and int(v["owner"]) != me:
 			continue  # in the world, someone else's
+		var own_team := team
+		if city and int(v.get("owner", 0)) == 0:
+			if city_side < 0 or str(class_of(int(v.get("vehicle", -1))).get("kind", "")) == "turret":
+				continue  # (a capital ship's guns: automated, no one's seat)
+			own_team = city_side
 		var seat := -1
 		var gunners: Array = v.get("gunners", [])
 		var aboard := int(v["driver"]) != 0 or gunners.any(func(g: int) -> bool: return g != 0)
-		if int(v["driver"]) == 0 and not (aboard and int(v["team"]) != team):
+		if int(v["driver"]) == 0 and not (aboard and int(v["team"]) != own_team):
 			seat = 0
-		elif int(v["team"]) == team and gunners.has(0):
+		elif int(v["team"]) == own_team and gunners.has(0):
 			seat = gunners.find(0) + 1
 		if seat < 0:
 			continue

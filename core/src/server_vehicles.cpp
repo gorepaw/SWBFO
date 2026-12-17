@@ -636,9 +636,11 @@ void GameServer::use_vehicle(Client& client) {
         // is a player's of its side to fly too).
         const bool others = v.owner != 0 && v.owner != client.entity && bot_in(v.owner) == nullptr;
         if (v.dead_for >= 0 || (others && (!conquest_ || !allied(v.team, client.team)))) continue;
-        // A city battle's: its side's fighters' alone (Part 4).
+        // A city battle's (Part 4): its fighters' alone. Empty, any side's,
+        // as in Battlefront (bug report 47: it was its side's alone, though
+        // the client offered it); aboard, its seats are its side's.
         const bool city = v.city_spawn >= 0;
-        if (city && client.battle_side != v.team) continue;
+        if (city && client.battle_side < 0) continue;
         const VehicleClass& cls = classes[size_t(v.cls)];
         if (cls.kind == VehicleKind::turret && conquest_ && conquest_->battlefield().aboard(v.state.position)) {
             continue;  // a capital ship's defense turrets are automated or manned via turret chairs
@@ -647,7 +649,7 @@ void GameServer::use_vehicle(Client& client) {
         int seat = -1;
         const bool aboard = v.driver != 0 || std::any_of(v.gunners.begin(), v.gunners.end(),
                                                          [](uint32_t g) { return g != 0; });
-        const bool ours = city || allied(v.team, client.team);
+        const bool ours = city ? client.battle_side == v.team : allied(v.team, client.team);
         // The driver's seat, free or a bot's; else a free gunner's; else a
         // bot's gunner seat.
         if (!others && (v.driver == 0 || (ours && bot_in(v.driver) != nullptr))) {
@@ -744,7 +746,9 @@ void GameServer::use_vehicle(Client& client) {
     award_vehicle_taken(client, *best);  // (before it's theirs)
     best->driver = client.entity;
     best->driver_combat = client.state.combat;
-    if (best->city_spawn < 0) best->team = client.team;  // (a city battle's keeps its side)
+    // Its driver's side's now (a city battle's: their PvP side, bug report
+    // 47), till another takes it: bots, guns and markers go by it.
+    best->team = best->city_spawn >= 0 ? client.battle_side : client.team;
     best->away = 0;
     MoveState state = best->state;
     state.vehicle = int8_t(best->cls);

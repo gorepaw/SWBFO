@@ -200,6 +200,8 @@ bool GameServer::hidden_from(uint32_t viewer, uint32_t entity) const {
     if (target == nullptr || who == nullptr || viewer == entity) return false;
     // A city battle's spectator (bug report 43): unseen by its fighters.
     if (target->spectating && who->battle_side >= 0) return true;
+    // An out side's bot (bug report 48): off the field, unseen by all.
+    if (city_benched(*target)) return true;
     if (conquest_ ? allied(who->team, target->team) : true) {
         // Outside a match players aren't enemies, unless one hunts the other.
         if (conquest_ || !pvp_allowed(viewer, entity)) return false;

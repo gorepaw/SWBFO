@@ -10,8 +10,9 @@
 #   - Farther off on the planet: one line, "Battle for Theed".
 #   - Asked to pick a side: the four, with their keys (1-4) and the seconds
 #     left; handle_input takes those keys while it's up.
-#   - Dead, your side's capital ship over the town (Part 6): where you'll
-#     come back, and H to choose between its hangar and the nearest post.
+#   - Waiting to deploy (just joined, or dead): battle_ui.gd's spawn screen,
+#     queued battles' own (bug report 48), with your side's held posts, its
+#     staging point and its capital ship's hangar (Part 6) to pick from.
 #   - Flagged: drawn in the loadout box (ui/hub_hud.gd), not here.
 extends "res://ui/bf2_screen.gd"
 
@@ -28,8 +29,6 @@ const NEUTRAL := Color(0.75, 0.75, 0.75)
 const NEAR_FACTOR := 1.6   # within this many area radii, the full panel
 const PANEL_W := 420.0
 const SERVICE_PICK := 30   # net::ServiceRequest::battle_side
-const HANGAR_SPAWN := 254  # request_spawn's post for your side's hangar (city_ships.h)
-const NEAREST_POST := 255  # ...and for the post nearest where you fell
 # Each side's capital ship (docs/CITY_BATTLES.md, Part 6).
 const SHIPS := ["Mon Calamari cruiser", "Star Destroyer", "Acclamator", "Providence"]
 
@@ -39,7 +38,6 @@ var _battle: Dictionary = {}
 var _status: Dictionary = {}
 var _own := Vector3.ZERO
 var _dead := false
-var _hangar := false  # your choice: back in your side's hangar (kept from life to life in a battle)
 var _capture := {}    # the capture display's state (CaptureDisplay.state), {} for none
 
 
@@ -79,10 +77,7 @@ func update(client: Object, own_position: Vector3) -> void:
 	_battle = client.get_city_battle()
 	_status = client.get_player_status()
 	_own = own_position
-	_dead = client.is_spawned() and str(client.get_presented().get("life", "")) == "dead"
-	if (_battle.is_empty() or _own_ship().is_empty()) and _hangar:
-		_hangar = false
-		client.request_spawn(0, NEAREST_POST)  # (the choice goes with the battle, or the ship)
+	_dead = client.is_spawned() and str(client.get_presented().get("life", "")) != "alive"
 	visible = not _battle.is_empty()
 	_capture = {}
 	if visible and not _dead and str(_battle.get("phase", "")) == "live":
@@ -128,21 +123,18 @@ func _other_side_in(client: Object, p: Dictionary, own_side: int) -> int:
 
 
 # Your side out of a live battle (bug report 43): you only watch it.
+# Whether you watch as a spectator (your side out): no vehicle for you (bug
+# report 47's prompt, as the server refuses it).
+func is_spectating() -> bool:
+	return _spectating()
+
+
 func _spectating() -> bool:
 	var side := int(_status.get("pvp_side", -1))
 	var tickets: Array = _battle.get("tickets", [])
 	return str(_battle.get("phase", "")) == "live" and side >= 0 and side < tickets.size() \
 			and float(tickets[side]) <= 0.0
 
-
-# Your side's ship over this battle, if it has one (and it isn't lost: its
-# hangar's gone with it).
-func _own_ship() -> Dictionary:
-	var side := int(_status.get("pvp_side", -1))
-	for ship: Dictionary in _battle.get("ships", []):
-		if int(ship.get("side", -1)) == side and not bool(ship.get("lost", false)):
-			return ship
-	return {}
 
 
 func picking() -> bool:
@@ -154,13 +146,6 @@ func picking() -> bool:
 func handle_input(event: InputEvent, client: Object) -> bool:
 	if client == null or not (event is InputEventKey) or not event.pressed or event.is_echo():
 		return false
-	# Dead, with a ship of your side's up: H, its hangar or the nearest post.
-	if _dead and not _battle.is_empty() and (event as InputEventKey).physical_keycode == KEY_H \
-			and not _own_ship().is_empty():
-		_hangar = not _hangar
-		client.request_spawn(0, HANGAR_SPAWN if _hangar else NEAREST_POST)
-		queue_redraw()
-		return true
 	if not picking():
 		return false
 	var key := (event as InputEventKey).physical_keycode
@@ -263,12 +248,6 @@ func _paint_panel() -> void:
 		text("gamefont_small", ("SPECTATING: %s is out of the battle" if in_area
 				else "%s is out of the battle: you can't rejoin it") % side_name(own_side),
 				Vector2(size.x * 0.5, box.end.y + 8 * u), "Center", Color(1.0, 0.45, 0.35), 0.9)
-	var ship := _own_ship()
-	if _dead and not ship.is_empty() and phase == "live":
-		var name: String = SHIPS[int(ship["side"])]
-		var line := "Respawning in the %s's hangar   [H] nearest post" % name if _hangar \
-				else "Respawning at the nearest post   [H] the %s's hangar" % name
-		text("gamefont_small", line, Vector2(size.x * 0.5, box.end.y + 22 * u), "Center", ACCENT, 0.9)
 
 
 func _paint_pick() -> void:

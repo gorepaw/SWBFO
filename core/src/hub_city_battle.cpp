@@ -300,10 +300,18 @@ void Hub::start_city_bots() {
     city_bot_profiles_.clear();
     server_.clear_city_bots();
     for (int side = 0; side < city_battle_sides; ++side) {
+        // None for a side that's out, nor more than the reinforcements it
+        // has left past its fighters there (bug report 48: each one in the
+        // field stands for one).
+        const CityBattleState& now = battle->state();
+        const int room = now.phase == CityPhase::live
+                             ? int(std::ceil(double(now.tickets[size_t(side)]))) - int(now.fighters[size_t(side)])
+                             : city_bots_per_side;
+        const int wanted = std::clamp(room, 0, city_bots_per_side);
         const std::vector<const BotProfileEntry*> pool = roster_for_faction(bot_roster_, pvp_side_key(side));
         const size_t start = pool.empty() ? 0 : size_t(random_() % pool.size());
         int drafted = 0;
-        for (size_t k = 0; drafted < city_bots_per_side; ++k) {
+        for (size_t k = 0; drafted < wanted; ++k) {
             ClientConfig config = base;
             if (pool.empty()) {
                 config.name = std::format("{} {}", pvp_side_name(side), drafted + 1);
