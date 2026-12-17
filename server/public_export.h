@@ -3,12 +3,15 @@
 // leaderboards and a profile per character, for the website's galaxy and character pages.
 //
 // Privacy: no account ids, emails, positions, inventories, credits or exact last-seen times.
-// Game Masters (character extra "gm" = "1") are left out. Bots have no saved characters.
+// Left out: Game Masters (character extra "gm" = "1"), characters on staff accounts
+// (ExportOptions::hidden_accounts) and characters with no account (test runs without sign-in).
+// Bots have no saved characters.
 #pragma once
 
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "swbfo/core/profession.h"
@@ -26,6 +29,7 @@ struct ExportOptions {
     const core::ProfessionBook* professions = nullptr;
     std::optional<std::filesystem::path> status_file;  // none given: "status" is {"online":false}
     int64_t now = 0;                                   // unix seconds
+    std::set<int64_t> hidden_accounts;                 // staff: their characters are left out
 };
 
 // The document. Throws std::runtime_error if the database can't be opened or read.

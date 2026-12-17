@@ -172,6 +172,12 @@ void fill_database(SqliteCharacterStore& store, int64_t now) {
     store.set_extra(gm, "gm", "1");
     store.save_professions(gm, std::vector<ProfessionProgress>{{"carbines", 999999}});
     make("nobody", 0, 0);  // no side, no profession, nothing to rank
+
+    const PersistentId owner = make("Owner_Person", 88888, 888888);  // on a staff account: left out
+    store.set_extra(owner, "account", "7");
+    store.save_professions(owner, std::vector<ProfessionProgress>{{"carbines", 888888}});
+    const CharacterRecord probe = store.create("Probe_Person", {}, 1);  // no account: left out
+    store.update_economy(probe.id, 0, 66666, 0, 0);
 }
 
 void test_export() {
@@ -187,10 +193,12 @@ void test_export() {
         options.database = files.db;
         options.professions = &book;
         options.now = now;
+        options.hidden_accounts = {7};
         const std::string json = export_public(options);
 
         // Privacy: nothing the public mustn't see.
         for (const char* secret : {"4242", "777777", "credits", "123.5", "987.25", "account", "email", "Admin_Person",
+                                   "Owner_Person", "Probe_Person", "88888", "66666",
                                    "last_login", "position", "x\":"}) {
             CHECK(!has(json, secret));
         }
@@ -221,7 +229,8 @@ void test_export() {
         CHECK(has(json, "\"active\":true") && has(json, "\"active\":false"));
 
         // The store is writable meanwhile (WAL: the reader never blocks the server).
-        store.create("late_joiner", {}, 0);
+        const CharacterRecord late = store.create("late_joiner", {}, 0);
+        store.set_extra(late.id, "account", "4343");
         CHECK(has(export_public(options), "late_joiner"));
     }
 
@@ -269,6 +278,7 @@ void test_limits() {
         for (int i = 0; i < 130; ++i) {
             const CharacterRecord record = store.create("player_" + std::to_string(i), {}, 0);
             store.update_economy(record.id, 0, 1000 + i, 0, 0);
+            store.set_extra(record.id, "account", std::to_string(100 + i));
         }
     }
     ExportOptions options;

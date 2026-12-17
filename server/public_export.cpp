@@ -76,6 +76,7 @@ struct Person {
     std::string species;
     int64_t faction_points = 0, experience = 0;
     bool gm = false;
+    int64_t account = 0;  // 0: none
     std::string flag;
     std::string career;
     int64_t last_login = 0;
@@ -211,12 +212,13 @@ std::string export_public(const ExportOptions& options) {
         return it == by_id.end() ? nullptr : &people[it->second];
     };
     if (database.has_table("character_extras")) {
-        Statement q(db, "SELECT owner_id, key, value FROM character_extras WHERE key IN ('gm', 'pvp_flag', 'career', 'last_login')");
+        Statement q(db, "SELECT owner_id, key, value FROM character_extras WHERE key IN ('gm', 'account', 'pvp_flag', 'career', 'last_login')");
         while (q.step()) {
             Person* p = person(q.integer(0));
             if (p == nullptr) continue;
             const std::string key = q.text(1), value = q.text(2);
             if (key == "gm") p->gm = value == "1";
+            else if (key == "account") p->account = std::atoll(value.c_str());
             else if (key == "pvp_flag") p->flag = value;
             else if (key == "career") p->career = value;
             else if (key == "last_login") p->last_login = std::atoll(value.c_str());
@@ -259,7 +261,7 @@ std::string export_public(const ExportOptions& options) {
     std::vector<Person*> listed;
     std::set<std::string> taken;  // lowercase names: the first (oldest) character keeps a name
     for (Person& p : people) {
-        if (p.gm || p.name.empty()) continue;
+        if (p.gm || p.name.empty() || p.account <= 0 || options.hidden_accounts.contains(p.account)) continue;
         if (!taken.insert(lowercase(p.name)).second) continue;
         p.faction = allegiance_of(core::decode_pvp_flag(p.flag), p.reputation, options.now);
         p.stats = core::decode_career(p.career);
