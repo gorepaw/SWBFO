@@ -8,6 +8,7 @@
 
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/ini.h"
+#include "swbfo/core/ships.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -95,6 +96,9 @@ VehicleClass load_vehicle_class(const std::filesystem::path& path) {
         v.boost_speed = s.number("BoostSpeed", 0);
         v.acceleration = std::max(5.0, (v.max_speed - v.min_speed) / 2);  // ASSUMPTION: two seconds over its range
         v.boost_acceleration = std::max(v.acceleration, (v.boost_speed - v.max_speed) / 2);
+        // A starship flies slower than Battlefront let it (bug report 46,
+        // starship_min_speed); its acceleration stays as Battlefront's range gave it.
+        if (starship_class(v.name)) v.min_speed = starship_min_speed(v.min_speed);
         v.turn_rate = s.number("TurnRate", 0.8);
         v.pitch_rate = s.number("PitchRate", v.pitch_rate);
         v.energy_restore = s.number("EnergyAutoRestore", v.energy_restore);

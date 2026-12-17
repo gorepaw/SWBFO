@@ -1,6 +1,7 @@
 #include "swbfo/core/ships.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <numbers>
@@ -312,7 +313,9 @@ ShipMods unpack_ship_mods(const std::array<uint16_t, ship_mods_packed>& p) {
 VehicleClass derive_ship_class(const VehicleClass& base, const ShipMods& m) {
     VehicleClass c = base;
     c.max_health = base.max_health * m.hull;
-    c.min_speed = base.min_speed * m.speed;
+    // A faster engine lifts its top speed, never its least (bug report 46):
+    // a slower one may bring that down with it.
+    c.min_speed = base.min_speed * std::min(1.0, m.speed);
     c.max_speed = base.max_speed * m.speed;
     c.forward_speed = base.forward_speed * m.speed;
     c.boost_speed = std::max(c.max_speed, base.boost_speed * m.speed * m.boost);
@@ -661,6 +664,18 @@ std::vector<VehicleClass> load_world_ships(const std::filesystem::path& dir) {
         out.push_back(load_vehicle_class(file));
     }
     return out;
+}
+
+bool starship_class(std::string_view name) {
+    return std::any_of(world_ship_classes.begin(), world_ship_classes.end(), [&](std::string_view s) {
+        return s.size() == name.size() && std::equal(s.begin(), s.end(), name.begin(), [](char a, char b) {
+                   return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+               });
+    });
+}
+
+double starship_min_speed(double battlefront_min_speed) {
+    return std::min(battlefront_min_speed / 2, starship_min_speed_cap);
 }
 
 std::vector<VehicleClass> load_world_ground_vehicles(const std::filesystem::path& dir) {

@@ -15,6 +15,7 @@
 #include "swbfo/core/bot_seat.h"
 #include "swbfo/core/melee_combo.h"
 #include "swbfo/core/nav.h"
+#include "swbfo/core/ships.h"
 #include "swbfo/core/vehicle.h"
 #include "swbfo/core/world.h"
 
@@ -204,6 +205,18 @@ bool flyable(const Battlefield& field, const World& world, Vec3 p) {
     const Vec3 in = world.clamp(p + Vec3{20, 0, 20}), in2 = world.clamp(p - Vec3{20, 0, 20});
     return field.contains_flying(p) && std::abs(in.x - p.x - 20) < 1e-6 && std::abs(in.z - p.z - 20) < 1e-6 &&
            std::abs(in2.x - p.x + 20) < 1e-6 && std::abs(in2.z - p.z + 20) < 1e-6;
+}
+
+// A flyer's throttle held back (forward: -1 slowing, 0 holding its speed, 1
+// back up to it): a starship flies no slower than about Battlefront's own
+// least speed (35 of 95 m/s), as before players' floor came down (bug
+// report 46, starship_min_speed): the bots' dives and runs in were tuned at
+// that pace.
+double throttle_back(const MoveState& me, const VehicleClass& cls) {
+    if (!starship_class(cls.name)) return -1.0;  // (a ground map's flyer: down to its own)
+    const double floor = std::max(cls.min_speed, 0.37 * cls.max_speed);
+    const double speed = me.velocity.length();
+    return speed > floor + 0.5 ? -1.0 : speed < floor - 0.5 ? 1.0 : 0.0;
 }
 
 } // namespace
@@ -2682,7 +2695,7 @@ void Bot::ride(GameClient& client, const World& world, double now) {
             // and level there, it would land).
             // (On a ship's system, only once near: it's kilometres off.)
             const bool slowing = avoiding || (diving && (!marking || prey_distance < 400));
-            controls.forward = slowing && me.position.y - ground(me.position.x, me.position.z) > 10 ? -1 : 1;
+            controls.forward = slowing && me.position.y - ground(me.position.x, me.position.z) > 10 ? throttle_back(me, cls) : 1;
             controls.fire = bears;
             // Missiles (the secondary button) once they've locked on.
             if (second_loaded(me, loadout)) {
@@ -3003,7 +3016,7 @@ bool Bot::orbital_flight(GameClient& client, const World& world, double now) {
             const Vec3 d = enemy->at - eye;
             controls.yaw = float(yaw_toward(d));
             controls.pitch = float(std::clamp(std::atan2(d.y, std::max(1.0, std::hypot(d.x, d.z))), -0.9, 0.9));
-            controls.forward = along < 250 ? -1 : 1;
+            controls.forward = along < 250 ? throttle_back(me, cls) : 1;
         } else {
             dodging = fly_at(enemy->at + out * 350.0);
             controls.sprint = along > 600 && me.energy > 40.0;
@@ -3095,7 +3108,7 @@ bool Bot::city_board_flight(GameClient& client, const World& world, double now) 
         const Vec3 d = enemy->at - eye;
         controls.yaw = float(yaw_toward(d));
         controls.pitch = float(std::clamp(std::atan2(d.y, std::max(1.0, std::hypot(d.x, d.z))), -0.9, 0.9));
-        controls.forward = along < 250 ? -1 : 1;
+        controls.forward = along < 250 ? throttle_back(me, cls) : 1;
     } else {
         fly_at(enemy->at + out * 350.0);
         controls.sprint = along > 600 && me.energy > 40.0;

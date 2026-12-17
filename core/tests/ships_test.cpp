@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <set>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "swbfo/core/conquest.h"
 #include "swbfo/core/crafting.h"
 #include "swbfo/core/heightfield.h"
+#include "swbfo/core/ini.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/net/protocol.h"
@@ -966,6 +968,148 @@ void test_ship_catalog() {
     }
 }
 
+// Bug report 46: a starship's least speed is half Battlefront's, at most 15
+// m/s, and nothing that improves a ship raises it: an engine part at any Mk
+// and grade, every part at its best, a pilot's Hotshot speed, a dearer
+// chassis.
+void test_min_speed() {
+    CHECK(near(starship_min_speed(35), 15) && near(starship_min_speed(20), 10) && near(starship_min_speed(25), 12.5));
+    CHECK(starship_class("all_fly_xwing_sc") && starship_class("IMP_FLY_TROOPTRANS") && starship_class("cis_fly_droidgunship"));
+    CHECK(!starship_class("all_fly_snowspeeder") && !starship_class("rep_fly_gunship") && !starship_class("all_fly_xwing"));
+
+    // A ship flown throttled back, over flat ground (the open world's way)
+    // with its pilot's vehicle speed `scale`: the speed it settles at.
+    const Heightfield ground{101, 20.0, -1000, -1000, std::vector<float>(size_t(101 * 101), 0.0f)};
+    const World world{ground};
+    const auto slowest = [&](const VehicleClass& cls, double scale) {
+        MoveState s;
+        s.position = {0, 300, 800};
+        s.grounded = false;
+        s.velocity = {0, 0, -cls.max_speed};
+        MoveInput in;
+        in.forward = -127;
+        for (int i = 0; i < 600; ++i) simulate_vehicle(s, in, world, cls, 1.0 / 60, nullptr, scale);
+        return s.velocity.length();
+    };
+
+    std::vector<VehicleClass> bases = {flyer("test_fighter", 3, 4)};
+    const std::filesystem::path game = game_dir();
+    ItemCatalog catalog;
+    if (!game.empty()) catalog.load(game / "items" / "swg_catalog.ini");
+    if (catalog.find("ship_engine") == nullptr) {
+        // (No game here: a chassis and an engine as sold.)
+        const auto dir = std::filesystem::temp_directory_path() / "swbfo_ships_min_speed_test";
+        std::filesystem::create_directories(dir);
+        {
+            std::ofstream f(dir / "catalog.ini");
+            f << "[item]\nId = chassis_test\nName = Chassis\nKind = ship_chassis\nVehicle = test_fighter\n"
+                 "Faction = rebellion\nRole = fighter\n\n"
+                 "[item]\nId = ship_engine\nName = Ship Engine\nKind = ship_part\nSlot = engine\nSpeed = 1.045\n"
+                 "Turn = 1.06\n";
+        }
+        catalog = ItemCatalog{};
+        catalog.load(dir / "catalog.ini");
+        std::filesystem::remove_all(dir);
+    }
+    const std::filesystem::path vehicles = game.empty() ? std::filesystem::path{} : world_ships_dir(game / "vehicles");
+    if (!game.empty() && std::filesystem::exists(vehicles / "all_fly_xwing_sc" / "all_fly_xwing_sc.ini")) {
+        // Every chassis's class, as exported: down from Battlefront's MinSpeed.
+        bases = load_world_ships(vehicles);
+        CHECK(bases.size() == world_ship_classes.size());
+        for (const VehicleClass& cls : bases) {
+            const Ini ini = Ini::load(vehicles / cls.name / (cls.name + ".ini"));
+            const double bf2 = ini.section("vehicle")->number("MinSpeed", 0);
+            std::printf("%s: least speed %.1f m/s (Battlefront's %.1f)\n", cls.name.c_str(), cls.min_speed, bf2);
+            CHECK(bf2 > 0 && cls.min_speed < bf2);
+            CHECK(near(cls.min_speed, starship_min_speed(bf2)) && cls.min_speed <= starship_min_speed_cap);
+            CHECK(cls.min_speed > 0 && cls.min_speed < cls.max_speed);
+        }
+        // A ground map's flyer keeps Battlefront's.
+        const std::filesystem::path snow = vehicles / "all_fly_snowspeeder" / "all_fly_snowspeeder.ini";
+        if (std::filesystem::exists(snow)) {
+            CHECK(near(load_vehicle_class(snow).min_speed, Ini::load(snow).section("vehicle")->number("MinSpeed", 0)));
+        }
+        // A dearer chassis of a side (the quartermaster's ladder) is no slower at its slowest.
+        std::map<std::string, std::vector<const ItemDef*>> by_faction;
+        for (const ItemDef& def : catalog.all()) {
+            if (def.kind == ItemKind::ship_chassis) by_faction[def.faction].push_back(&def);
+        }
+        CHECK(by_faction.size() == 4);
+        for (auto& [faction, list] : by_faction) {
+            std::sort(list.begin(), list.end(),
+                      [](const ItemDef* a, const ItemDef* b) { return a->cost_faction_points < b->cost_faction_points; });
+            double last = 1e9;
+            for (const ItemDef* def : list) {
+                const auto cls = std::find_if(bases.begin(), bases.end(),
+                                              [&](const VehicleClass& v) { return v.name == def->vehicle; });
+                CHECK(cls != bases.end());
+                if (cls == bases.end()) continue;
+                CHECK(cls->min_speed <= last + 1e-9);
+                last = cls->min_speed;
+            }
+        }
+    }
+
+    // The engine as sold, Mk 0 to X and Flawed to Legendary, each better
+    // than the last; then every part at its best.
+    const ItemDef* sold = catalog.find("ship_engine");
+    CHECK(sold != nullptr && sold->ship.speed > 1);
+    if (sold == nullptr) return;
+    const ItemDef& engine = *sold;
+    std::vector<ShipMods> better;  // each improves on the one before
+    better.push_back(stock_ship_mods());
+    for (int mark = 0; mark <= max_mark; ++mark) {
+        for (int g = 0; g < item_grade_count; ++g) {
+            const ItemInstance inst{.id = 1, .def_id = engine.id, .grade = ItemGrade(g), .mark = mark};
+            ShipMods m = stock_ship_mods();
+            m.speed = ship_part_mods(engine, inst).speed;
+            m.turn = ship_part_mods(engine, inst).turn;
+            if (m.speed >= better.back().speed) better.push_back(quantize_ship_mods(m));
+        }
+    }
+    CHECK(better.size() > 10 && better.back().speed > 1.1);  // Mk X Legendary: +15.75%
+    // Every part at Mk X, Legendary, on a loadout.
+    std::vector<ItemInstance> items;
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind == ItemKind::ship_chassis) {
+            items.push_back({.id = 1, .def_id = def.id});
+            break;
+        }
+    }
+    CHECK(items.size() == 1);
+    ShipLoadout lo;
+    lo.chassis_id = 1;
+    uint64_t next_id = 2;
+    for (const std::string_view slot : ship_part_slots) {
+        for (const ItemDef& def : catalog.all()) {
+            if (def.kind != ItemKind::ship_part || def.slot != slot) continue;
+            items.push_back({.id = next_id, .def_id = def.id, .grade = ItemGrade::legendary, .mark = max_mark});
+            lo.part_ids[std::string(slot)] = next_id++;
+            break;  // its first: the plain part
+        }
+    }
+    const auto best = resolve_ship(lo, items, catalog);
+    CHECK(best.has_value() && best->mods.speed >= better.back().speed - 1e-9);
+    if (best) better.push_back(best->mods);
+
+    for (const VehicleClass& base : bases) {
+        double last = base.min_speed;
+        for (const ShipMods& m : better) {
+            const VehicleClass d = derive_ship_class(base, m);
+            CHECK(d.max_speed >= base.max_speed - 1e-9);  // improved...
+            CHECK(d.min_speed <= base.min_speed + 1e-9);  // ...and never slower at its slowest
+            CHECK(d.min_speed <= last + 1e-9);
+            last = d.min_speed;
+        }
+        // Flown, throttled back: no faster for a better engine or a Hotshot pilot.
+        const double stock = slowest(base, 1.0);
+        CHECK(near(stock, base.min_speed, 0.05));
+        CHECK(slowest(derive_ship_class(base, better.back()), 1.0) <= stock + 1e-6);
+        CHECK(slowest(base, 1.3) <= stock + 1e-6);
+        CHECK(slowest(derive_ship_class(base, better.back()), 1.3) <= stock + 1e-6);
+    }
+}
+
 // Battlefront II's six space maps, if they're exported here: each side keeps
 // one loaner of each of its four classes and gets pads beside them; each
 // chassis is its side's ship of its role there, and every chassis can be
@@ -1040,6 +1184,7 @@ int main() {
     swbfo::core::test_resolve_from_catalog();
     swbfo::core::test_ship_loadout_items();
     swbfo::core::test_ship_catalog();
+    swbfo::core::test_min_speed();
     swbfo::core::test_hangar_plan();
     swbfo::core::test_summon();
     swbfo::core::test_summon_finds_pad();

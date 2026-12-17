@@ -58,6 +58,8 @@ The roles, from the classes' own files:
 
 A chassis is an item, `Kind = ship_chassis`, with `Vehicle = <class>`, `Faction` and `Role`. Its base stats are its class's: hull, speeds, turn and pitch rates, boost and energy, gunner seats, and the stock weapons' looks and mounts.
 
+**Least speed** (bug report 46). A starship (every chassis's class, and so every flyer of the space maps) flies slower than Battlefront II let it: half its class's MinSpeed, at most 15 m/s, Battlefront's slowest flyer's own (the snowspeeder's). Fighters, interceptors and bombers come down from 35 to 15 m/s, transports from 20 to 10 (`starship_min_speed`, set as the class loads, so in space battles, Orbital Assault and the open world alike). Acceleration stays as Battlefront's range gave it. The ground maps' snowspeeder and LAAT keep Battlefront's. Bots throttled back still slow only to about Battlefront's floor (a little over a third of top speed), at which their dives and runs into hangars were tuned. No ship has a floor above 15 m/s, and nothing that improves a ship raises it: an Engine lifts top speed, never the least (`derive_ship_class`), and the Hotshot pilot's speed lifts only top and boost.
+
 **Sold by** each faction's quartermaster for Faction Points (**proposal**: fighter 250 at Neutral standing, interceptor 400 and bomber 450 at Friendly, transport 600 at Honored, in line with faction armor's 80 to 480).
 
 | Faction | Fighter | Interceptor | Bomber | Transport |
@@ -79,7 +81,7 @@ A chassis isn't graded: the parts carry the quality.
 |---|---|---|---|---|
 | **Weapon** | The pilot's guns. None: no guns. Its damage, fire rate and heat apply to the chassis's own cannon (look, sound and hardpoints stay the chassis's). | Stock damage | +50% damage | +100% damage |
 | **Ordnance** | The second weapon: torpedoes, missiles or bombs, whichever the chassis carries. None: no ordnance. | Stock | +50% damage | +100% damage |
-| **Engine** | Top speed and turning. | +4.5% speed, +6% turn and pitch | +6.75%, +9% | +9%, +12% |
+| **Engine** | Top speed and turning (never its least speed). | +4.5% speed, +6% turn and pitch | +6.75%, +9% | +9%, +12% |
 | **Booster** | Boost speed and energy. | +7.5% boost, +15% energy regained | +11.25%, +22.5% | +15%, +30% |
 | **Shield** | A shield over the hull: takes damage first, comes back after 4 s unhurt. Bots and loaners have none. | 15% of hull | 22.5% of hull, recharging 1.5 times as fast | 30%, twice as fast |
 | **Armor** | Hull. | +5% | +57.5% | +110% |

@@ -178,6 +178,18 @@ inline constexpr std::array<std::string_view, 16> world_ship_classes{
 // one not exported is left out (and so is every one after it: the order
 // must be the same everywhere, and a gap would shift the rest).
 std::vector<VehicleClass> load_world_ships(const std::filesystem::path& dir);
+// Whether a class is a starship: one of world_ship_classes (every chassis's,
+// and every flyer of Battlefront II's space maps). Its ground maps' own
+// flyers (the snowspeeder, the LAAT) aren't.
+bool starship_class(std::string_view name);
+// A starship's least speed (bug report 46): half its Battlefront class's
+// MinSpeed, at most starship_min_speed_cap m/s, Battlefront II's slowest
+// flyer's own (the snowspeeder's): its fighters, interceptors and bombers
+// come down from 35 to 15 m/s, its transports from 20 to 10.
+// load_vehicle_class sets it, in space, Orbital Assault and the open world
+// alike; nothing that improves a ship raises it (derive_ship_class).
+inline constexpr double starship_min_speed_cap = 15.0;
+double starship_min_speed(double battlefront_min_speed);
 // The ground vehicles a city battle's posts give (docs/CITY_BATTLES.md,
 // Part 4: Battlefront II's light and medium ones), after the ships in the
 // world's classes, in this order everywhere.
