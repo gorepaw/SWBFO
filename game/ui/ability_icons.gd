@@ -174,8 +174,84 @@ static func _draw(image: Image, ability: String) -> bool:
 		"do_remote_repair": _remote_repair(image)
 		"do_overcharge": _overcharge(image)
 		"do_self_destruct": _burst(image)
+		# The Force (docs/JEDI.md, J5): Battlefront II's own icons for its
+		# powers (its HUD's flat models), and a mending glow for Heal (it has none).
+		"frc_push":
+			if not _hud_model(image, "hud_force_push"):
+				_waves(image, Vector2(48, 78), false)
+		"frc_pull":
+			if not _hud_model(image, "hud_force_pull"):
+				_waves(image, Vector2(48, 78), true)
+		"frc_heal": _force_heal(image)
 		_: return false
 	return true
+
+
+const HUD_MODELS := "res://imported_assets/hud/models/"
+
+
+# A Battlefront II HUD icon (bf2tool export-hud's flat models, drawn white in
+# its HUD), filled into the canvas: false if it wasn't exported.
+static func _hud_model(image: Image, model: String) -> bool:
+	var path := HUD_MODELS + model + ".gltf"
+	if not ResourceLoader.exists(path):
+		return false
+	var scene := load(path) as PackedScene
+	if scene == null:
+		return false
+	var root := scene.instantiate()
+	var meshes: Array = root.find_children("*", "MeshInstance3D", true, false)
+	if root is MeshInstance3D:
+		meshes.append(root)
+	var triangles := PackedVector2Array()
+	for node: MeshInstance3D in meshes:
+		if node.mesh == null:
+			continue
+		for surface in node.mesh.get_surface_count():
+			var arrays := node.mesh.surface_get_arrays(surface)
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null \
+					else PackedInt32Array()
+			if index.is_empty():
+				for i in vertices.size():
+					index.append(i)
+			for i in index:
+				var v: Vector3 = node.transform * vertices[i]
+				triangles.append(Vector2(v.x, -v.y))  # (its y up: the image's down)
+	root.free()
+	if triangles.size() < 3:
+		return false
+	var low := triangles[0]
+	var high := triangles[0]
+	for p in triangles:
+		low = low.min(p)
+		high = high.max(p)
+	var scale := (SIZE - 8.0) / maxf(high.x - low.x, high.y - low.y)
+	var offset := (Vector2(SIZE, SIZE) - (high - low) * scale) * 0.5
+	for t in range(0, triangles.size() - 2, 3):
+		var a := (triangles[t] - low) * scale + offset
+		var b := (triangles[t + 1] - low) * scale + offset
+		var c := (triangles[t + 2] - low) * scale + offset
+		var box := Rect2(a, Vector2.ZERO).expand(b).expand(c)
+		for y in range(maxi(0, floori(box.position.y)), mini(SIZE, ceili(box.end.y) + 1)):
+			for x in range(maxi(0, floori(box.position.x)), mini(SIZE, ceili(box.end.x) + 1)):
+				if _in_triangle(Vector2(x + 0.5, y + 0.5), a, b, c):
+					image.set_pixel(x, y, Color(1, 1, 1, 1))
+	return true
+
+
+static func _in_triangle(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> bool:
+	var d1 := (p - b).cross(a - b)
+	var d2 := (p - c).cross(b - c)
+	var d3 := (p - a).cross(c - a)
+	return not ((d1 < 0 or d2 < 0 or d3 < 0) and (d1 > 0 or d2 > 0 or d3 > 0))
+
+
+# Force Heal: a plus in a ring of light.
+static func _force_heal(image: Image) -> void:
+	_paint(image, func(p: Vector2) -> float:
+		return absf(_circle(p, C, 36.0)) - 4.0)
+	_plus(image, C, 22.0, 8.0)
 
 
 # --- the helpers' shorthands ---

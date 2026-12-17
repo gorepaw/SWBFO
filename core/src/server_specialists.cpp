@@ -776,7 +776,18 @@ void GameServer::handle_specialist_request(Client& client, const net::Specialist
             notify(client.entity, "Busy: finish or cancel what you're doing first");
             return;
         }
+        // A Force power's cost (docs/JEDI.md, J5): refused, no cooldown, without it.
+        if (ability->force > 0 && client.state.force + 1e-9 < ability->force) {
+            notify(client.entity, std::format("{}: not enough Force", ability->name));
+            return;
+        }
         if (use_ability(client, *ability, request.target, request.position)) {
+            if (ability->force > 0) {
+                client.state.force = std::max(0.0, client.state.force - ability->force);
+                if (const auto power = force_power_of(*ability)) {
+                    events_.push_back({net::CombatEvent::force, client.entity, 0, float(*power)});
+                }
+            }
             show_action(client, ability->id, request.target,
                         ability->target == AbilityTarget::ground ? request.position : client.state.position);
             double& left = client.spec.cooldowns[ability->id];
@@ -1451,6 +1462,21 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         earn_specialist_xp(client, profession, a.xp);
         return true;
     }
+    case AbilityEffect::force_push:
+    case AbilityEffect::force_pull: {
+        // Battlefront II's push and pull (docs/JEDI.md, J5): its cone, from
+        // where the user looks; spent though it touches no one, as there.
+        const bool pull = a.effect == AbilityEffect::force_pull;
+        const std::vector<uint32_t> touched = force_cone(client, at, a.range, a.arc, a.targets);
+        for (const uint32_t e : touched) {
+            if (a.amount > 0) hurt(e, a.amount, a.damage_type);
+            force_shove(client, e, a.knockback, a.stagger, pull);
+            events_.push_back({net::CombatEvent::force, me, e,
+                               float(pull ? net::ForcePower::pull : net::ForcePower::push)});
+        }
+        earn_specialist_xp(client, profession, touched.empty() ? a.xp / 4 : a.xp * int64_t(touched.size()));
+        return true;
+    }
     case AbilityEffect::tame:
     case AbilityEffect::sample_dna: {
         Npc* n = find_npc(target);
@@ -1495,6 +1521,90 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
     }
     }
     return false;
+}
+
+std::optional<net::ForcePower> GameServer::force_power_of(const AbilityDef& a) {
+    switch (a.effect) {
+    case AbilityEffect::force_push: return net::ForcePower::push;
+    case AbilityEffect::force_pull: return net::ForcePower::pull;
+    case AbilityEffect::heal:
+    case AbilityEffect::heal_area: return a.force > 0 ? std::optional(net::ForcePower::heal) : std::nullopt;
+    default: return std::nullopt;
+    }
+}
+
+std::vector<uint32_t> GameServer::force_cone(const Client& user, Vec3 aim, double range, double arc, int most) const {
+    const Vec3 eye = user.state.position + Vec3{0, 1.4, 0};
+    // Toward what the user looks at (the crosshair's point); none: ahead.
+    Vec3 dir = aim - eye;
+    if (std::hypot(aim.x - eye.x, aim.z - eye.z) < 1.0) {
+        dir = {-std::sin(double(user.state.yaw)), 0, -std::cos(double(user.state.yaw))};
+    }
+    dir = dir * (1.0 / std::max(1e-6, dir.length()));
+    const double cos_half = std::cos(std::clamp(arc, 1.0, 360.0) * 0.5 * std::numbers::pi / 180.0);
+    std::vector<std::pair<double, uint32_t>> found;
+    const auto consider = [&](uint32_t entity, Vec3 feet) {
+        const Vec3 chest = feet + Vec3{0, 1.0, 0};
+        const Vec3 to = chest - eye;
+        const double distance = to.length();
+        if (distance > range + 0.5 || distance < 1e-4) return;
+        // (One close enough to touch is always in it.)
+        if (distance > 1.5 && to.dot(dir) / distance < cos_half) return;
+        if (const auto blocked = world_.raycast(eye, chest); blocked && *blocked < 0.98) return;
+        found.emplace_back(distance, entity);
+    };
+    for (const Client& c : clients_) {
+        // (Not one driving or flying: Battlefront's powers don't touch vehicles.)
+        if (c.life == Life::alive && c.state.vehicle < 0 && is_enemy(user, c.entity)) consider(c.entity, c.state.position);
+    }
+    for (const Npc& n : npcs_) {
+        if (n.actor_kind >= 2 && !n.hidden && n.life == Life::alive && is_enemy(user, n.entity)) {
+            consider(n.entity, n.state.position);
+        }
+    }
+    std::sort(found.begin(), found.end());
+    if (most > 0 && found.size() > size_t(most)) found.resize(size_t(most));
+    std::vector<uint32_t> out;
+    for (const auto& [distance, entity] : found) out.push_back(entity);
+    return out;
+}
+
+void GameServer::force_shove(const Client& user, uint32_t victim, double speed, double down, bool pull) {
+    const Vec3 from = user.state.position;
+    // A pull brings them to the user's feet: thrown toward them as far as
+    // that is (less a body's length), over the same arc a push takes.
+    const auto toward_user = [&](Vec3 at) {
+        const double gap = std::max(0.0, std::hypot(at.x - from.x, at.z - from.z) - 1.5);
+        const double gravity = MoveParams{}.gravity;
+        return std::min(speed, std::sqrt(gap * gravity / (2 * 0.35)));
+    };
+    const auto mirrored = [&](Vec3 at) { return Vec3{2 * at.x - from.x, at.y, 2 * at.z - from.z}; };
+    if (Client* c = find(victim)) {
+        if (c->life != Life::alive) return;
+        knock_back(*c, pull ? mirrored(c->state.position) : from, pull ? toward_user(c->state.position) : speed);
+        if (down > 0) {
+            stagger(*c, down);
+            TimedEffect e;
+            e.id = "npc:knockdown";
+            e.name = "Knocked Down";
+            e.source = user.entity;
+            e.remaining = e.duration = down;
+            e.flags = uint16_t(effect_flag::debuff);
+            give_effect(*c, std::move(e));
+        }
+    } else if (Npc* n = find_npc(victim)) {
+        if (n->life != Life::alive) return;
+        const Vec3 at = n->state.position;
+        const Vec3 origin = pull ? mirrored(at) : from;
+        const double v = pull ? toward_user(at) : speed;
+        Vec3 away{at.x - origin.x, 0, at.z - origin.z};
+        const double l = std::hypot(away.x, away.z);
+        away = l > 1e-4 ? away * (1 / l) : Vec3{0, 0, 1};
+        away.y = 0.35;  // (off its feet, as knock_back throws)
+        n->state.velocity += away * v;
+        n->state.grounded = false;
+        if (down > 0) n->state.stagger = std::max(n->state.stagger, float(down));
+    }
 }
 
 void GameServer::finish_channel(Client& client) {

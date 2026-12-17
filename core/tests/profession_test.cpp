@@ -90,7 +90,7 @@ void test_roster() {
                 // One that works changes something, always or on its trigger;
                 // one that waits (for a new mechanic) changes nothing yet.
                 if (perk.needs.empty()) {
-                    CHECK(!perk.perk.empty() || perk.trigger.has_value());
+                    CHECK(!perk.perk.empty() || perk.trigger.has_value() || !perk.abilities.empty());
                 } else {
                     CHECK(perk.perk.empty() && !perk.trigger && perk.needs == "mechanic");
                 }
@@ -112,7 +112,7 @@ void test_roster() {
     CHECK(book.find("surveying") && book.find("surveying")->pool == PerkPool::noncombat);
     CHECK(book.find("merchant") && book.find("merchant")->pool == PerkPool::noncombat);
     CHECK(book.find("ranger") && book.find("ranger")->pool == PerkPool::combat);
-    CHECK(waiting == 6);  // the Force's six powers wait for J5 (docs/JEDI.md); every other perk works
+    CHECK(waiting == 3);  // the Force's Saber Throw, Choke and Lightning wait (docs/JEDI.md, J5); every other perk works
     for (const auto& a : {"pistol", "carbine_burst", "scatter", "rifle_auto", "sniper", "heavy_launcher", "melee"}) {
         CHECK(book.for_archetype(a) != nullptr);
     }
@@ -1760,6 +1760,8 @@ void test_server_force() {
     catalog.load(root / "game" / "items" / "swg_catalog.ini");
     ProfessionBook book;
     book.load(root / "game" / "professions" / "professions.ini");
+    SpecialistBook specialists;
+    specialists.load(root / "game" / "professions" / "specialists.ini");
     const ProfessionDef* force = book.find("force");
     CHECK(force && force->unlock == "force_awakening" && force->category == ProfessionCategory::weapon);
     CHECK(book.for_archetype("lightsaber") && book.for_archetype("lightsaber")->id == "force");
@@ -1803,6 +1805,7 @@ void test_server_force() {
         ServerConfig config;
         config.catalog = &catalog;
         config.professions = &book;
+        config.specialists = &specialists;
         config.pvp_enabled = false;
         config.spawn = {0, 0, 0};
         GameServer server(srv_link, world, config, &store);
@@ -1870,6 +1873,61 @@ void test_server_force() {
         client.service(net::ServiceRequest::learn_perk, "force_push", 0, 0);
         run(0.4);
         CHECK((force_perks() == std::vector<std::string>{"force_push"}));
+
+        // Its powers (J5). Push: a beast 6 m ahead (in its 120 degree cone,
+        // facing -Z) is thrown back and knocked down, one off to the side
+        // isn't; 50 of the pool spent, and with less it's refused.
+        GameServer::NpcCombatSpec beast;
+        beast.actor_kind = 2;
+        beast.passive = true;
+        beast.max_health = 5000;
+        const uint32_t ahead = server.add_combat_npc("Womp Rat", {0, 0, -6}, 0, 0, beast);
+        const uint32_t aside = server.add_combat_npc("Womp Rat", {8, 0, 2}, 0, 0, beast);
+        const auto use = [&](const char* id) {
+            net::SpecialistRequest r;
+            r.action = net::SpecialistRequest::use_ability;
+            r.id = id;
+            r.position = {0, 1, -6};  // (the crosshair on the one ahead)
+            client.specialist_request(r);
+            run(0.6);  // (past its cooldown)
+        };
+        run(8.0);  // (the pool full: 15 a second)
+        CHECK(near(server.state_of(me)->force, force_pool_size, 1e-6));
+        use("frc_push");
+        const auto ahead_now = server.npc_info(ahead);
+        const auto aside_now = server.npc_info(aside);
+        CHECK(ahead_now && ahead_now->state.position.z < -9 && ahead_now->state.stagger > 0.2);
+        CHECK(ahead_now && ahead_now->health < ahead_now->max_health);  // (its 5)
+        CHECK(aside_now && aside_now->state.velocity.length() < 0.5);
+        CHECK(server.state_of(me)->force > 50 && server.state_of(me)->force < 50 + 0.65 * force_pool_regen);
+        use("frc_push");
+        use("frc_push");  // (not 50 left for a third)
+        CHECK(server.state_of(me)->force < 50);
+        CHECK(client.player_status().notice.find("not enough Force") != std::string::npos);
+        // Pull (its pair: Push given up, for free): one 20 m off (where the
+        // crosshair is) brought to the user's feet. (The one pushed ran off,
+        // hurt: a passive beast flees.)
+        client.service(net::ServiceRequest::forget, "force_push", 0, 0);
+        client.service(net::ServiceRequest::learn_perk, "force_pull", 0, 0);
+        run(8.0);
+        const uint32_t far_one = server.add_combat_npc("Womp Rat", {0, 0, -20}, 0, 0, beast);
+        run(0.1);
+        use("frc_pull");
+        run(0.7);  // (its arc's 1.2 s)
+        const auto pulled = server.npc_info(far_one);
+        CHECK(pulled && std::hypot(pulled->state.position.x, pulled->state.position.z) < 4.5);
+        // Heal (85): 250 health back, for 60 of the pool.
+        server.award_profession_xp("Seeker", {{"force", book.xp_for_level(85) / book.xp_pace() + 1}}, 0);
+        server.award_credits(me, 500000);
+        run(0.3);
+        client.service(net::ServiceRequest::learn_perk, "force_heal", 0, 0);
+        server.npc_melee(far_one, me, 400, DamageType::melee);
+        run(8.0);
+        const double wounded = server.health_of(me);
+        CHECK(wounded > 0 && wounded < server.health_of(me) + 1);
+        use("frc_heal");
+        CHECK(server.health_of(me) > wounded + 200);
+        CHECK(server.state_of(me)->force < force_pool_size - 50);
         client.disconnect();
         run(0.1);
     }

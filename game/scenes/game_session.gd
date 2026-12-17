@@ -79,6 +79,11 @@ const MELEE_HIT_DIR := "res://imported_assets/audio/swg"
 const SABER_HIT := "imp_weap_lightsabre_hit"
 const SABER_DEFLECT := "imp_weap_lightsabre_deflect"
 const SABER_REACH := 4.5  # m: a lit saber's hit from farther off is a bolt it sent back
+# The Force's powers (docs/JEDI.md, J5; core net::ForcePower): Battlefront II's
+# sound as each is used, and its effect on whom it touches.
+const FORCE_SOUNDS := {0: "force_push_fire", 1: "force_pull_fire", 2: "force_choke_fire",
+		3: "force_lightning_fire", 4: "saber_throw"}
+const FORCE_EFFECTS := {0: "com_sfx_forcepushed", 1: "com_sfx_forcepulled", 3: "com_sfx_weap_emp_exp_sm"}
 # What a melee weapon's name or model says -> its hit sound (else a blade's).
 const MELEE_HIT_SOUNDS := [
 	["knuckler", "wep_knuckler_hit_flesh.wav"],
@@ -2823,6 +2828,8 @@ func _update_events() -> void:
 				_effects.spawn_impact(spark, Vector3.UP, false, "")
 				if _audio != null:
 					_audio.play_3d(SABER_DEFLECT, spark, _camera.global_position)
+		if event["kind"] == "force":
+			_force_event(event)
 		if event["kind"] == "shielded" and mine:
 			_battle_ui.note_shielded()
 		if event["kind"] == "perk" and mine:
@@ -2891,6 +2898,27 @@ func _melee_hit_sound(attacker: int) -> String:
 			if word in held:
 				return pair[1]
 	return "wep_lg_blade_hit_flesh.wav" if "melee_2h" in held else "wep_edged_vibro_hit_flesh.wav"
+
+
+# A Force power (an event's): its sound from its user as it's used; its
+# effect on whom it touched.
+func _force_event(event: Dictionary) -> void:
+	var power := int(event.get("power", -1))
+	var victim := int(event["victim"])
+	if victim == 0:
+		var user := _soldier_of(int(event["attacker"]))
+		if user != null and _audio != null and FORCE_SOUNDS.has(power):
+			_audio.play_3d(FORCE_SOUNDS[power], user.model.global_position + Vector3.UP * 1.4, _camera.global_position)
+		return
+	var touched := _soldier_of(victim)
+	var at: Vector3 = touched.model.global_position + Vector3.UP if touched != null else Vector3.INF
+	if at == Vector3.INF:
+		var feet: Variant = _entity_positions().get(victim)
+		if not feet is Vector3:
+			return
+		at = (feet as Vector3) + Vector3.UP
+	if FORCE_EFFECTS.has(power):
+		_effects.spawn_burst(FORCE_EFFECTS[power], at, Vector3.UP)
 
 
 func _soldier_of(id: int) -> Soldier:

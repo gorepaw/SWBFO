@@ -2822,7 +2822,7 @@ Message decode(std::span<const uint8_t> packet) {
         for (size_t i = 0; i < events; ++i) {
             CombatEvent event;
             const uint8_t kind = in.get<uint8_t>();
-            if (kind < CombatEvent::hit || kind > CombatEvent::deflected) {
+            if (kind < CombatEvent::hit || kind > CombatEvent::force) {
                 throw PacketError("unknown combat event");
             }
             event.kind = CombatEvent::Kind(kind);

@@ -1931,6 +1931,14 @@ private:
     void stagger(Client& client, double seconds);
     // A character thrown away from `from` at `speed` m/s, less its knockback resistance.
     void knock_back(Client& client, Vec3 from, double speed);
+    // The Force (docs/JEDI.md, J5): which power an ability is (for its
+    // events), if it's one; the enemies in a power's cone from `user`
+    // toward `aim` (out to `range`, `arc` degrees across, in sight), nearest
+    // first, at most `most` (0: all); and one thrown, away from the user or
+    // (a pull) to their feet, and knocked down for `down` s.
+    static std::optional<net::ForcePower> force_power_of(const AbilityDef& a);
+    std::vector<uint32_t> force_cone(const Client& user, Vec3 aim, double range, double arc, int most) const;
+    void force_shove(const Client& user, uint32_t victim, double speed, double down, bool pull);
     // A sprinting character's shoulder charge (a perk's: Shoulder Charge), each tick.
     void update_charge(Client& client);
     void perk_hit(Client& shooter, int slot, const PerkTarget& target);

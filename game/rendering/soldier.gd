@@ -823,6 +823,10 @@ func _pose_action(state: Dictionary, delta: float) -> void:
 	# plays once it's in, if the emote's still showing).
 	if clip != &"" and not _player.has_animation(clip) and EmoteClips.is_emote(clip):
 		EmoteClips.give(_player, model, clip)
+	# A Battlefront II saber clip (a Force power's: action_looks.ini): its
+	# species' melee file, the same way.
+	elif clip != &"" and not _player.has_animation(clip) and str(clip).contains("_sabre_"):
+		EmoteClips.give(_player, model, clip, "melee")
 	# (Not your own body seen from its eyes, nor swimming.)
 	if clip != &"" and _player.has_animation(clip) and not first_person and _swim < 0.5:
 		var key := "%s:%d" % [clip, int(state.get("action_serial", 0))]

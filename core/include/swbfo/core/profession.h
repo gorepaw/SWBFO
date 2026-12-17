@@ -211,9 +211,11 @@ int combat_level(const ProfessionBook& book, const Loadout& loadout, std::span<c
 // above, 5% less a level below, never under level_damage_floor (20 levels
 // below would be nothing at all).
 // The Force pool (docs/JEDI.md, J4) everyone it's open to carries, and
-// what it refills a second (ASSUMPTIONs, J5 and J7 tune them; perks grow them).
+// what it refills a second: a Battlefront II hero's energy (com_jedi_default's
+// 100 and EnergyRestore 15, J5), which its powers' EnergyDrain spends. J7
+// tunes them; perks grow them.
 inline constexpr double force_pool_size = 100;
-inline constexpr double force_pool_regen = 5;
+inline constexpr double force_pool_regen = 15;
 inline constexpr double level_damage_step = 0.05;
 inline constexpr double level_damage_floor = 0.1;
 double level_damage_factor(int attacker_level, int victim_level);

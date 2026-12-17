@@ -2043,6 +2043,9 @@ godot::Dictionary SwbfoClient::get_specialist_book(const godot::String& path) {
         d["radius"] = a.radius;
         d["duration"] = a.duration;
         d["channel"] = a.channel;
+        d["force"] = a.force;  // the Force it spends (docs/JEDI.md, J5)
+        d["force_rate"] = a.force_rate;
+        d["hold"] = a.hold;
         d["where"] = a.match_only ? "match" : a.world_only ? "world" : "both";
         abilities[d["id"]] = d;
     }
@@ -3184,6 +3187,10 @@ godot::Array SwbfoClient::take_events() {
                 break;
             case core::net::CombatEvent::deflected:  // attacker = the lightsaber's holder, victim = the shooter
                 entry["kind"] = "deflected";
+                break;
+            case core::net::CombatEvent::force:  // attacker = its user, victim = whom (0: the power used)
+                entry["kind"] = "force";
+                entry["power"] = int64_t(event.damage);  // core::net::ForcePower
                 break;
             case core::net::CombatEvent::kill:
                 entry["kind"] = "kill";

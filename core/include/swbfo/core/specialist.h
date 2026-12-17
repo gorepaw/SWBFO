@@ -67,6 +67,12 @@ enum class AbilityEffect : uint8_t {
     vehicle_boost,   // the user's modifiers while driving, for `duration` (a Pilot's Afterburner)
     vehicle_flare,   // explosives do nothing to the user's vehicle for `duration` (a Pilot's Flares)
     companion_self_destruct,  // the user's droids explode: `amount` within `radius` (Droid Operations)
+    // The Force's (docs/JEDI.md, J5): enemies in the cone aimed (`range`,
+    // `arc`, the `targets` nearest) take `amount` and are knocked down for
+    // `stagger` s: thrown away at `knockback` m/s (a push), or brought to
+    // the user's feet (a pull).
+    force_push,
+    force_pull,
 };
 
 // Who an ability is aimed at.
@@ -108,6 +114,19 @@ struct AbilityDef {
     int64_t xp = 20;  // its profession's experience each time it does something
     bool flair = false;  // a buff that's only for show (clients draw a holo-aura)
     bool unmark = false; // a buff that also clears the marks on its user (Smuggler's Getaway)
+    // The Force's (docs/JEDI.md, J5): what it takes from the user's Force
+    // pool (Force: refused without it), and a held power's a second while
+    // held (ForceRate, with Hold: it lasts while its key is down).
+    double force = 0;
+    double force_rate = 0;
+    bool hold = false;
+    // A cone's (Arc, degrees across, out to `range`), and the most it
+    // touches (Targets, nearest first; 0: any number).
+    double arc = 0;
+    int targets = 0;
+    // Whom it touches thrown (Knockback, m/s) and knocked down (Stagger, s).
+    double knockback = 0;
+    double stagger = 0;
 };
 
 // The ability catalog and companion templates (specialists.ini).

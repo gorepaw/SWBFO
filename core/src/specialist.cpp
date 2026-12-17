@@ -122,13 +122,14 @@ uint64_t to_uint(const std::string& text) {
     }
 }
 
-constexpr std::array<std::string_view, 29> effect_names{
+constexpr std::array<std::string_view, 31> effect_names{
     "buff",          "heal",        "heal_area", "damage_area",      "hazard",
     "cleanse",       "revive",      "cloak",     "mark",             "snare",
     "jump",          "deploy",      "strike",    "supply",           "vehicle_repair",
     "vehicle_guard", "companion_repair", "companion_overcharge", "perform", "track",
     "seeker",        "hvt",         "tranquilize", "tame",           "sample_dna",
     "blind",         "vehicle_boost", "vehicle_flare", "companion_self_destruct",
+    "force_push",    "force_pull",
 };
 constexpr std::array<std::string_view, 5> target_names{"self", "ally", "enemy", "ground", "creature"};
 constexpr std::array<std::string_view, 9> deploy_names{"none",         "heal_aura", "buff_aura", "sensor",
@@ -241,6 +242,17 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
             a.xp = int64_t(std::max(0.0, s.number("XP", 20)));
             a.flair = truthy(s.get("Flair").value_or("false"));
             a.unmark = truthy(s.get("Unmark").value_or("false"));
+            a.force = std::max(0.0, s.number("Force", 0));
+            a.force_rate = std::max(0.0, s.number("ForceRate", 0));
+            a.hold = truthy(s.get("Hold").value_or("false"));
+            a.arc = std::clamp(s.number("Arc", 0), 0.0, 360.0);
+            a.targets = std::max(0, int(s.number("Targets", 0)));
+            a.knockback = std::max(0.0, s.number("Knockback", 0));
+            a.stagger = std::max(0.0, s.number("Stagger", 0));
+            if ((a.effect == AbilityEffect::force_push || a.effect == AbilityEffect::force_pull) &&
+                (a.range <= 0 || a.arc <= 0)) {
+                throw std::runtime_error(here + ": a Force cone needs Range and Arc");
+            }
             if (ability(a.id)) throw std::runtime_error(here + ": a second ability " + a.id);
             abilities_.push_back(std::move(a));
         } else if (same(s.name, "companion")) {

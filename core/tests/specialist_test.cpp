@@ -53,6 +53,15 @@ bool has(const std::vector<std::string>& list, std::string_view id) {
 
 void test_shipped_data(const SpecialistBook& book, const ProfessionBook& professions, const ItemCatalog& catalog) {
     CHECK(book.abilities().size() >= 30);
+    // The Force's powers (docs/JEDI.md, J5): Battlefront II's push and pull,
+    // on the Force pool.
+    const AbilityDef* push = book.ability("frc_push");
+    const AbilityDef* pull = book.ability("frc_pull");
+    CHECK(push && push->effect == AbilityEffect::force_push && push->force == 50 && push->range == 20 &&
+          push->arc == 120 && push->targets == 4 && push->knockback == 15 && push->stagger > 0 && !push->hold);
+    CHECK(pull && pull->effect == AbilityEffect::force_pull && pull->force == 50 && pull->range == 40 &&
+          pull->arc == 50 && pull->targets == 1);
+    CHECK(book.ability("frc_heal") && book.ability("frc_heal")->force == 60);
     // Every ability belongs to a real, available profession, taught by one
     // of its perks (at the perk's level).
     for (const AbilityDef& a : book.abilities()) {

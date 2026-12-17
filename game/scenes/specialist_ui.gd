@@ -601,6 +601,11 @@ func _try_use(client: Object, camera: Camera3D, index: int) -> bool:
 	if _cooldown_left(entry) > 0.05:
 		_say("%s: %ds" % [str(a.get("name", entry["id"])), ceili(_cooldown_left(entry))])
 		return false
+	# A Force power without the Force for it (docs/JEDI.md, J5: its cost, the pool's own bar).
+	var cost := float(a.get("force", 0.0))
+	if cost > 0.0 and float(_own(client).get("force", 0.0)) + 0.001 < cost:
+		_say("%s: not enough Force" % str(a.get("name", entry["id"])))
+		return false
 	var target := str(a.get("target", "self"))
 	var reach := maxf(3.0, float(a.get("range", 0.0)))
 	if target == "ally":

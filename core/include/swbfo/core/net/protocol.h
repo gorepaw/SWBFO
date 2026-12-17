@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 135;
+inline constexpr uint16_t protocol_version = 136;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -504,6 +504,10 @@ struct CombatEvent {
         // A lightsaber sent a bolt back (docs/JEDI.md J3c): attacker = who
         // deflected it, victim = its shooter (whom it goes back at).
         deflected = 11,
+        // A Force power (docs/JEDI.md, J5): attacker = its user, victim =
+        // whom it touched (0: the power itself, as it's used), damage =
+        // which (ForcePower).
+        force = 12,
     };
     Kind kind = hit;
     uint32_t attacker = 0;
@@ -512,6 +516,9 @@ struct CombatEvent {
 
     friend bool operator==(const CombatEvent&, const CombatEvent&) = default;
 };
+
+// The Force's powers, as CombatEvent::force names them (its damage).
+enum class ForcePower : uint8_t { push = 0, pull = 1, choke = 2, lightning = 3, saber_throw = 4, heal = 5 };
 
 // A dropped health, ammo, dual or energy canister lying on the ground.
 struct PickupState {
