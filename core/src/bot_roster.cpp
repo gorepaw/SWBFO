@@ -352,6 +352,15 @@ using ArmorSet = std::array<const char*, 5>;
 constexpr ArmorSet stormtrooper_armor{"armor_stormtrooper_helmet", "armor_stormtrooper_chest",
                                       "armor_stormtrooper_gloves", "armor_stormtrooper_leggings",
                                       "armor_stormtrooper_boots"};
+constexpr ArmorSet rebel_battle_armor{"armor_rebel_battle_helmet", "armor_rebel_battle_chest",
+                                      "armor_rebel_battle_gloves", "armor_rebel_battle_leggings",
+                                      "armor_rebel_battle_boots"};
+constexpr ArmorSet rebel_assault_armor{"armor_rebel_assault_helmet", "armor_rebel_assault_chest",
+                                       "armor_rebel_assault_gloves", "armor_rebel_assault_leggings",
+                                       "armor_rebel_assault_boots"};
+constexpr ArmorSet rebel_camo_armor{"armor_rebel_forest_camo_helmet", "armor_rebel_forest_camo_chest",
+                                    "armor_rebel_forest_camo_gloves", "armor_rebel_forest_camo_leggings",
+                                    "armor_rebel_forest_camo_boots"};
 constexpr ArmorSet composite_armor{"armor_composite_helmet", "armor_composite_chest", "armor_composite_gloves",
                                    "armor_composite_leggings", "armor_composite_boots"};
 constexpr ArmorSet padded_armor{"armor_padded_helmet", "armor_padded_chest", "armor_padded_gloves",
@@ -359,8 +368,24 @@ constexpr ArmorSet padded_armor{"armor_padded_helmet", "armor_padded_chest", "ar
 constexpr ArmorSet ubese_armor{"armor_ubese_helmet", "armor_ubese_shirt", "armor_ubese_gloves",
                                "armor_ubese_leggings", "armor_ubese_boots"};
 
+// Each Galactic Civil War side wears its own faction's armor, the Rebellion's
+// by role as the Empire's stormtroopers wear theirs (their resists lean to
+// laser, what blasters deal: in neutral armor, which has none, the Rebellion
+// lost most Galactic Civil War maps); the Clone Wars' sides wear neutral armor.
 const ArmorSet& armor_for(std::string_view faction, Role role) {
     if (faction == "empire") return stormtrooper_armor;
+    if (faction == "rebellion") {
+        switch (role) {
+        case Role::heavy:
+        case Role::officer:
+        case Role::special:
+            return rebel_assault_armor;
+        case Role::sniper:
+            return rebel_camo_armor;
+        default:
+            return rebel_battle_armor;
+        }
+    }
     switch (role) {
     case Role::heavy:
     case Role::officer:
