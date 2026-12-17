@@ -470,9 +470,9 @@ class MainMenuOverlay extends Bf2Screen:
 	func _paint() -> void:
 		var box := centered(360, 440)
 		frame(box)
-		text("gamefont_large", "SWBFO", Vector2(box.get_center().x, box.position.y + 22 * u),
-				"Center", ACCENT)
-		text("gamefont_small", "Galaxies & Battlefront II", Vector2(box.get_center().x, box.position.y + 56 * u),
+		text("gamefont_large", "SWBFO", Vector2(box.get_center().x, box.position.y + 14 * u),
+				"Center", ACCENT, 1.8)
+		text("gamefont_small", "SWG x BF2", Vector2(box.get_center().x, box.position.y + 60 * u),
 				"Center", DIM)
 		var w := 240.0 * u
 		var x := box.get_center().x - w * 0.5

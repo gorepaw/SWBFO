@@ -944,7 +944,7 @@ bool App::frame() {
         }
     }
     ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + 46 * s));
-    ImGui::TextColored(th::dim, "Battlefront II battles on the planets of Galaxies.");
+    ImGui::TextColored(th::dim, "A Star Wars Galaxies Private Server with the Gameplay of Battlefront II");
     ImGui::Dummy(ImVec2(0, 6 * s));
 
     // The screen, in a panel down the middle; the horizon shows below it.
