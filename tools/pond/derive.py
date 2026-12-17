@@ -10,7 +10,8 @@ show the same facts. derive() sets on every record:
   r["p"]  its planet's display name, where it has one ("Yavin 4")
   r["x"]  computed fields, {Field: value or [values]}: an item's sources and
           crafter, a creature's planets and level band, a quest's content and
-          rewards, armor's resistance per damage type, ...
+          rewards, armor's share of its resistance per damage type, and (from
+          swbfo_wiki_export) what each armor piece stops per damage type, ...
 
 and returns the schema: per kind, every field's type (num, enum, list, ref,
 text, coords, path), a label, the default columns, the facets a list offers and
@@ -22,6 +23,12 @@ The rules restated here are the server's; keep them in step:
   vendor stock   gear_vendor_sells in core/src/items.cpp, _on_sale in game/ui/vendor_screen.gd
   rare drops     roll_instrument_drop / roll_jewelry_drop in core/src/loot.cpp
   factions       normalize_faction in core/src/items.cpp
+  armor numbers  not restated: swbfo_wiki_export asks the core (ItemCatalog::resolve_gear, stats_for,
+                 mitigated_damage in core/src/loadout.cpp). The rule it applies: a piece gives its slot's
+                 share (armor_slot_share) of its class's budget (armor_budget): general mitigation, typed
+                 resistance spread by the item's Resist (the ResistX shares here), health, mobility. A hit of
+                 type T keeps (1 - general) * (1 - typed T) of its damage (each capped at 90%); worn pieces'
+                 shares add before that. StopsX is a piece worn alone, Standard grade, Mk 0.
 """
 import json
 import subprocess
@@ -80,7 +87,11 @@ LABELS = {
     "HeadshotX": "Headshot ×", "CritChance": "Crit chance", "VsVehicles": "Vs vehicles ×", "HitType": "Hits as",
 }
 for _t in DAMAGE_TYPES:
-    LABELS["Resist" + _t.title()] = "Resist " + _t
+    LABELS["Resist" + _t.title()] = "Resist " + _t + " (share)"
+    LABELS["Stops" + _t.title()] = "Stops " + _t
+# armor stats (swbfo_wiki_export, worn alone, Standard grade, Mk 0)
+LABELS.update({"StopsAny": "Stops any damage", "HealthBonus": "Health bonus", "RunSpeedChange": "Run speed",
+               "SprintChange": "Sprint speed", "StaminaChange": "Stamina regen"})
 
 # Per kind: default columns, the facets its list offers (others are added by type), presets.
 # Planet is never a facet: both pages filter by planet (r.p) with a select of their own.
@@ -89,7 +100,8 @@ KINDS = {
         "cols": ["Kind", "Slot", "Faction", "CostCredits", "From", "Crafter"],
         # a weapons-only list (kind:weapon) reads better with: Archetype, Dps, SustainedDps, ShotDamage, FireRate, Range
         "weapon_cols": ["Archetype", "HitType", "Dps", "SustainedDps", "ShotDamage", "FireRate", "Range", "Clip"],
-        "armor_cols": ["Slot", "ArmorClass"] + ["Resist" + t.title() for t in DAMAGE_TYPES],
+        # (the Resist<Type> shares stay as fields, but no longer columns: Stops<Type> says what they come to)
+        "armor_cols": ["Slot", "ArmorClass"] + ["Stops" + t.title() for t in DAMAGE_TYPES] + ["HealthBonus"],
         "facets": ["ItemGroup", "Kind", "Slot", "Faction", "From", "Crafted", "Crafter", "Archetype", "ArmorClass", "DamageType", "Equipment", "CostCredits", "CraftLevel"],
         "presets": [["Everything", ""], ["Weapons", "kind:weapon"], ["Armor", "kind:armor"], ["Clothing", "kind:clothing"],
                     ["Jewelry", "kind:jewelry"], ["Consumables", "kind:supply"], ["Vehicles & ships", "itemgroup:\"Vehicles & ships\""],
@@ -695,22 +707,43 @@ STATS = {"dps": "Dps", "sustained_dps": "SustainedDps", "damage": "ShotDamage", 
          "vs_vehicles": "VsVehicles", "damage_type": "HitType"}
 
 
+# Armor stats from the same export ("armor": per piece, worn alone at Standard grade, Mk 0): its key -> our
+# computed field. The "stops*" figures are shares of a hit's damage the piece stops, from the game's own
+# mitigated_damage (general mitigation and the type's, combined); health is added points; the last three
+# are changes (+0.02: 2% faster). A whole set adds its pieces' general and typed shares (capped at 90%
+# each) before combining, so the pieces' figures understate a set a little.
+ARMOR_STATS = {"stops": "StopsAny", "health": "HealthBonus", "run_speed": "RunSpeedChange",
+               "sprint": "SprintChange", "stamina": "StaminaChange"}
+for _t in DAMAGE_TYPES:
+    ARMOR_STATS["stops_" + _t] = "Stops" + _t.title()
+
+
 def load_stats(path=None, exe=None, game=".", bf2_items=None):
-    """Weapon stats: a JSON file swbfo_wiki_export wrote, or run it on a game folder."""
+    """Item stats by item id: a JSON file swbfo_wiki_export wrote, or run it on a game folder.
+
+    Weapons and armor in one dict (an item is one or the other; armor's keys are ARMOR_STATS')."""
     if exe:
         cmd = [exe, "--game", game] + (["--bf2-items", bf2_items] if bf2_items else [])
         out = subprocess.run(cmd, capture_output=True, check=True)
-        return json.loads(out.stdout.decode("utf-8")).get("weapons", {})
-    if path:
+        doc = json.loads(out.stdout.decode("utf-8"))
+    elif path:
         with open(path, encoding="utf-8") as f:
-            return json.load(f).get("weapons", {})
-    return {}
+            doc = json.load(f)
+    else:
+        return {}
+    return {**doc.get("weapons", {}), **{i: {"armor": 1, **st} for i, st in doc.get("armor", {}).items()}}
 
 
 def add_stats(recs, stats):
     for r in recs:
         st = stats.get(r["i"]) if r["k"] == "item" and r["i"] else None
         if not st:
+            continue
+        if st.get("armor"):
+            for k, field in ARMOR_STATS.items():
+                v = st.get(k)
+                if v:  # a zero is no figure (a piece with no run-speed change shows nothing)
+                    r["x"][field] = round(v, 4)
             continue
         if not st.get("damage") and not st.get("blast"):
             continue  # medpacks, tools and other things that don't hurt

@@ -398,6 +398,9 @@ function fmtNumber(F, v) {
   if (MONEY.has(F)) return f ? cr(f) : "–";
   if (CHANCE.has(F) && f <= 1) return pct(f);
   if (/^Resist(?!Total)/.test(F)) return pct(f, 0);
+  if (/^Stops/.test(F)) return `${(f * 100).toFixed(1)}%`;
+  if (/Change$/.test(F)) return `${f < 0 ? "−" : "+"}${num(Math.abs(f) * 100, 1)}%`;  // armor's run speed, sprint, stamina
+  if (F === "HealthBonus") return `+${num(f, 1)}`;
   if (/^(Level|Tier|ChainDepth|RequiredLevel|CraftLevel|Steps)$/.test(F)) return String(f);
   return num(f, 3);
 }
@@ -833,16 +836,20 @@ const FROM_TEXT = {
 };
 const SKIP_STAT = new Set(["CostCredits", "CostFactionPoints", "SellValue", "DropLevel", "Droppers", "CraftLevel", "Enhancements", "StructureRadius"]);
 function resistTable(r) {
-  const rows = DAMAGE_TYPES.filter((t) => r.x["Resist" + titleCase(t)] != null).map((t) => [t, r.x["Resist" + titleCase(t)]]);
+  const stops = r.x.StopsLaser != null || r.x.StopsMelee != null;  // armor with the game's own numbers
+  const rows = DAMAGE_TYPES.filter((t) => r.x["Resist" + titleCase(t)] != null || (stops && r.x["Stops" + titleCase(t)] != null))
+    .map((t) => [t, r.x["Resist" + titleCase(t)], r.x["Stops" + titleCase(t)]]);
   if (!rows.length) return "";
-  return `<table class="wtable resists"><thead><tr><th>Damage type</th><th>Share of the piece's resistance</th></tr></thead><tbody>
-    ${rows.map(([t, f]) => `<tr><td>${esc(nice(t))}</td><td><span class="bar"><i style="width:${Math.min(100, f * 100)}%"></i></span> ${pct(f, 0)}</td></tr>`).join("")}</tbody></table>`;
+  const share = (f) => f == null ? "–" : `<span class="bar"><i style="width:${Math.min(100, f * 100)}%"></i></span> ${pct(f, 0)}`;
+  return `<table class="wtable resists"><thead><tr><th>Damage type</th>${stops ? "<th>Stopped by this piece</th>" : ""}<th>Share of the piece's resistance</th></tr></thead><tbody>
+    ${rows.map(([t, f, s]) => `<tr><td>${esc(nice(t))}</td>${stops ? `<td>${s == null ? "–" : `${(s * 100).toFixed(1)}%`}</td>` : ""}<td>${share(f)}</td></tr>`).join("")}</tbody></table>`;
 }
 // A line of the item's stats, in words: used by the page and the hover card.
 const WEAPON_STATS = ["Dps", "SustainedDps", "ShotDamage", "Pellets", "DamageFar", "BlastDamage", "BlastRadius", "FireRate", "Clip", "ReloadTime", "Range", "HeadshotX", "VsVehicles", "HitType"];
+const ARMOR_STATS = ["StopsAny", "HealthBonus", "RunSpeedChange", "SprintChange", "StaminaChange"];
 function itemStats(r) {
   const out = [];
-  for (const F of WEAPON_STATS) if (r.x[F] != null) out.push([lab(F), fmtOne("item", r, F, String(r.x[F]), true)]);
+  for (const F of [...WEAPON_STATS, ...ARMOR_STATS]) if (r.x[F] != null) out.push([lab(F), fmtOne("item", r, F, String(r.x[F]), true)]);
   for (const [k, v] of r.v) {
     if (SKIP_STAT.has(k) || !NUMERIC.test(v) || ftype("item", k) !== "num") continue;
     out.push([lab(k), fmtNumber(k, v)]);
@@ -878,7 +885,7 @@ function pgItem(r) {
   ]));
   const stats = itemStats(r);
   if (stats.length || mods.length || r.x.ResistLaser != null || DAMAGE_TYPES.some((t) => r.x["Resist" + titleCase(t)] != null)) {
-    h += card("Stats", kv(stats) + (r.x.Dps != null ? `<p class="fine">Weapon stats are for Standard grade, Mk 0.</p>` : "") + (mods.length ? `<ul class="plain">${mods.map((m) => `<li>${plainStat(m)}</li>`).join("")}</ul>` : "") + resistTable(r));
+    h += card("Stats", kv(stats) + (r.x.Dps != null ? `<p class="fine">Weapon stats are for Standard grade, Mk 0.</p>` : "") + (r.x.StopsAny != null || r.x.StopsLaser != null ? `<p class="fine">Armor stats are for this piece worn alone, Standard grade, Mk 0. A whole set adds its pieces' shares, up to 90% a damage type.</p>` : "") + (mods.length ? `<ul class="plain">${mods.map((m) => `<li>${plainStat(m)}</li>`).join("")}</ul>` : "") + resistTable(r));
   }
   h += setCard(r);
   // Where to get it.
@@ -1432,7 +1439,7 @@ function viewHome() {
     return `<a class="tile" href="${kindHref(first)}"><span class="tl">${esc(cat)}</span><span class="tv">${num(total)}</span>
       <span class="ts">${esc(CAT_BLURB[cat] || kinds.map((k) => LABEL[k]).join(", "))}</span></a>`;
   }).join("");
-  const quick = [["Weapons", "#/k/item?f.Kind=weapon"], ["Weapons by DPS", "#/k/item?f.Kind=weapon&s=-Dps"], ["Armor", "#/k/item?f.Kind=armor"], ["Armor by resistance", "#/k/item?f.Kind=armor&s=-ResistTotal"], ["Creatures by level", "#/k/creature_type?s=Level"], ["Enemies by level", "#/k/bandit_type?s=Level"],
+  const quick = [["Weapons", "#/k/item?f.Kind=weapon"], ["Weapons by DPS", "#/k/item?f.Kind=weapon&s=-Dps"], ["Armor", "#/k/item?f.Kind=armor"], ["Armor by laser stopped", "#/k/item?f.Kind=armor&s=-StopsLaser"], ["Creatures by level", "#/k/creature_type?s=Level"], ["Enemies by level", "#/k/bandit_type?s=Level"],
     ["Quests by level", "#/k/quest?s=Level"], ["Themeparks", "#/themeparks"], ["Questlines", "#/questlines"], ["Dungeons & heroics", "#/dungeons"], ["Landmarks", "#/k/site"],
     ["Item sets", "#/k/set"], ["Special attacks", "#/k/npc_special"], ["What changed", "#/changes"]];
   return `<div class="whead"><p class="kicker">The galaxy's records</p><h1>SWBFO wiki</h1>
@@ -1468,13 +1475,14 @@ let tipEl = null, tipTimer = 0, tipLink = null;
 function itemTip(r) {
   const k = kindOf(r), price = fnum(r, "CostCredits");
   const stats = itemStats(r).slice(0, 6);
-  const res = DAMAGE_TYPES.filter((t) => r.x["Resist" + titleCase(t)] != null).map((t) => `${nice(t)} ${pct(r.x["Resist" + titleCase(t)], 0)}`);
+  const stops = DAMAGE_TYPES.some((t) => r.x["Stops" + titleCase(t)] != null);
+  const res = DAMAGE_TYPES.filter((t) => r.x[(stops ? "Stops" : "Resist") + titleCase(t)] != null).map((t) => `${nice(t)} ${pct(r.x[(stops ? "Stops" : "Resist") + titleCase(t)], stops ? 1 : 0)}`);
   const mods = [...vals(r, "Modifier"), ...vals(r, "Buff")].slice(0, 4);
   return `<strong>${esc(r.n)}</strong>
     <div class="muted">${esc([ITEM_KIND[k] || nice(k), val(r, "Slot") && nice(val(r, "Slot")), val(r, "Faction") && val(r, "Faction") !== "neutral" ? nice(val(r, "Faction")) : null, val(r, "ArmorClass") && nice(val(r, "ArmorClass"))].filter(Boolean).join(" · "))}</div>
     ${price ? `<div>${cr(price)}</div>` : ""}
     ${stats.length ? `<div class="tipstats">${stats.map(([a, b]) => `<span>${esc(a)} <b>${b}</b></span>`).join("")}</div>` : ""}
-    ${res.length ? `<div class="faint">Resistance split: ${esc(res.join(", "))}</div>` : ""}
+    ${res.length ? `<div class="faint">${stops ? "Stops" : "Resistance split"}: ${esc(res.join(", "))}</div>` : ""}
     ${mods.length ? `<ul class="plain">${mods.map((m) => `<li>${plainStat(m)}</li>`).join("")}</ul>` : ""}
     ${(r.x.From || []).length ? `<div class="faint">${esc((r.x.From || []).map((f) => FROM_TEXT[f] || nice(f)).join(" · "))}</div>` : ""}`;
 }

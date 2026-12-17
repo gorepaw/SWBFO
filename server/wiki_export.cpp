@@ -1,6 +1,7 @@
 // Every weapon's stats as the game works them out (ItemCatalog::resolve_weapon:
-// the Battlefront II or archetype base, then the item's multipliers), as JSON,
-// for the website's wiki (tools/wiki/build_wiki.py --stats) and the Data Pond.
+// the Battlefront II or archetype base, then the item's multipliers), and each
+// armor piece's (resolve_gear's modifiers worn alone), as JSON, for the
+// website's wiki (tools/wiki/build_wiki.py --stats) and the Data Pond.
 //
 //   swbfo_wiki_export [--game <game dir>] [--catalog items/swg_catalog.ini]
 //                     [--bf2-items imported_assets/items] [--out <file>]
@@ -123,6 +124,30 @@ int main(int argc, char** argv) {
           << ",\"range\":" << num(range) << ",\"bolt_speed\":" << num(w.bolt_speed)
           << ",\"spread\":" << num(w.yaw_spread) << ",\"headshot\":" << num(w.headshot_multiplier)
           << ",\"crit_chance\":" << num(w.crit_chance) << ",\"vs_vehicles\":" << num(w.vehicle_factor) << "}";
+    }
+    o << "},\"armor\":{";
+    // Armor: what each piece does worn alone, through the game's own path (resolve_gear's grade-scaled
+    // modifiers, stats_for to apply them, mitigated_damage for what a hit loses). A whole set adds its pieces'
+    // shares first (general and typed mitigation each add, capped at max_mitigation, then combine), so
+    // a set stops a little more than the pieces' figures combined one by one.
+    first = true;
+    const swbfo::core::CharacterStats bare;
+    for (const swbfo::core::ItemDef& def : catalog.all()) {
+        if (def.kind != swbfo::core::ItemKind::armor) continue;
+        swbfo::core::Loadout worn;
+        worn.gear.push_back(catalog.resolve_gear(def, swbfo::core::ItemGrade::standard, 0));
+        const swbfo::core::CharacterStats s = swbfo::core::stats_for(worn);
+        o << (first ? "" : ",") << json_string(def.id) << ":{\"stops\":" << num(s.mitigation);
+        first = false;
+        for (size_t t = 0; t < swbfo::core::damage_type_count; ++t) {
+            const auto type = swbfo::core::DamageType(t);
+            o << ",\"stops_" << swbfo::core::damage_type_name(type)
+              << "\":" << num(1.0 - swbfo::core::mitigated_damage(s, 1.0, type));
+        }
+        o << ",\"health\":" << num(s.max_health - bare.max_health)
+          << ",\"run_speed\":" << num(s.move.run_speed / bare.move.run_speed - 1.0)
+          << ",\"sprint\":" << num(s.move.sprint_factor / bare.move.sprint_factor - 1.0)
+          << ",\"stamina\":" << num(s.move.energy_restore / bare.move.energy_restore - 1.0) << "}";
     }
     o << "}}\n";
     if (out_path.empty()) {
