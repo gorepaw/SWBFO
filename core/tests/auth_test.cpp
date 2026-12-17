@@ -187,13 +187,24 @@ void test_server_admits_token_holders() {
     run({&back}, 0.5);
     CHECK(back.status() == GameClient::Status::connected);
 
-    // A new character made in the same game (its one token spent): in too,
-    // and the account's.
-    LoopbackLink alt_link{hub, {8, 1}};
+    // A second character of the account while Kyle plays: refused (one
+    // character at a time, no multiboxing).
+    LoopbackLink twin_link{hub, {9, 1}};
     ClientConfig alt_config = kyle_config;
     alt_config.name = "Katarn";
+    GameClient twin{twin_link, world, alt_config};
+    run({&back, &twin}, 0.5);
+    CHECK(twin.status() == GameClient::Status::refused);
+    CHECK(twin.refusal().find("one character at a time") != std::string::npos);
+    CHECK(!store.find_by_name("Katarn"));
+
+    // Once Kyle has left, a new character made in the same game (its one
+    // token spent): in, and the account's.
+    back.disconnect();
+    run({&back}, 0.5);
+    LoopbackLink alt_link{hub, {8, 1}};
     GameClient alt{alt_link, world, alt_config};
-    run({&back, &alt}, 0.5);
+    run({&alt}, 0.5);
     CHECK(alt.status() == GameClient::Status::connected);
     const auto alt_saved = store.find_by_name("Katarn");
     CHECK(alt_saved && store.get_extra(alt_saved->id, "account") == "4242");
@@ -202,10 +213,35 @@ void test_server_admits_token_holders() {
     // playing, or not (the saved character's), and no one for strangers.
     CHECK(server.account_of("Kyle") == 4242 && server.account_of("Katarn") == 4242);
     CHECK(server.account_of("deploy-probe") == 0 && server.account_of("Nobody") == 0);
-    back.disconnect();
     alt.disconnect();
-    run({&back, &alt}, 0.5);
+    run({&alt}, 0.5);
     CHECK(server.account_of("Kyle") == 4242);
+
+    // New characters' names (swbfo.com/rules): nothing offensive, nothing
+    // passing for staff; refused before any character is made.
+    for (const char* name : {"Sh1t Head", "Server Admin"}) {
+        LoopbackLink bad_link{hub, {10, 1}};
+        ClientConfig bad_config{.server = server_at, .name = name};
+        bad_config.join_token = signer.sign(31, name, "galaxy-1", unix_now() + 600);
+        GameClient bad{bad_link, world, bad_config};
+        run({&bad}, 0.5);
+        CHECK(bad.status() == GameClient::Status::refused);
+        CHECK(bad.refusal().find(std::string(name) == "Server Admin" ? "staff" : "offensive") != std::string::npos);
+        CHECK(!store.find_by_name(name));
+    }
+
+    // An admin's account may play two at once (testing).
+    LoopbackLink rahm_link{hub, {11, 1}};
+    ClientConfig rahm_config{.server = server_at, .name = "Rahm"};
+    rahm_config.join_token = signer.sign(55, "Rahm", "galaxy-1", unix_now() + 600, true);
+    GameClient rahm{rahm_link, world, rahm_config};
+    run({&rahm}, 0.5);
+    LoopbackLink kota_link{hub, {12, 1}};
+    ClientConfig kota_config = rahm_config;
+    kota_config.name = "Kota";
+    GameClient kota{kota_link, world, kota_config};
+    run({&rahm, &kota}, 0.5);
+    CHECK(rahm.status() == GameClient::Status::connected && kota.status() == GameClient::Status::connected);
 }
 
 // Game Masters (docs/GM.md): an admin account's character made as one is

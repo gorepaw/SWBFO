@@ -13,6 +13,7 @@
 #include "swbfo/core/net/bytes.h"
 #include "swbfo/core/net/pack.h"
 #include "swbfo/core/net/protocol.h"
+#include "swbfo/core/name_rules.h"
 #include "swbfo/core/performance.h"
 
 namespace swbfo::core {
@@ -1687,6 +1688,20 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
         }
         account = checked.token->account;
         admin = checked.token->admin;
+        // One character at a time per account (no multiboxing: swbfo.com/rules).
+        // A character moving between planets is the same name; an admin's
+        // account may run several to test with.
+        if (!admin && !admit) {
+            for (GameServer* g : all_servers()) {
+                for (const Client& c : g->clients_) {
+                    if (c.account == account && c.name != name && !c.bot_ticketed) {
+                        return refuse(std::format("{} on your account is still in the game: one character at a "
+                                                  "time. If it just left, try again in a minute.",
+                                                  c.name));
+                    }
+                }
+            }
+        }
         known_accounts_[name] = {account, unix_now + 12 * 3600};
     }
     std::optional<int> admitted_team = -1;
@@ -1783,6 +1798,13 @@ GameServer::Client* GameServer::join(const net::Endpoint& from, const net::Hello
                 spawn = world_.clamp(saved->position);
                 where = "returning";
             } else {
+                // A new player character's name (swbfo.com/rules); bots and
+                // servers without accounts name their own.
+                if (account != 0) {
+                    if (const std::string why = character_name_problem(name); !why.empty()) {
+                        return refuse(why);
+                    }
+                }
                 CharacterRecord created{.name = name, .position = spawn, .yaw = 0};
                 if (brought_look) {
                     joined.species = *brought_species;
