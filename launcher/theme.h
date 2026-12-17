@@ -35,7 +35,8 @@ float scale();
 
 // Behind everything: space, drifting stars, a dusk horizon with two suns.
 void draw_backdrop(double time);
-// The mark (as on the website's emblem.svg), centered at `center`.
+// The mark (as on the website's emblem.svg), centered at `center`; `radius` reaches
+// the plate's corners.
 void emblem(ImDrawList* draw, ImVec2 center, float radius);
 
 // A button with cut corners and an uppercase Michroma label. `width` 0: fits

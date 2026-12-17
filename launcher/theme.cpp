@@ -1,5 +1,7 @@
 #include "theme.h"
 
+#include <imgui_internal.h>
+
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -244,17 +246,58 @@ void draw_backdrop(double time) {
 }
 
 void emblem(ImDrawList* draw, ImVec2 center, float radius) {
-    // emblem.svg's 64-unit box, its middle at 32.
-    const float k = radius / 28.0f;
-    const auto p = [&](float x, float y) { return ImVec2(center.x + (x - 32) * k, center.y + (y - 32) * k); };
-    const ImVec2 ring[] = {p(22, 4), p(42, 4), p(60, 22), p(60, 42), p(42, 60), p(22, 60), p(4, 42), p(4, 22)};
-    draw->AddPolyline(ring, 8, col(gold), ImDrawFlags_Closed, 3.2f * k);
-    const ImVec2 star[] = {p(32, 11), p(36.2f, 27.8f), p(53, 32), p(36.2f, 36.2f),
-                           p(32, 53), p(27.8f, 36.2f), p(11, 32), p(27.8f, 27.8f)};
-    for (int i = 0; i < 8; ++i) {
-        draw->AddTriangleFilled(center, star[i], star[(i + 1) % 8], col(gold));
+    // The kyber core, in emblem.svg's 64-unit box (its middle at 32, the plate's
+    // corners 31 out): tools/release/make_icon.py draws the same.
+    const float k = radius / 31.0f;
+    const auto hexagon = [&](float r, ImVec2* out) {
+        for (int i = 0; i < 6; ++i) {
+            const float a = (-90.0f + 60.0f * i) * 3.14159265f / 180.0f;
+            out[i] = ImVec2(center.x + std::cos(a) * r * k, center.y + std::sin(a) * r * k);
+        }
+    };
+    ImVec2 h[6], h2[6];
+    hexagon(31, h);
+    draw->AddConvexPolyFilled(h, 6, rgba(6, 11, 22, 1));
+    hexagon(30.5f, h);
+    draw->AddPolyline(h, 6, rgba(34, 52, 78, 1), ImDrawFlags_Closed, 0.9f * k);
+    // The gold ring's glow, then the ring and the spokes, shaded top to bottom.
+    hexagon(24.5f, h);
+    draw->AddPolyline(h, 6, rgba(255, 170, 40, 0.12f), ImDrawFlags_Closed, 6.5f * k);
+    draw->AddPolyline(h, 6, rgba(255, 170, 40, 0.22f), ImDrawFlags_Closed, 4.4f * k);
+    const int gold_start = draw->VtxBuffer.Size;
+    draw->AddPolyline(h, 6, IM_COL32_WHITE, ImDrawFlags_Closed, 2.9f * k);
+    hexagon(15.5f, h2);
+    for (int i = 0; i < 6; ++i) {
+        draw->AddLine(h[i], h2[i], IM_COL32_WHITE, 2.1f * k);
     }
-    draw->AddCircleFilled(center, 3.2f * k, col(space), 16);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, gold_start, draw->VtxBuffer.Size,
+                                                  ImVec2(center.x, center.y - 24.5f * k),
+                                                  ImVec2(center.x, center.y + 24.5f * k), IM_COL32(255, 230, 150, 255),
+                                                  IM_COL32(206, 130, 28, 255));
+    hexagon(23.4f, h);
+    draw->AddPolyline(h, 6, rgba(255, 248, 220, 0.55f), ImDrawFlags_Closed, 0.4f * k);
+    // The thin cyan ring, a tick across it at each spoke.
+    const ImU32 cyan = rgba(120, 220, 255, 0.67f);
+    hexagon(17.9f, h);
+    draw->AddPolyline(h, 6, cyan, ImDrawFlags_Closed, 0.9f * k);
+    for (int i = 0; i < 6; ++i) {
+        const float ux = (h[i].x - center.x) / (17.9f * k), uy = (h[i].y - center.y) / (17.9f * k);
+        draw->AddLine(ImVec2(h[i].x + uy * 2.75f * k, h[i].y - ux * 2.75f * k),
+                      ImVec2(h[i].x - uy * 2.75f * k, h[i].y + ux * 2.75f * k), cyan, 1.0f * k);
+    }
+    // The crystal: its glow, four facets around a raised table, a glint on the upper-left edge.
+    glow(draw, center, 17 * k, 79, 216, 255, 0.75f);
+    const float r = 10 * k, t = r * 0.42f;
+    const ImVec2 top(center.x, center.y - r), right(center.x + r, center.y), bot(center.x, center.y + r),
+        left(center.x - r, center.y);
+    const ImVec2 ttop(center.x, center.y - t), tright(center.x + t, center.y), tbot(center.x, center.y + t),
+        tleft(center.x - t, center.y);
+    draw->AddQuadFilled(left, top, ttop, tleft, rgba(220, 250, 255, 1));
+    draw->AddQuadFilled(top, right, tright, ttop, rgba(120, 226, 255, 1));
+    draw->AddQuadFilled(right, bot, tbot, tright, rgba(24, 120, 170, 1));
+    draw->AddQuadFilled(bot, left, tleft, tbot, rgba(60, 176, 226, 1));
+    draw->AddQuadFilled(ttop, tright, tbot, tleft, rgba(170, 238, 255, 1));
+    draw->AddLine(left, top, rgba(255, 255, 255, 0.8f), std::max(1.0f, 0.5f * k));
 }
 
 bool button(const char* label, bool primary, bool enabled, float width, float height) {
