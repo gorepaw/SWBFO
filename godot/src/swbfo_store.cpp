@@ -7,6 +7,7 @@
 #include <godot_cpp/core/class_db.hpp>
 
 #include "swbfo/core/crafting.h"
+#include "swbfo/core/name_rules.h"
 #include "swbfo/core/sabacc.h"
 #include "swbfo/core/ships.h"
 #include "swbfo/core/species.h"
@@ -830,6 +831,10 @@ double SwbfoCharacterStore::perk_bonus(const godot::PackedStringArray& perks, co
     return core::perk_bonus(professions_, std::span<const std::string>(known), to_std(key));
 }
 
+godot::String SwbfoCharacterStore::name_problem(const godot::String& name) {
+    return godot::String::utf8(core::character_name_problem(to_std(name)).c_str());
+}
+
 godot::String SwbfoCharacterStore::grade_name(int64_t grade) {
     const std::string_view n = core::item_grade_name(core::clamp_grade(int(grade)));
     return godot::String::utf8(n.data(), int(n.size()));
@@ -1262,6 +1267,7 @@ void SwbfoCharacterStore::_bind_methods() {
     ClassDB::bind_method(D_METHOD("resolve_item_stats", "def_id", "grade", "mark", "color_json"),
                          &SwbfoCharacterStore::resolve_item_stats, DEFVAL(1), DEFVAL(0), DEFVAL("{}"));
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("grade_name", "grade"), &SwbfoCharacterStore::grade_name);
+    ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("name_problem", "name"), &SwbfoCharacterStore::name_problem);
     ClassDB::bind_static_method("SwbfoCharacterStore", D_METHOD("craft_material_amount", "amount", "mark", "focus_pct"),
                                 &SwbfoCharacterStore::craft_material_amount);
     ClassDB::bind_method(D_METHOD("item_display_name", "def_id", "mark"), &SwbfoCharacterStore::item_display_name,

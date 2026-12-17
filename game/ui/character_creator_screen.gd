@@ -615,6 +615,12 @@ func _submit() -> void:
 	if trimmed.length() < 2:
 		_error_msg = "Name must be at least 2 characters"
 		return
+	# The rules the server holds new names to (swbfo.com/rules): no offensive
+	# names, none that pass for staff.
+	var problem := SwbfoCharacterStore.name_problem(trimmed)
+	if problem != "":
+		_error_msg = problem
+		return
 	if _store == null:
 		return
 	var sp := _current_species()

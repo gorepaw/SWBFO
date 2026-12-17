@@ -74,6 +74,8 @@ public:
     // A grade's name ("Fine"), and a slot's materials for a craft at a mark
     // and Experimentation Focus (core craft_material_amount).
     static godot::String grade_name(int64_t grade);
+    // Why a new character can't be called `name` (core character_name_problem), or "".
+    static godot::String name_problem(const godot::String& name);
     static int64_t craft_material_amount(int64_t amount, int64_t mark, int64_t focus_pct);
     // An item's name at a mark ("E-11 Blaster Rifle Mk IV"), and what the
     // mark asks for: {level, profession (its name; "" for the character's

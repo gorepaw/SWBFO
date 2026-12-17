@@ -132,8 +132,8 @@ std::string character_name_problem(std::string_view name) {
 
     static const std::vector<std::string> any = decoded(any_rot13);
     static const std::vector<std::string> word = decoded(word_rot13);
-    const std::string offensive = "That name isn't allowed. Names can't be offensive (see swbfo.com/rules).";
-    const std::string staff = "That name could pass for the game's staff. Please pick another.";
+    const std::string offensive = "That name isn't allowed: names can't be offensive.";
+    const std::string staff = "That name could pass for staff: pick another.";
     const auto plain_also_squeezed = [](const std::string& p, std::string_view term, bool whole) {
         // As typed, then squeezed (only for terms squeezing leaves alone).
         const std::string sq = squeezed(p);
