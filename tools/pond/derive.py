@@ -72,12 +72,12 @@ LABELS = {
     "Steps": "Steps", "Rewards": "Rewards", "Unlocks": "Unlocks", "ChainDepth": "Chain step", "Users": "Used by",
     "Items": "Items", "Makes": "Makes", "Profession": "Profession", "Trainers": "Trainers", "Services": "Services",
     "Quests": "Quests", "Vendors": "Vendors", "Location": "Location", "Encounters": "Encounters", "Bosses": "Bosses",
-    "Dungeon": "Dungeon", "Resist": "Resistance", "ResistTotal": "Total resistance", "Modes": "Modes",
+    "Dungeon": "Dungeon", "ParkName": "Themepark", "Waves": "Foes", "BossIds": "Bosses", "Set": "Set", "Resist": "Resistance", "ResistTotal": "Total resistance", "Modes": "Modes",
     # weapon stats (swbfo_wiki_export, at Standard grade, Mk 0)
     "Dps": "DPS", "SustainedDps": "Sustained DPS", "ShotDamage": "Damage", "Pellets": "Pellets",
     "DamageFar": "Damage at range", "BlastDamage": "Blast damage", "BlastRadius": "Blast radius (m)",
     "FireRate": "Shots/s", "Clip": "Clip", "ReloadTime": "Reload / cool (s)", "Range": "Range (m)",
-    "HeadshotX": "Headshot ×", "CritChance": "Crit chance", "VsVehicles": "Vs vehicles ×", "HitType": "Damage type",
+    "HeadshotX": "Headshot ×", "CritChance": "Crit chance", "VsVehicles": "Vs vehicles ×", "HitType": "Hits as",
 }
 for _t in DAMAGE_TYPES:
     LABELS["Resist" + _t.title()] = "Resist " + _t
@@ -209,6 +209,20 @@ def band(level):
     lo = (lv - 1) // 10 * 10 + 1
     return "%d–%d" % (lo, lo + 9)
 
+
+# Themeparks by their Park id (docs/THEMEPARKS.md).
+PARKS = {"jabba": "Jabba's Palace", "nym": "Nym's Stronghold", "meatlump": "The Meatlump Hideout",
+         "imperial": "The Imperial storyline", "rebel": "The Rebel storyline", "marauder": "The Marauders",
+         "witches": "The Witches of Dathomir", "quarantine": "The Quarantine Zone",
+         "quarantine_prologue": "The Quarantine Zone: prologue", "hot": "Hero of Tatooine",
+         "hot_honor": "Hero of Tatooine: honor", "hot_intellect": "Hero of Tatooine: intellect",
+         "coa_rebel": "The Cries of Alderaan (Rebel)", "coa_imperial": "The Cries of Alderaan (Imperial)",
+         "bestine_museum": "The Bestine Museum", "om_aynat": "Om Aynat's collection", "warren": "The Warren",
+         "krayt_skull_borvo": "The Krayt Skull (Borvo)", "krayt_skull_huff": "The Krayt Skull (Huff Darklighter)",
+         "racing": "Racing", "royal_kidnapping": "The Royal Kidnapping", "zicx": "The Zicx Bug Bomb"}
+# Dungeon quest files with no instance of their own (open-world dungeons, shared names).
+DUNGEON_FILES = {"corellian_corvette": "Corellian Corvette", "geonosian_lab": "Geonosian Bio-Lab",
+                 "death_watch_bunker": "Death Watch Bunker", "echo_base": "The Battle of Echo Base"}
 
 # Words in Galaxies' special-attack ids ("fullautosingle1", "pointblankarea"), longest first.
 WORDS = sorted("""full auto single area point blank body head leg mind health action over charge suppression
@@ -408,6 +422,7 @@ def derive(records, stats=None):
             if len(parts) >= 2:
                 add(src, parts[-1], "forge")
     has_vendor = {first(v, "Type") or "gear_vendor" for v in kind("vendor")}
+    set_name = {r["i"]: r["n"] for r in kind("set") if r["i"]}
     gear_stock, garage_stock, junk_buy = [], [], []
     for x in items:
         xk, price = item_kind(x), fnum(first(x, "CostCredits"))
@@ -441,6 +456,8 @@ def derive(records, stats=None):
             g["Crafter"] = pn(c["prof"])
             g["CraftLevel"] = c["level"]
         g["From"] = sorted(s) or ["none"]
+        if first(x, "Set"):
+            g["Set"] = set_name.get(first(x, "Set"), title(first(x, "Set")))
         users = sorted({u for t in drops.get(x["i"], ()) for u in table_users.get(t, ())})
         if users:
             g["Droppers"] = len(users)
@@ -562,6 +579,12 @@ def derive(records, stats=None):
                 rw.append(name)
         g["Rewards"] = rw or ["none"]
         g["LevelBand"] = band(first(q, "Level"))
+        if first(q, "Park"):
+            g["ParkName"] = PARKS.get(first(q, "Park"), title(first(q, "Park")))
+        if q["f"].startswith("hubs/dungeons/quests/"):
+            base = q["f"].rsplit("/", 1)[-1][:-4]
+            inst = instances.get(base)
+            g["Dungeon"] = DUNGEON_FILES.get(base) or (inst["n"] if inst else title(base))
         g["Repeatable"] = "yes" if (first(q, "Repeatable") or "").lower() in ("yes", "true", "1") else "no"
         g["Unlocks"] = len(unlocks.get(q["i"], []))
         if q["i"]:
@@ -616,6 +639,18 @@ def derive(records, stats=None):
         inst = instances.get(base)
         r["x"]["Dungeon"] = inst["n"] if inst else title(base)
         r["x"]["Bosses"] = len(every(r, "Boss"))
+        # Who comes: "<foe id> <count>" (a wave's phase and the spots dropped).
+        waves = []
+        for v in every(r, "Wave") + every(r, "Ward"):
+            t = [x for x in v.split() if not NUM.match(x) and x not in ("to",)]
+            nums = [x for x in v.split() if NUM.match(x)]
+            if len(t) >= 2:
+                waves.append("%s %s" % (t[1], nums[0] if nums else "1"))
+        if waves:
+            r["x"]["Waves"] = waves
+        bosses = [v.split()[0] for v in every(r, "Boss") if v.split()]
+        if bosses:
+            r["x"]["BossIds"] = bosses
     for r in kind("instance"):
         hub = first(r, "Hub") or ""
         base = hub.rsplit("/", 1)[-1][:-4] if hub.endswith(".ini") else ""
@@ -677,11 +712,15 @@ def add_stats(recs, stats):
         st = stats.get(r["i"]) if r["k"] == "item" and r["i"] else None
         if not st:
             continue
+        if not st.get("damage") and not st.get("blast"):
+            continue  # medpacks, tools and other things that don't hurt
         for k, field in STATS.items():
             v = st.get(k)
             if v is None or (isinstance(v, (int, float)) and v == 0 and k not in ("damage",)):
                 continue
             r["x"][field] = round(v, 3) if isinstance(v, float) else v
+        if r["x"].get("HitType"):
+            r["x"]["HitType"] = r["x"]["HitType"].capitalize()
         if st.get("heat"):
             r["x"]["Clip"] = "heat"
 
