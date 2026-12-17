@@ -1484,6 +1484,42 @@ bool GameServer::use_ability(Client& client, const AbilityDef& a, uint32_t targe
         earn_specialist_xp(client, profession, touched.empty() ? a.xp / 4 : a.xp * int64_t(touched.size()));
         return true;
     }
+    case AbilityEffect::saber_throw: {
+        // The lit saber in hand, thrown (docs/JEDI.md, J5c): flown in
+        // update_saber_throw, drawn as a bolt the server moves.
+        const WeaponDef* held = weapon_in_slot(loadout_of(client), client.state.combat.weapon);
+        if (held == nullptr || held->saber_color.empty() || held->projectile != Projectile::melee) {
+            notify(client.entity, std::format("{}: needs a lightsaber in hand", a.name));
+            return false;
+        }
+        if (client.spec.thrown_bolt != 0) return false;
+        const Vec3 hand = client.state.position + Vec3{0, 1.3, 0};
+        Vec3 dir = at - hand;
+        if (std::hypot(at.x - hand.x, at.z - hand.z) < 1.0) {
+            dir = {-std::sin(double(client.state.yaw)), 0, -std::cos(double(client.state.yaw))};
+        }
+        dir = dir * (1.0 / std::max(1e-6, dir.length()));
+        Bolt bolt;
+        bolt.id = next_bolt_++;
+        bolt.owner = client.entity;
+        bolt.team = client.team;
+        bolt.weapon = uint8_t(client.state.combat.weapon);
+        bolt.def = *held;
+        bolt.def.projectile = Projectile::saber;
+        bolt.position = hand;
+        bolt.velocity = dir * a.speed;
+        bolt.life = a.range / a.speed + a.return_time + 2.0;  // (a backstop: it's ended when caught)
+        bolt.visual = true;
+        bolts_.push_back(bolt);
+        SpecialistState& spec = client.spec;
+        spec.thrown_bolt = bolt.id;
+        spec.thrown = a.id;
+        spec.thrown_dir = dir;
+        spec.thrown_out = a.range / a.speed;
+        spec.thrown_back = -1;
+        spec.thrown_hit.clear();
+        return true;
+    }
     case AbilityEffect::choke:
     case AbilityEffect::lightning: {
         // Held (docs/JEDI.md, J5b): it starts here, and goes on in
@@ -1561,6 +1597,7 @@ std::optional<net::ForcePower> GameServer::force_power_of(const AbilityDef& a) {
     case AbilityEffect::force_pull: return net::ForcePower::pull;
     case AbilityEffect::choke: return net::ForcePower::choke;
     case AbilityEffect::lightning: return net::ForcePower::lightning;
+    case AbilityEffect::saber_throw: return net::ForcePower::saber_throw;
     case AbilityEffect::heal:
     case AbilityEffect::heal_area: return a.force > 0 ? std::optional(net::ForcePower::heal) : std::nullopt;
     default: return std::nullopt;
@@ -1704,6 +1741,86 @@ void GameServer::end_held_power(Client& client, std::string_view why) {
     spec.held_target = 0;
     client.action_until = std::min(client.action_until, now_);
     if (!why.empty()) notify(client.entity, std::string(why));
+}
+
+void GameServer::update_saber_throw(Client& client, double dt) {
+    SpecialistState& spec = client.spec;
+    if (spec.thrown_bolt == 0) return;
+    const AbilityDef* a = config_.specialists != nullptr ? config_.specialists->ability(spec.thrown) : nullptr;
+    const auto bolt = std::ranges::find_if(bolts_, [&](const Bolt& b) { return b.id == spec.thrown_bolt; });
+    if (a == nullptr || bolt == bolts_.end() || client.life != Life::alive) {
+        end_saber_throw(client);
+        return;
+    }
+    const Vec3 from = bolt->position;
+    Vec3 to;
+    if (spec.thrown_back < 0) {
+        // Out toward the crosshair; a wall turns it back.
+        to = from + spec.thrown_dir * (a->speed * dt);
+        spec.thrown_out -= dt;
+        if (const auto wall = shot_hit(from, to)) {
+            to = from + (to - from) * std::max(0.0, wall->t - 0.05);
+            spec.thrown_out = 0;
+        }
+        if (spec.thrown_out <= 0) spec.thrown_back = a->return_time;
+    } else {
+        // Back to the hand, through anything (the Force brings it), in
+        // Battlefront's ReturnDuration wherever it turned; caught there.
+        const Vec3 hand = client.state.position + Vec3{0, 1.3, 0};
+        const Vec3 gap = hand - from;
+        const double left = std::max(dt, spec.thrown_back);
+        spec.thrown_back -= dt;
+        if (gap.length() < 0.6 || spec.thrown_back <= 0) {
+            end_saber_throw(client);
+            return;
+        }
+        to = from + gap * std::min(1.0, dt / left);
+    }
+    bolt->position = to;
+    bolt->velocity = (to - from) * (1.0 / std::max(1e-6, dt));
+    // Whom it passes through (each once a throw).
+    const Vec3 path = to - from;
+    const double path_len2 = std::max(1e-9, path.dot(path));
+    const auto passes = [&](Vec3 feet) {
+        const Vec3 chest = feet + Vec3{0, 1.0, 0};
+        const double t = std::clamp((chest - from).dot(path) / path_len2, 0.0, 1.0);
+        return (from + path * t - chest).length() <= std::max(0.5, a->radius);
+    };
+    const uint32_t me = client.entity;
+    std::vector<uint32_t> struck;
+    for (const Client& c : clients_) {
+        if (c.entity != me && c.life == Life::alive && c.state.vehicle < 0 && is_enemy(client, c.entity) &&
+            passes(c.state.position)) {
+            struck.push_back(c.entity);
+        }
+    }
+    for (const Npc& n : npcs_) {
+        if (n.actor_kind >= 2 && !n.hidden && n.life == Life::alive && is_enemy(client, n.entity) && passes(n.state.position)) {
+            struck.push_back(n.entity);
+        }
+    }
+    for (const uint32_t e : struck) {
+        if (std::ranges::find(spec.thrown_hit, e) != spec.thrown_hit.end()) continue;
+        spec.thrown_hit.push_back(e);
+        if (Client* c = find(e)) {
+            damage(*c, a->amount, a->damage_type, me);
+        } else if (Npc* n = find_npc(e)) {
+            damage_npc(*n, a->amount, a->damage_type, me);
+        }
+        events_.push_back({net::CombatEvent::force, me, e, float(net::ForcePower::saber_throw)});
+    }
+}
+
+void GameServer::end_saber_throw(Client& client) {
+    SpecialistState& spec = client.spec;
+    if (spec.thrown_bolt == 0) return;
+    std::erase_if(bolts_, [&](const Bolt& b) { return b.id == spec.thrown_bolt; });
+    if (const AbilityDef* a = config_.specialists != nullptr ? config_.specialists->ability(spec.thrown) : nullptr) {
+        earn_specialist_xp(client, a->profession, spec.thrown_hit.empty() ? a->xp / 4 : a->xp * int64_t(spec.thrown_hit.size()));
+    }
+    spec.thrown_bolt = 0;
+    spec.thrown.clear();
+    spec.thrown_hit.clear();
 }
 
 void GameServer::force_shove(const Client& user, uint32_t victim, double speed, double down, bool pull) {
@@ -2515,6 +2632,7 @@ void GameServer::update_specialists(double dt) {
         spec.companion_cooldown = std::max(0.0, spec.companion_cooldown - dt);
         update_effects(client, dt);
         update_held_power(client, dt);
+        update_saber_throw(client, dt);
         if (client.life != Life::alive) {
             if (!spec.channel.empty()) drop_channel(client);
             spec.performing = false;

@@ -188,6 +188,9 @@ static func _draw(image: Image, ability: String) -> bool:
 		"frc_lightning":
 			if not _hud_model(image, "hud_force_lightning"):
 				_bolt(image, C, 1.0)
+		"frc_saber_throw":
+			if not _hud_model(image, "hud_force_saberthrow"):
+				_arc(image, C, 30.0, -2.4, 1.6, 5.0)
 		"frc_heal": _force_heal(image)
 		_: return false
 	return true

@@ -2809,7 +2809,7 @@ Message decode(std::span<const uint8_t> packet) {
             bolt.owner = in.get<uint32_t>();
             bolt.weapon = in.get<uint8_t>();
             const uint8_t kind = in.get<uint8_t>();
-            if (kind > uint8_t(Projectile::melee)) {
+            if (kind > uint8_t(Projectile::melee) && kind != uint8_t(Projectile::saber)) {
                 throw PacketError("bad projectile");
             }
             bolt.kind = Projectile(kind);

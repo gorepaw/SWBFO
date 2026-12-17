@@ -310,6 +310,13 @@ var _swim := 0.0             # 0 on foot .. 1 swimming
 var _can_swim := false       # the export has the swimming clips
 var _perform := 0.0          # 0 not .. 1 performing
 var _stowed := false         # its weapon put away (performing, swimming): none in its hands
+# Its lightsaber thrown (docs/JEDI.md, J5c; thrown_sabers.gd draws it in
+# flight): none in its hand till it's caught.
+var saber_thrown := false:
+	set(value):
+		if value != saber_thrown:
+			saber_thrown = value
+			_apply_stow()
 var _can_perform := false    # the export has the performing clips
 var _perform_clip: AnimationNodeAnimation
 var _instrument_id := ""     # the instrument it's shown playing ("": none)
@@ -1666,7 +1673,7 @@ func _stow(stowed: bool) -> void:
 func _apply_stow() -> void:
 	var baked := _baked_weapon()
 	if _weapon != null:
-		_weapon.visible = not _stowed
+		_weapon.visible = not _stowed and not saber_thrown
 	if baked != null:
 		baked.visible = _weapon == null and not _stowed and not _bare
 
@@ -1881,6 +1888,26 @@ func _hold_point(bone: String = "hold_r") -> Node3D:
 # Whether a lit lightsaber is in hand (saber_blades.gd).
 func has_saber() -> bool:
 	return _saber.has_blades()
+
+
+# Its lightsaber's blade colour ("" none), and a copy of its hilt to throw
+# (J5c: without the blades on the one in hand), or null.
+func saber_colour() -> String:
+	return _saber._colour
+
+
+func saber_copy() -> Node3D:
+	if _weapon == null:
+		return null
+	var copy := _weapon.duplicate() as Node3D
+	var doomed: Array[Node] = []
+	for node in copy.find_children("Saber*", "", true, false):
+		doomed.append(node)
+	for node in doomed:
+		node.get_parent().remove_child(node)
+		node.free()
+	copy.visible = true
+	return copy
 
 
 func muzzle() -> Vector3:

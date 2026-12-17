@@ -122,14 +122,14 @@ uint64_t to_uint(const std::string& text) {
     }
 }
 
-constexpr std::array<std::string_view, 33> effect_names{
+constexpr std::array<std::string_view, 34> effect_names{
     "buff",          "heal",        "heal_area", "damage_area",      "hazard",
     "cleanse",       "revive",      "cloak",     "mark",             "snare",
     "jump",          "deploy",      "strike",    "supply",           "vehicle_repair",
     "vehicle_guard", "companion_repair", "companion_overcharge", "perform", "track",
     "seeker",        "hvt",         "tranquilize", "tame",           "sample_dna",
     "blind",         "vehicle_boost", "vehicle_flare", "companion_self_destruct",
-    "force_push",    "force_pull",    "choke",     "lightning",
+    "force_push",    "force_pull",    "choke",     "lightning",     "saber_throw",
 };
 constexpr std::array<std::string_view, 5> target_names{"self", "ally", "enemy", "ground", "creature"};
 constexpr std::array<std::string_view, 9> deploy_names{"none",         "heal_aura", "buff_aura", "sensor",
@@ -253,6 +253,11 @@ void SpecialistBook::parse(const Ini& ini, const std::string& where) {
             a.targets = std::max(0, int(s.number("Targets", 0)));
             a.knockback = std::max(0.0, s.number("Knockback", 0));
             a.stagger = std::max(0.0, s.number("Stagger", 0));
+            a.speed = std::max(0.0, s.number("Speed", 0));
+            a.return_time = std::max(0.0, s.number("ReturnTime", 0));
+            if (a.effect == AbilityEffect::saber_throw && (a.range <= 0 || a.speed <= 0 || a.return_time <= 0)) {
+                throw std::runtime_error(here + ": a Saber Throw needs Range, Speed and ReturnTime");
+            }
             if ((a.effect == AbilityEffect::force_push || a.effect == AbilityEffect::force_pull ||
                  a.effect == AbilityEffect::choke || a.effect == AbilityEffect::lightning) &&
                 (a.range <= 0 || a.arc <= 0)) {

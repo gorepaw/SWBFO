@@ -78,6 +78,11 @@ enum class AbilityEffect : uint8_t {
     // cone, `amount` a second up close to `amount_far` at its end.
     choke,
     lightning,
+    // Saber Throw: the lightsaber in hand flies toward the crosshair at
+    // `speed` out to `range` (or a wall), then back to the user's hand in
+    // `return_time`; everyone in its path within `radius` takes `amount`,
+    // once a throw. Its user has no saber till it's caught.
+    saber_throw,
 };
 
 // Who an ability is aimed at.
@@ -133,6 +138,9 @@ struct AbilityDef {
     // Whom it touches thrown (Knockback, m/s) and knocked down (Stagger, s).
     double knockback = 0;
     double stagger = 0;
+    // A thrown saber's (Speed, m/s; ReturnTime, s).
+    double speed = 0;
+    double return_time = 0;
 };
 
 // The ability catalog and companion templates (specialists.ini).
@@ -815,6 +823,15 @@ struct SpecialistState {
     double held_time = 0;
     double held_pulse = 0;
     bool held_touched = false;
+    // A thrown saber in flight (J5c): the bolt that draws it (0: in hand),
+    // its ability, its way out, how long it still flies out (then back,
+    // `thrown_back` s left to reach the hand), and whom it's hit.
+    uint32_t thrown_bolt = 0;
+    std::string thrown;
+    Vec3 thrown_dir;
+    double thrown_out = 0;
+    double thrown_back = -1;  // (< 0: still flying out)
+    std::vector<uint32_t> thrown_hit;
     std::vector<BazaarListing> bazaar_view;  // the last browse
     std::string bazaar_query;
     std::vector<std::pair<std::string, PriceStats>> bazaar_prices;

@@ -10,6 +10,7 @@ const SwgTerrainStreamer = preload("res://rendering/swg_terrain_streamer.gd")
 const SwgFlora = preload("res://rendering/swg_flora.gd")
 const ActionLooks = preload("res://rendering/action_looks.gd")
 const ForceLightning = preload("res://rendering/force_lightning.gd")
+const ThrownSabers = preload("res://rendering/thrown_sabers.gd")
 const NpcSpecials = preload("res://rendering/npc_specials.gd")
 # A combat NPC that gave up (GameServer::surrendered_pose).
 const SURRENDERED_POSE := 3
@@ -232,6 +233,7 @@ var _decor := DecorView.new()
 var _decorate := DecorateMode.new()
 var _action_looks: ActionLooks  # what characters near are seen doing: Galaxies' animations and effects
 var _force_arcs: ForceLightning  # Force Lightning's bolts, hand to each it strikes
+var _thrown_sabers: ThrownSabers  # lightsabers in flight (Saber Throw)
 var _lightning_heard := {}  # entity -> when (s) its lightning's impact was last heard
 var _npc_specials: NpcSpecials  # NPC specials' spits and the states they leave (Galaxies' effects)
 var _world_bake := ""
@@ -1616,6 +1618,10 @@ func _controls() -> Dictionary:
 		var key := Settings.binding_name(_settings.bindings["stow_weapon"]) if _settings.bindings.has("stow_weapon") else "B"
 		_hub_ui.show_local_notice("Weapon stowed: press %s to draw it." % key)
 	var is_melee := _weapon < _weapons.size() and str((_weapons[_weapon] as Dictionary).get("projectile", "")) == "melee"
+	# (A lightsaber thrown: no swing or guard till it's caught.)
+	if is_melee and _thrown_sabers != null and _thrown_sabers.thrown_by(_client.get_entity_id()):
+		can_fire = false
+		is_melee = false
 	var blocking := is_melee and (Input.is_action_pressed("block") or Input.is_action_pressed("grenade"))
 	return {"forward": forward, "right": right, "yaw": aim.x, "pitch": aim.y,
 			"sprint": Input.is_action_pressed("sprint"), "jump": Input.is_action_pressed("jump"),
@@ -3042,9 +3048,13 @@ func _update_bolts(delta: float) -> void:
 
 	var seen := {}
 	var spits: Array = []
+	var sabers: Array = []
 	for bolt: Dictionary in _client.get_bolts():
 		if bolt.has("spit"):
 			spits.append(bolt)  # (a creature's: npc_specials.gd's)
+			continue
+		if str(bolt.get("kind", "")) == "saber":
+			sabers.append(bolt)  # (thrown: thrown_sabers.gd's)
 			continue
 		var id := int(bolt["id"])
 		seen[id] = true
@@ -3072,6 +3082,8 @@ func _update_bolts(delta: float) -> void:
 				"origin": entry["origin"], "offset": entry["offset"]}, delta)
 	if _npc_specials != null:
 		_npc_specials.update_spits(spits, _camera.global_position, _audio, delta)
+	if _thrown_sabers != null:
+		_thrown_sabers.update(sabers, _soldier_of, _audio, delta)
 	for id: int in _remote_bolts.keys():
 		if not seen.has(id):
 			var entry: Dictionary = _remote_bolts[id]
@@ -3481,6 +3493,7 @@ func _setup_scene() -> void:
 	_specialist_ui.setup(layer, self, _battle_ui.art(), _settings)
 	_action_looks = ActionLooks.new(self)
 	_force_arcs = ForceLightning.new(self)
+	_thrown_sabers = ThrownSabers.new(self)
 	# A dart leaves its user's muzzle (the pistol they drew: Soldier.throw).
 	_action_looks.muzzle_of = func(entity: int) -> Variant:
 		var soldier := _soldier_of(entity)
@@ -3579,6 +3592,8 @@ func _arrive() -> void:
 		if is_instance_valid(node):
 			node.queue_free()
 	_remote_bolts.clear()
+	if _thrown_sabers != null:
+		_thrown_sabers.clear()
 	for bolt: Dictionary in _own_bolts:
 		(bolt["node"] as Node).queue_free()
 	_own_bolts.clear()

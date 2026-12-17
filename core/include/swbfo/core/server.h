@@ -1943,6 +1943,10 @@ private:
     // and the Force lasts; and its end (`why` told the user, if any).
     void update_held_power(Client& client, double dt);
     void end_held_power(Client& client, std::string_view why);
+    // A thrown saber (J5c) each tick: out, back, hitting whom it passes; and
+    // caught (or dropped with its user), back in hand.
+    void update_saber_throw(Client& client, double dt);
+    void end_saber_throw(Client& client);
     // A sprinting character's shoulder charge (a perk's: Shoulder Charge), each tick.
     void update_charge(Client& client);
     void perk_hit(Client& shooter, int slot, const PerkTarget& target);

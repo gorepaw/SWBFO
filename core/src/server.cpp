@@ -3095,6 +3095,8 @@ void GameServer::fire(Client& shooter, const Shot& shot, double view_tick) {
         return;
     }
     if (weapon.projectile == Projectile::melee) {
+        // (A lightsaber thrown, J5c: none in hand till it's caught.)
+        if (!weapon.saber_color.empty() && shooter.spec.thrown_bolt != 0) return;
         const bool harmless = conquest_ && conquest_->state().phase == Phase::ended;
         const bool pvp_blocked = !conquest_ && !config_.pvp_enabled && shooter.team != hostile_npc_team;
         if (harmless) {
@@ -3415,6 +3417,7 @@ std::optional<double> GameServer::saber_deflects(const Client& client, const Bol
     if (bolt.def.projectile != Projectile::bolt || bolt.def.explosion_damage > 0 || bolt.visual) return std::nullopt;
     const WeaponDef* held = weapon_in_slot(loadout_of(client), client.state.combat.weapon);
     if (held == nullptr || held->saber_color.empty() || held->projectile != Projectile::melee) return std::nullopt;
+    if (client.spec.thrown_bolt != 0) return std::nullopt;  // (thrown: J5c)
     const ComboDef* combo = find_melee_combo(held->combo);
     const int at = client.state.combat.combo;
     if (combo == nullptr || at < 0 || size_t(at) >= combo->states.size()) return std::nullopt;
@@ -3523,6 +3526,8 @@ void GameServer::advance_bolts() {
     std::erase_if(bolts_, [&](Bolt& bolt) {
         const WeaponDef& def = bolt.def;
         bolt.life -= dt;
+        // A thrown lightsaber: flown by update_saber_throw (J5c).
+        if (bolt.def.projectile == Projectile::saber) return bolt.life <= 0;
         if (bolt.visual) {
             // A cone's streak: drawn, it stops at walls and harms nothing.
             const Vec3 to = bolt.position + bolt.velocity * dt;

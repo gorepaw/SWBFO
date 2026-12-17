@@ -3107,6 +3107,7 @@ godot::Array SwbfoClient::get_bolts() const {
             owner_def = &weapons_of(bolt.owner);  // a vehicle's guns, while it drives
             entry["kind"] = bolt.kind == core::Projectile::bolt      ? "bolt"
                             : bolt.kind == core::Projectile::missile ? "missile"
+                            : bolt.kind == core::Projectile::saber   ? "saber"  // (thrown: J5c)
                                                                      : "grenade";
             const core::WeaponDef* weapon = core::weapon_in_slot(*owner_def, slot);
             add_bolt_look(entry, weapon != nullptr ? *weapon : core::WeaponDef{});

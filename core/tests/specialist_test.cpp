@@ -70,6 +70,10 @@ void test_shipped_data(const SpecialistBook& book, const ProfessionBook& profess
     CHECK(lightning && lightning->effect == AbilityEffect::lightning && lightning->hold && lightning->force_rate == 20 &&
           lightning->range == 15 && lightning->arc == 80 && lightning->targets == 10 && lightning->amount == 150 &&
           lightning->amount_far == 100);
+    // Saber Throw flies out and back (Battlefront II's ordnance).
+    const AbilityDef* thrown = book.ability("frc_saber_throw");
+    CHECK(thrown && thrown->effect == AbilityEffect::saber_throw && thrown->force == 60 && thrown->range == 40 &&
+          thrown->speed == 30 && thrown->return_time > 0.7 && thrown->amount == 400 && !thrown->hold);
     // Every ability belongs to a real, available profession, taught by one
     // of its perks (at the perk's level).
     for (const AbilityDef& a : book.abilities()) {

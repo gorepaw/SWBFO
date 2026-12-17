@@ -112,7 +112,7 @@ void test_roster() {
     CHECK(book.find("surveying") && book.find("surveying")->pool == PerkPool::noncombat);
     CHECK(book.find("merchant") && book.find("merchant")->pool == PerkPool::noncombat);
     CHECK(book.find("ranger") && book.find("ranger")->pool == PerkPool::combat);
-    CHECK(waiting == 1);  // the Force's Saber Throw waits (docs/JEDI.md, J5c); every other perk works
+    CHECK(waiting == 0);  // every combat perk works (the Force's last, Saber Throw, since docs/JEDI.md J5c)
     for (const auto& a : {"pistol", "carbine_burst", "scatter", "rifle_auto", "sniper", "heavy_launcher", "melee"}) {
         CHECK(book.for_archetype(a) != nullptr);
     }
@@ -1977,6 +1977,37 @@ void test_server_force() {
         const double spent = server.state_of(me)->force;
         run(1.0);
         CHECK(server.state_of(me)->force > spent + 10);
+        // Saber Throw (45, Choke's pair): the saber in hand flies at the
+        // crosshair, through the one in its path (400) and back; one off its
+        // path isn't touched; no swing or guard while it's out; 60 Force.
+        server.remove_npc(near_one);
+        server.remove_npc(far_two);
+        server.remove_npc(behind);
+        client.service(net::ServiceRequest::forget, "force_choke", 0, 0);
+        client.service(net::ServiceRequest::learn_perk, "force_saber_throw", 0, 0);
+        run(8.0);
+        const uint32_t in_path = server.add_combat_npc("Womp Rat", {0, 0, -6}, 0, 0, beast);
+        const uint32_t off_path = server.add_combat_npc("Womp Rat", {6, 0, -6}, 0, 0, beast);
+        run(0.1);
+        const auto saber_bolt = [&]() -> std::optional<net::BoltState> {  // (as the client has it)
+            for (const net::BoltState& b : client.bolts(now)) {
+                if (b.kind == Projectile::saber && b.owner == me) return b;
+            }
+            return std::nullopt;
+        };
+        use("frc_saber_throw");  // (0.6 s: 18 m out)
+        CHECK(server.state_of(me)->force < force_pool_size - 50);
+        const auto cut = server.npc_info(in_path);
+        const auto missed = server.npc_info(off_path);
+        CHECK(cut && cut->max_health - cut->health > 399);
+        CHECK(missed && missed->health == missed->max_health);
+        const auto flying = saber_bolt();
+        CHECK(flying && flying->position.z < -12);
+        run(1.0);  // (out to 40 m at 1.33 s, then back in 0.8)
+        CHECK(saber_bolt().has_value());
+        run(0.8);
+        CHECK(!saber_bolt());  // caught
+        CHECK(cut && server.npc_info(in_path)->health >= cut->health - 1);  // (once a throw)
         client.disconnect();
         run(0.1);
     }

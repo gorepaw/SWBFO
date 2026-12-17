@@ -137,8 +137,10 @@ double mitigated_damage(const CharacterStats& stats, double amount, DamageType t
 // Battlefront II's gadgets, used from the tactical slot: a `dispense` drops
 // a pickup in front of its user (the powerup dispenser), a `repair` mends
 // what it's aimed at near by (the fusion cutter), a `cloak` turns its user
-// unseen until the next press (the stealth field).
-enum class Projectile : uint8_t { bolt, missile, grenade, melee, heal, jump, cone, dispense, repair, cloak };
+// unseen until the next press (the stealth field). A `saber` is a thrown
+// lightsaber in flight (docs/JEDI.md, J5c: the Force's Saber Throw, never a
+// weapon's own): the server flies it, harming as it goes, and draws it.
+enum class Projectile : uint8_t { bolt, missile, grenade, melee, heal, jump, cone, dispense, repair, cloak, saber };
 // Its name in data files and to scripts ("bolt", "cone", ...), and back.
 const char* projectile_name(Projectile p);
 std::optional<Projectile> projectile_from_name(std::string_view name);
