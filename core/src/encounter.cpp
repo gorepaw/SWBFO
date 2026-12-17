@@ -103,6 +103,13 @@ void Encounter::spawn_ward(size_t index) {
         spec.max_health = w.def.health;
         spec.walk_speed = 2.2;
         spec.run_speed = 5.0;
+        // What it holds (Vader his lightsaber): drawn in its hand; its blows
+        // are still the ward's own (Damage, AttackCooldown).
+        if (const auto held = w.def.weapon.empty() ? std::nullopt : population_.catalog_weapon(w.def.weapon)) {
+            spec.loadout.weapons[primary_slot] = *held;
+            spec.weapon_model = held->model;
+            spec.anim_set = held->anim_set;
+        }
         const uint32_t e = server_.add_combat_npc(w.def.name, at, yaw, w.def.look, spec, 0);
         if (e == 0) continue;
         server_.set_npc_ward(e, true);

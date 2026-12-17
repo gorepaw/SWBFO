@@ -446,7 +446,12 @@ godot::Array SwbfoClient::get_quartermasters() const {
 godot::Array SwbfoClient::get_vendors() const {
     godot::Array out;
     if (client()) {
+        // The Force's trainer (docs/JEDI.md) is no trainer to one the Force
+        // isn't open to (no pool yet): no star, no Train, no profession shown;
+        // the user's rule, 2026-12-16. (He stands there all the same.)
+        const bool force_open = client()->character_stats().move.max_force > 0;
         for (const core::net::Vendor& v : client()->vendors()) {
+            if (v.kind == "trainer" && v.detail == "force" && !force_open) continue;
             godot::Dictionary entry;
             entry["name"] = godot::String::utf8(v.name.c_str());
             entry["kind"] = godot::String::utf8(v.kind.c_str());

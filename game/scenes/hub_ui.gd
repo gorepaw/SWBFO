@@ -935,6 +935,19 @@ func _maybe_welcome(client: Object, delta: float) -> void:
 	_welcome_screen.open_welcome()
 
 
+# The professions a player sees (the planner's): not one with an Unlock
+# quest (the Force, docs/JEDI.md) till it's open to them, so a new player
+# isn't shown it (the user's rule, 2026-12-16). Open: its pool is there
+# (the Force is the only one with an Unlock).
+func _shown_professions(client: Object) -> Array:
+	var open := float((client.get_presented() as Dictionary).get("max_force", 0.0)) > 0.0
+	var out: Array = []
+	for p: Dictionary in _professions:
+		if open or str(p.get("unlock", "")) == "":
+			out.append(p)
+	return out
+
+
 # The professions' defs for a trainer's `detail` (their ids, comma-separated).
 func _professions_of(ids: String) -> Array:
 	var wanted := ids.split(",", false)
@@ -998,6 +1011,7 @@ func toggle_professions(client: Object) -> bool:
 		return false
 	close_all_screens()
 	_sync_screen_data(client)
+	_profession_screen.professions = _shown_professions(client)
 	_profession_screen.open_screen()
 	UiSounds.play(&"open")
 	_report_opened(client, "professions")

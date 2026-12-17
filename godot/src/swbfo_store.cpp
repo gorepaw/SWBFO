@@ -632,6 +632,7 @@ godot::Array SwbfoCharacterStore::get_professions() const {
         entry["earns"] = godot::String::utf8(def.earns.c_str());
         entry["pool"] = godot::String::utf8(std::string(core::perk_pool_name(def.pool)).c_str());  // whose cap
         entry["first_perk"] = int64_t(def.first_perk_level);  // 1: its first tier is its licence
+        entry["unlock"] = godot::String::utf8(def.unlock.c_str());  // the quest that opens it ("": always open)
         // Its perks (docs/PERKS.md): two at each level.
         godot::Array perks;
         for (const core::ProfessionPerkDef& p : def.perks) {

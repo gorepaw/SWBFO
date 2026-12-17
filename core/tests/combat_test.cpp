@@ -1418,6 +1418,42 @@ void test_saber_deflects_bolts() {
     CHECK(arena.server.health_of(a_id) < a_whole);
 }
 
+// A Dark Jedi (docs/JEDI.md): an NPC holding a lightsaber is seen holding it,
+// its blade's colour and its combo sent as a player's are; an NPC with
+// another melee weapon sends neither.
+void test_npc_sabers_seen() {
+    Arena arena(0, 0.5, {}, Loadout{});
+    WeaponDef saber = combo_blade();
+    saber.saber_color = "red";
+    GameServer::NpcCombatSpec spec;
+    spec.actor_kind = 3;
+    spec.max_health = 500;
+    spec.loadout.weapons[primary_slot] = saber;
+    spec.weapon_model = "weapons/bf2/all_weap_inf_lightsabre.gltf";
+    spec.anim_set = "melee";
+    const uint32_t jedi = arena.server.add_combat_npc("a Dark Jedi Acolyte", {30, 0, 30}, 0, 0, spec);
+    GameServer::NpcCombatSpec plain = spec;
+    plain.loadout.weapons[primary_slot] = combo_blade();
+    const uint32_t thug = arena.server.add_combat_npc("a thug", {32, 0, 30}, 0, 0, plain);
+    // A ward holding one (Echo Base's Vader): seen too.
+    GameServer::NpcCombatSpec ward = spec;
+    ward.actor_kind = 4;
+    const uint32_t vader = arena.server.add_combat_npc("Darth Vader", {34, 0, 30}, 0, 0, ward);
+    arena.run(0.5, [] {});
+    int seen = 0;
+    for (const GameClient::Remote& r : arena.a.remotes()) {
+        if (r.id == jedi || r.id == vader) {
+            ++seen;
+            CHECK(r.saber == "red" && r.combo == saber.combo && !saber.combo.empty());
+            CHECK(r.weapon_model == spec.weapon_model);
+        } else if (r.id == thug) {
+            ++seen;
+            CHECK(r.saber.empty() && r.combo.empty());
+        }
+    }
+    CHECK(seen == 3);
+}
+
 void test_unified_ammo() {
     Loadout lo;
     lo.weapons[primary_slot]->ammo_class = AmmoClass::standard;
@@ -1765,6 +1801,7 @@ void test_bf2_weapons_on_server() {
 int main() {
     test_bot_melee_tactics();
     test_saber_deflects_bolts();
+    test_npc_sabers_seen();
     test_placed_mines_and_traps();
     test_beam_and_flamer();
     test_hit_damage_and_shield_factor();

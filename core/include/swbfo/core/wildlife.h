@@ -189,6 +189,9 @@ public:
     WorldPopulation(GameServer& server, const World& world, const NavGrid* nav, const WorldSpawns& spawns,
                     const ItemCatalog* catalog, const std::map<std::string, uint16_t>& look_indices);
 
+    // A catalog item's weapon (an encounter's ward's), if it is one.
+    std::optional<WeaponDef> catalog_weapon(const std::string& item_id) const;
+
     // Before spawn_all().
     void set_activity(const PopulationActivity& activity) { activity_ = activity; }
     void spawn_all();

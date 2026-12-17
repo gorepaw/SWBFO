@@ -2300,9 +2300,15 @@ void GameServer::step() {
         if (npc.actor_kind == 2 || npc.actor_kind == 3 || npc.actor_kind == 5) {
             entity.level = uint8_t(std::clamp(npc.level, 0, 255));  // what you'd fight
         }
-        if (npc.actor_kind == 3) {
+        if (npc.actor_kind == 3 || (npc.actor_kind == 4 && !npc.weapon_model.empty())) {
             entity.weapon_model = npc.weapon_model;
             entity.anim_set = npc.anim_set;
+            // A lightsaber's (a Dark Jedi's, docs/JEDI.md): its blade's colour
+            // and the combo it fights by, as a player's is sent.
+            if (const WeaponDef* w = weapon_in_slot(npc.loadout, npc.state.combat.weapon); w && !w->saber_color.empty()) {
+                entity.combo = w->combo;
+                entity.saber = w->saber_color;
+            }
         }
         return entity;
     };

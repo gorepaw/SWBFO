@@ -373,6 +373,7 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             w.damage = std::max(0.0, s.number("Damage", 0));
             w.range = std::max(2.0, s.number("Range", w.range));
             w.cooldown = std::max(0.3, s.number("AttackCooldown", w.cooldown));
+            w.weapon = s.get("Weapon").value_or("");
             if (const auto t = s.get("DamageType")) {
                 const auto parsed = damage_type_from_name(*t);
                 if (!parsed) throw std::runtime_error(where + ": [ward_type] " + w.id + ": DamageType " + *t + "?");
@@ -637,6 +638,12 @@ const BanditArchetype* WorldPopulation::find_bandit_type(const std::string& id, 
         }
     }
     return nullptr;
+}
+
+std::optional<WeaponDef> WorldPopulation::catalog_weapon(const std::string& item_id) const {
+    const ItemDef* item = catalog_ != nullptr ? catalog_->find(item_id) : nullptr;
+    if (item == nullptr || item->kind != ItemKind::weapon) return std::nullopt;
+    return catalog_->resolve_weapon(*item);
 }
 
 Loadout WorldPopulation::build_bandit_loadout(const BanditArchetype& arch) const {

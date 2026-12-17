@@ -60,6 +60,7 @@ struct WardType {
     double cooldown = 1.5;
     DamageType damage_type = DamageType::laser;
     uint16_t look = 0;  // the hub's look for its Template (Hub sets it)
+    std::string weapon;  // an item it holds (Weapon =, Echo Base's Vader his lightsaber); "" none
 };
 
 // Ward = <when> <ward type> <count> x z [height] [to x z, x z, ...]: when as
