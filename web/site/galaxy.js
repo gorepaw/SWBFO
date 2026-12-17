@@ -115,9 +115,9 @@
         return el("div", { class: `balance-row ${sideClass(key)}` },
           el("span", { class: "name", text: sideName(key) }),
           el("div", {},
-            el("span", { class: "track", role: "img", "aria-label": `${sideName(key)}: ${number(all)} characters, ${number(week)} played this week` },
+            el("span", { class: "track", role: "img", "aria-label": `${sideName(key)}: ${number(all)} character${all === 1 ? "" : "s"}, ${number(week)} played this week` },
               el("i", { style: `width:${pct(all)}%` }), el("i", { class: "week", style: `width:${pct(week)}%` })),
-            el("div", { class: "numbers" }, el("b", { text: number(all) }), ` characters (${total ? Math.round((100 * all) / total) : 0}%) · `,
+            el("div", { class: "numbers" }, el("b", { text: number(all) }), ` character${all === 1 ? "" : "s"} (${total ? Math.round((100 * all) / total) : 0}%) · `,
               el("b", { text: number(week) }), " played this week", data.online ? [" · ", el("b", { text: number(online[key] || 0) }), " online now"] : null)));
       })));
   }
