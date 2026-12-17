@@ -5,7 +5,7 @@
   "description": "The accounts API (docs/BACKEND.md)",
   "scripts": {
     "deploy": "wrangler deploy",
-    "test": "node --test test/api.test.mjs"
+    "test": "node --test test/api.test.mjs test/public.test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.169.0"

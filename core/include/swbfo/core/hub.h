@@ -275,6 +275,20 @@ public:
     // Its people (made on the first update).
     size_t people_count() const { return walkers_.size() + standing_; }
     size_t battle_count() const { return battles_.size(); }
+    // For the public status (server/public_status.h): the servers of its
+    // battles running now, and how many players wait in its queues.
+    std::vector<const GameServer*> battle_servers() const {
+        std::vector<const GameServer*> out;
+        for (const auto& battle : battles_) {
+            if (battle && battle->server) out.push_back(battle->server.get());
+        }
+        return out;
+    }
+    size_t queued_count() const {
+        size_t count = 0;
+        for (const auto& [key, queued] : queues_) count += queued.size();
+        return count;
+    }
     // Whether a next battle is still being set up in the background (its
     // world and its bots' ways, Next::Loaded). A test on a clock of its own
     // waits for it, so how long that takes doesn't move its battles.

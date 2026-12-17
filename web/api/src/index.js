@@ -14,6 +14,8 @@
 //   POST /api/delete         {password} (cookie or bearer)                    -> 200
 //   GET  /api/servers                                                         -> [{id, name, address}]
 //   GET  /api/deleted?since=  (SERVER_TOKEN)                                   -> [{account_id, deleted_at}]
+//   POST /api/public          (SERVER_TOKEN) the game's public data export        -> 200   (src/public.js)
+//   GET  /api/public/status, /leaderboards, /character?name=, /characters?prefix=  (public, cached 60 s)
 //
 // Secrets: PASSWORD_PEPPER, JOIN_SIGNING_KEY (Ed25519 PKCS#8, base64url),
 // TURNSTILE_SECRET, SERVER_TOKEN, CF_ACCOUNT_ID, CF_ANALYTICS_TOKEN. Vars: SITE_URL, SERVERS.
@@ -21,6 +23,7 @@
 import { constantTimeEqual, hashPassword, importSigningKey, JOIN_TOKEN_SECONDS, randomToken, sha256,
   signJoinToken, verifyPassword } from "./crypto.js";
 import { check, current, emailsSent, BUDGETS } from "./guard.js";
+import { publicRoutes } from "./public.js";
 
 const SESSION_SECONDS = 30 * 24 * 3600;
 const EMAIL_TOKEN_SECONDS = 3600;
@@ -321,19 +324,21 @@ const routes = {
   },
 };
 
+Object.assign(routes, publicRoutes({ Refusal, json, constantTimeEqual, limited }));
+
 export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(check(env));
   },
 
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const route = routes[`${request.method} ${url.pathname.replace(/\/+$/, "")}`];
     if (!route) return json(404, { error: "not found" });
     try {
       const guard = await current(env);
       if (!guard.open) return json(503, { error: `the service is closed for now (${guard.reason})` });
-      return await route(request, env, guard);
+      return await route(request, env, guard, ctx);
     } catch (e) {
       if (e instanceof Refusal) return json(e.status, { error: e.message });
       console.error(e);

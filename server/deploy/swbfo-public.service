@@ -1,0 +1,25 @@
+[Unit]
+Description=Push the SWBFO public galaxy data (status, leaderboards, profiles) to swbfo.com
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=swbfo
+Group=swbfo
+ExecStart=/opt/swbfo/current/bin/swbfo-public
+# Cheap: a read-only pass over the database. It never waits long on the server's writes.
+TimeoutStartSec=120
+Nice=10
+NoNewPrivileges=yes
+# The database is read-only here, but SQLite's WAL mode wants to write its -shm file beside it.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/swbfo
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=

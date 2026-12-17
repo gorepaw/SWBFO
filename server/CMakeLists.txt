@@ -1,6 +1,13 @@
+# What the website's galaxy and character pages show (docs/BACKEND.md, Public galaxy data): the
+# live status file the server writes, and the read-only export of the character database.
+add_library(swbfo_public STATIC public_status.cpp public_export.cpp)
+target_include_directories(swbfo_public PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(swbfo_public PUBLIC swbfo_core PRIVATE swbfo::sqlite3)
+swbfo_target_warnings(swbfo_public)
+
 # Standalone game server: core/ in its own process, without Godot.
 add_executable(swbfo_server main.cpp)
-target_link_libraries(swbfo_server PRIVATE swbfo_core swbfo_sqlite_store)
+target_link_libraries(swbfo_server PRIVATE swbfo_core swbfo_sqlite_store swbfo_public)
 if(WIN32)
   target_link_libraries(swbfo_server PRIVATE winmm)
 endif()
@@ -25,3 +32,15 @@ swbfo_target_warnings(swbfo_balance)
 add_executable(swbfo_wiki_export wiki_export.cpp)
 target_link_libraries(swbfo_wiki_export PRIVATE swbfo_core)
 swbfo_target_warnings(swbfo_wiki_export)
+
+# The public galaxy data as JSON, from the character database opened read-only.
+add_executable(swbfo_public_export public_export_main.cpp)
+target_link_libraries(swbfo_public_export PRIVATE swbfo_public)
+swbfo_target_warnings(swbfo_public_export)
+
+# Its tests: the status file and the export (own target: tests run from the repo root).
+add_executable(public_test public_test.cpp)
+target_include_directories(public_test PRIVATE ${CMAKE_SOURCE_DIR}/core/tests)
+target_link_libraries(public_test PRIVATE swbfo_public swbfo_sqlite_store swbfo::sqlite3)
+swbfo_target_warnings(public_test)
+add_test(NAME public_test COMMAND public_test)

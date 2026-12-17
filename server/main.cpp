@@ -37,6 +37,9 @@
 // --auth <public key hex> --server-id <id> admits only players with a join
 // token the accounts API signed for that server id (docs/BACKEND.md); their
 // characters belong to their accounts.
+// --status-file <path> (or SWBFO_STATUS_FILE) writes who is online (players only, by planet and side, battles and
+// queues) as JSON every 30 s, through a temporary file and a rename: the VPS's
+// swbfo-public timer reads it with swbfo_public_export for the website's galaxy page.
 // Ctrl+C or SIGTERM (systemd's stop, a deploy's restart) warns everyone in
 // global chat and stops --shutdown-warning seconds later (default 10; 0 stops
 // at once, as does a second Ctrl+C, or no one being online).
@@ -105,6 +108,7 @@
 #include "swbfo/core/sqlite_store.h"
 #include "swbfo/core/structures.h"
 #include "swbfo/core/world.h"
+#include "public_status.h"
 
 namespace {
 
@@ -122,7 +126,8 @@ int usage() {
                  "[--seconds <n>] [--building <file.collision> <swg_x> <swg_y> <swg_z> <yaw_degrees>]... "
                  "[--loadout <file.ini>] [--battlefield <file.ini>] [--bots <n>] "
                  "[--hub <file.ini>] [--galaxy <galaxy.ini>] [--ports <first>-<last>] "
-                 "[--auth <public key hex> --server-id <id>] [--shutdown-warning <seconds>]\n"
+                 "[--auth <public key hex> --server-id <id>] [--shutdown-warning <seconds>] "
+                 "[--status-file <path>]\n"
                  "       swbfo_server --telemetry <db file> [--last <n>]\n"
                  "       swbfo_server --remove-accounts <db file> <id file>\n"
                  "       swbfo_server --bugs <db file> [--last <n>] [--clear]\n"
@@ -309,6 +314,7 @@ int main(int argc, char** argv) {
     int ports_first = 0, ports_last = 0;  // --ports
     std::optional<swbfo::core::PublicKey> auth_key;  // --auth
     std::string server_id;                          // --server-id
+    std::string status_file;                        // --status-file
     bool has_spawn = false;
     double spawn_x = 0, spawn_z = 0, run_for = 0;
     double shutdown_warning = 10;  // --shutdown-warning
@@ -347,6 +353,8 @@ int main(int argc, char** argv) {
             }
         } else if (arg == "--server-id" && i + 1 < argc) {
             server_id = argv[++i];
+        } else if (arg == "--status-file" && i + 1 < argc) {
+            status_file = argv[++i];
         } else if (arg == "--ports" && i + 1 < argc) {
             const std::string range = argv[++i];
             const size_t dash = range.find('-');
@@ -565,6 +573,29 @@ int main(int argc, char** argv) {
             return text;
         };
         double next_status = 10;
+        double next_public_status = 0;  // --status-file: every 30 s
+        if (status_file.empty()) {
+            if (const char* env = std::getenv("SWBFO_STATUS_FILE")) status_file = env;  // (the unit's, see swbfo-galaxy.service)
+        }
+        const auto public_status = [&](double now) {
+            swbfo::pub::StatusSources sources;
+            sources.store = store.get();
+            sources.planets.push_back({galaxy_config ? galaxy_config->planets[0].name : std::string("Home"), &server, hub.get()});
+            if (galaxy) {
+                sources.galaxy = galaxy.get();
+                for (size_t i = 1; i < galaxy_config->planets.size(); ++i) {
+                    const auto& planet = galaxy_config->planets[i];
+                    sources.planets.push_back({planet.name, galaxy->server(planet.name), galaxy->hub(planet.name)});
+                }
+            }
+            const int64_t unix_time = std::chrono::duration_cast<std::chrono::seconds>(
+                                          std::chrono::system_clock::now().time_since_epoch())
+                                          .count();
+            if (!swbfo::pub::write_file_atomic(
+                    status_file, swbfo::pub::status_json(swbfo::pub::collect_status(sources, unix_time, now)))) {
+                server.log("cannot write the status file " + status_file);
+            }
+        };
         double next_slow_report = 0;
         // Stopping, warned: when, and the seconds-left marks still to announce
         // (the last, 0, says it's happening; a moment more sends that line).
@@ -617,6 +648,14 @@ int main(int argc, char** argv) {
                                        "planets {:.0f})",
                                        1000 * pass, 1000 * (served - now), 1000 * (hubbed - served),
                                        1000 * (now + pass - hubbed)));
+            }
+            if (!status_file.empty() && now >= next_public_status) {
+                next_public_status = now + 30;
+                try {
+                    public_status(now);
+                } catch (const std::exception& error) {
+                    server.log(std::string("status file: ") + error.what());
+                }
             }
             if (now >= next_status) {
                 next_status += 10;

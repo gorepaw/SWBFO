@@ -44,7 +44,7 @@ if ! cmake -S ~/src -B ~/build -DCMAKE_BUILD_TYPE=Release -DSWBFO_BUILD_GODOT=OF
   say "configure failed"
   exit 1
 fi
-if ! cmake --build ~/build -j "$(nproc)" --target swbfo_server swbfo_probe > ~/deploy/build.log 2>&1; then
+if ! cmake --build ~/build -j "$(nproc)" --target swbfo_server swbfo_probe swbfo_public_export > ~/deploy/build.log 2>&1; then
   { grep -E 'error|Error|No rule' ~/deploy/build.log || tail -20 ~/deploy/build.log; } | sort -u | head -20
   say "build failed"
   exit 1
@@ -71,9 +71,10 @@ fi
 # The release.
 REL=/opt/swbfo/releases/$COMMIT
 sudo rm -rf "$REL.new" && sudo install -d -m 755 "$REL.new/bin"
-sudo install -m 755 ~/build/server/swbfo_server ~/build/server/swbfo_probe "$REL.new/bin/"
+sudo install -m 755 ~/build/server/swbfo_server ~/build/server/swbfo_probe ~/build/server/swbfo_public_export "$REL.new/bin/"
 sudo install -m 755 ~/src/server/deploy/swbfo-backup.sh "$REL.new/bin/swbfo-backup"
 sudo install -m 755 ~/src/server/deploy/swbfo-account-cleanup.sh "$REL.new/bin/swbfo-account-cleanup"
+sudo install -m 755 ~/src/server/deploy/swbfo-public.sh "$REL.new/bin/swbfo-public"
 sudo cp -r ~/src/game "$REL.new/game"
 sudo rm -rf "$REL.new/game/tests" "$REL.new/game/imported_assets"
 sudo ln -s /opt/swbfo/assets/imported_assets "$REL.new/game/imported_assets"
@@ -98,7 +99,8 @@ switch_to() {
 switch_to "$REL"
 sudo install -m 644 ~/src/server/deploy/swbfo-galaxy.service ~/src/server/deploy/swbfo-backup.service \
   ~/src/server/deploy/swbfo-backup.timer ~/src/server/deploy/swbfo-account-cleanup.service \
-  ~/src/server/deploy/swbfo-account-cleanup.timer /etc/systemd/system/
+  ~/src/server/deploy/swbfo-account-cleanup.timer ~/src/server/deploy/swbfo-public.service \
+  ~/src/server/deploy/swbfo-public.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --quiet swbfo-galaxy swbfo-backup.timer
 # The cleanup needs the accounts API's server token (/etc/swbfo/server.header).
@@ -107,6 +109,8 @@ if sudo test -f /etc/swbfo/server.header; then
 else
   say "no /etc/swbfo/server.header: deleted accounts' characters aren't being removed"
 fi
+
+# The public galaxy data's timer isn't enabled here: docs/BACKEND.md, Public galaxy data, says when.
 
 # Restart (SIGTERM saves everyone) and wait until every planet is up.
 started_ok() {

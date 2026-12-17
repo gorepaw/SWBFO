@@ -103,6 +103,14 @@ public:
 
     // Instances running, and the first of `id`'s server (null if none).
     size_t instance_count() const { return instances_.size(); }
+    // Every running instance's server (for the public status).
+    std::vector<const GameServer*> instance_servers() const {
+        std::vector<const GameServer*> out;
+        for (const auto& instance : instances_) {
+            if (instance && instance->server) out.push_back(instance->server.get());
+        }
+        return out;
+    }
     GameServer* instance_server(const std::string& id) const;
     // Seconds each instance gives its players to say yes to a trip, and how
     // far from the one going they may be to be asked.
