@@ -297,7 +297,7 @@ void Hub::start_city_bots() {
     base.world_vehicles.assign(world_classes.begin(), world_classes.end());
     // The battle's capital ships (Part 6), the server's (its world is theirs).
     base.city_ships = std::make_shared<const std::vector<CityShip>>(server_.city_ships().begin(), server_.city_ships().end());
-    // Eight a side from its roster, somewhere in it at random; names not
+    // Eight a side from its roster, each at random (draft_order); names not
     // taken twice.
     std::vector<ClientConfig> configs;
     city_bot_profiles_.clear();
@@ -311,15 +311,15 @@ void Hub::start_city_bots() {
                              ? int(std::ceil(double(now.tickets[size_t(side)]))) - int(now.fighters[size_t(side)])
                              : city_bots_per_side;
         const int wanted = std::clamp(room, 0, city_bots_per_side);
-        const std::vector<const BotProfileEntry*> pool = roster_for_faction(bot_roster_, pvp_side_key(side));
-        const size_t start = pool.empty() ? 0 : size_t(random_() % pool.size());
+        const std::vector<const BotProfileEntry*> pool =
+            draft_order(roster_for_faction(bot_roster_, pvp_side_key(side)), random_);
         int drafted = 0;
         for (size_t k = 0; drafted < wanted; ++k) {
             ClientConfig config = base;
             if (pool.empty()) {
                 config.name = std::format("{} {}", pvp_side_name(side), drafted + 1);
             } else {
-                const BotProfileEntry& entry = *pool[(start + k) % pool.size()];
+                const BotProfileEntry& entry = *pool[k % pool.size()];
                 config.name = k < pool.size() ? entry.name : std::format("{} #{}", entry.name, k / pool.size() + 1);
                 if (city_bot_profiles_.contains(config.name)) continue;
                 city_bot_profiles_[config.name] = {PlayerProfile{entry.species, entry.gender, entry.appearance},

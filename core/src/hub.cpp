@@ -115,16 +115,13 @@ std::vector<DraftedBot> draft_battle_bots(const std::vector<BotProfileEntry>& ro
                                           int count, std::array<int, 2> assigned, const ClientConfig& base,
                                           const ItemCatalog* catalog, std::mt19937_64& random,
                                           const std::function<bool(const std::string&)>& name_taken) {
+    // Each side's pool in a shuffled order: each bot drafted at random (its
+    // every-match bots first: draft_order).
     std::array<std::vector<const BotProfileEntry*>, 2> pools{
-        roster_for_faction(roster, field.teams[0].name),
-        roster_for_faction(roster, field.teams[1].name),
+        draft_order(roster_for_faction(roster, field.teams[0].name), random),
+        draft_order(roster_for_faction(roster, field.teams[1].name), random),
     };
-    // Each battle from somewhere else in its sides' rosters: not the same
-    // first few bots every time.
     std::array<size_t, 2> faction_cursor{};
-    for (size_t t = 0; t < pools.size(); ++t) {
-        if (!pools[t].empty()) faction_cursor[t] = size_t(random() % pools[t].size());
-    }
     std::vector<DraftedBot> out;
     out.reserve(size_t(std::max(0, count)));
     for (int i = 0; i < count; ++i) {

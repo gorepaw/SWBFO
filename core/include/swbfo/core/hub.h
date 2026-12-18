@@ -210,7 +210,7 @@ struct DraftedBot {
 // The stock bots that fill a battle's `count` empty places, as a hub drafts
 // them (the balance simulator too, so its battles have the same bots): each
 // to the side with fewer (`assigned`: soldiers there already), from its
-// side's roster starting somewhere at random, skipping names taken (players
+// side's roster at random, one by one (draft_order), skipping names taken (players
 // there, or bots drafted before), its loadouts built with `catalog`.
 std::vector<DraftedBot> draft_battle_bots(const std::vector<BotProfileEntry>& roster, const Battlefield& field,
                                           int count, std::array<int, 2> assigned, const ClientConfig& base,
