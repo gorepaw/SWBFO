@@ -289,6 +289,7 @@ var _skeleton: Skeleton3D
 var _head := -1
 var _tree: AnimationTree
 var _aimer: Aimer
+var _grounder: Grounder
 var _muzzle: Node3D
 var _clip_nodes: Array[Dictionary] = []  # {node, role (the rifle clip), fallback}: what set_anim_set changes
 var _anim_set := "rifle"
@@ -376,6 +377,41 @@ var _wants_stowed := false
 # every bob and turn through the run cycle, raised or lowered by `step` (a
 # step being smoothed out), and the arms move by `arms` about the chest.
 # Skeleton space: the model faces +Z, up is +Y.
+# Keeps the feet out of the ground (bug report 69): after the animation (and
+# the Aimer), if the lowest foot joint is under where it stands at rest, the
+# hips go up by that much. Galaxies' own clips (melee swings, dances, some
+# actions) lower the hips further than their legs bend, on every body: a
+# one-handed vertical slash stood 16 cm in the ground all through, Tatooine
+# jazz 26 cm, the bowie 53 cm. Off while swimming (the legs hang) and riding.
+class Grounder extends SkeletonModifier3D:
+	const SLACK := 0.02  # m a foot may go under its rest height (a heel rolled onto its toe)
+	var _root := -1
+	var _feet: Array[int] = []
+	var _floor := 0.0
+
+	func setup(skeleton: Skeleton3D) -> void:
+		_root = skeleton.find_bone("root")
+		for bone_name: String in ["lAnkle", "rAnkle", "lToe", "rToe"]:
+			var bone := skeleton.find_bone(bone_name)
+			if bone >= 0:
+				_feet.append(bone)
+		_floor = INF
+		for bone in _feet:
+			_floor = minf(_floor, skeleton.get_bone_global_rest(bone).origin.y)
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		var skeleton := get_skeleton()
+		if skeleton == null or _root < 0 or _feet.is_empty():
+			return
+		var low := INF
+		for bone in _feet:
+			low = minf(low, skeleton.get_bone_global_pose(bone).origin.y)
+		var sink := _floor - SLACK - low
+		if sink > 0.0:
+			var hips := skeleton.get_bone_global_pose(_root)
+			Aimer._set_global(skeleton, _root, Transform3D(hips.basis, hips.origin + Vector3.UP * sink))
+
+
 class Aimer extends SkeletonModifier3D:
 	const AVERAGE := 3.0  # per second, the hips' average following them
 	const FIRST_PERSON_BEND := 0.3  # of the aim pitch the spine takes in first person
@@ -622,6 +658,9 @@ func _init(scene: Node3D) -> void:
 		_aimer = Aimer.new()
 		_aimer.setup(skeleton)
 		skeleton.add_child(_aimer)
+		_grounder = Grounder.new()
+		_grounder.setup(skeleton)
+		skeleton.add_child(_grounder)
 	_hold_body_still()
 	if _player == null or not _player.has_animation(SHOOT):
 		return  # an older export without the firing clips: run and idle only
@@ -1107,6 +1146,8 @@ func pose(state: Dictionary, delta: float) -> void:
 			# Swimming the way it goes, whichever way it looks.
 			if speed > 0.5 and _swim > 0.5:
 				model.rotation.y = atan2(-flat.x, -flat.y) + PI
+	if _grounder != null:
+		_grounder.active = _swim <= 0.0  # (a swimmer's legs hang below)
 	# A prop in the hand: the one an action's clip holds while it plays, else
 	# the scanner's tool for its mode while it's out (not while it plays
 	# music or swims).
@@ -1224,6 +1265,8 @@ func _first_person_motion(state: Dictionary, speed: float, delta: float) -> void
 # the hips from where it's put (the vehicle's hardpoint) to the seat. An
 # unknown clip (an older export) leaves it crouched.
 func _set_ride(clip: StringName) -> void:
+	if _grounder != null:
+		_grounder.active = clip == &""  # (a rider's legs go where the seat puts them)
 	if clip != &"" and _player != null and _player.has_animation(clip):
 		if _tree != null:
 			_tree.active = false
