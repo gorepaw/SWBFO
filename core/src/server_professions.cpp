@@ -88,7 +88,7 @@ int64_t GameServer::earn_profession_xp(Client& client, const std::string& id, in
     }
     notify(client.entity, text);
     save_professions(client);
-    offer_called_quests(client);  // (Unarmored and Melee at 100: the Force calls)
+    offer_called_quests(client);  // (any two at 100: the Force calls)
     return xp;
 }
 

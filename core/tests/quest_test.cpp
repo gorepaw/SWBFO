@@ -1000,7 +1000,16 @@ void test_force_call() {
     };
     CHECK((load("unarmored 100, melee 100") ==
            std::vector<std::pair<std::string, int>>{{"unarmored", 100}, {"melee", 100}}));
-    for (const char* bad : {"melee", "melee 101", "melee 0", "melee x"}) {
+    {
+        std::ofstream(dir / "q.ini") << "[quest]\nId = call\nTitle = Call\nCallsAt = any 2 at 100\n"
+                                     << "[step]\nKind = talk_to\nNpc = A\n";
+        QuestBook any;
+        any.load(dir / "q.ini");
+        CHECK(any.find("call") && any.find("call")->calls.empty() &&
+              (any.find("call")->calls_any == std::pair<int, int>{2, 100}));
+    }
+    for (const char* bad : {"melee", "melee 101", "melee 0", "melee x", "any 2", "any 0 at 100", "any 2 at 101",
+                            "any 2 to 100", "any two at 100", "any 2 at 100 x"}) {
         bool threw = false;
         try {
             load(bad);
@@ -1016,7 +1025,7 @@ void test_force_call() {
     const QuestDef* call = book.find("force_awakening");
     CHECK(call != nullptr);
     if (call == nullptr) return;
-    CHECK((call->calls == std::vector<std::pair<std::string, int>>{{"unarmored", 100}, {"melee", 100}}));
+    CHECK(call->calls.empty() && (call->calls_any == std::pair<int, int>{2, 100}));
     CHECK(call->planet == "dantooine" && call->done_from == "Keeper Orren Vaal" && call->steps.size() == 5);
     CHECK(call->steps[0].kind == QuestStepKind::go_to && call->steps[1].kind == QuestStepKind::use &&
           call->steps[2].kind == QuestStepKind::kill && call->steps[3].kind == QuestStepKind::use &&
@@ -3177,7 +3186,7 @@ void test_questlines() {
     ProfessionBook roster;
     roster.load(root / "game" / "professions" / "professions.ini");
     for (const ProfessionDef& prof : roster.all()) {
-        // (Not one a quest opens late: the Force, at Unarmored and Melee 100.)
+        // (Not one a quest opens late: the Force, at any two professions 100.)
         if (!prof.available || !prof.unlock.empty()) continue;
         const bool taught = std::any_of(starter_steps.begin(), starter_steps.end(), [&](const QuestStep* st) {
             return st->kind == QuestStepKind::event && st->detail == prof.id;

@@ -1749,7 +1749,7 @@ void test_server_professions() {
     std::filesystem::remove(db_path);
 }
 
-// The Force (docs/JEDI.md, J4): Unarmored and Melee at 100 call a quest over
+// The Force (docs/JEDI.md, J4): any two professions at 100 call a quest over
 // the comm; until it's done the profession's shut (no saber in a loadout, no
 // Force pool, no trainer); done, it opens: the pool, the saber, its perks.
 void test_server_force() {
@@ -1773,7 +1773,7 @@ void test_server_force() {
         call.id = "force_awakening";
         call.title = "The Call";
         call.giver = "A Voice in the Force";
-        call.calls = {{"unarmored", 100}, {"melee", 100}};
+        call.calls_any = {2, 100};
         QuestStep go;
         go.kind = QuestStepKind::go_to;
         go.text = "Go to the ruins";
@@ -1844,7 +1844,7 @@ void test_server_force() {
             return {};
         };
 
-        // Melee at 99: not called; shut.
+        // One profession at 100 (Melee at 99): not called; shut.
         CHECK(quest_state() == nullptr);
         CHECK(!save_saber());
         CHECK(client.player_status().notice.find("needs the Force profession") != std::string::npos);
@@ -1858,7 +1858,7 @@ void test_server_force() {
         run(0.3);
         CHECK(force_perks().empty());
 
-        // Melee to 100: the Force calls; standing at the ruins, it's done at once.
+        // Melee to 100, a second: the Force calls; standing at the ruins, it's done at once.
         const int64_t to_100 = (book.xp_for_level(100) - book.xp_for_level(99)) / book.xp_pace() + 1;
         server.award_profession_xp("Seeker", {{"melee", to_100}}, 0);
         run(0.5);

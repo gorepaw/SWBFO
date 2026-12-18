@@ -124,7 +124,7 @@ const QuestProgress* find_progress(const std::vector<QuestProgress>& journal, st
 } // namespace
 
 int quest_open_level(const QuestDef& def) {
-    if (!def.calls.empty() || !def.collection.empty() || !def.slot_of.empty()) return 1;
+    if (!def.calls.empty() || def.calls_any.first > 0 || !def.collection.empty() || !def.slot_of.empty()) return 1;
     return std::max(1, def.level - quest_level_reach);
 }
 
@@ -341,6 +341,16 @@ void QuestBook::load(const std::filesystem::path& path) {
                     for (std::string& id : split_list(value)) def.excludes.push_back(std::move(id));
                 } else if (same_ci(key, "Next")) {
                     for (std::string& id : split_list(value)) def.next.push_back(std::move(id));
+                } else if (same_ci(key, "CallsAt") && same_ci(trim(value).substr(0, 4), "any ")) {
+                    std::istringstream in(trim(value).substr(4));
+                    std::string at, extra;
+                    int count = 0, level = 0;
+                    if (!(in >> count >> at >> level) || (in >> extra) || !same_ci(at, "at") || count < 1 ||
+                        level < 1 || level > 100) {
+                        throw std::runtime_error(where + ": " + def.id + ": bad CallsAt '" + trim(value) +
+                                                 "' (any so many at a level: any 2 at 100)");
+                    }
+                    def.calls_any = {count, level};
                 } else if (same_ci(key, "CallsAt")) {
                     for (const std::string& part : split_list(value)) {
                         std::istringstream in(part);

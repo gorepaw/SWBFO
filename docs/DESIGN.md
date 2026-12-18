@@ -133,6 +133,6 @@ Groups loot as World of Warcraft's group loot does (`core/include/swbfo/core/gro
 ## Open questions
 
 - Space: Battlefront II's space battles are planned as queued battles ([Roadmap](ROADMAP.md) Stage 8). Open-world space flight is out of scope.
-- Jedi / Force users: planned in [Player Jedi](JEDI.md) (2026-12-15): a Force profession opened by Unarmored and Melee at 100, Battlefront II's heroes' animations.
+- Jedi / Force users: planned in [Player Jedi](JEDI.md) (2026-12-15): a Force profession opened by any two professions at 100 and a quest, Battlefront II's heroes' animations.
 - Death and penalties: cloning, item decay on death, PvP loss rules.
 - Population target per planet and per server.

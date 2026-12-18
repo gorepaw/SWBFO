@@ -434,10 +434,23 @@ void GameServer::apply_quests(Client& client, QuestEffects effects) {
 void GameServer::offer_called_quests(Client& client) {
     if (quest_book_ == nullptr || config_.professions == nullptr || client.character == 0) return;
     for (const QuestDef& def : quest_book_->quests()) {
-        if (def.calls.empty()) continue;
-        const bool reached = std::all_of(def.calls.begin(), def.calls.end(), [&](const auto& call) {
+        if (def.calls.empty() && def.calls_any.first <= 0) continue;
+        bool reached = std::all_of(def.calls.begin(), def.calls.end(), [&](const auto& call) {
             return profession_standing(*config_.professions, client.professions, call.first).level >= call.second;
         });
+        if (reached && def.calls_any.first > 0) {
+            // Any so many professions at the level (the Force: any two at
+            // 100), not one this quest itself opens.
+            int at_level = 0;
+            for (const ProfessionProgress& p : client.professions) {
+                const ProfessionDef* prof = config_.professions->find(p.id);
+                if (prof != nullptr && !same_name(prof->unlock, def.id) &&
+                    config_.professions->level_for(p.xp) >= def.calls_any.second) {
+                    ++at_level;
+                }
+            }
+            reached = at_level >= def.calls_any.first;
+        }
         if (!reached || !quest_book_->open_to(def, client.quests, &client.reputation)) continue;
         if (!quest_book_->can_accept(def, client.quests, &client.reputation)) {
             notify(client.entity, std::format("Make room in your journal to take on {}", def.title));

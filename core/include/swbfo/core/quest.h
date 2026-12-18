@@ -248,10 +248,14 @@ struct QuestDef {
     // Quests completing this one starts by itself (no giver needed).
     std::vector<std::string> next;
     // Profession levels that bring it over the comm by itself, no giver
-    // needed (CallsAt = unarmored 100, melee 100: the Force's call, docs/JEDI.md
-    // J4): once all are reached, the server takes it for the character
-    // (GameServer::offer_called_quests). Empty: it isn't called.
+    // needed (CallsAt = rifles 50, melee 100): once all are reached, the
+    // server takes it for the character (GameServer::offer_called_quests).
+    // Empty, and no calls_any: it isn't called.
     std::vector<std::pair<std::string, int>> calls;
+    // Or any so many professions at a level (CallsAt = any 2 at 100: the
+    // Force's call, docs/JEDI.md J4), not counting one this quest opens.
+    // {0, 0}: none asked.
+    std::pair<int, int> calls_any{0, 0};  // (how many, the level)
     // Items handed over with the quest (Grant =, repeated: what the giver
     // gives to do it with, as EV-9D9's datadisc); quest items go back at the end.
     std::vector<std::string> grants;
