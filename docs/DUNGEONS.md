@@ -191,7 +191,7 @@ Pre-quest **Nym's Slicer** (Kaibe, Tupit and Galody on Endor, the Security Mainf
   - **The compound.** It's `hubs/dungeons/sites/lok.ini`, exported with Lok's towns (`rebuild_imported_assets.py` now reads `hubs/dungeons/sites/<planet>.ini` beside the Legacy's and the themeparks'). It stands at Galaxies' spot, -7677 3511.
     - A courtyard of Imperial strong walls: five 16 m walls a side on Galaxies' 17.4 m column pitch, 87 m across.
     - Four doors, two in each side wall, each closed behind by a storage shed (the factory's bays). The main gate is in the south wall, with two guard towers outside it. The machine factory stands behind the north wall.
-    - Our noise cuts canyons there, so a wide `[trail]` lays the ground flat at 62 m.
+    - Galaxies' ground has canyons there, so a wide `[trail]` lays it flat at 87.8 m.
   - **The instance.** galaxy.ini's `ig88` is on Lok's own bake, eight players. Its time limit is a day, so a forgotten copy still ends (decision 8: none). The way out is to the front of Nym's Stronghold, as Galaxies'.
   - **The fights**, in `hubs/dungeons/spawns/ig88.ini`, each Requiring the one before's flag:
     - The Factory Doors: explosive battle droids from all four doors, two a door every 20 s, five times. They go off by whoever's near.

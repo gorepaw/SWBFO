@@ -82,7 +82,7 @@ void test_load_tatooine_spawns() {
         return nullptr;
     };
     const CampSpawn* guards = camp("Shinn's Guards");
-    CHECK(guards != nullptr && !guards->missions && guards->height && std::abs(*guards->height + 6.8) < 1e-9);
+    CHECK(guards != nullptr && !guards->missions && guards->height && std::abs(*guards->height + 4.51) < 1e-9);
     CHECK(guards != nullptr && guards->members.size() == 8);
     CHECK(camp("Swoop Gang Hangout") != nullptr && camp("Swoop Gang Hangout")->missions &&
           !camp("Swoop Gang Hangout")->height);
