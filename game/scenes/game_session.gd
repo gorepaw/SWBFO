@@ -46,6 +46,7 @@ const Vehicles = preload("res://rendering/vehicles.gd")
 # model's space: crouched on it (ASSUMPTION: by eye; Battlefront poses its
 # riders with their own clips, not read yet).
 const RIDER_SEAT := Vector3(0, -0.5, -0.25)
+const WALKER_RIDER_FALLBACK := "human_drive"  # an open walker's rider whose body lacks its pose
 const SHIP_TAG_OVER := 2.0  # m over a starfighter's top its insignia stands (ASSUMPTION)
 const Bf2Effects = preload("res://rendering/bf2_effects.gd")
 const Bf2Audio = preload("res://audio/bf2_audio.gd")
@@ -2537,14 +2538,33 @@ func _pose(character: Dictionary, state: Dictionary, entity_id: int = 0) -> void
 	var is_open_hover := vkind == "hover" and int(state.get("seat", 0)) == 0 \
 			and (vclass.get("seats", []) as Array).is_empty() and str(vclass.get("rider_pose", "")) != ""
 	var is_open_turret := vkind == "turret" and int(state.get("seat", 0)) == 0 and str(vclass.get("rider_pose", "")) != ""
-	# A gunner inside a closed turret/walker cab isn't seen; open hover riders and manned ground turret operators stay visible.
-	soldier.model.visible = vehicle < 0 or is_open_hover or is_open_turret
+	# A walker ridden in the open, its driver on its back: the AT-RT, a
+	# tauntaun (a rider's pose and no gunners' seats; an AT-TE's driver, with
+	# its gunners, is in its cab). Bug report 66: only hover riders and
+	# turret gunners were drawn, so every AT-RT walked with an empty saddle.
+	var is_open_walker := vkind == "walker" and int(state.get("seat", 0)) == 0 \
+			and (vclass.get("seats", []) as Array).is_empty() and str(vclass.get("rider_pose", "")) != ""
+	# A gunner inside a closed turret/walker cab isn't seen; open riders and manned ground turret operators stay visible.
+	soldier.model.visible = vehicle < 0 or is_open_hover or is_open_turret or is_open_walker
 	if vehicle >= 0:
 		if soldier.model.visible:
 			var seated := state.duplicate()
 			seated["sprinting"] = false
 			seated["velocity"] = Vector3.ZERO
-			if is_open_turret:
+			if is_open_walker:
+				# On its body's bone, which bobs as it strides (Battlefront's
+				# pilot node, bone_root). Its own pose (the AT-RT's
+				# drive_1manatst), else a body exported without it drives
+				# seated as a cockpit's driver does, else crouches.
+				var pose := str(vclass.get("rider_pose", ""))
+				if not soldier.has_clip(pose) and soldier.has_clip(WALKER_RIDER_FALLBACK):
+					pose = WALKER_RIDER_FALLBACK
+				seated["crouched"] = not soldier.has_clip(pose)
+				seated["ride_clip"] = pose
+				var seat: Variant = _vehicles.walker_rider_seat(entity_id)
+				seated["position"] = Vehicles.to_world(state["position"], float(state["yaw"]),
+						seat if seat is Vector3 else vclass.get("rider_seat", RIDER_SEAT))
+			elif is_open_turret:
 				# At the gun in its pose; a body without it (exported before
 				# the gunners' poses) crouches there rather than stand upright.
 				seated["crouched"] = not soldier.has_clip(str(vclass.get("rider_pose", "")))

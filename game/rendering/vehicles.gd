@@ -38,6 +38,7 @@ const SWG_BLAST_TIME := 1.5  # s its explosion's fireball keeps coming (its effe
 const SWG_SPARK_TIME := 0.6  # s each spark burst keeps coming (ASSUMPTION)
 const FALLEN_LINGER := 10.0  # s one fallen without a wreck or chunks lies there (a tauntaun; ASSUMPTION)
 const WRECK_CLEARED := 2.5  # m: a vehicle put this near a wreck (its turret back) takes it away
+const WALKER_RIDER_BONE := "bone_root"  # an open walker's pilot node (walker_rider_seat)
 
 var classes: Array = []      # the battlefield's "vehicles" (SwbfoClient.get_battlefield)
 var _root: Node3D
@@ -668,6 +669,36 @@ func turret_gunner_pos(entity: int, fallback_pos: Vector3, fallback_yaw: float) 
 				return node.global_transform * (seat as Vector3)
 			return to_world(node.position, node.rotation.y - PI, Vector3(0.0, 0.0, -1.2))
 	return to_world(fallback_pos, fallback_yaw, Vector3(0.0, 0.0, -1.2))
+
+
+# Where the rider of an open walker `entity` drives (an AT-RT, a tauntaun),
+# in its model's space as it's drawn: Battlefront puts its pilot on its
+# body's bone (both name bone_root in their ODFs), which rises and falls as
+# it strides. null: not drawn, or no such bone (its RiderSeat then).
+func walker_rider_seat(entity: int) -> Variant:
+	if entity == 0:
+		return null
+	for entry: Dictionary in _nodes.values():
+		var v: Dictionary = entry.get("state", {})
+		if int(v.get("driver", 0)) != entity:
+			continue
+		var node: Node3D = entry["node"]
+		if not is_instance_valid(node):
+			return null
+		if not entry.has("rider_bone"):
+			entry["rider_bone"] = []
+			for skeleton: Skeleton3D in node.find_children("*", "Skeleton3D", true, false):
+				var bone := skeleton.find_bone(WALKER_RIDER_BONE)
+				if bone >= 0:
+					entry["rider_bone"] = [skeleton, bone]
+					break
+		var found: Array = entry["rider_bone"]
+		if found.is_empty() or not is_instance_valid(found[0]):
+			return null
+		var skeleton := found[0] as Skeleton3D
+		var at := skeleton.global_transform * skeleton.get_bone_global_pose(int(found[1])).origin
+		return node.global_transform.affine_inverse() * at
+	return null
 
 
 # Where a model's hardpoint is in the world (a plain node, or a bone of a
