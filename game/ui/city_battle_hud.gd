@@ -6,8 +6,10 @@
 #     a side out struck through), and a square per post in its owner's color.
 #   - Standing in a post: Battlefront's capture display at the right of the
 #     screen (ui/capture_display.gd, bug report 42), as in queued battles.
-#   - Your side out (bug report 43): a line under the panel, spectating.
+#   - Your side out (bug report 43): a line, spectating.
 #   - Farther off on the planet: one line, "Battle for Theed".
+#     (Both lines are status_lines(), stacked under the minimap by
+#     ui/hub_hud.gd: bug reports 71 and 72.)
 #   - Asked to pick a side: the four, with their keys (1-4) and the seconds
 #     left; handle_input takes those keys while it's up.
 #   - Waiting to deploy (just joined, or dead): battle_ui.gd's spawn screen,
@@ -178,10 +180,28 @@ func _paint() -> void:
 	if not _battle.is_empty():
 		if _near():
 			_paint_panel()
-		elif str(_battle.get("phase", "")) != "ended":
-			text("gamefont_small", "Battle for %s%s" % [_battle["town"], "" if str(_battle["phase"]) == "live" else " soon"],
-					Vector2(size.x * 0.5, 6 * u), "Center", ACCENT, 0.9)
 	# (Your flag and its countdown: the loadout box's, ui/hub_hud.gd.)
+
+
+# The one-line notices the HUD stacks under the minimap (bug reports 71, 72:
+# they stood at the top middle, over the target's health bar): [{text, color}].
+# "Battle for X" (soon or on) when you're far from it; while you're out of
+# the battle you're near, that you're spectating. Drawn by ui/hub_hud.gd.
+func status_lines() -> Array:
+	var out: Array = []
+	if covered or _battle.is_empty():
+		return out
+	if _near():
+		if _spectating():
+			var c: Vector3 = _battle["center"]
+			var in_area := Vector2(_own.x - c.x, _own.z - c.z).length() <= float(_battle["area_radius"])
+			out.append({"text": ("SPECTATING: %s is out of the battle" if in_area
+					else "%s is out of the battle: you can't rejoin it") % side_name(int(_status.get("pvp_side", -1))),
+					"color": Color(1.0, 0.45, 0.35)})
+	elif str(_battle.get("phase", "")) != "ended":
+		out.append({"text": "Battle for %s%s" % [_battle["town"], "" if str(_battle["phase"]) == "live" else " soon"],
+				"color": ACCENT})
+	return out
 
 
 func _clock(seconds: float) -> String:
@@ -242,12 +262,6 @@ func _paint_panel() -> void:
 					_color(int(p["holder"])))
 		if bool(p.get("contested", false)):
 			draw_rect(r, Color(1, 1, 1, 0.9), false, 1.5)
-	if _spectating():
-		var c: Vector3 = _battle["center"]
-		var in_area := Vector2(_own.x - c.x, _own.z - c.z).length() <= float(_battle["area_radius"])
-		text("gamefont_small", ("SPECTATING: %s is out of the battle" if in_area
-				else "%s is out of the battle: you can't rejoin it") % side_name(own_side),
-				Vector2(size.x * 0.5, box.end.y + 8 * u), "Center", Color(1.0, 0.45, 0.35), 0.9)
 
 
 func _paint_pick() -> void:

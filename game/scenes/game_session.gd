@@ -2214,6 +2214,8 @@ func _update_city_battle(delta: float) -> void:
 	var own := _last_own_position if _last_own_position != Vector3.INF else \
 			(_camera.global_position if _camera != null else Vector3.ZERO)
 	_city_hud.update(_client, own)
+	if _hub_ui != null:
+		_hub_ui.set_status_lines(_city_hud.status_lines())
 	var battle: Dictionary = _client.get_city_battle() if _client != null and _client.get_match().is_empty() else {}
 	if _hub_ui != null:
 		_hub_ui.war_zone = {} if battle.is_empty() or str(battle.get("phase", "")) == "ended" else \

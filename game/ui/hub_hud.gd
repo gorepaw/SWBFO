@@ -23,6 +23,10 @@ var info := {}        # {credits, fp, xp, loadout_name, inv_key}
 var switching := {}   # {name, progress}: non-empty while channeling a loadout switch
 var tracker := {}     # the tracked quest: {title, step, line, progress, distance, log_key, timer {text, urgent}}; empty: none
 var tracker_hidden := false  # the spawn or results screen is up: the tracker isn't drawn over it (bug report 55)
+# One-line notices stacked under the minimap, at the right: [{text, color}]
+# (the city battle's "Battle for X", spectating; bug reports 71, 72). The
+# quest tracker below them makes room.
+var status_lines: Array = []
 # Where the tracked quest's step is, on screen: {at (pixels), onscreen,
 # angle (radians: which way it lies, off screen), distance}; empty: none.
 var waypoint := {}
@@ -55,6 +59,8 @@ func _paint() -> void:
 		_paint_info()
 	if not waypoint.is_empty():
 		_paint_waypoint()
+	if not tracker_hidden:
+		_paint_status_lines()
 	if not tracker.is_empty() and not tracker_hidden:
 		_paint_tracker()
 	if not scanner.is_empty():
@@ -119,6 +125,32 @@ func _paint_switching() -> void:
 	draw_rect(Rect2(bar_bg.position, Vector2(bar_bg.size.x * frac, bar_bg.size.y)), ACCENT)
 
 
+# Where the notices under the minimap start (the minimap's frame ends near
+# 133 units down), and each line's height.
+const STATUS_TOP := 138.0
+const TRACKER_TOP := 150.0
+
+
+func _status_line_height() -> float:
+	return art.line_height("gamefont_tiny", u) + 2 * u
+
+
+# The tracker's top: its usual place, or under the notices when they reach it.
+func _tracker_top() -> float:
+	if status_lines.is_empty():
+		return TRACKER_TOP * u
+	return maxf(TRACKER_TOP * u, STATUS_TOP * u + status_lines.size() * _status_line_height() + 6 * u)
+
+
+# Small lines right-aligned under the minimap, in the tracker's right margin.
+func _paint_status_lines() -> void:
+	var y := STATUS_TOP * u
+	for line: Dictionary in status_lines:
+		text("gamefont_tiny", str(line.get("text", "")), Vector2(size.x - 14 * u, y), "Right",
+				line.get("color", ACCENT), 0.9)
+		y += _status_line_height()
+
+
 # The tracked quest, at the right: its title, the step it's on and how far.
 func _paint_tracker() -> void:
 	var step := str(tracker.get("step", ""))
@@ -129,7 +161,7 @@ func _paint_tracker() -> void:
 	var titles := _wrap_line(str(tracker.get("title", "")), 258 * u, "gamefont_small")
 	var extra := 20 * maxi(titles.size() - 1, 0)
 	var timer: Dictionary = tracker.get("timer", {})
-	var box := Rect2(Vector2(size.x - 296 * u, 150 * u),
+	var box := Rect2(Vector2(size.x - 296 * u, _tracker_top()),
 			Vector2(282 * u, (58 + extra + 15 * lines.size() + (24 if not timer.is_empty() else 0)) * u))
 	# Its questline's emblem and name head it, the frame in the line's color.
 	var quest_line := str(tracker.get("line", ""))
