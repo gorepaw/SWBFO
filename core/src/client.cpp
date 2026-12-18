@@ -1112,6 +1112,21 @@ void GameClient::take_snapshot(const net::Snapshot& shot, double now) {
     }
     bolts_time_ = now;
     events_.insert(events_.end(), snapshot->events.begin(), snapshot->events.end());
+    for (const net::CombatEvent& event : snapshot->events) {
+        if (event.kind != net::CombatEvent::kill || event.victim != entity_ || entity_ == 0) continue;
+        // (Its killer in a vehicle: at its controls or one of its guns, in
+        // this snapshot, the one built the tick it died.)
+        const uint32_t killer = event.attacker != entity_ ? event.attacker : 0;
+        bool by_vehicle = false;
+        for (const net::VehicleState& v : snapshot->vehicles) {
+            by_vehicle |= killer != 0 && (v.driver == killer ||
+                                          std::find(v.gunners.begin(), v.gunners.end(), killer) != v.gunners.end());
+        }
+        for (const net::EntityState& e : snapshot->entities) {
+            by_vehicle |= killer != 0 && e.id == killer && e.state.vehicle >= 0;
+        }
+        last_death_ = {killer, by_vehicle, last_death_.count + 1};
+    }
     explosions_.insert(explosions_.end(), snapshot->explosions.begin(), snapshot->explosions.end());
     impacts_.insert(impacts_.end(), snapshot->impacts.begin(), snapshot->impacts.end());
     pickups_ = snapshot->pickups;

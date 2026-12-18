@@ -1259,10 +1259,20 @@ void test_server() {
     CHECK(near(server.city_battle()->state().tickets[3], 149));
     CHECK(bob.player_status().credits == credits);
     run(config.respawn_delay + 0.5);
-    bob.request_spawn(0, int(setup.posts.size()));
+    // ... with the loadout picked on the spawn screen, and its stats (bug
+    // report 65: they kept the last one's).
+    {
+        Loadout plain, sturdy;
+        sturdy.name = "Sturdy";
+        sturdy.gear.push_back({"padding", "chest", {{.stat = Stat::max_health, .add = 100}}});
+        server.set_player_loadouts(bob.entity_id(), {plain, sturdy});
+    }
+    bob.request_spawn(1, int(setup.posts.size()));
     run(0.5);
     const MoveState* back = server.state_of(bob.entity_id());
     CHECK(back && std::hypot(back->position.x - setup.staging[3].x, back->position.z - setup.staging[3].z) < 5);
+    const auto bob_now = server.describe(bob.entity_id());
+    CHECK(bob_now && bob_now->loadout == 1 && near(bob_now->max_health, 500) && near(bob_now->health, 500));
     // Over: the battle's flags run out 5 minutes later; Ann's quartermaster flag comes back.
     server.end_city_battle();
     run(0.5);

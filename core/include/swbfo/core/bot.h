@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -56,6 +57,38 @@ struct BotNavigation {
     std::shared_ptr<const std::vector<std::optional<Vec3>>> boarding_spots;  // Orbital Assault's; else none
 };
 BotNavigation prepare_bot_navigation(const World& world, const Battlefield& field);
+
+// --- Which of its loadouts a bot spawns with (bug report 65) ---
+//
+// A bot has up to five loadouts (a stock bot's, bot_roster.h: its look's own
+// kit first, and nearly always a rocket launcher among them; a plain bot's,
+// its team's Battlefront II classes). It spawns with the first one most
+// often, the rest evenly: the first has weight (loadouts + 1), each other 1
+// (with five, the first 60% of the time, each other 10%).
+//
+// Killed, it's more likely to come back with its rocket launcher: its
+// anti-vehicle loadouts' weights are multiplied by one of these. THE TWO
+// TUNABLES: after any death, and (instead) after a death to someone driving
+// or gunning a vehicle. 1 turns one off (vehicle deaths only: set
+// rocket_weight_after_death to 1).
+inline constexpr double rocket_weight_after_death = 3.0;
+inline constexpr double rocket_weight_after_vehicle_death = 6.0;
+
+// How its last life ended, as far as its next loadout cares.
+enum class BotDeath : uint8_t {
+    none,        // its first spawn (or sent back to spawn alive: not a death)
+    killed,      // killed (by anyone or anything)
+    by_vehicle,  // killed by someone in a vehicle (its driver or a gunner)
+};
+
+// Whether a loadout is for vehicles: its primary a launcher whose missiles
+// home on vehicles (Battlefront's rocket and torpedo launchers, a super
+// battle droid's wrist rocket).
+bool anti_vehicle_loadout(const Loadout& loadout);
+// Each loadout's weight for a spawn after `last` (the rules above).
+std::vector<double> spawn_loadout_weights(std::span<const Loadout> loadouts, BotDeath last);
+// The loadout `weights` pick for `roll` (0..1); 0 with none.
+size_t pick_weighted(std::span<const double> weights, double roll);
 
 struct BotSkill {
     double aim_error = 1.2;    // degrees: locked to Hard difficulty
@@ -228,6 +261,11 @@ private:
     // spot in it.
     Vec3 city_objective(const GameClient& client, double now);
     void choose_spawn(GameClient& client);
+    // Notes how its last life ended (GameClient::last_death), once it's dead.
+    void note_death(const GameClient& client);
+    // The loadout its next life takes (spawn_loadout_weights, by how its
+    // last life ended).
+    int choose_loadout(const GameClient& client);
     void choose_objective(const GameClient& client, double now);
     // Whether it needs a droid (hurt, or short of ammo), and if so heads for
     // the nearest that helps; lets go once it's patched up or rearmed.
@@ -283,6 +321,8 @@ private:
     uint64_t rng_;
     BotSkill skill_;
     bool requested_ = false;  // asked to spawn since it last died
+    BotDeath last_death_ = BotDeath::none;  // how its last life ended (choose_loadout)
+    uint32_t deaths_noted_ = 0;  // GameClient::LastDeath::count, as far as noted
     int spawn_post_ = -1;     // the post it asked to spawn at
     int guard_post_ = -1;     // this life, the post it guards (Battlefield::defend), or -1
     int objective_ = -1;

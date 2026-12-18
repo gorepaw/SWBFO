@@ -4848,6 +4848,7 @@ Vec3 GameServer::spawn_point(uint32_t index) const {
 
 void GameServer::respawn(Client& client) {
     sync_client_ammo(client, true);
+    take_spawn_loadout(client);  // (a city battle's fighter's pick)
     client.life = Life::alive;
     client.health = client.stats.max_health;
     client.shield = client.stats.shield_capacity;

@@ -497,6 +497,37 @@ bool over_edge(const World& world, const Battlefield* field, const NavGrid* nav,
 
 } // namespace
 
+bool anti_vehicle_loadout(const Loadout& loadout) {
+    const WeaponDef* primary = weapon_in_slot(loadout, 0);
+    return primary != nullptr && primary->projectile == Projectile::missile &&
+           (primary->lock_on_range > 0 || !primary->ai_people);
+}
+
+std::vector<double> spawn_loadout_weights(std::span<const Loadout> loadouts, BotDeath last) {
+    std::vector<double> weights(loadouts.size(), 1.0);
+    if (weights.empty()) return weights;
+    weights[0] = double(loadouts.size() + 1);
+    const double rockets = last == BotDeath::by_vehicle ? rocket_weight_after_vehicle_death
+                           : last == BotDeath::killed   ? rocket_weight_after_death
+                                                        : 1.0;
+    for (size_t i = 0; i < loadouts.size(); ++i) {
+        if (anti_vehicle_loadout(loadouts[i])) weights[i] *= rockets;
+    }
+    return weights;
+}
+
+size_t pick_weighted(std::span<const double> weights, double roll) {
+    double total = 0;
+    for (const double w : weights) total += std::max(0.0, w);
+    if (weights.empty() || total <= 0) return 0;
+    roll *= total;
+    for (size_t i = 0; i < weights.size(); ++i) {
+        roll -= std::max(0.0, weights[i]);
+        if (roll < 0) return i;
+    }
+    return weights.size() - 1;
+}
+
 Bot::Bot(uint64_t seed, BotSkill skill) : rng_(seed * 0x9E3779B97F4A7C15ull + 1), skill_(skill) {
     aim_phase_ = random() * 100;
     queue_team_ = random() < 0.5 ? 0 : 1;
@@ -581,7 +612,7 @@ void Bot::choose_city_pilot(GameClient& client, bool dead) {
     // in it, and summons on its pads; one alive walks to a starport's.
     if (dead && city_ship_of(client.city_ships(), side)) {
         pilot_ = true;
-        client.request_spawn(0, city_hangar_spawn);
+        client.request_spawn(choose_loadout(client), city_hangar_spawn);
         return;
     }
     // A pad near the battle (the one nearest it); none, it fights on foot.
@@ -610,7 +641,7 @@ void Bot::choose_city_pilot(GameClient& client, bool dead) {
             post = int(i);
         }
     }
-    client.request_spawn(0, post);
+    client.request_spawn(choose_loadout(client), post);
 }
 
 Vec3 Bot::city_objective(const GameClient& client, double now) {
@@ -661,17 +692,31 @@ double Bot::random() {
     return double(z >> 11) / double(1ull << 53);
 }
 
+void Bot::note_death(const GameClient& client) {
+    const GameClient::LastDeath& death = client.last_death();
+    if (death.count == deaths_noted_) return;
+    deaths_noted_ = death.count;
+    last_death_ = death.by_vehicle ? BotDeath::by_vehicle : BotDeath::killed;
+}
+
+int Bot::choose_loadout(const GameClient& client) {
+    // Its own (a stock bot's five), else its team's Battlefront II classes.
+    std::span<const Loadout> loadouts = client.custom_loadouts();
+    if (loadouts.empty() && client.config().battlefield) {
+        loadouts = client.config().battlefield->team(client.self().team).loadouts;
+    }
+    const std::vector<double> weights = spawn_loadout_weights(loadouts, last_death_);
+    return int(pick_weighted(weights, random()));
+}
+
 void Bot::choose_spawn(GameClient& client) {
     const Battlefield& field = *client.config().battlefield;
     const MatchState& match = *client.match();
     const int team = client.self().team;
-    const auto& loadouts = field.team(team).loadouts;
-    const size_t avail_loadouts =
-        client.custom_loadouts().empty() ? loadouts.size() : client.custom_loadouts().size();
     guard_post_ = -1;  // (rolled again below, on the ground)
-    // Mostly the first loadout, sometimes another across all available loadouts.
-    const size_t loadout =
-        avail_loadouts == 0 ? 0 : (random() < 0.5 ? 0 : size_t(random() * double(avail_loadouts)) % avail_loadouts);
+    // Mostly the first loadout, the rest evenly; killed, its rocket launcher
+    // more often (bug report 65: spawn_loadout_weights).
+    const size_t loadout = size_t(choose_loadout(client));
     if (team == natives_team) {
         // A native: any post it may spawn at (Conquest::can_spawn's rule),
         // at random.
@@ -1491,6 +1536,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
     const bool in_match = match.has_value() && client.config().battlefield.has_value();
     const net::EntityState& self = client.self();
     if (self.life != Life::alive) {
+        note_death(client);  // (its next loadout goes by it)
         // The post it asked for lost while it waited: another. (The server
         // holds a request until its post can be spawned at; one of Mos
         // Eisley's Imperials waited four and a half minutes for CP2.)
@@ -1508,6 +1554,9 @@ void Bot::update(GameClient& client, const World& world, double now) {
             pilot_ = false;
             if (const auto& city = client.city_battle(); city && city->phase == CityPhase::live && self.pvp_side >= 0) {
                 choose_city_pilot(client, true);
+                // On foot: where it fell, with the loadout picked for it
+                // (bug report 65: before, always its first).
+                if (!pilot_) client.request_spawn(choose_loadout(client), city_fell_spawn);
                 requested_ = true;
             }
         }
@@ -1528,6 +1577,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         return;
     }
     requested_ = false;
+    last_death_ = BotDeath::none;  // (sent back to spawn alive, it wasn't killed)
     // In a city battle (docs/CITY_BATTLES.md, C4): flagged for a side with
     // one on, it fights for its side while that side fights; until then, or
     // with its side out, it stands.

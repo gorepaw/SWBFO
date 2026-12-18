@@ -121,6 +121,9 @@ struct CityBattlePlan {
 // A request_spawn post for a side's hangar (docs/CITY_BATTLES.md, Part 6):
 // past every post, short of the staging point's (255).
 inline constexpr uint8_t city_hangar_spawn = 254;
+// ... and a bot's for where it fell (as with none: the nearest place its side
+// may come back at), asked for to carry its loadout (bug report 65).
+inline constexpr uint8_t city_fell_spawn = 253;
 
 // Systems and turrets (C9, proposals: Orbital Assault's 30% and 10%; its field
 // also carries the ships, their team their side, and their hangars' landing

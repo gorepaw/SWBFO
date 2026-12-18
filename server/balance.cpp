@@ -6,8 +6,8 @@
 //                 [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]
 //                 [--modes conquest,ctf,1flag,deathmatch] [--only <text>]... [--threads <n>]
 //                 [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]
-//                 [--label <text>] [--flag-trace] [--space-trace] [--orbital-trace] [--detail]
-//                 [--battlefield <file>]...
+//                 [--label <text>] [--flag-trace] [--space-trace] [--orbital-trace] [--loadout-trace]
+//                 [--detail] [--battlefield <file>]...
 //   swbfo_balance report <file> [--run <id>]... [--min <n>]
 //   swbfo_balance flags [--hub hubs/mos_eisley.ini]
 //   swbfo_balance hangars [--hub hubs/mos_eisley.ini]
@@ -27,6 +27,11 @@
 // time (default 30) to play, as slow: a battle the bots struggle to think
 // through, which a live hub would feel too. --flag-trace logs, under each flag
 // battle, every carry: how far its carrier had to go and how near it came.
+// --loadout-trace logs, under each battle and summed up at the end, the
+// loadouts its bots spawned with (bug report 65): how many were a rocket
+// launcher, after their first spawn, a death, and a death to a vehicle; and
+// the kills made on foot, from vehicles and with launchers, and the vehicles
+// each side lost.
 // --detail records how each battle went (balance_detail_* tables): every
 // kill (who, by what, where), posts changing hands, spawns by post, the
 // tickets, posts and soldiers alive every 10 s, vehicles' and turrets' use,
@@ -101,8 +106,8 @@ int usage() {
                  "                     [--bf2-items imported_assets/items] [--matches <n>] [--ground | --space]\n"
                  "                     [--modes conquest,ctf,1flag,deathmatch] [--only <text>]... [--threads <n>]\n"
                  "                     [--seed <n>] [--team-size <n>] [--max-minutes <n>] [--max-wall-minutes <n>]\n"
-                 "                     [--label <text>] [--flag-trace] [--space-trace] [--orbital-trace] [--detail]\n"
-                 "                     [--battlefield <file>]...\n"
+                 "                     [--label <text>] [--flag-trace] [--space-trace] [--orbital-trace]\n"
+                 "                     [--loadout-trace] [--detail] [--battlefield <file>]...\n"
                  "       swbfo_balance report <file> [--run <id>]... [--min <n>]\n"
                  "       swbfo_balance flags [--hub hubs/mos_eisley.ini]\n"
                  "       swbfo_balance hangars [--hub hubs/mos_eisley.ini]\n"
@@ -257,6 +262,40 @@ struct Participant {
 // Orbital Assault. (Orbital Assault's showed as "0 - 0", its scores.)
 bool ticket_mode(bool space, const std::string& mode) { return !space && (mode == "conquest" || mode == "orbital"); }
 
+// --loadout-trace (bug report 65): a side's spawns by how its soldier's last
+// life ended (core::BotDeath: its first spawn, killed, killed by someone in a
+// vehicle) and how many of them with a rocket launcher (an anti-vehicle
+// loadout); the kills its soldiers made on foot, from a vehicle and with a
+// launcher (soldiers killed: a vehicle destroyed isn't counted); the
+// vehicles it lost.
+struct LoadoutTally {
+    std::array<int, 3> spawns{}, rockets{};
+    int foot_kills = 0, vehicle_kills = 0, launcher_kills = 0;
+    int vehicles_lost = 0;
+
+    LoadoutTally& operator+=(const LoadoutTally& o) {
+        for (size_t i = 0; i < 3; ++i) {
+            spawns[i] += o.spawns[i];
+            rockets[i] += o.rockets[i];
+        }
+        foot_kills += o.foot_kills;
+        vehicle_kills += o.vehicle_kills;
+        launcher_kills += o.launcher_kills;
+        vehicles_lost += o.vehicles_lost;
+        return *this;
+    }
+    std::string line() const {
+        const auto share = [](int part, int whole) { return whole > 0 ? 100.0 * part / whole : 0.0; };
+        const int all = spawns[0] + spawns[1] + spawns[2], all_rockets = rockets[0] + rockets[1] + rockets[2];
+        return std::format(
+            "spawns {}, rocket launcher {:.0f}% (first {:.0f}% of {}, after a death {:.0f}% of {}, after a death to a "
+            "vehicle {:.0f}% of {}); kills on foot {}, from vehicles {}, with launchers {}; vehicles lost {}",
+            all, share(all_rockets, all), share(rockets[0], spawns[0]), spawns[0], share(rockets[1], spawns[1]),
+            spawns[1], share(rockets[2], spawns[2]), spawns[2], foot_kills, vehicle_kills, launcher_kills,
+            vehicles_lost);
+    }
+};
+
 struct Outcome {
     std::string battlefield, map, mode, era;
     bool space = false;
@@ -274,6 +313,8 @@ struct Outcome {
     std::string flag_trace;  // --flag-trace's line
     std::string space_trace;  // --space-trace's line
     std::string orbital_trace;  // --orbital-trace's line
+    std::string loadout_trace;  // --loadout-trace's line
+    std::array<LoadoutTally, 2> loadouts{};  // ... and its sides' tallies
     // A space battle's sides, watched (docs/SHIPS.md): at its end, or when it
     // timed out.
     bool space_monitored = false;
@@ -345,6 +386,7 @@ struct Shared {
     bool flag_trace = false;  // --flag-trace: what became of each flag run, on the log
     bool space_trace = false;  // --space-trace: where a space battle's soldiers are, on the log
     bool orbital_trace = false;  // --orbital-trace: an Orbital Assault's pilots and capital ships, on the log
+    bool loadout_trace = false;  // --loadout-trace: the loadouts bots spawn with, on the log
     bool detail = false;  // --detail: kills, captures, spawns, vehicles and a timeline, in balance_detail_*
 };
 
@@ -880,8 +922,73 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
             }
         };
 
+        // --loadout-trace: each spawn's loadout, by how the soldier's last
+        // life ended (a kill from a vehicle: its weapon "vehicle:<class>").
+        std::map<uint32_t, int> last_death;  // entity -> core::BotDeath, until it spawns
+        std::map<uint32_t, bool> loadout_alive;
+        std::map<uint32_t, bool> vehicle_alive;
+        std::set<std::string> launchers;  // the anti-vehicle loadouts' primaries' names
+        const auto loadout_of = [&](const core::net::EntityState& who) -> const core::Loadout* {
+            if (const auto it = by_name.find(who.name); it != by_name.end() && it->second->entry != nullptr) {
+                const auto& own = it->second->loadouts.loadouts;
+                return who.loadout < own.size() ? &own[who.loadout] : nullptr;
+            }
+            const auto& team = field.team(who.team).loadouts;
+            return who.loadout < team.size() ? &team[who.loadout] : nullptr;
+        };
+        if (shared.loadout_trace) {
+            for (const core::DraftedBot& bot : drafted) {
+                for (const core::Loadout& lo : bot.loadouts.loadouts) {
+                    if (const core::WeaponDef* w = core::weapon_in_slot(lo, 0); w && core::anti_vehicle_loadout(lo)) {
+                        launchers.insert(w->name);
+                    }
+                }
+            }
+            for (int team = 0; team < 2; ++team) {
+                for (const core::Loadout& lo : field.team(team).loadouts) {
+                    if (const core::WeaponDef* w = core::weapon_in_slot(lo, 0); w && core::anti_vehicle_loadout(lo)) {
+                        launchers.insert(w->name);
+                    }
+                }
+            }
+            auto earlier = server.on_match_kill;
+            server.on_match_kill = [&, earlier](const core::GameServer::MatchKill& k) {
+                if (earlier) earlier(k);
+                const bool by_vehicle = k.weapon.starts_with("vehicle");
+                last_death[k.victim] = int(by_vehicle ? core::BotDeath::by_vehicle : core::BotDeath::killed);
+                if (k.attacker == 0 || k.attacker == k.victim || k.attacker_team < 0 || k.attacker_team > 1) return;
+                LoadoutTally& t = out.loadouts[size_t(k.attacker_team)];
+                (by_vehicle ? t.vehicle_kills : t.foot_kills) += 1;
+                t.launcher_kills += launchers.contains(k.weapon);
+            };
+        }
+        const auto trace_loadouts = [&] {
+            for (const uint32_t id : server.entities()) {
+                const bool alive = server.alive(id);
+                bool& was = loadout_alive[id];
+                if (alive && !was) {
+                    const auto who = server.describe(id);
+                    if (who && (who->team == 0 || who->team == 1) && who->actor_kind == 0) {
+                        int& cause = last_death[id];
+                        const core::Loadout* lo = loadout_of(*who);
+                        LoadoutTally& t = out.loadouts[size_t(who->team)];
+                        ++t.spawns[size_t(cause)];
+                        t.rockets[size_t(cause)] += lo != nullptr && core::anti_vehicle_loadout(*lo);
+                        cause = 0;
+                    }
+                }
+                was = alive;
+            }
+            for (const core::net::VehicleState& v : server.vehicles()) {
+                bool& was = vehicle_alive[v.id];
+                if (was && !v.alive && (v.team == 0 || v.team == 1)) ++out.loadouts[size_t(v.team)].vehicles_lost;
+                was = v.alive;
+            }
+        };
+
         for (int ticks = 0; !result && now < shared.max_seconds; ++ticks) {
             server.update(now);
+            if (shared.loadout_trace && ticks % 4 == 0) trace_loadouts();
             if (shared.detail && ticks % 4 == 0) trace_detail(ticks);
             if (shared.flag_trace && !field.flags.empty() && ticks % 4 == 0) {
                 trace_clock = now;
@@ -923,6 +1030,12 @@ Outcome play(const Job& job, const Shared& shared, WorldCache& worlds) {
                 taken, captured, lost, nearest_free, nearest_free_up, runs, where, dropped_alive, lost_in_harm,
                 lost_seconds / std::max(lost, 1), double(lost_foes) / std::max(lost, 1),
                 double(lost_friends) / std::max(lost, 1));
+        }
+        if (shared.loadout_trace) {
+            for (int team = 0; team < 2; ++team) {
+                out.loadout_trace += std::format("{}{}: {}", team == 0 ? "" : " | ", field.teams[size_t(team)].name,
+                                                 out.loadouts[size_t(team)].line());
+            }
         }
         if (shared.orbital_trace && orbital_samples > 0) {
             const double n = orbital_samples;
@@ -1106,7 +1219,7 @@ int run_command(int argc, char** argv) {
     std::vector<std::string> only;
     uint64_t seed = uint64_t(std::time(nullptr));
     double max_minutes = 60, max_wall_minutes = 30;
-    bool flag_trace = false, space_trace = false, orbital_trace = false, detail = false;
+    bool flag_trace = false, space_trace = false, orbital_trace = false, loadout_trace = false, detail = false;
     std::vector<std::string> battlefield_files;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -1125,6 +1238,7 @@ int run_command(int argc, char** argv) {
         else if (arg == "--flag-trace") flag_trace = true;
         else if (arg == "--space-trace") space_trace = true;
         else if (arg == "--orbital-trace") orbital_trace = true;
+        else if (arg == "--loadout-trace") loadout_trace = true;
         else if (arg == "--detail") detail = true;
         else if (arg == "--battlefield" && has) battlefield_files.push_back(argv[++i]);
         else if (arg == "--only" && has) only.push_back(argv[++i]);
@@ -1175,6 +1289,7 @@ int run_command(int argc, char** argv) {
         shared.flag_trace = flag_trace;
         shared.space_trace = space_trace;
         shared.orbital_trace = orbital_trace;
+        shared.loadout_trace = loadout_trace;
         shared.detail = detail;
         // --battlefield: these files instead of the hub's (a variant of one
         // battlefield, say); the hub still gives the roster and team size.
@@ -1252,6 +1367,7 @@ int run_command(int argc, char** argv) {
         std::atomic<size_t> next_job = 0;
         std::atomic<int> done = 0, failed = 0;
         std::mutex db_mutex;
+        std::map<std::string, LoadoutTally> loadout_sums;  // --loadout-trace: by side, all battles
         const auto start = std::chrono::steady_clock::now();
         const auto worker = [&] {
             WorldCache worlds;
@@ -1280,12 +1396,17 @@ int run_command(int argc, char** argv) {
                                          elapsed / 60)
                           << (o.flag_trace.empty() ? "" : "    " + o.flag_trace + "\n")
                           << (o.space_trace.empty() ? "" : "    " + o.space_trace + "\n")
-                          << (o.orbital_trace.empty() ? "" : "    " + o.orbital_trace + "\n") << std::flush;
+                          << (o.orbital_trace.empty() ? "" : "    " + o.orbital_trace + "\n")
+                          << (o.loadout_trace.empty() ? "" : "    " + o.loadout_trace + "\n") << std::flush;
+                if (loadout_trace && !o.loadout_trace.empty()) {
+                    for (size_t team = 0; team < 2; ++team) loadout_sums[o.teams[team]] += o.loadouts[team];
+                }
             }
         };
         std::vector<std::thread> pool;
         for (int t = 0; t < std::min<int>(threads, int(jobs.size())); ++t) pool.emplace_back(worker);
         for (auto& t : pool) t.join();
+        for (const auto& [side, sum] : loadout_sums) std::cout << std::format("loadouts, {}: {}\n", side, sum.line());
         std::cout << std::format("run {}: {} battles recorded ({} errors){}; `swbfo_balance report {}` sums them up\n",
                                  run, done.load(), failed.load(), stop_requested ? ", stopped early" : "", out_path);
         return failed == done && done > 0 ? 1 : 0;

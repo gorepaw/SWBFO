@@ -584,6 +584,57 @@ std::pair<bool, bool> shot_at_rider(bool exposed) {
     return {rider_hurt, bike_hurt};
 }
 
+// Bug report 65: a soldier shot down by a bike's gun knows it died to a
+// vehicle (a bot's next life takes its rocket launcher more often for it).
+void test_killed_from_a_vehicle() {
+    Battlefield field;
+    field.teams[0] = {"Empire", {Loadout{}}, "imp"};
+    field.teams[1] = {"Rebellion", {Loadout{}}, "all"};
+    field.min_x = field.min_z = -150;
+    field.max_x = field.max_z = 150;
+    field.posts = {{.name = "West", .position = {-60, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {-40, 0, 10}, .owner = 1}};
+    field.warmup = 100;
+    field.vehicles = {bike()};
+    VehicleSpawn spawn;
+    spawn.name = "bikes";
+    spawn.position = {-55, 0, 10};
+    spawn.yaw = 0;
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    field.vehicle_spawns = {spawn};
+    Field f(field);
+    GameClient& a = f.join("a");
+    GameClient& b = f.join("b");
+    f.run(0.3);
+    a.request_spawn(0, 0);
+    b.request_spawn(0, 1);
+    f.run(0.5);
+    const Vec3 at = a.vehicles().empty() ? Vec3{} : a.vehicles()[0].position;
+    f.run(4, [&] {
+        const Vec3 d = at - a.predicted().position;
+        a.set_input({.forward = std::hypot(d.x, d.z) > 1.5 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)});
+    });
+    f.run(0.1, [&] { a.set_input({.use = true}); });
+    f.run(0.3, [&] { a.set_input({}); });
+    CHECK(a.predicted().vehicle == 0);
+    CHECK(b.last_death().count == 0);
+    f.run(6, [&] {
+        GameClient::Controls controls;
+        if (b.alive()) {
+            const Vec3 chest = b.predicted().position + Vec3{0, 1.0, 0};
+            const Vec3 d = chest - (a.predicted().position + Vec3{0, eye_height, 0});
+            controls.yaw = std::atan2(-d.x, -d.z);
+            controls.pitch = std::atan2(d.y, std::hypot(d.x, d.z));
+            controls.fire = true;
+        }
+        a.set_input(controls);
+        b.set_input({});
+    });
+    CHECK(!b.alive() && b.self().deaths == 1);
+    CHECK(b.last_death().count == 1 && b.last_death().killer == a.entity_id() && b.last_death().by_vehicle);
+}
+
 void test_shot_off_a_bike() {
     const auto [open_rider, open_bike] = shot_at_rider(true);
     CHECK(open_rider && !open_bike);
@@ -1642,6 +1693,7 @@ int main() {
     test_tilted_box();
     test_vehicle_lag_compensation();
     test_shot_off_a_bike();
+    test_killed_from_a_vehicle();
     test_tow_cable();
     test_world_vehicles();
     test_battlefield_vehicle_spawns();

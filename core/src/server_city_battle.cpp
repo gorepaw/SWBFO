@@ -550,9 +550,22 @@ bool GameServer::spawn_city_fighter(Client& client) {
     const bool can = post == st.posts.size() || post == city_hangar_spawn ||
                      (post < st.posts.size() && city_battle_->can_spawn(client.battle_side, post));
     if (!can) return false;  // (a post lost meanwhile: they pick again)
-    if (client.wants_spawn->loadout < client.custom_loadouts.size()) client.loadout = client.wants_spawn->loadout;
-    respawn(client);
+    respawn(client);  // (with the loadout they picked: take_spawn_loadout)
     return true;
+}
+
+void GameServer::take_spawn_loadout(Client& client) {
+    // A city battle's fighter's: the loadout picked on the spawn screen (a
+    // player's), or asked for with its spawn (a bot's, bug report 65: before,
+    // its first, every life), and its stats with it (a player's pick kept
+    // the last loadout's: its health, shield and speed).
+    if (conquest_ || !client.wants_spawn || client.battle_side < 0) return;
+    const size_t slot = client.wants_spawn->loadout;
+    if (slot >= client.custom_loadouts.size() || slot == client.loadout) return;
+    client.loadout = slot;
+    client.switching_to = -1;
+    client.switch_remaining = 0;
+    client.stats = stats_for(loadout_of(client), client.species, config_.base_stats);
 }
 
 void GameServer::leave_city_battle(Client& client) {
@@ -610,7 +623,8 @@ std::optional<Vec3> GameServer::city_battle_respawn(Client& client, Vec3 fell_at
         // A bot pilot asks for the post nearest its pad (Part 5; a request's
         // post past the posts: its staging point).
         Vec3 near = fell_at;
-        if ((client.bot || client.bot_ticketed) && client.wants_spawn && client.wants_spawn->post != city_hangar_spawn) {
+        if ((client.bot || client.bot_ticketed) && client.wants_spawn && client.wants_spawn->post != city_hangar_spawn &&
+            client.wants_spawn->post != city_fell_spawn) {
             const auto& posts = city_battle_->state().posts;
             const size_t post = client.wants_spawn->post;
             near = post < posts.size() ? posts[post].position : city_battle_->state().staging[size_t(client.battle_side)];

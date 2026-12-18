@@ -439,9 +439,20 @@ bool kit_fits(const Kit& kit, std::string_view suit) {
     return false;
 }
 
+// A kit for vehicles: a launcher whose rockets (or torpedoes) home on them
+// (the MagnaGuard's Bulldog: a rapid one).
+bool rocket_kit(const Kit& kit) {
+    const std::string_view primary = kit.primary;
+    return primary.find("rocket") != std::string_view::npos ||
+           primary.find("torpedo_launcher") != std::string_view::npos || primary == "wp_bf2_cis_bulldog";
+}
+
 // Its five kits: its look's own first, then four more of its side's, drawn by
 // how common each is (a look's own weapons three times as likely), none twice
-// while there are others.
+// while there are others. One of them a rocket launcher (bug report 65: the
+// owner wants nearly every bot to have one), the second drawn from its side's
+// launchers unless its own is one; only a look with none of its own (a
+// droideka) goes without.
 std::array<const Kit*, max_character_loadouts> choose_kits(const Side& side, const Skin& skin, uint64_t& rng) {
     std::array<const Kit*, max_character_loadouts> out{};
     const Kit* signature = &side.kits.front();
@@ -458,18 +469,21 @@ std::array<const Kit*, max_character_loadouts> choose_kits(const Side& side, con
         if (kit != signature) left.push_back(kit);
     }
     const auto weight = [](const Kit* kit) { return double(kit->weight) * (kit->only ? 3.0 : 1.0); };
+    const bool rockets_wanted =
+        !rocket_kit(*signature) && std::any_of(left.begin(), left.end(), [](const Kit* kit) { return rocket_kit(*kit); });
     for (size_t s = 1; s < out.size(); ++s) {
         if (left.empty()) left = all;
+        const bool rockets_only = s == 1 && rockets_wanted;
+        const auto drawn = [&](const Kit* kit) { return !rockets_only || rocket_kit(*kit); };
         double total = 0;
-        for (const Kit* kit : left) total += weight(kit);
+        for (const Kit* kit : left) total += drawn(kit) ? weight(kit) : 0.0;
         double roll = rand_unit(rng) * total;
-        size_t chosen = left.size() - 1;
+        size_t chosen = left.size();
         for (size_t i = 0; i < left.size(); ++i) {
+            if (!drawn(left[i])) continue;
+            chosen = i;  // (the last drawable, should the roll run past them all)
             roll -= weight(left[i]);
-            if (roll < 0) {
-                chosen = i;
-                break;
-            }
+            if (roll < 0) break;
         }
         out[s] = left[chosen];
         left.erase(left.begin() + std::ptrdiff_t(chosen));

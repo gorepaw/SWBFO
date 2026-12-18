@@ -389,6 +389,15 @@ public:
     std::vector<Shot> take_shots();
     // Hits and kills since the last call.
     std::vector<net::CombatEvent> take_events();
+    // Our character's last death, as its kill event told it (whether anyone
+    // takes the events or not): who killed it (0: no one), whether they were
+    // driving or gunning a vehicle then, and how many deaths that's been.
+    struct LastDeath {
+        uint32_t killer = 0;
+        bool by_vehicle = false;
+        uint32_t count = 0;
+    };
+    const LastDeath& last_death() const { return last_death_; }
     // Explosions since the last call.
     std::vector<net::Explosion> take_explosions();
     // Bolt impacts since the last call (for sparks and scorch marks).
@@ -429,6 +438,7 @@ private:
     Status status_ = Status::connecting;
     bool spawned_ = false;
     uint32_t entity_ = 0;
+    LastDeath last_death_;
     PersistentId character_ = 0;
     std::string refusal_;
     double tick_rate_ = 30;

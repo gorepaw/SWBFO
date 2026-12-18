@@ -1,6 +1,7 @@
 // Hubs: hub files, the queue at war terminals, battles launched with bots
 // filling the teams, transfers there and back, and admission by ticket.
 
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
@@ -22,6 +23,7 @@
 #include "test.h"
 
 using namespace swbfo::core;
+using swbfo::test::near;
 
 namespace {
 
@@ -980,7 +982,116 @@ void test_stock_bot_roster() {
     // With no catalog: named, in its side's soldier's look.
     const BotLoadouts bare = build_bot_loadouts(roster.front(), nullptr);
     CHECK(bare.loadouts.size() == size_t(max_character_loadouts) && bare.worn[0].starts_with("override:characters/"));
+
+    // Bug report 65: nearly every bot has a rocket launcher among its five
+    // loadouts, its side's own Battlefront II one (only a droideka, which
+    // carries nothing but its own blasters, goes without), and its five are
+    // all there to spawn with.
+    {
+        const std::set<std::string> launchers{
+            "wp_bf2_all_rocket_launcher", "wp_bf2_all_award_rocket_launcher", "wp_bf2_imp_rocket_launcher",
+            "wp_bf2_imp_award_rocket_launcher", "wp_heavy_rocket_launcher", "wp_bf2_rep_award_rocket_launcher",
+            "wp_bf2_cis_rocket_launcher", "wp_bf2_cis_award_rocket_launcher", "wp_bf2_cis_wrist_rocket",
+            "wp_bf2_wok_torpedo_launcher", "wp_bf2_gar_torpedo_launcher", "wp_bf2_cis_bulldog"};
+        for (std::string_view faction : playable_factions) {
+            size_t with = 0, without = 0, rocket_loadouts = 0, loadouts = 0;
+            for (const BotProfileEntry* b : roster_for_faction(roster, faction)) {
+                const BotLoadouts built = build_bot_loadouts(*b, &catalog);
+                bool has = false;
+                for (size_t i = 0; i < built.loadouts.size(); ++i) {
+                    // What the bots take for anti-vehicle (their weighting's):
+                    // the launchers, and the jet trooper's EMP launcher (its
+                    // ion charges home on vehicles too, though it's no rocket
+                    // launcher, so it doesn't count as one here).
+                    const std::string& primary = b->plans[i].weapons[0];
+                    const bool anti_vehicle = anti_vehicle_loadout(built.loadouts[i]);
+                    const bool rockets = launchers.contains(primary);
+                    if (anti_vehicle != (rockets || primary == "wp_bf2_rep_emp_launcher")) {
+                        std::printf("  %s: %s (%s) %s anti-vehicle\n", b->name.c_str(), b->plans[i].name.c_str(),
+                                    primary.c_str(), anti_vehicle ? "is" : "isn't");
+                    }
+                    CHECK(anti_vehicle == (rockets || primary == "wp_bf2_rep_emp_launcher"));
+                    has |= rockets;
+                    rocket_loadouts += rockets;
+                    ++loadouts;
+                }
+                if (has) {
+                    ++with;
+                } else {
+                    ++without;
+                    CHECK(b->look == "suit_cis_droideka");
+                }
+            }
+            std::printf("stock bots, %s: %zu of %zu with a rocket launcher; %zu of %zu loadouts\n",
+                        std::string(faction).c_str(), with, with + without, rocket_loadouts, loadouts);
+            CHECK(with >= without * 5);  // nearly all (the Separatists' droidekas, an eighth of them, aside)
+        }
+    }
 }
+
+// Bug report 65: which loadout a bot spawns with. Its first most often, the
+// rest evenly; killed, its rocket launcher far more often, and more still
+// killed by someone in a vehicle. Every one of its five gets used.
+void test_bot_spawn_loadouts() {
+    WeaponDef rifle;
+    rifle.name = "rifle";
+    WeaponDef launcher;
+    launcher.name = "launcher";
+    launcher.projectile = Projectile::missile;
+    launcher.lock_on_range = 100;
+    launcher.ai_people = false;
+    std::vector<Loadout> five(5);
+    for (Loadout& lo : five) lo.weapons[0] = rifle;
+    five[2].weapons[0] = launcher;
+    CHECK(!anti_vehicle_loadout(five[0]) && anti_vehicle_loadout(five[2]));
+    // A missile that doesn't home on vehicles, fired at people (a guided
+    // rocket for anyone): not for vehicles.
+    {
+        Loadout lo;
+        lo.weapons[0] = launcher;
+        lo.weapons[0]->lock_on_range = 0;
+        lo.weapons[0]->ai_people = true;
+        CHECK(!anti_vehicle_loadout(lo));
+    }
+    const auto weights = [&](BotDeath last) { return spawn_loadout_weights(five, last); };
+    CHECK((weights(BotDeath::none) == std::vector<double>{6, 1, 1, 1, 1}));
+    CHECK((weights(BotDeath::killed) == std::vector<double>{6, 1, rocket_weight_after_death, 1, 1}));
+    CHECK((weights(BotDeath::by_vehicle) == std::vector<double>{6, 1, rocket_weight_after_vehicle_death, 1, 1}));
+    static_assert(rocket_weight_after_vehicle_death >= rocket_weight_after_death && rocket_weight_after_death >= 1);
+    CHECK(spawn_loadout_weights(std::span<const Loadout>{}, BotDeath::killed).empty());
+    // Its first a launcher too (a Vanguard's): that, weighed up as well.
+    {
+        std::vector<Loadout> vanguard = five;
+        vanguard[0].weapons[0] = launcher;
+        CHECK(spawn_loadout_weights(vanguard, BotDeath::killed)[0] == 6 * rocket_weight_after_death);
+    }
+    // Picked by its weights, every loadout now and then.
+    CHECK(pick_weighted(std::vector<double>{}, 0.5) == 0);
+    CHECK(pick_weighted(std::vector<double>{6, 1, 1, 1, 1}, 0.0) == 0);
+    CHECK(pick_weighted(std::vector<double>{6, 1, 1, 1, 1}, 0.59) == 0);
+    CHECK(pick_weighted(std::vector<double>{6, 1, 1, 1, 1}, 0.61) == 1);
+    CHECK(pick_weighted(std::vector<double>{6, 1, 1, 1, 1}, 0.999999) == 4);
+    CHECK(pick_weighted(std::vector<double>{0, 0, 2}, 0.1) == 2);
+    const auto shares = [&](BotDeath last) {
+        std::array<double, 5> out{};
+        const std::vector<double> w = weights(last);
+        constexpr int n = 100000;
+        for (int i = 0; i < n; ++i) out[pick_weighted(w, (i + 0.5) / n)] += 1.0 / n;
+        return out;
+    };
+    const auto first = shares(BotDeath::none);
+    const auto killed = shares(BotDeath::killed);
+    const auto by_vehicle = shares(BotDeath::by_vehicle);
+    for (const double share : first) CHECK(share > 0.05);  // all five used
+    CHECK(near(first[0], 0.6, 0.01) && near(first[2], 0.1, 0.01));
+    CHECK(near(killed[2], 0.25, 0.01));      // 3 of 12
+    CHECK(near(by_vehicle[2], 0.4, 0.01));   // 6 of 15
+    CHECK(killed[2] > 2 * first[2] && by_vehicle[2] > killed[2]);
+    std::printf("bot spawn loadouts: rocket launcher %.0f%% of first spawns, %.0f%% after a death, %.0f%% after a "
+                "death to a vehicle\n",
+                100 * first[2], 100 * killed[2], 100 * by_vehicle[2]);
+}
+
 
 // A hub may have more than 255 kinds of people (a look past 255 goes out in two
 // bytes), up to a quarter short of the protocol's most, kept for companions.
@@ -1183,6 +1294,7 @@ int main() {
     test_admin_picks_battlefield();
     test_stage4_hub_loop();
     test_stock_bot_roster();
+    test_bot_spawn_loadouts();
     test_many_looks();
     test_battle_pays_as_earned();
     test_battle_rewards_saved_as_earned();

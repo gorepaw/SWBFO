@@ -2154,6 +2154,9 @@ private:
     // from it once they've picked (false: not yet: no pick, or a post lost).
     bool city_spawn_screen(const Client& client) const;
     bool spawn_city_fighter(Client& client);
+    // A fighter's spawn takes the loadout its request names (the spawn
+    // screen's pick, a bot's), its stats with it; anyone else, nothing.
+    void take_spawn_loadout(Client& client);
     // Where a fighter of the battle respawns (nullopt: not a fighter).
     std::optional<Vec3> city_battle_respawn(Client& client, Vec3 fell_at);
     double vehicle_damage_factor(uint32_t driver) const;

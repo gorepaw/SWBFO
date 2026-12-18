@@ -308,6 +308,10 @@ void test_kill_and_respawn() {
     });
     // 400 health at 60 a bolt: seven hits.
     CHECK(killed && hits == 7 && !arena.server.alive(b_id) && !arena.b.alive() && arena.b.health() == 0);
+    // B's client knows who killed it, and that A was on foot (bug report 65:
+    // a bot's next loadout goes by it), though no one took B's events.
+    CHECK(arena.b.last_death().count == 1 && arena.b.last_death().killer == arena.a.entity_id() &&
+          !arena.b.last_death().by_vehicle);
     CHECK(arena.a.stats().corrections == 0);  // A's ammo and cooldowns were predicted exactly
     CHECK(arena.a.take_shots().size() >= 7);
     // B walks away while dead: the dead stand still.
